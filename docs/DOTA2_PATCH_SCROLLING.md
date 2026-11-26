@@ -4806,3 +4806,193 @@ Settled footprint was lower by 34,963,432 B in pair A and by
 substantially across pairs. The deployed path still used
 250–267 MB more settled memory than the earlier same-viewport
 Brave observations of 323,968,968 B and 329,588,776 B.
+
+## Allocations in committed layout and SVG resource lookups
+
+The available production executable came from single-unit C `-prod`
+receipt `20261126-072907-7c4fe8a1` at `3747c189c`, with SHA-256
+`867f2a36e3add42e9ff0b683b1129e9b179fb1b96e9ccf86850f9e0c99ee56e8`.
+Fresh live launches used direct HTTPS, private empty profiles and HTTP
+caches, retained OS caches, and a 1024×768 native viewport at scale two.
+The accepted launches completed the audit of 133 images, loaded fonts, initialized
+JavaScriptCore and the established 15,620-byte normalized patch text.
+Footprint used 50 ms process-tree samples, with the settled median
+taken from the last three seconds of the 12 seconds following the audit.
+
+| Launch | PID | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| VM mappings | 1080 | 22.16 s | 603,918,080 B | 1,061,015,992 B | 55 | 919,289,856 B | 3.74→4.40 |
+| Live blocks | 1908 | 22.33 s | 617,500,536 B | 1,030,213,304 B | 55 | 923,566,080 B | 4.40→5.52 |
+| Second uninstrumented control | 12816 | 22.25 s | 588,697,440 B | 1,050,858,056 B | 56 | 898,711,552 B | 25.07→25.47 |
+
+The browsers, drivers and 3 GiB guards exited 0. Both `vmmap`
+invocations on each diagnostic launch exited 0. The first exploratory launch used an incorrect
+selector and was terminated. Its driver and guard exited 1 at
+915,587,072 B peak RSS. The pin check stopped the next attempt before
+launch after the shared bundle changed. Its driver and guard exited 1
+at 29,556,736 B peak RSS. The table uses the established selector and
+the new verified bundle.
+
+The live-block probe selected the main Mach-O image by UUID
+`C86673A1-89BC-3C5C-9581-EA0E7808A42E` and matched the allocation caller
+to the compiled `vmemory_block_new_sized` range. It checked the 80-byte
+block ABI against the receipt's generated C. At 32 seconds it used
+`mincore` to count resident pages in each live main-thread block.
+The guarded probe compile exited 0 at 3,112,960 B peak RSS.
+It recorded 120,804 block creations and 120,497 deletions, with zero
+dropped records, invalid blocks or failed mappings.
+
+| Storage | Live blocks | Cursor bytes | Observed resident bytes | Resident complete suffix pages |
+| --- | ---: | ---: | ---: | ---: |
+| Main document | 203 | 225,307,516 B | 220,446,720 B | 835,584 B |
+| Main-thread base | 7 | 77,073,049 B | 76,283,904 B | 0 B |
+| All observed blocks | 307 | 318,584,461 B | 319,913,984 B | 7,880,704 B |
+
+The instrumented `vmmap -summary` showed 327.0 MiB of dirty untagged
+memory, 109.6 MiB of dirty WebKit Malloc memory, 41.3 MiB of dirty
+IOSurface memory and 34.6 MiB of dirty graphics accelerator mappings.
+For eight blocks totaling 11,993,088 B of residency, the growth stack
+led through `committed_values_lookup`. The C emitted a heap-backed
+array on each two-index lookup. Another main-thread base block with
+5,292,032 B resident grew while the SVG dependency walk was resolving a
+source URL. These figures attribute a block's growth point. Other
+call paths can use bytes in those same blocks.
+
+### Focused changes
+
+`769bd0e5b` keeps a parsed URL and the `srcset` candidate list in a
+short-lived workspace during SVG dependency checks. The comparison
+still resolves URLs against the document base, keeps the query and
+ignores the fragment for resource identity. The workspace ends on
+both matching and nonmatching paths. The new test covers relative
+sources with path normalization, query and fragment handling,
+invalid URLs and later `srcset` candidates while checking that the
+caller's arena cursor stays fixed.
+
+Four browser-module SVG resource fixtures passed with C-backend
+preallocation and the prepared module search path both normally and with `SVG resource URL matching`
+scratch retirement poisoned. They include completed background
+updates, preservation of existing geometry and intrinsic image
+invalidation. The compile guard exited 0 at 6,424,592,384 B peak RSS.
+Both runtime guards exited 0 at 114,114,560 B and 127,729,664 B peak RSS.
+
+The current production bundle passed
+`svg-image-source-switch-same-size`,
+`repeated-svg-background-scale-change` and
+`selection-moves-between-subtrees` pixel-exact at 800×600 before
+either change. Its driver and 3 GiB guard exited 0 at
+165,609,472 B peak RSS.
+
+`dcf8a3554` uses a fixed two-element array and the paged store's
+nullable-pointer lookup for committed geometry. The generated C
+uses two stack slots. Resolution still prefers the current index,
+falls back to the previous index and checks that a slot belongs
+to the same node before returning it.
+
+The first two layout-package compiles hit an unrelated untracked
+review source with a missing `painting` import. The wildcard
+exclusion bypassed that source. The direct package check then hit
+the 12 GiB compile guard, which returned 125 after terminating the
+child with exit 137 at 12,900,106,240 B sampled RSS. The same two
+test bodies compiled through a temporary browser-module adapter
+with exit 0 at 5,931,171,840 B peak RSS. They covered index
+precedence, prior-index fallback, occupied-slot conflicts, an
+absent slot and 1,024 lookups with zero arena cursor growth.
+The normal and poisoned runtime guards exited 0. The adapter was
+removed after validation.
+
+### Published browser and live patch
+
+The managed single-unit C `-prod` receipt
+`20261126-180725-20fb9332` published `dcf8a3554` and both changes with
+complete frozen C input verification. Executable SHA-256 was
+`1f884656af161fa82db7f8243964f3718816b09213eefcf5c2c3a2ef78b5060d`.
+The production compile and startup smoke guards exited 0 at
+7,754,498,048 B and 120,864,768 B peak RSS. The sealed C contains the
+stack array and the SVG URL and source-set workspace boundaries.
+
+Two fresh default launches used the same complete live patch audit
+and 12-second settled window as the controls. All browsers, drivers
+and 3 GiB guards exited 0.
+
+| Launch | PID | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Published A | 50971 | 22.27 s | 568,086,392 B | 1,033,359,944 B | 55 | 881,950,720 B | 35.24→24.28 |
+| Published B | 52002 | 22.23 s | 599,625,568 B | 1,023,430,472 B | 55 | 843,071,488 B | 24.28→16.54 |
+
+The published cohort's median was 12,451,780 B below the earlier
+bundle's two uninstrumented controls. The cohorts ran in build
+order, with different host load and overlapping settled ranges.
+Vox still exceeded Brave's earlier 324–330 MB settled readings.
+
+The control and published runs pinned the same native AVIF
+(`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`)
+and adblock worker
+(`ab958692215c0dfb1fc44009b54a827bb6e4bef4801d859cfafa9ff25e346582`)
+hashes. The two uninstrumented control launches started at
+17:40:16 and 18:07:55 MSK. The published launches started at
+18:19:21 and 18:19:58 MSK.
+
+The repeated live-block diagnostic pinned UUID
+`D32843E8-1503-319D-B7C4-4BFF8D68FAEF` and the compiled allocation
+range. It recorded 116,751 creations and 116,463 deletions, with
+zero dropped records, invalid blocks or failed mappings. Its
+compile guard exited 0 at 2,408,448 B peak RSS. PID 53059 passed
+the audit at 22.37 s, settled at 614,338,376 B across 55 samples,
+and peaked at 1,073,238,480 B. The browser, both mapping commands,
+driver and 3 GiB guard exited 0 at 934,756,352 B peak guard RSS.
+Host load was 16.10→11.32.
+
+| Storage | Live blocks | Cursor bytes | Observed resident bytes | Resident complete suffix pages |
+| --- | ---: | ---: | ---: | ---: |
+| Main document | 196 | 219,569,649 B | 217,792,512 B | 1,097,728 B |
+| Main-thread base | 6 | 79,293,220 B | 78,495,744 B | 0 B |
+| All observed blocks | 288 | 314,905,191 B | 317,456,384 B | 6,275,072 B |
+
+No live-block growth stacks included the committed lookup or
+the SVG URL and source-set comparisons. The fixed-size lookup
+and scratch lifetime were independently checked by the fixtures.
+Dirty untagged memory was 324.8 MiB, compared with 327.0 MiB in the
+preceding diagnostic.
+
+All three reference comparisons passed pixel-exact on the published
+build. The nine output PNGs were byte-identical across the two builds.
+The published screenshot driver and guard exited 0 at 163,315,712 B
+peak RSS.
+
+### Native wheel observations
+
+Three fresh launches of the published build used
+`tools/measure_precise_scroll.py` with 720 precise wheel events at
+nominal 60 Hz, delta 16 and reversal at 360. The full live patch
+audit passed before the 23-second title settle finished. The
+viewport, native frame endpoint, input scope and private profile
+conditions matched the preceding wheel report. Building the
+command for the first attempt hit a reserved shell variable before
+it launched a browser. The table retains all three actual launches.
+
+| Trial | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input rate | Leading / trailing scroll gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 15.56 | 58.38 / 142.52 / 238.39 ms | 195/215 | 720 / 246 | 52.03 Hz | 64.15 / 0.34 ms |
+| B, bottom at first publication | 8.82 | 58.83 / 86.90 / 6,024.79 ms | 112/112 | 720 / 830 | 56.62 Hz | 6,063.52 / 38.24 ms |
+| C | 18.00 | 56.60 / 84.70 / 133.43 ms | 219/237 | 720 / 268 | 54.60 Hz | 67.09 / 177.22 ms |
+
+The input windows were 13.8178, 12.6978 and 13.1692 seconds.
+In A and C the first publication was at 33.5 CSS pixels. The page
+reached 11,963 and 12,064.5 CSS pixels and returned to zero.
+B was already at 13,791.5 CSS pixels in the first publication.
+It stayed there through the first wheel direction and moved after
+reversal, ending at 1,689.5 CSS pixels. B exercised a different
+initial scroll position and remains in the record.
+
+| Trial | PID | Start MSK | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| A | 56179 | 18:22:21 | 1,125,171,200 B | 10.46→11.18 |
+| B | 57307 | 18:23:04 | 1,096,794,112 B | 11.18→8.08 |
+| C | 60154 | 18:24:56 | 1,159,725,056 B | 7.96→8.00 |
+
+All browsers, drivers and 3 GiB guards exited 0. The two launches
+that started near the top were slower than the earlier
+26.53–26.63 publications/s cohort and missed most 60 Hz deadlines.
+The shared build and host load differ across cohorts. These runs
+leave the cause of the slower scrolling unresolved.
