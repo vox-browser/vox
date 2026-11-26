@@ -155,7 +155,7 @@ fn rule_list_sets_white_space(rules &css.CSSRuleList, element &dom.Element) bool
 			}
 		}
 		if rule.type_ in css.css_grouping_rule_types {
-			if nested := rule.css_rules() {
+			if nested := rule.rules {
 				if rule_list_sets_white_space(nested, element) { return true }
 			}
 		}

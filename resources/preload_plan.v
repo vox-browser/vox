@@ -113,10 +113,10 @@ fn preload_preserve_rule_resource_urls(rules &css.CSSRuleList, base_url string,
 				resource_url := resolve_document_reference(candidate.url, candidate.base_url)
 				if resource_url in hidden_by_url { hidden_by_url[resource_url] = false }
 			}
-		} else if rule.css_rules() == none {
+		} else if rule.rules == none {
 			preload_preserve_css_resource_urls(rule.css_text(), base_url, mut hidden_by_url)
 		}
-		if nested := rule.css_rules() {
+		if nested := rule.rules {
 			preload_preserve_rule_resource_urls(nested, base_url, mut hidden_by_url, mut seen)
 		}
 	}

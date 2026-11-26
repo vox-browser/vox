@@ -1373,7 +1373,8 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 		}
 	}
 
-	return CSSRule.create_style(selectors, declaration, CSSRuleList.create(child_rules))
+	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.create(child_rules) }
+	return CSSRule.create_style(selectors, declaration, children)
 }
 
 // https://drafts.csswg.org/css-conditional-5/#container-rule

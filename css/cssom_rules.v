@@ -637,6 +637,7 @@ pub mut:
 	cached_parent_container_rule      ?&CSSRule
 	parent_container_rule_cache_valid bool
 
+	// Engine traversals read existing children here. CSSOM uses css_rules().
 	rules ?&CSSRuleList
 
 	media                ?&MediaList
@@ -651,6 +652,7 @@ pub mut:
 
 mut:
 	kind_data_ &CSSRuleKindData = unsafe { nil }
+	empty_rule_list_owner_ &platform.RetainedArena = unsafe { nil }
 }
 
 pub fn CSSRule.create(type_ CSSRuleType) &CSSRule {
@@ -752,8 +754,21 @@ pub fn CSSRule.create_namespace(prefix ?string, namespace_uri string) &CSSRule {
 	}
 }
 
-pub fn CSSRule.create_style(selectors SelectorList, declaration &CSSStyleProperties, nested_rules &CSSRuleList) &CSSRule {
-	mut rule := CSSRule.create_grouping(.style, nested_rules)
+pub fn CSSRule.create_style(selectors SelectorList, declaration &CSSStyleProperties, nested_rules ?&CSSRuleList) &CSSRule {
+	mut rule := CSSRule.create(.style)
+	if mut children := nested_rules {
+		rule.rules = children
+		children.set_owner_rule(rule)
+	} else {
+		owner := platform.current_retained_arena()
+		if owner != unsafe { nil } && platform.arena_entered() && !platform.transient_arena_entered() {
+			// The rule's arena also owns its eventual CSSOM list, even when
+			// another document or a temporary script scope requests the list.
+			rule.empty_rule_list_owner_ = owner
+		} else {
+			rule.rules = &CSSRuleList{owner_rule: rule}
+		}
+	}
 	rule.selectors = selectors
 	rule.declaration = declaration
 	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
@@ -1067,7 +1082,16 @@ pub fn (rule &CSSRule) serialized() string {
 }
 
 pub fn (rule &CSSRule) css_rules() ?&CSSRuleList {
-	return rule.rules
+	if children := rule.rules { return children }
+	mut owner := rule.empty_rule_list_owner_
+	if owner == unsafe { nil } { return none }
+	mut allocations := owner.enter_nested()
+	defer { allocations.finish() }
+	mut target := unsafe { &CSSRule(rule) }
+	children := &CSSRuleList{owner_rule: rule, owner_style_sheet: rule.parent_style_sheet}
+	target.rules = children
+	target.empty_rule_list_owner_ = unsafe { nil }
+	return children
 }
 
 pub fn (rule &CSSRule) scope_start() ?string {
@@ -1183,7 +1207,7 @@ fn (rule &CSSRule) serialized_scope_rule() string {
 
 // https://drafts.csswg.org/cssom/#dom-cssgroupingrule-insertrule
 pub fn (mut rule CSSRule) insert_rule(rule_text string, index u32) !u32 {
-	if mut rules := rule.rules {
+	if mut rules := rule.css_rules() {
 		parent_sheet := rule.parent_style_sheet or {
 			return error('InvalidStateError: Grouping rule has no parent stylesheet')
 		}
@@ -1201,7 +1225,7 @@ pub fn (mut rule CSSRule) insert_rule(rule_text string, index u32) !u32 {
 }
 
 pub fn (mut rule CSSRule) delete_rule(index u32) ! {
-	if mut rules := rule.rules {
+	if mut rules := rule.css_rules() {
 		rules.remove_a_css_rule(index)!
 		if mut parent_sheet := rule.parent_style_sheet {
 			parent_sheet.invalidate_owners(.style_sheet_delete_rule)
@@ -2471,7 +2495,7 @@ fn (sheet &CSSStyleSheet) may_have_property_rules_at(depth int) bool {
 fn rule_list_contains_property(list &CSSRuleList) bool {
 	for rule in list.rules {
 		if rule.type_ == .property { return true }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			if rule_list_contains_property(children) { return true }
 		}
 	}
@@ -2481,7 +2505,7 @@ fn rule_list_contains_property(list &CSSRuleList) bool {
 fn rule_list_contains_position_try(list &CSSRuleList) bool {
 	for rule in list.rules {
 		if rule.type_ == .position_try { return true }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			if rule_list_contains_position_try(children) { return true }
 		}
 	}

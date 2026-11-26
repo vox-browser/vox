@@ -17,7 +17,7 @@ __global (
 // global state retain the stylesheet-wide invalidation path.
 fn conditional_style_rule_tree_has_only_selectors(rule &CSSRule) bool {
 	if rule.type_ !in [.style, .media, .supports] { return false }
-	if rules := rule.css_rules() {
+	if rules := rule.rules {
 		for child in rules.rules {
 			if !conditional_style_rule_tree_has_only_selectors(child) { return false }
 		}
@@ -45,7 +45,7 @@ fn extend_conditional_style_rule_invalidation(mut result StyleSheetInvalidationS
 	if rule.type_ == .style {
 		extend_style_sheet_invalidation_set_with_style_rule(mut result, rule)
 	}
-	if rules := rule.css_rules() {
+	if rules := rule.rules {
 		for child in rules.rules {
 			extend_conditional_style_rule_invalidation(mut result, child)
 		}

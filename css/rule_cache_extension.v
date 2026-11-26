@@ -99,7 +99,7 @@ fn rule_cache_scan_rules(rules &CSSRuleList, mut contents RuleCacheSheetContents
 	for rule in rules.rules {
 		if rule.type_ == .import_rule { contents.imports = true }
 		if rule.type_ in [.keyframes, .function_rule] { contents.order_dependent_defs = true }
-		if children := rule.css_rules() {
+		if children := rule.rules {
 			rule_cache_scan_rules(children, mut contents)
 		}
 	}
