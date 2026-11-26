@@ -1212,6 +1212,7 @@ static int native_finish_owned_document_shape_raster(uint8_t *pixels, int left, 
 // The native boundary supplies the destination pixels; geometry and GPU
 // rasterization belong to V's gg.canvas adapter.
 #include "native/include/native_graphite_bridge.h"
+#include "native/include/native_rect_shadow_clip.h"
 extern int vox_draw_document_shape_pixels(uint8_t*, int, int, int, int, int, int, VoxGraphiteShape*);
 extern int vox_draw_document_shape_region_pixels(uint8_t*, int, int, int, int, int,
     int, int, int, int, VoxGraphiteShape*);
@@ -1318,6 +1319,26 @@ static int native_try_v_document_shape(VoxGraphiteShape shape, const float* matr
     float cropped[9]={matrix[0]*sx,matrix[2]*sx,(matrix[4]-geometry[0])*sx,
         matrix[1]*sy,matrix[3]*sy,(matrix[5]-geometry[1])*sy,0,0,1};
     memcpy(shape.matrix,cropped,sizeof(cropped));
+    if (fill == 10 && sx == scale && sy == scale && scale == truncf(scale)
+        && !getenv("VOX_DISABLE_RECT_SHADOW_CLIP_CULL")) {
+        CGAffineTransform ctm = CGContextGetCTM(context);
+        if (ctm.a == scale && ctm.d == scale && ctm.b == 0 && ctm.c == 0
+            && ctm.tx == trunc(ctm.tx) && ctm.ty == trunc(ctm.ty)
+            && canvas_height * scale == truncf(canvas_height * scale)) {
+            CGRect clip = CGContextGetClipBoundingBox(context);
+            const double raster_clip[4] = {
+                (CGRectGetMinX(clip) - geometry[0]) * sx,
+                (canvas_height - CGRectGetMaxY(clip) - geometry[1]) * sy,
+                (CGRectGetMaxX(clip) - geometry[0]) * sx,
+                (canvas_height - CGRectGetMinY(clip) - geometry[1]) * sy,
+            };
+            if (vox_rect_shadow_clip_is_interior(&shape, raster_clip, w, h)) {
+                if (getenv("VOX_RECT_SHADOW_CLIP_DIAGNOSTICS"))
+                    fprintf(stderr, "VOX_RECT_SHADOW_CLIP_CULLED width=%d height=%d\n", w, h);
+                return 1;
+            }
+        }
+    }
     native_v_shape_filter_clip(&shape,geometry,canvas_height,sx,sy,page_x,page_y,scroll_y);
     int first_x = (int)lround((geometry[0]-page_x)*scale);
     int first_y = (int)lround((geometry[1]-page_y+scroll_y)*scale);
