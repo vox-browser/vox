@@ -13,6 +13,12 @@ mut:
 	bytes []u8
 }
 
+fn (mut accumulator FetchBodyAccumulator) take_bytes() []u8 {
+	bytes := accumulator.bytes
+	accumulator.bytes = []
+	return bytes
+}
+
 fn setup_response_report_timing(params &FetchParams, response &Response) {
 	unsafe_end_time := highresolutiontime.unsafe_shared_current_time()
 	mut controller := params.controller
@@ -109,13 +115,11 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 			mut result := unsafe { &FetchBodyAccumulator(accumulator) }
 			result.bytes << chunk
 		}, fn [params, response, internal_response, accumulator] () {
-			bytes := if response_body := internal_response.body {
-				if response_body.source_kind == .bytes {
-					response_body.bytes()
-				} else {
-					accumulator.bytes.clone()
-				}
-			} else { accumulator.bytes.clone() }
+			mut completed := unsafe { &FetchBodyAccumulator(accumulator) }
+			mut bytes := completed.take_bytes()
+			if response_body := internal_response.body {
+				if response_body.source_kind == .bytes { bytes = response_body.bytes() }
+			}
 			queue_response_body_consumed(params, response, BodyBytes{ kind: .bytes, bytes: bytes })
 		}, fn [params, response] (_ string) {
 			setup_response_report_timing(params, response)

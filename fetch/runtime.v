@@ -56,6 +56,7 @@ pub enum BodyBytesKind {
 pub struct BodyBytes {
 pub:
 	kind  BodyBytesKind
+	// The consume-body callback receives its own completed byte buffer.
 	bytes []u8
 }
 

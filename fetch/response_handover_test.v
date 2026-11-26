@@ -3,6 +3,16 @@ module fetch
 import dom
 import streams
 
+fn test_taking_accumulated_body_transfers_its_buffer() {
+	mut accumulator := FetchBodyAccumulator{bytes: 'firstsecond'.bytes()}
+	address := voidptr(accumulator.bytes.data)
+	delivery := accumulator.take_bytes()
+	assert voidptr(delivery.data) == address
+	assert accumulator.bytes.len == 0
+	accumulator.bytes << 'next'.bytes()
+	assert delivery == 'firstsecond'.bytes()
+}
+
 // Ladybird 9c56cf0cb8582a7311cd4957076a5e06cdde7e42.
 fn test_consuming_a_buffered_opaque_response_keeps_its_public_filter() {
 	state := &ResponseHandoverObservation{}

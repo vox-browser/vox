@@ -154,7 +154,13 @@ fn (mut request XMLHttpRequest) start_synchronous_fetch_if_bound() ! {
 				request.fetch_response_ = response
 				request.response_ = project_fetch_response(response)
 			}
-			if result.kind == .bytes { request.received_bytes << result.bytes }
+			if result.kind == .bytes {
+				if request.received_bytes.len == 0 {
+					request.received_bytes = result.bytes
+				} else {
+					request.received_bytes << result.bytes
+				}
+			}
 			mut observation := unsafe { &SynchronousFetchState(state) }
 			observation.processed_response = true
 		}
