@@ -7086,3 +7086,382 @@ those bytes directly. The counts describe paint-path activity during
 precise wheel input. Browser, driver and 3 GiB guard exited 0 at
 1,157,955,584 B peak RSS. The timestamped probe compiler and guard
 exited 0 at 2,867,200 B peak RSS. One-minute host load was 4.71→3.58.
+
+## Reusing Quartz sources and skipping clipped background tiles
+
+A live trace on the stationary-snapshot build located the source of
+the repeated 15,641,600-byte image wrappers. Every matched call went
+through `native_copy_cg_image`, `native_draw_image_part_in_context` and
+`native_draw_image_tiles_transformed`. PID 53078 completed the full
+patch audit and 720 wheel inputs at 23:41:06 MSK. The trace counted
+134 providers before input, 2,695 from the first to the last input
+timestamp, and seven afterward. The browser, driver and 3 GiB guard
+exited 0 at 1,152,843,776 B peak guard RSS. One-minute host load was
+3.75→3.92 on 18 CPUs.
+
+A separately instrumented launch of `8c4a1330f` used executable
+SHA-256 `e4106cbdcb2a6abdc33e65ee31ae2be0c4b717167bbcfd680de6c5f551961345`
+and UUID `8A5805A7-BBD2-3C09-A467-6AF806B67985`. It traced each
+crop and draw through Quartz. In the input window, 2,077 of 2,520
+draws lay outside the device clip even with a two-pixel margin.
+All the crops used partial source rectangles. PID 60137 audited the
+complete patch and delivered 720 inputs at 23:48:23 MSK. Browser,
+driver, probe compiler and guards exited 0. Browser and probe compiler
+guard peaks were 1,164,115,968 B and 1,982,464 B. Host load was 3.16→4.80.
+
+Commit `fba0fa9ab` wraps the decoded source lazily at the first Quartz
+draw in a batch and releases it when the batch ends. Each tile still
+crops its own source rectangle. Path-backed images continue resolving
+their native image independently for each tile. Commit `e350ba82b`
+uses the active Quartz clip to skip offscreen tiles for large decoded
+images with translation-only CSS transforms. It retains a two-device-pixel
+margin for antialiasing and keeps the small-image rasterizer's own clip test.
+
+The focused ARC checks ran the actual native entry points against a
+bitmap context. Rounded clips, transformed destinations, all three
+interpolation modes, and a second draw after mutating the same source
+buffer passed. The cull case retained a tile in the clip margin and
+observed five source creations with culling disabled and four with it
+enabled. It also tested a rotated transform and a path-backed image.
+Both normal checks and the culling ASan/UBSan check exited 0.
+The 3 GiB guard peaks were 155,959,296 B, 153,518,080 B and
+128,581,632 B.
+
+### Live provider reuse
+
+The shared worker published single-unit C `-prod` receipt
+`20261126-234509-07c64881` at `fba0fa9ab`. The executable SHA-256
+was `ba1c197adb1cd396f79890b87edd3b0bd0940c2e6737a0a09a7a17b92936fa64`
+with Mach-O UUID `1E59C28C-4C45-35C8-9BB8-E88C4B30990F`.
+The build and startup smoke guards exited 0. The build guard peak
+was 7,695,138,816 B.
+
+Live Vox checks opened fresh visible 1024×768 viewports at backing
+scale two. They used direct HTTPS, automatic JavaScriptCore, empty
+private profiles and HTTP caches, and retained OS caches. Audits
+checked the complete patch digest, loaded fonts and all 133 images.
+Wheel launches ran `tools/measure_precise_scroll.py` through the 3 GiB
+guard after a 23-second title-matched settle. The tool delivered 720
+delta-16 precise events at nominal 60 Hz with reversal at event 360.
+Counts use the actual first-to-last input timestamps and the
+completed Cocoa layer publication boundary.
+
+Both instrumented launches matched the executable UUID, checked
+the call stack and saw just one decoded address for the measured
+source. The control set `VOX_DISABLE_QUARTZ_SOURCE_REUSE=1`.
+All browser, driver and guard exits were 0.
+
+| Mode | PID | Start MSK | Before | During input | After | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate sources | 62963 | 23:50:29 | 121 | 2,688 | 7 | 1,177,862,144 B | 3.85→3.99 |
+| Shared source | 63937 | 23:51:11 | 17 | 369 | 1 | 1,149,255,680 B | 3.99→3.27 |
+
+The probe counted 86.3% fewer providers during input. A provider
+references the decoded pixel array. Those counts measure wrapper
+activity. The process-tree samples below measure physical footprint.
+
+The uninstrumented footprint launch sampled the process tree every
+50 ms. It took the median of the final three seconds of a 12-second
+observation after the complete 22-second audit. Peak is the
+largest simultaneous sample.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 64933 | 23:51:59 | Incomplete | | | | 958,136,320 B | 3.07→2.74 |
+| Shared A | 65918 | 23:53:01 | 22.15 s | 546,737,920 B | 987,319,848 B | 54 | 883,523,584 B | 2.74→3.59 |
+| Separate B | 66970 | 23:53:37 | 22.15 s | 562,859,848 B | 994,512,688 B | 50 | 890,535,936 B | 3.59→3.20 |
+| Shared B | 67669 | 23:54:12 | 22.15 s | 566,267,576 B | 1,028,231,536 B | 52 | 939,671,552 B | 3.20→3.48 |
+
+The first control audit saw five images and 1,743 bytes of patch
+text. Its driver timed out and the guard exited 1 after the browser
+quit normally. All successful browsers, drivers and guards exited 0.
+The seven cached responses larger than 100 KiB matched in all three
+complete runs. In the one complete pair, settled footprint rose by
+3,407,728 B and the sampled peak rose by 33,718,848 B. A preceding
+baseline launch of `8c4a1330f` passed the audit at 22.16 s in PID
+57980 at 23:46:37 MSK and measured 560,091,000 B settled and
+993,316,560 B sampled peak. Its browser, driver and guard exited 0,
+at 907,411,456 B peak guard RSS and load 3.86→4.37.
+
+| Mode | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 68598 | 23:54:49 | 27.58 | 36.15 / 55.58 / 121.85 | 337/359 | 720 / 396 | 55.23 | 63.12 / 7.65 |
+| Shared A | 69802 | 23:55:32 | 27.34 | 35.99 / 57.92 / 126.89 | 327/349 | 720 / 387 | 56.32 | 56.58 / 9.31 |
+| Separate B | 71043 | 23:56:15 | 27.40 | 35.84 / 55.95 / 125.62 | 332/353 | 720 / 391 | 55.80 | 63.08 / 3.36 |
+| Shared B | 72244 | 23:56:57 | 28.75 | 34.08 / 54.06 / 120.73 | 334/357 | 720 / 394 | 57.91 | 55.26 / 4.70 |
+
+| Mode | Input window | First / greatest / final CSS scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Separate A | 13.0172 s | 33.5 / 12,049 / 1.5 | 1,165,787,136 B | 3.48→7.20 |
+| Shared A | 12.7671 s | 33.5 / 12,050 / 0 | 1,161,773,056 B | 7.20→5.56 |
+| Separate B | 12.8852 s | 33.5 / 12,049 / 2 | 1,196,834,816 B | 5.56→4.95 |
+| Shared B | 12.4167 s | 33.5 / 12,082 / 0 | 1,158,561,792 B | 4.95→5.77 |
+
+All wheel audits passed and browser, driver and guard exits were 0.
+The clipping build compiled during these trials. The two pairs
+moved in different directions and more than 93% of their intervals
+missed the 60 Hz frame budget. The results establish a reduction in
+wrapper creation. They leave scrolling and settled RAM unresolved.
+
+The four bitmap reference inputs had zero pixel differences between
+modes. `background-pixel-snapping` matched its Brave reference.
+`overlapping-background-tile`, `whole-tile-image-filtering`, and
+`repeating-sprite-boundaries` differed by 708,386, 720,673 and
+13,068 pixels against their existing references. The preceding
+`8c4a1330f` build had the same results. All browsers exited 0.
+The reference drivers and guards exited 1 at 231,473,152 B and
+260,407,296 B peak RSS for the existing mismatches.
+
+An initial reference run discovered the shared diff tool's missing
+`libgc.dylib` and exited 1 at 164,003,840 B guard peak. The default
+compiler backend also rejected a generic in the math module
+(guard exit 1, 3,080,192 B). Rebuilding the same diff tool with
+the C backend and `-gc none` passed at 161,824,768 B guard peak.
+
+Separate 250 ms content audits recorded first complete-patch times of
+12.63 and 11.91 s in controls 73283 and 73866, and 11.88 and 12.64 s
+with reuse in PIDs 73662 and 74052. They launched in alternating
+order at 23:57:38, 23:57:52, 23:58:06 and 23:58:19 MSK. All
+browsers, drivers and guards exited 0. Guard peaks were 916,242,432 B,
+902,316,032 B, 909,393,920 B and 917,520,384 B in launch order.
+The pairs moved in opposite directions.
+
+### Live clip culling
+
+Single-unit C `-prod` receipt `20261126-235247-3c4d35ae` published the
+clip change at `e350ba82b`. Its executable SHA-256 was
+`d3fea983dd97f631f2a19f91d8b2dd14e1d05fadba15f640cdcb98f90b4a845e`
+and its Mach-O UUID was `C4D63009-3D37-3F54-9CF4-40491BFD2EBE`.
+The build and startup smoke guards exited 0 at 7,771,537,408 B and
+99,893,248 B peak RSS. Both production builds used AVIF library
+SHA-256 `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+The control used `VOX_DISABLE_QUARTZ_TILE_CLIP_CULL=1` in the same
+published browser. Both modes used batch source reuse and the
+same live browser, audit, memory and input protocols described above.
+
+| Mode | PID | Start MSK | Input providers | Input crops / draws | Draws outside device clip with margin | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Culling disabled | 74251 | Nov 26 23:58:36 | 382 | 2,674 | 2,203 | 1,160,232,960 B | 4.44→3.60 |
+| Translation-only culling | 74864 | Nov 26 23:59:18 | 386 | 2,702 | 2,224 | 1,167,982,592 B | 3.60→4.68 |
+
+Both browsers, drivers and guards exited 0 after 720 inputs and the
+complete patch audit. The translation-only eligibility check left this
+page on the full batch path. A separate interposer observed the
+exact matrix handed to `CGContextConcatCTM`. All 959 target draws used
+a diagonal of `(0.5, -0.5)`, including Quartz's CSS y flip. PID 78184
+started on Nov 27 at 00:01:51 MSK, completed 180 precise inputs with
+reversal at 90, and passed the full audit. Browser, driver and guards
+exited 0. The trace and compile guard peaks were 1,084,538,880 B and
+1,851,392 B. One-minute load was 3.42→2.51. This identified the
+scale-two layout conversion that excluded the live tiles.
+
+| Mode | PID | Start MSK (Nov 27) | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled A | 76835 | 00:00:39 | 22.14 s | 565,071,640 B | 993,660,696 B | 50 | 896,401,408 B | 3.59→3.52 |
+| Enabled A | 77562 | 00:01:14 | 22.14 s | 549,899,984 B | 976,244,408 B | 55 | 881,147,904 B | 3.52→3.38 |
+| Disabled B | 78936 | 00:02:48 | 22.14 s | 551,046,960 B | 985,763,608 B | 51 | 872,529,920 B | 2.88→2.99 |
+| Enabled B | 79635 | 00:03:23 | 22.16 s | 551,423,840 B | 997,461,856 B | 52 | 881,115,136 B | 2.99→3.05 |
+
+All four Vox memory audits passed and browser, driver and guard exits
+were 0. The second pair followed the matrix probe and the first Brave
+attempt. These mode differences occurred on a workload that remained
+ineligible for clipping.
+
+Two fresh Brave windows reached 133 decoded images, loaded fonts
+and the same normalized 14,450-byte patch digest. Chromium reported
+`158.0.8127.92` and the executable and framework matched the stored
+hashes. Both windows were hidden on the sleeping display. PID 78613
+started at 00:02:24 and PID 80486 at 00:03:59 MSK. The latter also
+had an empty document title at 22 seconds. The browsers exited 0.
+Both failed audits exited 1 at 1,106,477,056 B and 1,120,796,672 B
+peak guard RSS. The viewport was 1024×768 at scale two in both
+attempts. The window server reported loginwindow in front and the
+only display asleep. The recent visible Brave median of 351,428,636 B
+remains the comparison point.
+
+All four bitmap fixture pairs had zero differing pixels. The same
+three pre-existing Brave reference mismatches led to driver and guard
+exit 1 at 260,816,896 B peak guard RSS. Both modes matched upstream
+`svg-image-source-switch-same-size`,
+`svg-paint-server-hidden-inherited-style-update` and
+`background-repeat-gradient` exactly. The reference driver and 3 GiB
+guard exits were 0 at 262,569,984 B and 262,799,360 B peak RSS.
+
+The ordinary wheel runs for the translation-only build delivered all
+720 inputs and passed their complete live audits. The browser, driver
+and guard exited 0 in each case. Its scaled tile path remained unchanged
+across these controls.
+
+| Mode | PID | Start MSK (Nov 27) | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / publications | Actual Hz | Leading / trailing gap (ms) | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled A | 81159 | 00:04:24 | 27.89 | 34.95 / 54.81 / 137.23 | 341/364 | 720 / 371 | 55.09 | 55.85 / 1.88 | 1,171,603,456 B | 9.76→9.87 |
+| Enabled A | 82070 | 00:05:06 | 26.96 | 36.79 / 58.11 / 124.05 | 319/342 | 720 / 345 | 56.69 | 57.39 / 7.42 | 1,140,998,144 B | 9.80→12.92 |
+| Disabled B | 83104 | 00:05:49 | 26.89 | 36.77 / 58.13 / 126.37 | 330/351 | 720 / 355 | 55.09 | 57.97 / 4.16 | 1,155,170,304 B | 12.92→11.41 |
+| Enabled B | 83834 | 00:06:31 | 29.36 | 33.35 / 53.68 / 114.87 | 351/375 | 720 / 381 | 56.30 | 54.08 / 0.14 | 1,164,034,048 B | 11.41→7.21 |
+
+The input windows were 13.0520, 12.6840, 13.0519 and 12.7705 seconds.
+Each began at 33.5 CSS pixels and returned to zero after reaching
+12,043, 12,052.5, 12,050 and 12,078.5 CSS pixels respectively.
+The scaled-build preparation overlapped these observations.
+First complete-patch audits took 12.62, 12.12, 12.38 and 12.37 s.
+Their browser PIDs were 84490, 84820, 85217 and 85686 starting at
+00:07:13, 00:07:27, 00:07:40 and 00:07:54 MSK. All exits were 0
+and the guard peaks were 918,142,976 B, 935,428,096 B, 905,986,048 B
+and 936,837,120 B.
+
+### Validating scaled tiles
+
+Commit `666c03f9c` maps the destination through its actual
+axis-aligned transform before testing against the active device clip.
+The focused test compared the half-scale path to the original draw and
+observed one fully clipped tile skipped with pixel-exact output.
+Its test and guard exited 0 at 156,729,344 B peak guard RSS.
+
+The shared worker's `20261127-000306-0ad6ce68` attempt ran out of
+space retaining generated C on the data volume. Its guard exited 1
+at 7,743,340,544 B peak RSS. The preceding bundle remained installed.
+The first private validation attempt selected the manifest's FastC
+backend and failed the compressed C input configuration check.
+Its guard exited 1 at 281,542,656 B peak RSS. The retry explicitly
+selected the C backend and kept its signed app and sealed inputs on
+the mounted scratch volume.
+
+The private single-unit C `-prod` build sealed `666c03f9c`.
+Its executable SHA-256 was
+`aa3d969a3e5118e9364f8b04a84b21304c7b0315b062b4f4ef997b3aeef1b8da`
+and its Mach-O UUID was `6CE1D5CA-0862-33DB-872D-583A61B231BD`.
+Build, signature verification and headless startup passed.
+Build and startup guards exited 0 at 7,707,721,728 B and
+103,383,040 B peak RSS. The scaled fixture also passed ASan and
+UBSan at 132,661,248 B peak guard RSS.
+
+The first instrumented control logged 418 tab-directory ENOSPC
+errors. PID 95094 stopped before wheel input when the 3 GiB guard
+sampled 3,237,134,336 B RSS. The guard exited 125 and terminated its
+child with exit 137. The enabled diagnostic in PID 95281 at
+00:16:37 completed 720 inputs and the full patch audit. It logged
+1,197 tab-directory ENOSPC errors and its guard peaked at
+1,803,943,936 B. Browser, driver and guard exited 0. One-minute
+load was 5.58→3.42.
+
+The enabled trace counted 467 large-background crops and draws during
+input. Every draw intersected the device clip with the two-pixel
+margin. It counted 383 providers on one decoded address in the input
+window, with 21 providers and 26 crops before it and one each
+afterward. The translation-only build's disabled trace recorded 2,674
+crops and draws during input, including 2,203 outside the clip.
+These traces establish clipping activity on the live patch. Their
+startup failures and different builds limit timing comparisons.
+
+### Footprint on the scaled build and Brave
+
+Each ordinary run passed the full audit and recorded
+22 seconds to the scheduled content check, then 12 seconds
+of idle observations. Both new Brave windows were visible after
+the display became active. Their audits matched the same URL,
+1024×768 viewport, scale, fonts, 133 images and normalized digest.
+Brave used Chromium `158.0.8127.92` and the same installed executable
+and framework hashes as its earlier visible cohort. The Vox cache
+inventories matched for all seven retained responses above 100 KiB.
+All six browsers, drivers and guards exited 0. These launches
+logged zero tab-directory ENOSPC errors.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Culling disabled A | 96956 | 00:18:02 | 22.13 s | 557,813,624 B | 992,874,360 B | 52 | 889,094,144 B | 2.72→2.32 |
+| Culling enabled A | 97271 | 00:18:38 | 22.13 s | 558,960,456 B | 985,878,296 B | 53 | 894,025,728 B | 2.13→2.19 |
+| Brave A | 97710 | 00:19:14 | 22.05 s | 326,590,264 B | 721,313,544 B | 54 | 1,213,071,360 B | 2.18→2.49 |
+| Culling disabled B | 98327 | 00:19:50 | 22.12 s | 554,487,696 B | 990,334,864 B | 54 | 888,602,624 B | 2.37→2.38 |
+| Culling enabled B | 98870 | 00:20:26 | 22.13 s | 565,128,984 B | 998,117,144 B | 54 | 881,704,960 B | 2.38→2.40 |
+| Brave B | 109 | 00:21:02 | 22.02 s | 367,615,920 B | 856,530,864 B | 55 | 1,233,911,808 B | 2.40→4.04 |
+
+The enabled Vox median was 562,044,720 B and the fresh Brave median
+was 347,103,092 B. Vox remained 214,941,628 B above Brave. Culling
+raised settled footprint by 1,146,832 B and 10,641,288 B in the two
+Vox pairs. Its sampled peak moved in opposite directions.
+
+### Scaled culling and native wheel input
+
+All four ordinary wheel runs completed the patch audit and
+720 inputs. Browser, driver and guard exits were 0.
+
+| Mode | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / publications | Actual Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Culling disabled A | 1207 | 00:21:38 | 27.36 | 35.57 / 56.05 / 133.61 | 341/363 | 720 / 397 | 54.20 | 61.78 / 4.27 |
+| Culling enabled A | 2081 | 00:22:21 | 28.54 | 35.02 / 54.23 / 123.54 | 351/371 | 720 / 409 | 55.31 | 59.67 / 10.54 |
+| Culling disabled B | 2898 | 00:23:04 | 28.44 | 34.60 / 54.68 / 118.94 | 343/365 | 720 / 403 | 56.02 | 59.55 / 3.85 |
+| Culling enabled B | 3632 | 00:23:45 | 28.57 | 34.55 / 53.48 / 124.42 | 346/370 | 720 / 405 | 55.52 | 65.01 / 9.60 |
+
+| Mode | Input window | First / greatest / final CSS scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Culling disabled A | 13.2666 s | 33.5 / 12,047 / 1.5 | 1,131,610,112 B | 4.04→4.13 |
+| Culling enabled A | 13.0003 s | 33.5 / 12,047 / 3.5 | 1,147,682,816 B | 4.13→5.38 |
+| Culling disabled B | 12.8355 s | 33.5 / 12,048.5 / 0 | 1,189,068,800 B | 5.27→5.96 |
+| Culling enabled B | 12.9500 s | 33.5 / 12,046 / 0 | 1,163,198,464 B | 9.41→10.67 |
+
+Throughput rose by roughly 1.2 and 0.1 scroll-changing
+publications/s. Host load varied as the tab fix built. Four trials
+remained near 28 publications/s with more than 93% of intervals
+missing the 60 Hz budget.
+
+The three upstream reftests matched exactly in both modes. The
+reference driver and guard exits were 0 at 239,812,608 B and
+251,871,232 B peak RSS. All four bitmap pairs matched pixel for pixel
+between the two modes. The same three existing Brave reference
+mismatches produced a driver and guard exit 1 at 262,029,312 B.
+
+The first readiness control quit normally after two tab-directory
+ENOSPC errors in PID 4277 at 00:24:26 MSK. Its audit and 3 GiB guard
+exited 1 at 199,475,200 B peak RSS. PID 4326 with culling enabled
+started at 00:24:28, logged 298 ENOSPC errors and first passed the
+audit after 35.14 s. Its guard peaked at 3,135,455,232 B.
+The second pair completed at 12.16 s with culling disabled and
+12.64 s enabled. PIDs 5279 and 5726 started at 00:25:05 and
+00:25:19 MSK and their guard peaks were 907,821,056 B and
+898,826,240 B. Browser, driver and guard exits were 0 in the three
+complete observations. The tab-directory failures
+leave the load-time comparison unresolved.
+
+### Tab startup when temporary storage runs out
+
+`c95eed275` uses the configured existing absolute `TMPDIR` for
+macOS tab sessions and calls the existing process-tab quit path
+when session creation or joining fails. The closing flag blocks
+subsequent frames from retrying session initialization. It preserves
+the process boundary and the atomically reserved private directory.
+
+The session-directory tests passed under the C backend with and
+without preallocation at 362,545,152 B and 369,344,512 B peak guard
+RSS. The test verified a new isolated directory under the configured
+root with owner-only permissions. All five native process lifecycle
+checks passed at 26,017,792 B peak guard RSS.
+
+The managed attempt `20261127-002020-b82424fc` exhausted scratch
+space while V was writing generated C and exited 1 at
+7,717,158,912 B peak guard RSS. Completed test caches were retired
+after checking their response hashes, and the validation retry used
+the scratch volume for its entire build output.
+
+The signed private build sealed `c95eed275` in single-unit C
+`-prod` mode. Its executable SHA-256 was
+`fe09423fe5939abca51c93a1cc4db6835266bf75bc01202899136446608208dc`
+and UUID was `B28E988F-B55D-32C0-9928-9FDED077F627`. Build and
+headless startup guards exited 0 at 7,713,341,440 B and 245,760 B
+peak sampled RSS. The startup check completed between guard polls.
+
+A separate macOS probe failed only `mkdtemp` requests with the
+tab-session name. It injected one ENOSPC and the browser logged one
+tab-directory error. PID 11684 exited 0 after 0.77 s, at
+197,935,104 B peak guard RSS. The probe compile, driver and guards
+exited 0.
+
+A fresh normal launch in PID 11782 verified the private tab state
+under its configured `TMPDIR`. The full live audit passed at
+22.14 s with 133 decoded images. The settled footprint was
+544,411,440 B across 55 samples, and sampled peak footprint was
+971,804,464 B. Browser, driver and guard exited 0 at 863,649,792 B
+peak guard RSS. Host load was 5.21→3.92. This single normal launch
+verifies directory selection and page readiness. The earlier
+347,103,092 B Brave median remains well below the observed Vox
+footprint.
