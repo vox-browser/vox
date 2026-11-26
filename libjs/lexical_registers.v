@@ -100,7 +100,7 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 		}
 		.if_stmt {
 			if consequent := kind.consequent() { collect_lexical_register_candidates(consequent, mut candidates) }
-			if alternate := kind.alternate { collect_lexical_register_candidates(alternate, mut candidates) }
+			if alternate := kind.alternate() { collect_lexical_register_candidates(alternate, mut candidates) }
 		}
 		.while_stmt, .do_while, .for_stmt, .for_in_of {
 			if init := kind.for_init() {
@@ -109,7 +109,7 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 			if lhs := kind.for_in_of_lhs() {
 				if lhs is ForInOfLhsDeclaration { collect_lexical_register_candidates(lhs.statement, mut candidates) }
 			}
-			if body := kind.body { collect_lexical_register_candidates(body, mut candidates) }
+			if body := kind.body() { collect_lexical_register_candidates(body, mut candidates) }
 		}
 		.switch_stmt {
 			data := kind.switch_data() or { return }

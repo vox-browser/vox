@@ -41,7 +41,7 @@ fn test_conditional_tail_retains_right_associative_ast_and_operator_positions() 
 	parsed := parse_source('a ? b : c ? d : e;', .script)
 	assert !parsed.has_errors()
 	program := parsed.program.kind.program_data()?
-	root := program.scope.children[0].kind.expression?
+	root := program.scope.children[0].kind.expression()?
 	assert root.kind.tag == .conditional
 	assert root.range.start.offset == 2
 	first := root.kind.conditional_data()?

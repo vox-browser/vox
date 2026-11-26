@@ -5,8 +5,8 @@ fn test_secondary_expression_boundaries_preserve_prefix_and_for_in_parsing() {
 	assert !parsed.has_errors(), '${parsed.diagnostics}'
 	statements := parsed.program.kind.program_data()?.scope.children
 	assert statements.len == 4
-	assert statements[0].kind.expression?.kind.tag == .identifier_expr
-	update := statements[1].kind.expression?.kind
+	assert statements[0].kind.expression()?.kind.tag == .identifier_expr
+	update := statements[1].kind.expression()?.kind
 	assert update.tag == .update
 	assert update.prefixed
 	assert statements[3].kind.tag == .block

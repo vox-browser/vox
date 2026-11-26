@@ -144,7 +144,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	}
 	function.prepare_register_bindings(mut generator, exclusions)
 	if function.data.body.kind.tag == .class_field_initializer {
-		expression := function.data.body.kind.expression or { return error('Missing field initializer') }
+		expression := function.data.body.kind.expression() or { return error('Missing field initializer') }
 		mut value := Operand{}
 		if expression.kind.tag == .function_expr && generator.executable.parsed_source.function_table.get(expression.kind.function_id).name == none {
 			value = generator.temporary()

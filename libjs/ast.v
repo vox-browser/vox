@@ -224,7 +224,7 @@ mut:
 struct FunctionParameter {
 mut:
 	binding       FunctionParameterBinding
-	default_value ?Expression
+	default_value ?&Expression
 	is_rest       bool
 }
 
@@ -327,7 +327,7 @@ fn (mut ft FunctionTable) extract_reachable(data &JsFunctionData) FunctionTable 
 	// Walk parameters first (default values can contain functions).
 	for param in data.parameters {
 		if default_val := param.default_value {
-			ft.collect_from_expression(&default_val, mut subtable)
+			ft.collect_from_expression(default_val, mut subtable)
 		}
 		match param.binding {
 			BindingPatternBinding {
@@ -344,7 +344,7 @@ fn (mut ft FunctionTable) transfer(id FunctionId, mut result FunctionTable) {
 	if data := ft.try_take(id) {
 		for param in data.parameters {
 			if default_val := param.default_value {
-				ft.collect_from_expression(&default_val, mut result)
+				ft.collect_from_expression(default_val, mut result)
 			}
 			match param.binding {
 				BindingPatternBinding {
@@ -364,7 +364,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			ft.transfer(stmt.kind.function_id, mut result)
 		}
 		.expression_stmt {
-			if expr := stmt.kind.expression {
+			if expr := stmt.kind.expression() {
 				ft.collect_from_expression(expr, mut result)
 			}
 		}
@@ -383,29 +383,29 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.if_stmt {
-			if test := stmt.kind.expression {
+			if test := stmt.kind.expression() {
 				ft.collect_from_expression(test, mut result)
 			}
 			if consequent := stmt.kind.consequent() {
 				ft.collect_from_statement(consequent, mut result)
 			}
-			if alternate := stmt.kind.alternate {
+			if alternate := stmt.kind.alternate() {
 				ft.collect_from_statement(alternate, mut result)
 			}
 		}
 		.while_stmt {
-			if test := stmt.kind.expression {
+			if test := stmt.kind.expression() {
 				ft.collect_from_expression(test, mut result)
 			}
-			if body := stmt.kind.body {
+			if body := stmt.kind.body() {
 				ft.collect_from_statement(body, mut result)
 			}
 		}
 		.do_while {
-			if body := stmt.kind.body {
+			if body := stmt.kind.body() {
 				ft.collect_from_statement(body, mut result)
 			}
-			if test := stmt.kind.expression {
+			if test := stmt.kind.expression() {
 				ft.collect_from_expression(test, mut result)
 			}
 		}
@@ -420,13 +420,13 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 					}
 				}
 			}
-			if test := stmt.kind.expression {
+			if test := stmt.kind.expression() {
 				ft.collect_from_expression(test, mut result)
 			}
-			if update := stmt.kind.update {
+			if update := stmt.kind.update() {
 				ft.collect_from_expression(update, mut result)
 			}
-			if body := stmt.kind.body {
+			if body := stmt.kind.body() {
 				ft.collect_from_statement(body, mut result)
 			}
 		}
@@ -444,10 +444,10 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 					}
 				}
 			}
-			if rhs := stmt.kind.expression {
+			if rhs := stmt.kind.expression() {
 				ft.collect_from_expression(rhs, mut result)
 			}
-			if body := stmt.kind.body {
+			if body := stmt.kind.body() {
 				ft.collect_from_statement(body, mut result)
 			}
 		}
@@ -465,10 +465,10 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.with_stmt {
-			if obj := stmt.kind.expression {
+			if obj := stmt.kind.expression() {
 				ft.collect_from_expression(obj, mut result)
 			}
-			if body := stmt.kind.body {
+			if body := stmt.kind.body() {
 				ft.collect_from_statement(body, mut result)
 			}
 		}
@@ -510,7 +510,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			for decl in stmt.kind.declarations() {
 				ft.collect_from_target(&decl.target, mut result)
 				if init := decl.init {
-					ft.collect_from_expression(&init, mut result)
+					ft.collect_from_expression(init, mut result)
 				}
 			}
 		}
@@ -527,7 +527,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.class_field_initializer {
-			if expr := stmt.kind.expression {
+			if expr := stmt.kind.expression() {
 				ft.collect_from_expression(expr, mut result)
 			}
 		}
@@ -714,7 +714,7 @@ fn (mut ft FunctionTable) collect_from_pattern(pattern &BindingPattern, mut resu
 	for entry in pattern.entries {
 		if entry.has_name_expression {
 			if name_expr := entry.name.expression {
-				ft.collect_from_expression(&name_expr, mut result)
+				ft.collect_from_expression(name_expr, mut result)
 			}
 		}
 		if entry.alias.kind == .identifier_kind {
@@ -725,11 +725,11 @@ fn (mut ft FunctionTable) collect_from_pattern(pattern &BindingPattern, mut resu
 			}
 		} else if entry.alias.kind == .member_expression_kind {
 			if expr := entry.alias.expression {
-				ft.collect_from_expression(&expr, mut result)
+				ft.collect_from_expression(expr, mut result)
 			}
 		}
 		if init := entry.initializer {
-			ft.collect_from_expression(&init, mut result)
+			ft.collect_from_expression(init, mut result)
 		}
 	}
 }
@@ -837,7 +837,7 @@ struct BindingEntry {
 mut:
 	name                BindingEntryName
 	alias               BindingEntryAlias
-	initializer         ?Expression
+	initializer         ?&Expression
 	has_initializer     bool
 	has_name_expression bool
 	is_rest             bool
@@ -853,7 +853,7 @@ struct BindingEntryName {
 mut:
 	kind       BindingEntryNameKind
 	identifier ?&Identifier
-	expression ?Expression
+	expression ?&Expression
 }
 
 enum BindingEntryAliasKind {
@@ -868,7 +868,7 @@ mut:
 	kind            BindingEntryAliasKind
 	identifier      ?&Identifier
 	binding_pattern ?BindingPattern
-	expression      ?Expression
+	expression      ?&Expression
 }
 
 // =============================================================================
@@ -879,7 +879,7 @@ struct VariableDeclarator {
 mut:
 	range  SourceRange
 	target VariableDeclaratorTarget
-	init   ?Expression
+	init   ?&Expression
 }
 
 type VariableDeclaratorTarget = IdentifierVarTarget | BindingPatternVarTarget
@@ -1488,11 +1488,11 @@ struct StatementKind {
 mut:
 	tag StmtKindTag
 	// Condition, expression statement, return/throw value, or loop source.
-	expression ?&Expression
+	expression_ &Expression = unsafe { nil }
 	// Loop body, labelled item, or the consequent of an if statement.
-	body ?&Statement
-	alternate ?&Statement
-	update ?&Expression
+	body_ &Statement = unsafe { nil }
+	alternate_ &Statement = unsafe { nil }
+	update_ &Expression = unsafe { nil }
 	// Labels are shared by labelled statements and break/continue.
 	label &Utf16String = unsafe { nil }
 	// Data whose shape depends on the statement's tag.
@@ -1598,20 +1598,40 @@ fn (kind &StatementKind) declarations() []VariableDeclarator {
 	return []VariableDeclarator{}
 }
 
+fn (kind &StatementKind) expression() ?&Expression {
+	if kind.expression_ == unsafe { nil } { return none }
+	return kind.expression_
+}
+
+fn (kind &StatementKind) body() ?&Statement {
+	if kind.body_ == unsafe { nil } { return none }
+	return kind.body_
+}
+
+fn (kind &StatementKind) alternate() ?&Statement {
+	if kind.alternate_ == unsafe { nil } { return none }
+	return kind.alternate_
+}
+
+fn (kind &StatementKind) update() ?&Expression {
+	if kind.update_ == unsafe { nil } { return none }
+	return kind.update_
+}
+
 fn (kind &StatementKind) consequent() ?&Statement {
-	return kind.body
+	return kind.body()
 }
 
 fn (kind &StatementKind) labelled_item() ?&Statement {
-	return kind.body
+	return kind.body()
 }
 
 fn (kind &StatementKind) return_arg() ?&Expression {
-	return kind.expression
+	return kind.expression()
 }
 
 fn (kind &StatementKind) throw_expr() ?&Expression {
-	return kind.expression
+	return kind.expression()
 }
 
 fn (kind &StatementKind) target_label() ?&Utf16String {

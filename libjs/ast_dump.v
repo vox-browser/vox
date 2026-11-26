@@ -364,7 +364,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.expression_stmt {
 			dump_node(state, 'ExpressionStatement', statement.range)
-			if expr := statement.kind.expression {
+			if expr := statement.kind.expression() {
 				dump_expression(expr, child_state(state, true))
 			}
 		}
@@ -407,32 +407,32 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.if_stmt {
 			dump_node(state, 'IfStatement', statement.range)
-			has_alternate := statement.kind.alternate != none
-			if test := statement.kind.expression {
+			has_alternate := statement.kind.alternate() != none
+			if test := statement.kind.expression() {
 				dump_labeled_expression('test', test, false, state)
 			}
 			if consequent := statement.kind.consequent() {
 				dump_labeled_statement('consequent', consequent, !has_alternate, state)
 			}
-			if alt := statement.kind.alternate {
+			if alt := statement.kind.alternate() {
 				dump_labeled_statement('alternate', alt, true, state)
 			}
 		}
 		.while_stmt {
 			dump_node(state, 'WhileStatement', statement.range)
-			if test := statement.kind.expression {
+			if test := statement.kind.expression() {
 				dump_labeled_expression('test', test, false, state)
 			}
-			if body := statement.kind.body {
+			if body := statement.kind.body() {
 				dump_labeled_statement('body', body, true, state)
 			}
 		}
 		.do_while {
 			dump_node(state, 'DoWhileStatement', statement.range)
-			if body := statement.kind.body {
+			if body := statement.kind.body() {
 				dump_labeled_statement('body', body, false, state)
 			}
-			if test := statement.kind.expression {
+			if test := statement.kind.expression() {
 				dump_labeled_expression('test', test, true, state)
 			}
 		}
@@ -450,13 +450,13 @@ fn dump_statement(statement &Statement, state DumpState) {
 					}
 				}
 			}
-			if test := statement.kind.expression {
+			if test := statement.kind.expression() {
 				dump_labeled_expression('test', test, false, state)
 			}
-			if update := statement.kind.update {
+			if update := statement.kind.update() {
 				dump_labeled_expression('update', update, false, state)
 			}
-			if body := statement.kind.body {
+			if body := statement.kind.body() {
 				dump_labeled_statement('body', body, true, state)
 			}
 		}
@@ -473,10 +473,10 @@ fn dump_statement(statement &Statement, state DumpState) {
 				print_node(lhs_state, color_label(state, 'lhs'))
 				dump_for_in_of_lhs(lhs, child_state(lhs_state, true))
 			}
-			if rhs_expr := statement.kind.expression {
+			if rhs_expr := statement.kind.expression() {
 				dump_labeled_expression('rhs', rhs_expr, false, state)
 			}
-			if body := statement.kind.body {
+			if body := statement.kind.body() {
 				dump_labeled_statement('body', body, true, state)
 			}
 		}
@@ -491,10 +491,10 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.with_stmt {
 			dump_node(state, 'WithStatement', statement.range)
-			if obj := statement.kind.expression {
+			if obj := statement.kind.expression() {
 				dump_labeled_expression('object', obj, false, state)
 			}
-			if body := statement.kind.body {
+			if body := statement.kind.body() {
 				dump_labeled_statement('body', body, true, state)
 			}
 		}
@@ -622,7 +622,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 					// For `export default <expression>`, the C++ AST stores the
 					// expression directly without an ExpressionStatement wrapper.
 					if export_stmt.kind.tag == .expression_stmt {
-						if expr := export_stmt.kind.expression {
+						if expr := export_stmt.kind.expression() {
 							dump_expression(expr, inner_state)
 						}
 					} else {
@@ -1028,7 +1028,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 			}
 			if dv := param.default_value {
 				print_node(child_state(parameter_state, true), color_label(state, 'default'))
-				dump_expression(&dv, child_state(child_state(parameter_state, true), true))
+				dump_expression(dv, child_state(child_state(parameter_state, true), true))
 			}
 		}
 	}
@@ -1133,7 +1133,7 @@ fn dump_binding_pattern(pattern &BindingPattern, state DumpState, root_state Dum
 				if expr := entry.name.expression {
 					print_node(child_state(entry_state, !has_alias && !has_initializer), color_label(root_state,
 						'name (computed)'))
-					dump_expression(&expr, child_state(child_state(entry_state, !has_alias
+					dump_expression(expr, child_state(child_state(entry_state, !has_alias
 						&& !has_initializer), true))
 				}
 			}
@@ -1157,7 +1157,7 @@ fn dump_binding_pattern(pattern &BindingPattern, state DumpState, root_state Dum
 				if expr := entry.alias.expression {
 					print_node(child_state(entry_state, !has_initializer), color_label(root_state,
 						'alias'))
-					dump_expression(&expr, child_state(child_state(entry_state, !has_initializer),
+					dump_expression(expr, child_state(child_state(entry_state, !has_initializer),
 						true))
 				}
 			}
@@ -1165,7 +1165,7 @@ fn dump_binding_pattern(pattern &BindingPattern, state DumpState, root_state Dum
 		if has_initializer {
 			if init_val := entry.initializer {
 				print_node(child_state(entry_state, true), color_label(root_state, 'initializer'))
-				dump_expression(&init_val, child_state(child_state(entry_state, true), true))
+				dump_expression(init_val, child_state(child_state(entry_state, true), true))
 			}
 		}
 	}
@@ -1192,7 +1192,7 @@ fn dump_variable_declarator(declaration &VariableDeclarator, state DumpState, ro
 	}
 
 	if init_val := declaration.init {
-		dump_expression(&init_val, child_state(state, true))
+		dump_expression(init_val, child_state(state, true))
 	}
 }
 

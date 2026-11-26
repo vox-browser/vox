@@ -1914,7 +1914,7 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 		expression := p.parse_expression(precedence_assignment, .right, forbidden)
 		return_statement := Statement.new(p.range_from(start), StatementKind{
 			tag:        .return_stmt
-			expression: &expression
+			expression_: &expression
 		})
 		scope := ScopeData.shared_with_children([return_statement])
 		p.scope_collector.set_scope_node(scope)

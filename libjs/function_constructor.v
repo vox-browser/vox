@@ -37,7 +37,7 @@ fn parse_dynamic_function(mut vm VM, source string) !(&Script, FunctionId) {
 		return vm.throw_error(.syntax_error, 'Invalid dynamic function source')
 	}
 	statement := program.scope.children[0]
-	expression := statement.kind.expression or { return vm.throw_error(.syntax_error, 'Invalid dynamic function source') }
+	expression := statement.kind.expression() or { return vm.throw_error(.syntax_error, 'Invalid dynamic function source') }
 	if expression.kind.tag != .function_expr {
 		return vm.throw_error(.syntax_error, 'Invalid dynamic function source')
 	}

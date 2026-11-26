@@ -149,7 +149,7 @@ fn (mut p Parser) parse_expression_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .expression_stmt
-		expression: &expression
+		expression_: &expression
 	})
 }
 
@@ -178,7 +178,7 @@ fn (mut p Parser) parse_return_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .return_stmt
-		expression: &argument
+		expression_: &argument
 	})
 }
 
@@ -195,7 +195,7 @@ fn (mut p Parser) parse_throw_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .throw_stmt
-		expression: &argument
+		expression_: &argument
 	})
 }
 
@@ -311,9 +311,9 @@ fn (mut p Parser) parse_if_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:        .if_stmt
-		expression:       &predicate
-		body: &consequent
-		alternate:  alternate
+		expression_: &predicate
+		body_: &consequent
+		alternate_: alternate or { unsafe { nil } }
 	})
 }
 
@@ -354,8 +354,8 @@ fn (mut p Parser) parse_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .while_stmt
-		expression: &test
-		body: &body
+		expression_: &test
+		body_: &body
 	})
 }
 
@@ -375,8 +375,8 @@ fn (mut p Parser) parse_do_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .do_while
-		expression: &test
-		body: &body
+		expression_: &test
+		body_: &body
 	})
 }
 
@@ -457,8 +457,8 @@ fn (mut p Parser) parse_for_statement() Statement {
 			tag:            .for_in_of
 			for_in_of_kind: .for_in
 			payload: &StatementForInOfLhs{value: lhs}
-			expression:            &rhs
-			body:           &body
+			expression_: &rhs
+			body_: &body
 		})
 		return p.close_for_loop_scope(start, result)
 	}
@@ -517,8 +517,8 @@ fn (mut p Parser) parse_for_statement() Statement {
 				tag:            .for_in_of
 				for_in_of_kind: for_of_kind
 				payload: &StatementForInOfLhs{value: lhs}
-				expression:            &rhs
-				body:           &body
+				expression_: &rhs
+				body_: &body
 			})
 			return p.close_for_loop_scope(start, result)
 		}
@@ -591,9 +591,9 @@ fn (mut p Parser) parse_standard_for_loop(start Position, init ?ForInit) Stateme
 	return p.statement(start, StatementKind{
 		tag:      .for_stmt
 		payload: if init_data := init { StatementPayload(&StatementForInit{value: init_data}) } else { none }
-		expression:     test
-		update:   update
-		body:     &body
+		expression_: test or { unsafe { nil } }
+		update_: update or { unsafe { nil } }
+		body_: &body
 	})
 }
 
@@ -609,8 +609,8 @@ fn (mut p Parser) parse_with_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:    .with_stmt
-		expression: &object
-		body:   &body
+		expression_: &object
+		body_: &body
 	})
 }
 
@@ -904,7 +904,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 	return p.statement(start, StatementKind{
 		tag:           .labelled
 		label:         ast_text(label)
-		body: &body
+		body_: &body
 	})
 }
 

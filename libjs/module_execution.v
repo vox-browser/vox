@@ -87,7 +87,7 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 		if statement.kind.tag == .export_stmt {
 			child := default_expression or { return error('Missing default export expression') }
 			generator.range = child.range
-			expression := child.kind.expression or { return error('Missing default expression') }
+			expression := child.kind.expression() or { return error('Missing default expression') }
 			value := if expression.kind.tag == .function_expr && module_record.parsed.function_table.get(expression.kind.function_id).name == none {
 				dst := generator.temporary()
 				generator.emit(Instruction{op:.new_function_with_name,dst:dst,identifier:expression.kind.function_id.id,lhs:generator.constant(Value.from_string(vm.create_string_from_str('default')))})

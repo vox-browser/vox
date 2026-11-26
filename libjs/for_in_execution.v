@@ -26,11 +26,11 @@ fn (mut generator BytecodeGenerator) for_in_statement(mut vm VM, statement &Stat
 			generator.lexical_declarations([*declaration], false)!
 		} else if lexical {
 		} else if initializer := declaration.kind.declarations()[0].init {
-			value := generator.expression(mut vm, &initializer)!
+			value := generator.expression(mut vm, initializer)!
 			generator.initialize_declaration_target(mut vm, declaration.kind.declarations()[0].target, value, false)!
 		}
 	}
-	value := generator.expression(mut vm, kind.expression or { return error('Missing for-in value') })!
+	value := generator.expression(mut vm, kind.expression() or { return error('Missing for-in value') })!
 	if scoped {
 		generator.scope_depth--
 		generator.emit(Instruction{ op: .leave_scope })
@@ -57,7 +57,7 @@ fn (mut generator BytecodeGenerator) for_in_statement(mut vm VM, statement &Stat
 		generator.assignment_pattern(mut vm, lhs.pattern, key)!
 	}
 	generator.loops << BytecodeLoop{ scope_depth: base_depth }
-	generator.statement(mut vm, kind.body or { return error('Missing for-in body') })!
+	generator.statement(mut vm, kind.body() or { return error('Missing for-in body') })!
 	loop := generator.loops.pop()
 	if scoped {
 		generator.scope_depth--

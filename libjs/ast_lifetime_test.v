@@ -84,3 +84,15 @@ fn test_delayed_function_keeps_statement_and_expression_payloads() {
 	assert call(mut vm, function, js_undefined(), [Value.from_bool(true)])!.number == 26
 	assert call(mut vm, function, js_undefined(), [Value.from_bool(false)])!.as_string().str() == 'retained'
 }
+
+fn test_delayed_function_keeps_parameter_and_binding_initializers() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function make(){return function(call=()=>40){var value=call();let [extra=2]=[];return value+extra}};make()',
+		vm.realm(), 'retained-initializers.js', unsafe { nil })!
+	function := vm.run(mut script)!
+	for _ in 0 .. 16 {
+		assert !parse_source('function noise(a=1){var local=3;return a+local}', .script).has_errors()
+	}
+	assert call(mut vm, function, js_undefined(), [])!.number == 42
+}

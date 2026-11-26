@@ -226,7 +226,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			})
 		}
 
-		mut init := ?Expression(none)
+		mut init := ?&Expression(none)
 		if p.match_token(.equals) {
 			p.consume()
 			any_init = true
@@ -235,7 +235,8 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			} else {
 				ForbiddenTokens{}
 			}
-			init = p.parse_expression(precedence_assignment, .right, forbidden)
+			mut expression := p.parse_expression(precedence_assignment, .right, forbidden)
+			init = &expression
 		}
 
 		declarators << VariableDeclarator{
@@ -297,13 +298,15 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 		p.scope_collector.add_lexical_declaration(binding_name, declaration_line, declaration_column)
 		p.scope_collector.register_identifier_key(id, binding_name.key, none)
 
-		mut init := ?Expression(none)
+		mut init := ?&Expression(none)
 		if p.match_token(.equals) {
 			p.consume()
 			if is_for_loop {
-				init = p.parse_expression(precedence_assignment, .right, forbidden_in)
+				mut expression := p.parse_expression(precedence_assignment, .right, forbidden_in)
+				init = &expression
 			} else {
-				init = p.parse_assignment_expression()
+				mut expression := p.parse_assignment_expression()
+				init = &expression
 			}
 		} else if !is_for_loop {
 			p.consume_token(.equals)
@@ -697,7 +700,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 		})
 		mut return_stmt := p.statement(start, StatementKind{
 			tag:        .return_stmt
-			expression: &super_call
+			expression_: &super_call
 		})
 		body := p.statement(start, StatementKind{
 			tag:   .block
@@ -1166,7 +1169,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 		}
 
-		mut default_value := ?Expression(none)
+		mut default_value := ?&Expression(none)
 		if !rest && p.match_token(.equals) {
 			p.consume()
 			has_seen_default = true
@@ -1174,7 +1177,8 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			p.flags.in_function_context = true
 			// Parameter initializers always use the +In grammar, including when
 			// the function itself occurs in a for-loop initializer.
-			default_value = p.parse_assignment_expression()
+			mut expression := p.parse_assignment_expression()
+			default_value = &expression
 			p.flags.in_function_context = saved_in_function
 		}
 
@@ -1258,11 +1262,11 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 
 		if is_object {
 			if p.allow_member_expressions && is_rest {
-				expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+				mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 				if is_member_expression(expression) {
 					entry_alias = BindingEntryAlias{
 						kind:       .member_expression_kind
-						expression: expression
+						expression: &expression
 					}
 				} else if is_identifier_expression(expression) {
 					mut id := expression_into_identifier(expression)
@@ -1328,10 +1332,10 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 					}
 				} else if p.match_token(.bracket_open) {
 					p.consume()
-					expression := p.parse_expression_any()
+					mut expression := p.parse_expression_any()
 					entry_name = BindingEntryName{
 						kind:       .expression_kind
-						expression: expression
+						expression: &expression
 					}
 					p.consume_token(.bracket_close)
 				} else {
@@ -1343,7 +1347,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 					p.consume()
 					if p.allow_member_expressions {
 						expression_start := p.position()
-						expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+						mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 						if is_parenthesized_object_or_array_expression(expression, expression_start) {
 							p.syntax_error('Invalid destructuring assignment target')
 							break
@@ -1358,7 +1362,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 						} else if is_member_expression(expression) {
 							entry_alias = BindingEntryAlias{
 								kind:       .member_expression_kind
-								expression: expression
+								expression: &expression
 							}
 						} else if is_identifier_expression(expression) {
 							entry_alias = BindingEntryAlias{
@@ -1413,7 +1417,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			}
 		} else if p.allow_member_expressions {
 			expression_start := p.position()
-			expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+			mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 			if is_parenthesized_object_or_array_expression(expression, expression_start) {
 				p.syntax_error('Invalid destructuring assignment target')
 				break
@@ -1427,7 +1431,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			} else if is_member_expression(expression) {
 				entry_alias = BindingEntryAlias{
 					kind:       .member_expression_kind
-					expression: expression
+					expression: &expression
 				}
 			} else if is_identifier_expression(expression) {
 				mut id := expression_into_identifier(expression)
@@ -1467,14 +1471,15 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			break
 		}
 
-		mut initializer := ?Expression(none)
+		mut initializer := ?&Expression(none)
 		mut has_initializer := false
 		if p.match_token(.equals) {
 			if is_rest {
 				p.syntax_error('Unexpected initializer after rest element')
 			}
 			p.consume()
-			initializer = p.parse_assignment_expression()
+			mut default_expression := p.parse_assignment_expression()
+			initializer = &default_expression
 			has_initializer = true
 		}
 
@@ -1719,7 +1724,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 				expression_range := expression.range
 				mut expr_stmt := Statement.new(expression_range, StatementKind{
 					tag:        .expression_stmt
-					expression: &expression
+					expression_: &expression
 				})
 				export_statement = &expr_stmt
 			}
@@ -1738,7 +1743,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			expression_range := expression.range
 			mut expr_stmt := Statement.new(expression_range, StatementKind{
 				tag:        .expression_stmt
-				expression: &expression
+				expression_: &expression
 			})
 			export_statement = &expr_stmt
 		} else {

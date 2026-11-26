@@ -53,7 +53,7 @@ fn (mut generator BytecodeGenerator) for_of_statement(mut vm VM, statement &Stat
 			generator.lexical_declarations([*declaration], false)!
 		}
 	}
-	value := generator.expression(mut vm, kind.expression or { return error('Missing for-of value') })!
+	value := generator.expression(mut vm, kind.expression() or { return error('Missing for-of value') })!
 	if scoped {
 		generator.scope_depth--
 		generator.emit(Instruction{ op: .leave_scope })
@@ -80,7 +80,7 @@ fn (mut generator BytecodeGenerator) for_of_statement(mut vm VM, statement &Stat
 	} else if lhs is ForInOfLhsPattern {
 		generator.assignment_pattern(mut vm, lhs.pattern, item)!
 	}
-	generator.statement(mut vm, kind.body or { return error('Missing for-of body') })!
+	generator.statement(mut vm, kind.body() or { return error('Missing for-of body') })!
 	loop := generator.loops.pop()
 	if scoped {
 		generator.scope_depth--

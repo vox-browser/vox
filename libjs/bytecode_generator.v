@@ -795,8 +795,8 @@ fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 			}
 		}
 	} else if kind.tag in [.if_stmt, .while_stmt, .do_while, .for_stmt, .for_in_of, .with_stmt] {
-		if body := kind.body { generator.collect_vars(body)! }
-		if alternate := kind.alternate { generator.collect_vars(alternate)! }
+		if body := kind.body() { generator.collect_vars(body)! }
+		if alternate := kind.alternate() { generator.collect_vars(alternate)! }
 		if init := kind.for_init() {
 			if init is ForInitDeclaration { generator.collect_vars(init.statement)! }
 		}
@@ -901,12 +901,12 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		.try_stmt { generator.try_catch_statement(mut vm,statement)! }
 		.labelled { generator.labelled_statement(mut vm, statement)! }
 		.with_stmt {
-			object := generator.immediate_value(mut vm, kind.expression or { return error('Missing with object') })!
+			object := generator.immediate_value(mut vm, kind.expression() or { return error('Missing with object') })!
 			generator.emit(Instruction{op: .enter_object_scope, lhs: object})
 			generator.scope_depth++
 			generator.with_depth++
 			generator.clear_completion()
-			generator.statement(mut vm, kind.body or { return error('Missing with body') })!
+			generator.statement(mut vm, kind.body() or { return error('Missing with body') })!
 			generator.with_depth--
 			generator.scope_depth--
 			generator.emit(Instruction{op: .leave_scope})
@@ -926,7 +926,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		}
 		.empty, .debugger_stmt {}
 		.expression_stmt {
-			value := generator.expression(mut vm, kind.expression or {
+			value := generator.expression(mut vm, kind.expression() or {
 				return error('Missing expression')
 			})!
 			// A function's completion value is unobservable; its End names
@@ -974,25 +974,25 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 					name := declaration.target.identifier.name
 					target := generator.prepare_identifier_assignment(name)
 					init := declaration.init or { return error('Missing var initializer') }
-					value := generator.immediate_value(mut vm, &init)!
+					value := generator.immediate_value(mut vm, init)!
 					generator.store_assignment_target(mut vm, target, value)!
 					continue
 				}
                 value := if init := declaration.init {
-                    if declaration.target is IdentifierVarTarget { generator.immediate_value(mut vm, &init)! } else { generator.expression(mut vm, &init)! }
+                    if declaration.target is IdentifierVarTarget { generator.immediate_value(mut vm, init)! } else { generator.expression(mut vm, init)! }
                 } else { generator.constant(js_undefined()) }
                 generator.initialize_declaration_target(mut vm,declaration.target,value,kind.decl_kind!=.var_kind)!
             }
         }
 		.if_stmt {
 			generator.clear_completion()
-			test := generator.immediate_value(mut vm, kind.expression or { return error('Missing if test') })!
+			test := generator.immediate_value(mut vm, kind.expression() or { return error('Missing if test') })!
 			alternate := generator.emit(Instruction{ op: .jump_if_false, lhs: test })
 			generator.statement(mut vm,
 				kind.consequent() or { return error('Missing if consequent') })!
 			end := generator.emit(Instruction{ op: .jump })
 			generator.patch(alternate)
-			if other := kind.alternate { generator.statement(mut vm, other)! }
+			if other := kind.alternate() { generator.statement(mut vm, other)! }
 			generator.patch(end)
 		}
 		.while_stmt, .do_while, .for_stmt {
@@ -1028,7 +1028,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			start := u32(generator.executable.instructions.len)
 			mut exit_jump := ?u32(none)
 			if kind.tag != .do_while {
-				if test := kind.expression {
+				if test := kind.expression() {
 					value := generator.immediate_value(mut vm, test)!
 					exit_jump = generator.emit(Instruction{ op: .jump_if_false, lhs: value })
 				}
@@ -1036,12 +1036,12 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			generator.loops << BytecodeLoop{
 				scope_depth: generator.scope_depth
 			}
-			generator.statement(mut vm, kind.body or { return error('Missing loop body') })!
+			generator.statement(mut vm, kind.body() or { return error('Missing loop body') })!
 			continue_target := u32(generator.executable.instructions.len)
 			generator.copy_for_iteration_bindings(per_iteration)
-			if update := kind.update { generator.expression(mut vm, update)! }
+			if update := kind.update() { generator.expression(mut vm, update)! }
 			if kind.tag == .do_while {
-				value := generator.immediate_value(mut vm, kind.expression or {
+				value := generator.immediate_value(mut vm, kind.expression() or {
 					return error('Missing do-while test')
 				})!
 				generator.emit(Instruction{ op: .jump_if_true, lhs: value, target: start })

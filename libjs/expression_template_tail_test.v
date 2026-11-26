@@ -5,7 +5,7 @@ fn test_ordinary_expression_tails_preserve_call_member_and_binary_precedence() {
 	parsed := parse_source('f(a).b[c] + g(d) * 2;', .script)
 	assert !parsed.has_errors()
 	statement := parsed.program.kind.program_data()?.scope.children[0]
-	expression := statement.kind.expression?
+	expression := statement.kind.expression()?
 	assert expression.kind.tag == .binary && expression.kind.binary_op == .addition
 	left := expression.kind.lhs()?
 	assert left.kind.tag == .member && left.kind.computed
@@ -19,7 +19,7 @@ fn test_ordinary_expression_tails_preserve_call_member_and_binary_precedence() {
 fn test_tagged_template_tails_retain_nested_tags_and_substitutions() {
 	parsed := parse_source('tag`first\${value}last``second`.member;', .script)
 	assert !parsed.has_errors()
-	expression := parsed.program.kind.program_data()?.scope.children[0].kind.expression?
+	expression := parsed.program.kind.program_data()?.scope.children[0].kind.expression()?
 	assert expression.kind.tag == .member
 	outer := expression.kind.object()?
 	assert outer.kind.tag == .tagged_template_literal

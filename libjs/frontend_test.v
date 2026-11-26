@@ -123,7 +123,7 @@ fn test_parse_numeric_literal() {
 	stmt := children[0]
 	assert stmt.kind.tag == .expression_stmt
 
-	expr := stmt.kind.expression or { panic('no expression') }
+	expr := stmt.kind.expression() or { panic('no expression') }
 	assert expr.kind.tag == .numeric_literal
 	assert expr.kind.numeric_value == 42.0
 }
@@ -145,7 +145,7 @@ fn test_parse_decimal_integers_and_other_numeric_spellings() {
 	} {
 		parsed := parse_source(spelling, .script)
 		assert !parsed.has_errors(), spelling
-		expression := parsed.program.kind.program_data()?.scope.children[0].kind.expression?
+		expression := parsed.program.kind.program_data()?.scope.children[0].kind.expression()?
 		assert expression.kind.tag == .numeric_literal
 		assert expression.kind.numeric_value == expected, spelling
 	}
@@ -163,7 +163,7 @@ fn test_parse_string_literal() {
 	} {
 		parsed := parse_source(spelling, .script)
 		assert !parsed.has_errors(), spelling
-		expr := parsed.program.kind.program_data()?.scope.children[0].kind.expression?
+		expr := parsed.program.kind.program_data()?.scope.children[0].kind.expression()?
 		assert expr.kind.tag == .string_literal
 		assert expr.kind.literal_string().str() == expected, spelling
 	}
@@ -176,7 +176,7 @@ fn test_parse_boolean_true() {
 	children := pd.scope.children
 	assert children.len == 1
 
-	expr := children[0].kind.expression or { panic('') }
+	expr := children[0].kind.expression() or { panic('') }
 	assert expr.kind.tag == .boolean_literal
 	assert expr.kind.bool_value == true
 }
@@ -188,7 +188,7 @@ fn test_parse_boolean_false() {
 	children := pd.scope.children
 	assert children.len == 1
 
-	expr := children[0].kind.expression or { panic('') }
+	expr := children[0].kind.expression() or { panic('') }
 	assert expr.kind.tag == .boolean_literal
 	assert expr.kind.bool_value == false
 }
@@ -200,7 +200,7 @@ fn test_parse_null_literal() {
 	children := pd.scope.children
 	assert children.len == 1
 
-	expr := children[0].kind.expression or { panic('') }
+	expr := children[0].kind.expression() or { panic('') }
 	assert expr.kind.tag == .null_literal
 }
 
@@ -232,7 +232,7 @@ fn test_parse_binary_expression_precedence() {
 	children := pd.scope.children
 	assert children.len == 1
 
-	expr := children[0].kind.expression or { panic('') }
+	expr := children[0].kind.expression() or { panic('') }
 	assert expr.kind.tag == .binary
 
 	// lhs is 1 (numeric)
@@ -318,7 +318,7 @@ fn test_parse_if_else() {
 	assert stmt.kind.tag == .if_stmt
 
 	// test expression
-	test_expr := stmt.kind.expression or { panic('no test') }
+	test_expr := stmt.kind.expression() or { panic('no test') }
 	assert test_expr.kind.tag == .boolean_literal
 
 	// consequent
@@ -326,7 +326,7 @@ fn test_parse_if_else() {
 	assert consequent.kind.tag == .block
 
 	// alternate
-	alternate := stmt.kind.alternate or { panic('no alternate') }
+	alternate := stmt.kind.alternate() or { panic('no alternate') }
 	assert alternate.kind.tag == .block
 }
 

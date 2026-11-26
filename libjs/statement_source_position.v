@@ -58,7 +58,7 @@ fn find_statement_source_position(statement &Statement, point Position, mut matc
 	if source_position_precedes(point, statement.range.start)
 		|| !source_position_precedes(point, statement.range.end_) { return }
 	if statement.kind.tag in [.expression_stmt, .class_field_initializer] {
-		if expression := statement.kind.expression {
+		if expression := statement.kind.expression() {
 			if range := assignment_target_range_at(expression, point) {
 				if !match_.found || range.end_.offset - range.start.offset
 					< match_.range.end_.offset - match_.range.start.offset {
@@ -74,8 +74,8 @@ fn find_statement_source_position(statement &Statement, point Position, mut matc
 	if program := statement.kind.program_data() {
 		for child in program.scope.children { find_statement_source_position(&child, point, mut match_) }
 	}
-	if child := statement.kind.body { find_statement_source_position(child, point, mut match_) }
-	if child := statement.kind.alternate { find_statement_source_position(child, point, mut match_) }
+	if child := statement.kind.body() { find_statement_source_position(child, point, mut match_) }
+	if child := statement.kind.alternate() { find_statement_source_position(child, point, mut match_) }
 	if data := statement.kind.try_data() {
 		find_statement_source_position(&data.block, point, mut match_)
 		if handler := data.handler { find_statement_source_position(&handler.body, point, mut match_) }

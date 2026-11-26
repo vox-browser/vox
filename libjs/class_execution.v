@@ -59,7 +59,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 				generator.executable.class_field_initializers << &JsFunctionData{
 					source_text_start: expression.range.start.offset
 					source_text_end: expression.range.end_.offset
-					body: Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression: &Expression{...expression}}}
+					body: Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression_: &Expression{...expression}}}
 					is_strict_mode: true
 				}
 				initializer = generator.temporary()
