@@ -7084,5 +7084,5 @@ All 2,702 input-window providers used the same decoded pixel address at
 the `native_copy_cg_image` call site. A provider wrapper references
 those bytes directly. The counts describe paint-path activity during
 precise wheel input. Browser, driver and 3 GiB guard exited 0 at
-1,157,959,584 B peak RSS. The timestamped probe compiler and guard
+1,157,955,584 B peak RSS. The timestamped probe compiler and guard
 exited 0 at 2,867,200 B peak RSS. One-minute host load was 4.71→3.58.
