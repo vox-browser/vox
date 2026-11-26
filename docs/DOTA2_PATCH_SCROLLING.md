@@ -7772,3 +7772,266 @@ Of the 532 stack snapshots, 321 were inside
 `native_render_css_filter_image`. `_platform_memmove` appeared at
 the top of 113 stacks. These counts describe sampled main-thread
 states, including time spent waiting inside those calls.
+
+## Loading LibJS locale tables on demand
+
+A fresh control confirmed the complete live 7.42a patch at
+22.18 seconds and settled at 533,696,256 B. Its sampled peak was
+1,005,228,496 B. `vmmap` reported 290.2 MiB of dirty untagged
+mappings, 108.1 MiB of dirty WebKit Malloc, 32.5 MiB of dirty
+large malloc mappings and 34.6 MiB of graphics accelerator memory.
+The build was the preceding `8ba2d6a77` single-unit C bundle listed
+above. PID 44165 launched at 01:30:32 MSK. Browser, mapping
+command, driver and guard exited 0 at 895,926,272 B peak guard RSS.
+One-minute load was 3.96→3.13 on 18 CPUs.
+
+A guarded allocator interposer on the same executable checked
+the running Mach-O UUID. At 32 seconds it held six live records
+of at least 512 KiB, out of 169 acquisitions and 163 releases.
+It dropped zero records. Two allocations of 21,477,685 B and
+1,529,016 B matched the generated startup joins for LibJS
+`intl_data/locales.dat` and `intl_collation_data/root.dat`.
+The main document executed on JavaScriptCore. A third allocation
+of 12,582,912 B matched the CPU scroll raster's 2048×1536 RGBA
+buffer. This interposer observes the malloc calls linked through
+its patched symbols. Arena allocations and other allocators
+remain outside its coverage.
+
+PID 46422 launched at 01:33:28 MSK. The full audit passed at
+22.32 s. It settled at 529,223,400 B and reached 1,002,951,096 B
+sampled peak. Browser, driver, mapping command and guard exited 0.
+The 3 GiB guard peaked at 905,723,904 B for the launch and
+1,687,552 B for the diagnostic compiler. Host load was 3.38→2.52.
+
+`4cc0aa7dd` packages the two tables as signed macOS bundle
+resources. LibJS opens a read-only mapping on the first lookup
+and shares its bytes across realms. Date and number formats read
+their selected locale slice. Standalone builds retain embedded
+tables. The first production compile rejected the deprecated V
+`usize` spelling. `9e57a9015` uses the current `uint` type.
+
+The six native collation cases and the mapping ownership case
+passed with the packaged path and its first caller's scratch
+arena poisoned. Six collation cases also passed with the embedded
+path and GC disabled. The identical date-format assertion at
+`intl_date_time_format_test.v:17` failed in the original checkout
+and in both candidate modes. The 83 memory and scrolling driver
+tests passed, including the new complete bundle asset pin check.
+
+The uninstrumented controls below used the published
+`a84e4f678` single-unit C `-prod` executable. Its SHA-256 was
+`0ae4e9b72c6ae67b5162fad2f16907d798ce5f845baf49cee5709f3d76b76bcc`
+and its UUID was `EA46072C-2DC3-3003-B0BD-698790FBC6F3`.
+
+Each process used direct live HTTPS, an empty private profile and
+HTTP cache, retained OS caches and a visible 1024×768 viewport at
+scale two. The audit verified the complete patch title, font
+readiness, 133 images, and the normalized 15,620-byte text hash.
+Process-tree physical footprint samples were collected every 50 ms.
+The median uses the last three seconds of the 12-second observation
+after the scheduled 22-second audit.
+
+The guarded single-unit C `-prod` receipt
+`20261127-014647-ad2d45ad` published `9e57a9015`. Executable
+SHA-256 was
+`b570fa76e5f3b6a1a164fc69bf51c2704d53043be7cf070022e09710b79df25d`
+and its UUID was `54512E94-A2C1-30BD-A5F0-47277F85C6E6`.
+Production and smoke guards exited 0 with 7,642,333,184 B and
+43,155,456 B peak RSS. Both signed resource files matched the
+repository payloads byte for byte.
+
+The first explicit LibJS smoke attempt used literal HTML. It hit
+the existing `about:srcdoc` source-origin assertion and its driver
+and guard exited 1 at 1,097,728 B sampled RSS. A new local-file
+fixture passed with the exact console output
+`packaged-intl Jan 1, 1970 -1` using the installed browser's
+LibJS DateTimeFormat and Collator. That browser, driver, signing
+check and guard exited 0, with 1,572,864 B peak guard RSS.
+
+### Settled footprint
+
+Brave reported Chromium `158.0.8127.92`; the framework and
+executable hashes matched the preceding comparison. Both Brave
+windows passed the complete visible-page audit before and after
+the settle window. All six browsers, drivers and guards exited 0.
+The same seven large Vox response bodies matched across the
+control and candidate memory launches.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 49291 | 01:40:01 | 22.18 s | 530,730,728 B | 998,183,352 B | 53 | 908,099,584 B | 2.77→2.80 |
+| Control B | 49916 | 01:40:37 | 22.14 s | 528,617,168 B | 999,805,104 B | 52 | 908,345,344 B | 3.22→4.06 |
+| Packaged A | 58959 | 01:52:00 | 22.19 s | 502,271,720 B | 970,576,264 B | 51 | 859,881,472 B | 4.41→3.61 |
+| Brave A | 59396 | 01:52:37 | 22.00 s | 325,853,032 B | 846,520,144 B | 52 | 1,221,967,872 B | 3.56→3.70 |
+| Packaged B | 60257 | 01:53:13 | 22.14 s | 497,307,344 B | 968,397,216 B | 52 | 856,883,200 B | 3.65→4.80 |
+| Brave B | 61114 | 01:53:49 | 22.01 s | 321,331,120 B | 840,408,912 B | 51 | 1,216,593,920 B | 4.80→4.78 |
+
+The control median was 529,673,948 B. The packaged build median
+was 499,789,532 B, a 29,884,416 B reduction across the cohorts.
+The controls and packaged build ran in build order. A later
+production job added host load during the candidate launches.
+The fresh Brave median was 323,592,076 B.
+
+The matched allocator diagnostic on the packaged build recorded
+167 acquisitions, 163 releases and zero drops. Neither table's
+startup allocation appeared. The 12,582,912 B scroll-raster
+allocation remained. Large dirty malloc mappings measured 12.0 MiB.
+PID 62008 launched at 01:54:25 MSK, reached the complete audit
+at 22.15 s and settled at 508,301,056 B. Browser, driver, mapping
+command and guard exited 0 at 854,704,128 B peak guard RSS.
+Host load was 4.78→5.27.
+
+The three upstream comparisons were pixel-exact and all nine
+output PNGs matched byte for byte. The control and packaged
+reference guards exited 0 at 255,754,240 B and 248,332,288 B
+peak RSS.
+
+The two wheel launches used the earlier native delta-16,
+720-event, nominal 60 Hz schedule with reversal at event 360
+and 23 seconds of title settling. Both passed the pre-input audit
+and logged moving native frame publications.
+
+| PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 63510 | 01:55:19 | 26.05 | 37.71 / 59.31 / 146.81 ms | 320/340 | 720 / 373 | 55.08 Hz | 64.88 / 3.00 ms | 13.0526 s | 1,072,857,088 B | 5.02→4.33 |
+| 64458 | 01:56:01 | 27.54 | 35.23 / 56.78 / 122.01 ms | 334/358 | 720 / 396 | 55.31 Hz | 65.51 / 10.96 ms | 13.0004 s | 1,070,415,872 B | 4.33→4.29 |
+
+Both trials moved more than 12,000 CSS pixels and returned to
+zero. Browser, driver and guard exits were 0. Throughput was
+below the preceding cohort while another production build was
+running. This pair records native publication timing for the
+packaged bundle under those conditions.
+
+## Reclaimable idle scroll rasters
+
+`cc5f9237b` allocates the macOS CPU scroll backing from the
+purgeable malloc zone when possible. The existing idle graphics
+timer allows macOS to reclaim it. On resumption, available cached
+pixels are reused and evicted contents force a full repaint.
+GPU tile publication retains its existing lifetime. [Apple malloc API](https://github.com/apple-oss-distributions/libmalloc/blob/main/include/malloc/malloc.h#L441-L451)
+
+A separate 2048×1536 raster-storage probe wrote all 12,582,912 B.
+Physical footprint rose from 1,311,080 B to 14,172,520 B.
+Marking the pixels purgeable reduced footprint to 1,589,608 B
+while RSS stayed at 14,680,064 B. The first reactivation read
+every original byte. Forcing an eviction reduced RSS to
+2,097,152 B, and the next acquisition reported discarded data
+and accepted a complete overwrite. Compile, driver and guards
+exited 0. This isolates the cache's reclaimability from page
+memory and frame timing.
+
+The native scroll-raster suite passed row coverage, visible-copy,
+ordinary, parallel and sanitizer checks. The new case passed
+exact comparisons when an idle buffer survived, after a simulated
+kernel purge, and on the first reuse after repaint. The entire
+guarded suite exited 0 at 1,147,879,424 B peak RSS. After moving
+old buffer release before a resize allocation, the focused native
+test reran successfully at 154,583,040 B peak runtime RSS.
+
+### Production build and live memory
+
+Single-unit C `-prod` receipt `20261127-015229-4cf73a8c`
+published `cc5f9237b`, with executable SHA-256
+`914e5a1288a9e08299649cb36ef53721330906c6c2596e5215815014ba14b892`
+and UUID `49DC49C3-6525-3B2D-9105-6F9C39A75232`. The sealed
+shared build included unrelated working-tree edits. The build and
+startup smoke guards exited 0, at 7,626,211,328 B and 26,001,408 B
+peak RSS. All rows below used this exact bundle with unchanged
+library, adblock and Intl resource pins.
+
+The same-binary control set `VOX_KEEP_IDLE_SCROLL_RASTER_RESIDENT=1`.
+The live URL, 1024×768 document viewport at scale two, private
+profiles and caches, retained OS caches, content audit and memory
+sampling matched the packaged Intl study. The seven large cached
+responses matched by SHA-256 across all four launches. The table
+keeps launch order. All four browsers, drivers and 3 GiB guards
+exited 0.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Endpoint RSS | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Resident A | 65872 | 01:57:47 | 22.16 s | 505,663,184 B | 974,819,720 B | 51 | 649,478,144 B | 884,129,792 B | 4.46→4.16 |
+| Default A | 66241 | 01:58:23 | 22.14 s | 497,553,104 B | 971,640,744 B | 52 | 655,785,984 B | 872,120,320 B | 3.90→3.84 |
+| Default B | 66676 | 01:58:59 | 22.14 s | 485,510,816 B | 967,659,696 B | 51 | 640,040,960 B | 858,308,608 B | 3.84→2.92 |
+| Resident B | 67025 | 01:59:34 | 22.15 s | 528,961,304 B | 963,809,048 B | 51 | 675,020,800 B | 844,972,032 B | 2.92→3.16 |
+
+Settled physical footprint fell by 8,110,080 B in the first pair
+and 43,450,488 B in the reversed pair. The resident median was
+517,312,244 B and the default median was 491,531,960 B. The live
+variation is larger than the 12,582,912 B cache. Endpoint RSS
+moved in opposite directions between pairs, consistent with the
+kernel retaining reclaimable pages until it needs the space.
+The final Vox median exceeded the 323,592,076 B median of the two
+Brave runs earlier in this session by 167,939,884 B. The RAM target
+remains open.
+
+A separate page launch logged `VOX_IDLE_SCROLL_RASTER bytes=12582912`
+after settling. PID 67555 started at 02:00:10 MSK, passed the audit
+at 22.15 s, settled at 490,114,792 B and peaked at 981,275,064 B.
+The endpoint RSS was 646,709,248 B. Its browser, `vmmap`, driver
+and guard exited 0 at 867,418,112 B peak guard RSS. Host load
+was 3.16→3.29. The memory map showed zero dirty large malloc
+bytes, 283.2 MiB of dirty untagged mappings and 107.8 MiB of dirty
+WebKit Malloc mappings. It categorized 112 KiB of dirty allocator
+metadata and pages in the default purgeable malloc zone.
+
+### Pixel and wheel checks
+
+The three upstream comparisons were pixel-exact again, with all
+nine PNGs byte-identical to the previous controls. The screenshot
+driver and guard exited 0 at 247,988,224 B peak RSS. The native
+wheel trials used the following schedule and audited the live
+document before sending input. Run the resident control by appending
+`--env VOX_KEEP_IDLE_SCROLL_RASTER_RESIDENT=1`.
+
+```sh
+VOX_TEST_WINDOW=1 sh tools/run_v_tool.sh run_memory_bounded \
+  --limit-gib 3 --lock "$job/wheel.lock" --report "$job/wheel-guard.json" -- \
+  python3 tools/measure_precise_scroll.py \
+  --url https://www.dota2.com/patches/7.42a --output "$job/wheel" \
+  --width 1024 --height 768 --chrome-height 112 --script-policy automatic \
+  --inputs 720 --delta 16 --reverse-every 360 --input-hz 60 --target-hz 60 \
+  --settle-seconds 23 --timeout 85 --require-title 'Dota Patch Notes - 7.42a' \
+  --network-policy 'Direct live HTTPS, fresh private profile and cache, retained OS caches' \
+  --env "VOX_CAPTURE_AUDIT_PATH=$job/audit.json" \
+  --env "VOX_CAPTURE_AUDIT_CONFIG=$job/audit-config.json" \
+  --env VOX_NATIVE_OBSERVATION_DELAY_MS=22000
+```
+
+The audit config selected `#dota_react_root` and all 133 images under it.
+The rates count scroll changes after native layer publication over the
+entire first-to-last input window. The completed-publication count also
+includes frames whose scroll position stayed fixed. The leading gap
+ends at the first counted scroll change and the trailing gap starts at
+the last such change.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Resident A | 68578 | 02:01:04 | 27.80 | 35.10 / 55.64 / 124.76 ms | 339/361 | 720 / 398 | 55.37 Hz | 58.50 / 4.11 ms | 12.9854 s | 1,098,809,344 B | 4.00→3.93 |
+| Default A | 69351 | 02:01:47 | 27.88 | 35.35 / 55.28 / 125.83 ms | 339/362 | 720 / 399 | 55.37 Hz | 64.30 / 12.32 ms | 12.9849 s | 1,093,435,392 B | 3.93→3.71 |
+| Default B | 70142 | 02:02:27 | 28.45 | 34.66 / 55.03 / 123.64 ms | 344/368 | 720 / 405 | 55.59 Hz | 60.13 / 12.34 ms | 12.9346 s | 1,113,260,032 B | 3.57→2.97 |
+| Resident B | 70611 | 02:03:08 | 28.87 | 34.12 / 53.89 / 120.00 ms | 347/371 | 720 / 409 | 55.95 Hz | 75.08 / 6.62 ms | 12.8505 s | 1,106,771,968 B | 2.89→2.36 |
+
+All four runs passed the pre-input audit and completed all events.
+Scroll positions started at 33.5 CSS pixels, exceeded 12,044 and
+returned to zero. Browser, driver and guard exits were 0. The
+throughput and leading-gap differences moved in opposite directions
+across the pairs. In default mode, both p95 gaps were above 55 ms
+and more than 93% of intervals exceeded the 60 Hz budget. This is
+completed layer publication timing. The focused native fixture
+separately verifies forced eviction and repaint.
+
+### Live load observation
+
+Two further fresh default-mode windows used the identical pinned
+bundle, private profiles and caches, and 250 ms content audits. The
+endpoint is the first full title, text, font and image audit after
+process launch. These runs measure the current user-visible load
+under the recorded conditions.
+
+| PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: |
+| 71004 | 02:03:51 | 9.64 s | 882,704,384 B | 2.36→2.53 |
+| 71131 | 02:04:02 | 6.16 s | 877,084,672 B | 2.53→2.59 |
+
+Both browsers, drivers and guards exited 0. The load audit is a
+separate observation from the fixed-delay memory cohort.
