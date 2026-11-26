@@ -62,27 +62,6 @@ fn test_scroll_raster_preparation_does_not_heap_copy_paint_commands() {
 	}
 }
 
-fn test_scroll_image_decode_preparation_does_not_heap_copy_paint_commands() {
-	$if !macos { return }
-	mut document := html.parse_document('<!doctype html><p>image decode preparation</p>')
-	defer { document.finalize() }
-	document.set_font_rendering_policy(.chromium)
-	mut app := BrowserApp{document: document}
-	for index in 0 .. 80 {
-		app.paint_commands << layout.PaintCommand{
-			kind: if index % 2 == 0 { 'draw_replaced_image' } else { 'fill_rect' }
-			image_data: &layout.PaintImageData{image_url: 'https://images.example/test.png'}
-		}
-	}
-	app.begin_chromium_image_decode_frame()
-	before := platform.thread_arena_usage().used
-	for _ in 0 .. 100 { app.begin_chromium_image_decode_frame() }
-	$if prealloc {
-		growth := platform.thread_arena_usage().used - before
-		assert growth == 0, '${growth} bytes retained by repeated image decode preparation'
-	}
-}
-
 fn test_fixed_layer_metadata_is_reused_across_paint_recordings() {
 	mut document := html.parse_document('<!doctype html><style>
 		body{margin:0;height:1200px}

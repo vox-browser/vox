@@ -6373,19 +6373,6 @@ void native_draw_image_part(gg__Image *image, float destination_x, float destina
 	                 hints:@{ NSImageHintInterpolation: @(NSImageInterpolationNone) }];
 }
 
-void native_set_image_resource_identity(const char *value, int length) {
-}
-
-void native_add_image_decoding_hint(const char *value, int length, int async) {
-}
-
-void native_begin_image_decode_frame(const void *document, uint64_t paint_generation,
-    uint64_t navigation) {
-}
-
-void native_set_image_decode_scope(uint64_t scope) {
-}
-
 void native_draw_image_part_transformed(gg__Image *image, float destination_x,
 	float destination_y, float destination_width, float destination_height,
 	float source_x, float source_y, float source_width, float source_height,
