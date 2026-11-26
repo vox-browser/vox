@@ -5613,3 +5613,122 @@ with exit 0. Control PID 87627 settled at 572,804,912 B and the
 candidate PID 95209 settled at 609,570,704 B. Both used 55 settled
 samples. Their peak guard RSS values were 912,326,656 B and
 1,166,966,784 B. One-minute load was 8.08→6.61 and 5.88→4.44.
+
+## XHR event serialization storage
+
+Commit `d6503c955` retires the event dispatch JSON map and generated
+callback source after evaluation. The event lookup and allocations
+made by author callbacks remain in their owning storage. This matters
+when a callback retains its event or synchronously triggers more events.
+
+The focused XHR suite reached the 12 GiB process-tree guard on four
+compile attempts. Peak sampled RSS was 12,898,336,768 B, 12,962,463,744 B,
+13,563,789,312 B and 12,968,738,816 B. Its compiler processes exited
+137 and the guards exited 125. One separate compiler-process attempt
+hit V’s 10 GiB limit at 10,404 MiB physical footprint with 12,047,237,120 B
+peak guard RSS. The compiler and guard exited 1. The test executable
+was unavailable under those limits.
+
+The normal browser entry point supplied the focused check. A loopback
+server sent a two-chunk response. A callback retained events, queried
+native `defaultPrevented` later and issued a second request whose
+`loadstart` handler called `abort()`. The test audited all four results
+in the document, including the reentrant `loadstart abort loadend`
+sequence. The first attempt stopped before launching because the
+shared bundle had published a newer executable. The driver and guard
+exited 1. The completed control was receipt `20261126-194113-e13a0757`,
+SHA-256 `476422320be57f4478b33e09e44cf1e0b353448b0bc039f67b2aaba9115d6167`.
+PID 6487 passed at 300,367,872 B peak guard RSS.
+
+The candidate was single-unit C `-prod` receipt
+`20261126-194655-9b74b28c`, executable SHA-256
+`ba55ca4e81b72074803039f89974a8cfa6ff6672ed1b4ddd11ef625c811fdfda`.
+The generated C shows the callback allocating its JSON in the workspace,
+leaving before evaluation, then retiring it. The compile and smoke guards
+exited 0 at 7,730,970,624 B and 124,452,864 B. The candidate’s normal and
+`VOX_ARENA_NO_REUSE='XHR event dispatch source'` loopback launches passed
+as PIDs 8687 and 8726 at 300,351,488 B and 319,635,456 B peak guard RSS.
+All three successful loopback browsers, drivers and guards exited 0.
+
+### Live load, memory and reference checks
+
+The live Dota checks reused the previous section’s audit, process-tree
+sampling, private cache and scale-2 viewport. Only the Vox executable
+changed among pinned Vox runtime assets. The first two new Brave launches
+reported a hidden page during concurrent Vox checks. Their complete
+patch loads were unusable for the visible-page footprint comparison.
+Brave exited 0 after termination, and both drivers and guards exited 1.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 8760 | 19:52:26 | 22.16 s | 565,972,808 B | 1,018,778,064 B | 52 | 872,792,064 B | 3.04→2.86 |
+| Vox B | 9462 | 19:53:01 | 22.14 s | 562,614,040 B | 1,022,775,760 B | 51 | 880,066,560 B | 2.86→3.37 |
+| Brave A | 8846 | 19:52:32 | Hidden | — | — | — | 791,674,880 B | 3.43→2.93 |
+| Brave B | 9346 | 19:52:56 | Hidden | — | — | — | 841,662,464 B | 2.93→2.97 |
+| Brave C | 15022 | 19:56:19 | Hidden | — | — | — | 800,571,392 B | 4.67→4.43 |
+| Brave D | 15606 | 19:56:43 | Hidden | — | — | — | 797,261,824 B | 4.43→3.65 |
+
+The last two Brave launches ran after the Vox checks. AppKit activation
+of each private process returned inactive, and both documents remained
+hidden at the audit. Each browser exited 0 after termination. Both
+drivers and guards exited 1. The four launches saw Chromium
+`158.0.8127.92` and the same executable and framework hashes as the
+last successful visible-page Brave measurement. The comparison therefore
+uses that earlier 327,639,188 B median. Vox’s latest successful median
+is 236,654,236 B higher.
+
+Vox’s settled median was 564,293,424 B. Its earlier measured build
+settled at 569,020,196 B. Cohorts ran successively with different host
+load, and the 4,726,772 B difference is smaller than the earlier
+candidate’s spread. Both live runs and their drivers and guards exited 0.
+
+The first passing complete-page audits were 4.89 seconds for PID 11307
+at 19:53:59 and 8.43 seconds for PID 11595 at 19:54:06. Both browsers,
+drivers and guards exited 0. Peak guard RSS was 794,148,864 B and
+901,431,296 B, with one-minute load at 4.01→4.00 and 4.00→3.85. Both
+launches took longer than the previous cohort’s 2.90–2.92 seconds.
+The variation includes live network fetches and browser startup.
+
+All four reference comparisons passed pixel-exact, and the twelve PNGs
+agreed byte for byte with the previous bundle. The driver and guard
+exited 0 at 182,026,240 B peak guard RSS.
+
+### Native wheel input
+
+The same tool, viewport, title settle and 720-event input schedule ran
+on both launches. Each passed the live content audit. All browsers,
+drivers and 3 GiB guards exited 0.
+
+| PID | Start MSK | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing scroll gap |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 11957 | 19:54:16 | 27.44 | 35.67 / 57.62 / 129.54 ms | 338/360 | 720 / 383 | 54.81 Hz | 53.51 / 9.48 ms |
+| 12852 | 19:54:58 | 27.86 | 35.15 / 56.69 / 126.58 ms | 327/352 | 720 / 390 | 56.91 Hz | 63.18 / 10.15 ms |
+
+| PID | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: |
+| 11957 | 13.1176 s | 33.5 / 12,047 / 0 | 1,114,652,672 B | 3.85→4.42 |
+| 12852 | 12.6337 s | 33.5 / 12,012.5 / 0 | 1,134,919,680 B | 4.42→4.66 |
+
+The latest cohort ran slower than the earlier 29.22–29.31 publications
+per second. Its p95 intervals were 56.69–57.62 ms and 93–94% of its
+intervals exceeded 16.67 ms. The native publication endpoint records
+frame installation. Physical presentation remains unmeasured.
+
+### Live allocation diagnostic
+
+The separate live probe checked Mach-O UUID
+`CDFB0039-BEE5-332C-ACE4-07CC0BFB722E` and watched the generated
+XHR callback at `0x1005f9b3c` through `0x1005fa60c` before applying
+the executable slide. At 32 seconds all ten observed allocator
+blocks whose acquisition stack included that callback had retired.
+Across the main thread the probe saw 109,527 acquisitions, 109,251
+retirements and 276 live blocks with no drops or failed residency
+checks. Their resident total was 282,869,760 B. The largest scoped
+arena held 188,547,072 B, and the main-thread base held 70,533,120 B.
+The probe validates the callback’s presence and storage lifetime.
+The two live snapshots alone cannot attribute the footprint difference.
+
+PID 14101 passed its audit after 22.32 seconds and settled at
+564,662,040 B from 56 samples. Its simultaneous footprint peaked at
+1,022,530,096 B. The browser, driver, `vmmap`, `heap` and guard exited 0.
+Peak guard RSS was 1,152,958,464 B and host load was 4.61→4.73.
