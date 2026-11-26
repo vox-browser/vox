@@ -4996,3 +4996,252 @@ that started near the top were slower than the earlier
 26.53–26.63 publications/s cohort and missed most 60 Hz deadlines.
 The shared build and host load differ across cohorts. These runs
 leave the cause of the slower scrolling unresolved.
+
+## Simplifying CSS sums in place
+
+`efaa9981f` merges specified and computed `calc()` sum terms directly
+into the result array. It preserves the visit order and flattening rules.
+Computed style also borrows the single root of an existing calculation
+during simplification. A focused length-percentage test verifies a
+nested sum resolves to 74px with the original expression intact.
+The first fixture compile failed on a V sum-type assertion. After
+correcting the assertion, the compile and test guards exited 0 at
+2,217,328,640 B and 32,768 B sampled peak RSS. The short test can exit
+between guard samples.
+
+The control used single-unit C `-prod` receipt `20261126-182653-3e91f6b9`
+with executable SHA-256
+`2281c6de818cd9b5b7e83499fb329dbb6ed778f362a8f8f5f4b133fa17f7a370`.
+The candidate used `20261126-183326-69fe0a83`, also single-unit C `-prod`,
+with SHA-256
+`64c6fd9a5382b37877a5a164293bc9f27f05c1d7052efa1aaee9b2bb1a212c61`.
+The candidate started from a dirty checkout before the commit. Its frozen
+compile verified the new simplifier and its callers. Both production compiles
+and startup smoke checks exited 0. Peak guard RSS was 7,686,701,056 B and
+98,385,920 B for the control, and 7,707,574,272 B and 99,516,416 B for
+the candidate. The AVIF library and adblock worker hashes matched the
+preceding section.
+
+### Live footprint
+
+Each fresh process used JavaScriptCore and a private empty profile and
+HTTP cache, direct HTTPS, retained OS caches, and a 1024×768 viewport
+at backing scale 2. A fixed 22-second audit checked document identity,
+readiness, 133 images, loaded fonts, and the established normalized
+15,620-byte patch text. The observation continued for 12 seconds after
+the audit. Settled physical footprint is the median of 50 ms process-tree
+samples over the final three seconds. Peak footprint is the highest
+simultaneous sample, a polling lower bound. All browsers, drivers and
+3 GiB guards exited 0.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak footprint | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 74780 | 18:34:09 | 22.20 s | 583,454,512 B | 1,037,930,840 B | 56 | 893,140,992 B | 6.31→6.30 |
+| Control B | 76219 | 18:34:46 | 22.23 s | 618,532,656 B | 1,073,877,432 B | 54 | 925,302,784 B | 6.30→6.80 |
+| Candidate A | 83667 | 18:39:45 | 22.21 s | 584,257,304 B | 1,039,782,328 B | 55 | 895,254,528 B | 5.33→5.36 |
+| Candidate B | 84386 | 18:40:21 | 22.14 s | 590,942,000 B | 1,049,956,816 B | 55 | 901,627,904 B | 5.36→4.19 |
+
+The settled median fell from 600,993,584 B to 587,599,652 B.
+The ranges overlapped and the runs were grouped by build under different
+host load. Both candidate readings remained above Brave’s earlier
+324–330 MB. The fixed audit establishes readiness by its endpoint.
+
+### Reference pixels and native wheel trials
+
+`background-size-calc`, `transform-calc-length-percentage` and
+`svg-image-source-switch-same-size` passed at 800×600 in both builds.
+All nine PNGs matched byte for byte. The screenshot drivers and guards
+exited 0 at 178,405,376 B and 190,840,832 B peak RSS.
+
+The native wheel runs checked the same document and viewport after a
+23-second title settle. `tools/measure_precise_scroll.py` sent
+720 precise wheel events through the native view at nominal 60 Hz with
+delta 16 and reversal after 360. Rates use the first-to-last input
+window and count scroll-changing publications completed by the view.
+All browsers, drivers and 3 GiB guards exited 0.
+
+| Trial | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input rate | Leading / trailing scroll gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 24.81 | 39.84 / 62.05 / 151.48 ms | 298/325 | 720 / 362 | 54.88 Hz | 55.58 / 8.20 ms |
+| Control B | 23.95 | 41.95 / 63.29 / 145.73 ms | 282/305 | 720 / 340 | 56.46 Hz | 55.52 / 8.69 ms |
+| Candidate A | 21.35 | 46.92 / 76.56 / 153.93 ms | 255/279 | 720 / 309 | 55.02 Hz | 65.53 / 10.56 ms |
+| Candidate B | 25.38 | 39.07 / 58.88 / 129.01 ms | 306/327 | 720 / 365 | 55.80 Hz | 54.44 / 9.87 ms |
+
+| Trial | PID | Start MSK | Input window | First / greatest / final scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 77807 | 18:35:35 | 13.1008 s | 33.5 / 12,050.5 / 0 | 1,128,136,704 B | 6.78→6.20 |
+| Control B | 78700 | 18:36:18 | 12.7338 s | 33.5 / 12,088 / 0 | 1,191,919,616 B | 6.27→5.13 |
+| Candidate A | 84939 | 18:40:57 | 13.0676 s | 33.5 / 12,034.5 / 7.5 | 1,149,616,128 B | 4.09→4.67 |
+| Candidate B | 86335 | 18:41:39 | 12.8843 s | 33.5 / 12,052 / 0 | 1,127,202,816 B | 4.67→5.13 |
+
+The candidate runs straddled the control rates, and more than 90% of
+scroll intervals exceeded one 60 Hz frame budget in every launch.
+
+### SVG tile preparation eligibility
+
+A separate control run enabled `VOX_PARALLEL_SVG_BACKGROUND_TILES=1` and
+`VOX_SVG_BACKGROUND_TILES_DIAGNOSTICS=1`, with 200 inputs and reversal at
+100. All 14 preparation batches reported zero tiles and zero worker tiles.
+The site used no prepared SVG tiles. The full audit passed in PID 73308.
+Browser, driver and guard exited 0 at 1,053,687,808 B peak guard RSS.
+
+### JavaScriptCore collection diagnostic
+
+An interposer recorded main-thread JavaScriptCore context creation and
+release on the same candidate executable. The first launch found two
+realms and selected the one without a document at 26.5 seconds. It
+skipped collection and still passed the audit. The corrected probe
+checked the live realms and selected the one with a document. Both
+realms belonged to the same JavaScriptCore context group.
+
+The second launch called public `JSGarbageCollect` outside page script.
+Main-process physical footprint was 601,853,840 B both immediately
+before and after the call and 603,656,080 B 3.5 seconds later. A
+subsequent scheduled audit confirmed the complete patch. Browser
+PIDs 96419 and 98015 passed their initial audits at 22.29 and 22.31
+seconds. Their drivers, browsers and guards exited 0. The compile
+guards peaked at 72,450,048 B and 89,669,632 B. Peak guard RSS for the
+browser launches was 883,818,496 B and 849,772,544 B. This probe
+found no physical footprint reduction from an explicit collection.
+
+## Skipping clipped rectangular outer shadows
+
+A separate baseline diagnostic enabled `VOX_GG_DIAGNOSTICS=1`
+and used 200 wheel inputs with reversal at 100. During wheel input
+it recorded 316 successful outer-shadow draws. The recorded device
+clip fell wholly inside the integral rectangular cutout for 47 of
+those draws. All 41 draws at 2048×1760 fell in this group, with
+14,417,920 B of output each. These are summed raster output sizes
+across draws. The complete patch audit passed in PID 79606. Browser,
+driver and guard exited 0 at 1,096,400,896 B peak guard RSS.
+
+`b4904e4e9` returns before allocation and rasterization when the
+active device clip lies entirely inside the outer shadow’s cutout.
+The path requires integral rectangular edges and a device-aligned
+transform. The focused GPU fixture checked every pixel inside the
+clip with and without a patterned backdrop, in both sample modes.
+It also verified that the original draw produced pixels outside the
+cutout. The existing Brave reference and rectangular blur tests
+passed. Compile and test guards exited 0 at 638,222,336 B and
+81,444,864 B peak RSS. The Cocoa caller’s standalone syntax check
+exited 0 at 133,595,136 B.
+
+Managed receipt `20261126-184146-bc1a7a00` started before the shadow
+commit and failed frozen input verification when repository inputs
+changed before preprocessing. Its build and guard exited 1 at
+7,753,072,640 B peak RSS. The hook request from the shadow commit
+started the next build. Its preprocessed C input includes the
+native cull check.
+
+Receipt `20261126-184458-307d67b0` published the shadow commit as
+single-unit C `-prod` with executable SHA-256
+`ad9298b79440e30124b8b8ffa92f64e7d264f73ce8ecdb5bf823626b42a0632c`.
+The frozen C compile and headless smoke exited 0 under their guards
+at 7,710,097,408 B and 101,892,096 B peak RSS respectively.
+
+### Live cull eligibility and native input
+
+The short live diagnostic on that bundle found 96 skipped rasters
+during 200 wheel inputs, including 61 rasters at 2048×1760. The total
+skipped output area times four bytes was 1,088,405,504 B over the
+whole run. PID 2115 passed the patch audit. Its browser, driver and
+guard exited 0 at 1,076,084,736 B peak guard RSS. The diagnostic
+does not supply performance timing for the cull.
+
+Four uninstrumented launches alternated disabled and default modes
+in the same executable. `VOX_DISABLE_RECT_SHADOW_CLIP_CULL=1` selected
+the original path. The full live audit, private profile and cache,
+scale, viewport, native input schedule, and measurement window
+matched the earlier 720-input series. The browser SHA and native
+helper hashes stayed fixed. All browsers, drivers and 3 GiB guards
+exited 0. The first publication in each trial was at 33.5 CSS
+pixels, and all returned to zero.
+
+| Mode | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input rate | Leading / trailing scroll gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled A | 24.41 | 40.23 / 63.35 / 141.43 ms | 299/315 | 720 / 352 | 55.71 Hz | 62.36 / 17.00 ms |
+| Default A | 24.18 | 40.71 / 66.43 / 143.41 ms | 293/316 | 720 / 354 | 55.02 Hz | 61.61 / 5.40 ms |
+| Disabled B | 22.96 | 42.91 / 70.48 / 136.64 ms | 276/300 | 720 / 334 | 55.02 Hz | 60.28 / 5.89 ms |
+| Default B | 25.03 | 38.05 / 68.53 / 165.04 ms | 302/324 | 720 / 358 | 55.55 Hz | 64.98 / 0.24 ms |
+
+| Mode | PID | Start MSK | Input window | Greatest scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Disabled A | 2965 | 18:51:51 | 12.9052 s | 12,055 CSS px | 1,131,560,960 B | 4.45→4.84 |
+| Default A | 4748 | 18:52:34 | 13.0676 s | 12,056 CSS px | 1,132,232,704 B | 5.01→5.43 |
+| Disabled B | 5949 | 18:53:17 | 13.0676 s | 12,058 CSS px | 1,148,354,560 B | 5.43→6.52 |
+| Default B | 7245 | 18:53:59 | 12.9434 s | 12,083.5 CSS px | 1,118,240,768 B | 6.32→8.08 |
+
+Default A published 0.9% fewer scroll-changing frames per second than
+its control. Default B published 9.0% more and had a 165 ms maximum
+interval. The paired results show mixed timing and most scroll
+intervals still exceeded the 60 Hz budget.
+
+### First complete patch
+
+Four fresh ordinary windows polled the full audit every 250 ms.
+The first passing sample includes browser startup and observation delay.
+All browsers, drivers and 3 GiB guards exited 0.
+
+| Build | PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Preceding A | 722 | 18:50:01 | 3.47 s | 853,262,336 B | 5.93→5.70 |
+| Preceding B | 1024 | 18:50:07 | 3.00 s | 782,860,288 B | 5.48→5.48 |
+| Shadow A | 8792 | 18:55:05 | 8.71 s | 967,786,496 B | 7.82→7.78 |
+| Shadow B | 9280 | 18:55:16 | 3.18 s | 792,346,624 B | 7.78→7.87 |
+
+One shadow-build launch took longer. The other fell in the earlier
+range. Host load increased and the resources were fetched live.
+
+### Live scrolled capture
+
+The first disabled capture used the normal window height and arrived
+with a 796px document viewport because screenshot mode has 84px of
+chrome. The browser and guard exited 0 at 907,149,312 B peak RSS.
+The viewport audit rejected that attempt. Both subsequent launches
+used an 852px window, a 1024×768 document viewport at scale 2,
+and the requested 1,800 CSS-pixel capture offset. Both passed the
+complete patch audit. The default launch logged one skipped
+2048×1704 shadow raster. The browser and guard exits were 0 in both
+modes, at 917,831,680 B and 886,964,224 B peak RSS.
+
+The cached pixel comparator exited 134 at startup because its
+`libgc.dylib` path no longer exists. Both 2048×1536 PNGs had
+SHA-256 `5002fd81c41e17b68b3e68e5ba67efb73fc8eb007c5cd8b030d1ca6e79f9fb34`.
+A guarded byte comparison confirmed exact equality with exit 0
+and 2,424,832 B peak RSS.
+
+### Settled RAM against the installed Brave
+
+Two new Vox launches and two Brave launches used the live URL,
+fresh profiles and HTTP caches, retained OS caches, scripts enabled
+and a native 1024×768 viewport at scale 2. Both engines completed
+the same title, visibility, document readiness, fonts, image count
+and normalized patch text audit about 22 seconds after launch.
+As above, the memory window ended 12 seconds after audit, with
+50 ms simultaneous process-tree samples and the median from the
+final three seconds. The successful launches ran Vox twice, then Brave twice.
+
+Brave’s first driver exited 1 before launch because the sleeping
+display produced an empty active-screen list. It used 33,341,440 B
+peak guard RSS. One successful launch placed the window on the
+single online display while it still slept. The other used the same
+display after it became active. CDP confirmed visibility and scale
+for both. Vox used its existing test-window placement. Brave reported
+Chromium `158.0.8127.92`, with executable SHA-256
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and framework SHA-256
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The probes checked 317 Brave executable, framework, helper and
+resource hashes. The Vox inputs matched the earlier pinned AVIF
+and adblock hashes.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak footprint | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 9688 | 18:55:24 | 22.20 s | 575,196,952 B | 1,035,129,320 B | 54 | 890,945,536 B | 7.72→7.42 |
+| Vox B | 11370 | 18:56:00 | 22.18 s | 574,050,048 B | 1,033,933,216 B | 54 | 891,600,896 B | 7.42→6.79 |
+| Brave B | 12471 | 18:56:37 | 22.04 s | 328,785,960 B | 819,781,672 B | 52 | 885,391,360 B | 6.79→6.27 |
+| Brave A retry | 14219 | 18:57:51 | 22.02 s | 326,492,416 B | 828,448,928 B | 56 | 997,883,904 B | 5.61→7.46 |
+
+All four successful launches had browser, driver and guard exit 0.
+Vox’s settled median was 574,623,500 B and Brave’s was 327,639,188 B.
+Vox used 246,984,312 B more settled physical footprint in this cohort.
