@@ -7465,3 +7465,310 @@ peak guard RSS. Host load was 5.21→3.92. This single normal launch
 verifies directory selection and page readiness. The earlier
 347,103,092 B Brave median remains well below the observed Vox
 footprint.
+
+## Deferred declaration source reuse trial
+
+On the preceding production bundle `8fd81f94a`, a guarded
+main-thread allocator trace validated Mach-O UUID
+`81D72240-E69B-3287-9A15-1F6C9BE820C3`, the compiled 80-byte
+block ABI and the `vmemory_block_new_sized` symbol range. It tracked
+94,561 block acquisitions and 94,294 retirements with zero dropped
+records, invalid headers or failed residency queries. At 32 seconds,
+the largest scope held 181,272,576 B resident, out of 278,118,400 B
+across all observed blocks. The main-thread base held 70,205,440 B.
+The snapshot's `vmmap` summary measured 287.4 MiB of dirty untagged
+memory, 107.5 MiB of dirty WebKit Malloc, 34.6 MiB of graphics
+accelerator and 16 KiB of dirty IOSurface memory.
+
+Nine live blocks opened through deferred style-rule declaration
+construction held 9,240,576 B resident. Growth stacks record the
+call that opens a block. Other calls may allocate in the same block.
+The diagnostic PID 17682 started at 00:40:26 MSK, passed the full
+audit at 22.29 s, and settled at 529,731,352 B. The browser, driver,
+`vmmap` and guard exited 0 at 907,853,824 B peak guard RSS.
+One-minute host load was 3.06→2.37 on 18 CPUs. The probe compiler
+guard exited 0 at 2,457,600 B peak RSS.
+
+A separate stylesheet log counted one deferred conversion of the
+1,648,921-byte Dota React stylesheet. PID 18183 started at 00:42:00
+MSK, passed the audit at 22.14 s and settled at 542,428,904 B.
+Browser, driver and guard exited 0 at 919,683,072 B peak guard RSS.
+Host load was 2.93→2.57.
+
+Commit `51d282974` shares the immutable source array for exactly
+equal deferred declaration lists within large sheets. A temporary
+lookup arena retires after conversion. Each rule keeps its own
+CSSOM object, parsing context, base URL and resource owner.
+Equality includes property order, original spelling and importance.
+
+Focused tests exercised independent CSSOM mutation, importance,
+source order and comment-preserving custom properties. The
+preallocation build, the run with the source memo and tokenizer
+workspace poisoned, the same-binary control and the C-backend
+`-gc none` fallback all passed. Compiler guards exited 0 at
+2,191,900,672 B and 2,167,013,376 B peak RSS. Focused runtime
+guards exited 0 at 4,669,440 B, 9,797,632 B, 409,600 B and
+32,768 B.
+
+### Published trial and activity checks
+
+Single-unit C `-prod` receipt `20261127-004648-9f29a71a` published
+`51d282974`, executable SHA-256
+`317f7212c34696c972d821339cc4b3affd54a9b46757da40e8f871318144336e`
+and UUID `6D7D7674-73F7-33D9-B2A1-52C32527EB1E`.
+Production and startup smoke guards exited 0 at 7,683,391,488 B
+and 98,697,216 B peak RSS. The AVIF library hash was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The control set `VOX_DISABLE_DEFERRED_SOURCE_REUSE=1`.
+
+Each live trial used a fresh process, private empty profile and HTTP
+cache, direct HTTPS, retained OS caches, automatic JavaScriptCore
+and the visible 1024×768 viewport at scale two. The full patch
+audit checked the complete title, fonts, 133 images and the
+normalized patch text digest. For memory, the driver polled
+process-tree physical footprint every 50 ms and reported the median
+of the last three seconds in the 12 seconds following the fixed
+22-second audit. Peak footprint is the largest simultaneous sample.
+
+The instrumented enabled launch logged 6,821 reused source lists and
+3,705 misses for the main stylesheet. Two other sheets logged
+17/151 and 69/170 reuse/miss counts. The paired allocator probes
+checked the same published UUID and its compiled symbol range.
+
+| Probe | PID | Start MSK | Opened / retired blocks | Largest scope cursor | Largest scope resident | All tracked resident | Settled footprint | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate | 23390 | 00:52:07 | 94,316 / 94,058 | 186,047,331 B | 183,140,352 B | 276,021,248 B | 529,420,032 B | 908,492,800 B | 2.36→2.10 |
+| Shared | 23734 | 00:52:43 | 94,904 / 94,638 | 184,604,628 B | 182,222,848 B | 280,494,080 B | 534,269,672 B | 896,434,176 B | 2.10→1.85 |
+
+Both probes had zero dropped records, invalid headers and failed
+residency queries. The full audits passed at 22.33 and 22.16 s.
+Browsers, drivers, `vmmap` and guards exited 0. In this diagnostic
+pair the largest scope used 1,442,703 B less at its cursors.
+Process-wide footprint was higher with reuse enabled.
+
+### Ordinary live measurements
+
+The browser, audit driver and 3 GiB guard exited 0 in all eight
+launches. The seven response bodies of at least 100 KiB kept the
+same names and hashes across the eight launches. C and D also ran
+`vmmap -summary` after their memory endpoints. Those four commands
+exited 0.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 24785 | 00:53:54 | 22.16 s | 530,271,952 B | 999,068,064 B | 52 | 915,881,984 B | 1.97→2.14 |
+| Shared A | 25089 | 00:54:30 | 22.14 s | 531,304,168 B | 1,014,567,352 B | 51 | 891,928,576 B | 2.14→2.10 |
+| Separate B | 25401 | 00:55:05 | 22.16 s | 528,846,592 B | 1,009,799,632 B | 50 | 913,080,320 B | 2.10→2.06 |
+| Shared B | 25730 | 00:55:41 | 22.15 s | 581,750,480 B | 1,019,088,592 B | 51 | 918,077,440 B | 2.06→2.25 |
+| Separate C | 28158 | 01:00:17 | 22.13 s | 528,568,016 B | 999,149,936 B | 51 | 896,368,640 B | 2.13→2.14 |
+| Shared C | 28468 | 01:00:54 | 22.15 s | 530,255,616 B | 996,708,792 B | 52 | 904,347,648 B | 2.14→2.29 |
+| Separate D | 28800 | 01:01:30 | 22.13 s | 530,108,184 B | 1,005,294,056 B | 51 | 911,081,472 B | 2.29→2.06 |
+| Shared D | 29105 | 01:02:06 | 22.17 s | 529,092,352 B | 994,103,736 B | 51 | 911,179,776 B | 2.06→1.48 |
+
+Settled footprint rose in three pairs and fell by 1,015,832 B in D.
+The median rose from 529,477,388 B to 530,779,892 B. B had a
+52,903,888 B increase. The other changes ranged from −1.0 to
++1.7 MB. Dirty untagged
+storage rose from 284.6 to 288.6 MiB in C and fell from 288.8 to
+284.5 MiB in D. The paired measurements leave the source of B's
+larger increase unresolved. `7d913ef8d` restored separate sources.
+The restored conversion tests passed at 2,191,015,936 B peak compile
+RSS and 8,716,288 B peak runtime RSS. The earlier Brave median for the
+same live page was 347,103,092 B.
+
+The first complete audit was observed with a 250 ms readiness poll.
+All four browser, driver and guard exits were 0. The observed audit
+was earlier in both sharing launches amid variation in the controls.
+
+| Mode | PID | Start MSK | Complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 26050 | 00:56:17 | 8.18 s | 937,803,776 B | 2.23→2.37 |
+| Shared A | 26143 | 00:56:27 | 6.65 s | 911,884,288 B | 2.34→2.47 |
+| Separate B | 26222 | 00:56:35 | 7.64 s | 936,247,296 B | 2.47→2.48 |
+| Shared B | 26322 | 00:56:44 | 6.66 s | 910,376,960 B | 2.48→2.36 |
+
+All three upstream reference tests were pixel-exact in both modes
+(`css-nesting`, `css-vars-custom-property-inheritance` and
+`svg-image-source-switch-same-size`). All nine PNG hashes matched
+across modes. Reference drivers and guards exited 0 at 246,218,752 B
+and 253,804,544 B peak RSS.
+
+Four fresh launches used `tools/measure_precise_scroll.py` on the live
+patch with matching screen conditions, 23 seconds of title settle and
+720 precise wheel events at a nominal 60 Hz with delta 16 and reversal
+at event 360. The complete content audit passed before input in each
+launch. Scroll-changing native publications use the full first-to-last
+input window as denominator.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Delivery | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 26405 | 00:56:52 | 29.57 | 32.86 / 51.68 / 117.76 ms | 354/380 | 720 / 419 | 55.95 Hz | 73.26 / 4.32 ms | 12.8517 s | 1,158,709,248 B | 2.33→2.55 |
+| Shared A | 26769 | 00:57:34 | 29.92 | 32.75 / 51.04 / 121.41 ms | 361/384 | 720 / 421 | 56.02 Hz | 71.78 / 11.35 ms | 12.8338 s | 1,158,742,016 B | 2.55→2.67 |
+| Separate B | 27132 | 00:58:15 | 29.77 | 32.71 / 52.27 / 121.05 ms | 360/383 | 720 / 422 | 55.88 Hz | 74.98 / 11.90 ms | 12.8671 s | 1,119,469,568 B | 2.67→2.24 |
+| Shared B | 27495 | 00:58:58 | 29.88 | 32.84 / 51.85 / 118.48 ms | 370/392 | 720 / 430 | 54.81 Hz | 77.09 / 8.99 ms | 13.1185 s | 1,137,246,208 B | 2.14→2.26 |
+
+All four launches moved from 33.5 to more than 12,041 CSS pixels
+and returned to zero. Browser, driver and guard exits were all 0.
+Most intervals remained over 16.67 ms in both modes.
+
+## Lazy JavaScript font-set enumeration
+
+On the declaration-sharing trial bundle, a UUID-verified probe
+tracked public JavaScriptCore value protection calls from the Vox
+main thread. At 32 seconds it had observed 4,191 protections and 246
+releases with zero unmatched calls or dropped records. There were
+3,768 distinct live context/value pairs and 3,945 outstanding
+protection references. Stack decoding identified 736 live references
+from `FontFaceHost.wrap_face` during stylesheet font registration,
+plus 1,296 on one `Runtime.bind_event_target` path and 1,541 across
+all observed target-binding paths. The probe counts protection
+references and leaves object sizes and their transitive JavaScript
+graphs unmeasured.
+
+PID 27851 started at 00:59:40 MSK, passed the complete patch audit
+at 22.31 s and settled at 527,994,504 B. Its peak sampled physical
+footprint was 1,000,313,176 B. Browser, driver and guard exited 0
+at 905,232,384 B peak guard RSS. Host load was 2.26→2.05.
+
+`8ba2d6a77` builds the JavaScript set on the first enumeration.
+The native set still supplies membership, status and size, and the
+JavaScript set follows mutation order once created. A focused test
+checks lazy CSS-connected wrappers, object identity and live
+iteration after insertion, removal and stylesheet reordering. It
+also verifies that an invalid callback leaves the mirror deferred.
+
+Four compiler attempts exceeded the 12 GiB process-tree RSS guard
+while the generic-instance checker ran in a forked process. With
+`V_CHECK_INSTANCES_IN_BUILD=0`, the regular C backend left those
+checks to Clang and built the host and event tests. The two compiler
+guards exited 0 at 3,805,478,912 B and 3,091,382,272 B peak RSS.
+The six host tests passed with the lazy default and with
+`VOX_EAGER_FONT_FACE_SET_CACHE=1`. The three font-load event tests
+passed at 55,623,680 B peak runtime RSS. All runtime guards exited 0.
+
+### Published build and protected values
+
+Single-unit C `-prod` receipt `20261127-011055-8a238325` published
+`8ba2d6a77`, including the rollback. The executable SHA-256 was
+`958c29bd6925c7fee483ae30be7005f61c8b4983ef1bfbd4834168c712680ca3`
+and the Mach-O UUID was `6CA482D5-E7D4-309B-A672-916683FB56D6`.
+AVIF and the adblock worker kept their previous hashes. Production
+and startup smoke guards exited 0, peaking at 7,663,140,864 B and
+77,889,536 B RSS. The published receipt sealed the shared working
+checkout with unrelated edits present. The eager and lazy modes
+used the exact same executable and runtime assets.
+
+Two separate probe launches verified the published UUID and
+filtered call sites to the running Vox executable. Both produced
+the full patch audit, zero unmatched releases and zero dropped
+records. The eager control set `VOX_EAGER_FONT_FACE_SET_CACHE=1`.
+
+| Mode | PID | Start MSK | Audit | Protect / release calls | Live values / refs | CSS font wrapper refs | Settled footprint | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager | 36059 | 01:16:12 | 22.18 s | 4,191 / 246 | 3,768 / 3,945 | 736 | 526,634,656 B | 906,788,864 B | 2.16→2.10 |
+| Lazy | 36402 | 01:16:48 | 22.15 s | 3,456 / 247 | 3,032 / 3,209 | 0 | 536,268,544 B | 896,827,392 B | 2.10→2.08 |
+
+Both browsers, drivers and guards exited 0. Other target and event
+binding reference counts matched. This establishes that the live
+page avoided constructing those 736 wrappers. Overall footprint in
+these instrumented launches was higher in the lazy mode.
+
+### Live settled memory against Brave
+
+Each set of launches ran Vox with eager wrappers, Vox with lazy
+wrappers and then Brave. The live HTTPS page, private profiles and
+caches, 1024×768 visible document viewport, backing scale two, and
+operating-system cache policy matched the declaration study. The
+full visible audit required the page title, complete 133-image set,
+loaded fonts and identical normalized 15,620-byte patch text.
+Sampling began at process launch. Brave used a native window and CDP
+for the audit. The driver rechecked that document after its memory
+endpoint. Vox used its native audit and loaded author scripts via
+JavaScriptCore. Seven retained Vox response bodies of at least
+100 KiB matched by hash in all four launches.
+
+The Brave executable SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and the active framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Both runs reported Chromium `158.0.8127.92`. The six browsers,
+drivers and 3 GiB guards exited 0. The first scheduled audit was
+22 seconds after launch. Brave B first passed at 25.88 seconds.
+Each memory window extended 12 seconds after the passing audit.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager A | 36728 | 01:17:23 | 22.13 s | 531,205,888 B | 1,001,754,464 B | 50 | 909,459,456 B | 2.07→2.07 |
+| Lazy A | 37049 | 01:17:59 | 22.17 s | 531,959,528 B | 1,008,684,632 B | 52 | 908,705,792 B | 2.55→2.06 |
+| Brave A | 37369 | 01:18:35 | 22.00 s | 364,093,288 B | 829,595,424 B | 50 | 1,214,005,248 B | 2.05→1.89 |
+| Eager B | 37723 | 01:19:11 | 22.15 s | 530,624,232 B | 1,005,965,632 B | 50 | 923,779,072 B | 1.89→1.73 |
+| Lazy B | 38032 | 01:19:47 | 22.13 s | 528,568,064 B | 1,006,850,488 B | 51 | 904,265,728 B | 1.73→2.75 |
+| Brave B | 38334 | 01:20:23 | 25.88 s | 358,096,720 B | 809,836,368 B | 51 | 1,295,187,968 B | 2.75→1.97 |
+
+Settled memory moved in opposite directions by 753,640 B and
+2,056,168 B across the pairs. The eager median was 530,915,060 B,
+and the lazy median was 530,263,796 B. The small median change
+falls within the observed variation. The lazy Vox median exceeded
+Brave's 361,095,004 B by 169,168,792 B. Vox also had a higher sampled
+peak in both comparisons.
+
+### Readiness and reference pixels
+
+All four 250 ms readiness audit launches eventually loaded the
+complete patch. In the slower eager launch, the observer initially
+reported that there was no document to audit. The variation
+leaves the effect of font wrapper creation on readiness unresolved.
+
+| Mode | PID | Start MSK | Complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eager A | 38723 | 01:21:03 | 7.40 s | 939,769,856 B | 1.97→1.89 |
+| Lazy A | 38822 | 01:21:12 | 7.13 s | 923,484,160 B | 1.89→1.83 |
+| Eager B | 38911 | 01:21:20 | 39.89 s | 956,334,080 B | 1.83→2.39 |
+| Lazy B | 39284 | 01:22:02 | 6.14 s | 921,829,376 B | 2.39→2.52 |
+
+Browser, driver and guard exits were all 0. The same three upstream
+reference comparisons were pixel-exact in both modes. All nine PNGs
+were byte-identical across modes. The reference drivers and guards
+exited 0 at 270,008,320 B and 266,862,592 B peak RSS.
+
+### Native wheel input
+
+Four new launches used the same live page, source identities and
+native 720-event schedule as the declaration-sharing trials. The
+full pre-input patch audit and all browser, driver and guard exits
+passed. The endpoint measures completed native scroll-changing
+publications over the full first-to-last input interval.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Delivery | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eager A | 40105 | 01:22:44 | 29.81 | 32.81 / 51.96 / 118.36 ms | 377/399 | 720 / 437 | 53.71 Hz | 59.68 / 4.89 ms | 13.3855 s | 1,151,877,120 B | 2.76→3.27 |
+| Lazy A | 40496 | 01:23:26 | 30.07 | 32.49 / 50.88 / 119.25 ms | 355/381 | 720 / 419 | 56.75 Hz | 74.50 / 8.16 ms | 12.6686 s | 1,150,124,032 B | 3.27→3.43 |
+| Eager B | 40890 | 01:24:07 | 29.92 | 32.86 / 52.30 / 121.94 ms | 356/380 | 720 / 415 | 56.61 Hz | 79.23 / 9.32 ms | 12.7019 s | 1,124,990,976 B | 3.43→3.01 |
+| Lazy B | 41293 | 01:24:48 | 29.77 | 32.69 / 51.24 / 121.08 ms | 363/384 | 720 / 423 | 55.73 Hz | 59.47 / 9.81 ms | 12.9008 s | 1,142,652,928 B | 3.01→2.65 |
+
+All runs started at 33.5 CSS pixels on the first scrolling
+publication, reached at least 12,040 CSS pixels and returned to zero.
+Throughput moved in opposite directions across the pairs. Over 93%
+of scrolling intervals exceeded the 60 Hz budget in every launch.
+This measures native publication timing.
+
+A separate main-thread diagnostic sampled callbacks exceeding
+18 ms, using the same pinned build and audit. The 720-event launch
+(PID 41648 at 01:25:32 MSK) filled its 1,024-sample buffer and
+reported 136 dropped samples. It passed the content audit and exited
+0. The driver and guard rejected the trace and exited 1 at
+1,188,118,528 B peak guard RSS. Host load was 2.60→2.14.
+
+The shorter diagnostic sent 360 events with reversal at 180. PID
+42057 started at 01:26:36 MSK, passed the complete page audit and
+recorded all 360 inputs over 6.334 seconds. It observed 532 stacks
+in 159 slow callbacks with zero dropped samples or capture failures.
+All sample timestamps fell inside the input window. Browser,
+driver and guard exited 0, peaking at 1,100,595,200 B guard RSS.
+Host load was 2.22→2.30.
+
+Of the 532 stack snapshots, 321 were inside
+`native_end_css_filter_layer` and 221 were inside
+`native_render_css_filter_image`. `_platform_memmove` appeared at
+the top of 113 stacks. These counts describe sampled main-thread
+states, including time spent waiting inside those calls.
