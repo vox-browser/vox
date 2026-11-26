@@ -391,7 +391,7 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 		return binding.shadow_query(root, action, selector)
 	}
 	if action == 'setMarkup' { return binding.set_markup_query(root, selector) }
-	if action == 'inlineStyle' { return compact_inline_style_query(root, selector, binding.runtime) }
+	if action == 'inlineStyle' { return binding.inline_style_query(root, selector) }
 	if action == 'createComment' { return binding.create_comment_query(root, selector) }
 	if action in ['createText', 'createFragment', 'childNodes', 'childElements', 'nodeText', 'setNodeText', 'appendNode', 'insertNode'] {
 		return binding.node_tree_query(root, action, selector)
