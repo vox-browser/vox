@@ -7,7 +7,7 @@ import sync
 
 $if vox_packaged_intl_data ? {
 	#include "@DIR/intl_packaged_data.h"
-	fn C.vox_map_intl_resource(path &char, length &usize) &u8
+	fn C.vox_map_intl_resource(path &char, length &uint) &u8
 
 	struct IntlPackagedResource {
 		name string
@@ -24,7 +24,7 @@ $if vox_packaged_intl_data ? {
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		path := os.join_path(os.dir(os.executable()), '..', 'Resources', 'intl', resource.name)
-		mut length := usize(0)
+		mut length := uint(0)
 		bytes := C.vox_map_intl_resource(path.str, &length)
 		if bytes != unsafe { nil } {
 			// The mapping is shared by every realm and stays valid for the process.
