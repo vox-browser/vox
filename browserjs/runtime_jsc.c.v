@@ -59,21 +59,36 @@ fn js_string_to_v(context voidptr, value voidptr) !string {
 	if capacity == 0 {
 		return ''
 	}
-	if !retain_heap_jsc_string_buffer && capacity <= 256 {
+	return copy_jsc_string_utf8(string_value, capacity) or {
+		return error('JavaScript string conversion failed')
+	}
+}
+
+// JSC's capacity is a UTF-8 upper bound. Keep the write buffer temporary and
+// allocate only the completed text in the caller's owner.
+fn copy_jsc_string_utf8(text voidptr, capacity uint) ?string {
+	if capacity == 0 { return none }
+	if retain_heap_jsc_string_buffer {
+		mut bytes := []u8{len: int(capacity)}
+		written := unsafe { C.JSStringGetUTF8CString(text, &char(bytes.data), capacity) }
+		if written == 0 { return none }
+		return bytes[..int(written) - 1].bytestr()
+	}
+	if capacity <= 256 {
 		// JSC writes synchronously. Copy the exact result into the caller's
 		// allocation owner before this fixed stack buffer leaves its frame.
 		mut buffer := [256]u8{}
-		written := unsafe { C.JSStringGetUTF8CString(string_value, &char(&buffer[0]), capacity) }
-		if written == 0 { return error('JavaScript string conversion failed') }
+		written := unsafe { C.JSStringGetUTF8CString(text, &char(&buffer[0]), capacity) }
+		if written == 0 { return none }
 		note_inline_jsc_string_buffer()
 		return unsafe { tos(&buffer[0], int(written) - 1).clone() }
 	}
-	mut bytes := []u8{len: int(capacity)}
-	written := unsafe { C.JSStringGetUTF8CString(string_value, &char(bytes.data), capacity) }
-	if written == 0 {
-		return error('JavaScript string conversion failed')
-	}
-	return bytes[..int(written) - 1].bytestr()
+	bytes := unsafe { &u8(C.malloc(capacity)) }
+	if bytes == unsafe { nil } { return none }
+	defer { unsafe { C.free(bytes) } }
+	written := unsafe { C.JSStringGetUTF8CString(text, &char(bytes), capacity) }
+	if written == 0 { return none }
+	return unsafe { tos(bytes, int(written) - 1).clone() }
 }
 
 fn js_exception_message(context voidptr, exception voidptr) string {

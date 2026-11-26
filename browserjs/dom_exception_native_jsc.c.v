@@ -53,10 +53,9 @@ fn (runtime &Runtime) binding_dom_string(value voidptr) !string {
 	if exception != unsafe { nil } { return runtime.actual_javascript_exception(exception) }
 	if text == unsafe { nil } { return error('Failed to convert IDL string') }
 	defer { C.JSStringRelease(text) }
-	mut bytes := []u8{len: int(C.JSStringGetMaximumUTF8CStringSize(text))}
-	length := unsafe { C.JSStringGetUTF8CString(text, &char(bytes.data), uint(bytes.len)) }
-	if length == 0 { return error('Failed to convert IDL string') }
-	return bytes[..int(length) - 1].bytestr()
+	return copy_jsc_string_utf8(text, C.JSStringGetMaximumUTF8CStringSize(text)) or {
+		return error('Failed to convert IDL string')
+	}
 }
 
 fn (runtime &Runtime) binding_string(value string) voidptr {
