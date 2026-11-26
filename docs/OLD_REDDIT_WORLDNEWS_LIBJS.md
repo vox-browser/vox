@@ -3963,3 +3963,119 @@ visits matched the fixed Vox reference and passed the same document
 and author-script audit. The browser, driver, and 3 GiB guard exits
 were zero. Sharing the queue left peak memory within the control
 variation. The probe was used only for diagnosis.
+
+## LibJS syntax tree memory reduction
+
+A guarded allocation trace associated most of the large dirty CPU
+mappings during World News startup with LibJS parser and bytecode
+allocations. Disabling the recycled arena pool saved under 10 MiB and
+increased observed CPU work. Skipping the rounded-shadow compute
+pipeline changed the reference pixels and left the launch peak within
+the control range. Those probes only guide attribution.
+
+`b8dd5ead9` stores expression and statement payloads according to the
+syntax node's tag, with shared slots for mutually exclusive children.
+`c701f5494` makes optional expression links pointer-sized and keeps a
+single retained left-hand subtree across the secondary parser.
+`8dfbe2563` stores statement links and optional binding subtrees only
+where needed. The retained AST still supplies exact source positions and
+subtrees for delayed function compilation.
+
+A separate single-unit `-prod -prealloc -gc none` diagnostic parsed
+the five original author scripts in each fresh process at the browser's
+recursion limit. It used the same C flags and script order in seven
+alternating pairs. The compiler and the 3 GiB run guard exited zero.
+Median peak fell from 242.3 MiB to 144.7 MiB.
+The diagnostic exercises parsing through exit. The browser runs below
+also include execution, startup and painting.
+
+| Pair | Control peak (bytes) | Final peak (bytes) | Control observed instructions | Final observed instructions |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 253,346,416 | 151,765,544 | 755,573,854 | 620,873,523 |
+| 2 | 254,018,160 | 153,092,648 | 755,516,306 | 619,919,337 |
+| 3 | 254,427,760 | 150,962,728 | 754,948,107 | 620,038,511 |
+| 4 | 255,361,648 | 152,371,752 | 755,186,648 | 620,663,335 |
+| 5 | 255,689,328 | 150,766,120 | 755,831,323 | 619,982,346 |
+| 6 | 253,084,272 | 151,683,624 | 755,115,701 | 620,063,388 |
+| 7 | 253,133,424 | 153,125,416 | 755,560,983 | 621,402,491 |
+
+### Production browser memory
+
+The cohorts used the frozen listing, its original five author scripts,
+the fixed replay clock, fresh private profiles and HTTP caches, retained
+OS filesystem and shader caches, and a 1024×768 viewport at scale 1.
+The launch peak uses the timestamp selector with zero fixed delay.
+The settled measurement uses the last completed sample before capture
+with the separate six-second delay. Footprints are observed process-tree
+physical footprints from the same sampler as above. The sampler excludes
+unobserved helpers, services outside the process tree and peaks between
+passes.
+
+Each of the six cohorts used seven fresh Vox processes. All 42 visits
+passed the fixed Vox pixel digest, ordered document audit and LibJS
+execution audit. All browser and driver exits were zero, and every 12 GiB
+guard adopted all seven roots without errors.
+
+| Visit | Before launch peak (bytes) | First build launch peak (bytes) | Final launch peak (bytes) | Before settled (bytes) | First build settled (bytes) | Final settled (bytes) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,001,491,168 | 908,446,360 | 897,223,296 | 592,054,312 | 492,996,552 | 487,737,216 |
+| 2 | 996,821,704 | 899,173,088 | 895,568,584 | 590,350,304 | 495,601,608 | 486,655,968 |
+| 3 | 997,919,456 | 900,582,064 | 895,732,352 | 591,972,392 | 490,899,376 | 486,541,184 |
+| 4 | 996,707,040 | 901,253,856 | 892,242,488 | 590,153,696 | 493,045,656 | 487,163,848 |
+| 5 | 997,575,440 | 899,828,424 | 894,929,512 | 591,005,688 | 492,373,936 | 487,589,808 |
+| 6 | 998,787,832 | 901,810,888 | 895,191,728 | 592,070,672 | 493,062,040 | 487,393,200 |
+| 7 | 999,197,384 | 901,466,800 | 893,995,696 | 593,381,392 | 493,373,384 | 487,589,808 |
+
+The final build reduced median launch peak from 951.7 to
+853.7 MiB (10.29%) and median settled footprint from 564.5 to
+464.8 MiB (17.67%). The first build reached
+859.5 MiB at launch and 470.2 MiB after settling.
+Median launch-to-capture time was 1449.8, 1450.4, and
+1401.8 ms across the three builds. The runs used the shared host
+at different times and provide a memory comparison on the pinned fixture. The two candidate bundles
+also passed the managed headless smoke check.
+
+All builds used managed single-unit `-prod` C and preallocation. The
+published identities and frozen source commits were
+
+- Before was `20261126-184458-307d67b0` at `b4904e4e9` with local edits.
+  Executable SHA-256 `ad9298b79440e30124b8b8ffa92f64e7d264f73ce8ecdb5bf823626b42a0632c`.
+- First build was `20261126-191653-b18bf307` at `e346d4ae0` with local edits.
+  Executable SHA-256 `ec11b713026d9f6dc5218403a4d9f3c11cee03042d367eb93ec3b3de1418d6b6`.
+- Final was `20261126-193308-a373fb90` at `efecb1bd5` with local edits.
+  Executable SHA-256 `9c8be0208fa53d6f7649cd0b2a2d66a04f0743d4b63a12cbaf6e9c042466883f`.
+
+Launch-cohort host load ranged from 7.11–7.49, 5.19–5.74, 4.97–5.22 on 18 cores.
+Peak guard RSS, including the driver and replay processes, was
+743,718,912, 646,447,104, 637,976,576, 732,299,264, 632,471,552 and
+626,262,016 bytes in table column order. The launch cohorts missed no
+final process samples. The delayed cohorts missed one exited helper
+sample in seven, six and five visits, respectively.
+
+An initial seven-pair Vox–Brave replay on the control build failed its
+pixel gate. Six Brave screenshots differed from the fixed reference.
+The driver and guard exited 1. The memory table uses the separate
+Vox-only cohorts through matching endpoints. A preliminary first
+Vox-only invocation stopped before any browser launch because macOS
+reported no active display. A fresh invocation ran after the display
+became available.
+
+| Pair | Vox observed instructions | Brave observed instructions | Vox peak (bytes) | Brave peak (bytes) | Brave reference |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 5,761,278,918 | 12,006,160,725 | 998,771,472 | 660,643,400 | Changed |
+| 2 | 5,695,537,667 | 11,775,087,673 | 1,000,164,112 | 668,687,944 | Changed |
+| 3 | 5,705,914,834 | 11,785,584,198 | 999,443,192 | 672,735,080 | Changed |
+| 4 | 5,675,945,206 | 11,966,964,832 | 994,675,424 | 675,831,584 | Changed |
+| 5 | 5,708,093,152 | 11,638,940,654 | 996,608,760 | 667,573,784 | Changed |
+| 6 | 5,657,795,647 | 11,723,242,853 | 994,691,784 | 663,330,472 | Changed |
+| 7 | 5,696,665,370 | 11,776,554,835 | 994,134,752 | 706,912,008 | Exact |
+
+All 100 Ladybird AST fixtures match. Focused execution checks covered
+late closure compilation, statements, nested parameter defaults,
+bindings and source positions in the default allocator and production
+preallocation with arena poisoning. A broader class test still expects
+static initialization blocks to be unsupported, an expectation that
+predates `02e9c7bfb`. The dedicated static initialization suite passes.
+The complete default suite hit the 12 GiB guard in retries with eight,
+four and two workers. The separate single-worker GC-none attempt
+completed 26 files before it was stopped when the source changed.
