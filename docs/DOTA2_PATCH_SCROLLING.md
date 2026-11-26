@@ -6524,3 +6524,143 @@ renderer keeps the full-output path and exact references. After
 restoring it, the native filter suite passed its input ownership,
 pixel and repeated frame checks. The driver and guard exited 0
 at 774,340,608 B peak RSS.
+
+## Reading live child elements directly
+
+`24334244d` routes `Element.children.length` and indexed reads
+through the native tree. Counts traverse the immediate children and
+indexed reads serialize a single element. Full child lists still support
+named lookup and enumeration. The existing query boundary flushes
+pending writes before each read. It also serves the child element list
+for native document fragments.
+
+Eight focused cases passed in the C-backend preallocation fixtures.
+They cover DOM navigation, live element and fragment collections,
+text and comment siblings, reordering, wrapper identity and pending
+markup replacement. Reply memory was protected after retirement.
+The compile guards sampled 7,279,067,136 B, 6,541,393,920 B and
+6,466,797,568 B peak RSS. Their runtime guards sampled 12,451,840 B,
+1,179,648 B and 32,768 B. All six guards exited 0.
+
+### Published control and Brave
+
+The managed worker published the prior changes from single-unit C
+`-prod` receipt `20261126-221910-84edd6df` at `a1aa15552`.
+Its executable SHA-256 was
+`065b1b193cb8ed260019d484790742bbbf085f62fd5a356b1c0c8d50f2011793`.
+Two standalone diagnostics passed the complete live patch audit. The
+first observed 3,332 `:scope > *` replies in 3,428 selector calls
+on the preceding `ee7bc24c` executable. PID 68417 and its driver and
+guard exited 0 at 880,574,464 B peak guard RSS. The published control
+issued 3,332 such replies out of 3,429 selector calls. PID 78528,
+its driver and its guard exited 0 at 892,715,008 B peak guard RSS.
+These diagnostic traces motivated using the direct child list.
+
+Fresh processes opened the live patch over HTTPS using private empty
+profiles and HTTP caches, retained OS caches and automatic scripts.
+The audits checked the visible 1024×768 scale-two viewport, loaded
+fonts, 133 images and the exact patch digest after normalizing UUIDs.
+The footprint observations sampled the process tree every 50 ms.
+The settled medians use the last three seconds of a twelve-second
+observation after the fixed audit. Peak footprint is the highest
+simultaneous sample. Browsers, drivers and guards exited 0.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox control A | 71840 | 22:25:20 | 22.18 s | 564,645,608 B | 1,022,398,712 B | 51 | 887,898,112 B | 2.02→1.88 |
+| Vox control B | 72480 | 22:25:56 | 22.18 s | 565,071,640 B | 1,026,216,424 B | 53 | 877,936,640 B | 1.97→1.90 |
+| Brave A | 78876 | 22:29:43 | 22.01 s | 378,445,864 B | 822,140,872 B | 55 | 891,944,960 B | 2.98→2.76 |
+| Brave B | 79579 | 22:30:19 | 22.01 s | 324,411,408 B | 829,382,672 B | 56 | 896,679,936 B | 2.76→3.24 |
+
+Brave identified Chromium `158.0.8127.92`. Its executable and
+framework hashes matched the preceding verified installation.
+The settled medians were 564,858,624 B for the published Vox control
+and 351,428,636 B for Brave. The Vox control measurements overlapped
+focused test compilation. The full comparison also records the
+native input pace and host load.
+
+A separate control mapping run audited the complete patch in PID
+83284 at 22.18 seconds and settled at 582,487,832 B. The main task's
+`vmmap -summary` showed 294.3 MiB of dirty untagged mappings, 110.4 MiB
+of dirty WebKit Malloc, 41.3 MiB of dirty IOSurface and 34.6 MiB of
+dirty graphics accelerator memory. Browser, driver, `vmmap` and guard
+exited 0. Peak guard RSS was 898,875,392 B with one-minute load
+3.75→3.38.
+
+### Published child collection build
+
+The single-unit C `-prod` receipt `20261126-223005-69f7562a`
+published `24334244d` as
+`775693c537ef94009b36b45c61c5945a492ee67f4819a098ab41dc7c3a85ab5f`.
+The compile and startup guards exited 0 at 7,663,403,008 B and
+101,695,488 B peak RSS. The corresponding control guards exited 0
+at 7,711,408,128 B and 72,531,968 B. Both executables used their
+pinned runtime libraries and assets.
+
+| Candidate | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 85234 | 22:35:30 | 22.17 s | 554,241,768 B | 1,010,012,480 B | 50 | 862,732,288 B | 1.78→2.17 |
+| B | 85927 | 22:36:05 | 22.15 s | 591,204,072 B | 1,039,175,856 B | 51 | 902,774,784 B | 2.17→2.33 |
+
+Browser, driver and guard exits were 0. Both controls and both
+candidates showed all 133 image models complete at the fixed audit.
+The candidate median was 572,722,920 B, 7,864,296 B above the
+published control median. The ranges overlapped. The candidate
+median remained 221,294,284 B above Brave, and the memory goal
+remains open.
+
+First complete audits on the control took 3.16 s and 2.89 s in
+PIDs 84085 and 84183. The candidate took 4.40 s and 3.18 s in
+PIDs 86453 and 86558. All four readiness runs used a 250 ms audit
+interval and exited 0 with their drivers and guards. Their guards
+peaked at 709,771,264 B, 735,019,008 B, 759,840,768 B and
+692,731,904 B. Host loads were 3.38→3.67, 3.67→3.70, 2.33→2.46
+and 2.91→2.91.
+
+### Native scrolling and reference pixels
+
+The native wheel driver settled for 23 seconds after the matching
+title. Each trial delivered 720 precise events at nominal 60 Hz
+with delta 16 and reversal after input 360. All four full-patch
+audits passed. Throughput counts completed native publications
+that moved the document over the first-to-last input interval.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control A | 74350 | 22:27:05 | 27.68 | 35.44 / 56.29 / 121.29 | 334/358 | 720 / 397 | 55.59 | 52.69 / 7.90 |
+| control B | 75700 | 22:27:47 | 28.22 | 34.51 / 55.18 / 121.47 | 336/357 | 720 / 395 | 56.83 | 55.99 / 7.23 |
+| candidate A | 86622 | 22:36:52 | 29.91 | 32.06 / 52.27 / 130.55 | 363/385 | 720 / 408 | 55.86 | 54.62 / 0.09 |
+| candidate B | 87146 | 22:37:35 | 29.80 | 32.72 / 51.53 / 125.30 | 358/382 | 720 / 422 | 56.09 | 56.07 / 3.31 |
+
+The input windows were 12.9343, 12.6509, 12.8708 and 12.8177
+seconds. Each moved beyond 12,000 CSS pixels and returned within
+one pixel of the start. All browser, driver and guard exits were 0.
+Peak guard RSS was 1,145,880,576 B, 1,155,645,440 B,
+1,108,738,048 B and 1,125,777,408 B in order. One-minute loads were
+3.49→4.28, 4.26→4.69, 2.99→3.94 and 3.94→3.24. These runs
+were grouped by build with differing host activity. Over 93% of
+the candidate scroll intervals missed the 60 Hz budget.
+
+Both builds passed pixel-exact same-size SVG image replacement,
+inherited SVG paint-server style mutation, two SVG paint-server ID
+collision cases, and two selection cases. The 18 capture PNGs
+matched across the builds with pinned reference source hashes.
+The capture guards exited 0 at 179,437,568 B and 181,354,496 B
+peak RSS. Seven large downloaded patch resources matched across
+the published control and both candidate memory launches.
+
+### Live operation check
+
+The published candidate trace in PID 89526 passed the full patch
+audit at 22.13 seconds. It issued 2,277 child count queries and
+1,055 single-child index queries. The two direct paths accounted
+for the same 3,332 calls that used `:scope > *` on the control.
+The candidate logged 92 other selector calls and zero
+`:scope > *` calls. Browser, driver and guard exited 0 at
+872,759,296 B peak guard RSS. One-minute load was 2.70→2.79.
+
+The first instrumented candidate launch in PID 88567 captured
+five images at the scheduled audit. Its driver ended the browser
+with SIGTERM and the guard exited 1 at 558,776,320 B. The recorded
+operation replacement uses the complete-page repeat. The timing
+and memory rows above come from separate launches.
