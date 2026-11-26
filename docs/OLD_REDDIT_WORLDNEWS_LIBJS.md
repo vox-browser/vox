@@ -3801,3 +3801,165 @@ In the seven-pair run Brave had two in the first pair and one in
 each subsequent pair. One-minute load on 18 cores ranged from 12.20
 to 53.38 across all four cohorts between 18:15:21 and 18:20:10 UTC+03.
 All 61 focused observer and archived Reddit tool tests passed.
+
+## World News capture time and peak memory
+
+On 2026-11-26, seven alternating pairs on managed single-unit `-prod` C
+build `20261126-180725-20fb9332` passed both engines' fixed PNG references
+and complete document and author-script audits. The frozen workload
+uses the same 25 ordered posts, five archived scripts, replay clock
+`1795567024000`, and 1024×768 viewport at scale 1 as above. Each launch
+uses a fresh private profile and empty HTTP caches, with OS filesystem
+and shader caches retained. Vox's LibJS execution generation advances
+and its JavaScriptCore context remains uninitialized.
+
+Both engines use the timestamp selector and zero fixed settle. Time and
+counters start at browser launch and end at complete native PNG detection
+in Vox and receipt of the CDP screenshot in Brave. They include startup,
+native window or target setup, and PNG encoding. The endpoint precedes
+the post-capture Brave audit and both browsers' teardown. Each completed
+`proc_pid_rusage` sampling pass sums physical footprint for the observed
+live processes. The largest of those sums through the screenshot endpoint
+is the observed peak. The sampler requests a 5 ms interval. Short-lived
+helpers and peaks between samples can be missed. The process census
+excludes system services outside the tree, such as WindowServer, and
+the retired CPU instruction counts exclude GPU execution.
+
+| Pair | Vox observed instructions | Brave observed instructions | Vox elapsed (ms) | Brave elapsed (ms) | Vox peak (bytes) | Brave peak (bytes) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5,608,925,682 | 11,831,004,577 | 1459.795 | 1607.058 | 993,889,016 | 713,285,216 |
+| 2 | 5,687,121,508 | 11,803,597,463 | 1486.637 | 1570.515 | 995,494,576 | 714,923,736 |
+| 3 | 5,633,326,376 | 11,808,038,096 | 1465.656 | 1639.127 | 995,330,808 | 705,257,296 |
+| 4 | 5,688,762,538 | 11,808,268,327 | 1538.403 | 1633.084 | 996,018,912 | 710,696,784 |
+| 5 | 5,759,967,713 | 11,864,398,744 | 1928.028 | 1871.753 | 986,598,088 | 704,568,952 |
+| 6 | 5,645,730,701 | 11,843,848,572 | 1546.717 | 1697.678 | 995,560,160 | 705,191,616 |
+| 7 | 5,674,451,663 | 12,063,010,318 | 1512.474 | 1935.097 | 995,871,408 | 715,939,544 |
+
+Median capture time was 1512.474 ms for Vox and 1639.127 ms for Brave,
+a 126.653 ms reduction (7.73%). Vox finished first in six of seven pairs.
+Median observed instructions were 5,674,451,663 and 11,831,004,577,
+respectively (52.04% fewer in Vox). The largest observed Vox count
+was 48.80% of the smallest observed Brave count. Vox's median observed
+peak footprint was 949.4 MiB versus 677.8 MiB for Brave (40.07% higher).
+Vox's peak exceeded Brave's in all seven pairs.
+
+The executable SHA-256 values were
+`1f884656af161fa82db7f8243964f3718816b09213eefcf5c2c3a2ef78b5060d` for Vox
+and `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+for Brave 158.1.100.59. The Brave framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The Vox receipt froze source at `dcf8a3554` with local edits. The
+archive manifest was `b0c5b6d87c0cfc5df9a4e55a56d72c41b42f3aab3c6bfc0c39711178fa80a575`.
+Pinned executable, native library, fixture, and reference hashes held
+throughout the run. All browser, driver, and guard exits were zero.
+The 12 GiB guard adopted all 14 browser roots and sampled 873,381,888
+bytes of aggregate RSS. One-minute load ranged from 4.51 to 5.06 on
+18 cores between 18:30:04 and 18:30:37 UTC+03. Vox missed no final
+process samples. Brave missed one in pairs 1, 2, 4, 5, and 6, and two
+in pair 3. The last complete pass preceded capture by 6.33–8.36 ms
+in Vox and 0.78–5.48 ms in Brave.
+
+In a separate instrumented Vox visit, `vmmap -summary` accounted for
+910.6 MiB in the main process around 1.45 s after launch. Dirty
+`owned unmapped (graphics)` accounted for 368.2 MiB, and dirty
+untagged mappings accounted for 453.2 MiB. At 4 s those categories
+were 24.2 MiB and 447.2 MiB, with 557.5 MiB total main-process
+footprint. This was a memory diagnostic on the same document with
+an extra observation window. The comparison above ends at capture.
+
+Direct live guest visits on fresh profiles in both browsers ended
+on the Reddit sign-in page with no posts. The live listing remains
+unmeasured. The observer's 83 focused tests passed, including a
+crossing process-peak regression and an endpoint that excludes a
+later memory spike.
+
+### Follow-up on the next completed production build
+
+After the worker SVG background planning changes published in managed
+single-unit `-prod` C build `20261126-182653-3e91f6b9`, seven more
+alternating pairs used the same capture condition. Every screenshot and
+document audit passed. The initial controller invocation failed to
+import its benchmark support module before launch. The completed cohort
+used the canonical tools on `PYTHONPATH`.
+
+| Pair | Vox observed instructions | Brave observed instructions | Vox elapsed (ms) | Brave elapsed (ms) | Vox peak (bytes) | Brave peak (bytes) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 5,700,615,896 | 11,969,956,016 | 1594.802 | 1861.332 | 995,379,984 | 711,024,584 |
+| 2 | 5,727,875,315 | 11,872,285,870 | 1559.142 | 1774.458 | 995,248,936 | 703,094,392 |
+| 3 | 5,710,214,000 | 11,816,041,867 | 1562.991 | 1725.557 | 995,805,992 | 701,636,384 |
+| 4 | 5,806,893,351 | 11,907,777,571 | 1653.236 | 1737.502 | 998,132,496 | 705,552,208 |
+| 5 | 5,756,066,796 | 12,016,177,706 | 1592.141 | 1763.439 | 995,560,184 | 702,308,008 |
+| 6 | 5,637,148,819 | 11,821,864,008 | 1510.725 | 1669.042 | 994,806,472 | 700,194,544 |
+| 7 | 5,722,275,095 | 11,853,477,915 | 1435.748 | 1522.523 | 995,052,256 | 710,811,496 |
+
+Vox finished first in all seven pairs. Its median capture took
+1562.991 ms versus 1737.502 ms, a 174.511 ms reduction (10.04%).
+Median observed instructions were 5,722,275,095 and 11,872,285,870
+(51.80% fewer for Vox), and the highest observed Vox count was
+49.14% of the lowest observed Brave count. Vox's median launch
+peak was 949.3 MiB versus 670.5 MiB (41.57% higher). Its peak
+exceeded Brave's in every pair.
+
+Vox executable SHA-256
+`2281c6de818cd9b5b7e83499fb329dbb6ed778f362a8f8f5f4b133fa17f7a370`.
+Its receipt froze source at `d84045adf` with local changes. Brave and
+replay identities matched the first cohort. All browser, driver, and
+guard exits were zero. The guard adopted all 14 browser roots and
+sampled 842,268,672 bytes peak aggregate RSS. Host one-minute load
+was 6.86–7.51 on 18 cores from 18:38:17 to 18:38:52 UTC+03. Vox
+missed no final process samples. Brave missed one in pairs 1, 2, 4,
+5, and 6, and two in pair 7. The last complete pass preceded
+capture by 5.16–7.49 ms in Vox and 1.84–6.29 ms in Brave.
+
+A separate exact Vox capture traced the creation of two Metal command
+queues. GG's SVG path rasterizer initialized the Sokol queue and the
+rounded-shadow mask filter initialized its own queue. The trace confirms
+that both paths are active. Their individual memory charges remain
+unmeasured.
+
+### Memory after a six-second observation window
+
+Another seven alternating pairs used the same frozen page and timestamp
+selector with the capture delay set to six seconds in both engines.
+This cohort measures footprint after the page has had time to settle.
+The endpoint column is the last complete process-tree sample before the
+PNG capture. The peak column still covers the entire visit from launch.
+
+| Pair | Vox peak (bytes) | Brave peak (bytes) | Vox endpoint (bytes) | Brave endpoint (bytes) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 981,764,784 | 669,195,848 | 587,122,656 | 652,844,736 |
+| 2 | 978,832,024 | 667,950,688 | 584,534,032 | 639,917,736 |
+| 3 | 984,713,976 | 668,524,440 | 590,874,664 | 657,956,832 |
+| 4 | 981,388,024 | 676,094,040 | 588,154,920 | 645,488,752 |
+| 5 | 983,239,344 | 665,574,936 | 586,418,144 | 663,281,296 |
+| 6 | 982,665,928 | 672,161,856 | 585,893,904 | 659,038,368 |
+| 7 | 984,451,736 | 669,048,488 | 590,071,776 | 650,845,960 |
+
+Vox used less memory at the endpoint in all seven pairs. Its median
+was 559.9 MiB versus 622.6 MiB (10.07% lower). Its median sampled
+peak was 937.1 MiB versus 638.1 MiB. Vox's startup peak exceeded
+Brave's in every pair in this cohort too.
+
+The shared bundle advanced before the first delayed controller acquired
+its lease, so that attempt rejected the changed identity before any
+browser launched. The completed cohort pinned single-unit `-prod` C
+build `20261126-183326-69fe0a83`, executable SHA-256
+`64c6fd9a5382b37877a5a164293bc9f27f05c1d7052efa1aaee9b2bb1a212c61`.
+The receipt froze source at `d84045adf` with local edits. Brave,
+archive, and reference identities held. All 14 screenshots and audits
+passed, and all browser, driver, and guard exits were zero. The guard
+adopted all 14 roots and sampled 839,270,400 bytes aggregate RSS.
+One-minute host load at launch ranged from 3.59 to 6.16 on 18 cores
+between 18:41:11 and 18:43:11 UTC+03. Vox missed a final helper sample
+in pairs 1, 6, and 7; Brave missed two in pairs 3–5 and one in the others.
+
+An instrumented follow-up on the same Vox executable tested whether
+sharing the SVG raster and rounded-shadow command queue lowered the
+launch peak. A local probe observed two queues in the controls and
+returned the same queue for both paths in the two candidate visits.
+Observed peaks in control, candidate, candidate, control order were
+996,576,016, 994,511,632, 998,165,264, and 993,905,448 bytes. All four
+visits matched the fixed Vox reference and passed the same document
+and author-script audit. The browser, driver, and 3 GiB guard exits
+were zero. Sharing the queue left peak memory within the control
+variation. The probe was used only for diagnosis.
