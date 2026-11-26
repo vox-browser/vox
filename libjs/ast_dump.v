@@ -686,20 +686,20 @@ fn dump_expression(expression &Expression, state DumpState) {
 		.binary {
 			dump_node_with(state, 'BinaryExpression', expression.range, color_op(state,
 				binary_op_to_string(expression.kind.binary_op)))
-			if lhs := expression.kind.lhs {
+			if lhs := expression.kind.lhs() {
 				dump_expression(lhs, child_state(state, false))
 			}
-			if rhs := expression.kind.rhs {
+			if rhs := expression.kind.rhs() {
 				dump_expression(rhs, child_state(state, true))
 			}
 		}
 		.logical {
 			dump_node_with(state, 'LogicalExpression', expression.range, color_op(state,
 				logical_op_to_string(expression.kind.logical_op)))
-			if lhs := expression.kind.lhs {
+			if lhs := expression.kind.lhs() {
 				dump_expression(lhs, child_state(state, false))
 			}
-			if rhs := expression.kind.rhs {
+			if rhs := expression.kind.rhs() {
 				dump_expression(rhs, child_state(state, true))
 			}
 		}
@@ -731,7 +731,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 					}
 				}
 			}
-			if rhs := expression.kind.rhs {
+			if rhs := expression.kind.rhs() {
 				dump_expression(rhs, child_state(state, true))
 			}
 		}

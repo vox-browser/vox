@@ -496,9 +496,9 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 		}
 		.binary {
 			if kind.binary_op == .in_op {
-				if lhs := kind.lhs {
+				if lhs := kind.lhs() {
 					if identifier := lhs.kind.private_identifier() {
-						base := generator.expression(mut vm, kind.rhs or { return error('Missing private in object') })!
+						base := generator.expression(mut vm, kind.rhs() or { return error('Missing private in object') })!
 						dst := generator.temporary()
 						generator.emit(Instruction{op: .has_private, dst: dst, lhs: base, rhs: generator.constant(Value.from_string(vm.create_string(identifier.name)))})
 						return dst
@@ -506,8 +506,8 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				}
 			}
 			op := binary_opcode(kind.binary_op)
-			rhs := kind.rhs or { return error('Missing binary rhs') }
-			left := generator.value_before(mut vm, kind.lhs or { return error('Missing binary lhs') },
+			rhs := kind.rhs() or { return error('Missing binary rhs') }
+			left := generator.value_before(mut vm, kind.lhs() or { return error('Missing binary lhs') },
 				rhs)!
 			right := generator.immediate_value(mut vm, rhs)!
 			dst := generator.temporary()
@@ -517,10 +517,10 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 		.logical {
 			dst := generator.temporary()
 			left := generator.immediate_value(mut vm,
-				kind.lhs or { return error('Missing logical lhs') })!
+				kind.lhs() or { return error('Missing logical lhs') })!
 			generator.emit(Instruction{ op: .mov, dst: dst, lhs: left })
 			jumps := generator.short_circuit(kind.logical_op, dst)
-			right := generator.immediate_value(mut vm, kind.rhs or {
+			right := generator.immediate_value(mut vm, kind.rhs() or {
 				return error('Missing logical rhs')
 			})!
 			generator.emit(Instruction{ op: .mov, dst: dst, lhs: right })
@@ -605,7 +605,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			target := kind.assignment_lhs() or { return error('Missing assignment target') }
 			if target is AssignmentLhsPattern {
 				if kind.assignment_op != .assignment { return error('Invalid destructuring assignment operator') }
-				value := generator.expression(mut vm, kind.rhs or { return error('Missing assignment rhs') })!
+				value := generator.expression(mut vm, kind.rhs() or { return error('Missing assignment rhs') })!
 				generator.assignment_pattern(mut vm, target.pattern, value)!
 				return value
 			}
@@ -613,14 +613,14 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				return error('Invalid assignment target')
 			}
 			if target.expression.kind.tag == .member {
-				return generator.member_assignment(mut vm, target.expression, kind.assignment_op, kind.rhs or {
+				return generator.member_assignment(mut vm, target.expression, kind.assignment_op, kind.rhs() or {
 					return error('Missing assignment rhs')
 				})
 			}
 			identifier := target.expression.kind.identifier() or {
 				return generator.unsupported('property assignment')
 			}
-			rhs := kind.rhs or { return error('Missing assignment rhs') }
+			rhs := kind.rhs() or { return error('Missing assignment rhs') }
 			reference := if identifier.is_inside_with {
 				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name))
 			} else { none }

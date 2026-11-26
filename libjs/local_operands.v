@@ -25,8 +25,8 @@ fn might_contain_assignment(expression &Expression) bool {
 			might_contain_assignment(operand)
 		}
 		.binary, .logical {
-			lhs := kind.lhs or { return true }
-			rhs := kind.rhs or { return true }
+			lhs := kind.lhs() or { return true }
+			rhs := kind.rhs() or { return true }
 			might_contain_assignment(lhs) || might_contain_assignment(rhs)
 		}
 		.member {

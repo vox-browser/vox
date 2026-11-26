@@ -7,13 +7,13 @@ fn test_ordinary_expression_tails_preserve_call_member_and_binary_precedence() {
 	statement := parsed.program.kind.program_data()?.scope.children[0]
 	expression := statement.kind.expression?
 	assert expression.kind.tag == .binary && expression.kind.binary_op == .addition
-	left := expression.kind.lhs?
+	left := expression.kind.lhs()?
 	assert left.kind.tag == .member && left.kind.computed
 	assert left.kind.object()?.kind.tag == .member
 	assert left.kind.object()?.kind.object()?.kind.tag == .call
-	right := expression.kind.rhs?
+	right := expression.kind.rhs()?
 	assert right.kind.tag == .binary && right.kind.binary_op == .multiplication
-	assert right.kind.lhs?.kind.tag == .call
+	assert right.kind.lhs()?.kind.tag == .call
 }
 
 fn test_tagged_template_tails_retain_nested_tags_and_substitutions() {

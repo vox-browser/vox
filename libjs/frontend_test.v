@@ -236,17 +236,17 @@ fn test_parse_binary_expression_precedence() {
 	assert expr.kind.tag == .binary
 
 	// lhs is 1 (numeric)
-	lhs := expr.kind.lhs or { panic('no lhs') }
+	lhs := expr.kind.lhs() or { panic('no lhs') }
 	assert lhs.kind.tag == .numeric_literal
 	assert lhs.kind.numeric_value == 1.0
 
 	// rhs is 2 * 3 (another binary)
-	rhs := expr.kind.rhs or { panic('no rhs') }
+	rhs := expr.kind.rhs() or { panic('no rhs') }
 	assert rhs.kind.tag == .binary
 
-	rhs_lhs := rhs.kind.lhs or { panic('') }
+	rhs_lhs := rhs.kind.lhs() or { panic('') }
 	assert rhs_lhs.kind.numeric_value == 2.0
-	rhs_rhs := rhs.kind.rhs or { panic('') }
+	rhs_rhs := rhs.kind.rhs() or { panic('') }
 	assert rhs_rhs.kind.numeric_value == 3.0
 }
 

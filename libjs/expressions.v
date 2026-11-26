@@ -392,12 +392,12 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 				p.consume_token(.paren_close)
 				return p.expression(start, ExpressionKind{
 					tag:       .import_call
-					lhs: &Expression{
+					left: &Expression{
 						...specifier
 					}
-					rhs: if has_options { &Expression{
+					right: if has_options { &Expression{
 						...options_expr
-					} } else { none }
+					} } else { unsafe { nil } }
 				}), true
 			} else {
 				p.expected("'.' or '('")
@@ -494,8 +494,6 @@ fn (mut p Parser) parse_regex_literal(start Position, token Token) Expression {
 }
 
 fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int, forbidden ForbiddenTokens, lhs_is_parenthesized bool) (Expression, ForbiddenTokens) {
-	// A call, conditional, or optional chain stores its left side by value.
-	// Box it only for variants that need a stable child pointer.
 	start := p.position()
 	tt := p.current_token_type()
 
@@ -511,8 +509,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .binary
 				binary_op: op
-				lhs:       &Expression{...lhs}
-				rhs:       &rhs
+				left:       &lhs
+				right:       &rhs
 			}), ForbiddenTokens{}
 		}
 		// === Logical operators ===
@@ -523,8 +521,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .and_op
-				lhs:        &Expression{...lhs}
-				rhs:        &rhs
+				left:        &lhs
+				right:        &rhs
 			}), new_forbidden
 		}
 		.double_pipe {
@@ -534,8 +532,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .or_op
-				lhs:        &Expression{...lhs}
-				rhs:        &rhs
+				left:        &lhs
+				right:        &rhs
 			}), new_forbidden
 		}
 		.double_question_mark {
@@ -545,8 +543,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .nullish_coalescing
-				lhs:        &Expression{...lhs}
-				rhs:        &rhs
+				left:        &lhs
+				right:        &rhs
 			}), new_forbidden
 		}
 		// === Assignment ===
@@ -572,7 +570,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 						assignment_op:        op
 						lhs_is_parenthesized: lhs_is_parenthesized
 						payload: &BindingPattern{...pattern}
-						rhs:                  &rhs
+						right:                  &rhs
 					}), ForbiddenTokens{}
 				} else {
 					p.pattern_bound_names = saved_bound_names
@@ -594,8 +592,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				tag:                  .assignment
 				assignment_op:        op
 				lhs_is_parenthesized: lhs_is_parenthesized
-				lhs: &Expression{...lhs}
-				rhs:                  &rhs
+				left: &lhs
+				right:                  &rhs
 			}), ForbiddenTokens{}
 		}
 		// === Ternary ===
@@ -614,8 +612,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				})
 				return p.expression(start, ExpressionKind{
 					tag:      .member
-					lhs:   &Expression{...lhs}
-					rhs: &property
+					left:   &lhs
+					right: &property
 					computed: false
 				}), ForbiddenTokens{}
 			} else if p.match_identifier_name() {
@@ -624,8 +622,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 					p.names.intern(p.token_value(mem_token)).text)))
 				return p.expression(start, ExpressionKind{
 					tag:      .member
-					lhs:   &Expression{...lhs}
-					rhs: &property
+					left:   &lhs
+					right: &property
 					computed: false
 				}), ForbiddenTokens{}
 			} else {
@@ -640,8 +638,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			p.consume_token(.bracket_close)
 			return p.expression(start, ExpressionKind{
 				tag:      .member
-				lhs:   &Expression{...lhs}
-				rhs: &property
+				left:   &lhs
+				right: &property
 				computed: true
 			}), ForbiddenTokens{}
 		}
@@ -669,7 +667,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				lhs:  &Expression{...lhs}
+				left:  &lhs
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -686,7 +684,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				lhs:  &Expression{...lhs}
+				left:  &lhs
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -719,7 +717,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				lhs:  &expression
+				left:  &expression
 				prefixed:  true
 			})
 		}
@@ -737,7 +735,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				lhs:  &expression
+				left:  &expression
 				prefixed:  true
 			})
 		}
@@ -756,7 +754,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: op
-				lhs:  &expression
+				left:  &expression
 			})
 		}
 		.delete_kw {
@@ -777,7 +775,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: .delete_op
-				lhs:  &expression
+				left:  &expression
 			})
 		}
 		else {
@@ -1031,7 +1029,7 @@ fn (mut p Parser) parse_yield_expression(forbidden ForbiddenTokens) Expression {
 		argument := p.parse_expression(precedence_assignment, .right, forbidden)
 		return p.expression(start, ExpressionKind{
 			tag:           .yield_expr
-			lhs:      &argument
+			left:      &argument
 			is_yield_from: is_yield_from
 		})
 	} else {
@@ -1055,7 +1053,7 @@ fn (mut p Parser) parse_await_expression() Expression {
 	p.scope_collector.set_contains_await_expression()
 	return p.expression(start, ExpressionKind{
 		tag:     .await_expr
-		lhs: &argument
+		left: &argument
 	})
 }
 
@@ -1415,7 +1413,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 			// C++ uses the array's rule_start ([ position) for SpreadExpression.
 			p.element_scratch << ?Expression(p.expression(start, ExpressionKind{
 				tag:     .spread
-				lhs: &expression
+				left: &expression
 			}))
 		} else {
 			p.element_scratch << ?Expression(p.parse_assignment_expression())
@@ -1443,10 +1441,10 @@ fn (mut p Parser) parse_tagged_template_literals(tag_start Position, expression_
 		template := p.parse_template_literal(true)
 		expression = p.expression(tag_start, ExpressionKind{
 			tag:                   .tagged_template_literal
-			lhs: &Expression{
+			left: &Expression{
 				...expression
 			}
-			rhs: &Expression{
+			right: &Expression{
 				...template
 			}
 		})

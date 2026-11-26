@@ -547,10 +547,10 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.binary, .logical {
-			if lhs := expr.kind.lhs {
+			if lhs := expr.kind.lhs() {
 				ft.collect_from_expression(lhs, mut result)
 			}
-			if rhs := expr.kind.rhs {
+			if rhs := expr.kind.rhs() {
 				ft.collect_from_expression(rhs, mut result)
 			}
 		}
@@ -575,7 +575,7 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 					}
 				}
 			}
-			if rhs := expr.kind.rhs {
+			if rhs := expr.kind.rhs() {
 				ft.collect_from_expression(rhs, mut result)
 			}
 		}
@@ -1278,8 +1278,8 @@ mut:
 	assignment_op AssignmentOp
 	// Operator inputs, member base/key, and pairs of related expressions.
 	// Unary expressions only use the first slot.
-	lhs ?&Expression
-	rhs ?&Expression
+	left  &Expression = unsafe { nil }
+	right &Expression = unsafe { nil }
 	// Flags
 	prefixed      bool
 	computed      bool
@@ -1340,19 +1340,19 @@ fn (kind &ExpressionKind) private_identifier() ?&PrivateIdentifier {
 }
 
 fn (kind &ExpressionKind) specifier() ?&Expression {
-	return kind.lhs
+	return kind.lhs()
 }
 
 fn (kind &ExpressionKind) options() ?&Expression {
-	return kind.rhs
+	return kind.rhs()
 }
 
 fn (kind &ExpressionKind) tag_expr() ?&Expression {
-	return kind.lhs
+	return kind.lhs()
 }
 
 fn (kind &ExpressionKind) template_literal_expr() ?&Expression {
-	return kind.rhs
+	return kind.rhs()
 }
 
 fn (kind &ExpressionKind) super_call_data() ?&SuperCallData {
@@ -1405,7 +1405,7 @@ fn (kind &ExpressionKind) object_properties() []ObjectProperty {
 }
 
 fn (kind &ExpressionKind) assignment_lhs() ?AssignmentLhs {
-	if expression := kind.lhs { return AssignmentLhsExpression{expression: expression} }
+	if expression := kind.lhs() { return AssignmentLhsExpression{expression: expression} }
 	if payload := kind.payload {
 		if payload is &BindingPattern { return AssignmentLhsPattern{pattern: *payload} }
 	}
@@ -1686,20 +1686,30 @@ fn (kind &ExpressionKind) call_data() ?&CallExpressionData {
 	return none
 }
 
+fn (kind &ExpressionKind) lhs() ?&Expression {
+	if kind.left == unsafe { nil } { return none }
+	return kind.left
+}
+
+fn (kind &ExpressionKind) rhs() ?&Expression {
+	if kind.right == unsafe { nil } { return none }
+	return kind.right
+}
+
 fn (kind &ExpressionKind) operand() ?&Expression {
-	return kind.lhs
+	return kind.lhs()
 }
 
 fn (kind &ExpressionKind) argument() ?&Expression {
-	return kind.lhs
+	return kind.lhs()
 }
 
 fn (kind &ExpressionKind) object() ?&Expression {
-	return kind.lhs
+	return kind.lhs()
 }
 
 fn (kind &ExpressionKind) property() ?&Expression {
-	return kind.rhs
+	return kind.rhs()
 }
 
 // A labelled statement's label (empty for other statements).
