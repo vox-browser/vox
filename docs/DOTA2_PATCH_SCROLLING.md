@@ -6085,3 +6085,178 @@ The 50 ms process-tree observer recorded 1,198 samples, from 0.53 to
 includes scrolling. The browser, driver and 3 GiB memory guard exited 0.
 The guard sampled 1,230,798,848 B peak RSS. One-minute host load was
 3.72→3.57. This was one longer observation on the candidate.
+
+## Deferring empty CSSOM child-rule lists
+
+Commit `782e6c514` creates a leaf style rule’s child list on first CSSOM
+access or mutation when the rule has native retained storage. Engine
+traversals read published children directly. The list has stable identity
+and belongs to the rule’s arena even when a temporary caller requests it.
+Insertion and deletion propagate ownership and invalidate styles as before.
+
+An allocation fixture used the cached 1,648,921-byte Valve `main.css`
+body with SHA-256
+`f86324bf8ffa19d8af396df2ac7bee29796aff93ccd50deee4fda952ebd79545`.
+The ordinary owner-sheet parse yielded 11,363 top-level rules and
+12,525 rules including descendants. It deferred 10,524 child lists.
+Forcing their creation grew the document arena from 42,721,358 B to
+44,573,588 B. The 8-byte owner field costs 100,200 B across all
+12,525 rules. The resulting estimated reduction is 1,752,030 B in
+the cold stylesheet fixture before CSSOM accesses those lists.
+
+| Focused check | Compile peak guard RSS | Runtime peak guard RSS |
+| --- | ---: | ---: |
+| `style_rule_list_lifetime_test` | 2,215,510,016 B | 32,768 B |
+| `media_evaluation_candidates_test` | 2,211,577,856 B | 32,768 B |
+| `container_rule_test` | 2,205,302,784 B | 29,442,048 B |
+| `css_rule_list_parentage_test` | 2,197,471,232 B | 32,768 B |
+| `stylesheet_conversion_workspace_test` | 2,207,072,256 B | 4,718,592 B |
+| `css_rule_interfaces_test` | 6,538,739,712 B | 11,747,328 B |
+| `style-rule-list-without-prealloc` | 2,200,961,024 B | 32,768 B |
+| `rule_list_allocation` | 2,206,646,272 B | 92,356,608 B |
+
+All focused checks exited 0. The list lifetime test also passed with its
+temporary request scope poisoned at 737,280 B peak guard RSS.
+
+The before browser used single-unit C `-prod` receipt
+`20261126-204909-8fac3fa2`, sealed at `e4f82292e`.
+Executable SHA-256 was
+`55fa0d66020e48d2be20e2cef09e5a97d899545c7039ac4575a0ceac631d4520`.
+
+The after browser used single-unit C `-prod` receipt
+`20261126-211416-33fa1f3b`, sealed at `782e6c514`.
+Executable SHA-256 was
+`a2627fff2dac6ac17f9f6c4840b459a6e469250d2b849d2008c87a309a5d1262`.
+The candidate build and headless smoke guards exited 0 at
+7,687,438,336 B and 145,883,136 B peak RSS.
+Both receipts recorded a dirty shared checkout. An earlier managed
+attempt exited 1 at 7,653,834,752 B peak guard RSS when Clang could
+not write its temporary object on the full data volume. macOS denied
+standard pruning of one idle legacy app bundle. The first retry moved
+compiler temporaries, then exited 1 at 7,684,472,832 B peak RSS when
+the preprocessed source filled the main data volume. The successful retry
+used the existing compressed-receipt mode and private temporary storage
+on the mounted Vox Dota scratch volume.
+
+### Live patch
+
+Each fresh window used a 1024×768 document at backing scale two,
+automatic JavaScriptCore execution, live direct HTTPS, an empty private
+profile and HTTP cache, and retained OS caches. The audit required the
+complete 15,620-byte patch with a normalized digest, 133 images, a visible
+document and loaded fonts. Runtime assets and reference inputs were pinned.
+The settled value is the median of the last three seconds of a twelve-second
+observation following the scheduled 22-second audit. The process-tree
+observer sampled footprint every 50 ms and reports a sampled peak.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| before A | 93448 | 21:02:33 | 22.19 s | 580,783,944 B | 1,029,624,296 B | 56 | 890,945,536 B | 3.21→4.35 |
+| before B | 94173 | 21:03:09 | 22.16 s | 578,309,888 B | 1,035,653,416 B | 55 | 887,144,448 B | 4.48→3.96 |
+| after A | 12714 | 21:19:36 | 22.20 s | 633,802,568 B | 1,081,889,232 B | 55 | 924,106,752 B | 3.92→3.62 |
+| after B | 13070 | 21:20:11 | 22.13 s | 592,482,072 B | 1,053,348,328 B | 55 | 898,908,160 B | 3.49→3.41 |
+
+All complete patch browsers, drivers and guards exited 0. The native
+libraries, adblock helper and other pinned runtime assets matched.
+The settled medians were 579,546,916 B and 613,142,320 B.
+The candidate was 33,595,404 B above the control median.
+The live launches ran in build order with varying host load.
+The candidate was 285,503,132 B above Brave’s earlier visible
+median of 327,639,188 B.
+
+Separate mapping diagnostics after the same settled observation passed the
+complete audit and browser, driver, vmmap and guard exited 0. The maps
+describe dirty regions in the main task.
+
+| Launch | PID | Settled footprint | Untagged | WebKit Malloc | IOSurface | Graphics accelerator | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control map | 6040 | 579,489,656 B | 292.8 MiB | 109.0 MiB | 41.3 MiB | 34.6 MiB | 909,950,976 B |
+| Candidate map | 16427 | 572,444,440 B | 287.0 MiB | 109.5 MiB | 41.3 MiB | 34.6 MiB | 894,648,320 B |
+
+One-minute load was 3.77→3.98 and 3.33→2.78. The candidate diagnostic
+fell below the control, unlike the two standard candidate launches.
+The live results leave the change in settled footprint unresolved.
+The cold stylesheet allocation measurement isolates the list storage.
+
+| Launch | PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| before A | 95020 | 21:03:44 | 4.47 s | 719,437,824 B | 4.45→4.65 |
+| before B | 95168 | 21:03:50 | 3.40 s | 776,765,440 B | 4.65→4.92 |
+| after A | 13653 | 21:20:47 | 5.58 s | 844,103,680 B | 3.41→3.37 |
+| after B | 13849 | 21:20:54 | 3.15 s | 672,301,056 B | 3.37→3.34 |
+
+The first-load audit requested a 250 ms interval. Both builds passed
+`css-nesting`, `conditional-rules`, `nth-child-of-class` and
+`scope-shadow-sharing` pixel-exact. The twelve PNG hashes matched.
+Capture guards peaked at 161,546,240 B and 162,398,208 B.
+
+The initial local JavaScript fixture exercised a direct style-rule
+insertRule method absent from the control’s compact interface.
+Browser PID 1900 exited 0 and the driver and guard exited 1
+at 303,939,584 B peak RSS.
+The corrected private-profile fixture used the existing grouping-rule
+methods and checked the same CSSRuleList object, nested-rule ownership
+and updates after deletion. Both live browsers passed and exited 0.
+PIDs were 3099 and 16350. Both fixture guards exited 0
+at 306,364,416 B and 305,283,072 B peak RSS.
+
+### Native scrolling
+
+Each wheel launch supplied 720 delta-16 events at nominal 60 Hz with
+reversal at event 360 after a 23-second settle from the matching title.
+All four complete patch audits passed. Every browser, driver and guard
+exited 0. Rates count changed completed native layer publications over the
+entire first-to-last input interval.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| before A | 95989 | 21:04:18 | 28.12 | 34.86 / 55.82 / 120.97 | 340/359 | 720 / 396 | 56.32 | 61.12 / 10.85 |
+| before B | 96884 | 21:05:00 | 26.28 | 37.90 / 60.98 / 131.23 | 322/346 | 720 / 383 | 54.60 | 54.63 / 8.55 |
+| after A | 14678 | 21:21:21 | 28.89 | 34.00 / 53.03 / 121.21 | 356/379 | 720 / 416 | 54.81 | 61.89 / 6.80 |
+| after B | 15525 | 21:22:04 | 29.01 | 33.85 / 52.71 / 126.07 | 347/370 | 720 / 409 | 56.38 | 60.98 / 4.02 |
+
+| PID | Input window | First / highest / final CSS scroll | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: |
+| 95989 | 12.7671 s | 33.5 / 12,079.5 / 0.0 | 1,192,919,040 B | 5.03→4.72 |
+| 96884 | 13.1676 s | 33.5 / 12,082.5 / 0.0 | 1,135,886,336 B | 4.50→3.88 |
+| 14678 | 13.1176 s | 33.5 / 12,045.0 / 0.0 | 1,155,301,376 B | 3.27→3.16 |
+| 15525 | 12.7521 s | 33.5 / 12,044.5 / 0.0 | 1,154,482,176 B | 3.16→3.19 |
+
+Candidate wheel process-tree footprint peaked at 1,213,550,624 B
+and 1,221,087,240 B in the two runs. Candidate host load was lower.
+Both candidate runs exceeded 16.67 ms on more than 93% of their
+scroll-changing intervals. This endpoint is native frame installation.
+
+### Core Image cache diagnostics
+
+A separate instrumented experiment on receipt `20261126-203739-9cf2fe49`
+intercepted the filter context constructor in the executing Mach-O range.
+Only the temporary diagnostic supplied `kCIContextCacheIntermediates`
+as false. All four runs passed the same live audit and delivered the
+same wheel schedule. Every direct source in the table was a 2048×1760
+drop shadow recorded during or after the input window. The before-input
+median covers seconds 19–22 after the driver launched.
+
+| Context in launch order | PID | Before input median | Sampled peak | Direct sources | Observed publications/s | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ci-default-a | 83747 | 575,524,608 B | 1,228,459,968 B | 635 | 22.80 | 1,168,965,632 B | 4.70→4.51 |
+| ci-off-a | 84715 | 581,685,040 B | 1,200,656,392 B | 505 | 17.73 | 1,156,104,192 B | 4.51→5.71 |
+| ci-off-b | 85714 | 576,425,824 B | 1,200,115,744 B | 613 | 22.77 | 1,154,400,256 B | 5.81→5.60 |
+| ci-default-b | 86680 | 581,947,160 B | 1,206,964,208 B | 750 | 27.68 | 1,200,685,056 B | 5.60→4.44 |
+
+The cache-off trials observed lower peaks and slower publications with
+stage logging enabled. The timing trade-off ruled out disabling the cache.
+
+A second probe measured the main task during a 900 ms pause after scroll
+completion. The first reclaim used both Core Image resource cleanup and
+malloc pressure relief and observed a 413,302,784 B fall. On the repeat,
+the matched pause control fell 86,163,456 B and the reclaim run fell
+86,458,368 B. The larger initial drop did not repeat. The final pressure
+relief calls returned zero bytes. These pauses occur after the wheel
+endpoint while exiting.
+
+| Post-input diagnostic | PID | Start MSK | At pause start | At pause end | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ci-reclaim | 88081 | 20:55:18 | 1,173,491,552 B | 760,188,768 B | 1,181,122,560 B |
+| exit-reclaim-control | 89204 | 20:56:28 | 1,226,313,568 B | 1,140,150,112 B | 1,203,535,872 B |
+| exit-reclaim | 90112 | 20:57:23 | 1,166,643,016 B | 1,080,184,648 B | 1,149,075,456 B |
