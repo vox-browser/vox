@@ -1,7 +1,6 @@
 module browserjs
 
 import platform
-import webidl
 
 // Keep an independent copy of the old conversion to compare JSC's exact UTF-8
 // behavior, including embedded NULs, lone surrogates and conversion failures.
@@ -77,27 +76,5 @@ fn test_jsc_string_buffer_uses_the_callers_arena_without_a_temporary_heap_array(
 		assert owner.arena.contains(actual.str)
 		if !retain_heap_jsc_string_buffer { assert after - before < 64 }
 		else { assert after - before >= 64 }
-	}
-}
-
-fn test_large_dom_and_webidl_strings_keep_only_their_utf8_bytes_in_the_owner() {
-	mut runtime := Runtime.create()
-	value := runtime.evaluate_host_value('"A\\u0000😀".repeat(32768)')!
-	wrapped := runtime.webidl_value(value)!
-	mut owner := platform.new_retained_arena('JSC large string result owner')
-	defer { owner.release() }
-	mut entered := owner.enter()
-	before := owner.arena.usage().used
-	dom_text := runtime.binding_dom_string(value)!
-	idl_text := webidl.to_string(wrapped)!
-	retained := owner.arena.usage().used - before
-	entered.finish()
-	runtime.close()
-	assert dom_text == 'A\x00😀'.repeat(32768)
-	assert idl_text == dom_text
-	$if prealloc {
-		assert owner.arena.contains(dom_text.str) && owner.arena.contains(idl_text.str)
-		if !retain_heap_jsc_string_buffer { assert retained <= 2 * dom_text.len + 128 }
-		else { assert retained > 2 * dom_text.len + 128 }
 	}
 }

@@ -74,9 +74,11 @@ pub fn (mut runtime Runtime) webidl_value(value voidptr) !webidl.Value {
 			if exception != unsafe { nil } { return owner.actual_javascript_exception(exception) }
 			if string_value == unsafe { nil } { return error('JavaScriptCore string conversion failed') }
 			defer { C.JSStringRelease(string_value) }
-			return copy_jsc_string_utf8(string_value, C.JSStringGetMaximumUTF8CStringSize(string_value)) or {
-				return error('JavaScriptCore string conversion failed')
-			}
+			capacity := C.JSStringGetMaximumUTF8CStringSize(string_value)
+			mut bytes := []u8{len: int(capacity)}
+			written := unsafe { C.JSStringGetUTF8CString(string_value, &char(bytes.data), capacity) }
+			if written == 0 { return error('JavaScriptCore string conversion failed') }
+			return bytes[..int(written) - 1].bytestr()
 		}
 	})
 }
