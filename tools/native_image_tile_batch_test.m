@@ -6,6 +6,7 @@
 #include <string.h>
 
 enum { image_size = 40, canvas_size = 36 };
+enum batch_transform { translated, scaled, skewed };
 
 typedef struct {
 	uint8_t *data;
@@ -56,7 +57,7 @@ static CGPathRef native_create_corner_rounded_rect_path(CGFloat x, CGFloat y,
 #pragma clang diagnostic pop
 
 static void draw_batch(gg__Image *image, uint8_t *pixels, int reuse_enabled,
-	int clip_cull_enabled, int transformed, int nearest, int expected_sources) {
+	int clip_cull_enabled, enum batch_transform transform, int nearest, int expected_sources) {
 	static const float tiles[] = {
 		0, 0, 0, 12, 0, 0, 8, 8,
 		1, 1, 13, 12, 0, 0, 5, 6,
@@ -66,6 +67,11 @@ static void draw_batch(gg__Image *image, uint8_t *pixels, int reuse_enabled,
 		64, 0, 12, 10, 0, 0, 8, 8,
 	};
 	static const float radii[] = { 3, 4, 3, 4, 3, 4, 3, 4 };
+	static const float matrices[][4] = {
+		[translated] = { 1, 0, 0, 1 },
+		[scaled] = { .5f, 0, 0, .5f },
+		[skewed] = { 1.05f, .2f, -.1f, .95f },
+	};
 	if (reuse_enabled) {
 		assert(unsetenv("VOX_DISABLE_QUARTZ_SOURCE_REUSE") == 0);
 	} else {
@@ -86,10 +92,10 @@ static void draw_batch(gg__Image *image, uint8_t *pixels, int reuse_enabled,
 	CGContextClipToRect(context, CGRectMake(0, 0, 29, canvas_size));
 	[NSGraphicsContext saveGraphicsState];
 	[NSGraphicsContext setCurrentContext:[NSGraphicsContext graphicsContextWithCGContext:context flipped:NO]];
+	const float *matrix = matrices[transform];
 	native_draw_image_tiles_transformed(image, tiles,
 		sizeof(tiles) / (8 * sizeof(tiles[0])), 2, 2, 30, 24,
-		transformed ? 1.05f : 1, transformed ? .2f : 0, transformed ? -.1f : 0,
-		transformed ? .95f : 1, .5f, 1.5f, 3, 4, 2,
+		matrix[0], matrix[1], matrix[2], matrix[3], .5f, 1.5f, 3, 4, 2,
 		canvas_size, canvas_size, .7f, nearest, radii);
 	[NSGraphicsContext restoreGraphicsState];
 	CGContextRelease(context);
@@ -110,23 +116,26 @@ int main(void) {
 		for (int nearest = 0; nearest < 3; nearest++) {
 			memset(control, 0, sizeof(control));
 			memset(candidate, 0, sizeof(candidate));
-			draw_batch(&image, control, 0, 0, 1, nearest, 5);
-			draw_batch(&image, candidate, 1, 0, 1, nearest, 1);
+			draw_batch(&image, control, 0, 0, skewed, nearest, 5);
+			draw_batch(&image, candidate, 1, 0, skewed, nearest, 1);
 			assert(memcmp(candidate, blank, sizeof(candidate)) != 0);
 			assert(memcmp(candidate, control, sizeof(candidate)) == 0);
 			image_pixels[3] ^= 255;
 			memset(candidate, 0, sizeof(candidate));
-			draw_batch(&image, candidate, 1, 0, 1, nearest, 1);
+			draw_batch(&image, candidate, 1, 0, skewed, nearest, 1);
 			assert(memcmp(candidate, control, sizeof(candidate)) != 0);
-			memset(control, 0, sizeof(control));
-			memset(candidate, 0, sizeof(candidate));
-			draw_batch(&image, control, 0, 0, 0, nearest, 5);
-			draw_batch(&image, candidate, 0, 1, 0, nearest, 4);
-			assert(memcmp(candidate, control, sizeof(candidate)) == 0);
+			for (enum batch_transform transform = translated; transform <= scaled; transform++) {
+				memset(control, 0, sizeof(control));
+				memset(candidate, 0, sizeof(candidate));
+				draw_batch(&image, control, 0, 0, transform, nearest, 5);
+				draw_batch(&image, candidate, 0, 1, transform, nearest, 4);
+				assert(memcmp(candidate, blank, sizeof(candidate)) != 0);
+				assert(memcmp(candidate, control, sizeof(candidate)) == 0);
+			}
 		}
-		draw_batch(&image, candidate, 0, 1, 1, 0, 5);
+		draw_batch(&image, candidate, 0, 1, skewed, 0, 5);
 		image.path.len = 1;
-		draw_batch(&image, candidate, 1, 1, 0, 0, 5);
+		draw_batch(&image, candidate, 1, 1, translated, 0, 5);
 		puts("Quartz tile batches preserve pixels, skip clipped tiles and release every source");
 	}
 	return 0;

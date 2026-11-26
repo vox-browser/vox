@@ -6487,9 +6487,12 @@ void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 	CGRect device_clip = CGRectInfinite;
 	CGFloat origin_x = page_x + transform_e;
 	CGFloat origin_y = canvas_height - page_y + scroll_y - transform_f;
+	CGAffineTransform to_canvas = CGAffineTransformMake(transform_a, 0, 0,
+		-transform_d, origin_x, origin_y);
 	// Small images can use the V rounded-image rasterizer and its own clip test.
 	if (decoded_batch && (image->width > 32 || image->height > 32)
-		&& transform_a == 1 && transform_b == 0 && transform_c == 0 && transform_d == 1
+		&& transform_b == 0 && transform_c == 0
+		&& isfinite(transform_a) && transform_a != 0 && isfinite(transform_d) && transform_d != 0
 		&& isfinite(origin_x) && isfinite(origin_y)
 		&& !getenv("VOX_DISABLE_QUARTZ_TILE_CLIP_CULL")) {
 		CGRect clip = CGContextConvertRectToDeviceSpace(context, CGContextGetClipBoundingBox(context));
@@ -6504,9 +6507,10 @@ void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 		float const *tile = tiles + (size_t)index * 8;
 		if (!CGRectIsInfinite(device_clip) && tile[2] > 0 && tile[3] > 0) {
 			// Use the same y flip and float addition as the drawing path.
-			CGRect destination = CGRectMake(origin_x + tile[0], origin_y - (tile[1] + tile[3]),
+			CGRect destination = CGRectMake(tile[0], (CGFloat)(tile[1] + tile[3]) - tile[3],
 				tile[2], tile[3]);
-			CGRect bounds = CGContextConvertRectToDeviceSpace(context, destination);
+			CGRect bounds = CGContextConvertRectToDeviceSpace(context,
+				CGRectApplyAffineTransform(destination, to_canvas));
 			if (!CGRectIsEmpty(bounds) && !CGRectIsInfinite(bounds)
 				&& isfinite(CGRectGetMinX(bounds)) && isfinite(CGRectGetMaxX(bounds))
 				&& isfinite(CGRectGetMinY(bounds)) && isfinite(CGRectGetMaxY(bounds))
