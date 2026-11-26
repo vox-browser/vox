@@ -6664,3 +6664,150 @@ five images at the scheduled audit. Its driver ended the browser
 with SIGTERM and the guard exited 1 at 558,776,320 B. The recorded
 operation replacement uses the complete-page repeat. The timing
 and memory rows above come from separate launches.
+
+## Releasing idle macOS frame buffers
+
+Commit `c04d3f058` releases spare frame storage after one second without a
+new frame. The idle timer waits for native paint and document work to
+unwind. An atomic slot reservation protects a live producer or image
+provider, and the IOSurface use count protects an ongoing compositor
+read. The next frame can allocate a spare when it resumes.
+
+The frame-pool suite passed in ARC and manual retain modes. It checked
+held images, a read-fenced IOSurface, reclaiming idle bitmap and IOSurface
+slots, and pixel-exact repaint after reclaim. The native idle dispatcher
+also passed, including a second frame arriving before the first cleanup
+deadline. These checks ran through a 3 GiB guard that exited 0 at
+196,853,760 B peak RSS. Native publication, capture-idle and layer surface
+checks passed as well, including optimized and sanitized builds of the
+publication and layer surface fixtures. Their guard exited 0 at
+299,089,920 B peak RSS.
+
+The managed worker published single-unit C `-prod` receipt
+`20261126-224919-34b74783` from the shared checkout with executable
+SHA-256 `c6c17be7e23b7f5bdf26381c6e6b44a661332ab382ce3439c0a80c685d06bdc2`.
+The compile and headless smoke guards exited 0 at 7,739,621,376 B and
+101,040,128 B peak RSS. The preceding documentation build had receipt
+`20261126-224117-75c56be9` and executable SHA-256
+`e52c730356e9e8bf1376a70f07758ecfb63d285090464669f3efe2b9eb23f60f`.
+
+### Frame pool diagnostics
+
+A read-only main-queue probe matched each production executable's
+Mach-O UUID and frame pool symbol and sampled its six slots every five
+seconds up to 35 seconds. The prior executable had three 2048×1760
+IOSurfaces totaling 43,253,760 B. All three were available to the pool
+from the 10-second sample onward and still mapped at 35 seconds.
+The new executable held two slots at five seconds, including one
+in use. All six slots were empty from 10 through 35 seconds.
+
+| Diagnostic | UUID | PID | Full audit | Settled footprint | Peak guard RSS |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Prior build | `E6778A90-8AFF-33A9-BEBA-DF008F730AD2` | 96017 | 22.35 s | 563,040,072 B | 921,862,144 B |
+| Frame cleanup | `08BC235C-5EA1-38CF-ADC6-EBDEDA1BFBED` | 4397 | 22.17 s | 529,583,872 B | 934,182,912 B |
+
+Both browsers, drivers and guards exited 0. The probe compiler and its
+guard exited 0 at 2,637,824 B peak RSS. The frame cleanup diagnostic also
+ran `vmmap -summary` after the footprint observation and exited 0. It
+reported 16 KiB of dirty IOSurface memory, 285.6 MiB untagged,
+107.8 MiB WebKit Malloc and 34.6 MiB graphics accelerator.
+The earlier independent control map above reported 41.3 MiB of dirty
+IOSurface memory. Both diagnostic browsers used the same native AVIF
+library and adblock worker hashes.
+
+### Live RAM
+
+Four fresh launches of the new executable alternated retaining and
+releasing idle frame buffers. `VOX_KEEP_IDLE_FRAME_BUFFERS=1` retained
+the buffers with the same idle timer and other cache policy. All runs
+used fresh empty profiles and HTTP caches, direct HTTPS, retained OS
+caches and a 1024×768 viewport at backing scale two. The audit at
+22 seconds checked a visible complete document, an initialized
+JavaScriptCore context, loaded fonts, all 133 complete images and the
+same normalized digest of 15,620 bytes of patch text. The seven
+response bodies larger than 100 KiB had matching hashes across the
+diagnostic and ordinary launches.
+
+The driver polled process-tree physical footprint every 50 ms from
+launch through twelve seconds after audit. The settled statistic is
+the median of the last three seconds. Peak footprint is the largest
+simultaneous sample. All browsers, drivers and 3 GiB guards exited 0.
+The load column shows one-minute host load on 18 CPUs.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | Load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retained A | 4874 | 22:55:12 | 22.14 s | 569,380,632 B | 1,027,609,064 B | 55 | 936,361,984 B | 2.71→2.57 |
+| Released A | 5325 | 22:55:48 | 22.17 s | 530,894,544 B | 1,013,403,368 B | 55 | 921,042,944 B | 2.57→2.31 |
+| Retained B | 5729 | 22:56:24 | 22.12 s | 558,501,584 B | 1,013,289,208 B | 55 | 920,698,880 B | 2.31→2.47 |
+| Released B | 6327 | 22:56:59 | 22.13 s | 549,113,624 B | 1,035,096,552 B | 55 | 939,933,696 B | 2.47→3.30 |
+
+Settled footprint fell by 38,486,088 B and 9,387,960 B in the two pairs.
+The medians were 563,941,108 B with retention and 540,004,084 B with
+release, a reduction of 23,937,024 B. Startup peaks varied across both
+modes. The earlier live Brave median of 351,428,636 B is still
+188,575,448 B below the Vox median. The currently installed Brave
+executable and framework still match that cohort's hashes. The
+less-RAM-than-Brave goal remains open.
+
+### Native wheel input
+
+Four additional fresh launches on the same executable alternated retention
+and release. The guarded `tools/measure_precise_scroll.py` driver delivered
+720 delta-16 precise wheel inputs at nominal 60 Hz with a reversal after
+360 events. A 23-second settle began at the matching document title. The
+driver used the same direct live URL, private profiles and HTTP caches,
+1024×768 document viewport, 112 px of browser chrome and backing scale two.
+All four patch audits passed. Browser, driver and guard exits were 0.
+
+The endpoint was a completed native frame installation after outer view
+paint. Throughput counts publications that move the document, divided
+by the entire first-to-last input window. The interval statistics use
+gaps between those scroll-changing publications.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retained A | 7268 | 22:57:35 | 30.04 | 32.76 / 52.55 / 119.69 | 353/379 | 720 / 382 | 56.98 | 56.31 / 10.13 |
+| Released A | 7869 | 22:58:17 | 29.84 | 32.69 / 51.50 / 120.20 | 356/383 | 720 / 387 | 56.02 | 53.71 / 10.34 |
+| Retained B | 8451 | 22:58:59 | 26.76 | 37.10 / 57.83 / 128.06 | 327/351 | 720 / 373 | 54.81 | 58.64 / 10.00 |
+| Released B | 9096 | 22:59:42 | 29.23 | 33.27 / 53.04 / 124.56 | 338/360 | 720 / 384 | 58.37 | 54.65 / 9.26 |
+
+| Launch | Input window | First / greatest / final CSS scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Retained A | 12.6174 s | 33.5 / 12,043.5 / 0 | 1,142,030,336 B | 3.30→2.87 |
+| Released A | 12.8352 s | 33.5 / 12,040.5 / 0 | 1,148,026,880 B | 2.80→2.93 |
+| Retained B | 13.1176 s | 33.5 / 12,085.5 / 3 | 1,132,363,776 B | 2.93→3.38 |
+| Released B | 12.3176 s | 33.5 / 12,046 / 0 | 1,166,213,120 B | 3.59→3.27 |
+
+The release trials fell within the control throughput range. More than
+92% of scroll-changing publication intervals missed the 60 Hz budget
+in each launch. The observations leave a scrolling speed gain unresolved.
+
+### Reference pixels
+
+Both production builds matched the same-size SVG image replacement,
+inherited SVG paint-server mutation, two selection cases and
+`box-shadow-with-overflow-hidden` pixel-exactly. The
+`css-mask-clips-blurred-content` capture differed from its reference
+by the same 25,224 pixels on both builds. The 18 actual, reference
+and difference PNGs matched byte for byte across builds. The reference
+inputs and native libraries stayed fixed. Both comparison drivers and
+guards exited 1 for the existing clipped-blur mismatch at 261,832,704 B
+and 261,341,184 B peak guard RSS.
+
+### Time to complete patch audit
+
+Four more fresh launches alternated the same two modes and polled the
+complete audit every 250 ms. The measurement includes process launch,
+live requests and the observation delay. All browsers, drivers and
+3 GiB guards exited 0.
+
+| Launch | PID | Start MSK | First passing audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Retained A | 10630 | 23:00:57 | 7.65 s | 953,909,248 B | 3.13→3.44 |
+| Released A | 10850 | 23:01:06 | 22.93 s | 958,939,136 B | 3.44→2.80 |
+| Retained B | 11367 | 23:01:30 | 6.66 s | 935,280,640 B | 2.80→2.76 |
+| Released B | 11539 | 23:01:38 | 6.39 s | 941,490,176 B | 2.76→2.94 |
+
+The first release launch finished substantially later than its control.
+The second finished within both control times to within 0.3 seconds.
+These live observations leave the loading-time effect unresolved.
