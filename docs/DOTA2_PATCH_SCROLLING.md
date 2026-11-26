@@ -6402,3 +6402,125 @@ during an attribute change. These stacks identify block growth
 points. Individual block bytes cover allocations from multiple paths.
 The instrumented settled footprints were 575,688,448 B and
 568,889,112 B, with one-minute load of 3.15→2.94 and 3.16→5.75.
+
+## Transferring completed Fetch bodies
+
+`0815efb2b` hands the accumulated stream buffer to Fetch's consume-body
+callback at EOF. Synchronous XHR takes that owned buffer when its
+received-byte list is empty. Buffered response sources still supply an
+independent copy to the callback. A focused test checks the accumulator's
+buffer identity and reuse after handoff. The synchronous Fetch fixture
+also reopens the same request and checks response text and progress.
+The generated C assigns the array directly to the empty XHR buffer.
+
+All 18 Fetch handoff and synchronous and asynchronous XHR cases passed
+with C-backend preallocation. The compile guards sampled peaks of
+1,289,879,552 B, 3,163,734,016 B and 3,138,125,824 B. Their runtime
+guards peaked at 32,768 B, 75,022,336 B and 9,191,424 B. The first
+compile rejected a mutable closure capture at 492,306,432 B peak RSS.
+A later focused compiler tried to stage C on the full system volume
+and exited 1 at 2,615,934,976 B. The successful retry put V's temporary
+files on the mounted scratch volume.
+
+### Signed candidate
+
+Receipt `20261126-215221-71c36cc1` failed before sealing its inputs
+on the full disk. The next single-unit C `-prod` compile at
+`20261126-220410-a447572b` sealed `0815efb2b` and exited 0 at
+7,692,189,696 B peak guard RSS. The signed executable SHA-256 was
+`3a01db41036678df401c0a071941b151252e3408460e02348cd554a2d68d3187`.
+The worker reached the staged app and stopped before recording the
+startup result. A fresh staged `--headless-smoke` passed at
+100,974,592 B peak guard RSS. These checks used the original staged
+bundle under its reader lease. The current installed control still
+used `dbd2b6947`. The AVIF library and adblock helper hashes matched.
+
+A loopback fixture reused one synchronous XHR for 524,288 B,
+786,432 B and an empty 204 response. The staged browser passed
+after document installation in PID 64329. The audit appeared at
+4.16 s and browser, guard and driver exited 0 at 340,393,984 B
+peak guard RSS. Running the fixture from the parser stalled on
+both the installed control and staged candidate. Their driver
+timeouts ended PIDs 64147 and 60461 with SIGTERM and guard exit 1
+at 230,932,480 B and 231,014,400 B. A main-thread sample of the
+staged parser launch reached the synchronous event-loop wait.
+
+The same live direct HTTPS, private profile and cache, native 1024×768
+scale-two viewport and full patch digest were used. Each observation
+continued 12 seconds after the 22-second audit. The settled footprint
+uses the final three seconds of 50 ms process-tree samples. Both
+browsers, drivers and 3 GiB guards exited 0.
+
+| Candidate | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 61270 | 22:13:33 | 22.15 s | 559,402,800 B | 1,012,453,888 B | 53 | 879,427,584 B | 2.70→2.48 |
+| B | 61692 | 22:14:08 | 22.13 s | 559,632,152 B | 1,007,619,624 B | 52 | 864,583,680 B | 2.92→2.36 |
+
+The candidate median was 559,517,476 B. The preceding signed staging
+cohort measured 585,523,064 B. Its range and host load differ from
+this pair. The change in whole-browser footprint has no isolated
+attribution. The candidate median remained 229,404,532 B above the
+earlier audited Brave launch.
+
+The first complete audits took 3.42 s and 7.67 s in PIDs 64455
+and 64507. The readiness probe requested a 250 ms audit interval.
+Browsers, drivers and guards exited 0 at 674,693,120 B and
+887,521,280 B peak guard RSS. Host loads were 2.06→2.21 and
+2.21→2.33.
+
+Two staged native wheel runs used 720 inputs at nominal 60 Hz,
+delta 16, a reversal after input 360 and a 23-second title settle.
+The full patch audits passed. The throughput interval runs from
+the first input through the last and counts completed native layer
+publications that moved the document.
+
+| PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Delivery Hz | Leading / trailing gap (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 62606 | 22:14:44 | 29.29 | 33.97 / 53.47 / 122.44 | 352/374 | 720 / 378 | 56.31 | 53.31 / 8.59 |
+| 63451 | 22:15:26 | 30.59 | 31.68 / 50.59 / 125.59 | 364/389 | 720 / 429 | 56.53 | 75.80 / 2.60 |
+
+The 12.7686 s and 12.7182 s input windows moved to 12,044.5 and
+12,040.5 CSS pixels and returned to 1.0 and 0.0 CSS pixels.
+Browsers, drivers and guards exited 0. Peak guard RSS was
+1,108,770,816 B and 1,127,202,816 B. One-minute load was 2.33→2.62
+and 2.62→2.63. Most intervals still missed the 60 Hz frame budget.
+
+### Native path diagnostics
+
+The control probes used the published `ee7bc24c90ab33bf3359011c111bae9a5a9c942885a7ec2a4492779fbf22a20d`
+executable and verified Mach-O UUID `F9DEE698-E074-3B4F-8740-67D130128160`,
+the function ranges, and two native stack locations for the copy
+probe. Both successful launches audited the entire live patch and
+used 240 native wheel inputs at nominal 60 Hz, delta 16 and reversal
+at 120 after the 23-second title settle. Browser, driver and
+guard exits were 0 for PID 52141 and PID 55274, with peak guard RSS
+of 1,118,666,752 B and 1,104,117,760 B. Host loads were 4.26→3.78
+and 4.68→5.07.
+
+Compiled C identifies the previously observed XHR block-growth stack
+as the asynchronous receive task. The corresponding copy probe saw
+63 deliveries totaling 946,640 B before wheel input. The synchronous
+probe's separate launch hit the tab-session disk-space error and
+exited 139 before readiness in PID 58873. Its driver and guard
+exited 1 at 2,502,246,400 B sampled peak RSS. These traces establish
+the asynchronous path on this workload. Synchronous execution on
+the live patch remains unverified.
+
+The drop-shadow geometry probe observed 211 aligned 2048×1760
+render requests after wheel input began. The matching clip at full
+document height would reduce the requested output to 2048×1540
+including the device-pixel fringe. Across the observed clips the
+proposed output areas were 32.18% smaller in aggregate. The
+instrumented geometry covers the scrolling phase and its completion
+tail.
+
+The native fixture compared that proposed output crop while supplying
+Core Image the full input. Both the tight and zero-origin blur crops
+differed by one value across 12,497 channels. A separate drop-shadow
+crop differed by one value across 2,218 channels. All three
+restricted-output variants failed the existing exact pixel comparisons.
+The full-output control matched the copied input reference. The
+renderer keeps the full-output path and exact references. After
+restoring it, the native filter suite passed its input ownership,
+pixel and repeated frame checks. The driver and guard exited 0
+at 774,340,608 B peak RSS.
