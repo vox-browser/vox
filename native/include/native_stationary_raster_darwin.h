@@ -203,8 +203,8 @@ static void native_end_stationary_raster(void) {
     if (cache->moving) {
         cache->valid = 0;
     } else if (!cache->independent && context == NSGraphicsContext.currentContext.CGContext) {
-        // UI2 draws the chrome in other views. The native layer can supply
-        // this exact bitmap's immutable output, including its pool ownership.
+        // UI2 draws the chrome in other views. The layer and the cache can
+        // share one immutable snapshot of this completed bitmap.
         if (cache->allow_snapshot && !getenv("VOX_KEEP_STATIONARY_IMAGE_COPY")
             && vox_frame_snapshot_observe_completion(context, native_stationary_raster_retain_completed_frame)) {
             cache->active = 0;

@@ -1,7 +1,9 @@
 #import <Cocoa/Cocoa.h>
 #include <assert.h>
 static int fail_snapshot_creation;
+static int snapshot_creations;
 static CGImageRef create_snapshot(CGContextRef context) {
+    ++snapshot_creations;
     return fail_snapshot_creation ? NULL : CGBitmapContextCreateImage(context);
 }
 #define CGBitmapContextCreateImage create_snapshot
@@ -258,6 +260,7 @@ static void test_blank_frames(int scale) {
 
 static void test_nested_stationary_frame_completion(void) {
     native_discard_stationary_raster();
+    int before = snapshot_creations;
     CGContextRef outer_context = bitmap(32, 24, 2);
     CGContextRef inner_context = bitmap(32, 24, 2);
     NSGraphicsContext.currentContext =
@@ -281,6 +284,7 @@ static void test_nested_stationary_frame_completion(void) {
     vox_frame_snapshot_complete(older);
     assert(native_stationary_raster.valid && native_stationary_raster.image == inner);
     assert(native_stationary_raster.key.owner == 2);
+    assert(snapshot_creations == before + 2);
     vox_frame_snapshot_restore(previous);
     native_discard_stationary_raster();
     CGImageRelease(older);

@@ -607,8 +607,13 @@ static CGImageRef native_layer_raster_frame_with_submission(NSView *view, CGFloa
             graphicsContextWithCGContext:bitmap flipped:view.isFlipped];
         ((void (*)(id, SEL, NSRect))draw)(view, @selector(drawRect:), bounds);
         if (!opaque_frame || native_layer_opaque_frame_complete) {
-            image = pooled ? native_layer_pooled_frame_image(bitmap, pooled, &pooled_owned)
-                : vox_frame_snapshot_copy(bitmap);
+            // The stationary cache can outlive the pool's idle deadline.
+            // Publish one Quartz snapshot for both owners so the pool can
+            // discard this frame's scratch surface after painting settles.
+            if (vox_frame_snapshot.completion || !pooled)
+                image = vox_frame_snapshot_copy(bitmap);
+            if (!image && pooled)
+                image = native_layer_pooled_frame_image(bitmap, pooled, &pooled_owned);
         }
         if (image && tiles && native_scroll_tile_pending && native_layer_opaque_frame_complete) {
             VoxScrollTileFrame *result = native_scroll_tile_pending;
