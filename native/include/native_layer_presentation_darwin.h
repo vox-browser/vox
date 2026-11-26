@@ -622,6 +622,7 @@ static CGImageRef native_layer_raster_frame_with_submission(NSView *view, CGFloa
         native_scroll_tile_pending = previous_tile_pending;
         native_scroll_tile_destination = previous_tile_destination;
         native_scroll_tile_sparse = previous_tile_sparse;
+        vox_frame_snapshot_complete(image);
         vox_frame_snapshot_restore(previous_snapshot);
         native_document_submission_current = previous_submission;
         native_layer_document_bitmap = previous_bitmap;
