@@ -177,6 +177,47 @@ static void test_skipped_frame_publication(void)
     puts("Skipped frames: retained pixels and generation, no publication or redraw loop, resumed paint passed");
 }
 
+static void test_idle_frame_pool_discard(void)
+{
+    native_layer_discard_idle_frame_buffers();
+    MyView2 *view = [[MyView2 alloc] initWithFrame:NSMakeRect(0, 0, 64, 48)];
+    CGImageRef published = frame(view, 70);
+    NSData *pixels = image_bytes(published);
+    IOSurfaceRef published_surface = native_layer_surface_for_image(published);
+    CGImageRef reading = frame(view, 90);
+    IOSurfaceRef reading_surface = native_layer_surface_for_image(reading);
+    assert(published_surface && reading_surface && published_surface != reading_surface);
+    IOSurfaceIncrementUseCount(reading_surface);
+    CGImageRelease(reading);
+
+    VoxLayerFrameBuffer *spare = native_layer_acquire_frame_buffer(128, 96, NO, NO);
+    assert(spare && spare->pixels && !spare->surface);
+    native_layer_discard_idle_frame_buffers();
+    assert(spare->pixels); // A producer still owns the bitmap.
+    __atomic_store_n(&spare->busy, 0, __ATOMIC_RELEASE);
+    native_layer_discard_idle_frame_buffers();
+    assert(!spare->pixels && !spare->bytes);
+    assert(native_layer_surface_for_image(published) == published_surface);
+    assert(IOSurfaceIsInUse(reading_surface));
+    assert([image_bytes(published) isEqualToData:pixels]);
+
+    IOSurfaceDecrementUseCount(reading_surface);
+    CGImageRelease(published);
+    native_layer_discard_idle_frame_buffers();
+    for (int index = 0; index < VOX_LAYER_FRAME_BUFFER_CAPACITY; ++index) {
+        assert(!native_layer_frame_buffers[index].pixels);
+        assert(!native_layer_frame_buffers[index].surface);
+    }
+    CGImageRef next = frame(view, 70);
+    assert(native_layer_surface_for_image(next));
+    assert([image_bytes(next) isEqualToData:pixels]);
+    CGImageRelease(next);
+#if !__has_feature(objc_arc)
+    [view release];
+#endif
+    puts("Idle frame pool: retained image, in-use surface, spare release and identical repaint passed");
+}
+
 static void test_large_transparent_reuse(void)
 {
     const size_t width = 4099, height = 2161;
@@ -349,6 +390,7 @@ int main(int argc, char **argv)
         CGImageRelease(generic);
         native_set_opaque_browser_frames(0);
         assert(!native_layer_opaque_frame_context && !native_layer_opaque_frame_complete);
+        test_idle_frame_pool_discard();
         printf("PASS layer frame buffers: %u maps, %u reuses, cleared starts, immutable images\n",
             native_test_frame_buffer_maps, native_test_frame_buffer_reuses);
     }

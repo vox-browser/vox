@@ -2809,16 +2809,31 @@ void native_dispatch_browser_memory_cleanup(void *owner, void (*callback)(void *
 
 static uint64_t native_graphics_cleanup_generation;
 static BOOL native_idle_graphics_cleanup_scheduled;
+VOX_NATIVE_STATE uint64_t native_idle_graphics_last_frame_ns;
 
-void native_schedule_idle_graphics_cleanup(void) {
-	if (native_idle_graphics_cleanup_scheduled) return;
+static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 	native_idle_graphics_cleanup_scheduled = YES;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay_ns), dispatch_get_main_queue(), ^{
 		native_when_document_work_idle(^{
+			const uint64_t elapsed_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+				- native_idle_graphics_last_frame_ns;
+			if (elapsed_ns < NSEC_PER_SEC) {
+				native_arm_idle_graphics_cleanup(NSEC_PER_SEC - elapsed_ns);
+				return;
+			}
 			native_idle_graphics_cleanup_scheduled = NO;
 			native_discard_opacity_canvas_pool();
+			const char *keep_frames = getenv("VOX_KEEP_IDLE_FRAME_BUFFERS");
+			if (!keep_frames || !*keep_frames) native_layer_discard_idle_frame_buffers();
 		});
 	});
+}
+
+void native_schedule_idle_graphics_cleanup(void) {
+	// Reclaim scratch after frames stop arriving. During animation or scroll
+	// the next draw can reuse the pool without recreating its surfaces.
+	native_idle_graphics_last_frame_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	if (!native_idle_graphics_cleanup_scheduled) native_arm_idle_graphics_cleanup(NSEC_PER_SEC);
 }
 
 static void native_release_unused_graphics_memory(void) {

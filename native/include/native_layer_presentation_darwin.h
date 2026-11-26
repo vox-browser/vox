@@ -355,6 +355,32 @@ static void native_layer_unlock_frame_buffer(VoxLayerFrameBuffer *buffer) {
     }
 }
 
+// The main thread owns pool storage. The provider's final release can run
+// off-thread and publishes that the slot is available through busy.
+static void native_layer_discard_frame_storage(VoxLayerFrameBuffer *buffer) {
+    if (buffer->surface) CFRelease(buffer->surface);
+    else if (buffer->pixels) munmap(buffer->pixels, buffer->bytes);
+    buffer->pixels = NULL;
+    buffer->surface = NULL;
+    buffer->bytes = buffer->width = buffer->height = buffer->pitch = 0;
+}
+
+static void native_layer_discard_idle_frame_buffers(void) {
+    for (int index = 0; index < VOX_LAYER_FRAME_BUFFER_CAPACITY; ++index) {
+        VoxLayerFrameBuffer *buffer = &native_layer_frame_buffers[index];
+        if (!buffer->pixels || buffer->locked) continue;
+        int idle = 0;
+        if (!__atomic_compare_exchange_n(&buffer->busy, &idle, 1, false,
+                __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) continue;
+        // Core Animation may still be reading a surface after its CGImage
+        // releases the slot. Keep that storage until the read fence clears.
+        if (!buffer->surface || !IOSurfaceIsInUse(buffer->surface)) {
+            native_layer_discard_frame_storage(buffer);
+        }
+        __atomic_store_n(&buffer->busy, 0, __ATOMIC_RELEASE);
+    }
+}
+
 // Shared IOSurface frames grow on demand. At 120 Hz Core Animation can still
 // hold three published surfaces when the next frame starts, and a frame without
 // a pooled surface becomes a CGImage that Core Animation copies in full while
@@ -419,11 +445,7 @@ static VoxLayerFrameBuffer *native_layer_acquire_frame_buffer(size_t width, size
     int idle = 0;
     if (!spare || !__atomic_compare_exchange_n(&spare->busy, &idle, 1, false,
             __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return NULL;
-    if (spare->surface) CFRelease(spare->surface);
-    else if (spare->pixels) munmap(spare->pixels, spare->bytes);
-    spare->pixels = NULL;
-    spare->surface = NULL;
-    spare->locked = NO;
+    native_layer_discard_frame_storage(spare);
     spare->pitch = width * 4;
     if (shared) {
         NSDictionary *properties = @{
