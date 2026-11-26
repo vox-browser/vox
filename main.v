@@ -7058,7 +7058,13 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		}
 		'draw_background_image' {
 			defer { app.flush_rounded_rect_underlay(page_x, page_y, window_height) }
-			if app.draw_chromium_svg_fractional_background(command,page_x,page_y,scroll_y) { return }
+			prepared := options.svg_background_tiles
+			has_prepared_tiles := prepared != unsafe { nil }
+			if has_prepared_tiles && svg_background_tiles_diagnostics {
+				eprintln('VOX_SVG_BACKGROUND_TILES_USED')
+			}
+			if app.draw_chromium_svg_fractional_background(command, page_x, page_y, scroll_y,
+				tiles: prepared) { return }
 			image_data := command.image()
 			if (image_data.background_svg_document != none || image_data.background_static_svg_resource != none)
 				&& !background_image_clip_intersects_viewport(command, f64(page_x), f64(page_y),
@@ -7070,7 +7076,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			mut intrinsic_width := f32(image_data.image_intrinsic_width)
 			mut intrinsic_height := f32(image_data.image_intrinsic_height)
 			mut svg_natural_size := ?css.SizeWithAspectRatio(none)
-			if natural := svg_background_natural_metrics(&image_data) {
+			if has_prepared_tiles {
+				intrinsic_width = prepared.intrinsic_width
+				intrinsic_height = prepared.intrinsic_height
+			} else if natural := svg_background_natural_metrics(&image_data) {
 				svg_natural_size = natural
 				// The legacy string path also needs a concrete default size, but
 				// the typed layer below must retain the optional natural metrics.
@@ -7104,7 +7113,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				} else { clip }
 			} else { clip }
 			mut resolved_layer := ?painting.ResolvedBackgroundLayer(none)
-			if background_data := image_data.background_layer_data {
+			if has_prepared_tiles {
+				resolved_layer = prepared.layer
+			} else if background_data := image_data.background_layer_data {
 				resolved_layer = if natural := svg_natural_size {
 					background_data.resolve_image(image_data.image_url, area, natural)
 				} else {
@@ -7161,7 +7172,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				}
 			}
 			layer := resolved_layer or { return }
-			original_plan := painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			original_plan := if has_prepared_tiles { prepared.plan } else {
+				painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			}
 			plan := if snap_bitmap { chromium_background_bitmap_plan(original_plan, image_bounds) } else { original_plan }
 			// Keep the repeated primitive for tiny patterns rather than truncating
 			// their materialized tiles at the compatibility player's allocation cap.
@@ -7328,7 +7341,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					}
 					chromium_svg := app.document != unsafe { nil }
 						&& app.document.font_rendering_policy() == .chromium
-						&& chromium_svg_background_single_picture(plan, image_bounds)
+						&& (if has_prepared_tiles { prepared.single_picture } else {
+							chromium_svg_background_single_picture(plan, image_bounds)
+						})
 					replay := if chromium_svg { chromium_svg_background_replay(tile, command.transform) } else {
 						ChromiumSVGBackgroundReplay{
 							viewport_width: destination.width
@@ -8110,6 +8125,10 @@ fn (mut app BrowserApp) draw() {
 				gradient_stops := if parallel_gradient_stops && has_canvas_bounds && command.kind == 'fill_gradient' {
 					canvas_bounds.gradient_stops_at(command_index)
 				} else { unsafe { &PaintGradientStops(nil) } }
+				svg_background_tiles := if parallel_svg_background_tiles && has_canvas_bounds
+					&& command.kind == 'draw_background_image' {
+					canvas_bounds.svg_background_tiles_at(command_index)
+				} else { unsafe { &SVGBackgroundTiles(nil) } }
 				$if macos && !cpuraster_freetype ? {
 					if frame_glyph_prefetch != unsafe { nil } && command.kind == 'draw_text'
 						&& command_index >= frame_glyph_prefetch_at {
@@ -8121,6 +8140,7 @@ fn (mut app BrowserApp) draw() {
 					glyph_geometry: glyph_geometry
 					screen_geometry: screen_geometry
 					gradient_stops: gradient_stops
+					svg_background_tiles: svg_background_tiles
 					// Group input needs its ordinary replay path.
 					skip_transparent_gradient: bounds == .transparent_gradient && culling.depth == 0
 				}
