@@ -9,6 +9,29 @@ import x.json2
 // in this process (tests).
 __global compact_navigation_query_counts [2]u64
 
+fn (mut binding CompactElementQueryBinding) child_elements_query(root &dom.Node, action string, value string) string {
+	if action == 'childElementCount' {
+		parent := unsafe { &dom.ParentNode(root) }
+		return parent.child_element_count().str()
+	}
+	if action == 'childElementAt' {
+		mut remaining := value.u32()
+		for child in root.children {
+			element := child.as_element() or { continue }
+			if remaining == 0 { return binding.encode_element_state(element) }
+			remaining--
+		}
+		return 'null'
+	}
+	mut elements := []&dom.Element{cap: root.children.len}
+	for child in root.children {
+		if element := child.as_element() {
+			elements << element
+		}
+	}
+	return binding.encode_element_states(elements)
+}
+
 fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, action string, value string) !string {
 	if action == 'createText' {
 		return binding.encode_node_state(root.document().create_text_node(value).as_node())
@@ -16,15 +39,14 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 	if action == 'createFragment' {
 		return binding.encode_node_state(root.document().create_document_fragment().as_node())
 	}
-	if action in ['childNodes', 'childElements'] {
+	if action == 'childNodes' {
 		// childNodes with a positive count answers its first children only:
 		// the navigation cache's prefetch (last_child.v).
-		if action == 'childNodes' { compact_navigation_query_counts[1]++ }
-		limit := if action == 'childNodes' && value.len > 0 { value.int() } else { 0 }
+		compact_navigation_query_counts[1]++
+		limit := if value.len > 0 { value.int() } else { 0 }
 		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }
-			if action == 'childElements' && !child.is_element() { continue }
 			nodes << binding.node_state(child)
 		}
 		return json2.encode(nodes)
