@@ -6260,3 +6260,145 @@ endpoint while exiting.
 | ci-reclaim | 88081 | 20:55:18 | 1,173,491,552 B | 760,188,768 B | 1,181,122,560 B |
 | exit-reclaim-control | 89204 | 20:56:28 | 1,226,313,568 B | 1,140,150,112 B | 1,203,535,872 B |
 | exit-reclaim | 90112 | 20:57:23 | 1,166,643,016 B | 1,080,184,648 B | 1,149,075,456 B |
+
+## Retiring inline style query replies
+
+`1f80acb55` allocates the inline-style attribute reply in the compact
+host's temporary workspace. The host copies the reply before retiring
+the workspace. The style declaration and custom-element reactions use
+the existing DOM allocation owner. The focused preallocation fixture
+checks byte-for-byte reply equality, the live declaration and the
+unchanged attribute after retirement. A reply with a long attribute
+uses less than one quarter of the control's retained arena growth.
+All five inline-style cases passed with the reply workspace protected
+after retirement. The compile and runtime guards exited 0 at
+6,508,724,224 B and 720,896 B sampled peak RSS. An earlier compile
+exited 1 at 1,966,800,896 B because the fixture's arena owner needed
+to be mutable.
+
+### Build identity and live checks
+
+The published control was single-unit C `-prod` receipt
+`20261126-212428-84ea3523` at `dbd2b6947`, executable SHA-256
+`ee7bc24c90ab33bf3359011c111bae9a5a9c942885a7ec2a4492779fbf22a20d`.
+The candidate was the signed staged executable of single-unit C
+`-prod` receipt `20261126-213520-63ce1725` at `1f80acb55`, SHA-256
+`edbad6b691a50efb721bc4e686c56b97e80df50a5e4c74360ea288edb08589d5`.
+The candidate's compile and startup smoke guards exited 0 at
+7,673,528,320 B and 101,482,496 B peak RSS. The worker ran out of
+space writing the publication receipt after smoke. Validation used
+the staged executable in place under its artifact lease. The shared
+bundle continued to serve the control. The AVIF library, adblock
+worker and runtime resource hashes matched. Seven large cached page
+resources matched across the first successful memory pair.
+
+Fresh launches used a visible native 1024×768 viewport at backing
+scale two, private empty profiles and HTTP caches, automatic
+scripting, direct live HTTPS and retained OS caches. The audit
+required loaded fonts, 133 images and 15,620 bytes of patch text
+matching the established digest after replacement of 39 UUIDs.
+The 50 ms simultaneous process-tree footprint sample ended 12 seconds
+after the scheduled audit. The last three seconds supply the settled
+median. The sampled peak is a polling lower bound.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control A | 23747 | 21:30:49 | 22.20 s | 579,997,464 B | 1,039,470,360 B | 56 | 896,974,848 B | 2.40→3.49 |
+| control B | 26591 | 21:34:40 | 22.14 s | 610,357,064 B | 1,025,118,000 B | 55 | 887,898,112 B | 3.73→3.55 |
+| candidate A | 36985 | 21:42:53 | 22.15 s | 599,388,024 B | 1,030,147,936 B | 56 | 866,304,000 B | 2.80→2.83 |
+| Brave | 37788 | 21:43:32 | 22.77 s | 330,112,944 B | 843,079,528 B | 55 | 887,095,296 B | 3.16→3.26 |
+| candidate C | 43513 | 21:50:02 | 22.17 s | 571,658,104 B | 1,031,148,080 B | 55 | 894,746,624 B | 4.83→6.48 |
+
+All five rows completed with browser, driver and guard exit 0.
+The Vox medians were 595,177,264 B for the control and 585,523,064 B
+for the candidate. Their ranges overlapped across different host
+loads. The candidate median was 255,410,120 B above Brave.
+
+Brave used Chromium `158.0.8127.92` and matched the preceding Brave
+executable and framework hashes. Trials before the successful Brave
+launch failed because the scratch driver imported an unused dependency,
+the page returned a different patch digest, the driver compared the
+normalized text against the raw byte count, and a direct navigation
+returned a reset. The three failed browsers that started exited 0.
+The four started guards exited 1 at 2,310,144 B, 884,523,008 B,
+886,243,328 B and 596,508,672 B. One attempted guard could not create
+its scratch directory on the full volume. The valid audit checked
+14,450 bytes after normalization. The candidate remained above Brave.
+
+An early candidate memory run in PID 38371 observed an incomplete
+audit file. The browser ended with SIGTERM and the driver and guard
+exited 1 at 879,607,808 B. Subsequent checks wrote to mounted scratch
+storage and waited for a readable audit. PID 39801 still landed on a
+navigation error. Its browser ended with SIGTERM and its guard and
+driver exited 1 at 275,775,488 B.
+
+The first complete audits on the two control readiness launches
+took 3.24 s and 2.92 s. The staged launches took 4.16 s and 3.14 s.
+PIDs were 27256, 27342, 38720 and 38818, respectively. Browsers,
+drivers and guards exited 0. Peak guard RSS was 680,263,680 B,
+669,286,400 B, 813,629,440 B and 754,384,896 B. The first-audit
+interval was 250 ms. All four reference cases were pixel-exact
+in both builds, and all 12 resulting PNG hashes matched.
+The cases were same-size SVG image replacement, hidden SVG paint
+server style update, selection between controls and selection moved
+between subtrees. Capture guards exited 0 at 175,128,576 B and
+163,708,928 B peak RSS. Two additional SVG paint-server ID collision
+reftests were pixel-exact on the candidate, with guard exit 0 at
+160,808,960 B. The three focused bridge-identity cases passed with
+reply protection enabled, including SVG construction, removal and
+reordering. Their compile and runtime guards exited 0 at
+6,542,704,640 B and 9,338,880 B peak RSS.
+
+### Native wheel input
+
+`tools/measure_precise_scroll.py` used `VOX_TEST_WINDOW=1`, a
+23-second settle from the matching title, 720 delta-16 inputs at
+nominal 60 Hz and direction reversal after input 360. Each recorded
+wheel trial passed the full audit and moved the document about 12,000
+CSS pixels before returning to within half a pixel of the start.
+Rates cover the first-to-last input window and count changed
+completed native layer publications. Browser, driver and guard exits
+were 0 for each row.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control A | 27494 | 21:35:25 | 28.74 | 33.81 / 53.11 / 121.26 | 343/365 | 720 / 403 | 56.61 | 55.21 / 11.43 |
+| control B | 28771 | 21:36:07 | 27.96 | 35.02 / 56.18 / 121.84 | 334/356 | 720 / 395 | 56.46 | 56.50 / 10.01 |
+| candidate A | 40147 | 21:47:12 | 28.51 | 33.94 / 53.77 / 121.06 | 340/363 | 720 / 402 | 56.46 | 75.31 / 10.70 |
+| candidate B | 40686 | 21:47:54 | 28.75 | 34.13 / 53.84 / 124.41 | 344/368 | 720 / 407 | 56.16 | 70.82 / 4.33 |
+
+Input windows were 12.7009, 12.7343, 12.7343 and 12.8018 seconds.
+Peak guard RSS was 1,120,632,832 B, 1,106,804,736 B, 1,124,466,688 B
+and 1,100,562,432 B in order. One-minute loads were 3.92→4.30,
+4.30→3.84, 2.02→2.38 and 2.27→4.00. A preceding candidate wheel
+attempt in PID 38933 ran into a full disk creating its tab session.
+Its driver exited 120 with an empty guard receipt. The next launch
+was blocked before starting by a failed log write. The completed runs
+are grouped by build and have overlapping throughput. The rate and
+frame intervals leave the scrolling target open.
+
+### Allocator diagnostic
+
+The allocator interposer checked the executable's Mach-O UUID and
+the compiled `vmemory_block_new_sized` range, then counted resident
+pages in the live blocks at 31 seconds with `mincore`. Both diagnostic
+launches passed the patch audit. Browser, driver and guard exits were 0.
+The preceding executable had SHA-256
+`a2627fff2dac6ac17f9f6c4840b459a6e469250d2b849d2008c87a309a5d1262`
+and Mach-O UUID `3206ef84-8d03-3779-acca-b00d3031ee86`.
+The candidate UUID was `5ede1dd7-4394-3b2a-a98d-7e556bee2dfc`.
+
+| Diagnostic | PID | Live blocks | All resident block bytes | Largest document arena resident | Main base resident | Other threads resident | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| preceding | 21240 | 435 | 294,256,640 B | 184,893,440 B | 69,877,760 B | 15,400,960 B | 906,313,728 B |
+| candidate | 41845 | 414 | 288,718,848 B | 184,238,080 B | 68,567,040 B | 15,417,344 B | 897,122,304 B |
+
+The preceding sample recorded 112,061 block acquisitions and 111,626
+releases. The candidate recorded 112,601 acquisitions and 112,187
+releases. Both reported zero dropped or invalid entries. The largest
+preceding document block held 4,947,968 resident bytes and grew during
+inline-style JSON encoding. The candidate's equally sized block grew
+during an attribute change. These stacks identify block growth
+points. Individual block bytes cover allocations from multiple paths.
+The instrumented settled footprints were 575,688,448 B and
+568,889,112 B, with one-minute load of 3.15→2.94 and 3.16→5.75.
