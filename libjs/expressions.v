@@ -103,7 +103,7 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 
 	// Check for freestanding `arguments` references after parse_primary_expression.
 	if expression.kind.tag == .identifier_expr {
-		if id := expression.kind.identifier {
+		if id := expression.kind.identifier() {
 			if utf16_equals_ascii(id.name.data, 'arguments') && !p.flags.strict_mode
 				&& !p.scope_collector.has_declaration_in_current_function(id.name.data) {
 				p.scope_collector.set_contains_access_to_arguments_object_in_non_strict_mode()
@@ -187,7 +187,7 @@ fn (mut p Parser) parse_comma_expression(start Position, expression Expression, 
 		expressions := take_scratch_list(mut p.expression_scratch, mark)
 		return p.expression(start, ExpressionKind{
 			tag:   .sequence
-			lists: &ExpressionLists{
+			payload: &SequenceExpressionData{
 				expressions: expressions
 			}
 		})
@@ -245,11 +245,9 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 				call_arguments := p.parse_arguments()
 				return p.expression(after_super, ExpressionKind{
 					tag:             .super_call
-					lists: &ExpressionLists{
-						super_call_data: &SuperCallData{
-							arguments:    call_arguments
-							is_synthetic: false
-						}
+					payload: &SuperCallData{
+						arguments:    call_arguments
+						is_synthetic: false
 					}
 				}), true
 			} else if p.match_token(.period) || p.match_token(.bracket_open) {
@@ -285,7 +283,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			return p.expression(start, ExpressionKind{
 				tag:           .big_int_literal
-				lists: &ExpressionLists{
+				payload: &BigIntExpressionData{
 					big_int_value: value_utf8.bytestr()
 				}
 			}), true
@@ -312,7 +310,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			return p.expression(after_string, ExpressionKind{
 				tag:          .string_literal
-				string_value: ast_text(str_value)
+				payload: ExpressionPayload(ast_text(str_value))
 			}), true
 		}
 		.null_literal {
@@ -394,14 +392,12 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 				p.consume_token(.paren_close)
 				return p.expression(start, ExpressionKind{
 					tag:       .import_call
-					lists: &ExpressionLists{
-						specifier: &Expression{
-							...specifier
-						}
-						options: if has_options { &Expression{
-							...options_expr
-						} } else { none }
+					lhs: &Expression{
+						...specifier
 					}
+					rhs: if has_options { &Expression{
+						...options_expr
+					} } else { none }
 				}), true
 			} else {
 				p.expected("'.' or '('")
@@ -424,9 +420,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			id := p.parse_private_identifier(start)
 			return p.expression(start, ExpressionKind{
 				tag:                .private_identifier_expr
-				lists: &ExpressionLists{
-					private_identifier: id
-				}
+				payload: id
 			}), true
 		}
 		.regex_literal {
@@ -492,16 +486,16 @@ fn (mut p Parser) parse_regex_literal(start Position, token Token) Expression {
 	_ = p.compile_regex_pattern(pattern, flags)
 	return p.expression(start, ExpressionKind{
 		tag:         .regexp_literal
-		lists: &ExpressionLists{
-			regexp_data: &RegExpLiteralData{
-				pattern: Utf16String.from_slice(pattern)
-				flags:   Utf16String.from_slice(flags)
-			}
+		payload: &RegExpLiteralData{
+			pattern: Utf16String.from_slice(pattern)
+			flags:   Utf16String.from_slice(flags)
 		}
 	})
 }
 
 fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int, forbidden ForbiddenTokens, lhs_is_parenthesized bool) (Expression, ForbiddenTokens) {
+	// A call, conditional, or optional chain stores its left side by value.
+	// Box it only for variants that need a stable child pointer.
 	start := p.position()
 	tt := p.current_token_type()
 
@@ -517,7 +511,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .binary
 				binary_op: op
-				lhs:       &lhs
+				lhs:       &Expression{...lhs}
 				rhs:       &rhs
 			}), ForbiddenTokens{}
 		}
@@ -529,7 +523,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .and_op
-				lhs:        &lhs
+				lhs:        &Expression{...lhs}
 				rhs:        &rhs
 			}), new_forbidden
 		}
@@ -540,7 +534,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .or_op
-				lhs:        &lhs
+				lhs:        &Expression{...lhs}
 				rhs:        &rhs
 			}), new_forbidden
 		}
@@ -551,7 +545,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .nullish_coalescing
-				lhs:        &lhs
+				lhs:        &Expression{...lhs}
 				rhs:        &rhs
 			}), new_forbidden
 		}
@@ -577,11 +571,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 						tag:                  .assignment
 						assignment_op:        op
 						lhs_is_parenthesized: lhs_is_parenthesized
-						lists:                &ExpressionLists{
-							assignment_lhs: AssignmentLhsPattern{
-								pattern: pattern
-							}
-						}
+						payload: &BindingPattern{...pattern}
 						rhs:                  &rhs
 					}), ForbiddenTokens{}
 				} else {
@@ -594,7 +584,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in assignment')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
+				if id := lhs.kind.identifier() {
 					p.check_identifier_name_for_assignment_validity(id.name.data, false)
 				}
 			}
@@ -604,11 +594,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				tag:                  .assignment
 				assignment_op:        op
 				lhs_is_parenthesized: lhs_is_parenthesized
-				lists:                &ExpressionLists{
-					assignment_lhs: AssignmentLhsExpression{
-						expression: &lhs
-					}
-				}
+				lhs: &Expression{...lhs}
 				rhs:                  &rhs
 			}), ForbiddenTokens{}
 		}
@@ -624,14 +610,12 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				id := p.parse_private_identifier(property_start)
 				property := p.expression(property_start, ExpressionKind{
 					tag:                .private_identifier_expr
-					lists: &ExpressionLists{
-						private_identifier: id
-					}
+					payload: id
 				})
 				return p.expression(start, ExpressionKind{
 					tag:      .member
-					object:   &lhs
-					property: &property
+					lhs:   &Expression{...lhs}
+					rhs: &property
 					computed: false
 				}), ForbiddenTokens{}
 			} else if p.match_identifier_name() {
@@ -640,8 +624,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 					p.names.intern(p.token_value(mem_token)).text)))
 				return p.expression(start, ExpressionKind{
 					tag:      .member
-					object:   &lhs
-					property: &property
+					lhs:   &Expression{...lhs}
+					rhs: &property
 					computed: false
 				}), ForbiddenTokens{}
 			} else {
@@ -656,8 +640,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			p.consume_token(.bracket_close)
 			return p.expression(start, ExpressionKind{
 				tag:      .member
-				object:   &lhs
-				property: &property
+				lhs:   &Expression{...lhs}
+				rhs: &property
 				computed: true
 			}), ForbiddenTokens{}
 		}
@@ -677,7 +661,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
+				if id := lhs.kind.identifier() {
 					p.check_identifier_name_for_assignment_validity(id.name.data, false)
 				}
 			}
@@ -685,7 +669,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				argument:  &lhs
+				lhs:  &Expression{...lhs}
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -694,7 +678,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier {
+				if id := lhs.kind.identifier() {
 					p.check_identifier_name_for_assignment_validity(id.name.data, false)
 				}
 			}
@@ -702,7 +686,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				argument:  &lhs
+				lhs:  &Expression{...lhs}
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -728,14 +712,14 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 				p.syntax_error('Invalid left-hand side in prefix operation')
 			}
 			if expression.kind.tag == .identifier_expr {
-				if id := expression.kind.identifier {
+				if id := expression.kind.identifier() {
 					p.check_identifier_name_for_assignment_validity(id.name.data, false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				argument:  &expression
+				lhs:  &expression
 				prefixed:  true
 			})
 		}
@@ -746,14 +730,14 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 				p.syntax_error('Invalid left-hand side in prefix operation')
 			}
 			if expression.kind.tag == .identifier_expr {
-				if id := expression.kind.identifier {
+				if id := expression.kind.identifier() {
 					p.check_identifier_name_for_assignment_validity(id.name.data, false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				argument:  &expression
+				lhs:  &expression
 				prefixed:  true
 			})
 		}
@@ -772,7 +756,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: op
-				operand:  &expression
+				lhs:  &expression
 			})
 		}
 		.delete_kw {
@@ -784,7 +768,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 					rhs_start.line, rhs_start.column)
 			}
 			if expression.kind.tag == .member {
-				if prop := expression.kind.property {
+				if prop := expression.kind.property() {
 					if prop.kind.tag == .private_identifier_expr {
 						p.syntax_error('Private fields cannot be deleted')
 					}
@@ -793,7 +777,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			return p.expression(start, ExpressionKind{
 				tag:      .unary
 				unary_op: .delete_op
-				operand:  &expression
+				lhs:  &expression
 			})
 		}
 		else {
@@ -842,7 +826,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 		mut base := callee
 		for {
 			if base.kind.tag == .member {
-				if object := base.kind.object { base = *object } else { break }
+				if object := base.kind.object() { base = *object } else { break }
 			} else if base.kind.tag == .tagged_template_literal {
 				if tag := base.kind.tag_expr() { base = *tag } else { break }
 			} else { break }
@@ -856,7 +840,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 		call_arguments := p.parse_arguments()
 		return p.expression(start, ExpressionKind{
 			tag:       .new_expr
-			call_data: &CallExpressionData{
+			payload: &CallExpressionData{
 				callee:    callee
 				arguments: call_arguments
 			}
@@ -864,7 +848,7 @@ fn (mut p Parser) parse_new_expression() Expression {
 	} else {
 		return p.expression(start, ExpressionKind{
 			tag:       .new_expr
-			call_data: &CallExpressionData{
+			payload: &CallExpressionData{
 				callee: callee
 			}
 		})
@@ -877,7 +861,7 @@ fn (mut p Parser) parse_call_expression(callee Expression) Expression {
 	call_arguments := p.parse_arguments()
 	// Check for direct call to eval.
 	if callee.kind.tag == .identifier_expr {
-		if id := callee.kind.identifier {
+		if id := callee.kind.identifier() {
 			if utf16_equals_ascii(id.name.data, 'eval') {
 				p.scope_collector.set_contains_direct_call_to_eval()
 				p.scope_collector.set_uses_this()
@@ -886,7 +870,7 @@ fn (mut p Parser) parse_call_expression(callee Expression) Expression {
 	}
 	return p.expression(start, ExpressionKind{
 		tag:       .call
-		call_data: &CallExpressionData{
+		payload: &CallExpressionData{
 			callee:    callee
 			arguments: call_arguments
 		}
@@ -1013,11 +997,9 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 
 	return p.expression(start, ExpressionKind{
 		tag: .optional_chain
-		lists: &ExpressionLists{
-			optional_chain_data: &OptionalChainData{
-				base:       base
-				references: references
-			}
+		payload: &OptionalChainData{
+			base:       base
+			references: references
 		}
 	})
 }
@@ -1049,7 +1031,7 @@ fn (mut p Parser) parse_yield_expression(forbidden ForbiddenTokens) Expression {
 		argument := p.parse_expression(precedence_assignment, .right, forbidden)
 		return p.expression(start, ExpressionKind{
 			tag:           .yield_expr
-			argument:      &argument
+			lhs:      &argument
 			is_yield_from: is_yield_from
 		})
 	} else {
@@ -1073,7 +1055,7 @@ fn (mut p Parser) parse_await_expression() Expression {
 	p.scope_collector.set_contains_await_expression()
 	return p.expression(start, ExpressionKind{
 		tag:     .await_expr
-		operand: &argument
+		lhs: &argument
 	})
 }
 
@@ -1114,7 +1096,7 @@ fn (mut p Parser) parse_object_expression() Expression {
 	properties := take_scratch_list(mut p.property_scratch, mark)
 	return p.expression(start, ExpressionKind{
 		tag:   .object_expr
-		lists: &ExpressionLists{
+		payload: &ObjectExpressionData{
 			object_properties: properties
 		}
 	})
@@ -1327,7 +1309,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 			is_proto := utf16_equals(str_value.data, proto_name)
 			expression := p.expression(after_string, ExpressionKind{
 				tag:          .string_literal
-				string_value: ast_text(str_value.clone())
+				payload: ExpressionPayload(ast_text(str_value.clone()))
 			})
 			return PropertyKey{
 				expression: expression
@@ -1357,7 +1339,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 			}
 			expression := p.expression(start, ExpressionKind{
 				tag:           .big_int_literal
-				lists: &ExpressionLists{
+				payload: &BigIntExpressionData{
 					big_int_value: value_utf8.bytestr()
 				}
 			})
@@ -1374,11 +1356,9 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 			key_start := start
 			expression := p.expression(key_start, ExpressionKind{
 				tag:                .private_identifier_expr
-				lists: &ExpressionLists{
-					private_identifier: &PrivateIdentifier{
-						range: p.range_from(key_start)
-						name:  value.clone()
-					}
+				payload: &PrivateIdentifier{
+					range: p.range_from(key_start)
+					name:  value.clone()
 				}
 			})
 			return PropertyKey{
@@ -1396,7 +1376,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				key_start := start
 				expression := p.expression(key_start, ExpressionKind{
 					tag:          .string_literal
-					string_value: ast_text(value)
+					payload: ExpressionPayload(ast_text(value))
 				})
 				return PropertyKey{
 					expression:    expression
@@ -1409,7 +1389,6 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				p.consume_property_key_token()
 				expression := p.expression(start, ExpressionKind{
 					tag:          .string_literal
-					string_value: unsafe { nil }
 				})
 				return PropertyKey{
 					expression: expression
@@ -1436,7 +1415,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 			// C++ uses the array's rule_start ([ position) for SpreadExpression.
 			p.element_scratch << ?Expression(p.expression(start, ExpressionKind{
 				tag:     .spread
-				operand: &expression
+				lhs: &expression
 			}))
 		} else {
 			p.element_scratch << ?Expression(p.parse_assignment_expression())
@@ -1451,7 +1430,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 	elements := take_scratch_list(mut p.element_scratch, mark)
 	return p.expression(start, ExpressionKind{
 		tag:   .array_expr
-		lists: &ExpressionLists{
+		payload: &ArrayExpressionData{
 			array_elements: elements
 		}
 	})
@@ -1464,13 +1443,11 @@ fn (mut p Parser) parse_tagged_template_literals(tag_start Position, expression_
 		template := p.parse_template_literal(true)
 		expression = p.expression(tag_start, ExpressionKind{
 			tag:                   .tagged_template_literal
-			lists: &ExpressionLists{
-				tag_expr: &Expression{
-					...expression
-				}
-				template_literal_expr: &Expression{
-					...template
-				}
+			lhs: &Expression{
+				...expression
+			}
+			rhs: &Expression{
+				...template
 			}
 		})
 	}
@@ -1491,7 +1468,6 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 		}
 		expressions << p.expression(start, ExpressionKind{
 			tag:          .string_literal
-			string_value: unsafe { nil }
 		})
 	}
 
@@ -1511,7 +1487,7 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 				if cooked_val := cooked {
 					expressions << p.expression(string_pos, ExpressionKind{
 						tag:          .string_literal
-						string_value: ast_text(cooked_val)
+						payload: ExpressionPayload(ast_text(cooked_val))
 					})
 				} else {
 					// C++ uses rule_start (template literal start) for NullLiteral.
@@ -1526,7 +1502,7 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 				}
 				expressions << p.expression(string_pos, ExpressionKind{
 					tag:          .string_literal
-					string_value: ast_text(value)
+					payload: ExpressionPayload(ast_text(value))
 				})
 			}
 		} else if p.match_token(.template_literal_expr_start) {
@@ -1538,7 +1514,6 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 			if !p.match_token(.template_literal_string) {
 				expressions << p.expression(start, ExpressionKind{
 					tag:          .string_literal
-					string_value: unsafe { nil }
 				})
 				if is_tagged {
 					raw_strings << Utf16String.new()
@@ -1554,11 +1529,9 @@ fn (mut p Parser) parse_template_literal(is_tagged bool) Expression {
 
 	return p.expression(start, ExpressionKind{
 		tag:           .template_literal
-		lists: &ExpressionLists{
-			template_data: &TemplateLiteralData{
-				expressions: expressions
-				raw_strings: raw_strings
-			}
+		payload: &TemplateLiteralData{
+			expressions: expressions
+			raw_strings: raw_strings
 		}
 	})
 }
@@ -1943,13 +1916,13 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 		expression := p.parse_expression(precedence_assignment, .right, forbidden)
 		return_statement := Statement.new(p.range_from(start), StatementKind{
 			tag:        .return_stmt
-			return_arg: &expression
+			expression: &expression
 		})
 		scope := ScopeData.shared_with_children([return_statement])
 		p.scope_collector.set_scope_node(scope)
 		body := Statement.new(p.range_from(start), StatementKind{
 			tag:            .function_body
-			scope:          scope
+			payload:          scope
 			in_strict_mode: p.flags.strict_mode
 		})
 

@@ -82,7 +82,7 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 
 fn (function &ECMAScriptFunction) needs_arguments_binding() bool {
 	if function.data.is_arrow_function { return false }
-	scope := function.data.body.kind.scope or { return false }
+	scope := function.data.body.kind.scope() or { return false }
 	if data := scope.function_scope_data {
 		if data.has_argument_parameter { return false }
 		if function.data.simple_parameters() && (data.has_function_named_arguments

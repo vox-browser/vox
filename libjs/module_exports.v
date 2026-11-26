@@ -26,10 +26,10 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
 	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
-	program := module_record.parsed.program.kind.program_data or { return none }
+	program := module_record.parsed.program.kind.program_data() or { return none }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		for entry in export.entries {
 			if (entry.export_name or { continue })!=name { continue }
 			if request := export.module_request {
@@ -40,7 +40,7 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 			local := entry.local_or_import_name or { return none }
 			for imported in program.scope.children {
 				if imported.kind.tag!=.import_stmt { continue }
-				data := imported.kind.import_data or { continue }
+				data := imported.kind.import_data() or { continue }
 				for binding in data.entries {
 					if binding.local_name!=local { continue }
 					target := module_record.find_imported_source_module(data.module_request) or { return none }
@@ -55,7 +55,7 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	mut star := ?ResolvedModuleExport(none)
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		if !export.entries.any(it.kind==.module_request_all_but_default) { continue }
 		target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 		resolution := target.resolve_module_export(name,seen) or { continue }
@@ -74,10 +74,10 @@ fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Ut
 	if visited.contains(voidptr(module_record)) { return [] }
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
-	program := module_record.parsed.program.kind.program_data or { return names }
+	program := module_record.parsed.program.kind.program_data() or { return names }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		for entry in export.entries {
 			if name := entry.export_name { if !names.contains(name) { names << name } }
 			if entry.kind!=.module_request_all_but_default { continue }

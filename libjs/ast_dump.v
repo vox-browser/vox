@@ -369,7 +369,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 			}
 		}
 		.block {
-			if s := statement.kind.scope {
+			if s := statement.kind.scope() {
 				// The parser wraps for-loops in a Block for scope. The C++
 				// parser does not, so skip the wrapper and dump the child directly.
 				if s.children.len == 1 {
@@ -383,12 +383,12 @@ fn dump_statement(statement &Statement, state DumpState) {
 			}
 		}
 		.function_body {
-			if s := statement.kind.scope {
+			if s := statement.kind.scope() {
 				dump_scope_node('FunctionBody', s, statement.range, state)
 			}
 		}
 		.program {
-			if pd := statement.kind.program_data {
+			if pd := statement.kind.program_data() {
 				mut desc := color_node_name(state, 'Program')
 				type_str := if pd.program_type == .module { 'module' } else { 'script' }
 				desc += ' ' + color_op(state, type_str)
@@ -408,10 +408,10 @@ fn dump_statement(statement &Statement, state DumpState) {
 		.if_stmt {
 			dump_node(state, 'IfStatement', statement.range)
 			has_alternate := statement.kind.alternate != none
-			if test := statement.kind.test {
+			if test := statement.kind.expression {
 				dump_labeled_expression('test', test, false, state)
 			}
-			if consequent := statement.kind.consequent {
+			if consequent := statement.kind.consequent() {
 				dump_labeled_statement('consequent', consequent, !has_alternate, state)
 			}
 			if alt := statement.kind.alternate {
@@ -420,7 +420,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.while_stmt {
 			dump_node(state, 'WhileStatement', statement.range)
-			if test := statement.kind.test {
+			if test := statement.kind.expression {
 				dump_labeled_expression('test', test, false, state)
 			}
 			if body := statement.kind.body {
@@ -432,13 +432,13 @@ fn dump_statement(statement &Statement, state DumpState) {
 			if body := statement.kind.body {
 				dump_labeled_statement('body', body, false, state)
 			}
-			if test := statement.kind.test {
+			if test := statement.kind.expression {
 				dump_labeled_expression('test', test, true, state)
 			}
 		}
 		.for_stmt {
 			dump_node(state, 'ForStatement', statement.range)
-			if init := statement.kind.for_init {
+			if init := statement.kind.for_init() {
 				init_state := child_state(state, false)
 				print_node(init_state, color_label(state, 'init'))
 				match init {
@@ -450,7 +450,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 					}
 				}
 			}
-			if test := statement.kind.test {
+			if test := statement.kind.expression {
 				dump_labeled_expression('test', test, false, state)
 			}
 			if update := statement.kind.update {
@@ -468,12 +468,12 @@ fn dump_statement(statement &Statement, state DumpState) {
 			}
 
 			dump_node(state, name, statement.range)
-			if lhs := statement.kind.for_in_of_lhs {
+			if lhs := statement.kind.for_in_of_lhs() {
 				lhs_state := child_state(state, false)
 				print_node(lhs_state, color_label(state, 'lhs'))
 				dump_for_in_of_lhs(lhs, child_state(lhs_state, true))
 			}
-			if rhs_expr := statement.kind.rhs {
+			if rhs_expr := statement.kind.expression {
 				dump_labeled_expression('rhs', rhs_expr, false, state)
 			}
 			if body := statement.kind.body {
@@ -482,7 +482,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.switch_stmt {
 			dump_node(state, 'SwitchStatement', statement.range)
-			if sd := statement.kind.switch_data {
+			if sd := statement.kind.switch_data() {
 				dump_labeled_expression('discriminant', &sd.discriminant, sd.cases.len == 0, state)
 				for i, case_ in sd.cases {
 					dump_switch_case(&case_, child_state(state, i == sd.cases.len - 1), state)
@@ -491,7 +491,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.with_stmt {
 			dump_node(state, 'WithStatement', statement.range)
-			if obj := statement.kind.object {
+			if obj := statement.kind.expression {
 				dump_labeled_expression('object', obj, false, state)
 			}
 			if body := statement.kind.body {
@@ -501,7 +501,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		.labelled {
 			dump_node_with(state, 'LabelledStatement', statement.range, color_string_utf16(state,
 				statement.kind.label_text()))
-			if item := statement.kind.labelled_item {
+			if item := statement.kind.labelled_item() {
 				dump_statement(item, child_state(state, true))
 			}
 		}
@@ -513,19 +513,19 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.return_stmt {
 			dump_node(state, 'ReturnStatement', statement.range)
-			if arg := statement.kind.return_arg {
+			if arg := statement.kind.return_arg() {
 				dump_expression(arg, child_state(state, true))
 			}
 		}
 		.throw_stmt {
 			dump_node(state, 'ThrowStatement', statement.range)
-			if expr := statement.kind.throw_expr {
+			if expr := statement.kind.throw_expr() {
 				dump_expression(expr, child_state(state, true))
 			}
 		}
 		.try_stmt {
 			dump_node(state, 'TryStatement', statement.range)
-			if td := statement.kind.try_data {
+			if td := statement.kind.try_data() {
 				has_handler := td.handler != none
 				has_finalizer := td.finalizer != none
 				dump_labeled_statement('block', &td.block, !has_handler && !has_finalizer, state)
@@ -542,16 +542,16 @@ fn dump_statement(statement &Statement, state DumpState) {
 		.variable_declaration {
 			dump_node_with(state, 'VariableDeclaration', statement.range, color_op(state,
 				declaration_kind_to_string(statement.kind.decl_kind)))
-			for i, decl in statement.kind.declarations {
+			for i, decl in statement.kind.declarations() {
 				dump_variable_declarator(&decl, child_state(state,
-					i == statement.kind.declarations.len - 1), state)
+					i == statement.kind.declarations().len - 1), state)
 			}
 		}
 		.using_declaration {
 			dump_node(state, 'UsingDeclaration', statement.range)
-			for i, decl in statement.kind.declarations {
+			for i, decl in statement.kind.declarations() {
 				dump_variable_declarator(&decl, child_state(state,
-					i == statement.kind.declarations.len - 1), state)
+					i == statement.kind.declarations().len - 1), state)
 			}
 		}
 		.function_declaration {
@@ -560,12 +560,12 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.class_declaration {
 			dump_node(state, 'ClassDeclaration', statement.range)
-			if cd := statement.kind.class_data {
+			if cd := statement.kind.class_data() {
 				dump_class(cd, statement.range, child_state(state, true), state)
 			}
 		}
 		.import_stmt {
-			if id := statement.kind.import_data {
+			if id := statement.kind.import_data() {
 				module_spec := id.module_request.module_specifier.str()
 				assert_clauses := format_assert_clauses(&id.module_request)
 				dump_node_with(state, 'ImportStatement', statement.range, 'from ' +
@@ -586,7 +586,7 @@ fn dump_statement(statement &Statement, state DumpState) {
 		}
 		.export_stmt {
 			dump_node(state, 'ExportStatement', statement.range)
-			if ed := statement.kind.export_data {
+			if ed := statement.kind.export_data() {
 				has_statement := ed.statement != none
 				has_entries := ed.entries.len > 0
 				if has_entries {
@@ -673,7 +673,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 			}
 		}
 		.identifier_expr {
-			if ident := expression.kind.identifier {
+			if ident := expression.kind.identifier() {
 				dump_identifier(ident, expression.range, state)
 			}
 		}
@@ -706,7 +706,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		.unary {
 			dump_node_with(state, 'UnaryExpression', expression.range, color_op(state,
 				unary_op_to_string(expression.kind.unary_op)))
-			if operand := expression.kind.operand {
+			if operand := expression.kind.operand() {
 				dump_expression(operand, child_state(state, true))
 			}
 		}
@@ -714,7 +714,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 			prefix_str := if expression.kind.prefixed { 'prefix' } else { 'postfix' }
 			dump_node_with(state, 'UpdateExpression', expression.range,
 				'(${update_op_to_string(expression.kind.update_op)}, ${prefix_str})')
-			if arg := expression.kind.argument {
+			if arg := expression.kind.argument() {
 				dump_expression(arg, child_state(state, true))
 			}
 		}
@@ -737,7 +737,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		}
 		.conditional {
 			dump_node(state, 'ConditionalExpression', expression.range)
-			branches := expression.kind.conditional_data or { return }
+			branches := expression.kind.conditional_data() or { return }
 			dump_labeled_expression('test', &branches.test, false, state)
 			dump_labeled_expression('consequent', &branches.consequent, false, state)
 			dump_labeled_expression('alternate', &branches.alternate, true, state)
@@ -756,10 +756,10 @@ fn dump_expression(expression &Expression, state DumpState) {
 				'MemberExpression'
 			}
 			dump_node(state, name, expression.range)
-			if obj := expression.kind.object {
+			if obj := expression.kind.object() {
 				dump_expression(obj, child_state(state, false))
 			}
-			if prop := expression.kind.property {
+			if prop := expression.kind.property() {
 				dump_expression(prop, child_state(state, true))
 			}
 		}
@@ -799,7 +799,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		}
 		.call {
 			dump_node(state, 'CallExpression', expression.range)
-			if cd := expression.kind.call_data {
+			if cd := expression.kind.call_data() {
 				dump_expression(&cd.callee, child_state(state, cd.arguments.len == 0))
 				for i, arg in cd.arguments {
 					dump_expression(&arg.value, child_state(state, i == cd.arguments.len - 1))
@@ -808,7 +808,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		}
 		.new_expr {
 			dump_node(state, 'NewExpression', expression.range)
-			if cd := expression.kind.call_data {
+			if cd := expression.kind.call_data() {
 				dump_expression(&cd.callee, child_state(state, cd.arguments.len == 0))
 				for i, arg in cd.arguments {
 					dump_expression(&arg.value, child_state(state, i == cd.arguments.len - 1))
@@ -825,7 +825,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		}
 		.spread {
 			dump_node(state, 'SpreadExpression', expression.range)
-			if operand := expression.kind.operand {
+			if operand := expression.kind.operand() {
 				dump_expression(operand, child_state(state, true))
 			}
 		}
@@ -903,13 +903,13 @@ fn dump_expression(expression &Expression, state DumpState) {
 			}
 			desc += format_position(state, expression.range)
 			print_node(state, desc)
-			if arg := expression.kind.argument {
+			if arg := expression.kind.argument() {
 				dump_expression(arg, child_state(state, true))
 			}
 		}
 		.await_expr {
 			dump_node(state, 'AwaitExpression', expression.range)
-			if operand := expression.kind.operand {
+			if operand := expression.kind.operand() {
 				dump_expression(operand, child_state(state, true))
 			}
 		}

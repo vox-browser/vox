@@ -44,13 +44,13 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	if module_record.has_top_level_await() {
 		return vm.throw_error(.internal_error, 'LibJS top-level await execution is not translated yet')
 	}
-	program := module_record.parsed.program.kind.program_data or { return error('Missing module program') }
+	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	mut body := []Statement{}
 	mut default_expression := ?&Statement(none)
 	for statement in program.scope.children {
 		if statement.kind.tag == .import_stmt { continue }
 		if statement.kind.tag != .export_stmt { body << statement; continue }
-		export := statement.kind.export_data or { return error('Missing export declaration') }
+		export := statement.kind.export_data() or { return error('Missing export declaration') }
 		if child := export.statement {
 			if export.is_default_export && child.kind.tag == .expression_stmt {
 				default_expression = child
@@ -149,10 +149,10 @@ pub fn (mut module_record SourceTextModule) evaluate_with_limits(mut vm VM, limi
 // re-exports and namespace exports without materializing binding snapshots.
 pub fn (module_record &SourceTextModule) local_export_value(mut vm VM, name string) !Value {
 	mut environment := module_record.module_environment or { return vm.throw_error(.reference_error, 'Module has no environment') }
-	program := module_record.parsed.program.kind.program_data or { return error('Missing module program') }
+	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	for statement in program.scope.children {
 		if statement.kind.tag != .export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		if export.module_request != none { continue }
 		for entry in export.entries {
 			if (entry.export_name or { continue }).str() == name {

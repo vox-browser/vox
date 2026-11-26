@@ -7,13 +7,13 @@ fn (mut generator BytecodeGenerator) for_in_statement(mut vm VM, statement &Stat
 	kind := statement.kind
 	if kind.for_in_of_kind == .for_of { return generator.for_of_statement(mut vm, statement) }
 	if kind.for_in_of_kind != .for_in { return generator.unsupported('for-of loop') }
-	lhs := kind.for_in_of_lhs or { return error('Missing for-in target') }
+	lhs := kind.for_in_of_lhs() or { return error('Missing for-in target') }
 	mut lexical := false
 	// Register bindings need neither the TDZ nor the per-iteration environment.
 	mut scoped := false
 	if lhs is ForInOfLhsDeclaration {
 		declaration := lhs.statement
-		if declaration.kind.declarations.len != 1 {
+		if declaration.kind.declarations().len != 1 {
 			return error('Invalid for-in declaration count')
 		}
 		lexical = declaration.kind.decl_kind != .var_kind
@@ -25,12 +25,12 @@ fn (mut generator BytecodeGenerator) for_in_statement(mut vm VM, statement &Stat
 			generator.scope_depth++
 			generator.lexical_declarations([*declaration], false)!
 		} else if lexical {
-		} else if initializer := declaration.kind.declarations[0].init {
+		} else if initializer := declaration.kind.declarations()[0].init {
 			value := generator.expression(mut vm, &initializer)!
-			generator.initialize_declaration_target(mut vm, declaration.kind.declarations[0].target, value, false)!
+			generator.initialize_declaration_target(mut vm, declaration.kind.declarations()[0].target, value, false)!
 		}
 	}
-	value := generator.expression(mut vm, kind.rhs or { return error('Missing for-in value') })!
+	value := generator.expression(mut vm, kind.expression or { return error('Missing for-in value') })!
 	if scoped {
 		generator.scope_depth--
 		generator.emit(Instruction{ op: .leave_scope })
@@ -49,7 +49,7 @@ fn (mut generator BytecodeGenerator) for_in_statement(mut vm VM, statement &Stat
 			generator.scope_depth++
 			generator.lexical_declarations([*lhs.statement], false)!
 		}
-		generator.initialize_declaration_target(mut vm, lhs.statement.kind.declarations[0].target, key, lexical)!
+		generator.initialize_declaration_target(mut vm, lhs.statement.kind.declarations()[0].target, key, lexical)!
 	} else if lhs is ForInOfLhsExpression {
 		target := generator.prepare_expression_assignment(mut vm, lhs.expression)!
 		generator.store_assignment_target(mut vm, target, key)!

@@ -31,10 +31,10 @@ pub fn (mut environment ModuleEnvironment) set_mutable_binding(mut vm VM,name Ut
 }
 
 fn (mut module_record SourceTextModule) initialize_module_imports(mut vm VM,mut environment ModuleEnvironment) ! {
-	program := module_record.parsed.program.kind.program_data or { return error('Missing module program') }
+	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.import_stmt { continue }
-		data := statement.kind.import_data or { return error('Missing import declaration') }
+		data := statement.kind.import_data() or { return error('Missing import declaration') }
 		mut target := module_record.imported_source_module(mut vm,data.module_request)!
 		for entry in data.entries {
 			if name := entry.import_name {

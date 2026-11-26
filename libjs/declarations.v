@@ -5,7 +5,7 @@ module libjs
 // Translated from declarations.rs.
 
 fn expression_into_identifier(expression Expression) &Identifier {
-	if id := expression.kind.identifier {
+	if id := expression.kind.identifier() {
 		return id
 	}
 	panic('expected Identifier expression')
@@ -16,14 +16,14 @@ fn get_declaration_export_names(stmt &Statement) []Utf16String {
 	match stmt.kind.tag {
 		.variable_declaration {
 			mut names := []Utf16String{}
-			for declaration in stmt.kind.declarations {
+			for declaration in stmt.kind.declarations() {
 				collect_declarator_names(declaration.target, mut names)
 			}
 			return names
 		}
 		.using_declaration {
 			mut names := []Utf16String{}
-			for declaration in stmt.kind.declarations {
+			for declaration in stmt.kind.declarations() {
 				match declaration.target {
 					IdentifierVarTarget {
 						names << declaration.target.identifier.name.clone()
@@ -34,13 +34,13 @@ fn get_declaration_export_names(stmt &Statement) []Utf16String {
 			return names
 		}
 		.function_declaration {
-			if name := stmt.kind.func_name {
+			if name := stmt.kind.func_name() {
 				return [name.name.clone()]
 			}
 			return []Utf16String{}
 		}
 		.class_declaration {
-			if cd := stmt.kind.class_data {
+			if cd := stmt.kind.class_data() {
 				if name := cd.name {
 					return [name.name.clone()]
 				}
@@ -263,7 +263,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 	return p.statement(start, StatementKind{
 		tag:          .variable_declaration
 		decl_kind:    kind
-		declarations: declarators
+		payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -336,7 +336,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .using_declaration
-		declarations: declarators
+		payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -393,7 +393,7 @@ fn (mut p Parser) parse_function_declaration() Statement {
 	return p.statement(start, StatementKind{
 		tag:         .function_declaration
 		function_id: function_id
-		func_name:   decl_name
+		payload: if id := decl_name { StatementPayload(id) } else { none }
 		func_kind:   decl_kind
 		is_hoisted:  false
 	})
@@ -640,15 +640,13 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 
 	return p.expression(start, ExpressionKind{
 		tag:        .class_expr
-		lists: &ExpressionLists{
-			class_data: &ClassData{
-				name:              name_id
-				source_text_start: start.offset
-				source_text_end:   p.source_text_end_offset()
-				constructor:       constructor
-				super_class:       super_class
-				elements:          elements
-			}
+		payload: &ClassData{
+			name:              name_id
+			source_text_start: start.offset
+			source_text_end:   p.source_text_end_offset()
+			constructor:       constructor
+			super_class:       super_class
+			elements:          elements
 		}
 	})
 }
@@ -666,7 +664,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 			}
 			return p.statement(start, StatementKind{
 				tag:        .class_declaration
-				class_data: cd
+				payload: cd
 			})
 		}
 	}
@@ -687,25 +685,23 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 
 		super_call := p.expression(start, ExpressionKind{
 			tag:             .super_call
-			lists: &ExpressionLists{
-				super_call_data: &SuperCallData{
-					arguments:    [
-						CallArgument{
-							value:     arguments_expression
-							is_spread: true
-						},
-					]
-					is_synthetic: true
-				}
+			payload: &SuperCallData{
+				arguments:    [
+					CallArgument{
+						value:     arguments_expression
+						is_spread: true
+					},
+				]
+				is_synthetic: true
 			}
 		})
 		mut return_stmt := p.statement(start, StatementKind{
 			tag:        .return_stmt
-			return_arg: &super_call
+			expression: &super_call
 		})
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			scope: ScopeData.shared_with_children([return_stmt])
+			payload: StatementPayload(ScopeData.shared_with_children([return_stmt]))
 		})
 
 		arguments_binding := Identifier.new(p.range_from(start), arguments_name)
@@ -740,7 +736,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 	} else {
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			scope: ScopeData.shared_with_children([]Statement{})
+			payload: StatementPayload(ScopeData.shared_with_children([]Statement{}))
 		})
 
 		function_id := p.function_table.insert(JsFunctionData{
@@ -805,7 +801,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 			p.scope_collector.close_scope()
 			body := p.statement(class_start, StatementKind{
 				tag:            .function_body
-				scope:          scope
+				payload:          scope
 				in_strict_mode: p.flags.strict_mode
 			})
 			return ClassElementNode{
@@ -873,7 +869,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 		}
 		key_expression := p.expression(class_start, ExpressionKind{
 			tag:          .string_literal
-			string_value: ast_text(Utf16String.from_slice(modifier_name))
+			payload: ExpressionPayload(ast_text(Utf16String.from_slice(modifier_name)))
 		})
 		key = PropertyKey{
 			expression:    key_expression
@@ -1075,7 +1071,7 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 
 	body := p.statement(start, StatementKind{
 		tag:            .function_body
-		scope:          scope
+		payload:          scope
 		in_strict_mode: body_is_strict
 	})
 
@@ -1536,7 +1532,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 		p.consume_or_insert_semicolon()
 		return p.statement(start, StatementKind{
 			tag:         .import_stmt
-			import_data: &ImportStatementData{
+			payload: &ImportStatementData{
 				module_request: ModuleRequest{
 					module_specifier: module_specifier
 					attributes:       attributes
@@ -1663,7 +1659,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .import_stmt
-		import_data: &ImportStatementData{
+		payload: &ImportStatementData{
 			module_request: ModuleRequest{
 				module_specifier: module_specifier
 				attributes:       attributes
@@ -1700,7 +1696,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			mut declaration := p.parse_function_declaration_for_export(has_default_name)
 			if !has_default_name {
 				if declaration.kind.tag == .function_declaration {
-					if fn_name := declaration.kind.func_name {
+					if fn_name := declaration.kind.func_name() {
 						local_name = fn_name.name.clone()
 					}
 				}
@@ -1711,7 +1707,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			if next.token_type != .curly_open && next.token_type != .extends_kw {
 				mut declaration := p.parse_class_declaration()
 				if declaration.kind.tag == .class_declaration {
-					if cd := declaration.kind.class_data {
+					if cd := declaration.kind.class_data() {
 						if name_id := cd.name {
 							local_name = name_id.name.clone()
 						}
@@ -1878,7 +1874,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .export_stmt
-		export_data: &ExportStatementData{
+		payload: &ExportStatementData{
 			statement:         export_statement
 			entries:           entries
 			is_default_export: is_default

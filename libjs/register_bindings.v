@@ -25,7 +25,7 @@ $if test {
 		register_bindings_legacy_scope_for_test = enabled
 	}
 	fn has_hoisted_function_names(function &ECMAScriptFunction) bool {
-		scope := function.data.body.kind.scope or { return false }
+		scope := function.data.body.kind.scope() or { return false }
 		data := scope.function_scope_data or { return false }
 		return data.functions_to_initialize.len > 0 || scope.annexb_function_names.len > 0
 	}
@@ -48,7 +48,7 @@ fn (mut function ECMAScriptFunction) prepare_register_bindings(mut generator Byt
 			return
 		}
 	}
-	scope := function.data.body.kind.scope or { return }
+	scope := function.data.body.kind.scope() or { return }
 	// Complex parameter lists and observable arguments keep parameters and vars
 	// in the environment; the body's own let/const bindings can still be slots.
 	if function.data.simple_parameters() && function.arguments_are_unobservable(scope) {
@@ -81,7 +81,7 @@ fn (mut function ECMAScriptFunction) prepare_parameter_and_var_registers(scope &
 	for function_to_initialize in data.functions_to_initialize {
 		if function_to_initialize.child_index < 0 || function_to_initialize.child_index >= scope.children.len { return }
 		declaration := scope.children[function_to_initialize.child_index]
-		name := declaration.kind.func_name or { return }
+		name := declaration.kind.func_name() or { return }
 		hoisted << name.name
 	}
 	for name in scope.annexb_function_names { hoisted << name }
@@ -181,12 +181,12 @@ fn (generator &BytecodeGenerator) identifier_register_position(identifier &Ident
 
 fn (mut generator BytecodeGenerator) expression_register(expression &Expression) ?Operand {
 	if expression.kind.tag != .identifier_expr { return none }
-	return generator.identifier_register(expression.kind.identifier or { return none })
+	return generator.identifier_register(expression.kind.identifier() or { return none })
 }
 
 fn (mut generator BytecodeGenerator) assignment_register(expression &Expression) ?Operand {
 	if expression.kind.tag != .identifier_expr { return none }
-	return generator.identifier_register_access(expression.kind.identifier or { return none }, true)
+	return generator.identifier_register_access(expression.kind.identifier() or { return none }, true)
 }
 
 fn (mut generator BytecodeGenerator) load_identifier(expression &Expression, dst Operand) ! {
@@ -206,7 +206,7 @@ fn (mut generator BytecodeGenerator) load_identifier(expression &Expression, dst
 // binding_hints.v: `target` marks identifiers that no direct eval can shadow,
 // and those that scope analysis resolves to the global environment.
 fn static_binding_target(expression &Expression) u32 {
-	identifier := expression.kind.identifier or { return 0 }
+	identifier := expression.kind.identifier() or { return 0 }
 	if identifier.is_inside_scope_with_eval || identifier.is_inside_with { return 0 }
 	return if identifier.is_global { global_binding_scope } else { static_binding_scope }
 }

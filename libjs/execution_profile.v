@@ -25,7 +25,7 @@ $if test {
 			mut function_flags := 'script'
 			if function := frame.function {
 				if function is ECMAScriptFunction {
-					unobservable := if scope := function.data.body.kind.scope {
+					unobservable := if scope := function.data.body.kind.scope() {
 						function.arguments_are_unobservable(scope)
 					} else {
 						false

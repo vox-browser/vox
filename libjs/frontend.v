@@ -57,7 +57,7 @@ pub fn parse_source_with_options(source string, source_type SourceType, options 
 	for diagnostic in parser.scope_collector.drain_errors() {
 		diagnostics << SyntaxDiagnostic{diagnostic.message, diagnostic.line, diagnostic.column}
 	}
-	data := program.kind.program_data or { panic('parser returned a non-program root') }
+	data := program.kind.program_data() or { panic('parser returned a non-program root') }
 	return &ParsedSource{
 		source_text:             source
 		program:                 program

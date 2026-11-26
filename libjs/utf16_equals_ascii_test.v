@@ -20,7 +20,7 @@ fn test_escaped_ascii_identifiers_still_mark_the_implicit_arguments_object() {
 	parsed := parse_source('function f(a){return \\u0061rguments[0]}', .script)
 	assert !parsed.has_errors()
 	function := parsed.function_table.entries[0] or { panic('Missing function') }
-	assert function.body.kind.scope?.contains_access_to_arguments_object
+	assert function.body.kind.scope()?.contains_access_to_arguments_object
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function f(a){return \\u0061rguments[0]};f(42)', vm.realm(), 'ascii-identifiers.js', unsafe { nil })!

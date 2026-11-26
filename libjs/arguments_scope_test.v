@@ -22,7 +22,7 @@ fn arguments_scope_function(source string, name string) &JsFunctionData {
 }
 
 fn assert_arguments_parameter_mapping(function &JsFunctionData, mapped bool) {
-	scope := function.body.kind.scope or { panic('missing function scope') }
+	scope := function.body.kind.scope() or { panic('missing function scope') }
 	assert scope.contains_access_to_arguments_object == mapped
 	binding := function.parameters[0].binding
 	assert binding is IdentifierBinding

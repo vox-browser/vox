@@ -32,7 +32,7 @@ fn parse_dynamic_function(mut vm VM, source string) !(&Script, FunctionId) {
 	script := Script.parse(source, vm.realm(), 'anonymous', unsafe { nil }) or {
 		return vm.throw_error(.syntax_error, err.msg())
 	}
-	program := script.parsed.program.kind.program_data or { return error('Missing dynamic function program') }
+	program := script.parsed.program.kind.program_data() or { return error('Missing dynamic function program') }
 	if program.scope.children.len != 1 {
 		return vm.throw_error(.syntax_error, 'Invalid dynamic function source')
 	}

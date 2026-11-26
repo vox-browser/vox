@@ -1135,7 +1135,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	for i in 0 .. child_items.len {
 		child := unsafe { &child_items[i] }
 		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name {
+			if name := function.kind.func_name() {
 				seen_function_names[name.name.str()] = i
 			}
 		}
@@ -1144,7 +1144,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	for i in 0 .. child_items_next.len {
 		child := unsafe { &child_items_next[i] }
 		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name {
+			if name := function.kind.func_name() {
 				if seen_function_names[name.name.str()] == i {
 					functions_to_initialize << FunctionToInit{
 						child_index: i
@@ -1286,7 +1286,7 @@ fn (mut sc ScopeCollector) hoist_functions(index int) {
 				unsafe {
 					for ci in 0 .. block_sd.children.len {
 						if declaration := block_sd.children[ci].function_declaration_for_labelled_item() {
-							if fn_id := declaration.kind.func_name {
+							if fn_id := declaration.kind.func_name() {
 								if fn_id.name == function.name {
 									declaration.kind.is_hoisted = true
 								}

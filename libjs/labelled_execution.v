@@ -22,19 +22,19 @@ struct LoopAbruptExit {
 // Block labels only accept break. Parser checks remain authoritative for early
 // errors; Annex B labelled function initialization is a separate runtime slice.
 fn (mut generator BytecodeGenerator) labelled_statement(mut vm VM, statement &Statement) ! {
-	iteration := generator.labelled_item_is_iteration(statement.kind.labelled_item or { return error('Missing labelled statement') })
+	iteration := generator.labelled_item_is_iteration(statement.kind.labelled_item() or { return error('Missing labelled statement') })
 	generator.labels << BytecodeLabel{name: statement.kind.label_text().clone(), scope_depth: generator.scope_depth, loop_depth: generator.loops.len, loop_index: if iteration { ?int(generator.loops.len) } else { none }}
-	generator.statement(mut vm, statement.kind.labelled_item or { return error('Missing labelled statement') })!
+	generator.statement(mut vm, statement.kind.labelled_item() or { return error('Missing labelled statement') })!
 	label := generator.labels.pop()
 	for jump in label.breaks { generator.patch(jump) }
 }
 
 fn (generator &BytecodeGenerator) labelled_item_is_iteration(item &Statement) bool {
 	if item.kind.tag == .labelled {
-		return generator.labelled_item_is_iteration(item.kind.labelled_item or { return false })
+		return generator.labelled_item_is_iteration(item.kind.labelled_item() or { return false })
 	}
 	if item.kind.tag == .block {
-		if scope := item.kind.scope {
+		if scope := item.kind.scope() {
 			if scope.children.len == 1 {
 				child := scope.children[0]
 				// The synthetic scope starts at `for`; an author block starts
@@ -50,7 +50,7 @@ fn (generator &BytecodeGenerator) labelled_item_is_iteration(item &Statement) bo
 
 fn (mut generator BytecodeGenerator) loop_control_statement(statement &Statement) ! {
 	is_continue := statement.kind.tag == .continue_stmt
-	if target := statement.kind.target_label {
+	if target := statement.kind.target_label() {
 		name := *target
 		for index := generator.labels.len - 1; index >= 0; index-- {
 			label := generator.labels[index]

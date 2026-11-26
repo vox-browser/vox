@@ -126,7 +126,7 @@ fn (mut p Parser) parse_block_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		payload: scope
 	})
 }
 
@@ -178,7 +178,7 @@ fn (mut p Parser) parse_return_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .return_stmt
-		return_arg: &argument
+		expression: &argument
 	})
 }
 
@@ -195,7 +195,7 @@ fn (mut p Parser) parse_throw_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .throw_stmt
-		throw_expr: &argument
+		expression: &argument
 	})
 }
 
@@ -230,7 +230,7 @@ fn (mut p Parser) parse_break_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .break_stmt
-		target_label: if text := label { ast_text(text) } else { none }
+		label: if text := label { ast_text(text) } else { unsafe { nil } }
 	})
 }
 
@@ -271,7 +271,7 @@ fn (mut p Parser) parse_continue_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .continue_stmt
-		target_label: if text := label { ast_text(text) } else { none }
+		label: if text := label { ast_text(text) } else { unsafe { nil } }
 	})
 }
 
@@ -311,8 +311,8 @@ fn (mut p Parser) parse_if_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:        .if_stmt
-		test:       &predicate
-		consequent: &consequent
+		expression:       &predicate
+		body: &consequent
 		alternate:  alternate
 	})
 }
@@ -327,7 +327,7 @@ fn (mut p Parser) parse_function_declaration_as_block_statement(if_start Positio
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		payload: scope
 	})
 }
 
@@ -354,7 +354,7 @@ fn (mut p Parser) parse_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .while_stmt
-		test: &test
+		expression: &test
 		body: &body
 	})
 }
@@ -375,7 +375,7 @@ fn (mut p Parser) parse_do_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .do_while
-		test: &test
+		expression: &test
 		body: &body
 	})
 }
@@ -456,8 +456,8 @@ fn (mut p Parser) parse_for_statement() Statement {
 		result := p.statement(forin_start, StatementKind{
 			tag:            .for_in_of
 			for_in_of_kind: .for_in
-			for_in_of_lhs:  lhs
-			rhs:            &rhs
+			payload: &StatementForInOfLhs{value: lhs}
+			expression:            &rhs
 			body:           &body
 		})
 		return p.close_for_loop_scope(start, result)
@@ -480,7 +480,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 				p.validate_for_in_of_lhs(init)
 				if !is_await && init_starts_with_async_keyword {
 					if init is LocalForInitExpression {
-						if id := init.expression.kind.identifier {
+						if id := init.expression.kind.identifier() {
 							if utf16_equals(id.name.data, utf16('async')) {
 								p.syntax_error('For-of statement may not use async as its assignment target')
 							}
@@ -491,9 +491,9 @@ fn (mut p Parser) parse_for_statement() Statement {
 				match init {
 					LocalForInitExpression {
 						if init.expression.kind.tag == .member {
-							if obj := init.expression.kind.object {
+							if obj := init.expression.kind.object() {
 								if obj.kind.tag == .identifier_expr {
-									if id := obj.kind.identifier {
+									if id := obj.kind.identifier() {
 										if utf16_equals(id.name.data, utf16('let')) {
 											p.syntax_error('For of statement may not start with let.')
 										}
@@ -516,8 +516,8 @@ fn (mut p Parser) parse_for_statement() Statement {
 			result := p.statement(forof_start, StatementKind{
 				tag:            .for_in_of
 				for_in_of_kind: for_of_kind
-				for_in_of_lhs:  lhs
-				rhs:            &rhs
+				payload: &StatementForInOfLhs{value: lhs}
+				expression:            &rhs
 				body:           &body
 			})
 			return p.close_for_loop_scope(start, result)
@@ -532,7 +532,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 		LocalForInitDeclaration {
 			if init.statement.kind.tag == .variable_declaration
 				&& init.statement.kind.decl_kind == .const_kind {
-				for d in init.statement.kind.declarations {
+				for d in init.statement.kind.declarations() {
 					if d.init == none {
 						p.syntax_error('Missing initializer in const declaration')
 					}
@@ -567,7 +567,7 @@ fn (mut p Parser) close_for_loop_scope(start Position, inner Statement) Statemen
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		payload: scope
 	})
 }
 
@@ -590,8 +590,8 @@ fn (mut p Parser) parse_standard_for_loop(start Position, init ?ForInit) Stateme
 
 	return p.statement(start, StatementKind{
 		tag:      .for_stmt
-		for_init: init
-		test:     test
+		payload: if init_data := init { StatementPayload(&StatementForInit{value: init_data}) } else { none }
+		expression:     test
 		update:   update
 		body:     &body
 	})
@@ -609,7 +609,7 @@ fn (mut p Parser) parse_with_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:    .with_stmt
-		object: &object
+		expression: &object
 		body:   &body
 	})
 }
@@ -652,7 +652,7 @@ fn (mut p Parser) parse_switch_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .switch_stmt
-		switch_data: &SwitchStatementData{
+		payload: &SwitchStatementData{
 			scope:        scope
 			discriminant: discriminant
 			cases:        cases
@@ -715,7 +715,7 @@ fn (mut p Parser) parse_try_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:      .try_stmt
-		try_data: &TryStatementData{
+		payload: &TryStatementData{
 			block:     block
 			handler:   handler
 			finalizer: finalizer
@@ -774,22 +774,22 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 
 	body := p.parse_block_statement()
 	if catch_names.len > 0 {
-		if scope := body.kind.scope {
+		if scope := body.kind.scope() {
 			mut lexical_names := map[string]bool{}
 			for child in scope.children {
 				match child.kind.tag {
 					.variable_declaration, .using_declaration {
 						if child.kind.tag == .using_declaration || child.kind.decl_kind != .var_kind {
-							for declaration in child.kind.declarations {
+							for declaration in child.kind.declarations() {
 								collect_binding_names_from_target(declaration.target, mut lexical_names)
 							}
 						}
 					}
 					.function_declaration {
-						if name := child.kind.func_name { lexical_names[name.name.str()] = true }
+						if name := child.kind.func_name() { lexical_names[name.name.str()] = true }
 					}
 					.class_declaration {
-						if data := child.kind.class_data {
+						if data := child.kind.class_data() {
 							if name := data.name { lexical_names[name.name.str()] = true }
 						}
 					}
@@ -867,7 +867,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		function_start := p.position()
 		fn_decl := p.parse_function_declaration()
 		if fn_decl.kind.tag == .function_declaration {
-			if name := fn_decl.kind.func_name {
+			if name := fn_decl.kind.func_name() {
 				p.scope_collector.check_labelled_function_declaration(name.name.data,
 					function_start.line, function_start.column)
 			}
@@ -904,7 +904,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 	return p.statement(start, StatementKind{
 		tag:           .labelled
 		label:         ast_text(label)
-		labelled_item: &body
+		body: &body
 	})
 }
 

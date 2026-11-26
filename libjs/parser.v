@@ -791,46 +791,46 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 		child := unsafe { &child_items[child_index] }
 		match child.kind.tag {
 			.variable_declaration {
-				for decl in child.kind.declarations {
+				for decl in child.kind.declarations() {
 					collect_binding_names_from_target(decl.target, mut declared_names)
 				}
 			}
 			.function_declaration {
-				if name_id := child.kind.func_name {
+				if name_id := child.kind.func_name() {
 					declared_names[name_id.name.str()] = true
 				}
 			}
 			.class_declaration {
-				if cd := child.kind.class_data {
+				if cd := child.kind.class_data() {
 					if name_id := cd.name {
 						declared_names[name_id.name.str()] = true
 					}
 				}
 			}
 			.import_stmt {
-				if id := child.kind.import_data {
+				if id := child.kind.import_data() {
 					for entry in id.entries {
 						declared_names[entry.local_name.str()] = true
 					}
 				}
 			}
 			.export_stmt {
-				if ed := child.kind.export_data {
+				if ed := child.kind.export_data() {
 					if stmt := ed.statement {
 						match stmt.kind.tag {
 							.variable_declaration {
-								for decl in stmt.kind.declarations {
+								for decl in stmt.kind.declarations() {
 									collect_binding_names_from_target(decl.target, mut
 										declared_names)
 								}
 							}
 							.function_declaration {
-								if name_id := stmt.kind.func_name {
+								if name_id := stmt.kind.func_name() {
 									declared_names[name_id.name.str()] = true
 								}
 							}
 							.class_declaration {
-								if cd := stmt.kind.class_data {
+								if cd := stmt.kind.class_data() {
 									if name_id := cd.name {
 										declared_names[name_id.name.str()] = true
 									}
@@ -850,7 +850,7 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 	for child_index in 0 .. child_items_next.len {
 		child := unsafe { &child_items_next[child_index] }
 		if child.kind.tag == .export_stmt {
-			if ed := child.kind.export_data {
+			if ed := child.kind.export_data() {
 				if ed.statement != none {
 					continue
 				}

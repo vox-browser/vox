@@ -155,7 +155,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	} else {
 		generator.collect_vars(&function.data.body)!
 		if !function.data.simple_parameters() { generator.initialize_function_parameters(mut vm, function.data)! }
-		scope := function.data.body.kind.scope or { return error('Missing function body') }
+		scope := function.data.body.kind.scope() or { return error('Missing function body') }
 		generator.lexical_declarations(scope.children, false)!
 		generator.initialize_functions(scope.children)
 		if function.data.kind == .generator { generator.emit(Instruction{op: .generator_start}) }

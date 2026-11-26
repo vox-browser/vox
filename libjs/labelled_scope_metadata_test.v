@@ -1,9 +1,9 @@
 module libjs
 
 fn labelled_outer_scope(parsed &ParsedSource) &ScopeData {
-	program := parsed.program.kind.program_data or { panic('missing program') }
+	program := parsed.program.kind.program_data() or { panic('missing program') }
 	outer := parsed.function_table.get(program.scope.children[0].kind.function_id)
-	return outer.body.kind.scope or { panic('missing function body scope') }
+	return outer.body.kind.scope() or { panic('missing function body scope') }
 }
 
 fn test_labelled_function_initialization_keeps_source_order_and_last_duplicate() {
@@ -23,7 +23,7 @@ fn test_labelled_block_functions_receive_annex_b_hoisting_metadata() {
 	assert !parsed.has_errors(), '${parsed.diagnostics}'
 	scope := labelled_outer_scope(parsed)
 	assert scope.annexb_function_names.any(it.str() == 'f')
-	block := scope.children[0].kind.scope or { panic('missing block') }
+	block := scope.children[0].kind.scope() or { panic('missing block') }
 	declaration := block.children[0].function_declaration_for_labelled_item() or {
 		panic('missing labelled function')
 	}

@@ -21,7 +21,7 @@ fn might_contain_assignment(expression &Expression) bool {
 			false
 		}
 		.unary {
-			operand := kind.operand or { return true }
+			operand := kind.operand() or { return true }
 			might_contain_assignment(operand)
 		}
 		.binary, .logical {
@@ -30,15 +30,15 @@ fn might_contain_assignment(expression &Expression) bool {
 			might_contain_assignment(lhs) || might_contain_assignment(rhs)
 		}
 		.member {
-			object := kind.object or { return true }
+			object := kind.object() or { return true }
 			if object.kind.tag == .super_expr { return true }
 			if might_contain_assignment(object) { return true }
 			if !kind.computed { return false }
-			property := kind.property or { return true }
+			property := kind.property() or { return true }
 			might_contain_assignment(property)
 		}
 		.call, .new_expr {
-			data := kind.call_data or { return true }
+			data := kind.call_data() or { return true }
 			if data.callee.kind.tag == .super_expr || might_contain_assignment(&data.callee) {
 				return true
 			}

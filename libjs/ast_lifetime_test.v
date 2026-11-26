@@ -55,3 +55,32 @@ fn test_retained_regexp_literal_can_compile_after_its_defining_call_returns() {
 	for _ in 0 .. 30 { assert !parse_source('(()=>/noise/i.test(`other`))()', .script).has_errors() }
 	assert call(mut vm, function, js_undefined(), [])!.as_bool()
 }
+
+fn test_delayed_function_keeps_statement_and_expression_payloads() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function make() {
+		return function(positive) {
+			var total = 0;
+			if (positive) {
+				for (const pair of [[2, 3], [4, 5]]) {
+					var a, b;
+					[a, b] = pair;
+					total += a * b;
+				}
+			} else {
+				try { throw "retained"; }
+				catch (message) { return message; }
+			}
+			return ({total: total}).total;
+		};
+	}
+	make()'
+	mut script := Script.parse(source, vm.realm(), 'retained-payloads.js', unsafe { nil })!
+	function := vm.run(mut script)!
+	for _ in 0 .. 16 {
+		assert !parse_source('function noise(){for(let i=0;i<4;i++){};return [77]}', .script).has_errors()
+	}
+	assert call(mut vm, function, js_undefined(), [Value.from_bool(true)])!.number == 26
+	assert call(mut vm, function, js_undefined(), [Value.from_bool(false)])!.as_string().str() == 'retained'
+}

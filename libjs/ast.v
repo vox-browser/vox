@@ -63,7 +63,7 @@ fn Statement.new(range SourceRange, kind StatementKind) Statement {
 // Operator enums — values are ABI-compatible for FFI
 // =============================================================================
 
-enum BinaryOp {
+enum BinaryOp as u8 {
 	addition             = 0
 	subtraction          = 1
 	multiplication       = 2
@@ -88,13 +88,13 @@ enum BinaryOp {
 	instance_of          = 21
 }
 
-enum LogicalOp {
+enum LogicalOp as u8 {
 	and_op             = 0
 	or_op              = 1
 	nullish_coalescing = 2
 }
 
-enum UnaryOp {
+enum UnaryOp as u8 {
 	bitwise_not = 0
 	not_op      = 1
 	plus        = 2
@@ -104,12 +104,12 @@ enum UnaryOp {
 	delete_op   = 6
 }
 
-enum UpdateOp {
+enum UpdateOp as u8 {
 	increment = 0
 	decrement = 1
 }
 
-enum AssignmentOp {
+enum AssignmentOp as u8 {
 	assignment                      = 0
 	addition_assignment             = 1
 	subtraction_assignment          = 2
@@ -163,7 +163,7 @@ enum ProgramType {
 	module = 1
 }
 
-enum MetaPropertyType {
+enum MetaPropertyType as u8 {
 	new_target
 	import_meta
 }
@@ -369,24 +369,24 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.block, .function_body {
-			if scope := stmt.kind.scope {
+			if scope := stmt.kind.scope() {
 				for child in scope.children {
 					ft.collect_from_statement(&child, mut result)
 				}
 			}
 		}
 		.program {
-			if pd := stmt.kind.program_data {
+			if pd := stmt.kind.program_data() {
 				for child in pd.scope.children {
 					ft.collect_from_statement(&child, mut result)
 				}
 			}
 		}
 		.if_stmt {
-			if test := stmt.kind.test {
+			if test := stmt.kind.expression {
 				ft.collect_from_expression(test, mut result)
 			}
-			if consequent := stmt.kind.consequent {
+			if consequent := stmt.kind.consequent() {
 				ft.collect_from_statement(consequent, mut result)
 			}
 			if alternate := stmt.kind.alternate {
@@ -394,7 +394,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.while_stmt {
-			if test := stmt.kind.test {
+			if test := stmt.kind.expression {
 				ft.collect_from_expression(test, mut result)
 			}
 			if body := stmt.kind.body {
@@ -405,12 +405,12 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			if body := stmt.kind.body {
 				ft.collect_from_statement(body, mut result)
 			}
-			if test := stmt.kind.test {
+			if test := stmt.kind.expression {
 				ft.collect_from_expression(test, mut result)
 			}
 		}
 		.for_stmt {
-			if init := stmt.kind.for_init {
+			if init := stmt.kind.for_init() {
 				match init {
 					ForInitExpression {
 						ft.collect_from_expression(init.expression, mut result)
@@ -420,7 +420,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 					}
 				}
 			}
-			if test := stmt.kind.test {
+			if test := stmt.kind.expression {
 				ft.collect_from_expression(test, mut result)
 			}
 			if update := stmt.kind.update {
@@ -431,7 +431,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.for_in_of {
-			if lhs := stmt.kind.for_in_of_lhs {
+			if lhs := stmt.kind.for_in_of_lhs() {
 				match lhs {
 					ForInOfLhsDeclaration {
 						ft.collect_from_statement(lhs.statement, mut result)
@@ -444,7 +444,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 					}
 				}
 			}
-			if rhs := stmt.kind.rhs {
+			if rhs := stmt.kind.expression {
 				ft.collect_from_expression(rhs, mut result)
 			}
 			if body := stmt.kind.body {
@@ -452,7 +452,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.switch_stmt {
-			if sd := stmt.kind.switch_data {
+			if sd := stmt.kind.switch_data() {
 				ft.collect_from_expression(&sd.discriminant, mut result)
 				for case_ in sd.cases {
 					if test := case_.test {
@@ -465,7 +465,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.with_stmt {
-			if obj := stmt.kind.object {
+			if obj := stmt.kind.expression {
 				ft.collect_from_expression(obj, mut result)
 			}
 			if body := stmt.kind.body {
@@ -473,22 +473,22 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.labelled {
-			if item := stmt.kind.labelled_item {
+			if item := stmt.kind.labelled_item() {
 				ft.collect_from_statement(item, mut result)
 			}
 		}
 		.return_stmt {
-			if arg := stmt.kind.return_arg {
+			if arg := stmt.kind.return_arg() {
 				ft.collect_from_expression(arg, mut result)
 			}
 		}
 		.throw_stmt {
-			if expr := stmt.kind.throw_expr {
+			if expr := stmt.kind.throw_expr() {
 				ft.collect_from_expression(expr, mut result)
 			}
 		}
 		.try_stmt {
-			if td := stmt.kind.try_data {
+			if td := stmt.kind.try_data() {
 				ft.collect_from_statement(&td.block, mut result)
 				if handler := td.handler {
 					if param := handler.parameter {
@@ -507,7 +507,7 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.variable_declaration, .using_declaration {
-			for decl in stmt.kind.declarations {
+			for decl in stmt.kind.declarations() {
 				ft.collect_from_target(&decl.target, mut result)
 				if init := decl.init {
 					ft.collect_from_expression(&init, mut result)
@@ -515,12 +515,12 @@ fn (mut ft FunctionTable) collect_from_statement(stmt &Statement, mut result Fun
 			}
 		}
 		.class_declaration {
-			if cd := stmt.kind.class_data {
+			if cd := stmt.kind.class_data() {
 				ft.collect_from_class(cd, mut result)
 			}
 		}
 		.export_stmt {
-			if ed := stmt.kind.export_data {
+			if ed := stmt.kind.export_data() {
 				if export_stmt := ed.statement {
 					ft.collect_from_statement(export_stmt, mut result)
 				}
@@ -555,12 +555,12 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.unary {
-			if operand := expr.kind.operand {
+			if operand := expr.kind.operand() {
 				ft.collect_from_expression(operand, mut result)
 			}
 		}
 		.update {
-			if argument := expr.kind.argument {
+			if argument := expr.kind.argument() {
 				ft.collect_from_expression(argument, mut result)
 			}
 		}
@@ -580,7 +580,7 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.conditional {
-			branches := expr.kind.conditional_data or { return }
+			branches := expr.kind.conditional_data() or { return }
 			ft.collect_from_expression(&branches.test, mut result)
 			ft.collect_from_expression(&branches.consequent, mut result)
 			ft.collect_from_expression(&branches.alternate, mut result)
@@ -591,10 +591,10 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.member {
-			if obj := expr.kind.object {
+			if obj := expr.kind.object() {
 				ft.collect_from_expression(obj, mut result)
 			}
-			if prop := expr.kind.property {
+			if prop := expr.kind.property() {
 				ft.collect_from_expression(prop, mut result)
 			}
 		}
@@ -616,7 +616,7 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.call, .new_expr {
-			if cd := expr.kind.call_data {
+			if cd := expr.kind.call_data() {
 				ft.collect_from_expression(&cd.callee, mut result)
 				for arg in cd.arguments {
 					ft.collect_from_expression(&arg.value, mut result)
@@ -631,7 +631,7 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.spread, .await_expr {
-			if operand := expr.kind.operand {
+			if operand := expr.kind.operand() {
 				ft.collect_from_expression(operand, mut result)
 			}
 		}
@@ -666,7 +666,7 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			}
 		}
 		.yield_expr {
-			if arg := expr.kind.argument {
+			if arg := expr.kind.argument() {
 				ft.collect_from_expression(arg, mut result)
 			}
 		}
@@ -1227,7 +1227,7 @@ mut:
 // ExpressionKind — tagged struct approach
 // =============================================================================
 
-enum ExprKindTag {
+enum ExprKindTag as u8 {
 	error
 	numeric_literal
 	string_literal
@@ -1269,141 +1269,146 @@ mut:
 	tag ExprKindTag
 	// Literal data
 	numeric_value f64
-	// String literal text, out of line: only literal nodes use it, and an
-	// inline Utf16String made every expression node 48 bytes larger.
-	string_value &Utf16String = unsafe { nil }
 	bool_value    bool
-	// Identifier data
-	identifier         ?&Identifier
 	// Operator data
 	binary_op     BinaryOp
 	logical_op    LogicalOp
 	unary_op      UnaryOp
 	update_op     UpdateOp
 	assignment_op AssignmentOp
-	// Sub-expression pointers
-	lhs                   ?&Expression
-	rhs                   ?&Expression
-	operand               ?&Expression
-	argument              ?&Expression
-	conditional_data      ?&ConditionalExpressionData
-	object                ?&Expression
-	property              ?&Expression
+	// Operator inputs, member base/key, and pairs of related expressions.
+	// Unary expressions only use the first slot.
+	lhs ?&Expression
+	rhs ?&Expression
 	// Flags
 	prefixed      bool
 	computed      bool
 	is_yield_from bool
 	// Assignment lhs
 	lhs_is_parenthesized bool
-	// Call data (heap-allocated to break struct cycles)
-	call_data       ?&CallExpressionData
 	// Function
 	function_id FunctionId
-	// Collections
-	// Payloads of less common node kinds; see ExpressionLists.
-	lists ?&ExpressionLists
+	// Only nodes that need an auxiliary record allocate its concrete variant.
+	payload ?ExpressionPayload
 	// Meta property
 	meta_property_type MetaPropertyType
 }
 
-// Payloads of less common node kinds: sequences, array and object literals,
-// assignments, BigInt/RegExp literals, private names, dynamic imports, tagged
-// templates, templates, optional chains, super calls and classes. Keeping them
-// out of line shrinks every identifier, call, member and literal node, its
-// copies and the parent records that embed expressions. These heap records
-// also outlive parser and speculative frames.
-@[heap]
-struct ExpressionLists {
-mut:
-	expressions           []Expression
-	array_elements        []?Expression
-	object_properties     []ObjectProperty
-	assignment_lhs        ?AssignmentLhs
-	big_int_value         string
-	regexp_data           ?&RegExpLiteralData
-	private_identifier    ?&PrivateIdentifier
-	specifier             ?&Expression
-	options               ?&Expression
-	tag_expr              ?&Expression
-	template_literal_expr ?&Expression
-	super_call_data       ?&SuperCallData
-	class_data            ?&ClassData
-	optional_chain_data   ?&OptionalChainData
-	template_data         ?&TemplateLiteralData
+// The payload's type identifies the auxiliary record. A list or literal
+// holds only the record for its own kind, rather than a record containing
+// storage for every less common expression.
+type ExpressionPayload = &SequenceExpressionData | &ArrayExpressionData | &ObjectExpressionData
+	| &BigIntExpressionData | &BindingPattern | &RegExpLiteralData | &PrivateIdentifier
+	| &SuperCallData | &ClassData | &OptionalChainData | &TemplateLiteralData
+	| &Identifier | &Utf16String | &ConditionalExpressionData | &CallExpressionData
+
+struct SequenceExpressionData {
+	expressions []Expression
+}
+
+struct ArrayExpressionData {
+	array_elements []?Expression
+}
+
+struct ObjectExpressionData {
+	object_properties []ObjectProperty
+}
+
+struct BigIntExpressionData {
+	big_int_value string
 }
 
 fn (kind &ExpressionKind) big_int_value() string {
-	if lists := kind.lists { return lists.big_int_value }
+	if payload := kind.payload {
+		if payload is &BigIntExpressionData { return payload.big_int_value }
+	}
 	return ''
 }
 
 fn (kind &ExpressionKind) regexp_data() ?&RegExpLiteralData {
-	if lists := kind.lists { return lists.regexp_data }
+	if payload := kind.payload {
+		if payload is &RegExpLiteralData { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) private_identifier() ?&PrivateIdentifier {
-	if lists := kind.lists { return lists.private_identifier }
+	if payload := kind.payload {
+		if payload is &PrivateIdentifier { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) specifier() ?&Expression {
-	if lists := kind.lists { return lists.specifier }
-	return none
+	return kind.lhs
 }
 
 fn (kind &ExpressionKind) options() ?&Expression {
-	if lists := kind.lists { return lists.options }
-	return none
+	return kind.rhs
 }
 
 fn (kind &ExpressionKind) tag_expr() ?&Expression {
-	if lists := kind.lists { return lists.tag_expr }
-	return none
+	return kind.lhs
 }
 
 fn (kind &ExpressionKind) template_literal_expr() ?&Expression {
-	if lists := kind.lists { return lists.template_literal_expr }
-	return none
+	return kind.rhs
 }
 
 fn (kind &ExpressionKind) super_call_data() ?&SuperCallData {
-	if lists := kind.lists { return lists.super_call_data }
+	if payload := kind.payload {
+		if payload is &SuperCallData { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) class_data() ?&ClassData {
-	if lists := kind.lists { return lists.class_data }
+	if payload := kind.payload {
+		if payload is &ClassData { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) optional_chain_data() ?&OptionalChainData {
-	if lists := kind.lists { return lists.optional_chain_data }
+	if payload := kind.payload {
+		if payload is &OptionalChainData { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) template_data() ?&TemplateLiteralData {
-	if lists := kind.lists { return lists.template_data }
+	if payload := kind.payload {
+		if payload is &TemplateLiteralData { return payload }
+	}
 	return none
 }
 
 fn (kind &ExpressionKind) expressions() []Expression {
-	if lists := kind.lists { return lists.expressions }
+	if payload := kind.payload {
+		if payload is &SequenceExpressionData { return payload.expressions }
+	}
 	return []Expression{}
 }
 
 fn (kind &ExpressionKind) array_elements() []?Expression {
-	if lists := kind.lists { return lists.array_elements }
+	if payload := kind.payload {
+		if payload is &ArrayExpressionData { return payload.array_elements }
+	}
 	return []?Expression{}
 }
 
 fn (kind &ExpressionKind) object_properties() []ObjectProperty {
-	if lists := kind.lists { return lists.object_properties }
+	if payload := kind.payload {
+		if payload is &ObjectExpressionData { return payload.object_properties }
+	}
 	return []ObjectProperty{}
 }
 
 fn (kind &ExpressionKind) assignment_lhs() ?AssignmentLhs {
-	if lists := kind.lists { return lists.assignment_lhs }
+	if expression := kind.lhs { return AssignmentLhsExpression{expression: expression} }
+	if payload := kind.payload {
+		if payload is &BindingPattern { return AssignmentLhsPattern{pattern: *payload} }
+	}
 	return none
 }
 
@@ -1416,7 +1421,7 @@ fn ExpressionKind.error() ExpressionKind {
 fn ExpressionKind.identifier_kind(id &Identifier) ExpressionKind {
 	return ExpressionKind{
 		tag:        .identifier_expr
-		identifier: id
+		payload: id
 	}
 }
 
@@ -1448,7 +1453,7 @@ fn (ek &ExpressionKind) is_update() bool {
 // StatementKind — tagged struct approach
 // =============================================================================
 
-enum StmtKindTag {
+enum StmtKindTag as u8 {
 	empty
 	error_stmt
 	error_declaration
@@ -1482,54 +1487,136 @@ enum StmtKindTag {
 struct StatementKind {
 mut:
 	tag StmtKindTag
-	// Program data
-	program_data ?ProgramData
-	// Scope data for blocks/function body
-	scope          ?&ScopeData
-	in_strict_mode bool
-	// Expression statement / class field initializer
+	// Condition, expression statement, return/throw value, or loop source.
 	expression ?&Expression
-	// Control flow: if/while/do-while/for
-	test       ?&Expression
-	consequent ?&Statement
-	alternate  ?&Statement
-	body       ?&Statement
-	// For loop
-	for_init ?ForInit
-	update   ?&Expression
-	// For-in/of
-	for_in_of_kind ForInOfKind
-	for_in_of_lhs  ?ForInOfLhs
-	rhs            ?&Expression
-	// Switch (heap-allocated to break struct cycles)
-	switch_data ?&SwitchStatementData
-	// With
-	object ?&Expression
-	// Labelled (out of line: rare, and inline it cost every statement 48 bytes)
-	label         &Utf16String = unsafe { nil }
-	labelled_item ?&Statement
-	// Break/Continue
-	target_label ?&Utf16String
-	// Return
-	return_arg ?&Expression
-	// Throw
-	throw_expr ?&Expression
-	// Try (heap-allocated to break struct cycles)
-	try_data ?&TryStatementData
-	// Variable declaration
-	decl_kind    DeclarationKind
-	declarations []VariableDeclarator
-	// Function declaration
+	// Loop body, labelled item, or the consequent of an if statement.
+	body ?&Statement
+	alternate ?&Statement
+	update ?&Expression
+	// Labels are shared by labelled statements and break/continue.
+	label &Utf16String = unsafe { nil }
+	// Data whose shape depends on the statement's tag.
+	payload ?StatementPayload
+	decl_kind DeclarationKind
 	function_id FunctionId
-	func_name   ?&Identifier
-	func_kind   FunctionKind
-	is_hoisted  bool
-	// Class declaration (heap-allocated to break struct cycles)
-	class_data ?&ClassData
-	// Import/Export
-	// Only import/export statements carry these 352 bytes; keep them out of line.
-	import_data ?&ImportStatementData
-	export_data ?&ExportStatementData
+	func_kind FunctionKind
+	for_in_of_kind ForInOfKind
+	is_hoisted bool
+	in_strict_mode bool
+}
+
+type StatementPayload = &ProgramData | &ScopeData | &StatementForInit | &StatementForInOfLhs
+	| &SwitchStatementData | &TryStatementData | &StatementDeclarations | &Identifier
+	| &ClassData | &ImportStatementData | &ExportStatementData
+
+struct StatementForInit {
+	value ForInit
+}
+
+struct StatementForInOfLhs {
+	value ForInOfLhs
+}
+
+struct StatementDeclarations {
+	values []VariableDeclarator
+}
+
+fn (kind &StatementKind) program_data() ?ProgramData {
+	if payload := kind.payload {
+		if payload is &ProgramData { return *payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) scope() ?&ScopeData {
+	if payload := kind.payload {
+		if payload is &ScopeData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) for_init() ?ForInit {
+	if payload := kind.payload {
+		if payload is &StatementForInit { return payload.value }
+	}
+	return none
+}
+
+fn (kind &StatementKind) for_in_of_lhs() ?ForInOfLhs {
+	if payload := kind.payload {
+		if payload is &StatementForInOfLhs { return payload.value }
+	}
+	return none
+}
+
+fn (kind &StatementKind) switch_data() ?&SwitchStatementData {
+	if payload := kind.payload {
+		if payload is &SwitchStatementData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) try_data() ?&TryStatementData {
+	if payload := kind.payload {
+		if payload is &TryStatementData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) func_name() ?&Identifier {
+	if payload := kind.payload {
+		if payload is &Identifier { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) class_data() ?&ClassData {
+	if payload := kind.payload {
+		if payload is &ClassData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) import_data() ?&ImportStatementData {
+	if payload := kind.payload {
+		if payload is &ImportStatementData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) export_data() ?&ExportStatementData {
+	if payload := kind.payload {
+		if payload is &ExportStatementData { return payload }
+	}
+	return none
+}
+
+fn (kind &StatementKind) declarations() []VariableDeclarator {
+	if payload := kind.payload {
+		if payload is &StatementDeclarations { return payload.values }
+	}
+	return []VariableDeclarator{}
+}
+
+fn (kind &StatementKind) consequent() ?&Statement {
+	return kind.body
+}
+
+fn (kind &StatementKind) labelled_item() ?&Statement {
+	return kind.body
+}
+
+fn (kind &StatementKind) return_arg() ?&Expression {
+	return kind.expression
+}
+
+fn (kind &StatementKind) throw_expr() ?&Expression {
+	return kind.expression
+}
+
+fn (kind &StatementKind) target_label() ?&Utf16String {
+	if kind.label == unsafe { nil } { return none }
+	return kind.label
 }
 
 fn StatementKind.empty() StatementKind {
@@ -1543,7 +1630,7 @@ fn StatementKind.empty() StatementKind {
 fn (statement &Statement) function_declaration_for_labelled_item() ?&Statement {
 	mut item := unsafe { statement }
 	for item.kind.tag == .labelled {
-		item = item.kind.labelled_item or { return none }
+		item = item.kind.labelled_item() or { return none }
 	}
 	if item.kind.tag == .function_declaration {
 		return item
@@ -1554,7 +1641,7 @@ fn (statement &Statement) function_declaration_for_labelled_item() ?&Statement {
 fn StatementKind.program(data ProgramData) StatementKind {
 	return StatementKind{
 		tag:          .program
-		program_data: data
+		payload: &ProgramData{...data}
 	}
 }
 
@@ -1570,10 +1657,49 @@ mut:
 	has_top_level_await bool
 }
 
-// A string literal's text (empty for other nodes).
+// A string literal's text.
 fn (kind &ExpressionKind) literal_string() Utf16String {
-	if kind.string_value == unsafe { nil } { return Utf16String{} }
-	return *kind.string_value
+	if payload := kind.payload {
+		if payload is &Utf16String { return *payload }
+	}
+	return Utf16String{}
+}
+
+fn (kind &ExpressionKind) identifier() ?&Identifier {
+	if payload := kind.payload {
+		if payload is &Identifier { return payload }
+	}
+	return none
+}
+
+fn (kind &ExpressionKind) conditional_data() ?&ConditionalExpressionData {
+	if payload := kind.payload {
+		if payload is &ConditionalExpressionData { return payload }
+	}
+	return none
+}
+
+fn (kind &ExpressionKind) call_data() ?&CallExpressionData {
+	if payload := kind.payload {
+		if payload is &CallExpressionData { return payload }
+	}
+	return none
+}
+
+fn (kind &ExpressionKind) operand() ?&Expression {
+	return kind.lhs
+}
+
+fn (kind &ExpressionKind) argument() ?&Expression {
+	return kind.lhs
+}
+
+fn (kind &ExpressionKind) object() ?&Expression {
+	return kind.lhs
+}
+
+fn (kind &ExpressionKind) property() ?&Expression {
+	return kind.rhs
 }
 
 // A labelled statement's label (empty for other statements).

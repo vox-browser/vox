@@ -8,7 +8,7 @@ pub fn create_host_function(mut vm VM, source string, filename string, environme
 	mut script := Script.parse(text, vm.realm(), filename, unsafe { nil }) or {
 		return vm.throw_error(.syntax_error, err.msg())
 	}
-	program := script.parsed.program.kind.program_data or { return error('Missing handler program') }
+	program := script.parsed.program.kind.program_data() or { return error('Missing handler program') }
 	if program.scope.children.len != 1 { return vm.throw_error(.syntax_error, 'Invalid handler source') }
 	expression := program.scope.children[0].kind.expression or { return vm.throw_error(.syntax_error, 'Invalid handler expression') }
 	if expression.kind.tag != .function_expr { return vm.throw_error(.syntax_error, 'Invalid handler function') }
