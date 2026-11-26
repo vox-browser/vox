@@ -5732,3 +5732,222 @@ PID 14101 passed its audit after 22.32 seconds and settled at
 564,662,040 B from 56 samples. Its simultaneous footprint peaked at
 1,022,530,096 B. The browser, driver, `vmmap`, `heap` and guard exited 0.
 Peak guard RSS was 1,152,958,464 B and host load was 4.61→4.73.
+
+## Reusing the paint phase recording workspace
+
+Commit `af7a1ee91` reuses the phase recorder’s staging command vector,
+selection mask and bucket counters across native display-list recordings.
+The workspace follows the private recording state across relayout. The
+published display lists keep separate command records and the buckets
+keep their nested-scene leases. After recording, the renderer clears the
+used prefix of the staging vector once so it retains no payload roots.
+
+Two initial focused compiles exceeded the V compiler’s 10 GiB limit.
+Their guards logged 12,302,024,704 B and 12,437,880,832 B peak RSS.
+Both compilers and guards exited 1. The serial builds used `-no-parallel`,
+`VJOBS=1` and `V_CHECK_INSTANCES_IN_BUILD=0`. V emitted the concrete
+instances for Clang to compile. The 10 GiB compiler and 12 GiB guard
+limits were kept. All three builds and their 3 GiB runtime guards
+exited 0.
+
+| Focused file | Peak compile guard RSS | Peak run guard RSS |
+| --- | ---: | ---: |
+| `layout/phase_command_storage_test.v` | 3,850,502,144 B | 32,768 B |
+| `layout/paint_phase_allocation_test.v` | 3,812,392,960 B | 32,768 B |
+| `layout/viewport_paint_entries_test.v` | 3,814,850,560 B | 114,311,168 B |
+
+The tests checked buffer reuse after relayout and incremental phase
+refresh, old scene contents and selected command order. The phase
+storage executable also passed with
+`VOX_ARENA_NO_REUSE='display list scene,paint tree projections'`.
+Its guard exited 0 at 229,376 B peak RSS.
+
+The same serial configuration compiled the standalone XHR suite
+blocked in the previous section. Its build guard exited 0 at
+4,943,413,248 B. The four XHR tests passed with normal storage and with
+`VOX_ARENA_NO_REUSE='XHR event dispatch source'`. Both runtime guards
+exited 0 at 82,968,576 B and 78,987,264 B peak RSS.
+
+The control was single-unit C `-prod` receipt `20261126-195312-a690c250`,
+with executable SHA-256
+`49fb4267cc238e11c65910bac644fc1449da5148ae52e9e2ee27d77b5df801dc`.
+It includes the XHR allocation change.
+The workspace candidate was receipt `20261126-200841-354c3dcd`,
+SHA-256 `1f0d162fe8b3c851549a7aa8ee304aed5b920883d03f4fc81a0268974dd379d8`.
+Its compiler and headless smoke guards exited 0 at 7,785,578,496 B
+and 83,050,496 B peak RSS.
+
+### Live Dota checks
+
+Fresh private-profile launches used the live URL, direct HTTPS,
+retained OS caches, a 1024×768 document at scale 2, and the same full
+133-image and normalized 15,620-byte text audit as above. Physical
+footprint samples cover the discovered process tree every 50 ms.
+Settled memory is the median of the final three seconds of the
+12 seconds after the fixed audit near second 22. Host loads use the
+one-minute average on the 18-CPU host.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 21815 | 20:03:24 | 22.18 s | 579,030,832 B | 1,041,502,672 B | 55 | 886,964,224 B | 3.36→3.45 |
+| Control B | 22622 | 20:04:00 | 22.17 s | 583,077,632 B | 1,022,267,616 B | 56 | 884,948,992 B | 3.45→4.68 |
+| Workspace A | 39696 | 20:14:35 | 22.31 s | 562,941,768 B | 1,013,699,072 B | 56 | 860,061,696 B | 6.48→6.92 |
+| Workspace B | 40507 | 20:15:11 | 22.20 s | 560,189,160 B | 1,012,191,648 B | 55 | 868,220,928 B | 7.25→7.02 |
+
+All four browsers, drivers and guards exited 0. All pinned runtime
+inputs other than the executable matched. The workspace build’s
+561,565,464 B median was 19,488,768 B below the immediate control
+median of 581,054,232 B and 2,727,960 B below the previous XHR
+cohort’s 564,293,424 B. Launches ran successively under different
+host load. The medians describe these cohorts.
+
+The four marked reftests were `svg-image-source-switch-same-size`,
+`svg-paint-server-hidden-inherited-style-update`,
+`selection-focus-between-text-controls` and
+`selection-moves-between-subtrees`. Both builds matched their upstream
+references exactly. The twelve actual, reference and difference PNGs
+also matched byte for byte across builds. The two screenshot guards
+exited 0 at 165,265,408 B and 164,036,608 B. The hosted scene and retained
+display list suites separately passed with compile peaks of
+3,814,817,792 B and 3,812,589,568 B. Both runtime guards exited 0 at
+32,768 B sampled peak RSS.
+
+| Launch | PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control A | 24211 | 20:04:58 | 3.90 s | 722,436,096 B | 4.60→4.71 |
+| Control B | 24422 | 20:05:04 | 4.16 s | 754,204,672 B | 4.71→4.65 |
+| Workspace A | 42990 | 20:16:12 | 3.71 s | 831,963,136 B | 7.10→6.85 |
+| Workspace B | 43137 | 20:16:18 | 3.19 s | 842,547,200 B | 6.85→6.78 |
+
+The readiness runs polled the complete audit every 250 ms. All
+browsers, drivers and guards exited 0. Their timings include the
+live network fetch and browser startup.
+
+### Native wheel input
+
+The matched input settings were `tools/measure_precise_scroll.py`
+with `--width 1024 --height 768 --chrome-height 112 --script-policy automatic`,
+`--inputs 720 --delta 16 --reverse-every 360 --input-hz 60 --target-hz 60`,
+`--settle-seconds 23 --require-title 'Dota Patch Notes - 7.42a'` and
+`--timeout 85`. All four uninstrumented launches passed the full live
+audit with browser, driver and 3 GiB guard exit 0. Throughput spans
+the complete first-to-last input window and counts scroll-changing
+native frame installations.
+
+| Launch | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 27.82 | 35.28 / 55.29 / 124.51 ms | 331/352 | 720 / 388 | 56.83 Hz | 62.76 / 3.52 ms |
+| Control B | 26.63 | 36.71 / 58.48 / 124.30 ms | 323/344 | 720 / 381 | 55.66 Hz | 64.74 / 2.72 ms |
+| Workspace A | 27.18 | 35.94 / 56.56 / 154.55 ms | 329/348 | 720 / 383 | 56.16 Hz | 62.63 / 0.23 ms |
+| Workspace B | 20.29 | 48.85 / 79.55 / 147.08 ms | 247/265 | 720 / 299 | 55.06 Hz | 65.80 / 19.35 ms |
+
+| Launch | PID | Start MSK | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 24698 | 20:05:10 | 12.6520 s | 33.5 / 12,048 / 0.5 | 1,114,505,216 B | 4.92→4.27 |
+| Control B | 25698 | 20:05:52 | 12.9186 s | 33.5 / 12,085 / 2.5 | 1,137,688,576 B | 4.27→4.85 |
+| Workspace A | 43347 | 20:16:25 | 12.8021 s | 33.5 / 12,047.5 / 0 | 1,119,338,496 B | 6.78→4.66 |
+| Workspace B | 44564 | 20:17:08 | 13.0591 s | 33.5 / 12,095.5 / 0 | 1,091,829,760 B | 5.17→7.05 |
+
+The second workspace trial was slower than both controls. Variation in
+host load and the wide workspace spread leave the throughput effect
+unresolved. Both workspace trials exceeded the 60 Hz budget on over
+93% of their scroll-changing intervals.
+
+### Paint workspace diagnostic
+
+The separate phase diagnostic used `VOX_PAINT_PHASE_REFRESH_DIAGNOSTICS=1`
+with the same wheel schedule and full page audit. The control attempt
+(PID 32375) timed out at 85 seconds with an incomplete patch and no
+matching title. The driver killed the browser (exit -9), and the driver
+and guard exited 1 at 587,399,168 B peak RSS. Host load was 3.84→4.15.
+
+Workspace PID 45832 completed the audit and all 720 inputs. The trace
+logged 32 phase recordings before `SCROLL_START`, with count storage
+reused 25 times and staging commands reused four times. During the
+input window it logged 170 phase recordings. The count buffer was
+reused 169 times and the command buffer 97 times. The largest observed
+buffers had 7,002 count slots and two command slots. Browser, driver
+and guard exited 0 at 1,132,494,848 B peak RSS and host load 7.05→6.34.
+These instrumented results establish workspace reuse during scrolling.
+
+## Sharing scalar geometry during committed subtree replay
+
+Commit `5a8f54d14` reuses the document-owned scalar geometry in a
+committed layout record when the record already marks it copy-on-write.
+The replayed node detaches when geometry changes. Grid and SVG records
+retain their independent copies. The focused tests include mutation
+from the replayed node and the saved snapshot, and verify grid column
+storage independence. Scalar rare records in this build are 336 B.
+
+The rare geometry and measurement subtree suites passed with serial
+compiler guard peaks of 3,670,753,280 B and 3,811,655,680 B. Their runtime
+guards exited 0 at 32,768 B and 76,627,968 B. The rare geometry test also
+passed with `VOX_ARENA_NO_REUSE='document geometry,relayout records'`,
+with guard exit 0 at 114,688 B peak RSS.
+
+Managed receipt `20261126-201515-1307457b` compiled both changes in
+single-unit C `-prod`. The executable SHA-256 was
+`7b0fd661d621fd223951d0070a42a7b93b0e99b02a71cdadc5a69c7671654a44`.
+Its compile and headless smoke guards exited 0 at 7,721,517,056 B
+and 118,882,304 B peak RSS.
+
+The automatic-height input and first-call answer suites also passed.
+Their serial compile guards peaked at 3,814,162,432 B and 3,810,148,352 B.
+Both runtime guards exited 0 at 32,768 B sampled peak RSS. The first-call
+fixture passed again with the two retired arenas protected at 409,600 B
+peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Replay A | 50140 | 20:21:23 | 22.19 s | 580,210,432 B | 1,044,418,904 B | 55 | 905,805,824 B | 3.48→3.08 |
+| Replay B | 50665 | 20:21:59 | 22.14 s | 566,365,952 B | 1,022,365,416 B | 55 | 874,217,472 B | 3.08→2.93 |
+
+These runs kept the above viewport, live network and audit settings.
+Both browsers, drivers and guards exited 0. Only the executable changed
+among pinned Vox runtime inputs. The latest median, 573,288,192 B,
+was 7,766,040 B below the turn’s control and 11,722,728 B above the
+workspace-only build. The two latest readings span 13,844,480 B.
+The comparison target remains the earlier visible Brave median
+of 327,639,188 B. The current gap is 245,649,004 B.
+
+All four references passed pixel-exact and all twelve PNGs matched the
+control. The capture guard exited 0 at 192,348,160 B peak RSS.
+
+| Launch | PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Replay A | 52600 | 20:22:57 | 2.72 s | 695,369,728 B | 3.90→3.90 |
+| Replay B | 52690 | 20:23:01 | 8.40 s | 930,054,144 B | 3.67→3.61 |
+
+The readiness drivers, browsers and guards exited 0. The two launch
+times bracket the control timings and leave the load-time effect unresolved.
+
+### Native wheel and scalar replay diagnostics
+
+The two uninstrumented launches used the same native wheel schedule,
+23-second title settle, private state and full patch audit described
+above. The browsers, drivers and 3 GiB guards exited 0.
+
+| PID | Start MSK | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing gap |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 52911 | 20:23:11 | 29.22 | 33.33 / 52.96 / 117.83 ms | 352/373 | 720 / 412 | 56.32 Hz | 63.36 / 9.72 ms |
+| 54013 | 20:23:52 | 29.36 | 33.61 / 53.92 / 120.15 ms | 341/368 | 720 / 404 | 57.36 Hz | 62.97 / 10.75 ms |
+
+| PID | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: |
+| 52911 | 12.7671 s | 33.5 / 12,078.5 / 0.5 | 1,133,330,432 B | 3.56→3.47 |
+| 54013 | 12.5338 s | 33.5 / 12,078 / 0 | 1,137,803,264 B | 3.19→2.63 |
+
+These two runs had lower host load than the preceding workspace
+cohort. The latest p95 intervals were about 53–54 ms and both trials
+missed the 16.67 ms budget on over 92% of scroll-changing intervals.
+The count ends at native frame installation.
+
+A separate native wheel run with `VOX_INCREMENTAL_LAYOUT_DIAGNOSTICS=1`
+passed the complete patch audit under PID 54835. It started at 20:24:35,
+completed 720 inputs over 12.8684 seconds and exited 0 with its driver
+and guard. Peak guard RSS was 1,135,869,952 B and host load was 2.63→2.89.
+The trace counted 11,446 scalar record replays over 23 layout passes
+before wheel input. That bypassed 3,845,856 B of eager clone requests.
+Later writes can still allocate private records. The only reported
+layout pass during input left the replay count unchanged, so this
+trace places the scalar replay work in startup and settle.
