@@ -2794,6 +2794,7 @@ mut:
 	memo_slots        []int
 	memo_contexts     []CompatibilityFlattenedVisualContext
 	plan              []CompatibilityCachedVisualReplayStep
+	phase_workspace   PaintPhaseCommandWorkspace
 	// Per paint-order entry, whether a viewport recording paints it.
 	visible_entries []bool
 	// Local ink survives viewport translation; transforms are resolved afresh.
@@ -3126,14 +3127,14 @@ fn viewport_record_display_list(target voidptr) &dom.DisplayList {
 	}
 	note_recorded_entry_opacities(mut result)
 	if !result.paint_phase_cache_valid {
-		result.paint_phase_commands, result.paint_phase_command_count = result.paint_tree.build_selected_paint_phase_command_cache_with_debug(result.paint_order, result.paint_phase_commands, selected, show_line_box_borders)
+		result.paint_phase_commands, result.paint_phase_command_count = result.paint_tree.build_selected_paint_phase_command_cache_with_debug(result.paint_order, result.paint_phase_commands, selected, show_line_box_borders, mut result.record_scratch.phase_workspace)
 		if paint_phase_refresh_diagnostics {
 			eprintln('VOX_PAINT_PHASE_REFRESH full-build entries=${result.paint_order.len} selected=${selected.count(it)} commands=${result.paint_phase_command_count}')
 		}
 		result.paint_phase_entry_valid = if selected.len > 0 { selected.clone() } else { []bool{len: result.paint_order.len, init: true} }
 		result.paint_phase_cache_valid = true
 	} else {
-		result.paint_phase_command_count += result.paint_tree.refresh_selected_paint_phase_command_cache_with_debug(result.paint_order, selected, mut result.paint_phase_commands, mut result.paint_phase_entry_valid, show_line_box_borders)
+		result.paint_phase_command_count += result.paint_tree.refresh_selected_paint_phase_command_cache_with_debug(result.paint_order, selected, mut result.paint_phase_commands, mut result.paint_phase_entry_valid, show_line_box_borders, mut result.record_scratch.phase_workspace)
 	}
 	viewport_entry_opacity_scales(mut result)
 	phase_stage.finish()

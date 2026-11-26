@@ -2206,7 +2206,8 @@ fn (b &BlockBox) flat_paint_commands_for_entries(entries []PaintOrderEntry, sele
 // no document-sized second copy needs to survive until cache construction ends.
 fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, selected []bool,
 	mut recorder PaintPhaseCommandRecorder) []PaintCommand {
-	mut commands := []PaintCommand{}
+	mut commands := unsafe { recorder.workspace.commands }
+	recorder.workspace.commands = []PaintCommand{}
 	metrics := painting.new_chrome_metrics(1.0) or { return commands }
 	for entry_index, entry in entries {
 		// Refreshing a viewport selection visits every entry of a long page;
@@ -3086,14 +3087,55 @@ struct PaintPhaseCommandRecorder {
 mut:
 	include_line_box_debug bool = true
 	phase_commands  [][]PaintCommand
+	workspace       PaintPhaseCommandWorkspace
+	command_count   int
+	staged_length   int
+}
+
+struct PaintPhaseCommandWorkspace {
+mut:
+	commands        []PaintCommand
+	selected        []bool
 	bucket_counts   []int
 	touched_buckets []int
-	command_count   int
 }
 
 $if test {
 	fn new_paint_phase_command_recorder(entry_count int) PaintPhaseCommandRecorder {
-		return new_reusing_paint_phase_command_recorder(entry_count, [][]PaintCommand{})
+		mut recorder := new_reusing_paint_phase_command_recorder(entry_count, [][]PaintCommand{})
+		recorder.reserve_workspace()
+		return recorder
+	}
+}
+
+fn (mut recorder PaintPhaseCommandRecorder) reserve_workspace() {
+	if recorder.workspace.bucket_counts.len < recorder.phase_commands.len {
+		recorder.workspace.bucket_counts = []int{len: recorder.phase_commands.len}
+	}
+}
+
+fn (mut recorder PaintPhaseCommandRecorder) record_phases(box &BlockBox, entries []PaintOrderEntry,
+	selected []bool, mut workspace PaintPhaseCommandWorkspace) {
+	previous_commands := workspace.commands.data
+	previous_counts := workspace.bucket_counts.data
+	recorder.workspace = unsafe { workspace }
+	workspace = PaintPhaseCommandWorkspace{}
+	recorder.reserve_workspace()
+	mut pending := box.record_paint_commands_for_entries(entries, selected, mut recorder)
+	release_paint_commands(pending)
+	// The phase buckets own the published payloads and their scene leases.
+	// Clear the staging buffer's used prefix once before returning it for reuse.
+	if recorder.staged_length > pending.len {
+		unsafe { pending.len = recorder.staged_length }
+	}
+	clear_paint_command_records(mut pending)
+	recorder.workspace.commands = unsafe { pending }
+	workspace = unsafe { recorder.workspace }
+	recorder.workspace = PaintPhaseCommandWorkspace{}
+	if paint_phase_refresh_diagnostics {
+		reused_commands := previous_commands != unsafe { nil } && previous_commands == workspace.commands.data
+		reused_counts := previous_counts != unsafe { nil } && previous_counts == workspace.bucket_counts.data
+		eprintln('VOX_PAINT_PHASE_WORKSPACE commands=${workspace.commands.cap} counts=${workspace.bucket_counts.len} reused_commands=${reused_commands} reused_counts=${reused_counts}')
 	}
 }
 
@@ -3103,26 +3145,27 @@ fn (mut recorder PaintPhaseCommandRecorder) publish_commands(mut commands []Pain
 	for index in 0 .. commands.len {
 		command := unsafe { &commands[index] }
 		bucket := command.paint_box_index * compatibility_paint_phase_count + int(command.paint_phase)
-		if recorder.bucket_counts[bucket] == 0 {
-			recorder.touched_buckets << bucket
+		if recorder.workspace.bucket_counts[bucket] == 0 {
+			recorder.workspace.touched_buckets << bucket
 		}
-		recorder.bucket_counts[bucket]++
+		recorder.workspace.bucket_counts[bucket]++
 	}
-	for bucket in recorder.touched_buckets {
+	for bucket in recorder.workspace.touched_buckets {
 		// Usually a bucket is written once. Keeping an existing prefix also
 		// preserves commands retained by the flat generator's early exits.
-		recorder.reserve_phase_bucket(bucket, recorder.bucket_counts[bucket])
+		recorder.reserve_phase_bucket(bucket, recorder.workspace.bucket_counts[bucket])
 	}
 	for index in 0 .. commands.len {
 		command := unsafe { &commands[index] }
 		bucket := command.paint_box_index * compatibility_paint_phase_count + int(command.paint_phase)
 		recorder.phase_commands[bucket] << *command
 	}
-	for bucket in recorder.touched_buckets {
-		recorder.bucket_counts[bucket] = 0
+	for bucket in recorder.workspace.touched_buckets {
+		recorder.workspace.bucket_counts[bucket] = 0
 	}
-	recorder.touched_buckets.clear()
+	recorder.workspace.touched_buckets.clear()
 	recorder.command_count += commands.len
+	if commands.len > recorder.staged_length { recorder.staged_length = commands.len }
 	commands.clear()
 }
 
@@ -3134,13 +3177,14 @@ fn (b &BlockBox) refresh_paint_phase_command_cache(entries []PaintOrderEntry, mu
 }
 
 fn (b &BlockBox) refresh_selected_paint_phase_command_cache(entries []PaintOrderEntry, visible []bool, mut phase_commands [][]PaintCommand, mut entry_valid []bool) int {
+	mut workspace := PaintPhaseCommandWorkspace{}
 	return b.refresh_selected_paint_phase_command_cache_with_debug(entries, visible,
-		mut phase_commands, mut entry_valid, true)
+		mut phase_commands, mut entry_valid, true, mut workspace)
 }
 
 fn (b &BlockBox) refresh_selected_paint_phase_command_cache_with_debug(entries []PaintOrderEntry,
 	visible []bool, mut phase_commands [][]PaintCommand, mut entry_valid []bool,
-	include_line_box_debug bool) int {
+	include_line_box_debug bool, mut workspace PaintPhaseCommandWorkspace) int {
 	// Most repaints invalidate no entry; find that out before allocating.
 	mut has_invalid_entry := false
 	for index in 0 .. entries.len {
@@ -3152,20 +3196,22 @@ fn (b &BlockBox) refresh_selected_paint_phase_command_cache_with_debug(entries [
 	if !has_invalid_entry {
 		return 0
 	}
-	mut selected := []bool{len: entries.len}
+	mut selected := unsafe { workspace.selected }
+	if selected.cap < entries.len {
+		selected = []bool{len: entries.len}
+	}
+	unsafe { selected.len = entries.len }
 	for index in 0 .. entries.len {
 		selected[index] = !entry_valid[index] && (visible.len == 0 || visible[index])
 	}
+	workspace.selected = unsafe { selected }
 	mut recorder := PaintPhaseCommandRecorder{
 		include_line_box_debug: include_line_box_debug
 		phase_commands: unsafe { phase_commands }
-		bucket_counts: []int{len: phase_commands.len}
-		touched_buckets: []int{cap: compatibility_paint_phase_count}
 	}
 	// The owner has already cleared invalidated buckets. Valid bucket headers
 	// remain unchanged, while refreshed entries receive exact-sized storage.
-	unpublished := b.record_paint_commands_for_entries(entries, selected, mut recorder)
-	release_paint_commands(unpublished)
+	recorder.record_phases(b, entries, selected, mut workspace)
 	if paint_phase_refresh_diagnostics {
 		report_paint_phase_refresh(entries, selected, phase_commands)
 	}
