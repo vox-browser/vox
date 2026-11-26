@@ -538,8 +538,9 @@ struct CommittedValuesLookup {
 
 fn committed_values_lookup(previous &LayoutState, styled &NodeWithStyle) CommittedValuesLookup {
 	mut conflict := false
-	for index in [styled.layout_index(), styled.previous_layout_index_] {
-		values := previous.used_values_store.get(index) or { continue }
+	for index in [styled.layout_index(), styled.previous_layout_index_]! {
+		values := previous.used_values_store.find(index)
+		if values == unsafe { nil } { continue }
 		if voidptr(values.node_) == voidptr(styled) {
 			return CommittedValuesLookup{
 				values: values
