@@ -3731,3 +3731,73 @@ Pinned asset, executable, library and reference hashes were unchanged.
 The first controller invocation stopped before launch because the system
 Python lacks `hashlib.file_digest`. The seven-pair run used the Homebrew
 Python and the existing system Pillow for decoded pixel hashes.
+
+## Replace the fixed settle delay with page readiness
+
+On 2026-11-26, zero fixed settle with only the ordinary document and font
+checks captured archived text such as “1 hour ago” in both engines. The
+fixed references show Reddit's script-generated “an hour ago.” Reddit
+throttles its timestamp refresh to one second and removes the
+`live-timestamp` class from entries older than a day in that refresh.
+Waiting for the archived two-month-old entry to lose the class lets the
+same capture wait for the site's own update.
+
+The shared measurement tool accepts `--settle-seconds 0` and
+`--ready-selector 'time[datetime="2026-09-04T17:12:36+00:00"]:not(.live-timestamp)'`.
+The scripted archive controller passes the same values as `settle_seconds`
+and `ready_selector` to both engines. Vox applies its native capture
+selector. Brave checks the selector alongside document readiness before
+it waits for fonts and requests the screenshot. The archive, author
+scripts, page clock, and pixel references are unchanged.
+
+All visits used fresh private profiles and empty HTTP caches, retained
+OS filesystem and shader caches, and captured 1024×768 pixels at scale
+1. The counters cover fresh launch through complete native PNG detection
+in Vox and the CDP PNG response in Brave. The observed process-tree counts
+are lower bounds and omit GPU work and external services. All browsers
+showed the 25 ordered posts, received the five original author scripts,
+and exited zero. Vox verified LibJS activity and no JavaScriptCore context.
+
+| Capture condition | Pair | Vox observed instructions | Brave observed instructions | Vox elapsed (ms) | Brave elapsed (ms) | Fixed references |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Zero delay, ordinary readiness | 1 | 5,480,801,654 | 12,183,173,043 | 861.627 | 3511.345 | Both differ |
+| Zero delay, ordinary readiness | 2 | 5,379,777,245 | 11,760,042,024 | 751.898 | 839.560 | Both differ |
+| 1.4 s settle control | 1 | 5,676,330,425 | 11,787,183,940 | 2331.903 | 2301.124 | Exact |
+| 1.4 s settle control | 2 | 5,654,047,381 | 11,803,721,204 | 2256.842 | 2272.856 | Exact |
+| Timestamp selector pilot | 1 | 5,708,346,522 | 12,070,888,409 | 2005.775 | 2186.973 | Exact |
+| Timestamp selector pilot | 2 | 5,708,359,202 | 11,965,045,354 | 1914.998 | 2177.604 | Exact |
+| Shared timestamp selector | 1 | 5,758,283,518 | 11,898,986,944 | 1690.002 | 2186.082 | Exact |
+| Shared timestamp selector | 2 | 5,731,458,609 | 12,624,355,848 | 1542.762 | 2115.180 | Exact |
+| Shared timestamp selector | 3 | 5,688,156,277 | 12,594,694,316 | 1610.071 | 1873.006 | Brave thumbnail differs |
+| Shared timestamp selector | 4 | 5,740,978,884 | 12,466,759,179 | 1774.110 | 1941.396 | Exact |
+| Shared timestamp selector | 5 | 5,749,435,905 | 12,519,698,694 | 1928.789 | 1847.366 | Exact |
+| Shared timestamp selector | 6 | 5,661,412,704 | 12,620,347,563 | 1681.284 | 2012.812 | Exact |
+| Shared timestamp selector | 7 | 5,647,478,739 | 12,507,864,476 | 1604.124 | 1760.652 | Exact |
+
+The zero-delay run without the selector changed 996 Vox RGB pixels and
+990 Brave RGB pixels in text near the post timestamps. The selector
+pilot matched both fixed references in both pairs. The seven-pair
+run using the shared option preserved the timestamp pixels. Its third
+Brave capture differed on 2,267 RGB pixels in one thumbnail, with a
+maximum channel error of 10. The two diagnostic driver and guard exits
+on pixel failures were 1. The fixed-delay control and selector pilot
+drivers and guards exited zero. The seven-pair medians of 1681.284 ms
+for Vox and 1941.396 ms for Brave remain diagnostic because of the
+thumbnail mismatch. Removing the fixed delay changes the capture
+condition and supplies no engine optimization credit.
+
+The first three cohorts pinned managed single-unit `-prod` C build
+`20261126-072907-7c4fe8a1`, executable SHA-256
+`867f2a36e3add42e9ff0b683b1129e9b179fb1b96e9ccf86850f9e0c99ee56e8`.
+A new bundle published between cohorts. The seven-pair run pinned
+`20261126-180725-20fb9332`, the same C mode, executable SHA-256
+`1f884656af161fa82db7f8243964f3718816b09213eefcf5c2c3a2ef78b5060d`.
+Brave 158.1.100.59 executable and framework SHA-256 values were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3` and
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The four 12 GiB guards adopted 4, 4, 4 and 14 roots. Sampled aggregate
+RSS peaked at 889,225,216 bytes. Vox had zero missing final samples.
+In the seven-pair run Brave had two in the first pair and one in
+each subsequent pair. One-minute load on 18 cores ranged from 12.20
+to 53.38 across all four cohorts between 18:15:21 and 18:20:10 UTC+03.
+All 61 focused observer and archived Reddit tool tests passed.
