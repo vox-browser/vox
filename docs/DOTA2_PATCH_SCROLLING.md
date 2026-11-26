@@ -6811,3 +6811,278 @@ live requests and the observation delay. All browsers, drivers and
 The first release launch finished substantially later than its control.
 The second finished 0.27 seconds before its paired control.
 These live observations leave the loading-time effect unresolved.
+
+## Sharing stationary snapshots with the native layer
+
+Commit `44ec37dd9` lets the stationary raster cache retain the completed
+native frame. The frame owns its pixel provider, so the cache and the
+native layer can use the same immutable image. A skipped frame leaves
+the cache empty. A nested draw that replaces the cache keeps its own
+image when the outer frame completes. Ordinary bitmaps outside a
+native frame still use the existing snapshot and byte-copy paths.
+
+The stationary raster tests passed in both snapshot and byte-copy modes.
+The ARC and manual-retain frame-pool tests passed, including skipped-frame
+handling, IOSurface ownership and exact pixels after idle pool cleanup.
+The final frame-pool, publication, capture-idle and surface checks used a
+3 GiB guard that exited 0 at 432,521,216 B peak RSS. The additional
+ASan/UBSan pool test passed with a 195,674,112 B guard peak. The guard
+for the stationary fixture and initial pool run exited 0 at 186,646,528 B.
+
+The managed worker published single-unit C `-prod` receipt
+`20261126-230938-fb1e9389`, verified at `44ec37dd9`, as executable
+SHA-256 `b4e9fb88e925a499e01b859a6038019ad07dcb822910ee56b0c1c166ca259526`.
+The compile and startup smoke guards exited 0 at 7,702,495,232 B and
+91,570,176 B peak RSS. The receipt records the preceding documentation
+request and verified the new source tree before publication.
+
+### Live snapshot allocation check
+
+The first broad copy probe aborted before navigation with browser exit
+−6 and driver and guard exit 1. Its guard peaked at 78,741,504 B. The
+narrow probe intercepted only Quartz bitmap snapshots. It checked the
+executing Mach-O UUID and text range, and attributed calls of at least
+32 KiB by their executable-relative return addresses. On the previously
+installed frame-cleanup executable, it counted 38 views of 14,417,920 B
+at the stationary snapshot call in the browser draw callback. That
+launch completed the patch audit in 22.38 s, logged 31 stationary frame
+reuses and settled at 547,524,424 B. Browser, driver and guard exited 0
+at 947,535,872 B peak guard RSS. The probe compiler and its guard
+exited 0 at 2,113,536 B.
+
+The new executable alternated the copied path
+(`VOX_KEEP_STATIONARY_IMAGE_COPY=1`) and the default shared path.
+The probe matched UUID `5B8388DF-BA2E-3708-A687-645EF7068D4B` in
+both fresh launches. The two visible 1024×768 scale-two documents
+passed the audit with an initialized JavaScriptCore context, loaded
+fonts, 133 complete images and matching 15,620-byte patch text after
+UUID normalization.
+
+| Mode | PID | Start MSK | Audit | Quartz snapshots ≥32 KiB | Completed frame adoptions | Stationary reuses | Settled footprint | Sampled peak | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied | 25046 | 23:14:51 | 22.18 s | 39 | 0 | 28 | 534,400,768 B | 1,027,379,568 B | 934,658,048 B |
+| Shared | 26078 | 23:15:28 | 22.15 s | 0 | 33 | 30 | 540,757,640 B | 1,010,110,688 B | 911,048,704 B |
+
+Each of the 39 copied snapshots covered 14,417,920 B. The 562,298,880 B
+sum describes image extents across the diagnostic launch. Both browsers, drivers,
+`vmmap` processes and guards exited 0. One-minute load on 18 CPUs
+was 2.52→4.91 and 4.91→4.00.
+
+The settled mapping snapshot showed 292.2 MiB of dirty untagged
+memory and 16 KiB of dirty IOSurface memory in the copied mode.
+It showed 281.6 MiB untagged and 13.8 MiB IOSurface in the shared mode.
+Both kept 34.6 MiB of graphics accelerator mappings. The cache now
+holds the published surface in the same slot that owns the displayed
+frame. These diagnostics establish the eliminated snapshot calls.
+
+### Live RAM with a retained IOSurface
+
+Fresh ordinary launches of the same executable kept the full audit,
+viewport, direct HTTPS policy, private profile and HTTP cache, and
+retained OS caches. No copy probe or frame diagnostics were enabled.
+The driver polled process-tree physical footprint every 50 ms
+from launch until twelve seconds after the audit. The median of its
+last three seconds supplies the settled statistic. The peak is the
+largest simultaneous polling sample. All browsers, drivers and
+3 GiB guards exited 0.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Peak footprint | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied A | 26668 | 23:16:04 | 22.12 s | 533,810,968 B | 1,011,879,680 B | 55 | 929,726,464 B | 3.92→3.66 |
+| Shared A | 27285 | 23:16:40 | 22.14 s | 556,125,976 B | 1,026,904,576 B | 51 | 939,048,960 B | 3.66→2.57 |
+| Copied B | 27843 | 23:17:15 | 22.18 s | 525,307,576 B | 1,004,933,392 B | 51 | 914,833,408 B | 2.57→2.87 |
+| Shared B | 28419 | 23:17:51 | 22.15 s | 555,536,152 B | 1,038,291,432 B | 52 | 943,702,016 B | 2.87→2.53 |
+
+The copied path's median was 529,559,272 B. The IOSurface-sharing path
+increased it to 555,831,064 B. The two pairs rose by 22,315,008 B and
+30,228,576 B. The live measurements motivated keeping a single Quartz
+snapshot that can outlive retirement of the corresponding pool slot.
+
+### Scrolling with a retained IOSurface
+
+Four fresh runs alternated the same modes. The guarded
+`tools/measure_precise_scroll.py` driver sent 720 precise delta-16
+inputs at nominal 60 Hz with direction reversal at input 360.
+The matching title started the 23-second settle. All full-patch
+audits passed. Browser, driver and guard exits were 0.
+
+The endpoint was completed native layer installation after outer view
+paint. Throughput covers the full first-to-last input interval and
+counts publications that change the scroll position.
+
+| Mode | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied A | 28848 | 23:18:27 | 29.57 | 33.21 / 53.30 / 119.64 | 358/382 | 720 / 421 | 55.66 | 52.19 / 5.63 |
+| Shared A | 29783 | 23:19:10 | 30.00 | 32.75 / 52.15 / 118.17 | 356/380 | 720 / 419 | 56.76 | 65.83 / 3.82 |
+| Copied B | 30596 | 23:19:52 | 30.66 | 31.69 / 50.57 / 119.83 | 367/391 | 720 / 430 | 56.38 | 60.38 / 3.21 |
+| Shared B | 31202 | 23:20:34 | 30.31 | 32.31 / 50.29 / 126.32 | 359/384 | 720 / 423 | 56.76 | 82.45 / 7.19 |
+
+| Mode | Input window | First / greatest / final CSS scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Copied A | 12.9172 s | 33.5 / 12,077.5 / 0 | 1,142,161,408 B | 2.53→2.46 |
+| Shared A | 12.6676 s | 33.5 / 12,078 / 0 | 1,172,045,824 B | 2.42→2.39 |
+| Copied B | 12.7517 s | 33.5 / 12,077 / 1 | 1,151,598,592 B | 2.39→2.33 |
+| Shared B | 12.6675 s | 33.5 / 12,040.5 / 0 | 1,156,890,624 B | 2.54→2.54 |
+
+The native rates stayed near 30 scroll publications per second with
+both modes. All 18 PNGs from the six prior reference cases matched
+byte for byte across the two modes. Five cases matched their exact
+references. The existing clipped-blur case differed by 25,224 pixels.
+Both reference drivers and guards exited 1 at 254,246,912 B and
+249,528,320 B peak RSS for that mismatch.
+
+Separate 250 ms full-patch audits passed at 8.92 and 6.68 s in copied
+PIDs 34161 and 34618, and at 6.15 and 7.63 s in shared PIDs 34389
+and 34822. They ran in alternating order at 23:22:22, 23:22:33,
+23:22:40 and 23:22:48 MSK. The browser, driver and guard exits were
+0. Guard peaks were 934,871,040 B, 948,174,848 B, 944,685,056 B and
+940,539,904 B. The worker was starting the Quartz build during
+these launches. The paired load times moved in different directions.
+
+### Sharing one Quartz snapshot and releasing the surface
+
+Commit `e2ebf34f3` publishes one immutable Quartz image for the layer
+and the stationary cache. The pool can release its scratch IOSurface
+at the idle boundary while the layer and the cache retain the picture.
+If Quartz cannot create the snapshot, the frame can still use the
+pooled provider.
+
+The updated stationary raster fixture counts one snapshot per completed
+frame. It also verifies the newer cached image survives an older nested
+frame's completion. The frame-pool fixture confirms that all pool slots
+can be discarded while the shared stationary image stays pixel-exact.
+ARC and manual-retain pool, stationary, native publication and
+capture-idle checks passed at 301,006,848 B peak guard RSS. The guarded
+ASan/UBSan frame-pool run passed at 195,706,880 B peak RSS.
+
+The managed single-unit C `-prod` build published the Quartz revision
+as receipt `20261126-232151-a71085f4` with executable SHA-256
+`a13f533469dc8e1a49bbb07335a69f8a9c9a06190d667440ade934c18c85519d`.
+The compile and startup smoke guards exited 0 at 7,747,911,680 B and
+89,522,176 B peak RSS.
+
+The expanded narrow probe counts both Quartz snapshots and direct bitmap
+providers of at least 32 KiB. It matched UUID
+`E740FD75-3756-30C0-93A1-D1F897350884` and the executable-relative call
+sites. Both launches audited the complete live patch. In the copied
+mode the browser draw callback took a snapshot and the native layer
+created a pooled provider. In the shared mode the native layer made
+one snapshot for the two owners and released the scratch slot.
+The two counts describe their respective observed launches.
+
+| Mode | PID | Start MSK | Audit | Quartz snapshots | Additional frame pool providers | Shared images adopted | Settled footprint | Sampled peak | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied | 38854 | 23:27:09 | 22.37 s | 52 | 52 | 0 | 557,125,472 B | 1,019,481,712 B | 899,956,736 B |
+| Shared Quartz | 39378 | 23:27:45 | 22.12 s | 45 | 0 | 45 | 551,243,592 B | 989,433,480 B | 875,741,184 B |
+
+Each frame snapshot and pooled provider above covers 14,417,920 B.
+Both settled maps had 16 KiB of dirty IOSurface memory. The
+instrumented browser, driver, `vmmap` and guard exits were 0.
+The probe compiler and guard exited 0 at 1,622,016 B peak RSS.
+
+The same probe identified another native paint path. One reused
+decoded pixel address supplied a 15,641,600 B image to
+`native_copy_cg_image` 129 times in the copied launch and 121 times
+in the shared launch. Each call made another Quartz data provider
+over those same bytes. These are counts of wrappers over an
+existing pixel array.
+
+### Live RAM with one shared Quartz snapshot
+
+Four fresh ordinary launches of the Quartz revision repeated the
+50 ms process-tree sampling and the same live full-page audit.
+Only the copied launches set `VOX_KEEP_STATIONARY_IMAGE_COPY=1`.
+The bundle and native libraries stayed fixed across the cohort.
+The seven responses larger than 100 KiB had matching hashes across
+the diagnostic and ordinary memory launches.
+All browsers, drivers and 3 GiB guards exited 0.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied A | 39802 | 23:28:22 | 22.16 s | 562,712,344 B | 1,017,171,736 B | 51 | 900,464,640 B | 2.49→2.51 |
+| Shared A | 40365 | 23:28:57 | 22.14 s | 554,307,328 B | 995,249,872 B | 55 | 879,099,904 B | 2.51→2.58 |
+| Copied B | 41288 | 23:29:33 | 22.17 s | 559,419,208 B | 1,021,398,856 B | 55 | 911,032,320 B | 2.58→2.60 |
+| Shared B | 41962 | 23:30:08 | 22.14 s | 581,865,192 B | 1,010,568,936 B | 56 | 903,987,200 B | 2.60→2.61 |
+
+Sampled peak footprint fell by 21,921,864 B and 10,829,920 B.
+The peak median fell from 1,019,285,296 B to 1,002,909,404 B.
+Settled footprint fell by 8,405,016 B in pair A and rose by
+22,445,984 B in pair B. The settled medians were 561,065,776 B
+and 568,086,260 B. The observed reduction applies to startup peaks,
+and the settled comparison is mixed. The shared median remains
+216,657,624 B above the recent live Brave median of 351,428,636 B.
+
+### Scrolling with one shared Quartz snapshot
+
+Four fresh launches repeated the native wheel protocol above, with the same
+copy switch, viewport and scale. The driver delivered all 720 precise
+events in each run and all four live patch audits passed. Browser, driver
+and guard exits were 0.
+
+| Mode | PID | Start MSK | Scroll publications/s | Median / p95 / max (ms) | Over 16.67 ms | Inputs / completed publications | Actual input Hz | Leading / trailing gap (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Copied A | 42752 | 23:30:44 | 29.68 | 32.72 / 52.10 / 120.59 | 354/378 | 720 / 418 | 56.46 | 54.79 / 4.00 |
+| Shared A | 43522 | 23:31:27 | 29.41 | 33.19 / 51.14 / 119.47 | 352/375 | 720 / 415 | 56.39 | 55.27 / 6.63 |
+| Copied B | 44365 | 23:32:09 | 28.63 | 34.16 / 54.05 / 123.68 | 330/355 | 720 / 393 | 57.98 | 55.82 / 9.37 |
+| Shared B | 45159 | 23:32:51 | 29.07 | 33.22 / 54.14 / 119.18 | 354/376 | 720 / 417 | 55.59 | 59.33 / 3.93 |
+
+| Mode | Input window | First / greatest / final CSS scroll | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Copied A | 12.7343 s | 33.5 / 12,079 / 1.5 | 1,160,560,640 B | 2.61→2.90 |
+| Shared A | 12.7510 s | 33.5 / 12,075.5 / 0 | 1,196,064,768 B | 2.91→3.26 |
+| Copied B | 12.4000 s | 33.5 / 12,046.5 / 0 | 1,163,231,232 B | 3.26→2.90 |
+| Shared B | 12.9351 s | 33.5 / 12,043 / 0 | 1,172,897,792 B | 2.90→3.17 |
+
+Scroll-changing publications stayed near 29 per second. More than 92%
+of their intervals exceeded the 60 Hz budget in every run. The change
+is exercised while preparing stationary images.
+
+Both Quartz modes matched the same 18 PNG hashes across all six
+reference captures. Five cases matched their exact references. The
+existing `css-mask-clips-blurred-content` case differed by 25,224
+pixels in both modes. Both reference drivers and guards exited 1
+for that mismatch. Peak guard RSS was 240,287,744 B and
+250,609,664 B.
+
+### Full patch readiness on the Quartz revision
+
+Four additional fresh launches alternated the same two modes.
+The complete patch audit was polled every 250 ms from process
+launch. All browsers, drivers and 3 GiB guards exited 0.
+
+| Mode | PID | Start MSK | First passing audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copied A | 48048 | 23:34:38 | 12.16 s | 920,076,288 B | 3.78→3.43 |
+| Shared A | 48264 | 23:34:51 | 12.15 s | 897,712,128 B | 3.48→3.25 |
+| Copied B | 48490 | 23:35:05 | 11.91 s | 927,334,400 B | 3.25→2.98 |
+| Shared B | 48696 | 23:35:18 | 12.18 s | 898,285,568 B | 2.98→3.29 |
+
+All four first passing audits landed within 0.3 seconds of each other.
+
+### Provider creation during native wheel input
+
+A first diagnostic launch recorded the provider events and passed the
+full audit in PID 49004 at 23:35:35 MSK. It delivered 720 inputs and
+400 completed native publications. The wheel driver prints its
+buffered input records after the run, so line order could only
+supply totals. Browser, driver and 3 GiB guard exited 0 at
+1,165,328,384 B peak guard RSS. Its probe compiler and guard
+exited 0 at 1,376,256 B peak RSS.
+
+The repeat tagged each call with the wheel driver's input timebase.
+It matched the same Quartz executable and UUID and confirmed the full
+patch audit in PID 49897 at 23:37:28 MSK. The driver delivered 720
+inputs and observed 391 completed publications. The first-to-last
+input window was 12.8237 s.
+
+| Operation | Before input | Within input window | After last input |
+| --- | ---: | ---: | ---: |
+| Quartz stationary snapshots | 47 | 3 | 1 |
+| Provider creation over the 15,641,600 B decoded image | 127 | 2,702 | 7 |
+
+All 2,702 input-window providers used the same decoded pixel address at
+the `native_copy_cg_image` call site. A provider wrapper references
+those bytes directly. The counts describe paint-path activity during
+precise wheel input. Browser, driver and 3 GiB guard exited 0 at
+1,157,959,584 B peak RSS. The timestamped probe compiler and guard
+exited 0 at 2,867,200 B peak RSS. One-minute host load was 4.71→3.58.
