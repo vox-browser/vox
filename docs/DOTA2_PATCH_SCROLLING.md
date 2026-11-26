@@ -5951,3 +5951,137 @@ before wheel input. That bypassed 3,845,856 B of eager clone requests.
 Later writes can still allocate private records. The only reported
 layout pass during input left the replay count unchanged, so this
 trace places the scalar replay work in startup and settle.
+
+## Removing unused native image decode hints
+
+Commit `c49947664` removes the native frame scan and per-image key
+preparation for empty decoding-hint callbacks. The sampled PNG cache
+still uses its compositor scope. Retained image commands still carry
+the HTML node identity used by raster invalidation.
+
+| Focused suite | Compile peak guard RSS | Test peak guard RSS |
+| --- | ---: | ---: |
+| `image_command_identity_test.v` | 6,539,083,776 B | 7,634,944 B |
+| `scroll_storage_test.v` | 6,537,936,896 B | 32,768 B |
+| `png_sampling_test.v` | 6,537,953,280 B | 49,692,672 B |
+
+All three serial C preallocation fixture compiles and runtime guards
+exited 0. The PNG tests checked retained upload ownership, exact pixel
+bytes, and distinct resource and compositor scopes.
+
+The control used single-unit C `-prod` receipt
+`20261126-201515-1307457b`, sealed at `5a8f54d14`.
+Its executable SHA-256 was
+`7b0fd661d621fd223951d0070a42a7b93b0e99b02a71cdadc5a69c7671654a44`.
+
+The candidate used single-unit C `-prod` receipt
+`20261126-203739-9cf2fe49`, sealed at `c49947664`.
+Its executable SHA-256 was
+`eced8ae255b8780ea12094e029a6452e70605f833bbcc15df22d033cb2f591be`.
+Its compiler and headless smoke guards exited 0 at 7,724,122,112 B
+and 101,302,272 B peak RSS. Both receipts recorded a dirty shared
+checkout. The sealed candidate had no calls to the removed bridge.
+
+### Live memory, load and native wheel input
+
+Fresh Vox processes used private HTTP caches and profiles, direct
+live HTTPS, automatic author scripting and retained OS caches.
+The visible document was 1024×768 at backing scale two, with matching
+15,620-byte patch text with normalized generated IDs, 133 images,
+loaded fonts and initialized
+JavaScriptCore. An audit was scheduled at 22 seconds for each memory
+launch. The footprint observer sampled each process and observed
+descendants every 50 ms. The settled statistic is the median of the
+final three seconds of the ensuing 12-second observation.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 61228 | 20:30:47 | 22.18 s | 614,338,376 B | 1,069,011,432 B | 55 | 910,721,024 B | 3.43→3.53 |
+| Control B | 61958 | 20:31:23 | 22.20 s | 583,339,848 B | 1,043,354,064 B | 55 | 891,764,736 B | 3.53→2.48 |
+| Candidate A | 75544 | 20:43:28 | 22.20 s | 582,815,488 B | 1,043,812,816 B | 55 | 886,898,688 B | 3.11→3.08 |
+| Candidate B | 76050 | 20:44:04 | 22.18 s | 614,616,832 B | 1,066,570,168 B | 55 | 924,729,344 B | 3.08→2.26 |
+
+All four memory browsers, drivers and 3 GiB guards exited 0. The
+Vox AVIF library and the other pinned runtime inputs matched.
+Vox medians were 598,839,112 B and 598,716,160 B.
+The candidate was 122,952 B below the control median.
+The four readings span 31,801,344 B. The cohorts ran in build order
+and host load varied. The 0.02% median difference falls within that variation.
+The last visible Brave 158.1.100.59 cohort had a median of
+327,639,188 B. The new Vox median is 271,076,972 B higher.
+
+| Launch | PID | Start MSK | First complete audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control A | 62981 | 20:32:21 | 8.73 s | 904,609,792 B | 4.14→6.96 |
+| Control B | 63153 | 20:32:31 | 3.48 s | 686,424,064 B | 6.96→6.72 |
+| Candidate A | 77253 | 20:45:02 | 4.13 s | 741,277,696 B | 2.43→2.48 |
+| Candidate B | 77411 | 20:45:07 | 7.68 s | 941,867,008 B | 2.48→3.15 |
+
+The readiness launches requested a 250 ms audit interval. All browsers,
+drivers and guards exited 0. Their timings overlap between builds.
+
+The same-size SVG source swap, inherited SVG paint-server update and
+two selection reftests passed pixel-exact. All twelve PNGs matched.
+The control and candidate capture guards exited 0 at 162,463,744 B
+and 161,349,632 B peak RSS.
+
+Each fresh wheel launch delivered 720 delta-16 events at a nominal
+60 Hz after a 23-second matching-title settle, reversing at event 360.
+Throughput covers the full input window and counts changed completed
+native layer publications. All browsers, drivers and guards exited 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max interval (ms) | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 63224 | 20:32:36 | 28.14 | 34.97 / 54.83 / 123.52 | 340/364 | 720 / 403 | 55.58 Hz | 60.76 / 3.53 ms |
+| Control B | 64196 | 20:33:18 | 27.88 | 35.09 / 56.08 / 122.26 | 334/356 | 720 / 394 | 56.31 Hz | 60.42 / 6.24 ms |
+| Candidate A | 77567 | 20:45:17 | 27.92 | 35.25 / 56.44 / 124.28 | 338/362 | 720 / 396 | 55.45 Hz | 61.27 / 10.48 ms |
+| Candidate B | 78520 | 20:45:58 | 28.57 | 34.75 / 53.49 / 123.99 | 346/370 | 720 / 409 | 55.52 Hz | 59.29 / 7.90 ms |
+
+| PID | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| ---: | ---: | ---: | ---: | ---: |
+| 63224 | 12.9353 s | 33.5 / 12,081.0 / 0.0 | 1,090,174,976 B | 6.72→5.04 |
+| 64196 | 12.7675 s | 33.5 / 12,082.5 / 0.5 | 1,130,758,144 B | 5.03→4.61 |
+| 77567 | 12.9671 s | 33.5 / 12,048.0 / 0.5 | 1,158,889,472 B | 3.15→4.57 |
+| 78520 | 12.9509 s | 33.5 / 12,044.5 / 0.5 | 1,145,454,592 B | 4.61→3.72 |
+
+The two candidate runs completed 27.92 and 28.57 scroll-changing
+publications/s. The runs exceeded 16.67 ms on over 93% of their
+scroll-changing intervals. This endpoint is native frame installation.
+
+### Image path diagnostics
+
+Both separate diagnostics used control receipt
+`20261126-202606-af030ddb`, executable SHA-256
+`d06651d779ba5cb5e49446525a3fbd49ead0e206581634dcbbc22d1ca489e31c`.
+The browsers, drivers and guards exited 0 and passed the complete audit.
+PID 71889 started at 20:40:36 MSK. It completed 720 inputs and
+394 publications at 1,103,478,784 B peak guard RSS.
+Logging recorded zero successful sampled PNG draws in this run.
+
+PID 74938 started at 20:42:47 MSK. It completed 720 inputs and
+400 publications at 1,139,015,680 B peak guard RSS.
+The control emitted raster tile setup records before and during input.
+The removed frame scan previously ran in that setup function.
+The diagnostic rows before and during input numbered 210 and 4,400.
+
+### Extended wheel memory observation
+
+Candidate PID 79271 started at 20:46:40 MSK. It used the same live
+document, viewport and title settle, with 2,160 delta-16 events and a
+direction change every 540 events. It hit both scroll boundaries twice,
+reaching 13,791.5 CSS pixels and returning to zero. The browser
+completed 2,160 inputs and 1,862 publications. The input window ran
+for 38.15 seconds at an actual 56.59 Hz input cadence. The first changed scroll publication
+used for interval counting arrived at 64.75 ms. The last change
+preceded the final input by 2.14 s while the position stayed at zero.
+The full-window rate was 20.52 scroll-changing publications/s,
+including time at the boundaries. Median, p95 and maximum
+scroll-changing intervals were 36.53, 58.55 and 2,198.98 ms.
+738 of 783 intervals exceeded 16.67 ms.
+
+The 50 ms process-tree observer recorded 1,198 samples, from 0.53 to
+65.63 seconds after the driver launch. Its sampled peak was
+1,285,099,600 B of physical footprint at 52.46 seconds. This observation
+includes scrolling. The browser, driver and 3 GiB memory guard exited 0.
+The guard sampled 1,230,798,848 B peak RSS. One-minute host load was
+3.72→3.57. This was one longer observation on the candidate.
