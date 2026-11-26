@@ -178,6 +178,10 @@ for adblock_asset in engine.snapshot.bin engine.snapshot.json.gz engine.js.gz; d
     fi
 done
 
+mkdir -p "$resources_dir/intl"
+cp -c "$repo_dir/libjs/intl_data/locales.dat" "$resources_dir/intl/locales.dat"
+cp -c "$repo_dir/libjs/intl_collation_data/root.dat" "$resources_dir/intl/collation-root.dat"
+
 extra_cflags=""
 if [ "$gc_mode" = boehm ] || [ "$gc_mode" = boehm_full ]; then
     # The compatibility compiler's source-built collector has only 2048
@@ -270,7 +274,7 @@ if [ -n "$input_compressor" ] && { [ "$v_backend" != c ] || [ "$c_mode" != singl
     exit 1
 fi
 set -- -b "$v_backend" -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
-    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets \
+    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets -d vox_packaged_intl_data \
     -path "$repo_dir|$prealloc_modules|$font_modules|$http_modules|$ui2_modules|@vmodules|@vlib"
 if [ "${VOX_KEEP_C:-0}" = 1 ]; then
     set -- "$@" -keepc
