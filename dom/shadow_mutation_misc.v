@@ -29,6 +29,7 @@ module dom
 
 import encoding as textencoding
 import mimesniff
+import platform
 import strings
 
 pub const mutation_type_attributes = 'attributes'
@@ -1305,6 +1306,10 @@ fn (mut invalidator StyleInvalidator) add_pending_invalidation(node &Node, reaso
 		return
 	}
 	key := node.unique_id()
+	// These per-node arrays expire with their plans once the queue drains.
+	// Keep the map's reusable buckets in the caller's allocation scope.
+	mut storage := invalidator.pending_plan_arena
+	entry := if storage != unsafe { nil } { storage.enter() } else { platform.ArenaEntry{} }
 	mut pending := invalidator.pending_invalidations[key]
 	for descendant_rule in plan.descendant_rules {
 		invalidation := PendingDescendantInvalidation{
@@ -1315,6 +1320,7 @@ fn (mut invalidator StyleInvalidator) add_pending_invalidation(node &Node, reaso
 			pending << invalidation
 		}
 	}
+	if storage != unsafe { nil } { storage.leave(entry) }
 	invalidator.pending_invalidations[key] = pending
 }
 
