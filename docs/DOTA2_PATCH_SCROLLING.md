@@ -5468,3 +5468,148 @@ PID 70451 passed the live audit at 22.15 seconds and settled at
 571,117,336 B with 55 samples. Its simultaneous footprint peaked at
 1,039,208,960 B. Browser, driver, `vmmap` and guard exited 0.
 Peak guard RSS was 912,146,432 B and host load was 4.27→4.12.
+
+## Style invalidation lifetime and toolbar allocation
+
+Commit `efecb1bd5` puts per-node invalidation arrays in the arena
+that owns their plans. The invalidator keeps the node map’s buckets
+and clears its entries before retiring the batch. The focused test
+passed repeated descendant and sibling updates with normal arena reuse
+and with `VOX_ARENA_NO_REUSE='pending style invalidations'`. Its compile
+and both runtime guards exited 0 at 2,184,904,704 B, 24,576,000 B and
+327,680 B peak RSS respectively.
+
+Commit `8560f90c2` builds the UI2 toolbar children in their final
+order in one vector. The address-bar and bookmark suites passed under
+AppKit with `VOX_TEST_WINDOW=1` and `VOX_DEFER_INITIAL_NAVIGATION_FETCH=1`.
+The first address-bar run exited 1 because the Enter test expects a
+pending navigation. The existing deferred-fetch mode supplied that
+condition. The guarded compiles exited 0 at 6,543,015,936 B and
+6,520,946,688 B peak RSS. The passing runtime guards exited 0 at
+110,559,232 B and 210,436,096 B.
+
+The single-unit C `-prod` control was receipt `20261126-191653-b18bf307`
+with executable SHA-256
+`ec11b713026d9f6dc5218403a4d9f3c11cee03042d367eb93ec3b3de1418d6b6`.
+The candidate was receipt `20261126-193308-a373fb90` with SHA-256
+`9c8be0208fa53d6f7649cd0b2a2d66a04f0743d4b63a12cbaf6e9c042466883f`.
+The candidate sealed its source after the invalidation commit and
+before the toolbar commit. Its generated C contains both changes.
+It enters and leaves the plan arena around the per-node array updates,
+and the toolbar builder receives the tab strip and bookmarks directly.
+It also includes intervening LibJS changes. The build and headless
+smoke guards exited 0 at 7,699,464,192 B and 79,757,312 B peak RSS.
+All pinned runtime inputs other than the Vox executable matched,
+including AVIF library SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and adblock worker SHA-256
+`ab958692215c0dfb1fc44009b54a827bb6e4bef4801d859cfafa9ff25e346582`.
+
+### Live settled RAM
+
+Fresh directly spawned processes used `VOX_TEST_WINDOW=1`, direct
+HTTPS, empty private profiles and HTTP caches, retained OS caches,
+JavaScriptCore, and a 1024×768 document at scale 2. At 22 seconds the
+audit required the entire patch with 133 images and the normalized
+15,620-byte patch text. The simultaneous process tree was sampled
+every 50 ms until 12 seconds after the audit. Settled footprint is
+the median of the final three seconds. One-minute loads are shown
+for the 18-CPU host.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 81613 | 19:34:05 | 22.17 s | 567,463,608 B | 1,026,543,840 B | 55 | 887,504,896 B | 4.32→3.57 |
+| Control B | 82295 | 19:34:41 | 22.14 s | 593,366,832 B | 1,040,879,960 B | 55 | 890,535,936 B | 3.57→7.22 |
+| Candidate A | 90137 | 19:38:44 | 22.14 s | 572,657,432 B | 1,022,971,624 B | 57 | 879,230,976 B | 5.22→4.17 |
+| Candidate B | 91132 | 19:39:19 | Navigation error | — | — | — | 276,348,928 B | 4.17→3.88 |
+| Candidate C | 96258 | 19:42:16 | 22.17 s | 565,382,960 B | 1,018,024,424 B | 55 | 865,402,880 B | 4.44→3.88 |
+
+The driver stopped candidate B with SIGTERM after the audit found the
+error page. Its driver and 3 GiB guard exited 1. Candidate C was a
+supplementary launch. All successful browsers, drivers and guards
+exited 0. The two successful candidate launches have a settled
+median of 569,020,196 B, 11,395,024 B below the control median.
+The controls varied by 25,903,224 B, and the shared bundle was
+measured in succession under varying host load. This cohort leaves
+the size of the allocation savings unresolved. The successful
+candidate median is 241,381,008 B above the earlier live Brave
+median of 327,639,188 B.
+
+### Complete patch and reference captures
+
+A separate first-complete audit polled every 250 ms from startup.
+All browsers, drivers and guards exited 0.
+
+| Launch | PID | Start MSK | First passing audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control A | 84738 | 19:35:39 | 2.93 s | 701,022,208 B | 8.74→8.36 |
+| Control B | 84902 | 19:35:43 | 6.92 s | 905,871,360 B | 8.36→8.25 |
+| Candidate A | 92491 | 19:40:05 | 2.90 s | 778,829,824 B | 4.78→4.80 |
+| Candidate B | 92634 | 19:40:09 | 2.92 s | 676,904,960 B | 4.80→10.34 |
+
+Both builds passed `svg-image-source-switch-same-size`,
+`svg-paint-server-hidden-inherited-style-update`,
+`selection-focus-between-text-controls` and
+`selection-moves-between-subtrees` pixel-exact. The source and
+reference file hashes held throughout. All twelve actual, reference
+and difference PNGs matched byte for byte across builds. Screenshot
+drivers and guards exited 0 at 176,046,080 B and 164,134,912 B peak RSS.
+
+### Native wheel input
+
+Four fresh live launches used `tools/measure_precise_scroll.py` with
+`--width 1024 --height 768 --chrome-height 112 --script-policy automatic`,
+`--inputs 720 --delta 16 --reverse-every 360 --input-hz 60 --target-hz 60`,
+`--settle-seconds 23 --require-title 'Dota Patch Notes - 7.42a'` and
+`--timeout 85`. The complete patch audit passed on each scale-2 viewport.
+Throughput counts scroll-changing native frame installations over the
+first-to-last input period. The tool records render and input timestamps.
+
+| Trial | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing scroll gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 28.15 | 34.59 / 55.10 / 125.83 ms | 334/359 | 720 / 378 | 56.38 Hz | 57.19 / 8.39 ms |
+| Control B | 23.17 | 42.34 / 65.91 / 184.57 ms | 291/307 | 720 / 343 | 54.27 Hz | 57.89 / 18.31 ms |
+| Candidate A | 29.31 | 32.89 / 52.75 / 123.33 ms | 358/382 | 720 / 422 | 55.16 Hz | 92.48 / 2.61 ms |
+| Candidate B | 29.22 | 33.65 / 53.59 / 121.53 ms | 346/373 | 720 / 413 | 56.32 Hz | 53.84 / 10.71 ms |
+
+| Trial | PID | Start MSK | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 85254 | 19:35:53 | 12.7519 s | 33.5 / 12,046.5 / 0 | 1,190,428,672 B | 8.71→6.25 |
+| Control B | 86309 | 19:36:43 | 13.2485 s | 33.5 / 12,088 / 0 | 1,136,574,464 B | 6.31→8.09 |
+| Candidate A | 92833 | 19:40:14 | 13.0346 s | 33.5 / 12,075.5 / 0.5 | 1,137,065,984 B | 10.34→7.43 |
+| Candidate B | 93903 | 19:40:57 | 12.7671 s | 33.5 / 12,076 / 0 | 1,141,440,512 B | 7.43→6.13 |
+
+All browsers, drivers and guards exited 0. Candidate throughput
+was near 29 scroll publications per second and 93–94% of counted
+intervals exceeded the 60 Hz budget. Control variation and host
+contention leave the small throughput difference inconclusive.
+
+### Allocation diagnostics
+
+Separate 32-second snapshots validated the control Mach-O UUID
+`9EA2EE2E-DAE3-39B2-842A-45A39628FBAF` and candidate UUID
+`2589CF81-B5E8-38EB-842B-0ED9A28AAD9F`. They filtered main-thread
+block acquisitions at the verified allocator symbol range. There
+were zero dropped blocks and zero failed residency checks.
+
+| Diagnostic | Opened | Retired | Live | Resident bytes | Largest scoped arena | Main-thread base |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control | 111,391 | 111,113 | 278 | 289,292,288 | 191,299,584 | 71,860,224 |
+| Candidate | 122,126 | 121,828 | 298 | 310,722,560 | 217,153,536 | 71,548,928 |
+
+Neither snapshot opened a surviving block from the invalidation enqueue
+or toolbar builder call stacks. These traces identify the first
+allocation in each block and cannot quantify the two changes by
+themselves. The candidate’s largest scoped arena included blocks with
+11,010,048 B resident opened by border command recording and
+5,931,008 B opened by viewport display-list recording. Its base
+included blocks opened by PNG and JPEG decoding with 16,498,688 B
+and 15,646,720 B resident. `vmmap` and `heap` captured separately
+showed 101,326 KB allocated in the candidate’s WebKit malloc zone.
+
+Both diagnostics passed the patch audit and exited 0 with their
+drivers, `vmmap` and guards. The candidate also completed `heap`
+with exit 0. Control PID 87627 settled at 572,804,912 B and the
+candidate PID 95209 settled at 609,570,704 B. Both used 55 settled
+samples. Their peak guard RSS values were 912,326,656 B and
+1,166,966,784 B. One-minute load was 8.08→6.61 and 5.88→4.44.
