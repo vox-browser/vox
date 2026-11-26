@@ -6809,5 +6809,5 @@ live requests and the observation delay. All browsers, drivers and
 | Released B | 11539 | 23:01:38 | 6.39 s | 941,490,176 B | 2.76→2.94 |
 
 The first release launch finished substantially later than its control.
-The second finished within both control times to within 0.3 seconds.
+The second finished 0.27 seconds before its paired control.
 These live observations leave the loading-time effect unresolved.
