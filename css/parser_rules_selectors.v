@@ -80,6 +80,7 @@ mut:
 	prepared_rule_selectors &PreparedStyleRuleSelectors = unsafe { nil }
 	prepared_rule_selector_hits int
 	shared_deferred_style_params &ParsingParams = unsafe { nil }
+	deferred_source_memo &DeferredSourceMemo = unsafe { nil }
 }
 
 pub fn RuleSelectorParser.create(params ParsingParams, input string, encoding string) RuleSelectorParser {

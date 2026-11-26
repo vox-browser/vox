@@ -101,6 +101,17 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		prepared_rule_selectors: options.prepared_selectors
 	}
 	parser.share_empty_deferred_style_params()
+	$if prealloc {
+		if options.deferred && raw_rules.len >= large_stylesheet_source_reuse_threshold
+			&& !disable_deferred_source_reuse {
+			parser.deferred_source_memo = new_deferred_source_memo()
+		}
+	}
+	defer {
+		if parser.deferred_source_memo != unsafe { nil } {
+			parser.deferred_source_memo.release()
+		}
+	}
 	rules := CSSRuleList.create(parser.convert_rules(raw_rules))
 	if options.prepared_selectors != unsafe { nil } {
 		if params.is_ua_style_sheet == .yes && user_agent_syntax_diagnostics {

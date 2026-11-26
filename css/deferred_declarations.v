@@ -54,7 +54,7 @@ fn (mut parser RuleSelectorParser) declaration_for_style_rule(declarations []Dec
 				parser.own_deferred_rule_declarations(declarations)
 			}
 			source_declarations: if parser.component_input_transient {
-				deferred_property_sources(declarations)
+				parser.share_deferred_property_sources(declarations)
 			} else {
 				[]DeferredPropertySource{}
 			}
