@@ -5245,3 +5245,226 @@ and adblock hashes.
 All four successful launches had browser, driver and guard exit 0.
 Vox’s settled median was 574,623,500 B and Brave’s was 327,639,188 B.
 Vox used 246,984,312 B more settled physical footprint in this cohort.
+
+## Removing copies from Fetch and script delivery
+
+The control reused single-unit C `-prod` receipt
+`20261126-184458-307d67b0`, SHA-256
+`ad9298b79440e30124b8b8ffa92f64e7d264f73ce8ecdb5bf823626b42a0632c`.
+The process-tree measurements used fresh visible processes, direct HTTPS,
+empty private profiles and HTTP caches, retained OS caches, JavaScriptCore
+and a 1024×768 viewport at scale 2. The complete patch audit at 22 seconds
+required the same 133 images and normalized 15,620-byte text as above.
+Sampling ran every 50 ms through 12 seconds after that audit. Settled
+physical footprint is the median of the final three seconds, and peak
+footprint is the highest simultaneous sample.
+
+### Allocation probe
+
+A new live launch checked the allocator's compiled 80-byte block header,
+matched the executing Mach-O UUID `9CF83EDA-8635-3DFF-B455-8FA2E2FF3B38`
+and filtered allocation callers to its `vmemory_block_new_sized` range.
+The main-thread probe recorded 108,243 block acquisitions and 107,990
+retirements, with 253 live records, zero drops and complete residency
+checks. At 32 seconds the tracked blocks held 285,507,584 resident bytes.
+The document accounted for 188,907,520 B in 175 blocks, and the main-thread
+base held 76,333,056 B in six blocks. `vmmap -summary` counted 110.5 MiB
+of dirty WebKit Malloc, 27.5 MiB of IOSurface and 34.6 MiB of graphics
+accelerator mappings.
+
+| Base arena growth path | Resident bytes in the block |
+| --- | ---: |
+| Byte stream pipe creates a WebIDL read result | 16,433,152 B |
+| Fetch receiver clones the pending byte batch | 14,794,752 B |
+| External script loader rebuilds its request array | 11,698,176 B |
+| JPEG decode allocates background pixel rows | 16,777,216 B |
+
+The stacks identify the calls that opened these blocks. Later allocations
+in the same blocks can have other owners. The diagnostic PID 21235 passed
+the audit at 22.36 seconds and settled at 569,839,360 B with 55 samples.
+Its peak footprint was 1,025,577,304 B. The probe compile, browser, driver,
+`vmmap` and guards exited 0. Peak guard RSS was 2,768,896 B for compilation
+and 890,830,848 B for the browser. Host load was 5.93→6.50.
+
+### Changes and focused checks
+
+`7a068c0a4` makes the pipe operation its own typed read request. It keeps
+pending requests in the existing source queue, preserves close, error and
+cancellation handling, and avoids building a public reader Promise and
+copying every byte chunk into its WebIDL result. Public reader calls still
+use the original Promise path. The 1 MiB test checks that the sink receives
+the original storage with less than 128 KiB of arena growth during handoff.
+The first test read through a history accessor that intentionally clones
+its output. The check passed after it examined the sink’s retained storage.
+The three preallocation binaries passed 30 pipe and reader tests with
+compile guard peaks of 1,328,824,320 B, 1,348,911,104 B and 1,393,065,984 B.
+
+`5f7ee2586` transfers the receiver's owned accumulator to the byte
+stream when a delivery batch completes. It clears the receiver's slot
+before invoking callbacks. The borrowed transport buffer still gets
+copied while valid. The focused test combines two deliveries from a
+reused transport buffer, checks the original owned address in the stream,
+and checks that the next delivery leaves the earlier batch intact.
+All 25 response-handover and Fetch runtime tests passed. Compile guard
+peaks were 1,410,138,112 B and 1,442,054,144 B. The short Fetch and Streams
+runtime guards exited 0 and sampled 32,768 B before those processes
+finished between guard polls.
+
+`bce0c7c14` compacts the current script request list in place, including
+requests synchronously appended by completion callbacks. Removing the
+completed tail clears its slots. The 12 browser-module tests passed,
+including idle polls and out-of-order script arrival with stable backing
+storage, ordering, cancellation and parser callbacks. Compile and runtime
+guards exited 0 at 6,506,151,936 B and 148,701,184 B peak RSS.
+
+### Live controls
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 35558 | 19:08:56 | 22.24 s | 569,200,384 B | 1,027,805,672 B | 55 | 871,251,968 B | 10.96→9.20 |
+| Control B | 37255 | 19:09:32 | 22.14 s | 625,626,880 B | 1,082,855,912 B | 55 | 919,060,480 B | 9.20→6.79 |
+
+Both browsers, drivers and guards exited 0. The two settled control
+readings differed by 56,426,496 B. They ran while unrelated host jobs
+and the shared build worker were active.
+
+The initial screenshot driver passed the two top-level SVG cases and
+failed to resolve a nested case name. Its guard exited 1 at 163,545,088 B.
+Using absolute upstream paths, both top-level cases and both paint-server
+ID collision cases matched their 800×600 references with zero differing
+pixels. The corrected guard exited 0 at 175,030,272 B.
+
+### Additional stream validation
+
+The pipe and response-handover fixtures also passed with `-gc none`
+without preallocation. Their compile guards exited 0 at 1,270,857,728 B
+and 1,472,299,008 B. The 3 GiB test guards exited 0. Two direct builds
+of the HTML package’s text-stream fixture exceeded the 12 GiB compile
+guard at 12,901,646,336 B and 12,886,196,224 B sampled peak RSS. The
+guard returned 125 and terminated both compiler children with exit 137.
+
+A loopback browser fixture checked all 524,288 bytes of each of two
+streamed responses in sequence. It used the browser's native
+`Response.textStream()` path for one request and ordinary
+`body.getReader()` for the other. Its initial two variations used an
+author-provided writable sink. Both timed out after the existing bundle
+reported `Value requires its actual writable JavaScript wrapper`.
+Their browsers were terminated and the drivers and guards exited 1 at
+234,668,032 B and 235,569,152 B peak RSS. The text-stream variation ran
+both reads to completion with browser, driver and guard exits 0 on the
+control at 250,658,816 B peak guard RSS.
+
+### Managed build recovery
+
+Several build attempts rejected worktree changes before preprocessing.
+Receipts `20261126-190402-853e3131` and
+`20261126-191409-dbc4c008` identified the untracked
+`tools/libjs_ast_corpus.c` generated by the corpus driver. Commit
+`e346d4ae0` ignores that exact generated file. The browser has no
+reference to it. The compiler input verification remains in place.
+The in-flight receipt `20261126-191533-50089a67` rejected the
+membership change and the next managed attempt began with the updated
+inventory. All failed attempts kept the preceding verified bundle.
+
+The worker published receipt `20261126-191653-b18bf307` as
+single-unit C `-prod`, with executable SHA-256
+`ec11b713026d9f6dc5218403a4d9f3c11cee03042d367eb93ec3b3de1418d6b6`.
+The sealed code uses the typed request, transfers the pending batch
+without cloning and compacts the script request list in place.
+Its compile and headless smoke guards exited 0 at 7,691,616,256 B and
+101,023,744 B peak RSS. The bundle includes intervening LibJS changes.
+The pinned AVIF library and adblock worker hashes match the control.
+
+### Live footprint on the published build
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Candidate A | 63670 | 19:22:43 | 22.19 s | 575,295,232 B | 1,025,692,112 B | 57 | 885,604,352 B | 5.19→5.71 |
+| Candidate B | 65165 | 19:23:19 | 22.18 s | 576,933,680 B | 1,037,144,576 B | 56 | 881,229,824 B | 5.71→4.85 |
+
+Both browsers, drivers and guards exited 0 after complete patch audits.
+The candidate median of 576,114,456 B was 21,299,176 B below this turn’s
+control median. The control spread was wider than the change and the
+cohorts ran under different host load. The preceding build’s earlier
+paired median was 574,623,500 B. The newly published build used about
+248 MB more than the installed Brave’s earlier 327,639,188 B median.
+
+### Reference captures and first complete patch
+
+The four SVG reftests passed pixel-exact on the published bundle.
+All twelve actual, reference and difference PNGs agreed byte for
+byte across the builds. The candidate screenshot driver and
+3 GiB guard exited 0 at 161,366,016 B peak RSS.
+
+A separate first-complete audit polled at 250 ms from startup.
+
+| Launch | PID | Start MSK | First passing audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control A | 44606 | 19:12:57 | 3.39 s | 782,598,144 B | 4.87→4.64 |
+| Control B | 44750 | 19:13:02 | 6.66 s | 905,199,616 B | 4.64→4.50 |
+| Candidate A | 67122 | 19:24:19 | 8.40 s | 882,327,552 B | 4.13→4.19 |
+| Candidate B | 67392 | 19:24:29 | 7.65 s | 905,822,208 B | 4.19→4.55 |
+
+All browsers, drivers and guards exited 0. Both published-build
+launches reached the complete patch later in this cohort. These
+endpoints include live fetch time and startup; the builds include
+other changes.
+
+### Native wheel input
+
+Four uninstrumented live launches used fresh profiles and caches, a
+1024×768 document at scale 2, and 720 native precise wheel events with
+nominal 60 Hz cadence, delta 16 and reversal at event 360. The full patch
+audit passed before the end of the 23-second title settle. The endpoint
+was completed native frame installation. Throughput counts scroll-changing
+publications across the first-to-last input interval.
+
+| Trial | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / completed publications | Actual input cadence | Leading / trailing scroll gap |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 28.73 | 34.42 / 53.65 / 134.34 ms | 338/361 | 720 / 400 | 57.21 Hz | 55.07 / 9.51 ms |
+| Control B | 22.21 | 45.66 / 70.00 / 159.72 ms | 270/291 | 720 / 325 | 54.88 Hz | 61.01 / 9.54 ms |
+| Candidate A | 27.96 | 34.65 / 54.38 / 124.11 ms | 342/364 | 720 / 397 | 55.23 Hz | 58.41 / 3.85 ms |
+| Candidate B | 30.43 | 32.24 / 50.08 / 118.50 ms | 364/391 | 720 / 430 | 55.95 Hz | 67.14 / 8.59 ms |
+
+| Trial | PID | Start MSK | Input window | First / greatest / final scroll in CSS pixels | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control A | 44929 | 19:13:11 | 12.5671 s | 33.5 / 12,081.5 / 0 | 1,151,860,736 B | 4.38→4.36 |
+| Control B | 46136 | 19:13:53 | 13.1004 s | 33.5 / 12,056.5 / 0 | 1,142,095,872 B | 4.36→4.87 |
+| Candidate A | 67611 | 19:24:39 | 13.0172 s | 33.5 / 12,083 / 6 | 1,135,116,288 B | 4.55→5.14 |
+| Candidate B | 69528 | 19:25:21 | 12.8509 s | 33.5 / 12,074.5 / 0 | 1,180,794,880 B | 5.29→4.27 |
+
+All browsers, drivers and 3 GiB guards exited 0. The rates overlap and
+the controls differed by 6.52 publications per second. The published
+build still exceeded a 60 Hz frame budget between 93–94% of its
+scroll-changing publications.
+
+### Published stream and allocation diagnostics
+
+PID 70867 passed the loopback text-stream and public byte-reader
+check. The two streams consumed every byte of their respective
+524,288-byte responses in sequence. The browser, test and guard
+exited 0 at 249,970,688 B peak guard RSS.
+
+A separate timing-enabled launch, PID 70900, reached its first
+passing patch audit at 3.16 seconds. It logged 341 ms for the main
+resource and 552 ms to the first document paint. The browser,
+driver and guard exited 0 at 776,011,776 B peak RSS, with host load
+3.95→3.63. This diagnostic timing stays separate from the
+uninstrumented readiness cohort.
+
+The published live-block probe checked Mach-O UUID
+`9EA2EE2E-DAE3-39B2-842A-45A39628FBAF` and the new compiled symbol
+range. At 32 seconds it found 276 live blocks from 110,473 acquisitions
+and 110,197 retirements, with zero drops or failed residency checks.
+Tracked resident bytes totaled 288,964,608 B. The main document
+accounted for 190,939,136 B in 178 blocks. The main-thread base contained
+71,663,616 B in seven blocks. None of its block growth stacks included
+the earlier stream-to-WebIDL conversion, Fetch batch clone, or script
+request-list rebuild. Other callers filled new base blocks, including
+the browser chrome and JavaScript event binding. The allocator totals
+grew by 3,457,024 B between these two instrumented launches.
+
+PID 70451 passed the live audit at 22.15 seconds and settled at
+571,117,336 B with 55 samples. Its simultaneous footprint peaked at
+1,039,208,960 B. Browser, driver, `vmmap` and guard exited 0.
+Peak guard RSS was 912,146,432 B and host load was 4.27→4.12.
