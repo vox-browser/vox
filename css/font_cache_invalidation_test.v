@@ -1,6 +1,7 @@
 module css
 
 import dom
+import platform
 
 fn pending_font_style() &ComputedProperties {
 	mut style := ComputedProperties.new()
@@ -99,6 +100,26 @@ fn test_expired_family_cascades_cannot_be_reused_after_their_cache_entry_is_remo
 	assert !next.reuse_unchanged_font_cache(previous, computer)
 	assert voidptr(previous.computed_font_list(computer)) != voidptr(list)
 	assert computer.cached_cascade_is_current(previous.computed_font_list(computer))
+}
+
+fn test_unrelated_font_invalidation_reuses_the_cache_without_growing_its_owner() {
+	mut computer := FontComputer.create()
+	mut style := pending_font_style()
+	list := style.computed_font_list(computer)
+	mut arena := platform.new_arena('font invalidation test caller')
+	defer { arena.release() }
+	entry := arena.enter()
+	before := arena.usage().used
+	for _ in 0 .. 128 {
+		computer.clear_computed_font_cache('Unrelated')
+	}
+	after := arena.usage().used
+	arena.leave(entry)
+	assert after == before
+	assert computer.cached_cascade_is_current(list)
+	assert voidptr(style.computed_font_list(computer)) == voidptr(list)
+	computer.clear_computed_font_cache('pending')
+	assert !computer.cached_cascade_is_current(list)
 }
 
 fn test_cascade_liveness_requires_its_original_font_computer_and_rendering_policy() {

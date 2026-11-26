@@ -231,6 +231,7 @@ mut:
 	allocated_entry_count_ int
 	free_entry_index_      int = -1
 	scratch_arena_ &platform.Arena = unsafe { nil }
+	reuse_key_workspace_ []u64
 }
 
 pub fn CascadedProperties.new() &CascadedProperties {

@@ -4332,21 +4332,25 @@ pub fn (computer &FontComputer) initial_font() PlatformFont {
 
 pub fn (mut computer FontComputer) clear_computed_font_cache(family_name string) {
 	computer.environment_generation_++
-	// Only clear cache entries that reference the loaded font family.
-	mut kept := map[string]&FontCascadeList{}
-	mut removed_referenced_family := false
+	if computer.computed_font_cache.len == 0 { return }
+	// Keep unaffected cascades in their existing map. Family parsing and the
+	// list of expired keys only live for this invalidation.
+	scratch := platform.begin_thread_scratch('font cache family invalidation')
+	defer { scratch.finish() }
+	mut expired_keys := []string{}
 	for key, value in computer.computed_font_cache {
 		if computed_font_cache_key_references_family(key, family_name) {
 			mut expired := unsafe { &FontCascadeList(value) }
 			expired.computed_cache_current_ = false
-			removed_referenced_family = true
-		} else {
-			kept[key] = value
+			expired_keys << key
 		}
 	}
-	computer.computed_font_cache = kept.clone()
+	scratch.leave()
+	for key in expired_keys {
+		computer.computed_font_cache.delete(key)
+	}
 
-	if removed_referenced_family {
+	if expired_keys.len > 0 {
 		if document := computer.document_ {
 			mark_font_family_inputs_changed(document, family_name)
 		}
