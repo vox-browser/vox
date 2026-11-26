@@ -8035,3 +8035,340 @@ under the recorded conditions.
 
 Both browsers, drivers and guards exited 0. The load audit is a
 separate observation from the fixed-delay memory cohort.
+
+## Reusing cascade keys and retiring font cache lookup storage
+
+A 32-second main-thread arena inventory used the published
+`cc5f9237b` executable, SHA-256
+`914e5a1288a9e08299649cb36ef53721330906c6c2596e5215815014ba14b892`.
+The probe verified executing Mach-O UUID
+`49DC49C3-6525-3B2D-9105-6F9C39A75232`, the generated 80-byte
+block record and the compiled `vmemory_block_new_sized` range.
+An early trace filtered releases by caller range, missed the compiler's
+tail calls to `free`, and dropped records. The corrected probe matched
+releases by the addresses of previously observed headers. It counted
+95,510 acquisitions and 95,263 releases, with zero drops, invalid
+records or failed residency queries.
+
+The 247 retained blocks held 273,498,112 resident bytes. The largest
+scope accounted for 185,942,016 B across 170 blocks, and six unscoped
+blocks held 67,731,456 B. Two of the larger unscoped blocks began
+growing in JPEG background decoding and Fetch network-body collection.
+Their residency was 16,777,216 B and 16,498,688 B respectively.
+A document block opened while expanding a transient cascade lookup
+key held 4,947,968 B. Another 1,048,576 B block opened while
+rebuilding the font cache map on family invalidation. Growth sites
+identify the first allocation in a block. Subsequent allocations can
+share its space.
+
+PID 75153 started at 02:08:47 MSK and passed the complete patch
+audit at 22.36 s. It settled at 492,457,632 B and reached a
+985,698,624 B sampled peak. The browser, driver, `vmmap` and
+guard exited 0 at 886,046,720 B peak guard RSS. One-minute host
+load was 3.12→3.28. The mapping summary showed 282.8 MiB of
+dirty untagged memory and 108.4 MiB of dirty WebKit Malloc.
+The corrected compiler guard exited 0 at 1,310,720 B peak RSS.
+The initial compile's guarded format-type rejection exited 1.
+The first trace loaded the same full page at 22.39 s and settled at
+496,193,256 B. Its browser, driver and guard exited 0 with
+889,159,680 B peak guard RSS. Its ownership counts were invalid.
+
+`580cef9e9` reuses a key buffer inside each active cascade's
+bookkeeping lease. The batch cache copies the key before it takes
+ownership and nested work has its own buffer. Font-family invalidation
+deletes matching entries in place. Family parsing and expired keys use
+a short-lived scope, while unchanged entries keep their map and identity.
+
+The three cascade tests verified equal replay, custom-property
+dependencies, separate nested lookup storage, repeated use of the same
+buffer and independent snapshots. The allocated-key control passed
+the two applicable replay tests. The eight font cases passed with
+`VOX_ARENA_NO_REUSE='font cache family invalidation'`, including
+128 unrelated invalidations with no caller arena growth, followed
+by case-insensitive invalidation of the affected family. Preallocation
+compiler guards exited 0 at 1,790,705,664 B and 1,763,770,368 B.
+The 3 GiB cascade, font and allocated-key guards exited 0 at
+32,768 B, 9,797,632 B and 229,376 B peak RSS.
+
+### Live comparison protocol
+
+Vox used direct live HTTPS, automatic JavaScriptCore, private profiles
+and cold HTTP caches, 1024×768 visible document viewports at backing
+scale two, and retained OS caches. A full audit near 22 seconds checked
+the title, ready document, loaded fonts, 133 images and normalized
+15,620-byte patch text. Brave ran in its native window and passed the
+matching CDP audit. The sampler polled aggregate task physical footprint
+every 50 ms from launch. The settled value is the median of the last
+three seconds in a 12-second observation after the passing audit.
+
+The uninstrumented preceding control used the published `91f26287d`
+single-unit C `-prod` build, SHA-256
+`165b5ca6e2c2bb2b19f9d257cd3326daec7786e7e76eb9521c34288d8474e57b`,
+UUID `21DF62B3-F5C6-3FEC-BED6-B005F6C4D8ED`. Both browsers, drivers
+and guards exited 0. The two runs settled at 497,651,432 B and
+491,654,840 B, a 494,653,136 B median. The three focused references
+matched pixel for pixel on this control, with a 239,288,320 B peak
+comparison guard RSS.
+
+Both focused suites also passed with the C backend and `-gc none`
+without preallocation. Their compile guards exited 0 at 1,731,985,408 B
+and 1,728,626,688 B peak RSS. Both runtime guards exited 0 with
+32,768 B sampled RSS.
+
+### Published CSS storage change
+
+Single-unit C `-prod` receipt `20261127-021550-6b908f79` published
+`580cef9e9`, executable SHA-256
+`5f26f02f83f16ac7565c87e3ca877028876eb37ab0e32cec963e9fdd3c643c85`
+and Mach-O UUID `A801E652-7894-3612-AF72-8D081126BF7C`.
+The shared checkout included unrelated working-tree edits. The
+production and startup guards exited 0 at 7,642,611,712 B and
+245,760 B sampled peak RSS. AVIF, the adblock worker and the signed
+Intl resources kept their previous executable or resource pins.
+
+The allocated-key control used the same build and set
+`VOX_ALLOCATE_CASCADE_REUSE_KEYS=1`. Both modes use the in-place
+font invalidation. Brave reported Chromium `158.0.8127.92`.
+Its application SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and its active framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+| Mode | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load | Browser / driver and guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous A | 77283 | 02:12:28 | 22.16 s | 497,651,432 B | 980,898,232 B | 55 | 868,646,912 B | 2.71→3.32 | 0 / 0 |
+| Previous B | 77803 | 02:13:04 | 22.12 s | 491,654,840 B | 979,865,896 B | 55 | 865,206,272 B | 3.22→2.67 | 0 / 0 |
+| Brave verification | 82628 | 02:18:29 | 22.03 s | 356,950,008 B | 816,553,784 B | 56 | 1,239,433,216 B | 3.40→3.03 | 0 / 0 |
+| Allocated keys A | 85669 | 02:21:08 | 22.20 s | 488,984,224 B | 977,490,264 B | 55 | 868,450,304 B | 5.26→4.89 | 0 / 0 |
+| Reused keys A | 86286 | 02:21:44 | 22.13 s | 486,624,976 B | 971,460,184 B | 52 | 869,007,360 B | 5.06→4.10 | 0 / 0 |
+| Brave A | 86910 | 02:22:21 | 22.02 s | 326,377,392 B | 849,059,544 B | 51 | 1,323,352,064 B | 4.25→3.06 | 0 / 0 |
+| Reused keys B | 87535 | 02:22:57 | 22.14 s | 485,084,880 B | 968,019,808 B | 52 | 863,010,816 B | 3.06→2.52 | 0 / 0 |
+| Allocated keys B | 87937 | 02:23:33 | 22.14 s | 490,147,512 B | 974,999,848 B | 51 | 859,602,944 B | 2.52→2.96 | 0 / 0 |
+| Brave B | 88318 | 02:24:09 | 22.03 s | 328,408,888 B | 861,773,672 B | 54 | 1,397,571,584 B | 2.96→3.86 | 0 / 0 |
+| Diagnostic | 88732 | 02:24:45 | 22.16 s | 487,640,736 B | 974,279,048 B | 52 | 879,362,048 B | 3.79→3.16 | 0 / 0 |
+
+The seven Vox response bodies of at least 100 KiB matched by hash
+across both builds and both allocation probes. One was a 447,030 B
+JPEG at 1600×2444, which corresponds to 15,641,600 B of RGBA pixels
+when decoded at its full size.
+
+The default-mode median was 485,854,928 B, down 8,798,208 B from the
+preceding bundle. In the same-binary comparison, key reuse reduced
+settled footprint in both pairs by 2,359,248 B and 5,062,632 B.
+The allocated-key median was 489,565,868 B. The two paired Brave
+launches had a 327,393,140 B median. The separate Brave verification
+launch was outside the paired median. The current Vox result still
+exceeds the paired Brave result by 158,461,788 B.
+
+### Allocation and pixel verification
+
+The candidate diagnostic validated the published executable's UUID
+and block symbol range in the running browser. It observed 96,017
+block creations and 95,774 releases. The 243 remaining blocks held
+269,287,424 resident bytes, including 181,829,632 B in the largest
+scope. It recorded zero dropped or invalid records and zero failed
+residency queries. No live block opened from the prior cascade-key
+growth or computed-font-cache rebuild call sites. The JPEG paint
+and Fetch network-body growth paths still appeared. The separate
+browser, `vmmap`, driver and guard exited 0.
+
+The three reference comparisons were pixel-exact. All nine output
+PNG hashes matched the previous bundle, with the same reference
+inputs. The comparison driver and guard exited 0 at 267,976,704 B
+peak RSS.
+
+The allocated-key diagnostic on the same executable showed the
+cascade-key growth stack again. It counted 94,341 acquisitions and
+94,092 releases, with zero dropped, invalid or failed residency
+records. The 249 live blocks held 267,157,504 B. This total was below
+the reused-key diagnostic, despite recovering the selected growth
+stack. Launch 93178 started at 02:28:48 MSK, passed its full audit
+at 22.14 s, settled at 485,445,280 B and peaked at 964,431,664 B.
+Browser, mapping command, driver and guard exited 0 at
+865,091,584 B peak guard RSS and one-minute load of 2.60→2.37.
+
+### Native scrolling and readiness
+
+The wheel trials used the earlier `tools/measure_precise_scroll.py`
+command with 720 native events, delta 16, reversal at 360 and 23
+seconds of title settling. The control adds
+`--env VOX_ALLOCATE_CASCADE_REUSE_KEYS=1`. All four launches had
+the complete pre-input audit. Scroll moved more than 12,000 CSS
+pixels. The endpoint counts completed layer publications whose
+scroll position changed over the entire first-to-last input window.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver and guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Allocated keys A | 89780 | 02:25:39 | 26.33 | 36.97 / 59.91 / 134.79 ms | 323/345 | 720 / 381 | 54.88 Hz | 64.06 / 4.15 ms | 13.1023 s | 1,075,003,392 B | 3.71→4.38 | 0 / 0 |
+| Reused keys A | 90866 | 02:26:21 | 28.56 | 33.87 / 54.71 / 123.59 ms | 347/368 | 720 / 408 | 55.81 Hz | 69.77 / 9.11 ms | 12.8834 s | 1,106,870,272 B | 4.42→3.94 | 0 / 0 |
+| Reused keys B | 91424 | 02:27:03 | 27.96 | 35.37 / 55.67 / 126.73 ms | 340/363 | 720 / 399 | 55.37 Hz | 67.03 / 8.26 ms | 12.9848 s | 1,087,373,312 B | 3.94→2.95 | 0 / 0 |
+| Allocated keys B | 92195 | 02:27:44 | 28.18 | 34.68 / 55.83 / 122.12 ms | 340/364 | 720 / 403 | 55.66 Hz | 62.04 / 12.20 ms | 12.9181 s | 1,095,516,160 B | 2.95→2.55 | 0 / 0 |
+
+Throughput moved in opposite directions across the two pairs and
+host load varied. Default-mode p95 gaps were near 55 ms, and both
+trials missed the 16.67 ms budget on over 93% of intervals.
+
+Two additional default launches polled the complete live patch
+audit at 250 ms. The endpoint includes browser startup and the
+auditor's detection delay. Both browsers, drivers and guards
+exited 0.
+
+| Variant | PID | Start MSK | First full audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 92866 | 02:28:26 | 12.39 s | 862,617,600 B | 2.55→2.62 |
+| B | 93065 | 02:28:40 | 6.65 s | 900,857,856 B | 2.57→2.60 |
+
+## Releasing temporary JavaScript UTF-8 buffers
+
+The original arena trace also found a 1,736,704 B live block opened
+by `Runtime.binding_dom_string` while converting a JavaScript value.
+The document retained the UTF-8 result and allocated the engine's
+maximum write buffer on the same V arena. The maximum can exceed the
+actual result size by nearly three times for ASCII. The block can
+contain other allocations.
+
+`aae71b7d8` shares one UTF-8 copy routine across the generic JSC,
+DOM and WebIDL readers. It copies short text from a fixed stack
+buffer. Long conversions use a native temporary buffer that is
+freed after the exact result is copied into the caller's storage.
+The underlying JavaScript ToString calls and original exception
+objects are preserved.
+
+The four string-buffer cases checked exact output for every UTF-16
+unit, lone surrogates, embedded NULs, allocation boundaries and
+results read after the JavaScript context closed. Two large DOM and
+WebIDL strings retained only their result text and alignment bytes
+in their owning arena. The heap-buffer control passed the equivalent
+checks with its larger measured owner usage. Three WebIDL runtime
+cases passed, including thrown-value identity and stream callbacks.
+Preallocation compiler guards exited 0 at 3,760,652,288 B and
+3,016,704,000 B peak RSS. The three runtime guards exited 0 at
+32,768 B, 32,768 B and 212,992 B sampled peak RSS.
+
+An independent diagnostic intercepted the JSC UTF-8 writer on the
+preceding CSS bundle. It filtered to main-thread call sites in the
+verified Mach-O executable and counted capacities above 256 bytes
+without reading string contents. The browser passed the complete
+audit at 22.31 s. PID 96798 started at 02:32:29 MSK, settled at
+488,885,968 B, peaked at 974,475,680 B and exited 0 with the driver
+and guard. The guard peaked at 879,902,720 B, with host load
+4.96→5.39 while the next build compiled.
+
+There were 2,798 observed calls above the threshold, with
+2,196,303 B of cumulative requested capacity and 730,801 B of
+output text. The previous direct DOM conversion accounted for
+21 calls, 230,259 B of requested capacity and 76,746 B of output.
+The largest request was 23,671 B. The trace recorded zero
+conversion failures or dropped sites. These cumulative counts
+describe conversion work before the 32-second snapshot.
+
+The four string-buffer tests also passed with the C backend and
+`-gc none` without preallocation. The compile and runtime guards
+exited 0 at 2,974,416,896 B and 32,768 B peak RSS.
+
+The same-binary comparison uses `VOX_RETAIN_HEAP_JSC_STRING_BUFFER=1`
+to allocate the write buffer on the V heap for all three readers.
+The preceding build already used the stack for short generic
+conversions, so the comparison with that build captures the larger
+scratch change and the short DOM and WebIDL conversions.
+
+### Published string-buffer change
+
+Single-unit C `-prod` receipt `20261127-023147-d2e57230` published
+`aae71b7d8`, executable SHA-256
+`7d1b274d118d2dd6e4b1c33fe03c52486611ec5c5e35deb2e1fed589e35507a1`
+and Mach-O UUID `E82B4177-C54C-346F-A185-692B64239F22`.
+The sealed checkout included unrelated working-tree edits. Build and
+startup smoke guards exited 0 at 7,650,885,632 B and 36,962,304 B
+peak RSS. The Brave, native library and runtime asset pins from the
+CSS comparison still matched. The memory trials repeated the same
+live page protocol, with the heap-buffer control switch above.
+
+| Mode | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load | Browser / driver and guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Previous diagnostic | 96798 | 02:32:29 | 22.31 s | 488,885,968 B | 974,475,680 B | 52 | 879,902,720 B | 4.96→5.39 | 0 / 0 |
+| Heap buffers A | 1261 | 02:37:11 | 22.17 s | 486,903,504 B | 971,477,408 B | 55 | 844,693,504 B | 3.23→2.94 | 0 / 0 |
+| Temporary buffers A | 1908 | 02:37:47 | 22.16 s | 493,620,968 B | 967,691,960 B | 55 | 870,744,064 B | 3.26→3.34 | 0 / 0 |
+| Brave A | 3350 | 02:38:23 | 22.01 s | 330,981,368 B | 862,298,080 B | 51 | 1,218,854,912 B | 3.34→3.32 | 0 / 0 |
+| Temporary buffers B | 3913 | 02:38:59 | 22.16 s | 489,361,128 B | 971,674,040 B | 53 | 860,045,312 B | 3.32→4.38 | 0 / 0 |
+| Heap buffers B | 4536 | 02:39:35 | 22.15 s | 487,427,816 B | 972,738,832 B | 53 | 861,356,032 B | 4.38→4.36 | 0 / 0 |
+| Brave B | 5147 | 02:40:11 | 22.03 s | 321,773,392 B | 823,992,144 B | 52 | 1,215,528,960 B | 4.49→4.82 | 0 / 0 |
+| Heap buffer diagnostic | 5741 | 02:40:48 | 22.16 s | 517,230,192 B | 991,497,792 B | 51 | 896,598,016 B | 4.82→4.87 | 0 / 0 |
+| Temporary buffer diagnostic | 6207 | 02:41:24 | 22.16 s | 517,558,040 B | 971,706,880 B | 53 | 887,635,968 B | 4.87→4.11 | 0 / 0 |
+
+The heap-buffer median was 487,165,660 B. Switching to native
+temporary buffers raised settled footprint by 6,717,464 B and
+1,933,312 B in the two pairs, giving a 491,491,048 B default
+median. The default had lower sampled startup peaks in both
+pairs, with a 969,683,000 B median versus 972,108,120 B. The
+paired Brave median was 326,377,380 B. The temporary-buffer mode
+exceeded it by 165,113,668 B and exceeded the CSS-only median
+by 5,636,120 B.
+
+The separate probes recorded 2,777 long writes from the shared
+helper's heap-buffer branch, requesting 2,182,970 B in total.
+The native buffer branch recorded 2,801 long writes and
+2,200,424 B of cumulative capacity. The call sites were
+`copy_jsc_string_utf8+0x6c` and `+0x168` on the running,
+UUID-verified executable. The corresponding C and instructions
+show the latter calls follow native allocation and precede the
+copy and free. Counts include repeated use of temporary storage.
+Both traces reported zero dropped sites and conversion failures.
+
+The three reference comparisons were pixel-exact and all nine
+output PNGs matched the prior controls. The comparison driver
+and guard exited 0 at 240,648,192 B peak RSS. The complete patch
+audit passed before each matching 720-event native wheel run.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver and guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 7123 | 02:42:18 | 28.25 | 34.97 / 54.93 / 117.73 ms | 347/372 | 720 / 409 | 54.60 Hz | 59.28 / 4.00 ms | 13.1686 s | 1,107,378,176 B | 3.94→2.91 | 0 / 0 |
+| B | 8770 | 02:43:01 | 28.05 | 34.99 / 55.42 / 122.47 ms | 344/368 | 720 / 405 | 54.81 Hz | 64.48 / 11.40 ms | 13.1185 s | 1,103,118,336 B | 2.76→3.15 | 0 / 0 |
+
+The viewport moved through more than 12,000 CSS pixels in these
+trials. Their measured publication rate and frame budget misses
+were close to the earlier CSS run. Two more launches used the
+250 ms full-patch load audit.
+
+| Variant | PID | Start MSK | First full audit | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A | 10227 | 02:43:42 | 8.27 s | 890,404,864 B | 3.15→3.64 |
+| B | 10733 | 02:43:52 | 12.92 s | 902,103,040 B | 3.64→3.62 |
+
+### Restoring the lower settled footprint
+
+`f6d3e18a0` restored the preceding CSS-only source after both
+temporary-buffer trials came out higher on settled memory.
+All tracked sources at this revision matched `580cef9e9`.
+
+Five additional font-cache sharing cases passed in the restored
+source with poisoned invalidation scratch. The compile and runtime
+guards exited 0 at 1,754,284,032 B and 32,768 B peak RSS. A direct
+compile of the companion font refresh test lacked its fixture
+helpers. The primary fixture suite compiled and hit the
+`before.has_animated_properties()` assertion at
+`font_input_refresh_test.v:240`, both normally and with poisoned
+scratch. The earlier CSS source reproduced the same assertion before
+the font invalidation step. Its compiler exited 0 and runtime
+guard exited 1. All tested CSS files were restored before the
+installed-bundle checks.
+
+Receipt `20261127-024443-a33cffd2` installed the restored
+single-unit C `-prod` executable with SHA-256
+`b015cfbf4a97448915edabdd48e368dfb4f930b5d0959bebf81cdb752fb3d3ca`
+and UUID `38A99B81-2408-30BB-9BC8-A5EE900033BE`. The compiler
+and startup guards exited 0 at 7,662,436,352 B and 28,770,304 B
+peak RSS. Both fresh live windows reproduced the full patch
+audit, and all seven large resource bodies matched earlier runs.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load | Browser / driver and guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored A | 19304 | 02:50:12 | 22.17 s | 493,997,776 B | 977,588,448 B | 55 | 873,103,360 B | 3.83→3.08 | 0 / 0 |
+| Restored B | 19892 | 02:50:48 | 22.14 s | 485,633,672 B | 962,400,600 B | 56 | 855,064,576 B | 2.99→3.30 | 0 / 0 |
+
+The restored build settled at a 489,815,724 B median. The last two
+Brave runs earlier in the session measured a 326,377,380 B median.
+The 163,438,344 B gap leaves the RAM target open. All three reference
+comparisons again passed pixel-exactly, with nine byte-identical
+PNGs. The comparison driver and guard exited 0 at 269,549,568 B
+peak RSS.
