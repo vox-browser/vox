@@ -6298,7 +6298,7 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 	float clip_height, float transform_a, float transform_b, float transform_c,
 	float transform_d, float transform_e, float transform_f, float page_x,
 	float page_y, float scroll_y, float canvas_width, float canvas_height, float opacity,
-	int nearest_neighbor, float const *clip_radii, int image_flags) {
+	int nearest_neighbor, float const *clip_radii, int image_flags, CGImageRef *shared_source) {
 	if (context == NULL || image == NULL || image->data == NULL
 		|| destination_width <= 0 || destination_height <= 0
 		|| source_width <= 0 || source_height <= 0
@@ -6309,7 +6309,11 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 		destination_width, destination_height, source_x, source_y, source_width, source_height,
 		clip_x, clip_y, clip_width, clip_height, transform_a, transform_b, transform_c, transform_d,
 		transform_e, transform_f, page_x, page_y, scroll_y, canvas_width, canvas_height, opacity, clip_radii, image_flags)) return;
-	CGImageRef image_copy = native_copy_cg_image(image);
+	CGImageRef image_copy = shared_source ? *shared_source : NULL;
+	if (!image_copy) {
+		image_copy = native_copy_cg_image(image);
+		if (shared_source) *shared_source = image_copy;
+	}
 	if (image_copy == NULL) {
 		return;
 	}
@@ -6319,7 +6323,7 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 		source_y * pixel_scale_y, source_width * pixel_scale_x,
 		source_height * pixel_scale_y);
 	CGImageRef source_image = CGImageCreateWithImageInRect(image_copy, source_rect);
-	CGImageRelease(image_copy);
+	if (!shared_source) CGImageRelease(image_copy);
 	if (source_image == NULL) {
 		return;
 	}
@@ -6369,7 +6373,7 @@ void native_draw_image_part(gg__Image *image, float destination_x, float destina
 			source_height, destination_x, destination_y, destination_width,
 			destination_height, 1, 0, 0, 1, 0, 0, 0, 0, 0,
 			destination_x + destination_width, canvas_height,
-			opacity, 1, NULL, 0);
+			opacity, 1, NULL, 0, NULL);
 		return;
 	}
 	NSImage *native_image = (__bridge NSImage *)image->data;
@@ -6400,7 +6404,7 @@ void native_draw_image_part_transformed(gg__Image *image, float destination_x,
 		destination_width, destination_height, source_x, source_y, source_width,
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
-		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, 0);
+		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, 0, NULL);
 }
 
 void native_draw_image_part_transformed_background(gg__Image *image, float destination_x,
@@ -6417,7 +6421,7 @@ void native_draw_image_part_transformed_background(gg__Image *image, float desti
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
 		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor,
-		clip_radii, unclamped_source ? VOX_GRAPHITE_IMAGE_UNCLAMPED_SOURCE : 0);
+		clip_radii, unclamped_source ? VOX_GRAPHITE_IMAGE_UNCLAMPED_SOURCE : 0, NULL);
 }
 
 void native_draw_image_part_transformed_clipped(gg__Image *image, float destination_x,
@@ -6432,7 +6436,7 @@ void native_draw_image_part_transformed_clipped(gg__Image *image, float destinat
 		destination_width, destination_height, source_x, source_y, source_width,
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
-		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, explicit_rectangle_clip ? VOX_GRAPHITE_IMAGE_EXPLICIT_RECT_CLIP : 0);
+		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, explicit_rectangle_clip ? VOX_GRAPHITE_IMAGE_EXPLICIT_RECT_CLIP : 0, NULL);
 }
 
 // Replay a validated background/image/opaque rounded CSS-mask scope atomically.
@@ -6462,8 +6466,7 @@ int native_draw_image_pattern_transformed(gg__Image *image,
 }
 
 // A background's tiles, eight floats each: the destination and source
-// rectangles native_draw_image_part_transformed() would receive. The GPU
-// painter draws them in one pass; otherwise each tile is drawn on its own.
+// rectangles native_draw_image_part_transformed() would receive.
 void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 	int tile_count, float clip_x, float clip_y, float clip_width, float clip_height,
 	float transform_a, float transform_b, float transform_c, float transform_d,
@@ -6475,14 +6478,20 @@ void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 		|| tile_count <= 0) {
 		return;
 	}
+	// Decoded pixels stay fixed during the batch. An NSImage can resolve a
+	// new animation frame each time it draws.
+	CGImageRef shared_source = NULL;
+	CGImageRef *source_slot = image->path.len == 0 && tile_count > 1
+		&& !getenv("VOX_DISABLE_QUARTZ_SOURCE_REUSE") ? &shared_source : NULL;
 	for (int index = 0; index < tile_count; ++index) {
 		float const *tile = tiles + (size_t)index * 8;
 		native_draw_image_part_in_context(context, image, tile[0], tile[1], tile[2],
 			tile[3], tile[4], tile[5], tile[6], tile[7], clip_x, clip_y, clip_width,
 			clip_height, transform_a, transform_b, transform_c, transform_d,
 			transform_e, transform_f, page_x, page_y, scroll_y, canvas_width,
-			canvas_height, opacity, nearest_neighbor, clip_radii, 0);
+			canvas_height, opacity, nearest_neighbor, clip_radii, 0, source_slot);
 	}
+	if (shared_source) CGImageRelease(shared_source);
 }
 
 void native_draw_repeated_image_transformed(gg__Image *image,
@@ -6546,7 +6555,7 @@ void native_add_svg_content_mask_image(gg__Image *image, float destination_x,
 		clip_width, clip_height, transform_a, transform_b, transform_c,
 		transform_d, transform_e, transform_f, page_x, page_y, scroll_y,
 		(float)CGBitmapContextGetWidth(native_svg_clip_build_context),
-		canvas_height, 1.0f, nearest_neighbor ? 1 : 2, NULL, 0);
+		canvas_height, 1.0f, nearest_neighbor ? 1 : 2, NULL, 0, NULL);
 }
 
 #define NATIVE_SVG_PATTERN_CACHE_SIZE 8
@@ -6858,7 +6867,7 @@ void native_add_svg_pattern_image(gg__Image *image, float destination_x,
 		clip_height, transform_a, transform_b, transform_c, transform_d,
 		transform_e, transform_f, 0, 0, 0,
 		(float)CGBitmapContextGetWidth(native_svg_pattern_context()), canvas_height, opacity,
-		nearest_neighbor, NULL, 0);
+		nearest_neighbor, NULL, 0, NULL);
 }
 
 static void native_cache_svg_pattern_image(uint64_t key, CGImageRef image) {
