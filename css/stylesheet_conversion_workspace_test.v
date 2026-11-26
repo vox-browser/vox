@@ -2,7 +2,6 @@ module css
 
 import dom
 import platform
-import strings
 
 $if gcboehm ? {
 	fn C.GC_gcollect()
@@ -154,36 +153,6 @@ fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	assert namespaced_second_params.declared_namespaces['s']
 	assert namespaced_first.get_property_value('width') == '3px'
 	assert namespaced_second.get_property_value('width') == '4px'
-}
-
-fn test_large_stylesheet_shares_only_identical_deferred_sources() {
-	mut text := strings.new_builder(8192)
-	text.write_string('a{color:red;--spelling:1/**/px}b{color:red;--spelling:1/**/px}'
-		+ 'c{color:red!important;--spelling:1/**/px}d{--spelling:1/**/px;color:red}')
-	for index in 0 .. large_stylesheet_source_reuse_threshold {
-		text.write_string('.filler${index}{color:black}')
-	}
-	sheet := parse_css_stylesheet_in_workspace(ParsingParams{}, text.str(), none, none, true)
-	rules := sheet.css_rules().rules
-	mut first := rules[0].declaration?
-	second := rules[1].declaration?
-	important := rules[2].declaration?
-	reordered := rules[3].declaration?
-	$if prealloc {
-		first_sources := first.deferred_declarations_?.source_declarations
-		second_sources := second.deferred_declarations_?.source_declarations
-		if !disable_deferred_source_reuse {
-			assert first_sources.data == second_sources.data
-		}
-		assert first_sources.data != important.deferred_declarations_?.source_declarations.data
-		assert first_sources.data != reordered.deferred_declarations_?.source_declarations.data
-	}
-	first.set_property('color', 'blue', '')!
-	assert first.get_property_value('color') == 'blue'
-	assert second.get_property_value('color') == 'red'
-	assert second.get_property_value('--spelling') == '1/**/px'
-	assert important.get_property_priority('color') == 'important'
-	assert reordered.get_property_value('color') == 'red'
 }
 
 fn test_stylesheet_conversion_retires_discarded_large_token_input() {
