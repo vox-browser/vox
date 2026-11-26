@@ -6480,11 +6480,40 @@ void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 	}
 	// Decoded pixels stay fixed during the batch. An NSImage can resolve a
 	// new animation frame each time it draws.
+	bool decoded_batch = image->path.len == 0 && tile_count > 1;
 	CGImageRef shared_source = NULL;
-	CGImageRef *source_slot = image->path.len == 0 && tile_count > 1
+	CGImageRef *source_slot = decoded_batch
 		&& !getenv("VOX_DISABLE_QUARTZ_SOURCE_REUSE") ? &shared_source : NULL;
+	CGRect device_clip = CGRectInfinite;
+	CGFloat origin_x = page_x + transform_e;
+	CGFloat origin_y = canvas_height - page_y + scroll_y - transform_f;
+	// Small images can use the V rounded-image rasterizer and its own clip test.
+	if (decoded_batch && (image->width > 32 || image->height > 32)
+		&& transform_a == 1 && transform_b == 0 && transform_c == 0 && transform_d == 1
+		&& isfinite(origin_x) && isfinite(origin_y)
+		&& !getenv("VOX_DISABLE_QUARTZ_TILE_CLIP_CULL")) {
+		CGRect clip = CGContextConvertRectToDeviceSpace(context, CGContextGetClipBoundingBox(context));
+		if (!CGRectIsEmpty(clip) && !CGRectIsInfinite(clip)
+			&& isfinite(CGRectGetMinX(clip)) && isfinite(CGRectGetMaxX(clip))
+			&& isfinite(CGRectGetMinY(clip)) && isfinite(CGRectGetMaxY(clip))) {
+			// Keep a device-pixel fringe for antialiasing and coordinate rounding.
+			device_clip = CGRectInset(clip, -2, -2);
+		}
+	}
 	for (int index = 0; index < tile_count; ++index) {
 		float const *tile = tiles + (size_t)index * 8;
+		if (!CGRectIsInfinite(device_clip) && tile[2] > 0 && tile[3] > 0) {
+			// Use the same y flip and float addition as the drawing path.
+			CGRect destination = CGRectMake(origin_x + tile[0], origin_y - (tile[1] + tile[3]),
+				tile[2], tile[3]);
+			CGRect bounds = CGContextConvertRectToDeviceSpace(context, destination);
+			if (!CGRectIsEmpty(bounds) && !CGRectIsInfinite(bounds)
+				&& isfinite(CGRectGetMinX(bounds)) && isfinite(CGRectGetMaxX(bounds))
+				&& isfinite(CGRectGetMinY(bounds)) && isfinite(CGRectGetMaxY(bounds))
+				&& !CGRectIntersectsRect(device_clip, bounds)) {
+				continue;
+			}
+		}
 		native_draw_image_part_in_context(context, image, tile[0], tile[1], tile[2],
 			tile[3], tile[4], tile[5], tile[6], tile[7], clip_x, clip_y, clip_width,
 			clip_height, transform_a, transform_b, transform_c, transform_d,
