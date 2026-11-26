@@ -2823,6 +2823,7 @@ static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 			}
 			native_idle_graphics_cleanup_scheduled = NO;
 			native_discard_opacity_canvas_pool();
+			native_make_scroll_raster_idle();
 			const char *keep_frames = getenv("VOX_KEEP_IDLE_FRAME_BUFFERS");
 			if (!keep_frames || !*keep_frames) native_layer_discard_idle_frame_buffers();
 		});
