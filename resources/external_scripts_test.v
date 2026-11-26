@@ -74,9 +74,16 @@ s.onload=()=>order.push("load-"+id);document.head.appendChild(s);}
 	assert messages == []
 	assert loader.requests.len == 3
 	assert loader.requests[0].ordered && loader.requests[1].ordered && !loader.requests[2].ordered
+	request_buffer := loader.requests.data
+	for _ in 0 .. 16 {
+		loader.poll(runtime, mut messages)
+		assert loader.requests.data == request_buffer
+	}
 	dynamic_script_response(loader, 'two.js', 'order.push("two");', '')
 	dynamic_script_response(loader, 'three.js', 'order.push("three");', '')
 	loader.poll(runtime, mut messages)
+	assert loader.requests.data == request_buffer
+	assert loader.requests.len == 2
 	assert runtime.evaluate_host('JSON.stringify(order)')! == '["three","load-three"]'
 	assert document.anything_is_delaying_the_load_event()
 	dynamic_script_response(loader, 'one.js', 'order.push("one");', '')

@@ -320,7 +320,17 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
 		mutable_runtime.mark_document_state_dirty()
 	}
-	loader.requests = loader.requests.filter(!it.completed)
+	// Callbacks may have appended requests since the loop began. Keep those
+	// entries and compact the current buffer without allocating on idle polls.
+	mut pending_count := 0
+	for index, request in loader.requests {
+		if request.completed { continue }
+		if index != pending_count { loader.requests[pending_count] = request }
+		pending_count++
+	}
+	if pending_count < loader.requests.len {
+		loader.requests.delete_many(pending_count, loader.requests.len - pending_count)
+	}
 }
 
 fn run_compact_document_script(owner &dom.Document, source browserjs.ScriptSource, runtime &browserjs.Runtime) ! {
