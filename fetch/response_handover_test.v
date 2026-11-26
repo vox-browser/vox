@@ -171,6 +171,31 @@ fn test_stream_delivery_keeps_the_owned_chunk_while_the_receiver_accepts_more_by
 	assert reader.read().result().done
 }
 
+fn test_pending_network_batch_transfers_its_owned_buffer_to_the_stream() {
+	body := Body.streaming()
+	mut stream := body.stream()
+	mut receiver := FetchedDataReceiver.create_for_stream(stream)
+	// A queued delivery can accumulate more than one borrowed callback buffer.
+	receiver.delivery_task_queued_ = true
+	mut borrowed := [u8(`a`), `b`, `c`]
+	receiver.handle_network_data(NetworkResponseData{bytes: borrowed}, .ongoing)
+	borrowed[0] = `d`
+	receiver.handle_network_data(NetworkResponseData{bytes: borrowed}, .ongoing)
+	owned := receiver.pending_bytes_
+	receiver.deliver_pending_bytes()
+	assert receiver.pending_bytes_.len == 0
+	borrowed[0] = `e`
+	receiver.handle_network_data(NetworkResponseData{bytes: borrowed}, .ongoing)
+	receiver.handle_network_data(NetworkResponseData{}, .complete)
+
+	mut reader := stream.get_default_reader()!
+	first := reader.read().result().value.bytes_
+	assert first == 'abcdbc'.bytes()
+	assert voidptr(first.data) == voidptr(owned.data)
+	assert reader.read().result().value.bytes_ == 'ebc'.bytes()
+	assert reader.read().result().done
+}
+
 fn test_consume_body_collects_network_bytes_and_eof_buffered_before_handover() {
 	state := &ResponseHandoverObservation{}
 	mut params := handover_test_params(state)

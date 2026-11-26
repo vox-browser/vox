@@ -352,9 +352,11 @@ fn (mut receiver FetchedDataReceiver) queue_delivery_task() {
 
 fn (mut receiver FetchedDataReceiver) deliver_pending_bytes() {
 	receiver.delivery_task_queued_ = false
-	bytes := receiver.pending_bytes_.clone()
-	receiver.pending_bytes_.clear()
-	if bytes.len > 0 {
+	if receiver.pending_bytes_.len > 0 {
+		// The receive callback already copied the borrowed transport buffer.
+		// Detach this owned batch before stream callbacks can accept more bytes.
+		bytes := receiver.pending_bytes_
+		receiver.pending_bytes_ = []
 		receiver.enqueue_owned_bytes_into_stream(bytes)
 	}
 	if receiver.paused_network_delivery_ {
