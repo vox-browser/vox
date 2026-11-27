@@ -2873,3 +2873,162 @@ controls on that installed build settled at 1,427,115,056 and
 1,397,967,944 B and peaked at 1,684,360,984 and 1,655,017,264 B.
 Both passed exact pixels, 81 fulfilled modules, content and PID adoption,
 with zero browser, controller and guard exits.
+
+### Share the compiled bytecode source reference
+
+`f78c91273` stores compiler-generated locations as a 16 B record with
+the instruction index and original position. Compiler-generated entries
+share the executable's source reference. Explicit host maps can still
+associate each entry with its own source.
+
+A guarded preallocation probe compiled 32,768 property assignments.
+Both arms emitted 131,076 instructions and reported 98,308 source
+position changes. Compilation retained 47,713,484 B in the control
+arena and 41,422,126 B with compact entries, a **6,291,358 B (13.2%)**
+saving in the probe. Both programs and their guards exited zero.
+
+Script evaluation, execution contexts and function source ownership
+passed with default GC and `-gc none`. Two earlier script test compiles
+hit the 3 GiB guard. The tests now compare executable and frame identity
+by address. The successful focused job peaked at 784,334,848 B RSS.
+All 100 upstream AST fixtures matched exactly under preallocation
+with retired scope pages protected. Corpus outputs went to the scratch
+volume.
+
+Both private browser builds used Boehm, single-unit C and literal V
+`-prod` and passed startup smoke. The control source-input SHA-256
+was `90760cf54dbc16a9c8407c2099376f27b8e1218dce241530a6fdf9a3d4244c23`.
+The candidate's was
+`69604697bf77c008a1066d09212fd79b1e51a4b8bb2bde66f648255723723995`.
+Substituting the two original production files in the candidate input
+digest reproduced the control exactly. Compiler guard peaks were
+7,974,469,632 and 7,955,939,328 B, with zero exits.
+
+The control and candidate executable SHA-256 values were respectively
+`429040aeac732e34c3accbed7bd1777685b812f607c37ce2aa36168dd10a790d` and
+`f4f2513a8062ae617869727478c4d06d5034b3f0336331dd63d9d4eea0b7ab68`.
+The archived replays used the 1024×768 document at 2× with fresh
+profiles and HTTP caches, retained OS caches, the LibJS frontend cache
+enabled, native compilation disabled and a 64-second requested
+capture delay. All arms used `GC_FREE_SPACE_DIVISOR=256` and
+`GC_UNMAP_THRESHOLD=1`.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery from launch (s) | Peak guard RSS (B) |
+|---|---:|---:|---:|---:|---:|
+| Control 1 | 884,410,840 | 1,081,493,976 | 859,326,192 | 92.63 | 1,042,055,168 |
+| Candidate 1 | 857,311,008 | 1,088,883,256 | 857,311,008 | 84.93 | 1,043,988,480 |
+| Control 2 | 818,415,296 | 1,051,249,088 | 818,415,296 | 88.70 | 1,001,717,760 |
+| Candidate 2 | 814,303,008 | 1,037,257,200 | 814,303,008 | 85.46 | 1,000,144,896 |
+
+The near-capture window starts four seconds before PNG delivery and
+ends one second before it. All visits fulfilled 81 LibJS modules,
+passed the repository content audit, and matched the reference PNG
+exactly. Browser, controller and guard exits were zero. All PIDs were
+adopted. The one-minute host load ranged from 3.27 to 5.19 on 18 CPUs.
+Median near-capture footprint moved from 838,870,744 to 835,807,008 B.
+The 3,063,736 B difference is within the roughly 41–43 MB range observed
+within each arm. The compiler allocation savings are verified in the
+probe. The page measurements leave the 500 MB target open.
+
+A separate control with Boehm logging requested a 20-second capture
+delay. It fulfilled 81 modules, but its PNG differed from the reference.
+The browser exited zero and PID adoption passed. The controller and
+guard exited 1, with 1,033,437,184 B peak guard RSS. The last reported
+in-use Boehm heap was 615,811 KiB of pointer-containing allocations and
+106,378 KiB of other allocations, totaling 739,521,536 B. This sample
+describes the collector's heap in that diagnostic run.
+
+The live candidate reached the repository, fulfilled 73 modules and
+rendered 34 rows, 52 commit links, the latest commit and the README.
+The existing missing `CSSStyleSheet` and `indexOf` exceptions failed
+the script audit. The browser exited zero and its PID was adopted. The
+controller and guard exited 1, with 1,039,613,952 B peak guard RSS.
+The 15–18 s window was still loading at 586,746,016 B. Near capture
+at 43.85 s it held 860,236,272 B.
+
+Managed build `20261127-220046-1bd5ac17` exhausted disk space while
+staging its worker. The later managed build `20261127-221921-34d950a7`
+passed startup smoke and published the compact source map snapshot
+with preallocation, single-unit C and literal V `-prod`.
+Its executable SHA-256 was
+`4f82243cb43a1ef4b6d3e91bec7042a13031d7e54d3a1a63a99000da57d7ad4e`.
+Two fresh archived visits using the installed bundle and the 20-second
+capture delay held 1,355,598,896 and 1,371,802,624 B near capture. Their
+peaks through second 18 were 1,618,136,832 and 1,634,307,792 B.
+Both matched the exact reference, fulfilled 81 modules and passed
+all exit and PID checks. Guard peak RSS was 1,579,892,736 B and host
+loads were 7.12 and 5.92. Their 1,363,700,760 B median describes the
+installed build, which includes the accumulated parser changes.
+
+### Stylesheet rule cache after idle
+
+Two diagnostic runs on the same private Boehm executable used
+`VOX_DISABLE_STYLESHEET_RULE_CACHE=1`. Both fulfilled 81 LibJS modules
+and passed exact pixels, repository content, all exits and PID adoption.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery from launch (s) | Peak guard RSS (B) |
+|---|---:|---:|---:|---:|---:|
+| Cache bypass 1 | 766,084,824 | 989,743,552 | 766,084,824 | 87.82 | 950,779,904 |
+| Cache bypass 2 | 811,747,032 | 1,037,830,568 | 808,601,304 | 88.59 | 991,199,232 |
+
+The bypass runs held a median 787,343,064 B near capture. Their
+one-minute host loads were 3.86 and 4.30. These runs skip cache
+construction from startup and serve to identify memory associated
+with the cache path.
+
+`945d27679` calls the existing rule-syntax cache release
+from the Boehm browser's idle maintenance for LibJS documents. The
+private C `-prod` candidate sealed input SHA-256
+`f3b86bddcae1f085248027cdcd76bf78e11977074bea544b6554d8a1d533d50d`.
+Substituting the prior copies of the two edited production files
+reproduced the compact-map control's input hash. Its executable
+SHA-256 was `003fc662b268e4a9df9bcf7788320b2b9a3dd681731fbc5de659ae501e89f0f5`.
+The build guard and startup smoke exited zero. The build guard peaked
+at 7,947,665,408 B RSS.
+
+The Boehm stylesheet rule and deferred declaration ownership tests
+passed, including forced collection after releasing the cache.
+Their focused guard peaked at 2,301,427,712 B RSS. A separate
+loopback fixture applied a previously unused stylesheet declaration
+from a LibJS timer. The candidate logged retirement 1.89 s before
+the script's HTTP marker. Both fixture visits passed the style and
+content checks and matched document PNG SHA-256
+`161f103fd627d8c3d25f157eaca8765eb5ae1f94ac521ddbcaf626d3434fb4ed`.
+Both browser and guard exits were zero, with both PIDs adopted.
+
+The uninstrumented comparison ran the idle-release candidate, a fresh
+compact-map control, and the idle-release candidate again. It kept the
+same Boehm settings and archived replay protocol. The stylesheet rule
+cache remained active during loading.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery from launch (s) | Peak guard RSS (B) |
+|---|---:|---:|---:|---:|---:|
+| Idle release 1 | 761,759,472 | 992,102,848 | 761,759,472 | 89.65 | 943,013,888 |
+| Fresh control | 812,566,232 | 1,047,841,240 | 812,517,080 | 86.23 | 999,784,448 |
+| Idle release 2 | 763,938,592 | 995,396,104 | 763,938,592 | 88.62 | 946,667,520 |
+
+All three visits matched the reference pixels, fulfilled 81 LibJS
+modules and passed content, browser, controller, guard and PID checks.
+The one-minute host loads were 3.89, 3.64 and 3.20. Combining
+the fresh and earlier two compact-map controls gives a median
+near-capture footprint of 814,303,008 B. The idle-release median of
+**762,849,032 B** is 51,453,976 B (6.3%) lower. Both measurements
+of idle release were below every compact-map control. The 500 MB
+target remains 262,849,032 B below the idle-release median.
+
+A separate replay enabled stylesheet diagnostics and requested a
+20-second capture delay. It recorded cache reuse during startup and
+retirement of nine entries at idle. It fulfilled 81 modules, matched
+the exact PNG and passed content, browser, controller, guard and PID
+checks. The near-capture sample was 792,685,016 B at 43.19 s, with
+947,011,584 B peak guard RSS. Cache logging establishes that the
+release path ran on this page.
+
+The live idle-release candidate rendered 34 rows, 52 commit links,
+the latest commit and the README, and fulfilled all 73 observed
+modules. Its recorded footprint near the 44.56-second capture was
+803,326,448 B. The earlier 15–18 s loading sample was 554,879,160 B.
+The same `CSSStyleSheet` and `indexOf` errors failed the script
+audit. Browser exit and PID adoption passed. The controller and
+guard exited 1, with 964,804,608 B peak guard RSS. This remains a
+live diagnostic.
