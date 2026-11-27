@@ -79,7 +79,7 @@ fn (mut index IndexedProperties) insert(object &Object, position int) {
 
 fn (mut index IndexedProperties) rebuild(object &Object) {
 	index.revision++
-	index.positions.clear()
+	index.positions.reset_for_entries(object.properties.len)
 	for position in 0 .. object.properties.len { index.insert(object, position) }
 	index.count = object.properties.len
 	index.data = object.properties.data

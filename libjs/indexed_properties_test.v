@@ -53,3 +53,35 @@ fn test_indexed_storage_keeps_key_identity_and_recovers_from_whole_vector_replac
 	assert ordinary.get(mut vm, keys[2])!.is_undefined()
 	assert ordinary.get(mut vm, keys[3])!.number == 7
 }
+
+fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut object := Object.create(vm.realm(), none)
+	for index in 0 .. 49 {
+		object.properties << OwnProperty{
+			key:          PropertyName.from_number(u32(index))
+			value:        Value.from_i32(i32(index))
+			configurable: true
+		}
+	}
+	assert object.enable_indexed_properties()
+	index := object.indexed_properties?
+	assert index.positions.keys.len == 128
+	keys := index.positions.keys.data
+	positions := index.positions.positions.data
+	key := PropertyName.from_number(20)
+	last := PropertyName.from_number(48)
+	assert object.internal_delete(key)
+	assert object.get(mut vm, key)!.is_undefined()
+	assert object.get(mut vm, last)!.as_i32() == 48
+	assert index.positions.keys.data == keys && index.positions.positions.data == positions
+	object.define_direct_property(key, Value.from_i32(42), 7)
+	assert object.get(mut vm, key)!.as_i32() == 42
+	assert index.positions.keys.data == keys && index.positions.positions.data == positions
+
+	object.properties = [object.properties.last()]
+	assert object.get(mut vm, last)!.is_undefined()
+	assert object.get(mut vm, key)!.as_i32() == 42
+	assert index.positions.keys.len == position_table_initial_capacity
+}
