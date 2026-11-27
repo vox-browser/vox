@@ -160,3 +160,39 @@ fn test_pending_face_completion_expires_only_cascades_that_selected_that_face() 
 	assert voidptr(regular_style.computed_font_list(computer)) == voidptr(regular_list)
 	assert voidptr(bold_style.computed_font_list(computer)) != voidptr(bold_list)
 }
+
+fn test_font_matching_keys_follow_full_descriptors_and_cssom_mutation() {
+	sheet := parse_css_stylesheet_with_parser('@font-face { font-family: "Matching Fixture"; font-style: italic; font-weight: 200 800; font-stretch: 75%; src: url(a.woff2), url(b.woff); unicode-range: U+20-7E, U+400-4FF; }',
+		'https://fonts.invalid/fixture.css')
+	rule := sheet.css_rules().rules[0].font_face_rule_ref() or { panic('missing font face') }
+	face := FontFaceObject.create_css_connected(rule)
+	script_face := FontFaceObject.construct_impl('Script Matching Fixture',
+		FontFaceSource.from_string('url("a.woff2")'), FontFaceDescriptors{ style: 'italic', weight: '550', stretch: '75%' })
+	for candidate in [face, script_face] {
+		key := candidate.matching_key()
+		parsed := candidate.parsed_font_face()
+		assert key.family_name == parsed.font_family()
+		assert key.weight == (parsed.weight() or { FontWeightRange{} })
+		assert key.slope == (parsed.slope() or { 0 })
+		assert key.width == (parsed.width() or { 100 })
+	}
+	assert face.matching_key().weight == FontWeightRange{ min: 200, max: 800 }
+	mut descriptors := unsafe { &CSSFontFaceDescriptors(rule.descriptors()) }
+	descriptors.set_font_weight('510')!
+	assert face.matching_key().weight == FontWeightRange{ min: 510, max: 510 }
+	$if prealloc {
+		// The reference path retains URL and Unicode range arrays on every call.
+		before_full := platform.thread_arena_usage().used
+		for _ in 0 .. 128 {
+			parsed := face.parsed_font_face()
+			assert parsed.sources().len == 2 && parsed.unicode_ranges().len == 2
+		}
+		before_keys := platform.thread_arena_usage().used
+		for _ in 0 .. 128 {
+			assert face.matching_key().family_name == 'Matching Fixture'
+		}
+		if !retain_full_font_face_keys {
+			assert platform.thread_arena_usage().used - before_keys < (before_keys - before_full) / 2
+		}
+	}
+}

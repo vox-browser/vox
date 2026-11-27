@@ -1602,7 +1602,15 @@ pub fn ParsedFontFace.sources_from_style_value(style_value string) []ParsedFontF
 	return parse_font_face_sources(style_value)
 }
 
-pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) ParsedFontFace {
+struct FontMatchingDescriptors {
+	family string
+	weight ?FontWeightRange
+	slope  ?int
+	width  ?int
+}
+
+// Matching and full source resolution use the same descriptor conversions.
+fn (descriptors &CSSFontFaceDescriptors) matching_font_descriptors() FontMatchingDescriptors {
 	mut font_family := ''
 	if value := descriptors.descriptor_or_initial_value(.font_family) {
 		if parsed_family := descriptors.descriptor_style_value(.font_family) {
@@ -1664,6 +1672,11 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		}
 	}
 
+	return FontMatchingDescriptors{family: font_family, weight: weight, slope: slope, width: width}
+}
+
+pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) ParsedFontFace {
+	matching := descriptors.matching_font_descriptors()
 	mut sources := []ParsedFontFaceSource{}
 	if value := descriptors.descriptor(.src) {
 		font_source_values := descriptors.font_source_values()
@@ -1764,10 +1777,10 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 
 	return ParsedFontFace{
 		parent_rule: descriptors.parent_rule
-		font_family_: font_family
-		weight_: weight
-		slope_: slope
-		width_: width
+		font_family_: matching.family
+		weight_: matching.weight
+		slope_: matching.slope
+		width_: matching.width
 		sources_: sources
 		unicode_ranges_: unicode_ranges
 		ascent_override_: ascent_override
@@ -3952,17 +3965,38 @@ pub fn (key OwnFontFaceKey) id() string {
 	return key.as_font_face_key().id()
 }
 
-fn font_face_key_for_parsed_font_face(font_face ParsedFontFace) FontFaceKey {
-	return FontFaceKey{
-		family_name: font_face.font_family()
-		weight: font_face.weight() or {
-			FontWeightRange{
-				min: 0
-				max: 0
-			}
+const retain_full_font_face_keys = os.getenv('VOX_RETAIN_FULL_FONT_FACE_KEYS') != ''
+const font_face_key_diagnostics = os.getenv('VOX_FONT_FACE_KEY_DIAGNOSTICS') != ''
+
+fn (face &FontFaceObject) matching_key() FontFaceKey {
+	if font_face_key_diagnostics {
+		eprintln('VOX_FONT_FACE_KEY full=${retain_full_font_face_keys} connected=${face.css_font_face_rule != none}')
+	}
+	if retain_full_font_face_keys {
+		parsed := face.parsed_font_face()
+		return FontFaceKey{
+			family_name: parsed.font_family()
+			weight: parsed.weight() or { FontWeightRange{} }
+			slope: parsed.slope() or { 0 }
+			width: parsed.width() or { 100 }
 		}
-		slope: font_face.slope() or { 0 }
-		width: font_face.width() or { 100 }
+	}
+	if rule := face.css_font_face_rule {
+		matching := rule.descriptors().matching_font_descriptors()
+		return FontFaceKey{
+			family_name: matching.family
+			weight: matching.weight or { FontWeightRange{} }
+			slope: matching.slope or { 0 }
+			width: matching.width or { 100 }
+		}
+	}
+	// Script-created faces already keep their matching inputs. The full
+	// ParsedFontFace supplies load-time URLs, ranges and a base-URL rule.
+	return FontFaceKey{
+		family_name: face.family_
+		weight: parse_font_face_object_numeric_weight(face.weight_) or { FontWeightRange{} }
+		slope: face.cached_slope_
+		width: face.cached_width_
 	}
 }
 
@@ -4379,7 +4413,7 @@ fn (mut computer FontComputer) publish_loaded_font_face(face &FontFaceObject) {
 		computer.register_font_face(face)
 		return
 	}
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if !font_face_object_array_contains(faces, face) {
 		computer.register_font_face(face)
@@ -4393,7 +4427,7 @@ fn (mut computer FontComputer) publish_loaded_font_face(face &FontFaceObject) {
 // pending face and keep their cascades. Unknown faces still use the family-wide
 // path, as do matching/descriptor changes through register_font_face.
 fn (mut computer FontComputer) invalidate_font_face_display(face &FontFaceObject) {
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if disable_face_specific_font_display || !font_face_object_array_contains(faces, face) {
 		computer.did_load_font(face.family_)
@@ -4476,7 +4510,7 @@ pub fn (mut computer FontComputer) register_font_face(face &FontFaceObject) {
 	if !face.should_be_registered_with_font_computer() {
 		return
 	}
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	mut faces := computer.font_faces[key.id()] or { []&FontFaceObject{} }
 	if !font_face_object_array_contains(faces, face) {
 		faces << face
@@ -4486,7 +4520,7 @@ pub fn (mut computer FontComputer) register_font_face(face &FontFaceObject) {
 }
 
 pub fn (mut computer FontComputer) unregister_font_face(face &FontFaceObject) {
-	key := font_face_key_for_parsed_font_face(face.parsed_font_face())
+	key := face.matching_key()
 	if faces := computer.font_faces[key.id()] {
 		kept := font_face_object_array_without(faces, face)
 		if kept.len == 0 {
