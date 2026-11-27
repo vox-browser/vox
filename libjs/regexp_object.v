@@ -13,6 +13,7 @@ mut:
 }
 
 const regexp_last_index_key = PropertyName.from_str('lastIndex')
+const regexp_exec_key = PropertyName.from_str('exec')
 
 pub fn (object &Object) regexp_object() ?&RegExpObject {
 	if object.regexp_data == unsafe { nil } { return none }
@@ -168,18 +169,7 @@ fn regexp_prototype_exec(mut vm VM) !Value {
 }
 
 fn regexp_exec(mut vm VM, object &Object, text &PrimitiveString) !Value {
-	exec := object.get(mut vm, PropertyName.from_str('exec'))!
-	if exec.is_function() {
-		result := call(mut vm, exec, Value.from_object(object), [Value.from_string(text)])!
-		if !result.is_object() && !result.is_null() { return vm.throw_error(.type_error, 'RegExp exec must return an object or null') }
-		return result
-	}
-	mut regex := object.regexp_object() or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
-	return regex.builtin_exec(mut vm, text)
-}
-
-fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Value {
-	return regex.builtin_exec_result(mut vm, text, true)
+	return regexp_exec_with_result(mut vm, object, text, .full)
 }
 
 fn (regex &RegExpObject) match_into_slots(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
@@ -210,11 +200,7 @@ fn (regex &RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString) ![
 	return slots
 }
 
-fn (mut regex RegExpObject) builtin_exec_result(mut vm VM, text &PrimitiveString, materialize_result bool) !Value {
-	if !materialize_result {
-		mut bounds := [i32(-1), -1]
-		return if regex.match_into_slots(mut vm, text, mut bounds)! { Value.from_object(regex.object) } else { js_null() }
-	}
+fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Value {
 	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return js_null() }
 	mut values := []Value{}
@@ -269,9 +255,9 @@ fn regexp_symbol_match(mut vm VM) !Value {
 	mut matches := []Value{}
 	for {
 		vm.consume_execution_budget()!
-		result := regexp_exec(mut vm, object, text)!
+		result := regexp_exec_with_result(mut vm, object, text, .match_text)!
 		if result.is_null() { break }
-		value := result.as_object().get(mut vm, PropertyName.from_number(0))!.to_primitive_string(mut vm)!
+		value := result.as_string()
 		matches << Value.from_string(value)
 		if value.is_empty() {
 			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
