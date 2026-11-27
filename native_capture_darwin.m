@@ -2766,8 +2766,8 @@ VOX_NATIVE_STATE CIContext *native_css_filter_software_context;
 static CGColorSpaceRef native_css_filter_color_space;
 
 // One empty spatial-filter surface can serve later layers in the same paint.
-static IOSurfaceRef native_empty_css_filter_surface;
-static uint64_t native_empty_css_filter_surface_frame;
+VOX_NATIVE_STATE IOSurfaceRef native_empty_css_filter_surface;
+VOX_NATIVE_STATE uint64_t native_empty_css_filter_surface_frame;
 
 static void native_initialize_css_filter_color_space(void) {
 	static dispatch_once_t once_token;
