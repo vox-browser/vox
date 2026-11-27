@@ -2548,13 +2548,16 @@ fn (mut parser RuleSelectorParser) convert_to_style_declaration(declarations Par
 fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRuleDeclarations,
 	parsed_values []?StyleValue, mut result CSSStyleProperties) {
 	mut builder := CSSOMDeclarationBuilder{}
-	mut custom_properties := map[string]StyleProperty{}
+	// Fresh and deferred declarations already own an empty custom-property map.
+	if result.custom_properties.len != 0 {
+		result.custom_properties = map[string]StyleProperty{}
+	}
 	params := parser.parsing_params()
 	for index, declaration in declarations {
 		if is_a_custom_property_name_string(declaration.name) {
 			// Parsing preserves an earlier important declaration; equal priority
 			// still uses the last value. CSSOM setters replace unconditionally.
-			if previous := custom_properties[declaration.name] {
+			if previous := result.custom_properties[declaration.name] {
 				if previous.important == .yes && declaration.important != .yes {
 					continue
 				}
@@ -2564,7 +2567,7 @@ fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRu
 			} else {
 				parser_component_values_to_string(declaration.value).trim_space()
 			}
-			custom_properties[if parser.component_input_transient { declaration.name.clone() } else { declaration.name }] = StyleProperty{
+			result.custom_properties[if parser.component_input_transient { declaration.name.clone() } else { declaration.name }] = StyleProperty{
 				important: declaration.important
 				property_id: .color
 				value: parse_custom_property_components(if parser.component_input_transient { own_stylesheet_components(declaration.value) } else { declaration.value }, value_text)
@@ -2589,7 +2592,6 @@ fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRu
 		}
 	}
 	publish_cssom_declarations(voidptr(&builder), voidptr(result))
-	result.custom_properties = custom_properties.move()
 }
 
 // Parser::DescriptorList::append(). A shorthand descriptor is expanded into its
