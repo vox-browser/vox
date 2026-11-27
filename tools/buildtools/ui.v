@@ -85,6 +85,7 @@ fn prepare_gg_canvas(canvas string) ! {
 		gg_repair_patches(canvas, 'prepare_gg_windows_canvas')!
 		gg_repair_patches(canvas, 'prepare_gg_d3d11_canvas')!
 		gg_repair_patches(canvas, 'prepare_gg_gl_msaa_resolve')!
+		gg_repair_patches(canvas, 'prepare_gg_discard_attachments')!
 		gg_repair_patches(canvas, 'prepare_gg_gl_image')!
 		gg_repair_patches(canvas, 'prepare_gg_document_gradient_hole')!
 		gg_repair_patches(canvas, 'prepare_gg_conical_gradient')!
@@ -185,7 +186,7 @@ fn patch_sokol_metal_host_transfers(text string, helper string) !string {
 	patched = replace_once(patched, image, '\n        bool vox_host_transfer;' + image)!
 	patched = replace_once(patched, discard, '#include ' + json.encode(real(helper)) + '\n\n' + discard)!
 	patched = replace_once(patched, release, '    vox_gg_metal_finish_frames();\n' + release)!
-	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img);')!
+	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);')!
 	return replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)
 }
 

@@ -52,7 +52,7 @@ def patch_host_transfers(source, helper):
         (image, '\n        bool vox_host_transfer;' + image),
         (discard, '#include ' + json.dumps(str(helper.resolve())) + '\n\n' + discard),
         (release, '    vox_gg_metal_finish_frames();\n' + release),
-        (create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img);'),
+        (create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);'),
         (commit, '        vox_gg_metal_track_frame();\n' + commit),
     ]:
         if source.count(old) != 1:

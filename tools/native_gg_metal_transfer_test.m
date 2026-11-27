@@ -380,6 +380,51 @@ static void exercise_host_transfer(id<MTLDevice> device) {
 #endif
 }
 
+static void exercise_discard_attachments(id<MTLDevice> device) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (!device.hasUnifiedMemory) return;
+    sg_setup(&(sg_desc){.environment.metal.device = (__bridge const void*)device});
+    const int side = 19;
+    uint8_t pixels[2][side * side * 4];
+    for (int direct = 0; direct < 2; ++direct) {
+        if (!direct) setenv("VOX_GG_BACKED_ATTACHMENTS", "1", 1);
+        sg_image_desc desc = {
+            .render_target = true, .width = side, .height = side,
+            .pixel_format = SG_PIXELFORMAT_BGRA8, .sample_count = 1,
+        };
+        sg_image resolved = sg_make_image(&desc);
+        desc.sample_count = 4;
+        desc.label = "vox-gg-discard-attachment";
+        sg_image samples = sg_make_image(&desc);
+        desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+        sg_image depth = sg_make_image(&desc);
+        for (int i = 0; i < 2; ++i) {
+            _sg_image_t *image = _sg_lookup_image(&_sg.pools, i ? depth.id : samples.id);
+            assert(image && image->slot.state == SG_RESOURCESTATE_VALID);
+            id<MTLTexture> texture = _sg_mtl_id(image->mtl.tex[0]);
+            assert(texture.storageMode == (direct ? MTLStorageModeMemoryless : MTLStorageModePrivate));
+        }
+        sg_attachments attachments = sg_make_attachments(&(sg_attachments_desc){
+            .colors[0].image = samples, .resolves[0].image = resolved, .depth_stencil.image = depth,
+        });
+        assert(sg_query_attachments_state(attachments) == SG_RESOURCESTATE_VALID);
+        sg_begin_pass(&(sg_pass){.attachments = attachments, .action = {
+            .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE,
+                .clear_value = {.25f, .5f, 1.f, 1.f}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE, .clear_value = 1.f},
+            .stencil = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE},
+        }});
+        sg_end_pass();
+        assert(sg_v_read_image(resolved, 0, 0, side, side, pixels[direct], side * 4));
+        sg_commit();
+        unsetenv("VOX_GG_BACKED_ATTACHMENTS");
+    }
+    assert(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0);
+    assert(pixels[1][0] == 255 && pixels[1][3] == 255);
+    sg_shutdown();
+#endif
+}
+
 int main(void) { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); assert(device);
     setenv("VOX_GG_PRIVATE_TRANSFERS", "1", 1);
@@ -395,4 +440,6 @@ int main(void) { @autoreleasepool {
     unsetenv("VOX_GG_PRIVATE_TRANSFERS");
     exercise_host_transfer(device);
     puts("Shared render targets preserve pixels across pending passes, commits and padded transfers");
+    exercise_discard_attachments(device);
+    puts("Memoryless multisample color and depth/stencil attachments preserve resolved pixels");
 } }
