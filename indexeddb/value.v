@@ -250,7 +250,7 @@ fn is_valid_string_key_path(path string) bool {
 
 fn evaluate_string_key_path(value Value, path string) ?Value {
 	if path == '' {
-		return value.clone()
+		return value
 	}
 	mut current := value
 	for component in path.split('.') {
@@ -271,7 +271,8 @@ fn evaluate_string_key_path(value Value, path string) ?Value {
 		}
 		current = current.fields[component]
 	}
-	return current.clone()
+	// All callers convert the result to an owned Key or check its validity.
+	return current
 }
 
 // https://w3c.github.io/IndexedDB/#evaluate-a-key-path-on-a-value

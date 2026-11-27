@@ -19,9 +19,13 @@ fn test_async_store_clones_at_call_and_executes_requests_in_order_before_commit(
 	mut store := transaction.object_store('items')!
 	mut value := object_value({
 		'name': string_value('before')
+		'nested': array_value([binary_value([u8(17), 23])])
 	})
 	mut put := store.put_async(value, string_key('key'), false)!
 	value.fields['name'] = string_value('after')
+	mut nested := value.fields['nested']
+	nested.items[0].bytes[0] = 42
+	assert value.fields['nested'].items[0].bytes[0] == 42
 	mut get := store.get_async(IDBKeyRange.only(string_key('key'))!)!
 	assert put.ready_state == .pending && get.ready_state == .pending
 	assert connection.data.stores['items'].records.len == 0
@@ -32,10 +36,32 @@ fn test_async_store_clones_at_call_and_executes_requests_in_order_before_commit(
 	assert put.key or { panic('missing key') }.text == 'key'
 	assert run_next_database_task()
 	assert get.value.fields['name'].text == 'before'
+	assert get.value.fields['nested'].items[0].bytes == [u8(17), 23]
 	assert transaction.state == .committing
 	assert run_next_database_task()
 	assert transaction.state == .finished
 	assert transaction.request_list_.is_empty()
+}
+
+fn test_async_store_transfers_the_private_clone_to_its_record() {
+	mut connection := async_store_connection('owned-input')!
+	defer { connection.close() }
+	mut transaction := connection.transaction(['items'], .readwrite, IDBTransactionOptions{})!
+	mut store := transaction.object_store('items')!
+	payload := binary_value([u8(31), 37])
+	bytes := payload.bytes.data
+	value := Value{kind: .object, fields: {
+		'payload': Value{kind: .array, items: [payload]}
+	}}
+	put := store.put_owned_async(value, string_key('key'), false)!
+	assert put.ready_state == .pending
+	transaction.commit()!
+	run_database_tasks()
+	assert put.error_message == ''
+	data := connection.data.stores['items'] or { panic('missing items store') }
+	record := data.records[0]
+	assert record.value.fields['payload'].items[0].bytes == [u8(31), 37]
+	assert record.value.fields['payload'].items[0].bytes.data == bytes
 }
 
 fn test_async_store_validation_is_synchronous_and_request_failure_aborts_mutations() {
