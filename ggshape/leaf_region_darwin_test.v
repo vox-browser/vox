@@ -263,6 +263,46 @@ fn leaf_cache_hits() u64 {
 	return C.vox_leaf_cache_counter(0)
 }
 
+fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
+	C.vox_leaf_cache_clear()
+	defer { C.vox_leaf_cache_clear() }
+	key := []u8{len: 16 * 1024, init: 0x82}
+	mut other_key := key.clone()
+	other_key[other_key.len - 1] = 0x83
+	pixels := []u8{len: 16 * 1024, init: 0x27}
+	other_pixels := []u8{len: pixels.len, init: 0xa6}
+	mut output := []u8{len: pixels.len}
+	key_bytes := u32(key.len)
+	pixel_bytes := u32(pixels.len)
+	for compress in [true, false] {
+		C.vox_leaf_cache_clear()
+		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, compress)
+		logical_size := C.vox_leaf_cache_size()
+		assert logical_size == u64(key.len + pixels.len)
+		if compress {
+			assert C.vox_leaf_cache_stored_size() < logical_size / 4
+		} else {
+			assert C.vox_leaf_cache_stored_size() == logical_size
+		}
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert output == pixels
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 0
+		assert output == pixels
+		// Equal hashes and lengths still require an exact match of both keys.
+		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, compress)
+		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert output == other_pixels
+		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, !compress)
+		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert output == other_pixels
+	}
+	C.vox_leaf_cache_clear()
+	assert C.vox_leaf_cache_size() == 0
+	assert C.vox_leaf_cache_stored_size() == 0
+}
+
 fn test_leaf_cache_skips_keys_that_cannot_fit_with_their_results() {
 	if retain_uncacheable_leaf_keys || disable_leaf_cache { return }
 	region := SurfaceRegion{

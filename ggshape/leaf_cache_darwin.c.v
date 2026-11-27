@@ -3,17 +3,20 @@ module ggshape
 import hash
 import os
 
+#flag -lcompression
 #include "@DIR/leaf_cache.h"
 
 fn C.vox_leaf_cache_fetch(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32) i32
-fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32)
+fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32, compress bool)
 fn C.vox_leaf_cache_clear()
 fn C.vox_leaf_cache_counter(index i32) u64
 fn C.vox_leaf_cache_size() u64
+fn C.vox_leaf_cache_stored_size() u64
 
 // VOX_DISABLE_LEAF_RASTER_CACHE=1 draws every leaf on the GPU again, for
 // matched comparisons.
 const disable_leaf_cache = os.getenv('VOX_DISABLE_LEAF_RASTER_CACHE') != ''
+const retain_raw_leaf_cache = os.getenv('VOX_RETAIN_RAW_LEAF_RASTER_CACHE') != ''
 const retain_uncacheable_leaf_keys = os.getenv('VOX_RETAIN_UNCACHEABLE_LEAF_KEYS') != ''
 const leaf_key_diagnostics = os.getenv('VOX_LEAF_RASTER_KEY_DIAGNOSTICS') != ''
 // VOX_LEAF_RASTER_CACHE_DIAGNOSTICS=1 reports the cache's counters after
@@ -142,19 +145,21 @@ fn (key &LeafCacheKey) store(pixels &u8, pitch i32, region SurfaceRegion) {
 	if !key.enabled { return }
 	row_bytes := region.width * 4
 	if int(pitch) == row_bytes {
-		C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), pixels, u32(key.pixel_bytes))
+		C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), pixels, u32(key.pixel_bytes),
+			!retain_raw_leaf_cache)
 		return
 	}
 	mut packed := []u8{len: key.pixel_bytes}
 	for y in 0 .. region.height {
 		unsafe { vmemcpy(&packed[y * row_bytes], pixels + y * int(pitch), row_bytes) }
 	}
-	C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), packed.data, u32(key.pixel_bytes))
+	C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), packed.data, u32(key.pixel_bytes),
+		!retain_raw_leaf_cache)
 }
 
 fn report_leaf_cache() {
 	if !leaf_cache_diagnostics { return }
 	lookups := C.vox_leaf_cache_counter(0) + C.vox_leaf_cache_counter(1)
 	if lookups % 256 != 0 { return }
-	eprintln('VOX_LEAF_RASTER_CACHE hits=${C.vox_leaf_cache_counter(0)} misses=${C.vox_leaf_cache_counter(1)} stores=${C.vox_leaf_cache_counter(2)} clears=${C.vox_leaf_cache_counter(3)} bytes=${C.vox_leaf_cache_size()}')
+	eprintln('VOX_LEAF_RASTER_CACHE hits=${C.vox_leaf_cache_counter(0)} misses=${C.vox_leaf_cache_counter(1)} stores=${C.vox_leaf_cache_counter(2)} clears=${C.vox_leaf_cache_counter(3)} bytes=${C.vox_leaf_cache_size()} stored_bytes=${C.vox_leaf_cache_stored_size()}')
 }
