@@ -2763,6 +2763,14 @@ static CIContext *native_css_filter_ci_context;
 VOX_NATIVE_STATE CIContext *native_css_filter_software_context;
 static CGColorSpaceRef native_css_filter_color_space;
 
+static void native_initialize_css_filter_color_space(void) {
+	static dispatch_once_t once_token;
+	dispatch_once(&once_token, ^{
+		native_css_filter_color_space =
+			CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	});
+}
+
 static CIFormat native_css_filter_bitmap_format(size_t bits_per_component,
 	size_t bits_per_pixel, CGBitmapInfo info) {
 	if (bits_per_component != 8 || bits_per_pixel != 32) return 0;
@@ -2872,10 +2880,9 @@ void native_schedule_static_graphics_cleanup(void) {
 }
 
 static void native_initialize_css_filter_renderer(void) {
+	native_initialize_css_filter_color_space();
 	static dispatch_once_t once_token;
 	dispatch_once(&once_token, ^{
-		native_css_filter_color_space =
-			CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 		native_css_filter_ci_context = [CIContext contextWithOptions:@{
 			kCIContextWorkingColorSpace : (__bridge id)native_css_filter_color_space,
 			kCIContextOutputColorSpace : (__bridge id)native_css_filter_color_space,
@@ -4983,6 +4990,56 @@ void native_end_css_filter_layer(void) {
         (CACurrentMediaTime() - timing_draw) * 1e6, (CACurrentMediaTime() - timing_start) * 1e6);
 }
 
+#ifdef VOX_TEST_EMPTY_BACKDROP_BLUR
+static unsigned native_test_empty_backdrop_blurs;
+#endif
+
+// Gaussian blur cannot introduce ink when every pixel it samples is zero.
+// Ask the built filter for its input bounds, including its sampling halo.
+static BOOL native_backdrop_blur_source_is_empty(const NativeCSSFilterLayer *layer,
+	CIImage *input, CIImage *output, CGRect render_rect) {
+	NativeCSSBackdropBitmap bitmap = layer->backdrop_bitmap;
+	if (!bitmap.bytes || !input || !output || !layer->operation_count || layer->graph_node_count
+		|| bitmap.width > INT_MAX || bitmap.pitch % sizeof(uint32_t) != 0
+		|| CGRectIsEmpty(render_rect) || CGRectIsInfinite(render_rect)
+		|| getenv("VOX_DISABLE_EMPTY_BACKDROP_BLUR")) return NO;
+	for (size_t i = 0; i < layer->operation_count; ++i) {
+		NativeCSSFilterOperation operation = layer->operations[i];
+		if (operation.kind != 0 || !isfinite(operation.first * layer->scale)) return NO;
+	}
+	CGRect required = [output regionOfInterestForImage:input inRect:CGRectIntegral(render_rect)];
+	if (CGRectIsEmpty(required) || !isfinite(CGRectGetMinX(required))
+		|| !isfinite(CGRectGetMinY(required)) || !isfinite(CGRectGetMaxX(required))
+		|| !isfinite(CGRectGetMaxY(required))) return NO;
+	CGRect area = CGRectIntersection(CGRectIntegral(required),
+		CGRectMake(0, 0, bitmap.width, bitmap.height));
+	if (CGRectIsEmpty(area)) return NO;
+	const uint8_t *pixels = CFDataGetBytePtr(bitmap.bytes);
+	if ((uintptr_t)pixels % sizeof(uint32_t) != 0) return NO;
+	int left = (int)CGRectGetMinX(area), right = (int)CGRectGetMaxX(area);
+	// The snapshot stores its first row at the top of the Core Image extent.
+	size_t first_row = bitmap.height - (size_t)CGRectGetMaxY(area);
+	size_t past_last_row = bitmap.height - (size_t)CGRectGetMinY(area);
+	for (size_t y = first_row; y < past_last_row; ++y) {
+		const uint32_t *row = (const uint32_t *)(pixels + y * bitmap.pitch);
+		if (native_opacity_row_has_ink(row, left, right)) return NO;
+	}
+	return YES;
+}
+
+static CGImageRef native_create_empty_backdrop_blur_image(void) {
+	// Keep Quartz's clipping and blending for transparent results, including
+	// blend modes that can change the destination even with a zero source.
+	static const uint8_t clear[4] = {0};
+	CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, clear, sizeof(clear), NULL);
+	if (!provider) return NULL;
+	CGImageRef image = CGImageCreate(1, 1, 8, 32, 4, native_css_filter_color_space,
+		kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+		provider, NULL, false, kCGRenderingIntentDefault);
+	CGDataProviderRelease(provider);
+	return image;
+}
+
 void native_end_backdrop_filter_layer(float opacity) {
 	if (native_css_filter_overflow_depth > 0) {
 		native_css_filter_overflow_depth--;
@@ -4995,7 +5052,6 @@ void native_end_backdrop_filter_layer(float opacity) {
 		native_css_filter_stack[--native_css_filter_stack_depth];
 	if (layer.active) {
 		@autoreleasepool {
-			native_initialize_css_filter_renderer();
 			NativeCSSBackdropBitmap bitmap = layer.backdrop_bitmap;
 			CIImage *input;
 			if (bitmap.bytes) {
@@ -5018,9 +5074,23 @@ void native_end_backdrop_filter_layer(float opacity) {
 				layer.backdrop_bounds.size.height * layer.scale);
 			source_rect = CGRectIntersection(source_rect, CGRectMake(0, 0,
 				bitmap.width, bitmap.height));
-			CGImageRef filtered_image = [native_css_filter_ci_context
-				createCGImage:output fromRect:source_rect format:kCIFormatRGBA8
-				colorSpace:native_css_filter_color_space];
+			native_initialize_css_filter_color_space();
+			CGImageRef filtered_image = NULL;
+			if (native_backdrop_blur_source_is_empty(&layer, input, output, source_rect)) {
+				filtered_image = native_create_empty_backdrop_blur_image();
+#ifdef VOX_TEST_EMPTY_BACKDROP_BLUR
+				if (filtered_image) ++native_test_empty_backdrop_blurs;
+#endif
+				if (filtered_image && getenv("VOX_EMPTY_BACKDROP_BLUR_DIAGNOSTICS"))
+					fprintf(stderr, "VOX_EMPTY_BACKDROP_BLUR width=%.0f height=%.0f\n",
+						source_rect.size.width, source_rect.size.height);
+			}
+			if (!filtered_image) {
+				native_initialize_css_filter_renderer();
+				filtered_image = [native_css_filter_ci_context
+					createCGImage:output fromRect:source_rect format:kCIFormatRGBA8
+					colorSpace:native_css_filter_color_space];
+			}
 			// Core Image keeps any input it still needs. Drop the layer's reference
 			// before writing to the context that supplied the backdrop.
 			if (layer.backdrop_source) CGImageRelease(layer.backdrop_source);
