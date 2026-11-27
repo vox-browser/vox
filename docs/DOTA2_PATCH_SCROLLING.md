@@ -9000,3 +9000,182 @@ seconds after discovery. Its last live sample was at 66.71 seconds.
 The observer and its 3 GiB guard exited 0. This run supplies a
 fresh single-tab check against the reported 5 GB case. The ordinary
 input run still missed most 16.67 ms frame deadlines.
+
+## Reusing scalar geometry from a previous layout pass
+
+The shared worker published the Fetch restoration in single-unit
+C `-prod` receipt `20261127-050359-4b25b157`. Fresh direct HTTPS
+launches used empty private profiles and HTTP caches, retained OS
+caches and a 1024×768 document viewport at backing scale two.
+Audits required the full normalized 15,620-byte patch text, 133
+loaded images, loaded fonts and an active JavaScriptCore context.
+The two ordinary restored launches and two native wheel launches
+passed the complete audit. A separate 250 ms readiness poll
+first passed at 12.90 seconds.
+
+A separate main-thread allocator trace verified the executing
+Mach-O UUID, the compiled 80-byte block header and the
+`vmemory_block_new_sized` caller range. At about 30 seconds it
+held 260 live blocks after 107,496 acquisitions and 107,236
+retires, with zero dropped records, invalid headers or failed
+page queries. The matched payload pages had 265,338,880 B dirty,
+of which 7,094,272 B were on complete pages past allocation
+cursors. The main document scope held 196,509,696 B dirty and
+966,656 B of those pages were past the cursors. The browser's
+mapping summary reported 275.2 MiB dirty untagged memory,
+108.5 MiB dirty WebKit Malloc and 36.7 MiB dirty graphics memory.
+
+Several 1.76 MB blocks in the document scope first grew in
+`UsedValuesRareData.clone` during flex measurement replay.
+Other strong growth sites included compact DOM queries, source
+sizes parsing, and resolved-height dependencies. A block can
+contain allocations from multiple paths.
+
+`3099d8499` shares an equal scalar rare record when a
+measurement is published for the same box and the previous
+pass's record lives in the document arena. Both record holders
+detach before writing rare geometry. SVG and grid copies keep
+their existing ownership. `VOX_COPY_SCALAR_MEASUREMENT_GEOMETRY=1`
+supplies the existing copy path in the same executable.
+
+The focused flex/grid measurement, retained restore and rare
+record suites passed with C-backend preallocation in both modes
+and with reusable measurement and geometry arenas protected
+after retirement. The new fixture releases the measurement
+cache, verifies equality and identity for the restored scalar
+record, and mutates both record holders independently. It also
+passed without preallocation. The four successful compiler
+guards peaked at 3,703,635,968 B, 3,658,776,576 B,
+3,634,921,472 B and 3,601,891,328 B. The earlier focused
+compiles caught a test identifier and unwrapped optional baseline
+values. A further compile overlapped incomplete shared LibJS
+changes. All three guards exited 1 before their reruns passed.
+
+The restored executable SHA-256 was
+`f90195a1b4e50a73c6db3111aa3c2d05d8fbec1dad0800acd5ff4516c9e19e74`
+and its UUID was `F968BA8E-5F58-3C24-A884-295C2F67281A`. Its
+build and smoke guards exited 0 at 7,675,101,184 B and
+99,631,104 B. The preceding launch used the TLS build and
+`VOX_KEEP_NETWORK_NO_OP_PULL=1`.
+
+### Published candidate and live RAM
+
+Single-unit C `-prod` receipt `20261127-051811-2f741e7c` verified
+`a53f3bdc8` with the layout change. The executable SHA-256 was
+`7223095eb0de76f894ccf331aff1454cb9df87f53cc659e4198f7ed265419ba3`
+and its UUID was `4856B565-8708-31C0-9088-8387D8330FCA`. Build
+and smoke guards exited 0 at 7,651,508,224 B and 28,655,616 B.
+The candidate contains the independent Metal uniform-buffer
+change from `302e9c3e0`. Each copy/share pair used the same
+candidate with only the layout switch changed.
+
+Process-tree physical footprint was polled every 50 ms
+from launch in both engines. Settled values are medians in the
+last three seconds of a 12-second window after the 22-second
+full-patch observation. Brave 158.1.100.59 used a native
+1024×768 viewport at scale two and Chromium 158.0.8127.92.
+The executable and active framework identities were checked
+alongside the Vox executable, libraries and runtime assets.
+
+All successful Vox memory launches had the same seven response
+bodies of at least 100 KiB. The native libraries and packaged
+assets matched the preceding Vox build. The copy and sharing
+trials also used identical page contents and script policy.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Samples | Peak guard RSS | One-minute load | Browser | Driver | Guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior Fetch control | 91121 | 05:08:42 | 22.14 s | 468,520,728 B | 921,931,520 B | 55 | 822,673,408 B | 5.25→5.50 | 0 | 0 | 0 |
+| Restored A | 93971 | 05:14:10 | 22.14 s | 470,945,584 B | 924,618,544 B | 53 | 811,679,744 B | 6.51→5.94 | 0 | 0 | 0 |
+| Restored B | 95835 | 05:14:45 | 22.14 s | 464,867,120 B | 905,957,312 B | 53 | 819,560,448 B | 5.94→5.24 | 0 | 0 | 0 |
+| Allocator trace | 92934 | 05:10:13 | 22.28 s | 471,043,744 B | 912,281,392 B | 55 | 852,115,456 B | 5.05→5.49 | 0 | 0 | 0 |
+| Brave preflight | 5297 | 05:19:42 | 22.01 s | 346,611,848 B | 838,738,080 B | 53 | 968,278,016 B | 5.74→7.00 | 0 | 0 | 0 |
+| Copy A | 10646 | 05:23:56 | 22.21 s | 431,378,176 B | 883,101,536 B | 56 | 759,824,384 B | 7.06→7.22 | 0 | 0 | 0 |
+| Share A | 11588 | 05:24:32 | 22.17 s | 420,269,824 B | 879,644,464 B | 56 | 760,348,672 B | 7.29→7.88 | 0 | 0 | 0 |
+| Brave A | 12919 | 05:25:08 | 22.01 s | 329,408,576 B | 845,848,592 B | 56 | 915,734,528 B | 7.81→7.40 | 0 | 0 | 0 |
+| Share B | 14013 | 05:25:43 | 22.15 s | 416,534,200 B | 874,778,320 B | 56 | 746,405,888 B | 7.52→7.26 | 0 | 0 | 0 |
+| Copy B | 14831 | 05:26:20 | 22.23 s | 426,004,176 B | 875,859,760 B | 56 | 757,661,696 B | 7.26→12.13 | 0 | 0 | 0 |
+| Brave B | 16157 | 05:26:57 | 22.01 s | 323,936,440 B | 809,623,640 B | 56 | 894,009,344 B | 12.13→16.89 | 0 | 0 | 0 |
+| Sharing trace | 17574 | 05:27:33 | 22.22 s | 406,933,200 B | 871,550,768 B | 57 | 762,937,344 B | 16.34→12.52 | 0 | 0 | 0 |
+
+Sharing reduced settled footprint by 11,108,352 B in pair A
+and 9,469,976 B in pair B. The control median was 428,691,176 B.
+The default median was 418,402,012 B, which was 91,729,504 B
+above the Brave median of 326,672,508 B. The default also
+had a lower observed startup peak in both pairs. The restored
+build's 467,906,352 B median used different source inputs.
+
+A separate launch logged 5,958 reused 336-byte records and
+passed the full patch audit. These hits avoided 2,001,888 B
+of eager record-copy requests before later mutations. Arena
+block reuse affects the resulting physical footprint.
+
+### Native wheel input and first full audit
+
+Ordinary input trials delivered 720 delta-16 precise native
+wheel events at a nominal 60 Hz with reversal at event 360.
+Launches used a 23-second matching-title settle and passed
+the complete pre-input audit. All six large-body hash sets
+agreed across the wheel runs. The endpoint was completed
+native layer installation, with throughput measured over
+the full first-to-last input interval.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual delivery | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored A | 98093 | 05:15:36 | 22.18 | 45.91 / 69.64 / 142.20 ms | 273/295 | 720 / 329 | 54.06 Hz | 64.84 / 11.34 ms | 13.3006 s | 1,089,732,608 B | 5.77→6.56 | 0 / 0 / 0 |
+| Restored B | 99611 | 05:16:19 | 19.24 | 51.59 / 83.87 / 145.45 ms | 234/256 | 720 / 286 | 54.04 Hz | 66.24 / 0.19 ms | 13.3048 s | 1,072,234,496 B | 6.56→6.70 | 0 / 0 / 0 |
+| Copy A | 18678 | 05:28:10 | 11.36 | 79.38 / 172.48 / 221.00 ms | 153/166 | 720 / 186 | 49.19 Hz | 90.03 / 198.69 ms | 14.6155 s | 1,048,854,528 B | 12.52→20.69 | 0 / 0 / 0 |
+| Share A | 20455 | 05:28:55 | 16.06 | 64.52 / 97.94 / 157.24 ms | 200/217 | 720 / 243 | 53.21 Hz | 72.90 / 180.23 ms | 13.5129 s | 1,065,943,040 B | 20.69→17.61 | 0 / 0 / 0 |
+| Share B | 22073 | 05:29:39 | 12.03 | 85.43 / 126.56 / 269.36 ms | 156/168 | 720 / 186 | 51.50 Hz | 110.12 / 197.05 ms | 13.9610 s | 1,066,762,240 B | 17.65→14.11 | 0 / 0 / 0 |
+| Copy B | 24288 | 05:30:24 | 14.37 | 71.37 / 109.10 / 180.58 ms | 185/200 | 720 / 223 | 51.65 Hz | 90.23 / 174.59 ms | 13.9195 s | 1,039,122,432 B | 16.03→17.85 | 0 / 0 / 0 |
+
+The candidate defaults delivered 12.03–16.06 scroll-changing
+publications per second. They moved about 12,000 CSS pixels and
+returned within a few pixels of the top. Most intervals
+exceeded 16.67 ms. The control comparisons varied in both
+directions, while the 18-CPU host's one-minute load reached
+20.69. The trials leave the effect of scalar sharing on scroll
+timing unresolved.
+
+First-complete-audit launches separately polled the full
+patch every 250 ms. All three passed with identical large
+response bodies.
+
+| Launch | PID | Start MSK | First full audit | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored | 97217 | 05:15:21 | 12.90 s | 807,682,048 B | 5.24→5.77 | 0 / 0 / 0 |
+| Share A | 28264 | 05:31:47 | 13.56 s | 799,244,288 B | 14.64→16.62 | 0 / 0 / 0 |
+| Share B | 28833 | 05:32:02 | 13.46 s | 793,772,032 B | 15.85→14.85 | 0 / 0 / 0 |
+
+All three reference cases were pixel-exact in each run.
+They covered same-size SVG replacement and live selection
+between text controls and between subtrees. The nine PNGs
+matched across the restored build and both candidate modes.
+Drivers and guards exited 0 at 156,516,352 B, 185,729,024 B,
+and 150,519,808 B peak RSS, respectively.
+
+### Stalls during native scrolling
+
+The 12 ms stall probe's first 360-input run reached the full
+patch but filled its 1,024-sample buffer and dropped three
+samples. PID 29561 started at 05:32:22 MSK. Browser, driver and
+guard exited 0, 1 and 1, with 1,040,842,752 B peak guard RSS
+and one-minute load 13.41→10.85. The driver rejected its timing.
+
+The shorter schedule used 240 events and reversal at 120.
+PID 31767 started at 05:33:25 MSK and passed the full audit.
+The probe recorded 668 samples in 75 slow display callbacks,
+with zero drops and snapshot failures. The categories overlap.
+Shadows appeared in 323 stacks, Metal waits or readback in 300,
+CSS filters in 154, rounded geometry in 48 and SVG paint in 20.
+The sharing diagnostics recorded 5,977 hits before input and
+zero during it. The longer launch likewise logged all 5,802
+hits before input.
+
+The shorter diagnostic completed 240 inputs and 118 native
+publications at 51.79 Hz actual input cadence. Scroll changes
+published at 20.37/s across 4.6147 s. Their median, p95 and
+maximum intervals were 48.77, 80.22 and 169.23 ms, with
+76 of 94 intervals over budget and leading and trailing gaps
+of 77.40 and 170.46 ms. Browser, driver and guard exited 0 at
+988,839,936 B peak guard RSS and one-minute load 12.80→11.37.
+The shorter instrumented schedule supplies a stall diagnosis.
