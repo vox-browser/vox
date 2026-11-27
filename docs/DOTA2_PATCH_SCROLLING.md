@@ -8372,3 +8372,168 @@ The 163,438,344 B gap leaves the RAM target open. All three reference
 comparisons again passed pixel-exactly, with nine byte-identical
 PNGs. The comparison driver and guard exited 0 at 269,549,568 B
 peak RSS.
+
+## Reclaimable JPEG paint pixels
+
+The live page loads a 447,030 B JPEG at 1600×2444. Its native RGBA
+paint rows occupy 15,641,600 B. The old path decoded into a native
+buffer and copied the rows into the V arena retained by the image
+cache.
+
+`84576cd13` decodes eligible native-paint JPEGs directly into
+purgeable macOS VM. The image cache keeps a stable pixel address and
+the compressed source. The existing idle graphics timer marks the
+pixels volatile after drawing stops and all Quartz providers release
+their references. The next paint reuses surviving rows or decodes
+the same JPEG into the same address after eviction. Eligibility is
+limited to images with 4–64 MiB of RGBA rows. The cache admits up to
+16 mappings and 8 MiB of compressed source per process. Other images
+keep the existing decoder and allocation paths.
+[Apple VM allocation flags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h#L227-L261)
+[Apple purgeable states](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_purgable.h#L134-L151)
+
+The guarded native fixture compared every decoded byte against the
+ordinary TurboJPEG path. It verified that a cropped Quartz image
+pins the rows, that the original compressed input can be released,
+and that both paint access paths restore exact pixels after a forced
+kernel purge. The optimized native fixture and its ASan/UBSan variant
+both passed. Their compile guards peaked at 2,310,144 B and
+81,543,168 B. Both 3 GiB runtime guards exited 0 at 32,768 B sampled
+RSS. An initial purgeable malloc-zone prototype failed the explicit
+kernel eviction test. The fixture passed with an explicitly purgeable
+VM mapping. All three V JPEG tests passed with C-backend preallocation,
+including ordinary RGBA output, format fallbacks and YUV planes.
+Their compile and 3 GiB runtime guards exited 0 at 7,285,096,448 B
+and 32,768 B peak RSS.
+
+### Live footprint
+
+Single-unit C `-prod` receipt `20261127-032632-ffb8b67a` sealed
+`84576cd13` including other working-tree edits. It installed Vox with
+SHA-256 `a46eff37f9b9d9173fe05485117619f56d9a53268585bfdaa269d89946d547b9`
+and Mach-O UUID `A03E40E0-6C6D-347F-A9AD-0BEF263DA424`. Build and
+startup smoke guards exited 0 at 7,635,009,536 B and 4,325,376 B peak
+RSS. The executable, AVIF library, adblock helper and runtime assets
+were pinned throughout. Brave reported Chromium `158.0.8127.92` and
+matched the application and framework hashes in the preceding
+comparison.
+
+The resident control set `VOX_DISABLE_RECLAIMABLE_JPEG=1` on the same
+binary. All launches used direct live HTTPS, fresh private profiles
+and HTTP caches, retained OS caches and a visible 1024×768 document
+viewport at backing scale two. The audit checked the exact patch URL
+and title, the ready document with loaded fonts, 133 images, and the
+normalized 15,620-byte patch text. Vox initialized its JavaScriptCore
+context. The process-tree sampler started at launch and polled
+physical footprint every 50 ms. The settled statistic is the median
+over the final three seconds in a 12-second window after the full
+audit. Peak footprint is the highest simultaneous polling sample.
+The 3 GiB guard independently sampled process-tree RSS. All browser
+PIDs were launched directly. The host had 18 logical CPUs with
+concurrent builds and an Android emulator active in part of the cohort.
+
+| Mode | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Resident A | 44393 | 03:31:55 | 22.22 s | 489,819,832 B | 972,804,344 B | 55 | 875,151,360 B | 5.46→5.22 | 0 / 0 / 0 |
+| Reclaimable A | 45192 | 03:32:31 | 22.22 s | 474,648,296 B | 974,918,096 B | 57 | 875,888,640 B | 5.22→7.73 | 0 / 0 / 0 |
+| Brave A | 46622 | 03:33:08 | 22.02 s | 385,392,512 B | 843,964,288 B | 56 | 1,237,008,384 B | 7.83→8.15 | 0 / 0 / 0 |
+| Reclaimable B | 47998 | 03:33:45 | 22.24 s | 472,010,472 B | 975,507,920 B | 55 | 862,289,920 B | 8.15→7.68 | 0 / 0 / 0 |
+| Resident B | 50211 | 03:34:22 | 22.22 s | 490,639,104 B | 971,985,384 B | 55 | 869,154,816 B | 7.95→13.66 | 0 / 0 / 0 |
+| Brave B | 51839 | 03:35:02 | 22.02 s | 322,428,680 B | 839,999,264 B | 56 | 1,341,308,928 B | 15.85→21.64 | 0 / 0 / 0 |
+
+Both pairs reduced settled footprint, by 15,171,536 B and
+18,628,632 B. The median fell from 490,229,468 B to 473,329,384 B.
+The default still exceeded Brave's 353,910,596 B median by
+119,418,788 B and was above both Brave samples. Sampled startup
+peaks were slightly higher in both same-binary pairs. The seven
+Vox resource bodies of at least 100 KiB matched across the cohort.
+The large JPEG's SHA-256 was
+`5181ba806c10ed2c27395b1431785e5ce9033e9f1d70511607110b13b3506aba`.
+
+A separate launch with `VOX_RECLAIMABLE_JPEG_DIAGNOSTICS=1`
+logged `idle bytes=15641600 encoded=447030`. This confirms the
+production page executed the idle transition on the expected
+image. Kernel-forced restoration was checked in the native fixture.
+The diagnostic in PID 54002 started at 03:35:40 MSK, passed the
+full audit at 22.30 s, and settled at 467,422,928 B with a
+964,907,352 B sampled peak. It used 55 settled samples and a
+guard peak of 856,752,128 B. Browser, `vmmap`, driver and guard
+exited 0 with one-minute host load 21.02→24.02. The mapping summary
+classified 260.1 MiB of dirty untagged memory and 107.1 MiB of
+dirty WebKit Malloc mappings.
+
+### Native scrolling and pixels
+
+The same pinned executable ran the existing native precise-wheel
+driver twice in each mode. The schedule sent 720 delta-16 events
+at nominal 60 Hz, reversed at event 360, and began after 23
+seconds of matching-title settle time. The full patch audit ran
+before input. Throughput counts scroll-changing completed native
+layer publications over the entire first-to-last input interval.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Resident A | 56456 | 03:36:25 | 9.76 | 106.87 / 160.32 / 252.73 ms | 135/144 | 720 / 154 | 48.73 Hz | 109.13 / 216.54 ms | 14.7549 s | 1,066,598,400 B | 26.66→21.55 | 0 / 0 / 0 |
+| Reclaimable A | 58999 | 03:37:12 | 7.18 | 135.80 / 200.77 / 362.01 ms | 115/115 | 720 / 119 | 44.86 Hz | 259.90 / 249.62 ms | 16.0261 s | 1,084,375,040 B | 22.14→34.31 | 0 / 0 / 0 |
+| Reclaimable B | 60839 | 03:38:03 | 8.74 | 115.83 / 198.77 / 256.87 ms | 125/134 | 720 / 148 | 46.92 Hz | 216.19 / 191.40 ms | 15.3251 s | 1,066,057,728 B | 33.96→34.32 | 0 / 0 / 0 |
+| Resident B | 63325 | 03:38:51 | 13.78 | 74.33 / 111.71 / 193.42 ms | 178/191 | 720 / 205 | 51.86 Hz | 91.10 / 215.97 ms | 13.8654 s | 1,068,613,632 B | 33.58→31.68 | 0 / 0 / 0 |
+
+All four trials passed the pre-input audit and identical large
+response checks. The document traveled roughly 12,000 CSS pixels
+and returned within 3 pixels of the top. Both default runs had
+lower publication rates and later inputs than their controls.
+The host was heavily loaded throughout and even the two controls
+ranged from 9.76 to 13.78 updates per second, below the previous
+bundle's 27.96–28.56 in the earlier lower-load cohort. The results
+leave a scrolling regression unresolved. A frame is counted after
+native layer publication. Display scanout requires a separate
+measurement.
+
+A second set reversed the mode order on the same pinned executable.
+It used the same input schedule, with four further passing full
+audits and matching resource hashes.
+
+| Mode | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reclaimable A | 73419 | 03:41:20 | 11.99 | 76.55 / 133.23 / 288.71 ms | 159/169 | 720 / 188 | 51.03 Hz | 166.83 / 196.64 ms | 14.0904 s | 1,075,986,432 B | 30.83→25.58 | 0 / 0 / 0 |
+| Resident A | 75933 | 03:42:06 | 9.40 | 106.03 / 169.88 / 269.49 ms | 135/142 | 720 / 147 | 47.62 Hz | 142.68 / 206.69 ms | 15.0997 s | 1,066,336,256 B | 25.58→25.78 | 0 / 0 / 0 |
+| Resident B | 79004 | 03:42:54 | 13.69 | 73.19 / 115.10 / 210.20 ms | 175/189 | 720 / 211 | 52.10 Hz | 113.38 / 186.23 ms | 13.8013 s | 1,048,166,400 B | 26.04→22.09 | 0 / 0 / 0 |
+| Reclaimable B | 81372 | 03:43:40 | 8.15 | 125.00 / 204.18 / 314.14 ms | 121/127 | 720 / 137 | 46.15 Hz | 199.07 / 210.33 ms | 15.5801 s | 1,048,608,768 B | 21.28→31.45 | 0 / 0 / 0 |
+
+The first pair in the repeated set showed higher throughput in
+the default mode. The second pair showed lower throughput as
+host load rose from 21.28 to 31.45. The contrasting pair results
+and timing variation leave the cache's effect on scrolling
+inconclusive. All four default runs missed the 16.67 ms budget
+on more than 93% of scroll intervals.
+
+The CSS nesting, same-size SVG image source change, and CSS
+custom-property inheritance comparisons all reported zero
+differing pixels in both modes. All nine generated PNGs matched
+between modes. The two drivers and guards exited 0 at 170,000,384 B
+and 159,039,488 B peak RSS. A separate 800×600 fixture rendered
+the same JPEG bytes as a CSS background. Both modes produced an
+identical PNG with SHA-256
+`179ab3a6bead21a2b5514a7ee459f8d6e5d330213a45328b65dd405778129368`.
+The default fixture also logged the idle transition for the image.
+Its control and default capture guards exited 0 at 128,499,712 B
+and 128,761,856 B peak RSS.
+
+### Live readiness
+
+Two further fresh default launches requested the full audit every
+250 ms. Their first passing audit measures process startup, live
+page loading and detection delay.
+
+| Launch | PID | Start MSK | First full audit | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reclaimable A | 66275 | 03:39:38 | 9.79 s | 826,818,560 B | 31.94→32.17 | 0 / 0 / 0 |
+| Reclaimable B | 67001 | 03:39:51 | 8.78 s | 808,615,936 B | 32.17→32.11 | 0 / 0 / 0 |
+
+A guarded preflight using the prior published bundle and the same
+audit passed at 6.41 s. PID 40389, its driver and guard exited 0 at
+818,593,792 B peak guard RSS. This observed the previous executable
+while the managed build was running. The three launches used the
+same viewport and passed the seven large response hash checks.
+These readiness runs have different host conditions and supply
+load observations for each build.
