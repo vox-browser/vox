@@ -13163,3 +13163,203 @@ readback in 77 and Metal in 181. These categories overlap. The
 probe recorded 86 publications from 240 inputs. One-minute host load
 was 10.79→11.57 on 18 CPUs. The browser, driver and guard exited 0
 at 863,027,200 B peak guard RSS.
+
+## Partial tile transfers for rectangular shadows
+
+The live wheel trace on receipt `20261127-164107-e5139ab4` used
+single-unit C `-prod` executable SHA-256
+`349d966f111c758176343b65b8ac1582f689ffe7db515e8c531e28687c947db0`
+and UUID `6B8FCBAF-3879-3E37-AA24-1E938ABC8563`. PID 21689 passed
+the full audit and seven cached response hashes. The trace recorded
+216 blurred shadow geometry calls with filter clip metadata after
+the input start marker. The tile grid covered the full leaf on 25
+of those calls. The separate clip-bounded native path handled 78
+blurred shadows. Before input, the grid covered 98 blurred shadow
+geometry calls with filter metadata. This trace used 240 inputs and
+completed 94 publications. Browser, trace driver and guard exited 0
+at 849,936,384 B peak guard RSS, with host load 9.61→10.11.
+
+Commit `2701a1b5a` uses the rectangular blur's existing analytic
+coverage with partial tile transfers. The GPU still draws on the
+same tile grid with the same sample count and coordinates. The
+transfer size is the leaf's footprint inside that tile. The partial
+transfer handles the axis-aligned rectangular blur with either shape
+of cutout. `VOX_FULL_RECTANGULAR_SHADOW_TILES=1` selects the original
+whole-tile route for matched comparisons.
+
+The guarded leaf tests compared whole and partial transfers byte
+for byte using fractional positioning, single and multiple samples,
+a rectangular or rounded cutout, and transparent or mixed-alpha
+backdrops. They also checked row padding. Both default and private
+Metal transfers passed. A run that also disabled caching hit the
+suite's existing assertion expecting cache hits. The private Metal
+rerun used the enabled cache and passed. The final source-pinned
+geometry suite passed with default, original rectangular shadow,
+legacy whole-tile and private Metal modes, including existing
+compositor and shadow reference checks. The final compiler guard
+exited 0 at 5,646,876,672 B peak RSS. The four final 3 GiB runtime
+guards exited 0 with observed peak RSS of 63,029,248 B, 46,874,624 B,
+57,376,768 B and 61,964,288 B in that order.
+
+### Memory of the preceding published bundle
+
+Receipt `20261127-165922-641b598f` published single-unit C `-prod`
+executable SHA-256
+`d1e8a3336ac36db6cb306fa5de95a0d417098b54c68600e496ddd6c617594cf5`
+and UUID `C63875CE-CB7A-3923-95CD-E83B8021E92D`. Fresh launches
+repeated the 50 ms process-tree sampling, 22-second complete-content
+audit and final three seconds of a 12-second settle. They used a
+1024×768 document viewport at scale two, direct HTTPS, new private
+profiles and HTTP caches, and retained operating-system caches.
+Brave used a resized native window and CDP audit. Vox matched the
+seven large response hashes. Both used the same 133-image and
+normalized patch-text checks.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 31313 | 17:11:41 | 22.26 s | 301,321,792 B | 760,287,504 B | 55 | 7.59→7.88 | 0 |
+| Brave A | 32636 | 17:12:16 | 22.01 s | 330,457,104 B | 828,596,144 B | 55 | 7.88→8.56 | 0 |
+| Brave B | 33974 | 17:12:51 | 22.00 s | 325,591,176 B | 831,447,272 B | 54 | 8.56→9.02 | 0 |
+| Vox B | 35184 | 17:13:26 | 22.16 s | 512,823,160 B | 975,245,872 B | 57 | 9.02→10.00 | 0 |
+
+Driver and guard exited 0 at 1,231,159,296 B peak guard RSS. Vox
+settled lower in pair A and higher in pair B. In pair B Vox first
+fell to about 307 MB, climbed again around 15 seconds, and retained
+about 512 MB through the end of the run. The footprint at the end
+belonged to the Vox process. The two Vox audits had matching paint
+and selected-element geometry. The median across the two launches
+was 407,072,476 B for Vox and 328,024,140 B for Brave.
+
+Two separate mapping diagnostics on the same bundle settled at
+304,418,488 B and 303,304,256 B on PIDs 40332 and 41579, starting
+at 17:15:42 and 17:16:16 MSK. The browser and guard exited 0 at
+708,755,456 B peak guard RSS. All eight mapping commands exited 0.
+The 30-second mappings showed 85.3 and 87.0 MiB of dirty WebKit
+Malloc. These launches stayed near 304 MB. The cause of the
+second rise in the unprofiled run remains unresolved.
+
+An early trigger on PID 50189 recorded 754,208,248 B at 12.04 s
+during initial rendering. It sampled CSS filter completion scanning
+for opacity and then settled at 315,985,640 B. The mapping tool,
+stack sampler, browser, driver and guard exited 0 at 761,004,032 B
+peak guard RSS. A stricter trigger watched for more than 430 MB
+after at least one second below 375 MB. All four launches finished
+without triggering. PIDs 53138, 54762, 56239 and 57044 settled at
+301,698,672 B, 300,535,408 B, 306,024,096 B and 318,361,296 B.
+The four browsers, driver and guard exited 0 at 672,055,296 B
+peak guard RSS.
+
+### Native wheel input
+
+The native wheel runs used `tools/measure_precise_scroll.py` under
+the 3 GiB guard with `VOX_TEST_WINDOW=1`. They used 720 delta-16
+precise wheel events, nominal 60 Hz, reversal after event 360,
+and a 23-second settle measured from the matching title. The
+document viewport was 1024×768 at scale two with 112 CSS pixels of
+native chrome. All used automatic scripting, direct HTTPS, fresh
+private profiles and HTTP caches, and retained OS caches. The native
+audit at 22 seconds required the complete patch, initialized
+JavaScriptCore, 133 completed images and seven response hashes.
+
+The first two unprofiled launches used the preceding published
+bundle. Both audits passed, and the browsers, drivers and guards
+exited 0. Maximum positions were 12,098 and 12,031.5 CSS pixels
+and final positions were 2.5 and 0.5 CSS pixels.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| published-wheel-a | 60523 | 17:26:30 | 12.28 | 84.79 / 147.91 / 201.40 ms | 160/175 | 720 / 201 | 50.45 | 89.14 / 189.06 ms | 14.2530 s | 939,917,312 B | 8.12→8.90 | 0 |
+| published-wheel-b | 63089 | 17:27:15 | 12.79 | 79.46 / 123.63 / 216.28 ms | 167/179 | 720 / 202 | 51.39 | 85.18 / 181.15 ms | 13.9913 s | 907,608,064 B | 8.91→8.52 | 0 |
+
+### Published rectangular shadow transfers
+
+The managed build in `20261127-171031-dbf7b79a` compiled the change
+and passed the headless smoke. A reader held the bundle lease and the
+worker selected the newer queued revision. Receipt
+`20261127-172022-b744fe9e` then published the change in single-unit
+C `-prod` with SHA-256
+`f679658273de5f0cee5377b8d98b03974fca49323a27bc95923578b5d5f11d14`
+and UUID `5CBA4993-6C51-3AC5-B8DD-1B6B049A5254`.
+The AVIF library SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The adblock helper SHA-256 was
+`9a52066dc188c539e4ad62fd1eb64167bac82cd24bb58b514d9bfd4597f30799`.
+Build and smoke guards exited 0 at 7,664,893,952 B and 39,550,976 B
+observed peak RSS. The smoke checked script events and native wheel
+routing.
+
+The separate 240-input diagnostics enabled
+`VOX_RECTANGULAR_SHADOW_TILE_DIAGNOSTICS=1`. Default PID 67884
+logged 492 partial tile calls before input and 95 during input.
+The four-byte pixel area summed across those calls was
+720,393,984 B smaller before input and 131,048,448 B smaller during it.
+These counts measure the difference from full tile area for the
+recorded calls, including calls served by the leaf cache. The
+whole-tile control PID 68597 logged zero partial tile calls.
+The two launches completed 114 and 102 publications, passed the
+full audit and seven hashes, and exited 0 along with their drivers
+and guards. Observed peak guard RSS was 830,423,040 B and
+852,918,272 B, respectively.
+
+The unprofiled comparison alternated default and whole-tile launches
+on the same executable and used the 720-input protocol above.
+The endpoint was completed native frame installation after the
+outer view paint. Throughput uses the complete input window.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| default-a | 69335 | 17:31:35 | 13.36 | 76.52 / 120.41 / 183.93 ms | 168/186 | 720 / 209 | 51.63 | 69.86 / 182.08 ms | 13.9269 s | 951,369,728 B | 7.64→8.29 | 0 |
+| control-a | 70260 | 17:32:20 | 13.20 | 76.77 / 129.91 / 201.63 ms | 172/186 | 720 / 212 | 51.02 | 83.39 / 181.21 ms | 14.0913 s | 759,382,016 B | 8.42→8.64 | 0 |
+| control-b | 71385 | 17:33:05 | 9.89 | 100.10 / 171.01 / 285.58 ms | 136/146 | 720 / 167 | 48.70 | 113.49 / 0.29 ms | 14.7625 s | 930,152,448 B | 8.82→10.05 | 0 |
+| default-b | 73460 | 17:33:53 | 13.05 | 76.44 / 125.19 / 185.29 ms | 166/183 | 720 / 213 | 51.28 | 72.08 / 173.36 ms | 14.0212 s | 901,300,224 B | 10.04→11.56 | 0 |
+
+All four complete-content and response-hash audits passed. Browser,
+driver and guard exits were 0. The maximum offsets ranged from
+11,960.5 to 12,099 CSS pixels, and final offsets were 0–0.5.
+The default published 13.05–13.36 scroll-changing updates per second.
+The whole-tile modes published 9.89–13.20. Default p95 intervals were
+120.41 and 125.19 ms, with controls at 129.91 and 171.01 ms.
+Host load changed within the pairs, especially during the final
+two launches. The test observed shorter p95 intervals in both pairs.
+About nine in ten default intervals exceeded the 16.67 ms budget.
+
+The overflow-hidden box shadow, same-size SVG source change,
+inherited SVG style and SVG ID collision reference tests matched
+pixel for pixel on the published bundle. The comparison driver
+and its 3 GiB guard exited 0 at 166,690,816 B observed peak RSS.
+
+### Memory of the published shadow build
+
+The default production run repeated the same two-pair memory
+protocol and content audits with fresh browsers and profiles.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 75674 | 17:35:04 | 22.29 s | 306,089,560 B | 746,688,808 B | 57 | 11.36→10.64 | 0 |
+| Brave A | 76733 | 17:35:40 | 22.01 s | 332,586,928 B | 829,611,952 B | 57 | 10.64→9.33 | 0 |
+| Brave B | 77768 | 17:36:15 | failed | — | — | — | 9.33→8.49 | -9 |
+| Vox B | 78354 | 17:36:37 | failed | — | — | — | 8.49→7.84 | -9 |
+
+The first cohort failed its second pair. Brave reported a complete
+document with only five patch images at the audit. Vox's second
+launch returned an empty title at its audit. The driver killed
+both failed launches and exited 1 with the guard at
+1,150,484,480 B peak guard RSS. The first pair passed both full
+audits, and Vox settled 26,497,368 B below Brave in that pair.
+
+The repeat used the same build, endpoint and audit and kept all
+four attempts. All browsers, driver and guard exited 0 at
+1,198,735,360 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 79042 | 17:37:06 | 22.25 s | 299,929,200 B | 751,603,960 B | 57 | 8.17→8.13 | 0 |
+| Brave A | 79869 | 17:37:41 | 22.01 s | 307,306,512 B | 834,527,248 B | 57 | 8.13→8.43 | 0 |
+| Brave B | 80747 | 17:38:16 | 22.01 s | 355,901,384 B | 799,121,328 B | 57 | 8.43→8.30 | 0 |
+| Vox B | 81540 | 17:38:51 | 22.28 s | 321,507,000 B | 764,219,808 B | 57 | 8.30→8.48 | 0 |
+
+Vox used less settled memory than Brave in both complete pairs.
+Median settled footprint was 310,718,100 B for Vox and 331,603,948 B
+for Brave, a 6.3% difference. Observed peak medians were
+757,911,884 B and 816,824,288 B. The 512,823,160 B settled run on
+the preceding build remains unexplained.
