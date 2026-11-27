@@ -25,7 +25,9 @@ mut:
 fn disjunctive_subject_names(selector Selector) []SimplifiedSelectorForBucketing {
 	compounds := selector.compound_selectors()
 	if compounds.len == 0 { return []SimplifiedSelectorForBucketing{} }
-	for simple in compounds.last().simple_selectors {
+	simples := compounds.last().simple_selectors
+	for i in 0 .. simples.len {
+		simple := &simples[i]
 		if simple.type_ != .pseudo_class { continue }
 		pseudo := simple.pseudo_class()
 		if pseudo.type_ !in [.is_, .where] || pseudo.argument_selector_list.selectors.len < 2 { continue }
@@ -34,8 +36,9 @@ fn disjunctive_subject_names(selector Selector) []SimplifiedSelectorForBucketing
 			parts := branch.compound_selectors()
 			if parts.len == 0 { names.clear(); break }
 			mut found := false
-			for index := parts.last().simple_selectors.len - 1; index >= 0; index-- {
-				if name := subject_bucket_name(parts.last().simple_selectors[index]) {
+			subject := parts.last().simple_selectors
+			for index := subject.len - 1; index >= 0; index-- {
+				if name := subject_bucket_name(&subject[index]) {
 					if name !in names { names << name }
 					found = true
 					break

@@ -146,7 +146,8 @@ struct SimplifiedSelectorForBucketing {
 	name  string
 }
 
-fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector SimpleSelector) ?SimplifiedSelectorForBucketing {
+// The selector stays in its parsed compound during this read-only lookup.
+fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	if simple_selector.type_ != .pseudo_class {
 		return none
 	}
@@ -172,20 +173,7 @@ fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_sel
 		return subject_compound_bucket(compound_selector)
 	}
 
-	inner_simple_selector := compound_selector.simple_selectors[0]
-	if inner_simple_selector.type_ == .class || inner_simple_selector.type_ == .id {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.name().name
-		}
-	}
-	if inner_simple_selector.type_ == .tag_name {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.qualified_name().name.lowercase_name
-		}
-	}
-	return none
+	return subject_bucket_name(&compound_selector.simple_selectors[0])
 }
 
 fn (cache &RuleCache) selector_name_bucket_key(name string) string {
@@ -221,7 +209,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	// or ID turns up, and then preferred over the tag.
 	mut required_attribute := ''
 	for i := last_compound_selector.simple_selectors.len - 1; i >= 0; i-- {
-		simple_selector := last_compound_selector.simple_selectors[i]
+		simple_selector := &last_compound_selector.simple_selectors[i]
 		if simple_selector.type_ == .id {
 			style_scope_push_rule(mut cache.rules_by_id, cache.selector_name_bucket_key(simple_selector.name().name), matching_rule)
 			return
@@ -287,7 +275,8 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	} else if contains_root_pseudo_class {
 		cache.root_rules << matching_rule
 	} else {
-		for simple_selector in last_compound_selector.simple_selectors {
+		for i in 0 .. last_compound_selector.simple_selectors.len {
+			simple_selector := &last_compound_selector.simple_selectors[i]
 			if simple_selector.type_ == .attribute {
 				style_scope_push_rule(mut cache.rules_by_attribute_name, simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
 				return
