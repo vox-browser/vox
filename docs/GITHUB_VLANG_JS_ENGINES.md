@@ -105,3 +105,80 @@ The direct live page on the rebuilt browser reused three cache entries and
 rendered 34 rows. Its modules hit the same missing `reportError` API as the
 baseline, before commit links or the latest-commit section appeared. Site-wide
 speedup is unmeasured.
+
+## Rendering memory · 2026-11-27
+
+Measured the default macOS JavaScriptCore browser opening the repository in a
+fresh process with an empty profile and HTTP cache on every run. The host kept
+its OS caches. Each run rendered a 1024×768 document at 2× backing scale. The
+PNG was requested after 20 seconds. The capture audit verified JavaScriptCore
+initialization, document readiness, the repository listing, commit links, the
+latest-commit area and the README.
+
+The settled metric is the median of macOS physical footprint samples from
+seconds 15–18 after process launch. It sums the browser and its owned helper
+processes at each sample. The observed peak is the highest such sample through
+second 18. Sampling ran every 50 ms, so the observed peak can miss short spikes.
+Both measurements exclude out-of-tree system services and work done at PNG
+capture. The separate 3 GiB test guard samples process-tree RSS.
+
+The initial installed executable crashed twice in paint staging on the live
+page. Commit `ffd7722b5` bounded reusable staging cleanup to the current buffer.
+The measurement control contained that fix and finished every load. The first
+allocation pass (`b5bc80bb6`) removed copies from Fetch, module decoding, DOM
+bridge replies, SVG path replay and public-suffix lookup. The policy and HTTP
+follow-up (`8e3104917`, `1eddb9460`) reclaimed temporary allocations for
+allowed CSP and adblock response checks and removed lowercase copies from HTTP
+header matching. The production smoke check rejected the intermediate policy
+build. The correction resolves the
+document's policy owner in the caller's arena before entering scratch storage.
+
+| Production receipt | Role | Executable SHA-256 |
+|---|---|---|
+| `20261127-032632-ffb8b67a` | Control with paint fix | `a46eff37f9b9d9173fe05485117619f56d9a53268585bfdaa269d89946d547b9` |
+| `20261127-033224-cae00696` | First allocation pass | `2dbf88c15ead1d9d6b28dec7dd9efab30490e0f22b162c75da5e66eca25d5641` |
+| `20261127-040100-adb89feb` | Policy and HTTP follow-up | `feed0b5652ee1ea1d5e330a51a8a182e1430368eb2218520f0b3d448c716797d` |
+
+These builds used V `-prod` and one C unit. The shared working tree also
+contained concurrent changes, including stylesheet media-query reuse
+(`99a3762a7`) in the final build. The results compare complete builds. The
+executable, native libraries and replay inputs were hashed throughout each
+cohort. Cohorts ran sequentially on a shared 18-core Mac running macOS 27.2,
+with 1-minute load averages from 9.8 to 26.7. Live responses changed during
+testing. The replay used the original HTTPS
+origin and a sealed 164-resource archive with manifest SHA-256
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+
+| Workload | Build | Launches | Median settled footprint (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|---:|
+| Live | Control | 3 | 949,586,920 | 1,448,349,248 |
+| Live | First pass | 3 | 769,821,480 | 1,263,930,896 |
+| Live | Final | 3 | 730,418,008 | 1,131,892,264 |
+| Frozen | Control | 2 | 952,617,924 | 1,455,615,672 |
+| Frozen | First pass | 2 | 809,306,980 | 1,303,367,232 |
+| Frozen | Final | 2 | 728,566,604 | 1,162,956,304 |
+
+The final build reduced the live settled footprint by 23.1% and the observed
+peak by 21.8%. The highest final settled footprint (747,424,552 bytes) was
+20.1% below the lowest live control (935,103,440 bytes). The median settled RSS
+fell by 19.0% (1,063,190,528 to 861,126,656 bytes). The final frozen replay
+reduced settled footprint by 23.5% and the observed peak by 20.1%.
+
+The first pass reduced the live settled footprint by 18.9% and the observed
+peak by 12.7%. Its frozen reductions were 15.0% and 10.5%. All six frozen
+captures produced identical 1024×768 PNGs (SHA-256
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`) and identical
+audits for the file list, 56 commit links, 39 images and the README. All nine
+live runs rendered 34 rows, 53 commit links, 39 images and the README. Live
+captures showed changes to the pull-request count and latest-commit details.
+
+The Fetch byte-handover, public-suffix lookup, HTTP header, CSP reporting and
+adblock response tests passed in the C backend. The adblock test also passed
+with its temporary arena poisoned on release. All three bundles passed seven
+pixel-exact SVG mutation checks and a fixture covering BOM-prefixed fetched
+modules, child traversal, mutation delivery and SVG path replacement. The last
+build also passed the inline CSP allowance, enforcement and report-only
+fixtures with temporary storage poisoned on release. The final build, smoke
+check, browser trials and measurement guards all exited zero. Large focused
+HTML and layout unit compilations hit the 12 GiB build guard. The packaged
+fixtures exercised those rendering paths.
