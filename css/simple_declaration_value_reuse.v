@@ -33,7 +33,7 @@ fn simple_declaration_spelling(text string) bool {
 }
 
 fn parse_simple_source_declaration(params ParsingParams, source DeferredPropertySource) ?&dom.StyleValue {
-	if disable_simple_declaration_value_reuse || !css_parsed_value_cache_enabled
+	if disable_simple_declaration_value_reuse || !parsed_value_cache_available()
 		|| params.document == unsafe { nil } || params.document.in_quirks_mode()
 		|| params.mode != .normal || params.is_ua_style_sheet != .no
 		|| params.value_context.len != 0 || params.declared_namespaces.len != 0

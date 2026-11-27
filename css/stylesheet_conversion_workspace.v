@@ -216,7 +216,7 @@ fn deferred_property_sources(declarations []Declaration) []DeferredPropertySourc
 
 fn (mut parser RuleSelectorParser) convert_source_declarations(sources []DeferredPropertySource) &CSSStyleProperties {
 	mut parsed_values := []&dom.StyleValue{}
-	if !disable_simple_declaration_value_reuse && css_parsed_value_cache_enabled {
+	if !disable_simple_declaration_value_reuse && parsed_value_cache_available() {
 		parsed_values = []&dom.StyleValue{len: sources.len, init: unsafe { nil }}
 		params := parser.parsing_params()
 		for index, source in sources {

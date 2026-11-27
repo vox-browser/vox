@@ -15762,35 +15762,78 @@ fn (mut parser Parser) parse_conic_gradient_function(function_name string, mut t
 __global (
 	css_parsed_value_cache         = map[int]map[string]StyleValue{}
 	css_parsed_value_cache_enabled bool
+	css_parsed_value_cache_storage &platform.Arena = unsafe { nil }
 )
 
 fn begin_parsed_value_cache() {
-	// map.clear() leaves values in its scanned backing storage. Detach the
-	// previous traversal's parsed values, including any retained image owners.
-	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+		if css_parsed_value_cache_enabled { end_parsed_value_cache() }
+		if css_parsed_value_cache_storage == unsafe { nil } {
+			persistent := platform.enter_persistent()
+			css_parsed_value_cache_storage = platform.new_arena('CSS parsed value lookup')
+			platform.leave_persistent(persistent)
+		}
+		mut storage := css_parsed_value_cache_storage
+		entry := storage.enter()
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+		storage.leave(entry)
+	} $else {
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+	}
 	css_parsed_value_cache_enabled = true
 }
 
 fn end_parsed_value_cache() {
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+	}
+	was_enabled := css_parsed_value_cache_enabled
 	css_parsed_value_cache_enabled = false
+	// map.clear() leaves values in its scanned backing storage. Detach the
+	// previous traversal's parsed values, including any retained image owners.
 	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if was_enabled && css_parsed_value_cache_storage != unsafe { nil } {
+			mut storage := css_parsed_value_cache_storage
+			storage.reset()
+		}
+	}
+}
+
+fn parsed_value_cache_available() bool {
+	$if prealloc {
+		return platform.arena_thread_is_current() && css_parsed_value_cache_enabled
+	}
+	return css_parsed_value_cache_enabled
 }
 
 pub fn parse_css_value_logic(property_id PropertyID, text string) ?StyleValue {
-	if css_parsed_value_cache_enabled {
+	if parsed_value_cache_available() {
 		key := int(property_id)
 		if cached := css_parsed_value_cache[key][text] {
 			return cached
 		}
-		// The process-wide cache keeps the parsed value and its text.
+		// Returned parsed values can become part of a live style. Only the
+		// traversal's lookup tables and keys belong to the resettable storage.
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		owned_text := text.clone()
-		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_text)?
+		owned_input := $if prealloc { text } $else { text.clone() }
+		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_input)?
+		mut lookup := platform.ArenaEntry{}
+		$if prealloc {
+			// Parsing may service a nested style update through a checkpoint.
+			// An ended cache must stay empty after the outer parse resumes.
+			if !parsed_value_cache_available() { return value }
+			lookup = css_parsed_value_cache_storage.enter()
+		}
 		if key !in css_parsed_value_cache {
 			css_parsed_value_cache[key] = map[string]StyleValue{}
 		}
-		css_parsed_value_cache[key][owned_text] = value
+		css_parsed_value_cache[key][text] = value
+		$if prealloc {
+			css_parsed_value_cache_storage.leave(lookup)
+		}
 		return value
 	}
 	return parse_css_value_in_workspace(ParsingParams{}, property_id, text)
