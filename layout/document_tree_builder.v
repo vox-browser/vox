@@ -1145,6 +1145,7 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	report_clean_subtree_reuse()
 	state.committed_pass_ = pass
 	state.replaced_sizes_ = replaced_sizes
+	state.retain_reused_block_snapshot_storage()
 	root_placeholder := commit_dom_layout_attachment(root, state, prepared_attachment)
 	mutable_document.set_layout_viewport(&dom.LayoutViewport{
 		root_node: root_placeholder

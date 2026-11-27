@@ -60,6 +60,50 @@ fn (mut state LayoutState) copy_relayout_records(previous &LayoutState, include_
 	}
 }
 
+fn (mut state LayoutState) block_snapshot_storage(document_owner &platform.RetainedArena) &platform.RetainedArena {
+	if document_owner == unsafe { nil } || state.used_values_store.layout_pass_arena == unsafe { nil } {
+		return unsafe { nil }
+	}
+	if state.block_snapshot_storage_ == unsafe { nil } {
+		state.block_snapshot_storage_ = platform.new_retained_arena('retained block snapshots')
+	}
+	return state.block_snapshot_storage_
+}
+
+// A published pass owns a lease on each generation of snapshots it still
+// uses. Its predecessor stays live until after the new pass is published.
+fn (mut state LayoutState) retain_reused_block_snapshot_storage() {
+	if state.used_values_store.layout_pass_arena == unsafe { nil } || state.block_layouts_.len == 0 {
+		return
+	}
+	mut allocations := state.enter_relayout_record_allocations()
+	defer { allocations.finish() }
+	for _, snapshot in state.block_layouts_ {
+		mut storage := snapshot.snapshot_storage
+		if storage == unsafe { nil } || voidptr(storage) == voidptr(state.block_snapshot_storage_)
+			|| state.block_snapshot_dependencies_.any(voidptr(it) == voidptr(storage)) {
+			continue
+		}
+		storage.retain()
+		state.block_snapshot_dependencies_ << storage
+	}
+}
+
+fn (mut state LayoutState) release_block_snapshot_storage() {
+	state.block_layouts_ = map[u64]&RetainedBlockLayout{}
+	state.previous_block_layouts_ = map[u64]&RetainedBlockLayout{}
+	state.block_paint_owners_ = map[u64]&RetainedBlockLayout{}
+	mut storage := state.block_snapshot_storage_
+	state.block_snapshot_storage_ = unsafe { nil }
+	if storage != unsafe { nil } {
+		storage.release()
+	}
+	for mut dependency in state.block_snapshot_dependencies_ {
+		dependency.release()
+	}
+	state.block_snapshot_dependencies_ = []&platform.RetainedArena{}
+}
+
 fn (mut state LayoutState) retire_native_layout_pass_storage(document &dom.Document) {
 	if state.used_values_store.layout_pass_arena == unsafe { nil } { return }
 	mut storage := document.native_storage()
@@ -104,6 +148,7 @@ fn (mut state LayoutState) release_native_layout_pass_storage() {
 	state.relayout_records_ = map[u32]RelayoutRecord{}
 	state.first_relayout_records_ = map[u32]RelayoutRecord{}
 	state.text_control_layouts_ = map[u32]TextControlInnerLayout{}
+	state.release_block_snapshot_storage()
 	state.height_dependency_storage_ = unsafe { nil }
 	state.used_values_store.pages = []&UsedValuesPage{}
 	state.used_values_store.retained_arena = unsafe { nil }

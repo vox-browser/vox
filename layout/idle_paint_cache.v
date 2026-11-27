@@ -71,6 +71,11 @@ fn trim_spare_paint_pages(result &DocumentLayoutResult) {
 			if result.state != unsafe { nil } {
 				pass := result.state.used_values_store.layout_pass_arena
 				if pass != unsafe { nil } { pass.trim_unused_pages() }
+				snapshots := result.state.block_snapshot_storage_
+				if snapshots != unsafe { nil } { snapshots.arena.trim_unused_pages() }
+				for storage in result.state.block_snapshot_dependencies_ {
+					storage.arena.trim_unused_pages()
+				}
 			}
 		}
 	}
@@ -119,8 +124,7 @@ fn release_idle_display_list_caches(display_list &dom.DisplayList, mut visited m
 	// UsedValues and the published paint tree own their committed geometry.
 	// These snapshots only accelerate a later layout or tree projection.
 	mut state := unsafe { &LayoutState(result.state) }
-	state.block_layouts_ = map[u64]&RetainedBlockLayout{}
-	state.block_paint_owners_ = map[u64]&RetainedBlockLayout{}
+	state.release_block_snapshot_storage()
 	state.inline_layouts_ = map[u64]&RetainedInlineLayout{}
 	result.root.for_each_in_inclusive_subtree(release_idle_node_projection)
 	mut styles := []&css.ComputedProperties{}

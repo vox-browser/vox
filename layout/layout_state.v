@@ -1436,6 +1436,8 @@ mut:
 	measurement_chunk_pool_ &MeasurementUsedValuesChunkPool = unsafe { nil }
 	block_layouts_ map[u64]&RetainedBlockLayout
 	previous_block_layouts_ map[u64]&RetainedBlockLayout
+	block_snapshot_storage_ &platform.RetainedArena = unsafe { nil }
+	block_snapshot_dependencies_ []&platform.RetainedArena
 	block_layout_rejections_ map[u64]bool
 	block_layout_backoff_ &RetainedBlockBackoffTable = unsafe { nil }
 	// The committed state of the previous document pass, while this pass runs
