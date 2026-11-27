@@ -86,3 +86,49 @@ fn test_document_selector_memo_separates_documents_namespaces_and_validation_pol
 	document.finalize()
 	document.release_native_storage()
 }
+
+fn test_idle_selector_memo_retirement_keeps_published_rules_and_allows_new_parses() {
+	$if !prealloc { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	defer {
+		owner.finish()
+		document.finalize()
+		document.release_native_storage()
+	}
+	params := ParsingParams{ document: document }
+	text := '.card:is(.a,.b):has(> .flag)'
+	first := parse_css_stylesheet(params, '${text}{color:red}', none, none)
+	first_rule := first.css_rules().rules[0]
+	first_selector := first_rule.selectors.selectors[0]
+	serialized := first_rule.selector_text()
+	mut parser := RuleSelectorParser{ document: document }
+	for index in 0 .. 512 {
+		assert parser.parse_memoized_rule_selector('.memo-${index}', .standalone) != none
+	}
+	arena := document.rule_selector_memo_arena_
+	if !retain_document_selector_memo {
+		assert arena.contains(document.rule_selector_memo_handle_)
+		assert arena.usage().used > 16384
+		assert !arena.contains(voidptr(first_selector.data_))
+	}
+	release_unused_document_rule_selector_memo(document)
+	release_unused_document_rule_selector_memo(document)
+	if !retain_document_selector_memo {
+		assert document.rule_selector_memo_handle_ == unsafe { nil }
+		assert document.rule_selector_memo_arena_ == unsafe { nil }
+		assert arena.usage().used == 0
+	}
+	assert first_rule.selector_text() == serialized
+	assert first_rule.style()?.get_property_value('color') == 'red'
+	second := parse_css_stylesheet(params, '${text}{color:blue}', none, none)
+	second_rule := second.css_rules().rules[0]
+	second_selector := second_rule.selectors.selectors[0]
+	assert second_rule.selector_text() == first_rule.selector_text()
+	assert second_rule.style()?.get_property_value('color') == 'blue'
+	assert document.native_storage().arena.contains(voidptr(second_selector.data_))
+	assert (voidptr(first_selector.data_) == voidptr(second_selector.data_)) == retain_document_selector_memo
+	third := parse_css_stylesheet(params, '${text}{width:20px}', none, none)
+	assert voidptr(third.css_rules().rules[0].selectors.selectors[0].data_) == voidptr(second_selector.data_)
+}
