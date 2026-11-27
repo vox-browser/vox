@@ -14,7 +14,7 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!.utf16
 	global := flags.data.contains(u16(`g`))
 	unicode := flags.data.contains(u16(`u`)) || flags.data.contains(u16(`v`))
-	if global { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)! }
+	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
 	mut results := []RegExpReplaceResult{}
 	for {
 		vm.consume_execution_budget()!
@@ -24,9 +24,9 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 		if !global { break }
 		matched := result.match_text(mut vm)!
 		if matched.is_empty() {
-			index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if unicode && index < u64(text.utf16.len()) { index + u64(string_code_point_at(text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			object.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	// All coercions, exec lookups and lastIndex effects have completed. With

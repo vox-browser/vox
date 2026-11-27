@@ -194,7 +194,6 @@ pub mut:
 	intl_date_time_format ?&IntlDateTimeFormat
 	intl_locale          ?&IntlLocaleObject
 	bound_function       ?&BoundFunction
-	regexp_object ?&RegExpObject
 	regexp_string_iterator ?&RegExpStringIterator
 	keyed_collection     ?&KeyedCollection
 	keyed_iterator       ?&KeyedCollectionIterator
@@ -273,6 +272,9 @@ pub mut:
 mut:
 	property_lookup_hints ?&PropertyLookupHints
 	indexed_properties ?&IndexedProperties
+	// A RegExp needs only its typed payload. Keep the other rare slots shared
+	// until it acquires another kind of internal state.
+	regexp_data &RegExpObject = unsafe { nil }
 }
 
 // 10.1.12 OrdinaryObjectCreate ( proto [ , additionalInternalSlotsList ] ), https://tc39.es/ecma262/#sec-ordinaryobjectcreate

@@ -54,7 +54,7 @@ fn (mut clone HistoryClone) project(mut vm libjs.VM, value libjs.Value, depth in
 	if depth >= 128 { return error('DataCloneError: History state nesting limit exceeded') }
 	if clone.host.history_platform_object(object) || object.callable != none || object.constructor != none
 		|| object.host_properties != none || object.is_arguments_object
-		|| object.slots.regexp_object != none || object.slots.regexp_string_iterator != none || object.slots.keyed_collection != none || object.slots.keyed_iterator != none
+		|| object.regexp_object() != none || object.slots.regexp_string_iterator != none || object.slots.keyed_collection != none || object.slots.keyed_iterator != none
 		|| object.slots.intl_collator != none || object.slots.intl_relative_time_format != none || object.slots.intl_number_format != none || object.slots.intl_list_format != none || object.slots.intl_date_time_format != none || object.slots.intl_locale != none || object.proxy_object != none || object.slots.weak_map != none || object.slots.weak_set != none || object.slots.weak_ref != none || object.slots.boolean_object != none
 		|| object.slots.date_object != none || object.slots.number_object != none || object.slots.bigint_object != none
 		|| object.slots.symbol_object != none || object.string_object != none || object.slots.string_iterator != none

@@ -36,9 +36,9 @@ fn regexp_symbol_match_all(mut vm VM) !Value {
 	constructor := species_constructor(mut vm, object, vm.realm().regexp_constructor or { panic('Missing RegExp constructor') })!
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!
 	matcher := construct(mut vm, Value.from_object(constructor), [Value.from_object(object), Value.from_string(flags)], none)!
-	last_index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+	last_index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 	mut writable := matcher
-	writable.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(last_index)), .yes)!
+	writable.set(mut vm, regexp_last_index_key, Value.from_f64(f64(last_index)), .yes)!
 	mut iterator := Object.create(vm.realm(), vm.realm().regexp_string_iterator_prototype)
 	iterator.mut_slots().regexp_string_iterator = &RegExpStringIterator{
 		regexp: matcher
@@ -72,9 +72,9 @@ fn regexp_string_iterator_step(mut vm VM) !IteratorStepValue {
 		matched := match_.as_object().get(mut vm, PropertyName.from_number(0))!.to_primitive_string(mut vm)!
 		if matched.is_empty() {
 			mut regexp := iterator.regexp
-			index := regexp.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := regexp.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if iterator.unicode && index < u64(iterator.text.utf16.len()) { index + u64(string_code_point_at(iterator.text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			regexp.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			regexp.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	return IteratorStepValue{value: match_}

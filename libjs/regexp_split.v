@@ -43,13 +43,13 @@ fn regexp_symbol_split(mut vm VM) !Value {
 	mut next := u64(0)
 	for next < size {
 		vm.consume_execution_budget()!
-		splitter.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+		splitter.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		result := regexp_exec(mut vm, splitter, text)!
 		if result.is_null() {
 			next = regexp_split_advance(text.utf16, next, unicode)
 			continue
 		}
-		index := splitter.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+		index := splitter.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 		end := if index < size { index } else { size }
 		if end == previous {
 			next = regexp_split_advance(text.utf16, next, unicode)

@@ -60,7 +60,7 @@ fn test_constructors_reserve_their_instances_property_storage() {
 
 fn assert_empty_slots_unchanged() {
 	empty := empty_object_slots
-	assert empty.private_elements.len == 0 && empty.error_data == none && empty.regexp_object == none
+	assert empty.private_elements.len == 0 && empty.error_data == none
 	assert empty.keyed_collection == none && empty.keyed_iterator == none && empty.weak_map == none
 	assert empty.weak_set == none && empty.weak_ref == none && empty.date_object == none
 	assert empty.boolean_object == none && empty.number_object == none && empty.bigint_object == none

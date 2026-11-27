@@ -12,6 +12,13 @@ mut:
 	engine &RegexEngine
 }
 
+const regexp_last_index_key = PropertyName.from_str('lastIndex')
+
+pub fn (object &Object) regexp_object() ?&RegExpObject {
+	if object.regexp_data == unsafe { nil } { return none }
+	return object.regexp_data
+}
+
 fn regexp_pattern_points(pattern Utf16String) []rune {
 	mut points := []rune{}
 	for index := 0; index < pattern.len(); {
@@ -53,8 +60,9 @@ fn create_regexp_object(mut vm VM, pattern Utf16String, text Utf16String) !&Obje
 fn create_regexp_object_with_engine(mut vm VM, pattern Utf16String, text Utf16String, engine &RegexEngine) &Object {
 	mut object := Object.create(vm.realm(), vm.realm().regexp_prototype)
 	object.class_name = 'RegExp'
-	object.mut_slots().regexp_object = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
-	object.define_direct_property(PropertyName.from_str('lastIndex'), Value.from_i32(0), attribute_writable)
+	object.regexp_data = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
+	object.reserve_properties(1)
+	object.define_direct_property(regexp_last_index_key, Value.from_i32(0), attribute_writable)
 	return object
 }
 
@@ -148,7 +156,7 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 
 fn regexp_receiver(mut vm VM) !&RegExpObject {
 	if vm.this_value().is_object() {
-		if regex := vm.this_value().as_object().slots.regexp_object { return regex }
+		if regex := vm.this_value().as_object().regexp_object() { return regex }
 	}
 	return vm.throw_error(.type_error, 'RegExp method called on incompatible receiver')
 }
@@ -166,7 +174,7 @@ fn regexp_exec(mut vm VM, object &Object, text &PrimitiveString) !Value {
 		if !result.is_object() && !result.is_null() { return vm.throw_error(.type_error, 'RegExp exec must return an object or null') }
 		return result
 	}
-	mut regex := object.slots.regexp_object or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
+	mut regex := object.regexp_object() or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
 	return regex.builtin_exec(mut vm, text)
 }
 
@@ -174,13 +182,12 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 	return regex.builtin_exec_result(mut vm, text, true)
 }
 
-fn (mut regex RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString, materialize_result bool) ![]i32 {
+fn (regex &RegExpObject) match_into_slots(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
 	vm.consume_execution_budget()!
 	mut object := regex.object
-	mut start := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+	mut start := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 	stateful := regex.flags.has(.global) || regex.flags.has(.sticky)
 	if !stateful { start = 0 }
-	mut slots := []i32{len: if materialize_result { int(regex.engine.program.capture_count + 1) * 2 } else { 2 }, init: -1}
 	mut matched := false
 	if start <= u64(text.utf16.len()) {
 		// Execution is synchronous and the engine only reads the immutable
@@ -190,17 +197,26 @@ fn (mut regex RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString,
 		matched = status == .match
 	}
 	if !matched {
-		if stateful { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)! }
-		return []i32{}
+		if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
+		return false
 	}
-	if stateful { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(slots[1]), .yes)! }
+	if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(slots[1]), .yes)! }
+	return true
+}
+
+fn (regex &RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString) ![]i32 {
+	mut slots := []i32{len: int(regex.engine.program.capture_count + 1) * 2, init: -1}
+	if !regex.match_into_slots(mut vm, text, mut slots)! { return []i32{} }
 	return slots
 }
 
 fn (mut regex RegExpObject) builtin_exec_result(mut vm VM, text &PrimitiveString, materialize_result bool) !Value {
-	slots := regex.builtin_exec_slots(mut vm, text, materialize_result)!
+	if !materialize_result {
+		mut bounds := [i32(-1), -1]
+		return if regex.match_into_slots(mut vm, text, mut bounds)! { Value.from_object(regex.object) } else { js_null() }
+	}
+	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return js_null() }
-	if !materialize_result { return Value.from_object(regex.object) }
 	mut values := []Value{}
 	for index := 0; index < slots.len; index += 2 {
 		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.data[int(slots[index])..int(slots[index + 1])]))) }
@@ -249,7 +265,7 @@ fn regexp_symbol_match(mut vm VM) !Value {
 	text := vm.argument(0).to_primitive_string(mut vm)!
 	if !object.get(mut vm, PropertyName.from_str('global'))!.to_boolean() { return regexp_exec(mut vm, object, text) }
 	unicode := object.get(mut vm, PropertyName.from_str('unicode'))!.to_boolean() || object.get(mut vm, PropertyName.from_str('unicodeSets'))!.to_boolean()
-	object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)!
+	object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)!
 	mut matches := []Value{}
 	for {
 		vm.consume_execution_budget()!
@@ -258,9 +274,9 @@ fn regexp_symbol_match(mut vm VM) !Value {
 		value := result.as_object().get(mut vm, PropertyName.from_number(0))!.to_primitive_string(mut vm)!
 		matches << Value.from_string(value)
 		if value.is_empty() {
-			index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if unicode && index < u64(text.utf16.len()) { index + u64(string_code_point_at(text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			object.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	if matches.len == 0 { return js_null() }
