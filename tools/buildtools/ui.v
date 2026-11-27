@@ -188,6 +188,18 @@ fn patch_sokol_metal_host_transfers(text string, helper string) !string {
 	patched = replace_once(patched, release, '    vox_gg_metal_finish_frames();\n' + release)!
 	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);')!
 	patched = replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)!
+	pass_start := patched.index('_SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass) {') or {
+		return error('Missing Sokol Metal render pass')
+	}
+	begin := patched.index_after('    if (nil == _sg.mtl.cmd_buffer) {', pass_start) or {
+		return error('Missing Sokol Metal frame command allocation')
+	}
+	end := patched.index_after('\n\n    // if this is first pass in frame, get uniform buffer base pointer', begin) or {
+		return error('Missing Sokol Metal frame command allocation end')
+	}
+	patched = patched[..begin] + '    if (!vox_gg_metal_begin_frame_commands()) {\n        _sg.cur_pass.valid = false;\n        return;\n    }' + patched[end..]
+	shutdown := '    // wait for the last frame to finish\n'
+	patched = replace_once(patched, shutdown, '    vox_gg_metal_submit_compute_only_frame();\n' + shutdown)!
 	return patch_sokol_metal_uniforms(patched)
 }
 

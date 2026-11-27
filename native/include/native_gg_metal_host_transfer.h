@@ -1,4 +1,43 @@
 // Included in Sokol's Metal backend before image creation and frame submission.
+static bool vox_gg_metal_begin_frame_commands(void) {
+    if (_sg.mtl.cmd_buffer) return true;
+    dispatch_semaphore_wait(_sg.mtl.sem, DISPATCH_TIME_FOREVER);
+    _sg.mtl.cmd_buffer = _sg.desc.mtl_use_command_buffer_with_retained_references
+        ? [_sg.mtl.cmd_queue commandBuffer] : [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
+    if (!_sg.mtl.cmd_buffer) {
+        dispatch_semaphore_signal(_sg.mtl.sem);
+        return false;
+    }
+    [_sg.mtl.cmd_buffer enqueue];
+    [_sg.mtl.cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        (void)completed;
+        dispatch_semaphore_signal(_sg.mtl.sem);
+    }];
+    return true;
+}
+
+// An aborted paint can leave a compute-only frame. Submit it before destroying
+// its backend or returning the frame slot after an encoder allocation fails.
+static void vox_gg_metal_submit_compute_only_frame(void) {
+    if (!_sg.mtl.cmd_buffer) return;
+    [_sg.mtl.cmd_buffer commit];
+    _sg.mtl.cmd_buffer = nil;
+}
+
+SOKOL_API_IMPL void* vox_gg_metal_begin_compute_prepass(const void* device, void** command_buffer) {
+    if (!_sg.mtl.valid || !_sg.mtl.cmd_queue || _sg.mtl.cmd_encoder
+        || (__bridge const void*)_sg.mtl.device != device) return NULL;
+    bool started = nil == _sg.mtl.cmd_buffer;
+    if (!vox_gg_metal_begin_frame_commands()) return NULL;
+    id<MTLComputeCommandEncoder> encoder = [_sg.mtl.cmd_buffer computeCommandEncoder];
+    if (!encoder) {
+        if (started) vox_gg_metal_submit_compute_only_frame();
+        return NULL;
+    }
+    *command_buffer = (__bridge void*)_sg.mtl.cmd_buffer;
+    return (__bridge void*)encoder;
+}
+
 static NSUInteger vox_gg_metal_initial_uniform_capacity(NSUInteger limit) {
 #if TARGET_OS_OSX && defined(__arm64__)
     const NSUInteger initial = 256u * 1024u;

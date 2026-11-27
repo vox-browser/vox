@@ -1,6 +1,7 @@
 // vtest build: macos
 module ggshape
 
+import os
 import stbi
 
 #include "@VMODROOT/native/include/native_rect_shadow_clip.h"
@@ -111,6 +112,49 @@ fn test_rectangular_shadow_coverage_modulates_all_premultiplied_channels() {
 		assert pixels[edge + 2] == pixels[edge + 3]
 		assert pixels[0..4] == [u8(0), 0, 0, 0]
 	}
+}
+
+fn test_rectangular_shadow_prepasses_preserve_group_pixels() {
+	previous := os.getenv_opt('VOX_GG_WAIT_FOR_RECT_BLUR')
+	defer {
+		if value := previous {
+			os.setenv('VOX_GG_WAIT_FOR_RECT_BLUR', value, true)
+		} else {
+			os.unsetenv('VOX_GG_WAIT_FOR_RECT_BLUR')
+		}
+	}
+	width, height := 96, 72
+	shadows := [
+		C.VoxGraphiteShape{
+			matrix:          [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+			rect:            [f32(12), 12, 56, 36, 0, 0, 0, 0, 0, 0, 0, 0]!
+			fill:            10
+			thickness:       10
+			anti_alias:      1
+			has_float_color: 1
+			float_color:     [f32(1), .5, .25, .7]!
+		},
+		C.VoxGraphiteShape{
+			matrix:          [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+			rect:            [f32(31), 24, 42, 20, 0, 0, 0, 0, 0, 0, 0, 0]!
+			fill:            10
+			thickness:       16
+			anti_alias:      1
+			force_msaa:      1
+			has_float_color: 1
+			float_color:     [f32(.12), .7, .2, .8]!
+		},
+	]
+	mut reference := []u8{len: width * height * 4, init: 255}
+	mut joined := reference.clone()
+	os.setenv('VOX_GG_WAIT_FOR_RECT_BLUR', '1', true)
+	assert draw_shapes(reference.data, i32(width), i32(height), i32(width * 4), 1,
+		shadows.data, i32(shadows.len)) == 1
+	os.unsetenv('VOX_GG_WAIT_FOR_RECT_BLUR')
+	assert draw_shapes(joined.data, i32(width), i32(height), i32(width * 4), 1,
+		shadows.data, i32(shadows.len)) == 1
+	assert joined == reference
+	assert joined.any(it < 255)
 }
 
 fn test_rectangular_shadow_interior_clip_requires_integral_unrounded_cutout_edges() {

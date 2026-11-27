@@ -58,6 +58,15 @@ def patch_host_transfers(source, helper):
         if source.count(old) != 1:
             raise RuntimeError('Unsupported Sokol Metal host transfer: ' + old)
         source = source.replace(old, new, 1)
+    pass_start = source.index('_SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass) {')
+    begin = source.index('    if (nil == _sg.mtl.cmd_buffer) {', pass_start)
+    end = source.index('\n\n    // if this is first pass in frame, get uniform buffer base pointer', begin)
+    source = (source[:begin] + '    if (!vox_gg_metal_begin_frame_commands()) {\n'
+              '        _sg.cur_pass.valid = false;\n        return;\n    }' + source[end:])
+    shutdown = '    // wait for the last frame to finish\n'
+    if source.count(shutdown) != 1:
+        raise RuntimeError('Unsupported Sokol Metal shutdown')
+    source = source.replace(shutdown, '    vox_gg_metal_submit_compute_only_frame();\n' + shutdown, 1)
     return patch_uniform_storage(source)
 
 
