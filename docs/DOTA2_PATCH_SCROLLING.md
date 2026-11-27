@@ -10726,3 +10726,231 @@ unprofiled launches above varied in both directions. The
 mapping and wheel observations support retaining the packed
 representation, while the goal of lower page RAM than Brave
 remains open.
+
+## Direct cache row copies and reload retention
+
+`2d8da6a14` moves padded-row copies into the native leaf raster
+cache. A miss leaves the caller's buffer untouched without
+allocating a packed image in the V arena. A hit writes only
+pixel bytes, and stores use the existing bounded compression
+workspace. `VOX_RETAIN_PADDED_LEAF_PACKING=1` selects the old
+staging path on the same executable.
+
+The focused `ggshape/leaf_region_darwin_test.v` checks ran in
+the C preallocation build with the default, legacy staging
+and raw cache settings. They covered exact decoded pixels,
+untouched padding and miss buffers, and reuse between tight
+and padded rows. The 128 fetch-and-store cycles allocated
+less than 4,096 B in the direct-row arena and at least
+1,520,640 B with legacy staging. Compiler, tests and guards
+exited 0. Peak guard RSS was 731,217,920 B for compilation
+and 28,868,608 B, 360,448 B and 1,130,496 B for the three
+test executions.
+
+The shared single-unit C `-prod` build containing the change
+was published as receipt `20261127-094600-2b4f9204`, Mach-O
+UUID `32149C5C-E877-3EFD-AAAF-09DFA26A0080`, executable SHA-256
+`3c2c228509b4b04d1ee55766ed434b4c41c2faa372b9858b4d5ca463532ed71f`.
+The wheel runs pinned `libVoxAVIF.dylib` at SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `VoxAdblockWorker` at
+`9a52066dc188c539e4ad62fd1eb64167bac82cd24bb58b514d9bfd4597f30799`.
+The first build attempt ran out of space staging compressed
+compiler input. The managed retry completed with exit 0.
+
+### Main-thread stalls on the previous build
+
+The previous receipt `20261127-091906-4d3af7af` ran a separate
+12 ms stall diagnostic with 240 native wheel inputs and reversal
+after 120. It verified the patch audit, moved the document and
+recorded 720 stack samples across 61 slow frames with zero
+dropped samples or thread snapshot failures. Metal transfer
+or wait functions appeared in 292 samples across 57 frames.
+Shadow or blur functions appeared in 291 samples across 56
+frames. The categories overlap. One first-frame sample was in
+the native JPEG upload or decode path. Leaf cache functions
+were absent from these sampled stacks. PID 45384, the driver
+and the guard exited 0 at 1,022,427,136 B peak guard RSS.
+
+### Memory across reloads of the same page
+
+Both diagnostics loaded the live page in a fresh private
+profile and cache, then called `location.reload()` twice in
+the same process. Each phase verified a newly initialized
+JavaScriptCore realm and the full 1024×768 scale-2 patch,
+including 133 images, loaded fonts and the normalized text
+digest. Each observation lasted 12 seconds after the audit,
+with the settled sample taken as the median over its last
+three seconds. These instrumented reload runs have their own
+measurement scope, independent of the fresh-launch Brave
+comparison.
+
+| Build and PID | Reloads | First complete audit since launch | Settled footprint | Sampled cumulative peak | Settled samples |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Previous, 48434 | 0 | 8.50 s | 448,106,240 B | 874,729,936 B | 57 |
+| Previous, 48434 | 1 | 40.12 s | 609,900,112 B | 1,069,177,144 B | 57 |
+| Previous, 48434 | 2 | 71.29 s | 706,125,096 B | 1,151,377,136 B | 57 |
+| Direct rows, 58683 | 0 | 9.44 s | 454,840,016 B | 880,038,328 B | 58 |
+| Direct rows, 58683 | 1 | 40.73 s | 630,969,912 B | 1,053,710,576 B | 58 |
+| Direct rows, 58683 | 2 | 71.48 s | 704,634,128 B | 1,152,867,792 B | 57 |
+
+The native wrapper diagnostics reported releasing the outgoing
+wrapper indexes at both replacements. The second launch also
+tracked allocator blocks on the main thread. The probe matched
+the executable UUID, allocator symbol range and sealed C record
+layouts. Every phase reconciled creations, frees and live
+blocks with zero dropped records or residency errors.
+
+| Reloads | Live blocks | Live resident | Main base arena resident | Largest document scope resident | Free block pool resident |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 266 | 295,157,760 B | 97,730,560 B | 169,590,784 B | 5,701,632 B |
+| 1 | 264 | 400,883,712 B | 206,962,688 B | 174,686,208 B | 5,718,016 B |
+| 2 | 294 | 521,453,568 B | 316,997,632 B | 171,655,168 B | 5,603,328 B |
+
+Each replacement released the previous large document scope.
+The base arena held 219,267,072 B more resident memory after
+two reloads. Separate `vmmap` snapshots found WebKit Malloc
+dirty memory increased from 107.0 to 142.8 MiB after two
+reloads. Resident pages and physical footprint use different
+accounting. Both browsers, mapping commands, drivers and guards
+exited 0. The guards sampled peaks of 1,165,492,224 B and
+1,205,813,248 B. The new trace started at 09:54:47 MSK on an
+18-CPU host with one-minute load 6.64.
+
+A repeat recorded the allocation that triggered each base block
+growth. It checked the sealed C layout, exact allocator call
+site, arm64 register assignments and executable UUID. Of 20
+base growth stacks, 17 originated in capture audit collection.
+The other three came from event-target binding, fetch cache
+publication and XHR body delivery. The capture origins included
+element snapshots, other audit records and text digests.
+This identifies a measurement cost in the repeated audit runs.
+The instruments observed growth boundaries for the base arena,
+which also contains allocations from other call paths.
+The repeat's base resident values were 92,405,760 B,
+203,177,984 B and 318,865,408 B. PID 68845, both mapping
+commands, the driver and guard exited 0. Peak guard RSS was
+1,318,551,552 B.
+
+The on-demand control left the audit path unset between phases.
+It requested an audit for each completed realm and switched it
+off once the report was written. The first attempt reached a
+partial page with eight images and could not satisfy the full
+audit. Its browser exited 0 and its driver and guard exited 1
+at 685,735,936 B peak RSS.
+
+The next launch, PID 77375 at 10:06:44 MSK, passed all three
+full audits and matched all seven known large patch response
+hashes. Its browser, driver, two mapping commands and guard
+exited 0. The guard sampled 987,889,664 B peak RSS. One-minute
+host load was 7.18→13.09. Focused compilation overlapped this
+diagnostic.
+
+| Reloads | Complete audit since launch | Settled footprint | Sampled cumulative peak | Settled samples | Base arena resident | Largest document scope resident |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 12.79 s | 395,054,848 B | 867,226,088 B | 56 | 40,910,848 B | 167,608,320 B |
+| 1 | 39.82 s | 455,054,832 B | 954,046,680 B | 57 | 67,141,632 B | 169,803,776 B |
+| 2 | 72.03 s | 514,956,440 B | 971,661,232 B | 58 | 85,442,560 B | 199,229,440 B |
+
+The on-demand run retained 119,901,592 B more process-tree
+footprint after two reloads, with 44,531,712 B more resident
+in the base arena. The mapping snapshots found dirty WebKit
+Malloc increased from 106.0 to 141.8 MiB. This lighter
+diagnostic confirms residual memory growth with the continuous
+audit overhead removed.
+
+PID 80992 repeated the on-demand protocol with base growth
+stacks. Settled footprint was 397,823,696 B, 529,028,640 B
+and 431,774,872 B. Main base arena residency rose from
+43,204,608 B to 68,386,816 B and then 93,143,040 B. Its five
+base-block growth stacks included the GPU startup, an event
+binding, one audit, an XHR body append and a 1,648,922 B copy
+from the disk cache while installing a script-inserted sheet.
+The browser, driver, mappings and guard exited 0. Peak guard
+RSS was 1,067,335,680 B. The two on-demand runs retained
+different amounts of memory after the second reload.
+
+`6c523a5d6` collects ordinary capture snapshots in scratch
+storage after resolving matches, which can populate retained
+selector caches. Native error descriptions preserve their
+allocation context because coercion can invoke author code.
+The focused C preallocation suite exercised cold encoding,
+write errors and eight consecutive read-only audits. Those
+audits preserved identical text and added less than two
+payload lengths to base storage. The second compile and both
+runtime checks exited 0, including protected retirement of
+snapshot and encoding storage. Their peak RSS values were
+7,276,560,384 B, 29,982,720 B and 262,144 B. The first run
+could not create test output under `/tmp` on the full root
+volume. The successful run used temporary storage selected
+through `VTMP`. Automatic production receipt
+`20261127-100926-d3d48a1e` ran out of disk space compiling
+the helper and left the earlier bundle published.
+
+`2f0e5ec5d` scopes the temporary disk-cache response for a
+script-inserted stylesheet through installation. The install
+continues to own its stylesheet text and headers. The new
+focused case serves a cached 1 MiB stylesheet, verifies the
+retained body belongs to the document after the lookup scope
+retires, and checks the installed rule applies. The guarded
+suite passed normally and with both lookup workspaces protected
+after retirement. Compile and runtime peak RSS values were
+7,248,478,208 B, 111,673,344 B and 111,017,984 B, with all
+three exits 0. An initial build ran out of space while preparing
+the shared modules. An earlier test budget covered the complete
+stylesheet install and measured unrelated allocations. The
+passing case verifies the lookup's ownership boundary.
+
+### Live wheel measurements and reference pixels
+
+The diagnostic and four trials used the direct HTTPS page,
+fresh profiles and caches, retained OS caches, a 1024×768
+document at scale 2 and a 23-second matching-title settle.
+Each trial delivered 720 native precise wheel events, delta 16
+with reversal at 360. The endpoint was completed native layer
+installation. The cache counters in the diagnostic were zero
+for padded-row copies before input. During input they recorded
+2,501,104 B each of padded fetch and store staging avoided.
+
+```sh
+VOX_TEST_WINDOW=1 sh tools/run_v_tool.sh run_memory_bounded --limit-gib 3 \
+  --lock "$job/$trial.lock" --report "$job/$trial-guard.json" -- \
+  python3 tools/measure_precise_scroll.py \
+  --binary "$PWD/Build/v/Vox.app/Contents/MacOS/Vox" --output "$job/$trial" \
+  --url https://www.dota2.com/patches/7.42a --require-title 'Dota Patch Notes - 7.42a' \
+  --width 1024 --height 768 --chrome-height 112 --script-policy automatic \
+  --settle-seconds 23 --timeout 100 --inputs 720 --input-hz 60 --target-hz 60 \
+  --delta 16 --reverse-every 360 \
+  --network-policy 'Direct HTTPS, blank private profiles and caches, retained OS caches' \
+  --env VOX_NATIVE_OBSERVATION_DELAY_MS=22000 \
+  --env "VOX_CAPTURE_AUDIT_CONFIG=$job/config.json" \
+  --env "VOX_CAPTURE_AUDIT_PATH=$job/$trial-audit.json"
+```
+
+The legacy trials appended `--env VOX_RETAIN_PADDED_LEAF_PACKING=1`.
+The diagnostic appended `--env VOX_LEAF_RASTER_CACHE_DIAGNOSTICS=1`.
+
+| Trial | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Diagnostic | 60776 | 09:56:34 | 17.55 | 54.30 / 113.24 / 217.75 ms | 218/240 | 720 / 271 | 52.59 Hz | 64.01 / 0.19 ms | 13.6727 s | 1,078,706,176 B | 6.18→7.21 |
+| Legacy A | 62238 | 09:57:22 | 18.94 | 53.11 / 82.73 / 139.58 ms | 232/251 | 720 / 284 | 54.25 Hz | 66.29 / 170.92 ms | 13.2524 s | 1,038,090,240 B | 7.21→7.59 |
+| Direct A | 63890 | 09:58:07 | 17.43 | 58.10 / 89.75 / 156.74 ms | 212/230 | 720 / 258 | 54.48 Hz | 78.53 / 171.46 ms | 13.1984 s | 1,025,245,184 B | 7.59→7.74 |
+| Direct B | 65591 | 09:58:53 | 17.96 | 55.82 / 89.57 / 157.45 ms | 224/243 | 720 / 268 | 53.13 Hz | 77.57 / 10.69 ms | 13.5338 s | 1,033,453,568 B | 7.74→7.78 |
+| Legacy B | 67194 | 09:59:39 | 20.47 | 51.43 / 77.04 / 171.43 ms | 241/265 | 720 / 300 | 55.53 Hz | 59.64 / 0.23 ms | 12.9476 s | 1,059,356,672 B | 7.48→6.12 |
+
+Every browser, wheel driver and memory guard exited 0 and
+every document audit passed. A separate cache check expected
+seven large bodies across the whole cache. The bookmark
+request to Engadget added an eighth response. The later three
+trials captured and verified all seven known patch hashes
+alongside the unrelated response. The diagnostic and first
+legacy run retained their document audits and wheel receipts,
+with incomplete resource hash evidence. The direct trials
+had lower sampled peak guard RSS and fewer scroll publications
+per second. Resource verification and host-load differences
+leave the effect on publication rate unresolved.
+
+Both row modes passed the same six SVG and selection reference
+cases as the previous build. All 18 PNGs matched across modes.
+Screenshot drivers and guards exited 0 at 179,666,944 B and
+187,383,808 B peak RSS.
