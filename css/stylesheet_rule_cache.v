@@ -5,6 +5,7 @@ import platform
 import sync
 
 const stylesheet_rule_cache_minimum_bytes = 16_384
+const stylesheet_rule_cache_evicted_source_limit = 512 * 1024
 const disable_stylesheet_rule_cache = os.getenv('VOX_DISABLE_STYLESHEET_RULE_CACHE') != ''
 const stylesheet_rule_cache_diagnostics = os.getenv('VOX_STYLESHEET_RULE_CACHE_DIAGNOSTICS') != ''
 
@@ -20,11 +21,11 @@ struct StylesheetRuleEntry {
 	nodes   int
 	retained_bytes i64
 	storage &platform.RetainedArena = unsafe { nil }
-	// Never reused: sheets converted from entries with equal ids have equal
-	// source bytes (duplicate_style_sheets.v).
+	// Equal ids always identify equal source bytes, even after a cache eviction.
 	id u64
 mut:
 	last_used u64
+	reused bool
 }
 
 // A lookup owns a lease until conversion has exported every retained value.
@@ -51,6 +52,9 @@ mut:
 	serial       u64
 	reported_hit bool
 	next_id      u64
+	evicted_source string
+	evicted_source_id u64
+	evicted_source_storage &platform.Arena = unsafe { nil }
 }
 
 __global stylesheet_rule_cache_ = StylesheetRuleCache{}
@@ -83,6 +87,7 @@ fn (mut cache StylesheetRuleCache) lookup(input string) ?&StylesheetRuleEntry {
 		if entry.input != input { continue }
 		cache.serial++
 		entry.last_used = cache.serial
+		entry.reused = true
 		$if prealloc {
 			mut storage := entry.storage
 			storage.retain()
@@ -216,6 +221,7 @@ fn (mut cache StylesheetRuleCache) publish(payload StylesheetRulePayload, storag
 			return 0
 		}
 	}
+	evicted_id := if cache.evicted_source == payload.input { cache.evicted_source_id } else { u64(0) }
 	for cache.entries.len > 0 && (cache.entries.len >= cache.max_entries
 		|| cache.source_bytes + payload.input.len > cache.max_source_bytes
 		|| cache.nodes + payload.nodes > cache.max_nodes
@@ -223,20 +229,44 @@ fn (mut cache StylesheetRuleCache) publish(payload StylesheetRulePayload, storag
 		cache.evict_oldest()
 	}
 	cache.serial++
-	cache.next_id++
+	mut id := evicted_id
+	if id == 0 {
+		cache.next_id++
+		id = cache.next_id
+	}
 	cache.entries << &StylesheetRuleEntry{
 		input:     payload.input
 		rules:     payload.rules
 		nodes:     payload.nodes
 		retained_bytes: retained_bytes
 		storage:   storage
-		id:        cache.next_id
+		id:        id
 		last_used: cache.serial
+		reused:    evicted_id != 0
 	}
 	cache.source_bytes += payload.input.len
 	cache.nodes += payload.nodes
 	cache.retained_bytes += retained_bytes
-	return cache.next_id
+	return id
+}
+
+// Repeated linked sheets keep independent CSSOM rules. A later copy can still
+// share their matching index if just the syntax tree was evicted. Keep the
+// exact source of the most recently evicted, reused sheet within a small bound.
+fn (mut cache StylesheetRuleCache) remember_evicted_source(entry &StylesheetRuleEntry) {
+	$if prealloc {
+		if cache.evicted_source_storage == unsafe { nil } {
+			cache.evicted_source_storage = platform.new_arena('evicted stylesheet source')
+		}
+		mut storage := cache.evicted_source_storage
+		storage.reset()
+		scope := storage.enter()
+		cache.evicted_source = entry.input.clone()
+		storage.leave(scope)
+	} $else {
+		cache.evicted_source = entry.input
+	}
+	cache.evicted_source_id = entry.id
 }
 
 // Caller holds the mutex. The cache drops only its lease; an active
@@ -247,6 +277,10 @@ fn (mut cache StylesheetRuleCache) evict_oldest() {
 		if entry.last_used < cache.entries[oldest].last_used { oldest = index }
 	}
 	entry := cache.entries[oldest]
+	if entry.reused && entry.input.len <= stylesheet_rule_cache_evicted_source_limit
+		&& entry.id != cache.evicted_source_id {
+		cache.remember_evicted_source(entry)
+	}
 	cache.source_bytes -= entry.input.len
 	cache.nodes -= entry.nodes
 	cache.retained_bytes -= entry.retained_bytes
@@ -278,4 +312,10 @@ fn (mut cache StylesheetRuleCache) release_unused() {
 	cache.source_bytes = 0
 	cache.nodes = 0
 	cache.retained_bytes = 0
+	cache.evicted_source = ''
+	cache.evicted_source_id = 0
+	if cache.evicted_source_storage != unsafe { nil } {
+		cache.evicted_source_storage.release()
+		cache.evicted_source_storage = unsafe { nil }
+	}
 }
