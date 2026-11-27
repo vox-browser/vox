@@ -3825,6 +3825,17 @@ fn (list &FontCascadeList) font_with_visibility(font &PlatformFont, invisible bo
 	if cached := mutable_list.cached_invisible_font(key) {
 		return cached
 	}
+	// A device projection can be shared by multiple styles for the life of
+	// the document. Shaping in a temporary scope must publish its cached
+	// variant in the same owner as the projection.
+	owner := platform.current_retained_arena()
+	mut retained := if list.device_layout_source_ != unsafe { nil } && owner != unsafe { nil }
+		&& owner.arena.contains(voidptr(list)) {
+		platform.enter_retained_allocations()
+	} else {
+		platform.RetainedAllocationScope{}
+	}
+	defer { retained.finish() }
 	variant := &PlatformFont{
 		typeface:     owned_platform_typeface(font.typeface)
 		point_size: font.point_size

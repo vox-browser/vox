@@ -1,7 +1,11 @@
 module css
 
 import dom
+import os
 import platform
+
+const retain_unshared_pending_layout_fonts = os.getenv('VOX_RETAIN_UNSHARED_PENDING_LAYOUT_FONTS') != ''
+const pending_layout_font_diagnostics = os.getenv('VOX_PENDING_LAYOUT_FONT_DIAGNOSTICS') != ''
 
 @[heap]
 struct DeviceLayoutStyleProjection {
@@ -117,13 +121,6 @@ fn device_layout_font_matches_projection(source &PlatformFont, projected &Platfo
 		&& source.font_synthesis_disabled == projected.font_synthesis_disabled
 }
 
-fn device_layout_fonts_match_projection(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
-	if source.pending_faces.len != 0 || projected.pending_faces.len != 0 {
-		return false
-	}
-	return device_layout_font_entries_match_projection(source, projected, factor, pixel_size)
-}
-
 fn device_layout_font_entries_match_projection(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
 	if source.fonts.len != projected.fonts.len {
 		return false
@@ -143,10 +140,8 @@ fn device_layout_font_entries_match_projection(source &FontCascadeList, projecte
 	return projected.last_resort_font == unsafe { nil }
 }
 
-// Whether `projected` selects, for every code point, the projection of the
-// font that `source` selects. A list with author faces that have not loaded
-// is never shared between styles, but two lists that keep the same faces
-// pending at the same positions still resolve text alike.
+// Whether `projected` selects the physical projection of the same face for
+// every code point, including the same pending author faces in cascade order.
 fn device_layout_fonts_select_alike(source &FontCascadeList, projected &FontCascadeList, factor f64, pixel_size f64) bool {
 	if source.pending_faces.len != projected.pending_faces.len {
 		return false
@@ -176,10 +171,18 @@ fn device_layout_fonts_can_cache(source &FontCascadeList) bool {
 }
 
 fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &FontCascadeList {
-	can_cache := source.pending_faces.len == 0 && device_layout_fonts_can_cache(source)
+	// FontComputer publishes a cascade snapshot and expires it when a face
+	// changes. Its projection can share that snapshot's pending face identities
+	// while shaping still observes the live visibility and load state of each face.
+	share_pending := !retain_unshared_pending_layout_fonts && source.computed_cache_current_
+		&& source.computed_cache_owner_ != unsafe { nil }
+	can_cache := (source.pending_faces.len == 0 || share_pending) && device_layout_fonts_can_cache(source)
 	previous := source.device_layout_font_projection_
 	if can_cache && previous != unsafe { nil }
-		&& device_layout_fonts_match_projection(source, previous, factor, pixel_size) {
+		&& device_layout_fonts_select_alike(source, previous, factor, pixel_size) {
+		if pending_layout_font_diagnostics && source.pending_faces.len > 0 {
+			eprintln('VOX_PENDING_LAYOUT_FONT reuse entries=${source.pending_faces.len} bytes=${source.pending_faces.cap * int(sizeof(PendingFontFace))}')
+		}
 		return previous
 	}
 	mut retained := if can_cache {
@@ -194,6 +197,9 @@ fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &Fon
 		result.add(device_layout_font(&entry.font, factor, pixel_size), entry.unicode_ranges)
 	}
 	result.pending_faces = source.pending_faces.clone()
+	if pending_layout_font_diagnostics && source.pending_faces.len > 0 {
+		eprintln('VOX_PENDING_LAYOUT_FONT copy entries=${source.pending_faces.len} bytes=${source.pending_faces.cap * int(sizeof(PendingFontFace))}')
+	}
 	if source.last_resort_font != unsafe { nil } {
 		last_resort := device_layout_font(source.last_resort_font, factor, pixel_size)
 		result.last_resort_font = owned_platform_font_ref(&last_resort)
