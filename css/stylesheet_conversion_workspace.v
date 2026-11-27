@@ -5,7 +5,6 @@ import dom
 
 import platform
 import os
-import strings
 
 // VOX_CSS_PARSE_DIAGNOSTICS: one line per parsed style sheet, to find sources
 // converted more than once per load.
@@ -212,8 +211,8 @@ fn own_transient_declarations(declarations []Declaration) []Declaration {
 fn deferred_property_sources(declarations []Declaration) []DeferredPropertySource {
 	mut result := []DeferredPropertySource{cap: declarations.len}
 	for declaration in declarations {
-		if spelling := exact_component_source_with_name(declaration.name, declaration.value) {
-			if declaration.name != '' {
+		if declaration.name != '' {
+			if spelling := exact_component_source_with_name(declaration.name, declaration.value) {
 				result << DeferredPropertySource{
 					spelling: spelling.str
 					name_length: declaration.name.len
@@ -233,13 +232,12 @@ fn deferred_property_sources(declarations []Declaration) []DeferredPropertySourc
 }
 
 fn pack_deferred_property_source(name string, text string, important Important) DeferredPropertySource {
-	mut spelling := strings.new_builder(name.len + text.len + 1)
-	spelling.write_string(name)
-	spelling.write_u8(0)
-	spelling.write_string(text)
-	owned := spelling.str()
+	mut spelling := ComponentSourceOutput{bytes: []u8{len: name.len + text.len + 2}}
+	copy_component_source_piece(name, mut spelling)
+	spelling.offset++
+	copy_component_source_piece(text, mut spelling)
 	return DeferredPropertySource{
-		spelling: owned.str
+		spelling: unsafe { &u8(spelling.bytes.data) }
 		name_length: name.len
 		text_length: text.len
 		important: important

@@ -155,6 +155,23 @@ fn test_packed_deferred_source_owns_name_and_value_after_input_retires() {
 	assert unsafe { retained[0].spelling[retained[0].name_length] == 0 }
 }
 
+fn test_deferred_source_fallback_retains_one_buffer() {
+	name := '--accent'
+	text := 'rgb(10 20 30) '.repeat(64)
+	mut arena := platform.new_arena('packed deferred source result')
+	entry := arena.enter()
+	source := pack_deferred_property_source(name, text, .no)
+	arena.leave(entry)
+	defer { arena.release() }
+	assert source.name() == name
+	assert source.text() == text
+	assert unsafe { source.spelling[name.len + text.len + 1] == 0 }
+	$if prealloc {
+		// Allow allocator alignment and block bookkeeping for one byte array.
+		assert arena.usage().used <= name.len + text.len + 2 + 64
+	}
+}
+
 fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{},
 		'a { width: 1px; } b { width: 2px; }', none, none, true)
