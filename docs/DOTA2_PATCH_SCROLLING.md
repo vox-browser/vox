@@ -11040,3 +11040,223 @@ Mach-O and sealed C. Selector parsing and retained declarations
 also opened several large groups. A growth stack names the
 request that crossed a block's capacity boundary. Other
 allocations can occupy the same block.
+
+## Sharing device font projections with pending author faces
+
+`210bdd0cd` shares the physical font projection of a current
+FontComputer cascade with its styles. The comparison includes
+pending face identities, order and Unicode ranges. Shaping
+still consults the live face for loading and fallback visibility.
+The existing arena checks keep projections within their source
+owner. An invisible fallback created during temporary shaping
+now uses the projection's retained storage when that document
+owns it. `VOX_RETAIN_UNSHARED_PENDING_LAYOUT_FONTS=1` selects
+per-style projections for pending faces in the same executable.
+
+The focused C preallocation tests checked 256 repeated
+projections, zoom, fallback visibility, author face expiry,
+selected character ranges, mutable font inputs and retired
+workspaces. Repeated reuse added less than 4,096 B to the
+arena cursor. Compile, default, protected-retirement and legacy
+guards exited 0 at 2,451,292,160 B, 4,767,744 B, 229,376 B and
+229,376 B sampled peak RSS. The retained-layout fixture initially
+expected a separate projection for each style. `227753cab`
+checks identity for both modes and preserves the changed-face
+invalidation checks. Its rerun compilation and two runtime
+guards exited 0 at 2,441,625,600 B, 5,750,784 B and 720,896 B.
+
+The preflight used the earlier published `38475003…` build.
+It verified the complete patch and seven large response hashes.
+PID 24006 settled at 404,934,352 B. The browser, driver and
+guard exited 0 at 776,404,992 B peak guard RSS. Production
+work overlapped that check. It verifies the live audit setup.
+
+The inherited shared worker ran out of root-volume space
+while generating C in receipts `20261127-103525-d47da376`
+and `20261127-103801-34c6065b`. The retry used external scratch
+and compact compiler inputs.
+
+### Published build and live memory
+
+Single-unit C `-prod` receipt `20261127-104124-e7e88687`
+sealed `227753cab` and published executable SHA-256
+`363d4d8196a28ad5d48a05864d869493db2c5c743521840e7365b03b0380fc01`,
+UUID `72838EEE-BCEB-379E-B52A-3737A5EEDF32`. The production
+compile and headless smoke exited 0 at 7,661,305,856 B and
+23,592,960 B peak guard RSS. The Dota and Brave trials pinned
+the existing native helper and comparison browser hashes.
+
+The six fresh launches used the same viewport, fresh private
+profiles and caches, direct HTTPS, and retained OS caches.
+Complete audits at about 22 s verified the text, 133 images,
+fonts and normal visible browsing. Vox also verified native
+JavaScriptCore and the same seven large patch response hashes.
+Process-tree physical footprint was sampled every 50 ms from
+launch. The endpoint was 12 seconds after the audit and the
+settled result uses the final three seconds. All browsers,
+driver and guard exited 0 at 1,092,206,592 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy A | 39039 | 10:47:36 | 22.16 s | 387,305,144 B | 855,019,912 B | 57 | 5.91→8.91 |
+| Reuse A | 39992 | 10:48:10 | 22.16 s | 375,869,136 B | 852,070,768 B | 57 | 8.75→7.57 |
+| Brave A | 41335 | 10:48:45 | 22.01 s | 338,517,912 B | 843,128,704 B | 57 | 7.57→7.26 |
+| Reuse B | 42763 | 10:49:19 | 22.16 s | 380,030,672 B | 854,741,312 B | 56 | 7.26→6.69 |
+| Legacy B | 44145 | 10:49:54 | 22.15 s | 383,929,992 B | 865,456,496 B | 57 | 6.69→7.23 |
+| Brave B | 45488 | 10:50:28 | 22.01 s | 318,955,344 B | 844,144,392 B | 57 | 7.23→7.03 |
+
+Reuse lowered the legacy settled median by 7,667,664 B, from
+385,617,568 B to 377,949,904 B. It lowered observed peaks in
+both matched Vox pairs. The current Vox median exceeded the
+Brave median of 328,736,628 B by 49,213,276 B.
+
+Separate wheel diagnostics verified both modes on the live
+page. Before input, the reuse mode shared 1,392 pending
+projections and avoided 10,924,032 B of pending-array copies.
+It built 26 projections with 188,416 B of copies. Legacy built
+1,382 projections with 10,817,536 B of copies. Neither mode
+recorded pending projection activity during 240 precise wheel
+events. Browser, driver and guard exited 0 in both cases, with
+984,170,496 B and 1,033,830,400 B peak guard RSS. The enabled
+path affects page preparation on this workload.
+
+### Native wheel trials and reference pixels
+
+The four unprofiled trials used the 720-event command above
+with the same 23-second matching-title settle and a reversal
+after 360 events. Legacy set `VOX_RETAIN_UNSHARED_PENDING_LAYOUT_FONTS=1`.
+All four verified the complete document and the same seven
+patch resources. Each browser, driver and guard exited 0.
+The endpoint was completed native layer installation.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy A | 50059 | 10:52:25 | 20.15 | 50.64 / 79.24 / 141.58 ms | 248/271 | 720 / 307 | 53.45 Hz | 64.19 / 7.18 ms | 13.4506 s | 1,023,164,416 B | 6.55→7.25 |
+| Reuse A | 51471 | 10:53:10 | 20.38 | 49.39 / 77.92 / 136.31 ms | 245/266 | 720 / 300 | 55.09 Hz | 59.62 / 5.57 ms | 13.0509 s | 1,011,613,696 B | 7.39→6.86 |
+| Reuse B | 52752 | 10:53:55 | 22.65 | 45.56 / 67.55 / 135.12 ms | 276/299 | 720 / 336 | 54.47 Hz | 55.69 / 12.26 ms | 13.2004 s | 1,057,423,360 B | 6.86→6.31 |
+| Legacy B | 53660 | 10:54:41 | 21.36 | 45.27 / 80.34 / 165.40 ms | 263/280 | 720 / 314 | 54.85 Hz | 59.79 / 0.27 ms | 13.1081 s | 1,035,288,576 B | 6.60→6.12 |
+
+About 92% of scroll intervals in both reuse runs missed the
+frame budget. The font path stayed idle during the instrumented
+input windows, leaving the cause of the wheel-rate variation
+unresolved. Both font modes passed six SVG and selection pixel
+references with zero differences, and all 18 PNGs matched. The
+screenshot drivers and guards exited 0 at 183,058,432 B and
+155,877,376 B peak RSS.
+
+### First complete patch audit
+
+Separate fresh launches polled the native audit every 250 ms.
+All four verified the same complete document, decoded images,
+fonts and patch response hashes. The browser, driver and guard
+exits were 0, with 780,189,696 B peak guard RSS.
+
+| Launch | PID | Start MSK | First full audit | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Legacy A | 56432 | 10:56:32 | 6.65 s | 4.57→4.77 |
+| Reuse A | 56650 | 10:56:39 | 9.15 s | 4.77→4.88 |
+| Reuse B | 56874 | 10:56:49 | 7.14 s | 4.88→5.49 |
+| Legacy B | 57052 | 10:56:56 | 7.49 s | 5.49→5.85 |
+
+The first complete audit took longer in the first reuse pair
+and completed sooner in the second. The observed durations
+leave a startup speed improvement unestablished.
+
+## Font matching without a full font source record
+
+`ddda32200` resolves family, weight, slope and width for the
+font matching key. Full font loading uses the same conversions
+and still resolves sources, Unicode ranges and rendering
+descriptors. Font registration, removal, completion and display
+invalidation use the smaller record. `VOX_RETAIN_FULL_FONT_FACE_KEYS=1`
+selects the previous full parse for same-binary comparisons.
+
+The focused C preallocation suite checked CSS-connected and
+script-created faces, CSSOM weight changes and invalidation
+after a selected face completes. Computing 128 keys consumed
+less than half the arena bytes of 128 full descriptor reads
+on its CSS fixture. Compilation, default and full-parse tests
+exited 0 at 2,438,709,248 B, 19,005,440 B and 409,600 B
+peak guard RSS.
+
+The managed retry `20261127-110155-cae00696` sealed
+`5c3dc8646`, including this change and other retained-layout
+and Fetch changes on master. The single-unit C `-prod`
+executable had SHA-256
+`7fcab0b759da91658230cb56fe71ca21ec6af9929e7e32eaaa682e318951840d`
+and UUID `340EB4AA-CA9C-3314-B6AC-A45B25C3A8E1`. Compilation
+and headless smoke exited 0 at 7,655,587,840 B and 23,625,728 B
+peak guard RSS. Receipt `20261127-105817-ffb8b67a` had stopped
+after the repository inputs changed before C preprocessing.
+
+The live comparison repeated the six-launch memory protocol
+above with `VOX_RETAIN_FULL_FONT_FACE_KEYS=1` on the legacy
+launches. This paired comparison isolates the matching key
+change within the newer executable.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Legacy A | 71009 | 11:07:48 | 22.17 s | 370,052,792 B | 833,474,040 B | 55 | 6.56→7.00 |
+| Direct A | 71587 | 11:08:22 | 22.18 s | 366,546,592 B | 833,212,736 B | 56 | 7.00→6.88 |
+| Brave A | 72962 | 11:08:56 | 22.01 s | 344,399,744 B | 846,143,408 B | 55 | 6.88→7.53 |
+| Direct B | 74156 | 11:09:31 | 22.17 s | 369,807,056 B | 830,378,352 B | 54 | 7.53→7.40 |
+| Legacy B | 75159 | 11:10:05 | 22.19 s | 377,327,264 B | 845,189,488 B | 54 | 7.40→7.65 |
+| Brave B | 76085 | 11:10:40 | 22.01 s | 372,662,480 B | 852,173,008 B | 53 | 7.65→9.45 |
+
+Vox's settled median fell from 373,690,028 B to 368,176,824 B,
+a 5,513,204 B reduction. Both direct-matching peaks were below
+both Brave peaks. Brave's settled median was 358,531,112 B,
+9,645,712 B below Vox, so the settled memory goal remains open.
+All six browsers, driver and guard exited 0. Guard peak RSS
+was 988,889,088 B. All document and resource checks passed.
+
+A separate live diagnostic enabled `VOX_FONT_FACE_KEY_DIAGNOSTICS=1`.
+It recorded 740 direct keys for CSS-connected faces before input
+and zero during 240 precise wheel events. The document and
+seven resource hashes matched. Browser PID 77613 started at
+11:11:17 MSK. Browser, driver and guard exited 0, with
+971,653,120 B peak guard RSS. All six pixel references passed
+with zero differences and all 18 PNG hashes matched the prior
+build. The comparison and guard exited 0 at 161,972,224 B peak RSS.
+
+### Latest published browser check
+
+The next completed production receipt, `20261127-110821-45ba5065`,
+also sealed `5c3dc8646` with single-unit C `-prod`. Its executable
+SHA-256 was
+`210fa22c8748203c143be3fe8da4c489d1d7ed7ca471abad8aa396c3bdd9e136`
+and its UUID was `AC7E301E-9515-373A-A6A9-663D74DC39F6`.
+The build and headless smoke guards exited 0 at 7,666,106,368 B
+and 32,227,328 B peak RSS. The native Vox files other than the
+executable matched the preceding cohort. The driver pinned Brave's
+executable, framework and helper binaries across both pairs.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 84817 | 11:15:53 | 22.15 s | 369,626,832 B | 833,555,888 B | 55 | 5.36→4.75 |
+| Brave A | 85473 | 11:16:28 | 22.01 s | 326,983,936 B | 831,561,936 B | 56 | 4.75→4.90 |
+| Vox B | 86145 | 11:17:02 | 22.14 s | 363,351,736 B | 837,554,568 B | 55 | 4.90→4.78 |
+| Brave B | 86893 | 11:17:36 | 22.01 s | 329,686,888 B | 863,756,064 B | 54 | 5.04→5.16 |
+
+These fresh launches used the same audit, viewport, network and
+cache conditions. Each Vox launch matched the seven earlier
+patch resource hashes. All browsers, the driver and guard exited
+0, with peak guard RSS of 1,134,428,160 B. The settled medians
+were 366,489,284 B for Vox and 328,335,412 B for Brave. The
+38,153,872 B gap leaves the settled memory goal open. The sampled
+peak was higher for Vox in pair A and lower in pair B. These four
+launches measure the default browsers under current live conditions.
+
+Two further launches used the 720-event native wheel command on
+the same pinned Vox executable. Both matched the complete audit
+and seven resource hashes. Scroll positions reached 12,057.5 and
+12,064.5 CSS pixels and returned within one CSS pixel of the top.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 88046 | 11:18:14 | 22.72 | 44.70 / 65.72 / 148.49 ms | 284/306 | 720 / 342 | 53.38 Hz | 63.13 / 8.60 ms | 13.4686 s | 1,053,900,800 B | 5.39→5.87 |
+| B | 89366 | 11:19:00 | 20.72 | 48.43 / 72.39 / 148.58 ms | 258/277 | 720 / 307 | 53.78 Hz | 68.31 / 3.08 ms | 13.3689 s | 1,014,890,496 B | 5.87→6.30 |
+
+Both browsers, drivers and guards exited 0. About 93% of
+scroll-changing publication intervals exceeded 16.67 ms in both
+trials. The endpoint was completed native layer installation.
