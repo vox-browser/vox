@@ -3,6 +3,7 @@ module main
 import os
 
 $if prealloc {
+	import css
 	import platform
 	import time
 	import layout
@@ -51,6 +52,7 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			if !keep_scripted_layout_pages || app.uses_static_native_memory_policy() {
 				layout.trim_unused_layout_pages(app.paint_display_list)
 			}
+			css.release_unused_stylesheet_rule_syntax()
 			if app.uses_static_native_memory_policy() {
 				platform.release_unused_text_shaping()
 			}

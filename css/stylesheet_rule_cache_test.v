@@ -126,8 +126,8 @@ fn test_cached_rule_syntax_keeps_cssom_document_and_base_url_owners_independent(
 	assert voidptr(first.rules.rules[1]) != voidptr(second.rules.rules[1])
 	assert voidptr(first.rules.rules[1].parent_style_sheet?) == voidptr(first)
 	assert voidptr(second.rules.rules[1].parent_style_sheet?) == voidptr(second)
-	assert voidptr(first.rules.rules[1].declaration?.deferred_declarations_?.params.document) == voidptr(first_document)
-	assert voidptr(second.rules.rules[1].declaration?.deferred_declarations_?.params.document) == voidptr(second_document)
+	assert voidptr(first.rules.rules[1].declaration?.deferred_declarations_?.params?.document) == voidptr(first_document)
+	assert voidptr(second.rules.rules[1].declaration?.deferred_declarations_?.params?.document) == voidptr(second_document)
 	mut declaration := first.rules.rules[1].style()?
 	declaration.set_property('color', 'blue', '')!
 	assert second.rules.rules[1].style()?.get_property_value('color') == 'red'
@@ -174,7 +174,7 @@ fn test_warm_sheet_owns_position_try_and_deferred_payloads_after_cache_retiremen
 		assert consumer.arena.contains(voidptr(sheet))
 	}
 	sheet_scope.finish()
-	release_unused_stylesheet_syntax()
+	release_unused_stylesheet_rule_syntax()
 	$if prealloc {
 		// A forgotten conversion lease would hide an escaped template pointer.
 		assert cache_storage.arena.usage().used == 0

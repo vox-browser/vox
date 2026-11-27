@@ -257,12 +257,22 @@ fn (mut cache StylesheetRuleCache) evict_oldest() {
 	entry.release()
 }
 
+// Converted rules own their retained inputs. Only future stylesheet loads
+// use the cached and preloaded rule syntax.
+pub fn release_unused_stylesheet_rule_syntax() {
+	stylesheet_rule_cache_.release_unused()
+	preloaded_stylesheet_syntax_.release_unused()
+}
+
 fn (mut cache StylesheetRuleCache) release_unused() {
 	$if prealloc {
 		if !platform.arena_thread_is_current() { return }
 	}
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
+	if stylesheet_rule_cache_diagnostics && cache.retained_bytes > 0 {
+		eprintln('Vox stylesheet rules: released cache leases for ${cache.retained_bytes} bytes across ${cache.entries.len} entries')
+	}
 	for entry in cache.entries { entry.release() }
 	cache.entries = []&StylesheetRuleEntry{}
 	cache.source_bytes = 0
