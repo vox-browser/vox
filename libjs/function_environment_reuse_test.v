@@ -1,5 +1,8 @@
 module libjs
 
+import os
+import rand
+
 fn environment_reuse_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'environment-reuse.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
@@ -84,6 +87,41 @@ fn test_function_environment_reuse_executes_and_preserves_escaping_this_closures
 	set_function_environment_reuse_for_testing(true)
 }
 
+fn test_generated_code_recycles_environments_after_reading_this_and_new_target() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-this-environment-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := '
+		"use strict";
+		function read() { return this.value; }
+		function target() { return new.target; }
+		const first = {value: 40, read}, second = {value: 2, read};
+		let result;
+		for (let index = 0; index < 32; index++) {
+			result = first.read() + second.read();
+			if (target() !== undefined) throw "Unexpected new.target";
+		}
+		result;
+	'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_native_code_cache_with_options(directory,
+			if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' },
+			NativeCodeCacheOptions{generated_code_identity: true})!
+		vm.diagnose_native_code(true)!
+		assert environment_reuse_eval(mut vm, source)!.number == 42
+		activity := vm.diagnose_native_code(false)!
+		stats := vm.flush_native_code_cache()!
+		assert activity.function_environments_allocated <= 2
+		assert activity.function_environments_reused >= 94
+		if visit == 1 {
+			assert stats.cache_hits == 3 && stats.cache_misses == 0
+			assert stats.compiler_invocations == 0 && activity.entries == 97
+		}
+		vm.close_native_code()!
+	}
+}
+
 fn test_escaping_mapped_arguments_keep_parameters_through_later_calls() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -101,7 +139,7 @@ mut:
 }
 
 fn test_environment_and_native_frame_exposure_keep_original_this_bindings_after_return() {
-	for mode in 0 .. 6 {
+	for mode in 0 .. 7 {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		mut saved := &SavedCallEnvironments{}
@@ -115,9 +153,11 @@ fn test_environment_and_native_frame_exposure_keep_original_this_bindings_after_
 				mut roots := HeapRoots{}
 				vm.current_context().visit_roots(mut roots)
 				environment = vm.current_context().lexical_environment
-			} else {
+			} else if mode == 5 {
 				vm.resolve_binding(utf16_string('capture'),false,none)!
 				environment = vm.current_context().lexical_environment
+			} else {
+				environment = get_this_environment(vm)
 			}
 			saved.environments << environment or { return error('missing environment') }
 			return js_undefined()

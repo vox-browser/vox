@@ -1106,7 +1106,7 @@ fn (mut vm VM) resolve_binding_in_frame(name Utf16String, strict bool, environme
 // 9.4.4 ResolveThisBinding ( ), https://tc39.es/ecma262/#sec-resolvethisbinding
 pub fn (mut vm VM) resolve_this_binding() !Value {
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Return ? envRec.GetThisBinding().
 	return environment.get_this_binding(mut vm)
 }
@@ -1114,7 +1114,7 @@ pub fn (mut vm VM) resolve_this_binding() !Value {
 // 9.4.5 GetNewTarget ( ), https://tc39.es/ecma262/#sec-getnewtarget
 pub fn (vm &VM) get_new_target() Value {
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Assert: envRec has a [[NewTarget]] field.
 	// 3. Return envRec.[[NewTarget]].
 	if environment is FunctionEnvironment {

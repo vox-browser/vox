@@ -11,7 +11,7 @@ struct SuperPropertyBase {
 // the home object's current prototype. Later getters/RHS code cannot redirect
 // the saved base or receiver.
 fn resolve_super_reference(mut vm VM, receiver Value) !Value {
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	if environment is FunctionEnvironment {
 		if !environment.has_super_binding() { return vm.throw_error(.reference_error, 'Super property requires a method home object') }
 		record := &SuperPropertyBase{base: environment.get_super_base_checked(mut vm)!, receiver: receiver}
