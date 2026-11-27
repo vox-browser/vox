@@ -140,6 +140,11 @@ mut:
 	col          u32
 }
 
+struct ScopeLabels {
+mut:
+	names map[string]LabelValue
+}
+
 // The main JavaScript parser.
 struct Parser {
 mut:
@@ -154,7 +159,7 @@ mut:
 	// Flags NOT saved/restored during speculative parsing
 	initiated_by_eval              bool
 	in_eval_function_context       bool
-	labels_in_scope                map[string]LabelValue
+	labels_in_scope                &ScopeLabels = unsafe { nil }
 	last_inner_label_is_iteration  bool
 	last_primary_was_parenthesized bool
 	last_function_name             Utf16String

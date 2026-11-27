@@ -213,7 +213,7 @@ fn (mut p Parser) parse_break_statement() Statement {
 		label_value := Utf16String.from_slice(p.token_value(lbl_token))
 
 		label_key := label_value.str()
-		if label_key !in p.labels_in_scope {
+		if p.labels_in_scope == unsafe { nil } || label_key !in p.labels_in_scope.names {
 			label_str := string_from_utf16_lossy(label_value.data)
 			p.syntax_error("Label '${label_str}' not found")
 		}
@@ -253,8 +253,8 @@ fn (mut p Parser) parse_continue_statement() Statement {
 		label_value := Utf16String.from_slice(p.token_value(lbl_token))
 
 		label_key := label_value.str()
-		if label_key in p.labels_in_scope {
-			p.labels_in_scope[label_key] = LabelValue{
+		if p.labels_in_scope != unsafe { nil } && label_key in p.labels_in_scope.names {
+			p.labels_in_scope.names[label_key] = LabelValue{
 				has_continue: true
 				line:         label_line
 				col:          label_col
@@ -841,7 +841,10 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 	}
 
 	label_key := label.str()
-	if label_key in p.labels_in_scope {
+	if p.labels_in_scope == unsafe { nil } {
+		p.labels_in_scope = &ScopeLabels{}
+	}
+	if label_key in p.labels_in_scope.names {
 		label_str := string_from_utf16_lossy(label.data)
 		p.syntax_error("Label '${label_str}' has already been declared")
 	}
@@ -856,7 +859,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		}
 	}
 
-	p.labels_in_scope[label_key] = LabelValue{}
+	p.labels_in_scope.names[label_key] = LabelValue{}
 
 	break_before := p.flags.in_break_context
 	p.flags.in_break_context = true
@@ -888,8 +891,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 
 	is_iteration := body_starts_iteration || p.last_inner_label_is_iteration
 	if !is_iteration {
-		if label_key in p.labels_in_scope {
-			lv := p.labels_in_scope[label_key]
+		if lv := p.labels_in_scope.names[label_key] {
 			if lv.has_continue {
 				p.syntax_error_at('labelled continue statement cannot use non iterating statement',
 					lv.line, lv.col)
@@ -897,7 +899,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		}
 	}
 
-	p.labels_in_scope.delete(label_key)
+	p.labels_in_scope.names.delete(label_key)
 	p.flags.in_break_context = break_before
 	p.last_inner_label_is_iteration = is_iteration
 

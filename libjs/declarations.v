@@ -1033,8 +1033,8 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 	in_generator_before := p.flags.in_generator_function_context
 	await_before := p.flags.await_expression_is_valid
 	formal_parameter_before := p.flags.in_formal_parameter_context
-	mut old_labels := p.labels_in_scope.move()
-	p.labels_in_scope = map[string]LabelValue{}
+	old_labels := p.labels_in_scope
+	p.labels_in_scope = unsafe { nil }
 	p.flags.in_function_context = true
 	p.flags.in_generator_function_context = is_generator
 	p.flags.await_expression_is_valid = is_async
@@ -1058,7 +1058,7 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 	p.flags.in_generator_function_context = in_generator_before
 	p.flags.await_expression_is_valid = await_before
 	p.flags.in_formal_parameter_context = formal_parameter_before
-	p.labels_in_scope = old_labels.move()
+	p.labels_in_scope = old_labels
 
 	// Read scope analysis flags before the function scope is closed.
 	insights := FunctionParsingInsights{
