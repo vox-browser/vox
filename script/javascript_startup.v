@@ -35,5 +35,6 @@ fn configure_browser_javascript_heap() {
 			if os.getenv_opt(option) != none { return }
 		}
 		os.setenv('JSC_forceMiniVMMode', 'true', false)
+		os.setenv('JSC_miniVMHeapGrowthFactor', '1.10', false)
 	}
 }

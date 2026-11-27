@@ -7,11 +7,14 @@ fn test_startup_policy_precedes_a_real_javascript_context() {
 	$if macos {
 		previous := os.getenv_opt('JSC_thresholdForJITAfterWarmUp')
 		previous_mini := os.getenv_opt('JSC_forceMiniVMMode')
+		previous_growth := os.getenv_opt('JSC_miniVMHeapGrowthFactor')
 		defer {
 			if value := previous { os.setenv('JSC_thresholdForJITAfterWarmUp', value, true) }
 			else { os.unsetenv('JSC_thresholdForJITAfterWarmUp') }
 			if value := previous_mini { os.setenv('JSC_forceMiniVMMode', value, true) }
 			else { os.unsetenv('JSC_forceMiniVMMode') }
+			if value := previous_growth { os.setenv('JSC_miniVMHeapGrowthFactor', value, true) }
+			else { os.unsetenv('JSC_miniVMHeapGrowthFactor') }
 		}
 		os.unsetenv('JSC_thresholdForJITAfterWarmUp')
 		configure_browser_javascript_startup()
@@ -54,7 +57,9 @@ fn test_browser_javascript_heap_defaults_to_mini_vm_without_overriding_policy() 
 		}
 		configure_browser_javascript_heap()
 		assert os.getenv_opt('JSC_forceMiniVMMode')? == 'true'
+		assert os.getenv_opt('JSC_miniVMHeapGrowthFactor')? == '1.10'
 		os.unsetenv('JSC_forceMiniVMMode')
+		os.unsetenv('JSC_miniVMHeapGrowthFactor')
 
 		for option in jsc_heap_policy_overrides {
 			os.setenv(option, '0', true)
@@ -62,6 +67,9 @@ fn test_browser_javascript_heap_defaults_to_mini_vm_without_overriding_policy() 
 			assert os.getenv_opt(option)? == '0'
 			if option != 'JSC_forceMiniVMMode' {
 				assert os.getenv_opt('JSC_forceMiniVMMode') == none
+			}
+			if option != 'JSC_miniVMHeapGrowthFactor' {
+				assert os.getenv_opt('JSC_miniVMHeapGrowthFactor') == none
 			}
 			os.unsetenv(option)
 		}
