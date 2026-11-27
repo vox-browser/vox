@@ -3,6 +3,7 @@
 module fetch
 
 import contentsecuritypolicy as csp
+import dom
 import mixedcontentcore
 import url
 
@@ -23,12 +24,19 @@ fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettin
 	return mixedcontentcore.EnvironmentSettings{}
 }
 
+fn csp_url_record(address dom.URL) url.URL {
+	// HTTP(S) records already have the precise serialized URL components.
+	// Keep parser-only projections for other schemes, including Blob URLs.
+	if address.scheme() in ['http', 'https'] {
+		return address.parsed() or { panic('invalid Fetch request URL') }
+	}
+	return url.parse(address.serialize()) or { panic('invalid Fetch request URL') }
+}
+
 fn csp_request(request &Request) csp.Request {
 	container := request.resolved_policy_container or { RequestPolicyContainer{} }
-	initial := url.parse(request.url().serialize()) or { panic('invalid Fetch request URL') }
-	current := url.parse(request.current_url().serialize()) or {
-		panic('invalid Fetch request URL')
-	}
+	initial := csp_url_record(request.url())
+	current := csp_url_record(request.current_url())
 	mut destination := ?csp.RequestDestination(none)
 	if value := request.destination {
 		destination = match value {
@@ -110,9 +118,7 @@ fn request_csp_global(mut request Request) &csp.GlobalContext {
 		}
 	}
 	global := &csp.GlobalContext{
-		url:         url.parse((request.client_creation_url or { request.url() }).serialize()) or {
-			panic('invalid global URL')
-		}
+		url:         csp_url_record(request.client_creation_url or { request.url() })
 		policy_list: (request.resolved_policy_container or { RequestPolicyContainer{} }).csp_list
 	}
 	request.csp_global = global

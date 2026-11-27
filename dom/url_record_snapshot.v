@@ -47,3 +47,28 @@ fn url_snapshot_source(record &liburl.URL, reusable ?string) string {
 	}
 	return serialized
 }
+
+// Serialize a transport URL without passing URL credentials to the client.
+pub fn (u URL) serialize_without_credentials() string {
+	snapshot := u.parsed_snapshot() or { return u.value }
+	if !snapshot.record.includes_credentials() { return snapshot.source.clone() }
+	return snapshot.record.serialize_for_display()
+}
+
+// Strip the referrer fields in one record before publishing a new snapshot.
+pub fn (u URL) strip_referrer_components(origin_only bool) URL {
+	snapshot := u.parsed_snapshot() or { return u }
+	mut record := snapshot.record.copy()
+	if !record.cannot_have_a_username_or_password_or_port() {
+		record.username = ''
+		record.password = ''
+	}
+	record.fragment = none
+	if origin_only {
+		if !record.has_an_opaque_path {
+			record.paths = ['']
+		}
+		record.query = none
+	}
+	return url_from_record(record)
+}

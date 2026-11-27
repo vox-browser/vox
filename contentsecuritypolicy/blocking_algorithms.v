@@ -9,7 +9,7 @@ import url
 
 pub fn does_resource_hint_request_violate_policy(request &Request, policy &Policy) ?Directive {
 	default_directive := policy.get_directive_by_name(default_src) or { return none }
-	for directive in policy.directives() {
+	for directive in policy.directives_ {
 		if directive.pre_request_check(request, policy) == .allowed {
 			return none
 		}
@@ -22,7 +22,7 @@ pub fn does_request_violate_policy(request &Request, policy &Policy) ?Directive 
 		return does_resource_hint_request_violate_policy(request, policy)
 	}
 	mut violates := ?Directive(none)
-	for directive in policy.directives() {
+	for directive in policy.directives_ {
 		if directive.pre_request_check(request, policy) == .blocked {
 			violates = directive
 		}
@@ -90,7 +90,7 @@ pub fn should_response_to_request_be_blocked_by_content_security_policy(mut glob
 	}
 	mut result := Result.allowed
 	for policy in request.policy_list.policies {
-		for directive in policy.directives() {
+		for directive in policy.directives_ {
 			if directive.post_request_check(request, response, policy) == .blocked {
 				violation := create_a_violation_object_for_request_and_policy(global, request,
 					policy)
