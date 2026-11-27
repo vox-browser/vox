@@ -27,6 +27,12 @@ fn test_embedded_font_data_decodes_percent_escapes_before_base64_and_omits_fragm
 	assert result.body.bytestr() == 'Hello'
 }
 
+fn test_data_url_body_uses_canonical_url_serialization() {
+	result := process_data_url(dom.URL{value: ' \tDaTa:text/plain,he\nllo#fragment '})!
+	assert result.mime_type.essence() == 'text/plain'
+	assert result.body.bytestr() == 'hello'
+}
+
 fn test_data_url_keeps_only_the_decoded_body_after_its_input_retires() {
 	payload := []u8{len: 256 * 1024, init: u8(index % 251)}
 	encoded := base64.encode(payload)

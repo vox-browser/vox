@@ -142,7 +142,10 @@ fn percent_decode(input string) []u8 {
 pub fn process_data_url(data_url dom.URL) !DataURL {
 	// 1. Assert: dataURL's scheme is "data".
 	// 2. Let input be the URL serialization of dataURL with the fragment excluded.
-	serialized := data_url.serialize()
+	scratch := platform.begin_thread_scratch('data URL serialization')
+	defer { scratch.finish() }
+	serialized := data_url.serialize_for_read()
+	scratch.leave()
 	fragment_index := serialized.index_u8(`#`)
 	without_fragment := if fragment_index >= 0 { serialized.substr_unsafe(0, fragment_index) } else { serialized }
 	// 3. Remove the leading "data:" from input.

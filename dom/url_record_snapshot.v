@@ -11,9 +11,14 @@ struct URLRecordSnapshot {
 	record liburl.URL
 }
 
-fn (u URL) parsed_snapshot() ?&URLRecordSnapshot {
+fn (u URL) existing_snapshot() ?&URLRecordSnapshot {
 	if u.record_ != unsafe { nil } && u.record_.source == u.value { return u.record_ }
 	if cached := dom_url_record_cache[u.value] { return cached }
+	return none
+}
+
+fn (u URL) parsed_snapshot() ?&URLRecordSnapshot {
+	if existing := u.existing_snapshot() { return existing }
 	// A cache entry and every byte it references must outlive a temporary
 	// caller. Instance snapshots, including Blob entries, stay instance-owned.
 	persistent := platform.enter_persistent()
@@ -26,6 +31,15 @@ fn (u URL) parsed_snapshot() ?&URLRecordSnapshot {
 	}
 	dom_url_record_cache[owned] = snapshot
 	return snapshot
+}
+
+// Read-only canonical serialization for a synchronous consumer. An existing
+// snapshot supplies its own text. A new parse belongs to the caller's current
+// allocation scope and does not enroll a one-shot URL in the shared cache.
+pub fn (u URL) serialize_for_read() string {
+	if existing := u.existing_snapshot() { return existing.source }
+	if parsed := liburl.parse(u.value) { return parsed.serialize(false) }
+	return u.value
 }
 
 fn url_snapshot_source(record &liburl.URL, reusable ?string) string {
