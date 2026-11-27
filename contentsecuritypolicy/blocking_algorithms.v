@@ -30,6 +30,26 @@ pub fn does_request_violate_policy(request &Request, policy &Policy) ?Directive 
 	return violates
 }
 
+pub fn (request &Request) has_request_policy_violation(disposition Disposition) bool {
+	if isnil(request.policy_list) { return false }
+	for policy in request.policy_list.policies {
+		if policy.disposition() == disposition && does_request_violate_policy(request, policy) != none {
+			return true
+		}
+	}
+	return false
+}
+
+pub fn (request &Request) has_response_policy_violation(response &Response) bool {
+	if isnil(request.policy_list) { return false }
+	for policy in request.policy_list.policies {
+		for directive in policy.directives_ {
+			if directive.post_request_check(request, response, policy) == .blocked { return true }
+		}
+	}
+	return false
+}
+
 pub fn report_content_security_policy_violations_for_request(mut global GlobalContext, request &Request) {
 	if isnil(request.policy_list) {
 		return

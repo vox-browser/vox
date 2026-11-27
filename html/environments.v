@@ -384,6 +384,11 @@ pub fn (settings &EnvironmentSettingsObject) fetch_request_client_mixed_security
 }
 
 pub fn (settings &EnvironmentSettingsObject) fetch_request_client_csp_global() &csp.GlobalContext {
+	policies := fetch_csp_policy_list(settings.policy_container().csp_list)
+	return settings.fetch_request_client_csp_reporting_context(policies)
+}
+
+pub fn (settings &EnvironmentSettingsObject) fetch_request_client_csp_reporting_context(policies &csp.PolicyList) &csp.GlobalContext {
 	global_url := if document := settings.responsible_document() { document.url } else { settings.environment_.creation_url }
 	global_object := settings.global_object_
 	is_window := settings.global_kind_ == .window
@@ -403,7 +408,7 @@ pub fn (settings &EnvironmentSettingsObject) fetch_request_client_csp_global() &
 		source_file:source_file
 		line_number:line
 		column_number:column
-		policy_list: fetch_csp_policy_list(settings.policy_container().csp_list)
+		policy_list: policies
 		dispatch_violation_event: fn [global_object, is_window, loop] (event &csp.SecurityPolicyViolationEvent) {
 			// Tie the report to the window's document: the event lives in that
 			// document's arena, so the task must be discarded with the document.
