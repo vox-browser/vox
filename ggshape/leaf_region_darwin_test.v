@@ -135,6 +135,37 @@ fn test_shape_regions_match_whole_tile_draws() {
 	assert_padding_kept(rows)
 }
 
+fn test_rectangular_shadow_uses_tile_coordinates_with_partial_transfers() {
+	for radius in [f32(0), 4] {
+		for samples in [i32(0), 1] {
+			shape := C.VoxGraphiteShape{
+				matrix: [f32(1), 0, .25, 0, 1, .5, 0, 0, 1]!
+				rect: [f32(18), 9, 47, 24, 0, 0, 0, 0, 0, 0, 0, 0]!
+				underlay_rect: [f32(20), 10, 43, 22, radius, radius, radius, radius, radius, radius, radius, radius]!
+				fill: 10
+				thickness: 9
+				anti_alias: 1
+				force_msaa: samples
+				has_float_color: 1
+				float_color: [f32(.16), .28, .72, .57]!
+				has_filter_clip: 1
+				filter_clip: [f32(11), 7, 56, 40]!
+			}
+			assert rectangular_shadow_supported(&shape)
+			for backdrop in [i32(1), 0] {
+				input := if backdrop != 0 { tile_backdrop() } else { []u8{len: tile_width * tile_height * 4} }
+				mut whole := input.clone()
+				mut rows := leaf_rows(input)
+				assert draw(whole.data, tile_width, tile_height, tile_width * 4, backdrop, &shape) == 1
+				assert draw_region(rows.data, leaf_pitch, leaf, backdrop, &shape) == 1
+				assert rows == leaf_rows(whole)
+				assert rows != leaf_rows(input)
+				assert_padding_kept(rows)
+			}
+		}
+	}
+}
+
 fn test_path_regions_match_whole_tile_draws() {
 	context() or {
 		eprintln('skipping: ${err}')
