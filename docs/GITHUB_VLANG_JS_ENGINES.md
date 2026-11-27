@@ -2352,3 +2352,125 @@ exited zero and its PID was adopted. The `CSSStyleSheet` and `indexOf`
 errors again failed the script audit, so the controller and guard
 exited 1. Peak guard RSS was 1,087,602,688 B, and one-minute host load
 was 4.22.
+
+### Store callable metadata with function objects
+
+`60e16db00` moves the call and construct hooks, home object, and
+function source and name metadata out of ordinary objects. A common
+function gets its metadata in the same allocation. Ordinary objects
+share the empty slots until a host installs a call hook.
+
+In a guarded preallocation probe, `sizeof(Object)` fell from
+**464 B to 368 B (20.7%)**. Holding 65,536 ordinary objects used
+24,117,249 B of arena storage, down 6,291,456 B from 30,408,705 B.
+A second workload created and held 8,192 ECMAScript functions and
+their prototypes. It returned the same value and used 12,472,775 B
+of arena storage, down from 13,128,231 B. The 3 GiB guards and both
+probe programs exited zero, with peak RSS of 829,325,312 and
+829,571,072 B.
+
+The focused tests cover object defaults, metadata ownership across
+a full collection and temporary arena reuse, constructors, native
+function names, proxies, class private members and static blocks.
+Checks ran with default GC, preallocation and `-gc none`. All 100
+upstream AST fixtures matched exactly. Some earlier focused compiler
+jobs hit the 3 GiB guard through recursive comparisons of test
+fixtures. The corrected tests use identity for objects, realms, and
+execution contexts. The class suite now checks the implemented
+static-block behavior.
+
+The Collator and NumberFormat suites passed. The DateTimeFormat suite
+passed its bound-function checks and failed the combined default-date
+assertion. The installed control independently rendered the same
+`en-GB` default UTC format, `1 1 1970`, that differs from the test's
+`01/01/1970`. The standalone History compiler reached the 12 GiB job
+limit, and the standalone stream file needs test fixtures defined in
+other files. A separate browser fixture covers both host paths.
+
+The installed `441ceeff…` single-unit C `-prod` executable supplied
+two fresh 20-second baselines using the same pinned archived resources
+and viewport. Their settled footprints were 1,511,443,528 and
+1,506,528,328 B, with observed peaks of 1,773,342,488 and
+1,763,921,688 B. Both evaluated all 81 LibJS modules and matched the
+archived PNG. Browser, controller and guard exits were zero, both PIDs
+were adopted, and peak guard RSS was 1,698,742,272 B. Host one-minute
+loads were 5.71 and 5.91 on 18 CPUs.
+
+Managed build `20261127-195752-6404c90f` sealed the compact object
+layout from the checkout and passed startup smoke. The commit's newer
+request superseded it before publication. Both build requests recorded
+source-input SHA-256
+`4a75f75b1d14cbc7b0823f7758c1b247e0d6c620d23a777ac74af0e05f512dbe`.
+
+Build `20261127-200423-e2eecd44` published the single-unit C `-prod`
+executable with SHA-256
+`eccda4af92b68490c3e1277a9e0f5bda5ebbe9e106c7c7956b531735ba31b71e`.
+It passed startup smoke. The loopback fixture passed History cloning
+and callable rejection, stream promise adoption, and the control's
+Intl date outputs with LibJS active. Its browser, controller and
+3 GiB guard exited zero with PID adoption.
+
+Two fresh 20-second archive visits on that build settled at
+1,474,808,904 and 1,475,251,224 B. Observed peaks through second 18
+were 1,736,789,808 and 1,744,801,536 B. The settled median fell
+**33,955,864 B (2.25%)** from 1,508,985,928 B to **1,475,030,064 B**.
+The independent build snapshots measure the bundle change. Both
+visits fulfilled 81 LibJS modules and matched the exact PNG. Their
+browser, controller and guard exits were zero, with PID adoption
+and 1,670,774,784 B peak guard RSS. Host one-minute loads were
+6.13 and 6.06 on 18 CPUs.
+
+The 64-second archive replay settled at **1,473,350,752 B** and peaked
+at 1,733,332,784 B. It fulfilled 81 modules, matched the exact PNG,
+and passed browser, controller and guard exits with PID adoption.
+Peak guard RSS was 1,659,256,832 B and the one-minute host load was
+5.57.
+
+The 64-second live visit measured 1,718,619,472 B settled and
+1,985,466,304 B peak. It fulfilled 73 LibJS modules and rendered 34
+rows, 52 commit links, the latest-commit section and the README. The
+same `CSSStyleSheet` and `indexOf` errors failed the script audit.
+The browser exited zero with PID adoption. The controller and guard
+exited 1, with 1,927,397,376 B peak guard RSS. One-minute host load
+was 4.78. A second fresh live visit settled at 1,663,110,360 B and
+peaked at 1,926,844,328 B, with the same content, module count and
+script failures. Its browser exited zero and the controller and
+guard exited 1 with PID adoption and 1,842,151,424 B peak RSS.
+Its one-minute host load was 6.24. The earlier 1,687,620,872 B live
+observation lies between these samples.
+
+The first private Boehm build stopped during source sealing after
+concurrent layout changes. Its build guard exited 1 at 7,955,447,808 B
+peak RSS. The retry took a new fingerprint from the V build tool's
+production source inventory.
+
+The second private build passed startup smoke. It used single-unit C
+and literal V `-prod`, with executable SHA-256
+`7780293dcaa275a2eec498bddc14ca6b6b0277b1b4080a9d5519eb363f15e9ec`.
+The source-input SHA-256
+`54427e9a584ade0d4daad152addd20ed1458d8194edda4d990bbe0f91545b2be`
+also includes the viewport arena work committed in `6bffe610e`.
+The guarded build peaked at 7,895,826,432 B RSS and exited zero.
+
+Two frozen 64-second visits with `GC_FREE_SPACE_DIVISOR=128` and
+`GC_UNMAP_THRESHOLD=1` settled at 866,928,416 and 889,112,328 B, with
+observed peaks of 1,103,825,464 and 1,120,176,624 B. Both ran all 81
+LibJS modules and matched the PNG. Browser, controller and guard
+exits were zero, both PIDs were adopted, and peak guard RSS was
+1,080,049,664 B. One-minute loads were 6.54 and 9.84 on 18 CPUs.
+The **878,020,372 B** median was 21,020,744 B below the previous
+private Boehm build. The different source snapshots include the
+viewport work. The private result remains above 500 MB.
+
+The private live visit settled at 883,607,352 B and peaked at
+1,111,378,464 B. It rendered the repository and README with 73 LibJS
+modules fulfilled. The same script errors failed the audit. Browser
+exit and PID adoption passed. The controller and guard exited 1,
+with 1,073,037,312 B peak guard RSS and a 7.08 one-minute host load.
+
+A separate 20-second replay with collector logging reported 830,336
+KiB of heap and 765,056 KiB in use (783,417,344 B) after its final
+full collection. It ran all 81 modules, matched the PNG, and passed
+browser, controller and guard exits with PID adoption. The instrumented
+visit's settled and peak footprints were 854,641,088 and 1,058,048,448 B.
+Peak guard RSS was 1,076,903,936 B.
