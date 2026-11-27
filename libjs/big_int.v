@@ -59,11 +59,11 @@ pub fn number_to_bigint(mut vm VM, number Value) !&BigInt {
 // before passing ASCII digits to the arithmetic substrate.
 pub fn string_to_bigint(text Utf16String) ?&BigInt {
 	mut start := 0
-	mut end := text.data.len
-	for start < end && is_number_whitespace(text.data[start]) {
+	mut end := text.len()
+	for start < end && is_number_whitespace(text.as_slice()[start]) {
 		start++
 	}
-	for end > start && is_number_whitespace(text.data[end - 1]) {
+	for end > start && is_number_whitespace(text.as_slice()[end - 1]) {
 		end--
 	}
 	// An empty StringIntegerLiteral is 0. Current V's math.big rejects an empty
@@ -73,8 +73,8 @@ pub fn string_to_bigint(text Utf16String) ?&BigInt {
 	}
 	mut base := u32(10)
 	mut negative := false
-	if end - start > 2 && text.data[start] == u16(`0`) {
-		base = match text.data[start + 1] {
+	if end - start > 2 && text.as_slice()[start] == u16(`0`) {
+		base = match text.as_slice()[start + 1] {
 			u16(`b`), u16(`B`) { 2 }
 			u16(`o`), u16(`O`) { 8 }
 			u16(`x`), u16(`X`) { 16 }
@@ -83,12 +83,12 @@ pub fn string_to_bigint(text Utf16String) ?&BigInt {
 	}
 	if base != 10 {
 		start += 2
-	} else if start < end && text.data[start] in [u16(`+`), u16(`-`)] {
-		negative = text.data[start] == u16(`-`)
+	} else if start < end && text.as_slice()[start] in [u16(`+`), u16(`-`)] {
+		negative = text.as_slice()[start] == u16(`-`)
 		start++
 	}
 	mut digits := []u8{cap: end - start}
-	for unit in text.data[start..end] {
+	for unit in text.as_slice()[start..end] {
 		digit := match unit {
 			u16(`0`)...u16(`9`) { u32(unit - u16(`0`)) }
 			u16(`a`)...u16(`f`) { u32(unit - u16(`a`) + 10) }

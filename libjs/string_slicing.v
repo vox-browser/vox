@@ -29,7 +29,7 @@ pub fn string_prototype_slice(mut vm VM) !Value {
 		}
 	}
 	if start >= end { return Value.from_string(vm.empty_string()) }
-	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.data[int(start)..int(end)])))
+	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.as_slice()[int(start)..int(end)])))
 }
 
 pub fn string_prototype_substring(mut vm VM) !Value {
@@ -45,7 +45,7 @@ pub fn string_prototype_substring(mut vm VM) !Value {
 	final_end := int(math.min(math.max(end, 0), length))
 	from := if final_start < final_end { final_start } else { final_end }
 	to := if final_start > final_end { final_start } else { final_end }
-	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.data[from..to])))
+	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.as_slice()[from..to])))
 }
 
 // Annex B StringPrototype::substr: its second argument is a length, and the
@@ -70,5 +70,5 @@ pub fn string_prototype_substr(mut vm VM) !Value {
 	length = math.min(math.max(length, 0), size)
 	end := int(math.min(int(start + length), size))
 	if start >= end { return Value.from_string(vm.empty_string()) }
-	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.data[int(start)..end])))
+	return Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.as_slice()[int(start)..end])))
 }

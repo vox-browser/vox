@@ -10,7 +10,7 @@ pub fn string_index_of(text Utf16String, search Utf16String, from_index uint) ?u
 	if search_length == 0 && from_index <= length { return from_index }
 	if search_length > length || from_index > length - search_length { return none }
 	for index in int(from_index) .. int(length - search_length) + 1 {
-		if utf16_equals(text.data[index..index + search.len()], search.data) { return uint(index) }
+		if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
 	}
 	return none
 }
@@ -18,7 +18,7 @@ pub fn string_index_of(text Utf16String, search Utf16String, from_index uint) ?u
 pub fn string_last_index_of(text Utf16String, search Utf16String, from_index uint) ?uint {
 	assert from_index <= uint(text.len()) && uint(search.len()) <= uint(text.len()) - from_index
 	for index := int(from_index); index >= 0; index-- {
-		if utf16_equals(text.data[index..index + search.len()], search.data) { return uint(index) }
+		if utf16_equals(text.as_slice()[index..index + search.len()], search.as_slice()) { return uint(index) }
 	}
 	return none
 }

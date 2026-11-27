@@ -21,9 +21,9 @@ fn test_string_exotic_properties_preserve_individual_utf16_units_and_fixed_lengt
 	for index, unit in units {
 		key := PropertyName.from_number(u32(index))
 		descriptor := object.internal_get_own_property(key)?
-		assert descriptor.value?.as_string().utf16.data == [unit]
+		assert descriptor.value?.as_string().utf16.as_slice() == [unit]
 		assert !descriptor.writable? && descriptor.enumerable? && !descriptor.configurable?
-		assert object.get(mut vm, key)!.as_string().utf16.data == [unit]
+		assert object.get(mut vm, key)!.as_string().utf16.as_slice() == [unit]
 		assert object.has_own_property(key) && object.has_property(key)
 		assert !object.internal_delete(key)
 		assert !object.internal_set(mut vm, key, Value.from_i32(17), Value.from_object(object))!

@@ -8,10 +8,10 @@ fn test_function_scope_metadata_keeps_unicode_names_in_utf16() {
 	outer := parsed.function_table.get(program.scope.children[0].kind.function_id)
 	scope := outer.body.kind.scope() or { panic('missing scope') }
 	metadata := scope.function_scope_data or { panic('missing metadata') }
-	assert metadata.var_names.any(it.data == utf16('α'))
-	assert metadata.var_names.any(it.data == utf16('𐐀'))
-	assert metadata.vars_to_initialize.any(it.name.data == utf16('α'))
-	assert metadata.vars_to_initialize.any(it.name.data == utf16('𐐀'))
+	assert metadata.var_names.any(it.as_slice() == utf16('α'))
+	assert metadata.var_names.any(it.as_slice() == utf16('𐐀'))
+	assert metadata.vars_to_initialize.any(it.name.as_slice() == utf16('α'))
+	assert metadata.vars_to_initialize.any(it.name.as_slice() == utf16('𐐀'))
 }
 
 fn test_formal_parameter_metadata_preserves_indices_and_escaped_name_identity() {

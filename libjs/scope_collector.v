@@ -149,7 +149,7 @@ fn (sr &ScopeRecord) has_flag(name []u16, flags u16) bool {
 fn (sr &ScopeRecord) get_parameter_index(name []u16) int {
 	// Iterate backwards to return the last parameter with the same name.
 	for i := sr.parameter_names.len - 1; i >= 0; i-- {
-		if utf16_equals(sr.parameter_names[i].name.data, name) {
+		if utf16_equals(sr.parameter_names[i].name.as_slice(), name) {
 			return i
 		}
 	}
@@ -158,7 +158,7 @@ fn (sr &ScopeRecord) get_parameter_index(name []u16) int {
 
 fn (sr &ScopeRecord) has_rest_parameter_with_name(name []u16) bool {
 	for param in sr.parameter_names {
-		if param.is_rest && utf16_equals(param.name.data, name) {
+		if param.is_rest && utf16_equals(param.name.as_slice(), name) {
 			return true
 		}
 	}
@@ -167,7 +167,7 @@ fn (sr &ScopeRecord) has_rest_parameter_with_name(name []u16) bool {
 
 fn (sr &ScopeRecord) has_hoistable_function_named(name []u16) bool {
 	for f in sr.functions_to_hoist {
-		if utf16_equals(f.name.data, name) {
+		if utf16_equals(f.name.as_slice(), name) {
 			return true
 		}
 	}
@@ -450,9 +450,9 @@ fn (mut sc ScopeCollector) open_function_scope(function_name ?Utf16String) {
 	defer { sc.leave_workspace(workspace) }
 	sc.open_scope(.function_scope, none, .function_top_level)
 	if fn_name := function_name {
-		if fn_name.data.len > 0 {
+		if fn_name.len() > 0 {
 			index := sc.current
-			sc.records[index].variable(string_from_utf16_lossy(fn_name.data)).flags |= var_flag_bound
+			sc.records[index].variable(string_from_utf16_lossy(fn_name.as_slice())).flags |= var_flag_bound
 		}
 	}
 }
@@ -486,9 +486,9 @@ fn (mut sc ScopeCollector) open_class_declaration_scope(class_name ?Utf16String)
 	defer { sc.leave_workspace(workspace) }
 	sc.open_scope(.class_declaration, none, .not_top_level)
 	if cn := class_name {
-		if cn.data.len > 0 {
+		if cn.len() > 0 {
 			index := sc.current
-			sc.records[index].variable(string_from_utf16_lossy(cn.data)).flags |= var_flag_bound
+			sc.records[index].variable(string_from_utf16_lossy(cn.as_slice())).flags |= var_flag_bound
 		}
 	}
 }
@@ -504,7 +504,7 @@ fn (mut sc ScopeCollector) add_lexical_declaration(name InternedName, declaratio
 	}
 	mut variable := sc.records[index].variable(name.key)
 	if variable.flags & (var_flag_var | var_flag_forbidden_lexical | var_flag_function | var_flag_lexical | var_flag_import) != 0 {
-		sc.already_declared_error(name.text.data, declaration_line, declaration_column)
+		sc.already_declared_error(name.text.as_slice(), declaration_line, declaration_column)
 	}
 	variable.flags |= var_flag_lexical
 }
@@ -523,7 +523,7 @@ fn (mut sc ScopeCollector) add_var_declaration(name InternedName, id &Identifier
 	for {
 		mut variable := sc.records[scope_index].variable(name.key)
 		if variable.flags & (var_flag_lexical | var_flag_function | var_flag_forbidden_var | var_flag_import) != 0 {
-			sc.already_declared_error(name.text.data, declaration_line, declaration_column)
+			sc.already_declared_error(name.text.as_slice(), declaration_line, declaration_column)
 		}
 		variable.flags |= var_flag_var
 		variable.var_identifier = id
@@ -545,7 +545,7 @@ fn (mut sc ScopeCollector) add_function_declaration(fn_name Utf16String, name_id
 		return
 	}
 	scope_level := sc.records[index].scope_level
-	key := string_from_utf16_lossy(fn_name.data)
+	key := string_from_utf16_lossy(fn_name.as_slice())
 
 	// Register the name identifier so it participates in scope analysis.
 	if name_id := name_identifier {
@@ -560,12 +560,12 @@ fn (mut sc ScopeCollector) add_function_declaration(fn_name Utf16String, name_id
 		existing_flags := variable.flags
 
 		if existing_flags & (var_flag_var | var_flag_lexical | var_flag_import) != 0 {
-			sc.already_declared_error(fn_name.data, declaration_line, declaration_column)
+			sc.already_declared_error(fn_name.as_slice(), declaration_line, declaration_column)
 		}
 
 		if function_kind != .normal || strict_mode {
 			if existing_flags & var_flag_function != 0 {
-				sc.already_declared_error(fn_name.data, declaration_line, declaration_column)
+				sc.already_declared_error(fn_name.as_slice(), declaration_line, declaration_column)
 			}
 			variable.flags |= var_flag_lexical
 			return
@@ -1030,7 +1030,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 
 		// Non-arrow functions implicitly declare `arguments` as a local.
 		name_u16 := if group.identifiers.len > 0 {
-			group.identifiers[0].name.data
+			group.identifiers[0].name.as_slice()
 		} else {
 			[]u16{}
 		}
@@ -1278,7 +1278,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 				}
 			}
 		} else {
-			name = Utf16String{data: string_to_u16(vname)}
+			name = Utf16String.from_units(string_to_u16(vname))
 		}
 
 		if local_info == none {
@@ -1349,18 +1349,18 @@ fn (mut sc ScopeCollector) hoist_functions(index int) {
 
 	for function in functions {
 		// A let/const or forbidden var with the same name blocks hoisting.
-		if sc.records[index].has_flag(function.name.data, var_flag_lexical | var_flag_forbidden_var) {
+		if sc.records[index].has_flag(function.name.as_slice(), var_flag_lexical | var_flag_forbidden_var) {
 			continue
 		}
 
 		if sc.records[index].is_top_level() {
 			// AnnexB.3.3.1: Skip hoisting if the function name is a parameter name.
-			if sc.records[index].has_flag(function.name.data, var_flag_forbidden_lexical) {
+			if sc.records[index].has_flag(function.name.as_slice(), var_flag_forbidden_lexical) {
 				continue
 			}
 			// AnnexB.3.3.1: Skip hoisting if the function name is "arguments"
 			// and the function needs an arguments object.
-			if utf16_equals_ascii(function.name.data, 'arguments')
+			if utf16_equals_ascii(function.name.as_slice(), 'arguments')
 				&& sc.records[index].contains_access_to_arguments_object_in_non_strict_mode
 				&& sc.records[index].variables['arguments'].flags & var_flag_forbidden_lexical == 0 {
 				continue
@@ -1397,7 +1397,7 @@ fn (mut sc ScopeCollector) hoist_functions(index int) {
 		} else {
 			parent_index := sc.records[index].parent
 			if parent_index >= 0 {
-				if !sc.records[parent_index].has_flag(function.name.data,
+				if !sc.records[parent_index].has_flag(function.name.as_slice(),
 					var_flag_lexical | var_flag_function) {
 					workspace := sc.enter_workspace()
 					sc.records[parent_index].functions_to_hoist << function

@@ -21,11 +21,11 @@ mut:
 }
 
 fn (mut context PrintContext) out(text string) {
-	context.output << utf16_string(text).data
+	context.output << utf16_string(text).as_slice()
 }
 
 fn (mut context PrintContext) out_utf16(text Utf16String) {
-	context.output << text.data
+	context.output << text.as_slice()
 }
 
 fn (mut context PrintContext) ansi(code string) {
@@ -44,7 +44,7 @@ fn (mut context PrintContext) print_type(name Utf16String) {
 // the upstream helper does not escape (including tabs, quotes and surrogates).
 fn print_escape_string_literal(text Utf16String) Utf16String {
 	mut output := []u16{}
-	for unit in text.data {
+	for unit in text.as_slice() {
 		escaped := match unit {
 			u16(`\r`) { '\\r' }
 			u16(`\v`) { '\\v' }
@@ -54,7 +54,7 @@ fn print_escape_string_literal(text Utf16String) Utf16String {
 			u16(`\\`) { '\\\\' }
 			else { '' }
 		}
-		if escaped.len > 0 { output << utf16_string(escaped).data } else { output << unit }
+		if escaped.len > 0 { output << utf16_string(escaped).as_slice() } else { output << unit }
 	}
 	return Utf16String.from_slice(output)
 }

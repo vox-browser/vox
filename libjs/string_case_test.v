@@ -27,14 +27,14 @@ fn test_string_case_maps_upstream_expansions_context_and_supplementary_utf16() {
 	}
 	text := Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xd800), 0x41, 0, 0xdc00,
 		0x42])))
-	assert string_case_call(mut vm, text, false, []Value{})!.as_string().utf16.data == [
+	assert string_case_call(mut vm, text, false, []Value{})!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 		0x61,
 		0,
 		0xdc00,
 		0x62,
 	]
-	assert string_case_call(mut vm, text, true, []Value{})!.as_string().utf16.data == text.as_string().utf16.data
+	assert string_case_call(mut vm, text, true, []Value{})!.as_string().utf16.as_slice() == text.as_string().utf16.as_slice()
 	for uppercase in [false, true] {
 		assert string_case_call(mut vm, Value.from_string(vm.empty_string()), uppercase, []Value{})!.as_string().is_empty()
 	}

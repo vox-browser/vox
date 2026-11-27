@@ -21,8 +21,8 @@ fn test_source_string_references_read_virtual_length_and_utf16_indices_in_actual
 	}
 	first := execute_source_string_reference(mut vm, '"\\u{1F600}"[0];')!
 	second := execute_source_string_reference(mut vm, '"\\u{1F600}"[1];')!
-	assert first.as_string().utf16_string().data == [u16(0xd83d)]
-	assert second.as_string().utf16_string().data == [u16(0xde00)]
+	assert first.as_string().utf16_string().as_slice() == [u16(0xd83d)]
+	assert second.as_string().utf16_string().as_slice() == [u16(0xde00)]
 }
 
 fn test_source_string_virtual_property_lookup_retains_raw_units_and_bypasses_receiver_conversion() {
@@ -35,6 +35,6 @@ fn test_source_string_virtual_property_lookup_retains_raw_units_and_bypasses_rec
 	assert length.get_value(mut vm)!.number == 3
 	for index, unit in units {
 		reference := Reference.for_value(text, PropertyName.from_str(index.str()), js_null(), false)
-		assert reference.get_value(mut vm)!.as_string().utf16_string().data == [unit]
+		assert reference.get_value(mut vm)!.as_string().utf16_string().as_slice() == [unit]
 	}
 }

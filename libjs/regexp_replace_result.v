@@ -33,7 +33,7 @@ fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveStr
 	mut values := []Value{cap: slots.len / 2}
 	for index := 0; index < slots.len; index += 2 {
 		values << if slots[index] < 0 { js_undefined() } else {
-			Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.data[int(slots[index])..int(slots[index + 1])])))
+			Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])])))
 		}
 	}
 	mut groups := js_undefined()

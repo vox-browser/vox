@@ -165,7 +165,7 @@ fn test_compilation_caches_executable_and_preserves_utf16_and_source_locations()
 	assert first.source_range_at(first.bytecode_length - 2)?.start.line == 2
 	assert vm.run(mut script)!.number == 42
 	mut joined := Script.parse('"\\ud800" + "\\udc00";', vm.realm(), 'utf16.js', unsafe { nil })!
-	assert vm.run(mut joined)!.as_string().utf16.data == [u16(0xd800), 0xdc00]
+	assert vm.run(mut joined)!.as_string().utf16.as_slice() == [u16(0xd800), 0xdc00]
 }
 
 fn test_bytecode_source_map_preserves_positions_across_repeated_emits() {

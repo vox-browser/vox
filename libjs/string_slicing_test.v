@@ -30,10 +30,10 @@ fn test_string_slice_substring_substr_preserve_distinct_upstream_ranges_and_utf1
 		assert string_slicing_call(mut vm, name, text, [Value.from_f64(math.nan())])!.as_string().str() == 'hello friends'
 		pair := Value.from_string(vm.create_string_from_str('😀'))
 		assert string_slicing_call(mut vm, name, pair, [Value.from_i32(0),
-			Value.from_i32(1)])!.as_string().utf16.data == [u16(0xd83d)]
+			Value.from_i32(1)])!.as_string().utf16.as_slice() == [u16(0xd83d)]
 		end := if name == 'substr' { 1 } else { 2 }
 		assert string_slicing_call(mut vm, name, pair, [Value.from_i32(1),
-			Value.from_i32(end)])!.as_string().utf16.data == [u16(0xde00)]
+			Value.from_i32(end)])!.as_string().utf16.as_slice() == [u16(0xde00)]
 	}
 	assert string_slicing_call(mut vm, 'slice', text, [Value.from_i32(13),
 		Value.from_i32(6)])!.as_string().is_empty()

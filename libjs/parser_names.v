@@ -40,7 +40,7 @@ fn (mut names ParserNames) intern(units []u16) InternedName {
 		if entry == 0 {
 			break
 		}
-		if utf16_key_units_equal(names.entries[int(entry) - 1].text.data, units) {
+		if utf16_key_units_equal(names.entries[int(entry) - 1].text.as_slice(), units) {
 			return names.entries[int(entry) - 1]
 		}
 		slot = int((u64(slot) + 1) & mask)
@@ -62,7 +62,7 @@ fn (mut names ParserNames) grow() {
 	mut slots := []u32{len: names.slots.len * 2}
 	mask := u64(slots.len - 1)
 	for index, entry in names.entries {
-		mut slot := int(parser_name_hash(entry.text.data) & mask)
+		mut slot := int(parser_name_hash(entry.text.as_slice()) & mask)
 		for slots[slot] != 0 {
 			slot = int((u64(slot) + 1) & mask)
 		}

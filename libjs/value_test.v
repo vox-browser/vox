@@ -109,14 +109,10 @@ fn test_same_value_zero_equates_zero_signs_and_retains_other_type_boundaries() {
 	assert same_value(Value.from_i32(42), Value{ tag: .double, number: 42 })
 	assert !same_value(Value{ tag: .double, number: 0 }, Value.from_f64(-0.0))
 	a := Value.from_string(&PrimitiveString{
-		utf16: Utf16String{
-			data: [u16(0xd800)]
-		}
+		utf16: Utf16String.from_units([u16(0xd800)])
 	})
 	b := Value.from_string(&PrimitiveString{
-		utf16: Utf16String{
-			data: [u16(0xd800)]
-		}
+		utf16: Utf16String.from_units([u16(0xd800)])
 	})
 	assert same_value_zero(a, b)
 	assert same_value_non_number(a, b)

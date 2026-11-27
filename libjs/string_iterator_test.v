@@ -6,13 +6,14 @@ fn test_string_iterator_yields_code_points_preserves_lone_surrogates_and_stays_d
 	parent := Object.create(vm.realm(), none)
 	result_parent := Object.create(vm.realm(), none)
 	prototype := StringIteratorPrototype.create(mut vm, vm.realm(), parent, result_parent)
-	mut source := Utf16String.from_slice([u16(`A`), 0xd83d, 0xde00, 0xd800, 0, 0xdc00])
+	source := Utf16String.from_slice([u16(`A`), 0xd83d, 0xde00, 0xd800, 0, 0xdc00])
 	mut iterator := StringIterator.create(vm.realm(), source, prototype.object)
-	source.data[0] = u16(`Z`)
+	mut source_units := source.as_slice()
+	source_units[0] = u16(`Z`)
 	assert iterator.object.own_property_keys().len == 0
 	assert voidptr(iterator.object.prototype?) == voidptr(prototype.object)
 	assert iterator.object.class_name == 'StringIterator'
-	assert iterator.text.data[0] == u16(`A`)
+	assert iterator.text.as_slice()[0] == u16(`A`)
 	method := iterator.object.get(mut vm, PropertyName.from_str('next'))!
 	expected := [[u16(`A`)], [u16(0xd83d), 0xde00], [u16(0xd800)], [u16(0)], [u16(0xdc00)]]
 	for index, units in expected {
@@ -20,7 +21,7 @@ fn test_string_iterator_yields_code_points_preserves_lone_surrogates_and_stays_d
 		result := value.as_object()
 		assert voidptr(result.prototype?) == voidptr(result_parent)
 		assert !iterator_complete(mut vm, result)!
-		assert iterator_value(mut vm, result)!.as_string().utf16.data == units
+		assert iterator_value(mut vm, result)!.as_string().utf16.as_slice() == units
 		assert !iterator.done
 		assert iterator.index == if index == 0 { 1 } else { index + 2 }
 	}
@@ -59,7 +60,7 @@ fn test_string_iterator_prototype_has_native_metadata_tag_and_unforgeable_brand(
 		if _ := call(mut vm, method, receiver, []Value{}) { assert false } else {
 			assert thrown_value(err).as_object().error_kind()? == .type_error
 		}
-		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+		assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	}
 }
 
@@ -80,7 +81,7 @@ fn test_string_iterator_records_collect_through_cached_next_and_respect_replacem
 	expected := [[u16(`h`)], [u16(`i`)], [u16(0)], [u16(0xd83d), 0xde00], [u16(0xd800)]]
 	assert values.len == expected.len
 	for index, value in values {
-		assert value.as_string().utf16.data == expected[index]
+		assert value.as_string().utf16.as_slice() == expected[index]
 	}
 	assert record.done && iterator.done
 	mut changed := get_iterator_direct(mut vm, iterator.object)!

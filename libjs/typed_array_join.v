@@ -23,7 +23,7 @@ pub fn typed_array_prototype_join(mut vm VM, prototypes PrimitiveObjectPrototype
 			if result_length > 0x7fffffff {
 				return vm.throw_error_type(.range_error, .string_size_must_not_overflow)
 			}
-			builder << sep.data
+			builder << sep.as_slice()
 		}
 		element := array.object.get(mut vm, PropertyName.from_number(k))!
 		next := if element.is_undefined() {
@@ -36,7 +36,7 @@ pub fn typed_array_prototype_join(mut vm VM, prototypes PrimitiveObjectPrototype
 		if result_length > 0x7fffffff {
 			return vm.throw_error_type(.range_error, .string_size_must_not_overflow)
 		}
-		builder << next.data
+		builder << next.as_slice()
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: builder }))
+	return Value.from_string(vm.create_string(Utf16String.from_units(builder)))
 }

@@ -108,7 +108,7 @@ fn test_string_constructor_converts_once_before_new_target_lookup_and_preserves_
 	result := construct(mut vm, constructor, [Value.from_object(argument)], target)!
 	assert voidptr(result.string_object?.value) == voidptr(text)
 	assert result.get(mut vm, PropertyName.from_str('length'))!.number == 3
-	assert result.get(mut vm, PropertyName.from_number(0))!.as_string().utf16.data == [
+	assert result.get(mut vm, PropertyName.from_number(0))!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 	]
 	assert voidptr(result.prototype?) == voidptr(foreign_prototype)

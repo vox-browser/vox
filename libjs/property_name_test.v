@@ -16,7 +16,7 @@ fn test_property_names_canonicalize_only_valid_array_indices() {
 		assert PropertyName.from_str(text).is_string(), text
 	}
 	assert PropertyName.from_number(0xffffffff).equals(PropertyName.from_str('4294967295'))
-	assert PropertyName.from_utf16(Utf16String{ data: [u16(0xd800)] }).is_string()
+	assert PropertyName.from_utf16(Utf16String.from_units([u16(0xd800)])).is_string()
 }
 
 fn test_numeric_and_string_property_names_share_one_live_property() {

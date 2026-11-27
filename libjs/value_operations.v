@@ -16,15 +16,15 @@ fn is_number_whitespace(character u16) bool {
 // 7.1.4.1.1 StringToNumber, including the complete ECMAScript whitespace set.
 pub fn string_to_number(text Utf16String) f64 {
 	mut start := 0
-	mut end := text.data.len
-	for start < end && is_number_whitespace(text.data[start]) {
+	mut end := text.len()
+	for start < end && is_number_whitespace(text.as_slice()[start]) {
 		start++
 	}
-	for end > start && is_number_whitespace(text.data[end - 1]) {
+	for end > start && is_number_whitespace(text.as_slice()[end - 1]) {
 		end--
 	}
 	if start == end { return 0.0 }
-	source := encode_utf16(text.data[start..end], false)
+	source := encode_utf16(text.as_slice()[start..end], false)
 	if source in ['Infinity', '+Infinity'] { return math.inf(1) }
 	if source == '-Infinity' { return math.inf(-1) }
 	mut radix := u32(10)

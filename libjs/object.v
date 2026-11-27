@@ -32,10 +32,11 @@ pub:
 
 @[inline]
 fn property_name_array_index(name &Utf16String) u32 {
-	if name.data.len == 0 || name.data[0] < u16(`0`) || name.data[0] > u16(`9`)
-		|| (name.data[0] == u16(`0`) && name.data.len > 1) { return 0xffffffff }
+	units := name.as_slice()
+	if units.len == 0 || units[0] < u16(`0`) || units[0] > u16(`9`)
+		|| (units[0] == u16(`0`) && units.len > 1) { return 0xffffffff }
 	mut number := u64(0)
-	for unit in name.data {
+	for unit in units {
 		if unit < u16(`0`) || unit > u16(`9`) { return 0xffffffff }
 		number = number * 10 + u64(unit - u16(`0`))
 		if number >= 0xffffffff { return 0xffffffff }
@@ -109,9 +110,9 @@ pub fn (a PropertyName) equals(b PropertyName) bool {
 	return match a.kind {
 		.string_key {
 			if voidptr(a.string_value) == voidptr(b.string_value) { true }
-			else if a.string_value == unsafe { nil } { b.string_value.data.len == 0 }
-			else if b.string_value == unsafe { nil } { a.string_value.data.len == 0 }
-			else { utf16_key_units_equal(a.string_value.data, b.string_value.data) }
+			else if a.string_value == unsafe { nil } { b.string_value.len() == 0 }
+			else if b.string_value == unsafe { nil } { a.string_value.len() == 0 }
+			else { utf16_key_units_equal(a.string_value.as_slice(), b.string_value.as_slice()) }
 		}
 		.number_key { a.number == b.number }
 		.symbol_key { voidptr(a.as_symbol()) == voidptr(b.as_symbol()) }

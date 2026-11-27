@@ -59,10 +59,10 @@ fn test_compiled_property_reads_and_method_calls_preserve_key_and_receiver() {
 	}
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert execute_property_source(mut vm, '"A😀"[1];')!.as_string().utf16.data == [
+	assert execute_property_source(mut vm, '"A😀"[1];')!.as_string().utf16.as_slice() == [
 		u16(0xd83d),
 	]
-	assert execute_property_source(mut vm, '"A😀"[2];')!.as_string().utf16.data == [
+	assert execute_property_source(mut vm, '"A😀"[2];')!.as_string().utf16.as_slice() == [
 		u16(0xde00),
 	]
 }

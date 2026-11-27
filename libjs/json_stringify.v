@@ -51,7 +51,7 @@ fn json_stringify(mut vm VM) !Value {
 		count := space.to_integer_or_infinity(mut vm)!
 		if count > 0 { state.gap = []u16{len: int(math.min(10, count)), init: u16(` `)} }
 	} else if space.is_string() {
-		units := space.as_string().utf16.data
+		units := space.as_string().utf16.as_slice()
 		state.gap = units[..int(math.min(10, units.len))].clone()
 	}
 	mut wrapper := Object.create(vm.realm(), vm.realm().object_prototype)
@@ -89,7 +89,7 @@ fn (mut state JSONStringifyState) append(mut vm VM, units []u16) ! {
 }
 
 fn (mut state JSONStringifyState) ascii(mut vm VM, text string) ! {
-	state.append(mut vm, utf16_string(text).data)!
+	state.append(mut vm, utf16_string(text).as_slice())!
 }
 
 fn (mut state JSONStringifyState) indent(mut vm VM, depth int) ! {
@@ -101,7 +101,7 @@ fn (mut state JSONStringifyState) indent(mut vm VM, depth int) ! {
 // QuoteJSONString: valid pairs remain UTF-16, lone surrogates become \uXXXX.
 fn (mut state JSONStringifyState) quote(mut vm VM, text Utf16String) ! {
 	state.ascii(mut vm, '"')!
-	units := text.data
+	units := text.as_slice()
 	mut index := 0
 	mut start := 0
 	mut next_budget_check := 0

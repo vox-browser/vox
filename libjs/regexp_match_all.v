@@ -43,8 +43,8 @@ fn regexp_symbol_match_all(mut vm VM) !Value {
 	iterator.mut_slots().regexp_string_iterator = &RegExpStringIterator{
 		regexp: matcher
 		text: text
-		global: flags.utf16.data.contains(u16(`g`))
-		unicode: flags.utf16.data.contains(u16(`u`)) || flags.utf16.data.contains(u16(`v`))
+		global: flags.utf16.as_slice().contains(u16(`g`))
+		unicode: flags.utf16.as_slice().contains(u16(`u`)) || flags.utf16.as_slice().contains(u16(`v`))
 	}
 	return Value.from_object(iterator)
 }
@@ -89,7 +89,7 @@ fn string_prototype_match_all(mut vm VM) !Value {
 		object := pattern.as_object()
 		if pattern.is_regexp(mut vm)! {
 			flags := require_object_coercible(mut vm, object.get(mut vm, PropertyName.from_str('flags'))!)!
-			if !flags.to_primitive_string(mut vm)!.utf16.data.contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.matchAll requires a global regular expression') }
+			if !flags.to_primitive_string(mut vm)!.utf16.as_slice().contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.matchAll requires a global regular expression') }
 		}
 		method := object.get_method(mut vm, PropertyName.from_symbol(vm.well_known_symbol_match_all()))!
 		if !method.is_undefined() { return call(mut vm, method, pattern, [receiver]) }

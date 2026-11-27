@@ -30,7 +30,7 @@ fn test_uri_functions_preserve_reserved_sets_and_round_trip_unicode() {
 	assert execute_uri_source(mut vm, 'decodeURIComponent("%3B%2C%2F%3F%3A%40%26%3D%2B%24%23");')!.as_string().str() == ';,/?:@&=+$#'
 	assert execute_uri_source(mut vm, 'decodeURI("%3b%2c%2f%3f%3a%40%26%3d%2b%24%23");')!.as_string().str() == '%3b%2c%2f%3f%3a%40%26%3d%2b%24%23'
 	assert execute_uri_source(mut vm, 'encodeURIComponent("-_.!~*\'()");')!.as_string().str() == "-_.!~*'()"
-	assert execute_uri_source(mut vm, 'decodeURIComponent("%00");')!.as_string().utf16.data == [
+	assert execute_uri_source(mut vm, 'decodeURIComponent("%00");')!.as_string().utf16.as_slice() == [
 		u16(0),
 	]
 	assert execute_uri_source(mut vm, 'encodeURIComponent("\\u0000");')!.as_string().str() == '%00'
@@ -64,10 +64,10 @@ fn test_uri_errors_reject_invalid_sequences_and_preserve_surrogate_code_units() 
 		}
 	}
 	// Decoding an unescaped surrogate preserves it; encoding rejects it.
-	assert execute_uri_source(mut vm, 'decodeURI("\\ud800");')!.as_string().utf16.data == [
+	assert execute_uri_source(mut vm, 'decodeURI("\\ud800");')!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 	]
-	assert execute_uri_source(mut vm, 'decodeURIComponent("\\udc00");')!.as_string().utf16.data == [
+	assert execute_uri_source(mut vm, 'decodeURIComponent("\\udc00");')!.as_string().utf16.as_slice() == [
 		u16(0xdc00),
 	]
 	assert execute_uri_source(mut vm, 'encodeURI("hello");')!.as_string().str() == 'hello'

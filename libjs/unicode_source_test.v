@@ -88,8 +88,8 @@ fn test_literals_own_their_decoded_utf16() {
 	plain := data.scope.children[0].kind.expression() or { panic('Missing string') }
 	assert plain.kind.literal_string().str() == 'café𐐀'
 	escaped := data.scope.children[1].kind.expression() or { panic('Missing escaped string') }
-	assert escaped.kind.literal_string().data[..6] == utf16('prefix')
-	assert escaped.kind.literal_string().data[6..] == [u16(0xD800), 10]
+	assert escaped.kind.literal_string().as_slice()[..6] == utf16('prefix')
+	assert escaped.kind.literal_string().as_slice()[6..] == [u16(0xD800), 10]
 
 	template := data.scope.children[2].kind.expression() or { panic('Missing template') }
 	template_data := template.kind.template_data() or { panic('Missing template data') }

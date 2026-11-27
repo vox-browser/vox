@@ -214,7 +214,7 @@ fn (mut p Parser) parse_break_statement() Statement {
 
 		label_key := label_value.str()
 		if p.labels_in_scope == unsafe { nil } || label_key !in p.labels_in_scope.names {
-			label_str := string_from_utf16_lossy(label_value.data)
+			label_str := string_from_utf16_lossy(label_value.as_slice())
 			p.syntax_error("Label '${label_str}' not found")
 		}
 
@@ -260,7 +260,7 @@ fn (mut p Parser) parse_continue_statement() Statement {
 				col:          label_col
 			}
 		} else {
-			label_str := string_from_utf16_lossy(label_value.data)
+			label_str := string_from_utf16_lossy(label_value.as_slice())
 			p.syntax_error("Label '${label_str}' not found or invalid")
 		}
 
@@ -481,7 +481,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 				if !is_await && init_starts_with_async_keyword {
 					if init is LocalForInitExpression {
 						if id := init.expression.kind.identifier() {
-							if utf16_equals(id.name.data, utf16('async')) {
+							if utf16_equals(id.name.as_slice(), utf16('async')) {
 								p.syntax_error('For-of statement may not use async as its assignment target')
 							}
 						}
@@ -494,7 +494,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 							if obj := init.expression.kind.object() {
 								if obj.kind.tag == .identifier_expr {
 									if id := obj.kind.identifier() {
-										if utf16_equals(id.name.data, utf16('let')) {
+										if utf16_equals(id.name.as_slice(), utf16('let')) {
 											p.syntax_error('For of statement may not start with let.')
 										}
 									}
@@ -739,16 +739,16 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 			bound_names := p.pattern_bound_names.clone()
 			p.pattern_bound_names = []BoundName{}
 			for bn in bound_names {
-				p.check_identifier_name_for_assignment_validity(bn.name.data, false)
+				p.check_identifier_name_for_assignment_validity(bn.name.as_slice(), false)
 				catch_names << bn.name.clone()
 			}
 			mut bound_name_slices := [][]u16{cap: bound_names.len}
 			for bn in bound_names {
-				bound_name_slices << bn.name.data
+				bound_name_slices << bn.name.as_slice()
 			}
 			p.scope_collector.add_catch_parameter_pattern(bound_name_slices)
 			for bn in bound_names {
-				p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+				p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 			}
 			parameter = CatchBindingPattern{
 				pattern: pattern
@@ -825,18 +825,18 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 	label := Utf16String.from_slice(p.token_value(lbl_token))
 	p.consume() // consume :
 
-	if is_unconditional_reserved_word(label.data) {
+	if is_unconditional_reserved_word(label.as_slice()) {
 		p.syntax_error('Reserved word cannot be used as a label')
 	}
 
-	if p.flags.strict_mode && (utf16_equals(label.data, utf16('let'))
-		|| is_strict_reserved_word(label.data)) {
+	if p.flags.strict_mode && (utf16_equals(label.as_slice(), utf16('let'))
+		|| is_strict_reserved_word(label.as_slice())) {
 		p.syntax_error('Strict mode reserved word is not allowed in label')
 	}
-	if p.flags.in_generator_function_context && utf16_equals(label.data, utf16('yield')) {
+	if p.flags.in_generator_function_context && utf16_equals(label.as_slice(), utf16('yield')) {
 		p.syntax_error("'yield' label is not allowed in generator function context")
 	}
-	if p.flags.await_expression_is_valid && utf16_equals(label.data, utf16('await')) {
+	if p.flags.await_expression_is_valid && utf16_equals(label.as_slice(), utf16('await')) {
 		p.syntax_error("'await' label is not allowed in async function context")
 	}
 
@@ -845,7 +845,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		p.labels_in_scope = &ScopeLabels{}
 	}
 	if label_key in p.labels_in_scope.names {
-		label_str := string_from_utf16_lossy(label.data)
+		label_str := string_from_utf16_lossy(label.as_slice())
 		p.syntax_error("Label '${label_str}' has already been declared")
 	}
 
@@ -871,7 +871,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		fn_decl := p.parse_function_declaration()
 		if fn_decl.kind.tag == .function_declaration {
 			if name := fn_decl.kind.func_name() {
-				p.scope_collector.check_labelled_function_declaration(name.name.data,
+				p.scope_collector.check_labelled_function_declaration(name.name.as_slice(),
 					function_start.line, function_start.column)
 			}
 			match fn_decl.kind.func_kind {
@@ -958,7 +958,7 @@ fn (mut p Parser) synthesize_for_in_of_lhs(init LocalForInit, init_start Positio
 			if is_array_expression(expression) || is_object_expression(expression) {
 				if pattern := p.synthesize_binding_pattern(init_start) {
 					for bn in p.pattern_bound_names {
-						p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+						p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 					}
 					p.pattern_bound_names = []BoundName{}
 					return ForInOfLhsPattern{

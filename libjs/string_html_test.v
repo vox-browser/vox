@@ -54,7 +54,7 @@ fn test_string_html_all_thirteen_wrappers_preserve_tags_and_escape_only_attribut
 		Value.from_string(vm.create_string(Utf16String.from_slice(units))), [
 		Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xdc00), 0, 0x0022, 0xd800]))),
 	])!
-	assert result.as_string().utf16.data == wanted
+	assert result.as_string().utf16.as_slice() == wanted
 	for pair in [['', ''], ['plain', 'plain'], ['"', '&quot;'],
 		['""', '&quot;&quot;'], ['"a"b"', '&quot;a&quot;b&quot;'],
 		['&quot;', '&quot;']] {

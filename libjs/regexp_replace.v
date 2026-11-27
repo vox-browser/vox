@@ -12,8 +12,8 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	functional := replacer.is_function()
 	template := if functional { Utf16String.new() } else { replacer.to_primitive_string(mut vm)!.utf16 }
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!.utf16
-	global := flags.data.contains(u16(`g`))
-	unicode := flags.data.contains(u16(`u`)) || flags.data.contains(u16(`v`))
+	global := flags.as_slice().contains(u16(`g`))
+	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
 	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
 	mut results := []RegExpReplaceResult{}
 	for {
@@ -56,18 +56,18 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 			get_substitution(mut vm, matched.utf16, text.utf16, position, captures, named, template)!
 		}
 		if u64(position) >= next_source {
-			prefix := text.utf16.data[int(next_source)..int(position)]
+			prefix := text.utf16.as_slice()[int(next_source)..int(position)]
 			combined := checked_js_string_length_sum(mut vm, uint(output.len), uint(prefix.len), .string_size_must_not_overflow)!
 			checked_js_string_length_sum(mut vm, combined, uint(replacement.len()), .string_size_must_not_overflow)!
 			output << prefix
-			output << replacement.data
+			output << replacement.as_slice()
 			next_source = u64(position) + u64(matched.utf16.len())
 		}
 	}
 	if next_source < u64(text.utf16.len()) {
-		tail := text.utf16.data[int(next_source)..]
+		tail := text.utf16.as_slice()[int(next_source)..]
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(tail.len), .string_size_must_not_overflow)!
 		output << tail
 	}
-	return Value.from_string(vm.create_string(Utf16String{data: output}))
+	return Value.from_string(vm.create_string(Utf16String.from_units(output)))
 }

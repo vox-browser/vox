@@ -44,8 +44,8 @@ fn (regex &RegExpObject) builtin_exec_partial(mut vm VM, text &PrimitiveString, 
 	mut bounds := [i32(-1), -1]
 	if !regex.match_into_slots(mut vm, text, mut bounds)! { return js_null() }
 	if mode == .test_result { return Value.from_object(regex.object) }
-	units := text.utf16.data[int(bounds[0])..int(bounds[1])]
-	return Value.from_string(vm.create_string(Utf16String{data: units}))
+	units := text.utf16.as_slice()[int(bounds[0])..int(bounds[1])]
+	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
 }
 
 fn regexp_exec_for_test(mut vm VM, object &Object, text &PrimitiveString) !Value {

@@ -37,7 +37,7 @@ fn test_string_replace_upstream_first_match_tokens_and_utf16_boundaries() {
 	assert string_replace_call(mut vm, raw, [
 		Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xde00)]))),
 		Value.from_string(vm.create_string_from_str('X')),
-	])!.as_string().utf16.data == [u16(0xd83d), u16(`X`), 0, 0xd800]
+	])!.as_string().utf16.as_slice() == [u16(0xd83d), u16(`X`), 0, 0xd800]
 }
 
 @[heap]

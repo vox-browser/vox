@@ -12,7 +12,7 @@ fn string_prototype_replace_all(mut vm VM) !Value {
 		object := search_value.as_object()
 		if search_value.is_regexp(mut vm)! {
 			flags := require_object_coercible(mut vm, object.get(mut vm, PropertyName.from_str('flags'))!)!
-			if !flags.to_primitive_string(mut vm)!.utf16.data.contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.replaceAll requires a global regular expression') }
+			if !flags.to_primitive_string(mut vm)!.utf16.as_slice().contains(u16(`g`)) { return vm.throw_error(.type_error, 'String.replaceAll requires a global regular expression') }
 		}
 		method := object.get_method(mut vm, PropertyName.from_symbol(vm.well_known_symbol_replace()))!
 		if !method.is_undefined() { return call(mut vm, method, search_value, [receiver, replace_value]) }
@@ -38,17 +38,17 @@ fn string_prototype_replace_all(mut vm VM) !Value {
 		replacement := if functional {
 			call(mut vm, replace_value, js_undefined(), [Value.from_string(search), Value.from_f64(f64(position)), Value.from_string(text)])!.to_primitive_string(mut vm)!.utf16
 		} else { get_substitution(mut vm, search.utf16, text.utf16, position, [], js_undefined(), template)! }
-		prefix := text.utf16.data[previous..int(position)]
+		prefix := text.utf16.as_slice()[previous..int(position)]
 		length := checked_js_string_length_sum(mut vm, uint(output.len), uint(prefix.len), .string_size_must_not_overflow)!
 		checked_js_string_length_sum(mut vm, length, uint(replacement.len()), .string_size_must_not_overflow)!
 		output << prefix
-		output << replacement.data
+		output << replacement.as_slice()
 		previous = int(position) + search.utf16.len()
 	}
 	if previous < text.utf16.len() {
-		tail := text.utf16.data[previous..]
+		tail := text.utf16.as_slice()[previous..]
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(tail.len), .string_size_must_not_overflow)!
 		output << tail
 	}
-	return Value.from_string(vm.create_string(Utf16String{data: output}))
+	return Value.from_string(vm.create_string(Utf16String.from_units(output)))
 }

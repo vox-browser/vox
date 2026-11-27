@@ -56,16 +56,12 @@ fn test_string_addition_comparisons_and_equality_keep_utf16_content() {
 	zero_text := Value.from_f64(-0.0).to_primitive_string(mut vm)!
 	assert zero_text.str() == '0'
 	first := Value.from_string(&PrimitiveString{
-		utf16: Utf16String{
-			data: [u16(0xd800)]
-		}
+		utf16: Utf16String.from_units([u16(0xd800)])
 	})
 	second := Value.from_string(&PrimitiveString{
-		utf16: Utf16String{
-			data: [u16(0xdc00)]
-		}
+		utf16: Utf16String.from_units([u16(0xdc00)])
 	})
-	joined := add(mut vm, first, second)!.as_string().utf16.data
+	joined := add(mut vm, first, second)!.as_string().utf16.as_slice()
 	assert joined == [u16(0xd800), 0xdc00]
 	assert is_strictly_equal(first, Value.from_string(&PrimitiveString{
 		utf16: first.as_string().utf16.clone()

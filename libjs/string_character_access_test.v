@@ -56,15 +56,15 @@ fn test_string_character_access_indexes_units_with_method_specific_negative_and_
 	units := [u16(`A`), 0xd83d, 0xde00, 0xd800, u16(`B`), 0xdc00, 0]
 	text := Value.from_string(vm.create_string(Utf16String.from_slice(units)))
 	for index, unit in units {
-		assert string_character_call(mut vm, 'at', text, [Value.from_i32(index)])!.as_string().utf16.data == [
+		assert string_character_call(mut vm, 'at', text, [Value.from_i32(index)])!.as_string().utf16.as_slice() == [
 			unit,
 		]
 		assert string_character_call(mut vm, 'at', text, [
 			Value.from_i32(index - units.len),
-		])!.as_string().utf16.data == [unit]
+		])!.as_string().utf16.as_slice() == [unit]
 		assert string_character_call(mut vm, 'charAt', text, [
 			Value.from_f64(f64(index) + 0.9),
-		])!.as_string().utf16.data == [unit]
+		])!.as_string().utf16.as_slice() == [unit]
 		assert string_character_call(mut vm, 'charCodeAt', text, [
 			Value.from_i32(index),
 		])!.number == unit

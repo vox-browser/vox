@@ -46,7 +46,7 @@ fn test_regexp_flag_errors_keep_source_priority_and_char16_diagnostic_conversion
 				expected << u16(`'`)
 				expected << unit
 				expected << u16(`'`)
-				assert err.message.data == expected
+				assert err.message.as_slice() == expected
 			}
 		}
 	}

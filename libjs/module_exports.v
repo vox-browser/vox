@@ -125,9 +125,9 @@ fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?P
 }
 
 fn module_name_less(a Utf16String,b Utf16String) bool {
-	bound := if a.data.len<b.data.len { a.data.len } else { b.data.len }
-	for index in 0 .. bound { if a.data[index]!=b.data[index] { return a.data[index]<b.data[index] } }
-	return a.data.len<b.data.len
+	bound := if a.len()<b.len() { a.len() } else { b.len() }
+	for index in 0 .. bound { if a.as_slice()[index]!=b.as_slice()[index] { return a.as_slice()[index]<b.as_slice()[index] } }
+	return a.len()<b.len()
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {

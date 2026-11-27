@@ -28,7 +28,7 @@ fn (object &Object) find_own_string_property(key &Utf16String) int {
 	$if test {
 		if string_key_scans_diagnostics { string_key_scans++ }
 	}
-	units := if key == unsafe { nil } { []u16{} } else { key.data }
+	units := if key == unsafe { nil } { []u16{} } else { key.as_slice() }
 	for index in 0 .. object.properties.len {
 		property := &object.properties[index]
 		if property.key.kind != .string_key { continue }
@@ -38,8 +38,8 @@ fn (object &Object) find_own_string_property(key &Utf16String) int {
 			if units.len == 0 { return index }
 			continue
 		}
-		if candidate.data.len != units.len { continue }
-		if utf16_key_units_equal(candidate.data, units) { return index }
+		if candidate.len() != units.len { continue }
+		if utf16_key_units_equal(candidate.as_slice(), units) { return index }
 	}
 	return -1
 }

@@ -312,7 +312,7 @@ fn (mut p Parser) check_arguments_or_eval(token Token) {
 		return
 	}
 	value := if token.identifier_value != unsafe { nil } {
-		token.identifier_value.data
+		token.identifier_value.as_slice()
 	} else {
 		// Unescaped names have their final UTF-16 length in the token span.
 		if token.value_len != 'arguments'.len && token.value_len != 'eval'.len {
@@ -570,7 +570,7 @@ fn (mut p Parser) check_formal_parameter_names(parameter_info []ParamInfo, suffi
 			continue
 		}
 		if check_binding_names {
-			p.check_identifier_name_for_assignment_validity(pi.name.text.data, force_strict)
+			p.check_identifier_name_for_assignment_validity(pi.name.text.as_slice(), force_strict)
 		}
 		mut duplicate := false
 		if use_map {
@@ -608,7 +608,7 @@ fn (mut p Parser) check_parameters_post_body(parameter_info []ParamInfo, force_s
 
 fn (p &Parser) token_value(token Token) []u16 {
 	if token.identifier_value != unsafe { nil } {
-		return token.identifier_value.data
+		return token.identifier_value.as_slice()
 	}
 	start := int(token.value_start)
 	end := start + int(token.value_len)

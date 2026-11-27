@@ -53,7 +53,7 @@ fn test_to_object_boxes_every_primitive_with_preserved_payload_and_fresh_identit
 			2 {
 				assert voidptr(a.string_object?.value) == voidptr(text)
 				assert a.get(mut vm, PropertyName.from_str('length'))!.number == 5
-				assert a.get(mut vm, PropertyName.from_number(1))!.as_string().utf16.data == [u16(0xd800)]
+				assert a.get(mut vm, PropertyName.from_number(1))!.as_string().utf16.as_slice() == [u16(0xd800)]
 			}
 			3 {
 				assert !a.slots.boolean_object?.value

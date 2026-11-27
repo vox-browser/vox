@@ -31,7 +31,7 @@ fn (text &StringObject) character_descriptor(key PropertyName) ?PropertyDescript
 // string representation, this copies the code unit instead of making a cached
 // substring cell. Strings compare by contents, including unpaired surrogates.
 	character := &PrimitiveString{
-		utf16: Utf16String.from_slice([text.value.utf16.data[int(key.number)]])
+		utf16: Utf16String.from_slice([text.value.utf16.as_slice()[int(key.number)]])
 	}
 	return PropertyDescriptor{
 		value: Value.from_string(character)

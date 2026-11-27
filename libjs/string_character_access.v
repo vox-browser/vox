@@ -35,7 +35,7 @@ pub:
 
 pub fn string_code_point_at(text Utf16String, position int) StringCodePoint {
 	assert position >= 0 && position < text.len()
-	first := text.data[position]
+	first := text.as_slice()[position]
 	if !is_utf16_high_surrogate(first) && !is_utf16_low_surrogate(first) {
 		return StringCodePoint{
 			code_point:      u32(first)
@@ -49,7 +49,7 @@ pub fn string_code_point_at(text Utf16String, position int) StringCodePoint {
 			code_unit_count:       1
 		}
 	}
-	second := text.data[position + 1]
+	second := text.as_slice()[position + 1]
 	if !is_utf16_low_surrogate(second) {
 		return StringCodePoint{
 			is_unpaired_surrogate: true
@@ -70,7 +70,7 @@ pub fn string_prototype_at(mut vm VM) !Value {
 	if math.is_inf(relative_index, 0) { return js_undefined() }
 	index := if relative_index >= 0 { relative_index } else { length + relative_index }
 	if index < 0 || index >= length { return js_undefined() }
-	return Value.from_string(vm.create_string(Utf16String{ data: [text.utf16.data[int(index)]] }))
+	return Value.from_string(vm.create_string(Utf16String.from_units([text.utf16.as_slice()[int(index)]])))
 }
 
 pub fn string_prototype_char_at(mut vm VM) !Value {
@@ -79,7 +79,7 @@ pub fn string_prototype_char_at(mut vm VM) !Value {
 	if position < 0 || position >= text.length_in_utf16_code_units() {
 		return Value.from_string(vm.empty_string())
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: [text.utf16.data[int(position)]] }))
+	return Value.from_string(vm.create_string(Utf16String.from_units([text.utf16.as_slice()[int(position)]])))
 }
 
 pub fn string_prototype_char_code_at(mut vm VM) !Value {
@@ -88,7 +88,7 @@ pub fn string_prototype_char_code_at(mut vm VM) !Value {
 	if position < 0 || position >= text.length_in_utf16_code_units() {
 		return Value.from_f64(math.nan())
 	}
-	return Value.from_i32(int(text.utf16.data[int(position)]))
+	return Value.from_i32(int(text.utf16.as_slice()[int(position)]))
 }
 
 pub fn string_prototype_code_point_at(mut vm VM) !Value {

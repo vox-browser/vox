@@ -34,9 +34,7 @@ pub fn (primitive &PrimitiveString) get_own_property(mut vm VM, key PropertyName
 		return Value.from_f64(f64(primitive.utf16.len()))
 	}
 	if !key.is_number() || u64(key.number) >= u64(primitive.utf16.len()) { return none }
-	return Value.from_string(vm.create_string(Utf16String{
-		data: [primitive.utf16.data[int(key.number)]]
-	}))
+	return Value.from_string(vm.create_string(Utf16String.from_units([primitive.utf16.as_slice()[int(key.number)]])))
 }
 
 pub const fly_string_cache_size = 1024
@@ -46,9 +44,7 @@ pub const string_to_atom_cache_size = 2
 
 pub fn utf16_string(text string) Utf16String {
 	// utf16() returns new storage; it needs no further copy.
-	return Utf16String{
-		data: utf16(text)
-	}
+	return Utf16String.from_units(utf16(text))
 }
 
 fn has_short_ascii_storage(text Utf16String) bool {
@@ -91,8 +87,8 @@ pub fn (mut vm VM) create_string(text Utf16String) &PrimitiveString {
 // empty side leaves the other string's value; otherwise the code units are
 // copied once into exactly sized storage that the new string owns.
 fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString) &PrimitiveString {
-	a := left.utf16.data
-	b := right.utf16.data
+	a := left.utf16.as_slice()
+	b := right.utf16.as_slice()
 	if b.len == 0 && left.utf16.storage_ == unsafe { nil } { return left }
 	if a.len == 0 && right.utf16.storage_ == unsafe { nil } { return right }
 	count := a.len + b.len
@@ -102,9 +98,7 @@ fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString
 		vmemcpy(&u16(units.data) + a.len, b.data, b.len * int(sizeof(u16)))
 		units.len = count
 	}
-	text := Utf16String{
-		data: units
-	}
+	text := Utf16String.from_units(units)
 	if count <= 1 || has_short_ascii_storage(text) { return vm.create_string(text) }
 	return &PrimitiveString{
 		utf16: text

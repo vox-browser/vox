@@ -37,7 +37,7 @@ fn intl_mathematical_value(mut vm VM, value Value) !IntlDecimal {
 	if math.is_inf(number, 0) { return IntlDecimal{negative: negative, special: 'infinity'} }
 	if number == 0 { return IntlDecimal{negative: negative} }
 	if !primitive.is_string() { return intl_decimal_parse(format_f64_value(number), negative) }
-	units := primitive.as_string().utf16.data
+	units := primitive.as_string().utf16.as_slice()
 	mut start := 0; mut end := units.len
 	for start < end && is_number_whitespace(units[start]) { start++ }
 	for end > start && is_number_whitespace(units[end - 1]) { end-- }

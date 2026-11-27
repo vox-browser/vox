@@ -27,7 +27,7 @@ pub fn (environment &ObjectEnvironment) is_with_environment() bool {
 // arbitrarily large names on the owning-header path rather than retaining them
 // in the 1024-entry cache. This caches names only, never binding presence/value.
 fn (mut vm VM) binding_property_key(name Utf16String) PropertyName {
-	if name.data.len <= 64 { return PropertyName.from_primitive_string(vm.create_fly_string(name)) }
+	if name.len() <= 64 { return PropertyName.from_primitive_string(vm.create_fly_string(name)) }
 	return PropertyName.from_utf16(name)
 }
 

@@ -34,7 +34,7 @@ fn test_get_substitution_preserves_utf16_in_text_captures_and_group_names() {
 	result := get_substitution(mut vm, matched, text, 1, [
 		Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xdfff)]))),
 	], js_undefined(), utf16_string("$`$&$'$1"))!
-	assert result.data == [u16(0xd800), 0, 0xdc00, 0xdfff]
+	assert result.as_slice() == [u16(0xd800), 0, 0xdc00, 0xdfff]
 	mut groups := Object.create(vm.realm(), none)
 	name := Utf16String.from_slice([u16(0xd800), 0])
 	groups.define_direct_property(PropertyName.from_utf16(name), Value.from_i32(42), 7)

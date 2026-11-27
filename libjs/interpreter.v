@@ -753,7 +753,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					} else if value.is_number() {
 						truthy = value.number != 0.0 && value.number == value.number
 					} else if value.tag == .string {
-						truthy = value.as_string().utf16.data.len != 0
+						truthy = value.as_string().utf16.len() != 0
 					} else {
 						known = false
 					}
@@ -801,7 +801,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					} else if value.is_number() {
 						truthy = value.number != 0.0 && value.number == value.number
 					} else if value.tag == .string {
-						truthy = value.as_string().utf16.data.len != 0
+						truthy = value.as_string().utf16.len() != 0
 					} else {
 						known = false
 					}
@@ -836,7 +836,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						} else if left.tag == .string {
 							if left.cell == right.cell {
 								equal = true
-							} else if left.as_string().utf16.data.len != right.as_string().utf16.data.len {
+							} else if left.as_string().utf16.len() != right.as_string().utf16.len() {
 								equal = false
 							} else {
 								known = false

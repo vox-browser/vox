@@ -26,18 +26,18 @@ pub fn string_pad(mut vm VM, text &PrimitiveString, max_length Value, fill_strin
 	fill_code_units := u64(filler.len())
 	mut truncated_filler := []u16{}
 	for _ in 0 .. int(fill_length / fill_code_units) {
-		truncated_filler << filler.data
+		truncated_filler << filler.as_slice()
 	}
-	truncated_filler << filler.data[..int(fill_length % fill_code_units)]
+	truncated_filler << filler.as_slice()[..int(fill_length % fill_code_units)]
 	mut units := []u16{}
 	if placement == .start {
 		units << truncated_filler
-		units << text.utf16.data
+		units << text.utf16.as_slice()
 	} else {
-		units << text.utf16.data
+		units << text.utf16.as_slice()
 		units << truncated_filler
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
 }
 
 pub fn string_prototype_pad_start(mut vm VM) !Value {

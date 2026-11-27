@@ -30,7 +30,7 @@ fn generated_string_hash_append(initial u32, units []u16) u32 {
 fn (mut vm VM) remember_generated_string(units []u16, hash u32) &PrimitiveString {
 	// The caller supplied views or temporary join storage. Own the only retained
 	// copy, including on cache misses; no result aliases a mutable caller buffer.
-	result := &PrimitiveString{utf16: Utf16String{data: units.clone()}}
+	result := &PrimitiveString{utf16: Utf16String.from_units(units.clone())}
 	if units.len <= generated_string_cache_units {
 		if vm.generated_string_cache.len == 0 {
 			vm.generated_string_cache = []?&PrimitiveString{len: generated_string_cache_slots}
@@ -55,7 +55,7 @@ fn (mut vm VM) create_generated_string(units []u16) &PrimitiveString {
 		hash = generated_string_hash_append(2166136261, units)
 		if vm.generated_string_cache.len != 0 {
 			if cached := vm.generated_string_cache[int(hash & (generated_string_cache_slots - 1))] {
-				if utf16_equals(cached.utf16.data, units) {
+				if utf16_equals(cached.utf16.as_slice(), units) {
 					vm.generated_string_hit()
 					return cached
 				}
@@ -69,7 +69,7 @@ fn generated_parts_equal(units []u16, parts []Utf16String, length int) bool {
 	if units.len != length { return false }
 	mut offset := 0
 	for part in parts {
-		for unit in part.data {
+		for unit in part.as_slice() {
 			if units[offset] != unit { return false }
 			offset++
 		}
@@ -80,18 +80,18 @@ fn generated_parts_equal(units []u16, parts []Utf16String, length int) bool {
 fn (mut vm VM) create_generated_join(parts []Utf16String) &PrimitiveString {
 	if !use_generated_strings() { return vm.create_string(utf16_concat(parts)) }
 	mut length := 0
-	for part in parts { length += part.data.len }
+	for part in parts { length += part.len() }
 	if length == 0 { return vm.empty_string() }
 	if length == 1 {
-		for part in parts { if part.data.len == 1 { return vm.create_generated_string(part.data) } }
+		for part in parts { if part.len() == 1 { return vm.create_generated_string(part.as_slice()) } }
 	}
 	mut hash := u32(0)
 	if length <= generated_string_cache_units {
 		hash = u32(2166136261)
-		for part in parts { hash = generated_string_hash_append(hash, part.data) }
+		for part in parts { hash = generated_string_hash_append(hash, part.as_slice()) }
 		if vm.generated_string_cache.len != 0 {
 			if cached := vm.generated_string_cache[int(hash & (generated_string_cache_slots - 1))] {
-				if generated_parts_equal(cached.utf16.data, parts, length) {
+				if generated_parts_equal(cached.utf16.as_slice(), parts, length) {
 					vm.generated_string_hit()
 					return cached
 				}
@@ -101,11 +101,11 @@ fn (mut vm VM) create_generated_join(parts []Utf16String) &PrimitiveString {
 	mut units := []u16{len: length}
 	mut offset := 0
 	for part in parts {
-		for unit in part.data { units[offset] = unit; offset++ }
+		for unit in part.as_slice() { units[offset] = unit; offset++ }
 	}
 	// This buffer is newly allocated and never exposed. Transfer it directly
 	// instead of cloning an intermediate builder and then cloning it again.
-	result := &PrimitiveString{utf16: Utf16String{data: units}}
+	result := &PrimitiveString{utf16: Utf16String.from_units(units)}
 	if length <= generated_string_cache_units {
 		if vm.generated_string_cache.len == 0 {
 			vm.generated_string_cache = []?&PrimitiveString{len: generated_string_cache_slots}

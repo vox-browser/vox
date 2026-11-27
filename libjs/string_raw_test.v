@@ -45,7 +45,7 @@ fn test_string_raw_preserves_literal_units_substitution_count_and_primitive_raw_
 		u16(0xdc00),
 	]))), 7)
 	assert string_raw_call(mut vm, prototypes, [Value.from_object(cooked),
-		Value.from_i32(65)])!.as_string().utf16.data == [u16(0xd800), 0, u16(`6`), u16(`5`), 0xdc00]
+		Value.from_i32(65)])!.as_string().utf16.as_slice() == [u16(0xd800), 0, u16(`6`), u16(`5`), 0xdc00]
 	cooked.define_direct_property(PropertyName.from_str('raw'),
 		Value.from_string(vm.create_string_from_str('AB')), 7)
 	assert string_raw_call(mut vm, prototypes, [Value.from_object(cooked),

@@ -3,22 +3,20 @@ module libjs
 // AK::Utf16String::replace and Utf16View::replace, specialized to CreateHTML's
 // one-unit quotation-mark needle and ReplaceMode::All.
 fn replace_string_html_quotes(text Utf16String) Utf16String {
-	if text.is_empty() || u16(0x0022) !in text.data { return text }
+	if text.is_empty() || u16(0x0022) !in text.as_slice() { return text }
 	needle := Utf16String.from_slice([u16(0x0022)])
 	mut units := []u16{}
 	mut remaining := uint(0)
 	for {
 		index := string_index_of(text, needle, remaining) or { break }
-		units << text.data[int(remaining)..int(index)]
+		units << text.as_slice()[int(remaining)..int(index)]
 		units << utf16('&quot;')
 		remaining = index + 1
 		if remaining == uint(text.len()) { break
 		 }
 	}
-	units << text.data[int(remaining)..]
-	return Utf16String{
-		data: units
-	}
+	units << text.as_slice()[int(remaining)..]
+	return Utf16String.from_units(units)
 }
 
 // Runtime/StringPrototype.cpp::create_html (Annex B CreateHTML). Tag and
@@ -34,15 +32,15 @@ fn string_create_html(mut vm VM, receiver Value, tag string, attribute string, v
 		units << utf16(' ')
 		units << utf16(attribute)
 		units << utf16('="')
-		units << escaped.data
+		units << escaped.as_slice()
 		units << u16(0x0022)
 	}
 	units << u16(0x003e)
-	units << text.data
+	units << text.as_slice()
 	units << utf16('</')
 	units << utf16(tag)
 	units << u16(0x003e)
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
 }
 
 pub fn string_prototype_anchor(mut vm VM) !Value {

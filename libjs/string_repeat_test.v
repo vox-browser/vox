@@ -24,7 +24,7 @@ fn test_string_repeat_retains_upstream_counts_utf16_and_overflow_order() {
 	}
 	assert string_repeat_call(mut vm, Value.from_i32(42), Value.from_bool(true))!.as_string().str() == '42'
 	units := Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xd800), 0, 0xdc00])))
-	assert string_repeat_call(mut vm, units, Value.from_i32(3))!.as_string().utf16.data == [
+	assert string_repeat_call(mut vm, units, Value.from_i32(3))!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 		0,
 		0xdc00,

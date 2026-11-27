@@ -18,12 +18,12 @@ fn test_string_character_constructors_preserve_upstream_units_and_supplementary_
 		assert string_units_call(mut vm, code_points, []Value{})!.as_string().is_empty()
 		for argument in [Value.from_i32(0), Value.from_f64(-0.0),
 			Value.from_bool(false), js_null()] {
-			assert string_units_call(mut vm, code_points, [argument])!.as_string().utf16.data == [
+			assert string_units_call(mut vm, code_points, [argument])!.as_string().utf16.as_slice() == [
 				u16(0),
 			]
 		}
 		for argument in [Value.from_i32(1), Value.from_bool(true)] {
-			assert string_units_call(mut vm, code_points, [argument])!.as_string().utf16.data == [
+			assert string_units_call(mut vm, code_points, [argument])!.as_string().utf16.as_slice() == [
 				u16(1),
 			]
 		}
@@ -32,7 +32,7 @@ fn test_string_character_constructors_preserve_upstream_units_and_supplementary_
 		assert string_units_call(mut vm, code_points, [Value.from_i32(228),
 			Value.from_i32(246), Value.from_i32(252)])!.as_string().str() == 'äöü'
 		assert string_units_call(mut vm, code_points, [Value.from_i32(0xd800),
-			Value.from_i32(0xdc00), Value.from_i32(0xffff)])!.as_string().utf16.data == [
+			Value.from_i32(0xdc00), Value.from_i32(0xffff)])!.as_string().utf16.as_slice() == [
 			u16(0xd800),
 			0xdc00,
 			0xffff,
@@ -40,17 +40,17 @@ fn test_string_character_constructors_preserve_upstream_units_and_supplementary_
 	}
 	for argument in [js_undefined(), Value.from_f64(math.nan()),
 		Value.from_f64(math.inf(1)), Value.from_f64(math.inf(-1))] {
-		assert string_units_call(mut vm, false, [argument])!.as_string().utf16.data == [
+		assert string_units_call(mut vm, false, [argument])!.as_string().utf16.as_slice() == [
 			u16(0),
 		]
 	}
 	for number in [-1.0, 65535.0, f64(0x123ffff), -1.9] {
-		assert string_units_call(mut vm, false, [Value.from_f64(number)])!.as_string().utf16.data == [
+		assert string_units_call(mut vm, false, [Value.from_f64(number)])!.as_string().utf16.as_slice() == [
 			u16(0xffff),
 		]
 	}
 	assert string_units_call(mut vm, true, [Value.from_i32(0x10000),
-		Value.from_i32(0x1f600), Value.from_i32(0x10ffff)])!.as_string().utf16.data == [
+		Value.from_i32(0x1f600), Value.from_i32(0x10ffff)])!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 		0xdc00,
 		0xd83d,

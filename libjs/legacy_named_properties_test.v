@@ -101,7 +101,7 @@ fn test_legacy_named_set_ignores_named_getter_and_preserves_prototype_setters() 
 fn test_legacy_named_utf16_identity_symbols_and_missing_indices_remain_distinct() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	mut object, mut fixture := named_protocol_fixture(mut vm, false)
-	lone := Utf16String{data: [u16(0xd800)]}
+	lone := Utf16String.from_units([u16(0xd800)])
 	fixture.names = [lone, utf16_string('1')]; fixture.values = [Value.from_i32(11), Value.from_i32(12)]
 	assert object.get(mut vm, PropertyName.from_utf16(lone))!.number == 11
 	checks := fixture.checks

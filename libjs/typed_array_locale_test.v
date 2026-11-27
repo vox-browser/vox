@@ -49,15 +49,15 @@ fn test_typed_array_to_locale_string_all_kinds_invoke_primitives_with_locales_an
 			assert voidptr(vm.argument(0).as_object()) == voidptr(locales)
 			assert voidptr(vm.argument(1).as_object()) == voidptr(options)
 			log.values << vm.this_value()
-			return Value.from_string(vm.create_string(Utf16String{ data: [
+			return Value.from_string(vm.create_string(Utf16String.from_units([
 				u16(0xd800 + log.values.len),
-			] }))
+			])))
 		}, 0, PropertyName.from_str('locale'), none)
 		parent.define_direct_property(PropertyName.from_str('toLocaleString'),
 			Value.from_object(function.object), 7)
 		result := typed_locale_call(mut vm, source, [Value.from_object(locales),
 			Value.from_object(options)], parent)!
-		assert result.as_string().utf16.data == [u16(0xd801), u16(`,`), 0xd802]
+		assert result.as_string().utf16.as_slice() == [u16(0xd801), u16(`,`), 0xd802]
 		assert log.values.len == 2
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}

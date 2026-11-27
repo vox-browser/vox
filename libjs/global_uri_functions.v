@@ -103,24 +103,24 @@ fn uri_decode(mut vm VM, units []u16, reserved_set string) !Value {
 
 fn global_encode_uri(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.data,
+	return uri_encode(mut vm, input.utf16.as_slice(),
 		";/?:@&=+$,abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()#")
 }
 
 fn global_encode_uri_component(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_encode(mut vm, input.utf16.data,
+	return uri_encode(mut vm, input.utf16.as_slice(),
 		"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.!~*'()")
 }
 
 fn global_decode_uri(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_decode(mut vm, input.utf16.data, ';/?:@&=+$,#')
+	return uri_decode(mut vm, input.utf16.as_slice(), ';/?:@&=+$,#')
 }
 
 fn global_decode_uri_component(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	return uri_decode(mut vm, input.utf16.data, '')
+	return uri_decode(mut vm, input.utf16.as_slice(), '')
 }
 
 fn set_default_global_uri_functions(mut vm VM, realm &Realm) {

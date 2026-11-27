@@ -103,7 +103,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 fn (function &ECMAScriptFunction) source_text() ?Utf16String {
 	code := function.source.source_code or { return none }
 	units := code.code.as_slice()
-	return Utf16String{data: units[int(function.data.source_text_start)..int(function.data.source_text_end)]}
+	return Utf16String.from_units(units[int(function.data.source_text_start)..int(function.data.source_text_end)])
 }
 
 fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {

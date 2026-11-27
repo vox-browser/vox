@@ -159,7 +159,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 		target := if p.match_identifier() {
 			token := p.consume()
 			name := p.names.intern(p.token_value(token))
-			value := name.text.data
+			value := name.text.as_slice()
 			p.check_identifier_name_for_assignment_validity(value, false)
 			if kind != .var_kind && utf16_equals_ascii(value, 'let') {
 				p.syntax_error("Lexical binding may not be called 'let'")
@@ -182,8 +182,8 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			p.pattern_bound_names = []BoundName{}
 
 			for bn in bound_names {
-				p.check_identifier_name_for_assignment_validity(bn.name.data, false)
-				if kind != .var_kind && utf16_equals_ascii(bn.name.data, 'let') {
+				p.check_identifier_name_for_assignment_validity(bn.name.as_slice(), false)
+				if kind != .var_kind && utf16_equals_ascii(bn.name.as_slice(), 'let') {
 					p.syntax_error("Lexical binding may not be called 'let'")
 				}
 			}
@@ -202,13 +202,13 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			// Register bound names with scope collector.
 			if kind == .var_kind {
 				for bn in bound_names {
-					name := p.names.intern(bn.name.data)
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_var_declaration(name, bn.identifier, declaration_line,
 						declaration_column)
 				}
 			} else {
 				for bn in bound_names {
-					name := p.names.intern(bn.name.data)
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_lexical_declaration(name, declaration_line, declaration_column)
 					p.scope_collector.register_identifier_key(bn.identifier, name.key, int(kind))
 				}
@@ -286,7 +286,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 		}
 		token := p.consume()
 		binding_name := p.names.intern(p.token_value(token))
-		name := binding_name.text.data
+		name := binding_name.text.as_slice()
 
 		p.check_identifier_name_for_assignment_validity(name, false)
 		if utf16_equals_ascii(name, 'let') {
@@ -380,7 +380,7 @@ fn (mut p Parser) parse_function_declaration() Statement {
 	p.scope_collector.add_function_declaration(fn_name, name, kind, p.flags.strict_mode,
 		declaration_line, declaration_column)
 
-	fn_name_for_scope := if fn_name.data.len > 0 {
+	fn_name_for_scope := if fn_name.len() > 0 {
 		?Utf16String(fn_name)
 	} else {
 		?Utf16String(none)
@@ -427,16 +427,16 @@ fn (mut p Parser) parse_function_expression() Expression {
 	}
 
 	// Register the function expression name in the outer scope.
-	if kind == .generator && utf16_equals_ascii(fn_name_value.data, 'yield') {
+	if kind == .generator && utf16_equals_ascii(fn_name_value.as_slice(), 'yield') {
 		p.syntax_error("'yield' is not allowed as a generator function expression name")
 	}
 
 	if n := name {
-		p.scope_collector.register_identifier(n, fn_name_value.data, none)
+		p.scope_collector.register_identifier(n, fn_name_value.as_slice(), none)
 	}
 
 	// Open function scope.
-	fn_name_for_scope := if fn_name_value.data.len > 0 {
+	fn_name_for_scope := if fn_name_value.len() > 0 {
 		?Utf16String(fn_name_value)
 	} else {
 		?Utf16String(none)
@@ -456,13 +456,13 @@ fn (mut p Parser) parse_function_expression() Expression {
 fn (mut p Parser) parse_function_common(name ?&Identifier, fn_name Utf16String, kind FunctionKind, is_async bool, is_generator bool, start Position, saved_might_need_arguments bool) JsFunctionData {
 	// Validate name against async generator and class static init restrictions.
 	if name != none {
-		if kind == .async_generator && (utf16_equals_ascii(fn_name.data, 'await')
-			|| utf16_equals_ascii(fn_name.data, 'yield')) {
-			name_str := string_from_utf16_lossy(fn_name.data)
+		if kind == .async_generator && (utf16_equals_ascii(fn_name.as_slice(), 'await')
+			|| utf16_equals_ascii(fn_name.as_slice(), 'yield')) {
+			name_str := string_from_utf16_lossy(fn_name.as_slice())
 			p.syntax_error("async generator function is not allowed to be called '${name_str}'")
 		}
 		if p.flags.in_class_static_init_block && is_async
-			&& utf16_equals_ascii(fn_name.data, 'await') {
+			&& utf16_equals_ascii(fn_name.as_slice(), 'await') {
 			p.syntax_error("'await' is a reserved word")
 		}
 	}
@@ -500,7 +500,7 @@ fn (mut p Parser) parse_function_common(name ?&Identifier, fn_name Utf16String, 
 	p.pattern_bound_names = saved_pattern_bound_names
 
 	if name != none {
-		p.check_identifier_name_for_assignment_validity(fn_name.data, has_use_strict)
+		p.check_identifier_name_for_assignment_validity(fn_name.as_slice(), has_use_strict)
 	}
 	parameters_are_strict := p.flags.strict_mode || has_use_strict
 	if parameters_are_strict || kind != .normal {
@@ -557,7 +557,7 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 
 	saved_class_name := p.last_class_name.clone()
 
-	class_name_for_scope := if name_value.data.len > 0 {
+	class_name_for_scope := if name_value.len() > 0 {
 		?Utf16String(name_value)
 	} else {
 		?Utf16String(none)
@@ -565,8 +565,8 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 	p.scope_collector.open_class_declaration_scope(class_name_for_scope)
 
 	if name_id != none {
-		p.check_identifier_name_for_assignment_validity(name_value.data, true)
-		if p.flags.in_class_static_init_block && utf16_equals_ascii(name_value.data, 'await') {
+		p.check_identifier_name_for_assignment_validity(name_value.as_slice(), true)
+		if p.flags.in_class_static_init_block && utf16_equals_ascii(name_value.as_slice(), 'await') {
 			p.syntax_error("Identifier must not be a reserved word in modules ('await')")
 		}
 	}
@@ -661,7 +661,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 	if class_expression.kind.tag == .class_expr {
 		if cd := class_expression.kind.class_data() {
 			if name_ident := cd.name {
-				name := p.names.intern(name_ident.name.data)
+				name := p.names.intern(name_ident.name.as_slice())
 				p.scope_collector.add_lexical_declaration(name, start.line, start.column)
 				p.scope_collector.register_identifier_key(name_ident, name.key, none)
 			}
@@ -676,7 +676,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 
 fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf16String, has_super bool) Expression {
 	mut ctor_name := ?&Identifier(none)
-	if class_name.data.len > 0 {
+	if class_name.len() > 0 {
 		ctor_name = p.make_identifier(start, class_name)
 	}
 
@@ -888,14 +888,14 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 	// Static prototype check.
 	if is_static {
 		if kn := key.name {
-			if utf16_equals_ascii(kn.data, 'prototype') {
+			if utf16_equals_ascii(kn.as_slice(), 'prototype') {
 				p.syntax_error("Classes may not have a static property named 'prototype'")
 			}
 		}
 	}
 
 	// Private name duplicate check.
-	is_private := if kn := key.name { kn.data.len > 0 && kn.data[0] == ch(`#`) } else { false }
+	is_private := if kn := key.name { kn.len() > 0 && kn.as_slice()[0] == ch(`#`) } else { false }
 	if is_private {
 		name_key := if kn := key.name { kn.str() } else { '' }
 		mut current_kind := ?ClassMethodKind(none)
@@ -942,7 +942,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 	if p.match_token(.paren_open) {
 		ctor_name := utf16('constructor')
 		is_constructor := !is_static && !is_getter && !is_setter
-			&& if kn := key.name { utf16_equals(kn.data, ctor_name) } else { false }
+			&& if kn := key.name { utf16_equals(kn.as_slice(), ctor_name) } else { false }
 
 		if is_constructor {
 			if is_getter || is_setter {
@@ -991,7 +991,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 
 	// Field definition: constructor name check.
 	if kn := key.name {
-		if utf16_equals_ascii(kn.data, 'constructor') {
+		if utf16_equals_ascii(kn.as_slice(), 'constructor') {
 			p.syntax_error("Class cannot have field named 'constructor'")
 		}
 	}
@@ -1134,7 +1134,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 			token := p.consume()
 			name := p.names.intern(p.token_value(token))
-			p.check_identifier_name_for_assignment_validity(name.text.data, false)
+			p.check_identifier_name_for_assignment_validity(name.text.as_slice(), false)
 
 			id := p.make_interned_identifier(formal_parameters_start, name)
 			parameter_info << ParamInfo{
@@ -1150,7 +1150,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			pat := p.parse_binding_pattern()
 			for bn in p.pattern_bound_names {
 				parameter_info << ParamInfo{
-					name:            p.names.intern(bn.name.data)
+					name:            p.names.intern(bn.name.as_slice())
 					is_rest:         rest
 					is_from_pattern: true
 					identifier:      bn.identifier
@@ -1314,7 +1314,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 							else { panic('Expected a literal property key') }
 						}
 						mut id := p.make_identifier(entry_start, name_value)
-						p.scope_collector.register_identifier(id, id.name.data, none)
+						p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 						entry_name = BindingEntryName{
 							kind:       .identifier_kind
 							identifier: id
@@ -1324,7 +1324,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 						value := p.token_value(token).clone()
 						entry_name_value = Utf16String.from_slice(value.clone())
 						mut id := p.make_identifier(entry_start, Utf16String.from_slice(value))
-						p.scope_collector.register_identifier(id, id.name.data, none)
+						p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 						entry_name = BindingEntryName{
 							kind:       .identifier_kind
 							identifier: id
@@ -1400,7 +1400,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 				} else if needs_alias {
 					p.expected('alias for string or numeric literal name')
 					break
-				} else if entry_name_value.data.len > 0 {
+				} else if entry_name_value.len() > 0 {
 					// Shorthand: name is the bound identifier.
 					if entry_is_keyword {
 						p.syntax_error('Binding pattern target may not be a reserved word')
@@ -1615,8 +1615,8 @@ fn (mut p Parser) parse_import_statement() Statement {
 				} else if p.match_token(.string_literal) {
 					token := p.consume()
 					name, _ := p.parse_string_value(token)
-					if name.data.len > 0 {
-						last := name.data[name.data.len - 1]
+					if name.len() > 0 {
+						last := name.as_slice()[name.len() - 1]
 						if last >= 0xD800 && last <= 0xDBFF {
 							p.syntax_error('StringValue ending with unpaired high surrogate')
 						}
@@ -1659,7 +1659,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 	attributes := p.parse_with_clause()
 	p.consume_or_insert_semicolon()
 	for entry in entries {
-		p.scope_collector.add_import_binding(entry.local_name.data, start.line, start.column)
+		p.scope_collector.add_import_binding(entry.local_name.as_slice(), start.line, start.column)
 	}
 
 	return p.statement(start, StatementKind{
@@ -1870,7 +1870,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 		if en := entry.export_name {
 			en_key := en.str()
 			if en_key in p.exported_names {
-				name_str := string_from_utf16_lossy(en.data)
+				name_str := string_from_utf16_lossy(en.as_slice())
 				p.syntax_error_at_position("Duplicate export with name: '${name_str}'", start)
 			}
 			p.exported_names[en_key] = true
@@ -1919,8 +1919,8 @@ fn (mut p Parser) parse_module_export_name() (Utf16String, bool) {
 	} else if p.match_token(.string_literal) {
 		token := p.consume()
 		value, _ := p.parse_string_value(token)
-		if value.data.len > 0 {
-			last := value.data[value.data.len - 1]
+		if value.len() > 0 {
+			last := value.as_slice()[value.len() - 1]
 			if last >= 0xD800 && last <= 0xDBFF {
 				p.syntax_error('StringValue ending with unpaired high surrogate')
 			}

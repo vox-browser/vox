@@ -106,8 +106,8 @@ fn (mut p Parser) parse_expression(min_precedence int, associativity Associativi
 	// Check for freestanding `arguments` references after parse_primary_expression.
 	if expression.kind.tag == .identifier_expr {
 		if id := expression.kind.identifier() {
-			if utf16_equals_ascii(id.name.data, 'arguments') && !p.flags.strict_mode
-				&& !p.scope_collector.has_declaration_in_current_function(id.name.data) {
+			if utf16_equals_ascii(id.name.as_slice(), 'arguments') && !p.flags.strict_mode
+				&& !p.scope_collector.has_declaration_in_current_function(id.name.as_slice()) {
 				p.scope_collector.set_contains_access_to_arguments_object_in_non_strict_mode()
 			}
 		}
@@ -346,7 +346,7 @@ fn (mut p Parser) parse_primary_expression(min_precedence int, forbidden Forbidd
 			}
 			async_token := p.consume_and_check_identifier()
 			id := p.make_identifier(start, Utf16String.from_slice(p.token_value(async_token)))
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			return p.expression(start, ExpressionKind.identifier_kind(id)), true
 		}
 		.template_literal_start {
@@ -569,7 +569,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				if pattern := p.synthesize_binding_pattern(lhs.range.start) {
 					// Register synthesized identifiers with the scope collector.
 					for bn in p.pattern_bound_names {
-						p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+						p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 					}
 					p.pattern_bound_names = saved_bound_names
 					p.consume()
@@ -592,7 +592,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			}
 			if lhs.kind.tag == .identifier_expr {
 				if id := lhs.kind.identifier() {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
@@ -669,7 +669,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			}
 			if lhs.kind.tag == .identifier_expr {
 				if id := lhs.kind.identifier() {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
@@ -686,7 +686,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			}
 			if lhs.kind.tag == .identifier_expr {
 				if id := lhs.kind.identifier() {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			p.consume()
@@ -720,7 +720,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			}
 			if expression.kind.tag == .identifier_expr {
 				if id := expression.kind.identifier() {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
@@ -738,7 +738,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 			}
 			if expression.kind.tag == .identifier_expr {
 				if id := expression.kind.identifier() {
-					p.check_identifier_name_for_assignment_validity(id.name.data, false)
+					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
 			return p.expression(start, ExpressionKind{
@@ -869,7 +869,7 @@ fn (mut p Parser) parse_call_expression(callee Expression) Expression {
 	// Check for direct call to eval.
 	if callee.kind.tag == .identifier_expr {
 		if id := callee.kind.identifier() {
-			if utf16_equals_ascii(id.name.data, 'eval') {
+			if utf16_equals_ascii(id.name.as_slice(), 'eval') {
 				p.scope_collector.set_contains_direct_call_to_eval()
 				p.scope_collector.set_uses_this()
 			}
@@ -1228,7 +1228,7 @@ fn (mut p Parser) parse_object_property(obj_start Position) ObjectProperty {
 	if p.match_token(.equals) && is_identifier {
 		if kv := key_value {
 			id := p.make_identifier(obj_start, kv.clone())
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			value := p.expression(obj_start, ExpressionKind.identifier_kind(id))
 			p.consume() // consume '='
 			p.syntax_error('Invalid property in object literal')
@@ -1249,12 +1249,12 @@ fn (mut p Parser) parse_object_property(obj_start Position) ObjectProperty {
 	// Shorthand property: { x }
 	if is_identifier {
 		if kv := key_value {
-			if p.flags.strict_mode && is_strict_reserved_word(kv.data) {
-				name_str := string_from_utf16_lossy(kv.data)
+			if p.flags.strict_mode && is_strict_reserved_word(kv.as_slice()) {
+				name_str := string_from_utf16_lossy(kv.as_slice())
 				p.syntax_error("'${name_str}' is a reserved keyword")
 			}
 			id := p.make_identifier(obj_start, kv)
-			p.scope_collector.register_identifier(id, id.name.data, none)
+			p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 			value := p.expression(obj_start, ExpressionKind.identifier_kind(id))
 			return ObjectProperty{
 				range:         p.range_from(obj_start)
@@ -1313,7 +1313,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 					p.flags.string_legacy_octal_escape_sequence_in_scope = true
 				}
 			}
-			is_proto := utf16_equals(str_value.data, proto_name)
+			is_proto := utf16_equals(str_value.as_slice(), proto_name)
 			expression := p.expression(after_string, ExpressionKind{
 				tag:          .string_literal
 				string_payload: ast_text(str_value.clone())
@@ -1357,7 +1357,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 		.private_identifier {
 			pi_token := p.consume()
 			value := Utf16String.from_slice(p.token_value(pi_token))
-			if utf16_equals_ascii(value.data, '#constructor') {
+			if utf16_equals_ascii(value.as_slice(), '#constructor') {
 				p.syntax_error("Private property with name '#constructor' is not allowed")
 			}
 			key_start := start
@@ -1380,7 +1380,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				// Object keys repeat as often as identifiers; share one copy per name.
 				name := p.names.intern(p.token_value(id_token))
 				value := *name.text
-				is_proto := utf16_equals(value.data, proto_name)
+				is_proto := utf16_equals(value.as_slice(), proto_name)
 				key_start := start
 				expression := p.expression(key_start, ExpressionKind{
 					tag:          .string_literal
@@ -1597,10 +1597,8 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 		}
 	}
 
-	mut result := Utf16String{
-		data: []u16{cap: input.len}
-	}
-	result.data << input[..first_special]
+	mut result := []u16{cap: input.len}
+	result << input[..first_special]
 	mut has_legacy_octal := false
 	mut malformed_hex := false
 	mut malformed_unicode := false
@@ -1629,83 +1627,83 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 			i++
 			c := input[i]
 			if c == n_ch {
-				result.data << ch(`\n`)
+				result << ch(`\n`)
 			} else if c == r_ch {
-				result.data << ch(`\r`)
+				result << ch(`\r`)
 			} else if c == t_ch {
-				result.data << ch(`\t`)
+				result << ch(`\t`)
 			} else if c == b_ch {
-				result.data << u16(8)
+				result << u16(8)
 			} else if c == f_ch {
-				result.data << u16(12)
+				result << u16(12)
 			} else if c == v_ch {
-				result.data << u16(11)
+				result << u16(11)
 			} else if c == zero {
 				if mode == .tagged_template {
 					if i + 1 < input.len && (is_octal_char(input[i + 1])
 						|| input[i + 1] == eight || input[i + 1] == nine) {
 						return EscapeResult{
-							value:  result
+							value:  Utf16String.from_units(result)
 							failed: true
 						}
 					}
-					result.data << u16(0)
+					result << u16(0)
 				} else if i + 1 < input.len && is_octal_char(input[i + 1]) {
 					has_legacy_octal = true
 					val, consumed := parse_octal_escape(input, i)
-					result.data << val
+					result << val
 					i += consumed
 				} else if i + 1 < input.len && (input[i + 1] == eight || input[i + 1] == nine) {
 					has_legacy_octal = true
-					result.data << u16(0)
+					result << u16(0)
 				} else {
-					result.data << u16(0)
+					result << u16(0)
 				}
 			} else if c >= one && c <= seven {
 				if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				}
 				has_legacy_octal = true
 				val, consumed := parse_octal_escape(input, i)
-				result.data << val
+				result << val
 				i += consumed
 			} else if c == eight || c == nine {
 				if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				}
 				has_legacy_octal = true
-				result.data << input[i]
+				result << input[i]
 			} else if c == x_ch {
 				if advance, hex_ch := parse_hex_escape(input, i) {
-					result.data << hex_ch
+					result << hex_ch
 					i += advance
 				} else if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				} else {
 					malformed_hex = true
-					result.data << input[i]
+					result << input[i]
 				}
 			} else if c == u_ch {
 				if advance, code_point := parse_unicode_escape(input, i) {
-					push_code_point(mut result.data, code_point)
+					push_code_point(mut result, code_point)
 					i += advance
 				} else if mode == .tagged_template {
 					return EscapeResult{
-						value:  result
+						value:  Utf16String.from_units(result)
 						failed: true
 					}
 				} else {
 					malformed_unicode = true
-					result.data << input[i]
+					result << input[i]
 				}
 			} else if c == lf {
 				// line continuation
@@ -1716,21 +1714,21 @@ fn process_escape_sequences_impl(input []u16, mode EscapeMode) EscapeResult {
 			} else if c == ls || c == ps {
 				// skip LS/PS
 			} else {
-				result.data << c
+				result << c
 			}
 		} else if input[i] == ch(`\r`) {
 			// Normalize \r\n and bare \r to \n per spec (12.9.6).
-			result.data << ch(`\n`)
+			result << ch(`\n`)
 			if i + 1 < input.len && input[i + 1] == ch(`\n`) {
 				i++
 			}
 		} else {
-			result.data << input[i]
+			result << input[i]
 		}
 		i++
 	}
 	return EscapeResult{
-		value:             result
+		value:             Utf16String.from_units(result)
 		has_legacy_octal:  has_legacy_octal
 		malformed_hex:     malformed_hex
 		malformed_unicode: malformed_unicode
@@ -2139,22 +2137,20 @@ fn push_code_point(mut result []u16, code_point u32) {
 }
 
 fn raw_template_value(raw []u16) Utf16String {
-	mut result := Utf16String{
-		data: []u16{cap: raw.len}
-	}
+	mut result := []u16{cap: raw.len}
 	mut i := 0
 	for i < raw.len {
 		if raw[i] == ch(`\r`) {
-			result.data << ch(`\n`)
+			result << ch(`\n`)
 			if i + 1 < raw.len && raw[i + 1] == ch(`\n`) {
 				i++
 			}
 		} else {
-			result.data << raw[i]
+			result << raw[i]
 		}
 		i++
 	}
-	return result
+	return Utf16String.from_units(result)
 }
 
 fn token_to_binary_op(tt TokenType) BinaryOp {
