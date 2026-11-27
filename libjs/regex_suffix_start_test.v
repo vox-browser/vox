@@ -1,5 +1,16 @@
 module libjs
 
+fn test_required_literal_hints_outlive_the_analysis_workspace() {
+	pattern := parse_regex_ast(r'(?:abcd|xbcd)z', RegexAstFlags{})!
+	hint := regex_ast_required_hint(pattern, RegexAstFlags{}) or { panic('missing required literal') }
+	assert hint.literal == utf16('bcd')
+	suffix_pattern := parse_regex_ast(r'(?:abcd|xbcd)*x$', RegexAstFlags{})!
+	guard := regex_required_suffix_guard(suffix_pattern.disjunction.alternatives[0].terms[0].atom) or {
+		panic('missing suffix guard')
+	}
+	assert guard.literal == utf16('bcd')
+}
+
 fn test_suffix_prefix_width_overflow_stays_a_safe_upper_bound() {
 	assert regex_width_add(u64(0xffffffff), 2) == u64(0x100000001)
 	assert regex_width_multiply(u64(0xffffffff), 2) == u64(0x1fffffffe)
