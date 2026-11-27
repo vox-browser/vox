@@ -376,7 +376,7 @@ fn run_retaining_independent_formatting_context(mut state LayoutState, box &Node
 	if !retained_inline_text_fonts_are_current(inputs) { return result }
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
-	mut snapshots := []RetainedBlockValues{cap: inputs.len - 1}
+	mut snapshots := []RetainedBlockValues{cap: retained_styled_descendant_count(inputs)}
 	for input in inputs[1..] {
 		child := input.node.as_node_with_style() or { continue }
 		if values := state.try_get(child) {
@@ -385,7 +385,7 @@ fn run_retaining_independent_formatting_context(mut state LayoutState, box &Node
 	}
 	if recorded_key := backoff_key { backoff.note_recorded(recorded_key) }
 	state.block_layouts_[key] = &RetainedBlockLayout{
-		inputs: inputs.clone()
+		inputs: inputs[..inputs.len].clone()
 		values: snapshots
 		space: space
 		width: width

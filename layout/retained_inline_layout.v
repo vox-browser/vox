@@ -45,6 +45,17 @@ fn append_retained_inline_snapshot(mut snapshots []RetainedInlineValues,
 	if rare := snapshot.rare_ { snapshot.rare_ = rare.clone() }
 }
 
+// Text nodes are validated as inputs and have no UsedValues records.
+fn retained_styled_descendant_count(inputs []RetainedInlineInput) int {
+	mut count := 0
+	for index in 1 .. inputs.len {
+		if inputs[index].node.has_style_ {
+			count++
+		}
+	}
+	return count
+}
+
 @[heap]
 struct RetainedInlineLayout {
 	inputs            []RetainedInlineInput
@@ -403,7 +414,7 @@ fn run_inline_formatting_context_internal(mut state LayoutState, containing_bloc
 		space, context)
 	if !retained_inline_text_fonts_are_current(inputs) { return result }
 	if used.line_boxes.len == 0 || !used.line_boxes.any(it.fragments_.len > 0) { return result }
-	mut snapshots := []RetainedInlineValues{cap: inputs.len - 1}
+	mut snapshots := []RetainedInlineValues{cap: retained_styled_descendant_count(inputs)}
 	for input in inputs[1..] {
 		styled := input.node.as_node_with_style() or { continue }
 		if values := state.try_get(styled) {

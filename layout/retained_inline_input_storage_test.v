@@ -31,12 +31,18 @@ fn test_retained_inline_inputs_publish_exact_size_and_keep_transformed_text() {
 	_ = run_inline_formatting_context_internal(mut state, container, mut used, .normal, space, none)
 	key := u64(voidptr(container))
 	cached := state.inline_layouts_[key] or { panic('missing retained inline layout') }
-	assert cached.inputs.len == 5
-	assert cached.inputs.cap == cached.inputs.len
+	if cached.inputs.len != 5 || cached.inputs.cap != cached.inputs.len {
+		panic('the snapshot must contain exactly the root and four text inputs')
+	}
+	if cached.values.cap != 0 {
+		panic('unstyled text inputs do not need box snapshots')
+	}
 	arena := document.native_storage().arena
-	assert arena.contains(cached.inputs.data)
-	assert arena.contains(cached.inputs[1].text.str)
-	assert cached.inputs[1].text == 'FIRST '
-	assert cached.inputs[4].text == 'FOURTH '
-	assert used.line_boxes.len > 0
+	if !arena.contains(cached.inputs.data) || !arena.contains(cached.inputs[1].text.str) {
+		panic('the document must own the snapshot and its transformed text')
+	}
+	if cached.inputs[1].text != 'FIRST ' || cached.inputs[4].text != 'FOURTH '
+		|| used.line_boxes.len == 0 {
+		panic('expected transformed text and published lines')
+	}
 }
