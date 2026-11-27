@@ -9958,3 +9958,328 @@ audit included startup, network loading, and document readiness.
 | Restored B | 25006 | 07:23:15 | 6.41 s | 885,428,640 B | 6.67→7.18 | 0 |
 
 The readiness driver and guard exited 0 at 800,129,024 B peak RSS.
+
+## Direct selection for plain image sources
+
+A fresh launch of the installed `36281047a` bundle inspected
+the live patch before the recent CSS and Fetch changes were
+published. Its full audit passed at 22.21 seconds. All 133
+patch images loaded, and none had a `srcset`, `sizes`, or
+`loading` attribute. PID 32737 started at 07:26:47 MSK and
+settled at 389,729,904 B, with 855,150,720 B sampled peak
+physical footprint. The separate main-process map reported
+238.1 MiB of dirty untagged mappings and 107.4 MiB of dirty
+WebKit Malloc. Browser, mapping tool, driver and guard exited
+0, with 833,667,072 B peak guard RSS and one-minute load
+8.89→8.19 on 18 CPUs.
+
+Commit `2dbd8e3d4` constructs a plain source set directly when
+`srcset` and `sizes` are empty. The returned set still has the
+default 100vw size and a 1x candidate if there is a `src`.
+A one-candidate set returns the candidate without allocating
+a deduplication array or sorting. The responsive path keeps
+the normal sizes parser and density normalization.
+`VOX_PARSE_ALL_IMAGE_SOURCE_SIZES=1` selects the previous
+behavior on the same executable.
+
+The C preallocation source-set suite passed in both modes,
+including size calculations, viewport-relative density,
+multiple candidates, and absent or ordinary sources. The
+compile guard exited 0 at 3,082,452,992 B peak RSS. Both test
+and runtime guards exited 0 at 32,768 B and 229,376 B peak
+sampled RSS. Sampling can miss peaks in these brief runs.
+
+A separate C preallocation fixture built and selected 2,048
+ordinary image sources in a fresh arena. It checked the URL
+and density each time. The direct launches grew the arena
+cursor by 163,831 B in each run. The two former-path launches
+used 3,047,415 B each, a difference of 2,883,584 B. The launch
+order was direct, former, former, direct. All four fixtures and
+guards exited 0. An initial compile encountered simultaneous
+`ReadableStreamDefaultReader.read_all_bytes` definitions in
+the shared checkout and exited 1 at 1,118,633,984 B peak guard
+RSS. The declarations became distinct before the retry,
+which exited 0 at 3,061,612,544 B. These are fixture cursor
+bytes within the allocator's blocks.
+
+The worker published single-unit C `-prod` receipt
+`20261127-073305-ffe55efe` at `7ba7a03da`. The executable
+SHA-256 was
+`5c07bbc5d640119e9f45e852d6fd5fe41b986a772acac2f97bda661dc13e94be`
+and UUID `C2A7F512-1760-310C-AB4B-3076C251839A`. The build
+and headless smoke guards exited 0 at 7,638,745,088 B and
+25,935,872 B peak RSS. This bundle also contains the separately
+committed CSS lookup and syntax lifetime changes and Fetch
+storage changes. The environment-variable comparison holds
+those changes constant in both modes.
+
+The focused CSS parsed-value lifetime suite also passed on the
+current source, including with `VOX_ARENA_NO_REUSE='CSS parsed value lookup'`.
+It checked cached reuse, retirement of lookup storage and continued
+use of the returned style value. The compile guard exited 0 at
+2,228,600,832 B peak RSS. The runtime guards exited 0 at 32,768 B
+normally and 360,448 B with retired pages protected.
+
+A separate diagnostic ran 240 precise events with a reversal
+at 120. It logged 271 nonempty direct source-set creations
+before the input window and zero during input. The full audit
+passed and the browser, driver and guard exited 0. PID 56437
+started at 07:38:50 MSK, with 965,885,952 B peak guard RSS and
+one-minute load 8.29→7.47. The optimization is exercised
+during loading on this page.
+
+The two native wheel pairs used the prior 720-event schedule,
+delta 16, reversal at 360, and 23 seconds of matching-title
+settle. Launches used the live URL, automatic JavaScriptCore,
+a 1024×768 document at scale two, direct HTTPS, empty private
+profiles and HTTP caches, and retained OS caches. All four
+full audits passed. They required the existing 15,620-byte
+normalized text digest, 133 loaded images, fonts and a visible
+and fully active document. The seven large response-body
+hashes matched the earlier runs. Timing counts completed native
+layer installations with scroll changes over the full input
+window. Display scanout has a separate measurement boundary.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control-wheel-a | 57756 | 07:39:24 | 24.87 | 41.37 / 60.83 / 125.16 ms | 305/325 | 720 / 360 | 55.02 Hz | 61.80 / 8.46 ms | 13.0676 s | 1,017,921,536 B | 7.11→6.47 | 0 / 0 / 0 |
+| direct-wheel-a | 59497 | 07:40:06 | 23.61 | 42.97 / 62.87 / 125.10 ms | 294/316 | 720 / 354 | 53.72 Hz | 56.65 / 11.27 ms | 13.3840 s | 1,030,914,048 B | 6.47→6.10 | 0 / 0 / 0 |
+| direct-wheel-b | 60569 | 07:40:49 | 23.59 | 40.71 / 74.78 / 135.00 ms | 292/313 | 720 / 353 | 54.19 Hz | 58.64 / 4.82 ms | 13.2686 s | 1,058,340,864 B | 6.10→6.98 | 0 / 0 / 0 |
+| control-wheel-b | 62229 | 07:41:32 | 16.29 | 64.48 / 96.83 / 159.45 ms | 202/218 | 720 / 243 | 53.74 Hz | 78.62 / 164.81 ms | 13.3801 s | 1,031,061,504 B | 6.98→7.91 | 0 / 0 / 0 |
+
+Publication rates moved in opposite directions across pairs.
+The logged responsive-selection work occurred before input.
+The two modes matched all four references covering viewport
+and font-relative sizes, same-size SVG source changes, and live
+selection between subtrees. All 12 generated PNGs matched.
+The screenshot drivers and guards exited 0 at 178,061,312 B
+and 178,847,744 B peak RSS.
+
+### Settled footprint and first complete load
+
+The six fresh launches sampled process-tree physical footprint
+every 50 ms. The settled statistic is the median of the final
+three seconds of the 12-second window following the fixed
+22-second content audit. Brave used a native window at the
+same viewport and scale and passed the same document, text,
+font and image checks. Browser and runtime hashes were pinned
+throughout. The 18-CPU host also ran a managed build.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control-a | 66908 | 07:43:04 | 22.20 s | 382,062,240 B | 857,837,336 B | 56 | 9.34→9.05 | 0 |
+| direct-a | 68375 | 07:43:39 | 22.19 s | 393,678,496 B | 860,426,608 B | 53 | 9.05→8.56 | 0 |
+| brave-a | 70076 | 07:44:14 | 22.01 s | 328,720,328 B | 844,734,408 B | 52 | 8.56→8.68 | 0 |
+| direct-b | 71650 | 07:44:49 | 22.20 s | 391,483,040 B | 847,761,080 B | 52 | 8.68→7.54 | 0 |
+| control-b | 72709 | 07:45:23 | 22.17 s | 402,083,464 B | 875,204,280 B | 52 | 7.54→6.16 | 0 |
+| brave-b | 73474 | 07:45:58 | 22.01 s | 323,609,000 B | 830,890,384 B | 53 | 6.16→5.22 | 0 |
+
+The direct-path median was 392,580,768 B. The previous
+path's median was 392,072,852 B. The direct run was 11,616,256 B
+higher in the first pair and 10,600,424 B lower in the second.
+Both direct runs exceeded the contemporary Brave median of
+326,164,664 B. The driver and guard exited 0 at 1,416,396,800 B
+peak RSS. The fixture and live route counters establish the
+temporary work removed. The settled comparisons varied across pairs.
+
+Two more fresh direct-path launches requested the full audit
+every 250 ms. They passed the same content and response checks.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ready-a | 74324 | 07:46:34 | 7.42 s | 889,901,448 B | 5.22→5.21 | 0 |
+| ready-b | 74481 | 07:46:42 | 6.70 s | 874,844,528 B | 5.21→5.25 | 0 |
+
+The readiness driver and guard exited 0 at 826,720,256 B peak RSS.
+
+## Reclaimable idle leaf raster cache
+
+Two map diagnostics ran the installed `36281047a` bundle
+before the plain-source publication. Both passed the full audit.
+The normal launch reported 12,580,706 B of leaf-cache contents
+at the 512th lookup. Disabling the cache reduced dirty small
+malloc mappings from 33.8 MiB to 20.5 MiB. Dirty untagged
+mappings grew from 248.9 MiB to 261.8 MiB, and observed
+settled footprint rose from 399,052,472 B to 413,175,408 B.
+The normal and disabled launches were PIDs 43321 and 45264,
+at 07:31:42 and 07:32:17 MSK, with sampled startup peaks
+of 873,090,624 B and 849,579,632 B. One-minute loads were
+8.27→8.33 and 8.33→7.35. Both browser and mapping exits
+were 0. The driver and 3 GiB guard exited 0 at 839,925,760 B
+peak RSS.
+
+A separate library verified the executing Mach-O UUID, writable
+symbol ranges, and compiled 24-byte cache-entry layout. It
+ran once on the main queue after 26 seconds. The control
+observed 21,615,840 B in 120 entries and unchanged main-process
+footprint of 402,230,896 B. The release run observed
+14,334,002 B in 79 entries and freed them. The default malloc
+zone reported zero bytes relieved, and footprint changed
+from 399,986,336 B to 399,855,264 B during the call.
+PIDs 52811 and 53878 started at 07:36:45 and 07:37:20 MSK.
+Both audits, browsers, mapping commands, driver and guard
+exited 0 at 867,057,664 B peak guard RSS. Both diagnostic
+launches retained JavaScriptCore, the full patch and matched
+resource hashes. Ordinary heap frees left most pages charged.
+
+Commit `026a325e0` uses one lazily allocated purgeable
+mapping for the cache's key and pixel payloads. The existing
+32 MiB ceiling includes overwritten slots until the cache is
+cleared at capacity. The native idle graphics callback can
+mark the payload volatile. The next lookup restores its
+previous state and either reads the retained result or clears
+the slots and redraws if the system reclaimed the pages. A
+mapping allocation failure falls back to the ordinary heap.
+`VOX_KEEP_IDLE_LEAF_RASTERS_RESIDENT=1` selects that previous
+heap cache for matched checks.
+
+A C fixture stored 12,648,448 B of key and result payload.
+The mapped mode reached 14,188,904 B physical footprint
+and fell to 1,540,456 B when parked. Resuming preserved every
+tested pixel and restored the active footprint. The heap
+fixture had 15,253,888 B before and after idle. The compiler,
+fixtures and guards exited 0. The C preallocation Metal
+suite also checked exact pixels across an idle cache hit and
+a redraw after forced eviction, with row padding preserved.
+Its compile guard exited 0 at 791,707,648 B peak RSS.
+Both native modes and guards exited 0 at 31,637,504 B and
+1,425,408 B peak sampled RSS.
+
+The managed single-unit C `-prod` build from receipt
+`20261127-074224-a655e15c` published `5e2cebe81`, which includes
+both changes above. Its executable SHA-256 was
+`998837f39507efdb8c06cfb4397210b8f6462891e5eb945d3375f706632a562c`
+and UUID `B515C711-A802-354C-9A96-2D1AFE21E264`. Build and
+headless smoke guards exited 0 at 7,660,355,584 B and
+41,713,664 B peak RSS.
+
+During a separate audited 240-event trace, the native idle
+callback parked 14,334,002 B of live cache payload before input.
+PID 76106 started at 07:48:21 MSK, used the verified title,
+viewport, complete patch and resource checks, and exited 0
+with the driver and guard. The guard peaked at 969,752,576 B
+RSS and one-minute load was 5.72→7.16.
+
+The unprofiled pairs used the established 720-event native
+wheel protocol and matching-title settle interval. The heap
+control used the same executable and kept the direct image
+source path active. The endpoints and content checks match
+the plain-source trials.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| heap-wheel-a | 77288 | 07:48:53 | 24.60 | 41.61 / 61.37 / 125.19 ms | 301/321 | 720 / 358 | 55.09 Hz | 57.66 / 8.28 ms | 13.0509 s | 1,047,560,192 B | 6.98→6.48 | 0 / 0 / 0 |
+| cache-wheel-a | 78733 | 07:49:33 | 24.29 | 41.26 / 61.68 / 137.85 ms | 294/315 | 720 / 353 | 55.45 Hz | 58.48 / 6.82 ms | 12.9671 s | 1,035,649,024 B | 6.36→6.44 | 0 / 0 / 0 |
+| cache-wheel-b | 80370 | 07:50:15 | 21.04 | 46.10 / 79.27 / 135.16 ms | 254/277 | 720 / 313 | 54.61 Hz | 63.62 / 8.92 ms | 13.1671 s | 1,035,911,168 B | 6.44→7.14 | 0 / 0 / 0 |
+| heap-wheel-b | 81552 | 07:50:58 | 24.20 | 41.63 / 63.08 / 129.13 ms | 291/313 | 720 / 350 | 55.59 Hz | 61.10 / 11.67 ms | 12.9337 s | 1,035,911,168 B | 6.89→5.97 | 0 / 0 / 0 |
+
+The mapped run peaked at 11,911,168 B less guard RSS in pair
+A and tied the heap run in pair B. Its scroll publication rate
+was lower in both pairs. Both modes passed the four windowed
+references. All 12 generated PNGs matched. The drivers and
+guards exited 0 at 155,189,248 B peak RSS for the mapped cache
+and 155,140,096 B for the heap.
+
+### Settled memory and first complete load
+
+The six fresh launches repeated the earlier scope. Both
+Vox modes kept the direct image source path active. All
+six complete audits passed. The driver and 3 GiB guard
+exited 0 at 1,283,473,408 B peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| heap-a | 83865 | 07:52:24 | 22.17 s | 393,940,616 B | 863,588,696 B | 55 | 5.24→5.47 | 0 |
+| cache-a | 84546 | 07:52:59 | 22.17 s | 394,645,152 B | 889,213,296 B | 52 | 5.47→4.87 | 0 |
+| brave-cache-a | 85183 | 07:53:34 | 22.01 s | 323,477,616 B | 846,209,040 B | 52 | 4.87→5.01 | 0 |
+| cache-b | 85911 | 07:54:09 | 22.20 s | 397,954,744 B | 902,468,000 B | 53 | 5.01→5.21 | 0 |
+| heap-b | 86650 | 07:54:43 | 22.15 s | 398,905,016 B | 862,408,232 B | 53 | 5.35→5.64 | 0 |
+| brave-cache-b | 87692 | 07:55:18 | 22.00 s | 326,607,056 B | 848,797,880 B | 53 | 5.67→5.41 | 0 |
+
+Settled medians were 396,299,948 B for the mapping,
+396,422,816 B for the heap, and 325,042,336 B for Brave.
+The mapped cache was 704,536 B higher in pair A and
+950,272 B lower in pair B. Its sampled launch peak exceeded
+the heap by 25,624,600 B and 40,059,768 B, respectively.
+
+The default mode repeated the 250 ms readiness poll. The
+driver and guard exited 0 at 811,188,224 B peak RSS.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ready-cache-a | 88530 | 07:55:54 | 7.38 s | 922,931,640 B | 5.38→5.58 | 0 |
+| ready-cache-b | 88694 | 07:56:02 | 6.40 s | 909,709,680 B | 5.58→5.41 | 0 |
+
+A separate interposer sampled the main process immediately
+before and after the real kernel transition. It verified the
+same Mach-O UUID and writable cache symbol ranges. The
+14,334,002 B live payload had previously filled the mapped
+capacity. Physical footprint fell from 462,098,128 B to
+428,592,848 B during the volatile transition, a difference
+of 33,505,280 B. PID 89059 started at 07:56:13 MSK, passed
+the complete audit, and exited 0 with the mapping tool,
+driver and guard. Peak guard RSS was 853,278,720 B and
+one-minute load was 5.41→4.94. This diagnostic isolates
+what the mapping releases at idle. The uninstrumented
+launch cohort had higher startup peaks with effectively
+equal settled footprint.
+
+### Restoring heap storage
+
+Commit `5d8096907` restored the six cache and native files
+to their prior contents. The restored C preallocation
+leaf-region suite passed. Its build and runtime guards
+exited 0 at 772,636,672 B and 34,521,088 B peak RSS.
+
+The successful single-unit C `-prod` receipt
+`20261127-080012-6067562f` published `39dc207d8`, including
+the restoration and the direct image-source change. This
+bundle also contains the shared CSS and Fetch storage work.
+Its executable SHA-256 was
+`56c7b0010e01a38373d536a484002f60d053f2104dbea0028c7ed3e14e080005`
+and UUID `96A163D0-1EDD-3BDC-8A6B-945FB075D9A2`. The compile
+and headless smoke guards exited 0 at 7,631,192,064 B
+and 32,096,256 B peak RSS.
+
+The restored defaults repeated the full audit and native
+wheel schedule in two fresh launches. Both moved over
+12,000 CSS pixels before returning to the top.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| final-wheel-a | 98688 | 08:05:22 | 24.31 | 41.50 / 61.42 / 127.60 ms | 293/314 | 720 / 352 | 55.66 Hz | 60.39 / 11.74 ms | 12.9171 s | 1,059,094,528 B | 4.96→4.72 | 0 / 0 / 0 |
+| final-wheel-b | 99671 | 08:06:05 | 25.13 | 39.86 / 59.35 / 132.93 ms | 298/320 | 720 / 355 | 56.46 Hz | 73.30 / 5.02 ms | 12.7353 s | 1,038,139,392 B | 4.75→4.91 | 0 / 0 / 0 |
+
+The restored build passed all four references. Its 12 PNGs
+matched the earlier captures byte for byte. The driver and
+3 GiB guard exited 0 at 155,140,096 B peak RSS.
+
+The final comparison repeated the paired process-tree physical
+footprint protocol in Vox, Brave, Brave, Vox order. Both
+executables, runtime assets and native libraries were pinned.
+Brave 158.1.100.59 reported Chromium 158.0.8127.92. All
+four launches passed the complete patch audit.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| final-a | 1179 | 08:07:09 | 22.13 s | 393,834,144 B | 862,375,752 B | 56 | 4.81→4.58 | 0 |
+| brave-final-a | 2046 | 08:07:43 | 22.01 s | 319,086,560 B | 823,320,448 B | 56 | 4.58→4.44 | 0 |
+| brave-final-b | 2523 | 08:08:18 | 22.01 s | 321,675,280 B | 839,131,104 B | 56 | 4.44→4.64 | 0 |
+| final-b | 3041 | 08:08:53 | 22.15 s | 396,906,168 B | 871,550,552 B | 56 | 4.64→4.57 | 0 |
+
+The restored Vox settled median was 395,370,156 B and
+Brave's was 320,380,920 B. Vox was 74,989,236 B above Brave.
+The driver and guard exited 0 at 1,355,120,640 B peak RSS.
+The highest sampled Vox startup footprint in this cohort was
+871,550,552 B, and both Vox runs exceeded both Brave runs
+in settled footprint and sampled launch peak.
+
+Two more fresh default launches polled the complete audit
+every 250 ms with the same content and response-body checks.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ready-final-a | 3832 | 08:09:29 | 7.93 s | 883,462,560 B | 4.57→4.77 | 0 |
+| ready-final-b | 4186 | 08:09:37 | 6.43 s | 880,529,128 B | 4.77→4.79 | 0 |
+
+The readiness driver and guard exited 0 at 802,537,472 B peak RSS.
