@@ -1603,3 +1603,219 @@ The published build also passed the 8,193-selector CSSOM fixture with
 protected selector and stylesheet arenas. It reused the document-owned
 selector graph, updated the rendered background after stylesheet insertion
 and selector edits, and matched the reference pixel for pixel.
+
+### DOM query parse ownership and JavaScriptCore heap policy
+
+On the previous production executable
+`9a044c1be29c746e1ae31ced00688d0880ed33646794f8f16fe1ba45b2950c3a`, a
+separate instrumented live visit recorded 7,664 `matches` calls, 122
+first-selector calls and 7,637 DOM tree version reads at the capture audit.
+The browser was the only sampled task left at the end of the settled
+window. `vmmap` at about 17 seconds reported 369.3 MiB of dirty untagged
+pages and 117.8 MiB of dirty WebKit Malloc pages. The audit, mapping,
+browser, PID adoption and memory guard checks passed.
+
+The DOM query change puts the cache, parsed selectors and lazy subject
+buckets in the native document's allocation owner. Retirement clears the
+callback hook before its backing data can be released. The parser
+publishes only the owned selector graph and retires parser temporaries
+before returning. The
+synchronous script bridge borrows its inputs, and cache insertion owns
+the selector graph and lookup key. A 32-selector regression case reduced
+retained parser allocation from 711,865 to 5,288 bytes. Other focused
+checks verified query identity, invalid-selector caching, live DOM changes
+and retirement with protected arenas.
+
+The fresh control on `9a044c1b…` used the usual empty profiles and caches,
+default JavaScriptCore, 1024×768 viewport at 2× and 15–18 s process-tree
+physical footprint. It measured 547,760,864 / 537,922,248 / 557,746,888
+bytes live, median 547,760,864, and 559,942,296 / 557,812,400 bytes frozen,
+median 558,877,348. Median observed peaks were 990,219,744 and
+1,023,667,560 bytes. All five audits and PID adoptions passed, both
+frozen pixels were exact, and browsers and the guard exited zero.
+
+Mini VM mode uses a smaller proportional heap growth factor, allows
+unused unlinked bytecode to be discarded and defers eager time-zone preparation. The
+default JIT tier options remain enabled in this mode.
+[WebKit VM policy](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/VM.h)
+[WebKit heap growth](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/heap/Heap.cpp)
+[WebKit VM initialization](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/VM.cpp)
+
+A diagnostic used already-published receipt `20261127-161907-9ba2c762`,
+executable SHA-256
+`738f6a0eed8791bb64c0af8482b710e955d97ffbafb5b0c04a93422a79486b51`.
+It alternated the Mini VM setting in fresh launches. The option dump
+confirmed the requested mode with the JIT, DFG and FTL enabled. All six
+audits and PID adoptions passed, the frozen PNGs matched and all browser
+and guard exits were zero. One-minute host load ranged from 7.88 to 10.54.
+
+| Diagnostic workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Ordinary VM, live | 547,850,952 / 542,296,752 | 545,073,852 | 987,573,680 |
+| Mini VM, live | 492,456,576 / 493,898,416 | 493,177,496 | 902,270,288 |
+| Ordinary VM, frozen | 552,585,928 | 552,585,928 | 1,020,317,104 |
+| Mini VM, frozen | 511,740,544 | 511,740,544 | 928,222,592 |
+
+A separate pair on that executable reduced the ordinary VM's
+`heapGrowthMaxIncrease` to 0.20. It settled at 534,514,400 bytes live and
+534,858,440 bytes frozen. Both page audits and PID adoptions, the frozen
+PNG and browser and guard exits passed.
+
+Three further alternating frozen pairs used the same executable
+with option dumping disabled. All three Mini VM footprints were below
+all three controls. The CPU endpoint was the last completed process-tree
+`proc_pid_rusage` sample before 18 seconds, including startup and idle
+activity through that endpoint and excluding PNG capture, the GPU and
+external services. The sums are lower bounds for observed tasks and
+retain missing worker exits. This scope measures work done through a
+fixed time and does not establish a load-time ratio.
+
+| Frozen condition | Settled footprint (bytes) | Observed instructions through second 18 |
+|---|---:|---:|
+| Ordinary VM | 555,739,848 / 543,066,824 / 553,749,192 | 18,112,570,181 / 17,993,228,162 / 17,977,748,480 |
+| Mini VM | 496,339,632 / 497,445,504 / 497,109,656 | 20,923,488,170 / 20,516,036,650 / 20,731,730,256 |
+
+The median settled footprint fell from 553,749,192 to 497,109,656 bytes.
+Median observed instructions rose from 17,993,228,162 to 20,731,730,256
+(15.2%). Every audit, frozen PNG, PID adoption, browser exit and guard
+exit passed.
+
+The same frozen CPU pairs ran at one-minute host loads from 11.52 to
+15.73. One ordinary launch retained the helper's final sample. The
+other five launches each missed one helper's final sample.
+
+Two alternate Mini VM growth factors used the same executable,
+instruction boundary and option-dump-free configuration. At 1.3,
+the live samples were 492,227,248 and 494,455,472 bytes and the frozen
+sample was 496,421,528 bytes. At 1.4, the live samples were 490,244,760
+and 504,875,648 bytes and the frozen sample was 500,124,312 bytes.
+The frozen observed instruction counts were 20,619,292,020 and
+20,400,292,860, respectively. All six audits, both frozen PNGs, PID
+adoptions and exits passed. The alternate factors each had one frozen
+trial and the 1.4 pair crossed 500 MB live. The first production
+change used the engine's default Mini VM factor of 1.20.
+
+`7abae9a6b` sets the macOS browser's compact heap default after
+dispatching self-helper process roles. Existing explicit heap-policy
+settings take precedence. JavaScriptCore defines the remaining JIT and
+heap options, and child processes may inherit the environment.
+The startup test verified overrides and exercised script execution,
+Intl time zones and WebAssembly in an actual JavaScriptCore context.
+
+`c7997a810` implements the selector ownership change. The CSS query
+plan, query engine, general selector walk and compact querySelector
+and matches suites passed normally and with the relevant scratch
+arenas protected. The plan suite also passed with Boehm.
+
+A long visit per workload kept that same executable and Mini VM enabled
+through a 64-second capture delay. The 15–18 s and 57–60 s settled
+footprints were 499,239,576 and 492,554,904 bytes live and 496,077,464
+and 495,045,272 bytes frozen. Observed peaks through second 60 were
+923,585,920 and 912,870,760 bytes. Both audits, the frozen PNG, PID
+adoptions and browser and guard exits passed.
+
+The first published compact-heap build used single-unit C with literal
+`-prod`, receipt `20261127-164107-e5139ab4` and executable SHA-256
+`349d966f111c758176343b65b8ac1582f689ffe7db515e8c531e28687c947db0`.
+Its sealed inputs include both commits. Two preceding attempts stopped
+when repository inputs changed before preprocessing. The fresh
+production cohort left the JavaScriptCore options at their defaults,
+used the same fixture and capture settings as the control and ran
+at one-minute host loads from 6.34 to 9.66.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 503,679,616 / 513,673,904 / 498,961,000 | 503,679,616 | 915,230,056 |
+| Frozen | 499,616,384 / 493,980,288 | 496,798,336 | 918,048,116 |
+
+All page content audits, both frozen PNGs, PID adoptions and browser
+and guard exits passed. A separate headless run confirmed that Vox
+selected Mini VM with JIT, DFG and FTL enabled. Eleven SVG image
+source-switch and paint-server mutation reftests matched exactly on
+both the control and the new build with query scratch storage protected.
+One earlier check could not load the pixel helper's allocator library.
+The replacement comparison used ImageMagick's exact pixel count.
+
+The production live median fell 44,081,248 bytes from the fresh control
+and remained 3,679,616 bytes above 500 MB. The frozen median fell
+62,079,012 bytes. These compare complete builds.
+
+The published `349d966f…` executable then ran a live
+default/1.10/1.15/1.15/1.10/default comparison. Each launch used a
+private profile and cache. One-minute load ranged from 5.45 to 6.01.
+The two smaller settings explicitly enabled Mini VM and supplied the
+growth factor. The engine ran with option dumping disabled.
+
+| Live setting | Settled footprint (bytes) | Observed instructions through second 18 |
+|---|---:|---:|
+| Engine default 1.20 | 494,111,312 / 574,327,592 | 21,701,904,105 / 24,975,490,555 |
+| 1.10 | 485,264,024 / 484,297,344 | 21,396,736,428 / 21,271,985,029 |
+| 1.15 | 498,240,152 / 491,784,808 | 21,349,223,953 / 21,181,725,958 |
+
+The 1.10 visits both had at least 14.7 MB of headroom below the
+500 MB goal. All six audits, PID adoptions and exits passed.
+CPU accounting missed one helper's final sample in each visit.
+The default cohort varied substantially, including the final
+574,327,592-byte visit, which remains in the comparison.
+
+An additional live/frozen pair kept the 1.10 factor through 64 seconds
+on the same executable. Its 15–18 s and 57–60 s settled values were
+486,230,632 and 476,433,000 bytes live and 488,098,432 and
+486,886,016 bytes frozen. Both audits, the frozen PNG, PID adoptions
+and exits passed.
+
+`72c486f9c` uses 1.10 for the browser's default Mini VM growth factor.
+The startup tests passed after the change, including the assertions for
+each explicit policy override and the real-context script, Intl and
+WebAssembly tests.
+
+Three frozen pairs on `349d966f…` measured the chosen 1.10 setting
+against the ordinary VM through the same 18-second instruction endpoint.
+
+| Frozen condition | Settled footprint (bytes) | Observed instructions through second 18 |
+|---|---:|---:|
+| Ordinary VM | 562,203,408 / 553,454,256 / 552,651,464 | 18,223,068,374 / 17,977,503,780 / 18,079,100,202 |
+| Mini VM at 1.10 | 490,236,544 / 497,765,016 / 497,060,456 | 20,565,924,500 / 20,495,829,449 / 20,498,506,154 |
+
+The settled medians were 553,454,256 and 497,060,456 bytes. The median
+observed CPU count rose 13.4%, from 18,079,100,202 to 20,498,506,154.
+One ordinary run retained its helper's final sample. The other five
+missed one final helper sample each. One-minute host loads ranged from
+7.29 to 10.09. All six audits, frozen PNGs, PID adoptions and browser
+and guard exits passed.
+The tuned production build published as `20261127-165922-641b598f` with executable
+SHA-256 `d1e8a3336ac36db6cb306fa5de95a0d417098b54c68600e496ddd6c617594cf5`.
+It used single-unit C with literal `-prod`. These fresh launches used the same document viewport, scale, profile,
+cache and 15–18 s footprint protocol as the fresh control. The
+one-minute host load ranged from 7.60 to 9.18.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 496,183,936 / 502,237,824 / 526,568,064 | 502,237,824 | 912,657,792 |
+| Frozen | 499,927,680 / 497,502,824 | 498,715,252 | 921,365,816 |
+
+The live median fell 45,523,040 bytes (8.3%)
+from the fresh ordinary-VM production control. 1 of 3 live
+launches and 2 of 2 frozen launches met the 500,000,000-byte
+settled target. All page audits, frozen PNGs, PID adoptions and
+browser and guard exits passed. The guarded headless launch
+confirmed the 1.10 growth factor, Mini VM, JIT, DFG and FTL settings.
+All 11 SVG source-switch and paint-server reftests matched exactly
+with query construction and matching scratch arenas protected.
+
+Three further live launches used the same tuned production executable
+with default JavaScriptCore and a 64-second capture delay. The driver
+preserved the 15–18 s samples and separately measured the 57–60 s
+window. The observation period changed for these launches. The
+preceding 20-second cohort remains in the report. One-minute host
+loads ranged from 8.56 to 10.00.
+
+| Live window | Settled footprint samples (bytes) | Median settled (bytes) |
+|---|---|---:|
+| 15–18 s | 497,371,824 / 492,030,592 / 495,897,240 | 495,897,240 |
+| 57–60 s | 494,340,784 / 488,819,328 / 492,374,680 | 492,374,680 |
+
+All three live visits settled under 500 MB by the one-minute window
+and passed the repository content audit. The median observed peak
+through second 60 was 913,214,800 bytes. Browser and guard
+exits were zero and PID adoption succeeded for every launch.
