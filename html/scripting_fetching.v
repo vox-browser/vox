@@ -441,12 +441,12 @@ pub fn resolve_a_module_integrity_metadata(url dom.URL, settings_object &Environ
 	return ''
 }
 
-fn script_response_body(response &fetch.Response) ?[]u8 {
+fn script_response_body(response &fetch.Response) ?&fetch.Body {
 	unsafe_response := response.unsafe_response()
 	if !fetch.is_ok_status(unsafe_response.status) {
 		return none
 	}
-	return unsafe_response.fetch_response_body_bytes()
+	return unsafe_response.fetch_response_body()
 }
 
 fn response_for_script_request(request &fetch.Request, is_top_level TopLevelModule, settings_object &EnvironmentSettingsObject, perform_fetch ?PerformTheFetchHook) !&fetch.Response {
@@ -470,18 +470,10 @@ fn response_for_script_request(request &fetch.Request, is_top_level TopLevelModu
 	return error('NetworkError: no script fetch host is installed')
 }
 
-fn decode_script_body(bytes []u8, encoding_label string) !string {
-	if encoding_label == 'utf-8' {
-		return encoding.decode_source_utf8_whole_to_utf8(bytes, true, false)
-	}
-	decoder := encoding.TextDecoder.construct(encoding_label, encoding.TextDecoderOptions{})!
-	return decoder.decode(bytes, encoding.TextDecodeOptions{})!
-}
-
 // The source text a module script fetch decodes from its body (always UTF-8),
 // so an embedder can prepare the same text before the fetch completes.
 pub fn decode_module_script_source(bytes []u8) !string {
-	return decode_script_body(bytes, 'utf-8')
+	return encoding.decode_source_utf8_whole_to_utf8(bytes, true, false)
 }
 
 fn script_pointer(script &ClassicScript) &Script {
@@ -519,7 +511,7 @@ pub fn fetch_classic_script(element &HTMLScriptElementModel, url dom.URL, settin
 	}
 	mime_type := fetch.extract_mime_type(unsafe_response.header_list)
 	encoding_label := fetch.legacy_extract_an_encoding(mime_type, character_encoding)
-	source_text := decode_script_body(body, encoding_label) or {
+	source_text := body.decode_source_text(encoding_label) or {
 		on_complete(none)
 		return
 	}
@@ -597,7 +589,7 @@ pub fn fetch_classic_worker_script(url dom.URL, fetch_client fetch.RequestClient
 			}
 		}
 	}
-	source_text := decode_script_body(body, 'utf-8')!
+	source_text := body.decode_source_text('utf-8')!
 	response_url := unsafe_response.url() or { url }
 	script := ClassicScript.create(response_url.serialize(), source_text, settings_object.realm(), response_url, 1, .no)
 	on_complete(script_pointer(script))
@@ -621,7 +613,7 @@ pub fn fetch_a_classic_worker_imported_script(url dom.URL, settings_object &Envi
 	if !mime_type.is_javascript() {
 		return error('NetworkError: worker script has a non-JavaScript MIME type')
 	}
-	source_text := decode_script_body(body, 'utf-8')!
+	source_text := body.decode_source_text('utf-8')!
 	response_url := unsafe_response.url() or { url }
 	return ClassicScript.create(response_url.serialize(), source_text, settings_object.realm(), response_url, 1, if response.is_cors_cross_origin() {
 		.yes
@@ -643,6 +635,14 @@ pub fn fetch_destination_from_module_type(default_destination fetch.Destination,
 fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, perform_fetch ?PerformTheFetchHook, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
 	return fetch_single_module_script_with_input(url, fetch_client, destination, options,
 		module_map_realm, referrer, module_request, is_top_level, ModuleScriptFetchInput{hook: perform_fetch}, callbacks)
+}
+
+fn decode_module_fetch_source(input ModuleScriptFetchInput, response &fetch.Response) !string {
+	if fetched := input.fetched {
+		return decode_module_script_source(fetched.body)
+	}
+	body := response.fetch_response_body() or { return error('Missing module response body') }
+	return body.decode_source_text('utf-8')
 }
 
 fn fetch_single_module_script_with_input(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, input ModuleScriptFetchInput, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
@@ -703,15 +703,7 @@ fn fetch_single_module_script_with_input(url dom.URL, fetch_client &EnvironmentS
 		module_map.complete_fetch(url, module_type, none)!
 		return ModuleScriptFetchResult{}
 	}
-	body := if fetched := input.fetched {
-		fetched.body
-	} else {
-		internal_response.fetch_response_body_bytes() or {
-			module_map.complete_fetch(url, module_type, none)!
-			return ModuleScriptFetchResult{}
-		}
-	}
-	source_text := decode_script_body(body, 'utf-8') or {
+	source_text := decode_module_fetch_source(input, internal_response) or {
 		module_map.complete_fetch(url, module_type, none)!
 		return ModuleScriptFetchResult{}
 	}
