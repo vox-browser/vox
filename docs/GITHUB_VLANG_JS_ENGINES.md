@@ -182,3 +182,128 @@ fixtures with temporary storage poisoned on release. The final build, smoke
 check, browser trials and measurement guards all exited zero. Large focused
 HTML and layout unit compilations hit the 12 GiB build guard. The packaged
 fixtures exercised those rendering paths.
+
+### Additional memory reductions
+
+The RAM badge reads the macOS physical footprint of the Vox process plus its
+live filter helper. It includes document and process-wide work such as
+LibJS background compilation. The earlier GitHub result used a fresh
+JavaScriptCore process and private profile. The running profile selected
+LibJS. A separate sample of that running process during native compilation
+read 2,213,663,904 bytes for Vox itself. That observation captured
+process memory and compiler activity only.
+
+The GitHub target keeps the previous report's unchanged 15–18 s settled
+window. Another 10% from that report requires a live median at or below
+657,376,207 bytes and a frozen median at or below 655,709,943 bytes. The
+current production control and each candidate also ran fresh empty profiles,
+the default JavaScriptCore path, the same 1024×768 viewport at 2× backing
+scale, three live runs and two frozen runs with the sealed archive above.
+
+| Build | Receipt | Executable SHA-256 |
+|---|---|---|
+| Current production control | `20261127-051811-2f741e7c` | `7223095eb0de76f894ccf331aff1454cb9df87f53cc659e4198f7ed265419ba3` |
+| First follow-up | `20261127-054146-24ee0b6e` | `e3e1552a81e03e23d4ed6cb2b22eb87fb7534e4b5466c2caa430752d94af0bc2` |
+| Second follow-up | `20261127-055241-a4c191ff` | `e078565e910137d314525223e1d317521a98167d4cd05980eff353c963ac649d` |
+| Font and URL follow-up | `20261127-061224-6d7fe3a7` | `2592bc83c90906750af3e447044b4fe175774835077908f88db8fef17db7acfa` |
+| Cache staging follow-up | `20261127-062913-f606e236` | `4fa5ec4f9a3ca161193feea4d2525911a12500cc3e56639a5877636bed3a19df` |
+
+| Workload | Build | Median settled footprint (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | Current control | 706,317,000 | 1,099,746,712 |
+| Live | First follow-up | 680,889,056 | 1,076,956,544 |
+| Live | Second follow-up | 676,104,928 | 1,105,366,472 |
+| Live | Font and URL follow-up | 660,802,320 | 1,060,228,552 |
+| Live | Cache staging follow-up | 660,589,328 | 1,070,763,560 |
+| Frozen | Current control | 685,255,452 | 1,147,284,984 |
+| Frozen | First follow-up | 681,167,644 | 1,144,761,812 |
+| Frozen | Second follow-up | 675,482,396 | 1,131,621,892 |
+| Frozen | Font and URL follow-up | 667,241,220 | 1,125,649,864 |
+| Frozen | Cache staging follow-up | 661,564,176 | 1,124,158,944 |
+
+`e0ad777d8` eliminated repeated network URL reconstruction. `347cef479`
+reused the request's policy snapshot for CSP reporting and retired temporary
+projections after allowed checks. The first follow-up landed 6.8% below
+the previous live result and 6.5% below its frozen result. The new frozen
+audits and PNGs match the controls exactly. These are whole-build
+comparisons from the canonical single-unit V `-prod` production worker.
+Intervening changes included Turbo frame support and a shorter-lived flex
+height memo.
+
+`c1aeefae6` retired adblock and integrity scratch allocations after each
+check and borrowed raw libcurl header lines until their fields were copied.
+The second build landed 7.4% below the earlier live result and 7.3% below
+the earlier frozen result. Compared with the current control, the observed
+live peak rose 0.5% and the frozen peak fell 1.4%. The frozen PNG and audit
+groups matched exactly. Focused Fetch tests passed with poisoned adblock
+and integrity storage, and the packaged browser passed CSP enforce and
+report-only fixtures.
+
+`a557f2ce0` retains the source cascade's native font handle and avoids
+creating a second handle for the projected optical instance. Normal C and
+preallocated optical sizing and tracking checks passed. The C synthesis
+check also passed. `476dd0835` borrows immutable base URL records during
+parsing, compares canonical snapshots directly, and serializes Fetch cache
+keys without constructing a replacement record. Focused DOM API, snapshot,
+and Fetch Response tests passed. The broader Fetch entry-point suite
+stopped in its out-of-order cache completion test. The isolated HTML Blob
+ownership test build hit the 12 GiB guard. The same build contains
+`cdd4440c3` for DOM box-model reuse across layout attachments. The whole
+build improved on the previous report by 9.5% live and 8.4% frozen. All
+three live runs passed the content audit. Both frozen PNGs and audits
+matched the pinned control exactly.
+
+`f288882e1` retires large HTTP cache staging buffers after publication or
+cancellation. Normal C and preallocated tests passed for both paths, including
+with released staging storage poisoned. The published build also contains
+`61b940f66`, which restored the original DOM box-model allocation behavior.
+The exact `f288882e1` build passed its smoke check and was superseded before
+publication.
+
+The final build's settled medians fell 9.56% live and 9.20% frozen from the
+previous report. The strict 10% target remains 3,213,121 bytes away live and
+5,854,233 bytes away frozen. Observed peaks fell 5.40% live and 3.34% frozen
+from the previous report. The three live settled samples were 666,569,488,
+626,764,512 and 660,589,328 bytes. The two frozen samples were 661,801,768
+and 661,326,584 bytes. The live page changed during the measurements.
+All five launches passed the document and selection audits. The frozen
+replay matched the earlier PNG and audit groups exactly. All five runs,
+the process-adoption guard, and the production smoke check exited zero.
+One-minute load averages ranged from 4.6 to 8.5 in the final cohort. The
+browser and filter-helper builds changed across cohorts and their hashes
+were pinned within each cohort.
+
+The cold LibJS preference uses JavaScriptCore for the visit. In two live
+and one frozen 90-second GitHub controls, it published zero native cache
+records, so those runs cannot measure the background compilation savings.
+A separate local HTML workload with 48 classic scripts and 4,608 function
+declarations exercised that path. It uses an ordinary HTTP navigation and
+the cold LibJS preference. The measurement window was seconds 57–60
+and the peak includes samples from launch through second 60. Both builds
+were compiled in the same production mode and used private profiles with
+empty native-code caches.
+
+`a1e564b7b` publishes compiler output in groups of at most 16 sources
+and a 256 KiB source budget, with oversized individual sources in their
+own groups. It releases the realm and output storage between groups. The
+focused site-cache tests passed with the C backend and with preallocation
+and poisoned group storage. Earlier poison tests exposed lifetime problems
+with the arena's first-use settings and the generic JSON field cache.
+The final commit fixes both.
+
+| Compiler workload | Launches | Median settled footprint (bytes) | Median observed peak (bytes) |
+|---|---:|---:|---:|
+| Control | 2 | 238,929,708 | 277,358,824 |
+| First follow-up | 2 | 111,174,940 | 175,606,568 |
+
+The compiler workload reduced settled footprint by 53.5% and observed peak
+by 36.7%. The fixture SHA-256 was
+`57c94c28e333b0f05dc9c1b3c4a371ca98dbaf1a7961181b983f62d70972979e`.
+All four launches wrote 4,656 native records and one readiness marker,
+rendered identical PNGs, and exited zero. Native libraries and replay
+inputs were pinned throughout each cohort. The first follow-up also passed
+packaged Fetch enforce and report-only checks with the temporary CSP
+storage poisoned on release, and focused referrer and adblock tests.
+Host contention varied across cohorts. The benchmark measures the browser
+and its observed descendants, including compiler children on this fixture;
+the status badge has a narrower helper count.
