@@ -14481,3 +14481,314 @@ finished at 1 and 0 CSS pixels. The endpoint is native frame
 installation after the outer view paint. These two observations
 characterize the published build. Both miss the 16.67 ms budget
 on more than 91% of scroll-changing intervals.
+
+## Clipping sparse drop-shadow publication
+
+The preceding single-unit C `-prod` build was receipt
+`20261127-201311-37dea1ce`, executable SHA-256
+`1e54a4c1a33c6f91d411cec0e78579a1911fd4ea311ef6552bc1e6fcfb7d07c1`
+and UUID `54A4F3C0-0C9E-3124-96DF-289B09CB0166`. Both diagnostic
+launches used fresh private profiles and HTTP caches, direct HTTPS,
+a 1024×768 document viewport at scale two, and the precise wheel
+driver. They settled for 23 seconds after the matching title and
+sent 360 vertical delta-16 events with reversal after 180. The
+50 ms stall sampler and CSS filter stage logs ran during the
+diagnostic. The binary and native asset hashes stayed fixed.
+
+The first diagnostic had one image with zero natural dimensions,
+so it failed the full patch audit. Its precise wheel driver,
+browser, and guard each exited 0. The outer audit driver exited 1.
+The repeat passed the full content audit and all seven large
+response hashes with all exits 0.
+
+| Launch | PID | Start MSK | Inputs / completed publications | Offsets maximum / final | Stall stacks / affected frames | Guard peak RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | 87311 | 20:28:59 | 360 / 129 | 5,980 / 0 | 348 / 68 | 908,296,192 B | 5.36→8.47 |
+| Repeat | 91613 | 20:30:51 | 360 / 140 | 5,981 / 0.5 | 298 / 67 | 892,387,328 B | 9.03→10.60 |
+
+The valid trace had 216 shared 2048×1760 drop-shadow inputs
+during the wheel window. Median input preparation, Core Image
+rendering and Quartz draw stages took 705.7, 4,449.7 and
+2,395.1 µs. Median filter completion was 7,554.8 µs.
+Of 298 main-thread stacks sampled after the stall threshold,
+212 included CSS filter completion, 116 included the render
+helper and 72 included Quartz image drawing. The counts can
+overlap. The sampler recorded zero dropped or failed snapshots.
+
+### Native comparison of output paths
+
+The 24-case isolated fixture drew 2048×1760 results over a
+colored background. It used the production filter graph,
+shared inputs, radius 4 and CSS offset (0, 3). Source artwork
+included fractional positions and surfaces touching the frame
+edges. It drew the original full image, requested a deferred
+Core Image image, and applied a clip derived by scanning the
+already rendered output. All three paths produced exact
+destination pixels in the fixture. The deferred option moves
+rendering to first image use. [Core Image deferred image API](https://developer.apple.com/documentation/coreimage/cicontext/createcgimage(_:from:format:colorspace:deferred:))
+
+Six alternating batches drew 24 layers per mode. Median
+render-and-draw times were 193.08 ms for full drawing,
+351.61 ms for deferred rendering and 127.36 ms for clipping
+the final draw. The fixture and guard exited 0 at
+607,895,552 B observed peak RSS. The batch reuses its immutable
+test inputs. It measures the native render and draw operations.
+
+### Restricting the final draw
+
+Commit `8c264d8df` reads the completed premultiplied Core Image
+result and bounds every nonzero output pixel. A device-aligned
+private document bitmap can draw the original image under
+the smaller clip. The filter graph, image extent, interpolation
+and destination transform remain the same. The clip includes a
+four-device-pixel transparent fringe. The guard excludes
+enclosing transparency effects, copy publication, fractional
+destination transforms, unsupported image formats, and output
+spanning half the image or more. The optimization scans up to
+16 MiB of filter output.
+`VOX_DRAW_FULL_CSS_DROP_SHADOW_OUTPUT=1` selects full drawing
+on the same executable.
+
+The focused test passed six exact comparisons, including
+faint separated ink, edge artwork, fractional transforms,
+destination-in effects and wide-output fallback. It also passed
+the 192 shadow graph comparisons, shared/copied/P3 ownership,
+the frame-local empty pool check and both original 200-frame
+RSS checks. The focused driver and guard exited 0 at
+794,214,400 B peak RSS. All 20 optimized and ASan/UBSan
+document canvas checks passed with guard exit 0 at
+597,901,312 B. The sanitizer runs used a 16 MiB quarantine.
+
+One separate fresh process per mode ran the 200-frame
+Retina sparse-shadow fixture against the committed helper.
+The CSS-sized canvas was 1024×880. Every clipped frame
+reported a clipped draw and the full mode reported zero.
+The fixture's sampled process RSS reached 107,708,416 B with
+clipping and 522,534,912 B with full drawing. The sampled peaks were 278,528 B and 229,376 B above
+their respective warm measurements. Elapsed times were
+1.299 s and 1.721 s. Both processes and guards exited 0.
+The guard's broader peak RSS measurements were 135,380,992 B
+and 549,289,984 B. This test draws repeated sparse output
+into a native document bitmap.
+
+### Live production diagnostics
+
+Single-unit C `-prod` receipt `20261127-203601-5be9995a`
+published executable SHA-256
+`2ea4c48ae34c16eb7f65894f4f6dbdf15db4fcfbdf3e4d9ee530417922998bd0`
+and UUID `1D863826-FDC8-3C4D-B3E9-5D83463CBE96`. Its source
+inventory contains the committed native source, SHA-256
+`aacfa6846cc38ddab94d258135731d0be541d3d1acc2f9c5853546bbb645361d`.
+The build started before the commit and the recorded checkout
+was dirty. The native filter file was the only changed early
+input in the two build inventories. The AVIF library and adblock worker kept SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` and
+`398a78e9436fbb204d3e7e838153ec3f483cf26f4cda5985f19105849a0d5b39`.
+Hashes stayed fixed through the runs. The build guard exited 0 at
+7,677,837,312 B RSS. The headless smoke check and its guard exited 0
+at 23,478,272 B peak RSS.
+
+The two 360-event live diagnostic launches passed both the
+patch audit and all seven large response hashes. The trace
+printed zero clips before wheel input and 255 during wheel
+input. A typical clip was 178×178 device pixels on a
+2048×1760 result. Every one of the 255 nonempty spatial
+results logged in that window used the path. The full-draw
+control completed 297 nonempty results. Median draw stages
+were 686.46 µs clipped and 1,563.88 µs full. Median Core Image
+render times were 4,155.08 and 3,568.88 µs. The full completion
+medians were 5,483.79 and 5,642.21 µs.
+
+| Mode | PID | Start MSK | Inputs / publications | Scroll publications/s | p95 interval | Stall samples / frames | Guard peak RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clipped | 18178 | 20:42:34 | 360 / 153 | 23.38 | 81.35 ms | 175 / 55 | 750,043,136 B | 7.22→7.08 |
+| Full | 19522 | 20:43:11 | 360 / 173 | 26.04 | 67.45 ms | 97 / 47 | 913,506,304 B | 7.47→7.07 |
+
+The guard, precise driver and browser all exited 0 in both
+runs. Both scroll offsets exceeded 6,000 CSS px and returned
+to zero. There were zero dropped or failed stall samples.
+The tracing run with clipping published fewer moving frames
+overall. The faster draw stage coincided with slower Core
+Image rendering. These traces establish live wheel-path use.
+
+Core Image rendering remained in 101 of the 175 sampled
+clipped-path stacks. CSS filter completion appeared in 134,
+and Quartz drawing in 14. These counts overlap. The control
+had 45 rendering, 71 completion, and 22 Quartz drawing
+stacks among its 97 samples.
+
+### Uninstrumented precise scrolling
+
+Two fresh launches per mode alternated clipped, full, full,
+clipped. Both modes used the same executable, JavaScriptCore,
+viewport and direct HTTPS with fresh private browser storage.
+Host system caches were retained. The driver settled for 23
+seconds after the matching patch title, sent 720 precise
+delta-16 wheel events at a scheduled 60 Hz, and reversed
+after 360. Full text, all 133 images, and the seven large
+response hashes passed before wheel input in every launch.
+The machine reported 18 CPUs.
+
+The endpoint was a changed native frame installation after
+the outer view paint. Scroll throughput counts moving frame
+publications over the entire first-to-last input interval.
+Frame deadlines use a 16.67 ms budget.
+
+| Mode | PID | Start MSK | Inputs / publications | Input Hz | Scroll publications/s | Median / p95 / max interval (ms) | Missed budget | Leading / trailing gap (ms) | Input window (s) | Max / final offset (CSS px) | One-minute load | Browser exit / guard exit / guard peak RSS | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+
+| candidate-a | 20812 | 20:43:47 | 720 / 326 | 55.09 | 24.60 | 42.14 / 61.03 / 84.98 | 296/321 (92.2%) | 44.82 / 3.40 | 13.051 | 12059.5 / 3.5 | 6.75→5.59 | 0 / 0 / 827,539,456 B | pass |
+| reference-a | 22138 | 20:44:34 | 720 / 308 | 53.37 | 22.42 | 44.95 / 70.27 / 93.12 | 275/302 (91.1%) | 41.47 / 0.18 | 13.472 | 12055.5 / 0 | 5.59→6.03 | 0 / 0 / 929,923,072 B | pass |
+| reference-b | 23511 | 20:45:17 | 720 / 258 | 55.51 | 19.61 | 54.54 / 82.85 / 96.15 | 230/254 (90.6%) | 51.57 / 10.47 | 12.952 | 12066.5 / 0 | 6.26→6.71 | 0 / 0 / 873,381,888 B | pass |
+| candidate-b | 24748 | 20:46:00 | 720 / 305 | 55.37 | 23.18 | 44.10 / 66.78 / 91.58 | 276/301 (91.7%) | 45.42 / 10.41 | 12.985 | 12095 / 0 | 6.71→6.25 | 0 / 0 / 760,201,216 B | pass |
+
+All four precise wheel drivers and guards exited 0.
+The two clipped launches improved scroll publication
+throughput by 9.7% and 18.2% against their paired
+full-draw measurements. The p95 gaps fell by 9.24 ms and
+16.07 ms, and the sampled RSS peaks fell by 102,383,616 B
+and 113,180,672 B. Around 92% of clipped intervals
+still exceeded the frame budget. Control throughputs differed
+by 2.81 publications per second. Together with the slower
+instrumented trace, this limits the precision of the gain.
+The trace recorded zero clips before the wheel window.
+A cold-load speedup remains unverified.
+
+### Fresh-load footprint against Brave
+
+Fresh processes used private profiles and HTTP caches, direct
+HTTPS, the same 1024×768 document viewport at scale two and
+retained OS caches. The 35-second full-content audit was
+followed by a 12-second observation. The settled value is
+the median of the final three seconds of 50 ms process-tree
+physical footprint samples. The peak is the largest
+simultaneous aggregate in that interval and all earlier
+samples since launch. The guard records process-tree RSS
+separately.
+
+The first attempt and its repeat both failed the Brave
+launches. Chromium's ProcessSingleton could not create its
+socket directory, and all four Brave processes exited 21.
+The first Vox A was still loading fonts at the audit and
+was killed. The repeat Vox A passed with a typical footprint,
+and both Vox B runs passed with elevated footprint. The
+first attempt and repeat each exited 1. Their guards saw
+3,065,479,168 B and 2,794,487,808 B peak sampled RSS.
+
+For the third cohort both engines received a private
+temporary directory on the scratch volume. The driver also
+set `MAC_CHROMIUM_TMPDIR`, which Chromium checks before
+choosing its macOS system temporary directory.
+[Chromium macOS temporary-directory lookup](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/base/files/file_util_apple.mm)
+Brave 158.1.100.59 reported Chromium 158.0.8127.92.
+Its launcher SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+The framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The launcher, framework and helper hashes stayed fixed. All four launches, the driver and its guard exited 0,
+and the guard saw 2,052,177,920 B peak RSS.
+
+| Cohort | Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load | Browser exit |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Initial | Vox A | 26030 | 20:46:45 | fonts loading | — | — | — | 6.25→6.23 | −9 |
+| Initial | Brave A | 27002 | 20:47:20 | launch error | — | — | — | 6.13→6.13 | 21 |
+| Initial | Brave B | 27020 | 20:47:21 | launch error | — | — | — | 6.13→6.13 | 21 |
+| Initial | Vox B | 27036 | 20:47:22 | 35.18 s | 1,719,046,704 B | 2,203,292,928 B | 56 | 6.13→7.55 | 0 |
+| Repeat | Vox A | 28687 | 20:48:11 | 35.15 s | 307,121,752 B | 743,296,696 B | 55 | 7.50→8.58 | 0 |
+| Repeat | Brave A | 30572 | 20:48:59 | launch error | — | — | — | 8.58→8.58 | 21 |
+| Repeat | Brave B | 30594 | 20:49:00 | launch error | — | — | — | 8.58→8.58 | 21 |
+| Repeat | Vox B | 30615 | 20:49:00 | 35.16 s | 2,091,062,072 B | 2,564,658,672 B | 55 | 8.58→6.10 | 0 |
+| Private temp | Vox A | 32239 | 20:49:55 | 35.14 s | 1,403,785,560 B | 1,845,335,056 B | 55 | 5.94→6.38 | 0 |
+| Private temp | Brave A | 32991 | 20:50:43 | 35.02 s | 351,068,056 B | 804,003,544 B | 54 | 6.38→5.06 | 0 |
+| Private temp | Brave B | 33929 | 20:51:30 | 35.02 s | 332,718,048 B | 821,305,240 B | 55 | 5.06→4.03 | 0 |
+| Private temp | Vox B | 34795 | 20:52:18 | 35.15 s | 357,420,728 B | 810,078,600 B | 55 | 4.03→3.64 | 0 |
+
+The private-temp Vox launches used more settled memory than
+their Brave counterparts. The settled margins were
+1,052,717,504 B and 24,702,680 B above Brave. Vox's
+observed peak was 1,041,331,512 B higher in pair A and
+11,226,640 B lower in pair B. The requested memory goal
+remains open on this production build.
+
+### Native document screenshot references
+
+The first standard screenshot driver exited 1 when its
+`/tmp` directory creation ran out of space. Moving that
+directory to the scratch volume reached the crop step.
+macOS `sips` exited 13 when it could not write its system
+temporary file. The first native-document retry captured
+the overflow-hidden fixture and reference with matching
+PNG hashes. Its prebuilt diff tool aborted with a missing
+`libgc.dylib`.
+
+Capturing the native document directly at 1600×1200
+device pixels and compiling the canonical diff tool with
+`-gc none -memory-limit 10G` completed all four references.
+Overflow-hidden shadow, same-size SVG source switch,
+inherited SVG paint-server style, and SVG paint-server ID
+collision all had zero differing pixels and zero maximum
+channel error. All eight capture processes and the driver
+and guard exited 0 at 308,232,192 B peak guard RSS. The pinned
+executable, fixtures,
+references, layout font and comparison tool stayed fixed.
+
+### Fresh-load diagnostics of the elevated Vox footprint
+
+A separate clipped/full switch check used fresh Vox
+processes, the same published executable and the same audit
+and footprint timing. The instrumented launches enabled
+timing logs and counted clipped publications. Both audits
+passed. The clipped launch logged zero clipped draws while
+loading and settling. Both browser processes, the driver
+and the 3 GiB guard exited 0. The guard observed
+627,965,952 B peak RSS.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full | 35529 | 20:53:16 | 35.13 s | 314,986,168 B | 746,213,072 B | 56 | 3.78→4.24 |
+| Clipped | 37028 | 20:54:03 | 35.14 s | 312,315,552 B | 734,678,880 B | 56 | 4.24→4.38 |
+
+Both results were near the ordinary footprint. The
+memory spike remained intermittent in fresh launches.
+
+
+Three further full-draw launches used a passive RSS threshold
+of 950 MiB to trigger a native memory map and a main-thread
+sample during an elevated run. All three passed the content
+and response audits and exited 0. The threshold did not fire.
+The driver and guard exited 0 at 707,706,880 B peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full 1 | 38958 | 20:55:20 | 35.13 s | 366,923,400 B | 809,177,432 B | 56 | 4.21→5.05 |
+| Full 2 | 40946 | 20:56:07 | 35.15 s | 304,516,696 B | 747,376,432 B | 57 | 5.05→4.71 |
+| Full 3 | 42360 | 20:56:54 | 35.13 s | 311,856,752 B | 751,767,032 B | 55 | 4.71→5.07 |
+
+A second switch check omitted the browser timing logs.
+The clipped launch remained near its ordinary footprint.
+The full-draw control reached 1,080,185,320 B in observed
+peak footprint and settled at 640,487,240 B. The sum of
+physical footprints and the RSS trigger are different
+metrics. The 950 MiB RSS trigger did not fire. Both audits
+passed and both browsers, the driver and guard exited 0.
+The guard observed 967,966,720 B peak RSS.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clipped | 43912 | 20:57:47 | 35.15 s | 306,843,224 B | 740,298,544 B | 55 | 5.54→4.92 |
+| Full | 45154 | 20:58:34 | 35.14 s | 640,487,240 B | 1,080,185,320 B | 55 | 4.92→4.03 |
+
+The elevated result with clipping disabled shows that sparse
+publication is unnecessary for the larger footprint to occur.
+The largest spikes remain unexplained.
+
+Two final full-draw launches watched for RSS above 680 MiB
+after the first 20 seconds. Both passed the full patch audit
+and their settled footprint remained near 304 MB. There was
+no trigger in either run. The driver, guard and both
+browsers exited 0. Guard peak RSS was 634,535,936 B.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Full 1 | 46519 | 20:59:43 | 35.13 s | 304,893,528 B | 753,455,400 B | 56 | 3.97→4.98 |
+| Full 2 | 47531 | 21:00:31 | 35.15 s | 303,894,080 B | 737,381,976 B | 56 | 4.98→4.85 |
