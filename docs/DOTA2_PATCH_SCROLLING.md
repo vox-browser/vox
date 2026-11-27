@@ -11260,3 +11260,271 @@ and seven resource hashes. Scroll positions reached 12,057.5 and
 Both browsers, drivers and guards exited 0. About 93% of
 scroll-changing publication intervals exceeded 16.67 ms in both
 trials. The endpoint was completed native layer installation.
+
+## Reusing decoded ranges when connecting font faces
+
+Two separate live diagnostics launched the published
+`20261127-110821-45ba5065` executable and sampled main-thread
+allocation blocks at about 30 seconds. Both matched the complete
+document and seven large patch resource hashes. The probe used
+the executing Mach-O's slide, the sealed 80-byte block layout,
+and the checked `vmemory_block_new_sized` call site. It reconciled
+every allocation and release with zero dropped records and zero
+residency failures.
+
+| Probe | PID | Start MSK | Opened / retired / live blocks | All resident | Largest document resident | Base resident | Settled footprint | Peak guard RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Block owners | 97955 | 11:24:07 | 93,856 / 93,616 / 240 | 204,849,152 B | 144,359,424 B | 36,077,568 B | 366,841,528 B | 801,570,816 B |
+| Request sizes | 7175 | 11:29:47 | 96,508 / 96,274 / 234 | 210,255,872 B | 146,423,808 B | 36,536,320 B | 374,361,760 B | 798,277,632 B |
+
+The second probe checked the register holding the allocation
+request. In both launches, opening stacks in the largest
+document scope included repeated CSS-connected font descriptor
+parses during script-inserted stylesheet installation. In the
+second run, three 112 B component-list allocation requests
+opened blocks with 1,048,576 B resident each. Another stack
+included font width parsing. Opening stacks identify the
+request that grew the block. Other allocations can occupy the
+same block. Browsers, mapping commands, drivers and guards exited
+0, and one-minute load was 6.34→5.88 and 6.40→6.99.
+
+`c21e50d2d` copies the already decoded numeric ranges when a
+CSS-connected face is created or updated. Publication keeps its
+own range snapshot. Manually supplied text descriptors still use
+the existing parser, and absent descriptors use the whole Unicode
+range. Full font loading uses the same range reader, avoiding a
+second copy. `VOX_REPARSE_CSS_FONT_FACE_RANGES=1` restores the
+previous connection path for the live comparison.
+
+Focused tests covered wildcard ranges, CSSOM range changes and
+removal, independent load snapshots, and text-only descriptors.
+Refreshing the face 128 times added less than half the retained
+arena bytes of parsing just its range text 128 times. Default,
+protected, and reparse tests exited 0 with guarded peaks of
+32,768 B, 622,592 B, and 114,688 B. The successful C preallocation
+compile guard exited 0 at 2,213,511,168 B. The initial command
+selected the sparse-TTF define without the production font shim
+and exited 1. The two additional protected font-cache and stylesheet
+parsing suites passed at 21,200,896 B and 18,907,136 B peak runtime
+RSS, with compile peaks of 2,221,752,320 B and 2,214,428,672 B.
+
+### Live process-tree footprint
+
+Single-unit C `-prod` receipt `20261127-112802-7642af50`
+published SHA-256
+`edc7d5099bbcd13bf33d2f9272c56668801ae1066e41f02642b2c2f3930cf960`
+and UUID `6EBC5DC9-02C1-33F3-A5B1-3396F432BB5B`. Its sealed
+inputs contain the range change and were verified at `0a93ca48c`.
+Build and headless smoke guards exited 0 at 7,669,579,776 B and
+23,691,264 B peak RSS. The previous attempt had stopped after
+inputs changed before C preprocessing.
+
+The six fresh launches used the same complete patch audit,
+viewport, caches and process-tree measurement window as the
+comparison above. The same executable ran both Vox modes.
+All four Vox resource inventories matched the seven previously
+verified response hashes. All browsers, the driver and guard
+exited 0. Guard peak RSS was 984,055,808 B.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reparse A | 13588 | 11:34:12 | 22.19 s | 367,472,264 B | 838,537,560 B | 54 | 7.69→6.82 |
+| Reuse A | 14282 | 11:34:47 | 22.19 s | 367,742,696 B | 828,935,864 B | 54 | 6.82→7.06 |
+| Brave A | 15467 | 11:35:21 | 22.00 s | 317,595,520 B | 825,057,104 B | 55 | 7.06→7.30 |
+| Brave B | 16471 | 11:35:56 | 22.00 s | 321,806,280 B | 850,485,120 B | 56 | 7.30→7.69 |
+| Reuse B | 18106 | 11:36:30 | 22.18 s | 365,497,992 B | 832,180,376 B | 54 | 7.69→7.63 |
+| Reparse B | 19511 | 11:37:05 | 22.16 s | 362,532,488 B | 832,131,440 B | 54 | 7.63→7.76 |
+
+The reuse median of 366,620,344 B was 1,617,968 B above the
+reparse median of 365,002,376 B. The arena result has no confirmed
+process-level saving in this cohort. Reuse lowered the sampled
+peak in the first pair, while the second peaks were within
+48,936 B. Brave's settled median was 319,700,900 B, leaving
+Vox 46,919,444 B above the user's settled memory goal.
+
+### Native wheel and range-path verification
+
+The unprofiled trials used 720 precise wheel events at nominal
+60 Hz with delta 16 and reversal after 360. Input began after
+a 23-second matching-title settle. Both verified the complete
+document and previously pinned response hashes. The endpoint
+was completed native layer installation.
+
+| Trial | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 20917 | 11:37:42 | 19.05 | 52.61 / 83.84 / 150.10 ms | 232/250 | 720 / 279 | 54.79 Hz | 67.00 / 0.20 ms | 13.1237 s | 1,052,344,320 B | 7.76→8.41 |
+| B | 23039 | 11:38:29 | 18.89 | 54.24 / 78.74 / 165.51 ms | 231/250 | 720 / 278 | 54.32 Hz | 70.42 / 6.44 ms | 13.2353 s | 1,016,774,656 B | 8.62→8.61 |
+
+Both browsers, drivers and guards exited 0. The trials moved
+12,066 and 12,036 CSS pixels and returned to 0 and 4.5 CSS pixels.
+
+The separate 240-input diagnostic in PID 25422 started at
+11:39:14 MSK and matched the same complete audit and resources.
+It recorded 740 reads of the default whole-Unicode range before
+input and zero range reads during input. The wrapper initially
+expected an explicit decoded range on this workload and failed
+its assertion after the browser and guarded driver had passed.
+Recounting all range sources in the same pinned trace confirmed
+the default path. The guard observed 994,967,552 B peak RSS.
+
+Both range modes passed six SVG and selection pixel references,
+and all 18 PNGs matched byte for byte. The resumed screenshot
+drivers and guards exited 0 at 177,487,872 B and 191,545,344 B
+peak RSS. The mode selector remains available for comparison.
+
+## Releasing idle selector lookup storage
+
+`22558ebdf` gives the native document's selector memo its own
+arena. Parsed selector graphs stay in the document arena as
+before. After normal idle memory maintenance retires the lookup,
+existing stylesheets can still use their graphs, and a later parse
+can create a new memo. Navigation retirement uses the same release.
+`VOX_RETAIN_DOCUMENT_SELECTOR_MEMO=1` selects the previous
+document-owned lookup for same-binary checks.
+
+The focused suite checked sharing during parsing, namespace and
+browser-policy separation, and storage retirement. It populated
+512 distinct entries, released the memo twice, verified old rule
+serialization and declarations, then parsed and shared new rules.
+The compile, default, protected and document-owned control guards
+exited 0 at 2,213,543,936 B, 32,768 B, 327,680 B, and 131,072 B peak
+RSS, respectively.
+
+`97daabef6` keeps a fragment or inert document's lookup in its
+borrowed owner, so it needs no independent retirement callback.
+The follow-up suite confirmed both its lookup and selector graph
+use the borrowed arena. The C preallocation compile, protected
+test and document-owned control exited 0 with guarded peaks of
+2,223,407,104 B, 19,234,816 B, and 737,280 B.
+
+### Published selector memo trial
+
+Single-unit C `-prod` receipt `20261127-113749-1e1ee0f0`
+sealed `22558ebdf` and published SHA-256
+`fb8bcdeec4ae155d045bda888d471d4773b2d300533899ed55a36c121adc4225`,
+UUID `52B5DC9A-1214-3A24-9B39-1D5E78543624`. The compile and
+headless smoke guards exited 0 at 7,658,979,328 B and 33,554,432 B
+peak RSS. This executable predates the borrowed-owner follow-up.
+Both Vox modes use the same executable. The cohort repeated the
+same viewport, full patch audit, private caches, and sampling
+window. All four Vox launches matched the seven prior response
+hashes. All browsers, the driver and guard exited 0 at
+995,360,768 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retain A | 35283 | 11:44:27 | 22.18 s | 359,583,440 B | 828,854,496 B | 55 | 6.67→7.31 |
+| Retire A | 36854 | 11:45:02 | 22.18 s | 366,317,240 B | 841,798,024 B | 55 | 7.31→7.73 |
+| Brave A | 39256 | 11:45:36 | 22.01 s | 323,444,584 B | 834,903,864 B | 54 | 7.73→7.92 |
+| Brave B | 41596 | 11:46:11 | 22.01 s | 332,341,600 B | 855,220,552 B | 55 | 7.92→8.00 |
+| Retire B | 43046 | 11:46:45 | 22.14 s | 397,659,760 B | 836,522,112 B | 56 | 8.00→8.20 |
+| Retain B | 44083 | 11:47:20 | 22.16 s | 363,335,328 B | 831,033,136 B | 55 | 8.20→9.23 |
+
+The settled candidate median was 381,988,500 B. It exceeded the
+361,459,384 B control median by 20,529,116 B and Brave's
+327,893,092 B median by 54,095,408 B. Both candidate launches also
+had higher sampled peaks than their same-binary controls.
+
+Two native wheel launches used the same 720-input schedule on the
+candidate default. Both verified the full document and all response
+hashes. Scroll moved 12,028.5 and 12,059.5 CSS pixels and returned to
+zero in both runs. The browsers, drivers and guards exited 0.
+
+| Trial | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 45184 | 11:47:56 | 21.46 | 47.71 / 72.32 / 150.29 ms | 262/284 | 720 / 318 | 54.32 Hz | 63.96 / 5.00 ms | 13.2359 s | 1,055,440,896 B | 9.23→9.37 |
+| B | 46719 | 11:48:44 | 20.86 | 48.11 / 75.08 / 155.40 ms | 251/275 | 720 / 305 | 54.53 Hz | 64.73 / 8.46 ms | 13.1852 s | 1,056,423,936 B | 9.50→11.32 |
+
+The diagnostic in PID 48118 started at 11:49:30 MSK and
+released 6,451 entries with 1,466,921 B of used arena storage
+before the 240 precise wheel inputs. No release occurred during
+input. The document, body hashes and exits all passed at
+974,454,784 B peak guard RSS. Both modes passed six pixel
+references and all 18 PNG files matched. The screenshot drivers
+and guards exited 0 at 155,467,776 B and 182,435,840 B peak RSS.
+
+A separate local fixture inserted another stylesheet three
+seconds after load. Both modes preserved the earlier rule and
+computed the new color. The candidate released 514 entries
+using 136,692 B before the edit and one entry using 886 B
+after the edit. The browsers, driver and guard exited 0 at
+291,733,504 B peak guard RSS.
+
+Two further live mapping diagnostics used the same pinned
+executable and recorded `vmmap -summary` after the normal
+memory endpoint. Both passed the audit and resource checks.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Dirty small malloc | Dirty WebKit Malloc | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retain | 53519 | 11:51:37 | 22.23 s | 361,483,960 B | 838,177,184 B | 29.7 MiB | 106.8 MiB | 11.26→9.27 |
+| Retire | 54613 | 11:52:12 | 22.16 s | 362,385,056 B | 831,443,288 B | 36.7 MiB | 106.8 MiB | 9.27→8.22 |
+
+The retire launch again released 6,451 entries using 1,466,921 B.
+The origin of the whole-process difference remained unresolved in
+the mapping snapshots. Browsers, mappings, driver and guard exited 0 at
+796,884,992 B peak guard RSS.
+
+`d4a2f33db` restored the document-owned memo after both matched
+settled measurements were higher with retirement. The affected
+files matched their contents before the trial. The restored C
+preallocation compile and protected selector suite exited 0 at
+2,219,409,408 B and 19,103,744 B peak guard RSS.
+
+### Restored production browser
+
+Single-unit C `-prod` receipt `20261127-115230-ec6e8de6`
+sealed and verified `d4a2f33db`. The executable SHA-256 was
+`b5e984aa962a83dc8d06899e20ffe7fa92ab140dc37375a6276f5d5e9f0697dc`
+and the Mach-O UUID was `63B442AC-667D-36EB-90CF-5275D5D3F405`.
+Vox's other runtime hashes and Brave's executable, framework,
+and helper hashes matched the earlier range cohort. Build and
+headless smoke guards exited 0 at 7,670,808,576 B and
+23,642,112 B peak RSS.
+
+The final comparison launched Vox with `--window-width 1024
+--window-height 880` and the live patch URL. Brave created and
+resized its native target before direct navigation. Both used
+fresh private profiles and HTTP caches with retained OS caches.
+The 1024×768 document viewport at backing scale two, full
+content audit at about 22 seconds, and 50 ms sampling schedule
+matched the preceding comparisons. The settled statistic uses
+the last three of 12 seconds after the audit. These launches
+evaluate the installed browsers with all current build changes.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 65130 | 11:58:48 | 22.24 s | 367,054,520 B | 839,750,048 B | 55 | 9.60→9.82 |
+| Brave A | 66664 | 11:59:22 | 22.01 s | 328,900,480 B | 857,775,952 B | 55 | 9.82→8.40 |
+| Brave B | 67801 | 11:59:57 | 22.00 s | 338,665,368 B | 790,765,464 B | 55 | 8.40→7.49 |
+| Vox B | 69199 | 12:00:31 | 22.16 s | 362,909,344 B | 840,503,688 B | 55 | 7.49→6.70 |
+
+All four browsers, the driver and guard exited 0 with
+970,063,872 B peak guard RSS. Both Vox resource inventories
+matched all seven prior hashes. Vox's 364,981,932 B settled
+median exceeded Brave's 333,782,924 B median by 31,199,008 B.
+The lower-RAM goal remains open. The sampled peak was lower
+for Vox in pair A and higher in pair B.
+
+Two more fresh launches used the same guarded native wheel
+command, 23-second title settle, and 720-event schedule. Both
+passed the complete audit and resource checks. Scroll positions
+reached 12,030.5 and 12,102 CSS pixels and returned to 0 and 1 CSS
+pixel. The browsers, drivers and guards exited 0.
+
+| Trial | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 70155 | 12:01:08 | 20.02 | 51.06 / 80.65 / 155.76 ms | 238/262 | 720 / 295 | 54.95 Hz | 67.06 / 4.42 ms | 13.0857 s | 1,098,203,136 B | 6.89→8.09 |
+| B | 72277 | 12:01:55 | 17.86 | 57.51 / 86.26 / 171.30 ms | 220/239 | 720 / 269 | 53.73 Hz | 73.65 / 0.19 ms | 13.3812 s | 1,019,887,616 B | 8.00→7.99 |
+
+The restored bundle completed about 18–20 scroll-changing
+publications per second. Between 91% and 92% of intervals
+exceeded 16.67 ms. The measured endpoint was completed native
+layer installation.
+
+Two separate launches polled the full patch audit every 250 ms.
+PID 74373 started at 12:02:39 MSK and first passed at 9.19 s
+with one-minute load 8.31→9.24. PID 74832 started at 12:02:48
+and first passed at 7.46 s with load 9.24→13.15. Both matched
+the document and seven resource hashes. Browsers, driver and
+guard exited 0 with 748,208,128 B peak guard RSS. These timings
+describe readiness on the restored bundle.
