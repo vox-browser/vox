@@ -39,6 +39,28 @@ def patch_shader_compilation(source, helper):
                            '        if (nil == vs_lib) {', 1)
 
 
+def patch_host_transfers(source, helper):
+    queue = '    id<MTLCommandQueue> cmd_queue;'
+    image = '\n    } mtl;\n} _sg_mtl_image_t;'
+    discard = '_SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {'
+    release = '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
+    create = 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
+    commit = '        [_sg.mtl.cmd_buffer commit];'
+    for old, new in [
+        (queue, queue + '\n    bool vox_host_transfers, vox_frame_failed;\n'
+         '    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];'),
+        (image, '\n        bool vox_host_transfer;' + image),
+        (discard, '#include ' + json.dumps(str(helper.resolve())) + '\n\n' + discard),
+        (release, '    vox_gg_metal_finish_frames();\n' + release),
+        (create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img);'),
+        (commit, '        vox_gg_metal_track_frame();\n' + commit),
+    ]:
+        if source.count(old) != 1:
+            raise RuntimeError('Unsupported Sokol Metal host transfer: ' + old)
+        source = source.replace(old, new, 1)
+    return source
+
+
 def patch_pipeline_compilation(source, helper):
     start = '_SOKOL_PRIVATE sg_resource_state _sg_mtl_create_pipeline('
     end = '_SOKOL_PRIVATE void _sg_mtl_discard_pipeline('
@@ -83,6 +105,7 @@ def patch_d3d11_transfers(source, helper):
 def prepare_sokol_metal(modules, vlib, output_root=None, *, d3d11=False):
     repo = Path(__file__).resolve().parents[1]
     helper = repo / 'native/include/native_gg_metal_transfer.h'
+    host_helper = repo / 'native/include/native_gg_metal_host_transfer.h'
     shader_helper = repo / 'native/include/native_gg_metal_shaders.h'
     pipeline_helper = repo / 'native/include/native_gg_metal_pipelines.h'
     source = vlib.parent / 'thirdparty/sokol/sokol_gfx.h'
@@ -92,8 +115,9 @@ def prepare_sokol_metal(modules, vlib, output_root=None, *, d3d11=False):
     if original.count(include) != 1:
         raise RuntimeError('Unsupported Sokol native include declaration')
     header = patch_shader_compilation(patch_header(source.read_text(), helper), shader_helper)
+    header = patch_host_transfers(header, host_helper)
     header = patch_pipeline_compilation(header, pipeline_helper)
-    helpers = [helper, shader_helper, pipeline_helper]
+    helpers = [helper, host_helper, shader_helper, pipeline_helper]
     if d3d11:
         d3d11_helper = repo / 'native/include/native_gg_d3d11_transfer.h'
         header = patch_d3d11_transfers(header, d3d11_helper)

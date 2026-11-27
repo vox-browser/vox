@@ -173,6 +173,22 @@ fn patch_sokol_metal_shaders(text string, helper string) !string {
 	return replace_once(patched, vertex, '        vs_lib = vox_gg_metal_compile_vertex_source(desc);\n        if (nil == vs_lib) {')
 }
 
+fn patch_sokol_metal_host_transfers(text string, helper string) !string {
+	queue := '    id<MTLCommandQueue> cmd_queue;'
+	image := '\n    } mtl;\n} _sg_mtl_image_t;'
+	discard := '_SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {'
+	release := '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
+	create := 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
+	commit := '        [_sg.mtl.cmd_buffer commit];'
+	mut patched := replace_once(text, queue, queue +
+		'\n    bool vox_host_transfers, vox_frame_failed;\n    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];')!
+	patched = replace_once(patched, image, '\n        bool vox_host_transfer;' + image)!
+	patched = replace_once(patched, discard, '#include ' + json.encode(real(helper)) + '\n\n' + discard)!
+	patched = replace_once(patched, release, '    vox_gg_metal_finish_frames();\n' + release)!
+	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img);')!
+	return replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)
+}
+
 fn patch_sokol_metal_pipelines(text string, helper string) !string {
 	start := '_SOKOL_PRIVATE sg_resource_state _sg_mtl_create_pipeline('
 	end := '_SOKOL_PRIVATE void _sg_mtl_discard_pipeline('
@@ -212,12 +228,14 @@ fn prepare_sokol(modules string, vlib string) !string {
 	mut helpers := [d3d11_helper]
 	$if macos {
 		metal_helper := join(root_dir(), 'native/include/native_gg_metal_transfer.h')
+		host_helper := join(root_dir(), 'native/include/native_gg_metal_host_transfer.h')
 		shader_helper := join(root_dir(), 'native/include/native_gg_metal_shaders.h')
 		pipeline_helper := join(root_dir(), 'native/include/native_gg_metal_pipelines.h')
 		header = patch_sokol_metal(header, metal_helper)!
 		header = patch_sokol_metal_shaders(header, shader_helper)!
+		header = patch_sokol_metal_host_transfers(header, host_helper)!
 		header = patch_sokol_metal_pipelines(header, pipeline_helper)!
-		helpers << [metal_helper, shader_helper, pipeline_helper]
+		helpers << [metal_helper, host_helper, shader_helper, pipeline_helper]
 	}
 	patches := json.parse($embed_file('gg_patches.json').to_string())!.as_map()
 	d3d11_patches := patches['prepare_sokol_d3d11_transfers'] or { return error('Missing Sokol D3D11 transfer patches') }
