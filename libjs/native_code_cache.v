@@ -48,6 +48,14 @@ struct NativeCacheRecord {
 	symbol         int
 }
 
+// The generic struct encoder memoizes field names in process-wide storage.
+// Publish from short-lived compiler workspaces using the string encoder.
+fn encode_native_cache_record(record NativeCacheRecord) string {
+	return '{"key":${json2.encode(record.key)},"abi":${json2.encode(record.abi)},'
+		+ '"library":${json2.encode(record.library)},"library_sha256":${json2.encode(record.library_sha256)},'
+		+ '"symbol":${record.symbol}}'
+}
+
 pub struct NativeCacheStats {
 pub mut:
 	abi                  string
@@ -442,7 +450,7 @@ fn publish_native_cache_batch(directory string, abi string, keys []string, stats
 		}
 		path := os.join_path(directory, key + '.json')
 		temporary := path + '.' + suffix + '.tmp'
-		os.write_file(temporary, json2.encode(record)) or {
+		os.write_file(temporary, encode_native_cache_record(record)) or {
 			os.rm(temporary) or {}
 			return err
 		}

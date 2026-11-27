@@ -174,6 +174,10 @@ fn arena_state() &ArenaThreadState {
 	mut state := unsafe { &arena_thread_state }
 	if !state.initialized {
 		state.initialized = true
+		state.owner = u64(C.pthread_self())
+		// First use can occur in raw scratch. Launch settings live for the
+		// thread, including when later arenas check their poison labels.
+		persistent := enter_persistent()
 		state.poison = os.getenv('VOX_ARENA_POISON') == '1'
 		no_reuse := os.getenv('VOX_ARENA_NO_REUSE')
 		if no_reuse != '' {
@@ -184,11 +188,11 @@ fn arena_state() &ArenaThreadState {
 				C.vox_install_poison_fault_handler()
 			}
 		}
-		state.owner = u64(C.pthread_self())
 		state.disable_tracked_persistent_shortcut = os.getenv('VOX_DISABLE_TRACKED_PERSISTENT_SHORTCUT') != ''
 		state.trace_tracked_persistent_shortcut = os.getenv('VOX_TRACKED_PERSISTENT_DIAGNOSTICS') != ''
 		state.disable_persistent_scope_jumps = os.getenv('VOX_DISABLE_PERSISTENT_SCOPE_JUMPS') != ''
 		state.trace_persistent_scope_jumps = os.getenv('VOX_PERSISTENT_SCOPE_JUMP_DIAGNOSTICS') != ''
+		leave_persistent(persistent)
 		verify_prealloc_layout()
 	}
 	$if prealloc {

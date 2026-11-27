@@ -22,14 +22,18 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	module_source := 'import { x } from "./dependency.js"; export const value = x;'
 	assert !native_site_cache_ready(directory, address, options)
 	mut batches := &SiteCompileBatches{}
-	compile_native_site_cache(directory, address, 'clang', options, [
+	mut sources := [
 		NativeWarmupSource{code: classic, filename: address, line: 4},
 		NativeWarmupSource{code: module_source, filename: address + 'entry.js', kind: .module},
-	], on_progress: fn [mut batches] (completed int, total int) {
-		assert total == 263
+	]
+	for i in 0 .. 16 {
+		sources << NativeWarmupSource{ code: 'const value = ${i};', filename: address + '${i}.js' }
+	}
+	compile_native_site_cache(directory, address, 'clang', options, sources, on_progress: fn [mut batches] (completed int, total int) {
+		assert total == 18
 		batches.completed << completed
 	})!
-	assert batches.completed == [128, 256, 263]
+	assert batches.completed == [16, 18]
 	assert native_site_cache_ready(directory, address, options)
 	assert !native_site_cache_ready(directory, address + 'other/', options)
 
@@ -60,6 +64,19 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	key := os.read_file(marker)!.split('\n')[0]
 	os.rm(os.join_path(cache, key + '.json'))!
 	assert !native_site_cache_ready(directory, address, options)
+}
+
+fn test_native_site_groups_bound_source_bytes_and_keep_large_records_whole() {
+	half := ' '.repeat(native_site_source_group_bytes / 2)
+	sources := [
+		NativeWarmupSource{code: half},
+		NativeWarmupSource{code: half},
+		NativeWarmupSource{code: half + half + half},
+		NativeWarmupSource{code: '0'},
+	]
+	assert native_site_source_group_end(sources, 0) == 2
+	assert native_site_source_group_end(sources, 2) == 3
+	assert native_site_source_group_end(sources, 3) == 4
 }
 
 fn test_untranslatable_script_leaves_site_cold() {
