@@ -14038,3 +14038,220 @@ RSS and the browser process-tree physical footprint use different
 metrics. The live wheel traces recorded no isolated drop shadows
 before input. Their results leave the page's cold-load time
 outside this graph comparison.
+
+## Reusing empty spatial-filter surfaces within a frame
+
+Commit `1325f58ef` lets later spatial filters in the same
+paint take a single released IOSurface of matching dimensions.
+Eligibility requires a full scan proving the source contains
+zero pixels. Empty inputs exit before creating a Core Image
+source. Quartz's data-release callback checks the frame token
+and IOSurface use count. The next filter creates a fresh
+CGContext for the bytes. The cache holds at most one surface
+of 16 MiB or less and the font compositing pass releases it
+at its end. `VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE=1`
+selects the original allocation and AppKit context lifetime.
+
+The focused fixture checked a retained bitmap context, an empty
+source reused after release, a fresh clip on the reused bytes,
+a painted source handed to Core Image, and disposal at the frame
+boundary. The two output images matched byte for byte. The
+initial fixture found AppKit's temporary graphics-context
+references kept the empty bitmap alive. Scoped autorelease
+pools now bound the lifetime of those temporaries for eligible
+sources. With the new fixture run first, two intermediate runs
+exceeded the existing repeated-frame RSS allowance. The final
+fixture runs after the original repeated-frame checks to keep
+their warm-up order. It passed the original RSS limits.
+All 20 optimized and ASan/UBSan canvas checks passed. The final
+3 GiB guard exited 0 at 805,765,120 B observed peak RSS.
+
+An isolated native fixture ran eight alternating batches of
+24 frames at 2048×1760 device pixels with six empty filters
+per frame. Each reuse batch recycled 120 surfaces. The median
+batch was 57.17 ms with reuse and 180.87 ms with original
+allocation. The fixture driver and guard exited 0 at
+196,050,944 B observed peak RSS. This endpoint is native
+bitmap rasterization for an empty-layer fixture.
+
+### Preceding production browser
+
+The baseline wheel trials used single-unit C `-prod` receipt
+`20261127-192649-759b6f71`, executable SHA-256
+`1a3e3e916d7ced84912298eec1f0ffad9571401019640df29c0cf5796f2ae4c2`
+and UUID `05C80A9B-F20C-3E9B-84AD-F3C2E750258F`.
+The command followed the earlier native wheel protocol with
+fresh profiles and HTTP caches, direct HTTPS and retained OS
+caches. The document viewport was 1024×768 at backing scale
+two and the chrome occupied 112 CSS pixels. Both launches
+settled for 23 seconds after the title matched and sent 720
+delta-16 wheel events with reversal after 360. Both passed the
+full patch audit and all seven large response hashes. Browser,
+driver and 3 GiB guard exits were 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline A | 620 | 19:39:53 | 20.78 | 49.77 / 74.10 / 114.33 ms | 251/273 | 720 / 278 | 54.74 | 42.56 / 4.03 ms | 13.1353 s | 925,614,080 B | 7.77→7.05 |
+| Baseline B | 2135 | 19:40:41 | 20.17 | 49.77 / 77.27 / 136.49 ms | 245/270 | 720 / 274 | 53.72 | 45.59 / 1.09 ms | 13.3839 s | 927,367,168 B | 7.29→6.86 |
+
+Maximum scroll offsets were 12,064.5 and 12,058 CSS pixels
+and both final offsets were zero. The endpoint was native frame
+installation after the outer view paint.
+
+### Published frame-local reuse
+
+The managed single-unit C `-prod` build from receipt
+`20261127-193523-cf4985cb` verified native input SHA-256
+`d30ec972c8bef76c1f04014e9cf00dfab394aa52c674625bf7fbfeebfef12c46`
+against the final committed source. Its executable SHA-256
+was
+`441ceeffb67db4bf1033e7f9ce898a50f227e1658613c9541eb2dae9bcdb7377`
+and its UUID was `7A8A015E-997F-379C-B6E9-E2538F105DDE`.
+The AVIF library SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and the adblock worker SHA-256 was
+`398a78e9436fbb204d3e7e838153ec3f483cf26f4cda5985f19105849a0d5b39`.
+The build guard exited 0 at 7,678,492,672 B peak RSS.
+The headless wheel, ordinary wheel listener and JavaScript
+smoke checks passed at 31,653,888 B sampled guard RSS.
+
+The live pair used the same wheel command as above with
+`--inputs 240 --reverse-every 120` and
+`VOX_EMPTY_CSS_FILTER_SURFACE_REUSE_DIAGNOSTICS=1` and
+`VOX_EMPTY_SPATIAL_FILTER_DIAGNOSTICS=1` in the environment.
+The control selected the original allocator and context
+lifetime. The trace separates events before the input start
+marker from events within the wheel window.
+
+Both traces passed the full page and resource audits. The browser,
+driver and guard exits were 0. All counted surfaces were 2048×1760
+and all empty inputs were CSS drop shadows.
+
+| Mode | PID | Start MSK | Inputs / completed publications | Empty filters before / during input | Reuses before / during input | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reuse | 4934 | 19:42:27 | 240 / 127 | 795 / 67 | 774 / 57 | 859,848,704 B | 10.04→8.56 |
+| Original | 5937 | 19:43:01 | 240 / 126 | 640 / 67 | 0 / 0 | 863,404,032 B | 8.84→8.39 |
+
+The default reused backing storage in both phases. A reuse
+stands for a fresh IOSurface creation avoided on that call.
+The before-input window includes load and the matching-title
+settle. These instrumented counts describe path eligibility.
+
+The four unprofiled launches used 720 inputs and alternated
+reuse and original allocation on the same executable. All
+four passed the full patch audit and seven response hashes.
+Each browser, driver and 3 GiB guard exited 0. The host had
+18 CPUs.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| default-a | 7658 | 19:43:40 | 22.11 | 46.23 / 73.49 / 121.27 ms | 263/289 | 720 / 293 | 55.02 | 51.39 / 10.83 ms | 13.0686 s | 882,950,144 B | 8.68→8.80 | 0 |
+| control-a | 9735 | 19:44:23 | 23.09 | 44.49 / 66.77 / 108.78 ms | 278/301 | 720 / 305 | 55.16 | 44.13 / 8.33 ms | 13.0352 s | 906,248,192 B | 8.80→7.97 | 0 |
+| control-b | 11180 | 19:45:17 | 19.10 | 55.26 / 84.20 / 147.77 ms | 224/248 | 720 / 252 | 55.37 | 63.62 / 10.36 ms | 12.9852 s | 909,524,992 B | 8.05→7.87 | 0 |
+| default-b | 12869 | 19:46:00 | 22.04 | 46.88 / 71.90 / 90.19 ms | 265/291 | 720 / 295 | 54.46 | 43.32 / 6.41 ms | 13.2019 s | 925,663,232 B | 7.87→6.94 | 0 |
+
+Maximum offsets in launch order were 12,030.5, 12,060.5,
+12,102 and 12,093 CSS pixels. Final offsets were 2, 0, 0.5
+and 0 CSS pixels. The first pair favored the original path
+for timing and the second favored reuse. Peak guard RSS was
+23,298,048 B lower with reuse in the first pair and
+16,138,240 B higher in the second. The default missed the
+16.67 ms budget in 528 of 580 scroll intervals. The reused
+surface reduces allocation calls. The live comparison leaves
+a consistent throughput or RSS improvement unestablished.
+
+The overflow-hidden box shadow, same-size SVG source change,
+inherited SVG paint-server style and SVG ID collision matched
+their references pixel for pixel. The comparison driver used
+the pinned production executable. It and its guard exited 0
+at 155,353,088 B peak observed RSS.
+
+### Memory against Brave
+
+The fresh-launch cohort used the same Vox executable and Brave
+`158.1.100.59` with Chromium `158.0.8127.92`. Brave's executable,
+framework and helper hashes were stable throughout. The Brave
+launcher SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and the core framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Both engines
+used the same document viewport and scale, fresh private profiles,
+direct HTTPS and retained OS caches. Vox also used private HTTP
+caches. At 35 seconds both browsers passed an audit requiring
+the requested page, loaded fonts, all 133 images and the same
+15,620-byte patch text after normalizing generated UUIDs. All
+seven large Vox response hashes matched. The settled measurement
+is the median of the final three seconds of the 12-second
+post-audit observation. Both engines used the same process-tree
+physical footprint sampler at 50 ms intervals. The observed
+peaks are the maximum simultaneous samples since launch.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 15180 | 19:47:06 | 35.18 s | 368,332,376 B | 798,019,928 B | 54 | 6.96→5.21 | 0 |
+| Brave A | 16107 | 19:47:54 | 35.02 s | 339,304,656 B | 825,893,024 B | 53 | 5.21→4.85 | 0 |
+| Brave B | 17170 | 19:48:41 | 35.01 s | 343,187,328 B | 805,379,944 B | 55 | 4.85→4.63 | 0 |
+| Vox B | 18277 | 19:49:29 | 35.15 s | 309,644,840 B | 743,248,072 B | 53 | 4.63→4.11 | 0 |
+
+Vox's observed peak was lower in both pairs. The peak medians
+were 770,634,000 B for Vox and 815,636,484 B for Brave. Vox
+settled 29,027,720 B above Brave in pair A and 33,542,488 B
+below in pair B. The settled medians were 338,988,608 B for
+Vox and 341,245,992 B for Brave. The result leaves consistent
+settled-memory use below Brave unestablished. The memory driver
+and 3 GiB guard exited 0. The guard measured 1,251,065,856 B
+peak RSS across the guarded process tree.
+
+### First complete cold-load audit
+
+Four additional fresh Vox launches used the same network and
+viewport conditions and alternated reuse and original allocation
+on the same executable. The driver checked audit output emitted
+at 250 ms intervals. The endpoint was the first observed
+complete patch audit with all 133 images, loaded fonts, the
+normalized patch text and the seven large response hashes.
+This measures complete document readiness from process launch.
+
+| Mode | PID | Start MSK | First complete audit | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reuse A | 19265 | 19:50:18 | 8.66 s | 4.11→4.40 | 0 |
+| Original A | 19421 | 19:50:27 | 8.48 s | 4.40→4.88 | 0 |
+| Original B | 19585 | 19:50:36 | 13.98 s | 4.88→5.28 | 0 |
+| Reuse B | 19960 | 19:50:50 | 7.43 s | 5.28→4.85 | 0 |
+
+One pair favored each mode. The driver and 3 GiB guard
+exited 0 at 713,785,344 B observed peak RSS.
+
+### Settled footprint with the original allocation control
+
+The same Vox executable repeated the memory protocol in
+alternating order against its original filter allocation and
+AppKit context lifetime. Each fresh launch passed the complete
+page and seven-response audits. The browser, driver and 3 GiB
+guard exits were 0. The guard measured 693,993,472 B peak RSS.
+
+| Mode | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Reuse A | 20130 | 19:50:59 | 35.16 s | 303,517,272 B | 743,476,680 B | 53 | 4.85→4.02 | 0 |
+| Original A | 20851 | 19:51:46 | 35.14 s | 341,282,440 B | 781,275,312 B | 54 | 4.02→4.39 | 0 |
+| Original B | 21932 | 19:52:33 | 35.14 s | 338,841,224 B | 776,081,752 B | 54 | 4.39→5.18 | 0 |
+| Reuse B | 23195 | 19:53:21 | 35.12 s | 359,337,608 B | 795,103,552 B | 54 | 5.18→5.64 | 0 |
+
+Reuse settled 37,765,168 B lower in pair A and 20,496,384 B
+higher in pair B. The sampled peaks moved in the same directions.
+The spread across launches leaves the cause of the higher
+settled run in the Brave comparison unresolved.
+
+### Shared storage in split C builds
+
+Commit `529c48620` declares the recycler slot and frame token
+with `VOX_NATIVE_STATE`. The single-unit preprocessor expands
+these declarations to the same static storage used in the
+measured executable. A two-unit compile, link and runtime
+check confirmed both units see the same values. The focused
+native filter test passed again with exact pixels and the
+original ownership and repeated-frame RSS checks. The compiler,
+test driver and 3 GiB guard exited 0 at 785,252,352 B peak RSS.
+The performance measurements above retain their original
+published executable identity.
