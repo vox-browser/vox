@@ -378,9 +378,15 @@ fn (mut receiver FetchedDataReceiver) queue_delivery_task() {
 
 fn (mut receiver FetchedDataReceiver) collect_pending_bytes(bytes []u8) {
 	$if prealloc {
+		pending_len := receiver.pending_bytes_.len
+		total_len := pending_len + bytes.len
+		would_grow_buffer := pending_len > 0 && total_len > receiver.pending_bytes_.cap
+		// One owned batch can go straight to an asynchronous reader or queue.
+		// A scratch scope pays off when it can retire growth or lend the batch.
 		promote := !retain_network_delivery_batches && receiver.pending_byte_storage_ == unsafe { nil }
-			&& receiver.pending_bytes_.len + bytes.len >= 16 * 1024
+			&& total_len >= 16 * 1024
 			&& platform.arena_thread_is_current()
+			&& (would_grow_buffer || receiver.stream_.can_deliver_borrowed_native_bytes())
 		if promote {
 			receiver.pending_byte_storage_ = platform.new_arena('network delivery batch')
 		}

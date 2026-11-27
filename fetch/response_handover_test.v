@@ -263,6 +263,7 @@ fn test_pending_network_batch_transfers_its_owned_buffer_to_the_stream() {
 @[heap]
 struct NetworkBatchObservation {
 mut:
+	storage &platform.Arena = unsafe { nil }
 	borrowed bool
 	length int
 	last u8
@@ -273,26 +274,43 @@ fn test_large_network_batch_borrows_to_waiting_fetch_consumer() {
 	mut body := Body.streaming()
 	mut receiver := FetchedDataReceiver.create_for_stream(body.stream())
 	receiver.delivery_task_queued_ = true
-	mut source := []u8{len: 24 * 1024, init: 41}
-	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
-	source[source.len - 1] = 42
-	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
-	source[source.len - 1] = 43
-	storage := receiver.pending_byte_storage_
-	assert storage != unsafe { nil }
-	observation := &NetworkBatchObservation{}
-	body.read_chunks(fn [storage, observation] (chunk []u8) {
+	mut observation := &NetworkBatchObservation{}
+	body.read_chunks(fn [observation] (chunk []u8) {
 		mut result := unsafe { &NetworkBatchObservation(observation) }
-		result.borrowed = storage.contains(chunk.data)
+		result.borrowed = result.storage.contains(chunk.data)
 		result.length = chunk.len
 		result.last = chunk.last()
 	}, fn () {}, fn (reason string) { panic(reason) }, true)
+	mut source := []u8{len: 24 * 1024, init: 41}
+	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+	storage := receiver.pending_byte_storage_
+	assert storage != unsafe { nil }
+	observation.storage = storage
+	source[source.len - 1] = 42
+	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+	source[source.len - 1] = 43
 	receiver.deliver_pending_bytes()
 	assert observation.borrowed
 	assert observation.length == source.len * 2
 	assert observation.last == 42
 	assert storage.usage().used == 0
 	assert receiver.pending_byte_storage_ == unsafe { nil }
+}
+
+fn test_single_large_network_batch_preserves_the_owned_queue_buffer() {
+	mut stream := Body.streaming().stream()
+	mut receiver := FetchedDataReceiver.create_for_stream(stream)
+	receiver.delivery_task_queued_ = true
+	mut source := []u8{len: 30 * 1024, init: 41}
+	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+	assert receiver.pending_byte_storage_ == unsafe { nil }
+	owned := receiver.pending_bytes_
+	receiver.deliver_pending_bytes()
+	source[0] = 42
+	mut reader := stream.get_default_reader()!
+	value := reader.read().result().value.bytes_
+	assert voidptr(value.data) == voidptr(owned.data)
+	assert value[0] == 41
 }
 
 fn test_stopped_transport_releases_pending_workspace_and_preserves_readable_bytes() {
@@ -304,6 +322,7 @@ fn test_stopped_transport_releases_pending_workspace_and_preserves_readable_byte
 		receiver.delivery_task_queued_ = true
 		source := []u8{len: 24 * 1024, init: 41}
 		receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+		receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
 		storage := receiver.pending_byte_storage_
 		assert storage != unsafe { nil }
 		if !stream_still_readable { stream.error('stopped') }
@@ -314,7 +333,10 @@ fn test_stopped_transport_releases_pending_workspace_and_preserves_readable_byte
 		mut reader := stream.get_default_reader()!
 		result := reader.read()
 		if stream_still_readable {
-			assert result.result().value.bytes_ == source
+			value := result.result().value.bytes_
+			assert value.len == source.len * 2
+			assert value[..source.len] == source
+			assert value[source.len..] == source
 		} else {
 			assert result.state() == .rejected
 		}

@@ -546,6 +546,14 @@ fn (controller &ReadableByteStreamController) can_deliver_borrowed_native_bytes(
 		&& first.borrows_native_bytes
 }
 
+// Producers can allocate scratch storage only when the current reader is
+// expected to borrow. Enqueue still checks again after any intervening tasks.
+pub fn (stream &ReadableStream) can_deliver_borrowed_native_bytes() bool {
+	return !stream.close_requested_ && stream.state_ == .readable
+		&& stream.byte_controller_ != unsafe { nil }
+		&& stream.byte_controller_.can_deliver_borrowed_native_bytes()
+}
+
 pub fn readable_byte_stream_controller_enqueue_chunk_to_queue(mut controller ReadableByteStreamController, buffer &ArrayBuffer, byte_offset int, byte_length int) ! {
 	if buffer.detached_ || byte_offset < 0 || byte_length < 0 || byte_offset > buffer.data_.len || byte_length > buffer.data_.len - byte_offset {
 		return error('RangeError: ArrayBuffer view is out of bounds')
