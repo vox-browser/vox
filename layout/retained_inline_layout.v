@@ -3,6 +3,7 @@ module layout
 import css
 import dom
 import os
+import platform
 
 // Same-binary control: generated content keeps every inline context it is in
 // on the uncached path.
@@ -144,7 +145,15 @@ fn collect_inline_inputs_with_measurement_policy(node &Node, root bool,
 			|| value.is_empty_editable_ || value.produces_line_box_fragment_when_empty_ {
 			return false
 		}
+		// A fresh rendering string is a cache on the text node. Keep it in
+		// the native document when the input vector uses temporary storage.
+		mut retained := if !value.text_for_rendering_valid_ {
+			retain_geometry_allocations()
+		} else {
+			platform.RetainedAllocationScope{}
+		}
 		text = value.text_for_rendering()
+		retained.finish()
 	}
 	line_height := computed.line_height()
 	inputs << RetainedInlineInput{
@@ -366,8 +375,19 @@ fn run_inline_formatting_context_internal(mut state LayoutState, containing_bloc
 	// is cheaper than laying the lines out again, so misses do not back off.
 	mut collect := true
 	if collecting_key := backoff_key { collect = backoff.allows_collecting(collecting_key) }
+	mut workspace := if collect && cache_uses_entered_document_storage(root.document()) {
+		begin_nested_geometry_scratch(root.document(), mode)
+	} else {
+		DocumentGeometryScope{}
+	}
+	defer { workspace.finish() }
 	mut inputs := []RetainedInlineInput{}
-	if !collect || !collect_committed_inline_inputs(root, mut inputs) {
+	collected := collect && collect_committed_inline_inputs(root, mut inputs)
+	// Only successful snapshots keep the finished input vector. Growth and
+	// partial walks can retire with the probe before laying out the lines.
+	workspace.scratch.leave()
+	if !collected {
+		workspace.finish()
 		if incremental_layout_diagnostics { note_inline_layout_outcome(if collect { 11 } else { 12 }) }
 		if collect {
 			if rejected_key := backoff_key { backoff.escalate(rejected_key) }
@@ -392,7 +412,7 @@ fn run_inline_formatting_context_internal(mut state LayoutState, containing_bloc
 	}
 	if accepted_key := backoff_key { backoff.note_reuse(accepted_key) }
 	state.inline_layouts_[key] = &RetainedInlineLayout{
-		inputs:            inputs
+		inputs:            if workspace.active { inputs[..inputs.len].clone() } else { inputs }
 		values:            snapshots
 		space:             space
 		font_generation:   font_generation
