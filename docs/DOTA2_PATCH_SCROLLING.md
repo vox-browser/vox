@@ -12967,3 +12967,199 @@ inputs and a reversal after 120. The hardware-counter diagnostic set
 `--instructions` and `VOX_STACKING_PLAN_BUFFER_DIAGNOSTICS=1`.
 The reference checks used the pinned bundle through
 `compare_screenshots.sh`.
+
+## Image transfer refill and recyclable paint recording storage
+
+The baseline used receipt `20261127-161907-9ba2c762`, single-unit C
+`-prod`, with executable SHA-256
+`738f6a0eed8791bb64c0af8482b710e955d97ffbafb5b0c04a93422a79486b51`
+and UUID `B8C9017A-12C8-37EA-975C-9BF6B8286909`. All launches
+used a fresh private profile and HTTP cache, direct live HTTPS,
+a 1024×768 document viewport at backing scale 2, and the 3 GiB
+guard. Brave 1.100.59 reported Chromium 158.0.8127.92. The process-tree
+footprint uses 50 ms samples and the
+median over the final three seconds of a 12-second settle after
+the 22-second content audit. The reported peak is the highest
+observed simultaneous footprint. Operating-system caches remain
+warm between trials. The audit checks the live patch title and
+normalized text, all 133 images and the seven large cached response
+hashes on Vox. Brave's window is resized before navigation and its
+document is checked over CDP. Vox's audit verifies the initialized
+JavaScriptCore context.
+
+| Cohort and launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline Vox A | 48565 | 16:28:59 | 22.33 s | 349,966,080 B | 802,279,312 B | 53 | 8.72→8.31 | 0 |
+| Baseline Brave A | 49141 | 16:29:34 | 22.01 s | 323,428,392 B | 837,541,880 B | 55 | 8.31→8.15 | 0 |
+| Baseline Brave B | 50256 | 16:30:08 | failed | — | — | — | 8.15→9.00 | −9 |
+| Baseline Vox B | 51125 | 16:30:30 | 22.32 s | 340,184,736 B | 785,452,632 B | 55 | 9.00→9.81 | 0 |
+| Repeat Vox A | 74174 | 16:40:37 | 22.28 s | 342,920,888 B | 814,010,232 B | 54 | 10.74→9.94 | 0 |
+| Repeat Brave A | 74718 | 16:41:12 | 22.01 s | 341,925,736 B | 814,358,352 B | 54 | 9.94→10.11 | 0 |
+| Repeat Brave B | 76423 | 16:41:46 | 22.01 s | 324,198,200 B | 833,740,528 B | 55 | 10.11→12.74 | 0 |
+| Repeat Vox B | 78195 | 16:42:21 | 22.42 s | 339,840,648 B | 784,158,320 B | 55 | 12.74→13.49 | 0 |
+| Compact heap Vox A | 80983 | 16:43:24 | 22.39 s | 317,083,296 B | 781,520,904 B | 55 | 11.99→11.00 | 0 |
+| Compact heap Brave A | 82808 | 16:43:59 | 22.01 s | 333,619,432 B | 847,994,776 B | 56 | 11.00→10.34 | 0 |
+| Compact heap Brave B | 84133 | 16:44:33 | 22.01 s | 332,931,232 B | 831,381,640 B | 55 | 10.34→8.70 | 0 |
+| Compact heap Vox B | 84955 | 16:45:08 | 22.23 s | 313,642,656 B | 783,093,528 B | 54 | 8.70→8.49 | 0 |
+
+The first cohort failed because Brave B was still interactive with two
+incomplete images at the audit. The driver killed that process and the
+driver and guard exited 1 at 921,223,168 B peak guard RSS. The repeat
+driver and guard exited 0 at 962,330,624 B. Repeat settled medians were
+341,380,768 B and 333,061,968 B for Vox and Brave. The independent compact
+heap run set `JSC_forceMiniVMMode=true` on the same Vox executable.
+The driver and guard exited 0 at 1,019,232,256 B. Both pairs favored Vox,
+with settled medians of 315,362,976 B and 333,275,332 B. The compact mode
+was an explicit environment setting on this build. Commit `7abae9a6b`
+made that policy the macOS default.
+
+A separate allocation probe on the baseline pinned the allocator range
+and 80-byte block header against the executable and its sealed C. PID
+55867 passed the audit at 22.41 s and settled at 342,642,336 B. The probe
+recorded 100,995 blocks opened and 100,616 retired, leaving 379 live with
+zero dropped headers, invalid headers or residency errors. At 29 s the
+largest document arena held 128,253,952 B resident. Blocks opened by replay
+plan allocation in `viewport_record_display_list` held 12,926,976 B.
+Disassembly at `0x100dc76d0` identifies the array allocation from its
+48-byte elements and its capacity of phase commands plus paint steps.
+The block total includes subsequent allocations in those blocks. The probe,
+browser and guard exited 0 at 978,059,264 B peak guard RSS.
+
+Commit `c3215d072` refills an ordinary transfer slot before decoding its
+completed response and delivering callbacks. It limits each poll to the
+batch present at entry and preserves the eight-transfer ceiling and CORS
+queue priority. The loopback regression passed along with four existing
+tests. The existing shared-thumbnail test counted four callbacks where
+it expects two before consuming any response. The assertion reproduced
+with both refill orders.
+
+Commit `8f6783df7` keeps the first paint-plan allocation with the document.
+When the native plan grows, subsequent allocations use a recyclable
+arena. Relayout transfers the private workspace with the other recording
+buffers. Published lists hold their own commands. The focused suite
+passed in all three modes under the 3 GiB guard, with 135,659,520 B
+peak RSS by default, 135,757,824 B with old allocations, and 54,853,632 B
+with poisoning of the new arena. The tests cover repeated growth,
+transfer across relayout, retirement and published-list validity.
+C emission and compilation peaked at 3,817,897,984 B and 5,270,585,344 B.
+The C-emission command disabled the compiler's extra generic-instance
+pass and the resulting test binary ran all five tests.
+
+### Default production memory versus Brave
+
+Receipt `20261127-164107-e5139ab4` published single-unit C `-prod`
+SHA-256 `349d966f111c758176343b65b8ac1582f689ffe7db515e8c531e28687c947db0`
+and UUID `6B8FCBAF-3879-3E37-AA24-1E938ABC8563`. The AVIF library
+SHA-256 was `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The adblock helper SHA-256 was
+`9a52066dc188c539e4ad62fd1eb64167bac82cd24bb58b514d9bfd4597f30799`.
+The source seal
+includes the working image and paint changes recorded in the two
+commits above, the compact heap default, and the native selector query
+storage change from `c7997a810`. The sealed C contains both comparison
+switches and the new paths. The build guard exited 0 at 7,660,994,560 B
+peak RSS. A fresh headless smoke launch ran the JavaScript DOM bridge
+and click handler, and the browser and smoke guard exited 0.
+
+All six memory launches completed the audits, and the driver and guard
+exited 0 with 913,932,288 B peak guard RSS. The control uses the same
+Vox binary with `VOX_RETAIN_DISPLACED_RECORDING_PLANS=1`.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 96973 | 16:52:02 | 22.51 s | 317,820,576 B | 783,650,800 B | 56 | 8.98→9.29 | 0 |
+| Brave A | 98544 | 16:52:37 | 22.00 s | 337,059,568 B | 832,560,880 B | 54 | 9.29→7.86 | 0 |
+| Control A | 99235 | 16:53:11 | 22.22 s | 302,534,208 B | 777,916,568 B | 55 | 7.86→6.34 | 0 |
+| Control B | 99853 | 16:53:46 | 22.24 s | 312,217,200 B | 790,008,152 B | 53 | 6.34→5.86 | 0 |
+| Brave B | 655 | 16:54:20 | 22.01 s | 341,778,256 B | 877,933,840 B | 55 | 5.86→5.94 | 0 |
+| Vox B | 1618 | 16:54:54 | 22.22 s | 304,631,384 B | 776,032,384 B | 55 | 5.94→5.93 | 0 |
+
+Default Vox used less settled memory in both pairs. The median was
+311,225,980 B for Vox and 339,418,912 B for Brave, an 8.3% difference.
+Observed simultaneous peak medians were 779,841,592 B and 855,247,360 B
+and favored Vox in both pairs. The plan allocation control settled at
+a median of 307,375,704 B. Default Vox used more memory than the
+control in pair A and less in pair B. The whole-process savings from
+recycling the plan alone remain inconclusive.
+
+### Complete content and native scrolling
+
+Separate readiness launches sampled the complete-content audit every
+250 ms. The control uses `VOX_REFILL_IMAGE_QUEUE_AFTER_DECODE=1`.
+All four audits and response checks passed. The driver and guard
+exited 0 at 686,620,672 B peak guard RSS.
+
+| Launch | PID | Start MSK | Complete content | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 2398 | 16:55:31 | 9.49 s | 5.93→5.63 | 0 |
+| Control A | 2554 | 16:55:41 | 13.81 s | 5.63→5.54 | 0 |
+| Control B | 2842 | 16:55:55 | 7.60 s | 5.54→5.45 | 0 |
+| Vox B | 2975 | 16:56:03 | 8.58 s | 5.45→6.12 | 0 |
+
+Both default launches completed sooner than the earlier 13.60–13.68 s
+observations on receipt `20261127-160629-d47f2ac3`. The same-build
+refill comparison was mixed, with a faster default in pair A and a
+faster control in pair B.
+
+A diagnostic with `VOX_RECORDING_PLAN_GROWTH_DIAGNOSTICS=1` verified
+growth on the live workload. PID 3233 passed the audit at 22.25 s.
+Sixteen of 21 allocations used the recyclable arena. The previous
+capacities across those growths total 63,072 bytes of array elements.
+The largest new capacity was 6,134 entries. The earlier allocation
+probe's block total includes all allocations in the blocks that opened
+at that call site. The browser, driver and guard exited 0 at
+669,646,848 B peak guard RSS.
+
+Native wheel trials used the same precise-input protocol as the
+previous cohort, with fresh processes and private caches. They used
+`VOX_TEST_WINDOW=1` and the 3 GiB guard around
+`tools/measure_precise_scroll.py` with
+`--url https://www.dota2.com/patches/7.42a --width 1024 --height 768
+--chrome-height 112 --script-policy automatic --settle-seconds 23
+--require-title 'Dota Patch Notes - 7.42a' --inputs 720 --delta 16 --reverse-every 360 --input-hz 60 --target-hz 60`.
+The network-policy argument was `direct live HTTPS; cold private profile and HTTP cache`.
+Content audits used `VOX_NATIVE_OBSERVATION_DELAY_MS=22000`.
+The control set `VOX_RETAIN_DISPLACED_RECORDING_PLANS=1`.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vox-a | 3889 | 16:56:52 | 11.52 | 89.86 / 158.50 / 185.78 ms | 150/167 | 720 / 184 | 49.58 | 70.44 / 225.05 ms | 14.5018 s | 928,169,984 B | 6.01→6.86 | 0 |
+| control-a | 5167 | 16:57:39 | 11.53 | 89.84 / 157.20 / 193.14 ms | 145/162 | 720 / 185 | 51.18 | 79.09 / 170.24 ms | 14.0478 s | 910,802,944 B | 7.19→8.03 | 0 |
+| control-b | 8184 | 16:58:27 | 8.05 | 126.79 / 191.38 / 310.40 ms | 114/121 | 720 / 127 | 47.84 | 176.31 / 225.78 ms | 15.0279 s | 906,100,736 B | 9.46→13.07 | 0 |
+| vox-b | 10504 | 16:59:15 | 10.11 | 95.36 / 179.76 / 215.13 ms | 138/148 | 720 / 157 | 49.12 | 95.80 / 218.49 ms | 14.6385 s | 912,441,344 B | 13.70→12.05 | 0 |
+
+All four complete-content audits and cached response hashes passed.
+The browsers, drivers and guards exited 0. The endpoint was completed
+native frame installation after the outer view paint. Maximum scroll
+offsets ranged from 12,025 to 12,097.5 CSS pixels, and final offsets
+ranged from 0 to 4.5 pixels. The allocation control and default had
+similar publication rates in pair A. Default Vox published more
+scroll-changing frames in pair B. Host load rose during the last two
+trials. Both default trials exceeded the 16.67 ms frame budget in
+nine out of ten measured scroll intervals. The native scrolling
+problem remains open.
+
+The line-clamp, same-size SVG source change, inherited SVG style, and
+SVG ID collision references matched pixel for pixel with the pinned
+production bundle. The comparison driver and guard exited 0 with
+169,639,936 B peak guard RSS.
+
+A separate diagnostic on PID 13782 used 240 precise inputs,
+`--reverse-every 120 --sample-stalls-ms 55`,
+`VOX_SCROLL_RASTER_DAMAGE_DIAGNOSTICS=1` and
+`VOX_CSS_FILTER_STAGE_TIMES=1`. It passed the content audit and
+seven hashes. Before the input start marker, 5 of 24 raster records
+reused pixels and no spatial filter completions were logged. From
+the input start through the last measured publication, 84 of 86
+raster records reused pixels. The other two exceeded the damage
+budget. All 71 CSS spatial filter completions in that interval
+used shared drop-shadow input. Median Core Image filter time was
+6.64 ms and median filter-layer completion was 11.62 ms.
+
+The stall probe recorded 398 stacks across 40 slow callbacks with
+zero dropped samples or snapshot failures. CSS filter completion
+appeared in 144 stacks, portable shadow drawing in 104, GPU surface
+readback in 77 and Metal in 181. These categories overlap. The
+probe recorded 86 publications from 240 inputs. One-minute host load
+was 10.79→11.57 on 18 CPUs. The browser, driver and guard exited 0
+at 863,027,200 B peak guard RSS.
