@@ -12454,3 +12454,276 @@ document, held 124,764,160 B resident and 32,768 B in unused suffixes.
 The main and worker base blocks held 34,635,776 B and 14,188,544 B.
 The executable also includes the shared deferred CSSOM changes. The
 browser, driver and guard exited 0 at 917,143,552 B peak guard RSS.
+
+## DOM tag history and dynamic script discovery
+
+`6542e8540` folds an inserted element's tag once, records its attribute
+flags together, and skips redundant history writes. Unicode and
+case-sensitive XML lookup retain the previous selector behavior. The
+focused DOM fixture recorded no arena growth for 512 repeated updates,
+while `VOX_RETAIN_REPEATED_TAG_HISTORY_UPDATES=1` used at least 7,168 B.
+DOM folding and CSS tag and attribute absence tests passed in both modes.
+
+`3a1641fb2` keys dynamic script discovery to changes in connected HTML
+script membership and order. Attribute changes still reach unprepared
+candidates. The external-script tests passed in both the default and
+`VOX_KEEP_FULL_DOM_SCRIPT_DISCOVERY=1` modes. The new fixture verifies
+that an unrelated append reuses the scan, that moving a script-bearing
+subtree changes the order, and that both resulting loads execute in that
+order when their sources are set. The module build and runtime guards
+exited 0.
+
+### Fresh baseline and JavaScriptCore collection
+
+The installed baseline remained receipt `20261127-143856-d2ea1783`,
+SHA-256 `a372414b59734156296eed3f15df836d44b805e73d8822ea94efae5c614fc759`.
+Four fresh launches repeated the 1024×768 scale-two audit with direct
+HTTPS, private profiles and fresh HTTP caches. All verified the same
+patch text and 133 images. Vox also verified seven resource hashes.
+The browsers, driver and 3 GiB guard exited 0, with 1,027,538,944 B
+peak guard RSS. The settled endpoint and sampling matched the previous
+cohort.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 92823 | 15:05:51 | 22.21 s | 337,465,064 B | 804,900,488 B | 56 | 8.97→8.52 |
+| Brave A | 93733 | 15:06:26 | 22.01 s | 343,965,736 B | 840,605,664 B | 54 | 8.52→8.92 |
+| Brave B | 94522 | 15:07:00 | 22.04 s | 324,165,480 B | 849,796,944 B | 55 | 8.92→10.11 |
+| Vox B | 95392 | 15:07:34 | 22.27 s | 341,872,264 B | 806,965,424 B | 56 | 10.11→10.73 |
+
+The settled medians were 339,668,664 B for Vox and 334,065,608 B for
+Brave. Vox was below Brave in pair A and above in pair B. Its observed
+launch peak was lower in both pairs. Full-content observations at
+250 ms cadence took 9.03 and 10.56 s on PIDs 99893 and 441. Both
+browsers and the readiness driver exited 0.
+
+A separate 28-second main-thread JavaScriptCore probe verified the
+same executable UUID, observed two live contexts in one VM group and
+reported zero dropped records. The timer-only PID 7152 held
+344,526,448 B across the call. The full-collection PID 8034 moved
+from 341,642,888 B to 341,593,736 B in 7.41 ms. Both passed the
+full content audit, with settled footprints of 344,411,760 B and
+341,085,832 B. The driver, browser and guard exits were 0 at
+752,189,440 B peak guard RSS. Two initial attempts with the probe
+exited 138 because its interposed entry point called itself. Direct
+native call-through corrected the probe. A standalone allocation
+fixture measured 801,304 B for one companion LibJS VM and realm,
+including 91,176 B for the VM setup. These diagnostics leave the
+collection and realm policy unchanged.
+
+The JavaScriptCore entry point performs synchronous full collection.
+[WebKit implementation](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSBase.cpp)
+
+A further diagnostic on PID 13656
+counted 3,032 live explicitly protected values, including 2,985 objects
+and 3,209 protection references. All but one protection originated via
+Vox's `Runtime.retain_javascript_value`. The probe recorded zero dropped
+or unmatched releases. The 22.49-second audit and seven response hashes
+passed. Settled footprint was 341,347,952 B. The browser, driver and
+guard exited 0 at 758,317,056 B peak guard RSS.
+
+### Baseline native wheel observations
+
+Two fresh baseline launches used 720 precise wheel events at nominal
+60 Hz with delta 16, reversing after 360 events. The settle began at
+verified title and lasted 23 seconds. Both passed complete content and
+response checks. All browsers, drivers and guards exited 0. The endpoint
+was completed native frame installation after outer view paint.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| base-wheel-a | 9343 | 15:14:04 | 14.18 | 72.67 / 111.88 / 200.51 ms | 184/199 | 720 / 223 | 51.23 | 84.14 / 184.79 ms | 14.0339 s | 983,597,056 B | 7.86→8.18 |
+| base-wheel-b | 10649 | 15:14:49 | 12.39 | 77.79 / 155.90 / 195.00 ms | 165/179 | 720 / 203 | 49.76 | 89.98 / 182.45 ms | 14.4489 s | 999,866,368 B | 8.49→10.34 |
+
+The trials reached 12,065.5 and 12,098.5 CSS pixels before returning to
+0 and 1.5 pixels. The throughput denominator covers the full input
+window. The measured intervals describe native frame installation.
+
+### Follow-up probes and build receipts
+
+With scan logging enabled, the focused external-script suite logged 17
+scans in default mode and 18 with the full-DOM control. This verifies
+scan reuse in the test scenario.
+
+A deeper JavaScriptCore root probe on PID 22235 counted 3,033 roots,
+2,986 objects and 3,210 references. It mapped caller addresses into the
+verified executable. `Runtime.bind_event_target` originated the three
+largest groups of 1,296, 133 and 104 roots. Event listener conversion
+originated another 443 in the largest `event_callback_with_settings`
+path. The probe reported zero dropped records and unmatched releases.
+Its full audit passed at 22.49 s, with 348,343,944 B settled footprint.
+The browser, driver and guard exited 0 at 771,850,240 B peak guard RSS.
+These are explicit live root counts.
+
+Managed attempts `20261127-145546-a18147c0`,
+`20261127-150007-b77bba1c` and `20261127-150515-70042a91` exited 1
+when the checkout changed before C preprocessing. Receipt
+`20261127-150939-af5e55ee` compiled and passed smoke with both changes.
+Its staged executable had SHA-256
+`11505c884f9cf2d0d0441d56c09e1049386c01a4d40f5fe38cde9d1ba7084031`.
+Build and smoke guards exited 0 at 7,659,225,088 B and 85,704,704 B
+peak RSS. A reader lease blocked canonical publication and the worker
+retired the staged executable after a newer request arrived.
+
+`94e5f23c3` makes listener removal look up the incoming callback identity
+and capture phase directly. This avoids allocating a callback record,
+protecting the incoming value, or cloning the listener list for lookup.
+The native EventTarget and DOM callback-identity suites passed. The new
+fixture verified 128 removal misses, throwing and successful options
+getters, and preservation of the registered listener until the matching
+capture phase is removed. The only additional callback in the fixture's
+native table was the registered listener. The managed rebuild for this
+change started in receipt `20261127-153038-7c46ee7a`.
+
+### Published production comparison
+
+Receipt `20261127-151947-be855e39` published a single-unit C `-prod`
+executable with SHA-256
+`1dbe8e6ee6cce4078e034b9a9726d604b29153d8a1d1835f95d603c62dc7fe79`
+and UUID `0EC1D9C4-33EC-3955-A899-CB9B2271A452`. It includes both
+DOM history and script discovery changes plus the shared block-layout
+snapshot change. The listener-removal change followed this seal.
+Production build and smoke guards exited 0 at 7,673,888,768 B and
+58,933,248 B peak RSS.
+
+The six-launch comparison repeated the baseline ready-and-settle
+protocol. The control set `VOX_RETAIN_REPEATED_TAG_HISTORY_UPDATES=1`
+and `VOX_KEEP_FULL_DOM_SCRIPT_DISCOVERY=1` in the published Vox build.
+All six complete audits and identity checks passed, and the browsers,
+driver and guard exited 0.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 34352 | 15:29:35 | 22.35 s | 336,170,704 B | 817,156,488 B | 55 | 8.10→7.99 |
+| Brave A | 35605 | 15:30:10 | 22.01 s | 328,048,608 B | 866,033,560 B | 53 | 7.99→8.67 |
+| Control A | 36823 | 15:30:44 | 22.30 s | 343,576,248 B | 812,618,144 B | 55 | 8.67→8.83 |
+| Control B | 38292 | 15:31:18 | 22.31 s | 351,981,288 B | 803,606,272 B | 54 | 8.83→9.39 |
+| Brave B | 39756 | 15:31:53 | 22.01 s | 321,069,144 B | 844,505,128 B | 55 | 9.39→8.30 |
+| Vox B | 40814 | 15:32:27 | 22.23 s | 355,176,192 B | 795,709,160 B | 54 | 8.30→8.17 |
+
+The settled median was 345,673,448 B for default Vox, 347,778,768 B
+for the same-executable control and 324,558,876 B for Brave. Default
+Vox was 7,405,544 B lower than the control in pair A and 3,194,904 B
+higher in pair B. Its settled footprint exceeded Brave's in both
+pairs, leaving a median gap of 21,114,572 B. Sampled launch peaks
+were lower for Vox in both pairs, with a median of 806,432,824 B
+versus 855,269,344 B.
+
+The comparison guard sampled 996,163,584 B peak process-tree RSS.
+Separate readiness trials passed at 13.88 and 14.68 s on PIDs 41473
+and 41789, with 688,881,664 B peak guard RSS. Both were slower than
+the preceding baseline readiness observations. The builds and live
+request timings differed.
+
+Separate logging on PIDs 42105 and 42888 found 20 default scans and
+23 full-DOM control scans. Their workloads encountered 218 and 200
+candidate records across those scans respectively. Both completed the
+audit and matched all seven body hashes. Settled footprint was
+343,822,032 B and 351,440,616 B. The browsers, driver and guard
+exited 0, with 740,835,328 B peak guard RSS. These two instrumented
+launches verify that the discovery path runs on the live page.
+
+Both candidate wheel launches passed the full live audit and used the
+same native input schedule. All browser, driver and guard exits were 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| candidate-wheel-a | 44328 | 15:34:52 | 10.35 | 97.01 / 156.20 / 244.09 ms | 139/148 | 720 / 162 | 50.26 | 90.54 / 223.52 ms | 14.3060 s | 980,025,344 B | 11.65→10.77 |
+| candidate-wheel-b | 45932 | 15:35:38 | 8.08 | 128.68 / 188.30 / 327.37 ms | 113/120 | 720 / 129 | 48.43 | 165.22 / 211.61 ms | 14.8465 s | 982,515,712 B | 10.62→12.35 |
+
+They reached 12,028.5 and 12,025 CSS pixels, then returned to 2.5 and
+0 pixels. The candidate missed the frame budget on over 93% of scroll
+intervals in both trials. Its trials had higher host load than the
+baseline. Line clamp, same-size SVG image replacement, inherited SVG
+style changes, and paint-server ID collision matched pixel-exactly.
+The reference comparison driver and guard exited 0 at 161,660,928 B
+peak guard RSS.
+
+The same-executable readiness follow-up used separate fresh launches
+in default A, control A, control B, default B order. The first complete
+audits on PIDs 52912, 53464, 53969 and 54458 landed at 14.27, 13.70,
+13.68 and 14.59 s. All content and resource hash checks passed.
+The browsers, driver and guard exited 0 at 692,633,600 B peak guard
+RSS. Both default trials were slower than the matching controls.
+
+An instrumented native wheel launch on PID 49458 counted 3,032 explicit
+JavaScriptCore roots, 2,985 objects and 3,209 protection references at
+20 s before input. At 35 s during input it counted 3,086 roots, 3,039
+objects and 3,263 references. Both samples had zero dropped or
+unmatched records. The main-task footprint at those instants was
+384,437,968 B and 968,707,984 B. The probe measured the task footprint and
+counted protection entries. The live audit passed and the browser, driver and guard
+exited 0 at 958,038,016 B peak guard RSS.
+
+A separate context probe on PID 51483 identified two active main-thread
+JavaScriptCore contexts in one group. The document runtime created one
+and the native function source registry created its dedicated context
+in the same group. The page passed its complete audit at 22.67 s,
+settled at 344,166,120 B and had zero dropped context events. The
+browser, driver and guard exited 0 at 752,992,256 B peak guard RSS.
+
+### Published listener removal
+
+Receipt `20261127-153038-7c46ee7a` published a single-unit C `-prod`
+executable at 15:42 MSK. Its SHA-256 was
+`40e6e13bd710e1b82a6e0dfd0ff355789d44f83ee269bd6211854245ffbfbe9f`
+and its UUID was `D292A83A-6895-365A-B375-708CB03CBDBA`. Sealed C
+contains the callback-identity removal call. Build and smoke guards
+exited 0 at 7,667,220,480 B and 97,255,424 B peak RSS. The production
+smoke exercised DOM mutations, JavaScript click events and native wheel
+routing, including ordinary element wheel listeners.
+
+The initial four-launch cohort used the same protocol. Both Vox
+launches passed full content and response hash checks. Their settled
+footprints were 351,489,816 B and 346,722,000 B on PIDs 57354 and
+58961. Brave PID 58120 failed an assertion and PID 58567 timed out
+during verification. Both Brave attempts were terminated with exit
+-9. The guard and driver exited 1 at 906,657,792 B peak guard RSS.
+The temporary driver was updated for failure detail while the final
+attempt was closing. This cohort has incomplete paired evidence.
+
+A second four-launch cohort kept the same window, audit timing,
+profiles, inputs, and process-footprint sampling. It saved Brave's
+observed state before asserting audit results and captured the
+failure location on exceptions. The browser identities matched the
+first attempt. All four audits and Vox response hash checks passed.
+The browsers, driver and guard exited 0 at 1,056,047,104 B peak
+guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 61186 | 15:44:08 | 22.43 s | 335,154,824 B | 798,494,344 B | 55 | 13.31→12.74 |
+| Brave A | 63032 | 15:44:42 | 22.01 s | 321,511,416 B | 831,446,936 B | 54 | 12.74→11.00 |
+| Brave B | 64304 | 15:45:17 | 22.01 s | 329,277,528 B | 815,128,616 B | 55 | 11.00→10.58 |
+| Vox B | 66045 | 15:45:51 | 22.31 s | 344,018,592 B | 803,458,840 B | 56 | 10.58→9.63 |
+
+Vox settled at a median of 339,586,708 B and Brave at 325,394,472 B.
+The two Vox trials exceeded their paired Brave trials by 13,643,408 B
+and 14,741,064 B, leaving a 14,192,236 B median gap. Observed launch
+peaks favored Vox in both pairs, with medians of 800,976,592 B and
+823,287,776 B. The difference from the preceding production cohort
+also includes live request, build, and host-load variation.
+
+Two separate 250 ms readiness checks on PIDs 67969 and 68579
+passed all content and resource checks at 15.18 and 14.59 s.
+The browsers, driver and guard exited 0 at 684,867,584 B peak
+guard RSS.
+
+The two native wheel launches used the same input and audit protocol.
+Both passed all content and resource checks. Browsers, drivers and
+guards exited 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| event-wheel-a | 69481 | 15:47:08 | 9.96 | 102.74 / 172.72 / 224.90 ms | 134/149 | 720 / 162 | 48.06 | 93.21 / 205.12 ms | 14.9590 s | 964,804,608 B | 9.94→10.98 |
+| event-wheel-b | 71440 | 15:47:55 | 12.97 | 76.76 / 129.36 / 199.92 ms | 169/185 | 720 / 207 | 50.41 | 81.31 / 180.35 ms | 14.2628 s | 964,935,680 B | 10.82→10.71 |
+
+The document reached 11,992.5 and 12,031 CSS pixels and returned
+to 0 in both trials. More than 89% of scroll intervals exceeded the
+16.67 ms budget in each trial. These are native layer publication
+measurements. The timing spread, host load, and differences between
+production builds leave the effect of the listener change on scroll
+throughput unresolved.
+
+All four reference comparisons passed with zero differing pixels.
+The comparison driver and guard exited 0 at 182,321,152 B peak RSS.
