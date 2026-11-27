@@ -2718,6 +2718,8 @@ typedef struct {
 	BOOL locked;
 	int references;
 	int callback_fired;
+	uint64_t reuse_frame;
+	BOOL reusable_empty;
 } NativeCSSFilterSurface;
 
 typedef struct {
@@ -2762,6 +2764,10 @@ static int native_css_filter_overflow_depth;
 static CIContext *native_css_filter_ci_context;
 VOX_NATIVE_STATE CIContext *native_css_filter_software_context;
 static CGColorSpaceRef native_css_filter_color_space;
+
+// One empty spatial-filter surface can serve later layers in the same paint.
+static IOSurfaceRef native_empty_css_filter_surface;
+static uint64_t native_empty_css_filter_surface_frame;
 
 static void native_initialize_css_filter_color_space(void) {
 	static dispatch_once_t once_token;
@@ -2903,10 +2909,27 @@ void native_prepare_css_filter_renderer(void) {
 		native_css_filter_ci_context != nil, (CACurrentMediaTime() - started) * 1e6);
 }
 
+static void native_discard_empty_css_filter_surface(void) {
+	if (native_empty_css_filter_surface) CFRelease(native_empty_css_filter_surface);
+	native_empty_css_filter_surface = NULL;
+	native_empty_css_filter_surface_frame = 0;
+}
+
 static void native_release_css_filter_surface(NativeCSSFilterSurface *source) {
 	if (__atomic_sub_fetch(&source->references, 1, __ATOMIC_ACQ_REL) != 0) return;
-	if (source->locked) IOSurfaceUnlock(source->surface, 0, NULL);
-	CFRelease(source->surface);
+	IOSurfaceRef surface = source->surface;
+	BOOL unlocked = !source->locked || IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess;
+	// Empty inputs exit before creating a CIImage. Quartz's data-release
+	// callback establishes that a new CGContext may take over the bytes.
+	if (unlocked && source->reuse_frame && [NSThread isMainThread] && source->reusable_empty
+		&& native_font_compositing_context && native_document_submission_current
+		&& source->reuse_frame == native_document_submission_current->token
+		&& !native_empty_css_filter_surface && !IOSurfaceIsInUse(surface)) {
+		native_empty_css_filter_surface = surface;
+		native_empty_css_filter_surface_frame = source->reuse_frame;
+	} else {
+		CFRelease(surface);
+	}
 	free(source);
 }
 
@@ -2920,11 +2943,30 @@ static void native_css_filter_context_released(void *info, void *pixels) {
 static CGContextRef native_create_css_filter_surface_context(size_t width, size_t height,
 	CGColorSpaceRef color_space, NativeCSSFilterSurface **source_surface) {
 	if (!width || !height || width > SIZE_MAX / 4 / height || !color_space) return NULL;
-	IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
-		(__bridge id)kIOSurfaceWidth: @(width), (__bridge id)kIOSurfaceHeight: @(height),
-		(__bridge id)kIOSurfaceBytesPerElement: @4,
-		(__bridge id)kIOSurfacePixelFormat: @((uint32_t)'RGBA'),
-	});
+	uint64_t reuse_frame = [NSThread isMainThread] && native_font_compositing_context
+		&& native_document_submission_current && !getenv("VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE")
+		? native_document_submission_current->token : 0;
+	IOSurfaceRef surface = NULL;
+	if (reuse_frame && native_empty_css_filter_surface) {
+		if (native_empty_css_filter_surface_frame == reuse_frame
+			&& IOSurfaceGetWidth(native_empty_css_filter_surface) == width
+			&& IOSurfaceGetHeight(native_empty_css_filter_surface) == height) {
+			surface = native_empty_css_filter_surface;
+			native_empty_css_filter_surface = NULL;
+			native_empty_css_filter_surface_frame = 0;
+			if (getenv("VOX_EMPTY_CSS_FILTER_SURFACE_REUSE_DIAGNOSTICS"))
+				fprintf(stderr, "VOX_EMPTY_CSS_FILTER_SURFACE_REUSED size=%zux%zu\n", width, height);
+		} else {
+			native_discard_empty_css_filter_surface();
+		}
+	}
+	if (!surface) {
+		surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
+			(__bridge id)kIOSurfaceWidth: @(width), (__bridge id)kIOSurfaceHeight: @(height),
+			(__bridge id)kIOSurfaceBytesPerElement: @4,
+			(__bridge id)kIOSurfacePixelFormat: @((uint32_t)'RGBA'),
+		});
+	}
 	if (!surface) return NULL;
 	NativeCSSFilterSurface *source = (NativeCSSFilterSurface *)malloc(sizeof(*source));
 	if (!source) {
@@ -2933,6 +2975,8 @@ static CGContextRef native_create_css_filter_surface_context(size_t width, size_
 	}
 	*source = (NativeCSSFilterSurface){.surface = surface,
 		.locked = IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess, .references = 2};
+	if (reuse_frame && IOSurfaceGetAllocSize(surface) <= 16 * 1024 * 1024)
+		source->reuse_frame = reuse_frame;
 	void *pixels = source->locked ? IOSurfaceGetBaseAddress(surface) : NULL;
 	size_t pitch = IOSurfaceGetBytesPerRow(surface);
 	CGContextRef context = pixels && pitch >= width * 4 && pitch <= SIZE_MAX / height
@@ -2980,8 +3024,15 @@ static void native_begin_css_filter_layer_in_space(float canvas_width, float can
 			CGContextSetShouldAntialias(layer.context, true);
 			CGContextSetInterpolationQuality(layer.context, kCGInterpolationHigh);
 			[NSGraphicsContext saveGraphicsState];
-			[NSGraphicsContext setCurrentContext:
-				[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			// The current-context slot owns the wrapper. Drain the temporary
+			// reference here so restoring the parent can release the bitmap.
+			if (layer.source_surface && layer.source_surface->reuse_frame) @autoreleasepool {
+				[NSGraphicsContext setCurrentContext:
+					[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			} else {
+				[NSGraphicsContext setCurrentContext:
+					[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			}
 			layer.active = 1;
 		}
 	}
@@ -3248,6 +3299,7 @@ uint64_t native_small_svg_path_cache_hits(void) {
 void native_end_font_compositing_layer(void) {
 	native_font_compositing_context = NULL;
 	native_font_compositing_transparency_depth = 0;
+	native_discard_empty_css_filter_surface();
 	native_end_css_filter_layer();
 }
 
@@ -4532,6 +4584,8 @@ static BOOL native_css_filter_visible_input_is_empty(NativeCSSFilterLayer const 
         (int)(height - CGRectGetMaxY(rect)), (int)CGRectGetMaxX(rect),
         (int)(height - CGRectGetMinY(rect)), spatial)) return NO;
     if (spatial) {
+        if (layer->source_surface && layer->source_surface->reuse_frame)
+            layer->source_surface->reusable_empty = YES;
 #ifdef VOX_TEST_EMPTY_SPATIAL_FILTERS
         ++native_test_empty_spatial_filters;
 #endif
@@ -4908,8 +4962,13 @@ void native_end_css_filter_layer(void) {
 	}
 	double timing_access = timing ? CACurrentMediaTime() : 0;
     if (native_css_filter_visible_input_is_empty(&layer)) {
-        [NSGraphicsContext restoreGraphicsState];
-        CGContextRelease(layer.context);
+        if (layer.source_surface && layer.source_surface->reusable_empty) @autoreleasepool {
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(layer.context);
+        } else {
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(layer.context);
+        }
         free(layer.operations);
         native_free_svg_filter_graph(&layer);
         return;

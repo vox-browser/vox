@@ -322,6 +322,64 @@ static void check_spatial_filter_pixels(NSView *view) {
     fprintf(stderr, "PASS exact shared, bitmap and copied publication for clipped and empty spatial filters\n");
 }
 
+static IOSurfaceID begin_spatial_surface_test(float width, float height) {
+    native_begin_spatial_css_filter_layer(width, height);
+    native_add_css_filter_operation(1, 0, 3, 4, (gg__Color){0, 0, 0, 128});
+    NativeCSSFilterLayer *layer = &native_css_filter_stack[native_css_filter_stack_depth - 1];
+    assert(layer->source_surface);
+    return IOSurfaceGetID(layer->source_surface->surface);
+}
+
+static void paint_spatial_surface_reuse(id view, SEL selector, NSRect rect) {
+    (void)view; (void)selector; (void)rect;
+    const BOOL reuse = !getenv("VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE");
+    const float width = 800, height = 600;
+    native_begin_font_compositing_layer(width, height);
+
+    IOSurfaceID held = begin_spatial_surface_test(width, height);
+    CGContextRef retained = CGContextRetain(native_css_filter_stack[native_css_filter_stack_depth - 1].context);
+    native_end_css_filter_layer();
+    assert(!native_empty_css_filter_surface);
+
+    IOSurfaceID empty = begin_spatial_surface_test(width, height);
+    assert(empty != held);
+    CGContextRef empty_bitmap = native_css_filter_stack[native_css_filter_stack_depth - 1].context;
+    CGContextTranslateCTM(empty_bitmap, 41, 37);
+    CGContextClipToRect(empty_bitmap, CGRectMake(0, 0, 1, 1));
+    native_end_css_filter_layer();
+    assert((native_empty_css_filter_surface != NULL) == reuse);
+    if (reuse) assert(IOSurfaceGetID(native_empty_css_filter_surface) == empty);
+    CGContextRelease(retained);
+
+    IOSurfaceID painted = begin_spatial_surface_test(width, height);
+    assert((painted == empty) == reuse);
+    CGContextRef bitmap = NSGraphicsContext.currentContext.CGContext;
+    assert(CGRectEqualToRect(CGContextGetClipBoundingBox(bitmap), CGRectMake(0, 0, width, height)));
+    CGContextSetRGBFillColor(bitmap, .29, .5, .75, .7);
+    CGContextFillEllipseInRect(bitmap, CGRectMake(50.5, 40.5, 133, 97));
+    native_end_css_filter_layer();
+    assert(!native_empty_css_filter_surface);
+
+    IOSurfaceID last = begin_spatial_surface_test(width, height);
+    assert(last != painted);
+    native_end_css_filter_layer();
+    assert((native_empty_css_filter_surface != NULL) == reuse);
+    native_end_font_compositing_layer();
+    assert(!native_empty_css_filter_surface && !native_empty_css_filter_surface_frame);
+}
+
+static void check_empty_spatial_surface_reuse(void) {
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
+    setenv("VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE", "1", 1);
+    CGImageRef original = native_layer_raster_frame(view, 2, (IMP)paint_spatial_surface_reuse);
+    unsetenv("VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE");
+    CGImageRef reused = native_layer_raster_frame(view, 2, (IMP)paint_spatial_surface_reuse);
+    assert(original && reused && [pack_pixels(original) isEqualToData:pack_pixels(reused)]);
+    CGImageRelease(reused);
+    CGImageRelease(original);
+    fprintf(stderr, "PASS empty spatial surface reuse with retained owners, fresh clips and exact pixels\n");
+}
+
 static uint64_t resident_bytes(void) {
     task_vm_info_data_t info = {0};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
@@ -362,5 +420,6 @@ int main(void) { @autoreleasepool {
     check_spatial_filter_pixels(odd);
     check_repeated_frames(view, (IMP)paint_filtered_frame, "SVG-filtered");
     check_repeated_frames(view, (IMP)paint_spatial_filtered_frame, "spatial CSS-filtered");
+    check_empty_spatial_surface_reuse();
     return 0;
 } }
