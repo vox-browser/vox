@@ -79,7 +79,7 @@ pub fn (request &Request) adblock_context() adblock.Request {
 pub fn (mut request Request) apply_adblock() ?&Response {
 	if request.current_url().scheme() !in ['http', 'https', 'ws', 'wss'] { return none }
 	for _ in 0 .. 8 {
-		decision := adblock.check(request.adblock_context())
+		decision := request.check_adblock_request()
 		if decision.error != '' {
 			return Response.network_error('Adblock unavailable: ${decision.error}')
 		}
@@ -111,6 +111,22 @@ pub fn (mut request Request) apply_adblock() ?&Response {
 		return none
 	}
 	return Response.network_error('Adblock request rewrite limit exceeded')
+}
+
+fn (request &Request) check_adblock_request() adblock.Decision {
+	work := platform.begin_thread_scratch('adblock request check')
+	defer { work.finish() }
+	decision := adblock.check(request.adblock_context())
+	// The request may retain a rewritten URL or publish an error response.
+	// The check's context and transport encoding can retire immediately.
+	work.leave()
+	return adblock.Decision{
+		blocked: decision.blocked
+		exception: decision.exception
+		rule: decision.rule.clone()
+		redirect_url: decision.redirect_url.clone()
+		error: decision.error.clone()
+	}
 }
 
 // Use raw internal headers, including repeated fields, before filtering the

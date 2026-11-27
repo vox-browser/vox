@@ -14,6 +14,7 @@ import libjs
 import url as liburl
 import highresolutiontime
 import http
+import platform
 import securecontexts
 import referrercore
 import sri
@@ -1210,8 +1211,11 @@ fn finish_main_fetch(params &FetchParams, response &Response, clear_preflight_ca
 		body := internal.body or {
 			return PendingResponse.create(mut request, Response.network_error('Response body could not be processed'))
 		}
-		bytes := body.bytes()
-		matches := sri.do_bytes_match_metadata_list(bytes, request.integrity_metadata) or { false }
+		// Integrity validation reads the encoded body and retains only its
+		// boolean result. It needs neither a body clone nor lasting hash data.
+		work := platform.begin_thread_scratch('Fetch integrity check')
+		matches := sri.do_bytes_match_metadata_list(body.source_bytes_, request.integrity_metadata) or { false }
+		work.finish()
 		if !matches {
 			resolved = Response.network_error('Response body could not be processed')
 		}
