@@ -132,7 +132,7 @@ fn (mut executable Executable) record_source_position(offset u32, start Position
 	if positions.len > 0 && positions[positions.len - 1].start == start {
 		return
 	}
-	push_within_capacity(mut executable.bytecode_source_positions, BytecodeSourcePosition{
+	push_compiler_output(mut executable.bytecode_source_positions, BytecodeSourcePosition{
 		bytecode_offset: offset
 		start:           start
 	})

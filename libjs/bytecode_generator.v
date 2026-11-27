@@ -59,7 +59,7 @@ fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
 	index := u32(generator.executable.instructions.len)
 	mut start := generator.range.start
 	if start.line > 0 { start.line += generator.starting_line - 1 }
-	generator.executable.instructions << instruction
+	push_compiler_output(mut generator.executable.instructions, instruction)
 	generator.executable.record_source_position(index, start)
 	return index
 }
@@ -76,7 +76,7 @@ fn (mut generator BytecodeGenerator) temporary() Operand {
 
 fn (mut generator BytecodeGenerator) constant(value Value) Operand {
 	index := u32(generator.executable.constants.len)
-	generator.executable.constants << value
+	push_compiler_output(mut generator.executable.constants, value)
 	return Operand.constant(index)
 }
 
