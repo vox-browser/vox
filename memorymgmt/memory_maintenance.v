@@ -110,20 +110,27 @@ fn (mut app BrowserApp) release_unused_memory_if_idle(now_ns i64) {
 		usage := gc_heap_usage()
 		if app.memory_maintenance.has_pending_cleanup(usage.total_bytes)
 			&& app.defer_memory_cleanup_to_native_idle() { return }
+		had_document_work := app.memory_maintenance.pending_document_work
 		if app.memory_maintenance.cleanup_due(now_ns, usage.total_bytes) {
-			// Static pages retain their installed cosmetic rules, but need no
-			// filter VM between requests. A later request restores the full
-			// default engine under its own lock.
-			if !app.document.as_node().is_scripting_enabled()
-				&& app.js_runtime == unsafe { nil } {
+			static_document := !app.document.as_node().is_scripting_enabled()
+				&& app.js_runtime == unsafe { nil }
+			libjs_document := app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs
+			// Rendering scratch can be rebuilt from the published document.
+			// On LibJS pages only scan it after new document work.
+			trim_rendering := static_document || (libjs_document && had_document_work)
+			if trim_rendering {
 				layout.release_unused_display_list_caches(app.paint_display_list)
+			}
+			if static_document || libjs_document {
 				css.release_unused_stylesheet_syntax()
+			}
+			if trim_rendering {
 				platform.release_unused_text_shaping()
+			}
+			if static_document {
+				// Static pages retain their cosmetic rules. A later request
+				// restores the filter VM under its own lock.
 				adblock.release_unused_engine()
-			} else if app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
-				// Converted sheets own the inputs used by later script and style
-				// work. Release the separate cache once loading has gone idle.
-				css.release_unused_stylesheet_rule_syntax()
 			}
 			platform.release_unused_browser_memory()
 		}
