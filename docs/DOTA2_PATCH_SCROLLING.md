@@ -10954,3 +10954,89 @@ Both row modes passed the same six SVG and selection reference
 cases as the previous build. All 18 PNGs matched across modes.
 Screenshot drivers and guards exited 0 at 179,666,944 B and
 187,383,808 B peak RSS.
+
+### Published stylesheet and capture changes
+
+Receipt `20261127-101536-fef78e18` published the single-unit
+C `-prod` build with both changes. The sealed input record
+names `4de20bf5f`, which includes `6c523a5d6` and `2f0e5ec5d`.
+The executable SHA-256 was
+`384750030fdcd11ed4204c9cf7e694d712053ef45fd31b1846f055ae55b040fe`
+and the Mach-O UUID was `D393BB37-5903-3C4C-ACA0-C86D5970C799`.
+The compile guard exited 0 at 7,655,473,152 B peak RSS.
+The production smoke passed DOM mutation, click and wheel routing.
+
+The pair order was Vox, Brave, Brave, Vox. Both browsers
+used the live HTTPS page, 1024×768 native viewport at scale 2,
+fresh profiles and caches, and retained OS caches. Vox launched
+directly with the URL and a native audit at 22 s. Brave opened
+a real blank window on the test display, resized the native
+viewport, then navigated via CDP. At 22 s it validated the visible
+patch in the committed target. All document audits matched the
+patch text, 133 complete images and loaded fonts. Vox also
+verified JavaScriptCore initialization and the seven known large
+patch response hashes. Brave 158.1.100.59 reported Chromium
+158.0.8127.92 and retained the executable and framework hashes
+reported above.
+
+Physical footprint sampling included the browser and its owned
+descendants every 50 ms from process launch. The endpoint was
+12 seconds after the complete audit. The settled value uses the
+last three seconds. All four browsers, the driver and the 3 GiB
+guard exited 0. Peak guard RSS was 1,118,519,296 B.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 119 | 10:21:29 | 22.17 s | 387,305,144 B | 860,786,504 B | 57 | 5.95→6.36 |
+| Brave A | 1078 | 10:22:04 | 22.01 s | 371,891,976 B | 850,878,192 B | 57 | 6.36→6.10 |
+| Brave B | 2522 | 10:22:38 | 22.01 s | 364,142,872 B | 841,457,896 B | 57 | 6.10→6.78 |
+| Vox B | 3812 | 10:23:13 | 22.17 s | 412,782,312 B | 857,263,848 B | 57 | 6.78→7.16 |
+
+The Vox median of 400,043,728 B exceeded Brave's 368,017,424 B
+by 32,026,304 B. Both Vox sampled peaks exceeded both measured
+Brave peaks. The lower-RAM requirement remains open.
+
+The published build also ran the continuous 250 ms reload
+audit. PID 4920 started at 10:23:52 MSK and matched the
+complete document, replacement realms and all seven known
+large patch responses. The browser, driver, mappings and
+guard exited 0 at 994,820,096 B peak guard RSS. One-minute
+load was 6.99→7.46.
+
+| Reloads | Complete audit since launch | Settled footprint | Sampled cumulative peak | Base arena resident | Largest document scope resident |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 7.87 s | 395,595,472 B | 864,866,768 B | 38,240,256 B | 168,312,832 B |
+| 1 | 39.58 s | 510,924,272 B | 969,660,656 B | 62,095,360 B | 173,260,800 B |
+| 2 | 71.54 s | 497,474,712 B | 980,311,360 B | 84,066,304 B | 199,983,104 B |
+
+The old continuous diagnostic reached 316,997,632 B resident
+in the base arena after two reloads. The published result is
+close to the earlier on-demand diagnostics. The active
+document and WebKit heap still grow across reloads. Dirty
+WebKit Malloc rose from 107.6 to 148.0 MiB. The measured
+difference covers all changes between the two production
+receipts.
+
+### Remaining document allocation sites
+
+PID 8032 recorded block growth stacks on a separate published
+launch at 10:25:23 MSK. It used a single audit, verified all
+133 images and seven patch body hashes, and settled at
+388,517,560 B with an 857,166,288 B sampled peak. The audited
+endpoint was at 22.50 s plus the 12-second observation.
+The browser, mapping command, driver and guard exited 0 at
+1,068,138,496 B peak guard RSS. The probe reported zero dropped
+records or residency errors. Of 255 live main-thread blocks,
+159 belonged to the largest document scope and represented
+170,000,384 resident bytes.
+
+Fifteen of the document blocks representing 16,334,848 resident
+bytes opened during device-coordinate style projection. Ten of
+these blocks, representing 11,091,968 resident bytes, opened at
+the same `array.clone` instruction for pending font faces. The
+requests were 8,223 B including allocator overhead. The call
+site and field offset were checked against the published
+Mach-O and sealed C. Selector parsing and retained declarations
+also opened several large groups. A growth stack names the
+request that crossed a block's capacity boundary. Other
+allocations can occupy the same block.
