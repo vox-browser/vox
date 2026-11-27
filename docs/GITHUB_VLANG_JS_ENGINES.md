@@ -669,3 +669,171 @@ host load ranged from 4.72 to 6.19. The live median fell by 0.47% and the
 frozen median increased by 0.15% from the preceding build. Both shifts are
 within their run-to-run ranges. The live median is 95,495,624 bytes above the
 500 MB target and 37.29% below the original 949,586,920-byte live benchmark.
+
+### Network delivery workspace and layout lookup copies
+
+The fresh control reused receipt `20261127-110821-45ba5065`. The network
+candidate used `20261127-112802-7642af50`, sealed `0a93ca48c` with the
+concurrent font descriptor change `c21e50d2d`, and had executable SHA-256
+`edc7d5099bbcd13bf33d2f9272c56668801ae1066e41f02642b2c2f3930cf960`.
+Both used single-unit C with literal `-prod` and the same 500 MB protocol.
+
+| Build and workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 637,307,592 / 595,823,304 / 593,611,464 | 595,823,304 | 1,032,719,744 |
+| Control, frozen | 601,230,048 / 600,099,576 | 600,664,812 | 1,072,770,492 |
+| Candidate, live | 636,390,112 / 629,197,512 / 594,643,680 | 629,197,512 | 1,049,808,304 |
+| Candidate, frozen | 601,361,168 / 599,722,744 | 600,541,956 | 1,075,162,592 |
+
+The complete candidate build's live median rose by 33,374,208 bytes. The
+frozen median was within 123 KiB of the control. All ten launches passed
+their audits, the frozen PNGs matched exactly, and browser and guard exits
+were zero. One-minute host load across the control, candidate and diagnostic
+runs ranged from 5.64 to 8.53. The live runs allow changes to the server's
+responses across launches.
+
+On the candidate executable, two additional frozen pairs used
+`VOX_RETAIN_NETWORK_DELIVERY_BATCHES=1` for the control. The four settled
+values in order were 600,541,968 with the control, 598,526,712 and
+600,673,040 with the change, and 603,163,360 with the control. The medians
+were 601,852,664 and 599,599,876 bytes respectively. A separate live pair
+attempt stopped after a launch produced an empty title and missing repository
+rows. Its browser exited zero and the audit and guard exited one.
+
+The protected frozen diagnostic logged 155 scoped deliveries totaling
+2,539,520 bytes. All took the owned-copy path. Tests separately exercised
+a waiting synchronous reader, pending data after transport stop, an errored
+stream, ordinary default-reader promises and a queued BYOB remainder. The
+focused handover and byte stream suites passed. The broader Fetch suite
+stopped at the same out-of-order cache assertion on the unchanged source and
+on the candidate.
+
+`0ec54a5a5` compares retained layout inputs directly in their memo and reads
+the raw pages of resolved styles without copying the style itself. Sealed
+control C had separate heap copies of the query, each candidate and the
+resolved style. Generated focused C for the change omitted those copies.
+The assertion-enabled preallocation suite passed with protected workspaces.
+Its 128 successful reads consumed 26,624 arena bytes for the proof and
+lookup, and 128 ineligible publication calls consumed zero. The existing
+snapshot suite and byte streams also passed with Boehm.
+
+### Layout lookup production check
+
+Production receipt `20261127-113749-1e1ee0f0` sealed `22558ebdf` and included
+the layout lookup change and idle selector-memo retirement. Its single-unit C
+`-prod` executable SHA-256 was
+`fb8bcdeec4ae155d045bda888d471d4773b2d300533899ed55a36c121adc4225`.
+The previous build attempt `20261127-113446-f5bf7164` stopped because source
+inputs changed before preprocessing.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 623,004,384 / 592,349,848 / 589,761,224 | 592,349,848 | 1,040,043,440 |
+| Frozen | 595,561,160 / 597,035,792 | 596,298,476 | 1,068,756,424 |
+
+The live median fell by 3,473,456 bytes from this round's fresh control and
+the frozen median fell by 4,366,336 bytes. All five audits, replay pixels,
+PID adoptions and exit checks passed. This comparison measures the complete
+build. Its live median remains 92,349,848 bytes above the target.
+
+`c834cd2aa` narrows network scratch admission to batches that would grow an
+existing buffer and batches with a waiting synchronous reader. The enqueue
+path checks the reader again before lending bytes. The focused handover and
+byte-stream tests passed with protected scratch storage. They verify that a
+single large batch can still transfer its original buffer to a queue, and
+exercise owned copies, synchronous borrowing and stop cleanup.
+
+A separate loopback fixture served a 512 KiB ES module in 16 KiB HTTP writes
+with retired network, response, and stream storage protected. On the
+`22558ebdf` production executable JavaScriptCore borrowed 31 batches
+(507,904 bytes), updated the page to `loaded 524288`, and contacted the
+fixture server from the resolved import. The fixture's module SHA-256 was
+`320357dd5900e358606cf2172623ad1df697fa6f9f77de28f39eddd0eafc25e5`.
+The browser and memory guard exited zero. The production worker completed
+the `c834cd2aa` build in `20261127-114502-01807c1c` and superseded it before
+publication, while the prior bundle was leased to a reader and the selector
+ownership follow-up was queued.
+
+Production receipt `20261127-115230-ec6e8de6` sealed `d4a2f33db`, which
+includes `c834cd2aa` and restores document ownership for the selector
+memo. The single-unit C `-prod` executable SHA-256 was
+`b5e984aa962a83dc8d06899e20ffe7fa92ab140dc37375a6276f5d5e9f0697dc`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 594,545,280 / 589,220,552 / 593,398,472 | 593,398,472 | 1,026,477,440 |
+| Frozen | 597,297,840 / 593,890,040 | 595,593,940 | 1,055,706,532 |
+
+All five audits, replay pixels, PID adoptions and exit checks passed. On
+the 18-CPU host, one-minute load ranged from 7.09 to 10.15. Compared with
+the preceding layout build, the live median rose by 1,048,624 bytes and
+the frozen median fell by 704,536 bytes. The live median remains
+93,398,472 bytes above the target.
+
+With protected storage and network delivery logging, the published build
+passed the frozen audit and pixel comparison and logged zero scratch
+deliveries, compared with the earlier diagnostic's 155 owned copies. The
+same published executable still borrowed 31 batches (507,904 bytes) on the
+loopback ES module fixture and executed the import successfully. Both
+browser and guard exits were zero in both diagnostics.
+
+### Arena allocation trace
+
+A private single-unit C `-prod` build of `c834cd2aa` enabled the existing
+memory-phase diagnostics. Its executable SHA-256 was
+`2c3c8beb4377b006d3a490420f681c26700b81985b2e60d71e18510eb77d5548`.
+Two guarded frozen launches kept the existing content and pixel references
+and exited zero. With phase logging alone, the settled physical footprint
+was 591,055,584 bytes and the observed peak was 1,058,295,264 bytes. With
+stylesheet identity logging as well, the corresponding values were
+593,005,256 and 1,054,412,208 bytes. These are diagnostic samples.
+
+The first style and layout phases allocated 57,191 and 57,519 KiB
+respectively in the first launch. Across 29 timed stylesheet conversions,
+65,799 KiB was allocated. The largest single conversion was the 821,460-byte
+Primer brand stylesheet at 13,490 KiB. The 303,446-byte Primer React
+stylesheet first consumed 7,780 KiB and four later copies each consumed
+3,645 KiB in the attribution launch. The cascade index skipped the four
+duplicates, while each copy still converted its own CSSOM rules. The
+allocation trace measures activity in arena owners that may overlap.
+Physical footprint was sampled separately.
+
+A separate frozen launch on `d4a2f33db` requested macOS malloc pressure
+relief on the main queue 12 seconds after startup. The allocator reported
+zero bytes released. The page settled at 599,821,096 bytes and peaked at
+1,073,974,776 bytes. The browser, audit and guard completed successfully
+with the exact reference PNG.
+
+### Temporary stylesheet selector text
+
+`647f5dda4` keeps short serialized selector input in a fixed stack buffer
+and uses a releasable arena for longer or escaped text. The validated graph
+and memo own the strings they retain. Generated C confirms the fixed array
+is on the stack. With assertions enabled, 128 warmed lookups retained less
+than 4 KiB in their caller's arena and returned the original memo entry.
+Selector conversion, list validation and document selector memo tests passed
+with retired selector and conversion arenas protected. Separate tests used
+the copied component path and the Boehm allocator.
+
+Production receipt `20261127-120356-6824cc1d` sealed `102c2f963`, which
+contains `647f5dda4`. Its single-unit C `-prod` executable SHA-256 was
+`83e6a99c6f3a8b92c72b34c2e95d916ae4b7d9eca1f6ab416b8c68d696ce46c1`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 571,099,824 / 589,204,168 / 599,165,616 | 589,204,168 | 1,022,512,512 |
+| Frozen | 599,984,912 / 595,020,488 | 597,502,700 | 1,060,646,344 |
+
+All launches passed the content audits, exact frozen pixel comparison and
+PID adoption. The browser and guard exits were zero. The 18-CPU host's
+one-minute load ranged from 9.33 to 11.11. Compared with the preceding
+published build, the live median fell by 4,194,304 bytes and the frozen
+median rose by 1,908,760 bytes. Both changes are within the run-to-run
+ranges. The fresh baseline for this round was 595,823,304 bytes live.
+Compared with the original 949,586,920-byte live benchmark, the newest live
+median is 37.95% lower and remains 89,204,168 bytes above the target.
+
+A separate frozen check with protected selector input, selector graph,
+stylesheet conversion input and geometry storage matched the same content
+and PNG. It settled at 602,411,784 bytes and peaked at 1,060,050,392 bytes.
+The diagnostic, browser and guard exited zero.
