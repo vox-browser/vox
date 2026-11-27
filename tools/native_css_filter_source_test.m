@@ -167,6 +167,64 @@ static void check_shared_spatial_source(void) {
     fprintf(stderr, "PASS shared spatial input lifetime after Quartz context release\n");
 }
 
+static void check_simple_drop_shadow_graph(void) {
+    const float radii[] = {0, .375, 1.25, 4, 8, 16, 32, 65};
+    unsigned comparisons = 0;
+    for (int large = 0; large < 2; ++large)
+    for (int format = 0; format < 3; ++format)
+    for (int position = 0; position < 4; ++position) @autoreleasepool {
+        const size_t width = large ? 2048 : 255, height = large ? 1760 : 293;
+        CGColorSpaceRef color = CGColorSpaceCreateWithName(format == 2
+            ? kCGColorSpaceDisplayP3 : kCGColorSpaceSRGB);
+        NativeCSSFilterOperation op = {
+            .kind = 1,
+            .first = position & 1 ? 0 : 3.375,
+            .second = position & 2 ? -4.125 : 0,
+            .red = position & 2 ? .47 : 0,
+            .green = position & 2 ? .21 : 0,
+            .blue = position & 2 ? .9 : 0,
+            .alpha = position & 1 ? 1 : .67,
+        };
+        NativeCSSFilterLayer layer = {.operation_count = 1, .operations = &op, .scale = large ? 2 : 1.25};
+        CGContextRef bitmap = format == 1
+            ? native_create_css_filter_surface_context(width, height, color, &layer.source_surface)
+            : CGBitmapContextCreate(NULL, width, height, 8, width * 4 + 16, color,
+                format == 0 ? kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big
+                    : kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+        assert(bitmap);
+        CGColorSpaceRelease(color);
+        const size_t x0 = position & 1 ? 0 : (width - 127) / 2;
+        const size_t y0 = position & 2 ? height - 130 : (height - 130) / 3;
+        uint8_t *bytes = CGBitmapContextGetData(bitmap);
+        const size_t pitch = CGBitmapContextGetBytesPerRow(bitmap);
+        for (size_t y = 0; y < 130; ++y) for (size_t x = 0; x < 127; ++x) {
+            uint8_t *p = bytes + (y0 + y) * pitch + (x0 + x) * 4;
+            uint8_t alpha = (x * 13 + y * 19 + position) % 256;
+            p[0] = (x * 7 + y * 3) % (alpha + 1);
+            p[1] = (x * 11 + y * 5) % (alpha + 1);
+            p[2] = (x * 17 + y * 7) % (alpha + 1);
+            p[3] = alpha;
+        }
+        layer.context = layer.destination = bitmap;
+        CIImage *source = native_css_filter_spatial_bitmap(&layer);
+        CGContextRelease(bitmap);
+        assert(source && CGRectEqualToRect(source.extent, CGRectMake(0, 0, width, height)));
+        for (int i = 0; i < sizeof(radii) / sizeof(radii[0]); ++i) @autoreleasepool {
+            op.third = radii[i];
+            setenv("VOX_USE_LEGACY_CSS_DROP_SHADOW_GRAPH", "1", 1);
+            CGImageRef expected = native_render_css_filter_image(&layer, NULL, source, source.extent, NO);
+            unsetenv("VOX_USE_LEGACY_CSS_DROP_SHADOW_GRAPH");
+            CGImageRef actual = native_render_css_filter_image(&layer, NULL, source, source.extent, NO);
+            assert(expected && actual && [pack_pixels(expected) isEqualToData:pack_pixels(actual)]);
+            CGImageRelease(actual);
+            CGImageRelease(expected);
+            ++comparisons;
+        }
+    }
+    [native_css_filter_ci_context clearCaches];
+    fprintf(stderr, "PASS %u exact isolated drop-shadow graph comparisons\n", comparisons);
+}
+
 static void check_svg_turbulence(void) {
     const size_t width = 317;
     const int32_t height = 257;
@@ -296,6 +354,7 @@ int main(void) { @autoreleasepool {
     check_backdrop_snapshot_ownership();
     check_completed_bitmap_ownership();
     check_shared_spatial_source();
+    check_simple_drop_shadow_graph();
     check_svg_turbulence();
     NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1280, 900)];
     check_spatial_filter_pixels(view);

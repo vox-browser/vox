@@ -3626,26 +3626,33 @@ static CIImage *native_apply_css_blur(CIImage *input, CGFloat radius) {
 #include "native/include/native_css_drop_shadow_darwin.h"
 
 static CIImage *native_apply_css_drop_shadow(CIImage *input,
-	NativeCSSFilterOperation operation, CGFloat scale) {
-	CGFloat alpha_matrix[20] = {
-		0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0,
-		0, 0, 0, 1, 0,
-	};
-	CIImage *shadow = native_css_filter_color_matrix(input, alpha_matrix);
+	NativeCSSFilterOperation operation, CGFloat scale, BOOL simple) {
+	CIImage *shadow = input;
+	if (!simple) {
+		CGFloat alpha_matrix[20] = {
+			0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0,
+			0, 0, 0, 1, 0,
+		};
+		shadow = native_css_filter_color_matrix(input, alpha_matrix);
+	}
+	// The blur filters each channel independently. The tint below uses only
+	// blurred alpha, so the isolated shadow can blur its original input.
 	shadow = native_apply_css_blur(shadow, operation.third * scale);
 	CGFloat color_matrix[20];
 	native_css_drop_shadow_color_matrix(color_matrix, operation.red,
 		operation.green, operation.blue, operation.alpha);
 	shadow = native_css_filter_color_matrix(shadow, color_matrix);
-	CIFilter *offset = [CIFilter filterWithName:@"CIAffineTransform"];
-	[offset setValue:shadow forKey:kCIInputImageKey];
 	CGAffineTransform transform = CGAffineTransformMakeTranslation(
 		operation.first * scale, -operation.second * scale);
-	[offset setValue:[NSValue value:&transform withObjCType:@encode(CGAffineTransform)]
-		forKey:kCIInputTransformKey];
-	shadow = [offset valueForKey:kCIOutputImageKey];
+	if (!simple || transform.tx != 0 || transform.ty != 0) {
+		CIFilter *offset = [CIFilter filterWithName:@"CIAffineTransform"];
+		[offset setValue:shadow forKey:kCIInputImageKey];
+		[offset setValue:[NSValue value:&transform withObjCType:@encode(CGAffineTransform)]
+			forKey:kCIInputTransformKey];
+		shadow = [offset valueForKey:kCIOutputImageKey];
+	}
 	CIFilter *compose = [CIFilter filterWithName:@"CISourceOverCompositing"];
 	[compose setValue:input forKey:kCIInputImageKey];
 	[compose setValue:shadow forKey:kCIInputBackgroundImageKey];
@@ -4269,9 +4276,16 @@ static CIImage *native_apply_css_filter_operations(NativeCSSFilterLayer const *l
 		case 0:
 			output = native_apply_css_blur(output, operation.first * layer->scale);
 			break;
-		case 1:
-			output = native_apply_css_drop_shadow(output, operation, layer->scale);
+		case 1: {
+			BOOL isolated = layer->operation_count == 1 && !layer->graph_node_count
+				&& !layer->backdrop_clip;
+			BOOL simple = isolated && !getenv("VOX_USE_LEGACY_CSS_DROP_SHADOW_GRAPH");
+			if (isolated && getenv("VOX_CSS_DROP_SHADOW_GRAPH_DIAGNOSTICS"))
+				fprintf(stderr, "VOX_CSS_DROP_SHADOW_GRAPH simple=%d offset=%g,%g radius=%g\n",
+					simple, operation.first, operation.second, operation.third);
+			output = native_apply_css_drop_shadow(output, operation, layer->scale, simple);
 			break;
+		}
 		case 2:
 			output = native_apply_css_color_filter(output, (int)operation.second,
 				operation.first);
