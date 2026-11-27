@@ -4462,3 +4462,153 @@ checkout changed before C preprocessing. The final RegExp global-match
 change and Metal allocation-failure fix passed their focused checks.
 Their browser-wide impact remains pending a published build containing
 them.
+
+## Compact syntax and allocation-free RegExp case matching
+
+The 20% launch-peak target uses the same frozen listing, original author
+scripts, fixed clock, viewport, timestamp readiness selector and zero added
+settle time described above. Both browsers used fresh private profiles
+and HTTP caches and retained OS caches. Each attempt used the unchanged
+per-browser pixel reference and audited the 25 ordered posts and five
+original script responses. The observed process-tree peak spans fresh
+launch to the last complete sample before document PNG capture. Vox
+ended at the first observed complete native PNG and Brave at the complete
+CDP response. The gate is `5 × max(Vox) ≤ 4 × min(Brave)`.
+
+The first cohort used the published single-unit `-prod` C build
+`20261127-065807-25ee3712`, sealed at `dab3d70de`. Its executable SHA-256
+was `9cec6cd261b153b13a3562c76330d3b0e2e4febcb5411f7beda49cd5bb82f8a9`.
+It included the previously pending RegExp syntax ownership, global match,
+and Metal allocation-failure changes. The document audits recorded active
+LibJS execution and no JavaScriptCore context. All 14 browser roots were
+adopted by the 12 GiB guard, whose sampled RSS reached 791,674,880 B.
+All browser, controller and guard exits were zero. The 18-core host had
+one-minute load of 7.01–10.42 from 07:15:35 to 07:16:10 UTC+03. Vox
+missed no final samples. Brave missed 1, 2, 2, 1, 3, 4 and 1 per pair.
+
+| Pair | Vox peak (B) | Brave peak (B) | Vox instructions | Brave instructions | Vox elapsed (ms) | Brave elapsed (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 594,823,784 | 707,583,752 | 5,534,035,647 | 11,957,752,266 | 1578.642 | 1857.600 |
+| 2 | 598,116,992 | 722,657,368 | 5,640,281,181 | 11,948,097,953 | 1581.556 | 1904.513 |
+| 3 | 594,496,104 | 723,574,608 | 5,519,880,849 | 12,082,820,309 | 1571.342 | 1755.832 |
+| 4 | 594,037,352 | 703,192,552 | 5,544,833,771 | 11,826,655,302 | 1572.169 | 1803.625 |
+| 5 | 593,971,864 | 710,794,992 | 5,533,261,986 | 11,822,686,548 | 1527.697 | 1710.602 |
+| 6 | 594,709,072 | 717,037,488 | 5,576,352,155 | 11,842,244,735 | 1482.912 | 1667.122 |
+| 7 | 594,020,968 | 699,490,032 | 5,529,148,913 | 11,800,005,120 | 1542.865 | 1738.390 |
+
+The cohort reached 567.0 MiB median peak for Vox and 677.9 MiB for Brave,
+a 16.36% gap. The highest Vox peak was 598,116,992 B (570.4 MiB).
+The lowest Brave peak was 699,490,032 B (667.1 MiB), yielding a 14.49%
+gap under the conservative comparison. Median capture times were
+1571.342 and 1755.832 ms, respectively.
+
+`cb94458c4` stores the auxiliary expression value and statement payload
+in typed unions selected by the existing syntax tags. The standalone
+parser retained 88,857,387 B across the five scripts, down from
+106,896,744 B. In four alternating fresh-process pairs using single-unit
+`-prod` C and preallocation, the control peak was 157,041,192 B in every
+trial. Candidate peaks in pair order were 139,018,768, 139,002,384,
+139,018,768 and 139,002,384 B. All eight processes and the 3 GiB guard
+exited zero. The 100 upstream AST fixtures matched, and AST lifetime
+tests passed with the default allocator and production preallocation,
+including when the released parser scope workspace was protected.
+
+An injected launch trace associated allocations with Unicode case
+mapping during RegExp character-class matching and with string keys
+during property descriptor conversion. Its PNG and document audit were
+exact. `e53089013` reads single-code-point mappings and case closures
+directly from the Unicode tables. The matching, character-class and
+engine corpora passed. A focused preallocation check recorded zero
+allocations in repeated case-insensitive range matching.
+`2eeb16728` reuses the immutable descriptor field keys. Its focused
+descriptor round trip passed with both allocators. The 3 GiB guard
+stopped the larger Object and Reflect test invocations before they
+reported results.
+
+### Production candidate with compact syntax and case matching
+
+The published single-unit `-prod` C build `20261127-073305-ffe55efe`
+was sealed at `7ba7a03da`, including concurrent changes identified by
+the build receipt. Its executable SHA-256 was
+`5c07bbc5d640119e9f45e852d6fd5fe41b986a772acac2f97bda661dc13e94be`.
+It passed managed headless smoke. The 12 GiB guard adopted all 14 roots
+and sampled 798,932,992 B peak RSS. The 18-core host had one-minute load
+of 7.47–8.29 from 07:38:47 to 07:39:21 UTC+03. All exits were zero.
+Vox missed no final process samples. Brave missed 2, 2, 3, 2, 1, 1 and
+1 by pair. The first Brave visit took 4161.643 ms and passed all audits.
+It remains in the cohort.
+
+| Pair | Vox peak (B) | Brave peak (B) | Vox instructions | Brave instructions | Vox elapsed (ms) | Brave elapsed (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 564,841,016 | 703,848,128 | 5,488,589,195 | 12,236,502,303 | 1619.005 | 4161.643 |
+| 2 | 562,334,240 | 721,297,016 | 5,442,256,457 | 11,824,799,171 | 1452.493 | 1652.228 |
+| 3 | 561,138,232 | 704,257,776 | 5,444,472,839 | 11,801,308,657 | 1463.278 | 1637.348 |
+| 4 | 562,186,760 | 703,766,136 | 5,492,542,831 | 11,722,644,639 | 1419.068 | 1552.664 |
+| 5 | 564,578,848 | 705,453,952 | 5,491,861,486 | 11,942,738,915 | 1421.538 | 1600.238 |
+| 6 | 562,367,008 | 703,684,432 | 5,448,963,405 | 11,808,661,717 | 1421.945 | 1579.550 |
+| 7 | 563,087,904 | 718,577,776 | 5,504,845,410 | 11,942,177,065 | 1406.071 | 1720.838 |
+
+Median peak fell to 536.3 MiB for Vox versus 671.6 MiB for Brave, a
+20.15% difference. The highest Vox peak of 564,841,016 B (538.7 MiB)
+was 19.73% lower than the lowest Brave peak of 703,684,432 B
+(671.1 MiB). The conservative threshold required another 1,893,471 B
+of peak reduction. Median elapsed times were 1421.945 and 1637.348 ms.
+
+### Shared identifier name records
+
+`5e2cebe81` gives each interned identifier name a stable, immutable
+header shared across occurrences. Each AST identifier keeps its own
+source range and binding analysis. Repeated unquoted object keys also
+reuse that header. The five-script parser retained 79,605,810 B,
+8.82 MiB less than the compact syntax build. The four alternating
+pairs measured compact syntax peaks of 139,018,768, 139,018,768,
+139,018,768 and 139,002,384 B, and shared-name peaks of 129,876,496,
+129,892,880, 129,892,880 and 129,876,496 B. All eight runs and the
+3 GiB guard exited zero. All 100 AST fixtures matched. Focused tests
+covered lifetime after scope retirement, growth of the name table,
+Unicode source and scope metadata, conditional expression parsing,
+and arguments binding.
+
+### Verified 20 percent lower peak memory
+
+Published single-unit `-prod` C build `20261127-074224-a655e15c` was
+sealed at `5e2cebe81` and passed managed headless smoke. Its executable
+SHA-256 was
+`998837f39507efdb8c06cfb4397210b8f6462891e5eb945d3375f706632a562c`.
+The receipt pins the native dependencies and records concurrent edits.
+The bundled adblock worker hash was
+`9a52066dc188c539e4ad62fd1eb64167bac82cd24bb58b514d9bfd4597f30799`.
+The Brave executable, framework, original responses and pixel
+references retained the hashes recorded above.
+
+| Pair | Vox peak (B) | Brave peak (B) | Vox instructions | Brave instructions | Vox elapsed (ms) | Brave elapsed (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 554,863,208 | 702,144,072 | 5,475,211,281 | 11,769,668,672 | 1442.811 | 1726.940 |
+| 2 | 558,156,344 | 711,352,096 | 5,560,085,979 | 11,757,022,476 | 1455.042 | 1638.490 |
+| 3 | 553,257,552 | 716,725,976 | 5,454,452,014 | 11,764,908,300 | 1455.575 | 1687.700 |
+| 4 | 554,420,840 | 703,569,648 | 5,499,454,947 | 11,692,178,804 | 1433.969 | 1534.708 |
+| 5 | 553,011,720 | 713,301,672 | 5,434,172,964 | 11,796,932,282 | 1428.090 | 1584.652 |
+| 6 | 553,683,488 | 712,154,672 | 5,494,814,539 | 11,712,673,260 | 1427.174 | 1558.535 |
+| 7 | 554,158,648 | 713,825,936 | 5,493,829,129 | 11,863,051,088 | 1425.955 | 1566.016 |
+
+Vox used **528.5 MiB** median peak compared with **679.2 MiB** for
+Brave, a **22.19%** reduction. The highest Vox sample of
+558,156,344 B (532.3 MiB) was **20.51%** lower than the lowest Brave
+sample of 702,144,072 B (669.6 MiB), meeting the conservative gate.
+Median elapsed times were 1433.969 and 1584.652 ms. Median observed
+instructions were 5,493,829,129 and 11,764,908,300, respectively.
+The highest Vox instruction count was 47.55% of the lowest Brave count.
+
+The fourteen captures passed the identity, pixel and script audits.
+All browser, controller and guard exits were zero. The guard adopted
+all 14 browser roots and sampled 784,908,288 B peak RSS. The 18-core
+host had one-minute load of 5.58–7.44 from 07:48:17 to 07:48:47 UTC+03.
+Vox missed no final process samples. Brave missed 2, 1, 1, 1, 1, 1 and
+1 by pair. The archived listing result is a comparison of observed
+process-tree footprints under the pinned conditions. It retains the
+sampling limitations recorded above.
+
+During development, four managed attempts before the first new
+published candidate rejected changing repository inputs before C
+preprocessing. The subsequent two published candidates passed the
+frozen-input checks and managed startup smoke.
