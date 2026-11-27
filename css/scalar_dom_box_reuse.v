@@ -32,7 +32,7 @@ fn scalar_dom_quantized_number(raw f64) ?u32 {
 	return u32(quantized + 1024)
 }
 
-fn scalar_dom_box_key(value &StyleValue) ?u64 {
+fn scalar_dom_box_key(value StyleValue) ?u64 {
 	match value {
 		KeywordStyleValue { return (u64(1) << 32) | u64(value.keyword_) }
 		LengthStyleValue {
@@ -53,7 +53,7 @@ fn scalar_dom_box_key(value &StyleValue) ?u64 {
 	}
 }
 
-fn reusable_scalar_dom_box(value &StyleValue) ?&ScalarDOMBox {
+fn reusable_scalar_dom_box(value StyleValue) ?&ScalarDOMBox {
 	if disable_scalar_dom_box_reuse || scalar_dom_box_mutex_ == unsafe { nil } { return none }
 	key := scalar_dom_box_key(value) or { return none }
 	mut mixed := u32(key)
@@ -83,7 +83,7 @@ fn reusable_scalar_dom_box(value &StyleValue) ?&ScalarDOMBox {
 	if !platform.arena_thread_is_current() { platform.retain_thread_allocations() }
 	// Reconstruct the supported scalar in this owner; its producer may be in
 	// scratch. The private bridge is never returned for a caller to mutate.
-	owned := export_property_value(*value)
+	owned := export_property_value(value)
 	entry := &ScalarDOMBox{key: key, value: dom_style_value_from_value_logic_uncached(owned)}
 	stdatomic.store_u64(slot, u64(voidptr(entry)))
 	return entry

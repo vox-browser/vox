@@ -15882,7 +15882,7 @@ fn set_style_sheet_on_dom_style_value(value &dom.StyleValue, style_sheet ?&CSSSt
 }
 
 fn dom_style_value_from_value_logic(value StyleValue) &dom.StyleValue {
-	if entry := reusable_scalar_dom_box(&value) {
+	if entry := reusable_scalar_dom_box(value) {
 		return &dom.StyleValue{css_text: entry.value.css_text, css_value_handle: entry.value.css_value_handle}
 	}
 	return dom_style_value_from_value_logic_uncached(value)
@@ -15929,7 +15929,8 @@ fn serialize_dom_integer_length(value LengthStyleValue) ?string {
 		start--
 		buffer[start] = `-`
 	}
-	return unsafe { tos(&buffer[start], buffer.len - start).clone() }
+	// Passing the array as a buffer keeps its address local to this call.
+	return unsafe { tos(&u8(buffer) + start, buffer.len - start).clone() }
 }
 
 fn serialize_dom_style_value(value StyleValue) string {
