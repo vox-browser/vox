@@ -535,7 +535,7 @@ The automatic production attempts recorded source changes before sealing in
 `20261127-102206-bca53c9d` and exhausted disk space in
 `20261127-102450-9975dfb1`, `20261127-102726-a0ed9fa2`,
 `20261127-103002-ecf757ce`, and `20261127-103256-c4232777`.
-The two later optimizations still need a published-build comparison.
+The next cohort measured both changes in a successfully published build.
 
 JavaScriptCore tuning diagnostics used the published `38475003…` binary.
 Every frozen PNG and selection audit matched. Each row is one fresh process.
@@ -554,3 +554,118 @@ ignored. The production cohort uses the JavaScriptCore settings Vox applies at s
 | Warmup and soon thresholds set to 5000, optimizing tiers disabled, frozen | 620,170,000 | 1,082,854,880 |
 | Eager code retirement and bytecode cache disabled, frozen | 626,150,184 | 1,093,078,520 |
 | 32 MiB executable reservation, frozen | 625,249,016 | 1,092,308,400 |
+
+### Stylesheet identity, deferred declarations and retained layout
+
+These launches use the same 500 MB protocol. Each cohort alternated live and
+frozen launches in fresh processes. Browser and guard exits were zero, the
+guard adopted every browser PID, and the frozen document captures and content
+audits matched exactly. Live responses and load varied across runs. The
+18-CPU host retained OS caches and its one-minute load ranged from 5.65 to
+8.99 across the three default cohorts.
+
+| Build | Production receipt | Executable SHA-256 |
+|---|---|---|
+| Fresh control | `20261127-101536-fef78e18` | `384750030fdcd11ed4204c9cf7e694d712053ef45fd31b1846f055ae55b040fe` |
+| IndexedDB, stylesheet identity and font projection | `20261127-104124-e7e88687` | `363d4d8196a28ad5d48a05864d869493db2c5c743521840e7365b03b0380fc01` |
+| Deferred declaration and layout snapshot sizing | `20261127-104819-c03a9668` | `422698dea71a043a75ed155f5fffe3ecad0f9434a26747da7dc8fcb6a8886f5f` |
+
+All three used single-unit C with literal `-prod`. The first candidate sealed
+`227753cab`, including `6b344f1f1`, `48ed01c79` and the concurrent font
+projection change `210bdd0cd`. The later candidate sealed `1c6be7cf6` with
+the layout change subsequently committed as `abc2c8376`. The comparisons
+measure the complete builds.
+
+| Build and workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 646,515,424 / 610,716,384 / 607,619,808 | 610,716,384 | 1,047,399,856 |
+| Control, frozen | 624,413,432 / 627,133,176 | 625,773,304 | 1,095,544,264 |
+| IndexedDB, stylesheet and font, live | 605,866,696 / 607,308,488 / 595,675,848 | 605,866,696 | 1,037,749,656 |
+| IndexedDB, stylesheet and font, frozen | 609,438,384 / 611,552,016 | 610,495,200 | 1,075,998,164 |
+| Deferred declarations and layout, live | 607,783,648 / 608,996,064 / 600,804,040 | 607,783,648 | 1,027,083,696 |
+| Deferred declarations and layout, frozen | 603,376,352 / 608,733,944 | 606,055,148 | 1,069,411,772 |
+
+The first candidate reduced the fresh control's settled median by 0.79% live
+and 2.44% frozen. A separate run confirmed that the first candidate skipped
+indexing four of the five identical Primer sheets, including a load after
+syntax cache eviction. The later candidate's live median rose by 0.32% and
+its frozen median fell by 0.73% from the first candidate. The live median
+remains 107,783,648 bytes above the target on that build.
+
+`1c6be7cf6` materializes lazy CSS values directly in the rule's existing
+declaration. The focused deferred-declaration tests passed with retired input
+storage protected. `abc2c8376` allocates retained geometry snapshots only for
+styled descendants and publishes an exact-size block input vector. The
+standalone layout test compile exceeded the 12 GiB guard. The sealed browser
+passed a frozen replay with protected document geometry and declaration input,
+showed that incremental layout ran, and matched the reference pixels exactly.
+
+The first candidate with JIT disabled and reduced JavaScriptCore heap growth
+settled at 570,018,360 bytes live and 547,555,968 frozen. A separate heap
+diagnostic on the later candidate kept JIT enabled, reduced heap growth,
+disabled concurrent GC, increased timer collection time and enabled synchronous
+sweeping. It settled at 588,548,784 bytes live and 606,571,208 frozen. The local
+framework ignored the supplied weak-block pool option. Each value represents
+one diagnostic run. The default cohorts use the production engine settings.
+[WebKit JavaScriptCore options](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/OptionsList.h)
+
+### Typed declaration metadata and Fetch response buffers
+
+Production receipt `20261127-110155-cae00696` sealed `5c3dc8646` in
+single-unit C with literal `-prod`. Its executable SHA-256 was
+`7fcab0b759da91658230cb56fe71ca21ec6af9929e7e32eaaa682e318951840d`.
+The attempted intervening build `20261127-105817-ffb8b67a` stopped when
+repository inputs changed before sealing.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 619,809,432 / 594,234,104 / 598,280,880 | 598,280,880 | 1,032,342,984 |
+| Frozen | 599,296,760 / 596,364,048 | 597,830,404 | 1,066,102,228 |
+
+The three live and two frozen launches passed their document checks, with
+exact replay pixels, successful PID adoption and zero browser and guard exits.
+One-minute host load ranged from 6.69 to 7.82. Compared with the preceding
+build, settled medians fell by 1.56% live and 1.36% frozen. The live cohort
+remains 98,280,880 bytes above the absolute target. The live range overlaps
+earlier builds. The build also includes concurrent font descriptor work
+`ddda32200`, so the comparison covers the complete set of changes.
+
+`79ab9ee32` creates typed declaration metadata on the first typed read and
+shares immutable metadata for empty declarations. The logical-context,
+style-computer and pseudo-content tests passed with protected parser and
+cascade workspaces. `5c3dc8646` gives large Fetch reads a releasable growth
+buffer. The focused tests checked exact payload capacity and retirement on
+completion, stream error and a transport stop without a terminal stream event.
+The published browser also passed the frozen replay with protected Fetch,
+CSS parsing and geometry workspaces. Its diagnostic reported reusing the
+cached declaration grammar.
+
+In a separate sampled frozen launch, `vmmap` at 18.03 seconds reported
+416.2 MiB of dirty untagged regions, 115.9 MiB of dirty WebKit Malloc and
+2.8 MiB of dirty generated JIT code. The browser, mapping command and guard
+exited zero. These region totals have different accounting from the
+process-tree physical-footprint samples.
+
+### Deferred value lookup workspace
+
+`4f6cbd3b6` keeps the temporary typed-value slots in the declaration parsing
+workspace. CSSOM still owns the published wrappers. The assertion-enabled
+deferred-declaration and literal-reuse suites passed with protected parsing
+and lookup workspaces. The literal-reuse case verifies a cache insertion,
+retires the lookup storage and then accesses and mutates the published CSSOM.
+
+The published receipt `20261127-110821-45ba5065` used single-unit C with
+literal `-prod`. Its sealed revision is `5c3dc8646`, and the generated C
+contains the lookup change later committed as `4f6cbd3b6`. The executable
+SHA-256 was `210fa22c8748203c143be3fe8da4c489d1d7ed7ca471abad8aa396c3bdd9e136`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 630,672,072 / 595,495,624 / 578,882,272 | 595,495,624 | 1,025,412,456 |
+| Frozen | 601,295,632 / 596,167,416 | 598,731,524 | 1,072,156,104 |
+
+All document, replay pixel, PID adoption and exit checks passed. One-minute
+host load ranged from 4.72 to 6.19. The live median fell by 0.47% and the
+frozen median increased by 0.15% from the preceding build. Both shifts are
+within their run-to-run ranges. The live median is 95,495,624 bytes above the
+500 MB target and 37.29% below the original 949,586,920-byte live benchmark.
