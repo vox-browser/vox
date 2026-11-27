@@ -307,3 +307,100 @@ storage poisoned on release, and focused referrer and adblock tests.
 Host contention varied across cohorts. The benchmark measures the browser
 and its observed descendants, including compiler children on this fixture;
 the status badge has a narrower helper count.
+
+### CSS and Fetch storage follow-up
+
+The previous report measured 660,589,328 bytes settled for live GitHub
+and 661,564,176 bytes for the frozen replay. An additional 10% requires
+at most 594,530,395 and 595,407,758 bytes, respectively. This follow-up
+uses the same 15–18 s pre-capture endpoint, 50 ms process-tree physical
+footprint sampling, 1024×768 document viewport, 2× backing scale, empty
+profiles and HTTP caches, and default JavaScriptCore runtime. Browser,
+filter helper, linked libraries and replay inputs were hashed within
+each cohort. The host kept its OS caches.
+
+| Build | Production receipt | Executable SHA-256 |
+|---|---|---|
+| Current control | `20261127-065807-25ee3712` | `9cec6cd261b153b13a3562c76330d3b0e2e4febcb5411f7beda49cd5bb82f8a9` |
+| CSS and Fetch candidate | `20261127-073305-ffe55efe` | `5c07bbc5d640119e9f45e852d6fd5fe41b986a772acac2f97bda661dc13e94be` |
+| Concurrent leaf-raster follow-up | `20261127-074224-a655e15c` | `998837f39507efdb8c06cfb4397210b8f6462891e5eb945d3375f706632a562c` |
+| Buffered Fetch follow-up | `20261127-075429-cc43310c` | `bae3ff6e951c3c8667c3c0e90652fe2246dbd3d161edaddd0dd099eb5c4377f3` |
+
+| Workload | Build | Settled footprint samples (bytes) | Median settled footprint (bytes) | Median observed peak (bytes) |
+|---|---|---|---:|---:|
+| Live | Current control | 648,415,968 / 648,448,712 / 645,270,216 | 648,415,968 | 1,054,690,736 |
+| Live | CSS and Fetch candidate | 640,010,976 / 617,269,960 / 612,780,720 | 617,269,960 | 1,065,455,000 |
+| Live | Leaf-raster follow-up | 629,918,456 / 609,258,232 / 623,938,176 | 623,938,176 | 1,067,732,400 |
+| Live | Buffered Fetch follow-up | 644,188,944 / 613,731,016 / 609,389,280 | 613,731,016 | 1,048,792,496 |
+| Frozen | Current control | 657,591,056 / 663,849,744 | 660,720,400 | 1,107,537,412 |
+| Frozen | CSS and Fetch candidate | 641,649,400 / 643,533,584 | 642,591,492 | 1,113,132,464 |
+| Frozen | Leaf-raster follow-up | 648,137,512 / 645,172,032 | 646,654,772 | 1,117,957,624 |
+| Frozen | Buffered Fetch follow-up | 642,796,256 / 644,713,256 | 643,754,756 | 1,120,939,476 |
+
+The candidate reduced settled memory by 6.56% live and 2.87% frozen
+from the previous report, leaving 22,739,565 and 47,183,734 bytes to
+the strict targets. Against the current control, settled memory fell
+4.80% live and 2.74% frozen, while observed median peaks rose 1.02%
+and 0.51%. The complete-build comparison includes intervening responsive
+image and LibJS changes. All browser runs and guards exited zero.
+The frozen PNG and all audited selections matched exactly. Live
+responses changed across the measured launches. The leaf-raster follow-up
+includes concurrent commits `026a325e0` and `5e2cebe81`. Its live and
+frozen medians both rose relative to the CSS and Fetch candidate. Its
+frozen pixels and audits remained exact.
+
+`e043de8d8` retires the CSS value lookup maps at the end of a style pass
+and preserves parsed values. `aed1b3c06` drops cached raw stylesheet
+syntax at the existing native idle boundary. A separate diagnostic
+observed 9,961,472 bytes of rule-cache arena capacity retired across
+two entries. `dd0eec0bb` gives large ReadableStream accumulations
+releasable storage. `65e219cc1` retires the verified disk-cache inputs
+after a response has published its own headers and bytes. `7ba7a03da`
+lets Fetch copy from the stream buffer during the success callback and
+retire its UTF-8 decoding storage once the engine owns the string.
+
+The CSS lookup, stylesheet ownership, stream settlement, disk-cache
+and UTF-8 checks passed. Tests protected retired arenas where applicable.
+The full standalone Fetch binding test hit the 12 GiB build guard.
+A packaged loopback test consumed streamed UTF-8, JSON, Blob,
+ArrayBuffer and Uint8Array bodies with the temporary storage poisoned
+and verified the results with a success request from the browser.
+Sequential reads and concurrent reads from both distinct and identical
+URLs passed. The initial DOM marker check stalled. The working fixtures
+used active document capture and an HTTP completion marker.
+The production smoke check passed.
+
+A separate frozen run traced the 303,446-byte repeated Primer React
+stylesheet and recorded 474.7 MiB of dirty untagged memory and 113.5 MiB
+of dirty WebKit allocations. Changing the repeated-input cache policy
+failed to improve the diagnostic frozen runs. A JavaScriptCore collection
+hint and a native allocator pressure-relief call showed no repeatable
+reduction. A timed shaping-cache release diagnostic produced 637,029,112
+and 639,355,640 bytes settled with unchanged pixels on the candidate.
+The diagnostic cohorts use injected code or altered cache settings.
+
+A separate allocator trace on the CSS and Fetch build verified the block
+allocation symbol range and 80-byte record. It recorded 198,973 opens and
+198,470 releases with no dropped entries or failed residency queries.
+The 503 live main-thread blocks held 469,811,200 bytes resident.
+The largest scope held 331,251,712 bytes. These are
+allocator regions. A stack identifies the allocation that opened a
+block and other allocations can share its space.
+
+`e3f84b6d8` borrows the original buffered response bytes during cache
+publication. The cache owns its copy, and unenrolled responses skip
+finalization. The focused preallocation tests verified cancellation,
+out-of-order producers that lost their cache entry, and independent
+cache bytes after mutating the original response. The first bundle
+containing this commit passed smoke and was superseded under the
+shared bundle lease. The published follow-up sealed source revision
+`38a9b4b5e` and passed smoke.
+
+The published follow-up reduced the prior live settled footprint by
+7.09% and the frozen footprint by 2.69%. It remained 19,200,621 bytes
+above the live target and 48,346,998 bytes above the frozen target.
+Relative to the fresh control, settled memory fell 5.35% live and
+2.57% frozen. Live peak fell 0.56% from the fresh control and frozen
+peak rose 1.21%. All five fresh launches passed the document audit,
+the frozen replay matched the pinned PNG and selections exactly, and
+the browser exits, memory guard and PID adoption all passed.
