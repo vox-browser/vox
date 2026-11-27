@@ -14,7 +14,6 @@ import libjs
 import url as liburl
 import highresolutiontime
 import http
-import os
 import securecontexts
 import referrercore
 import sri
@@ -494,8 +493,6 @@ pub fn NetworkResponseData.from_file_backed_bytes(bytes []u8) NetworkResponseDat
 }
 
 const maximum_pending_bytes = 5 * 1024 * 1024
-const keep_network_no_op_pull = os.getenv('VOX_KEEP_NETWORK_NO_OP_PULL') == '1'
-const network_body_pull_diagnostics = os.getenv('VOX_NETWORK_BODY_PULL_DIAGNOSTICS') == '1'
 
 @[heap]
 pub struct FetchedDataReceiver {
@@ -527,17 +524,7 @@ pub fn FetchedDataReceiver.create(params &FetchParams, stream &streams.ReadableS
 	mut controller := mutable_stream.byte_controller() or {
 		panic('FetchedDataReceiver requires a readable byte stream')
 	}
-	// The transport pushes bytes through the receiver's networking task.
-	// Reader demand has no work to do here. Leave it pending until that task
-	// delivers, closes, or errors the stream.
-	if keep_network_no_op_pull {
-		controller.set_pull_algorithm(fn () ! {})
-	} else {
-		controller.set_pull_algorithm(none)
-	}
-	if network_body_pull_diagnostics {
-		eprintln('VOX_NETWORK_BODY_PULL native_push=${!keep_network_no_op_pull}')
-	}
+	controller.set_pull_algorithm(fn () ! {})
 	controller.set_cancel_algorithm(fn [mut receiver] (reason streams.Value) ! {
 		receiver.retire_cache_storage()
 		if current_params := receiver.fetch_params_ {
