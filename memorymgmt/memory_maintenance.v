@@ -120,6 +120,10 @@ fn (mut app BrowserApp) release_unused_memory_if_idle(now_ns i64) {
 				css.release_unused_stylesheet_syntax()
 				platform.release_unused_text_shaping()
 				adblock.release_unused_engine()
+			} else if app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
+				// Converted sheets own the inputs used by later script and style
+				// work. Release the separate cache once loading has gone idle.
+				css.release_unused_stylesheet_rule_syntax()
 			}
 			platform.release_unused_browser_memory()
 		}

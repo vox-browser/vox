@@ -305,7 +305,7 @@ fn (mut cache StylesheetRuleCache) release_unused() {
 	}
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
-	if stylesheet_rule_cache_diagnostics && cache.retained_bytes > 0 {
+	if stylesheet_rule_cache_diagnostics && cache.entries.len > 0 {
 		eprintln('Vox stylesheet rules: released cache leases for ${cache.retained_bytes} bytes across ${cache.entries.len} entries')
 	}
 	for entry in cache.entries { entry.release() }
