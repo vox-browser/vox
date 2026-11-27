@@ -3043,14 +3043,17 @@ fn (b &BlockBox) compatibility_paint_plan() ([]PaintOrderEntry, []CompatibilityP
 // StackingContext::hit_test() follows the same phases in reverse but, unlike
 // paint(), opacity:0 remains hit-testable. Non-invertible contexts are omitted
 // from both plans.
-fn (b &BlockBox) compatibility_hit_test_steps(entry_count int) []CompatibilityPaintStep {
+fn (b &BlockBox) compatibility_hit_test_steps(entry_count int, storage []CompatibilityPaintStep) []CompatibilityPaintStep {
 	// Bound the temporary collector once, then retain only the emitted slots.
 	// The same workspace owns stacking-context membership and sorting buffers.
 	scratch := platform.begin_thread_scratch('compatibility hit test plan')
 	mut steps := []CompatibilityPaintStep{cap: entry_count * compatibility_paint_phase_count}
 	b.collect_compatibility_stacking_context_paint_steps(mut steps, true)
 	scratch.leave()
-	mut retained := []CompatibilityPaintStep{cap: steps.len}
+	mut retained := unsafe { storage }
+	if retained.cap < steps.len {
+		retained = []CompatibilityPaintStep{cap: steps.len}
+	}
 	for step in steps { retained << step }
 	scratch.finish()
 	return retained

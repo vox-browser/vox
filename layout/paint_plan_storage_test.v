@@ -15,7 +15,7 @@ fn test_paint_plan_retires_builder_storage_and_keeps_box_identity() {
 	mut arena := platform.new_arena('retained paint plans')
 	entry := arena.enter()
 	entries, steps := box.compatibility_paint_plan()
-	hit_steps := box.compatibility_hit_test_steps(entries.len)
+	hit_steps := box.compatibility_hit_test_steps(entries.len, [])
 	arena.leave(entry)
 	assert entries.len == 257
 	assert steps.len < hit_steps.len

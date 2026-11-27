@@ -589,7 +589,6 @@ mut:
 	paint_order         []PaintOrderEntry
 	paint_steps         []CompatibilityPaintStep
 	hit_test_steps      []CompatibilityPaintStep
-	hit_test_order      []&BlockBox
 	// Conservative per-step and per-block bounds for exact hit queries.
 	hit_test_culling HitTestCullingCache
 	// Rare boxes that per-frame passes act on (viewport_entry_candidates.v).
@@ -694,6 +693,7 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 		equal_text_cache: if build_paint_tree { take_document_equal_text_cache(document) } else { unsafe { nil } }
 		resize_handle_states: resize_handle_states
 		record_scratch: take_document_recording_scratch(document)
+		hit_test_steps: take_document_hit_test_plan_storage(document)
 		paint_phase_commands: take_document_phase_command_storage(document)
 		paintable_bindings: take_document_paintable_bindings(document)
 		scene_pool: if previous_result != unsafe { nil } { previous_result.scene_pool } else { unsafe { &DisplayListScenePool(nil) } }

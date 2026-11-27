@@ -13,6 +13,8 @@ import strings
 
 // Same-binary control for the former scene-local step selection allocation.
 const filter_viewport_paint_steps = os.getenv('VOX_FILTER_VIEWPORT_PAINT_STEPS') != ''
+const rebuild_hit_test_plan_buffers = os.getenv('VOX_REBUILD_HIT_TEST_PLAN_BUFFERS') != ''
+const hit_test_plan_buffer_diagnostics = os.getenv('VOX_HIT_TEST_PLAN_BUFFER_DIAGNOSTICS') != ''
 
 // The concrete painting state owned by a committed DocumentLayoutResult is
 // exposed to DOM through ViewportPaintable callbacks. This mirrors the
@@ -3525,12 +3527,15 @@ fn viewport_build_hit_test_display_list(target voidptr) {
 		viewport_build_stacking_context_tree(target)
 		return
 	}
-	result.hit_test_steps = result.paint_tree.compatibility_hit_test_steps(result.paint_order.len)
-	result.hit_test_order = []&BlockBox{cap: result.paint_order.len}
-	result.chrome_widget_boxes.clear()
-	for entry in result.paint_order {
-		result.hit_test_order << entry.box
+	if rebuild_hit_test_plan_buffers { result.hit_test_steps = []CompatibilityPaintStep{} }
+	previous_storage := result.hit_test_steps.data
+	result.hit_test_steps = result.paint_tree.compatibility_hit_test_steps(result.paint_order.len,
+		result.hit_test_steps)
+	if hit_test_plan_buffer_diagnostics {
+		reused := result.hit_test_steps.len > 0 && result.hit_test_steps.data == previous_storage
+		eprintln('VOX_HIT_TEST_PLAN reused=${reused} slots=${result.hit_test_steps.len} capacity=${result.hit_test_steps.cap}')
 	}
+	result.chrome_widget_boxes.clear()
 	for step in result.hit_test_steps {
 		if step.box.overlay != none && step.box.node_id != 0 {
 			result.chrome_widget_boxes[u64(step.box.node_id)] = voidptr(step.box)
@@ -3541,10 +3546,21 @@ fn viewport_build_hit_test_display_list(target voidptr) {
 
 fn viewport_invalidate_hit_test_display_list(target voidptr) {
 	mut result := viewport_layout_result(target)
+	// Discard borrowed box pointers before the renderer snapshot is retired.
+	if result.hit_test_steps.len > 0 {
+		unsafe { vmemset(result.hit_test_steps.data, 0, result.hit_test_steps.len * int(sizeof(CompatibilityPaintStep))) }
+	}
 	result.hit_test_steps.clear()
-	result.hit_test_order.clear()
 	result.chrome_widget_boxes.clear()
 	result.hit_test_display_list_is_valid = false
+}
+
+fn take_document_hit_test_plan_storage(document &dom.Document) []CompatibilityPaintStep {
+	mut previous := document_layout_result(document) or { return []CompatibilityPaintStep{} }
+	viewport_invalidate_hit_test_display_list(voidptr(previous))
+	storage := unsafe { previous.hit_test_steps }
+	previous.hit_test_steps = []CompatibilityPaintStep{}
+	return storage
 }
 
 fn direct_child_stacking_contexts(box &BlockBox) []&BlockBox {
