@@ -702,6 +702,9 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	// scene it adopted until it adopts the next one.
 	if previous_result != unsafe { nil } {
 		previous_result.retire_display_list_scene()
+		order, steps := previous_result.take_stacking_plan_storage()
+		result_ptr.paint_order = order
+		result_ptr.paint_steps = steps
 		result_ptr.box_index_arena = previous_result.take_box_index_arena()
 		if result_ptr.box_index_arena != unsafe { nil } { result_ptr.box_index_arena.reset() }
 		previous_result.retire_paint_tree_storage()

@@ -3017,10 +3017,7 @@ fn (b &BlockBox) collect_compatibility_stacking_context_paint_steps(mut steps []
 // structure upstream. Resolve each paint step to its retained paintable once,
 // so repaint and hit testing share the same tree instead of independently
 // walking, sorting, and indexing the compatibility transport.
-fn (b &BlockBox) compatibility_paint_plan() ([]PaintOrderEntry, []CompatibilityPaintStep) {
-	// Sorting buckets, growth buffers and the identity index are only builder
-	// state. The retained plans contain values and borrowed pointers to boxes.
-	scratch := platform.begin_thread_scratch('compatibility paint plan')
+fn (b &BlockBox) collect_compatibility_paint_plan() ([]PaintOrderEntry, []CompatibilityPaintStep) {
 	entries := b.paint_order_entries()
 	mut entry_indexes := map[u64]int{}
 	for index, entry in entries {
@@ -3031,11 +3028,19 @@ fn (b &BlockBox) compatibility_paint_plan() ([]PaintOrderEntry, []CompatibilityP
 	for mut step in steps {
 		step.entry_index = entry_indexes[u64(voidptr(step.box))] or { -1 }
 	}
+	return entries, steps
+}
+
+fn (b &BlockBox) compatibility_paint_plan() ([]PaintOrderEntry, []CompatibilityPaintStep) {
+	// Sorting buckets, growth buffers and the identity index are only builder
+	// state. The retained plans contain values and borrowed pointers to boxes.
+	scratch := platform.begin_thread_scratch('compatibility paint plan')
+	entries, steps := b.collect_compatibility_paint_plan()
 	scratch.leave()
 	mut retained_entries := []PaintOrderEntry{cap: entries.len}
-	for entry in entries { retained_entries << entry }
+	retained_entries << entries
 	mut retained_steps := []CompatibilityPaintStep{cap: steps.len}
-	for step in steps { retained_steps << step }
+	retained_steps << steps
 	scratch.finish()
 	return retained_entries, retained_steps
 }
