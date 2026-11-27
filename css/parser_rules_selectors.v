@@ -2534,12 +2534,12 @@ fn (mut parser RuleSelectorParser) convert_child_rule_list(children []RuleOrList
 
 fn (mut parser RuleSelectorParser) convert_to_style_declaration(declarations ParserRuleDeclarations) &CSSStyleProperties {
 	mut result := &CSSStyleProperties{}
-	parser.write_style_declaration(declarations, []&dom.StyleValue{}, mut result)
+	parser.write_style_declaration(declarations, []?StyleValue{}, mut result)
 	return result
 }
 
 fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRuleDeclarations,
-	parsed_values []&dom.StyleValue, mut result CSSStyleProperties) {
+	parsed_values []?StyleValue, mut result CSSStyleProperties) {
 	mut builder := CSSOMDeclarationBuilder{}
 	mut custom_properties := map[string]StyleProperty{}
 	params := parser.parsing_params()
@@ -2565,22 +2565,15 @@ fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRu
 		} else {
 			property := PropertyNameAndID.from_name(declaration.name) or { continue }
 			property_id := property.id() or { continue }
-			if index < parsed_values.len && parsed_values[index] != unsafe { nil } {
-				append_parsed_cssom_declaration(voidptr(&builder), StyleProperty{
-					important: declaration.important
-					property_id: property_id
-					value: parsed_values[index]
-				})
-				continue
-			}
 			// Syntax parsing already produced this immutable component tree.
 			// Serializing and tokenizing it again both allocates and can merge
 			// tokens separated by comments, changing the declaration's grammar.
 			// Transient input is exported into independent retained payloads.
-			parsed := parse_property_components_with_export(params, property_id, declaration.value,
-				parser.component_input_transient) or {
+			cached := if index < parsed_values.len { parsed_values[index] } else { ?StyleValue(none) }
+			parsed := cached or { parse_property_components_with_export(params, property_id,
+				declaration.value, parser.component_input_transient) or {
 				continue
-			}
+			} }
 			append_parsed_cssom_declaration(voidptr(&builder), StyleProperty{
 				important: declaration.important
 				property_id: property_id

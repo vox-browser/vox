@@ -85,7 +85,7 @@ fn (properties &CSSStyleProperties) ensure_declarations_parsed() {
 	if deferred.source_declarations.len > 0 {
 		parser.write_source_declarations(deferred.source_declarations, mut target)
 	} else {
-		parser.write_style_declaration(deferred.declarations, []&dom.StyleValue{}, mut target)
+		parser.write_style_declaration(deferred.declarations, []?StyleValue{}, mut target)
 	}
 	target.clear_typed_properties_cache()
 	target.set_rule_base_url(deferred.base_url)

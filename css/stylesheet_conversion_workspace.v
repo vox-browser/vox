@@ -216,26 +216,24 @@ fn deferred_property_sources(declarations []Declaration) []DeferredPropertySourc
 
 fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
 	mut target CSSStyleProperties) {
-	mut parsed_values := []&dom.StyleValue{}
-	if !disable_simple_declaration_value_reuse && parsed_value_cache_available() {
-		parsed_values = []&dom.StyleValue{len: sources.len, init: unsafe { nil }}
-		params := parser.parsing_params()
-		for index, source in sources {
-			if value := parse_simple_source_declaration(params, source) { parsed_values[index] = value }
-		}
-	}
 	scratch := platform.begin_thread_scratch('deferred declaration input')
+	defer { scratch.finish() }
+	// The cached typed values already own their payloads. Keep only their
+	// temporary lookup slots here and build the CSSOM wrappers on publication.
+	use_cached_values := !disable_simple_declaration_value_reuse && parsed_value_cache_available()
+	mut parsed_values := []?StyleValue{len: if use_cached_values { sources.len } else { 0 }, init: none}
+	params := parser.parsing_params()
 	mut declarations := []Declaration{cap: sources.len}
 	for index, source in sources {
+		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, source) }
 		declarations << Declaration{
-			name:                source.name
-			value:               if index < parsed_values.len && parsed_values[index] != unsafe { nil } { []ComponentValue{} } else { parse_component_values_for_value_logic(source.text) }
-			important:           source.important
+			name: source.name
+			value: if use_cached_values && parsed_values[index] != none { []ComponentValue{} } else { parse_component_values_for_value_logic(source.text) }
+			important: source.important
 			original_value_text: source.text
 		}
 	}
 	scratch.leave()
-	defer { scratch.finish() }
 	parser.raw_rules_transient = true
 	parser.component_input_transient = true
 	parser.write_style_declaration(declarations, parsed_values, mut target)

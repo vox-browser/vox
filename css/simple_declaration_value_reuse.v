@@ -1,6 +1,5 @@
 module css
 
-import dom
 import os
 
 const disable_simple_declaration_value_reuse = os.getenv('VOX_DISABLE_SIMPLE_DECLARATION_VALUE_REUSE') != ''
@@ -32,7 +31,7 @@ fn simple_declaration_spelling(text string) bool {
 	return true
 }
 
-fn parse_simple_source_declaration(params ParsingParams, source DeferredPropertySource) ?&dom.StyleValue {
+fn parse_simple_source_declaration(params ParsingParams, source DeferredPropertySource) ?StyleValue {
 	if disable_simple_declaration_value_reuse || !parsed_value_cache_available()
 		|| params.document == unsafe { nil } || params.document.in_quirks_mode()
 		|| params.mode != .normal || params.is_ua_style_sheet != .no
@@ -46,6 +45,5 @@ fn parse_simple_source_declaration(params ParsingParams, source DeferredProperty
 			eprintln('Vox declaration values: reused validated literal/var grammar before tokenization')
 		}
 	}
-	value := parse_css_value_logic(id, source.text) or { return none }
-	return dom_style_value_from_value_logic(value)
+	return parse_css_value_logic(id, source.text)
 }
