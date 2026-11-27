@@ -3,11 +3,10 @@ module ggshape
 import hash
 import os
 
-#flag -lcompression
 #include "@DIR/leaf_cache.h"
 
 fn C.vox_leaf_cache_fetch(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32) i32
-fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32, compress bool)
+fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32, backdrop_offset u32)
 fn C.vox_leaf_cache_clear()
 fn C.vox_leaf_cache_counter(index i32) u64
 fn C.vox_leaf_cache_size() u64
@@ -39,6 +38,8 @@ const leaf_cache_header_bytes = 2 + 7 * int(sizeof(i32))
 struct LeafCacheKey {
 	// False with the cache switched off: nothing is collected or looked up.
 	enabled bool
+	// Offset of the packed backdrop in the key. Zero selects raw storage.
+	backdrop_offset u32
 mut:
 	bytes []u8
 	hash  u64
@@ -74,6 +75,7 @@ fn new_leaf_cache_key(kind u8, flags i32, pixels &u8, pitch i32, region SurfaceR
 	}
 	mut key := LeafCacheKey{
 		enabled:     true
+		backdrop_offset: if has_background && !retain_raw_leaf_cache { u32(leaf_cache_header_bytes) } else { u32(0) }
 		bytes:       []u8{cap: 512 + backdrop_bytes}
 		pixel_bytes: pixel_bytes
 	}
@@ -146,7 +148,7 @@ fn (key &LeafCacheKey) store(pixels &u8, pitch i32, region SurfaceRegion) {
 	row_bytes := region.width * 4
 	if int(pitch) == row_bytes {
 		C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), pixels, u32(key.pixel_bytes),
-			!retain_raw_leaf_cache)
+			key.backdrop_offset)
 		return
 	}
 	mut packed := []u8{len: key.pixel_bytes}
@@ -154,7 +156,7 @@ fn (key &LeafCacheKey) store(pixels &u8, pitch i32, region SurfaceRegion) {
 		unsafe { vmemcpy(&packed[y * row_bytes], pixels + y * int(pitch), row_bytes) }
 	}
 	C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), packed.data, u32(key.pixel_bytes),
-		!retain_raw_leaf_cache)
+		key.backdrop_offset)
 }
 
 fn report_leaf_cache() {

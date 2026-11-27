@@ -266,21 +266,24 @@ fn leaf_cache_hits() u64 {
 fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
 	C.vox_leaf_cache_clear()
 	defer { C.vox_leaf_cache_clear() }
-	key := []u8{len: 16 * 1024, init: 0x82}
+	backdrop_offset := 9
+	key := []u8{len: backdrop_offset + 16 * 1024 + 3, init: 0x82}
 	mut other_key := key.clone()
 	other_key[other_key.len - 1] = 0x83
-	pixels := []u8{len: 16 * 1024, init: 0x27}
+	mut pixels := key[backdrop_offset..].clone()
+	pixels[64] = 0x27
+	pixels[pixels.len - 1] = 0x27
 	other_pixels := []u8{len: pixels.len, init: 0xa6}
 	mut output := []u8{len: pixels.len}
 	key_bytes := u32(key.len)
 	pixel_bytes := u32(pixels.len)
-	for compress in [true, false] {
+	for offset in [u32(backdrop_offset), u32(0)] {
 		C.vox_leaf_cache_clear()
-		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, compress)
+		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, offset)
 		logical_size := C.vox_leaf_cache_size()
 		assert logical_size == u64(key.len + pixels.len)
-		if compress {
-			assert C.vox_leaf_cache_stored_size() < logical_size / 4
+		if offset != 0 {
+			assert C.vox_leaf_cache_stored_size() < logical_size * 3 / 4
 		} else {
 			assert C.vox_leaf_cache_stored_size() == logical_size
 		}
@@ -289,12 +292,16 @@ fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
 		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 0
 		assert output == pixels
 		// Equal hashes and lengths still require an exact match of both keys.
-		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, compress)
+		// A result that changes the entire backdrop stays raw.
+		original_stored := C.vox_leaf_cache_stored_size()
+		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, offset)
 		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_stored_size() == original_stored + logical_size
 		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 1
 		assert output == other_pixels
-		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, !compress)
+		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, 0)
 		assert C.vox_leaf_cache_size() == logical_size * 2
+		assert C.vox_leaf_cache_stored_size() == logical_size * 2
 		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes) == 1
 		assert output == other_pixels
 	}
