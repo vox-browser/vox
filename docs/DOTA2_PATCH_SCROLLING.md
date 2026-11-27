@@ -14255,3 +14255,229 @@ original ownership and repeated-frame RSS checks. The compiler,
 test driver and 3 GiB guard exited 0 at 785,252,352 B peak RSS.
 The performance measurements above retain their original
 published executable identity.
+
+## Document ownership of viewport culling storage
+
+The investigation reused published single-unit C `-prod` receipt
+`20261127-193523-cf4985cb`, UUID
+`7A8A015E-997F-379C-B6E9-E2538F105DDE`, executable SHA-256
+`441ceeffb67db4bf1033e7f9ce898a50f227e1658613c9541eb2dae9bcdb7377`.
+The native libraries, filter worker and runtime inputs kept their
+hashes. The driver used fresh private profiles and HTTP caches,
+direct live HTTPS, a 1024×768 viewport at scale two and retained
+OS caches. The full audit at 35 seconds required JavaScriptCore in
+Vox, the matching 15,620 bytes of normalized patch text, 133
+completed images, loaded fonts and the seven large Vox response
+hashes. The 50 ms process-tree footprint sampler used the last
+three seconds of a 12-second observation after the audit.
+
+### Memory maps after the settled observation
+
+The driver ran `vmmap -summary` after sampling the footprint to
+avoid including the mapping command in the measured interval.
+All three mapped launches contained the complete patch. One
+attempt showed five `innate_icon.png` elements with zero natural
+width or height at the audit. The driver ended that launch with
+SIGKILL, and the driver and guard exited 1 at 739,262,464 B
+peak sampled RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Dirty untagged / WebKit Malloc / IOSurface | Browser / map exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 29190 | 19:57:15 | 35.14 s | 301,780,592 B | 744,804,648 B | 189.6 MiB / 87.5 MiB / 16 KiB | 0 / 0 |
+| B | 30252 | 19:58:04 | 35.16 s | 301,108,824 B | 752,881,960 B | 189.8 MiB / 87.2 MiB / 16 KiB | 0 / 0 |
+| C | 32202 | 19:58:52 | failed | — | — | — | −9 / — |
+| D | 33401 | 19:59:27 | 35.17 s | 304,107,072 B | 750,325,984 B | 192.1 MiB / 86.5 MiB / 16 KiB | 0 / 0 |
+
+These observations leave the cause of the previous higher settled
+launches unresolved. The maps show 16 KiB of dirty IOSurface
+pages at the measurement endpoint.
+
+### Alternating memory comparison with Brave
+
+Brave `158.1.100.59` reported Chromium `158.0.8127.92`. Its
+executable, framework and helper hashes stayed fixed, with the
+launcher and framework matching the preceding live comparison.
+The driver resized the CDP target before navigation and verified
+the full patch and viewport in both engines. Browser, driver and
+guard exits were 0 at 1,337,655,296 B observed guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 35538 | 20:00:36 | 35.15 s | 307,662,400 B | 751,096,080 B | 54 | 6.12→7.10 |
+| Brave A | 37356 | 20:01:24 | 35.01 s | 295,984,832 B | 827,187,912 B | 54 | 7.10→6.40 |
+| Brave B | 38747 | 20:02:12 | 35.01 s | 287,367,136 B | 823,304,232 B | 55 | 6.40→7.34 |
+| Vox B | 40892 | 20:03:00 | 35.16 s | 336,645,720 B | 778,817,856 B | 55 | 7.34→6.42 |
+
+Vox used less observed peak footprint in both pairs and settled
+11,677,568 B and 49,278,584 B above Brave. Settled medians were
+322,154,060 B for Vox and 291,675,984 B for Brave.
+
+### JavaScriptCore heap growth experiment
+
+The same build alternated explicit growth factors 1.10 and 1.03
+with `JSC_forceMiniVMMode=true` in both modes. Mini VM uses the
+growth factor to calculate the next heap limit from the measured
+live heap size. [JavaScriptCore heap implementation](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/heap/Heap.cpp)
+
+All audits and resource checks passed. The browsers, mapping
+commands, driver and guard exited 0. The guard observed
+716,914,688 B peak RSS.
+
+| Factor | PID | Start MSK | Audit | Settled footprint | Observed peak | Dirty untagged / WebKit Malloc | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1.10 A | 43525 | 20:03:50 | 35.18 s | 299,175,464 B | 730,255,224 B | 187.9 MiB / 86.4 MiB | 6.42→5.75 |
+| 1.03 A | 45153 | 20:04:40 | 35.19 s | 309,268,080 B | 767,627,560 B | 194.3 MiB / 88.7 MiB | 5.75→7.38 |
+| 1.03 B | 47395 | 20:05:28 | 35.16 s | 302,763,584 B | 751,668,920 B | 189.5 MiB / 87.7 MiB | 7.38→7.89 |
+| 1.10 B | 49218 | 20:06:17 | 35.18 s | 308,858,456 B | 748,556,536 B | 195.2 MiB / 86.8 MiB | 7.89→7.39 |
+
+The lower growth factor increased both sampled peaks and moved
+settled footprint in opposite directions across the pairs. Vox
+keeps the existing 1.10 setting.
+
+### Moving the culling cache out of process storage
+
+Commit `6bffe610e` builds viewport ink entries, component
+rectangles, background URL copies and block culling indices
+in the native document's arena. Relayout still transfers the
+private cache and invalidates its geometry. Document retirement
+clears the cache with the other recording state. The cache-hit
+path checks the same revision, order and visual-context
+identities before switching allocation owners.
+`VOX_KEEP_VIEWPORT_INK_CACHE_IN_BASE=1` selects the original
+base allocation for same-build comparisons.
+
+Two initial test compilation attempts reached the 12 GiB
+aggregate guard while the compiler ran its separate generic
+instance check. Observed peaks were 12,924,420,096 B and
+12,948,455,424 B. Both child exits were 137 and guard exits 125.
+The focused C compilation reran with
+`V_CHECK_INSTANCES_IN_BUILD=0`, keeping the V 10 GiB compiler
+limit, C compilation and all runtime assertions. It exited 0
+with its guard at 3,003,400,192 B peak RSS.
+
+All five viewport-ink fixtures ran in the default, base
+allocation and poisoned caller modes. They exercised allocation
+ownership from a foreign arena, URL deduplication, coverage
+and transform parity, scroll reuse and relayout. The runtime
+guards exited 0 at 41,385,984 B, 40,026,112 B and 46,956,544 B
+peak RSS, respectively. The ownership check proves that a
+retired document can return this storage with its arena.
+The same focused C fixture without preallocation also passed.
+Its compile and runtime guards exited 0 at
+2,915,418,112 B and 72,679,424 B peak RSS.
+
+### Native reload diagnostic on the preceding bundle
+
+The available single-unit C `-prod` receipt
+`20261127-200423-e2eecd44` preceded the ownership change.
+Its UUID was `2AAA6441-5C88-3AB2-BB46-4099C83416E5` and
+executable SHA-256 was
+`eccda4af92b68490c3e1277a9e0f5bda5ebbe9e106c7c7956b531735ba31b71e`.
+A fresh launch used the same viewport, profile and network
+conditions and observed audits once a second. The reload
+test required changed generated UUIDs as well as the existing
+normalized text and resource checks, so a snapshot of the
+previous document could not satisfy the second audit.
+
+An initial targeted Core Graphics keyboard event in PID 63115
+did not produce a new patch within 45 seconds of the request.
+That launch passed its initial audit at 13.21 seconds and
+settled at 341,364,312 B. The failed reload was retained, with
+browser exit −9 and driver and guard exits 247. The guard
+sampled 675,332,096 B RSS.
+
+A native probe then sent Command-R directly to the isolated
+window's input view. It recorded one key event for PID 67340,
+which launched at 20:16:06 MSK. Its first complete audit was
+at 8.35 seconds and the reload was triggered at 20.36 seconds.
+The new patch passed at 29.33 seconds from launch. Settled
+footprints were 308,022,920 B before reload and 315,397,424 B
+after it. The simultaneous peak through both phases was
+754,487,352 B. One-minute load was 6.50→6.52. The browser,
+driver, and guard exited 0 at 693,354,496 B guard RSS. The
+probe compiler guard exited 0 at 136,806,400 B RSS. The probe's
+SHA-256 was
+`6440c78000865db6f1a0d8d88289700a8fd343efe4c7a1b941326d2bc57e8c77`.
+These reload observations use periodic audits and native
+test input as part of the diagnostic.
+
+### Published build with document-owned culling
+
+Single-unit C `-prod` receipt `20261127-201311-37dea1ce`
+published commit `6bffe610e`, with matching sealed build inputs
+and the culling ownership switch in the sealed C. The executable
+SHA-256 was
+`1e54a4c1a33c6f91d411cec0e78579a1911fd4ea311ef6552bc1e6fcfb7d07c1`
+and its UUID was `54A4F3C0-0C9E-3124-96DF-289B09CB0166`. The
+native AVIF library and adblock worker hashes matched the
+preceding accepted production build. The build guard exited 0
+with 7,649,312,768 B peak RSS. The native wheel, ordinary
+wheel listeners and JavaScript headless smoke checks passed
+at 27,967,488 B peak guard RSS and exit 0.
+
+The overflow-hidden shadow, same-size SVG source change,
+inherited SVG paint-server style and SVG ID collision captures
+all matched their references pixel for pixel. The comparison
+driver and its guard exited 0 at 156,352,512 B peak guard RSS.
+
+The new fresh-launch cohort repeated the 35-second audit and
+settled footprint protocol. Brave's runtime hashes matched the
+previous cohort. All browsers, the driver and the 3 GiB guard
+exited 0 at 1,234,173,952 B peak sampled guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 74484 | 20:20:46 | 35.14 s | 302,452,288 B | 740,069,480 B | 55 | 5.36→6.39 |
+| Brave A | 77146 | 20:21:34 | 35.02 s | 303,767,280 B | 822,157,016 B | 54 | 6.39→5.19 |
+| Brave B | 78410 | 20:22:22 | 35.01 s | 358,604,960 B | 886,300,736 B | 55 | 5.19→4.92 |
+| Vox B | 79483 | 20:23:09 | 35.15 s | 305,090,136 B | 737,415,464 B | 54 | 4.92→4.35 |
+
+Vox used less memory at both endpoints in both pairs. The
+settled margins were 1,314,992 B and 53,514,824 B. Settled
+medians were 303,771,212 B for Vox and 331,186,120 B for Brave.
+Observed peak medians were 738,742,472 B and 854,228,876 B.
+The varying Brave footprint and different available Vox builds
+limit attribution across the earlier and later cohorts.
+
+### Same-executable reload comparison
+
+The two fresh Vox processes used the native reload diagnostic
+and the same verified probe library. The second process set
+`VOX_KEEP_VIEWPORT_INK_CACHE_IN_BASE=1`. Both passed their
+initial and replacement audits with each renewed DOM tree.
+Browser, driver and 3 GiB guard exits were 0. The guard
+observed 703,086,592 B peak RSS.
+
+| Allocation | PID | Start MSK | First audit | Reload trigger / audit from launch | Settled before / after reload | Peak before / through reload | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Document | 80391 | 20:23:58 | 8.17 s | 20.18 / 28.14 s | 312,315,504 B / 309,499,136 B | 750,817,096 B / 750,817,096 B | 54 / 54 | 4.40→4.48 |
+| Process base | 80956 | 20:24:39 | 8.16 s | 20.17 / 28.18 s | 307,023,448 B / 312,513,816 B | 743,362,352 B / 753,473,464 B | 54 / 55 | 4.48→6.82 |
+
+The document-owned run settled 3,014,680 B lower after reload.
+Within each launch, reload changed the settled footprint by
+−2,816,368 B with document ownership and by +5,490,368 B
+with base allocation. This is one instrumented observation per
+mode. Other allocations and host load can vary between launches.
+
+### Native precise scrolling on the published build
+
+Both fresh launches passed the full patch audit and verified
+all seven large response hashes. The tests used the same
+viewport, backing scale, fresh profiles and direct HTTPS,
+with a 23-second settle after the matching title. They sent
+720 delta-16 precise wheel events at a nominal 60 Hz and
+reversed after 360 inputs. The driver retained the input and
+publication timestamps and pinned the binary and native assets.
+The browser, driver and 3 GiB guard exits were 0 in both runs.
+The host had 18 CPUs.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| A | 82346 | 20:25:23 | 19.64 | 51.57 / 85.67 / 106.79 ms | 235/257 | 720 / 261 | 54.95 | 55.98 / 9.40 ms | 13.0838 s | 922,370,048 B | 8.12→8.52 |
+| B | 83843 | 20:26:06 | 24.62 | 41.43 / 62.10 / 87.07 ms | 304/330 | 720 / 337 | 53.64 | 44.26 / 0.13 ms | 13.4050 s | 901,857,280 B | 8.52→7.33 |
+
+Viewport offsets reached 12,100 and 12,088 CSS pixels and
+finished at 1 and 0 CSS pixels. The endpoint is native frame
+installation after the outer view paint. These two observations
+characterize the published build. Both miss the 16.67 ms budget
+on more than 91% of scroll-changing intervals.
