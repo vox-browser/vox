@@ -1,6 +1,8 @@
 // vtest build: macos
 module ggshape
 
+import platform
+
 $if !macos {
 	$compile_error('The gg.canvas browser adapters currently require macOS')
 }
@@ -279,7 +281,7 @@ fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
 	pixel_bytes := u32(pixels.len)
 	for offset in [u32(backdrop_offset), u32(0)] {
 		C.vox_leaf_cache_clear()
-		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, offset)
+		C.vox_leaf_cache_store(7, key.data, key_bytes, pixels.data, pixel_bytes, pixel_bytes, 1, offset)
 		logical_size := C.vox_leaf_cache_size()
 		assert logical_size == u64(key.len + pixels.len)
 		if offset != 0 {
@@ -287,27 +289,77 @@ fn test_leaf_cache_packed_payloads_preserve_exact_keys_and_pixels() {
 		} else {
 			assert C.vox_leaf_cache_stored_size() == logical_size
 		}
-		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
 		assert output == pixels
-		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 0
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 0
 		assert output == pixels
 		// Equal hashes and lengths still require an exact match of both keys.
 		// A result that changes the entire backdrop stays raw.
 		original_stored := C.vox_leaf_cache_stored_size()
-		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, offset)
+		C.vox_leaf_cache_store(7, other_key.data, key_bytes, other_pixels.data, pixel_bytes, pixel_bytes, 1, offset)
 		assert C.vox_leaf_cache_size() == logical_size * 2
 		assert C.vox_leaf_cache_stored_size() == original_stored + logical_size
-		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert C.vox_leaf_cache_fetch(7, other_key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
 		assert output == other_pixels
-		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, 0)
+		C.vox_leaf_cache_store(7, key.data, key_bytes, other_pixels.data, pixel_bytes, pixel_bytes, 1, 0)
 		assert C.vox_leaf_cache_size() == logical_size * 2
 		assert C.vox_leaf_cache_stored_size() == logical_size * 2
-		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes) == 1
+		assert C.vox_leaf_cache_fetch(7, key.data, key_bytes, output.data, pixel_bytes, pixel_bytes, 1) == 1
 		assert output == other_pixels
 	}
 	C.vox_leaf_cache_clear()
 	assert C.vox_leaf_cache_size() == 0
 	assert C.vox_leaf_cache_stored_size() == 0
+}
+
+fn test_leaf_cache_reads_and_writes_padded_rows_without_touching_padding() {
+	if disable_leaf_cache { return }
+	C.vox_leaf_cache_clear()
+	defer { C.vox_leaf_cache_clear() }
+	row_bytes := leaf.width * 4
+	pitch := i32(row_bytes + 12)
+	mut backdrop := []u8{len: int(pitch) * leaf.height, init: 0x25}
+	mut key := new_leaf_cache_key(leaf_cache_shape, 0, backdrop.data, pitch, leaf, true)
+	mut missed := backdrop.clone()
+	assert !key.fetch(missed.data, pitch, leaf)
+	assert missed == backdrop
+	// A changed compression block can span a row boundary.
+	mut result := backdrop.clone()
+	result[row_bytes - 1] = 0x55
+	result[pitch] = 0x56
+	for y in 0 .. leaf.height {
+		for x in row_bytes .. int(pitch) { result[y * int(pitch) + x] = 0xa5 }
+	}
+	key.store(result.data, pitch, leaf)
+	if !retain_raw_leaf_cache {
+		assert C.vox_leaf_cache_stored_size() < C.vox_leaf_cache_size()
+	}
+	mut hit := backdrop.clone()
+	assert key.fetch(hit.data, pitch, leaf)
+	mut tight := []u8{len: row_bytes * leaf.height, init: 0x25}
+	mut tight_key := new_leaf_cache_key(leaf_cache_shape, 0, tight.data, i32(row_bytes), leaf, true)
+	assert tight_key.fetch(tight.data, i32(row_bytes), leaf)
+	for y in 0 .. leaf.height {
+		start := y * int(pitch)
+		assert hit[start..start + row_bytes] == result[start..start + row_bytes]
+		assert hit[start + row_bytes..start + pitch] == backdrop[start + row_bytes..start + pitch]
+		assert tight[y * row_bytes..(y + 1) * row_bytes] == result[start..start + row_bytes]
+	}
+	$if prealloc {
+		if !leaf_cache_diagnostics {
+			before := platform.thread_arena_usage().used
+			for _ in 0 .. 128 {
+				assert key.fetch(hit.data, pitch, leaf)
+				key.store(result.data, pitch, leaf)
+			}
+			allocated := platform.thread_arena_usage().used - before
+			if retain_padded_leaf_packing {
+				assert allocated >= u64(256 * row_bytes * leaf.height)
+			} else {
+				assert allocated < 4096
+			}
+		}
+	}
 }
 
 fn test_leaf_cache_skips_keys_that_cannot_fit_with_their_results() {

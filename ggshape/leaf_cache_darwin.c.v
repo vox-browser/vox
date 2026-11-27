@@ -5,8 +5,8 @@ import os
 
 #include "@DIR/leaf_cache.h"
 
-fn C.vox_leaf_cache_fetch(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32) i32
-fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pixel_bytes u32, backdrop_offset u32)
+fn C.vox_leaf_cache_fetch(hash u64, key &u8, key_bytes u32, pixels &u8, pitch u32, row_bytes u32, rows u32) i32
+fn C.vox_leaf_cache_store(hash u64, key &u8, key_bytes u32, pixels &u8, pitch u32, row_bytes u32, rows u32, backdrop_offset u32)
 fn C.vox_leaf_cache_clear()
 fn C.vox_leaf_cache_counter(index i32) u64
 fn C.vox_leaf_cache_size() u64
@@ -16,6 +16,7 @@ fn C.vox_leaf_cache_stored_size() u64
 // matched comparisons.
 const disable_leaf_cache = os.getenv('VOX_DISABLE_LEAF_RASTER_CACHE') != ''
 const retain_raw_leaf_cache = os.getenv('VOX_RETAIN_RAW_LEAF_RASTER_CACHE') != ''
+const retain_padded_leaf_packing = os.getenv('VOX_RETAIN_PADDED_LEAF_PACKING') != ''
 const retain_uncacheable_leaf_keys = os.getenv('VOX_RETAIN_UNCACHEABLE_LEAF_KEYS') != ''
 const leaf_key_diagnostics = os.getenv('VOX_LEAF_RASTER_KEY_DIAGNOSTICS') != ''
 // VOX_LEAF_RASTER_CACHE_DIAGNOSTICS=1 reports the cache's counters after
@@ -124,15 +125,15 @@ fn (mut key LeafCacheKey) fetch(pixels &u8, pitch i32, region SurfaceRegion) boo
 	if !key.enabled { return false }
 	key.hash = hash.sum64(key.bytes, 0)
 	row_bytes := region.width * 4
-	if int(pitch) == row_bytes {
+	if !retain_padded_leaf_packing || int(pitch) == row_bytes {
 		found := C.vox_leaf_cache_fetch(key.hash, key.bytes.data, u32(key.bytes.len), pixels,
-			u32(key.pixel_bytes)) != 0
+			u32(pitch), u32(row_bytes), u32(region.height)) != 0
 		report_leaf_cache()
 		return found
 	}
 	mut packed := []u8{len: key.pixel_bytes}
 	found := C.vox_leaf_cache_fetch(key.hash, key.bytes.data, u32(key.bytes.len), packed.data,
-		u32(key.pixel_bytes)) != 0
+		u32(row_bytes), u32(row_bytes), u32(region.height)) != 0
 	if found {
 		for y in 0 .. region.height {
 			unsafe { vmemcpy(pixels + y * int(pitch), &packed[y * row_bytes], row_bytes) }
@@ -146,22 +147,22 @@ fn (mut key LeafCacheKey) fetch(pixels &u8, pitch i32, region SurfaceRegion) boo
 fn (key &LeafCacheKey) store(pixels &u8, pitch i32, region SurfaceRegion) {
 	if !key.enabled { return }
 	row_bytes := region.width * 4
-	if int(pitch) == row_bytes {
-		C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), pixels, u32(key.pixel_bytes),
-			key.backdrop_offset)
+	if !retain_padded_leaf_packing || int(pitch) == row_bytes {
+		C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), pixels, u32(pitch),
+			u32(row_bytes), u32(region.height), key.backdrop_offset)
 		return
 	}
 	mut packed := []u8{len: key.pixel_bytes}
 	for y in 0 .. region.height {
 		unsafe { vmemcpy(&packed[y * row_bytes], pixels + y * int(pitch), row_bytes) }
 	}
-	C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), packed.data, u32(key.pixel_bytes),
-		key.backdrop_offset)
+	C.vox_leaf_cache_store(key.hash, key.bytes.data, u32(key.bytes.len), packed.data, u32(row_bytes),
+		u32(row_bytes), u32(region.height), key.backdrop_offset)
 }
 
 fn report_leaf_cache() {
 	if !leaf_cache_diagnostics { return }
 	lookups := C.vox_leaf_cache_counter(0) + C.vox_leaf_cache_counter(1)
 	if lookups % 256 != 0 { return }
-	eprintln('VOX_LEAF_RASTER_CACHE hits=${C.vox_leaf_cache_counter(0)} misses=${C.vox_leaf_cache_counter(1)} stores=${C.vox_leaf_cache_counter(2)} clears=${C.vox_leaf_cache_counter(3)} bytes=${C.vox_leaf_cache_size()} stored_bytes=${C.vox_leaf_cache_stored_size()}')
+	eprintln('VOX_LEAF_RASTER_CACHE hits=${C.vox_leaf_cache_counter(0)} misses=${C.vox_leaf_cache_counter(1)} stores=${C.vox_leaf_cache_counter(2)} clears=${C.vox_leaf_cache_counter(3)} bytes=${C.vox_leaf_cache_size()} stored_bytes=${C.vox_leaf_cache_stored_size()} padded_fetch_bytes=${C.vox_leaf_cache_counter(4)} padded_store_bytes=${C.vox_leaf_cache_counter(5)}')
 }
