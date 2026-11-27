@@ -1214,3 +1214,82 @@ strings accounted for 5,218,304 cumulative base bytes, and publishing
 completed Fetch accumulator bytes accounted for 3,473,408. These counts
 attribute allocations by sampled stack and may overlap. The settled
 footprint uses separate process-tree accounting.
+
+### Deferred CSSOM declaration objects
+
+`05e1aa495` keeps the deferred input on the rule and creates the mutable
+declaration object and its custom-property map on first access. Resource
+discovery and generated-content preflight can read the deferred input.
+First access publishes the object and its parsed values in the rule's
+native arena. Each sheet retains independent CSSOM objects and mutations.
+
+The C backend passed the deferred declaration tests with preallocation
+and Boehm. The preallocated resource URL, generated pseudo-content, shared
+declaration source and stylesheet conversion tests passed with retired
+arenas protected. The new ownership test materialized a rule while a
+second document and a temporary scratch scope were entered, retired both,
+and then verified stable CSSOM identity, property access and independent
+mutation. The standalone conditional-rule deletion test needs helper
+definitions from the neighboring deletion suite.
+
+Five fresh control launches on the published `298d12d9…` build used the
+same 1024×768 capture and 15–18 second settled window. The one-minute
+host load ranged from 6.48 to 9.64. All five page, PID and exit checks
+passed and both frozen PNGs were exact.
+
+| Control workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 559,450,800 / 558,844,568 / 551,373,464 | 558,844,568 | 994,233,728 |
+| Frozen | 569,477,832 / 571,869,872 | 570,673,852 | 1,032,023,436 |
+
+The control also passed a CSSOM mutation and identity fixture with two
+large sheets and the generated-pseudo, selector-list and classic-worker
+reference captures. All four pixel comparisons and browser and guard
+exits passed with retired stylesheet and geometry arenas protected.
+
+Managed attempts `20261127-142735-e917cb0f` and
+`20261127-143322-9893ebe7` stopped when repository inputs changed before
+preprocessing. Receipt `20261127-143856-d2ea1783` sealed the declaration
+change and the concurrent idle arena cleanup, writable stream ownership,
+and DOM insertion updates.
+
+An instrumented replay from that sealed C (`-O0` without LTO, executable
+SHA-256 `33f31a86d67ed0d9dd0c11439f8ed5b85c960090a4fc3b67570bb27ef56278a9`)
+recorded 23,074 deferred declaration instances and 758 first accesses.
+The 22,316 instances without a wrapper avoided 7,319,648 bytes of CSSOM
+objects and map headers over the capture. This counts allocated payload
+before the additional per-rule pointer and allocator overhead. The
+instrumented replay settled at 554,879,640 bytes and peaked at 988,630,424
+bytes. It passed the complete frozen audit, exact PNG comparison, PID
+adoption and both exit checks.
+
+The published single-unit C `-prod` build had executable SHA-256
+`a372414b59734156296eed3f15df836d44b805e73d8822ea94efae5c614fc759`.
+Its headless smoke, page audits, frozen PNGs, PID adoptions and all browser
+and guard exits passed. Host one-minute load ranged from 6.84 to 9.53.
+
+| Production workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 544,557,720 / 567,675,640 / 562,236,032 | 562,236,032 | 989,056,504 |
+| Frozen | 558,123,672 / 556,960,432 | 557,542,052 | 1,006,062,964 |
+
+Against the fresh control, the frozen median fell 13,131,800 bytes and
+the live median rose 3,391,464 bytes. The live samples overlap. These
+figures compare complete builds. The CSSOM fixture and all three focused
+reference captures were pixel-exact with retired arenas protected. The
+best default live median remains 557,288,088 bytes.
+
+The same executable ran a separate cohort with `JSC_useJIT=false`. The
+runtime reported the override in all five processes. One-minute load
+ranged from 6.63 to 9.28. All page audits, both frozen PNGs, PID adoptions
+and browser and guard exits passed.
+
+| Diagnostic workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| JIT disabled, live | 508,873,296 / 485,960,248 / 487,819,856 | 487,819,856 | 924,978,440 |
+| JIT disabled, frozen | 597,003,048 / 589,073,168 | 593,038,108 | 1,013,280,212 |
+
+Two live launches and the live median fell below 500,000,000 bytes under
+the diagnostic setting. Both frozen launches exceeded the default frozen
+footprint. The published build's default live median remains 62,236,032
+bytes above the target.
