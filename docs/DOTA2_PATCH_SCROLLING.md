@@ -13363,3 +13363,210 @@ Median settled footprint was 310,718,100 B for Vox and 331,603,948 B
 for Brave, a 6.3% difference. Observed peak medians were
 757,911,884 B and 816,824,288 B. The 512,823,160 B settled run on
 the preceding build remains unexplained.
+
+## Checking spatial filter input for ink
+
+The baseline trace used production receipt `20261127-172022-b744fe9e`,
+single-unit C `-prod`, SHA-256
+`f679658273de5f0cee5377b8d98b03974fca49323a27bc95923578b5d5f11d14`
+and UUID `5CBA4993-6C51-3AC5-B8DD-1B6B049A5254`. PID 85226
+started at 17:42:07 MSK and passed the complete patch audit and
+seven response hashes. At 240 precise inputs the browser completed
+96 publications. With the existing filter diagnostics, 774 empty
+spatial filter inputs appeared before the input start marker and
+92 appeared during the wheel trace. The 73 shared nonempty inputs
+during the trace took a median 1,065.792 µs in the existing input
+preparation stage. Browser, driver and guard exited 0 at
+860,241,920 B peak guard RSS and host load 7.88→8.35.
+
+Commit `cb3b72dd1` checks nine distributed pixels before scanning a
+large spatial filter's input. Any nonzero word establishes ink.
+The fallback checks every pixel, using one continuous span for
+packed inputs and the row stride for padded inputs. The existing
+empty checks still require proof across the complete source, and
+Core Image receives the full source on a nonempty result.
+`VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW=1` selects the original scan.
+
+All 20 optimized and ASan/UBSan native document canvas tests
+passed, including the new scan checks for packed and padded rows,
+different ink positions, complete transparency and nonzero bytes
+in the padding. The 160-frame empty filter fixture preserved its
+pixel results and submission counts. A separate native filter
+source suite passed its input ownership, pixel and repeated-frame
+checks. The sanitizer runs used a 16 MiB quarantine. An initial
+test harness edit added a second declaration of the color-space
+helper and failed to compile. Removing that edit restored the
+canonical extractor. The corrected canvas guard exited 0 at
+599,441,408 B observed peak RSS. The source fixture guard exited 0
+at 777,666,560 B.
+
+A separate 2048×1760 CPU bitmap diagnostic ran eight alternating
+64-call batches per case with the exact scanner. Median empty
+inputs took 271.83 µs with the new path and 274.83 µs with rows.
+Center ink took 0.14 µs and 111.56 µs. A single late ink pixel took
+267.75 µs and 262.69 µs. The bitmap diagnostic guard exited 0 at
+195,330,048 B observed peak RSS.
+
+### Measurements on the preceding published build
+
+Receipt `20261127-173503-65396d57` published single-unit C
+`-prod` SHA-256
+`d2f5b251aecea5307816d78765e5940b8f2a096bd92a75f04ad4d97693243e1f`,
+UUID `129A1AF8-31AB-3811-9DDE-F5FB39F55639`. This bundle includes
+the transparent-backdrop blur change from `6d481e870`. The two
+unprofiled native wheel launches used 720 delta-16 inputs at
+nominal 60 Hz with reversal after 360. The window settled for
+23 seconds after the matching patch title. Both used direct HTTPS
+with private empty profiles and HTTP caches, the 1024×768 document
+viewport at scale two, 112 CSS pixels of chrome and automatic
+scripting. Both audits and all seven large response hashes passed.
+The browsers, drivers and 3 GiB guards exited 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| published-a | 92171 | 17:48:17 | 8.59 | 123.39 / 177.06 / 292.29 ms | 119/129 | 720 / 136 | 47.86 | 104.69 / 204.70 ms | 15.0222 s | 924,762,112 B | 9.41→11.23 | 0 |
+| published-b | 93407 | 17:49:05 | 10.77 | 92.60 / 147.83 / 227.40 ms | 144/155 | 720 / 172 | 49.94 | 88.15 / 183.53 ms | 14.3979 s | 921,092,096 B | 11.37→9.97 | 0 |
+
+Maximal offsets were 12,025.5 and 12,096.5 CSS pixels. Final
+offsets were 0 and 2.5 CSS pixels. The endpoint was completed
+native frame installation after the outer view paint.
+
+The fresh process-tree memory cohort used 50 ms samples and the
+final three seconds of a 12-second settle following the 22-second
+audit. All four launches checked the complete patch text and 133
+loaded images. Vox also matched all seven large cached response
+hashes. The driver and guard exited 0 at 1,213,923,328 B peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 94304 | 17:49:53 | 22.28 s | 306,433,672 B | 731,729,568 B | 57 | 9.97→10.10 | 0 |
+| Brave A | 95061 | 17:50:28 | 22.01 s | 349,839,184 B | 840,408,888 B | 54 | 9.85→12.98 | 0 |
+| Brave B | 96290 | 17:51:04 | 22.01 s | 335,486,920 B | 857,645,096 B | 57 | 13.54→16.57 | 0 |
+| Vox B | 97487 | 17:51:39 | 22.24 s | 324,406,896 B | 742,362,736 B | 58 | 16.57→12.74 | 0 |
+
+Vox was below Brave in both pairs. Median settled footprints were
+315,420,284 B and 342,663,052 B, respectively, with observed peak
+medians of 737,046,152 B and 849,026,992 B.
+
+A separate 240-input stall trace on this bundle sampled PID 13651
+using a 55 ms threshold. It recorded 606 stacks in 34 callbacks
+with zero drops or snapshot failures. Portable shadow drawing
+appeared in 230 stacks, GPU readback in 141, CSS filter completion
+in 173 and the opacity row scanner in 59. The categories overlap.
+Host load was 51.10→54.19 on 18 CPUs, so the observed 54
+publications describe that instrumented launch. It passed the
+complete audit and seven hashes. Browser, driver and guard
+exited 0 at 829,865,984 B observed peak RSS.
+
+### Managed build and live comparison
+
+The attempts `20261127-174640-e90504b9` and
+`20261127-175252-456573bc` both stopped before C preprocessing
+because the shared checkout inputs changed after the build started.
+Their guards exited 1 at 7,673,659,392 B and 7,663,697,920 B
+observed peak RSS. The previous verified bundle remained available.
+
+Receipt `20261127-180102-f9213e2c` published the updated single-unit
+C `-prod` bundle at checkout head `304bdcc55`. Its sealed source
+contained the committed scanner. The build guard exited 0 at
+7,639,695,360 B peak RSS. The headless smoke guard exited 0 at
+90,505,216 B, including the native wheel and ordinary wheel
+listener checks. The executable SHA-256 was
+`c272d824480e91cec102eb497803194c1b37b35e8064470940cfa4a01cd465ae`
+and its UUID was `AAEE82FB-678C-3468-AD05-771AB3B32DA0`.
+The AVIF library SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and the adblock worker SHA-256 was
+`9a52066dc188c539e4ad62fd1eb64167bac82cd24bb58b514d9bfd4597f30799`.
+
+Wheel trials used the preceding live protocol. The two scanner
+modes shared the same executable, library identities, viewport,
+network route and private profile setup. The control used
+`VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW=1`. Diagnostic launches
+also set `VOX_SPATIAL_FILTER_INK_DIAGNOSTICS=1` and
+`VOX_CSS_FILTER_STAGE_TIMES=1` and sent 240 inputs.
+
+Both initial diagnostic launches showed the correct title but
+only five loaded images at the audit. All 240 inputs reached
+the window in each launch and the document remained at offset
+zero. Default PID 46306 started at 18:15:16 MSK and recorded 245
+publications at load 8.95→9.56. Row control PID 47201 started at
+18:15:51 and recorded 317 at load 9.56→8.28. Both browsers exited
+0. The drivers and guards exited 1 at 520,044,544 B and
+691,847,168 B peak RSS because the document did not scroll.
+The default logged no spatial scans. The control logged 437
+empty row scans during the input window. These launches cannot
+establish the path's costs on the complete page.
+
+The four 720-input runs passed full document, live scrolling
+and resource hash checks. The browsers, all four
+drivers and their guards exited 0. The host had 18 CPUs.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| default-a | 47827 | 18:17:05 | 14.21 | 74.51 / 128.65 / 154.99 ms | 180/197 | 720 / 229 | 51.85 | 53.06 / 180.48 ms | 13.8667 s | 863,682,560 B | 8.09→11.22 | 0 |
+| control-a | 49560 | 18:17:52 | 12.03 | 88.78 / 132.80 / 212.43 ms | 158/173 | 720 / 196 | 50.01 | 81.60 / 183.58 ms | 14.3781 s | 874,446,848 B | 12.96→28.10 | 0 |
+| control-b | 53121 | 18:18:51 | 13.72 | 75.05 / 110.72 / 183.77 ms | 171/187 | 720 / 210 | 52.76 | 83.87 / 183.81 ms | 13.6282 s | 898,121,728 B | 29.94→30.25 | 0 |
+| default-b | 54762 | 18:19:36 | 15.66 | 66.30 / 101.84 / 200.58 ms | 196/213 | 720 / 239 | 52.88 | 82.15 / 0.26 ms | 13.5975 s | 909,688,832 B | 28.78→19.28 | 0 |
+
+Maximum offsets in launch order were 12,064, 12,062, 12,099.5
+and 12,065.5 CSS pixels. The reverse pass returned each run to
+zero. Both pairs showed more scroll-changing publications with
+the shortcut. Host load rose during the first control and fell
+during the second default launch, which limits attribution
+to the scan. The default still exceeded its 16.67 ms budget
+in 376 of 410 scroll intervals. The endpoint is completed native
+frame installation.
+
+`compare_screenshots.sh` used the pinned production executable.
+The overflow-hidden box shadow, same-size SVG source change,
+inherited SVG style and SVG ID collision reference tests all
+had zero differing pixels. Its driver and guard exited 0 at
+169,312,256 B peak RSS.
+
+### Live memory versus Brave
+
+The published default repeated the two-pair memory protocol
+with fresh private profiles and direct HTTPS. Brave
+`158.1.100.59` reported Chromium `158.0.8127.92` and retained
+the preceding cohort's executable, framework and helper hashes.
+All launches passed their document audits and Vox matched all
+seven large resource hashes. The browsers, driver and 3 GiB
+guard exited 0 at 1,234,059,264 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 56840 | 18:20:46 | 22.18 s | 306,613,872 B | 750,964,240 B | 57 | 15.48→13.54 | 0 |
+| Brave A | 57602 | 18:21:20 | 22.00 s | 310,910,824 B | 830,660,408 B | 57 | 13.54→9.54 | 0 |
+| Brave B | 58935 | 18:21:55 | 22.00 s | 313,499,520 B | 837,279,592 B | 57 | 9.54→8.01 | 0 |
+| Vox B | 59702 | 18:22:30 | 22.18 s | 298,339,928 B | 735,777,040 B | 57 | 8.01→7.50 | 0 |
+
+Vox used less memory at both measured endpoints in each pair.
+The settled footprint medians were 302,476,900 B for Vox and
+312,205,172 B for Brave, a 3.1% difference. Observed peak
+medians were 743,370,640 B and 833,970,000 B, respectively.
+The peaks are simultaneous process-tree samples and can miss
+brief allocations. The 512,823,160 B settled Vox run on an earlier
+bundle remains unexplained. The audit time is a fixed check
+and does not measure first complete load.
+
+### Repeat diagnostics
+
+Both repeated 240-input launches passed the full live content
+and resource audits. Browser, driver and guard exits were 0.
+The path counts below separate preparation before the input start
+from the trace between input start and completion.
+
+| Mode | PID | Start MSK | Inputs / completed publications | Scans before input | Scans during input | Nonempty input preparation median / max | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| Rows | 61007 | 18:23:08 | 240 / 137 | 516 empty | 93 empty, 127 with ink | 649.583 / 1,451.708 µs | 826,507,264 B | 7.50→6.77 |
+| Default | 62237 | 18:23:42 | 240 / 141 | 774 empty packed | 91 empty packed, 127 packed with ink | 678.083 / 1,371.958 µs | 851,820,544 B | 6.77→7.38 |
+
+Every default scan used the packed fallback. The probe hit on the
+focused bitmap fixture, and none of the nine sample positions had
+ink on the live diagnostic. The timed stage covers input
+preparation and its logging overhead. Its median was higher
+with the shortcut enabled on this trace. The live trials confirm
+the packed scan executes and leave the observed unprofiled
+cadence difference unattributed. The user-visible scroll lag
+persists on the measured build.
