@@ -985,14 +985,15 @@ fn quoted_module_specifier(source string, start int) ?QuotedModuleSpecifier {
 }
 
 fn module_type_attribute(source string, start int) []ModuleRequestAttribute {
-	remainder := source[start..]
-	type_index := remainder.index('type') or { return [] }
-	colon_index := remainder.index_after(':', type_index + 4) or { return [] }
+	// A minified module can put the entire program on its import line.
+	// Search within that line and copy only the attribute value we keep.
+	type_index := source.index_after('type', start) or { return [] }
+	colon_index := source.index_after(':', type_index + 4) or { return [] }
 	mut value_start := colon_index + 1
-	for value_start < remainder.len && remainder[value_start].is_space() {
+	for value_start < source.len && source[value_start].is_space() {
 		value_start++
 	}
-	value := quoted_module_specifier(remainder, value_start) or { return [] }
+	value := quoted_module_specifier(source, value_start) or { return [] }
 	return [ModuleRequestAttribute{ key: 'type', value: value.value }]
 }
 
