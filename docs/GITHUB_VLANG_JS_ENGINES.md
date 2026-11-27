@@ -1408,3 +1408,198 @@ for pixel with retired arenas protected. A separate protected GitHub
 replay passed the frozen audit and reference PNG, settled at
 566,513,912 bytes and peaked at 1,021,072,352 bytes.
 Its browser and guard exited zero and PID adoption passed.
+
+### Retired selector-index compaction
+
+`f38b5d239` stores the document's selector lookup map in a releasable
+arena. Idle cleanup rebuilds the map after substantial growth, then
+returns its obsolete backing arrays to the allocator. The parsed
+selector graphs still belong to the document. The index keeps its entries
+across stylesheet loads and preserves standalone and relative modes.
+
+The focused C-backend V tests passed normally, with retired selector
+arenas protected, and with Boehm on the ordinary parser path. The
+8,193-entry preallocated index went from 2,187,292 to 1,137,872 used
+bytes. The test checked key lookup, both selector identities,
+independent CSSOM mutation in the surrounding suite, and release of the
+old arena and the document's final index. A second idle pass preserved
+the compacted index.
+
+The allocation sampler derived from `20261127-151947-be855e39` used
+`-O0` without LTO and executable SHA-256
+`ac0e28e8787bb57dbbfdf531da91325559e7c7516cd389ec0cfce9342efeca65`.
+Two frozen runs sampled main-thread bump allocations at 8 KiB intervals.
+Arena scopes that matched the active retained owner accounted for
+324,395,008 cumulative bytes, including 3.49 MiB of dense-array growth
+in the rule selector memo. Base allocation accounted for 77,815,808
+cumulative bytes. Both audits, frozen PNGs, browser and guard exits,
+and PID adoptions passed.
+
+Four more runs on that diagnostic executable toggled the raw stylesheet
+rule cache. The cache-enabled and disabled settled samples were
+554,928,840 and 574,237,432 bytes frozen and 538,151,552 and 549,251,712
+bytes live. The enabled runs reported dropping 9,961,472 bytes of raw
+cache capacity on the frozen page and 14,453,254 bytes on the live page.
+Each configuration has one launch per workload. The four audits, both
+frozen PNGs, browser and guard exits, and PID adoptions passed.
+
+A second probe used the sealed source of `20261127-153038-7c46ee7a`
+and executable SHA-256
+`cb9c516f33dc0e76857ec7a6ada82d7cc5b7a10216cadd46aed6f571b5413f40`.
+Its capture-time inventory observed 244,875,382 bytes in the live
+document arena and 79,821,098 bytes in the main thread's base arena.
+The live paint tree projections and retained block snapshots used
+10,371,575 and 7,365,564 bytes, respectively. On the frozen page these
+values were 264,044,433, 78,989,720, 9,838,357 and 7,500,042 bytes.
+The inventory counts arena usage at the capture audit. Its two
+process-tree footprint samples, taken before capture, were 542,722,688
+bytes live and 552,815,280 bytes frozen. Browser and guard exits, PID
+adoptions, page audits and the frozen PNG passed.
+
+A live allocation sample from the same sealed source
+(`8bfd59b56dc9e1a308743e03bc0e2f61a6840ce7222779d16d780b596013f1d8`)
+filtered the main-thread bump allocator to native document arenas.
+It recorded 245,530,624 cumulative bytes, including 16.12 MiB of
+dense-array growth, 6.52 MiB in CSS rule construction and 6.35 MiB
+in glyph-run cloning. The audit and PID adoption passed and the
+browser and guard exited zero.
+
+One live pair and one frozen pair tested early release of the retained
+block snapshot arenas at idle. Both used the same diagnostic executable
+SHA-256 `ed728df7daec692d4632d31d65fa9a13d973e84f0450ee09f733f5620ff5ec04`
+from the second probe's sealed source. Before capture the release path
+discarded 7,500,042 bytes of snapshot payload frozen and 7,365,564 bytes
+live. The live footprint moved from 539,732,608 to 541,690,544 bytes.
+The frozen footprint moved from 556,632,752 to 547,850,928 bytes.
+The four audits, both frozen PNGs, all PID adoptions, browser exits and
+guard exit passed. Production retained the existing idle policy.
+
+The production control was receipt `20261127-153038-7c46ee7a`,
+executable SHA-256
+`40e6e13bd710e1b82a6e0dfd0ff355789d44f83ee269bd6211854245ffbfbe9f`.
+Receipt `20261127-154309-62aeef8c` published the compaction change with
+executable SHA-256 `8273ab499e9f4437ae7c619a29e047b4d892323189fb7d03991068509833bbe4`.
+Both used single-unit C with literal `-prod`. The alternating cohorts
+used default JavaScriptCore, fresh private profiles and caches, a
+1024×768 capture at 2× rendering scale, and the established 15–18 s
+settled process-tree physical-footprint window. The 18-CPU host retained
+its OS caches. One-minute host loads were 10.24–13.65 for the
+control and 9.03–9.80 for the candidate.
+
+| Build and workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 546,884,224 / 544,328,344 / 542,304,920 | 544,328,344 | 980,929,896 |
+| Control, frozen | 559,680,176 / 557,353,672 | 558,516,924 | 1,020,997,028 |
+| Candidate, live | 548,850,328 / 556,010,160 / 551,652,040 | 551,652,040 | 997,789,056 |
+| Candidate, frozen | 559,909,552 / 552,700,616 | 556,305,084 | 1,014,885,796 |
+
+The complete-build live median rose 7,323,696 bytes. The frozen
+median fell 2,211,840 bytes. All ten browsed page audits, both
+frozen captures per build, all PID adoptions, browser exits and guard
+exits passed. The production smoke check passed. The live settled
+500 MB target remains open.
+
+With retired document selector and parser arenas protected, a separate
+production replay compacted the index from 5,034,847 to
+2,936,695 used bytes before capture. It matched the frozen PNG and
+audit, settled at 554,257,216 bytes,
+and passed the PID adoption and both exit checks. An 8,193-selector
+local fixture also compacted on idle. A timer then inserted a sheet
+and edited its selector through CSSOM, verifying the background color
+after each mutation. The final capture matched its reference pixel for
+pixel with retired index storage protected.
+
+A same-executable live diagnostic isolated the index storage and compaction
+from the other production inputs. The sealed candidate used `-O0` without
+LTO, executable SHA-256
+`8c5d576fd85e85e4e035a2481a577341f91fa48c59ccd7597496db460ae19a1e`.
+A diagnostic switch selected the prior document-owned map for the first
+and fourth fresh launches. In order, the settled results were 535,497,344
+(prior), 545,737,392 (compaction), 543,296,152 (compaction) and 534,088,272
+(prior) bytes. Compaction reduced the local index by 2,098,181 bytes in
+each enabled run. The process-tree median rose from 534,792,808 to
+544,516,772 bytes. All four live content audits and captures, PID
+adoptions, browser exits and the guard exit passed. The one-minute load
+ranged from 8.43 to 10.04. Live screenshots were recorded with each
+visit and varied with live content.
+
+`a454cd248` restored the document-owned map after both the production
+and same-executable comparisons found higher live footprint. The
+restored parser and document selector tests passed with and without
+protection on temporary selector arenas.
+
+
+### Borrow parsed selectors during rule-cache indexing
+
+`ea29767e6` passes references to the parsed simple selectors during
+bucket selection. The previous C output heap-allocated a copy while
+checking whether each selector simplified to an id, class, attribute
+or tag bucket. The live allocation sample attributed 3.38 MiB to
+the main simplification function alone. The rule cache still takes the
+same class, id, tag and attribute paths in the same order.
+
+The focused common-subject, attribute/tag, pseudo-class subject and
+disjunctive-mask suites passed normally and with protected temporary
+selector arenas. The common-subject suite also passed using Boehm.
+The allocation check ran 2,048 rounds through the parsed components
+and the attribute/tag path, using zero bytes in its test arena.
+
+
+The same-executable diagnostic used the sealed compaction build
+`20261127-154309-62aeef8c` and executable SHA-256
+`a07576993046fc447d844311ffec98221a9edf4e148acdeaa483b3ea86bfaf18`.
+Its `-O0` build without LTO could place five read-only selector copies
+on the stack for the comparison. The committed V code borrows each
+selector directly from its parsed compound. The sealed production C
+for `20261127-160629-d47f2ac3` passes pointers through the same helpers.
+
+| Diagnostic workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Heap copies, live | 551,865,008 / 541,493,864 | 546,679,436 | 966,118,820 |
+| Stack copies, live | 546,884,248 / 540,002,896 | 543,443,572 | 974,523,740 |
+| Heap copies, frozen | 557,714,120 | 557,714,120 | 1,005,735,392 |
+| Stack copies, frozen | 547,785,392 | 547,785,392 | 991,464,880 |
+
+The live settled diagnostic median fell by 3,235,864 bytes and the
+live observed peak median rose by 8,404,920 bytes. The one frozen pair
+settled 9,928,728 bytes lower with stack copies. Both frozen PNGs
+matched exactly. All six page audits, captures, PID adoptions and
+browser exits passed. The guard exited zero. The 18-CPU host's
+one-minute load ranged from 8.30 to 10.51.
+
+
+Two additional runs of that executable traced rule-cache rebuilds.
+Each built the document cache once, from 21 author sheets on the live
+page and 26 on the frozen page. Each also built two shadow-scope caches.
+The live and frozen diagnostics settled at 536,521,320 and 554,142,384
+bytes. Both page audits, the frozen PNG, PID adoptions and exit checks
+passed. Reclaiming older full document rule-cache generations would
+have had no effect in these two launches.
+
+
+The managed build published `20261127-160629-d47f2ac3` with executable
+SHA-256 `9a044c1be29c746e1ae31ced00688d0880ed33646794f8f16fe1ba45b2950c3a`.
+Its sealed inputs include the index rollback and the selector borrowing
+change. It used single-unit C with literal `-prod`. The cohort used the
+same live/replay order, viewport, fresh profiles, caches and 15–18 s
+settled window as the earlier production build. The one-minute load
+ranged from 8.08 to 10.49. The guarded production smoke check passed.
+
+| Production workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 548,326,088 / 548,883,096 / 561,646,256 | 548,883,096 | 985,615,744 |
+| Frozen | 562,105,056 / 564,611,808 | 563,358,432 | 1,015,827,900 |
+
+All five page audits, both frozen PNG comparisons, all PID adoptions
+and browser and guard exits passed. The complete build's live median
+fell 2,768,944 bytes from the selector-index compaction build and
+exceeded the earlier production control by 4,554,752 bytes. The
+frozen median exceeded that control by 4,841,508 bytes. The lowest
+measured default production live median remains 544,328,344 bytes.
+The measured production build is 48,883,096 bytes above the 500 MB
+settled target.
+
+The published build also passed the 8,193-selector CSSOM fixture with
+protected selector and stylesheet arenas. It reused the document-owned
+selector graph, updated the rendered background after stylesheet insertion
+and selector edits, and matched the reference pixel for pixel.
