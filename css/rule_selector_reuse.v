@@ -13,7 +13,6 @@ __global rule_selector_reuse_reported bool
 __global document_rule_selector_reuse_reported bool
 
 const disable_document_rule_selector_reuse = os.getenv('VOX_DISABLE_DOCUMENT_RULE_SELECTOR_REUSE') != ''
-const retain_document_selector_memo = os.getenv('VOX_RETAIN_DOCUMENT_SELECTOR_MEMO') != ''
 const maximum_document_rule_selectors = 32768
 const maximum_document_rule_selector_bytes = 4194304
 
@@ -75,33 +74,10 @@ fn (mut parser RuleSelectorParser) document_rule_selector_memo() &DocumentRuleSe
 	mut document := unsafe { &dom.Document(parser.document) }
 	if document.rule_selector_memo_handle_ == unsafe { nil } {
 		mut retained := platform.enter_retained_allocations()
-		// Fragment and inert template documents can borrow an owner without
-		// receiving an independent retirement callback.
-		if retain_document_selector_memo || !document.owns_native_storage() {
-			document.rule_selector_memo_handle_ = voidptr(&DocumentRuleSelectorMemo{})
-		} else {
-			mut arena := platform.new_arena('document selector memo')
-			entry := arena.enter()
-			document.rule_selector_memo_handle_ = voidptr(&DocumentRuleSelectorMemo{})
-			arena.leave(entry)
-			document.rule_selector_memo_arena_ = arena
-		}
+		document.rule_selector_memo_handle_ = voidptr(&DocumentRuleSelectorMemo{})
 		retained.finish()
 	}
 	return unsafe { &DocumentRuleSelectorMemo(document.rule_selector_memo_handle_) }
-}
-
-// The entries never own the selector graphs. Once the native document is
-// idle, drop its lookup storage and recreate it on a later parse if needed.
-pub fn release_unused_document_rule_selector_memo(document &dom.Document) {
-	arena := document.rule_selector_memo_arena_
-	if arena == unsafe { nil } { return }
-	if rule_selector_reuse_diagnostics {
-		memo := unsafe { &DocumentRuleSelectorMemo(document.rule_selector_memo_handle_) }
-		eprintln('VOX_DOCUMENT_SELECTOR_MEMO released entries=${memo.selectors.len} bytes=${arena.usage().used}')
-	}
-	mut owner := unsafe { &dom.Document(document) }
-	owner.release_native_rule_selector_memo()
 }
 
 fn reused_rule_selector(selector Selector) Selector {
@@ -133,7 +109,8 @@ fn (mut parser RuleSelectorParser) parse_memoized_rule_selector(text string, mod
 	}
 	mut shared := parser.document_rule_selector_memo()
 	slot := parser.rule_selector_memo_slot(mode)
-	// Lookups allocate nothing. Published graphs keep the document owner.
+	// Lookups allocate nothing; only a new graph and its memo entry belong to
+	// the document's retained storage.
 	if shared != unsafe { nil } {
 		if selector := memoized_rule_selector(shared.selectors, text, slot) {
 			return reused_document_rule_selector(selector)
@@ -154,14 +131,7 @@ fn (mut parser RuleSelectorParser) parse_memoized_rule_selector(text string, mod
 		if existing := memoized_rule_selector(shared.selectors, text, slot) {
 			return reused_document_rule_selector(existing)
 		}
-		mut arena := parser.document.rule_selector_memo_arena_
-		if arena != unsafe { nil } {
-			entry := arena.enter()
-			shared.bytes += memoize_rule_selector(mut shared.selectors, text, slot, selector)
-			arena.leave(entry)
-		} else {
-			shared.bytes += memoize_rule_selector(mut shared.selectors, text, slot, selector)
-		}
+		shared.bytes += memoize_rule_selector(mut shared.selectors, text, slot, selector)
 	} else if parser.parsed_rule_selectors.len < maximum_reused_rule_selectors
 		&& parser.parsed_rule_selector_bytes + text.len <= maximum_reused_rule_selector_bytes {
 		parser.parsed_rule_selector_bytes += memoize_rule_selector(mut parser.parsed_rule_selectors, text, slot, selector)

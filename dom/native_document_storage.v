@@ -43,10 +43,6 @@ fn retire_ranges_in_native_storage(storage &platform.RetainedArena) {
 
 pub fn (d &Document) native_storage() &platform.RetainedArena { return d.native_storage_ }
 
-pub fn (d &Document) owns_native_storage() bool {
-	return d.native_storage_ != unsafe { nil } && !d.native_storage_borrowed_
-}
-
 // Inert parser documents have their own DOM identity, but their nodes belong
 // to the containing document's allocation lifetime and return to it on adoption.
 pub fn (mut d Document) borrow_native_storage(source &Document) {
@@ -124,7 +120,7 @@ fn (mut d Document) retire_native_layout() {
 pub fn (mut d Document) release_native_storage() {
 	d.retire_native_layout()
 	d.release_pending_style_invalidation_storage()
-	d.release_native_rule_selector_memo()
+	d.rule_selector_memo_handle_ = unsafe { nil }
 	mut storage := d.native_storage_
 	d.native_storage_ = unsafe { nil }
 	borrowed := d.native_storage_borrowed_
@@ -149,11 +145,4 @@ pub fn (mut d Document) release_native_storage() {
 		}
 		storage.release()
 	}
-}
-
-pub fn (mut d Document) release_native_rule_selector_memo() {
-	d.rule_selector_memo_handle_ = unsafe { nil }
-	mut arena := d.rule_selector_memo_arena_
-	d.rule_selector_memo_arena_ = unsafe { nil }
-	if arena != unsafe { nil } { arena.release() }
 }
