@@ -60,6 +60,7 @@ fn test_native_attachment_workspace_reclaims_tables_and_keeps_published_geometry
 	typed_target := unsafe { &Node(target_mirror.layout_handle) }
 	viewport := document.layout_node() or { panic('viewport') }
 	root_mirror := viewport.root_layout_node() or { panic('root mirror') }
+	model := &dom.LayoutBoxModel{padding_left: 7}
 
 	mut scoped_allocations := document.enter_native_storage()
 	defer { scoped_allocations.finish() }
@@ -77,6 +78,13 @@ fn test_native_attachment_workspace_reclaims_tables_and_keeps_published_geometry
 		assert arena.contains(unsafe { &workspace.other[u64(voidptr(foreign))] })
 		found := workspace.get(foreign) or { panic('fallback mirror') }
 		assert voidptr(found) == voidptr(foreign_mirror)
+		workspace.remember_box_model(typed_target, model)
+		model_key := u64(voidptr(typed_target))
+		assert arena.contains(unsafe { &workspace.previous_box_models[model_key] })
+		workspace.clear_mirrors()
+		assert workspace.get(result.root) == none
+		assert workspace.get(foreign) == none
+		assert voidptr(workspace.previous_box_models[model_key]) == voidptr(model)
 		geometry := inline_box_absolute_geometry_cached(typed_target, result.state,
 			mut workspace.inline_pieces, arena) or { panic('missing inline geometry') }
 		assert geometry.border_rect.width.to_double() > 0

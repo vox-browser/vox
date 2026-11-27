@@ -18,7 +18,7 @@ fn test_generated_pseudo_bridge_keeps_the_styled_root_for_text_and_mixed_content
   </style><div id="host">host</div>')
 		defer { document.finalize() }
 		root := build_layout_tree(document) or { panic('missing tree') }
-		_ = prepare_dom_layout_attachment(root)
+		_ = attach_layout_nodes_before_layout(root)
 		element := document.get_element_by_id('host') or { panic('missing host') }
 		for pseudo in [dom.PseudoElement.before, .after] {
 			node := generated_pseudo_bridge_root(element, pseudo)

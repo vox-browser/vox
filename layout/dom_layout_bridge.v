@@ -5,6 +5,8 @@ import css
 import os
 import processmetrics
 
+const rebuild_dom_box_models = os.getenv('VOX_REBUILD_DOM_BOX_MODELS') == '1'
+
 __global dom_layout_callbacks = dom.LayoutNodeCallbacks{
 	generated_content_text_callback: layout_generated_accessible_text
 	find_matching_text_callback: find_matching_layout_text
@@ -35,19 +37,18 @@ fn attachment_parent_user_select(root &Node) css.UserSelect {
 
 // Attach populated LayoutNode placeholders onto the DOM for the laid-out tree rooted at `root_box`.
 pub fn attach_layout_nodes(root_box &Node) &dom.LayoutNode {
-	return attach_dom_layout_tree(root_box, none, true, false, unsafe { nil })
+	return attach_dom_layout_tree(root_box, none)
 }
 
 pub fn attach_layout_nodes_with_state(root_box &Node, state &LayoutState) &dom.LayoutNode {
-	return attach_dom_layout_tree(root_box, state, true, false, unsafe { nil })
+	return attach_dom_layout_tree(root_box, state)
 }
 
-fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks bool,
-	retain_live_nodes bool, provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
+fn attach_dom_layout_tree(root &Node, state ?&LayoutState) &dom.LayoutNode {
 	mut workspace := DOMLayoutAttachmentWorkspace.new(root)
 	defer { workspace.finish() }
 	return attach_layout_node_recursive(root, none, state, attachment_parent_user_select(root),
-		collect_text_chunks, mut workspace, retain_live_nodes, provider)
+		true, mut workspace, false, unsafe { nil })
 }
 
 // Formatting needs the complete DOM/layout association before geometry is
@@ -57,24 +58,31 @@ fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks b
 // Independent LayoutState and renderer snapshots keep earlier geometry and paint data.
 struct PreparedDOMLayoutAttachment {
 	root &dom.LayoutNode
+mut:
+	workspace DOMLayoutAttachmentWorkspace
 }
 
 $if test {
 	fn attach_layout_nodes_before_layout(root_box &Node) &dom.LayoutNode {
-		return prepare_dom_layout_attachment(root_box).root
+		mut prepared := prepare_dom_layout_attachment(root_box)
+		prepared.workspace.finish()
+		return prepared.root
 	}
 }
 
 fn prepare_dom_layout_attachment(root_box &Node) PreparedDOMLayoutAttachment {
 	stage := processmetrics.begin_thread_instruction_substage('layout_attach_prepare')
 	defer { stage.finish() }
-	root := attach_dom_layout_tree(root_box, none, false, true, unsafe { nil })
+	mut workspace := DOMLayoutAttachmentWorkspace.new(root_box)
+	root := attach_layout_node_recursive(root_box, none, none, attachment_parent_user_select(root_box),
+		false, mut workspace, true, unsafe { nil })
 	return PreparedDOMLayoutAttachment{
 		root: root
+		workspace: workspace
 	}
 }
 
-fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared PreparedDOMLayoutAttachment) &dom.LayoutNode {
+fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, mut prepared PreparedDOMLayoutAttachment) &dom.LayoutNode {
 	stage := processmetrics.begin_thread_instruction_substage('layout_attach_commit')
 	defer { stage.finish() }
 	assert prepared.root.layout_handle == voidptr(root_box)
@@ -88,8 +96,11 @@ fn commit_dom_layout_attachment(root_box &Node, state &LayoutState, prepared Pre
 	// Every box's absolute offset, memoized as projection does; without the
 	// session each box walks its whole containing block chain.
 	coordinates := begin_paint_coordinate_session(state)
-	root := attach_dom_layout_tree(root_box, state, true, true, provider)
+	prepared.workspace.clear_mirrors()
+	root := attach_layout_node_recursive(root_box, none, state, attachment_parent_user_select(root_box),
+		true, mut prepared.workspace, true, provider)
 	coordinates.finish()
+	prepared.workspace.finish()
 	return root
 }
 
@@ -418,6 +429,9 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 	if placeholder == unsafe { nil } {
 		placeholder = &dom.LayoutNode{}
 	}
+	if retain_live_nodes && state == none && !rebuild_dom_box_models && placeholder.box_model_ != unsafe { nil } {
+		workspace.remember_box_model(box, placeholder.box_model_)
+	}
 	// The boundary is live, but renderer and LayoutState snapshots own their
 	// separate geometry. Clear removed child slots before reusing this storage.
 	mut retained_children := unsafe { placeholder.children_ }
@@ -501,6 +515,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 		}
 	}
 	if layout_state := state {
+		mut box_model_values := ?&UsedValues(none)
 		if box.is_text_node() {
 			if visual_lines_provider != unsafe { nil } {
 				placeholder.visual_lines_provider_ = visual_lines_provider
@@ -521,9 +536,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 				placeholder.content_width_ = geometry.content_rect.width.to_double()
 				placeholder.content_height_ = geometry.content_rect.height.to_double()
 				if node_with_style := box.as_node_with_style() {
-					if used := layout_state.try_get(node_with_style) {
-						copy_used_box_model_to_dom_layout_node(mut placeholder, used)
-					}
+					box_model_values = layout_state.try_get(node_with_style)
 				}
 			}
 		} else if node_with_style := box.as_node_with_style() {
@@ -538,7 +551,16 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 				}
 				placeholder.content_width_ = used.content_width().to_double()
 				placeholder.content_height_ = used.content_height().to_double()
-				copy_used_box_model_to_dom_layout_node(mut placeholder, used)
+				box_model_values = used
+			}
+		}
+		if used := box_model_values {
+			previous := workspace.previous_box_models[u64(voidptr(box))] or { unsafe { &dom.LayoutBoxModel(nil) } }
+			placeholder.box_model_ = previous
+			copy_used_box_model_to_dom_layout_node(mut placeholder, used)
+			if incremental_layout_diagnostics && previous != unsafe { nil }
+				&& voidptr(placeholder.box_model_) == voidptr(previous) {
+				workspace.reused_box_models++
 			}
 		}
 		materialize_dom_paintables(box, layout_state, mut placeholder)
