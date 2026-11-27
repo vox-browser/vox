@@ -6786,13 +6786,17 @@ pub fn (mut e Element) inserted() {
 		}
 	}
 	mut owner_document := unsafe { &Document(e.document()) }
-	owner_document.note_element_local_name(e.local_name().to_lower())
-	owner_document.note_element_classes(e.classes)
-	if attributes := e.attributes_ {
-		for attribute in attributes.attrs {
-			owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+	if retain_repeated_tag_history_updates {
+		owner_document.note_element_local_name(e.local_name().to_lower())
+		if attributes := e.attributes_ {
+			for attribute in attributes.attrs {
+				owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+			}
 		}
+	} else {
+		owner_document.note_inserted_element_tag(e)
 	}
+	owner_document.note_element_classes(e.classes)
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()
 	node.set_needs_style_update(true)

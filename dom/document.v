@@ -15,6 +15,7 @@ import processmetrics
 import platform
 import rand
 import math
+import os
 import strings
 import time as vtime
 import highresolutiontime
@@ -6247,8 +6248,11 @@ pub fn (mut d Document) note_element_local_name(local_name string) {
 	d.note_seen_element_local_name(local_name, u64(1))
 }
 
+const retain_repeated_tag_history_updates = os.getenv('VOX_RETAIN_REPEATED_TAG_HISTORY_UPDATES') == '1'
+
 fn (mut d Document) note_seen_element_local_name(key string, bits u64) {
 	previous := d.seen_element_local_names_[key]
+	if !retain_repeated_tag_history_updates && previous & bits == bits { return }
 	d.seen_element_local_names_[key] = previous | bits
 	if previous == 0 {
 		d.seen_element_local_name_generation_++
@@ -6291,8 +6295,27 @@ fn tag_attribute_history_mask(attribute_name string) u64 {
 }
 
 pub fn (mut d Document) note_element_attribute_name(local_name string, attribute_name string) {
-	key := local_name.to_lower()
+	key := if retain_repeated_tag_history_updates { local_name.to_lower() } else { tag_history_key(local_name) }
 	d.note_seen_element_local_name(key, u64(1) | tag_attribute_history_mask(attribute_name))
+}
+
+// A map lookup can borrow an already folded ASCII name. Non-ASCII names
+// use the same Unicode fold as the selector's negative-query buckets.
+fn tag_history_key(local_name string) string {
+	for byte in local_name {
+		if byte >= 0x80 || (byte >= `A` && byte <= `Z`) { return local_name.to_lower() }
+	}
+	return local_name
+}
+
+fn (mut d Document) note_inserted_element_tag(element &Element) {
+	mut bits := u64(1)
+	if attributes := element.attributes_ {
+		for attribute in attributes.attrs {
+			bits |= tag_attribute_history_mask(attribute.local_name_)
+		}
+	}
+	d.note_seen_element_local_name(tag_history_key(element.local_name()), bits)
 }
 
 pub fn (d &Document) may_have_tag_attribute(local_name string, attribute_name string) bool {
