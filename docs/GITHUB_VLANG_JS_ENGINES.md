@@ -3954,3 +3954,128 @@ Median physical footprint dropped from 82,330,740 B to **43,025,500 B**
 `dbdcaa8ba1a7152c20bd586f9353ac082f77f3c8c76c04625208beb8588b875e` and
 all four captures had the PNG SHA-256
 `6c88be9874536012b5c589affebe14cc22ece5773083181f86edc4f29d562416`.
+
+### Generated LibJS code and native template memory
+
+The recent 500 MB LibJS comparisons compiled Vox from V to C and ran
+site JavaScript through the LibJS bytecode interpreter. This comparison
+also ran LibJS with a private generated-code cache. All visits used
+LibJS without initializing the alternate JavaScript engine. The archived
+page was served at its original origin from the same sealed archive
+(`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`).
+Each run used fresh private profiles and HTTP caches, retained OS caches
+and requested a 1024×768 document capture at 2× after 64 seconds.
+Near-capture memory is the median sampled process-tree physical footprint
+from four to one seconds before PNG delivery. The separate 12 GiB guard
+observed process-tree RSS for the native-cache visits.
+
+#### Warmup template allocation
+
+`0c9e2e80b` compiles module function templates using their existing
+source and syntax records. Warmup constructs a compilation record for
+each template. The ordinary runtime path creates the author-visible
+function object, properties and prototype when the program needs them. Both paths validate source ranges and share
+the same compiler. Synthetic class fields retain their placeholder key
+slot so computed field names still come from the actual invocation.
+
+Both standalone control runs prepared and queued 12,000 templates with
+98,156,616 B of physical-footprint growth. Both candidate runs did the
+same work with 84,492,360 B of growth, a saving of **13,664,256 B (13.9%)**.
+Base arena growth fell from 101,931,053 B to 88,299,085 B. The probes
+verified the compiler and harness hashes and exited zero under their
+guards. The probes stopped after preparation, before running clang.
+
+Five focused C test files passed under preallocation, Boehm and
+`-gc none`. The tests cover lazy module functions, static and computed
+class fields, realm-local compilation reuse and native site warmup. A
+new generated-code cache test reopened with the compiler disabled and
+verified that a later closure kept its own arguments, captured default
+value and function length while executing the cached native entry.
+
+#### Installed replay with a partial native cache
+
+The two interpreter controls used `b678be1a8`, executable SHA-256
+`5c45b4cad76334243639661034e1dc02a820327071e7de12861e1db41e87cb68`.
+The native-cache control used `4f287121f` and executable SHA-256
+`fa2331fa971dce4c509c0e0b6bc94e977280bf9a10d7743c003dcdafc3d2c7dd`.
+Both had source-input SHA-256
+`b9fe2daa76045dff0d987e13ca6b57e9bddd8f750589e92c5b0a16681ddba104`.
+The candidate `0c9e2e80b` published single-unit C with literal V `-prod`
+in receipt `20261128-023345-f57a3859`. Its source-input SHA-256 was
+`7d9d7085b63acfff4551cadbb9629cdea2ddad8d6ffd4486a863af4297ddd248`
+and its executable SHA-256 was
+`b124b56a522242070f8e1f55c48aa607a2d8b92f42d49be748627d3072cf19da`.
+Replacing the candidate's two production source inputs with their prior
+bytes reproduced the control source digest. The build and startup smoke
+both exited zero. The managed build guard peaked at 7,650,738,176 B RSS.
+
+| Trial | Near capture (B) | PNG delivery (s) | Cache hits / misses | Compiled by exit | Guard peak RSS (B) | Host load | Guard exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| control-1 | 1,314,753,560 | 65.67 | — | — | 1,507,983,360 | 5.41 | 0 |
+| control-2 | 1,307,266,024 | 65.21 | — | — | 1,493,401,600 | 5.66 | 0 |
+| native-seed | 1,537,790,008 | 65.25 | 0 / 4,267 | 512 | 1,943,994,368 | 10.35 | 0 |
+| native-seed-2 | 1,474,203,656 | 66.65 | 0 / 4,265 | 384 | 1,829,912,576 | 7.62 | 125 |
+| native-reopen-diagnostic | 1,336,609,792 | 65.93 | 504 / 3,655 | 0 | 1,514,274,816 | 5.65 | 0 |
+| native-warm-1 | 1,355,238,400 | 65.49 | 504 / 3,657 | 0 | 1,527,808,000 | 4.88 | 0 |
+| native-warm-2 | 1,358,892,104 | 64.91 | 504 / 3,657 | 0 | 1,531,412,480 | 5.78 | 0 |
+| candidate-reopen-diagnostic | 1,357,188,048 | 65.41 | 504 / 3,657 | 0 | 1,531,510,784 | 5.90 | 0 |
+| candidate-warm-1 | 1,356,598,320 | 64.85 | 504 / 3,657 | 0 | 1,528,692,736 | 4.55 | 0 |
+| candidate-warm-2 | 1,351,142,376 | 65.47 | 504 / 3,657 | 0 | 1,524,514,816 | 4.08 | 0 |
+| candidate-seed | 1,490,325,488 | 64.97 | 0 / 4,267 | 512 | 1,943,945,216 | 4.45 | 125 |
+| candidate-live | 1,493,535,888 | 67.35 | 458 / 3,940 | 0 | 1,672,380,416 | 4.91 | 1 |
+
+The native launches used `--js-engine=libjs` with
+`VOX_LIBJS_NATIVE_GENERATED_CODE_CACHE=1`. The first cold seed used
+clang and wrote 512 entries across four libraries. Every record,
+library hash and exported native symbol was checked. The warm launches
+pinned those same files and used `/usr/bin/false` as the compiler with
+the lookup index read-only. Cache misses used the interpreter and the
+attempted cache fill recorded the disabled compiler's exit. Both
+builds reopened the same generated-code ABI.
+
+The execution diagnostics counted 71,007 native entries on the control
+and 73,095 on the candidate. The candidate ran 1,933,170 fast native
+steps and 780,226 slow steps. Each uninstrumented warm visit recorded
+504 hits and 3,657 misses at capture. It prepared four additional
+function templates for the attempted cache fill.
+
+The interpreter control median was 1,311,009,792 B. With the partial
+native cache, the median moved from 1,357,065,252 B to **1,353,870,348 B**
+(3,194,904 B or 0.24%). The ranges overlap and the whole-page difference
+remains uncertain. The 500 MB target is 853,870,348 B below the new
+warm-cache median.
+
+Every archived visit fulfilled 81 modules, matched the repository audit,
+served the same 152 recorded responses and matched reference PNG SHA-256
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+All browser and controller exits were zero with PID adoption. The
+second control seed and the candidate seed each left a compiler process
+at shutdown. Their guards returned 125 and cleaned it up. The first
+control seed prepared 388 templates and the candidate prepared 516.
+Those cold runs supply diagnostic evidence with different amounts of
+compiler work. All warm guards exited zero.
+
+The signed-out live diagnostic on the candidate fulfilled 73 modules,
+rendered 34 rows and 51 commit links, and included the latest commit
+and README. It executed 91,726 native entries with 458 cache hits and
+3,940 misses. It held 1,493,535,888 B near capture, at 67.35 seconds.
+The existing `CSSStyleSheet` and `indexOf` errors failed the script
+audit. The browser exited zero with PID adoption. The controller and
+guard exited 1 and the guard peaked at 1,672,380,416 B RSS.
+
+#### Parser allocation diagnostics
+
+A separate trial skipped speculative arrow-parameter parsing for short
+lists of plain identifiers. It saved 51,158 B of arena storage while
+parsing all 87 distinct archived JavaScript bodies (5,250,749 B). It
+matched all 100 upstream AST fixtures. The full diagnostic AST dump
+hit the 3 GiB guard after the memory sample. The parser change was
+reverted after the small measured saving.
+
+A standalone allocation sampler ran the current parser on the same
+verified bodies without an AST dump. It sampled 230.0 MiB of cumulative
+base-arena allocations. Secondary expressions accounted for 34.04 MiB,
+identifier creation for 20.12 MiB and variable declarations for
+14.84 MiB. Copying unescaped text into literal storage accounted for
+5.09 MiB. These are allocation samples from an instrumented parser
+process. The parser and 3 GiB guard exited zero.
