@@ -469,8 +469,88 @@ and page audit.
 
 Production receipts `20261127-084205-fc49e239`,
 `20261127-085322-d0b9c4b8`, and `20261127-085906-382c2ebe` failed during
-input sealing or with disk space exhausted. The shared rebuild has
-another request in progress. The font, URL serialization and winning
-CSS declaration commits have focused verification. Whole-browser
-measurement of those three changes is pending, and the 500 MB target
-remains open.
+input sealing or with disk space exhausted. The first published bundle
+containing the font, URL serialization and winning CSS declaration changes
+was measured in the next cohort.
+
+### IndexedDB and inline layout ownership
+
+These runs use the 500 MB protocol above. The control includes the previous
+font, URL serialization and CSS declaration changes. Its receipt is
+`20261127-094600-2b4f9204` with source revision `2d8da6a14` and executable
+SHA-256 `3c2c228509b4b04d1ee55766ed434b4c41c2faa372b9858b4d5ca463532ed71f`.
+The candidate receipt is `20261127-101536-fef78e18` with executable SHA-256
+`384750030fdcd11ed4204c9cf7e694d712053ef45fd31b1846f055ae55b040fe`.
+It sealed revision `4de20bf5f` with the inline input change later committed
+as `c73593f42`. Both builds used single-unit C with literal `-prod`.
+
+| Build and workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 658,180,856 / 606,849,760 / 624,659,192 | 624,659,192 | 1,067,077,016 |
+| Control, frozen | 650,545,960 / 637,029,088 | 643,787,524 | 1,101,123,028 |
+| Candidate, live | 632,785,632 / 618,646,264 / 608,635,568 | 618,646,264 | 1,054,641,488 |
+| Candidate, frozen | 624,560,888 / 629,099,280 | 626,830,084 | 1,097,231,840 |
+
+The candidate reduced the fresh control's settled medians by 0.96% live
+and 2.63% frozen. Its live median was 1,343,560 bytes above the earlier
+617,302,704-byte result. Both cohorts passed all document identity and
+content audits. The frozen captures matched the pinned PNG exactly, with
+zero browser and guard exits and successful PID adoption. The build includes
+`005f4d024`, `c73593f42`, and concurrent changes to capture audit and
+cached stylesheet response storage. The cohort measures their combined
+effect. Settled live memory remains 118,646,264 bytes above the target.
+
+The allocator diagnostic on the new control recorded 201,275 block opens,
+200,777 retires and zero dropped entries. Its largest scope held 328,892,416
+resident bytes. Blocks opened in CSS paths held 177,362,339 bytes of used
+storage, and those opened in layout held 120,045,114 bytes. These are
+block-opening call stacks. Allocations within a block may come from other
+callers. With direct retained selector construction disabled, two diagnostic
+frozen runs settled at 633,834,232 and 633,850,616 bytes. Both results were
+within the spread of default runs on this build.
+
+`005f4d024` transfers the browser's private IndexedDB value tree into queued
+writes. Its assertion-enabled native tests cover caller mutation and buffer
+ownership. A fresh production process also passed a loopback JavaScript
+fixture that mutates the original nested object and typed array, reads the
+value with `getAll()`, then mutates the result and reads the stored value
+again. The standalone JavaScriptCore binding compile reached the 12 GiB
+guard. Standalone inline-input compiles reached the 12 GiB job guard and
+the compiler's 10 GiB limit. The candidate's frozen replay passed with
+document geometry scratch memory protected after retirement.
+
+### Later checks
+
+`6b344f1f1` validates generated IndexedDB key paths before storing the value,
+then inserts the key in the private record. The assertion-enabled asynchronous
+transaction tests passed and checked that nested payload bytes keep their buffer
+and that public key-path value reads return independent data. `48ed01c79` keeps
+the exact source of one previously reused stylesheet after syntax eviction,
+with a 512 KiB bound. On the prior production build the duplicate-sheet
+diagnostic skipped three of the five Primer links, leaving two indexed copies.
+The focused syntax identity and duplicate-sheet tests passed with protected
+arena memory.
+
+The automatic production attempts recorded source changes before sealing in
+`20261127-102206-bca53c9d` and exhausted disk space in
+`20261127-102450-9975dfb1`, `20261127-102726-a0ed9fa2`,
+`20261127-103002-ecf757ce`, and `20261127-103256-c4232777`.
+The two later optimizations still need a published-build comparison.
+
+JavaScriptCore tuning diagnostics used the published `38475003…` binary.
+Every frozen PNG and selection audit matched. Each row is one fresh process.
+The installed framework reported the corresponding option values. The heap
+diagnostic also supplied an unsupported warm-block option, which the framework
+ignored. The production cohort uses the JavaScriptCore settings Vox applies at startup.
+[WebKit JavaScriptCore options](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/OptionsList.h)
+
+| Diagnostic and workload | Settled footprint (bytes) | Observed peak (bytes) |
+|---|---:|---:|
+| JIT disabled, frozen | 570,854,040 | 986,172,752 |
+| JIT disabled and reduced heap growth, frozen | 566,839,984 | 984,010,064 |
+| JIT disabled and reduced heap growth, live | 580,061,800 | 974,179,592 |
+| Optimizing JIT tiers disabled, frozen | 618,531,552 | 1,068,092,872 |
+| Baseline and optimizing JIT tiers disabled, frozen | 615,861,008 | 1,080,299,000 |
+| Warmup and soon thresholds set to 5000, optimizing tiers disabled, frozen | 620,170,000 | 1,082,854,880 |
+| Eager code retirement and bytecode cache disabled, frozen | 626,150,184 | 1,093,078,520 |
+| 32 MiB executable reservation, frozen | 625,249,016 | 1,092,308,400 |
