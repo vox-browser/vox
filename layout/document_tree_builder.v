@@ -1089,7 +1089,7 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	// which run during layout (notably list-item ordinal resolution) observe the
 	// same complete layout tree. Geometry is refreshed after layout below.
 	previous_query_container_geometry := snapshot_size_query_container_geometry(root)
-	mut prepared_attachment := prepare_dom_layout_attachment(root)
+	prepared_attachment := prepare_dom_layout_attachment(root)
 	initial_root_placeholder := prepared_attachment.root
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_layout_viewport(&dom.LayoutViewport{
@@ -1145,7 +1145,7 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	report_clean_subtree_reuse()
 	state.committed_pass_ = pass
 	state.replaced_sizes_ = replaced_sizes
-	root_placeholder := commit_dom_layout_attachment(root, state, mut prepared_attachment)
+	root_placeholder := commit_dom_layout_attachment(root, state, prepared_attachment)
 	mutable_document.set_layout_viewport(&dom.LayoutViewport{
 		root_node: root_placeholder
 	})

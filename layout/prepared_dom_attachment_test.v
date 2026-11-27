@@ -9,7 +9,7 @@ fn test_prepared_dom_attachment_commits_geometry_without_replacing_fresh_mirrors
 	mut document := html.parse_document('<!doctype html><style>html,body,div{margin:0}div{font:16px/20px SerenityMono}</style><div id="host">a b</div>')
 	defer { document.finalize() }
 	root := build_layout_tree(document) or { panic('tree') }
-	mut prepared := prepare_dom_layout_attachment(root)
+	prepared := prepare_dom_layout_attachment(root)
 	host := document.get_element_by_id('host') or { panic('host') }
 	text := host.as_node().first_child() or { panic('text') }
 	initial_host := host.as_node().layout_node() or { panic('mirror') }
@@ -21,7 +21,7 @@ fn test_prepared_dom_attachment_commits_geometry_without_replacing_fresh_mirrors
 	mut state := LayoutState.new()
 	viewport := root.as_viewport() or { panic('viewport') }
 	layout_viewport(mut state, viewport, 200, 100)
-	committed := commit_dom_layout_attachment(root, state, mut prepared)
+	committed := commit_dom_layout_attachment(root, state, prepared)
 	assert voidptr(committed) == voidptr(prepared.root)
 	assert committed.children_.data == root_children_data
 	assert voidptr(host.as_node().layout_node() or { panic('host') }) == voidptr(initial_host)
@@ -38,18 +38,18 @@ fn test_prepared_dom_attachment_reuses_live_nodes_and_keeps_previous_layout_stat
  mut document := html.parse_document('<!doctype html><style>html,body{margin:0}</style><div id="host">snapshot</div>')
  defer { document.finalize() }
  root := build_layout_tree(document) or { panic('tree') }
- mut initial := prepare_dom_layout_attachment(root)
+ initial := prepare_dom_layout_attachment(root)
  document.set_layout_viewport(&dom.LayoutViewport{ root_node: initial.root })
  mut first_state := LayoutState.new()
  viewport := root.as_viewport() or { panic('viewport') }
  layout_viewport(mut first_state, viewport, 200, 100)
- previous := commit_dom_layout_attachment(root, first_state, mut initial)
+ previous := commit_dom_layout_attachment(root, first_state, initial)
  host := document.get_element_by_id('host') or { panic('host') }
  previous_host := host.as_node().layout_node() or { panic('host') }
  typed := unsafe { &Node(previous_host.layout_handle) }.as_node_with_style() or { panic('typed') }
  old_used := first_state.get(typed)
  previous_paintable := host.as_node().paintable() or { panic('paintable') }
- mut prepared := prepare_dom_layout_attachment(root)
+ prepared := prepare_dom_layout_attachment(root)
  assert !previous_host.has_geometry_
  assert previous_host.border_box_ == dom.Rect{}
  assert previous_host.content_width_ == 0
@@ -58,7 +58,7 @@ fn test_prepared_dom_attachment_reuses_live_nodes_and_keeps_previous_layout_stat
  assert voidptr(host.as_node().layout_node() or { panic('host') }) == voidptr(previous_host)
  mut second_state := LayoutState.new()
  layout_viewport(mut second_state, viewport, 300, 100)
- _ = commit_dom_layout_attachment(root, second_state, mut prepared)
+ _ = commit_dom_layout_attachment(root, second_state, prepared)
  current := host.as_node().layout_node() or { panic('host') }
  assert voidptr(current) == voidptr(previous_host)
  assert current.content_width_ == 300
@@ -72,12 +72,12 @@ fn test_prepared_dom_attachment_allocates_mirrors_for_nodes_added_during_layout(
 	mut document := html.parse_document('<!doctype html><p>before</p>')
 	defer { document.finalize() }
 	mut root := build_layout_tree(document) or { panic('tree') }
-	mut prepared := prepare_dom_layout_attachment(root)
+	prepared := prepare_dom_layout_attachment(root)
 	original_count := prepared.root.children_.len
 	late := BlockContainer.new(document, none, css.ComputedProperties.new())
 	root.append_child(unsafe { &Node(late) })
 	state := LayoutState.new()
-	committed := commit_dom_layout_attachment(root, state, mut prepared)
+	committed := commit_dom_layout_attachment(root, state, prepared)
 	assert voidptr(committed) == voidptr(prepared.root)
 	assert committed.children_.len == original_count + 1
 	mirror := committed.children_.last()
@@ -85,40 +85,6 @@ fn test_prepared_dom_attachment_allocates_mirrors_for_nodes_added_during_layout(
 	assert voidptr(mirror.parent() or { panic('parent') }) == voidptr(committed)
 	assert !mirror.has_geometry_
 	assert voidptr(late.dom_layout_node_) == voidptr(mirror)
-}
-
-fn test_prepared_dom_attachment_reuses_equal_box_models_after_hiding_old_geometry() {
-	mut document := html.parse_document('<!doctype html><div id="box" style="padding-left:7px">text</div>')
-	defer { document.finalize() }
-	root := build_layout_tree(document) or { panic('tree') }
-	viewport := root.as_viewport() or { panic('viewport') }
-	mut prepared := prepare_dom_layout_attachment(root)
-	document.set_layout_viewport(&dom.LayoutViewport{root_node: prepared.root})
-	mut first := LayoutState.new()
-	layout_viewport(mut first, viewport, 250, 140)
-	_ = commit_dom_layout_attachment(root, first, mut prepared)
-	box := document.get_element_by_id('box') or { panic('box') }
-	mirror := box.as_node().layout_node() or { panic('mirror') }
-	copied := *mirror
-	assert copied.box_model().padding_left == 7
-
-	mut next := prepare_dom_layout_attachment(root)
-	assert !mirror.has_geometry_
-	assert mirror.box_model_ == unsafe { nil }
-	mut refreshed := LayoutState.new()
-	layout_viewport(mut refreshed, viewport, 250, 140)
-	_ = commit_dom_layout_attachment(root, refreshed, mut next)
-	assert mirror.box_model().padding_left == 7
-	assert (voidptr(mirror.box_model_) == voidptr(copied.box_model_)) == !rebuild_dom_box_models
-
-	styled := unsafe { &Node(mirror.layout_handle) }.as_node_with_style() or { panic('styled') }
-	mut last := prepare_dom_layout_attachment(root)
-	mut used := refreshed.get_mutable(styled)
-	used.padding_left = CSSPixels.new(14)
-	_ = commit_dom_layout_attachment(root, refreshed, mut last)
-	assert mirror.box_model().padding_left == 14
-	assert copied.box_model().padding_left == 7
-	assert voidptr(mirror.box_model_) != voidptr(copied.box_model_)
 }
 
 fn test_retained_dom_paintables_retarget_callbacks_and_keep_prior_paint_snapshots() {
@@ -179,26 +145,26 @@ fn test_retained_dom_inline_paintable_slots_follow_reflow_and_clear_removed_entr
  root := build_layout_tree(document) or { panic('root') }
  host := document.get_element_by_id('host') or { panic('host') }
  viewport := root.as_viewport() or { panic('viewport') }
- mut initial := prepare_dom_layout_attachment(root)
+ initial := prepare_dom_layout_attachment(root)
  document.set_layout_viewport(&dom.LayoutViewport{root_node:initial.root})
  mut first := LayoutState.new()
  layout_viewport(mut first,viewport,100,200)
- _ = commit_dom_layout_attachment(root,first,mut initial)
+ _ = commit_dom_layout_attachment(root,first,initial)
  mirror := host.as_node().layout_node() or { panic('mirror') }
  previous := mirror.paintables_.clone()
  assert previous.len > 1
- mut prepared := prepare_dom_layout_attachment(root)
+ prepared := prepare_dom_layout_attachment(root)
  mut second := LayoutState.new()
  layout_viewport(mut second,viewport,900,200)
- _ = commit_dom_layout_attachment(root,second,mut prepared)
+ _ = commit_dom_layout_attachment(root,second,prepared)
  assert mirror.paintables_.len == 1
  assert voidptr(mirror.paintables_[0]) == voidptr(previous[0])
  assert voidptr(host.as_node().paintable() or { panic('primary') }) == voidptr(previous[0])
  for paintable in mirror.paintables_ { assert paintable.layout_handle == mirror.layout_handle }
- mut third_prepared := prepare_dom_layout_attachment(root)
+ third_prepared := prepare_dom_layout_attachment(root)
  mut third := LayoutState.new()
  layout_viewport(mut third,viewport,100,200)
- _ = commit_dom_layout_attachment(root,third,mut third_prepared)
+ _ = commit_dom_layout_attachment(root,third,third_prepared)
  assert mirror.paintables_.len == previous.len
  assert voidptr(mirror.paintables_[0]) == voidptr(previous[0])
  for index in 1 .. mirror.paintables_.len {

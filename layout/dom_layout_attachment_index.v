@@ -4,8 +4,7 @@ import dom
 import platform
 
 // TreeBuilder already assigns dense preorder ranges, including text nodes.
-// Each traversal starts with an empty mirror lookup. The pair of traversals
-// can also carry immutable box-model records across geometry preparation.
+// The pointer table and cached inline pieces are private to one traversal.
 // Published DOM mirrors and their geometry continue to use document storage.
 struct DOMLayoutAttachmentWorkspace {
 	order &LayoutTreeOrder = unsafe { nil }
@@ -15,8 +14,6 @@ mut:
 	slots []&dom.LayoutNode
 	other map[u64]&dom.LayoutNode
 	inline_pieces map[u64][]InlineBoxPiece
-	previous_box_models map[u64]&dom.LayoutBoxModel
-	reused_box_models int
 }
 
 fn DOMLayoutAttachmentWorkspace.new(root &Node) DOMLayoutAttachmentWorkspace {
@@ -45,25 +42,11 @@ fn (mut index DOMLayoutAttachmentWorkspace) finish() {
 	if index.arena != unsafe { nil } {
 		if incremental_layout_diagnostics {
 			usage := index.arena.usage()
-			eprintln('VOX_DOM_ATTACHMENT_WORKSPACE used=${usage.used} slots=${index.slots.len} inline_containers=${index.inline_pieces.len} previous_box_models=${index.previous_box_models.len} reused_box_models=${index.reused_box_models}')
+			eprintln('VOX_DOM_ATTACHMENT_WORKSPACE used=${usage.used} slots=${index.slots.len} inline_containers=${index.inline_pieces.len}')
 		}
 		index.arena.release()
 		index.arena = unsafe { nil }
 	}
-}
-
-fn (mut index DOMLayoutAttachmentWorkspace) clear_mirrors() {
-	for position in 0 .. index.slots.len {
-		index.slots[position] = unsafe { nil }
-	}
-	index.other.clear()
-}
-
-fn (mut index DOMLayoutAttachmentWorkspace) remember_box_model(node &Node, model &dom.LayoutBoxModel) {
-	mut entry := platform.ArenaEntry{}
-	if index.arena != unsafe { nil } { entry = index.arena.enter() }
-	index.previous_box_models[u64(voidptr(node))] = model
-	if index.arena != unsafe { nil } { index.arena.leave(entry) }
 }
 
 fn (index &DOMLayoutAttachmentWorkspace) slot(node &Node) ?int {
