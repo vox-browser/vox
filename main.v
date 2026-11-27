@@ -8684,6 +8684,7 @@ fn run_browser(arguments []string) {
 	// Dispatch the signed self-helper before browser heap/font/GUI setup.
 	if status := browserjs.run_worker_process_role(arguments) { exit(status) }
 	if status := adblock.run_default_worker_role(arguments) { exit(status) }
+	configure_browser_javascript_heap()
 	$if macos {
 		adblock.configure_default_self_worker() or {
 			eprintln('Ladybird V: cannot configure the default filter worker: ${err.msg()}')
