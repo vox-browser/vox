@@ -263,6 +263,34 @@ fn leaf_cache_hits() u64 {
 	return C.vox_leaf_cache_counter(0)
 }
 
+fn test_leaf_cache_skips_keys_that_cannot_fit_with_their_results() {
+	if retain_uncacheable_leaf_keys || disable_leaf_cache { return }
+	region := SurfaceRegion{
+		surface_width: 256
+		surface_height: 256
+		width: 256
+		height: 256
+	}
+	pitch := i32(region.width * 4)
+	mut rows := []u8{len: int(pitch) * region.height}
+	// The result fits by itself. A second copy for the backdrop leaves
+	// no space for the descriptor.
+	mut cached := new_leaf_cache_key(leaf_cache_shape, 0, rows.data, pitch, region, false)
+	assert cached.enabled
+	mut large := new_leaf_cache_key(leaf_cache_shape, 0, rows.data, pitch, region, true)
+	assert !large.enabled
+	assert large.bytes.cap == 0
+	misses := C.vox_leaf_cache_counter(1)
+	assert !large.fetch(rows.data, pitch, region)
+	assert C.vox_leaf_cache_counter(1) == misses
+
+	// A descriptor can make an initially cacheable result too large.
+	cached.add(rows.data, rows.len)
+	assert !cached.enabled
+	assert !cached.fetch(rows.data, pitch, region)
+	assert C.vox_leaf_cache_counter(1) == misses
+}
+
 fn test_identical_leaf_draws_reuse_their_result() {
 	context() or {
 		eprintln('skipping: ${err}')
