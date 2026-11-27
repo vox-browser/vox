@@ -3,7 +3,12 @@ module layout
 import dom
 import css
 $if prealloc {
+	import os
 	import platform
+}
+
+$if prealloc {
+	const keep_idle_layout_arena_tails = os.getenv('VOX_KEEP_IDLE_LAYOUT_ARENA_TAILS') != ''
 }
 
 // The published vector owns every command needed to replay the current frame.
@@ -58,6 +63,17 @@ fn trim_spare_paint_pages(result &DocumentLayoutResult) {
 			tree.arena.trim_empty_pages()
 		}
 	}
+	$if prealloc {
+		if !keep_idle_layout_arena_tails {
+			owner := result.document.native_storage()
+			if owner != unsafe { nil } { owner.arena.trim_unused_pages() }
+			if result.box_index_arena != unsafe { nil } { result.box_index_arena.trim_unused_pages() }
+			if result.state != unsafe { nil } {
+				pass := result.state.used_values_store.layout_pass_arena
+				if pass != unsafe { nil } { pass.trim_unused_pages() }
+			}
+		}
+	}
 }
 
 fn trim_layout_pages_in_list(display_list &dom.DisplayList, mut visited map[u64]bool) {
@@ -66,10 +82,20 @@ fn trim_layout_pages_in_list(display_list &dom.DisplayList, mut visited map[u64]
 	if visited[identity] { return }
 	visited[identity] = true
 	trim_spare_paint_pages(result)
-	css.trim_unused_computation_pages(result.root.document())
+	document := result.document
+	css.trim_unused_computation_pages(document)
 	if viewport := result.root.as_viewport() {
 		for _, image in viewport.svg_image_documents_ {
 			if list := image.document.cached_display_list() { trim_layout_pages_in_list(list, mut visited) }
+		}
+		$if prealloc {
+			if !keep_idle_layout_arena_tails {
+				for _, resource in viewport.static_svg_backgrounds_ {
+					if image := resource.fallback_document {
+						if list := image.cached_display_list() { trim_layout_pages_in_list(list, mut visited) }
+					}
+				}
+			}
 		}
 	}
 }
