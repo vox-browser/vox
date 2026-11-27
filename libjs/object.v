@@ -422,37 +422,59 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 	if array := object.typed_array { return array.own_property_keys() }
 	// Object.cpp::OrdinaryOwnPropertyKeys: indices in ascending order, followed
 	// by strings and then symbols in their respective creation orders.
-	mut indices := []PropertyName{}
 	string_length := if text := object.string_object { text.value.utf16.len() } else { 0 }
-	mut strings := if object.array_object != none {
-		[PropertyName.from_str('length')]
-	} else {
-		[]PropertyName{}
-	}
-	mut symbols := []PropertyName{}
+	array_length := object.array_object != none
+	mut index_count := string_length
+	mut string_count := if array_length { 1 } else { 0 }
+	mut symbol_count := 0
 	for property in object.properties {
 		match property.key.kind {
 			.number_key {
-				if u64(property.key.number) >= u64(string_length) { indices << property.key }
+				if u64(property.key.number) >= u64(string_length) { index_count++ }
 			}
 			.string_key {
-				strings << property.key
+				string_count++
 			}
 			.symbol_key {
-				if !property.key.as_symbol().is_private() { symbols << property.key }
+				if !property.key.as_symbol().is_private() { symbol_count++ }
 			}
 		}
 	}
-	indices.sort(a.number < b.number)
-	if string_length > 0 {
-		mut characters := []PropertyName{cap: string_length + indices.len}
-		for index in 0 .. string_length { characters << PropertyName.from_number(u32(index)) }
-		characters << indices
-		indices = unsafe { characters }
+	mut keys := []PropertyName{len: index_count + string_count + symbol_count}
+	for index in 0 .. string_length {
+		keys[index] = PropertyName.from_number(u32(index))
 	}
-	indices << strings
-	indices << symbols
-	return indices
+	mut numeric := string_length
+	mut text := index_count
+	mut symbol := index_count + string_count
+	if array_length {
+		keys[text] = PropertyName.from_str('length')
+		text++
+	}
+	for property in object.properties {
+		key := property.key
+		match key.kind {
+			.number_key {
+				if u64(key.number) >= u64(string_length) {
+					keys[numeric] = key
+					numeric++
+				}
+			}
+			.string_key {
+				keys[text] = key
+				text++
+			}
+			.symbol_key {
+				if !key.as_symbol().is_private() {
+					keys[symbol] = key
+					symbol++
+				}
+			}
+		}
+	}
+	mut indices := unsafe { keys[string_length..index_count] }
+	indices.sort(a.number < b.number)
+	return keys
 }
 
 // 10.1.5 [[GetOwnProperty]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-getownproperty-p
