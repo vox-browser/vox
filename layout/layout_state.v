@@ -1587,12 +1587,7 @@ fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
 	snapshot &UsedValues, containing ?&UsedValues, previous_layout bool) &UsedValues {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut values := state.used_values_store.get(node.layout_index()) or {
-		state.used_values_store.allocate(node.layout_index())
-	}
-	unsafe { *values = *snapshot }
-	values.containing_block_used_values_ = containing
-	values.borrow_retained_line_boxes(snapshot.line_boxes)
+	mut values := state.restore_layout_record(node, snapshot, containing)
 	if rare := snapshot.rare_ {
 		if previous_layout && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
 			// Both records belong to the document. Geometry setters detach
@@ -1607,6 +1602,19 @@ fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
 		values.rare_ = restored
 		values.rare_is_shared_ = false
 	}
+	return values
+}
+
+// Restore the slot and its line-buffer alias. The caller finishes ownership of
+// the rare geometry before publishing the record.
+fn (mut state LayoutState) restore_layout_record(node &NodeWithStyle,
+	snapshot &UsedValues, containing ?&UsedValues) &UsedValues {
+	mut values := state.used_values_store.get(node.layout_index()) or {
+		state.used_values_store.allocate(node.layout_index())
+	}
+	unsafe { *values = *snapshot }
+	values.containing_block_used_values_ = containing
+	values.borrow_retained_line_boxes(snapshot.line_boxes)
 	return values
 }
 

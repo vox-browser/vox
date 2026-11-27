@@ -2,6 +2,10 @@ module layout
 
 import svg
 import platform
+import os
+
+const copy_scalar_measurement_geometry = os.getenv('VOX_COPY_SCALAR_MEASUREMENT_GEOMETRY') == '1'
+const scalar_measurement_geometry_diagnostics = os.getenv('VOX_SCALAR_MEASUREMENT_GEOMETRY_DIAGNOSTICS') == '1'
 
 struct MeasurementCacheScope {
 mut:
@@ -107,6 +111,27 @@ fn (mut values UsedValues) publish_measurement_lines(state &LayoutState,
 	values.borrow_retained_line_boxes(lines)
 }
 
+// The source measurement cache retires with the pass. An equal scalar record
+// from the previous pass can survive through the document's storage instead.
+fn (state &LayoutState) previous_measurement_scalars(node &NodeWithStyle,
+	snapshot &UsedValues) ?&UsedValuesRareData {
+	if copy_scalar_measurement_geometry { return none }
+	measured := snapshot.rare_ or { return none }
+	if measured.grid_geometry_ != none || measured.svg_geometry_ != none { return none }
+	mut previous := unsafe { previous_pass_used_values(state, node) or { return none } }
+	rare := previous.rare_ or { return none }
+	if rare.grid_geometry_ != none || rare.svg_geometry_ != none || *rare != *measured {
+		return none
+	}
+	owner := node.document().native_storage()
+	if owner == unsafe { nil } || !owner.arena.contains(voidptr(rare)) { return none }
+	previous.rare_is_shared_ = true
+	if scalar_measurement_geometry_diagnostics {
+		eprintln('VOX_SCALAR_MEASUREMENT_GEOMETRY shared_bytes=${sizeof(UsedValuesRareData)}')
+	}
+	return rare
+}
+
 // Other probes may borrow immutable cache payloads. A committed consumer
 // outlives the pool and owns every part of the replayed geometry.
 fn (mut state LayoutState) restore_measurement_values(node &NodeWithStyle, snapshot &UsedValues,
@@ -116,7 +141,14 @@ fn (mut state LayoutState) restore_measurement_values(node &NodeWithStyle, snaps
 		return
 	}
 	mut retained := platform.enter_retained_allocations()
-	mut values := state.restore_retained_values(node, snapshot, containing)
+	mut values := if rare := state.previous_measurement_scalars(node, snapshot) {
+		mut restored := state.restore_layout_record(node, snapshot, containing)
+		restored.rare_ = rare
+		restored.rare_is_shared_ = true
+		restored
+	} else {
+		state.restore_retained_values(node, snapshot, containing)
+	}
 	if position := values.inline_end_static_position_rect() {
 		values.set_inline_end_static_position_rect(position)
 	}
