@@ -874,13 +874,17 @@ pub fn style_element_sheet(element &dom.Element) ?&CSSStyleSheet {
 pub fn sync_document_style_elements(document &dom.Document) {
 	mut allocations := document.enter_native_storage()
 	defer { allocations.finish() }
+	mut holder := css_author_style_sheets_for(document)
+	// Discovery can read complete stylesheet bodies even when every sheet is
+	// already current. Keep their comparison keys and the scan itself temporary.
+	scratch := platform.begin_thread_scratch('fallback linked stylesheet scan')
+	defer { scratch.finish() }
 	root := unsafe { &dom.Node(document) }
 	base_url := document.base_url().to_string()
+	mut links := []&dom.Element{}
+	collect_fallback_stylesheet_links(root, mut links)
 	mut link_sources := []DocumentStyleSource{}
-	for element in query_selector_all(root, '*') {
-		if element.local_name() != 'link' {
-			continue
-		}
+	for element in links {
 		relations := element.get_attribute_value('rel').to_lower().fields()
 		if 'stylesheet' !in relations || element.has_attribute('disabled') {
 			continue
@@ -904,8 +908,11 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 	}
 	sources := link_sources.map(it.cache_key)
+	if fallback_stylesheet_scan_diagnostics {
+		eprintln('VOX_FALLBACK_STYLESHEET_SCAN links=${links.len} candidates=${sources.len}')
+	}
+	scratch.leave()
 
-	holder := css_author_style_sheets_for(document)
 	if holder.link_sources != sources {
 		mut scope := css_style_scope_for_document(document)
 		mut list := scope.style_sheet_list()
@@ -921,14 +928,22 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 		mut parsed := []&CSSStyleSheet{cap: link_sources.len}
 		for source in link_sources {
+			mut location := source.location
+			mut response_url := source.response_url
+			$if prealloc {
+				location = location.clone()
+				response_url = response_url.clone()
+			}
 			sheet := install_link_style_sheet_with_base(unsafe { &dom.HTMLLinkElement(source.owner) },
-				source.css_text, source.location, source.alternate, source.response_url)
+				source.css_text, location, source.alternate, response_url)
 			parsed << sheet
 		}
-		unsafe {
+		$if prealloc {
+			holder.link_sources = sources.map(it.clone())
+		} $else {
 			holder.link_sources = sources.clone()
-			holder.link_sheets = parsed
 		}
+		holder.link_sheets = parsed
 	}
 	// A resource cache hit must still forward live media changes to the existing
 	// object. Retain CSSOM edits and sheet identity across these mutations.
@@ -938,6 +953,17 @@ pub fn sync_document_style_elements(document &dom.Document) {
 		}
 	}
 	evaluate_media_rules_for_document(document)
+}
+
+const fallback_stylesheet_scan_diagnostics = os.getenv('VOX_FALLBACK_STYLESHEET_SCAN_DIAGNOSTICS') != ''
+
+fn collect_fallback_stylesheet_links(root &dom.Node, mut links []&dom.Element) {
+	for child in root.children {
+		if element := child.as_element() {
+			if element.local_name() == 'link' { links << element }
+		}
+		if child.children.len > 0 { collect_fallback_stylesheet_links(child, mut links) }
+	}
 }
 
 // Return the live CSSOM sheet owned by a document <style> or <link> element.
