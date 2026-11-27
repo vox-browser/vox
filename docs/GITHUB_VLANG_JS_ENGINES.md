@@ -1041,3 +1041,46 @@ debugging API. The hooks ran once and took 0.01 ms and 16.18 ms respectively.
 All three matched the frozen audit and PNG. PID adoption succeeded and
 browser and guard exits were zero. The single-run differences establish no
 repeatable gain from collection. [JavaScriptCore collection entry points](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSBase.cpp)
+
+Follow-up JavaScriptCore runs used the same published executable
+`1022468e…`. Each group had three live launches and two frozen launches.
+The browser reported the requested options, all audits and guard exits
+passed, and both frozen captures in each group matched exactly.
+
+| Diagnostic | Live settled samples (bytes) | Live median (bytes) | Frozen settled samples (bytes) | Frozen median (bytes) |
+|---|---|---:|---|---:|
+| Heap growth factors only | 575,097,520 / 581,094,040 / 555,535,000 | 575,097,520 | 575,900,408 / 573,229,768 | 574,565,088 |
+| JIT disabled only | 513,165,904 / 498,649,704 / 506,219,088 | 506,219,088 | 505,924,200 / 510,036,560 | 507,980,380 |
+| JIT thresholds 500,000 for warm-up and 100,000 for soon | 548,375,216 / 539,921,048 / 545,737,368 | 545,737,368 | 560,286,408 / 560,302,792 | 560,294,600 |
+
+The JIT-disabled cohort had median peaks of 902,991,112 bytes live and
+930,827,540 bytes frozen. Its live median remained 6,219,088 bytes above
+the target. These runs used diagnostic overrides and establish footprint
+on GitHub under those options. The browser-wide JavaScript performance of
+those settings was outside the measurement. [JavaScriptCore JIT and heap options](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/OptionsList.h)
+
+The retry published as receipt `20261127-133215-970c232e`, executable
+SHA-256 `514aa949025639b9acc3925eedfca1a4d9053f37692fad0608317154e25f8f05`.
+In addition to the existing layout and style-key changes, it includes
+`6e33fb875` and the source packing later committed as `e97562792`.
+The computed longhand and declaration-builder suites also passed with Boehm.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Production retry, live | 558,107,264 / 557,288,088 / 549,571,248 | 557,288,088 | 990,268,776 |
+| Production retry, frozen | 572,934,832 / 573,344,456 | 573,139,644 | 1,011,928,448 |
+
+The browser and guard exited zero, all PIDs were adopted, and the frozen
+audits and images matched exactly. One-minute host load ranged from 9.09
+to 12.90. The live median fell 15,679,536 bytes and the frozen median
+fell 7,380,992 bytes from the fresh rollback. This full-build comparison
+leaves the default live median 57,288,088 bytes above the target.
+
+The same executable with `JSC_useJIT=false` settled at 510,773,840,
+504,138,320 and 502,237,728 bytes live. Frozen runs stayed at 503,302,712
+and 503,073,312 bytes. The medians were 504,138,320 bytes live and
+503,188,012 bytes frozen, with median observed peaks of 899,829,000 and
+914,730,224 bytes. One-minute host load ranged from 8.93 to 12.99. All
+five launches passed their audits and PID adoption, both frozen images
+matched exactly, and browser and guard exits were zero. The default
+production cohort above used the standard engine configuration.
