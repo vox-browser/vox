@@ -378,6 +378,27 @@ fn test_http_cache_clones_and_cleared_producers_cannot_finalize_other_entries() 
 	assert select_response_from_cache(request)?.fetch_response_body_bytes()? == 'replacement'.bytes()
 }
 
+fn test_http_cache_owns_published_bytes_independently_of_the_original_response() {
+	clear_http_memory_cache()
+	defer { clear_http_memory_cache() }
+	set_http_memory_cache_enabled(true)
+	mut request := Request.create()
+	request.set_client(&CacheTestClient{
+		top_level_origin: dom.Origin{value: 'https://top-level.test'}
+	})
+	request.set_url(dom.URL{value: 'https://resource.test/owned-cache-bytes'})
+	mut response := Response.create()
+	response.header_list.append(http.Header{name: 'Cache-Control', value: 'max-age=60'})
+	mut body := Body.from_bytes('original'.bytes(), .bytes)
+	response.set_body(body)
+	store_response_in_cache(request, mut response)
+	finalize_response_in_cache(request, response)
+	body.source_bytes_[0] = `O`
+	cached := select_response_from_cache(request)?
+	assert cached.fetch_response_body_bytes()? == 'original'.bytes()
+	assert response.fetch_response_body_bytes()? == 'Original'.bytes()
+}
+
 fn test_fetched_data_receiver_retires_incomplete_cache_enrollment() {
 	clear_http_memory_cache()
 	defer { clear_http_memory_cache() }

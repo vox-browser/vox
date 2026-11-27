@@ -618,15 +618,19 @@ pub fn finalize_response_in_cache(request &Request, response &Response) {
 	internal := response.cache_storage_response()
 	// Body.bytes() is empty for a live stream. Its receiver publishes the
 	// accumulated bytes only after successful network completion.
-	if internal.cache_body_pending_ {
+	if internal.cache_body_pending_ || internal.cache_entry_token_ == 0 {
 		return
 	}
-	if body := internal.body {
+	response_body := if body := internal.body {
 		if body.body_source() == .readable_stream {
 			return
 		}
+		// Cache publication makes its own copy. Borrow the response's
+		// already-owned bytes for the duration of that synchronous call.
+		body.source_bytes_
+	} else {
+		[]u8{}
 	}
-	response_body := internal.fetch_response_body_bytes() or { []u8{} }
 	finalize_response_body_in_cache(request, internal, response_body)
 }
 
