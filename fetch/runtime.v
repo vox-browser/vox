@@ -517,6 +517,7 @@ mut:
 	network_complete_                  bool
 	network_request_                   ?RequestServerRequest
 	pending_bytes_                     []u8
+	pending_byte_storage_              &platform.Arena = unsafe { nil }
 	delivery_task_queued_              bool
 	paused_network_delivery_           bool
 }
@@ -535,6 +536,7 @@ pub fn FetchedDataReceiver.create(params &FetchParams, stream &streams.ReadableS
 	controller.set_pull_algorithm(fn () ! {})
 	controller.set_cancel_algorithm(fn [mut receiver] (reason streams.Value) ! {
 		receiver.retire_cache_storage()
+		receiver.retire_pending_byte_storage()
 		if current_params := receiver.fetch_params_ {
 			mut fetch_controller := current_params.controller
 			fetch_controller.abort(reason.description())
@@ -621,7 +623,7 @@ pub fn (mut receiver FetchedDataReceiver) handle_network_data(data NetworkRespon
 			receiver.collect_cache_bytes(bytes, false)
 		}
 	}
-	receiver.pending_bytes_ << bytes
+	receiver.collect_pending_bytes(bytes)
 	if receiver.pending_bytes_.len >= maximum_pending_bytes && !receiver.paused_network_delivery_ {
 		if request := receiver.network_request_ {
 			if set_paused := request.set_body_delivery_paused {

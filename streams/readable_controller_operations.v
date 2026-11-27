@@ -8,8 +8,10 @@
 // state.
 module streams
 
+import os
 import webidl
 
+const native_byte_delivery_diagnostics = os.getenv('VOX_NATIVE_BYTE_DELIVERY_DIAGNOSTICS') == '1'
 pub fn (mut controller ReadableStreamDefaultController) cancel_steps(reason Value) &VoidPromise {
 	mut stream := controller.stream_
 	stream.queue_.reset()
@@ -505,18 +507,43 @@ fn readable_byte_stream_controller_enqueue_transferred_buffer(mut controller Rea
 	pump_readable_pipe(mut stream)
 }
 
-pub fn readable_byte_stream_controller_enqueue_native_bytes(mut controller ReadableByteStreamController, bytes []u8) ! {
+@[params]
+pub struct NativeByteEnqueueOptions {
+pub:
+	// The producer keeps these bytes alive only until enqueue returns.
+	borrowed bool
+}
+
+pub fn readable_byte_stream_controller_enqueue_native_bytes(mut controller ReadableByteStreamController,
+	bytes []u8, options NativeByteEnqueueOptions) ! {
 	mut stream := controller.stream_
 	if stream.close_requested_ || stream.state_ != .readable {
 		return
 	}
 	// Native producers have no script-visible chunk to detach. Retain the owned
 	// backing allocation and enter the enqueue algorithm after buffer transfer.
+	// Borrow only for a synchronous sink already at the head of the read queue.
+	copy_bytes := options.borrowed && !controller.can_deliver_borrowed_native_bytes()
+	if options.borrowed && native_byte_delivery_diagnostics {
+		eprintln('VOX_NATIVE_BYTE_DELIVERY bytes=${bytes.len} borrowed=${!copy_bytes}')
+	}
 	transferred_buffer := ArrayBuffer{
-		data_: bytes
+		data_: if copy_bytes {
+			bytes[..bytes.len].clone()
+		} else {
+			bytes
+		}
 	}
 	readable_byte_stream_controller_enqueue_transferred_buffer(mut controller, transferred_buffer,
 		0, bytes.len)!
+}
+
+fn (controller &ReadableByteStreamController) can_deliver_borrowed_native_bytes() bool {
+	stream := controller.stream_
+	first := stream.pending_reads_.head_
+	return readable_stream_has_default_reader(stream) && controller.queue_total_size_ == 0
+		&& controller.pending_pull_intos_.len == 0 && first != unsafe { nil }
+		&& first.borrows_native_bytes
 }
 
 pub fn readable_byte_stream_controller_enqueue_chunk_to_queue(mut controller ReadableByteStreamController, buffer &ArrayBuffer, byte_offset int, byte_length int) ! {

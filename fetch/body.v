@@ -221,7 +221,8 @@ fn (mut request IncrementalReadLoopReadRequest) read_next_chunk() {
 		request.process_error('TypeError: Reader has no associated stream')
 		return
 	}
-	streams.readable_stream_default_reader_read_request(mut reader, mut request)
+	// This adapter either copies the chunk or invokes a synchronous sink.
+	streams.readable_stream_default_reader_read_request(mut reader, mut request, borrows_native_bytes: true)
 }
 
 pub fn (request &IncrementalReadLoopReadRequest) read_request_identity() voidptr {

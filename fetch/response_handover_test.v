@@ -223,7 +223,7 @@ fn test_stream_delivery_keeps_the_owned_chunk_while_the_receiver_accepts_more_by
 	mut stream := body.stream()
 	mut receiver := FetchedDataReceiver.create_for_stream(stream)
 	chunk := 'owned chunk'.bytes()
-	receiver.enqueue_owned_bytes_into_stream(chunk)
+	receiver.enqueue_network_bytes_into_stream(chunk, false)
 	receiver.handle_network_data(NetworkResponseData.from_bytes('next'.bytes()), .ongoing)
 	receiver.handle_network_data(NetworkResponseData.from_bytes([]u8{}), .complete)
 
@@ -258,6 +258,67 @@ fn test_pending_network_batch_transfers_its_owned_buffer_to_the_stream() {
 	assert voidptr(first.data) == voidptr(owned.data)
 	assert reader.read().result().value.bytes_ == 'ebc'.bytes()
 	assert reader.read().result().done
+}
+
+@[heap]
+struct NetworkBatchObservation {
+mut:
+	borrowed bool
+	length int
+	last u8
+}
+
+fn test_large_network_batch_borrows_to_waiting_fetch_consumer() {
+	$if !prealloc { return }
+	mut body := Body.streaming()
+	mut receiver := FetchedDataReceiver.create_for_stream(body.stream())
+	receiver.delivery_task_queued_ = true
+	mut source := []u8{len: 24 * 1024, init: 41}
+	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+	source[source.len - 1] = 42
+	receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+	source[source.len - 1] = 43
+	storage := receiver.pending_byte_storage_
+	assert storage != unsafe { nil }
+	observation := &NetworkBatchObservation{}
+	body.read_chunks(fn [storage, observation] (chunk []u8) {
+		mut result := unsafe { &NetworkBatchObservation(observation) }
+		result.borrowed = storage.contains(chunk.data)
+		result.length = chunk.len
+		result.last = chunk.last()
+	}, fn () {}, fn (reason string) { panic(reason) }, true)
+	receiver.deliver_pending_bytes()
+	assert observation.borrowed
+	assert observation.length == source.len * 2
+	assert observation.last == 42
+	assert storage.usage().used == 0
+	assert receiver.pending_byte_storage_ == unsafe { nil }
+}
+
+fn test_stopped_transport_releases_pending_workspace_and_preserves_readable_bytes() {
+	$if !prealloc { return }
+	for stream_still_readable in [true, false] {
+		body := Body.streaming()
+		mut stream := body.stream()
+		mut receiver := FetchedDataReceiver.create_for_stream(stream)
+		receiver.delivery_task_queued_ = true
+		source := []u8{len: 24 * 1024, init: 41}
+		receiver.handle_network_data(NetworkResponseData{bytes: source}, .ongoing)
+		storage := receiver.pending_byte_storage_
+		assert storage != unsafe { nil }
+		if !stream_still_readable { stream.error('stopped') }
+		receiver.stop_caching_incomplete_response()
+		assert receiver.pending_byte_storage_ == unsafe { nil }
+		assert storage.usage().used == 0
+		receiver.deliver_pending_bytes()
+		mut reader := stream.get_default_reader()!
+		result := reader.read()
+		if stream_still_readable {
+			assert result.result().value.bytes_ == source
+		} else {
+			assert result.state() == .rejected
+		}
+	}
 }
 
 fn test_consume_body_collects_network_bytes_and_eof_buffered_before_handover() {

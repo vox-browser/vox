@@ -74,7 +74,7 @@ fn (mut request ReadLoopReadRequest) on_chunk(chunk Value) {
 	// Source recurses with this same retained request. It does not create
 	// default-reader Promise jobs for each chunk in the aggregation loop.
 	mut reader := request.reader
-	readable_stream_default_reader_read_request(mut reader, mut request)
+	readable_stream_default_reader_read_request(mut reader, mut request, borrows_native_bytes: true)
 }
 
 fn (mut request ReadLoopReadRequest) append_bytes(bytes []u8) {
@@ -148,7 +148,15 @@ fn read_loop_uint8_bytes(realm StreamRealm, chunk Value) !ReadLoopChunkBytes {
 	return ReadLoopChunkBytes{}
 }
 
-pub fn readable_stream_default_reader_read_request(mut reader ReadableStreamDefaultReader, mut request ReadRequest) {
+@[params]
+pub struct DefaultReadRequestOptions {
+pub:
+	// This request only reads or copies native producer bytes during on_chunk.
+	borrows_native_bytes bool
+}
+
+pub fn readable_stream_default_reader_read_request(mut reader ReadableStreamDefaultReader,
+	mut request ReadRequest, options DefaultReadRequestOptions) {
 	// ReadableStreamOperations.cpp::readable_stream_default_reader_read.
 	assert !reader.released_ && !isnil(reader.stream_), 'Source VERIFY: read request requires an associated stream'
 	mut stream := reader.stream_
@@ -158,7 +166,7 @@ pub fn readable_stream_default_reader_read_request(mut reader ReadableStreamDefa
 	} else if stream.state_ == .errored {
 		request.on_error(stream.stored_error_value())
 	} else if stream.byte_stream_ {
-		stream.byte_controller_pull_steps_request(mut request)
+		stream.byte_controller_pull_steps_request(mut request, options.borrows_native_bytes)
 	} else {
 		mut controller := stream.default_controller_
 		controller.pull_steps_request(mut request)
@@ -183,7 +191,7 @@ fn (mut reader ReadableStreamDefaultReader) begin_read_loop(success ReadLoopSucc
 		failure_steps: failure
 		borrow_result: borrow_result
 	}
-	readable_stream_default_reader_read_request(mut reader, mut request)
+	readable_stream_default_reader_read_request(mut reader, mut request, borrows_native_bytes: true)
 }
 
 pub fn (mut reader ReadableStreamDefaultReader) read_all_bytes_deprecated() &webidl.Promise {

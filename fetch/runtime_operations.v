@@ -11,9 +11,13 @@ import cachepolicy
 import dom
 import highresolutiontime
 import http
+import os
 import platform
 import streams
 import time
+
+// Same-binary allocation control for the network delivery benchmark.
+const retain_network_delivery_batches = os.getenv('VOX_RETAIN_NETWORK_DELIVERY_BATCHES') == '1'
 
 pub fn (algorithms &FetchAlgorithms) process_request_body_chunk_length() ?ProcessRequestBodyChunkLength {
 	return algorithms.input.process_request_body_chunk_length
@@ -372,14 +376,49 @@ fn (mut receiver FetchedDataReceiver) queue_delivery_task() {
 	})
 }
 
+fn (mut receiver FetchedDataReceiver) collect_pending_bytes(bytes []u8) {
+	$if prealloc {
+		promote := !retain_network_delivery_batches && receiver.pending_byte_storage_ == unsafe { nil }
+			&& receiver.pending_bytes_.len + bytes.len >= 16 * 1024
+			&& platform.arena_thread_is_current()
+		if promote {
+			receiver.pending_byte_storage_ = platform.new_arena('network delivery batch')
+		}
+		if receiver.pending_byte_storage_ != unsafe { nil } {
+			entry := receiver.pending_byte_storage_.enter()
+			if promote { receiver.pending_bytes_ = receiver.pending_bytes_.clone() }
+			receiver.pending_bytes_ << bytes
+			receiver.pending_byte_storage_.leave(entry)
+			return
+		}
+	}
+	receiver.pending_bytes_ << bytes
+}
+
+fn (mut receiver FetchedDataReceiver) retire_pending_byte_storage() {
+	if receiver.pending_byte_storage_ == unsafe { nil } { return }
+	// An incomplete transport can stop before its scheduled delivery. Keep
+	// already received bytes for a stream that can still take that delivery.
+	receiver.pending_bytes_ = if receiver.stream_.is_readable() {
+		receiver.pending_bytes_[..receiver.pending_bytes_.len].clone()
+	} else {
+		[]u8{}
+	}
+	receiver.pending_byte_storage_.release()
+	receiver.pending_byte_storage_ = unsafe { nil }
+}
+
 fn (mut receiver FetchedDataReceiver) deliver_pending_bytes() {
 	receiver.delivery_task_queued_ = false
 	if receiver.pending_bytes_.len > 0 {
 		// The receive callback already copied the borrowed transport buffer.
 		// Detach this owned batch before stream callbacks can accept more bytes.
 		bytes := receiver.pending_bytes_
+		mut storage := receiver.pending_byte_storage_
 		receiver.pending_bytes_ = []
-		receiver.enqueue_owned_bytes_into_stream(bytes)
+		receiver.pending_byte_storage_ = unsafe { nil }
+		receiver.enqueue_network_bytes_into_stream(bytes, storage != unsafe { nil })
+		if storage != unsafe { nil } { storage.release() }
 	}
 	if receiver.paused_network_delivery_ {
 		receiver.paused_network_delivery_ = false
@@ -396,7 +435,7 @@ fn (mut receiver FetchedDataReceiver) deliver_pending_bytes() {
 	}
 }
 
-fn (mut receiver FetchedDataReceiver) enqueue_owned_bytes_into_stream(bytes []u8) {
+fn (mut receiver FetchedDataReceiver) enqueue_network_bytes_into_stream(bytes []u8, borrowed bool) {
 	if !receiver.stream_.is_readable() {
 		return
 	}
@@ -408,7 +447,7 @@ fn (mut receiver FetchedDataReceiver) enqueue_owned_bytes_into_stream(bytes []u8
 		}
 		return
 	}
-	streams.readable_byte_stream_controller_enqueue_native_bytes(mut controller, bytes) or {
+	streams.readable_byte_stream_controller_enqueue_native_bytes(mut controller, bytes, borrowed: borrowed) or {
 		controller.error(err.msg())
 		if params := receiver.fetch_params_ {
 			mut fetch_controller := params.controller
@@ -445,6 +484,7 @@ fn (mut receiver FetchedDataReceiver) close_stream() {
 pub fn (mut receiver FetchedDataReceiver) stop_caching_incomplete_response() {
 	if !receiver.network_complete_ {
 		receiver.retire_cache_storage()
+		receiver.retire_pending_byte_storage()
 	}
 }
 
