@@ -2082,3 +2082,127 @@ path settled at 1,706,609,856 and 1,704,824,048 B. The ordinary parked
 frame path settled at 1,702,087,872 and 1,694,403,800 B. All four
 visits fulfilled 81 modules and matched the reference PNG, and the
 browser, controller and guard exits were zero with PID adoption.
+
+### Private call environment reuse
+
+`d19b27776` reuses small binding vectors attached to private synchronous
+call frames. Recycling clears the previous binding values and metadata,
+and the frame pool counts the vector capacity against its byte limit.
+Closures, mapped arguments and public environment access preserve the
+original environment. Bytecode that consumes a reference within one
+operation borrows it until that operation returns.
+
+In a guarded preallocated C probe, a function with a default parameter
+and local bindings returned the same sum over 8,192 calls. Two controls
+allocated 8,192 function environments each and used 8,692,440 B of
+additional arena storage. The two candidates each allocated one
+environment, reused it 8,191 times, and used 5,153,928 B. The controller
+and 3 GiB guard exited zero. The same executable used
+`VOX_LIBJS_RETAIN_BOUND_CALL_ENVIRONMENTS=1` for the control.
+
+The latest installed preallocation baseline at the time of the probe
+was single-unit C `-prod` build `20261127-184446-d4193800`, executable
+SHA-256 `7c118122894b92830dd6e0bb891e9269b159541146cb5cdd6fc5df151e9f8fc5`.
+Two fresh 20-second frozen replays settled at 1,541,753,976 and
+1,533,185,144 B, with observed peaks of 1,804,816,200 and 1,795,870,512 B.
+Both ran 81 modules in the LibJS interpreter with native compilation
+disabled and matched the pinned PNG. PID adoptions and all exit checks
+passed.
+
+Managed build `20261127-185730-da0b8a03` sealed `d19b27776`, passed
+startup smoke and published single-unit C `-prod` executable SHA-256
+`df5da182c89ad0d362e12c42dd2aec3a8792cb5ed6a5c1190c60b934703e40f8`.
+The same-executable replay used two alternating control/candidate
+pairs under the 20-second protocol. Every run evaluated 81 modules
+in LibJS, queued 86 background parses, and matched the existing PNG.
+The one-minute host load ranged from 6.33 to 6.82 on 18 CPUs.
+
+| Trial | Call environments | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Control | 1,802,587,976 | 1,541,016,720 |
+| 2 | Reuse | 1,779,437,360 | 1,516,358,752 |
+| 3 | Reuse | 1,785,564,904 | 1,516,489,848 |
+| 4 | Control | 1,798,410,032 | 1,534,954,616 |
+
+The settled median fell **21,561,368 B (1.4%)** from 1,537,985,668
+to 1,516,424,300 B. Observed peak median fell 17,997,872 B (1.0%)
+from 1,800,499,004 to 1,782,501,132 B. All browser, controller and
+12 GiB guard exits were zero. PID adoption passed for every launch,
+and peak guard RSS was 1,736,966,144 B.
+
+A fresh 64-second replay settled at **1,514,343,520 B** over
+seconds 57–60, with a peak of 1,781,174,064 B through second 60.
+It fulfilled all 81 modules and reproduced the exact PNG. The guard
+adopted the browser PID and recorded 1,715,027,968 B peak RSS. The
+browser, controller and guard exited zero. The installed configuration
+still exceeds the 500 MB target.
+
+Focused context, argument, binding and generator checks passed under
+preallocation. Separate default-allocator checks passed for the call
+pool, arguments, VM and native dispatch. The additional script evaluation
+test first reached the 3 GiB limit during compilation. Building it under
+the normal compiler guard exposed an older assertion that expected
+sloppy-mode `with` to fail. `cf77e4fb4` checks sloppy-mode assignment
+and strict-mode rejection before any declarations take effect. The
+corrected binary passed under the 3 GiB runtime guard.
+
+### LibJS with Boehm collection
+
+A private macOS build used the existing `LADYBIRD_V_GC=boehm` mode
+with single-unit C and literal V `-prod`. Its source-input snapshot
+matched the managed `d19b27776` build. The build used bundled libgc
+with 16 KiB blocks on this Apple Silicon host. The first private
+attempt stopped during C input sealing because the wrapper lacked
+the input snapshot. A fresh build supplied the managed snapshot,
+passed its build guard, and passed startup smoke. Executable SHA-256
+was `c98938e0d45ce98926dc6b4f6f2bc34e999e40c9b71975ade221e0521f67437b`.
+
+Each launch used the unchanged LibJS replay, fresh profile and cache,
+and PNG capture at 64 seconds. Settled measurements cover seconds
+57–60. Controls used the collector's Vox startup policy. The tuned
+launches supplied `GC_FREE_SPACE_DIVISOR=64 GC_UNMAP_THRESHOLD=1`.
+
+| Trial | Collector settings | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Default | 1,424,067,224 | 1,065,043,960 |
+| 2 | Tuned | 1,164,905,040 | 921,552,672 |
+| 3 | Tuned | 1,159,055,904 | 921,929,504 |
+| 4 | Default | 1,453,722,384 | 1,088,342,008 |
+
+Median settled footprint fell 14.4% from 1,076,692,984 to
+**921,741,088 B**. Observed peak median fell from 1,438,894,804 to
+1,161,980,472 B. All four launches ran 81 LibJS modules, queued 86
+worker parses, and matched the exact PNG. Frontend cache hits were
+14 / 28 / 26 / 14, with 83 misses every time. Host one-minute load
+ranged from 6.14 to 7.26 on 18 CPUs. Browser, controller and guard
+exits were zero with all PIDs adopted and 1,413,218,304 B peak guard
+RSS. The tuned collector result is from the private build.
+
+Two later 64-second visits with `GC_FREE_SPACE_DIVISOR=128` and
+`GC_UNMAP_THRESHOLD=1` settled at 893,552,464 and 915,064,608 B,
+with observed peaks of 1,127,877,224 and 1,147,292,168 B.
+Both evaluated 81 LibJS modules and matched the reference PNG.
+Browser, controller and guard exits were zero and both PID
+adoptions passed. The 904,308,536 B median is 404,308,536 B
+above the settled target.
+
+In a separate live diagnostic, enabling `GC_PRINT_STATS` without a
+log destination broke the adblock worker handshake before the LibJS
+runtime initialized. The browser exited zero and the audit and
+guard exited 1. A fresh launch with collector logging disabled
+fulfilled 73 LibJS modules. It rendered 34 rows, 52 commit links,
+the latest-commit section and the README. Its observed footprint was
+1,089,882,152 B settled over 15–18 seconds and 1,418,939,128 B peak.
+The missing `CSSStyleSheet` constructor and the site's `indexOf`
+exception remained in the audit. The browser exited zero and the
+guard adopted its PID. The controller and guard exited 1 on the
+script audit.
+
+A separate 20-second frozen diagnostic redirected collector statistics
+with `GC_LOG_FILE` and used `GC_FREE_SPACE_DIVISOR=128` and
+`GC_UNMAP_THRESHOLD=1`. It ran all 81 modules and reproduced the
+exact PNG. The last large-heap collection reported 854,672 KiB
+of heap and 784,571 KiB in use (803,400,704 B). The browser,
+controller and guard exited zero with PID adoption. Collector
+logging adds diagnostic overhead, and this allocation snapshot
+covers the earlier 20-second visit.
