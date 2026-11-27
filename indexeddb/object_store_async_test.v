@@ -190,3 +190,42 @@ fn test_auto_increment_rejects_present_invalid_inline_keys_before_queuing_a_writ
 	run_database_tasks()
 	opening.connection.close()
 }
+
+fn test_auto_increment_updates_the_owned_nested_record_after_validation() {
+	mut factory := IDBFactory.create('https://async-store.test/generated-nested-key')!
+	mut opening := factory.open('items', u64(1))!
+	run_database_tasks()
+	mut tx := opening.upgrade_transaction
+	mut store := opening.connection.create_object_store(mut tx, 'items', IDBObjectStoreParameters{
+		auto_increment: true
+		key_path: KeyPath('meta.generated.id')
+	})!
+	defer { opening.connection.close() }
+	invalid := object_value({'meta': number_value(7)})
+	assert !check_that_a_key_could_be_injected_into_a_value(invalid, 'meta.generated.id')
+	if _ := store.put_owned_async(invalid, none, false) {
+		assert false
+	} else {
+		assert err.msg().starts_with('DataError:')
+		assert tx.request_list_.is_empty()
+	}
+	payload := binary_value([u8(11), 13])
+	bytes := payload.bytes.data
+	value := Value{kind: .object, fields: {
+		'meta': Value{kind: .object, fields: {'bytes': payload}}
+	}}
+	assert check_that_a_key_could_be_injected_into_a_value(value, 'meta.generated.id')
+	assert evaluate_key_path(value, 'meta.generated.id') == none
+	mut checked := evaluate_key_path_on_a_value(value, KeyPath('meta.bytes')) or { panic('missing bytes') }
+	checked.bytes[0] = 101
+	assert value.fields['meta'].fields['bytes'].bytes[0] == 11
+	request := store.put_owned_async(value, none, false)!
+	opening.finish_upgrade()!
+	run_database_tasks()
+	assert (request.key or { panic('missing generated key') }).number == 1
+	connection := opening.connection
+	items := connection.data.stores['items'] or { panic('missing items store') }
+	stored := items.records[0].value
+	assert (evaluate_key_path(stored, 'meta.generated.id') or { panic('missing stored key') }).number == 1
+	assert stored.fields['meta'].fields['bytes'].bytes.data == bytes
+}

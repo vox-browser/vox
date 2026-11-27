@@ -132,10 +132,11 @@ fn (mut store IDBObjectStore) store_record(input Value, supplied_key ?Key, no_ov
 			match path {
 				string {
 					key = number_key(f64(data.generate_a_key()!))
-					value = inject_key(value, path, key) or {
+					components := key_injection_components(value, path) or {
 						data.revert_mutations_from(mutation_position)
 						return completed_error_request(mut store, err.msg())
 					}
+					value.inject_key_components(components, number_value(key.number))
 				}
 				[]string {
 					return error('DataError: generated key cannot populate a sequence key path')

@@ -47,7 +47,7 @@ fn (mut store IDBObjectStore) enqueue_write(input Value, key ?Key, no_overwrite 
 				return error('DataError: inline key path did not yield a key')
 			}
 			match path {
-				string { inject_key(input, path, number_key(1))! }
+				string { key_injection_components(input, path)! }
 				[]string {
 					return error('DataError: generated key cannot populate a sequence key path')
 				}
