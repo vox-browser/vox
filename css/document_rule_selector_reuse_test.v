@@ -132,3 +132,22 @@ fn test_idle_selector_memo_retirement_keeps_published_rules_and_allows_new_parse
 	third := parse_css_stylesheet(params, '${text}{width:20px}', none, none)
 	assert voidptr(third.css_rules().rules[0].selectors.selectors[0].data_) == voidptr(second_selector.data_)
 }
+
+fn test_borrowed_document_selector_memo_stays_in_the_borrowed_owner() {
+	$if !prealloc { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	defer {
+		owner.finish()
+		document.finalize()
+		document.release_native_storage()
+	}
+	mut fragment := dom.Document.create_for_fragment_parsing()
+	fragment.borrow_native_storage(document)
+	mut parser := RuleSelectorParser{ document: fragment }
+	parsed := parser.parse_memoized_rule_selector('.borrowed', .standalone) or { panic('selector') }
+	assert fragment.rule_selector_memo_arena_ == unsafe { nil }
+	assert document.native_storage().arena.contains(fragment.rule_selector_memo_handle_)
+	assert document.native_storage().arena.contains(voidptr(parsed.data_))
+}

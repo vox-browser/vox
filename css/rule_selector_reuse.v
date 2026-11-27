@@ -75,7 +75,9 @@ fn (mut parser RuleSelectorParser) document_rule_selector_memo() &DocumentRuleSe
 	mut document := unsafe { &dom.Document(parser.document) }
 	if document.rule_selector_memo_handle_ == unsafe { nil } {
 		mut retained := platform.enter_retained_allocations()
-		if retain_document_selector_memo {
+		// Fragment and inert template documents can borrow an owner without
+		// receiving an independent retirement callback.
+		if retain_document_selector_memo || !document.owns_native_storage() {
 			document.rule_selector_memo_handle_ = voidptr(&DocumentRuleSelectorMemo{})
 		} else {
 			mut arena := platform.new_arena('document selector memo')

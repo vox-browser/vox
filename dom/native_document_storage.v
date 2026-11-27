@@ -43,6 +43,10 @@ fn retire_ranges_in_native_storage(storage &platform.RetainedArena) {
 
 pub fn (d &Document) native_storage() &platform.RetainedArena { return d.native_storage_ }
 
+pub fn (d &Document) owns_native_storage() bool {
+	return d.native_storage_ != unsafe { nil } && !d.native_storage_borrowed_
+}
+
 // Inert parser documents have their own DOM identity, but their nodes belong
 // to the containing document's allocation lifetime and return to it on adoption.
 pub fn (mut d Document) borrow_native_storage(source &Document) {
