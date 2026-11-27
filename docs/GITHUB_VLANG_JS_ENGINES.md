@@ -3184,3 +3184,156 @@ was 971,704,792 B. The browser, controller and guard exited zero,
 PID adoption passed, and guard RSS peaked at 923,189,248 B.
 One-minute host load was 4.87 on 18 CPUs. The in-use heap alone
 exceeded 500 MB after the idle collection pair.
+
+### Retire evaluated module bytecode
+
+`a2d38fda4` releases the bytecode and execution tables of settled
+LibJS modules. The executable keeps the authored source, declared
+bindings and field initializer syntax. A queued disk-cache compilation
+keeps the instructions until its native batch is installed. The manual
+native profiler keeps its observed bodies.
+
+Seven focused test files passed with Boehm and again with `-gc none`.
+They covered a later re-export after collection, retained function
+source text, lazy class fields, cached module rejection and the first
+native compilation followed by a cache hit. The module graph and
+native template tests also passed with the shipped preallocation
+compiler. All three focused guards exited zero.
+
+Both private builds used single-unit C, literal V `-prod` and Boehm.
+The first control attempt reached preprocessing with a repository
+digest from the legacy Python input filter. The V build rejected
+the mismatch. The retry reproduced the managed source-input digest
+and sealed the C inputs.
+
+Control source inputs were
+`2429e5c679249f1b9d797faa1626299924949b5646f49b0325d3111b5bb6d8ac`.
+Candidate source inputs were
+`c07eeef27635be0270bb5e428ceeb497719c758897dfb760de2ba6d2bc611f01`.
+Substituting prior copies of the two edited production files reproduced
+the control digest exactly.
+
+The preallocation bundle published at `10dbbb1bf` was also checked
+in a fresh LibJS process. Executable SHA-256 was
+`998b4ee36697b71b47ad0a9f53210ef615956dba61ba16d085426b0bff31975c`.
+It held 1,340,689,384 B near the 65.94-second capture. All 81 modules
+fulfilled. The 33 directory rows, latest commit, README and 56 commit
+links matched the archive. The capture fingerprint differed, and React
+logged Link accessibility and Tooltip trigger warnings. Browser exit
+and guard PID adoption passed. The controller and guard exited 1.
+The peak through second 60 was 1,598,492,368 B, and guard RSS peaked
+at 1,536,229,376 B. This visit supplies diagnostic evidence.
+
+The control executable was
+`e79c2ae862e2ca90961b3abf205ad8440003f3faffae687945cdc7abc9d537ad`.
+The candidate executable was
+`6b48520e0fda7526662fffaec6c7c7a8c77b82ddd1b8be3638667f1e5baccc29`.
+Both passed LibJS startup smoke. The two build guards exited zero
+at 7,480,016,896 B and 7,376,846,848 B peak RSS.
+
+The archived visits used the same original-origin response archive,
+a fresh private profile and HTTP cache, a 1024×768 document at 2×,
+the LibJS frontend cache enabled and native compilation disabled.
+OS caches were retained. Boehm used `GC_FREE_SPACE_DIVISOR=256` and
+`GC_UNMAP_THRESHOLD=1`. The late sample window runs from four to
+one seconds before the PNG is written.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+|---|---:|---:|---:|---:|---:|---:|
+| Control 1 | 742,803,160 | 978,061,832 | 741,754,584 | 97.90 | 930,349,056 | 7.14 |
+| Candidate 1 | 740,935,312 | 977,635,704 | 740,935,312 | 89.16 | 924,237,824 | 5.16 |
+| Control 2 | 782,010,120 | 1,003,620,824 | 782,010,120 | 89.58 | 966,852,608 | 4.63 |
+| Candidate 2 | 741,410,520 | 987,417,024 | 741,410,520 | 89.56 | 935,723,008 | 4.39 |
+| Additional control | 772,769,496 | 1,010,764,224 | 772,769,496 | 86.26 | 964,804,608 | 3.59 |
+
+All five visits used 18 host CPUs, fulfilled 81 LibJS modules, matched
+the exact document PNG and passed the complete repository content
+audit. Browser, controller and guard exits were zero with all PIDs
+adopted. In the first two pairs, the median was 761,882,352 B for the
+control and 741,172,916 B for the candidate, an observed 20,709,436 B
+difference. The additional control brought the control median to
+772,769,496 B. Every candidate used less footprint than every control.
+The lowest control was only 344,064 B above the highest candidate,
+and the prior accepted rendering-cache cohort had measured
+740,329,152 B with the same control source inputs. Variation between
+these controls limits attribution of the median difference.
+
+A decoded pixel comparison between the installed preallocation replay
+and the first private control found 3,043 differing pixels out of
+786,432. The managed visit's matching repository text establishes
+content identity for that diagnostic.
+
+The live candidate used 816,220,584 B near its 44.00-second capture and
+fulfilled 73 observed modules. It displayed 34 rows, the latest
+commit, 54 commit links and the README. The missing `CSSStyleSheet`
+and the site's `indexOf` exception failed the script audit. Browser
+exit and PID adoption passed. Controller and guard exits were 1,
+with 989,560,832 B peak guard RSS. The live run supplies no verified
+memory reduction.
+
+### Compact LibJS identifier nodes
+
+`d80edb5e2` keeps each identifier's start position and narrows
+its scope classification and declaration kind to bytes. The unchanged
+32-bit local index still addresses all registers the compiler supports.
+The identifier record shrank from 48 B to 32 B on arm64.
+
+A matched preallocation parser probe retained all 87 distinct JavaScript
+response bodies from the pinned archive. Both probes used the same
+compiler, the same input order and parser depth limit 256. Every
+script parsed without diagnostics. Allocated arena storage fell from
+262,135,265 B to 251,830,512 B, a saving of **10,304,753 B (3.9%)**.
+Both compiler and runtime guards exited zero.
+
+The six focused tests passed with Boehm, `-gc none` and
+preallocation. They covered the record size, AST ownership, Unicode
+source positions, scope order, and lexical and parameter registers.
+All 100 upstream AST fixtures matched in both the default GC and
+preallocation runs. Both parser probes and all test guards exited zero.
+
+The compact browser build sealed source inputs
+`7de33394345acba82a6e512785c502e9def681caa68d7bb9a5a466016dc5579b`.
+Substituting the prior copies of the three production files reproduced
+the bytecode-release candidate's source-input digest exactly. The
+same single C `-prod` Boehm build exited zero under its build guard,
+which peaked at 7,381,680,128 B RSS. LibJS startup smoke passed, and the
+executable SHA-256 was
+`828b246b70946b6bc3f3d46b8f157f6388bf66b5de4705ab3127e3f9402c8e08`.
+
+The archived replays used the same capture protocol and collector
+settings as the bytecode-release cohort.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+|---|---:|---:|---:|---:|---:|---:|
+| Compact 1 | 736,380,632 | 982,976,984 | 736,380,632 | 92.75 | 933,773,312 | 5.20 |
+| Fresh bytecode-release control | 784,746,200 | 1,023,150,576 | 784,746,200 | 89.58 | 972,554,240 | 5.84 |
+| Compact 2 | 730,662,592 | 957,303,208 | 729,614,016 | 97.29 | 909,246,464 | 5.92 |
+
+All visits fulfilled the 81 LibJS modules, matched the exact pixels
+and repository content, and passed all exit and PID adoption checks.
+The two earlier bytecode-release candidates and the fresh control
+above ran the same pinned executable and had a 741,410,520 B median.
+The compact median was **732,997,324 B**, 8,413,196 B (1.13%) lower.
+Both compact samples were below every control. The fresh control
+also showed substantially higher footprint than the two earlier
+controls. The compact median is 232,997,324 B above the 500 MB target.
+
+The live compact build used 801,524,208 B near its 49.54-second
+capture. It fulfilled 73 modules and rendered 34 rows, 51 commit
+links, the latest commit and the README. The existing
+`CSSStyleSheet` and `indexOf` exceptions failed the script audit.
+The browser exited zero and PID adoption passed. The controller
+and guard exited 1, recording 970,473,472 B peak guard RSS.
+
+Managed build `20261127-234236-f18be7bc` sealed the same compact
+input digest and published `d80edb5e2` with single-unit C, literal
+V `-prod` and preallocation. Its build and smoke exits were zero.
+Its executable SHA-256 was
+`9c12a3bb7eb08f0ebaedb3bf442af94731d45dbf879b3d00ce6228c5f11e888f`.
+A fresh archived LibJS process held **1,339,526,096 B** near its
+65.03-second capture and peaked at 1,601,965,704 B through second 60.
+All 81 modules fulfilled and the repository text matched. The
+script audit reported a thrown object, and 635 decoded pixels
+differed from the archived reference. Browser exit and PID adoption
+passed. Controller and guard exits were 1, and peak guard RSS was
+1,528,561,664 B. Both installed-bundle visits are diagnostics.
