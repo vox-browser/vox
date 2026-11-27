@@ -949,3 +949,95 @@ and zero fallback candidates. The tracked source matches the earlier
 `b8d28fc3e` implementation. Its verified live median remains 560,695,984
 bytes, 60,695,984 bytes above the 500 MB target. The managed build requested
 by the rollback is pending.
+
+### Layout line buffers and CSS declaration allocation
+
+The rollback published as receipt `20261127-130316-0870fce1` after two
+attempts stopped on input changes before preprocessing. The single-unit C
+`-prod` executable SHA-256 was
+`5d1371c8402a5e1e040fd330bc3c92c11298747c03dcdd0cc9e74ff91d841426`.
+It ran the same fresh-profile 1024×768 workload and used the 15–18 s
+whole-process-tree physical-footprint window.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Rollback, live | 572,967,624 / 574,507,720 / 559,991,448 | 572,967,624 | 1,005,800,856 |
+| Rollback, frozen | 582,535,904 / 578,505,368 | 580,520,636 | 1,034,227,096 |
+
+All five page audits and PID adoptions passed. The browser and guard exits
+were zero, both frozen PNGs matched exactly, and the one-minute host load
+ranged from 10.90 to 13.11 on the 18-CPU host.
+
+A separate allocation probe on receipt `20261127-124324-ec69bbbf` sampled
+main-thread bump allocations at 4,096-byte intervals through the frozen
+capture. It counted 294,393,902 bytes in the native document arena and
+79,093,883 bytes in the base arena with zero dropped samples. It excluded
+in-place reallocations that bypassed the bump allocator and activity on
+other threads. The allocation paths account for cumulative bytes and can
+overlap by call stack. The instrumented executable used `-O1` without LTO
+and matched the frozen reference before exiting zero under the guard.
+
+Approximately 2.85 MiB was attributed to detaching cached line buffers
+during the line-clamp commit. `a72e6d755` computes each clip before taking
+write access and changes it through the scalar box record. A focused
+harness using the sealed browser C verified that clearing a stale clip
+preserved the shared line-buffer address. Both standalone V layout test
+compiles exceeded the 12 GiB guard. The production line-clamp reftest
+matched its reference, and the horizontal and vertical float fixture
+matched the rollback capture with retired document geometry protected.
+
+`14d49e894` passes computed longhand lookup keys by value. Generated C
+keeps those temporary keys on the stack. The assertion-enabled longhand
+reuse and font-relative suites passed with retired arena storage protected.
+`6e33fb875` reuses the existing custom-property map while populating a CSS
+declaration. The stylesheet workspace and declaration-builder checks
+passed with arena protection, including duplicate custom properties and
+`!important` precedence. The generated writer creates no temporary map on
+the empty-target path.
+
+Receipt `20261127-131346-94fa9f85` sealed `14d49e894` and the line-clamp
+change later committed as `a72e6d755`. It also includes Metal shadow work
+from `05f75788d`. The single-unit C `-prod` executable SHA-256 was
+`1022468e91696b4ee415402675306bc1d7c0973074f288aface4ff005048f94f`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Stack keys and line buffers, live | 572,361,416 / 553,454,256 / 560,499,304 | 560,499,304 | 988,974,464 |
+| Stack keys and line buffers, frozen | 575,310,512 / 574,900,912 | 575,105,712 | 1,022,119,284 |
+
+The live median fell 12,468,320 bytes and the frozen median fell
+5,414,924 bytes from the fresh rollback. One-minute host load ranged from
+9.31 to 10.69. All five audits and PID adoptions passed, both frozen PNGs
+matched exactly, and browser and guard exits were zero. The comparison
+measures the complete builds. The live median remains 60,499,304 bytes
+above the target.
+
+The first managed build containing `6e33fb875`, receipt
+`20261127-132557-1a730be2`, stopped on source input changes during sealing.
+The measured production build above precedes that change.
+
+One diagnostic with the published executable disabled the JIT and set the
+small, medium and large JavaScriptCore heap growth factors to 1.2, 1.2 and
+1.12. The runtime reported all four settings. Settled footprint was
+510,429,776 bytes live and 603,818,768 bytes frozen. Observed peaks were
+902,712,584 and 1,017,122,272 bytes. Both audits and guards passed, and the
+frozen PNG matched exactly. Each value represents one launch. The frozen
+footprint was higher than the default cohort's 575,105,712-byte median.
+[JavaScriptCore heap options](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/OptionsList.h)
+
+Three single-run frozen diagnostics used an instrumented copy of the same
+sealed C (`-O1` without LTO, executable SHA-256
+`eadcd7d0dd7c554b5319b95e46f3803189a0d1f923b3f7712ba18476fbc722e7`).
+At the existing idle cleanup boundary, one launch requested an asynchronous
+collection and one forced a full synchronous collection through the private
+debugging API. The hooks ran once and took 0.01 ms and 16.18 ms respectively.
+
+| Diagnostic | Settled footprint (bytes) | Observed peak (bytes) |
+|---|---:|---:|
+| Control | 579,832,520 | 1,029,557,680 |
+| Synchronous collection | 573,295,304 | 1,021,529,520 |
+| Asynchronous collection request | 576,998,088 | 1,038,224,816 |
+
+All three matched the frozen audit and PNG. PID adoption succeeded and
+browser and guard exits were zero. The single-run differences establish no
+repeatable gain from collection. [JavaScriptCore collection entry points](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSBase.cpp)
