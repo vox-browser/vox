@@ -1549,6 +1549,9 @@ pub fn is_valid_element_local_name(name string) bool {
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
+const retain_custom_element_name_runes = os.getenv('VOX_RETAIN_CUSTOM_ELEMENT_NAME_RUNES') != ''
+const custom_element_name_diagnostics = os.getenv('VOX_CUSTOM_ELEMENT_NAME_DIAGNOSTICS') != ''
+
 pub fn is_valid_custom_element_name(name string) bool {
 	// A string name is a valid custom element name if all of the following are true:
 	// - name is a valid element local name;
@@ -1556,22 +1559,31 @@ pub fn is_valid_custom_element_name(name string) bool {
 		return false
 	}
 
-	runes := name.runes()
-	// - name's 0th code point is an ASCII lower alpha;
-	if runes.len == 0 || !is_ascii_lower_alpha_code_point(u32(runes[0])) {
+	// The first code point must be ASCII lowercase.
+	if !is_ascii_lower_alpha_code_point(u32(name[0])) {
 		return false
 	}
 
-	// - name does not contain any ASCII upper alphas;
-	// - name contains a U+002D (-); and
+	// Ordinary HTML names are ASCII. Check their bytes directly while
+	// keeping the existing decoder for names that contain non-ASCII bytes.
 	mut contains_hyphen := false
-	for ch in runes {
-		code_point := u32(ch)
-		if is_ascii_upper_alpha_code_point(code_point) {
-			return false
+	if !retain_custom_element_name_runes && name.is_ascii() {
+		if custom_element_name_diagnostics {
+			eprintln('VOX_CUSTOM_ELEMENT_NAME_ASCII bytes=${name.len}')
 		}
-		if code_point == `-` {
-			contains_hyphen = true
+		for byte in name {
+			if is_ascii_upper_alpha_code_point(u32(byte)) {
+				return false
+			}
+			contains_hyphen = contains_hyphen || byte == `-`
+		}
+	} else {
+		runes := name.runes()
+		for ch in runes {
+			if is_ascii_upper_alpha_code_point(u32(ch)) {
+				return false
+			}
+			contains_hyphen = contains_hyphen || ch == `-`
 		}
 	}
 	if !contains_hyphen {
