@@ -47,6 +47,7 @@ struct ReadLoopReadRequest {
 	reader        &ReadableStreamDefaultReader
 	success_steps ReadLoopSuccessSteps @[required]
 	failure_steps ReadLoopFailureSteps @[required]
+	borrow_result bool
 mut:
 	bytes []u8
 	storage &platform.Arena = unsafe { nil }
@@ -107,6 +108,20 @@ fn (mut request ReadLoopReadRequest) discard_bytes() {
 }
 
 fn (mut request ReadLoopReadRequest) on_close() {
+	if request.borrow_result {
+		// A copying sink needs the bytes only during this callback. Detach
+		// the state first so reentrant work never observes the old request's
+		// buffer, then retire it after the copy.
+		bytes := request.bytes
+		mut storage := request.storage
+		request.bytes = []
+		request.storage = unsafe { nil }
+		defer {
+			if storage != unsafe { nil } { storage.release() }
+		}
+		request.success_steps(bytes)
+		return
+	}
 	// Preserve the completed array for the callback while retiring any earlier
 	// growth buffers, including when the callback immediately reads another stream.
 	bytes := if request.storage == unsafe { nil } { request.bytes } else { request.bytes.clone() }
@@ -151,11 +166,22 @@ pub fn readable_stream_default_reader_read_request(mut reader ReadableStreamDefa
 }
 
 pub fn (mut reader ReadableStreamDefaultReader) read_all_bytes_with_steps(success ReadLoopSuccessSteps, failure ReadLoopFailureSteps) {
+	reader.begin_read_loop(success, failure, false)
+}
+
+// The success step may read or copy the bytes synchronously. Their backing
+// storage can be released as soon as it returns.
+pub fn (mut reader ReadableStreamDefaultReader) read_all_bytes_with_borrowed_steps(success ReadLoopSuccessSteps, failure ReadLoopFailureSteps) {
+	reader.begin_read_loop(success, failure, true)
+}
+
+fn (mut reader ReadableStreamDefaultReader) begin_read_loop(success ReadLoopSuccessSteps, failure ReadLoopFailureSteps, borrow_result bool) {
 	mut request := &ReadLoopReadRequest{
 		realm:         reader.closed_promise_realm()
 		reader:        &reader
 		success_steps: success
 		failure_steps: failure
+		borrow_result: borrow_result
 	}
 	readable_stream_default_reader_read_request(mut reader, mut request)
 }

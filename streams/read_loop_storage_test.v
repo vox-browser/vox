@@ -50,3 +50,27 @@ fn test_large_read_loop_owns_completed_bytes_and_releases_storage_on_close_or_er
 		}
 	}
 }
+
+fn test_copying_read_loop_sink_can_consume_bytes_before_their_storage_retires() {
+	mut observations := &ReadLoopStorageObservation{}
+	mut stream := ReadableStream.create(StreamRealm.create(77), UnderlyingSource{}, QueuingStrategy{})!
+	mut reader := stream.get_default_reader()!
+	reader.read_all_bytes_with_borrowed_steps(fn [mut observations] (bytes []u8) {
+		observations.observed = bytes.clone()
+		observations.successes++
+	}, fn [mut observations] (reason webidl.Value) {
+		observations.failures << reason
+	})
+	first := reader.read_requests()[0]
+	mut controller := stream.default_controller()!
+	large := []u8{len: 32 * 1024, init: u8(index % 251)}
+	controller.enqueue(bytes_value(large))!
+	controller.close()!
+	assert observations.successes == 1 && observations.failures.len == 0
+	assert observations.observed == large
+	if first is ReadLoopReadRequest {
+		assert first.storage == unsafe { nil } && first.bytes.len == 0
+	} else {
+		panic('missing read-loop request')
+	}
+}
