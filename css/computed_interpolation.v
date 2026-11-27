@@ -14274,16 +14274,16 @@ fn custom_property_from_style_property(property StyleProperty) dom.CSSCustomProp
 	}
 }
 
-fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]dom.CSSCustomProperty_, mut important_values map[string]dom.CSSCustomProperty_) {
-	for name, style_property in declaration.custom_properties {
-		typed := typed_style_value_logic_from_dom(style_property.value)
+fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]StyleProperty,
+	mut important_values map[string]StyleProperty) {
+	for name, property in declaration.custom_properties {
+		typed := typed_style_value_logic_from_dom(property.value)
 		if value := typed {
 			if value.to_keyword() == .revert_layer {
 				continue
 			}
 		}
-		property := custom_property_from_style_property(style_property)
-		if property.important {
+		if property.important == .yes {
 			important_values[name] = property
 		}
 		values[name] = property
@@ -14395,8 +14395,9 @@ fn custom_cascade_inline_declaration(element dom.AbstractElement) ?&CSSStyleProp
 	return inline_style_for_abstract_element(element)
 }
 
-fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule, mut values map[string]dom.CSSCustomProperty_) {
-	mut important_values := map[string]dom.CSSCustomProperty_{}
+fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule,
+	mut values map[string]StyleProperty) {
+	mut important_values := map[string]StyleProperty{}
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := custom_cascade_rule_declaration(rule) or { continue }
@@ -14572,23 +14573,24 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 			animated_values = existing.own_values
 		}
 	}
-	mut cascaded_all := map[string]dom.CSSCustomProperty_{}
+	mut cascaded_all := map[string]StyleProperty{}
 	for layer in matching_rule_set.author_rules {
 		cascade_custom_properties(abstract_element, layer.rules, mut cascaded_all)
 	}
 
-	// Build own_values with only declarations whose retained StyleValue differs
-	// from the parent's, matching the pointer-identity check in C++.
+	// Create DOM bridges only for cascade winners with their own retained value.
+	// The temporary maps hold declaration values directly while resolving order.
 	mut cascaded_own := map[string]dom.CSSCustomProperty_{}
 	for name, property in cascaded_all {
 		if parent := parent_data {
 			if parent_property := parent.get_property(name) {
-				if custom_property_bridge_values_identical(parent_property.value, property.value) {
+				parent_value := parent_property.value.css_value_handle
+				if parent_value != unsafe { nil } && parent_value == voidptr(property.value) {
 					continue
 				}
 			}
 		}
-		cascaded_own[name] = property
+		cascaded_own[name] = custom_property_from_style_property(property)
 	}
 
 	// create() copies the winning map, including keys, into the element owner.
