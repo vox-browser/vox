@@ -837,3 +837,115 @@ A separate frozen check with protected selector input, selector graph,
 stylesheet conversion input and geometry storage matched the same content
 and PNG. It settled at 602,411,784 bytes and peaked at 1,060,050,392 bytes.
 The diagnostic, browser and guard exited zero.
+
+### Repeated stylesheet declarations and scalar values
+
+The fresh control reused executable `83e6a99c…` from receipt
+`20261127-120356-6824cc1d` and followed the same settled-memory protocol.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 654,543,608 / 575,457,968 / 571,345,536 | 575,457,968 | 1,000,099,200 |
+| Control, frozen | 591,334,112 / 589,744,840 | 590,539,476 | 1,046,760,892 |
+
+All five launches passed the audits and PID adoption, both frozen PNGs
+matched exactly, and browser and guard exits were zero. One-minute load on
+the 18-CPU host ranged from 27.91 to 43.30 during this control. The same
+binary had a 589,204,168-byte live median in the previous cohort.
+
+`d998a8f2b` transfers freshly converted rule vectors to their CSSOM lists
+and removes the generated heap copy of each raw rule. The ordinary list
+constructor still copies its caller's vector. The focused stylesheet
+workspace, CSSOM parentage and stylesheet rule cache suites passed with
+retired storage protected. Receipt `20261127-122351-d6c3dd7c` stopped
+before preprocessing when source inputs changed.
+
+`1b9b187a9` reuses immutable deferred declaration vectors from a warm
+exact-source syntax cache entry. Each declaration object retains its own
+CSSOM state, base URL and document context. The raw cache index can retire
+while the source vectors remain leased by their readers' allocation owners.
+The focused test verified pointer reuse, distinct rules in the same sheet,
+independent edits and relative URLs, and both cache and document retirement.
+The rule-cache suite also passed in the preallocated and Boehm modes.
+
+`b8d28fc3e` removes the temporary boxed scalar passed to the DOM style
+value cache and keeps integer-length serialization buffers on the stack.
+Generated C confirms both changes. The warmed scalar test bounds 256
+lookups to the cost of their separate DOM wrappers and checks payload
+identity. The scalar payload and length serialization suites passed.
+
+The combined build used receipt `20261127-123014-ea123906`, which sealed
+`b8d28fc3e` in single-unit C with literal V `-prod`. The executable SHA-256
+was `3285002afde543e43608599a1f4bbb58a9c16c836d0f1d18e2ec4d8549c372fe`.
+It includes concurrent disk-cache body ownership work `985ccc590`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 560,695,984 / 573,557,400 / 556,714,672 | 560,695,984 | 1,000,197,528 |
+| Frozen | 567,528,088 / 579,947,232 | 573,737,660 | 1,007,627,672 |
+
+The live and frozen settled medians fell by 14,761,984 and 16,801,816 bytes
+from the fresh control. All five launches passed the audits and PID adoption,
+both frozen PNGs matched exactly, and browser and guard exits were zero.
+One-minute host load ranged from 23.73 to 31.92, lower than the control.
+The comparison measures the complete builds under the observed load.
+
+Three additional frozen pairs used the same executable, with declaration
+sharing disabled on launches 1, 4 and 5. In launch order the settled
+footprints were 578,308,712 / 598,133,472 / 573,295,304 / 580,258,504 /
+578,570,952 / 580,963,016 bytes. The median was 578,570,952 bytes with
+sharing disabled and 580,963,016 bytes with sharing enabled. The enabled
+median was 2,392,064 bytes higher. The samples overlap and one-minute host
+load ranged from 26.71 to 42.55. All six audits, rendered pixels and exit
+checks passed. These pairs establish no isolated footprint reduction.
+
+In a separate replay with retired source and syntax storage protected,
+two cached Primer React sheets each reused 1,778 deferred declaration
+lists. That launch matched the frozen reference and settled at 575,360,024
+bytes. The browser and guard exited zero.
+
+### Retired linked stylesheet scans
+
+`35f25a05c` collects linked stylesheet candidates and compares their full
+source keys in temporary storage. Only a changed set publishes new keys
+and URLs. The focused test scanned an unchanged 112 KiB stylesheet eight
+times and retained fewer than 64 KiB in the document arena. It verified
+CSSOM identity for unchanged content, new rules after a source change and
+the old sheet's accessible values and relative URL after replacement.
+Local media updates, remote redirects and content-type checks passed.
+The link tests passed in preallocated and Boehm modes.
+
+A later control used the `b8d28fc3e` bundle again at a one-minute host load
+of 8.33 to 8.66. It settled at 565,430,984 bytes on one live visit and at
+580,782,816 and 580,766,384 bytes on two frozen visits. Median peaks were
+1,007,701,424 bytes live and 1,047,129,508 bytes frozen. All audits,
+reference pixels, PID adoptions and exits passed.
+
+Receipt `20261127-124324-ec69bbbf` sealed `35f25a05c`. Its single-unit C
+`-prod` executable SHA-256 was
+`3a9793f9d0c696e10185f60e34595a9f8006724ff0a23ec35a39e3ac12407aeb`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 624,609,968 / 587,385,520 / 575,326,872 | 587,385,520 | 1,033,588,120 |
+| Frozen | 587,877,088 / 581,487,280 | 584,682,184 | 1,047,637,400 |
+
+All five audits and PID adoptions passed, both frozen captures matched the
+reference exactly, and browser and guard exits were zero. Host load ranged
+from 6.83 to 7.88. The frozen median was 3,907,584 bytes higher than the
+later control, and the live median was 21,954,536 bytes higher than its
+single live sample.
+
+The protected replay counted 45 fallback scans. Four had 121 link
+elements and none had a fallback stylesheet candidate. That run matched
+the reference PNG and settled at 580,160,536 bytes. In a separate replay,
+`vmmap -summary` at 17.03 seconds reported 402.8 MiB of dirty untagged pages,
+119.9 MiB of dirty WebKit Malloc pages and 2,752 KiB of dirty JIT code.
+The mapping run and both guards exited zero. These per-process VM classes
+use separate accounting from the settled process-tree footprint.
+
+`3c7e656e8` reverted the link scan experiment after the higher footprint
+and zero fallback candidates. The tracked source matches the earlier
+`b8d28fc3e` implementation. Its verified live median remains 560,695,984
+bytes, 60,695,984 bytes above the 500 MB target. The managed build requested
+by the rollback is pending.
