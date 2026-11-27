@@ -915,13 +915,24 @@ fn (descriptors &CSSFontFaceDescriptors) font_source_values() []FontSourceStyleV
 	return []FontSourceStyleValue{}
 }
 
-fn (descriptors &CSSFontFaceDescriptors) unicode_range_values() []UnicodeRange {
+// A parsed descriptor carries the ranges represented by its serialized value.
+// Copy the numeric entries so each published face keeps its own snapshot.
+fn (descriptors &CSSFontFaceDescriptors) read_unicode_range() (string, []UnicodeRange) {
 	for descriptor in descriptors.descriptors {
 		if descriptor.id == .unicode_range {
-			return descriptor.unicode_ranges.clone()
+			if descriptor.unicode_ranges.len > 0 {
+				if font_face_range_diagnostics {
+					eprintln('VOX_FONT_FACE_RANGE decoded ${descriptor.unicode_ranges.len}')
+				}
+				return descriptor.value, descriptor.unicode_ranges.clone()
+			}
+			// Public V callers can supply only the descriptor text.
+			if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE text') }
+			return descriptor.value, parse_unicode_ranges(descriptor.value)
 		}
 	}
-	return []UnicodeRange{}
+	if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE default') }
+	return default_font_face_unicode_range, [UnicodeRange{start: 0, end: 0x10ffff}]
 }
 
 fn (descriptors &CSSFontFaceDescriptors) descriptor_style_value(id FontFaceDescriptorID) ?StyleValue {
@@ -1234,12 +1245,14 @@ pub fn font_face_descriptor_property_name(id FontFaceDescriptorID) string {
 	}
 }
 
+const default_font_face_unicode_range = 'U+0-10FFFF'
+
 fn initial_font_face_descriptor_value(id FontFaceDescriptorID) ?string {
 	return match id {
 		.font_style { 'auto' }
 		.font_weight { 'auto' }
 		.font_width { 'auto' }
-		.unicode_range { 'U+0-10FFFF' }
+		.unicode_range { default_font_face_unicode_range }
 		.font_feature_settings { 'normal' }
 		.font_variation_settings { 'normal' }
 		.font_display { 'auto' }
@@ -1689,15 +1702,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		}
 	}
 
-	mut unicode_ranges := []UnicodeRange{}
-	if value := descriptors.descriptor_or_initial_value(.unicode_range) {
-		parsed_ranges := descriptors.unicode_range_values()
-		unicode_ranges = if parsed_ranges.len > 0 {
-			parsed_ranges.clone()
-		} else {
-			parse_unicode_ranges(value)
-		}
-	}
+	_, unicode_ranges := descriptors.read_unicode_range()
 
 	mut ascent_override := ?Percentage(none)
 	if value := descriptors.descriptor_or_initial_value(.ascent_override) {
@@ -2068,6 +2073,9 @@ fn create_connected_font_face(computer ?&FontComputer, rule &CSSFontFaceRule) &F
 	return font_face
 }
 
+const reparse_css_font_face_ranges = os.getenv('VOX_REPARSE_CSS_FONT_FACE_RANGES') != ''
+const font_face_range_diagnostics = os.getenv('VOX_FONT_FACE_RANGE_DIAGNOSTICS') != ''
+
 pub fn (mut face FontFaceObject) reparse_connected_css_font_face_rule_descriptors() {
 	rule := face.css_font_face_rule or { return }
 	descriptors := rule.descriptors()
@@ -2080,9 +2088,14 @@ pub fn (mut face FontFaceObject) reparse_connected_css_font_face_rule_descriptor
 	face.set_style_impl(descriptors.descriptor_or_initial_value(.font_style) or { 'auto' })
 	face.set_weight_impl(descriptors.descriptor_or_initial_value(.font_weight) or { 'auto' })
 	face.set_stretch_impl(descriptors.descriptor_or_initial_value(.font_width) or { 'auto' })
-	face.set_unicode_range_impl(descriptors.descriptor_or_initial_value(.unicode_range) or {
-		'U+0-10FFFF'
-	})
+	if reparse_css_font_face_ranges {
+		face.set_unicode_range_impl(descriptors.descriptor(.unicode_range) or {
+			default_font_face_unicode_range
+		})
+		if font_face_range_diagnostics { eprintln('VOX_FONT_FACE_RANGE legacy') }
+	} else {
+		face.unicode_range_, face.unicode_ranges_ = descriptors.read_unicode_range()
+	}
 	face.set_feature_settings_impl(descriptors.descriptor_or_initial_value(.font_feature_settings) or {
 		'normal'
 	})
