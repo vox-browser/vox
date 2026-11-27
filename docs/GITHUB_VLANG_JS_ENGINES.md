@@ -3846,3 +3846,111 @@ Every visit loaded the same `/value.json` exactly once and produced
 zero script diagnostics. The smaller Fetch fixture also passed on all
 three builds. Browser, controller and guard exits were zero with PID
 adoption in all twelve completed loopback visits.
+
+### Store private LibJS operands without object wrappers
+
+`b678be1a8` stores binding references, `super` references and synchronous
+iterator records directly in typed interpreter values. Previously, each
+record also needed a JavaScript object, and the two reference kinds
+allocated another object-slots record. The private values retain their
+payloads through frame copies, continuation suspension and root visits.
+Ordinary JavaScript object and value tags keep their existing numbers.
+
+A stand-alone preallocation probe ran 20,000 iterations that combined
+array destructuring, an identifier assignment and a `super` read. Each
+run returned 60,000. Both control runs increased physical footprint by
+58,982,448 B and both candidate runs by 19,283,992 B. The saving was
+**39,698,456 B (67.3%)**. Base-arena allocation increased by 58,946,547 B
+and 19,266,499 B respectively. The compiler and harness input hashes
+matched and all four runs completed under the memory guard. An initial
+probe could not compile its Mach and arena declarations. The measurements
+use the corrected harness.
+
+Ten focused test files passed under preallocation, Boehm and `-gc none`
+with the C backend. They checked destructuring, `super` dispatch, iterator
+closing and delegation, native cache replay and async execution. A new
+generator test checked the three record types in suspended frames and
+resumed after changing the receiver's prototype and forcing a Boehm
+collection. FastC crashed when running the generator file. The same
+file passed with the production C backend. A targeted FastC reproduction
+stopped in realm initialization before running the JavaScript workload. The initial C test matrix
+hit the 3 GiB guard while compiling the iterator suite. Comparing the
+execution context addresses let that suite and the remaining checks
+compile and pass inside the same limit.
+
+#### Installed GitHub replay
+
+All builds used the managed preallocation bundle, single-unit C with
+literal V `-prod`, and LibJS with frontend caching on and native compilation
+disabled. The candidate startup smoke passed and its build guard peaked
+at 7,638,335,488 B RSS. Substituting the preceding source bytes for the
+changed production files reproduced the controls' sealed input digest.
+The two control rebuilds used identical sealed inputs, resources and native libraries.
+
+The original-origin replay pinned its archive manifest, executable and
+native libraries. Fresh private profiles and HTTP caches kept the
+1024×768, 2× captures comparable. The OS caches were retained. The
+physical-footprint observer sampled the browser process tree. Near-capture
+covers four to one seconds before PNG delivery. The guard measured
+process-tree RSS separately.
+
+| Published revision | Source inputs SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| `e53ea320f` | `5cf9f8843a74b8946406fd9c80c21c259fd51516b903c2fdaf5d72e17df0f42d` | `830be30a613d94a704a4a32752b3cf3a2ae3ff17ac9c771e8cb5a30b95fe90c3` |
+| `43971287a` | `5cf9f8843a74b8946406fd9c80c21c259fd51516b903c2fdaf5d72e17df0f42d` | `e7ce2d24496dafdd6e95490510bdf96c5b4943e053d444004d24addb876501af` |
+| `b678be1a8` | `b9fe2daa76045dff0d987e13ca6b57e9bddd8f750589e92c5b0a16681ddba104` | `5c45b4cad76334243639661034e1dc02a820327071e7de12861e1db41e87cb68` |
+
+| Archived trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near capture (B) | PNG delivery (s) | Guard peak RSS (B) | Host load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| control-1 | 1,323,600,872 | 1,585,925,816 | 1,323,600,872 | 65.68 | 1,513,668,608 | 5.62 | Pass |
+| control-2 | 1,315,408,896 | 1,577,848,552 | 1,315,408,896 | 65.81 | 1,505,296,384 | 5.01 | Pass |
+| candidate-1 | 1,314,081,744 | 1,576,488,584 | 1,314,081,744 | 65.21 | 1,502,707,712 | 4.53 | Pass |
+| candidate-2 | 1,314,933,712 | 1,576,554,144 | 1,314,933,712 | 64.82 | 1,503,576,064 | 3.81 | Pass |
+
+All four archived visits fulfilled 81 LibJS modules, performed 86
+background parses and matched the 152 replay requests and their response
+hashes. They matched the exact repository audit and reference PNG
+(`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`).
+All four browser, controller and guard exits were zero with PID adoption.
+
+Near-capture median dropped from 1,319,504,884 B to **1,314,507,728 B**
+(4,997,156 B or 0.38%). The candidate's highest sample was 475,184 B
+below the lowest control. Control variation was 8,191,976 B and host
+load was lower in the candidate trials. The new median remains
+814,507,728 B above the 500 MB target.
+
+A separate control diagnostic disabled speculative document pre-parsing
+with `VOX_LIBJS_SCRIPT_PREPARSE=0`. It fulfilled 81 modules, queued 80
+background parses and matched the exact repository content, PNG and
+requests. It held 1,387,875,376 B near the 65.43-second capture and
+peaked at 1,647,890,176 B through second 60. One-minute load was 6.22.
+PID adoption passed, browser, controller and guard exits were zero,
+and the guard peaked at 1,581,678,592 B RSS.
+
+The candidate's signed-out live visit fulfilled 73 modules and rendered
+34 rows, 51 commit links, the latest commit and the README. It held
+1,479,593,056 B near its 67.54-second capture and peaked at 1,724,894,976 B
+through second 60. The existing `CSSStyleSheet` and `indexOf` errors
+failed the script audit. Browser exit was zero with PID adoption.
+Controller and guard exits were 1, and peak guard RSS was 1,660,338,176 B.
+
+#### Installed loopback check
+
+The loopback fixture ran the same 20,000 iterations in a fresh windowed
+LibJS browser process with native compilation disabled. All visits
+rendered `60000` in the 800×528 document, with zero script diagnostics,
+identical body and PNG hashes, successful PID adoption and zero exits.
+The near-capture window spans three to one seconds before PNG delivery.
+
+| Loopback trial | Near capture (B) | PNG delivery (s) | Guard peak RSS (B) | Host load |
+| --- | ---: | ---: | ---: | ---: |
+| control-1 | 82,379,904 | 7.71 | 219,185,152 | 7.12 |
+| control-2 | 82,281,576 | 8.19 | 218,972,160 | 7.18 |
+| candidate-1 | 43,369,576 | 7.66 | 180,846,592 | 4.90 |
+| candidate-2 | 42,681,424 | 7.56 | 179,224,576 | 4.53 |
+
+Median physical footprint dropped from 82,330,740 B to **43,025,500 B**
+(39,305,240 B or 47.7%). The fixture response SHA-256 was
+`dbdcaa8ba1a7152c20bd586f9353ac082f77f3c8c76c04625208beb8588b875e` and
+all four captures had the PNG SHA-256
+`6c88be9874536012b5c589affebe14cc22ece5773083181f86edc4f29d562416`.
