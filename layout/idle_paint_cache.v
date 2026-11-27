@@ -68,6 +68,9 @@ fn trim_spare_paint_pages(result &DocumentLayoutResult) {
 			owner := result.document.native_storage()
 			if owner != unsafe { nil } { owner.arena.trim_unused_pages() }
 			if result.box_index_arena != unsafe { nil } { result.box_index_arena.trim_unused_pages() }
+			if result.record_scratch.plan_storage != unsafe { nil } {
+				result.record_scratch.plan_storage.trim_unused_pages()
+			}
 			if result.state != unsafe { nil } {
 				pass := result.state.used_values_store.layout_pass_arena
 				if pass != unsafe { nil } { pass.trim_unused_pages() }
@@ -115,6 +118,7 @@ fn release_idle_display_list_caches(display_list &dom.DisplayList, mut visited m
 	visited[identity] = true
 	// The replay plan holds pointers into phase buckets. Drop the complete
 	// scratch generation together; clear() would retain scanned backing storage.
+	result.record_scratch.retire_plan_storage()
 	result.record_scratch = CompatibilityRecordScratch{}
 	clear_phase_command_storage(mut result.paint_phase_commands)
 	result.paint_phase_commands = [][]PaintCommand{}

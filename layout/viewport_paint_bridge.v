@@ -17,6 +17,8 @@ const rebuild_hit_test_plan_buffers = os.getenv('VOX_REBUILD_HIT_TEST_PLAN_BUFFE
 const hit_test_plan_buffer_diagnostics = os.getenv('VOX_HIT_TEST_PLAN_BUFFER_DIAGNOSTICS') != ''
 const rebuild_stacking_plan_buffers = os.getenv('VOX_REBUILD_STACKING_PLAN_BUFFERS') != ''
 const stacking_plan_buffer_diagnostics = os.getenv('VOX_STACKING_PLAN_BUFFER_DIAGNOSTICS') != ''
+const retain_displaced_recording_plans = os.getenv('VOX_RETAIN_DISPLACED_RECORDING_PLANS') != ''
+const recording_plan_growth_diagnostics = os.getenv('VOX_RECORDING_PLAN_GROWTH_DIAGNOSTICS') != ''
 
 // The concrete painting state owned by a committed DocumentLayoutResult is
 // exposed to DOM through ViewportPaintable callbacks. This mirrors the
@@ -2798,6 +2800,7 @@ mut:
 	memo_slots        []int
 	memo_contexts     []CompatibilityFlattenedVisualContext
 	plan              []CompatibilityCachedVisualReplayStep
+	plan_storage      &platform.Arena = unsafe { nil }
 	phase_workspace   PaintPhaseCommandWorkspace
 	// Per paint-order entry, whether a viewport recording paints it.
 	visible_entries []bool
@@ -2810,7 +2813,7 @@ mut:
 
 // Grow the retained buffers before recording enters its scene arena, so the
 // recording itself only fills them.
-fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_count int) {
+fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_count int, native_storage bool) {
 	if scratch.memo_slots.cap < context_count {
 		scratch.memo_slots = []int{cap: context_count}
 	}
@@ -2818,8 +2821,43 @@ fn (mut scratch CompatibilityRecordScratch) reserve(context_count int, command_c
 		scratch.memo_contexts = []CompatibilityFlattenedVisualContext{cap: context_count + 1}
 	}
 	if scratch.plan.cap < command_count {
-		scratch.plan = []CompatibilityCachedVisualReplayStep{cap: command_count}
+		scratch.grow_plan(command_count, native_storage)
 	}
+}
+
+fn (mut scratch CompatibilityRecordScratch) grow_plan(capacity int, native_storage bool) {
+	previous_capacity := scratch.plan.cap
+	defer {
+		if recording_plan_growth_diagnostics {
+			eprintln('[recording-plan-growth] previous=${previous_capacity} capacity=${capacity} recycled=${scratch.plan_storage != unsafe { nil }}')
+		}
+	}
+	$if prealloc {
+		// Small plans often never grow. Once a native plan needs replacing,
+		// keep its backing array in a workspace that can retire each generation.
+		if native_storage && previous_capacity > 0 && !retain_displaced_recording_plans {
+			if scratch.plan_storage == unsafe { nil } {
+				persistent := platform.enter_persistent()
+				scratch.plan_storage = platform.new_arena('paint recording plan')
+				platform.leave_persistent(persistent)
+			} else {
+				scratch.plan = []CompatibilityCachedVisualReplayStep{}
+				scratch.plan_storage.reset()
+			}
+			entry := scratch.plan_storage.enter()
+			scratch.plan = []CompatibilityCachedVisualReplayStep{cap: capacity}
+			scratch.plan_storage.leave(entry)
+			return
+		}
+	}
+	scratch.plan = []CompatibilityCachedVisualReplayStep{cap: capacity}
+}
+
+fn (mut scratch CompatibilityRecordScratch) retire_plan_storage() {
+	if scratch.plan_storage == unsafe { nil } { return }
+	scratch.plan = []CompatibilityCachedVisualReplayStep{}
+	scratch.plan_storage.release()
+	scratch.plan_storage = unsafe { nil }
 }
 
 $if test {
@@ -3157,7 +3195,8 @@ fn viewport_record_display_list(target voidptr) &dom.DisplayList {
 	// Retained recording buffers grow in ordinary storage; everything the
 	// commands themselves need is allocated in the new scene.
 	result.record_scratch.reserve(result.visual_context_tree.nodes.len,
-		result.paint_phase_command_count + result.paint_steps.len)
+		result.paint_phase_command_count + result.paint_steps.len,
+		result.paint_tree_storage != unsafe { nil })
 	mut pool := result.scene_pool_()
 	mut scene := pool.acquire()
 	scene.paint_tree_storage = result.paint_tree_storage
