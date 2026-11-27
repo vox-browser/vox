@@ -3125,8 +3125,15 @@ fn (mut recorder PaintPhaseCommandRecorder) record_phases(box &BlockBox, entries
 	release_paint_commands(pending)
 	// The phase buckets own the published payloads and their scene leases.
 	// Clear the staging buffer's used prefix once before returning it for reuse.
+	// V can discard the backing array when clear() encounters a slice alias.
 	if recorder.staged_length > pending.len {
-		unsafe { pending.len = recorder.staged_length }
+		unsafe {
+			pending.len = if recorder.staged_length < pending.cap {
+				recorder.staged_length
+			} else {
+				pending.cap
+			}
+		}
 	}
 	clear_paint_command_records(mut pending)
 	recorder.workspace.commands = unsafe { pending }

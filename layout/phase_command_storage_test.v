@@ -2,6 +2,16 @@ module layout
 
 import html
 
+fn test_phase_recording_clears_only_the_current_staging_buffer() {
+	mut recorder := new_paint_phase_command_recorder(0)
+	// A previous publication can discard an array with a slice alias, leaving
+	// a high-water mark larger than the surviving buffer.
+	recorder.staged_length = 64
+	mut workspace := PaintPhaseCommandWorkspace{}
+	recorder.record_phases(&BlockBox{}, []PaintOrderEntry{}, []bool{}, mut workspace)
+	assert workspace.commands.len == 0
+}
+
 fn test_relayout_reuses_phase_buffers_without_changing_published_command_snapshots() {
 	mut document := html.parse_document('<!doctype html><div id="label">before</div>' + '<p>unchanged <b>text</b></p>'.repeat(16))
 	defer { document.finalize() }
