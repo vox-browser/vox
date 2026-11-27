@@ -18,10 +18,7 @@ __global viewport_visible_entries_scratch_ = &platform.Arena(unsafe { nil })
 // screen: a filter or mask can move or generate visible pixels from them.
 // The selection reuses the result's recording scratch until the next one.
 fn viewport_visible_paint_entries(mut result DocumentLayoutResult) []bool {
-	if !disable_viewport_ink_cache {
-		refresh_viewport_entry_ink_cache(mut result)
-		if !disable_viewport_entry_blocks { refresh_viewport_entry_blocks(mut result) }
-	}
+	refresh_viewport_culling_cache(mut result)
 	count := result.paint_order.len
 	mut selected := unsafe { result.record_scratch.visible_entries }
 	if selected.cap < count {

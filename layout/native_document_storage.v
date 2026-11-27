@@ -27,6 +27,7 @@ pub fn retire_native_document_layout(handle voidptr) {
 	// child scenes their immutable command streams actually reference.
 	clear_phase_command_storage(mut result.paint_phase_commands)
 	result.record_scratch.retire_plan_storage()
+	result.record_scratch.viewport_ink_cache = ViewportEntryInkCache{}
 	result.paint_phase_cache_valid = false
 	result.paint_phase_command_count = 0
 	result.retire_display_list_scene()
