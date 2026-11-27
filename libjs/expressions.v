@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Expression parsing: primary, secondary (binary/postfix), unary, and
 // precedence climbing.
 //
@@ -472,25 +474,32 @@ fn (mut p Parser) parse_primary_expression_identifier(start Position, forbidden 
 fn (mut p Parser) parse_regex_literal(start Position, token Token) Expression {
 	value := p.token_value(token)
 	pattern := if value.len >= 2 {
-		value[1..value.len - 1].clone()
+		Utf16String.from_slice(value[1..value.len - 1])
 	} else {
-		value.clone()
+		Utf16String.from_slice(value)
 	}
-	flags := if p.match_token(.regex_flags) {
+	mut flags := Utf16String{}
+	if p.match_token(.regex_flags) {
 		ftok := p.consume()
-		p.token_value(ftok).clone()
-	} else {
-		[]u16{}
+		flags = Utf16String.from_slice(p.token_value(ftok))
 	}
-	p.validate_regex_flags(flags)
-	_ = p.compile_regex_pattern(pattern, flags)
+	p.validate_regex_literal(pattern, flags, token)
 	return p.expression(start, ExpressionKind{
 		tag:         .regexp_literal
 		payload: &RegExpLiteralData{
-			pattern: Utf16String.from_slice(pattern)
-			flags:   Utf16String.from_slice(flags)
+			pattern: pattern
+			flags:   flags
 		}
 	})
+}
+
+fn (mut p Parser) validate_regex_literal(pattern Utf16String, flags Utf16String, token Token) {
+	scratch := platform.begin_thread_scratch('RegExp literal validation')
+	defer { scratch.finish() }
+	check_regex_literal_syntax(pattern, flags) or {
+		scratch.leave()
+		p.syntax_error_at('Invalid regular expression: ' + err.msg(), token.line_number, token.line_column)
+	}
 }
 
 fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int, forbidden ForbiddenTokens, lhs_is_parenthesized bool) (Expression, ForbiddenTokens) {

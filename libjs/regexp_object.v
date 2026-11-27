@@ -24,7 +24,16 @@ fn regexp_pattern_points(pattern Utf16String) []rune {
 
 fn compile_regexp_engine(pattern Utf16String, text Utf16String) !&RegexEngine {
 	flags := validate_regexp_flags(text)!
-	return RegexEngine.compile(regexp_pattern_points(pattern), RegexAstFlags{
+	return RegexEngine.compile(regexp_pattern_points(pattern), regexp_ast_flags(flags))
+}
+
+fn check_regex_literal_syntax(pattern Utf16String, text Utf16String) ! {
+	flags := validate_regexp_flags(text)!
+	parse_regex_ast_chars(regexp_pattern_points(pattern), regexp_ast_flags(flags))!
+}
+
+fn regexp_ast_flags(flags RegExpFlags) RegexAstFlags {
+	return RegexAstFlags{
 		global: flags.has(.global)
 		ignore_case: flags.has(.ignore_case)
 		multiline: flags.has(.multiline)
@@ -33,7 +42,7 @@ fn compile_regexp_engine(pattern Utf16String, text Utf16String) !&RegexEngine {
 		unicode_sets: flags.has(.unicode_sets)
 		sticky: flags.has(.sticky)
 		has_indices: flags.has(.has_indices)
-	})
+	}
 }
 
 fn create_regexp_object(mut vm VM, pattern Utf16String, text Utf16String) !&Object {

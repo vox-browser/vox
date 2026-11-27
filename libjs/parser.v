@@ -443,32 +443,6 @@ fn (mut p Parser) expected(what string) {
 	p.syntax_error(msg)
 }
 
-fn (mut p Parser) compile_regex_pattern(pattern []u16, flags []u16) voidptr {
-	// Stub: regex compilation would call into C++ FFI
-	_ = pattern
-	_ = flags
-	return unsafe { nil }
-}
-
-fn (mut p Parser) validate_regex_flags(flags []u16) {
-	valid_flags := [ch(`d`), ch(`g`), ch(`i`), ch(`m`), ch(`s`),
-		ch(`u`), ch(`v`), ch(`y`)]
-	mut seen := [128]bool{}
-	for flag in flags {
-		if flag >= 128 || flag !in valid_flags {
-			c := if flag < 128 { u8(flag).ascii_str() } else { '?' }
-			p.syntax_error("Invalid RegExp flag '${c}'")
-			return
-		}
-		if seen[int(flag)] {
-			c := if flag < 128 { u8(flag).ascii_str() } else { '?' }
-			p.syntax_error("Repeated RegExp flag '${c}'")
-			return
-		}
-		seen[int(flag)] = true
-	}
-}
-
 fn (p &Parser) has_errors() bool {
 	return p.errors.len > 0
 }
