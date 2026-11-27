@@ -9179,3 +9179,192 @@ maximum intervals were 48.77, 80.22 and 169.23 ms, with
 of 77.40 and 170.46 ms. Browser, driver and guard exited 0 at
 988,839,936 B peak guard RSS and one-minute load 12.80→11.37.
 The shorter instrumented schedule supplies a stall diagnosis.
+
+## Releasing the resolved-height memo with its layout pass
+
+`d7382a50e` allocates the flex height-dependency memo in the native
+layout-pass arena. Layout probes keep their own allocation scope.
+Replacing the committed pass clears its memo before releasing its arena.
+The lifetime test grows the memo across four separate geometry workspaces,
+checks all 512 answers including cached false, and verifies that the
+released pass has no remaining answers. The same binary can exercise the
+previous document allocation path with
+`VOX_RETAIN_DOCUMENT_HEIGHT_DEPENDENCIES=1`.
+
+The lazy index and native pass retirement suites passed with the C
+backend and preallocation, both normally and with the pass, measurement
+and document geometry arenas protected after release. The prior storage
+mode passed the lazy index suite. The C build without preallocation also
+passed the lazy index suite. The three compiler guards exited 0 at
+3,847,602,176 B, 3,807,526,912 B and 3,747,168,256 B peak RSS.
+All six focused runtime guards and test processes exited 0.
+
+### Prior production bundle and Brave preflight
+
+The earlier production bundle used single-unit C `-prod` receipt
+`20261127-051811-2f741e7c` with SHA-256
+`7223095eb0de76f894ccf331aff1454cb9df87f53cc659e4198f7ed265419ba3`
+and UUID `4856B565-8708-31C0-9088-8387D8330FCA`. Trials used fresh
+processes, empty private profiles and HTTP caches, direct live HTTPS
+and retained OS caches. The visible viewport was 1024×768 at device
+scale two. The content audit required 133 complete images, loaded
+fonts, initialized JavaScriptCore in Vox and the normalized
+15,620-byte patch text. The seven retained large response bodies in
+Vox matched the earlier live runs. Footprint uses process-tree
+samples every 50 ms and the settled median uses the last three
+seconds of the 12 seconds after the audit.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Published control | 53003 | 05:40:22 | 22.22 s | 428,756,688 B | 879,464,096 B | 56 | 12.35→12.91 | 0 |
+| Brave preflight | 54261 | 05:40:57 | 5 images at 22 s | — | — | — | 12.91→11.73 | 0 |
+| Brave later preflight | 55544 | 05:42:00 | 5 images at 30 s | — | — | — | 10.12→10.17 | 0 |
+| Brave CDP network trace | 58240 | 05:43:26 | 30.02 s | 334,160,008 B | 856,105,048 B | 54 | 6.93→9.41 | 0 |
+
+The first preflight pair and the 30-second Brave preflight failed
+the full audit. Their drivers and guards exited 1 at 1,235,861,504 B
+and 1,208,598,528 B peak guard RSS. The separate Brave trace enabled
+CDP network and log events. It saw successful HTTP/3 responses for
+all five Dota data feeds and passed the complete content audit.
+The trace driver and guard exited 0 at 1,284,833,280 B peak RSS.
+Brave's executable SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`,
+with Chromium `158.0.8127.92`. Its helper and active framework
+hashes were checked throughout.
+
+The older Vox bundle was pixel-exact against four references
+covering flex percentage heights, a same-size SVG source change,
+and live selection between controls and between subtrees.
+Its driver and guard exited 0 at 256,638,976 B peak RSS.
+
+### Published build and paired live RAM
+
+Single-unit C `-prod` receipt `20261127-054146-24ee0b6e` compiled
+`d7382a50e` and verified the shared inputs at `7442f7db5`.
+The executable SHA-256 was
+`e3e1552a81e03e23d4ed6cb2b22eb87fb7534e4b5466c2caa430752d94af0bc2`,
+and its UUID was `67D568FB-B6B6-3868-8B29-611572780B9A`.
+The build and headless smoke guards exited 0 at 7,671,332,864 B and
+48,578,560 B peak RSS. The frozen compilation contains the cache
+mode selector. Both Vox modes use this executable. The bundled
+AVIF library matched the preceding build.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Document arena A | 65480 | 05:47:43 | 22.21 s | 435,081,008 B | 884,526,944 B | 53 | 7.94→7.22 | 0 |
+| Pass arena A | 66233 | 05:48:17 | 22.16 s | 427,151,104 B | 879,677,280 B | 54 | 7.22→7.39 | 0 |
+| Brave A | 67000 | 05:48:52 | 22.01 s | 318,840,752 B | 820,846,512 B | 53 | 7.39→6.78 | 0 |
+| Pass arena B | 67691 | 05:49:27 | 22.17 s | 437,931,728 B | 888,557,264 B | 52 | 6.78→5.60 | 0 |
+| Document arena B | 68320 | 05:50:02 | 22.17 s | 423,972,632 B | 873,025,424 B | 53 | 5.60→4.88 | 0 |
+| Brave B | 69384 | 05:50:36 | 22.01 s | 322,264,960 B | 821,993,416 B | 52 | 4.88→4.90 | 0 |
+
+All six launches passed the complete content audit at the scheduled
+22-second observation. The four Vox runs had identical hashes for
+all seven large response bodies. The cohort driver and 3 GiB guard
+exited 0 at 1,292,566,528 B peak RSS. The 18-CPU host's one-minute
+load ranged from 4.88 to 7.94.
+
+The new lifetime reduced the settled reading by 7,929,904 B in
+pair A and increased it by 13,959,096 B in pair B. The median was
+432,541,416 B, compared with 429,526,820 B in the document-arena
+mode and 320,552,856 B in Brave. Vox's settled median exceeded
+Brave's by 111,988,560 B. Sampled startup peaks also moved in
+opposite directions between pairs. The process-level effect of
+moving this memo remains unresolved.
+
+In a separate instrumented launch, 27 of 35 retired passes held
+height-dependency answers. Vox released 4,182 entries in total, with
+up to 931 in one pass. PID 70618 started at 05:51:13 MSK and passed
+the audit at 22.18 seconds. It settled at 423,038,672 B from 52
+samples and peaked at 862,277,328 B. The browser, driver and guard
+exited 0 at 1,130,070,016 B peak guard RSS. One-minute host load
+was 4.90→5.30. This instrumented launch establishes that the
+live page exercised the retired memo.
+
+### Native wheel input
+
+Native wheel launches used the same full audit and direct network
+conditions. The native probe sent 720 delta-16 events at a nominal
+60 Hz, reversing after 360. Input began after a 23-second
+matching-title settle. The endpoint was completed native layer
+installation after the outer paint. Throughput counts scroll
+changes over the full first-to-last input window.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Document arena A | 72080 | 05:51:49 | 24.74 | 40.23 / 62.36 / 126.84 ms | 303/325 | 720 / 362 | 54.74 Hz | 60.72 / 5.53 ms | 13.1352 s | 1,083,555,840 B | 5.28→6.38 |
+| Pass arena A | 73165 | 05:52:36 | 25.25 | 39.87 / 60.36 / 132.95 ms | 309/330 | 720 / 367 | 55.02 Hz | 55.04 / 4.56 ms | 13.0686 s | 1,095,057,408 B | 6.38→5.12 |
+| Pass arena B | 74296 | 05:53:19 | 24.70 | 41.07 / 61.23 / 126.72 ms | 300/324 | 720 / 359 | 54.81 Hz | 62.80 / 12.37 ms | 13.1171 s | 1,067,483,136 B | 5.27→5.09 |
+| Document arena B | 75568 | 05:54:01 | 22.17 | 45.16 / 69.30 / 146.21 ms | 278/296 | 720 / 331 | 53.85 Hz | 59.50 / 13.04 ms | 13.3515 s | 1,069,809,664 B | 5.09→6.37 |
+
+All four browsers, drivers and guards exited 0. Their pre-input
+audits and large-body inventories matched. Each moved over 12,000 CSS
+pixels and returned to zero. The two default trials delivered
+24.70–25.25 scroll-changing publications per second. More than 92%
+of their intervals exceeded 16.67 ms. The measured p95 differences
+leave the effect of cache ownership on scrolling unresolved. The
+cache serves layout, while the preceding wheel stall trace found
+shadow, filter and Metal readback work during scrolling.
+
+### Reference pixels and earliest full audit
+
+Both modes matched all four pixel references. The 12 screenshot
+files in each mode matched the older bundle byte for byte. The
+default and control comparison drivers and guards exited 0 at
+266,682,368 B and 268,533,760 B peak RSS.
+
+Two fresh default launches checked complete readiness every 250 ms.
+The first passing audits took 12.91 s and 12.14 s. The seven large
+Vox body hashes matched the main cohort. The guard and driver both
+exited 0 at 807,600,128 B peak RSS.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup footprint peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pass arena A | 79201 | 05:55:33 | 12.91 s | 908,300,008 B | 6.96→6.68 | 0 |
+| Pass arena B | 79484 | 05:55:46 | 12.14 s | 896,159,584 B | 6.68→6.58 | 0 |
+
+The wheel command used the same audit selectors for the patch root
+and its images.
+
+```sh
+VOX_TEST_WINDOW=1 sh tools/run_v_tool.sh run_memory_bounded \
+  --lock "$job/wheel.lock" --report "$job/wheel-guard.json" --limit-gib 3 -- \
+  python3 tools/measure_precise_scroll.py \
+  --output "$job/wheel" --url https://www.dota2.com/patches/7.42a \
+  --width 1024 --height 768 --chrome-height 112 --script-policy automatic \
+  --require-title 'Dota Patch Notes - 7.42a' --settle-seconds 23 --timeout 85 \
+  --inputs 720 --delta 16 --reverse-every 360 --input-hz 60 --target-hz 60 \
+  --network-policy 'Direct HTTPS, empty private profile and HTTP cache, retained OS caches' \
+  --env VOX_NATIVE_OBSERVATION_DELAY_MS=22000 \
+  --env VOX_CAPTURE_AUDIT_CONFIG="$job/patch-config.json" \
+  --env VOX_CAPTURE_AUDIT_PATH="$job/audit.json"
+```
+
+The guarded memory launch used
+`Build/v/Vox.app/Contents/MacOS/Vox --window-width 1024 --window-height 880 https://www.dota2.com/patches/7.42a`
+with an empty `VOX_PROFILE_DIR` and `LADYBIRD_CACHE_DIR`.
+Brave used a private `--user-data-dir`, `--no-proxy-server` and the
+native CDP window path from `tools/capture_brave_reference.py`.
+The guard bounded total sampled process-tree RSS to 3 GiB in
+both engines. The documented native wheel RSS and settled
+physical footprint are different measurements.
+
+### Large relayout roots during load
+
+The default trace logged 20 large-root rejections. The browser
+then used full layout with committed-subtree reuse. A diagnostic
+on the same executable set `VOX_RETAIN_LARGE_RELAYOUT_ROOTS=1`
+in addition to `VOX_INCREMENTAL_LAYOUT_DIAGNOSTICS=1`.
+Nine attempts accepted re-layout of a 1,159-node root. Fourteen
+other attempts found that the root's automatic size changed and
+fell back to full layout after failing to find a larger root.
+The trace recorded retirement of 51 passes, compared with 35
+in the earlier default trace.
+
+The diagnostic PID 79837 launched at 05:56:01 MSK, passed the
+full audit at 22.15 seconds, settled at 430,624,440 B and peaked
+at 877,678,288 B. The browser, driver and guard exited 0 at
+1,121,353,728 B peak guard RSS, with one-minute load of
+6.61→10.50. The new run establishes eligibility and the reason
+for failed attempts. Both runs include instrumentation and live
+network variation. The production threshold remains in effect.
