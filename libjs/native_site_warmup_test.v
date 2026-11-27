@@ -69,10 +69,10 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 fn test_native_site_groups_bound_source_bytes_and_keep_large_records_whole() {
 	half := ' '.repeat(native_site_source_group_bytes / 2)
 	sources := [
-		NativeWarmupSource{code: half},
-		NativeWarmupSource{code: half},
-		NativeWarmupSource{code: half + half + half},
-		NativeWarmupSource{code: '0'},
+		NativeSiteSourceRecord{bytes: half.len},
+		NativeSiteSourceRecord{bytes: half.len},
+		NativeSiteSourceRecord{bytes: half.len * 3},
+		NativeSiteSourceRecord{bytes: 1},
 	]
 	assert native_site_source_group_end(sources, 0) == 2
 	assert native_site_source_group_end(sources, 2) == 3

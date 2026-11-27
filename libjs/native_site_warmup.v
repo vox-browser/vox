@@ -30,7 +30,7 @@ fn native_site_cache_directory(root string, options NativeCodeCacheOptions) !str
 pub fn native_site_cache_ready(root string, identity string, options NativeCodeCacheOptions) bool {
 	directory := native_site_cache_directory(root, options) or { return false }
 	marker := native_site_cache_path(directory, identity)
-	if !os.is_file(marker) || os.file_size(marker) > 128 * 65 { return false }
+	if !os.is_file(marker) || os.file_size(marker) > native_site_source_limit * 65 { return false }
 	contents := os.read_file(marker) or { return false }
 	if contents == '' { return false }
 	return contents.split('\n').all(native_site_program_exists(directory, it))
@@ -58,7 +58,19 @@ pub:
 // and receives no DOM, fetch callbacks or author execution.
 pub fn compile_native_site_cache(root string, identity string, compiler string,
 	options NativeCodeCacheOptions, sources []NativeWarmupSource, observer NativeSiteCompileObserver) ! {
-	if sources.len == 0 || sources.len > 128 { return error('Invalid native site source count') }
+	if sources.len > native_site_source_limit {
+		return error('Invalid native site source count')
+	}
+	records := sources.map(NativeSiteSourceRecord{source: it, bytes: it.code.len})
+	compile_native_site_records(root, identity, compiler, options, records, 0, '', observer)!
+}
+
+fn compile_native_site_records(root string, identity string, compiler string,
+	options NativeCodeCacheOptions, sources []NativeSiteSourceRecord, omitted int, omission string,
+	observer NativeSiteCompileObserver) ! {
+	if sources.len == 0 || sources.len > native_site_source_limit {
+		return error('Invalid native site source count')
+	}
 	mut keys := []string{cap: sources.len}
 	mut failed_programs := 0
 	mut unsupported := 0
@@ -77,7 +89,10 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 		start = end
 		if on_progress := observer.on_progress { on_progress(end, sources.len) }
 	}
-	if failed_programs > 0 || unsupported > 0 {
+	if omitted > 0 {
+		diagnostics << '${omitted} omitted sources: ${omission}'
+	}
+	if failed_programs > 0 || unsupported > 0 || omitted > 0 {
 		return error('Incomplete LibJS site preparation (${failed_programs} unavailable programs, ${unsupported} unsupported templates)\n' + diagnostics.join('\n'))
 	}
 	// Version 2 certifies complete traversal of the supplied sources. The
@@ -89,11 +104,11 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 	os.mv(temporary, marker)!
 }
 
-fn native_site_source_group_end(sources []NativeWarmupSource, start int) int {
+fn native_site_source_group_end(sources []NativeSiteSourceRecord, start int) int {
 	mut end := start + 1
-	mut bytes := sources[start].code.len
+	mut bytes := sources[start].bytes
 	for end < sources.len && end - start < native_site_source_group_limit {
-		length := sources[end].code.len
+		length := sources[end].bytes
 		if length > native_site_source_group_bytes - bytes { break }
 		bytes += length
 		end++
@@ -111,7 +126,7 @@ struct NativeSiteCompileGroup {
 // Each group owns its realm, syntax and bytecode until its cache records
 // reach disk. Only the marker keys and failure details survive the group.
 fn compile_native_site_group(root string, compiler string, options NativeCodeCacheOptions,
-	sources []NativeWarmupSource) !NativeSiteCompileGroup {
+	sources []NativeSiteSourceRecord) !NativeSiteCompileGroup {
 	work := platform.begin_thread_scratch('LibJS site compiler group')
 	defer { work.finish() }
 	group := compile_native_site_group_in_workspace(root, compiler, options, sources) or {
@@ -128,9 +143,14 @@ fn compile_native_site_group(root string, compiler string, options NativeCodeCac
 }
 
 fn compile_native_site_group_in_workspace(root string, compiler string, options NativeCodeCacheOptions,
-	sources []NativeWarmupSource) !NativeSiteCompileGroup {
+	sources []NativeSiteSourceRecord) !NativeSiteCompileGroup {
 	mut vm := VM.create()
-	create_simple_execution_context(mut vm)
+	// A detached compiler needs a global binding environment for function
+	// templates. It never runs JavaScript or resolves any intrinsic binding.
+	mut realm := Realm.create()
+	global := Object.create(realm, none)
+	realm.global_object = global
+	realm.set_global_environment(GlobalEnvironment.create(global, global))
 	vm.enable_native_code_cache_with_options(root, compiler, options)!
 	defer { vm.close_native_code() or {} }
 	mut tier := vm.native_tier or { return error('Missing native tier') }
@@ -138,11 +158,11 @@ fn compile_native_site_group_in_workspace(root string, compiler string, options 
 	mut keys := []string{cap: sources.len}
 	mut failed_programs := 0
 	mut templates := NativeTemplatePreparation{}
-	for source in sources {
-		key := prepare_site_program(mut vm, mut cache, vm.realm(), source, mut templates) or {
+	for record in sources {
+		key := prepare_site_record(mut vm, mut cache, realm, record, mut templates) or {
 			failed_programs++
 			if templates.diagnostics.len < 16 {
-				templates.diagnostics << '${source.filename}: ${err.msg()}'
+				templates.diagnostics << '${record.source.filename}: ${err.msg()}'
 			}
 			continue
 		}
@@ -155,6 +175,12 @@ fn compile_native_site_group_in_workspace(root string, compiler string, options 
 		unsupported: templates.unsupported
 		diagnostics: templates.diagnostics
 	}
+}
+
+fn prepare_site_record(mut vm VM, mut cache NativeCodeCache, realm &Realm,
+	record &NativeSiteSourceRecord, mut templates NativeTemplatePreparation) !string {
+	source := record.load()!
+	return prepare_site_program(mut vm, mut cache, realm, source, mut templates)
 }
 
 fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, source NativeWarmupSource,
