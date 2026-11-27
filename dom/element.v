@@ -6768,6 +6768,12 @@ fn (e &Element) report_title_change_to_page() {
 	page.client_page_did_change_title(document.title())
 }
 
+fn (e &Element) note_script_element_tree_change() {
+	if e.lowercased_local_name() != 'script' || !e.is_html_element() { return }
+	mut document := unsafe { &Document(e.document()) }
+	document.script_element_tree_version_++
+}
+
 pub fn (mut e Element) inserted() {
 	if e.as_node().is_html_title_element() && e.is_connected() {
 		e.report_title_change_to_page()
@@ -6802,6 +6808,7 @@ pub fn (mut e Element) inserted() {
 	node.set_needs_style_update(true)
 
 	if e.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_added(e)
@@ -6883,6 +6890,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	}
 
 	if old_root.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_removed(e)
@@ -6945,6 +6953,7 @@ pub fn (mut e Element) moved_from(old_parent ?&Node) {
 }
 
 pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node) {
+	if e.is_connected() { e.note_script_element_tree_change() }
 	e.update_inherited_inertness()
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()

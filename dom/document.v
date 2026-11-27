@@ -5383,6 +5383,7 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	script_element_tree_version_              u64
 	attribute_version_                       u64
 	// Local names are immutable. Keep a conservative history without retaining
 	// elements, so an absent tag can rule out document-wide selector walks.
@@ -6238,6 +6239,12 @@ pub fn (d &Document) light_dom_element_version() u64 {
 
 pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
+}
+
+// Dynamic script discovery follows the membership and tree order of script
+// elements. Changes to a candidate's attributes are checked separately.
+pub fn (d &Document) script_element_tree_version() u64 {
+	return d.script_element_tree_version_
 }
 
 pub fn (mut d Document) bump_attribute_version() {

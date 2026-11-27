@@ -11,6 +11,8 @@ import browsernet
 
 const max_browser_script_fetches = 8
 const defer_script_responses_until_rendering = os.getenv('VOX_DEFER_SCRIPT_RESPONSES_UNTIL_RENDERING') == '1'
+const keep_full_dom_script_discovery = os.getenv('VOX_KEEP_FULL_DOM_SCRIPT_DISCOVERY') == '1'
+const script_discovery_diagnostics = os.getenv('VOX_SCRIPT_DISCOVERY_DIAGNOSTICS') == '1'
 
 type BrowserScriptFetch = fn (string, string, chan PreloadedResource, &browsernet.RequestScope)
 
@@ -171,13 +173,20 @@ fn run_browser_script_fetch(fetch_resource BrowserScriptFetch, address string, s
 
 fn (mut loader BrowserScriptRequestLoader) discover() {
 	if loader.cancelled || !browser_document_can_load_scripts(loader.document) { return }
-	version := loader.document.dom_tree_version()
+	version := if keep_full_dom_script_discovery {
+		loader.document.dom_tree_version()
+	} else {
+		loader.document.script_element_tree_version()
+	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	if !loader.scanned || version != loader.scan_version {
 		loader.scanned = true
 		loader.scan_version = version
 		loader.candidates = css.query_selector_all(loader.document.as_node(), 'script')
+		if script_discovery_diagnostics {
+			eprintln('VOX_SCRIPT_DISCOVERY scan candidates=${loader.candidates.len}')
+		}
 	}
 	mut pending := []&dom.Element{}
 	for element in loader.candidates {
@@ -185,7 +194,7 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		script := unsafe { &dom.HTMLScriptElement(element) }
 		mut model := html.html_script_element_model_for_dom_element(script)
 		if model.has_already_started() || model.is_parser_inserted() { continue }
-		// Attribute changes do not advance the tree version. Retain unprepared
+		// Attribute changes do not advance the script tree version. Retain unprepared
 		// candidates so a later src/type change can prepare the existing element.
 		if !element.has_attribute('src') {
 			pending << element
