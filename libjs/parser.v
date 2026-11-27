@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // JavaScript parser: recursive descent with precedence climbing.
 //
 // This is the core parser module. It contains the Parser struct (parser
@@ -13,6 +15,7 @@ const precedence_member = 19
 // V's by-value AST temporaries use more native stack than the Rust arena.
 // The upstream guard needs a lower limit here to fire before stack exhaustion.
 const max_parser_recursion_depth = u32(32)
+const fresh_formal_parameter_maps = os.getenv('VOX_LIBJS_FRESH_FORMAL_PARAMETER_MAPS') == '1'
 
 // Result of parsing a function's formal parameter list.
 struct ParsedParameters {
@@ -182,6 +185,8 @@ mut:
 	scope_collector                ScopeCollector
 	exported_names                 map[string]bool
 	function_table                 FunctionTable
+	// Reused by duplicate checks for longer formal parameter lists.
+	formal_parameter_names map[string]bool
 	// parser_names.v: identifier names shared by their occurrences.
 	names ParserNames
 	// parser_lists.v: elements of the lists being built.
@@ -549,48 +554,56 @@ fn (mut p Parser) check_identifier_name_for_assignment_validity(name []u16, forc
 	}
 }
 
-fn (mut p Parser) check_arrow_duplicate_parameters(parameter_info []ParamInfo) {
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
+fn (mut p Parser) check_formal_parameter_names(parameter_info []ParamInfo, suffix string,
+	check_binding_names bool, force_strict bool) {
+	// Short lists fit in the existing parameter array. Larger lists keep the
+	// linear bound of a hash lookup with one map reused for the whole parse.
+	use_map := parameter_info.len > 8 || fresh_formal_parameter_maps
+	if fresh_formal_parameter_maps {
+		p.formal_parameter_names = map[string]bool{}
+	} else if use_map {
+		p.formal_parameter_names.clear()
+	}
+	for index, pi in parameter_info {
 		key := pi.name.key
 		if key == '' {
 			continue
 		}
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed in arrow function")
+		if check_binding_names {
+			p.check_identifier_name_for_assignment_validity(pi.name.text.data, force_strict)
 		}
-		seen_names[key] = true
+		mut duplicate := false
+		if use_map {
+			duplicate = key in p.formal_parameter_names
+			p.formal_parameter_names[key] = true
+		} else {
+			for earlier in parameter_info[..index] {
+				if earlier.name.key == key {
+					duplicate = true
+					break
+				}
+			}
+		}
+		if duplicate {
+			p.syntax_error("Duplicate parameter '${key}' not allowed${suffix}")
+		}
 	}
+	// A very large signature should not make later short checks clear its map.
+	if parameter_info.len > 256 {
+		p.formal_parameter_names = map[string]bool{}
+	}
+}
+
+fn (mut p Parser) check_arrow_duplicate_parameters(parameter_info []ParamInfo) {
+	p.check_formal_parameter_names(parameter_info, ' in arrow function', false, false)
 }
 
 fn (mut p Parser) check_unique_formal_parameters(parameter_info []ParamInfo) {
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
-		key := pi.name.key
-		if key == '' {
-			continue
-		}
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed")
-		}
-		seen_names[key] = true
-	}
+	p.check_formal_parameter_names(parameter_info, '', false, false)
 }
 
-fn (mut p Parser) check_parameters_post_body(parameter_info []ParamInfo, force_strict bool, kind FunctionKind) {
-	_ = kind
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
-		key := pi.name.key
-		if key == '' {
-			continue
-		}
-		p.check_identifier_name_for_assignment_validity(pi.name.text.data, force_strict)
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed in strict mode")
-		}
-		seen_names[key] = true
-	}
+fn (mut p Parser) check_parameters_post_body(parameter_info []ParamInfo, force_strict bool, _ FunctionKind) {
+	p.check_formal_parameter_names(parameter_info, ' in strict mode', true, force_strict)
 }
 
 fn (p &Parser) token_value(token Token) []u16 {
