@@ -219,11 +219,17 @@ mut:
 }
 
 pub fn CSSRuleList.create(rules []&CSSRule) &CSSRuleList {
-	mut rule_list := &CSSRuleList{}
+	mut owned := []&CSSRule{cap: rules.len}
 	for rule in rules {
-		rule_list.rules << rule
+		owned << rule
 	}
-	return rule_list
+	return CSSRuleList.from_converted_rules(owned)
+}
+
+// Conversion has finished with this vector. CSSOM owns it and can edit it in
+// place. Callers of create() can keep using their original vector.
+fn CSSRuleList.from_converted_rules(rules []&CSSRule) &CSSRuleList {
+	return &CSSRuleList{rules: rules}
 }
 
 pub fn CSSRuleList.create_empty() &CSSRuleList {

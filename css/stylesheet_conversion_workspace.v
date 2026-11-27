@@ -68,7 +68,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	if cache_rules {
 		raw := parser.parse_a_stylesheet(location)
 		syntax_id := stylesheet_rule_cache_.store(text, raw.rules)
-		rules := CSSRuleList.create(parser.convert_rules(raw.rules))
+		rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw.rules))
 		media := media_list or { MediaList.create_empty() }
 		mut sheet := CSSStyleSheet.create(rules, media, location)
 		sheet.source_syntax_id_ = syntax_id
@@ -101,7 +101,7 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		prepared_rule_selectors: options.prepared_selectors
 	}
 	parser.share_empty_deferred_style_params()
-	rules := CSSRuleList.create(parser.convert_rules(raw_rules))
+	rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw_rules))
 	if stylesheet_parse_diagnostics && parser.reused_media_rule_queries > 0 {
 		eprintln('VOX_CSS_MEDIA_QUERIES distinct=${parser.media_rule_query_memo.len} reused=${parser.reused_media_rule_queries}')
 	}

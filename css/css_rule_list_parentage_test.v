@@ -1,5 +1,18 @@
 module css
 
+fn test_rule_list_create_copies_the_callers_vector() {
+	original_rule := CSSRule.create(.style)
+	replacement := CSSRule.create(.style)
+	mut source := [original_rule]
+	mut list := CSSRuleList.create(source)
+	assert voidptr(source.data) != voidptr(list.rules.data)
+	source[0] = replacement
+	assert voidptr(list.rules[0]) == voidptr(original_rule)
+	list.rules[0] = replacement
+	source[0] = original_rule
+	assert voidptr(list.rules[0]) == voidptr(replacement)
+}
+
 fn test_rule_list_set_owner_rule_updates_existing_children() {
 	child := CSSRule.create(.style)
 	mut children := CSSRuleList.create([child])

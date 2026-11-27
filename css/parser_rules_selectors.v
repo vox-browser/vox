@@ -425,7 +425,7 @@ pub fn (mut parser RuleSelectorParser) convert_rules(raw_rules []Rule) []&CSSRul
 // https://drafts.csswg.org/css-syntax/#parse-a-css-stylesheet
 pub fn (mut parser RuleSelectorParser) parse_as_css_stylesheet(location ?string, media_list ?&MediaList) &CSSStyleSheet {
 	// To parse a CSS stylesheet, first parse a stylesheet.
-	rule_list := CSSRuleList.create(parser.parse_stylesheet_rules(location))
+	rule_list := CSSRuleList.from_converted_rules(parser.parse_stylesheet_rules(location))
 	media := media_list or { MediaList.create_empty() }
 	return CSSStyleSheet.create(rule_list, media, location)
 }
@@ -1210,7 +1210,12 @@ fn (mut parser RuleSelectorParser) convert_to_rule(rule Rule, nested ParserNeste
 	// belong to the immutable tokenizer input.
 	owned := if parser.raw_rules_transient {
 		match rule {
-			AtRule { Rule(AtRule{...rule, prelude: rule.prelude.clone()}) }
+			AtRule {
+				// Clone the borrowed header. Taking the address of the field
+				// makes V box the complete rule, even on the other branch.
+				prelude := rule.prelude
+				Rule(AtRule{...rule, prelude: prelude.clone()})
+			}
 			QualifiedRule { Rule(rule) }
 		}
 	} else { rule }
@@ -1375,7 +1380,7 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 		}
 	}
 
-	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.create(child_rules) }
+	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.from_converted_rules(child_rules) }
 	return CSSRule.create_style(selectors, declaration, children)
 }
 
@@ -1427,7 +1432,7 @@ fn (mut parser RuleSelectorParser) convert_to_container_rule(rule AtRule, nested
 	}
 
 	children := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations, nested, declaration_rule_kind)
-	return CSSRule.create_container(conditions, CSSRuleList.create(children))
+	return CSSRule.create_container(conditions, CSSRuleList.from_converted_rules(children))
 }
 
 fn (mut parser RuleSelectorParser) parse_import_scope_selector_list(mut tokens ParserTokenStream, selector_type ParserSelectorType) ?SelectorList {
@@ -1579,7 +1584,7 @@ fn (mut parser RuleSelectorParser) convert_to_layer_rule(rule AtRule, nested Par
 		}
 		mut child_rules := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 			nested, declaration_rule_kind)
-		return CSSRule.create_layer_block(layer_name, CSSRuleList.create(child_rules))
+		return CSSRule.create_layer_block(layer_name, CSSRuleList.from_converted_rules(child_rules))
 	}
 
 	mut prelude_tokens := ParserTokenStream.from_values(rule.prelude)
@@ -1607,7 +1612,7 @@ fn (mut parser RuleSelectorParser) convert_to_media_rule(rule AtRule, nested Par
 		return none
 	}
 	media := parser.media_list_for_rule(rule.prelude)
-	return CSSRule.create_media(media, CSSRuleList.create(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
+	return CSSRule.create_media(media, CSSRuleList.from_converted_rules(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		nested, declaration_rule_kind)))
 }
 
@@ -1642,7 +1647,7 @@ fn (mut parser RuleSelectorParser) convert_to_supports_rule(rule AtRule, nested 
 	}
 	condition := supports_tokens.dump_string()
 	supports := parse_css_supports(parser.parsing_params(), condition) or { return none }
-	return CSSRule.create_supports(supports, CSSRuleList.create(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
+	return CSSRule.create_supports(supports, CSSRuleList.from_converted_rules(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		nested, declaration_rule_kind)))
 }
 
@@ -1711,7 +1716,7 @@ fn (mut parser RuleSelectorParser) convert_to_scope_rule(rule AtRule, nested Par
 	}
 	children := parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		.scope, declaration_rule_kind)
-	return CSSRule.create_scope(start_selectors, end_selectors, CSSRuleList.create(children))
+	return CSSRule.create_scope(start_selectors, end_selectors, CSSRuleList.from_converted_rules(children))
 }
 
 fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSRule {
@@ -1770,7 +1775,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 	} else {
 		name_token.token().ident()
 	}
-	return CSSRule.create_keyframes(name, CSSRuleList.create(keyframes))
+	return CSSRule.create_keyframes(name, CSSRuleList.from_converted_rules(keyframes))
 }
 
 fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule QualifiedRule) []&CSSRule {
@@ -2422,7 +2427,7 @@ fn (mut parser RuleSelectorParser) convert_to_function_rule(rule AtRule) ?&CSSRu
 		}
 	}
 
-	return CSSRule.create_function(CSSRuleList.create(children), prelude.name, prelude.parameters,
+	return CSSRule.create_function(CSSRuleList.from_converted_rules(children), prelude.name, prelude.parameters,
 		prelude.return_type)
 }
 
@@ -2476,7 +2481,7 @@ fn (mut parser RuleSelectorParser) convert_to_page_rule(page_rule AtRule) ?&CSSR
 		}
 	}
 
-	return CSSRule.create_page(page_selectors, CSSPageDescriptors.create(descriptors), CSSRuleList.create(child_rules))
+	return CSSRule.create_page(page_selectors, CSSPageDescriptors.create(descriptors), CSSRuleList.from_converted_rules(child_rules))
 }
 
 fn (mut parser RuleSelectorParser) convert_to_margin_rule(rule AtRule) ?&CSSRule {
