@@ -52,6 +52,12 @@ pub:
 	source_range    SourceCodeRange
 }
 
+// Compiler-generated positions all refer to the executable's source_code.
+struct BytecodeSourcePosition {
+	bytecode_offset u32
+	start           Position
+}
+
 pub struct ClassSourceSpan {
 pub:
 	start u32
@@ -97,6 +103,7 @@ mut:
 	operand_slots             []OperandSlots
 	operand_slot_instructions voidptr
 	operand_slot_bases        [4]u32
+	bytecode_source_positions []BytecodeSourcePosition
 }
 
 pub fn (executable &Executable) get_identifier(index u32) Utf16String {
@@ -121,27 +128,47 @@ pub fn (executable &Executable) exception_handlers_for_offset(offset u32) ?Excep
 	return none
 }
 
-pub fn (executable &Executable) source_range_at(offset u32) ?SourceCodeRange {
-	if offset >= executable.bytecode_length {
-		return none
+@[inline; direct_array_access]
+fn (mut executable Executable) record_source_position(offset u32, start Position) {
+	positions := executable.bytecode_source_positions
+	if positions.len > 0 && positions[positions.len - 1].start == start {
+		return
 	}
-	if executable.source_map.len == 0 {
-		return none
-	}
+	push_within_capacity(mut executable.bytecode_source_positions, BytecodeSourcePosition{
+		bytecode_offset: offset
+		start:           start
+	})
+}
+
+fn source_map_index_at[T](entries []T, offset u32) int {
 	mut low := 0
-	mut high := executable.source_map.len
+	mut high := entries.len
 	for low < high {
 		middle := low + (high - low) / 2
-		if executable.source_map[middle].bytecode_offset <= offset {
+		if entries[middle].bytecode_offset <= offset {
 			low = middle + 1
 		} else {
 			high = middle
 		}
 	}
-	if low == 0 {
+	return low - 1
+}
+
+pub fn (executable &Executable) source_range_at(offset u32) ?SourceCodeRange {
+	if offset >= executable.bytecode_length {
 		return none
 	}
-	return executable.source_map[low - 1].source_range
+	if executable.source_map.len > 0 {
+		index := source_map_index_at(executable.source_map, offset)
+		if index < 0 { return none }
+		return executable.source_map[index].source_range
+	}
+	index := source_map_index_at(executable.bytecode_source_positions, offset)
+	if index < 0 { return none }
+	return SourceCodeRange{
+		code:  executable.source_code
+		start: executable.bytecode_source_positions[index].start
+	}
 }
 
 pub fn (executable &Executable) get_source_range(program_counter u32) SourceCodeRange {

@@ -114,7 +114,7 @@ fn test_runtime_errors_preserve_tdz_const_strictness_tracebacks_and_stack_cleanu
 			assert object.error_kind()? == kind, source
 			assert object.slots.error_data?.stack_string(false).contains('execution.js')
 		}
-		assert vm.running_execution_context() == base
+		assert voidptr(vm.running_execution_context()) == voidptr(base)
 		assert vm.execution_context_stack().len == 1
 		assert vm.interpreter_stack().depth() == 0
 		assert vm.run_executable_depth() == 0
@@ -160,7 +160,7 @@ fn test_compilation_caches_executable_and_preserves_utf16_and_source_locations()
 		unsafe { nil })!
 	first := script.compile(mut vm)!
 	second := script.compile(mut vm)!
-	assert first == second
+	assert voidptr(first) == voidptr(second)
 	assert first.source_code?.code == utf16_string(script.parsed.source_text)
 	assert first.source_range_at(first.bytecode_length - 2)?.start.line == 2
 	assert vm.run(mut script)!.number == 42
@@ -186,7 +186,8 @@ fn test_bytecode_source_map_preserves_positions_across_repeated_emits() {
 	generator.emit(Instruction{op: .nop})
 	mut executable := generator.executable
 	executable.bytecode_length = 5
-	assert executable.source_map.map(it.bytecode_offset) == [u32(0), 2, 3, 4]
+	assert sizeof(BytecodeSourcePosition) == 4 * sizeof(u32)
+	assert executable.bytecode_source_positions.map(it.bytecode_offset) == [u32(0), 2, 3, 4]
 	for offset, expected in [Position{8, 3, 4}, Position{8, 3, 4}, Position{8, 4, 4},
 		Position{8, 4, 5}, Position{8, 3, 4}] {
 		range := executable.source_range_at(u32(offset))?
