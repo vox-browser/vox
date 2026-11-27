@@ -15,6 +15,15 @@ fn test_retained_ast_children_survive_nested_functions_and_later_parses() {
 	assert !ast_text.contains('987'), ast_text
 }
 
+fn test_scope_error_message_survives_parser_workspace_release() {
+	parsed := parse_source('function invalid() { let duplicate; let duplicate; }', .script)
+	assert parsed.has_errors()
+	for _ in 0 .. 10 {
+		assert !parse_source('function other() { let replacement = 42; }', .script).has_errors()
+	}
+	assert parsed.diagnostics.any(it.message == "Identifier 'duplicate' already declared")
+}
+
 fn test_retained_class_method_ast_keeps_identifier_and_call_children() {
 	parsed := parse_source('var C = class MyClass { method() { return MyClass; } };\nfunction uses_class() { class Foo { method() { return new Foo(); } } return new Foo(); }', .script)
 	assert !parsed.has_errors(), '${parsed.diagnostics}'
