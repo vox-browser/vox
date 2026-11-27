@@ -11,7 +11,10 @@ static NSUInteger vox_gg_metal_initial_uniform_capacity(NSUInteger limit) {
 static bool vox_gg_metal_reserve_uniforms(size_t bytes) {
     const NSUInteger offset = (NSUInteger)_sg.mtl.cur_ub_offset;
     const NSUInteger limit = (NSUInteger)_sg.mtl.ub_size;
-    if (offset > limit || bytes > limit - offset) return false;
+    if (offset > limit || bytes > limit - offset) {
+        _sg.next_draw_valid = false;
+        return false;
+    }
     const NSUInteger required = offset + bytes;
     const unsigned slot = _sg.mtl.cur_frame_rotate_index;
     id<MTLBuffer> previous = _sg.mtl.uniform_buffers[slot];
@@ -19,10 +22,15 @@ static bool vox_gg_metal_reserve_uniforms(size_t bytes) {
     NSUInteger capacity = previous.length * 2;
     if (capacity > limit) capacity = limit;
     if (capacity < required) capacity = required;
-    id<MTLBuffer> buffer = [_sg.mtl.device newBufferWithLength:capacity
-        options:MTLResourceCPUCacheModeWriteCombined | MTLResourceStorageModeShared];
+    id<MTLBuffer> buffer = nil;
+#ifdef VOX_TEST_GG_METAL_TRANSFER
+    if (!vox_test_gg_metal_fail_allocation)
+#endif
+        buffer = [_sg.mtl.device newBufferWithLength:capacity
+            options:MTLResourceCPUCacheModeWriteCombined | MTLResourceStorageModeShared];
     if (!buffer) {
         _SG_ERROR(METAL_CREATE_BUFFER_FAILED);
+        _sg.next_draw_valid = false;
         return false;
     }
     if (previous) {

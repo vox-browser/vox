@@ -167,6 +167,20 @@ static void exercise_uniform_growth(id<MTLDevice> device, sg_attachments attachm
             assert(memcmp(pixels + y * pitch + x * 4, x < half ? red_bgra : blue_bgra, 4) == 0);
         sg_commit();
         puts("Uniform storage grows through a pass and preserves both drawn colors");
+
+        sg_begin_pass(&(sg_pass){.attachments = attachments});
+        sg_apply_pipeline(pipeline);
+        sg_apply_bindings(&(sg_bindings){0});
+        assert(_sg.next_draw_valid);
+        const unsigned next_slot = _sg.mtl.cur_frame_rotate_index;
+        const NSUInteger capacity = _sg.mtl.uniform_buffers[next_slot].length;
+        _sg.mtl.cur_ub_offset = (int)capacity;
+        vox_test_gg_metal_fail_allocation = true;
+        sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = red, .size = sizeof(red)});
+        vox_test_gg_metal_fail_allocation = false;
+        assert(!_sg.next_draw_valid && _sg.mtl.uniform_buffers[next_slot].length == capacity);
+        sg_end_pass();
+        sg_commit();
     }
 #endif
 }
