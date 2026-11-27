@@ -7,6 +7,39 @@ mut:
 	stack []&SourceTextModule
 }
 
+fn (mut module_record SourceTextModule) release_evaluated_bytecode(vm &VM) {
+	mut body := module_record.module_executable or { return }
+	if mut tier := vm.native_tier {
+		// A manual native tier can compile observed bodies on demand.
+		mut cache := tier.persistent or { return }
+		if key := cache.keys[voidptr(body)] {
+			if key in cache.pending {
+				mut completed := cache.completed_module_bodies[key] or { []&Executable{} }
+				completed << body
+				cache.completed_module_bodies[key] = completed
+				return
+			}
+		}
+	}
+	body.release_module_bytecode()
+}
+
+fn (mut body Executable) release_module_bytecode() {
+	// Exported functions still use this record as their defining source.
+	// Later links use the declared bindings, and native template preparation
+	// still reads the field initializer syntax.
+	retained := Executable{
+		name: body.name
+		source_code: body.source_code
+		parsed_source: body.parsed_source
+		starting_line: body.starting_line
+		native_cache_scope: body.native_cache_scope
+		global_bindings: body.global_bindings
+		class_field_initializers: body.class_field_initializers
+	}
+	unsafe { *body = retained }
+}
+
 // CyclicModule.cpp::InnerModuleEvaluation, synchronous graph path. TLA is
 // rejected by compilation; a component settles only after every body succeeds.
 fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM,mut state ModuleEvaluationState) ! {
@@ -36,6 +69,7 @@ fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM,mut stat
 	if module_record.module_dfs_ancestor==module_record.module_dfs_index {
 		for state.stack.len>0 {
 			mut target := state.stack.pop();target.module_status=.evaluated
+			target.release_evaluated_bytecode(vm)
 			capability := target.module_evaluation or { return error('Module has no evaluation promise') }
 			mut promise := capability.promise
 			promise.fulfill(js_undefined())
@@ -65,6 +99,7 @@ fn (mut module_record SourceTextModule) evaluate_module_graph(mut vm VM,limits E
 		}
 		for mut target in state.stack {
 			target.module_status=.evaluated
+			target.release_evaluated_bytecode(vm)
 			capability := target.module_evaluation or { continue }
 			mut promise := capability.promise
 			if promise.state==.pending { promise.reject(mut vm,reason) }

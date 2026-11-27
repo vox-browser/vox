@@ -35,6 +35,7 @@ fn test_module_evaluation_caches_errors_and_runs_each_body_once() {
 	first := module_record.evaluate(mut vm)!
 	assert first.promise.state == .rejected
 	assert first.promise.result.number == 7
+	assert module_record.module_executable?.instructions.cap == 0
 	second := module_record.evaluate(mut vm)!
 	assert voidptr(first) == voidptr(second)
 	mut globals := vm.realm().global_object_record()

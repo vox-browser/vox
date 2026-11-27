@@ -19,6 +19,7 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 		module_record.link(mut vm)!
 		assert module_record.evaluate(mut vm)!.promise.state == .fulfilled
 		if visit == 0 {
+			assert module_record.module_executable?.instructions.len > 0
 			first := module_record.prepare_native_function_templates(mut vm, 0, 1)!
 			assert !first.done && first.prepared == 1 && first.unsupported == 0
 			last := module_record.prepare_native_function_templates(mut vm, first.next_index, 128)!
@@ -26,6 +27,7 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 			assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.number == 0
 			vm.flush_native_code_cache()!
 		} else {
+			assert module_record.module_executable?.instructions.cap == 0
 			factory := module_record.export_value(mut vm, utf16_string('factory'))!
 			nested := call(mut vm, factory, js_undefined(), [])!
 			assert call(mut vm, nested, js_undefined(), [])!.number == 42
@@ -33,6 +35,7 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 			stats := vm.flush_native_code_cache()!
 			assert stats.cache_hits >= 3 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && stats.last_error == ''
 		}
+		assert module_record.module_executable?.instructions.cap == 0
 		vm.close_native_code()!
 	}
 }

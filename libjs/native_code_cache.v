@@ -21,6 +21,7 @@ mut:
 	keys          map[voidptr]string
 	source_hashes map[voidptr]string
 	pending       map[string]&Executable
+	completed_module_bodies map[string][]&Executable
 	entries       map[string]NativeEntry
 	libraries     map[string]NativeCachedLibrary
 	stats         NativeCacheStats
@@ -429,6 +430,12 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 	for index, key in keys {
 		cache.entries[key.clone()] = compiled.entries[index]
 		cache.pending.delete(key)
+		if mut bodies := cache.completed_module_bodies[key] {
+			for mut body in bodies {
+				body.release_module_bytecode()
+			}
+			cache.completed_module_bodies.delete(key)
+		}
 	}
 	for executable in cache.checked {
 		if entry := cache.entries[cache.keys[voidptr(executable)]] {

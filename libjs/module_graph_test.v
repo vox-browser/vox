@@ -54,6 +54,26 @@ fn (mut fixture ModuleGraphFixture) load_and_link(filename string) !&SourceTextM
 	return entry
 }
 
+fn test_evaluated_module_releases_bytecode_and_keeps_lazy_exports() {
+	mut fixture := new_module_graph_fixture({
+		'/a.js': 'export class Counter { value=40; } export function current(){return new Counter().value+2}'
+		'/b.js': 'export {current as read} from "./a.js";'
+	})!
+	mut original := fixture.load_and_link('/a.js')!
+	assert original.module_executable?.instructions.len > 0
+	first := original.evaluate(mut fixture.vm)!
+	assert first.promise.state == .fulfilled
+	assert original.module_executable?.instructions.cap == 0
+	assert original.module_executable?.operand_slots.cap == 0
+	assert voidptr(original.evaluate(mut fixture.vm)!) == voidptr(first)
+	$if gcboehm ? { gc_collect() }
+	mut reexport := fixture.load_and_link('/b.js')!
+	assert reexport.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	function := reexport.export_value(mut fixture.vm, utf16_string('read'))!
+	assert function.as_object().source_text()?.str() == 'function current(){return new Counter().value+2}'
+	assert call(mut fixture.vm, function, js_undefined(), [])!.number == 42
+}
+
 fn test_module_graph_imports_and_reexports_retain_live_binding_identity() {
 	mut fixture := new_module_graph_fixture({
 		'/a.js':'export let n=1;export function inc(){n++}'
