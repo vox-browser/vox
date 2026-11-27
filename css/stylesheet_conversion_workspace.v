@@ -46,8 +46,10 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	}
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('stylesheet conversion input')
+		input := stylesheet_conversion_input(text)
+		defer { stylesheet_syntax_cache_.release(input) }
 		mut parser := RuleSelectorParser{
-			token_stream:             stylesheet_conversion_input(text)
+			token_stream:             ParserTokenStream{values: input.values}
 			document:                 params.document
 			mode:                     params.mode
 			value_context:            params.value_context.clone()

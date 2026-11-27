@@ -10,6 +10,7 @@ $if prealloc {
 }
 
 const keep_scripted_layout_pages = os.getenv('VOX_KEEP_SCRIPTED_LAYOUT_PAGES') != ''
+const keep_idle_stylesheet_tokens = os.getenv('VOX_KEEP_IDLE_STYLESHEET_TOKENS') != ''
 
 fn (mut app BrowserApp) arm_arena_cache_cleanup() {
 	$if prealloc {
@@ -52,7 +53,11 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			if !keep_scripted_layout_pages || app.uses_static_native_memory_policy() {
 				layout.trim_unused_layout_pages(app.paint_display_list)
 			}
-			css.release_unused_stylesheet_rule_syntax()
+			if keep_idle_stylesheet_tokens {
+				css.release_unused_stylesheet_rule_syntax()
+			} else {
+				css.release_unused_stylesheet_syntax()
+			}
 			if app.uses_static_native_memory_policy() {
 				platform.release_unused_text_shaping()
 			}
