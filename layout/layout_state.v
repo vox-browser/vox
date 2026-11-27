@@ -1584,12 +1584,12 @@ fn (mut state LayoutState) restore_retained_values(node &NodeWithStyle,
 }
 
 fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
-	snapshot &UsedValues, containing ?&UsedValues, previous_layout bool) &UsedValues {
+	snapshot &UsedValues, containing ?&UsedValues, share_document_geometry bool) &UsedValues {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
 	mut values := state.restore_layout_record(node, snapshot, containing)
 	if rare := snapshot.rare_ {
-		if previous_layout && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
+		if share_document_geometry && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
 			// Both records belong to the document. Geometry setters detach
 			// their record, and an immutable cached path is safe to share.
 			mut source := unsafe { &UsedValues(snapshot) }
