@@ -1,16 +1,53 @@
 module fetch
 
 import dom
+import platform
 import streams
 
 fn test_taking_accumulated_body_transfers_its_buffer() {
 	mut accumulator := FetchBodyAccumulator{bytes: 'firstsecond'.bytes()}
 	address := voidptr(accumulator.bytes.data)
-	delivery := accumulator.take_bytes()
+	mut controller := FetchController.create()
+	delivery := accumulator.take_bytes(mut controller)
 	assert voidptr(delivery.data) == address
 	assert accumulator.bytes.len == 0
 	accumulator.bytes << 'next'.bytes()
 	assert delivery == 'firstsecond'.bytes()
+}
+
+fn test_large_fetch_body_keeps_only_the_completed_payload_in_retained_storage() {
+	$if !prealloc { return }
+	mut owner := platform.new_retained_arena('fetch response result test')
+	defer { owner.release() }
+	mut owner_scope := owner.enter()
+	defer { owner_scope.finish() }
+	chunk := []u8{len: 96 * 1024, init: 41}
+	mut accumulator := &FetchBodyAccumulator{}
+	mut controller := FetchController.create()
+	before := owner.arena.usage().used
+	for _ in 0 .. 9 {
+		accumulator.append(mut controller, chunk)
+	}
+	growth_storage := accumulator.storage
+	assert growth_storage != unsafe { nil }
+	assert growth_storage.contains(accumulator.bytes.data)
+	result := accumulator.take_bytes(mut controller)
+	assert result.len == chunk.len * 9
+	assert result.cap == result.len
+	assert owner.arena.contains(result.data)
+	assert result[0] == 41 && result.last() == 41
+	assert growth_storage.usage().used == 0
+	assert owner.arena.usage().used - before < i64(result.len + 16 * 1024)
+
+	accumulator.append(mut controller, chunk)
+	stopped_storage := accumulator.storage
+	assert stopped_storage != unsafe { nil }
+	controller.stop_fetch()
+	assert accumulator.bytes.len == 0
+	assert stopped_storage.usage().used == 0
+	accumulator.append(mut controller, chunk)
+	assert accumulator.storage == unsafe { nil }
+	assert result[result.len - 1] == 41
 }
 
 // Ladybird 9c56cf0cb8582a7311cd4957076a5e06cdde7e42.
@@ -143,8 +180,12 @@ fn check_consume_body_reports_late_stream_failure(direct bool) ! {
 	mut producer := body.stream()
 	response.body = body
 	fetch_response_handover(params, response)
-	producer.enqueue(streams.bytes_value('partial'.bytes()))!
+	producer.enqueue(streams.bytes_value([]u8{len: 96 * 1024, init: 41}))!
+	$if prealloc {
+		assert params.controller.body_accumulator_ != unsafe { nil }
+	}
 	producer.error('connection failed')
+	assert params.controller.body_accumulator_ == unsafe { nil }
 	assert state.results.len == 1
 	assert state.results[0].kind == .failure
 	assert !params.request.done

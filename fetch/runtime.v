@@ -138,6 +138,7 @@ mut:
 	pending_request_            ?&Request
 	pending_network_request_    ?RequestServerRequest
 	pending_preloaded_response_ ?&PendingResponse
+	body_accumulator_           &FetchBodyAccumulator = unsafe { nil }
 	requires_network_           bool
 	has_started_request_        bool
 }
@@ -238,6 +239,11 @@ pub fn (mut controller FetchController) stop_request() {
 	assert controller.state_ != .ongoing
 	controller.pending_request_stopped_ = true
 	controller.pending_request_ = none
+	// Stopping a transport may leave its stream without a terminal event.
+	if controller.body_accumulator_ != unsafe { nil } {
+		mut accumulator := controller.body_accumulator_
+		accumulator.discard(mut controller)
+	}
 	if request := controller.pending_network_request_ {
 		controller.pending_network_request_ = none
 		if stop := request.stop { stop() }
