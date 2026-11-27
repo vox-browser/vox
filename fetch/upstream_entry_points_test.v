@@ -280,6 +280,40 @@ fn test_fetched_data_receiver_prefers_cached_response_body_for_cache_finalizatio
 	clear_http_memory_cache()
 }
 
+fn test_fetched_data_receiver_releases_large_cache_storage_after_publication() {
+	clear_http_memory_cache()
+	defer { clear_http_memory_cache() }
+	set_http_memory_cache_enabled(true)
+	mut request := Request.create()
+	request.set_client(&CacheTestClient{
+		top_level_origin: dom.Origin{value: 'https://top-level.test'}
+	})
+	request.set_url(dom.URL{value: 'https://resource.test/large-cached-body'})
+	mut response := Response.create()
+	response.header_list.append(http.Header{name: 'Cache-Control', value: 'max-age=60'})
+	mut body := Body.streaming()
+	response.set_body(body)
+	store_response_in_cache(request, mut response)
+	mut receiver := FetchedDataReceiver.create(FetchParams.create(request, FetchTimingInfo.create()), body.stream())
+	receiver.set_response(response)
+	receiver.set_body(body)
+	prefix := 'first'.bytes()
+	suffix := []u8{len: 32 * 1024, init: u8(42)}
+	receiver.handle_network_data(NetworkResponseData.from_bytes(prefix), .ongoing)
+	receiver.handle_network_data(NetworkResponseData.from_bytes(suffix), .ongoing)
+	$if prealloc {
+		storage := receiver.cache_storage_ or { panic('missing cache body storage') }
+		assert storage.contains(voidptr(receiver.cache_buffer_.data))
+	}
+	receiver.handle_network_data(NetworkResponseData.from_bytes([]u8{}), .complete)
+	assert receiver.cache_storage_ == none
+	assert receiver.cache_buffer_.len == 0
+	cached := select_response_from_cache(request)?.fetch_response_body_bytes()?
+	assert cached[..prefix.len] == prefix
+	assert cached[prefix.len..] == suffix
+	assert body.fully_read()! == cached
+}
+
 fn test_http_cache_matches_out_of_order_completion_to_its_response() {
 	clear_http_memory_cache()
 	defer { clear_http_memory_cache() }
@@ -364,7 +398,10 @@ fn test_fetched_data_receiver_retires_incomplete_cache_enrollment() {
 		if enrolled_before_stop {
 			store_response_in_cache(request, mut response)
 		}
-		receiver.set_cached_response_body('incomplete'.bytes())
+		receiver.set_cached_response_body([]u8{len: 32 * 1024})
+		$if prealloc {
+			assert receiver.cache_storage_ != none
+		}
 		receiver.stop_caching_incomplete_response()
 		// Transport teardown may precede the queued response callback. That late
 		// callback must not enroll already-retired work.
@@ -373,6 +410,7 @@ fn test_fetched_data_receiver_retires_incomplete_cache_enrollment() {
 		finalize_response_in_cache(request, response)
 		assert select_response_from_cache(request) == none
 		assert fetch_http_memory_cache_pending.len == 0
+		assert receiver.cache_storage_ == none
 		assert receiver.cache_body_ == none
 		assert receiver.cache_buffer_.len == 0
 	}

@@ -11,6 +11,7 @@ import cachepolicy
 import dom
 import highresolutiontime
 import http
+import platform
 import streams
 import time
 
@@ -323,7 +324,29 @@ fn queue_networking_task(steps fn ()) {
 	_ = queue_fetch_task(steps)
 }
 
-fn (mut receiver FetchedDataReceiver) append_to_cache_buffer(bytes []u8) {
+fn (mut receiver FetchedDataReceiver) collect_cache_bytes(bytes []u8, whole_body bool) {
+	mut promote := false
+	$if prealloc {
+		if receiver.cache_storage_ == none && platform.arena_thread_is_current() {
+			cached_len := if cached := receiver.cache_body_ { cached.len } else { 0 }
+			promote = bytes.len + receiver.cache_buffer_.len + cached_len >= 16 * 1024
+			if promote { receiver.cache_storage_ = platform.new_arena('Fetch cache body') }
+		}
+	}
+	mut entry := platform.ArenaEntry{}
+	if mut storage := receiver.cache_storage_ { entry = storage.enter() }
+	defer {
+		if mut storage := receiver.cache_storage_ { storage.leave(entry) }
+	}
+	if whole_body {
+		receiver.cache_buffer_ = []
+		receiver.cache_body_ = bytes.clone()
+		return
+	}
+	if promote {
+		// Only owned data may grow in place after switching allocation scopes.
+		receiver.cache_buffer_ = receiver.cache_buffer_.clone()
+	}
 	if cached_body := receiver.cache_body_ {
 		receiver.cache_buffer_ << cached_body
 		receiver.cache_body_ = none
@@ -335,8 +358,7 @@ pub fn (mut receiver FetchedDataReceiver) set_cached_response_body(body []u8) {
 	if !receiver.cache_enabled_ {
 		return
 	}
-	receiver.cache_buffer_.clear()
-	receiver.cache_body_ = body.clone()
+	receiver.collect_cache_bytes(body, true)
 	receiver.cache_body_replaces_network_buffer = true
 }
 
@@ -433,7 +455,11 @@ fn (mut receiver FetchedDataReceiver) retire_cache_storage() {
 	}
 	receiver.cache_enabled_ = false
 	receiver.cache_body_ = none
-	receiver.cache_buffer_.clear()
+	receiver.cache_buffer_ = []
+	if mut storage := receiver.cache_storage_ {
+		storage.release()
+		receiver.cache_storage_ = none
+	}
 }
 
 fn fetch_cache_partition_key(request &Request) ?string {

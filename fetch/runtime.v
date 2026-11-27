@@ -504,6 +504,7 @@ mut:
 	body_                              ?&Body
 	cache_enabled_                     bool
 	pre_body_sniff_buffer_             []u8
+	cache_storage_                     ?&platform.Arena
 	cache_buffer_                      []u8
 	cache_body_                        ?[]u8
 	cache_body_replaces_network_buffer bool
@@ -606,12 +607,12 @@ pub fn (mut receiver FetchedDataReceiver) handle_network_data(data NetworkRespon
 		if immutable_bytes := data.immutable_bytes {
 			if data.immutable_bytes_file_backed && receiver.cache_buffer_.len == 0
 				&& receiver.cache_body_ == none {
-				receiver.cache_body_ = immutable_bytes.clone()
+				receiver.collect_cache_bytes(immutable_bytes, true)
 			} else {
-				receiver.append_to_cache_buffer(bytes)
+				receiver.collect_cache_bytes(bytes, false)
 			}
 		} else {
-			receiver.append_to_cache_buffer(bytes)
+			receiver.collect_cache_bytes(bytes, false)
 		}
 	}
 	receiver.pending_bytes_ << bytes
