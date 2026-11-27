@@ -3,6 +3,8 @@
 // LibRegex/Rust/src/regex.rs: compiled ownership and public execution paths.
 module libjs
 
+import platform
+
 @[heap]
 pub struct RegexEngine {
 pub:
@@ -18,7 +20,15 @@ mut:
 }
 
 pub fn RegexEngine.compile(source []rune, flags RegexAstFlags) !&RegexEngine {
-	parsed := parse_regex_ast_chars(source, flags)!
+	// Lower the tree into caller-owned bytecode and hints, then discard the
+	// syntax tree and all the parser's temporary arrays and maps together.
+	syntax := platform.begin_thread_scratch('LibJS RegExp syntax tree')
+	defer { syntax.finish() }
+	parsed := parse_regex_ast_chars(source, flags) or {
+		syntax.leave()
+		return error(err.msg().clone())
+	}
+	syntax.leave()
 	compiled := compile_regex_ast(parsed)
 	mut program := &RegexProgram{ ...compiled }
 	for index, instruction in program.instructions {
