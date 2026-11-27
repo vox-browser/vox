@@ -883,6 +883,8 @@ fn (mut p Parser) parse_directive() (bool, []Statement) {
 		statement := p.parse_statement(false)
 		statements << statement
 
+		expression := statement.kind.expression() or { break }
+		if expression.kind.tag != .string_literal { break }
 		if is_use_strict(raw_value) {
 			found_use_strict = true
 			if p.flags.string_legacy_octal_escape_sequence_in_scope {
