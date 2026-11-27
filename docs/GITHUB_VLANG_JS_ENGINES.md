@@ -2612,3 +2612,145 @@ and 1,638,858,752 B for the long run. One-minute host load ranged from
 5,521,432 B higher than the previous candidate. The separate snapshots
 include concurrent native source work. The measured scope saving
 applies to the parser probe. The 500 MB browser target remains open.
+
+### Compact AST ranges and retire parser lookup storage
+
+`2cbfdc6b8` stores the exclusive end of a syntax range as a UTF-16
+offset. The start keeps its line, column and offset for bytecode
+and diagnostics. Authored source queries translate native coordinates
+back to offsets without allocating normalized source lines.
+
+`15a3acde7` grows temporary parser lists and identifier lookup tables
+in the existing scope workspace. The AST retains its completed child
+lists and UTF-16 identifier text. The workspace also owns the UTF-8
+keys used during scope analysis.
+
+A guarded preallocation probe verified the archived manifest and the
+contents of all 87 distinct successful JavaScript response bodies.
+It held every parsed source at depth limit 256 with zero diagnostics.
+
+| Version | Retained arena allocation (B) | Saving from preceding version (B) |
+| --- | ---: | ---: |
+| Scope metadata control | 302,505,017 | |
+| Compact range ends | 281,465,255 | 21,039,762 |
+| Parser list and identifier workspace | 274,554,919 | 6,910,336 |
+
+The combined experimental snapshot saved 27,950,098 B (9.2%) in the probe.
+The range tests covered exclusive ends, CR, LF, CRLF, Unicode line
+separators, surrogate pairs, class bodies and function source spans.
+Focused runtime tests passed in default GC and `-gc none` modes.
+The workspace ownership tests and all 100 upstream AST fixtures
+passed under preallocation with released scope pages protected.
+The lifetime and worker tests also passed with default GC.
+
+The staged scope control, executable SHA-256
+`6deadb2b7f1240a502146f53f32f15db60aacabe520abae8ff4cd1e4e0ffe974`,
+was measured in three fresh processes with the earlier LibJS replay
+protocol. The 15–18 s settled samples were 1,403,440,176 and
+1,397,083,112 B, with observed peaks of 1,663,848,192 and
+1,661,275,808 B. The 57–60 s visit settled at 1,405,275,184 B
+and peaked at 1,663,913,728 B. All three matched the exact reference
+PNG and fulfilled 81 modules with successful browser, controller and
+guard exits and PID adoption. Guard peaks were 1,589,805,056 and
+1,593,098,240 B for the short and long cohorts. One-minute host loads
+ranged from 4.61 to 5.26 on 18 CPUs.
+
+The range-only build used source-input SHA-256
+`8756fad9f76886b20839bd969541edf05137f33aadf3b3dff52122597f340d8e`.
+Substituting the four changed production files in the input digest
+reproduced both the staged scope control and the range-only snapshot.
+Managed build `20261127-210010-933c444e` passed startup smoke, then
+a held reader lease and newer request superseded it before publication.
+The retry `20261127-210551-cc5fb4cc` rejected changed source inputs.
+
+The private single-unit C `-prod` Boehm build sealed the range-only
+snapshot and passed startup smoke. The compiler guard exited zero
+at 7,947,108,352 B peak RSS. Executable SHA-256 was
+`b8c6e44e4dfa2386247f2e77ad8704fda6985a3316bb5bd9e299c6f3e750c709`.
+With `GC_FREE_SPACE_DIVISOR=128` and `GC_UNMAP_THRESHOLD=1`, the
+two archived 64-second visits settled at 846,694,152 and
+829,605,640 B over seconds 57–60. Observed peaks were 1,081,559,560
+and 1,069,517,296 B. Both matched the exact PNG, fulfilled 81 modules
+and passed browser, controller and guard exits with PID adoption.
+The guard observed 1,037,565,952 B peak RSS. One-minute host loads
+were 5.26 and 6.39. The **838,149,896 B** median was 32,505,892 B
+(3.7%) below the previous private median. That older build also
+predates the separate function scope metadata change.
+
+The live private build observed 841,500,448 B settled and
+1,074,186,760 B peak. It fulfilled 73 modules and rendered 34 rows,
+52 commit links, the latest-commit section and the README. The same
+`CSSStyleSheet` and `indexOf` errors failed its script audit. Browser
+exit and PID adoption passed. Controller and guard exited 1, with
+1,039,007,744 B peak guard RSS and a 7.51 one-minute host load.
+
+A separate 20-second replay enabled collector logging to a file.
+The final full collection reported 787,424 KiB of heap and 727,694 KiB
+in use (745,158,656 B). It fulfilled 81 modules, matched the archived
+PNG and passed browser, controller and guard exits with PID adoption.
+Its measured footprint is diagnostic because collector logging
+changes the workload.
+
+A separate small Boehm process holding the 87 parsed sources reported
+213,754 KiB in use (218,884,096 B) after an explicit full collection.
+It performed parsing with both changes present and did not create
+a browser window or JavaScript VM. Both the program and its 3 GiB
+guard exited zero.
+
+The managed workspace build `20261127-210900-76b327e3` rejected
+concurrent source changes during sealing. Its retry
+`20261127-211212-7a7370aa` reached preprocessing and ran out of disk
+space while writing sealed inputs to the checkout volume.
+
+On the same private Boehm executable, a pilot with
+`GC_FREE_SPACE_DIVISOR=512` and `GC_UNMAP_THRESHOLD=1` settled at
+754,715,084 B and fulfilled all 81 modules with exact pixels.
+Its guard watched the wrong registry path, so the guard recorded no
+PID adoption. The following 64-second cohort used the corrected
+registry, two successive controls at divisor 128, and divisor 512
+on either side.
+
+| Divisor | Settled footprint (B) | Observed peak (B) | One-minute load | Result |
+| ---: | ---: | ---: | ---: | --- |
+| 512 | 756,221,632 | 956,434,784 | 6.06 | Exact PNG and 81 modules |
+| 128 | 845,039,392 | 1,078,708,720 | 6.84 | Exact PNG and 81 modules |
+| 128 | 831,391,496 | 1,071,286,792 | 8.09 | Exact PNG and 81 modules |
+| 512 | | | 10.42 | Capture deadline exceeded |
+
+The three completed visits passed browser, controller and guard
+exit checks. All four PIDs were adopted. Guard peak RSS in order
+was 1,049,985,024, 1,040,793,600, 1,027,424,256 and 1,047,134,208 B.
+The last browser was terminated with signal 9 and its controller
+and guard exited 1. The 512 setting has a lower successful sample
+and an incomplete cohort. The verified two-run comparison remains
+the 838,149,896 B result at divisor 128.
+
+The scratch-volume preallocation build used single-unit C with literal
+V `-prod` and sealed source-input SHA-256
+`9e8d4ddd1e6b3690129134649d14ff1d86b03c29c184dd52ffc158dc5d4fa2a8`.
+This snapshot included both parser changes and concurrent stylesheet
+work. Its executable SHA-256 was
+`c596649901fb35207af1d13cd52396f42736ef2446c1a51de19806cd9e35f619`.
+It passed the build guard at 8,165,031,936 B peak RSS and passed
+startup smoke.
+
+| Combined preallocation replay | Settled footprint (B) | Observed peak (B) | Peak guard RSS (B) |
+| --- | ---: | ---: | ---: |
+| First 20-second visit | 648,824,992 | 925,043,568 | 850,739,200 |
+| Second 20-second visit | 586,598,512 | 873,319,208 | 850,739,200 |
+| 64-second visit | 587,352,176 | 880,102,208 | 789,938,176 |
+| Scope workspace disabled | 850,741,552 | 1,128,254,440 | 1,039,892,480 |
+| Background parsing disabled | 543,852,560 | 818,694,880 | 736,362,496 |
+
+Each incomplete visit observed 51 modules, with rejections after LibJS
+bytecode generation reported unrecognized numeric tags from
+`pb-25305857c53068ff.js`. All browser exits were zero and PID adoption
+passed. Controllers and guards exited 1. The full content and pixel
+checks failed. The short visits share an aggregate guard peak.
+The cause remains open after the two diagnostic changes in the table.
+
+`d8608f61b` withdrew the parser workspace experiment after the failed
+full-page checks. The three protected lifetime, worker and source
+location tests passed on the restored code. The accepted archived
+LibJS results in this round are the private Boehm range build.
+The 500 MB browser target remains open.
