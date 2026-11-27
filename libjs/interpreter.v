@@ -344,9 +344,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			pattern := left.as_string().utf16
 			flags := right.as_string().utf16
 			if template := executable.regexp_literal_engine(instruction.lhs.index()) {
-				engine := &RegexEngine{ ...template, scratch: RegexVmScratch.new() }
 				result = Value.from_object(create_regexp_object_with_engine(mut vm, pattern, flags,
-					engine))
+					template))
 			} else {
 				result = Value.from_object(create_regexp_object(mut vm, pattern, flags)!)
 			}

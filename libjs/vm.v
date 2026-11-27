@@ -245,6 +245,7 @@ pub fn (mut scope TypeErrorRealmScope) restore() {
 @[heap]
 pub struct VM {
 mut:
+	regexp_match_scratch &RegexVmScratch = unsafe { nil }
 	short_utf8_strings map[string]&PrimitiveString
 	generated_string_cache []?&PrimitiveString
 	native_type_names []&PrimitiveString
