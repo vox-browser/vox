@@ -8730,3 +8730,273 @@ The extra pair showed a 4,046,896 B reduction. The three audited
 default launches had a 432,377,552 B median, which exceeded both
 Brave launches and their median by 108,089,108 B. The published
 Vox build still exceeds Brave's settled footprint on the patch.
+
+## Removing empty pull work from Fetch byte streams
+
+`74dccda24` leaves pending readers on native Fetch bodies until
+the transport delivers bytes, closes the body, or errors it.
+The previous empty pull callback made the byte-stream controller
+allocate a resolved Promise and a reaction Promise even though
+the networking task pushes the data independently. Cancellation
+still aborts the transfer. The same executable supplies the previous
+behavior with `VOX_KEEP_NETWORK_NO_OP_PULL=1`.
+
+The 27 focused Fetch handover and runtime cases passed in both
+modes with C-backend preallocation. The handover suite also passed
+both modes with `-gc none` and preallocation disabled. The new
+case checks pending reads, queued Promise job counts, exact byte
+delivery and EOF. Seven native transport cases passed in both
+modes with `VOX_DISABLE_CURL_PIPEWAIT=1`. With ordinary pipe
+waiting the local burst case observed peak concurrency 1 in both
+modes and failed its `peak > 1` assertion. The two failing guards
+returned 1 at 86,261,760 B and 82,296,832 B peak RSS. The successful
+transport runs returned 0 at 81,264,640 B and 81,494,016 B.
+All compilation guards returned 0, peaking at 1,314,062,336 B
+for preallocated handover, 1,325,056,000 B for runtime,
+1,271,808,000 B for the handover fallback and 3,229,286,400 B
+for native transport.
+
+A separate fixture delivered 2,048 ordered 64-byte reads and
+verified EOF. The preallocation cursor grew by 21,740,049 B with
+the old callback and 16,166,769 B with native push, a reduction
+of 5,573,280 B. Its compiler and runtime guards exited 0.
+Cursor growth measures fixture allocations within the arena.
+
+### Live protocol and preceding bundle
+
+Fresh processes used private profiles and HTTP caches, direct
+HTTPS, retained OS caches, and real 1024×768 document viewports at
+backing scale two. A full audit required the exact patch title,
+complete and visible document, loaded fonts and all 133 patch images.
+Vox also reported an initialized native JavaScriptCore context.
+Replacing each of 39 UUIDs in the 15,620-byte React-root text with
+`00000000-0000-0000-0000-000000000000` gave SHA-256
+`5b790567359f9f742315cdd21fbc04d0664b98200d334edf4ccc86bab0023685`.
+This explicit normalization was used for both browsers. The
+baseline wheel driver initially used the earlier report's digest
+with this replacement and rejected both audits. Checking the
+retained audits with the documented replacement recovered both
+runs. Their seven large response bodies also matched the other
+Vox launches.
+
+The preceding bundle was single-unit C `-prod` receipt
+`20261127-042138-5b0c97d7` with SHA-256
+`84d7ddd873b1239f544143b9ea778d05eab5be96f43aa2b72d9c6ca1c83735bf`
+and UUID `5F1CFF87-EA83-385E-93B6-E437F9E790B3`. Its fresh
+live process (47054, 04:35:07 MSK) reached the 22-second audit at
+22.16 s. Settled footprint was 464,359,144 B over 52 samples,
+with a 914,067,248 B peak. Its guard sampled 759,726,080 B
+peak RSS at load 4.31→4.75. A second launch (48025, 04:35:42)
+polled the audit every 250 ms and first passed at 12.39 s.
+Its guard peaked at 790,052,864 B at load 4.75→4.72.
+Both browsers, drivers and guards exited 0.
+
+The Brave preflight (48579, 04:36:20) passed the audit at
+22.01 s and settled at 329,850,776 B over 53 samples.
+It reached 842,981,200 B sampled physical footprint and
+1,055,719,424 B guard RSS at host load 4.46→4.22.
+Browser, driver and guard exited 0.
+
+### Published trial and footprint
+
+Single-unit C `-prod` receipt `20261127-043507-544d2e93`
+verified `5cbc399fc` with the Fetch trial. Its SHA-256 was
+`9454ec3489dbc6d050a9fae7e3ccd4bf279d94d9967f9551c4f720b9043f729a`
+and its UUID was `A738C2CE-6894-3517-8B21-E4E9C913693A`.
+Build and startup smoke guards exited 0 at 7,648,428,032 B and
+32,768 B sampled peak RSS. The Vox native libraries and runtime
+assets kept the preceding checksums. Brave 158.1.100.59 reported
+Chromium 158.0.8127.92. Its launch executable and active framework
+hashes remained
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+The comparison polled process-tree physical footprint every 50 ms
+from launch. The settled estimate is the median of the final three
+seconds in the 12 seconds after the full audit. The sampled peak
+uses the same browser-process scope through that endpoint.
+Independent 3 GiB RSS guards also observed the driver and sampled
+resident pages separately. The host had 18 logical CPUs.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Settled samples | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Old callback A | 52700 | 04:40:25 | 22.17 s | 461,016,856 B | 905,531,160 B | 52 | 772,784,128 B | 4.74→5.13 | 0 / 0 / 0 |
+| Native push A | 53086 | 04:41:01 | 22.13 s | 463,474,480 B | 912,609,072 B | 53 | 787,152,896 B | 5.13→4.11 | 0 / 0 / 0 |
+| Brave A | 53412 | 04:41:36 | 22.01 s | 333,045,872 B | 850,010,176 B | 52 | 894,009,344 B | 4.11→3.66 | 0 / 0 / 0 |
+| Native push B | 53787 | 04:42:12 | 22.13 s | 468,864,768 B | 909,725,392 B | 56 | 786,956,288 B | 3.66→3.72 | 0 / 0 / 0 |
+| Old callback B | 54159 | 04:42:47 | 22.13 s | 466,013,952 B | 917,933,824 B | 56 | 771,145,728 B | 3.72→4.11 | 0 / 0 / 0 |
+| Brave B | 54509 | 04:43:23 | 22.01 s | 345,235,472 B | 827,842,504 B | 56 | 919,814,144 B | 4.11→7.50 | 0 / 0 / 0 |
+| Old callback C | 63023 | 04:49:32 | Failed | — | — | — | 230,686,720 B | 5.61→5.27 | 0 / 1 / 1 |
+| Native push C | 64694 | 04:50:39 | 22.13 s | 488,427,264 B | 956,600,760 B | 54 | 850,722,816 B | 5.27→6.32 | 0 / 0 / 0 |
+| Native push D | 65392 | 04:51:14 | 22.14 s | 460,656,384 B | 909,594,368 B | 52 | 767,557,632 B | 6.32→6.04 | 0 / 0 / 0 |
+| Old callback D | 66145 | 04:51:50 | 22.16 s | 465,538,840 B | 920,457,104 B | 52 | 762,462,208 B | 6.28→6.23 | 0 / 0 / 0 |
+
+Old callback C reached a navigation-error document and supplied no
+complete pair. Its title and empty patch selection were retained.
+The other seven Vox trials passed the audit and agreed on the
+seven large resource hashes. Native push used 2,457,624 B and
+2,850,816 B more in pairs A and B and used 4,882,456 B less in D.
+The initial two ordinary native-push runs had a 466,169,624 B
+median, 127,028,952 B above the two Brave runs. The paired results
+gave mixed settled measurements.
+
+A separate accepted diagnostic selected native push in nine
+receiver constructions and logged nine completed native Fetch
+transfers. PID 55165 started at 04:43:58 MSK, passed the audit at
+22.14 s, and settled at 452,857,576 B over 55 samples. Its sampled
+peak was 912,363,360 B. Browser, mapping sampler, driver and guard
+exited 0 at 790,855,680 B peak guard RSS and load 7.50→6.85.
+The mapping summary reported 264.5 MiB of dirty untagged pages,
+109.0 MiB of dirty WebKit Malloc and 36.7 MiB of dirty graphics
+accelerator pages.
+
+### Scrolling and full-load readiness
+
+Ordinary wheel tests used the pinned native input tool with 720
+delta-16 events and a reversal at 360, a nominal 60 Hz input rate,
+and 23 seconds of settle time after the matching title. The
+pre-input audit passed and the document moved through roughly
+12,000 CSS pixels. Rates use the full first-to-last input interval
+and count scroll-changing native layer publications. Physical display scanout remains
+unmeasured.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual delivery | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Preceding A | 45462 | 04:33:42 | 24.69 | 41.09 / 61.05 / 130.18 ms | 310/330 | 720 / 368 | 53.79 Hz | 65.30 / 7.90 ms | 13.3676 s | 1,073,725,440 B | 4.29→4.32 | 0 / 0 / 0 |
+| Preceding B | 46412 | 04:34:25 | 25.54 | 39.94 / 58.71 / 129.43 ms | 313/335 | 720 / 371 | 54.82 Hz | 61.10 / 7.96 ms | 13.1168 s | 1,072,857,088 B | 4.37→4.31 | 0 / 0 / 0 |
+| Old callback A | 55841 | 04:44:35 | 24.18 | 41.36 / 63.18 / 131.06 ms | 296/316 | 720 / 353 | 55.02 Hz | 60.84 / 11.39 ms | 13.0671 s | 1,100,103,680 B | 7.83→7.76 | 0 / 0 / 0 |
+| Native push A | 56859 | 04:45:16 | 24.72 | 40.75 / 59.88 / 135.21 ms | 299/323 | 720 / 357 | 55.03 Hz | 62.81 / 10.78 ms | 13.0666 s | 1,083,277,312 B | 7.62→7.64 | 0 / 0 / 0 |
+| Native push B | 57590 | 04:45:57 | 24.89 | 40.70 / 60.25 / 127.80 ms | 301/324 | 720 / 361 | 55.24 Hz | 64.22 / 7.14 ms | 13.0166 s | 1,082,097,664 B | 7.64→7.37 | 0 / 0 / 0 |
+| Old callback B | 58331 | 04:46:40 | 24.09 | 41.80 / 62.67 / 129.30 ms | 296/318 | 720 / 354 | 54.47 Hz | 76.57 / 11.94 ms | 13.2004 s | 1,084,391,424 B | 6.94→5.77 | 0 / 0 / 0 |
+
+More than 92% of the scroll-changing intervals exceeded 16.67 ms
+in each ordinary run. The Fetch selection trace verified its
+path during loading. These wheel trials leave smooth scrolling
+unresolved.
+
+The separate 360-input stall diagnostic reached a matching title
+with only five patch images. PID 62187 started at 04:48:52 MSK.
+Its inputs left scroll position stationary. The browser exited
+0 and its driver and guard exited 1 at 545,636,352 B peak RSS.
+The three sample stacks
+provide no representative scrolling profile.
+
+Four separate processes polled for the first passing full audit
+every 250 ms. All had matching large resources.
+
+| Launch | PID | Start MSK | First full audit | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Old callback A | 58882 | 04:47:21 | 12.62 s | 794,198,016 B | 5.77→5.66 | 0 / 0 / 0 |
+| Native push A | 59158 | 04:47:35 | 12.65 s | 809,336,832 B | 5.52→5.44 | 0 / 0 / 0 |
+| Native push B | 59952 | 04:47:49 | 12.39 s | 825,606,144 B | 5.44→6.58 | 0 / 0 / 0 |
+| Old callback B | 60580 | 04:48:03 | 12.38 s | 777,355,264 B | 6.58→6.08 | 0 / 0 / 0 |
+
+The CSS nesting, SVG image source replacement and custom-property
+inheritance reference comparisons were pixel-exact in both
+modes. All nine PNGs matched byte for byte. Drivers and guards
+exited 0 at 161,693,696 B and 160,481,280 B peak RSS.
+
+The same-binary trials gave no consistent live RAM reduction.
+`aadda240c` restored the two Fetch files to their exact preceding
+contents. The restored preallocation handover tests passed at
+1,292,353,536 B peak compile RSS and 32,768 B sampled runtime RSS.
+A first compile overlapped edits to the LibJS regex module and
+failed with a missing workspace method. Its compile guard exited 1
+at 495,173,632 B. The retry compiled the restored Fetch files after
+the shared module's references agreed again.
+
+## Recovering an initial TLS timeout
+
+An earlier live load stalled on the TLS connection for `aos.js`.
+The retry already used for a timed-out HTTP/2 response requires
+a negotiated request protocol. That path could leave the patch
+empty when the first HTTPS handshake timed out.
+
+`6a2fdc9f9` extends the bounded retry for direct resource GETs.
+When the TCP connection completed and TLS timed out before the
+outbound HTTP request, Vox opens a second connection with HTTP/1.1.
+The request still uses the original certificate policy and
+cancellation scope. The fixture accepts the first TCP connection
+without answering its TLS handshake and forwards the second to
+the trusted HTTP/2-capable origin. It checks exactly two accepted
+connections and one HTTP/1.1 request with intact Cookie and
+response bytes. [libcurl connection timing](https://curl.se/libcurl/c/CURLINFO_CONNECT_TIME_T.html)
+and [TLS timing](https://curl.se/libcurl/c/CURLINFO_APPCONNECT_TIME_T.html).
+
+All six preallocated cancellable HTTPS and transport tests passed.
+This includes the previous HTTP/2 timeout, progress, trust,
+proxy, redirect and cancellation cases. Compiler guards exited 0 at
+2,159,575,040 B and 1,424,277,504 B. Runtime guards exited 0 at
+80,084,992 B and 17,514,496 B.
+
+Single-unit C `-prod` receipt `20261127-044931-af26ee6b`
+published `6a2fdc9f9` before the Fetch restoration. SHA-256 was
+`f3bcf00718db2fad5420e12d46a0222608542c7720ca4a59d4cd16a522c296b3`
+and Mach-O UUID was `17E4FFB0-E84D-3546-ABFD-2CEF7568ED7A`.
+Build and smoke guards exited 0 at 7,642,202,112 B and
+41,959,424 B peak RSS. An independent normal browser launch,
+PID 70061, navigated through a local TLS gate to a trusted HTML
+fixture. Complete document audit took 10.23 seconds from launch.
+The gate associated the navigation's single HTTP/1.1 GET with the
+second connection. Browser, driver and guard exited 0 at
+275,415,040 B peak guard RSS. The two test servers were terminated
+after the check. The first driver had counted the later favicon
+connection as part of navigation and exited 1. That run still
+recorded the complete HTML audit at 10.22 seconds and one
+HTTP/1.1 GET for the document. Its guard peaked at 258,048,000 B.
+
+While the restored bundle was rebuilding, the pinned TLS build
+used `VOX_KEEP_NETWORK_NO_OP_PULL=1` to exercise the previous
+Fetch behavior in live navigation. The document, runtime, fonts,
+133 images and all seven large resource hashes passed again.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory A | 73448 | 04:58:25 | 22.13 s | 459,886,360 B | 909,348,632 B | 771,997,696 B | 7.36→6.10 | 0 / 0 / 0 |
+| Readiness A | 74574 | 04:59:01 | 12.16 s | — | — | 794,689,536 B | 5.93→5.88 | 0 / 0 / 0 |
+| Memory B | 74913 | 04:59:14 | 22.15 s | 454,545,176 B | 910,036,856 B | 759,660,544 B | 5.88→10.21 | 0 / 0 / 0 |
+| Readiness B | 76085 | 04:59:51 | 13.98 s | — | — | 786,350,080 B | 10.52→10.26 | 0 / 0 / 0 |
+
+The 457,215,768 B Vox median exceeded the earlier 339,140,672 B
+Brave median. The live readiness samples include normal transfer
+variation. Only the loopback fixture deliberately exercised the
+TLS recovery path.
+
+The first managed restoration attempt,
+`20261127-045520-6e040463`, detected changed shared checkout
+inputs before C preprocessing. It exited 1 at 7,671,185,408 B
+peak build guard RSS. The worker kept the preceding bundle
+available and automatically retried.
+Two automatic retries, `20261127-045811-c9f3c744` and
+`20261127-050056-dc6d61ee`, hit the same shared-source check before
+C preprocessing. Both exited 1 at 7,665,614,848 B and
+7,676,739,584 B peak build guard RSS. The published TLS build
+remained available. The build containing the Fetch restoration
+awaits a completed pass through the shared worker.
+
+### Wheel input on the published TLS build
+
+The wheel runs selected the previous Fetch behavior with the same
+switch. The first ordinary launch reached a navigation-error
+document before the test could start native input. The next
+ordinary launch and the longer run matched the full patch audit
+and all hashes for the seven large resource bodies.
+
+PID 77746 timed out at 85 seconds. Browser, driver and
+guard exited −9, 1 and 1 at 295,174,144 B peak guard RSS.
+One-minute host load was 7.56→6.69.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual delivery | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Ordinary B | 81609 | 05:02:29 | 18.22 | 57.24 / 85.97 / 164.48 ms | 224/243 | 720 / 275 | 53.90 Hz | 68.22 / 0.23 ms | 13.3389 s | 1,065,648,128 B | 6.69→8.49 | 0 / 0 / 0 |
+| Long | 83658 | 05:03:11 | 15.34 | 50.53 / 82.81 / 2205.23 ms | 554/594 | 2160 / 1661 | 55.74 Hz | 69.16 / 2143.97 ms | 38.7333 s | 1,117,519,872 B | 8.45→8.56 | 0 / 0 / 0 |
+
+The long run reversed every 540 events. It hit both scroll
+boundaries and returned to the top. Its full input window includes
+time spent at the boundaries. An independent observer took 1,192
+process-tree physical-footprint samples every 50 ms from process
+discovery. Peak sampled footprint was 1,181,831,248 B, 49.67
+seconds after discovery. Its last live sample was at 66.71 seconds.
+The observer and its 3 GiB guard exited 0. This run supplies a
+fresh single-tab check against the reported 5 GB case. The ordinary
+input run still missed most 16.67 ms frame deadlines.
