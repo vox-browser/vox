@@ -1084,3 +1084,133 @@ and 503,073,312 bytes. The medians were 504,138,320 bytes live and
 five launches passed their audits and PID adoption, both frozen images
 matched exactly, and browser and guard exits were zero. The default
 production cohort above used the standard engine configuration.
+
+### Retained block snapshots and script response decoding
+
+Two managed production attempts, `20261127-134523-070a263f` and
+`20261127-135042-ec768564`, stopped on source input changes before C
+preprocessing. The latest completed bundle remained available for control
+and diagnostic runs.
+
+An additional control used the same `514aa949…` executable. The live
+settled samples were 558,664,344 / 584,141,536 / 565,545,648 bytes and
+the frozen samples were 580,307,656 / 573,622,960 bytes. The settled
+medians were 565,545,648 bytes live and 576,965,308 bytes frozen. Median
+observed peaks were 1,013,239,168 and 1,039,576,448 bytes. All five page
+audits, frozen captures, PID adoptions and browser and guard exits passed.
+
+Two separate frozen VM-map runs on the same executable sampled the root
+process near 17 seconds. Dirty WebKit Malloc fell from 116.1 MiB to
+85.8 MiB with the JIT disabled. The default run also had 2,736 KiB of
+dirty generated code. The settled process-tree footprints were 570,706,632
+and 510,298,704 bytes. Both maps, browsers and guards exited zero and both
+frozen PNGs matched. The VM-map classes account for mappings in the root
+process, while the settled result uses process-tree physical footprint.
+
+Disabling only the RegExp JIT settled at 576,555,648 bytes live and
+570,624,712 bytes frozen. Capping the JIT worklist and each compiler tier
+at one thread settled at 564,660,888 bytes live and 571,722,440 bytes
+frozen. Each measurement was one fresh process. The installed framework
+reported the setting overrides, all four browser and guard exits passed,
+and both frozen captures matched. [JavaScriptCore tier and worklist options](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/runtime/OptionsList.h)
+
+`953fb6855` shares an already immutable line buffer or a scalar geometry
+record when the native document owns the allocation. Mutation detaches
+the scalar record. Temporary line storage and mutable grid geometry keep
+the existing copy boundary. The V layout test compile reached the 12 GiB
+guard. A focused harness using the sealed production C passed the sharing,
+detachment and temporary-arena retirement checks.
+
+`3cd68fc1b` decodes classic, worker and module response snapshots from
+their private bytes. The preallocated and Boehm Fetch tests passed with
+assertions enabled. They verified BOM and malformed UTF-8 handling, a
+non-UTF-8 charset and an undisturbed stream. The 256 KiB UTF-8 case
+allocated less than 4 KiB in addition to the returned text. The complete
+standalone HTML scripting test compile reached the 12 GiB guard.
+
+Receipt `20261127-135546-934169cb` sealed the layout change with
+`51affa655` and `a163727d1`. Its single-unit C `-prod` executable SHA-256
+was `6bd253b0e85f5917bb7c5f4f4d09b63bcea0914ad5ea0378ce33252d2c67d1bb`.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Retained geometry, live | 546,556,592 / 576,621,232 / 563,153,584 | 563,153,584 | 1,000,541,568 |
+| Retained geometry, frozen | 580,487,880 / 572,246,680 | 576,367,280 | 1,037,733,260 |
+
+The fresh control ranged from 8.20 to 9.54 one-minute host load. During
+the candidate cohort it ranged from 6.92 to 9.06. The settled medians
+fell by 2,392,064 bytes live and 598,028 bytes frozen relative to the fresh
+control. Samples overlap and the earlier 557,288,088-byte live median
+remains lower. This comparison measures the complete builds. All five
+audits, PID adoptions, browser exits and guard exits passed. Both frozen
+captures and the intrinsic-button and reverse-flex reference captures
+were pixel-exact. The focused captures protected retired document
+geometry arenas.
+
+A frozen allocation diagnostic used the same sealed C input with counters
+at snapshot publication (`-O1` without LTO, executable SHA-256
+`09bc03710ec9f99b18e5ace86c8f438f6302e9422b5defbb823aec512488d374`).
+It shared 1,648 line buffers and 1,351 scalar records, avoiding 1,673,296
+bytes of nominal copy payload. That count measures data copied by this path.
+The instrumented launch passed the audit, exact PNG comparison, PID adoption
+and both exit checks.
+
+The published `6bd253b0…` build also ran with `JSC_useJIT=false`.
+All five processes reported the override and passed page, pixel, PID and
+exit checks. One frozen run settled substantially higher than the other.
+The browser root accounted for both frozen footprints in the settled window
+after the adblock worker exited.
+
+| Diagnostic workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Retained geometry, JIT disabled, live | 509,381,176 / 503,466,576 / 510,970,424 | 509,381,176 | 930,270,472 |
+| Retained geometry, JIT disabled, frozen | 509,938,280 / 596,347,640 | 553,142,960 | 979,733,852 |
+
+A frozen stylesheet trace on the same published build saw five conversions of
+the 303,446-byte Primer React stylesheet. Three hit the rule syntax cache and
+two reused 1,778 declaration source lists each. No stylesheet used the
+separate repeated tokenizer-input cache. Idle cleanup released rule cache
+leases covering 9,961,472 bytes across two entries. The trace settled at
+572,902,112 bytes, passed the page audit and matched the frozen PNG exactly.
+The browser and guard exited zero.
+
+Production receipt `20261127-140612-d0fa5007` included `3cd68fc1b`.
+Its single-unit C `-prod` executable SHA-256 was
+`298d12d9a696b771b03b7b025a17ba82f575369e16d987aef0ad94630cb6c826`.
+The generated C uses direct body decoding in both worker entry points and
+in the module fallback. The module path with transported bytes still decodes
+those bytes. The guarded headless smoke check passed.
+
+| Workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Script decoding, live | 570,313,392 / 567,151,280 / 560,269,976 | 567,151,280 | 1,007,717,784 |
+| Script decoding, frozen | 573,688,496 / 571,165,312 | 572,426,904 | 1,034,702,220 |
+
+The live median rose 3,997,696 bytes and the frozen median fell 3,940,376
+bytes from the preceding complete build. One-minute host load ranged from
+6.23 to 8.65. Both cohorts' settled samples overlap. All five launches
+passed the page audit and PID adoption and exited zero under the guard.
+Both frozen PNGs matched exactly. The classic-worker, compact shadow and
+module, intrinsic-button, and reverse-flex captures matched their existing
+references pixel for pixel with retired document geometry protected.
+The best default live median remains 557,288,088 bytes, 57,288,088 bytes
+above the target.
+
+An allocation diagnostic built from that receipt's sealed C used `-O1`
+without LTO and executable SHA-256
+`334866757aa6378ab465ba9fc68f5bf58b1ad19c09844e102cf4e11888bd87a8`.
+It recorded 36,419 backtraces at 8 KiB intervals with zero dropped samples.
+Main-thread bump allocations totaled 282,452,123 bytes in the native
+document and 77,035,996 bytes in the base arena. The totals exclude other
+threads, temporary scopes and reallocations that grew in place. The
+instrumented replay settled at 579,652,344 bytes, matched the frozen audit
+and PNG, and passed PID adoption and both exit checks.
+
+Stylesheet rule conversion accounted for 55,934,976 cumulative document
+bytes, including 11,091,968 directly in deferred declaration construction.
+Retained formatting context calls accounted for 49,537,024 document bytes,
+including 3,956,736 under input vector cloning. Decoding UTF-8 source into
+strings accounted for 5,218,304 cumulative base bytes, and publishing
+completed Fetch accumulator bytes accounted for 3,473,408. These counts
+attribute allocations by sampled stack and may overlap. The settled
+footprint uses separate process-tree accounting.
