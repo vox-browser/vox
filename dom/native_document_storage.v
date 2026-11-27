@@ -121,6 +121,9 @@ pub fn (mut d Document) release_native_storage() {
 	d.retire_native_layout()
 	d.release_pending_style_invalidation_storage()
 	d.rule_selector_memo_handle_ = unsafe { nil }
+	if hook := d.selector_query_hook_ {
+		if hook.uses_native_storage { d.selector_query_hook_ = none }
+	}
 	mut storage := d.native_storage_
 	d.native_storage_ = unsafe { nil }
 	borrowed := d.native_storage_borrowed_

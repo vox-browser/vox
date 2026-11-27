@@ -87,8 +87,8 @@ fn query_subject_buckets(selectors SelectorList) &QuerySubjectBuckets {
 fn (plan &DocumentQueryPlan) subject_buckets() &QuerySubjectBuckets {
 	if plan.buckets != unsafe { nil } { return plan.buckets }
 	// The plan is kept for the document's lifetime; so are its buckets.
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	mut scope := enter_document_query_storage(plan.storage)
+	defer { scope.finish() }
 	mut owner := unsafe { &DocumentQueryPlan(plan) }
 	owner.buckets = query_subject_buckets(plan.selectors)
 	return owner.buckets

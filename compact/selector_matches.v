@@ -37,9 +37,9 @@ fn (mut binding CompactElementQueryBinding) selector_matches(key string, selecto
 	settle_compact_dom_reactions(binding.document, binding.runtime, mut messages)!
 	if messages.len != 0 { return error(messages.join('\n')) }
 	css.install_document_selector_query_hook(binding.document)
-	// Selector parsing may publish a cached AST. Its source must outlive the
-	// value bridge's temporary argument buffers, just as in the JSON transport.
-	matched := element.matches(selector.clone())!
+	// The query cache takes ownership on insertion. Hit-path lookups borrow
+	// the bridge argument until the synchronous match returns.
+	matched := element.matches(selector)!
 	if compact_matches_diagnostics && compact_matches_reported.compare_and_swap(false, true) {
 		eprintln('Vox selector matches: direct native boolean query')
 	}

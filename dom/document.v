@@ -1996,6 +1996,7 @@ pub type DocumentSelectorScopeQueryCallback = fn (voidptr, string, &ParentNode, 
 pub struct DocumentSelectorQueryHook {
 pub:
 	target                   voidptr = unsafe { nil }
+	uses_native_storage      bool
 	validate                 DocumentSelectorQueryValidateCallback = unsafe { nil }
 	matches                  DocumentSelectorQueryMatchCallback = unsafe { nil }
 	matches_checked          DocumentSelectorCheckedMatchCallback = unsafe { nil }

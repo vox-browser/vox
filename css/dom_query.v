@@ -15,6 +15,7 @@ struct DocumentQueryPlan {
 	selectors SelectorList
 	independent ?[]CompoundSelector
 	named_namespace bool
+	storage &platform.RetainedArena = unsafe { nil }
 	// Every simple selector compares a name, an ID or a class. Outside quirks
 	// mode such a match allocates nothing and needs no scratch workspace.
 	scalar bool
@@ -80,25 +81,49 @@ fn (plan &DocumentQueryPlan) independent_compounds() ?[]CompoundSelector {
 
 @[heap]
 struct DocumentSelectorQueryState {
+	storage &platform.RetainedArena = unsafe { nil }
 mut:
 	parsed  map[string]SelectorList
 	invalid map[string]bool
 	plans map[string]&DocumentQueryPlan
 }
 
+struct DocumentQueryStorageScope {
+	persistent platform.ArenaEntry
+mut:
+	retained platform.RetainedArenaScope
+}
+
+fn enter_document_query_storage(storage &platform.RetainedArena) DocumentQueryStorageScope {
+	if storage == unsafe { nil } {
+		return DocumentQueryStorageScope{persistent: platform.enter_persistent()}
+	}
+	mut owner := unsafe { &platform.RetainedArena(storage) }
+	return DocumentQueryStorageScope{
+		persistent: platform.enter_persistent_if(false)
+		retained: owner.enter_nested()
+	}
+}
+
+fn (mut scope DocumentQueryStorageScope) finish() {
+	scope.retained.finish()
+	platform.leave_persistent(scope.persistent)
+}
+
 fn (mut state DocumentSelectorQueryState) query_plan(text string) ?&DocumentQueryPlan {
 	if cached := state.plans[text] { return cached }
 	selectors := state.parse(text) or { return none }
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	mut scope := enter_document_query_storage(state.storage)
+	defer { scope.finish() }
 	independent := independent_query_compounds(selectors)
 	plan := &DocumentQueryPlan{
 		selectors: selectors
 		independent: independent
+		storage: state.storage
 		named_namespace: selector_list_contains_named_namespace(selectors)
 		scalar: independent_compounds_are_scalar(independent)
 	}
-	state.plans[text.clone()] = plan
+	state.plans[text] = plan
 	return plan
 }
 
@@ -111,16 +136,15 @@ fn (mut state DocumentSelectorQueryState) parse(selector_text string) ?SelectorL
 	}
 	// The document keeps parsed selectors for its lifetime. The first query
 	// for a selector can come from a temporary scope, such as select sizing
-	// inside a flex item's intrinsic layout probe: parse and grow both maps
-	// outside it, from a persistent copy of the text the selector may slice.
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
-	key := selector_text.clone()
-	parsed := parse_query_selector_list(key) or {
-		state.invalid[key] = true
+	// inside a flex item's intrinsic layout probe. Use the document's owner
+	// for the index and parser output.
+	mut scope := enter_document_query_storage(state.storage)
+	defer { scope.finish() }
+	parsed := parse_owned_query_selector_list(selector_text) or {
+		state.invalid[selector_text] = true
 		return none
 	}
-	state.parsed[key] = parsed
+	state.parsed[selector_text] = parsed
 	return parsed
 }
 
@@ -267,16 +291,19 @@ pub fn install_document_selector_query_hook(document &dom.Document) {
 			return
 		}
 	}
-	persistent := platform.enter_persistent()
+	storage := document.native_storage()
+	mut scope := enter_document_query_storage(storage)
+	defer { scope.finish() }
 	state := &DocumentSelectorQueryState{
+		storage: storage
 		parsed:  map[string]SelectorList{}
 		invalid: map[string]bool{}
 		plans: map[string]&DocumentQueryPlan{}
 	}
-	platform.leave_persistent(persistent)
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.set_selector_query_hook(dom.DocumentSelectorQueryHook{
 		target:                   voidptr(state)
+		uses_native_storage:      storage != unsafe { nil }
 		validate:                 dom_selector_query_validate
 		matches:                  dom_selector_query_matches
 		matches_checked:          dom_selector_query_matches_checked
@@ -305,6 +332,17 @@ pub fn document_selector_absent_by_name_history(document &dom.Document, selector
 
 fn parse_query_selector_list(selector_text string) ?SelectorList {
 	return parse_selector_with_parser(selector_text, map[string]bool{})
+}
+
+fn parse_owned_query_selector_list(selector_text string) ?SelectorList {
+	$if prealloc {
+		work := platform.begin_thread_scratch('DOM selector parse')
+		defer { work.finish() }
+		parsed := parse_query_selector_list(selector_text) or { return none }
+		work.leave()
+		return own_prepared_selector_list(parsed)
+	}
+	return parse_query_selector_list(selector_text.clone())
 }
 
 // CSS-side callers and the DOM callback bridge belong to the same document.
