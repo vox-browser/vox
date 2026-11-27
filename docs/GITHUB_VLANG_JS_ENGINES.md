@@ -2206,3 +2206,149 @@ of heap and 784,571 KiB in use (803,400,704 B). The browser,
 controller and guard exited zero with PID adoption. Collector
 logging adds diagnostic overhead, and this allocation snapshot
 covers the earlier 20-second visit.
+
+### Compact bytecode operand storage
+
+`06dcf5abc` stores additional operands as a pointer and a length.
+The compiler retains the existing operand buffer, and the interpreter,
+validator and native cache borrow a view of it. On this Apple Silicon
+build, an instruction needs **48 B**, down from **80 B**. The operand
+record itself shrank from 48 B to 16 B. The focused tests cover the
+layout, buffer lifetime across a collection, and interpreter behavior.
+Fifteen focused test runs passed across preallocation, default GC and
+`-gc none`, including native code cache reuse and lookup indexing.
+All 100 upstream AST fixtures matched exactly. The installed compiler lacked
+`-old-compiler`, and the available compatibility binary rejected the
+required compiler memory limit, so it was excluded from these checks.
+
+Before the change reached the managed bundle, four fresh 20-second
+frozen LibJS replays established the installed baseline. They used the
+same viewport, private profiles and caches, and interpreter settings as
+the earlier trials. The two single-unit C `-prod` builds shared source
+input SHA-256 `a28b235d3eb505b4d661897ae7def82572c89cf34007361a6f1adcdb55bdff5d`.
+
+| Managed build | Observed peak (B) | Settled (B) |
+|---|---:|---:|
+| `20261127-190808-81e2260f` | 1,775,701,856 | 1,513,507,984 |
+| `20261127-190808-81e2260f` | 1,770,049,328 | 1,506,937,952 |
+| `20261127-191656-c2771cf2` | 1,778,847,464 | 1,507,314,736 |
+| `20261127-191656-c2771cf2` | 1,769,574,240 | 1,507,462,264 |
+
+Their executable SHA-256 values were
+`841e76e9a61da54866baa8b02333cd42b28ec891c38c1e11c5bc53ae75f71f52`
+and `0540524f10cba2df062b0d85df12ad6956ead45728f710699731a22415344fc6`,
+respectively. Each completed 81 LibJS modules, passed the document audit,
+and matched the reference PNG. Browser, controller and guard exits were
+zero, with every browser PID adopted.
+
+Managed build `20261127-192649-759b6f71` sealed the compact operand
+representation from the canonical checkout before the feature commit.
+Its source-input SHA-256 was
+`15248f797bb0ea143a28c1f9757639dcf85f99062f9ba56fdd60da8c08bc455c`,
+and the executable SHA-256 was
+`1a3e3e916d7ced84912298eec1f0ffad9571401019640df29c0cf5796f2ae4c2`.
+The generated C confirms that the instruction record contains the
+pointer and length. The single-unit C `-prod` bundle passed startup smoke.
+
+| Trial | Observed peak (B) | Settled (B) |
+|---|---:|---:|
+| 20-second archive 1 | 1,756,958,464 | 1,493,208,136 |
+| 20-second archive 2 | 1,762,316,104 | 1,493,404,768 |
+
+The 20-second settled median was **1,493,306,452 B**, down
+**14,082,048 B (0.9%)** from the latest 20-second control median
+of 1,507,388,500 B. The control and candidate builds were separate
+source snapshots, so this comparison measures the bundle change.
+The measurement windows were seconds 15–18 for settled footprint
+and launch through second 18 for peak. One-minute host loads ranged
+from 5.13 to 5.69 on 18 CPUs across the latest controls and candidates.
+Both candidate visits fulfilled the 81 modules and matched the exact
+PNG. Browser, controller and guard exits were zero. The guard adopted
+both browser PIDs and measured 1,686,880,256 B peak RSS.
+
+A separate 64-second archive run on the same bundle fulfilled 81
+modules and matched the PNG. It settled at **1,500,122,160 B** over
+seconds 57–60 and peaked at 1,765,527,272 B through second 60.
+Browser, controller and guard exits were zero. The guard adopted
+the PID and measured 1,691,779,072 B peak RSS.
+
+A separate live visit fulfilled 73 modules and rendered 34 rows,
+52 commit links, the latest-commit section and the README. The
+missing `CSSStyleSheet` constructor and the site's `indexOf` exception
+still failed the script audit. The observed footprint settled at
+1,677,937,952 B over seconds 15–18, with a 1,941,606,360 B peak.
+The browser exited zero, PID adoption passed, and the controller
+and guard exited 1 with 1,875,820,544 B peak guard RSS. One-minute
+host loads were 11.07 for the long archive run and 13.33 for the live
+run. The live sample is diagnostic.
+
+A managed build from `06dcf5abc` and the first private Boehm build
+both rejected a concurrent `native_capture_darwin.m` change during
+source sealing. Both build guards exited 1 and the verified managed
+bundle above remained available.
+
+The managed retry `20261127-193523-cf4985cb` sealed `06dcf5abc` and
+passed startup smoke. Its source-input SHA-256 was
+`a9c9cc19c2a6a41d52d16f6b9d327a6e0eba4e7ffd7cafdb45316eebb872375b`,
+and its single-unit C `-prod` executable SHA-256 was
+`441ceeffb67db4bf1033e7f9ce898a50f227e1658613c9541eb2dae9bcdb7377`.
+This snapshot also includes the native frame-surface work committed
+in `1325f58ef`. Two fresh 64-second replays settled at 1,518,996,600
+and 1,496,075,384 B, with observed peaks of 1,787,613,000 and
+1,756,417,816 B. They fulfilled all 81 modules and matched the exact
+PNG. Browser, controller and guard exits were zero, both browser PIDs
+were adopted, and peak guard RSS was 1,709,277,184 B. One-minute host
+loads were 7.43 and 8.52. The settled median was **1,507,535,992 B**.
+
+A 64-second live visit on the managed retry again fulfilled 73 modules
+and rendered 34 rows, 52 commit links, the latest-commit section and
+README. It measured 1,687,620,872 B settled and 1,945,882,608 B peak.
+The same script errors failed the audit. The browser exited zero, its
+PID was adopted, and the controller and guard exited 1 with
+1,882,472,448 B peak guard RSS. Host one-minute load was 8.92.
+
+The broad default-GC suite queued 484 tests. Three compiles ran out of
+space in `/private/tmp` before the run was stopped, with guard exit 137.
+The focused tests and browser checks above have independent guards.
+
+One diagnostic pair on the installed compact-bytecode executable moved
+parsing onto the main thread with `VOX_LIBJS_BACKGROUND_PARSE=0`.
+It queued zero background parses and settled at 1,487,080,448 B,
+with a 1,743,818,472 B peak. The worker run queued 86 parses and
+settled at 1,505,266,736 B, with a 1,768,836,792 B peak. Both fulfilled
+81 modules, matched the PNG, and passed PID adoption and all exit
+checks. One-minute host loads were 13.69 and 16.78. This single pair
+provides a diagnostic of the current parser paths.
+
+The private Boehm comparison used the same `a9c9cc19…` source inputs
+as the managed retry, with `LADYBIRD_V_GC=boehm`, single-unit C and
+literal V `-prod`. A second attempt used a repository digest from an
+older helper and stopped at the C sealing check. The successful build
+used the managed retry's source receipt and passed the build and
+startup guards. Its executable SHA-256 was
+`12afba8dfa4c1775c0ec42dc6503bce1d5eff2ad4a075bb902490fb02629d040`.
+
+With `GC_FREE_SPACE_DIVISOR=128 GC_UNMAP_THRESHOLD=1`, the two frozen
+64-second visits settled at **899,467,112 and 898,615,120 B**, with
+observed peaks of 1,135,004,216 and 1,128,499,744 B. The interpreter
+fulfilled all 81 LibJS modules both times and both runs matched the PNG.
+One-minute host loads were 7.10 and 5.24 on 18 CPUs. The browser,
+controller and guard exited zero for both visits. The guard adopted
+both browser PIDs and measured 1,093,779,456 B peak RSS. The settled
+median of **899,041,116 B** exceeds the 500 MB target by 399,041,116 B.
+
+A separate 20-second replay redirected `GC_PRINT_STATS` to
+`GC_LOG_FILE`. The final full collection reported 845,472 KiB of heap
+and 781,900 KiB in use (800,665,600 B). This instrumented run fulfilled
+all 81 modules, matched the PNG and passed the browser, controller and
+guard exit checks with PID adoption. Its 862,128,624 B settled and
+1,054,411,248 B peak footprint are diagnostic. Peak guard RSS was
+1,087,750,144 B.
+
+The 64-second live Boehm visit fulfilled 73 LibJS modules and rendered
+34 rows, 52 commit links, the latest-commit section and the README.
+It settled at 892,815,160 B and peaked at 1,125,878,280 B. The browser
+exited zero and its PID was adopted. The `CSSStyleSheet` and `indexOf`
+errors again failed the script audit, so the controller and guard
+exited 1. Peak guard RSS was 1,087,602,688 B, and one-minute host load
+was 4.22.
