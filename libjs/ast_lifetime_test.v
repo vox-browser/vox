@@ -1,5 +1,7 @@
 module libjs
 
+import strings
+
 fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
 	assert sizeof(ExpressionValue) == sizeof(f64)
 	assert sizeof(StatementValue) == sizeof(voidptr)
@@ -23,6 +25,31 @@ fn test_identifier_names_survive_growth_of_the_parser_name_table() {
 	again := names.intern(utf16('shared'))
 	assert voidptr(identifier.name) == voidptr(again.text)
 	assert identifier.name_string() == 'shared'
+}
+
+fn test_large_syntax_lists_remain_usable_after_parser_scratch_is_released() {
+	count := 2500
+	mut source := strings.new_builder(count * 60)
+	source.write_string('function argc(){return arguments.length} var wide=[')
+	for i in 0 .. count { source.write_string('${i},') }
+	source.write_string('];var object={')
+	for i in 0 .. count { source.write_string('k${i}:${i},') }
+	source.write_string('};var args=argc(')
+	for i in 0 .. count {
+		if i > 0 { source.write_string(',') }
+		source.write_string('0')
+	}
+	source.write_string(');var comma=(')
+	for _ in 0 .. count { source.write_string('0,') }
+	source.write_string('42);var sum=0;')
+	for _ in 0 .. count { source.write_string('sum+=1;') }
+	source.write_string('sum+wide[${count - 1}]+object.k${count - 1}+args+comma')
+
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse(source.str(), vm.realm(), 'wide-lists.js', unsafe { nil })!
+	result := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 500000})!
+	assert result.as_i32() == 4 * count + 40
 }
 
 fn test_retained_ast_children_survive_nested_functions_and_later_parses() {

@@ -16,3 +16,23 @@ fn take_scratch_list[T](mut scratch []T, mark int) []T {
 	}
 	return result
 }
+
+// Published lists own their copies, and interned names have separate text
+// allocations. At the end of parsing only the scratch containers are dead.
+fn (parser &Parser) release_scratch_pages() {
+	$if prealloc {
+		release_parser_buffer_pages(parser.statement_scratch)
+		release_parser_buffer_pages(parser.argument_scratch)
+		release_parser_buffer_pages(parser.expression_scratch)
+		release_parser_buffer_pages(parser.property_scratch)
+		release_parser_buffer_pages(parser.element_scratch)
+		release_parser_buffer_pages(parser.names.entries)
+		release_parser_buffer_pages(parser.names.slots)
+	}
+}
+
+fn release_parser_buffer_pages[T](buffer []T) {
+	$if prealloc {
+		prealloc_discard_pages(buffer.data, uint(buffer.cap) * uint(sizeof(T)))
+	}
+}

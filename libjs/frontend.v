@@ -42,7 +42,10 @@ pub fn parse_source_with_options(source string, source_type SourceType, options 
 	program_type := if source_type == .module { ProgramType.module } else { ProgramType.script }
 	mut parser := Parser.new(source_utf16(source), program_type)
 	parser.scope_collector.begin_workspace()
-	defer { parser.scope_collector.release_workspace() }
+	defer {
+		parser.scope_collector.release_workspace()
+		parser.release_scratch_pages()
+	}
 	parser.recursion_limit = if options.max_recursion_depth == 0 {
 		max_parser_recursion_depth
 	} else if options.max_recursion_depth > 1024 {
