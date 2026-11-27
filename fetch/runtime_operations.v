@@ -441,10 +441,8 @@ fn fetch_cache_partition_key(request &Request) ?string {
 	return fetch_memory_cache_key(partition, request.current_url(), request.method)
 }
 
-fn fetch_memory_cache_key(partition NetworkPartitionKey, input_url dom.URL, method string) string {
-	mut url := input_url
-	url.set_fragment(none)
-	return '${partition.top_level_origin.serialize_for_ipc()}\n${method}\n${url.serialize()}'
+fn fetch_memory_cache_key(partition NetworkPartitionKey, url dom.URL, method string) string {
+	return '${partition.top_level_origin.serialize_for_ipc()}\n${method}\n${url.serialize_without_fragment()}'
 }
 
 pub fn determine_the_http_cache_partition(request &Request) ?NetworkPartitionKey {

@@ -163,16 +163,23 @@ pub fn (u URL) serialize() string {
 
 pub fn dom_url_parse(url string, base_url URL, encoding string) ?URL {
 	// The encoding applies to the query of special non-ws URLs.
-	base := base_url.parsed() or { return none }
-	mut parsed := liburl.parse_with_base_and_encoding(url, base, encoding) or { return none }
+	base := base_url.parsed_snapshot() or { return none }
+	parsed := liburl.parse_with_base_and_encoding(url, &base.record, encoding) or { return none }
 	if parsed.scheme == 'blob' && dom_url_finish_parsing_hook != unsafe { nil } {
-		parsed = dom_url_finish_parsing_hook(parsed)
+		return url_from_record(dom_url_finish_parsing_hook(parsed))
 	}
-	return url_from_record(parsed)
+	// Parsing already returns a record with independent component storage.
+	serialized := url_snapshot_source(parsed, none)
+	return URL{
+		value: serialized
+		record_: &URLRecordSnapshot{ source: serialized, record: parsed }
+	}
 }
 
 pub fn (a URL) ==(b URL) bool {
-	return a.serialize() == b.serialize()
+	left := if snapshot := a.parsed_snapshot() { snapshot.source } else { a.value }
+	right := if snapshot := b.parsed_snapshot() { snapshot.source } else { b.value }
+	return left == right
 }
 
 pub fn (u URL) fragment() ?string {

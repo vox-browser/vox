@@ -55,6 +55,12 @@ pub fn (u URL) serialize_without_credentials() string {
 	return snapshot.record.serialize_for_display()
 }
 
+pub fn (u URL) serialize_without_fragment() string {
+	snapshot := u.parsed_snapshot() or { return u.value }
+	if snapshot.record.fragment == none { return snapshot.source.clone() }
+	return snapshot.record.serialize(true)
+}
+
 // Strip the referrer fields in one record before publishing a new snapshot.
 pub fn (u URL) strip_referrer_components(origin_only bool) URL {
 	snapshot := u.parsed_snapshot() or { return u }
