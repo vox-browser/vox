@@ -215,6 +215,8 @@ mut:
 	current int // -1 = none
 	errors  []ScopeError
 	workspace &platform.Arena = unsafe { nil }
+	workspace_entry platform.ArenaEntry
+	worker_workspace ?platform.ThreadScratchScope
 	in_workspace bool
 }
 
@@ -225,17 +227,27 @@ fn ScopeCollector.new() ScopeCollector {
 }
 
 const retain_scope_analysis_storage = os.getenv('VOX_LIBJS_RETAIN_SCOPE_ANALYSIS') != ''
+const retain_worker_scope_analysis_storage = os.getenv('VOX_LIBJS_RETAIN_WORKER_SCOPE_ANALYSIS') != ''
 
 fn (mut sc ScopeCollector) begin_workspace() {
 	$if prealloc {
-		if !retain_scope_analysis_storage && platform.arena_thread_is_current() {
+		if retain_scope_analysis_storage { return }
+		if platform.arena_thread_is_current() {
 			sc.workspace = platform.new_arena('LibJS parser scope analysis')
+		} else if !retain_worker_scope_analysis_storage {
+			workspace := platform.begin_thread_scratch('LibJS parser scope analysis')
+			workspace.suspend()
+			sc.worker_workspace = workspace
 		}
 	}
 }
 
 fn (mut sc ScopeCollector) release_workspace() {
 	$if prealloc {
+		if worker := sc.worker_workspace {
+			worker.finish()
+			sc.worker_workspace = none
+		}
 		if sc.workspace == unsafe { nil } { return }
 		// Reset large workspaces before giving their backing blocks to the
 		// recycler so dead parser data does not overlap the first render.
@@ -250,22 +262,31 @@ fn (mut sc ScopeCollector) release_workspace() {
 // Scope maps, identifier groups and parser checkpoints can be discarded once
 // the AST has been annotated. Only methods that build this bookkeeping enter
 // the workspace. AST nodes and the published scope data stay with the caller.
-fn (mut sc ScopeCollector) enter_workspace() ?platform.ArenaEntry {
+fn (mut sc ScopeCollector) enter_workspace() bool {
 	$if prealloc {
-		if sc.workspace != unsafe { nil } && !sc.in_workspace {
-			sc.in_workspace = true
-			return sc.workspace.enter()
+		if sc.in_workspace { return false }
+		if sc.workspace != unsafe { nil } {
+			sc.workspace_entry = sc.workspace.enter()
+		} else if worker := sc.worker_workspace {
+			worker.resume()
+		} else {
+			return false
 		}
+		sc.in_workspace = true
+		return true
 	}
-	return none
+	return false
 }
 
-fn (mut sc ScopeCollector) leave_workspace(token ?platform.ArenaEntry) {
+fn (mut sc ScopeCollector) leave_workspace(entered bool) {
 	$if prealloc {
-		if entry := token {
-			sc.workspace.leave(entry)
-			sc.in_workspace = false
+		if !entered { return }
+		if sc.workspace != unsafe { nil } {
+			sc.workspace.leave(sc.workspace_entry)
+		} else if worker := sc.worker_workspace {
+			worker.suspend()
 		}
+		sc.in_workspace = false
 	}
 }
 
@@ -273,7 +294,7 @@ fn (mut sc ScopeCollector) drain_errors() []ParserError {
 	mut result := []ParserError{}
 	for e in sc.errors {
 		result << ParserError{
-			message: if sc.workspace != unsafe { nil } { e.message.clone() } else { e.message }
+			message: if sc.workspace != unsafe { nil } || sc.worker_workspace != none { e.message.clone() } else { e.message }
 			line:    e.line
 			column:  e.column
 		}
@@ -1170,7 +1191,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 				}
 			}
 
-			workspace := if pending.len == pending.cap { sc.enter_workspace() } else { none }
+			workspace := if pending.len == pending.cap { sc.enter_workspace() } else { false }
 			pending << PendingIdentifierGroup{key, group}
 			sc.leave_workspace(workspace)
 		}

@@ -6,6 +6,7 @@ module platform
 struct C.VoxThreadScratchLease {
 mut:
 	scope voidptr
+	suspended voidptr
 	label &u8
 	label_len i64
 	generation u64
@@ -74,6 +75,39 @@ pub fn (scratch ThreadScratchScope) leave() {
 			set_current_block(latest_arena_block(current_block()))
 			lease.entered = 0
 		}
+	}
+}
+
+// Temporarily restore the caller while retaining the scratch allocations.
+// Resume on the same thread after any intervening caller allocations.
+pub fn (scratch ThreadScratchScope) suspend() {
+	$if prealloc {
+		mut lease := scratch.lease
+		if lease == unsafe { nil } || lease.active == 0 || lease.generation != scratch.generation
+			|| lease.entered == 0 {
+			return
+		}
+		block := unsafe { &PreallocBlockView(current_block()) }
+		assert block.scope == lease.scope
+		lease.suspended = voidptr(block)
+		scratch.leave()
+	}
+}
+
+pub fn (scratch ThreadScratchScope) resume() {
+	$if prealloc {
+		mut lease := scratch.lease
+		if lease == unsafe { nil } || lease.active == 0 || lease.generation != scratch.generation
+			|| lease.suspended == unsafe { nil } {
+			return
+		}
+		remember_current_arena_tail()
+		mut scope := unsafe { &PreallocScopeView(lease.scope) }
+		parent := unsafe { &PreallocBlockView(current_block()) }
+		scope.saved_next = parent.next
+		unsafe { prealloc_scope_resume(lease.scope, lease.suspended) }
+		lease.suspended = unsafe { nil }
+		lease.entered = 1
 	}
 }
 
@@ -155,6 +189,7 @@ pub fn (mut detached DetachedThreadScratch) adopt(label string) &RetainedArena {
 
 fn clear_thread_scratch_lease(mut lease C.VoxThreadScratchLease) {
 	lease.scope = unsafe { nil }
+	lease.suspended = unsafe { nil }
 	lease.label = unsafe { nil }
 	lease.label_len = 0
 	lease.active = 0
