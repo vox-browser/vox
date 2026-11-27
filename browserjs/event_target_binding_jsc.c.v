@@ -433,7 +433,7 @@ fn (mut runtime Runtime) event_callback(value voidptr, handler bool) !&dom.Callb
 	return runtime.event_callback_with_settings(value, handler, runtime.callback_settings())
 }
 
-fn (mut runtime Runtime) event_callback_with_settings(value voidptr, handler bool, stored_settings ?&html.EnvironmentSettingsObject) !&dom.CallbackType {
+fn (runtime &Runtime) event_callback_value(value voidptr, handler bool) !voidptr {
 	if C.JSValueIsUndefined(runtime.context, value) || C.JSValueIsNull(runtime.context, value) {
 		return unsafe { nil }
 	}
@@ -441,6 +441,12 @@ fn (mut runtime Runtime) event_callback_with_settings(value voidptr, handler boo
 		if handler { return unsafe { nil } }
 		return runtime.event_binding_type_error('EventListener must be an object')
 	}
+	return value
+}
+
+fn (mut runtime Runtime) event_callback_with_settings(input voidptr, handler bool, stored_settings ?&html.EnvironmentSettingsObject) !&dom.CallbackType {
+	value := runtime.event_callback_value(input, handler)!
+	if value == unsafe { nil } { return unsafe { nil } }
 	// LegacyTreatNonObjectAsNull retains any object without an IsCallable check.
 	runtime.retain_javascript_value(value)!
 	owner := voidptr(&runtime)
@@ -583,17 +589,17 @@ fn (mut runtime Runtime) event_binding_call(method string, receiver voidptr, arg
 			return C.vox_jsc_JSValueMakeBoolean(context, result)
 		}
 		type_ := runtime.binding_dom_string(args[0])!
+		if method == 'remove' {
+			value := runtime.event_callback_value(args[1], false)!
+			options := runtime.event_binding_options(args[2], false)!
+			target.remove_event_listener_by_callback_identity(type_, value, options.capture)
+			return C.vox_jsc_JSValueMakeUndefined(context)
+		}
 		callback := runtime.event_callback(args[1], false)!
 		mut listener := ?&dom.IDLEventListener(none)
 		if callback != unsafe { nil } { listener = dom.IDLEventListener.create(callback) }
-		options := runtime.event_binding_options(args[2], method == 'add')!
-		if method == 'add' {
-			target.add_event_listener(type_, listener, options)
-		} else {
-			target.remove_event_listener(type_, listener, dom.EventListenerOptions{
-				capture: options.capture
-			})
-		}
+		options := runtime.event_binding_options(args[2], true)!
+		target.add_event_listener(type_, listener, options)
 		return C.vox_jsc_JSValueMakeUndefined(context)
 	}
 	mut event := runtime.native_event(receiver)!
