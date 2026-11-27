@@ -14,8 +14,7 @@ fn test_labelled_function_initialization_keeps_source_order_and_last_duplicate()
 	metadata := scope.function_scope_data or { panic('missing metadata') }
 	assert metadata.functions_to_initialize.map(it.child_index) == [1, 2]
 	assert metadata.vars_to_initialize.filter(it.is_function_name).len == 2
-	assert metadata.var_names.any(it.str() == 'zebra')
-	assert metadata.var_names.any(it.str() == 'alpha')
+	assert metadata.vars_to_initialize.map(it.name.str()) == ['alpha', 'zebra']
 }
 
 fn test_labelled_block_functions_receive_annex_b_hoisting_metadata() {
@@ -24,6 +23,8 @@ fn test_labelled_block_functions_receive_annex_b_hoisting_metadata() {
 	scope := labelled_outer_scope(parsed)
 	assert scope.annexb_function_names.any(it.str() == 'f')
 	block := scope.children[0].kind.scope() or { panic('missing block') }
+	assert block.function_scope_data == none
+	assert sizeof(ScopeData) <= 4 * sizeof([]u8) + 3 * sizeof(voidptr)
 	declaration := block.children[0].function_declaration_for_labelled_item() or {
 		panic('missing labelled function')
 	}

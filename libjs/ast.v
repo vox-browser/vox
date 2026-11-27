@@ -1182,7 +1182,7 @@ struct ScopeData {
 mut:
 	children                            []Statement
 	local_variables                     []LocalVariable
-	function_scope_data                 ?FunctionScopeData
+	function_scope_data                 ?&FunctionScopeData
 	hoisted_functions                   []int
 	annexb_function_names               []Utf16String
 	uses_this                           bool
@@ -1205,7 +1205,6 @@ struct FunctionScopeData {
 mut:
 	functions_to_initialize                       []FunctionToInit
 	vars_to_initialize                            []VarToInit
-	var_names                                     []Utf16String
 	has_function_named_arguments                  bool
 	has_argument_parameter                        bool
 	has_lexically_declared_arguments              bool

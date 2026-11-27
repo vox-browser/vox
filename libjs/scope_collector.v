@@ -1221,14 +1221,13 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	}
 
 	mut vars_to_initialize := []VarToInit{}
-	mut has_function_named_arguments := false
 	mut has_lexically_declared_arguments := false
 	mut non_local_var_count := 0
 	mut non_local_var_count_for_parameter_expressions := 0
 
 	// Keep the last declaration of each name, in source order, including
 	// function declarations wrapped in one or more labels.
-	mut functions_to_initialize := []FunctionToInit{}
+	workspace := sc.enter_workspace()
 	mut seen_function_names := map[string]int{}
 	child_items := scope_data.children
 	for i in 0 .. child_items.len {
@@ -1239,19 +1238,15 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 			}
 		}
 	}
-	child_items_next := scope_data.children
-	for i in 0 .. child_items_next.len {
-		child := unsafe { &child_items_next[i] }
-		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name() {
-				if seen_function_names[name.name_string()] == i {
-					functions_to_initialize << FunctionToInit{
-						child_index: i
-					}
-				}
-			}
-		}
+	mut last_declarations := []int{cap: seen_function_names.len}
+	for _, child_index in seen_function_names {
+		last_declarations << child_index
 	}
+	last_declarations.sort()
+	sc.leave_workspace(workspace)
+	functions_to_initialize := []FunctionToInit{len: last_declarations.len, init: FunctionToInit{
+		child_index: last_declarations[index]
+	}}
 
 	for vname, var_ in sc.records[index].variables {
 		if var_.flags & var_flag_var == 0 {
@@ -1306,27 +1301,17 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		}
 		return 0
 	})
-	var_names := vars_to_initialize.map(it.name)
-
 	arguments_key := 'arguments'
-	for fn_name, _ in seen_function_names {
-		if fn_name == arguments_key {
-			has_function_named_arguments = true
-			break
-		}
-	}
-
 	if v := sc.records[index].variables[arguments_key] {
 		if v.flags & var_flag_lexical != 0 {
 			has_lexically_declared_arguments = true
 		}
 	}
 
-	fsd := FunctionScopeData{
+	fsd := &FunctionScopeData{
 		functions_to_initialize:                       functions_to_initialize
 		vars_to_initialize:                            vars_to_initialize
-		var_names:                                     var_names
-		has_function_named_arguments:                  has_function_named_arguments
+		has_function_named_arguments:                  arguments_key in seen_function_names
 		has_argument_parameter:                        has_argument_parameter
 		has_lexically_declared_arguments:              has_lexically_declared_arguments
 		non_local_var_count:                           non_local_var_count

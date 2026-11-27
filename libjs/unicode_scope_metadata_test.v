@@ -8,8 +8,6 @@ fn test_function_scope_metadata_keeps_unicode_names_in_utf16() {
 	outer := parsed.function_table.get(program.scope.children[0].kind.function_id)
 	scope := outer.body.kind.scope() or { panic('missing scope') }
 	metadata := scope.function_scope_data or { panic('missing metadata') }
-	assert metadata.var_names.any(it.as_slice() == utf16('α'))
-	assert metadata.var_names.any(it.as_slice() == utf16('𐐀'))
 	assert metadata.vars_to_initialize.any(it.name.as_slice() == utf16('α'))
 	assert metadata.vars_to_initialize.any(it.name.as_slice() == utf16('𐐀'))
 }
@@ -42,7 +40,6 @@ fn test_variable_metadata_keeps_escaped_names_and_utf16_sort_order() {
 	outer := parsed.function_table.get(program.scope.children[0].kind.function_id)
 	scope := outer.body.kind.scope() or { panic('missing scope') }
 	metadata := scope.function_scope_data or { panic('missing metadata') }
-	assert metadata.var_names.map(it.str()) == ['z', 'α', '𐐀']
 	assert metadata.vars_to_initialize.map(it.name.str()) == ['z', 'α', '𐐀']
 	assert metadata.vars_to_initialize[0].is_function_name
 
