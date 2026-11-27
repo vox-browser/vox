@@ -97,8 +97,6 @@ mut:
 	call_plan ?&FunctionCallPlan
 	property_hints []u32
 	binding_hints  []u32
-	// PropertyName of each string constant (constant_keys.v).
-	constant_keys []PropertyName
 	// Frame slots of each instruction's operands (operand_slots.v).
 	operand_slots             []OperandSlots
 	operand_slot_instructions voidptr
