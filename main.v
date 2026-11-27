@@ -7939,6 +7939,7 @@ fn (mut app BrowserApp) draw() {
 					PaintLeafCanvasBounds.unprepared
 				}
 				if command.kind == 'begin_css_filter_layer' && app.page_zoom == 1
+					&& !scroll_damage.skips_index(app.paint_commands, command_index)
 					&& culling.skip_offscreen_image_filter(app.paint_commands, command_index,
 						f64(page_y), f64(window.width), f64(window.height)) {
 					app.flush_rounded_rect_underlay(0, page_y, window.height)
