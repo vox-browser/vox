@@ -109,7 +109,7 @@ fn (function &ECMAScriptFunction) source_text() ?Utf16String {
 
 fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {
 	if name := function.data.name {
-		return if name.name == default_export_identifier { default_export_name } else { name.name }
+		return if *name.name == default_export_identifier { default_export_name } else { *name.name }
 	}
 	return function.inferred_name or { Utf16String.new() }
 }

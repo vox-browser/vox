@@ -14,7 +14,7 @@ fn arguments_scope_function(source string, name string) &JsFunctionData {
 	for entry in parsed.function_table.entries {
 		if function := entry {
 			if identifier := function.name {
-				if identifier.name.str() == name { return function }
+				if identifier.name_string() == name { return function }
 			}
 		}
 	}

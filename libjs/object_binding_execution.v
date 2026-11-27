@@ -38,9 +38,9 @@ fn (mut generator BytecodeGenerator) store_declared_binding(identifier &Identifi
 }
 
 fn (mut generator BytecodeGenerator) binding_entry_name(entry BindingEntry) ?Utf16String {
-	if identifier := entry.alias.identifier { return identifier.name }
+	if identifier := entry.alias.identifier { return *identifier.name }
 	if entry.alias.kind == .none_kind {
-		if identifier := entry.name.identifier { return identifier.name }
+		if identifier := entry.name.identifier { return *identifier.name }
 	}
 	return none
 }

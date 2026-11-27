@@ -45,15 +45,15 @@ fn test_conditional_tail_retains_right_associative_ast_and_operator_positions() 
 	assert root.kind.tag == .conditional
 	assert root.range.start.offset == 2
 	first := root.kind.conditional_data()?
-	assert first.test.kind.identifier()?.name.str() == 'a'
-	assert first.consequent.kind.identifier()?.name.str() == 'b'
+	assert first.test.kind.identifier()?.name_string() == 'a'
+	assert first.consequent.kind.identifier()?.name_string() == 'b'
 	other := first.alternate
 	assert other.kind.tag == .conditional
 	assert other.range.start.offset == 10
 	second := other.kind.conditional_data()?
-	assert second.test.kind.identifier()?.name.str() == 'c'
-	assert second.consequent.kind.identifier()?.name.str() == 'd'
-	assert second.alternate.kind.identifier()?.name.str() == 'e'
+	assert second.test.kind.identifier()?.name_string() == 'c'
+	assert second.consequent.kind.identifier()?.name_string() == 'd'
+	assert second.alternate.kind.identifier()?.name_string() == 'e'
 }
 
 fn test_retained_conditional_branches_preserve_their_nested_functions() {

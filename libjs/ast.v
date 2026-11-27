@@ -181,7 +181,7 @@ enum LocalType {
 struct Identifier {
 mut:
 	range SourceRange
-	name  Utf16String
+	name  &Utf16String = empty_identifier_name
 	// Scope analysis results — set by scope collector after parsing.
 	local_type                int // 0=none, 1=argument, 2=variable
 	local_index               u32
@@ -192,10 +192,18 @@ mut:
 }
 
 fn Identifier.new(range SourceRange, name Utf16String) &Identifier {
+	return Identifier.with_name(range, ast_text(name))
+}
+
+fn Identifier.with_name(range SourceRange, name &Utf16String) &Identifier {
 	return &Identifier{
 		range: range
 		name:  name
 	}
+}
+
+fn (id &Identifier) name_string() string {
+	return (*id.name).str()
 }
 
 fn (id &Identifier) is_local() bool {

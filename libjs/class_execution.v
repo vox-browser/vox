@@ -9,7 +9,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 	defer { generator.strict = previous_strict }
 	generator.emit(Instruction{ op: .enter_scope })
 	generator.scope_depth++
-	name := if identifier := data.name { identifier.name } else { Utf16String.new() }
+	name := if identifier := data.name { *identifier.name } else { Utf16String.new() }
 	if data.name != none { generator.emit(Instruction{ op: .create_immutable_binding, identifier: generator.identifier(name) }) }
 	parent := if expression := data.super_class { generator.expression(mut vm, &expression)! } else { generator.constant(js_undefined()) }
 	mut private_names := []Operand{}

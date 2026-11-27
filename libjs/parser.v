@@ -234,6 +234,10 @@ fn (p &Parser) make_identifier(start Position, name Utf16String) &Identifier {
 	return Identifier.new(p.range_from(start), name)
 }
 
+fn (p &Parser) make_interned_identifier(start Position, name InternedName) &Identifier {
+	return Identifier.with_name(p.range_from(start), name.text)
+}
+
 // === Token access ===
 
 fn (p &Parser) current_token_ref() &Token {
@@ -776,13 +780,13 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 			}
 			.function_declaration {
 				if name_id := child.kind.func_name() {
-					declared_names[name_id.name.str()] = true
+					declared_names[name_id.name_string()] = true
 				}
 			}
 			.class_declaration {
 				if cd := child.kind.class_data() {
 					if name_id := cd.name {
-						declared_names[name_id.name.str()] = true
+						declared_names[name_id.name_string()] = true
 					}
 				}
 			}
@@ -805,13 +809,13 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 							}
 							.function_declaration {
 								if name_id := stmt.kind.func_name() {
-									declared_names[name_id.name.str()] = true
+									declared_names[name_id.name_string()] = true
 								}
 							}
 							.class_declaration {
 								if cd := stmt.kind.class_data() {
 									if name_id := cd.name {
-										declared_names[name_id.name.str()] = true
+										declared_names[name_id.name_string()] = true
 									}
 								}
 							}
@@ -1065,7 +1069,7 @@ fn is_use_strict(raw []u16) bool {
 fn collect_binding_names_from_target(target VariableDeclaratorTarget, mut names map[string]bool) {
 	match target {
 		IdentifierVarTarget {
-			names[target.identifier.name.str()] = true
+			names[target.identifier.name_string()] = true
 		}
 		BindingPatternVarTarget {
 			collect_binding_pattern_names(target.pattern, mut names)
@@ -1077,7 +1081,7 @@ fn collect_binding_pattern_names(pattern BindingPattern, mut names map[string]bo
 	for entry in pattern.entries {
 		if entry.alias.kind == .identifier_kind {
 			if id := entry.alias.identifier {
-				names[id.name.str()] = true
+				names[id.name_string()] = true
 			}
 		} else if entry.alias.kind == .binding_pattern_kind {
 			if bp := entry.alias.binding_pattern {
@@ -1086,7 +1090,7 @@ fn collect_binding_pattern_names(pattern BindingPattern, mut names map[string]bo
 		}
 		if entry.alias.kind == .none_kind && entry.name.kind == .identifier_kind {
 			if id := entry.name.identifier {
-				names[id.name.str()] = true
+				names[id.name_string()] = true
 			}
 		}
 	}

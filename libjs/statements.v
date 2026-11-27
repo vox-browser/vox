@@ -786,11 +786,11 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 						}
 					}
 					.function_declaration {
-						if name := child.kind.func_name() { lexical_names[name.name.str()] = true }
+						if name := child.kind.func_name() { lexical_names[name.name_string()] = true }
 					}
 					.class_declaration {
 						if data := child.kind.class_data() {
-							if name := data.name { lexical_names[name.name.str()] = true }
+							if name := data.name { lexical_names[name.name_string()] = true }
 						}
 					}
 					else {}

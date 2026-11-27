@@ -13,7 +13,7 @@ fn (data &JsFunctionData) simple_parameters() bool {
 }
 
 fn parameter_bound_names(parameter FunctionParameter) []Utf16String {
-	if parameter.binding is IdentifierBinding { return [parameter.binding.identifier.name] }
+	if parameter.binding is IdentifierBinding { return [*parameter.binding.identifier.name] }
 	mut names := []Utf16String{}
 	collect_pattern_names((parameter.binding as BindingPatternBinding).pattern, mut names)
 	return names

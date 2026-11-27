@@ -971,7 +971,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 		desc += '*'
 	}
 	name_str := if id := function_data.name {
-		id.name.str()
+		id.name_string()
 	} else {
 		''
 	}
@@ -1038,7 +1038,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 
 fn dump_class(class_data &ClassData, range SourceRange, state DumpState, root_state DumpState) {
 	name_str := if id := class_data.name {
-		id.name.str()
+		id.name_string()
 	} else {
 		''
 	}

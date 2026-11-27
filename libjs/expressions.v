@@ -466,7 +466,7 @@ fn (mut p Parser) parse_primary_expression_identifier(start Position, forbidden 
 	id_token := p.consume_and_check_identifier()
 	// One shared copy and key per distinct name (parser_names.v).
 	name := p.names.intern(p.token_value(id_token))
-	id := p.make_identifier(start, name.text)
+	id := p.make_interned_identifier(start, name)
 	p.scope_collector.register_identifier_key(id, name.key, none)
 	return p.expression(start, ExpressionKind.identifier_kind(id)), true
 }
@@ -627,8 +627,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				}), ForbiddenTokens{}
 			} else if p.match_identifier_name() {
 				mem_token := p.consume()
-				property := p.expression(property_start, ExpressionKind.identifier_kind(p.make_identifier(property_start,
-					p.names.intern(p.token_value(mem_token)).text)))
+				property := p.expression(property_start, ExpressionKind.identifier_kind(p.make_interned_identifier(property_start,
+					p.names.intern(p.token_value(mem_token)))))
 				return p.expression(start, ExpressionKind{
 					tag:      .member
 					left:   &lhs
@@ -946,8 +946,8 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 						property_start := p.position()
 						mem_token := p.consume()
 						references << OptionalChainMemberRef{
-							identifier: p.make_identifier(property_start,
-								p.names.intern(p.token_value(mem_token)).text)
+							identifier: p.make_interned_identifier(property_start,
+								p.names.intern(p.token_value(mem_token)))
 							mode:       .optional
 						}
 					} else {
@@ -975,7 +975,7 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 				property_start := p.position()
 				mem_token := p.consume()
 				references << OptionalChainMemberRef{
-					identifier: p.make_identifier(property_start, p.names.intern(p.token_value(mem_token)).text)
+					identifier: p.make_interned_identifier(property_start, p.names.intern(p.token_value(mem_token)))
 					mode:       .not_optional
 				}
 			} else {
@@ -1378,12 +1378,13 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				is_ident := p.match_identifier()
 				id_token := p.consume_property_key_token()
 				// Object keys repeat as often as identifiers; share one copy per name.
-				value := p.names.intern(p.token_value(id_token)).text
+				name := p.names.intern(p.token_value(id_token))
+				value := *name.text
 				is_proto := utf16_equals(value.data, proto_name)
 				key_start := start
 				expression := p.expression(key_start, ExpressionKind{
 					tag:          .string_literal
-					string_payload: ast_text(value)
+					string_payload: name.text
 				})
 				return PropertyKey{
 					expression:    expression
@@ -1834,7 +1835,7 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 			&& (is_async || p.program_type == .module || p.flags.in_class_static_init_block) {
 			p.syntax_error("'await' is a reserved identifier in async functions")
 		}
-		binding := Identifier.new(p.range_from(start), name.text)
+		binding := p.make_interned_identifier(start, name)
 		parsed = ParsedParameters{
 			parameters:      [
 				FunctionParameter{

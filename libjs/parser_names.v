@@ -1,11 +1,13 @@
 module libjs
 
+const empty_identifier_name = &Utf16String{}
+
 // Identifier names interned per parse. Every occurrence of a name shares one
 // copy of its code units and its UTF-8 key for the scope collector's maps, so
 // an identifier no longer copies its name and converts it to UTF-8 again.
 // Names are never modified after parsing.
 struct InternedName {
-	text Utf16String
+	text &Utf16String = empty_identifier_name
 	key  string
 }
 
@@ -44,7 +46,7 @@ fn (mut names ParserNames) intern(units []u16) InternedName {
 		slot = int((u64(slot) + 1) & mask)
 	}
 	names.entries << InternedName{
-		text: Utf16String.from_slice(units)
+		text: ast_text(Utf16String.from_slice(units))
 		key:  string_from_utf16_lossy(units)
 	}
 	index := names.entries.len - 1

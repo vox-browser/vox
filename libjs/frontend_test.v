@@ -261,7 +261,7 @@ fn test_parse_function_declaration() {
 	assert stmt.kind.tag == .function_declaration
 
 	fname := stmt.kind.func_name() or { panic('no func_name') }
-	assert fname.name.str() == 'foo'
+	assert fname.name_string() == 'foo'
 
 	func_data := parser.function_table.get(stmt.kind.function_id)
 	assert func_data.parameters.len == 2

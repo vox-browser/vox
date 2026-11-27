@@ -686,7 +686,7 @@ fn (mut sc ScopeCollector) set_function_parameters(parameters []FunctionParamete
 					info_index++
 					entry
 				} else {
-					ParamInfo{name: InternedName{text: identifier.name, key: identifier.name.str()},
+					ParamInfo{name: InternedName{text: identifier.name, key: identifier.name_string()},
 						is_rest: parameter.is_rest}
 				}
 				// Parsed names share their read-only identifier text with scope metadata.
@@ -1214,7 +1214,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		child := unsafe { &child_items[i] }
 		if function := child.function_declaration_for_labelled_item() {
 			if name := function.kind.func_name() {
-				seen_function_names[name.name.str()] = i
+				seen_function_names[name.name_string()] = i
 			}
 		}
 	}
@@ -1223,7 +1223,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		child := unsafe { &child_items_next[i] }
 		if function := child.function_declaration_for_labelled_item() {
 			if name := function.kind.func_name() {
-				if seen_function_names[name.name.str()] == i {
+				if seen_function_names[name.name_string()] == i {
 					functions_to_initialize << FunctionToInit{
 						child_index: i
 					}

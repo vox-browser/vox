@@ -13,6 +13,16 @@ fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
 	assert block.try_data() == none
 }
 
+fn test_identifier_names_survive_growth_of_the_parser_name_table() {
+	mut names := ParserNames{}
+	first := names.intern(utf16('shared'))
+	identifier := Identifier.with_name(SourceRange{}, first.text)
+	for index in 0 .. 1024 { names.intern(utf16('other${index}')) }
+	again := names.intern(utf16('shared'))
+	assert voidptr(identifier.name) == voidptr(again.text)
+	assert identifier.name_string() == 'shared'
+}
+
 fn test_retained_ast_children_survive_nested_functions_and_later_parses() {
 	parsed := parse_source('function outer(x) { const f = y => x + y; return f(123); }\nfunction later() { return "saved"; }', .script)
 	assert !parsed.has_errors(), '${parsed.diagnostics}'

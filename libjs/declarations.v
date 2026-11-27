@@ -164,7 +164,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			if kind != .var_kind && utf16_equals_ascii(value, 'let') {
 				p.syntax_error("Lexical binding may not be called 'let'")
 			}
-			id := p.make_identifier(declaration_start, name.text)
+			id := p.make_interned_identifier(declaration_start, name)
 
 			if kind == .var_kind {
 				p.scope_collector.add_var_declaration(name, id, declaration_line, declaration_column)
@@ -293,7 +293,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 			p.syntax_error("Lexical binding may not be called 'let'")
 		}
 
-		id := p.make_identifier(declaration_start, binding_name.text)
+	id := p.make_interned_identifier(declaration_start, binding_name)
 
 		p.scope_collector.add_lexical_declaration(binding_name, declaration_line, declaration_column)
 		p.scope_collector.register_identifier_key(id, binding_name.key, none)
@@ -1136,7 +1136,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			name := p.names.intern(p.token_value(token))
 			p.check_identifier_name_for_assignment_validity(name.text.data, false)
 
-			id := Identifier.new(p.range_from(formal_parameters_start), name.text)
+			id := p.make_interned_identifier(formal_parameters_start, name)
 			parameter_info << ParamInfo{
 				name:            name
 				is_rest:         rest
