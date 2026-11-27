@@ -80,7 +80,7 @@ fn test_call_failures_preserve_argument_side_effects_and_callsite_traceback() {
 		assert thrown_value(err).as_object().error_kind()? == .reference_error
 	}
 	assert execute_call_source(mut vm, 'x;')!.number == 0
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 	assert vm.run_executable_depth() == 0
@@ -114,7 +114,7 @@ fn test_calls_validate_variable_argument_operands_and_secondary_destinations() {
 		dst:       Operand.register(reserved_register_count)
 		lhs:       Operand.constant(0)
 		rhs:       Operand.constant(0)
-		arguments: [Operand.register(999)]
+		arguments: InstructionArguments.from_array([Operand.register(999)])
 	}
 	if _ := executable.validate(0) {
 		assert false
@@ -123,15 +123,18 @@ fn test_calls_validate_variable_argument_operands_and_secondary_destinations() {
 	}
 }
 
-fn test_spread_calls_reject_the_program_before_creating_bindings() {
+fn test_spread_calls_evaluate_arguments_and_preserve_earlier_side_effects() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	if _ := execute_call_source(mut vm, 'var changed=1; host(...arguments);') {
+	install_callable_global(mut vm, 'host', call_execution_sum)
+	assert execute_call_source(mut vm, 'var changed=0; host(20,...[22],changed=1);')!.number == 43
+	assert execute_call_source(mut vm, 'changed;')!.number == 1
+	if _ := execute_call_source(mut vm, 'changed=2; host(...missing);') {
 		assert false
 	} else {
-		assert !is_throw_completion(err) && err.msg().contains('spread call arguments')
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
 	}
-	assert !vm.get_global_object().has_own_property(PropertyName.from_str('changed'))
+	assert execute_call_source(mut vm, 'changed;')!.number == 2
 }
 
 fn test_callee_and_this_secondary_output_follows_upstream_write_order() {

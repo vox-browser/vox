@@ -21,7 +21,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 		}
 		if identifier := key.kind.private_identifier() { private_names << generator.constant(Value.from_string(vm.create_string(identifier.name))) }
 	}
-	if private_names.len > 0 { generator.emit(Instruction{op: .enter_class_private_environment, arguments: private_names}) }
+	if private_names.len > 0 { generator.emit(Instruction{op: .enter_class_private_environment, arguments: InstructionArguments.from_array(private_names)}) }
 	body := if expression := data.constructor { generator.expression(mut vm, &expression)! } else { generator.constant(js_undefined()) }
 	result := generator.temporary()
 	source_index := u32(generator.executable.class_source_spans.len)

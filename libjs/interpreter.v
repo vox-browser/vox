@@ -334,7 +334,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.to_property_key { result = property_key_value(mut vm, left)! }
 		.copy_object_excluding_keys {
 			mut excluded := []PropertyName{cap:instruction.arguments.len}
-			for operand in instruction.arguments {
+			for operand in instruction.arguments.as_slice() {
 				key := frame.values[operand.slot(executable,frame.argument_count,false)!]
 				if key.is_special_empty_value() { return vm.throw_error(.internal_error,'Uninitialized object rest key') }
 				excluded << key.to_property_key(mut vm)!

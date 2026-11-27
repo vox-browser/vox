@@ -80,7 +80,7 @@ fn (mut generator BytecodeGenerator) assignment_pattern(mut vm VM, pattern Bindi
 		if entry.is_rest {
 			target := generator.prepare_assignment_entry(mut vm, entry)!
 			rest := generator.temporary()
-			generator.emit(Instruction{op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: excluded.clone()})
+			generator.emit(Instruction{op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: InstructionArguments.from_array(excluded.clone())})
 			generator.store_assignment_target(mut vm, target, rest)!
 			break
 		}

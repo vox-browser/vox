@@ -48,7 +48,7 @@ fn test_compiled_new_preserves_callee_and_argument_values_before_later_mutations
 	assert execute_construction_source(mut vm,
 		'var C=Build; var i=1; var result=new C(i,i=41,C=null); result.answer;')!.number == 42
 	assert execute_construction_source(mut vm, 'result.newTarget === Build;')!.as_bool()
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }
 
 fn test_compiled_new_evaluates_arguments_before_constructor_validation_and_propagates_abrupt_gets() {
@@ -74,11 +74,11 @@ fn test_compiled_new_evaluates_arguments_before_constructor_validation_and_propa
 		assert thrown_value(err).number == 17
 	}
 	assert global.get(mut vm, PropertyName.from_str('changed'))!.number == 0
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	assert execute_construction_source(mut vm, 'new Boolean(true).valueOf();')!.as_bool()
 }
 
-fn test_construct_instructions_validate_argument_operands_and_spread_programs_fail_before_execution() {
+fn test_construct_instructions_validate_argument_operands_and_execute_spread() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('new Boolean(42);', vm.realm(), 'construct-operands.js', unsafe { nil })!
@@ -87,15 +87,16 @@ fn test_construct_instructions_validate_argument_operands_and_spread_programs_fa
 	for mut instruction in executable.instructions {
 		if instruction.op == .construct {
 			found = true
-			instruction.arguments[0] = Operand.register(executable.registers_and_locals_count)
+			unsafe { instruction.arguments.data[0] = Operand.register(executable.registers_and_locals_count) }
 		}
 	}
 	assert found
 	if _ := executable.validate(0) { assert false } else { assert err.msg().len > 0 }
+	assert execute_construction_source(mut vm, 'new Boolean(...[true]).valueOf();')!.as_bool()
 	if _ := execute_construction_source(mut vm, 'globalThis.changed=42; new Boolean(...missing);') {
 		assert false
 	} else {
-		assert !is_throw_completion(err) && err.msg().contains('spread call arguments')
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
 	}
-	assert !vm.get_global_object().has_own_property(PropertyName.from_str('changed'))
+	assert execute_construction_source(mut vm, 'globalThis.changed;')!.number == 42
 }

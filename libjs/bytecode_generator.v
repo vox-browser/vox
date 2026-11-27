@@ -377,7 +377,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			result := generator.temporary()
 			// A default derived constructor forwards the actual argument list;
 			// its synthetic spread must not consult Array's iterator.
-			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: arguments, strict: data.is_synthetic})
+			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: InstructionArguments.from_array(arguments), strict: data.is_synthetic})
 			return result
 		}
 		.await_expr {

@@ -65,7 +65,7 @@ fn (mut generator BytecodeGenerator) object_binding_pattern(mut vm VM, pattern B
 	for entry in pattern.entries {
 		if entry.is_rest {
 			rest := generator.temporary()
-			generator.emit(Instruction{ op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: excluded.clone() })
+			generator.emit(Instruction{ op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: InstructionArguments.from_array(excluded.clone()) })
 			generator.initialize_binding_entry(mut vm, entry, rest, lexical)!
 			continue
 		}

@@ -64,7 +64,7 @@ fn (mut vm VM) execute_call_instruction(instruction &Instruction, executable &Ex
 	if instruction.op == .super_construct && instruction.strict {
 		for index in 0 .. frame.passed_argument_count { call_arguments << frame.argument(index) }
 	}
-	for argument_index, operand in instruction.arguments {
+	for argument_index, operand in instruction.arguments.as_slice() {
 		argument := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {
