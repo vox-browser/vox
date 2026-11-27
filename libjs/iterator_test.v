@@ -124,7 +124,8 @@ fn test_iterator_step_defers_value_errors_and_marks_abrupt_exhaustion() {
 			assert log.events == if mode == 'done throws' { ['next', 'done'] } else { ['next'] }
 		}
 		assert record.done
-		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+		assert voidptr(vm.running_execution_context()) == voidptr(base)
+		assert vm.interpreter_stack().depth() == 0
 	}
 }
 

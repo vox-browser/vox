@@ -19,6 +19,10 @@ pub enum ValueTag as u8 {
 	object
 	bigint
 	accessor
+	// Private interpreter operands. These cells never become JavaScript values.
+	binding_reference
+	super_reference
+	iterator_record
 }
 
 pub union ValuePayload {
@@ -176,7 +180,8 @@ pub fn (value Value) is_accessor() bool {
 }
 
 pub fn (value Value) is_cell() bool {
-	return value.tag in [.string, .symbol, .object, .bigint, .accessor]
+	return value.tag in [.string, .symbol, .object, .bigint, .accessor,
+		.binding_reference, .super_reference, .iterator_record]
 }
 
 pub fn (value Value) as_bool() bool {
@@ -239,7 +244,7 @@ pub fn (value Value) to_boolean() bool {
 		// NaN compares unequal to itself.
 		.int32, .double { value.number != 0.0 && value.number == value.number }
 		.string { !value.as_string().is_empty() }
-		.symbol, .object, .accessor { true }
+		.symbol, .object, .accessor, .binding_reference, .super_reference, .iterator_record { true }
 		.bigint { value.as_bigint().big_integer.signum != 0 }
 	}
 }
@@ -316,5 +321,8 @@ pub fn (value Value) str() string {
 		.accessor {
 			'<accessor>'
 		}
+		.binding_reference { '<binding reference>' }
+		.super_reference { '<super reference>' }
+		.iterator_record { '<iterator record>' }
 	}
 }

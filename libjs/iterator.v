@@ -18,6 +18,11 @@ pub mut:
 	done bool
 }
 
+fn (value Value) get_iterator_record(mut vm VM) !&IteratorRecord {
+	if value.tag != .iterator_record { return vm.throw_error(.internal_error, 'Invalid iterator record') }
+	return unsafe { &IteratorRecord(value.cell) }
+}
+
 // IteratorStep only checks completion. Its value is an undefined sentinel;
 // IteratorStepValue requests and consumes the value getter's completion.
 pub struct IterationResult {

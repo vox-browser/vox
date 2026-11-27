@@ -283,8 +283,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.enter_function_body { enter_function_body(mut vm, mut frame, executable)! }
 		.sync_iterator_step_value, .sync_iterator_elide, .sync_iterator_to_array {
-			if !left.is_object() { return vm.throw_error(.internal_error, 'Invalid iterator record') }
-			mut record := left.as_object().iterator_record or { return vm.throw_error(.internal_error, 'Invalid iterator record') }
+			mut record := left.get_iterator_record(mut vm)!
 			if instruction.op == .sync_iterator_to_array {
 				mut values := []Value{}
 				for !record.done {
@@ -302,13 +301,11 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 		}
 		.get_sync_iterator {
-			mut wrapper := Object.create(vm.realm(), none)
-			wrapper.iterator_record = get_iterator_sync_value(mut vm, left)!
-			result = Value.from_object(wrapper)
+			record := get_iterator_sync_value(mut vm, left)!
+			result = Value{tag: .iterator_record, cell: voidptr(record)}
 		}
 		.sync_iterator_next, .close_sync_iterator, .close_sync_iterator_throw {
-			if !left.is_object() { return vm.throw_error(.internal_error, 'Invalid iterator record') }
-			mut record := left.as_object().iterator_record or { return vm.throw_error(.internal_error, 'Invalid iterator record') }
+			mut record := left.get_iterator_record(mut vm)!
 			if instruction.op == .sync_iterator_next {
 				step := iterator_step_value(mut vm, mut record)!
 				if step.done { return instruction.target }
@@ -472,16 +469,13 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.get_binding_reference {
 			reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
 				instruction.strict, none)!
-			mut holder := Object.create(vm.realm(), none)
-			holder.class_name = '#BindingReference'
-			holder.mut_slots().binding_reference = &Reference{ ...reference }
-			result = Value.from_object(holder)
+			result = Value{tag: .binding_reference, cell: voidptr(&Reference{...reference})}
 		}
 		.read_binding_reference, .put_binding_reference {
-			if !left.is_object() { return vm.throw_error(.internal_error, 'Invalid binding reference') }
-			reference := left.as_object().slots.binding_reference or {
-				return vm.throw_error(.internal_error, 'Missing binding reference')
+			if left.tag != .binding_reference {
+				return vm.throw_error(.internal_error, 'Invalid binding reference')
 			}
+			reference := unsafe { &Reference(left.cell) }
 			if instruction.op == .read_binding_reference {
 				result = reference.get_value(mut vm)!
 			} else {

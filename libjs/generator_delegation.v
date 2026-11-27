@@ -42,9 +42,8 @@ fn generator_delegate_packet(mut vm VM, value Value, done bool, returning bool) 
 	return Value.from_object(packet)
 }
 
-fn generator_delegate_step(mut vm VM, wrapper Value, received Value, kind_value Value) !Value {
-	if !wrapper.is_object() { return vm.throw_error(.internal_error, 'Invalid delegated iterator record') }
-	mut iterator := wrapper.as_object().iterator_record or { return vm.throw_error(.internal_error, 'Missing delegated iterator record') }
+fn generator_delegate_step(mut vm VM, record Value, received Value, kind_value Value) !Value {
+	mut iterator := record.get_iterator_record(mut vm)!
 	if !kind_value.is_number() || kind_value.number !in [f64(0), 1, 2] { return vm.throw_error(.internal_error, 'Invalid generator resume completion') }
 	kind := if kind_value.number == 0 { GeneratorResumeKind.normal } else if kind_value.number == 1 { GeneratorResumeKind.return_ } else { GeneratorResumeKind.throw_ }
 	mut result := js_undefined()

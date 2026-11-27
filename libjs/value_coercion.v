@@ -14,7 +14,7 @@ pub fn (value Value) to_primitive(mut vm VM) !Value {
 }
 
 pub fn (value Value) to_primitive_with_hint(mut vm VM, preferred_type PreferredType) !Value {
-	if value.tag in [.empty, .accessor] {
+	if value.tag in [.empty, .accessor, .binding_reference, .super_reference, .iterator_record] {
 		return vm.throw_error(.internal_error, 'ToPrimitive received an internal value')
 	}
 	if !value.is_object() { return value }

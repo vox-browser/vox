@@ -185,8 +185,6 @@ pub interface HostProperties {
 pub struct ObjectSlots {
 pub mut:
 	private_elements []PrivateElement // [[PrivateElements]], separate from own properties
-	super_property_base ?&SuperPropertyBase // Internal bytecode record, never author-visible.
-	binding_reference ?&Reference // Retained ResolveBinding result for assignment evaluation.
 	error_data ?&ErrorData
 	intl_list_format ?&IntlListFormat
 	intl_number_format ?&IntlNumberFormat
@@ -303,7 +301,6 @@ pub mut:
 	generator_execution  ?&GeneratorExecution
 	string_object        ?&StringObject // [[StringData]] and virtual indexed properties
 	array_iterator       ?&ArrayIterator
-	iterator_record      ?&IteratorRecord // Inaccessible bytecode record wrapper
 	promise_record ?&Promise
 	array_buffer         ?&ArrayBufferObject
 	typed_array          ?&TypedArray

@@ -58,7 +58,7 @@ fn (mut clone HistoryClone) project(mut vm libjs.VM, value libjs.Value, depth in
 		|| object.slots.intl_collator != none || object.slots.intl_relative_time_format != none || object.slots.intl_number_format != none || object.slots.intl_list_format != none || object.slots.intl_date_time_format != none || object.slots.intl_locale != none || object.proxy_object != none || object.slots.weak_map != none || object.slots.weak_set != none || object.slots.weak_ref != none || object.slots.boolean_object != none
 		|| object.slots.date_object != none || object.slots.number_object != none || object.slots.bigint_object != none
 		|| object.slots.symbol_object != none || object.string_object != none || object.slots.string_iterator != none
-		|| object.array_iterator != none || object.slots.property_name_iterator != none || object.iterator_record != none
+		|| object.array_iterator != none || object.slots.property_name_iterator != none
 		|| object.promise_record != none || object.generator_execution != none || object.array_buffer != none || object.slots.data_view != none
 		|| object.typed_array != none || object.slots.error_data != none
 		|| (object.array_object == none && object.class_name != 'Object') {

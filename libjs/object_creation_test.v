@@ -101,8 +101,7 @@ fn assert_empty_slots_unchanged() {
 	assert empty.weak_set == none && empty.weak_ref == none && empty.date_object == none
 	assert empty.boolean_object == none && empty.number_object == none && empty.bigint_object == none
 	assert empty.symbol_object == none && empty.string_iterator == none && empty.property_name_iterator == none
-	assert empty.bound_function == none && empty.data_view == none && empty.binding_reference == none
-	assert empty.super_property_base == none && empty.regexp_string_iterator == none
+	assert empty.bound_function == none && empty.data_view == none && empty.regexp_string_iterator == none
 	assert empty.intl_locale == none && empty.intl_collator == none && empty.intl_number_format == none
 }
 
