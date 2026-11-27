@@ -4941,6 +4941,67 @@ static CIImage *native_css_filter_spatial_bitmap(NativeCSSFilterLayer const *lay
 	return native_css_filter_completed_bitmap(layer->context);
 }
 
+#ifdef VOX_TEST_CSS_DROP_SHADOW_DRAW_CLIP
+static unsigned native_test_css_drop_shadow_draw_clips;
+#endif
+
+// Keep the Core Image render and Quartz image coordinates intact. On the
+// document bitmap, a whole-pixel clip can omit transparent source-over work.
+static BOOL native_draw_sparse_css_drop_shadow(NativeCSSFilterLayer const *layer,
+	CGImageRef image, CGRect target) {
+	CGContextRef context = layer->destination;
+	if (getenv("VOX_DRAW_FULL_CSS_DROP_SHADOW_OUTPUT") || layer->operations[0].kind != 1
+		|| context != native_layer_document_bitmap || context != native_font_compositing_context
+		|| native_font_compositing_transparency_depth != 0 || layer->copies_to_fresh_frame
+		|| layer->borrows_fresh_frame) return NO;
+	size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+	size_t pitch = CGImageGetBytesPerRow(image);
+	CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+	if (!width || !height || width > INT_MAX || height > INT_MAX
+		|| width > SIZE_MAX / 4 || pitch < width * 4 || pitch > 16 * 1024 * 1024 / height
+		|| pitch % sizeof(uint32_t) != 0 || width * height < 512 * 512
+		|| CGImageGetBitsPerComponent(image) != 8 || CGImageGetBitsPerPixel(image) != 32
+		|| (alpha != kCGImageAlphaPremultipliedFirst && alpha != kCGImageAlphaPremultipliedLast)
+		|| CGImageGetDecode(image) != NULL) return NO;
+	CGFloat scale = layer->scale;
+	CGAffineTransform ctm = CGContextGetCTM(context);
+	if (!(scale >= 1) || scale != floor(scale) || target.origin.x != 0 || target.origin.y != 0
+		|| target.size.width * scale != width || target.size.height * scale != height
+		|| ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
+		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return NO;
+
+	CGDataProviderRef provider = CGImageGetDataProvider(image);
+	CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
+	if (!data) return NO;
+	const uint8_t *pixels = CFDataGetBytePtr(data);
+	BOOL valid = pixels && (uintptr_t)pixels % sizeof(uint32_t) == 0
+		&& CFDataGetLength(data) >= (CFIndex)(pitch * height);
+	int left, top, right, bottom;
+	BOOL ink = valid && native_opacity_layer_ink_bounds(pixels, pitch, 0, 0,
+		(int)width, (int)height, &left, &top, &right, &bottom);
+	CFRelease(data);
+	if (!valid) return NO;
+	if (!ink) return YES;
+
+	// Keep a clear fringe around the ink for Quartz's interpolation. The
+	// original image and transform stay intact under the destination clip.
+	CGRect clip = CGRectInset(CGRectMake(left, height - bottom, right - left, bottom - top), -4, -4);
+	if (clip.size.width * clip.size.height >= (double)width * height / 2) return NO;
+	CGRect points = CGRectMake(clip.origin.x / scale, clip.origin.y / scale,
+		clip.size.width / scale, clip.size.height / scale);
+	CGContextSaveGState(context);
+	CGContextClipToRect(context, points);
+	native_layer_draw_document_image(context, target, image, 0);
+	CGContextRestoreGState(context);
+#ifdef VOX_TEST_CSS_DROP_SHADOW_DRAW_CLIP
+	++native_test_css_drop_shadow_draw_clips;
+#endif
+	if (getenv("VOX_CSS_DROP_SHADOW_DRAW_CLIP_DIAGNOSTICS"))
+		fprintf(stderr, "VOX_CSS_DROP_SHADOW_DRAW_CLIP source=%zux%zu clip=%.0fx%.0f\n",
+			width, height, clip.size.width, clip.size.height);
+	return YES;
+}
+
 void native_end_css_filter_layer(void) {
 	BOOL timing = getenv("VOX_CSS_FILTER_STAGE_TIMES") != NULL;
 	double timing_start = timing ? CACurrentMediaTime() : 0;
@@ -5083,7 +5144,8 @@ void native_end_css_filter_layer(void) {
 					filtered_rect.size.height / layer.scale);
             int gpu_result = deferred_color_filter
                 ? native_try_gpu_css_filter_image(layer.destination, filtered_image, target, layer.canvas_height) : 0;
-            if (gpu_result != 1) {
+            if (gpu_result != 1
+                && !(bitmap_source && native_draw_sparse_css_drop_shadow(&layer, filtered_image, target))) {
                 native_layer_draw_document_image(layer.destination, target,
                     filtered_image, layer.copies_to_fresh_frame);
             }

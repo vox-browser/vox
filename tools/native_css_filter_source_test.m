@@ -9,6 +9,7 @@ typedef struct { int unused; } gg__Image;
 static CGContextRef native_font_compositing_context;
 static int native_font_compositing_transparency_depth;
 static CGFloat native_svg_mask_backing_scale(void) { return 2; }
+#define VOX_TEST_CSS_DROP_SHADOW_DRAW_CLIP 1
 #include "native_document_canvas_entry_points.inc"
 
 static NSData *pack_pixels(CGImageRef image) {
@@ -380,6 +381,60 @@ static void check_empty_spatial_surface_reuse(void) {
     fprintf(stderr, "PASS empty spatial surface reuse with retained owners, fresh clips and exact pixels\n");
 }
 
+static int drop_shadow_clip_case;
+
+static void paint_sparse_drop_shadow(id view, SEL selector, NSRect rect) {
+    (void)selector; (void)rect;
+    NSSize size = ((NSView *)view).bounds.size;
+    native_begin_font_compositing_layer(size.width, size.height);
+    CGContextRef destination = NSGraphicsContext.currentContext.CGContext;
+    CGContextSetRGBFillColor(destination, .16, .24, .72, 1);
+    CGContextFillRect(destination, CGRectMake(0, 0, size.width, size.height));
+    CGContextSaveGState(destination);
+    if (drop_shadow_clip_case == 3) CGContextTranslateCTM(destination, .25, .125);
+    if (drop_shadow_clip_case == 4) {
+        // An enclosing effect may use a blend that changes invisible pixels.
+        CGContextSetBlendMode(destination, kCGBlendModeDestinationIn);
+        ++native_font_compositing_transparency_depth;
+    }
+    if (drop_shadow_clip_case == 1)
+        CGContextClipToRect(destination, CGRectMake(18, 47.25, 127, 624.5));
+    native_begin_spatial_css_filter_layer(size.width, size.height);
+    CGContextRef input = NSGraphicsContext.currentContext.CGContext;
+    CGContextSetRGBFillColor(input, .35, .6, .85, .7);
+    CGRect artwork = CGRectMake(41.375, 66.25, 65.5, 64.75);
+    if (drop_shadow_clip_case == 2) artwork = CGRectMake(-16, 826, 75.75, 62.25);
+    if (drop_shadow_clip_case == 5) artwork = CGRectMake(10, 10, 970, 820);
+    CGContextFillEllipseInRect(input, artwork);
+    if (drop_shadow_clip_case == 1) {
+        // A faint second component still widens the retained output bounds.
+        CGContextSetRGBFillColor(input, .9, .8, .4, .035);
+        CGContextFillRect(input, CGRectMake(110.25, 404.5, 8.5, 15));
+    }
+    native_add_css_filter_operation(1, 0, 3, 4, (gg__Color){11, 20, 28, 171});
+    native_end_css_filter_layer();
+    if (drop_shadow_clip_case == 4) --native_font_compositing_transparency_depth;
+    CGContextRestoreGState(destination);
+    native_end_font_compositing_layer();
+}
+
+static void check_sparse_drop_shadow_output_bounds(void) {
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 880)];
+    for (drop_shadow_clip_case = 0; drop_shadow_clip_case < 6; ++drop_shadow_clip_case) @autoreleasepool {
+        native_test_css_drop_shadow_draw_clips = 0;
+        setenv("VOX_DRAW_FULL_CSS_DROP_SHADOW_OUTPUT", "1", 1);
+        CGImageRef reference = native_layer_raster_frame(view, 2, (IMP)paint_sparse_drop_shadow);
+        assert(native_test_css_drop_shadow_draw_clips == 0);
+        unsetenv("VOX_DRAW_FULL_CSS_DROP_SHADOW_OUTPUT");
+        CGImageRef clipped = native_layer_raster_frame(view, 2, (IMP)paint_sparse_drop_shadow);
+        assert(native_test_css_drop_shadow_draw_clips == (drop_shadow_clip_case < 3));
+        assert(reference && clipped && [pack_pixels(reference) isEqualToData:pack_pixels(clipped)]);
+        CGImageRelease(clipped);
+        CGImageRelease(reference);
+    }
+    fprintf(stderr, "PASS exact sparse shadow output and fractional, effect and wide-output fallbacks\n");
+}
+
 static uint64_t resident_bytes(void) {
     task_vm_info_data_t info = {0};
     mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
@@ -421,5 +476,6 @@ int main(void) { @autoreleasepool {
     check_repeated_frames(view, (IMP)paint_filtered_frame, "SVG-filtered");
     check_repeated_frames(view, (IMP)paint_spatial_filtered_frame, "spatial CSS-filtered");
     check_empty_spatial_surface_reuse();
+    check_sparse_drop_shadow_output_bounds();
     return 0;
 } }
