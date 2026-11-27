@@ -1293,3 +1293,118 @@ Two live launches and the live median fell below 500,000,000 bytes under
 the diagnostic setting. Both frozen launches exceeded the default frozen
 footprint. The published build's default live median remains 62,236,032
 bytes above the target.
+
+### Reclaimable block layout snapshot storage
+
+`1d15f3192` gives each native layout pass a releasable arena for the input
+and geometry-index vectors of its retained block snapshots. The next
+published pass keeps an arena alive while any of its snapshots are reused.
+When the last pass drops the snapshots, the arena returns its storage to
+the allocator. Line and rare geometry remain document-owned so copied DOM
+visual-line providers can outlive an eviction.
+
+Three standalone V layout test compilations reached the 12 GiB process-tree
+guard. The equivalent ownership check compiled from the generated C and
+from the sealed C of receipt `20261127-150939-af5e55ee`. Both executables
+verified the snapshot inputs and values were in the new arena, checked reuse
+after retiring the first layout pass, observed release after eviction, and
+compared both lazy copies' visual lines with the original geometry. The same
+checks passed again with retired geometry, layout passes and snapshot arenas
+protected. The sealed check executable SHA-256 was
+`4216e06b375c85966e2552bd5f68da1eae2d3e24041aa99aaad996a350beaead`.
+
+An instrumented `-O0` replay without LTO used generated C from
+`20261127-150515-70042a91`. Its executable SHA-256 was
+`6e2eff165f2fcb38a69a47768a7e17ee7500f3212faf82b06f0354e29ffd045f`.
+With retired arenas protected, the page matched the full frozen audit and
+reference PNG. One arena released 21,799 used bytes before the capture marker.
+Another five released after that marker. Together these releases accounted for 7,521,841
+used bytes and 9,437,184 bytes of arena capacity. The replay settled at
+557,682,792 bytes and peaked at 993,317,736 bytes. PID adoption and browser
+and guard exits passed.
+
+The managed single-unit C `-prod` build `20261127-150939-af5e55ee`
+sealed the change and passed headless smoke. The module-cache diagnostic
+held a read lease through the publication window. The worker discarded
+that artifact once it saw a newer request and started another build.
+
+| Fresh control workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 547,179,208 / 540,347,080 / 560,712,440 | 547,179,208 | 988,941,744 |
+| Frozen | 573,950,688 / 564,972,280 | 569,461,484 | 1,028,345,276 |
+
+The control used `a372414b59734156296eed3f15df836d44b805e73d8822ea94efae5c614fc759`,
+the 1024×768 document capture with 2× rendering, default JavaScriptCore,
+fresh private profiles and caches, and a 15–18 s process-tree footprint
+window. All five browser and guard exits, PID adoptions and content checks
+passed. Both frozen PNGs were exact. The 18-CPU host retained OS caches
+and its one-minute load ranged from 9.92 to 12.17.
+
+A separate instrumented executable tested JavaScriptCore collection on
+the first eligible idle cleanup. The executable SHA-256 was
+`26feea6c620b01f2e0fb1316e64d5aed5f7bad5a516013a09176f780066bafff`.
+The public collection call hints that
+the VM can bring forward a full collection. The synchronous full
+collection used the diagnostic API. [WebKit API implementation](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/API/JSBase.cpp)
+[WebKit heap scheduling](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/heap/Heap.cpp)
+
+| Collection diagnostic | Settled footprint samples (bytes) | Median settled (bytes) |
+|---|---|---:|
+| Frozen control | 559,680,176 / 565,938,888 | 562,809,532 |
+| Frozen public hint | 552,667,776 / 550,472,368 | 551,570,072 |
+| Frozen synchronous full collection | 562,563,784 / 559,794,864 | 561,179,324 |
+| Live control | 538,675,864 / 543,804,056 | 541,239,960 |
+| Live public hint | 537,004,648 / 544,959,104 | 540,981,876 |
+
+All ten audits, PID adoptions and browser and guard exits passed. All
+six frozen PNGs were exact. The one-minute host load ranged from 7.27 to 8.75
+for frozen trials and from 9.30 to 10.64 for live trials. The live median
+moved by 258,084 bytes and one paired visit used more memory with the hint.
+
+The native module script cache was also toggled in the earlier `-O0`
+diagnostic executable. All eight audits, PID adoptions and exit checks
+passed, and all four frozen PNGs were exact.
+
+| Module cache diagnostic | Settled footprint samples (bytes) | Median settled (bytes) |
+|---|---|---:|
+| Frozen cache enabled | 560,564,888 / 557,763,200 | 559,164,044 |
+| Frozen cache disabled | 553,437,872 / 544,230,040 | 548,833,956 |
+| Live cache enabled | 538,266,240 / 543,599,184 | 540,932,712 |
+| Live cache disabled | 539,216,536 / 538,397,288 | 538,806,912 |
+
+A further diagnostic requested `JSC_useDFGJIT=false` and
+`JSC_useFTLJIT=false` in the same executable. The live default samples
+were 547,089,024 and 543,689,344 bytes. The live requested-option samples
+were 540,936,880 and 531,909,272 bytes. The frozen default samples were
+551,340,744 and 562,350,792 bytes. The frozen requested-option samples
+were 540,543,664 and 553,650,864 bytes. All eight browsers exited zero and
+the content checks and four frozen PNGs passed. The installed
+JavaScriptCore shell printed both options as overridden. The browser
+logs lacked effective-option output, so the driver's flag checks failed
+and the guard recorded its exit code 1. These samples are exploratory.
+
+
+The replacement published as receipt `20261127-151947-be855e39` with executable
+SHA-256 `1dbe8e6ee6cce4078e034b9a9726d604b29153d8a1d1835f95d603c62dc7fe79`. The sealed single-unit C
+`-prod` source includes `1d15f3192`, the concurrent tag-history change
+`6542e8540` and the script-discovery change `3a1641fb2`.
+
+| Production workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Live | 552,766,152 / 542,755,528 / 546,687,712 | 546,687,712 | 984,419,808 |
+| Frozen | 554,617,568 / 561,040,024 | 557,828,796 | 1,012,395,428 |
+
+The live median fell 491,496 bytes, with overlapping samples.
+The frozen median fell 11,632,688 bytes. These are complete-build
+comparisons. The 500 MB settled target remains open. The five fresh
+launches passed the hydrated-page audits and both frozen PNGs matched.
+The browser and guard exits were zero and the guard adopted all five PIDs.
+The host's one-minute load ranged from 7.51 to 8.93.
+
+The guarded headless smoke check passed. The overflow-clip inline-block
+baseline, inline-block float painting order, and selection focus between
+text controls matched their references and their control captures pixel
+for pixel with retired arenas protected. A separate protected GitHub
+replay passed the frozen audit and reference PNG, settled at
+566,513,912 bytes and peaked at 1,021,072,352 bytes.
+Its browser and guard exited zero and PID adoption passed.
