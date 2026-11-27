@@ -1819,3 +1819,143 @@ All three live visits settled under 500 MB by the one-minute window
 and passed the repository content audit. The median observed peak
 through second 60 was 913,214,800 bytes. Browser and guard
 exits were zero and PID adoption succeeded for every launch.
+
+## LibJS memory on GitHub
+
+These runs explicitly select LibJS. The archived fixture keeps its three
+recorded compatibility substitutions. Every accepted frozen visit fulfilled
+all 81 modules, initialized no JavaScriptCore context, passed the repository
+and README audit, and matched the existing document PNG
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+The archive manifest SHA-256 is
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+
+The first live LibJS visit reached the signed-out repository with 34 rows
+and its README. Five modules rejected because `reportError` was undefined.
+Commit links and the latest-commit section were missing. The incomplete
+visit measured 919,817,504 B settled and 1,190,449,088 B at its observed
+peak. The browser exited zero and the audited visit failed. A frozen
+pilot on the same build completed at 1,843,400,880 B settled and
+2,117,718,840 B peak with the profile's native cache enabled.
+
+### Startup graphics memory
+
+`6d481e870` skips rendering a Gaussian blur when the existing snapshot is
+transparent throughout the filter's required input region, including its
+halo. Quartz composites a transparent image with the original clip, opacity
+and blend operation. A separate trace located the corresponding Core Image
+compute allocation. All 20 optimized and ASan/UBSan native canvas runs
+passed, including 16 new exact comparisons covering nonempty halo pixels,
+transformed clips, copy mode after a snapshot, RGBA and BGRA. The filter
+source and ownership test passed. The optional idle-memory fixture hit two
+existing undeclared cleanup functions in its extracted dispatcher, which
+was byte-identical to the baseline.
+[Core Image region of interest](https://developer.apple.com/documentation/CoreImage/CIImage?language=objc)
+
+On single-unit C `-prod` build `20261127-173503-65396d57`, executable
+SHA-256 `d2f5b251aecea5307816d78765e5940b8f2a096bd92a75f04ad4d97693243e1f`,
+two alternating pairs used the LibJS interpreter and frontend cache, fresh
+private profiles and HTTP caches, and a 1024×768 viewport rendered at 2×.
+Both arms used `VOX_LIBJS_NATIVE_CACHE=0` and
+`VOX_LIBJS_FRONTEND_CACHE=on`. The control set
+`VOX_DISABLE_EMPTY_BACKDROP_BLUR=1`. An earlier default-cache cohort
+preserved page content and pixels but returned guard exit 125 when
+compiler descendants were still active at teardown. Its control peaks
+were 2,216,792,912 and 2,266,960,696 B. Its candidate peaks were
+2,118,538,016 and 2,126,648,120 B. A separate mapping probe failed to
+initialize the bundled Intl data with the interposer present.
+
+The observer sampled simultaneous process-tree physical footprint at
+roughly 50 ms intervals. Peak covers launch through second 18, and settled
+is the median from seconds 15–18 before the 20-second capture. This can
+miss brief peaks and excludes system services outside the tree. The
+separate safety guard measures RSS.
+
+| Trial | Backdrop blur path | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Disabled | 2,133,954,616 | 1,727,941,944 |
+| 2 | Default | 1,971,310,480 | 1,693,306,072 |
+| 3 | Default | 1,981,140,880 | 1,704,348,864 |
+| 4 | Disabled | 2,134,183,920 | 1,713,655,048 |
+
+The median observed peak fell **7.4%**, from 2,134,069,268 to
+1,976,225,680 B. Median settled footprint fell from 1,720,798,496 to
+1,698,827,468 B. All browser exits, audits, pixel checks and PID adoptions
+passed. The controller and 12 GiB guard exited zero, with 1,926,610,944 B
+peak guard RSS. The 500 MB settled target remains open.
+
+### Formal parameter parser memory
+
+`304bdcc55` checks short lists in their existing parameter array and
+reuses a bounded lookup table for longer signatures. A standalone
+preallocated C build parsed all 86 archived JavaScript responses
+(5,167,791 bytes) in fresh processes, in control/default/default/control
+order. The control allocated a fresh duplicate-check map each time.
+The caller's parse arena used 347,350,403 B in both controls and
+326,462,358 B in both candidates, saving **20,888,045 B** (6.0%).
+Process peaks were 356,221,624 / 334,496,416 / 335,970,976 /
+357,745,336 B in launch order. All parses and the 3 GiB guard exited
+zero. One-minute host load ranged from 31.48 to 38.91 on 18 CPUs.
+
+All 100 upstream LibJS AST fixtures matched exactly. The duplicate checks
+passed with the default allocator and under preallocation with `-gc none`.
+The standalone results cover the parser and its supplied source corpus.
+
+The published single-unit C `-prod` build `20261127-180102-f9213e2c`,
+executable SHA-256
+`c272d824480e91cec102eb497803194c1b37b35e8064470940cfa4a01cd465ae`,
+ran another same-executable replay. The control used
+`VOX_LIBJS_FRESH_FORMAL_PARAMETER_MAPS=1`. Both arms kept the graphics
+optimization enabled and used the same LibJS cache settings and capture
+protocol as the first interpreter cohort.
+
+| Trial | Parameter checks | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Fresh maps | 1,976,848,368 | 1,717,030,152 |
+| 2 | Default | 1,956,040,592 | 1,687,407,832 |
+| 3 | Default | 1,961,480,104 | 1,683,344,576 |
+| 4 | Fresh maps | 1,992,085,416 | 1,714,359,512 |
+
+Settled median fell 30,318,628 B (1.8%) to 1,685,376,204 B.
+Median observed peak fell 25,706,544 B (1.3%) to 1,958,760,348 B.
+All four browser exits, script and document audits, pixel checks and
+PID adoptions passed. The controller and guard exited zero. Peak guard
+RSS was 1,918,304,256 B. A separate 64-second diagnostic found six
+transparent backdrop blur substitutions, exact capture pixels and a
+57–60 s settled footprint of 1,690,504,360 B.
+
+Two fresh 64-second visits on the same executable with both optimizations
+enabled and diagnostics off measured 1,699,597,480 and 1,690,946,776 B
+settled over seconds 57–60. Their observed peaks through second 60 were
+1,960,382,328 and 1,958,334,400 B. Both captured exact pixels and fulfilled
+all 81 modules in the LibJS interpreter. The browsers, controller and
+guard exited zero with both PIDs adopted. Peak guard RSS was
+1,899,184,128 B. One-minute host load ranged from 6.77 to 8.73 on 18 CPUs.
+
+### Live LibJS hydration
+
+The `reportError` binding allowed the next live visit to fulfill its modules,
+show 34 repository rows and 52 commit links, and fill the latest-commit and
+README areas. LibJS reported a missing `CSSStyleSheet` constructor and the
+site's error listener raised a separate `indexOf` exception. The browser
+exited zero and the script audit failed. The incomplete audit excludes this
+visit from the accepted memory comparisons. Its observed one-minute
+footprint was 1,893,944,752 B settled with a 2,162,495,520 B peak.
+
+The standalone LibJS DOM test builds hit the 12 GiB job limit on three
+attempts. A separate check-only run hit V's 10 GiB compiler limit.
+The managed browser build passed its guarded startup smoke.
+
+`ccd13bac4` exposes `reportError` and `ErrorEvent` and dispatches the
+reported value to the native Window. An initial browser fixture exposed
+the legacy Document target. The corrected dispatch passed the same
+fixture with a fresh LibJS process using a private link of the sealed
+browser C inputs with the corrected call. The executable SHA-256 was
+`0e952085a4270bfe7f0fc85987a903599b4c4bbe177bab3b19dabd6bfe19f010`.
+The fixture checked Window identity and receiver, cancellation, constructor
+defaults, subclassing, error metadata and uncanceled error reporting.
+The browser, controller and 3 GiB guard exited zero. A separate live
+diagnostic on that executable fulfilled all 73 modules, rendered 34 rows
+and 52 commit links, and recorded the same CSSStyleSheet and error-listener
+failures. Its browser exited zero and the controller and guard exited 1
+because of the script audit.
