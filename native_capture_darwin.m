@@ -2810,6 +2810,7 @@ void native_dispatch_browser_memory_cleanup(void *owner, void (*callback)(void *
 static uint64_t native_graphics_cleanup_generation;
 static BOOL native_idle_graphics_cleanup_scheduled;
 VOX_NATIVE_STATE uint64_t native_idle_graphics_last_frame_ns;
+extern void vox_make_leaf_raster_cache_idle(void);
 
 static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 	native_idle_graphics_cleanup_scheduled = YES;
@@ -2824,6 +2825,7 @@ static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 			native_idle_graphics_cleanup_scheduled = NO;
 			native_discard_opacity_canvas_pool();
 			native_make_scroll_raster_idle();
+			vox_make_leaf_raster_cache_idle();
 			const char *keep_frames = getenv("VOX_KEEP_IDLE_FRAME_BUFFERS");
 			if (!keep_frames || !*keep_frames) native_layer_discard_idle_frame_buffers();
 			native_make_paint_jpegs_idle();

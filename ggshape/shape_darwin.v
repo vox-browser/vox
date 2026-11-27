@@ -661,7 +661,8 @@ pub fn localize_rounded_shape(shape C.VoxGraphiteShape, origin_x f32, origin_y f
 pub fn draw_tile_leaf(mut rows []u8, x int, y int, width int, height int, tile_width int,
 	tile_height int, backdrop i32, shape &C.VoxGraphiteShape) i32 {
 	if shape == unsafe { nil } || width <= 0 || height <= 0 || x < 0 || y < 0
-		|| x + width > tile_width || y + height > tile_height || rows.len != width * height * 4 {
+		|| x + width > tile_width || y + height > tile_height || rows.len != width * height * 4
+		|| C.pthread_main_np() == 0 {
 		return 0
 	}
 	samples := if shape.force_msaa != 0 { 4 } else { 1 }
