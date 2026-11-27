@@ -404,3 +404,73 @@ Relative to the fresh control, settled memory fell 5.35% live and
 peak rose 1.21%. All five fresh launches passed the document audit,
 the frozen replay matched the pinned PNG and selections exactly, and
 the browser exits, memory guard and PID adoption all passed.
+
+### 500 MB settled memory target
+
+The target is 500,000,000 bytes for a fresh GitHub visit. The measurements
+use the same 15–18 s process-tree physical-footprint window with 50 ms
+samples, a 1024×768 document viewport, 2× render scale, private empty HTTP
+caches and profiles, and JavaScriptCore. Every frozen PNG matched SHA-256
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+The frozen page audits matched, including the directory rows, commits,
+latest commit, and README. The host retained its OS caches and had
+substantially more concurrent compiler activity during the follow-up.
+
+| Build and workload | Settled footprint samples (bytes) | Median settled (bytes) | Median observed peak (bytes) |
+|---|---|---:|---:|
+| Control, live | 647,908,088 / 629,033,744 / 632,818,472 | 632,818,472 | 1,072,991,712 |
+| Control, frozen | 647,711,432 / 648,203,048 | 647,957,240 | 1,118,907,848 |
+| Data URL and module candidate, live | 646,679,216 / 617,302,704 / 613,354,184 | 617,302,704 | 1,045,826,992 |
+| Data URL and module candidate, frozen | 630,016,760 / 652,626,728 | 641,321,744 | 1,095,167,420 |
+
+The control used receipt `20261127-080910-dfc798b5`, executable SHA-256
+`a6584ff31945a20a51329933672b39ca513390ae38dbbfa30a4062e42ab23641`.
+The candidate used `20261127-082114-34d950a7`, executable
+`e0364c604cfd020550edd7d8f76246d3618fe54fd845c103b6680705eae2f1ba`.
+Both were single-unit C production builds. The candidate includes the
+data URL change `321f7e540`, the source change later committed as
+`7f4377612`, concurrent ASCII custom-element validation `db59e0ca2`, and
+reverse element key index retirement `91686d9bf`. Its live and frozen
+settled medians dropped 2.45% and 1.02%, respectively. The complete-build
+comparison cannot isolate each change. All accepted browser and guard
+exits were zero.
+
+With assertions enabled, the initial data URL change still allocated
+612,372 bytes to decode a 256 KiB body. Its URL normalization produced a
+full-size copy in the caller. `d00c067a4` moves that input into a temporary
+scope and passes the 270,336-byte retained-allocation bound, including
+percent escapes, whitespace, canonical URL parsing and protected source
+and decoding workspaces. A separate
+512 KiB minified module loaded its static dependency, executed, and changed
+the captured DOM on both sealed builds. The isolated HTML module
+allocation test exceeded the 12 GiB compiler guard. The font-cascade checks for `0ef2f6ec3` passed normally and with arena
+poisoning. The `9050d1c3a` CSS cascade test constrains 512 overridden
+declarations to less than 8 KiB of retained storage and passes with the
+cascade workspace protected. The existing workspace test could not be
+compiled in isolation because it references helpers from sibling tests.
+The initial focused builds had assertions disabled by the production
+flag. These results use assertion-enabled builds.
+
+In a separate Boehm diagnostic, the same frozen page settled at
+688,588,840 bytes and the live page at 676,530,192 bytes. The private
+wrapper omitted its initial receipt, so the generated C was linked
+directly with pinned inputs and the resulting bundle was ad-hoc signed.
+Its executable SHA-256 was
+`949e4a46405a2624603f72b19db5ad97cf3f9eecd4df8baad99a3ca83688a5c9`.
+With `GC_FREE_SPACE_DIVISOR=64 GC_UNMAP_THRESHOLD=1`, the same binary
+settled at 620,759,656 bytes and peaked at 1,000,524,392 bytes in one
+frozen diagnostic. The frozen pixels and content remained exact. The production cohort uses prealloc.
+
+On the measured prealloc candidate, a one-run PNG diagnostic with deferred
+decoding disabled settled at 689,515,352 bytes with exact frozen pixels.
+A separate 60-second visit with default settings settled at 654,134,056
+bytes over 15–18 s and 653,577,000 bytes over 57–60 s, with the same pixels
+and page audit.
+
+Production receipts `20261127-084205-fc49e239`,
+`20261127-085322-d0b9c4b8`, and `20261127-085906-382c2ebe` failed during
+input sealing or with disk space exhausted. The shared rebuild has
+another request in progress. The font, URL serialization and winning
+CSS declaration commits have focused verification. Whole-browser
+measurement of those three changes is pending, and the 500 MB target
+remains open.
