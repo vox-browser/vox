@@ -296,24 +296,30 @@ fn dom_inline_csp_check(target voidptr, element &dom.Element, inline_type string
 		else { contentsecuritypolicy.InlineType.style }
 	}
 	element_context := inline_csp_element_context(element, policy_document, type_)
-	$if prealloc {
-		if !retain_inline_csp_temporaries {
-			// The allowed path has no report to publish. Reclaim its policy
-			// projection and matching allocations together.
-			work := platform.begin_thread_scratch('inline CSP check')
-			policies := contentsecuritypolicy.PolicyList.create(document_csp_policies(policy_document))
-			violates := policies.has_inline_violation(element_context, type_, source)
-			work.finish()
-			if !violates { return false }
-		}
-	}
 	settings_pointer := policy_document.relevant_settings_object()
-	mut global := if settings_pointer != unsafe { nil } {
+	mut global := &contentsecuritypolicy.GlobalContext(unsafe { nil })
+	if settings_pointer != unsafe { nil } {
 		settings := unsafe { &EnvironmentSettingsObject(settings_pointer) }
-		settings.fetch_request_client_csp_global()
+		// Looking up the actual owner can lazily install a policy container
+		// on the Document. Do that while the document's allocation target is active.
+		container := settings.policy_container()
+		if container.csp_list.len == 0 { return false }
+		$if prealloc {
+			if !retain_inline_csp_temporaries {
+				// Reclaim the temporary projection and matching allocations
+				// together. The reporting path uses the caller's storage.
+				work := platform.begin_thread_scratch('inline CSP check')
+				policies := fetch_csp_policy_list(container.csp_list)
+				violates := policies.has_inline_violation(element_context, type_, source)
+				work.finish()
+				if !violates { return false }
+			}
+		}
+		global = settings.fetch_request_client_csp_global()
 	} else {
-		&contentsecuritypolicy.GlobalContext{
-			policy_list: contentsecuritypolicy.PolicyList.create(document_csp_policies(policy_document))
+		policies := document_csp_policies(policy_document)
+		global = &contentsecuritypolicy.GlobalContext{
+			policy_list: contentsecuritypolicy.PolicyList.create(policies)
 		}
 	}
 	return contentsecuritypolicy.should_elements_inline_type_behavior_be_blocked_by_content_security_policy(mut
