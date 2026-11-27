@@ -27,9 +27,9 @@ fn (mut style ComputedProperties) inherit_layout_coordinate_context(source &Comp
 	style.cached_first_available_computed_font_ = source.cached_first_available_computed_font_
 }
 
-fn device_layout_font(font PlatformFont, factor f64, pixel_size f64) PlatformFont {
+fn device_layout_font(font &PlatformFont, factor f64, pixel_size f64) PlatformFont {
 	mut projected := PlatformFont{
-		...font
+		...*font
 		point_size:           f32(f64(font.point_size) * factor)
 		// Native Chromium layout measures the selected physical face. Rounding
 		// CSS metrics first changes a 12px Verdana strut from 29 to 30 at 2x.
@@ -50,25 +50,28 @@ fn device_layout_font(font PlatformFont, factor f64, pixel_size f64) PlatformFon
 				if face.variations.any(it.tag == 0x6f70737a) {
 					// Device layout scales glyphs and metrics, not the optical
 					// instance selected at the CSS font size.
-					native := projected.font_for_rendering()
-					ratio := f64(native.point_size) / f64(original.point_size)
+					projected_size := projected.pixel_size_override_ or { projected.point_size / 0.75 }
+					ratio := f64(projected_size) / f64(original.point_size)
 					persistent := platform.enter_persistent()
+					// Reuse the owned source handle's inputs. Only the scaled
+					// metrics handle survives, so no second native font is needed.
 					projected.metrics_font_ = &platform.Font{
-						family: native.family
-						point_size: native.point_size
-						shaping_ptem: native.shaping_ptem
-						weight: native.weight
-						italic: native.italic
-						source_path: native.source_path
-						requested_variations: native.requested_variations
-						is_invisible: native.is_invisible
-						font_rendering_policy: native.font_rendering_policy
-						font_synthesis_disabled: native.font_synthesis_disabled
+						family: original.family
+						point_size: projected_size
+						shaping_ptem: projected.shaping_ptem_
+						weight: original.weight
+						italic: original.italic
+						source_path: original.source_path
+						requested_variations: original.requested_variations
+						is_invisible: original.is_invisible
+						font_rendering_policy: original.font_rendering_policy
+						font_synthesis_disabled: original.font_synthesis_disabled
 						system_face_override: platform.SystemFontFace{
 							...face
 							metrics: device_layout_font_metrics(face.metrics, ratio)
 						}
 					}
+					projected.native_variations_ = font.native_variations_
 					platform.leave_persistent(persistent)
 				}
 			}
@@ -186,12 +189,13 @@ fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &Fon
 	}
 	defer { retained.finish() }
 	mut result := FontCascadeList.create()
-	for entry in source.fonts {
-		result.add(device_layout_font(entry.font, factor, pixel_size), entry.unicode_ranges)
+	for index in 0 .. source.fonts.len {
+		entry := unsafe { &source.fonts[index] }
+		result.add(device_layout_font(&entry.font, factor, pixel_size), entry.unicode_ranges)
 	}
 	result.pending_faces = source.pending_faces.clone()
 	if source.last_resort_font != unsafe { nil } {
-		last_resort := device_layout_font(*source.last_resort_font, factor, pixel_size)
+		last_resort := device_layout_font(source.last_resort_font, factor, pixel_size)
 		result.last_resort_font = owned_platform_font_ref(&last_resort)
 	}
 	// Text shaped with these faces stays valid while the source cascade does.
