@@ -114,7 +114,7 @@ fn test_deferred_workspace_declarations_keep_source_without_token_trees() {
 	$if prealloc {
 		assert deferred.declarations.len == 0
 		assert deferred.source_declarations.len == 6
-		assert deferred.source_declarations[0].text == '1/**/px'
+		assert deferred.source_declarations[0].text() == '1/**/px'
 	}
 	$if gcboehm ? {
 		C.GC_gcollect()
@@ -128,6 +128,31 @@ fn test_deferred_workspace_declarations_keep_source_without_token_trees() {
 	property := style.get_property(.background_image) or { panic('missing image') }
 	assert property.value.base_url or { '' } == 'https://workspace.test/css/theme.css'
 	assert style.deferred_declarations_ == none
+}
+
+fn test_packed_deferred_source_owns_name_and_value_after_input_retires() {
+	input := platform.begin_thread_scratch('packed deferred source fixture')
+	declarations := [
+		Declaration{
+			name: '--Accent'.clone()
+			value: [ComponentValue{value: RawComponentValue{text: 'ab\x00cd'.clone()}}]
+			important: .yes
+		},
+		Declaration{name: '--empty'.clone()},
+	]
+	input.leave()
+	retained := deferred_property_sources(declarations)
+	input.finish()
+	$if gcboehm ? {
+		C.GC_gcollect()
+	}
+	assert sizeof(DeferredPropertySource) < sizeof(string) * 2 + sizeof(Important)
+	assert retained[0].name() == '--Accent'
+	assert retained[0].text() == 'ab\x00cd'
+	assert retained[0].important == .yes
+	assert retained[1].name() == '--empty'
+	assert retained[1].text() == ''
+	assert unsafe { retained[0].spelling[retained[0].name_length] == 0 }
 }
 
 fn test_deferred_styles_reuse_only_the_empty_grammar_context() {

@@ -45,13 +45,11 @@ fn test_resource_candidates_include_parsed_custom_pending_and_cssom_changed_valu
 fn test_resource_candidates_scan_deferred_sources_without_materializing_properties() {
 	mut declaration := &CSSStyleProperties{
 		deferred_declarations_: &DeferredStyleDeclaration{
-			source_declarations: [DeferredPropertySource{
-				name: '--images'
-				text: r'var(--other, image-set("esc\61 ped.png" 2x, url(other.png) 1x))'
-			}, DeferredPropertySource{
-				name: 'background-image'
-				text: 'url(fallback.png)'
-			}]
+			source_declarations: [
+				pack_deferred_property_source('--images',
+					r'var(--other, image-set("esc\61 ped.png" 2x, url(other.png) 1x))', .no),
+				pack_deferred_property_source('background-image', 'url(fallback.png)', .no),
+			]
 		}
 	}
 	retained := declaration.deferred_declarations_ or { panic('missing deferred sources') }

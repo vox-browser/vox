@@ -47,7 +47,7 @@ fn test_shared_declaration_sources_outlive_cached_syntax_and_each_document() {
 		release_unused_stylesheet_rule_syntax()
 		assert payload.usage().used > 0
 		assert !stylesheet_rule_cache_.contains(source)
-		assert first_sources[0].text == '1/**/px'
+		assert first_sources[0].text() == '1/**/px'
 
 		first_owner = first_document.enter_native_storage()
 		assert first_style.get_property(.background_image)?.value.base_url? == first_url

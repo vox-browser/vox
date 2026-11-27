@@ -14,12 +14,23 @@ mut:
 	resource_owner_was_set bool
 }
 
-// Retiring tokenizer input cannot be retained by a lazy rule. Keep the exact
-// spelling, including comments that separate otherwise mergeable tokens.
+// The name and exact value spelling share one immutable allocation, with
+// a NUL terminator after each. Lengths also cover embedded NUL bytes.
 struct DeferredPropertySource {
-	name      string
-	text      string
-	important Important
+	spelling    &u8 = unsafe { nil }
+	name_length int
+	text_length int
+	important   Important
+}
+
+fn (source DeferredPropertySource) name() string {
+	if source.name_length == 0 { return '' }
+	return unsafe { tos(source.spelling, source.name_length) }
+}
+
+fn (source DeferredPropertySource) text() string {
+	if source.text_length == 0 { return '' }
+	return unsafe { tos(source.spelling + source.name_length + 1, source.text_length) }
 }
 
 // A whole-sheet conversion keeps these three fields fixed. Only rules

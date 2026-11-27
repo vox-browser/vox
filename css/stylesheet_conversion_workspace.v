@@ -5,6 +5,7 @@ import dom
 
 import platform
 import os
+import strings
 
 // VOX_CSS_PARSE_DIAGNOSTICS: one line per parsed style sheet, to find sources
 // converted more than once per load.
@@ -211,13 +212,38 @@ fn own_transient_declarations(declarations []Declaration) []Declaration {
 fn deferred_property_sources(declarations []Declaration) []DeferredPropertySource {
 	mut result := []DeferredPropertySource{cap: declarations.len}
 	for declaration in declarations {
-		result << DeferredPropertySource{
-			name:      declaration.name.clone()
-			text:      parser_component_values_original_text(declaration.value)
-			important: declaration.important
+		if spelling := exact_component_source_with_name(declaration.name, declaration.value) {
+			if declaration.name != '' {
+				result << DeferredPropertySource{
+					spelling: spelling.str
+					name_length: declaration.name.len
+					text_length: spelling.len - declaration.name.len - 1
+					important: declaration.important
+				}
+				continue
+			}
 		}
+		scratch := platform.begin_thread_scratch('deferred source serialization')
+		text := parser_component_values_original_text(declaration.value)
+		scratch.leave()
+		result << pack_deferred_property_source(declaration.name, text, declaration.important)
+		scratch.finish()
 	}
 	return result
+}
+
+fn pack_deferred_property_source(name string, text string, important Important) DeferredPropertySource {
+	mut spelling := strings.new_builder(name.len + text.len + 1)
+	spelling.write_string(name)
+	spelling.write_u8(0)
+	spelling.write_string(text)
+	owned := spelling.str()
+	return DeferredPropertySource{
+		spelling: owned.str
+		name_length: name.len
+		text_length: text.len
+		important: important
+	}
 }
 
 fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
@@ -231,12 +257,14 @@ fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredP
 	params := parser.parsing_params()
 	mut declarations := []Declaration{cap: sources.len}
 	for index, source in sources {
-		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, source) }
+		name := source.name()
+		text := source.text()
+		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, name, text) }
 		declarations << Declaration{
-			name: source.name
-			value: if use_cached_values && parsed_values[index] != none { []ComponentValue{} } else { parse_component_values_for_value_logic(source.text) }
+			name: name
+			value: if use_cached_values && parsed_values[index] != none { []ComponentValue{} } else { parse_component_values_for_value_logic(text) }
 			important: source.important
-			original_value_text: source.text
+			original_value_text: text
 		}
 	}
 	scratch.leave()

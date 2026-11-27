@@ -20,7 +20,7 @@ fn declaration_name_may_set_content(name string) bool {
 fn declaration_may_set_content_without_parsing(declaration &CSSStyleProperties) bool {
 	if deferred := declaration.deferred_declarations_ {
 		for source in deferred.source_declarations {
-			if declaration_name_may_set_content(source.name) { return true }
+			if declaration_name_may_set_content(source.name()) { return true }
 		}
 		for source in deferred.declarations {
 			if declaration_name_may_set_content(source.name) { return true }
