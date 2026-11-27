@@ -15,13 +15,10 @@ fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
 
 fn test_identifier_names_survive_growth_of_the_parser_name_table() {
 	mut names := ParserNames{}
-	mut collector := ScopeCollector.new()
-	collector.begin_workspace()
-	first := names.intern(utf16('shared'), mut collector)
+	first := names.intern(utf16('shared'))
 	identifier := Identifier.with_name(SourceRange{}, first.text)
-	for index in 0 .. 1024 { names.intern(utf16('other${index}'), mut collector) }
-	again := names.intern(utf16('shared'), mut collector)
-	collector.release_workspace()
+	for index in 0 .. 1024 { names.intern(utf16('other${index}')) }
+	again := names.intern(utf16('shared'))
 	assert voidptr(identifier.name) == voidptr(again.text)
 	assert identifier.name_string() == 'shared'
 }

@@ -158,7 +158,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 
 		target := if p.match_identifier() {
 			token := p.consume()
-			name := p.intern_name(p.token_value(token))
+			name := p.names.intern(p.token_value(token))
 			value := name.text.as_slice()
 			p.check_identifier_name_for_assignment_validity(value, false)
 			if kind != .var_kind && utf16_equals_ascii(value, 'let') {
@@ -202,13 +202,13 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			// Register bound names with scope collector.
 			if kind == .var_kind {
 				for bn in bound_names {
-					name := p.intern_name(bn.name.as_slice())
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_var_declaration(name, bn.identifier, declaration_line,
 						declaration_column)
 				}
 			} else {
 				for bn in bound_names {
-					name := p.intern_name(bn.name.as_slice())
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_lexical_declaration(name, declaration_line, declaration_column)
 					p.scope_collector.register_identifier_key(bn.identifier, name.key, int(kind))
 				}
@@ -285,7 +285,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 			break
 		}
 		token := p.consume()
-		binding_name := p.intern_name(p.token_value(token))
+		binding_name := p.names.intern(p.token_value(token))
 		name := binding_name.text.as_slice()
 
 		p.check_identifier_name_for_assignment_validity(name, false)
@@ -661,7 +661,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 	if class_expression.kind.tag == .class_expr {
 		if cd := class_expression.kind.class_data() {
 			if name_ident := cd.name {
-				name := p.intern_name(name_ident.name.as_slice())
+				name := p.names.intern(name_ident.name.as_slice())
 				p.scope_collector.add_lexical_declaration(name, start.line, start.column)
 				p.scope_collector.register_identifier_key(name_ident, name.key, none)
 			}
@@ -1133,7 +1133,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 				p.syntax_error("'yield' is not allowed as an identifier in this context")
 			}
 			token := p.consume()
-			name := p.intern_name(p.token_value(token))
+			name := p.names.intern(p.token_value(token))
 			p.check_identifier_name_for_assignment_validity(name.text.as_slice(), false)
 
 			id := p.make_interned_identifier(formal_parameters_start, name)
@@ -1150,7 +1150,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			pat := p.parse_binding_pattern()
 			for bn in p.pattern_bound_names {
 				parameter_info << ParamInfo{
-					name:            p.intern_name(bn.name.as_slice())
+					name:            p.names.intern(bn.name.as_slice())
 					is_rest:         rest
 					is_from_pattern: true
 					identifier:      bn.identifier
