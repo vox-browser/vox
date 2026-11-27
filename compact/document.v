@@ -113,6 +113,16 @@ fn (mut binding CompactElementQueryBinding) document_query(root &dom.Node, actio
 			binding.encode_element_state(unsafe { &dom.Element(script) })
 		} else { 'null' }
 	}
+	if action == 'importNode' {
+		request := json2.decode[map[string]json2.Any](value)!
+		key := json_string_property(request, 'key') or { return error('TypeError: Expected a Node') }
+		source := binding.equality_node(key, request['state'] or { json2.Any(json2.Null{}) })!
+		copy := document.import_node(source, json_bool_property(request, 'deep'))!
+		copy_compact_script_started_state(source, copy)
+		// Import reactions must run before callers inspect the detached copy.
+		document.invoke_custom_element_reactions()
+		return binding.encode_node_state(copy)
+	}
 	if action == 'createHTMLDocument' {
 		request := json2.decode[map[string]json2.Any](value)!
 		created := document.implementation().create_html_document(json_string_property(request, 'title'))!
@@ -301,6 +311,14 @@ function __compactDocumentRequest(receiver,action,request){
  try{return __queryElements(__compactDocumentState(receiver).bridgeKey,action,typeof request==="string"?request:JSON.stringify(request));}
  catch(error){const match=/^(InvalidCharacterError|NamespaceError|NotSupportedError|HierarchyRequestError):\s*(.*)/.exec(String(error.message));if(match)throw new DOMException(match[2],match[1]);throw error;}
 }
+Object.defineProperty(Document.prototype,"importNode",{value:function importNode(node){
+ "use strict";
+ __compactDocumentState(this);
+ const state=__compactNodeState(node),options=arguments[1];
+ const request={key:state.bridgeKey,deep:!!options};
+ if(state.created)request.state=state;
+ return __compactDocumentRequest(this,"importNode",request);
+},writable:true,enumerable:true,configurable:true});
 Object.defineProperty(DOMImplementation.prototype,"createDocument",{value:function createDocument(namespace,qualifiedName){
  const owner=__elementApply(__compactNodeGet,__compactImplementationOwners,[this]);if(!owner)throw new TypeError("Illegal DOMImplementation receiver");
  if(arguments.length<2)throw new TypeError("createDocument requires a namespace and a qualified name");
