@@ -1,7 +1,10 @@
 module layout
 
 import dom
+import os
 import platform
+
+const retain_document_height_dependencies = os.getenv('VOX_RETAIN_DOCUMENT_HEIGHT_DEPENDENCIES') == '1'
 
 // The native publisher retires each pass's slot store and relayout maps
 // together. Geometry referenced by copied records stays document-owned.
@@ -86,16 +89,22 @@ fn (mut state LayoutState) release_native_layout_pass_storage() {
 	if arena == unsafe { nil } { return }
 	if incremental_layout_diagnostics {
 		usage := arena.usage()
+		height_entries := if state.height_dependency_storage_ == unsafe { nil } {
+			0
+		} else {
+			state.height_dependency_storage_.values.len
+		}
 		slot_chunk_bytes := if state.used_values_store.retained_arena == unsafe { nil } {
 			u64(0)
 		} else {
 			u64(state.used_values_store.retained_arena.storage.chunks.len) * sizeof(MeasurementUsedValuesChunk)
 		}
-		eprintln('VOX_RELAYOUT_RECORD_STORAGE retired pass=${state.pass_serial_} used=${usage.used} capacity=${usage.capacity} slot_chunk_bytes=${slot_chunk_bytes}')
+		eprintln('VOX_RELAYOUT_RECORD_STORAGE retired pass=${state.pass_serial_} used=${usage.used} capacity=${usage.capacity} slot_chunk_bytes=${slot_chunk_bytes} height_entries=${height_entries}')
 	}
 	state.relayout_records_ = map[u32]RelayoutRecord{}
 	state.first_relayout_records_ = map[u32]RelayoutRecord{}
 	state.text_control_layouts_ = map[u32]TextControlInnerLayout{}
+	state.height_dependency_storage_ = unsafe { nil }
 	state.used_values_store.pages = []&UsedValuesPage{}
 	state.used_values_store.retained_arena = unsafe { nil }
 	state.used_values_store.layout_pass_arena = unsafe { nil }

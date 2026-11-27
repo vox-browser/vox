@@ -1637,8 +1637,15 @@ fn (state &LayoutState) cached_definite_height_dependency(index u32) ?bool {
 }
 
 fn (mut state LayoutState) cache_definite_height_dependency(index u32, depends bool) {
-	mut retained_scope := retain_geometry_allocations()
-	defer { retained_scope.finish() }
+	// This memo contains only pass-local answers. Probes without a pass
+	// arena still use their own measurement workspace.
+	owner := if retain_document_height_dependencies {
+		unsafe { &platform.Arena(nil) }
+	} else {
+		state.used_values_store.layout_pass_arena
+	}
+	mut allocations := enter_layout_pass_allocations(owner)
+	defer { allocations.finish() }
 	if state.height_dependency_storage_ == unsafe { nil } {
 		state.height_dependency_storage_ = &LayoutStateHeightDependencyStorage{}
 	}
