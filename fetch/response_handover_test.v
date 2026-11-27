@@ -2,6 +2,7 @@ module fetch
 
 import dom
 import streams
+import webidl
 
 fn test_taking_accumulated_body_transfers_its_buffer() {
 	mut accumulator := FetchBodyAccumulator{bytes: 'firstsecond'.bytes()}
@@ -175,6 +176,43 @@ fn test_consume_body_collects_multiple_network_deliveries_and_eof() {
 	assert state.results.len == 1
 	assert state.results[0].bytes == 'firstsecond'.bytes()
 	assert params.request.done
+}
+
+@[heap]
+struct NetworkBodyJobs {
+mut:
+	pending []fn ()
+}
+
+fn test_network_body_waits_for_transport_without_scheduling_empty_pulls() {
+	mut jobs := &NetworkBodyJobs{}
+	body := Body.streaming()
+	mut stream := body.stream()
+	stream.set_realm(streams.StreamRealm.create_with_promise_context(webidl.PromiseContext{
+		realm_id: 17
+		job_scheduler: fn [mut jobs] (job fn ()) { jobs.pending << job }
+	}))
+	mut receiver := FetchedDataReceiver.create(FetchParams.create(Request.create(),
+		FetchTimingInfo.create()), stream)
+	receiver.set_body(body)
+	mut reader := stream.get_default_reader() or { panic(err) }
+	for byte in [u8(17), 31, 49] {
+		read := reader.read()
+		assert read.state() == .pending
+		assert jobs.pending.len == if keep_network_no_op_pull { 1 } else { 0 }
+		receiver.handle_network_data(NetworkResponseData{bytes: [byte]}, .ongoing)
+		assert read.result().value.bytes_ == [byte]
+		for jobs.pending.len > 0 {
+			job := jobs.pending[0]
+			jobs.pending.delete(0)
+			job()
+		}
+	}
+	end := reader.read()
+	assert end.state() == .pending
+	receiver.handle_network_data(NetworkResponseData{}, .complete)
+	assert end.result().done
+	assert stream.state() == .closed
 }
 
 fn test_stream_delivery_keeps_the_owned_chunk_while_the_receiver_accepts_more_bytes() {
