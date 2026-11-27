@@ -13570,3 +13570,267 @@ with the shortcut enabled on this trace. The live trials confirm
 the packed scan executes and leave the observed unprofiled
 cadence difference unattributed. The user-visible scroll lag
 persists on the measured build.
+
+## Culling offscreen single-image spatial filters
+
+The live trace on single-unit C `-prod` receipt
+`20261127-180102-f9213e2c` used executable SHA-256
+`c272d824480e91cec102eb497803194c1b37b35e8064470940cfa4a01cd465ae`
+and UUID `AAEE82FB-678C-3468-AD05-771AB3B32DA0`. Native shape,
+scroll damage and CSS filter diagnostics ran with the 55 ms
+stall threshold. PID 69436 started at 18:28:24 MSK. It completed
+240 inputs and 144 native publications. One-minute host load
+on 18 CPUs was 6.44→6.71. Browser, driver and guard exited 0 at
+838,369,280 B peak guard RSS. The complete live patch audit and
+all seven large response hashes passed after correcting a
+transcription in the expected hash. An earlier trace on PID
+68216 started at 18:27:37 and completed 240 inputs and 147
+publications. Its audit config lacked the required selector object. Its browser and guard also exited 0. Its guard sampled
+844,922,880 B peak RSS.
+
+During the verified trace, 138 spatial filter openings in
+the reused-frame replay log had precisely one replaced-image
+command followed by the filter end. The full filter input was
+2048×1760 and the first logged thumbnail was 65×65 CSS pixels.
+The scan logged 473 empty inputs before input, then 93 empty
+and 131 nonempty inputs during the trace. The nonempty inputs
+all used shared surfaces and drop shadows. Median input prep,
+Core Image render and Quartz draw times were 574.38, 3,880.21
+and 1,673.04 µs. CSS filter completion appeared in 31 of 43
+sampled main-thread stacks across 13 stalls. Three included
+surface readback. Counts can overlap.
+
+In `39685242c`, a balanced single-image blur or drop-shadow
+scope is skipped if the retained image's padded content
+rectangle lies beyond the canvas and the filter's halo. The
+bounds include the retained paint offset and transform. The
+scope falls through for nested filter inputs, unresolved image
+bitmaps, SVG filter graphs and zoomed replay. The surrounding
+scope remains balanced. The same executable replays those
+offscreen scopes with `VOX_REPLAY_OFFSCREEN_IMAGE_FILTERS=1`.
+
+The focused C test compiled and ran in the default and original
+replay modes. It covers an offscreen retained image, a shadow
+whose halo can reach the viewport, the retained paint offset,
+mask nesting and an unresolved bitmap. The first compile rejected two assertions that took the
+address of mutable array elements. The corrected compile guard exited 0 at
+6,444,892,160 B peak RSS, and both test processes and 3 GiB
+guards exited 0. Their sampled peaks were 32,768 B and 245,760 B.
+
+### Preceding published browser
+
+The unprofiled wheel trials reused single-unit C `-prod` receipt
+`20261127-182222-e1e98b7e`, executable SHA-256
+`ba62480b12cfce36af4de4f53153dd19308edc4778146e49ea1ab18dab9ae408`
+and UUID `98E8B63C-3726-3783-8145-7C59413C36C2`. The fixed
+protocol used 720 delta-16 wheel events at nominal 60 Hz with
+reversal at 360 and a 23-second settle after the title matched.
+All runs used direct live HTTPS, new private profiles and caches,
+retained OS caches, and a 1024×768 document viewport at scale
+two with 112 CSS pixels of chrome. Both trials passed the full
+document audit and seven response hashes. Browser, driver and
+3 GiB guard exits were 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Published A | 81449 | 18:37:08 | 16.52 | 63.43 / 95.72 / 168.17 ms | 196/220 | 720 / 248 | 53.99 | 62.23 / 3.92 ms | 13.3171 s | 920,109,056 B | 7.18→7.81 |
+| Published B | 82434 | 18:37:52 | 16.00 | 66.43 / 96.17 / 143.40 ms | 199/216 | 720 / 247 | 53.26 | 57.32 / 173.14 ms | 13.4998 s | 925,237,248 B | 8.23→8.52 |
+
+The maximum scroll offsets were 12,032.5 and 12,098 CSS
+pixels. Both ended at zero. The endpoint is completed native
+frame installation after the outer view paint.
+
+The preceding browser also completed two fresh memory pairs
+against Brave `158.1.100.59`. As in the previous comparison,
+the 50 ms process-tree sampler measured the first 22-second
+document check and the final three seconds of a 12-second
+settle after that check. All four browsers passed the patch
+audit and exited 0. The driver and guard exited 0 at
+1,225,768,960 B peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 84271 | 18:39:36 | 22.22 s | 306,826,840 B | 761,024,808 B | 56 | 7.41→7.10 |
+| Brave A | 84945 | 18:40:11 | 22.01 s | 331,669,544 B | 822,747,152 B | 57 | 7.10→6.98 |
+| Brave B | 85655 | 18:40:46 | 22.01 s | 358,703,264 B | 835,068,040 B | 56 | 6.98→7.42 |
+| Vox B | 86563 | 18:41:21 | 22.21 s | 309,579,328 B | 755,568,912 B | 57 | 7.42→7.68 |
+
+Vox was below Brave in both pairs. Settled medians were
+308,203,084 B and 345,186,404 B, respectively. The observed
+peak medians were 758,296,860 B and 828,907,596 B.
+
+### Live cull diagnostic and replay ordering
+
+The interim production receipt `20261127-183614-4d63b503` had
+the first culling commit. The single-unit C `-prod` executable
+had SHA-256
+`d1a0958b02501b0c60c6b9afcc85fc5d650f88689b5948bac31c68b27141bd9d`
+and UUID `FF2B1EAA-2F4C-314B-85E9-2241BB3B4167`. Its pinned
+diagnostic pair each sent 240 wheel events after the complete
+patch audit. Both passed all seven large resource hashes.
+
+| Mode | PID | Start MSK | Inputs / completed publications | Empty scans before input / during input | Nonempty scans during input | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 92032 | 18:44:46 | 240 / 109 | 425 / 60 | 115 | 860,585,984 B | 8.00→8.43 |
+| Original replay | 93351 | 18:45:21 | 240 / 113 | 473 / 93 | 132 | 843,595,776 B | 8.47→7.68 |
+
+Browsers, diagnostics and guards exited 0. The default logged 63
+geometric culls before input and 1,572 during the trace. This
+version counted some scopes already skipped by the damage plan.
+The empty bitmap scan counts describe work actually performed.
+
+Commit `434530bfe` consults scroll damage before the geometric
+check. Layer scopes that were already skipped retain their
+original replay order and pending underlay behavior. The later
+cull counters count scopes selected for repaint. The focused
+C test compiled again and both modes executed successfully.
+The compiler and runtime guards exited 0 at 6,478,544,896 B,
+32,768 B and 245,760 B peak observed RSS.
+
+### Published culling with the damage check
+
+Receipt `20261127-184446-d4193800` sealed the updated source
+at `434530bfe` and published the single-unit C `-prod`
+executable SHA-256
+`7c118122894b92830dd6e0bb891e9269b159541146cb5cdd6fc5df151e9f8fc5`
+and UUID `69C6C641-AB39-3C1E-8699-68B45FAD03C1`.
+AVIF and adblock worker SHA-256 hashes were
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`
+and `398a78e9436fbb204d3e7e838153ec3f483cf26f4cda5985f19105849a0d5b39`.
+The build guard exited 0 at 7,672,184,832 B peak RSS.
+The headless native wheel, ordinary wheel listener and
+JavaScript smoke checks passed with guard exit 0 at 80,445,440 B.
+
+The live wheel trials reused the preceding viewport and input
+protocol. The two modes shared the executable, libraries and
+runtime assets. The diagnostic pair used 240 inputs with
+`VOX_OFFSCREEN_IMAGE_FILTER_DIAGNOSTICS`,
+`VOX_SPATIAL_FILTER_INK_DIAGNOSTICS` and
+`VOX_CSS_FILTER_STAGE_TIMES` enabled.
+
+Both diagnostic launches passed the full content and response
+hash checks. Browser, driver and guard exits were 0.
+
+| Mode | PID | Start MSK | Inputs / completed publications | Culls before input / during input | Empty scans before input / during input | Nonempty scans during input | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Default | 98737 | 18:50:50 | 240 / 151 | 61 / 30 | 498 / 65 | 182 | 851,181,568 B | 4.86→4.52 |
+| Original replay | 99088 | 18:51:25 | 240 / 144 | 0 / 0 | 516 / 99 | 177 | 864,845,824 B | 4.52→3.94 |
+
+The 30 culls during input removed filter scopes that the damage
+plan selected for replay. Total empty scan counts also varied
+with the number of frames drawn. The remaining nonempty filters
+took medians of 4,751.75 µs in the default trace and 4,961.17 µs
+in the control, including input, Core Image and final draw.
+
+The same-build unprofiled cohort alternated culling and original
+replay for the four 720-input launches. Each browser, driver
+and guard exited 0. All four passed the live content and
+resource hash checks. The trial command was
+
+```sh
+VOX_TEST_WINDOW=1 sh tools/run_v_tool.sh run_memory_bounded \
+  --limit-gib 3 --lock "$job/$mode.lock" --report "$job/$mode-guard.json" -- \
+  python3 tools/measure_precise_scroll.py \
+    --binary Build/v/Vox.app/Contents/MacOS/Vox \
+    --url https://www.dota2.com/patches/7.42a --require-title 'Dota Patch Notes - 7.42a' \
+    --width 1024 --height 768 --chrome-height 112 --script-policy automatic \
+    --settle-seconds 23 --delta 16 --input-hz 60 --target-hz 60 --inputs 720 \
+    --reverse-every 360 --network-policy 'direct live HTTPS; cold private profile and HTTP cache' \
+    --env VOX_NATIVE_OBSERVATION_DELAY_MS=22000 \
+    --env "VOX_CAPTURE_AUDIT_PATH=$job/$mode-audit.json" \
+    --env "VOX_CAPTURE_AUDIT_CONFIG=$job/audit-config.json" --output "$job/$mode"
+```
+
+The original replay set `VOX_REPLAY_OFFSCREEN_IMAGE_FILTERS=1`
+in the environment. The host and browser probes recorded
+actual input timestamps and source asset identities.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| default-a | 99413 | 18:51:59 | 20.53 | 44.99 / 85.94 / 146.44 ms | 247/269 | 720 / 273 | 54.88 | 52.50 / 6.47 ms | 13.1017 s | 898,990,080 B | 3.94→4.55 | 0 |
+| control-a | 721 | 18:52:43 | 18.21 | 56.26 / 87.50 / 149.26 ms | 226/245 | 720 / 252 | 53.45 | 52.77 / 8.66 ms | 13.4519 s | 889,159,680 B | 4.82→5.86 | 0 |
+| control-b | 2959 | 18:53:27 | 19.41 | 54.93 / 81.33 / 137.73 ms | 229/252 | 720 / 257 | 55.37 | 47.21 / 4.71 ms | 12.9853 s | 929,153,024 B | 5.95→6.26 | 0 |
+| default-b | 5014 | 18:54:10 | 18.24 | 57.21 / 86.88 / 128.20 ms | 218/242 | 720 / 248 | 54.19 | 48.46 / 0.19 ms | 13.2685 s | 873,644,032 B | 6.26→7.76 | 0 |
+
+Maximum scroll offsets were 12,086, 12,066, 12,033.5 and
+12,098 CSS pixels in launch order. All returned to zero.
+The first pair favored culling and the second favored
+original replay. Host load increased across the trials.
+The default's p95 intervals were about 86 ms, and 465 of
+511 intervals missed the 60 Hz budget. The comparison
+leaves a consistent cadence improvement unestablished.
+
+The pinned production browser matched the overflow-hidden box
+shadow, same-size SVG source replacement, inherited SVG paint
+server style and SVG ID collision references pixel for pixel.
+The screenshot comparison and guard exited 0 at
+156,712,960 B peak RSS.
+
+A separate 800×600 fixture exercised two offscreen culls plus
+a visible rounded thumbnail and an image near the viewport edge.
+Both modes produced identical PNGs with SHA-256
+`4d5a990217f4734d29fcd98c0a35ea50a55b29e01c3851259a086e1b10118ed1`.
+The existing pixel tool failed to load its GC dylib after both
+captures completed. A fresh `-gc none` compile of the canonical
+pixel tool compared the same captures at zero tolerance and
+reported zero differing pixels. That guard exited 0 at
+280,117,248 B peak RSS.
+
+### Memory against Brave
+
+The final build repeated the fresh-launch process-tree
+footprint comparison. Brave kept the same version, executable,
+framework and helper hashes as the preceding comparison.
+The first cohort's second Brave launch remained interactive
+at the 22-second cutoff, with 133 patch images present. The
+driver terminated it after the audit failure and finished the
+remaining Vox trial. The first complete pair favored Vox.
+The driver and 3 GiB guard exited 1 at 1,211,777,024 B
+observed peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 8215 | 18:55:25 | 22.21 s | 306,728,512 B | 749,784,736 B | 54 | 8.03→8.24 | 0 |
+| Brave A | 9356 | 18:56:00 | 22.01 s | 336,322,288 B | 824,975,136 B | 53 | 8.24→7.62 | 0 |
+| Brave B | 10920 | 18:56:34 | failed | — | — | — | 7.62→6.99 | -9 |
+| Vox B | 11739 | 18:56:57 | 22.17 s | 304,631,360 B | 760,713,512 B | 54 | 6.99→6.71 | 0 |
+
+The full repeat kept the same inputs, sampling windows and
+build. All four launches passed their complete audits. The
+driver and guard exited 0 at 1,319,272,448 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Observed peak footprint | Settled samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 13001 | 18:57:34 | 22.18 s | 306,744,872 B | 752,685,280 B | 54 | 6.71→6.08 | 0 |
+| Brave A | 13857 | 18:58:09 | 22.01 s | 357,932,952 B | 789,290,880 B | 54 | 6.08→6.48 | 0 |
+| Brave B | 14796 | 18:58:44 | 22.02 s | 306,683,608 B | 843,652,872 B | 55 | 6.48→6.41 | 0 |
+| Vox B | 15867 | 18:59:19 | 22.22 s | 308,612,696 B | 758,354,216 B | 54 | 6.41→6.95 | 0 |
+
+Vox's settled median was 307,678,784 B and Brave's was
+332,308,280 B, a difference of 7.4%. Pair B's settled Vox
+footprint was 1,929,088 B higher. Vox's observed peaks
+were lower in both pairs with a median of 755,519,748 B
+against 816,471,876 B. The highest observed Vox peak in the
+cohort was 758,354,216 B. The sampled launch comparison
+leaves the cause of the earlier large peaks unresolved.
+
+### First complete cold-load audit
+
+A separate same-build comparison used fresh profiles and caches.
+The native observation timer requested a document audit every
+250 ms from launch. The endpoint required the full patch text,
+133 loaded images, loaded fonts and the same seven large response
+hashes. Its driver and guard exited 0 at
+676,397,056 B observed peak RSS.
+
+| Launch | PID | Start MSK | First complete audit | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default A | 17138 | 18:59:56 | 7.73 s | 6.95→7.59 | 0 |
+| Original replay A | 17397 | 19:00:04 | 13.46 s | 7.59→8.04 | 0 |
+| Original replay B | 17882 | 19:00:17 | 19.22 s | 8.04→8.11 | 0 |
+| Default B | 18588 | 19:00:37 | 7.69 s | 8.11→8.10 | 0 |
+
+Both culling launches reached the first complete audit sooner
+in this small live cohort. Response scheduling and host
+activity varied across the cold launches. These observations
+leave the amount of time saved by culling during load unresolved.
