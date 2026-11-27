@@ -27,7 +27,9 @@ fn declaration_may_set_content_without_parsing(declaration &CSSStyleProperties) 
 		}
 		return false
 	}
-	if declaration.typed_properties_cache_ != none { return declaration.typed_may_set_content_ }
+	if declaration.typed_properties_cache_ != unsafe { nil } {
+		return declaration.typed_properties_cache_.may_set_content
+	}
 	for property in declaration.properties {
 		if declaration_name_may_set_content(property.name) { return true }
 	}

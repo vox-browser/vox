@@ -14170,8 +14170,7 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 // may map logical longhands. The complete cascade still computes both properties.
 // HTML presentational hints use physical longhands; other namespaces stay conservative.
 fn declaration_may_have_logical_aliases(declaration &CSSStyleProperties) bool {
-	_ = declaration_style_properties(declaration)
-	return declaration.typed_may_have_logical_aliases_
+	return typed_declaration_properties(declaration).may_have_logical_aliases
 }
 
 fn matching_rules_may_have_logical_aliases(rules []ScopedMatchingRule) bool {

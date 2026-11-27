@@ -166,18 +166,9 @@ pub mut:
 	readonly                bool
 	updating                bool
 	owner_node              ?dom.AbstractElement
-	typed_properties_cache_ ?[]StyleProperty
-	// Bit 0 is present for normal declarations and bit 1 for !important ones.
-	// It is populated together with typed_properties_cache_.
-	typed_importance_mask_ u8
 mut:
 	deferred_declarations_ ?&DeferredStyleDeclaration
-	// Valid only with typed_properties_cache_; rebuilt after declaration changes.
-	typed_may_have_logical_aliases_ bool
-	// Ordered subset for the preliminary writing-mode/direction cascade. Valid
-	// only with typed_properties_cache_, and rebuilt from that same declaration.
-	typed_flow_context_properties_ []StyleProperty
-	typed_may_set_content_ bool
+	typed_properties_cache_ &TypedDeclarationProperties = unsafe { nil }
 }
 
 pub fn CSSStyleProperties.create() &CSSStyleProperties {

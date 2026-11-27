@@ -87,8 +87,7 @@ fn (properties &CSSStyleProperties) ensure_declarations_parsed() {
 	} else {
 		parser.write_style_declaration(deferred.declarations, []&dom.StyleValue{}, mut target)
 	}
-	target.typed_properties_cache_ = none
-	target.typed_importance_mask_ = 0
+	target.clear_typed_properties_cache()
 	target.set_rule_base_url(deferred.base_url)
 	if deferred.resource_owner_was_set {
 		target.set_rule_resource_owner(deferred.resource_owner)
