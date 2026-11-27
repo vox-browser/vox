@@ -525,6 +525,7 @@ pub fn (mut runtime Runtime) close() {
 	}
 	for owned in runtime.owned_closures_ { platform.release_closure(owned) }
 	for provider in runtime.canvas_element_providers_ {
+		release_element_key_index(provider.index_owner)
 		platform.release_closure(voidptr(provider.snapshot))
 		platform.release_closure(voidptr(provider.lookup))
 		platform.release_closure(voidptr(provider.identity))
