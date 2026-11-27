@@ -11745,3 +11745,208 @@ the seven resource hashes and exited 0.
 The runner and guard exited 0 at 741,851,136 B peak guard RSS.
 The two pairs varied in opposite directions. A repeat-visit
 readiness improvement remains unconfirmed.
+
+## Submitting rectangular shadow coverage with paint
+
+Receipt `20261127-124324-ec69bbbf` was the latest completed
+single-unit C `-prod` build at the start of these checks. Its
+executable SHA-256 was
+`3a9793f9d0c696e10185f60e34595a9f8006724ff0a23ec35a39e3ac12407aeb`,
+with Mach-O UUID `C7B547CE-28A3-3E76-A192-86735EED4D98`.
+A 240-event diagnostic under that executable passed the full
+patch audit and all seven resource hashes. During input, it
+logged 232 successful whole-surface blurred shadow draws and
+88 successful cropped blurred shadow draws. The stack probe
+recorded 701 samples across 65 callbacks with samples, with no
+drops or snapshot failures. Shadow replay appeared across 63
+callbacks. Metal command waits appeared across 48, and texture
+readbacks across 56. PID 67048 started at 12:57:41 MSK. Browser,
+driver and guard exited 0 at 900,399,104 B peak guard RSS, with
+one-minute host load 6.82→7.02.
+
+In `05f75788d`, the rectangular shadow's Metal coverage encoder
+appends to the frame command buffer used for painting. The
+coverage texture and its input stay alive until command completion.
+The existing readback waits for the coverage and paint passes and
+checks their shared status. Whole and cropped draws keep their
+original coverage calculation. The separate queue is created
+when the old path is selected or a prepass encoder is unavailable.
+`VOX_GG_WAIT_FOR_RECT_BLUR=1` selects the synchronous control.
+
+The focused V preallocation suite passed with the joined path,
+the synchronous control, and private Metal targets. It compared
+the two modes byte for byte on a group containing both fast and
+narrow blur geometry, maintained the established Brave card
+reference tolerance, and checked coverage, clipped output, and
+fallback eligibility. The compile guard exited 0 at 793,821,184 B
+peak RSS. The initial compile stopped at a missing sparse-font
+module. All three runtime guards exited 0, at peaks of
+111,509,504 B, 112,885,760 B, and 111,984,640 B. The optimized and
+sanitized native Metal transfer suites also passed with their
+failure and shader checks. Their enclosing guard exited 0 at
+458,883,072 B peak RSS.
+
+### Fresh-launch memory on the preceding bundle
+
+The first four launches used direct live HTTPS, empty private
+profiles and HTTP caches, retained OS caches, and a visible
+1024×768 document viewport at backing scale two. The audit
+verified the patch URL and title, loaded fonts, 133 complete
+images and the normalized 15,620-byte patch text. Vox ran
+JavaScriptCore and matched seven known large-response hashes.
+Brave reported Chromium `158.0.8127.92`.
+
+The process tree was sampled every 50 ms from launch. The
+settled statistic uses the last three of twelve seconds after
+the audit. The simultaneous peak is the highest polling sample.
+The 3 GiB guard independently sampled total process-tree RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Vox A | 67896 | 12:58:20 | 22.23 s | 357,879,480 B | 826,625,840 B | 55 | 6.94→7.37 |
+| Brave A | 68554 | 12:58:55 | 22.01 s | 325,181,360 B | 857,087,848 B | 55 | 7.37→7.80 |
+| Brave B | 69147 | 12:59:29 | 22.00 s | 351,969,056 B | 891,821,856 B | 55 | 7.80→8.75 |
+| Vox B | 70057 | 13:00:04 | 22.17 s | 379,915,984 B | 819,629,800 B | 54 | 8.75→7.00 |
+
+The browsers, driver and guard exited 0 at 1,070,235,648 B peak
+guard RSS. Vox's 368,897,732 B settled median was 30,322,524 B
+above Brave's 338,575,208 B.
+
+### Idle leaf render targets
+
+Four more launches on the same pinned executable compared
+normal reuse with `VOX_GG_FRESH_LEAF_SURFACES=1`, which creates
+fresh targets throughout the launch. Content, responses and
+the memory endpoint matched the preceding comparison.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Pooled A | 81259 | 13:07:01 | 22.26 s | 370,396,880 B | 822,923,056 B | 55 | 9.14→8.28 |
+| Fresh A | 82271 | 13:07:36 | 22.24 s | 351,653,536 B | 828,887,432 B | 55 | 8.28→7.97 |
+| Fresh B | 82986 | 13:08:11 | 22.19 s | 361,910,016 B | 813,764,352 B | 55 | 7.97→8.25 |
+| Pooled B | 83903 | 13:08:45 | 22.31 s | 358,895,216 B | 834,179,272 B | 55 | 8.25→8.48 |
+
+The browser, driver and guard exits were 0 with 821,100,544 B
+peak guard RSS. Fresh targets reduced settled footprint by
+18,743,344 B in pair A and increased it by 3,014,800 B in pair B.
+
+A diagnostic on PID 85864 checked the pool records against
+the sealed C layouts, Mach-O UUID and mapped data address.
+At 29 seconds the pool held four color targets with dimensions
+216×14, 196×14, 144×14 and 34×32. Their unpadded color rows
+totaled 35,488 B. All four were single-sampled and one owned
+additional multisample attachments. The pool reused targets
+724 times and created 90. The size counts color rows and
+excludes driver padding and other attachments. The browser,
+driver and guard exited 0 at 722,501,632 B peak guard RSS.
+
+### Published shadow prepass
+
+Single-unit C `-prod` receipt `20261127-130316-0870fce1` sealed
+`05f75788d` and published executable SHA-256
+`5d1371c8402a5e1e040fd330bc3c92c11298747c03dcdd0cc9e74ff91d841426`,
+with Mach-O UUID `7B1F8EED-23DB-3851-B896-9B7E3D439D9B`.
+The compile and startup smoke guards exited 0 at
+7,600,504,832 B and 36,356,096 B peak RSS. The pinned native
+library SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The Vox worker and Brave executable, framework, helpers, and
+runtime files matched their established hashes.
+
+Focused V tests also passed under Metal API validation at
+99,942,400 B peak guard RSS. A separate sanitized native check
+shut down with an encoded prepass and no render pass. The buffer
+completed and returned its frame slot in both retained and
+unretained command-reference modes. The check exited 0 with
+276,905,984 B peak guard RSS.
+
+Two separate 240-event diagnostic launches audited the complete
+document and the seven large responses. The default encoded 817
+joined passes before input and 347 during input. The synchronous
+control encoded 667 and 325 separate passes. The joined trace
+logged 881,505,632 B of four-byte texture area across the input
+window, and the control logged 865,970,416 B. These are cumulative
+coverage dimensions. Both browsers, drivers and guards exited 0.
+
+| Diagnostic | PID | Start MSK | Slow-frame stacks | Frame records | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Joined | 89414 | 13:12:45 | 791 | 53 | 947,224,576 B | 11.47→12.04 |
+| Separate | 90780 | 13:13:25 | 795 | 48 | 901,971,968 B | 11.64→13.11 |
+
+### Same-binary native wheel comparison
+
+Four unprofiled launches ran `tools/measure_precise_scroll.py`
+in order separate, joined, joined, separate. The native
+command used the live patch URL, automatic scripting, a
+1024×768 viewport at scale two, 112 pixels of chrome,
+`--require-title 'Dota Patch Notes - 7.42a' --settle-seconds 23`,
+and `--inputs 720 --input-hz 60 --target-hz 60 --delta 16
+--reverse-every 360`. It used `VOX_TEST_WINDOW=1`,
+direct HTTPS, fresh private profiles and HTTP caches, retained
+OS caches and a 22-second native audit. The complete audits
+and all seven resource hashes matched. The browsers, drivers
+and guards exited 0.
+
+| Launch | PID | Start MSK | Scroll publications/s | Median / p95 / max | Over 16.67 ms | Inputs / completed publications | Input Hz | Leading / trailing gap | Input window | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate A | 92128 | 13:14:06 | 10.50 | 98.39 / 175.62 / 226.75 ms | 138/151 | 720 / 170 | 49.98 | 111.06 / 191.43 ms | 14.3862 s | 988,528,640 B | 12.86→11.23 |
+| Joined A | 94091 | 13:14:54 | 11.86 | 84.03 / 139.33 / 202.15 ms | 159/173 | 720 / 187 | 49.29 | 84.24 / 234.67 ms | 14.5882 s | 1,008,484,352 B | 11.23→9.71 |
+| Joined B | 95426 | 13:15:43 | 13.91 | 74.34 / 109.20 / 196.32 ms | 176/193 | 720 / 218 | 51.84 | 82.72 / 175.36 ms | 13.8707 s | 1,011,728,384 B | 9.73→9.42 |
+| Separate B | 96805 | 13:16:32 | 12.71 | 83.81 / 118.62 / 221.08 ms | 169/183 | 720 / 205 | 49.96 | 91.18 / 177.39 ms | 14.3929 s | 1,010,696,192 B | 9.15→9.27 |
+
+The four trials reached 11,994, 12,030, 12,032.5 and 12,066
+CSS pixels and returned to 0.5, 0, 0 and 0. The endpoint is
+completed native layer installation after the outer paint.
+Joined throughput rose in both pairs by about 13% and 9%.
+Load fell substantially across pair A. Pair B had slightly
+higher host load on the joined run. The joined mode still
+missed 16.67 ms on over 91% of intervals, so the smooth
+scrolling target remains open.
+
+### Fresh-launch memory with the shadow change
+
+Six fresh windows used the same memory and audit protocol.
+The four Vox launches used the same production executable in
+the default and separate-submit modes. The two Brave launches
+used the pinned signed application. Both app builds kept a
+private empty profile and HTTP cache in each trial.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Joined A | 98365 | 13:17:20 | 22.26 s | 352,112,264 B | 811,552,824 B | 54 | 9.09→8.80 |
+| Brave A | 99533 | 13:17:55 | 22.01 s | 325,459,912 B | 824,877,000 B | 55 | 8.89→8.36 |
+| Separate A | 868 | 13:18:30 | 22.24 s | 352,161,440 B | 816,091,360 B | 55 | 8.36→9.37 |
+| Separate B | 1918 | 13:19:05 | 22.23 s | 356,290,256 B | 820,629,296 B | 55 | 9.37→9.56 |
+| Brave B | 3077 | 13:19:39 | 22.01 s | 347,480,344 B | 839,229,600 B | 55 | 9.56→9.05 |
+| Joined B | 4147 | 13:20:14 | 22.39 s | 363,056,896 B | 817,533,320 B | 54 | 9.05→9.05 |
+
+The browsers, driver and guard exited 0 at 941,309,952 B peak
+guard RSS. The settled median was 357,584,580 B for joined
+submissions and 354,225,848 B for separate submissions. The
+joined mode's sampled peak was 4,538,536 B lower in pair A and
+3,095,976 B lower in pair B. Its settled median was
+21,114,452 B above Brave's 336,470,128 B. The lower settled
+RAM requirement remains open.
+
+### Pixel and readiness checks
+
+The waited and joined native captures matched for all six
+1024×768 shadow fixtures, including the rectangular card,
+device-pixel shadows, and overlapping shadow boxes. The
+capture driver and guard exited 0 at 150,765,568 B peak RSS.
+The focused Brave card test retained its original tolerance.
+
+Four fresh windows observed the first complete patch audit
+at a 250 ms observation cadence. All matched the seven large
+resource bodies and exited 0.
+
+| Launch | PID | Start MSK | First complete audit | One-minute load |
+| --- | ---: | ---: | ---: | ---: |
+| Separate A | 6377 | 13:21:26 | 14.27 s | 9.42→9.25 |
+| Joined A | 6665 | 13:21:40 | 13.40 s | 9.25→9.66 |
+| Joined B | 6986 | 13:21:54 | 9.60 s | 9.66→9.31 |
+| Separate B | 7157 | 13:22:04 | 9.46 s | 9.31→10.65 |
+
+The readiness driver and guard exited 0 at 743,129,088 B
+peak guard RSS. Load time moved in opposite directions across
+the pairs.
