@@ -10283,3 +10283,188 @@ every 250 ms with the same content and response-body checks.
 | ready-final-b | 4186 | 08:09:37 | 6.43 s | 880,529,128 B | 4.77→4.79 | 0 |
 
 The readiness driver and guard exited 0 at 802,537,472 B peak RSS.
+
+## Custom element names and wrapper index storage
+
+A separate live diagnostic sampled the main-thread V preallocation
+blocks at 30 seconds on the restored `39dc207d8` executable above.
+The probe checked the Mach-O UUID, the allocator symbol range and the
+sealed 80-byte block ABI. It recorded block creation and retirement
+by pointer and sampled resident pages with `mincore`. Of 94,623
+created blocks, 94,366 had been retired and 257 remained. The probe
+recorded zero dropped records, invalid blocks and residency errors.
+
+| Scope | Used cursor bytes | Reserved bytes | Resident bytes | Resident full pages beyond cursor |
+| --- | ---: | ---: | ---: | ---: |
+| Main document | 172,042,548 | 174,195,914 | 169,836,544 | 786,432 |
+| Main-thread base | 43,869,687 | 67,108,864 | 43,122,688 | 0 |
+
+A 4,947,968 B resident document block opened during rune-array name
+validation from a compact script binding. A 10,108,928 B resident
+base block opened while growing a wrapper reverse index. An opening
+stack identifies the request that crossed the capacity boundary.
+Later allocations can fill the same block. The diagnostic measured
+398,577,288 B settled process-tree footprint and 873,221,912 B
+sampled peak. PID 8039 started at 08:13:25 MSK and passed the complete
+live audit at 22.31 s. One-minute load was 5.64→5.19 on the 18-CPU
+host. The browser, mapping command, driver and guard exited 0.
+Peak guard RSS was 1,153,056,768 B.
+
+Commit `db59e0ca2` checks printable ASCII custom element names
+byte by byte and uses the rune path for non-ASCII input. The focused
+C preallocation test passed in both modes, including Unicode,
+reserved name and allocation-bound assertions. The compile and
+both runtime guards exited 0. Compile peak RSS was 1,141,964,800 B.
+In a separate C preallocation fixture, 4,096 validations covering
+`div`, `button`, `span` and `x-item` added 0 B of used arena
+storage on each of two byte-path runs and 229,376 B on each of two
+rune-path runs. The fixture compile and all four runtime guards
+exited 0.
+
+Commit `91686d9bf` gives each native canvas, WebGL, wheel, image
+and media wrapper reverse index storage that retires on rebuild and
+runtime close. Returned key arrays and strings follow the caller's
+allocation scope. The focused merge and identity suites passed in
+default, process-storage control and protected-retirement modes.
+These checks cover alias order, stale bindings, index removal and
+key lifetime after index rebuild and runtime close. The two C
+preallocation compile guards peaked at 4,904,828,928 B and
+4,065,673,216 B RSS. Both compile guards and all six 3 GiB runtime
+guards exited 0.
+
+### Production bundle and live path checks
+
+The single-unit C `-prod` receipt `20261127-082114-34d950a7`
+published `91686d9bf`. The sealed inputs include both changes
+and the intervening data URL storage change. Executable SHA-256
+was `e0364c604cfd020550edd7d8f76246d3618fe54fd845c103b6680705eae2f1ba`,
+Mach-O UUID was `8949EBBC-0DD0-3D85-8A11-D85CAA2AAE17`, and
+`libVoxAVIF.dylib` SHA-256 was
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+The production compile and headless smoke guards exited 0 at
+7,665,582,080 B and 53,346,304 B peak RSS.
+
+A separate traced run used 240 native precise wheel events,
+16 CSS-pixel steps, reversal after 120 events and the established
+23-second match-title settle protocol. PID 92198 started at
+08:40:02 MSK and passed the complete content and resource checks.
+Before the input window it recorded 1,427 ASCII name validations
+and five reverse index initializations. Each index was empty at
+its first reset. No ASCII checks ran during input. Browser, driver
+and 3 GiB guard exited 0 at 935,329,792 B peak guard RSS.
+One-minute load was 56.26→46.91 on 18 CPUs. The trace establishes
+that the changed paths run on the live page during loading.
+
+### Settled footprint against Brave
+
+Six fresh launches used the same live HTTPS URL, 1024×768 document
+viewport at 2× backing scale, fresh private profiles and HTTP caches,
+and retained OS filesystem and shader caches. The same-binary control
+enabled `VOX_RETAIN_CUSTOM_ELEMENT_NAME_RUNES=1` and
+`VOX_RETAIN_PROCESS_ELEMENT_KEY_INDEXES=1`. The current launches used
+the new defaults. Brave 158.1.100.59 reported Chromium 158.0.8127.92.
+The pinned Brave executable SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and the active framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+All launches verified the full patch text digest, 133 loaded images,
+fonts and visible browsing state. Vox also checked an initialized
+JavaScriptCore context and all seven large response-body hashes.
+Physical footprint was sampled every 50 ms from process spawn,
+including browser-owned descendants. After the audit and a further
+12 seconds, the median of the last three seconds supplied the settled
+figure. The driver and 3 GiB guard exited 0 at 1,157,169,152 B peak RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| legacy-a | 94486 | 08:40:43 | 22.38 s | 386,551,408 B | 860,393,840 B | 57 | 47.80→44.40 | 0 |
+| current-a | 97115 | 08:41:19 | 22.57 s | 383,749,840 B | 848,645,960 B | 57 | 44.40→50.16 | 0 |
+| brave-a | 98841 | 08:41:55 | 22.01 s | 373,203,008 B | 826,482,656 B | 57 | 48.46→45.43 | 0 |
+| current-b | 537 | 08:42:31 | 22.33 s | 388,796,088 B | 864,391,608 B | 57 | 44.36→37.07 | 0 |
+| legacy-b | 3633 | 08:43:07 | 22.34 s | 385,011,360 B | 866,226,568 B | 57 | 37.07→38.96 | 0 |
+| brave-b | 6259 | 08:43:46 | 22.01 s | 376,938,464 B | 834,789,248 B | 57 | 39.77→46.19 | 0 |
+
+The current Vox median was 386,272,964 B, versus 385,781,384 B
+for the same-binary control and 375,070,736 B for Brave. Vox exceeded
+Brave by 11,202,228 B in settled median and both current startup
+peaks exceeded both Brave peaks. The changes reduced the observed
+launch peak by 11,747,880 B in pair A and 1,834,960 B in pair B.
+Settled memory fell by 2,801,568 B in pair A and rose by 3,784,728 B
+in pair B. One-minute host load ranged from 37 to 50 on the 18-CPU
+host. The higher Brave footprint in this cohort accounts for much
+of the smaller gap compared with the earlier lower-contention
+measurements. The same-binary pairs leave settled RAM savings
+unestablished.
+
+### Native scrolling and first complete load
+
+The four unprofiled launches repeated the same-binary control
+and current modes on the live page. Each used 720 native precise
+wheel events, 16 CSS-pixel steps, a reversal after 360 events and
+23 seconds with the matching title. All four completed the input,
+full content audit and seven response hashes. Scroll position moved
+roughly 12,000 CSS pixels before returning within 0.5 px of the top.
+Throughput counts scroll changes in completed native layer
+installations over the full first-to-last input interval. Display
+scanout has a separate measurement boundary.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| legacy-wheel-a | 9476 | 08:44:36 | 6.26 | 154.60 / 231.80 / 336.07 ms | 103/103 | 720 / 107 | 43.70 Hz | 167.95 / 248.02 ms | 16.4524 s | 1,024,704,512 B | 48.97→50.21 | 0 / 0 / 0 |
+| current-wheel-a | 12161 | 08:45:27 | 7.49 | 135.27 / 203.77 / 328.95 ms | 114/117 | 720 / 121 | 46.01 Hz | 143.92 / 254.19 ms | 15.6255 s | 1,003,372,544 B | 48.51→46.46 | 0 / 0 / 0 |
+| current-wheel-b | 14969 | 08:46:18 | 13.80 | 74.49 / 106.62 / 230.20 ms | 182/190 | 720 / 210 | 52.22 Hz | 155.89 / 170.73 ms | 13.7696 s | 1,028,620,288 B | 46.50→38.62 | 0 / 0 / 0 |
+| legacy-wheel-b | 17127 | 08:47:02 | 12.63 | 74.07 / 168.77 / 187.07 ms | 166/180 | 720 / 202 | 50.45 Hz | 82.80 / 189.39 ms | 14.2504 s | 1,024,114,688 B | 36.32→25.71 | 0 / 0 / 0 |
+
+Both control rates varied with host contention. More than 92%
+of the measured intervals missed 16.67 ms in every launch.
+The trace exercised the changed paths during loading. These
+wheel pairs leave a causal scrolling gain unresolved.
+
+Two fresh current launches polled the complete content audit
+at 250 ms intervals. Both verified the same patch text, image,
+font, runtime and response-body checks. The driver and guard
+exited 0 at 806,977,536 B peak RSS.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ready-a | 18824 | 08:47:46 | 9.51 s | 879,661,544 B | 24.78→23.87 | 0 |
+| ready-b | 19382 | 08:47:56 | 6.82 s | 881,709,496 B | 23.87→23.00 | 0 |
+
+### Reference pixels
+
+The current and control modes passed six 800×600 upstream
+references with zero differing pixels. They covered same-size
+SVG image source replacement, inherited style changes for hidden
+paint servers, fallback for non-paint-server URLs, SVG and HTML ID
+collisions, and live selection across subtrees. All 18 generated
+PNG hashes matched across modes. Both screenshot drivers and guards
+exited 0 at 168,951,808 B and 162,906,112 B peak RSS, respectively.
+
+### Runtime retirement and resident blocks
+
+A separate fresh launch exercised ordinary application close.
+It released five wrapper reverse indexes with 1,311 B, 1,311 B,
+44,068 B, 1,311 B and 377,188 B of used arena storage. PID 27344
+started at 08:49:47 MSK, passed the full audit at 22.35 s,
+settled at 394,612,384 B and had an observed peak of
+868,585,840 B. The browser, driver and guard exited 0 at
+859,799,552 B peak guard RSS. Host load was 42.37→46.46.
+
+The published bundle also repeated the 30-second allocator
+diagnostic with a fresh launch and matching Mach-O UUID and
+allocator ABI. It recorded 91,841 creations, 91,614 retirements
+and 227 live blocks with zero rejected records, invalid headers
+or failed residency checks. Across those blocks, 226,377,728 B
+were resident. The main document held 166,903,808 B resident and
+the main-thread base held 41,418,752 B. The preceding diagnostic
+had 236,912,640 B across all blocks. These app launches used
+different builds and host loads. The same-binary memory pairs
+above provide the comparison for the two changes.
+
+PID 31232 started at 08:50:31 MSK and passed the audit at
+22.47 s. It settled at 391,925,432 B and had an observed peak
+of 865,653,224 B. The browser, mapping command, driver and
+guard exited 0 at 1,143,406,592 B peak guard RSS. One-minute
+load was 45.41→55.34. The mapping reported 106.1 MiB of dirty
+WebKit Malloc.
