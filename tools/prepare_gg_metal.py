@@ -42,7 +42,7 @@ def patch_shader_compilation(source, helper):
 def patch_host_transfers(source, helper):
     queue = '    id<MTLCommandQueue> cmd_queue;'
     image = '\n    } mtl;\n} _sg_mtl_image_t;'
-    discard = '_SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {'
+    setup = '_SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {'
     release = '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
     create = 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
     commit = '        [_sg.mtl.cmd_buffer commit];'
@@ -50,13 +50,43 @@ def patch_host_transfers(source, helper):
         (queue, queue + '\n    bool vox_host_transfers, vox_frame_failed;\n'
          '    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];'),
         (image, '\n        bool vox_host_transfer;' + image),
-        (discard, '#include ' + json.dumps(str(helper.resolve())) + '\n\n' + discard),
+        (setup, '#include ' + json.dumps(str(helper.resolve())) + '\n\n' + setup),
         (release, '    vox_gg_metal_finish_frames();\n' + release),
         (create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);'),
         (commit, '        vox_gg_metal_track_frame();\n' + commit),
     ]:
         if source.count(old) != 1:
             raise RuntimeError('Unsupported Sokol Metal host transfer: ' + old)
+        source = source.replace(old, new, 1)
+    return patch_uniform_storage(source)
+
+
+def patch_uniform_storage(source):
+    storage = '    id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];'
+    initial = 'newBufferWithLength:(NSUInteger)_sg.mtl.ub_size'
+    bind = '_SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {'
+    copy = '    uint8_t* dst = &_sg.mtl.cur_ub_base_ptr[_sg.mtl.cur_ub_offset];'
+    replacements = [
+        (storage, storage + '\n    bool vox_uniform_buffer_grew;'),
+        (initial, 'newBufferWithLength:vox_gg_metal_initial_uniform_capacity((NSUInteger)_sg.mtl.ub_size)'),
+        (bind, bind + '\n    _sg.mtl.vox_uniform_buffer_grew = false;'),
+        (copy, '    if (!vox_gg_metal_reserve_uniforms(data->size)) return;\n' + copy),
+    ]
+    for stage in ('Vertex', 'Fragment'):
+        offset = (f'[_sg.mtl.cmd_encoder set{stage}BufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset '
+                  'atIndex:(NSUInteger)ub_index];')
+        buffer = (f'[_sg.mtl.cmd_encoder set{stage}Buffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index] '
+                  'offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];')
+        name = stage.lower()
+        offset_stat = f'_sg_stats_add(metal.uniforms.num_set_{name}_buffer_offset, 1);'
+        buffer_stat = f'_sg_stats_add(metal.bindings.num_set_{name}_buffer, 1);'
+        replacements.append((offset + '\n        ' + offset_stat,
+                             'if (_sg.mtl.vox_uniform_buffer_grew) {\n            ' + buffer +
+                             '\n            ' + buffer_stat + '\n        } else {\n            ' + offset +
+                             '\n            ' + offset_stat + '\n        }'))
+    for old, new in replacements:
+        if source.count(old) != 1:
+            raise RuntimeError('Unsupported Sokol Metal uniform storage: ' + old)
         source = source.replace(old, new, 1)
     return source
 

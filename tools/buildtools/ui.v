@@ -177,17 +177,40 @@ fn patch_sokol_metal_shaders(text string, helper string) !string {
 fn patch_sokol_metal_host_transfers(text string, helper string) !string {
 	queue := '    id<MTLCommandQueue> cmd_queue;'
 	image := '\n    } mtl;\n} _sg_mtl_image_t;'
-	discard := '_SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {'
+	setup := '_SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {'
 	release := '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
 	create := 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
 	commit := '        [_sg.mtl.cmd_buffer commit];'
 	mut patched := replace_once(text, queue, queue +
 		'\n    bool vox_host_transfers, vox_frame_failed;\n    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];')!
 	patched = replace_once(patched, image, '\n        bool vox_host_transfer;' + image)!
-	patched = replace_once(patched, discard, '#include ' + json.encode(real(helper)) + '\n\n' + discard)!
+	patched = replace_once(patched, setup, '#include ' + json.encode(real(helper)) + '\n\n' + setup)!
 	patched = replace_once(patched, release, '    vox_gg_metal_finish_frames();\n' + release)!
 	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);')!
-	return replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)
+	patched = replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)!
+	return patch_sokol_metal_uniforms(patched)
+}
+
+fn patch_sokol_metal_uniforms(text string) !string {
+	storage := '    id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];'
+	initial := 'newBufferWithLength:(NSUInteger)_sg.mtl.ub_size'
+	bind := '_SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {'
+	copy_destination := '    uint8_t* dst = &_sg.mtl.cur_ub_base_ptr[_sg.mtl.cur_ub_offset];'
+	mut patched := replace_once(text, storage, storage + '\n    bool vox_uniform_buffer_grew;')!
+	patched = replace_once(patched, initial, 'newBufferWithLength:vox_gg_metal_initial_uniform_capacity((NSUInteger)_sg.mtl.ub_size)')!
+	patched = replace_once(patched, bind, bind + '\n    _sg.mtl.vox_uniform_buffer_grew = false;')!
+	patched = replace_once(patched, copy_destination, '    if (!vox_gg_metal_reserve_uniforms(data->size)) return;\n' + copy_destination)!
+	for stage in ['Vertex', 'Fragment'] {
+		offset := '[_sg.mtl.cmd_encoder set${stage}BufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];'
+		buffer := '[_sg.mtl.cmd_encoder set${stage}Buffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index] offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];'
+		name := stage.to_lower()
+		offset_stat := '_sg_stats_add(metal.uniforms.num_set_${name}_buffer_offset, 1);'
+		buffer_stat := '_sg_stats_add(metal.bindings.num_set_${name}_buffer, 1);'
+		patched = replace_once(patched, offset + '\n        ' + offset_stat,
+			'if (_sg.mtl.vox_uniform_buffer_grew) {\n            ' + buffer + '\n            ' + buffer_stat +
+			'\n        } else {\n            ' + offset + '\n            ' + offset_stat + '\n        }')!
+	}
+	return patched
 }
 
 fn patch_sokol_metal_pipelines(text string, helper string) !string {

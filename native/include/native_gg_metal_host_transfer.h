@@ -1,4 +1,46 @@
 // Included in Sokol's Metal backend before image creation and frame submission.
+static NSUInteger vox_gg_metal_initial_uniform_capacity(NSUInteger limit) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    const NSUInteger initial = 256u * 1024u;
+    if (limit > initial && _sg.mtl.device.hasUnifiedMemory
+        && !getenv("VOX_GG_EAGER_UNIFORMS")) return initial;
+#endif
+    return limit;
+}
+
+static bool vox_gg_metal_reserve_uniforms(size_t bytes) {
+    const NSUInteger offset = (NSUInteger)_sg.mtl.cur_ub_offset;
+    const NSUInteger limit = (NSUInteger)_sg.mtl.ub_size;
+    if (offset > limit || bytes > limit - offset) return false;
+    const NSUInteger required = offset + bytes;
+    const unsigned slot = _sg.mtl.cur_frame_rotate_index;
+    id<MTLBuffer> previous = _sg.mtl.uniform_buffers[slot];
+    if (previous && required <= previous.length) return true;
+    NSUInteger capacity = previous.length * 2;
+    if (capacity > limit) capacity = limit;
+    if (capacity < required) capacity = required;
+    id<MTLBuffer> buffer = [_sg.mtl.device newBufferWithLength:capacity
+        options:MTLResourceCPUCacheModeWriteCombined | MTLResourceStorageModeShared];
+    if (!buffer) {
+        _SG_ERROR(METAL_CREATE_BUFFER_FAILED);
+        return false;
+    }
+    if (previous) {
+        // Offsets are frame-relative. Earlier draws and still active uniform
+        // bindings reference the old buffer until they are explicitly updated.
+        id<MTLBuffer> retained = previous;
+        [_sg.mtl.cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+            (void)completed;
+            (void)retained;
+        }];
+        _SG_OBJC_RELEASE(previous);
+    }
+    _sg.mtl.uniform_buffers[slot] = buffer;
+    _sg.mtl.cur_ub_base_ptr = (uint8_t*)buffer.contents;
+    _sg.mtl.vox_uniform_buffer_grew = true;
+    return true;
+}
+
 static id<MTLTexture> vox_gg_metal_make_texture(MTLTextureDescriptor *descriptor,
     _sg_image_t *image, const char *label) {
 #if TARGET_OS_OSX && defined(__arm64__)

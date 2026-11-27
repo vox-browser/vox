@@ -135,6 +135,42 @@ static void render(sg_attachments attachments, sg_pipeline pipeline, int frame) 
     sg_end_pass();
 }
 
+static void exercise_uniform_growth(id<MTLDevice> device, sg_attachments attachments,
+    sg_pipeline pipeline, sg_image image, int width, int height, int pitch) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (device.hasUnifiedMemory && !getenv("VOX_GG_EAGER_UNIFORMS")) {
+        const unsigned slot = _sg.mtl.cur_frame_rotate_index;
+        const NSUInteger initial = _sg.mtl.uniform_buffers[slot].length;
+        assert(initial == 256 * 1024);
+        const float red[] = {1, 0, 0, 1}, blue[] = {0, 0, 1, 1};
+        const int half = width / 2;
+        sg_begin_pass(&(sg_pass){.attachments = attachments});
+        sg_apply_pipeline(pipeline);
+        sg_apply_bindings(&(sg_bindings){0});
+        sg_apply_scissor_rect(0, 0, half, height, true);
+        sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = red, .size = sizeof(red)});
+        sg_draw(0, 3, 1);
+        for (NSUInteger i = 0; i <= initial / _SG_MTL_UB_ALIGN; ++i) {
+            sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = blue, .size = sizeof(blue)});
+            if (_sg.mtl.uniform_buffers[slot].length > initial) break;
+        }
+        assert(_sg.mtl.uniform_buffers[slot].length > initial);
+        sg_apply_scissor_rect(half, 0, width - half, height, true);
+        sg_draw(0, 3, 1);
+        sg_end_pass();
+        uint8_t pixels[pitch * height];
+        setenv("VOX_GG_SEPARATE_READBACK", "1", 1);
+        assert(sg_v_read_image(image, 0, 0, width, height, pixels, pitch));
+        unsetenv("VOX_GG_SEPARATE_READBACK");
+        const uint8_t red_bgra[] = {0, 0, 255, 255}, blue_bgra[] = {255, 0, 0, 255};
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x)
+            assert(memcmp(pixels + y * pitch + x * 4, x < half ? red_bgra : blue_bgra, 4) == 0);
+        sg_commit();
+        puts("Uniform storage grows through a pass and preserves both drawn colors");
+    }
+#endif
+}
+
 static void exercise(id<MTLDevice> device, bool retained) {
     sg_setup(&(sg_desc){
         .mtl_use_command_buffer_with_retained_references = retained,
@@ -260,7 +296,9 @@ static void exercise(id<MTLDevice> device, bool retained) {
     expected_commands = _sg.mtl.cmd_buffer;
     assert(sg_v_read_image(image, 0, 0, width, height, expected, pitch));
     expected_commands = nil;
-    sg_commit(); sg_shutdown();
+    sg_commit();
+    exercise_uniform_growth(device, attachments, pipeline, image, width, height, pitch);
+    sg_shutdown();
 }
 
 static void exercise_large_transfer(id<MTLDevice> device, int padding) {
