@@ -10468,3 +10468,121 @@ of 865,653,224 B. The browser, mapping command, driver and
 guard exited 0 at 1,143,406,592 B peak guard RSS. One-minute
 load was 45.41→55.34. The mapping reported 106.1 MiB of dirty
 WebKit Malloc.
+
+## Reusing unchanged backdrop pixels in the leaf cache
+
+A read-only probe sampled the active leaf cache on the main queue at
+25 and 32 seconds. It matched the loaded `91686d9bf` Mach-O UUID
+and checked the writable symbol addresses and sealed 24-byte entry
+layout. The first launch observed 78 entries holding 7,074,004 B
+of keys and 7,042,192 B of pixels at both snapshots. Their sum
+matched the cache byte counter. The seven large response hashes and
+complete 1024×768, 2× patch audit matched the earlier measurements.
+
+The probe estimated lossless LZ4 sizes with each key and result
+compressed independently. It left parts below 4,096 B or with less
+than one-eighth savings raw. This reduced the estimated payload
+from 14,116,196 B to 5,448,655 B. Commit `4ef6c44f4` exercised
+this format in the actual cache. The focused C preallocation leaf
+suite passed in both modes at 32,079,872 B and 3,588,096 B peak
+guard RSS. The successful compile peaked at 749,731,840 B.
+An earlier compile lacked the staged font runtime and exited 1.
+
+A separate fixture replayed the observed entries into an isolated
+cache using the canonical storage functions. Each snapshot ran
+raw, candidate, candidate, raw. It checked every key and output
+byte before the timing loop, then timed 16 scans of every entry
+using thread CPU time. Every lookup succeeded. This comparison
+measures storage operations, with page loading and native frame
+publication outside the timing window.
+
+| Cache format | Entries | Raw / stored payload | Store CPU time | Lookups | Lookup CPU time | Paired raw store / lookup CPU time |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| LZ4 keys and results | 78 | 14,116,196 / 5,448,655 B | 26.20–29.52 ms | 1,248 | 153.36–178.39 ms | 1.35–1.56 / 8.31–8.59 ms |
+| Uniform 64-byte blocks | 78 | 14,116,196 / 13,838,522 B | 2.62–2.77 ms | 1,248 | 8.69–8.75 ms | 1.40–1.49 / 8.54–8.71 ms |
+| Repeated 32-byte blocks | 78 | 14,116,196 / 12,802,263 B | 3.72–3.93 ms | 1,248 | 12.38–13.15 ms | 1.28–1.45 / 7.49–7.68 ms |
+| Changed 64-byte blocks against backdrop | 79 | 14,334,002 / 10,583,153 B | 0.75–0.88 ms | 1,264 | 5.22–5.28 ms | 0.68–0.99 / 4.37–4.51 ms |
+
+The LZ4 CPU cost was substantially higher. The two repeated-block
+experiments saved less storage. Commit `575561c2e` keeps exact
+keys and stores only the changed blocks of an eligible result.
+An unchanged block is reconstructed from the matching backdrop
+in that key. A partial last block is stored verbatim. Results
+under 4,096 B, without a backdrop, or with insufficient savings
+stay raw. Cache eligibility and eviction still use the original
+32 MiB logical byte budget. `VOX_RETAIN_RAW_LEAF_RASTER_CACHE=1`
+selects raw storage in the same executable.
+
+The final fixture saved 3,750,849 B of retained payload. It uses
+a shared 512 KiB work area whose pages are touched as needed.
+The figure measures stored allocation sizes. Whole-process
+footprint also includes cache metadata and allocator behavior.
+The focused leaf suite passed in final candidate and raw modes,
+including equal-hash key collisions, a partial final block, raw
+fallback, replacement, cache accounting and exact rendered pixels.
+The compile and runtime guards exited 0 at 715,685,888 B,
+28,934,144 B and 3,555,328 B peak RSS.
+
+| Diagnostic | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Peak guard RSS | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Cache inventory | 61597 | 08:57:50 | 22.50 s | 387,944,096 B | 857,919,760 B | 1,137,246,208 B | 89.77→87.30 |
+| LZ4 replay | 79479 | 09:02:51 | 22.50 s | 390,024,864 B | 859,787,104 B | 1,107,804,160 B | 77.06→77.06 |
+| Uniform blocks replay | 91938 | 09:05:42 | 22.47 s | 398,724,792 B | 875,859,808 B | 1,145,700,352 B | 65.55→57.39 |
+| Repeated blocks replay | 97544 | 09:07:18 | 22.50 s | 387,911,328 B | 859,279,800 B | 1,131,839,488 B | 48.82→38.14 |
+| Backdrop inventory | 2016 | 09:08:48 | 22.36 s | 390,680,248 B | 858,034,016 B | 1,130,463,232 B | 25.85→19.85 |
+| Changed blocks replay | 8117 | 09:11:33 | 22.33 s | 398,659,256 B | 872,075,656 B | 1,144,504,320 B | 8.47→7.10 |
+
+All six diagnostic browser, driver and 3 GiB guard exits were 0.
+The preceding bundle supplied every sampled cache payload. The
+isolated replays add allocations to that process. Their footprint
+columns document the diagnostic launches.
+
+### Fresh observations of the installed browser
+
+The installed `91686d9bf` bundle repeated the process-tree
+comparison after host load fell. The browser inputs, viewport,
+direct HTTPS route, cache policy, audit and sampling window
+match the preceding comparison. Its executable SHA-256
+was `e0364c604cfd020550edd7d8f76246d3618fe54fd845c103b6680705eae2f1ba`.
+Brave 158.1.100.59 used the same executable and framework
+hashes listed above. All four complete page audits passed.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| vox-low-a | 10259 | 09:13:03 | 22.17 s | 394,317,496 B | 867,635,016 B | 56 | 7.62→6.87 | 0 |
+| brave-low-a | 11069 | 09:13:38 | 22.01 s | 374,251,368 B | 848,715,528 B | 56 | 6.87→5.86 | 0 |
+| brave-low-b | 11821 | 09:14:13 | 22.01 s | 361,570,080 B | 856,760,048 B | 56 | 5.86→7.98 | 0 |
+| vox-low-b | 12485 | 09:14:47 | 22.18 s | 400,019,080 B | 861,130,976 B | 55 | 7.98→8.25 | 0 |
+
+The median settled footprint was 397,168,288 B for Vox
+and 367,910,724 B for Brave, a gap of 29,257,564 B.
+Both Vox launch peaks also exceeded both Brave peaks.
+The driver and 3 GiB guard exited 0 at 1,392,558,080 B peak RSS.
+
+Two fresh launches of the installed bundle repeated 720 native
+precise wheel events, delta 16, reversal at 360 and 23 seconds
+of matching-title settle. Both passed the full document and
+seven response-body audits and moved over 12,000 CSS pixels.
+Rates count completed native layer installations with a scroll
+change over the first-to-last input interval.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| baseline-wheel-a | 14390 | 09:15:59 | 21.37 | 48.37 / 70.47 / 159.23 ms | 266/286 | 720 / 319 | 53.71 Hz | 62.68 / 4.70 ms | 13.3856 s | 1,054,015,488 B | 6.58→5.73 | 0 / 0 / 0 |
+| baseline-wheel-b | 15311 | 09:16:43 | 16.73 | 61.31 / 95.43 / 150.44 ms | 201/222 | 720 / 249 | 54.20 Hz | 77.69 / 172.09 ms | 13.2659 s | 1,019,740,160 B | 6.00→6.69 | 0 / 0 / 0 |
+
+An earlier diagnostic wheel run on the same executable logged
+cache hits and stores every 256 lookups. The log before input
+reported 101 hits and 922 stores. The next sample, during input,
+reported 106 hits and 1,173 stores. The counter interval included
+some loading and settle work. PID 86667 started at 09:04:32 MSK,
+completed 240 inputs and 73 publications, and passed the content
+audit. Browser, driver and guard exited 0 at 1,004,191,744 B
+peak guard RSS. Host load was 73.03→75.89.
+
+The shared worker's last two attempts to seal the backdrop
+change failed on the production volume. Receipt
+`20261127-091200-6e50a9fe` could not write a frozen HarfBuzz
+archive and receipt `20261127-091502-e204ce0d` exhausted
+disk space while opening preprocessed C. Both exited 1.
+The installed bundle supplied the baseline and diagnostic data.
