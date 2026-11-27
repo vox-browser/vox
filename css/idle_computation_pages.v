@@ -11,7 +11,9 @@ $if prealloc {
 // Between arena entries the unused suffix can drop its physical pages.
 pub fn trim_unused_computation_pages(document &dom.Document) {
 	$if prealloc {
-		if !platform.arena_thread_is_current() || document.style_computer == unsafe { nil }
+		if !platform.arena_thread_is_current() { return }
+		if !keep_idle_css_arena_tails { compact_document_rule_selector_memo(document) }
+		if document.style_computer == unsafe { nil }
 			|| document.style_computer.css_handle == unsafe { nil } { return }
 		computer := unsafe { &StyleComputer(document.style_computer.css_handle) }
 		if computer.matching_rule_sets_ != unsafe { nil } && computer.matching_rule_sets_.depth == 0 {

@@ -86,3 +86,42 @@ fn test_document_selector_memo_separates_documents_namespaces_and_validation_pol
 	document.finalize()
 	document.release_native_storage()
 }
+
+fn test_idle_selector_index_reclaims_growth_and_preserves_selector_identity() {
+	$if !prealloc { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	mut parser := RuleSelectorParser{document: document}
+	standalone := parser.parse_memoized_rule_selector('.card', .standalone) or { panic('selector') }
+	relative := parser.parse_memoized_rule_selector('.card', .relative) or { panic('relative selector') }
+	mut memo := parser.document_rule_selector_memo()
+	for index in 0 .. 8192 {
+		memo.remember('.test-${index}', 0, standalone)
+	}
+	previous := memo.index_storage
+	used := previous.usage().used
+	bytes := memo.bytes
+	owner.finish()
+
+	trim_unused_computation_pages(document)
+	current := memo.index_storage
+	assert voidptr(previous) != voidptr(current)
+	assert previous.usage().capacity == 0
+	assert current.usage().used < used
+	assert memo.selectors.len == 8193
+	assert memo.bytes == bytes
+	assert voidptr(memoized_rule_selector(memo.selectors, '.test-8191', 0)?.data_) == voidptr(standalone.data_)
+	trim_unused_computation_pages(document)
+	assert voidptr(memo.index_storage) == voidptr(current)
+
+	mut after := document.enter_native_storage()
+	assert voidptr(parser.parse_memoized_rule_selector('.card', .standalone)?.data_) == voidptr(standalone.data_)
+	assert voidptr(parser.parse_memoized_rule_selector('.card', .relative)?.data_) == voidptr(relative.data_)
+	assert standalone.serialize() == '.card'
+	_ = parser.parse_memoized_rule_selector('.new', .standalone) or { panic('new selector') }
+	after.finish()
+	document.finalize()
+	document.release_native_storage()
+	assert current.usage().capacity == 0
+}
