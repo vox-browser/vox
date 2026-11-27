@@ -15,15 +15,12 @@ __global document_rule_selector_reuse_reported bool
 const disable_document_rule_selector_reuse = os.getenv('VOX_DISABLE_DOCUMENT_RULE_SELECTOR_REUSE') != ''
 const maximum_document_rule_selectors = 32768
 const maximum_document_rule_selector_bytes = 4194304
-const document_rule_selector_index_compaction_step = i64(512 * 1024)
 
 @[heap]
 struct DocumentRuleSelectorMemo {
 mut:
 	selectors map[string]RuleSelectorMemoEntry
 	bytes     int
-	index_storage &platform.Arena = unsafe { nil }
-	last_compacted_usage i64
 }
 
 // One selector text has a validated graph per selector mode and per browser
@@ -61,44 +58,6 @@ fn memoize_rule_selector(mut memo map[string]RuleSelectorMemoEntry, text string,
 	return added
 }
 
-fn (mut memo DocumentRuleSelectorMemo) remember(text string, slot int, selector Selector) {
-	mut storage := memo.index_storage
-	entry := storage.enter()
-	memo.bytes += memoize_rule_selector(mut memo.selectors, text, slot, selector)
-	storage.leave(entry)
-}
-
-// Selector graphs belong to the document. Only the map and its lookup keys
-// move, so existing rules and in-flight parsers keep their graph identities.
-fn compact_document_rule_selector_memo(document &dom.Document) {
-	if document.rule_selector_memo_handle_ == unsafe { nil } { return }
-	mut memo := unsafe { &DocumentRuleSelectorMemo(document.rule_selector_memo_handle_) }
-	mut previous := memo.index_storage
-	used := previous.usage().used
-	if used - memo.last_compacted_usage >= document_rule_selector_index_compaction_step {
-		persistent := platform.enter_persistent()
-		mut replacement := platform.new_arena('document rule selector index')
-		platform.leave_persistent(persistent)
-		entry := replacement.enter()
-		selectors := memo.selectors.clone()
-		replacement.leave(entry)
-		compacted := replacement.usage().used
-		if compacted < used {
-			memo.selectors = selectors
-			memo.index_storage = replacement
-			previous.release()
-			memo.last_compacted_usage = compacted
-			if rule_selector_reuse_diagnostics {
-				eprintln('Vox rule selector index: compacted used bytes ${used} -> ${compacted}')
-			}
-		} else {
-			replacement.release()
-			memo.last_compacted_usage = used
-		}
-	}
-	memo.index_storage.trim_unused_pages()
-}
-
 // A document's stylesheet parsers publish into the same retained owner. Share
 // validated, owner-free selector graphs there; ordinary/parser-only callers
 // retain the original local memo and its lifetime.
@@ -107,23 +66,15 @@ fn (mut parser RuleSelectorParser) document_rule_selector_memo() &DocumentRuleSe
 		|| parser.document == unsafe { nil } {
 		return unsafe { nil }
 	}
-	mut storage := parser.document.native_storage()
+	storage := parser.document.native_storage()
 	if storage == unsafe { nil }
 		|| voidptr(platform.current_retained_arena()) != voidptr(storage) {
 		return unsafe { nil }
 	}
 	mut document := unsafe { &dom.Document(parser.document) }
 	if document.rule_selector_memo_handle_ == unsafe { nil } {
-		persistent := platform.enter_persistent()
-		mut index := platform.new_arena('document rule selector index')
-		platform.leave_persistent(persistent)
 		mut retained := platform.enter_retained_allocations()
-		entry := index.enter()
-		selectors := map[string]RuleSelectorMemoEntry{}
-		index.leave(entry)
-		mut memo := &DocumentRuleSelectorMemo{selectors: selectors, index_storage: index}
-		document.rule_selector_memo_handle_ = voidptr(memo)
-		storage.add_cleanup(fn [mut memo] () { memo.index_storage.release() })
+		document.rule_selector_memo_handle_ = voidptr(&DocumentRuleSelectorMemo{})
 		retained.finish()
 	}
 	return unsafe { &DocumentRuleSelectorMemo(document.rule_selector_memo_handle_) }
@@ -180,7 +131,7 @@ fn (mut parser RuleSelectorParser) parse_memoized_rule_selector(text string, mod
 		if existing := memoized_rule_selector(shared.selectors, text, slot) {
 			return reused_document_rule_selector(existing)
 		}
-		shared.remember(text, slot, selector)
+		shared.bytes += memoize_rule_selector(mut shared.selectors, text, slot, selector)
 	} else if parser.parsed_rule_selectors.len < maximum_reused_rule_selectors
 		&& parser.parsed_rule_selector_bytes + text.len <= maximum_reused_rule_selector_bytes {
 		parser.parsed_rule_selector_bytes += memoize_rule_selector(mut parser.parsed_rule_selectors, text, slot, selector)
