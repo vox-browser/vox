@@ -3032,3 +3032,135 @@ The same `CSSStyleSheet` and `indexOf` errors failed the script
 audit. Browser exit and PID adoption passed. The controller and
 guard exited 1, with 964,804,608 B peak guard RSS. This remains a
 live diagnostic.
+
+### Retire rendering caches after idle LibJS paint
+
+`10dbbb1bf` extends Boehm's idle maintenance to release reusable
+layout and text-shaping storage after completed LibJS document work.
+LibJS idle maintenance also drops the stylesheet token cache. The
+published display list and the live document still own their inputs.
+An idle check driven only by subsequent allocations skips the render
+cache scan.
+
+The stylesheet token ownership, HarfBuzz retirement and computed
+layout snapshot tests passed under Boehm. The standalone layout test
+compile stopped at the 12 GiB tree guard. A smaller native build
+tested the same hit target before release, after collection, and
+after resizing. Its compile and focused runtime guards exited zero.
+
+The first browser fixture used `document.elementFromPoint()`, which the
+control's LibJS DOM does not provide. The corrected fixture checks
+script-visible geometry and styling, and the native probe checks hit
+testing. Both browser arms passed the delayed LibJS mutation. The
+element changed from 160 to 246 CSS px and displayed the same mixed
+Greek and Arabic text. The document PNG matched exactly at SHA-256
+`cf852df196266a6e7f6dbd0cb88de180e5a92e37e84e9be8d69d388ee36f69ed`.
+Browser and guard exits were zero with both PIDs adopted.
+
+Both private Boehm builds used single-unit C and literal V `-prod`.
+Control source inputs were
+`f3b86bddcae1f085248027cdcd76bf78e11977074bea544b6554d8a1d533d50d`.
+Candidate source inputs were
+`2429e5c679249f1b9d797faa1626299924949b5646f49b0325d3111b5bb6d8ac`.
+Replacing the candidate's memory-maintenance file in the input digest
+reproduced the control exactly. Executable SHA-256 values were
+`c6074d403ea68cdac046941beb16bf3532563abef55c943df6db9bf3a5c2ec74`
+and `b5b55f5e61e28ff5fd3318f6d614374f9fdb0abcc5334fcc21ba1569c042b846`.
+Both passed startup smoke and build guards with zero exits. The build
+guard peaks were 7,877,050,368 and 7,865,516,032 B.
+
+Two alternating pairs used the same LibJS archive, fresh private
+profile and HTTP cache, 1024×768 document at 2×, retained OS caches,
+frontend cache enabled, native compilation disabled and Boehm with
+`GC_FREE_SPACE_DIVISOR=256 GC_UNMAP_THRESHOLD=1`. Capture requested a
+64-second delay. The late window spans four to one seconds before PNG
+delivery.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery from launch (s) | Peak guard RSS (B) |
+|---|---:|---:|---:|---:|---:|
+| Control 1 | 760,022,696 | 986,909,072 | 760,022,696 | 96.59 | 943,144,960 |
+| Candidate 1 | 742,262,392 | 988,531,064 | 742,262,392 | 90.41 | 931,561,472 |
+| Control 2 | 760,841,872 | 984,680,848 | 760,841,872 | 90.48 | 944,340,992 |
+| Candidate 2 | 738,395,912 | 978,504,128 | 738,395,912 | 91.12 | 927,154,176 |
+
+All visits fulfilled 81 LibJS modules, passed the full repository
+content audit, matched the exact PNG and passed browser, controller,
+guard and PID checks. One-minute host loads ranged from 4.07 to 6.55
+on 18 CPUs. Median near-capture footprint fell **20,103,132 B (2.6%)**
+from 760,432,284 B to **740,329,152 B**.
+
+Two separate runs on the same candidate used
+`GC_FREE_SPACE_DIVISOR=384` with the same capture protocol.
+Near-capture footprints were 744,703,752 and 742,852,312 B at
+103.77 and 104.36 s. Peaks through 60 s were 954,829,272 and
+982,141,376 B. Guard RSS peaks were 929,759,232 and 930,152,448 B.
+Both runs passed exact pixels, all 81 modules, content, exits and
+PID adoption. One-minute host loads were 5.08 and 5.46. Both held
+more RAM near capture than either divisor-256 candidate run.
+
+The live candidate held 791,447,280 B near the 47.50-second capture.
+It rendered 34 rows, 54 commit links, the latest commit and the README,
+and fulfilled 73 observed modules. The missing `CSSStyleSheet` and the
+error listener's `indexOf` exception failed the script audit. Browser
+exit and PID adoption passed, and the controller and guard exited 1.
+Peak guard RSS was 981,893,120 B.
+
+During this round, the prior managed build
+`20261127-223717-a22c0ea8` passed the build and startup smoke but hit
+the checkout volume's disk limit while writing its readiness receipt.
+The shared production bundle still identified `f78c91273` at that
+point.
+
+### Function compilation cache trial
+
+A separate candidate dropped the realm's function compilation lookup
+map when a LibJS document went idle after new document work. Live
+closures retained their compiled bodies and register bindings.
+The focused tests passed with Boehm and `-gc none`. They verified that a
+retained closure kept running after collection and that a new pair
+of sibling closures refilled and shared the cache.
+
+The first private build ran out of checkout disk space during the HTTP
+compatibility probe. A retry sealed source inputs
+`44331b79ad8d689b51c01572426c09c934124e750091353a55d306723179dde9`
+with the same Boehm, single C and literal V `-prod` settings. Replacing
+the two edited production files reproduced the rendering-cache
+control's input digest. The retry passed startup smoke and its build
+guard exited zero at 7,939,702,784 B peak RSS. Executable SHA-256 was
+`19049ae6ca0d984a4bf13fc9352dfa732a5fda5b1c0b970db8e799d9cf690a4f`.
+
+Both loopback visits verified retained and newly created closures
+after the timer, the delayed layout mutation and the same exact
+document PNG. Browser and guard exits were zero with PID adoption.
+The control ended with three resident compilation entries, three
+compiled bodies and two reuses. The candidate ended with zero
+resident entries, four compiled bodies and one reuse.
+
+The archived visits used the same divisor-256 protocol, passed the full
+content and pixel audits, and fulfilled all 81 modules. Browser,
+controller and guard exits were zero, and the guard adopted every PID.
+One-minute host loads were 3.95–4.88 on 18 CPUs.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Peak guard RSS (B) | Cache entries | Bodies compiled |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Cache trial 1 | 738,608,856 | 978,782,680 | 738,576,088 | 91.39 | 924,532,736 | 16 | 4,568 |
+| Fresh rendering control | 737,494,696 | 975,751,544 | 737,494,696 | 90.09 | 930,938,880 | 4,041 | 4,163 |
+| Cache trial 2 | 733,562,584 | 971,508,160 | 733,562,584 | 89.55 | 919,420,928 | 16 | 4,595 |
+
+The initial launch command for trial 2 exited 1 because its output
+directory already existed. It created no browser process. The trial
+above used a unique output directory and the same sealed executable.
+
+The live cache trial held 738,428,608 B near the 45.92-second capture.
+It fulfilled 73 modules and rendered 34 repository rows and the README.
+The content audit failed because the latest commit section and commit
+links were missing. The script audit also recorded the existing
+`CSSStyleSheet` and `indexOf` exceptions. Browser exit and PID adoption
+passed. The controller and guard exited 1, and peak guard RSS was
+921,190,400 B.
+
+The archived cache trials straddled the fresh control and compiled
+405–432 extra bodies. The incomplete live visit could not establish a
+live saving. The compilation-cache experiment was reverted. The verified
+archived rendering improvement leaves 240,329,152 B to reach the
+500 MB target.
