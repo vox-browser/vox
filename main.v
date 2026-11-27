@@ -7938,6 +7938,12 @@ fn (mut app BrowserApp) draw() {
 				} else {
 					PaintLeafCanvasBounds.unprepared
 				}
+				if command.kind == 'begin_css_filter_layer' && app.page_zoom == 1
+					&& culling.skip_offscreen_image_filter(app.paint_commands, command_index,
+						f64(page_y), f64(window.width), f64(window.height)) {
+					app.flush_rounded_rect_underlay(0, page_y, window.height)
+					continue
+				}
 				if culling.skip_with_leaf_bounds(command, 0, f64(page_y), f64(window.width),
 					f64(window.height), bounds) {
 					if command.kind == 'draw_video' {
