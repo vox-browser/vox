@@ -3494,3 +3494,97 @@ and PID adoption checks. The control median was 1,329,900,496 B and
 the candidate median was 1,331,457,036 B. The sample ranges overlap.
 The installed page remains near 1.33 GB, with no verified reduction
 in this comparison.
+
+### Resume LibJS from saved execution frames
+
+`6615c9431` attaches the private suspension snapshot to the interpreter
+stack. The stack charges its normal frame budget and assigns a fresh
+frame ID. Suspensions still copy their live values and scopes. Resuming
+reuses the saved record and value array.
+
+| Workload | Control arena bytes | Candidate arena bytes | Saving (B) |
+| --- | ---: | ---: | ---: |
+| 4,096 generator yields | 9,746,263 | 6,140,904 | 3,605,359 |
+| 4,096 awaits | 19,838,327 | 16,627,063 | 3,211,264 |
+
+Each workload returned 4,096 and finished with no active interpreter
+frames or pending promise jobs. The five focused files passed under
+Boehm, `-gc none` and preallocation. They cover the exact stack
+limit, value and scope retention, async jobs, generator resume and
+delegation, and native cache replay.
+
+### Reuse complete property index storage
+
+`09e94438b` sizes the hash and position columns for the known property
+count when building a complete index. Rebuilding clears and reuses
+columns at nearby capacities. A much smaller replacement property
+vector can shrink the index.
+
+A separate guarded preallocation probe enabled the index on a
+512-property object, deleted and reinserted one key 1,024 times,
+and checked the deleted, retained and reinserted keys on each
+iteration. First construction used 24,960 B before the change and
+12,480 B after it. The mutation loop used 25,427,967 B before the
+change and 0 B after it. Both probes used the same compiler (SHA-256
+`617ee440dd24d4d25bebf6139ad194f0ae85a3bfbe55f4223cb7293a5c383da0`),
+with identical workload inputs within each pair. The six focused test
+files passed under all three allocation modes. They cover collisions,
+deletion and reinsertion, backing storage reuse, whole-vector
+replacement, property and binding hints, and native prototype lookup.
+
+### Installed LibJS continuation and property index comparison
+
+All visits launched the managed single-unit C `-prod` preallocated
+bundle with `--enable-javascript --js-engine=libjs`. Frozen visits used
+the original-origin archive, a fresh profile and HTTP cache, retained
+OS caches, frontend caching enabled and native compilation disabled.
+The 1024×768 document was rendered at 2×. The process-tree physical
+footprint was sampled every 50 ms. The near-capture window spans four
+to one seconds before PNG delivery. The separate 3 GiB guard measures
+process-tree RSS.
+
+| Published commit | Build input SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| `1b314aff0` | `9444c5da0ec39a4a2c75b20bdb3fec38f7d7158a1f617d581998f38b542fc0ea` | `19e57459641e1a9704d1f10cf8fbf7bfe5e22dff2bdd54fb73a9653a37f87d93` |
+| `6615c9431` | `f3d0788d6607e4fff8f24554dc450eafe69ce2d13bb02209ab09a12c1aa30d12` | `b39e4baad4e6c224dfb0bfcfa5e306d9432a7393b705272e23ca02d0a782cfd6` |
+| `09e94438b` | `5034123c1fcc037ed80287a44c592cc3069c9a09fde82df009e61a567a64b96c` | `0d8249aadcd79a141276bae94f00346839eec21fcd5b2c24bd1c97f62ba1a1a7` |
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Control 1 | 1,332,907,032 | 1,594,494,672 | 1,332,907,032 | 65.26 | 1,523,679,232 | 4.25 | Pass |
+| Control 2 | 1,335,135,232 | 1,597,640,400 | 1,335,135,232 | 64.94 | 1,520,566,272 | 4.72 | Pass |
+| Frames 1 | 1,314,556,880 | 1,580,224,184 | 1,314,556,880 | 65.89 | 1,513,750,528 | 42.84 | Pass |
+| Frames 2 | 1,359,039,488 | 1,622,314,728 | 1,359,039,488 | 65.76 | 1,544,896,512 | 22.63 | Pass |
+| Index 1 | 1,312,164,816 | 1,574,915,744 | 1,312,164,816 | 65.82 | 1,507,688,448 | 11.13 | Pass |
+| Index 2 | 1,350,585,320 | 1,583,042,184 | 1,350,585,320 | 65.07 | 1,511,784,448 | 6.45 | Pass |
+
+All six archived visits evaluated and fulfilled 81 modules in LibJS.
+They reproduced the exact PNG and passed the repository content audit.
+The browser, controller and guard exited zero in all six visits, with
+all PIDs adopted on the 18-CPU host. Two initial controller attempts
+rejected a stale executable identity before launching a browser. Both
+managed candidate builds passed startup smoke and their build guards.
+The frame build peaked at 7,677,214,720 B RSS and the index build at
+6,305,775,616 B RSS during compilation and packaging.
+
+The near-capture medians were 1,334,021,132 B for the control,
+1,336,798,184 B for the frame build and **1,331,375,068 B** for the
+bundle with both changes. The latter is 2,646,064 B (0.20%) below the
+control median, with overlapping ranges. The published source snapshots
+include concurrent work, and host loads differed across the cohorts.
+The page-level measurements leave the savings from either commit
+uncertain and the archived median 831,375,068 B above the 500 MB target.
+
+In a separate archived control diagnostic, macOS `footprint` reported
+1,326,926,848 B total, including 1,296,760,832 B of dirty memory in the
+untagged category. The diagnostic visit passed the exact PNG, LibJS
+module and content checks, and all exits and PID adoption.
+
+Both signed-out live visits rendered 34 rows, 51 commit links, the
+latest-commit section and the README, and evaluated 73 LibJS modules.
+The frame build held 1,430,309,984 B near its 67.48-second capture.
+The combined build held 1,476,152,416 B near its 68.80-second capture.
+Both live audits encountered the existing `CSSStyleSheet` and
+`indexOf` script errors. Browser exits were zero with PID adoption.
+Controller and guard exits were 1, and guard peaks were 1,607,254,016 B
+and 1,659,338,752 B respectively.
