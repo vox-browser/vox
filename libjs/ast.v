@@ -20,7 +20,9 @@ mut:
 struct SourceRange {
 mut:
 	start Position
-	end_  Position
+	// The exclusive end is a UTF-16 offset. Only the start is emitted
+	// into bytecode and used for parser diagnostics.
+	end_offset u32
 }
 
 // =============================================================================

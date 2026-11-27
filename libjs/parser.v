@@ -223,7 +223,7 @@ fn Parser.new_with_line_offset(source []u16, program_type ProgramType, initial_l
 fn (p &Parser) range_from(start Position) SourceRange {
 	return SourceRange{
 		start: start
-		end_:  p.position()
+		end_offset: p.current_token.value_start
 	}
 }
 

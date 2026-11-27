@@ -6,11 +6,7 @@ module libjs
 // use one-based UTF-16 columns, independently of the UTF-8 source storage.
 pub fn (source &ParsedSource) assignment_target_start_at(line u32, column u32) ?(u32, u32) {
 	if source.has_errors() || source.reached_recursion_limit || line == 0 || column == 0 { return none }
-	lines := source.source_text.replace('\r\n', '\n').replace('\r', '\n')
-		.replace('\u2028', '\n').replace('\u2029', '\n').split('\n')
-	if line > u32(lines.len) { return none }
-	parser_column := utf16_to_parser_column(lines[line - 1], column) or { return none }
-	point := Position{line: line, column: parser_column}
+	point := authored_utf16_offset(source.source_text, line, column) or { return none }
 	mut match_ := StatementSourceMatch{}
 	find_statement_source_position(&source.program, point, mut match_)
 	for entry in source.function_table.entries {
@@ -20,28 +16,40 @@ pub fn (source &ParsedSource) assignment_target_start_at(line u32, column u32) ?
 	}
 	if !match_.found { return none }
 	start := match_.range.start
-	return start.line, parser_to_utf16_column(lines[start.line - 1], start.column)
+	line_start := authored_utf16_offset(source.source_text, start.line, 1) or { return none }
+	if start.offset < line_start { return none }
+	return start.line, start.offset - line_start + 1
 }
 
-fn utf16_to_parser_column(text string, column u32) ?u32 {
-	mut units := u32(1)
-	mut characters := u32(1)
-	for character in text.runes() {
-		if units == column { return characters }
-		units += if character > 0xffff { u32(2) } else { u32(1) }
-		characters++
+// Resolve a native coordinate against the original text, counting both
+// code units of CRLF in the offset and excluding the middle of a surrogate
+// pair from valid columns. The parser and AST use the same UTF-16 offsets.
+fn authored_utf16_offset(text string, line u32, column u32) ?u32 {
+	mut offset := u32(0)
+	mut current_line := u32(1)
+	mut current_column := u32(1)
+	mut after_cr := false
+	for character in text.runes_iterator() {
+		if after_cr && character == `\n` {
+			offset++
+			after_cr = false
+			continue
+		}
+		if current_line == line && current_column == column { return offset }
+		after_cr = character == `\r`
+		if character in [`\r`, `\n`, `\u2028`, `\u2029`] {
+			if current_line == line { return none }
+			current_line++
+			current_column = 1
+			offset++
+		} else {
+			width := if character > 0xffff { u32(2) } else { u32(1) }
+			current_column += width
+			offset += width
+		}
 	}
-	if units == column { return characters }
+	if current_line == line && current_column == column { return offset }
 	return none
-}
-
-fn parser_to_utf16_column(text string, column u32) u32 {
-	mut units := u32(1)
-	for index, character in text.runes() {
-		if u32(index) + 1 >= column { break }
-		units += if character > 0xffff { u32(2) } else { u32(1) }
-	}
-	return units
 }
 
 struct StatementSourceMatch {
@@ -50,18 +58,17 @@ mut:
 	range SourceRange
 }
 
-fn source_position_precedes(left Position, right Position) bool {
-	return left.line < right.line || (left.line == right.line && left.column < right.column)
+fn (range SourceRange) contains_offset(point u32) bool {
+	return range.start.offset <= point && point < range.end_offset
 }
 
-fn find_statement_source_position(statement &Statement, point Position, mut match_ StatementSourceMatch) {
-	if source_position_precedes(point, statement.range.start)
-		|| !source_position_precedes(point, statement.range.end_) { return }
+fn find_statement_source_position(statement &Statement, point u32, mut match_ StatementSourceMatch) {
+	if !statement.range.contains_offset(point) { return }
 	if statement.kind.tag in [.expression_stmt, .class_field_initializer] {
 		if expression := statement.kind.expression() {
 			if range := assignment_target_range_at(expression, point) {
-				if !match_.found || range.end_.offset - range.start.offset
-					< match_.range.end_.offset - match_.range.start.offset {
+				if !match_.found || range.end_offset - range.start.offset
+					< match_.range.end_offset - match_.range.start.offset {
 					match_.found = true
 					match_.range = range
 				}
@@ -91,16 +98,15 @@ fn find_statement_source_position(statement &Statement, point Position, mut matc
 	}
 }
 
-fn assignment_target_range_at(expression &Expression, point Position) ?SourceRange {
+fn assignment_target_range_at(expression &Expression, point u32) ?SourceRange {
 	if expression.kind.tag != .assignment { return none }
 	lhs := expression.kind.assignment_lhs() or { return none }
 	if lhs !is AssignmentLhsExpression { return none }
 	target := lhs.expression
-	if source_position_precedes(point, target.range.start)
-		|| !source_position_precedes(point, target.range.end_) { return none }
+	if !target.range.contains_offset(point) { return none }
 	mut base := target
 	for base.kind.tag == .member {
 		base = base.kind.object() or { return none }
 	}
-	return SourceRange{start: base.range.start, end_: target.range.end_}
+	return SourceRange{start: base.range.start, end_offset: target.range.end_offset}
 }

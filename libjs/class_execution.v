@@ -37,7 +37,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 			index := u32(generator.executable.class_field_initializers.len)
 			generator.executable.class_field_initializers << &JsFunctionData{
 				source_text_start: static_body.range.start.offset
-				source_text_end: static_body.range.end_.offset
+				source_text_end: static_body.range.end_offset
 				body: static_body
 				is_strict_mode: true
 			}
@@ -58,7 +58,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 				index := u32(generator.executable.class_field_initializers.len)
 				generator.executable.class_field_initializers << &JsFunctionData{
 					source_text_start: expression.range.start.offset
-					source_text_end: expression.range.end_.offset
+				source_text_end: expression.range.end_offset
 					body: Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression_: &Expression{...expression}}}
 					is_strict_mode: true
 				}
