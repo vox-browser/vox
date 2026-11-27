@@ -87,18 +87,23 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 		})
 	}
 	internal_response := if response.is_network_error() { response } else { response.unsafe_response() }
+	direct := params.algorithms.input.consume_body_directly
+		&& params.algorithms.input.process_response == none
+		&& params.algorithms.input.process_response_consume_body != none
 	if mut body := internal_response.body {
-		mut transform := streams.TransformStream.construct_impl(streams.Transformer{
-			transform: fn (chunk streams.Value) ![]streams.Value {
-				return [chunk]
-			}
-			flush: fn [params, response] () ![]streams.Value {
-				response_end_of_body(params, response)
-				return []streams.Value{}
-			}
-		}, streams.QueuingStrategy{}, streams.QueuingStrategy{}) or { panic(err) }
-		mut stream := body.stream()
-		body.set_stream(stream.piped_through(mut transform, false, false, false, none))
+		if !direct {
+			mut transform := streams.TransformStream.construct_impl(streams.Transformer{
+				transform: fn (chunk streams.Value) ![]streams.Value {
+					return [chunk]
+				}
+				flush: fn [params, response] () ![]streams.Value {
+					response_end_of_body(params, response)
+					return []streams.Value{}
+				}
+			}, streams.QueuingStrategy{}, streams.QueuingStrategy{}) or { panic(err) }
+			mut stream := body.stream()
+			body.set_stream(stream.piped_through(mut transform, false, false, false, none))
+		}
 	} else {
 		response_end_of_body(params, response)
 	}
@@ -114,7 +119,8 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 			if has_in_memory_body { return }
 			mut result := unsafe { &FetchBodyAccumulator(accumulator) }
 			result.bytes << chunk
-		}, fn [params, response, internal_response, accumulator] () {
+		}, fn [params, response, internal_response, accumulator, direct] () {
+			if direct { response_end_of_body(params, response) }
 			mut completed := unsafe { &FetchBodyAccumulator(accumulator) }
 			mut bytes := completed.take_bytes()
 			if response_body := internal_response.body {

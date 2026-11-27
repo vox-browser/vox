@@ -76,6 +76,8 @@ pub:
 	process_response                  ?ProcessResponse
 	process_response_end_of_body      ?ProcessResponse
 	process_response_consume_body     ?ProcessResponseConsumeBody
+	// Native consumers that never expose the stream may read it directly.
+	consume_body_directly             bool
 }
 
 @[heap]

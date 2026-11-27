@@ -44,6 +44,8 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		// the navigation cache's prefetch (last_child.v).
 		compact_navigation_query_counts[1]++
 		limit := if value.len > 0 { value.int() } else { 0 }
+		mut reply := binding.begin_node_query_reply()
+		defer { reply.leave() }
 		mut nodes := []json2.Any{cap: if limit > 0 && limit < root.children.len { limit } else { root.children.len }}
 		for child in root.children {
 			if limit > 0 && nodes.len >= limit { break }

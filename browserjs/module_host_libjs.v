@@ -164,34 +164,34 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 // ordinary networking task on this thread. Returns false when the module is
 // handled synchronously: other engines, cached or non-JavaScript modules, a
 // failed decode, or no available worker.
-fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserModuleOperation, response &fetch.Response, body []u8, callback html.OnFetchScriptComplete) bool {
+fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserModuleOperation, fetched html.FetchedModuleResponse, callback html.OnFetchScriptComplete) bool {
 	if host.runtime.engine != .libjs || host.closed { return false }
 	runtime := unsafe { &Runtime(host.runtime) }
 	if _ := runtime.libjs_modules_[operation.key] { return false }
-	if !fetch.is_ok_status(response.status) { return false }
-	mime := fetch.extract_mime_type(response.header_list) or { return false }
+	if !fetch.is_ok_status(fetched.response.status) { return false }
+	mime := fetch.extract_mime_type(fetched.response.header_list) or { return false }
 	if !mime.is_javascript() { return false }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	source := html.decode_module_script_source(body) or { return false }
+	source := html.decode_module_script_source(fetched.body) or { return false }
 	owner := voidptr(host)
 	op := voidptr(operation)
 	key := operation.key.clone()
 	// Called once on this thread's run loop; it releases itself afterwards. The
 	// runtime does not own it, because a worker may still hold it at close.
-	done := fn [owner, op, key, response, callback] (parsed &libjs.ParsedSource) {
+	done := fn [owner, op, key, fetched, callback] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
 		if host.closed { return }
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, response, callback] () {
+		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, fetched, callback] () {
 			mut host := unsafe { &ModuleHost(owner) }
 			if host.closed { return }
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut operation := unsafe { &BrowserModuleOperation(op) }
 			host.libjs_preparsed[key] = parsed
-			host.complete_module_fetch(mut operation, response, callback)
+			host.complete_module_fetch(operation, fetched, callback)
 		})
 	}
 	if !submit_libjs_module_parse(source, libjs.ParseOptions{ max_recursion_depth: 256 }, done) {

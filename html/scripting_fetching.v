@@ -48,6 +48,17 @@ pub type OnFetchScriptComplete = fn (?&Script)
 // performs the same consume-body steps before returning to the caller.
 pub type PerformTheFetchHook = fn (&fetch.Request, TopLevelModule) !&fetch.Response
 
+pub struct FetchedModuleResponse {
+pub:
+	response &fetch.Response
+	body     []u8
+}
+
+struct ModuleScriptFetchInput {
+	hook ?PerformTheFetchHook
+	fetched ?FetchedModuleResponse
+}
+
 struct ModuleScriptFetchResult {
 	module_script ?&ModuleScript
 }
@@ -460,6 +471,9 @@ fn response_for_script_request(request &fetch.Request, is_top_level TopLevelModu
 }
 
 fn decode_script_body(bytes []u8, encoding_label string) !string {
+	if encoding_label == 'utf-8' {
+		return encoding.decode_source_utf8_whole_to_utf8(bytes, true, false)
+	}
 	decoder := encoding.TextDecoder.construct(encoding_label, encoding.TextDecoderOptions{})!
 	return decoder.decode(bytes, encoding.TextDecodeOptions{})!
 }
@@ -627,6 +641,11 @@ pub fn fetch_destination_from_module_type(default_destination fetch.Destination,
 }
 
 fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, perform_fetch ?PerformTheFetchHook, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
+	return fetch_single_module_script_with_input(url, fetch_client, destination, options,
+		module_map_realm, referrer, module_request, is_top_level, ModuleScriptFetchInput{hook: perform_fetch}, callbacks)
+}
+
+fn fetch_single_module_script_with_input(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, input ModuleScriptFetchInput, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
 	module_type := if request := module_request {
 		module_type_from_module_request(request)
 	} else {
@@ -671,18 +690,26 @@ fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSetti
 	}
 	request.initiator_type = .script
 	set_up_module_script_request(mut request, options)
-	response := response_for_script_request(request, is_top_level, fetch_client, perform_fetch) or {
-		module_map.complete_fetch(url, module_type, none)!
-		return ModuleScriptFetchResult{}
+	response := if fetched := input.fetched {
+		fetched.response
+	} else {
+		response_for_script_request(request, is_top_level, fetch_client, input.hook) or {
+			module_map.complete_fetch(url, module_type, none)!
+			return ModuleScriptFetchResult{}
+		}
 	}
 	internal_response := response.unsafe_response()
 	if !fetch.is_ok_status(response.status) {
 		module_map.complete_fetch(url, module_type, none)!
 		return ModuleScriptFetchResult{}
 	}
-	body := internal_response.fetch_response_body_bytes() or {
-		module_map.complete_fetch(url, module_type, none)!
-		return ModuleScriptFetchResult{}
+	body := if fetched := input.fetched {
+		fetched.body
+	} else {
+		internal_response.fetch_response_body_bytes() or {
+			module_map.complete_fetch(url, module_type, none)!
+			return ModuleScriptFetchResult{}
+		}
 	}
 	source_text := decode_script_body(body, 'utf-8') or {
 		module_map.complete_fetch(url, module_type, none)!
@@ -763,6 +790,17 @@ pub fn fetch_single_module_script(realm &ScriptingRealm, url dom.URL, fetch_clie
 	_ = realm
 	_ := fetch_single_module_script_result(url, fetch_client, destination, options,
 		module_map_realm, referrer, module_request, is_top_level, perform_fetch,
+		[on_complete]) or {
+		on_complete(none)
+		return
+	}
+}
+
+// The browser has already consumed the stream. Decode the original bytes
+// alongside the response's URL, headers and cache metadata.
+pub fn complete_fetched_javascript_module(url dom.URL, settings &EnvironmentSettingsObject, options ScriptFetchOptions, referrer fetch.Referrer, is_top_level TopLevelModule, fetched FetchedModuleResponse, on_complete OnFetchScriptComplete) {
+	_ := fetch_single_module_script_with_input(url, settings, .script, options,
+		settings.realm(), referrer, none, is_top_level, ModuleScriptFetchInput{fetched: fetched},
 		[on_complete]) or {
 		on_complete(none)
 		return
@@ -962,8 +1000,18 @@ fn module_type_attribute(source string, start int) []ModuleRequestAttribute {
 // graph fetching. Full syntax validation stays at the parser host boundary.
 pub fn parse_module_requests(source string) []ModuleRequest {
 	mut requests := []ModuleRequest{}
-	for raw_line in source.split_into_lines() {
-		line := raw_line.trim_space()
+	mut next := 0
+	for next < source.len {
+		mut start := next
+		for next < source.len && source[next] !in [`\r`, `\n`] {
+			next++
+		}
+		mut end := next
+		next++
+		for start < end && source[start] in [` `, `\t`, `\v`, `\f`] { start++ }
+		for end > start && source[end - 1] in [` `, `\t`, `\v`, `\f`] { end-- }
+		// Only the matched specifiers escape this scan, as owned substrings.
+		line := source.substr_unsafe(start, end)
 		if !(line.starts_with('import') || line.starts_with('export')) || line.starts_with('import(') {
 			continue
 		}

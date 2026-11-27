@@ -402,7 +402,9 @@ fn (mut receiver FetchedDataReceiver) close_stream() {
 			if receiver.network_complete_ && receiver.stream_.is_readable() && !params.is_canceled()
 				&& request.cache_mode != .no_store {
 				if response := receiver.response_ {
-					response_body := receiver.cache_body_ or { receiver.cache_buffer_.clone() }
+					// Cache publication owns the copy. The receiver's completed
+					// data only needs to live through this call.
+					response_body := receiver.cache_body_ or { receiver.cache_buffer_ }
 					finalize_response_body_in_cache(request, response, response_body)
 				}
 			}

@@ -88,9 +88,15 @@ fn test_response_done_waits_for_the_identity_stream_to_reach_eof() {
 }
 
 fn test_consume_body_remains_pending_and_collects_future_chunks() {
+	check_consume_body_remains_pending(false)!
+	check_consume_body_remains_pending(true)!
+}
+
+fn check_consume_body_remains_pending(direct bool) ! {
 	state := &ResponseHandoverObservation{}
 	mut params := handover_test_params(state)
 	params.algorithms = FetchAlgorithms.create(FetchAlgorithmsInput{
+		consume_body_directly: direct
 		process_response_consume_body: fn [state] (_ &Response, result BodyBytes) {
 			mut observation := unsafe { &ResponseHandoverObservation(state) }
 			observation.results << result
@@ -101,6 +107,7 @@ fn test_consume_body_remains_pending_and_collects_future_chunks() {
 	mut producer := body.stream()
 	response.body = body
 	fetch_response_handover(params, response)
+	assert (voidptr(body.stream()) == voidptr(producer)) == direct
 	assert state.results.len == 0
 	assert !params.request.done
 	producer.enqueue(streams.bytes_value('first'.bytes()))!
@@ -117,9 +124,15 @@ fn test_consume_body_remains_pending_and_collects_future_chunks() {
 }
 
 fn test_consume_body_reports_late_stream_failure_without_a_successful_eof() {
+	check_consume_body_reports_late_stream_failure(false)!
+	check_consume_body_reports_late_stream_failure(true)!
+}
+
+fn check_consume_body_reports_late_stream_failure(direct bool) ! {
 	state := &ResponseHandoverObservation{}
 	mut params := handover_test_params(state)
 	params.algorithms = FetchAlgorithms.create(FetchAlgorithmsInput{
+		consume_body_directly: direct
 		process_response_consume_body: fn [state] (_ &Response, result BodyBytes) {
 			mut observation := unsafe { &ResponseHandoverObservation(state) }
 			observation.results << result

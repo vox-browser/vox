@@ -5,6 +5,7 @@ import browserjs.querywire
 import css
 import dom
 import html
+import platform
 import x.json2
 
 // Detached documents belong to this realm but have their own native tree,
@@ -78,7 +79,9 @@ fn (mut binding CompactElementQueryBinding) encode_document_state(document &dom.
 }
 
 fn (mut binding CompactElementQueryBinding) document_state(document &dom.Document) json2.Any {
+	mut retained := platform.enter_retained_allocations()
 	key := binding.document_key(document)
+	retained.finish()
 	return json2.Any({
 		'bridgeKey': json2.Any(key)
 		'nodeType':  json2.Any(9)

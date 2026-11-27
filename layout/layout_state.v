@@ -46,6 +46,7 @@ mut:
 struct UsedValuesSvgGeometry {
 mut:
 	path               ?svg.Path
+	path_is_document_owned bool
 	text_paint_origin  ?SVGTextPaintOrigin
 	has_transforms     bool
 	viewbox_transform  svg.AffineTransform
@@ -834,6 +835,13 @@ fn (mut u UsedValues) ensure_svg_geometry() &UsedValuesSvgGeometry {
 pub fn (mut u UsedValues) set_computed_svg_path(path svg.Path) {
 	mut geometry := u.ensure_svg_geometry()
 	geometry.path = path
+	geometry.path_is_document_owned = false
+}
+
+fn (mut u UsedValues) set_cached_svg_path(cached &CachedSVGPathGeometry) {
+	mut geometry := u.ensure_svg_geometry()
+	geometry.path = cached.path
+	geometry.path_is_document_owned = cached.has_stable_storage
 }
 
 pub fn (u &UsedValues) computed_svg_path() ?svg.Path {
@@ -1586,9 +1594,9 @@ fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
 	values.containing_block_used_values_ = containing
 	values.borrow_retained_line_boxes(snapshot.line_boxes)
 	if rare := snapshot.rare_ {
-		if previous_layout && rare.can_share_for_measurement() && snapshot.computed_svg_path() == none {
-			// Both committed nodes belong to the document. Each detaches
-			// before mutating the common scalar geometry.
+		if previous_layout && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
+			// Both records belong to the document. Geometry setters detach
+			// their record, and an immutable cached path is safe to share.
 			mut source := unsafe { &UsedValues(snapshot) }
 			source.rare_is_shared_ = true
 			values.rare_is_shared_ = true

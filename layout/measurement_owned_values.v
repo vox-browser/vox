@@ -43,10 +43,16 @@ fn own_measurement_svg_path(path svg.Path) svg.Path {
 	return svg.Path{ instructions: instructions }
 }
 
+fn (rare &UsedValuesRareData) has_transient_svg_path() bool {
+	geometry := rare.svg_geometry_ or { return false }
+	return geometry.path != none && !geometry.path_is_document_owned
+}
+
 // The cold records already belong to this copy. Give their nested buffers
 // independent storage before the source workspace retires.
 fn (mut rare UsedValuesRareData) own_svg_path() {
 	if mut geometry := rare.svg_geometry_ {
+		if geometry.path_is_document_owned { return }
 		if path := geometry.path {
 			geometry.path = own_measurement_svg_path(path)
 		}
