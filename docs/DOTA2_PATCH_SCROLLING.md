@@ -10580,9 +10580,149 @@ completed 240 inputs and 73 publications, and passed the content
 audit. Browser, driver and guard exited 0 at 1,004,191,744 B
 peak guard RSS. Host load was 73.03→75.89.
 
-The shared worker's last two attempts to seal the backdrop
-change failed on the production volume. Receipt
+Two production attempts exhausted space on the
+production volume while sealing their inputs. Receipt
 `20261127-091200-6e50a9fe` could not write a frozen HarfBuzz
 archive and receipt `20261127-091502-e204ce0d` exhausted
 disk space while opening preprocessed C. Both exited 1.
 The installed bundle supplied the baseline and diagnostic data.
+
+### Compressed production staging and additional checks
+
+With compressed staging, the managed single-unit C `-prod`
+build sealed the inputs and published `911780419` from
+receipt `20261127-091906-4d3af7af`. The sealed C contains the
+changed-block implementation from `575561c2e`. Executable
+SHA-256 was
+`e36d6c3bb8bcd6ff8835ecaa074e6e61a09d4780c4ebac2dc9719f7c7acfd38d`
+and UUID was `3FF0E47C-2EEF-3257-966D-AA183FF90C70`. The
+`libVoxAVIF.dylib` hash matched the earlier bundle. The
+production build and headless smoke guards exited 0 at
+7,652,999,168 B and 102,187,008 B peak RSS.
+
+An additional focused C check ran 384 cases with address and
+undefined behavior sanitizers. It varied pixel length and backdrop
+offset across the minimum-size boundary and up to the entry budget,
+including invalid offsets and forced hash collisions. Each result
+matched its original bytes and preserved surrounding guards. Both
+commands and the 3 GiB guard exited 0 at 2,605,056 B sampled peak RSS.
+
+The preceding bundle also provided a read-only Metal leaf target
+inventory. At 32 seconds the four retained color targets had
+dimensions 216×14, 196×14, 144×14 and 34×32, with 35,488 B of
+nominal BGRA8 pixel data. The pool recorded 704 reuses and 94
+creations. This calculation covers the color data. Native storage
+alignment, depth targets and driver overhead have separate costs.
+PID 18928 started at 09:20:13 MSK and passed the full audit at
+22.36 s, settled at 393,793,208 B and peaked at 858,263,872 B.
+The browser, driver and guard exited 0 at 1,122,467,840 B peak
+guard RSS. One-minute load was 7.51→9.19.
+
+### Published cache activity
+
+A separate normal window with leaf-cache counters enabled
+validated the full live patch and all seven response-body hashes.
+The trace reported logical and stored payload pairs of
+33,074,834 / 24,437,894 B and 9,659,538 / 6,886,353 B.
+Those observations show 8,636,940 B and 2,773,185 B less
+payload, respectively. PID 26595 started at 09:25:41 MSK,
+passed the audit at 22.24 s, settled at 394,153,632 B and
+peaked at 864,670,064 B. Browser, driver and 3 GiB guard
+exited 0 at 810,041,344 B peak RSS, with one-minute host
+load 7.41→7.87.
+
+### Paired settled footprint and startup peaks
+
+The six fresh launches used the same live page, viewport, direct
+HTTPS, private profile, cache policy, complete audits and
+process-tree sampling window. Vox's raw control set
+`VOX_RETAIN_RAW_LEAF_RASTER_CACHE=1` on the published executable.
+Brave used the same pinned 158.1.100.59 build. All content audits,
+Vox resource hashes, and browser, driver and guard exits passed.
+Peak guard RSS was 1,364,623,360 B.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw-a | 27128 | 09:26:17 | 22.18 s | 391,155,408 B | 863,915,584 B | 55 | 7.56→5.77 | 0 |
+| packed-a | 27550 | 09:26:52 | 22.13 s | 390,270,600 B | 865,816,272 B | 54 | 5.77→5.13 | 0 |
+| brave-new-a | 28176 | 09:27:27 | 22.01 s | 323,755,808 B | 849,485,600 B | 56 | 5.20→4.67 | 0 |
+| packed-b | 28630 | 09:28:02 | 22.18 s | 398,085,720 B | 862,720,248 B | 55 | 4.67→4.88 | 0 |
+| raw-b | 29205 | 09:28:36 | 22.16 s | 393,793,256 B | 862,703,480 B | 55 | 4.88→4.73 | 0 |
+| brave-new-b | 29875 | 09:29:11 | 22.01 s | 355,377,264 B | 824,402,008 B | 55 | 4.73→4.48 | 0 |
+
+Settled medians were 394,178,160 B for packed Vox, 392,474,332 B
+for its raw control and 339,566,536 B for Brave. The current
+Vox median exceeded Brave's by 54,611,624 B. Both packed peaks
+exceeded both Brave peaks. Within the matched Vox pairs, the
+settled differences were −884,808 B and +4,292,464 B. Sampled
+peaks rose by 1,900,688 B and 16,768 B. The live cache retains
+fewer payload bytes. These pairs leave a whole-process footprint
+improvement unestablished.
+
+### Paired native scrolling and reference pixels
+
+The published executable ran both storage modes with 720
+native precise wheel events, delta 16, reversal at 360 and
+23 seconds of matching-title settle. Full patch and resource
+audits passed in all four launches. The document moved over
+12,000 CSS pixels and returned to the top in every run.
+The measured endpoint was completed native layer installation.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw-wheel-a | 30526 | 09:29:48 | 19.55 | 53.65 / 75.98 / 147.32 ms | 237/260 | 720 / 292 | 54.06 Hz | 72.22 / 7.92 ms | 13.3006 s | 1,045,233,664 B | 4.52→5.75 | 0 / 0 / 0 |
+| packed-wheel-a | 31065 | 09:30:30 | 23.41 | 42.01 / 66.19 / 143.49 ms | 291/313 | 720 / 353 | 53.78 Hz | 60.70 / 8.46 ms | 13.3686 s | 1,034,469,376 B | 5.75→5.58 | 0 / 0 / 0 |
+| packed-wheel-b | 31599 | 09:31:12 | 19.09 | 53.39 / 81.58 / 147.58 ms | 232/253 | 720 / 283 | 54.25 Hz | 68.03 / 0.22 ms | 13.2543 s | 1,030,799,360 B | 5.54→6.18 | 0 / 0 / 0 |
+| raw-wheel-b | 32163 | 09:31:56 | 23.79 | 42.68 / 64.04 / 134.05 ms | 294/316 | 720 / 352 | 54.13 Hz | 62.18 / 10.81 ms | 13.2838 s | 1,056,309,248 B | 6.18→5.01 | 0 / 0 / 0 |
+
+The packed runs used 10,764,288 B and 25,509,888 B less
+peak guard RSS. That metric covers the browser and its launch
+harness over the wheel trial. The publication rate improved
+in pair A and fell in pair B. About 91–93% of scroll intervals
+missed the 16.67 ms budget in both modes. The paired measurements
+leave a scrolling speed improvement unresolved.
+
+Both storage modes passed the six 800×600 SVG and selection
+references listed above with zero differing pixels. All 18
+PNG hashes matched across modes. The packed and raw screenshot
+drivers and guards exited 0 at 179,519,488 B and 153,714,688 B
+peak RSS.
+
+### First complete load
+
+Two fresh packed launches polled the complete content audit
+every 250 ms. Both verified the same patch text, runtime,
+images, fonts and seven response hashes. The driver and guard
+exited 0 at 787,709,952 B peak RSS.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| ready-a | 34918 | 09:33:46 | 7.16 s | 872,911,216 B | 6.73→6.24 | 0 |
+| ready-b | 35009 | 09:33:53 | 6.42 s | 863,818,096 B | 6.24→6.14 | 0 |
+
+### Memory mapping after readiness
+
+A separate raw launch at 09:34:02 MSK, PID 35112, audited
+at 22.15 s and settled at 380,374,664 B with an 851,988,824 B
+sampled peak. Its browser and mapping command exited 0.
+The packed launch at 09:34:37 MSK, PID 35605, still reported
+fonts loading at the 22-second audit. Its browser exited 0,
+and the driver and guard exited 1 at 2,442,674,176 B peak
+RSS. That diagnostic pair was incomplete.
+
+The repeat used a 26-second audit delay and observed a further
+12 seconds before mapping. Both launches passed the full audit
+and the seven response hashes. The browsers, mapping commands,
+driver and guard exited 0 at 852,164,608 B peak guard RSS.
+
+| Launch | PID | Start MSK | Audit | Settled footprint | Sampled peak | Dirty small malloc | Dirty WebKit Malloc | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| packed-r2-map | 36222 | 09:35:49 | 26.16 s | 393,989,864 B | 865,669,536 B | 31.5 MiB | 107.5 MiB | 4.97→4.47 |
+| raw-r2-map | 36847 | 09:36:28 | 26.13 s | 397,627,088 B | 858,558,664 B | 41.4 MiB | 107.8 MiB | 4.47→5.82 |
+
+The packed snapshot had 9.9 MiB less dirty small malloc and
+3,637,224 B less settled process-tree footprint. The paired
+unprofiled launches above varied in both directions. The
+mapping and wheel observations support retaining the packed
+representation, while the goal of lower page RAM than Brave
+remains open.
