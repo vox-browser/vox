@@ -1049,6 +1049,10 @@ pub fn (mut vm VM) throw_error_type(kind ErrorKind, error_type ErrorType, args .
 // 9.1.2.1 GetIdentifierReference ( env, name, strict ), https://tc39.es/ecma262/#sec-getidentifierreference
 pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	vm.expose_current_call_environment()
+	return vm.identifier_reference(environment, name, strict, hops)
+}
+
+fn (mut vm VM) identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	// 1. If env is the value null, then
 	env := environment or {
 		// a. Return the Reference Record { [[Base]]: unresolvable, [[ReferencedName]]: name, [[Strict]]: strict, [[ThisValue]]: empty }.
@@ -1072,11 +1076,18 @@ pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16
 	// 4. Else,
 	// a. Let outer be env.[[OuterEnv]].
 	// b. Return ? GetIdentifierReference(outer, name, strict).
-	return vm.get_identifier_reference(env.outer_environment(), name, strict, hops + 1)
+	return vm.identifier_reference(env.outer_environment(), name, strict, hops + 1)
 }
 
 // 9.4.2 ResolveBinding ( name [ , env ] ), https://tc39.es/ecma262/#sec-resolvebinding
 pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?Environment) !Reference {
+	vm.expose_current_call_environment()
+	return vm.resolve_binding_in_frame(name, strict, environment)
+}
+
+// Immediate bytecode operations borrow the reference until they return.
+// Public callers and bytecode holding a reference in a register expose it.
+fn (mut vm VM) resolve_binding_in_frame(name Utf16String, strict bool, environment ?Environment) !Reference {
 	// 1. If env is not present or if env is undefined, then
 	env := environment or {
 		// a. Set env to the running execution context's LexicalEnvironment.
@@ -1088,7 +1099,7 @@ pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?E
 	// 3. If the source text matched by the syntactic production that is being evaluated is contained in strict mode code, let strict be true; else let strict be false.
 	// NOTE: We take this as a parameter.
 	// 4. Return ? GetIdentifierReference(env, name, strict).
-	return vm.get_identifier_reference(env, name, strict, 0)
+	return vm.identifier_reference(env, name, strict, 0)
 }
 
 // 9.4.4 ResolveThisBinding ( ), https://tc39.es/ecma262/#sec-resolvethisbinding

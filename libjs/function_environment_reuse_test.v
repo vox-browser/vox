@@ -26,6 +26,47 @@ fn test_empty_function_environment_reuse_clears_old_references_and_reports_roots
 	stack.deallocate(0)
 }
 
+fn test_small_private_function_environment_reuses_clean_binding_storage() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut stack := InterpreterStack.new()
+	mut first := stack.allocate_reusable(5, [], 0)?
+	mut environment := vm.obtain_call_environment(mut first, none)
+	name := utf16_string('previous')
+	environment.create_mutable_binding(mut vm, name, false)!
+	environment.initialize_binding(mut vm, name, Value.from_object(vm.global_object()), .normal)!
+	storage := environment.bindings.data
+	pooled_bytes := first.recycled_context_bytes()
+	stack.deallocate(0)
+	assert stack.recycled_bytes == pooled_bytes
+	mut second := stack.allocate_reusable(5, [], 0)?
+	assert stack.recycled_bytes == 0
+	mut reused := vm.obtain_call_environment(mut second, none)
+	assert voidptr(reused) == voidptr(environment)
+	assert reused.bindings.data == storage && reused.bindings.len == 0
+	assert reused.serial_number == 0 && !reused.has_binding_named(name)
+	assert unsafe { (&DeclarativeBinding(storage)).value.cell } == unsafe { nil }
+	replacement := utf16_string('replacement')
+	reused.create_immutable_binding(mut vm, replacement, true)!
+	reused.initialize_binding(mut vm, replacement, Value.from_i32(42), .normal)!
+	assert reused.bindings.data == storage
+	assert reused.get_binding_value(mut vm, replacement, true)!.number == 42
+	stack.deallocate(0)
+}
+
+fn test_large_binding_storage_stays_out_of_the_frame_pool() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut stack := InterpreterStack.new()
+	mut frame := stack.allocate_reusable(5, [], 0)?
+	mut environment := vm.obtain_call_environment(mut frame, none)
+	environment.bindings = []DeclarativeBinding{cap: reusable_call_binding_capacity + 1}
+	stack.deallocate(0)
+	reused := stack.allocate_reusable(5, [], 0)?
+	assert voidptr(reused) == voidptr(frame) && reused.cached_call_environment == none
+	stack.deallocate(0)
+}
+
 fn test_function_environment_reuse_executes_and_preserves_escaping_this_closures() {
 	for enabled in [false, true] {
 		set_function_environment_reuse_for_testing(enabled)
@@ -41,6 +82,16 @@ fn test_function_environment_reuse_executes_and_preserves_escaping_this_closures
 		assert vm.interpreter_stack().depth() == 0
 	}
 	set_function_environment_reuse_for_testing(true)
+}
+
+fn test_escaping_mapped_arguments_keep_parameters_through_later_calls() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert environment_reuse_eval(mut vm, '
+		function mapped(value) { return arguments; }
+		var first = mapped(41), second = mapped(42);
+		first[0] = 10; second[0] === 42 && first[0] === 10
+	')!.as_bool()
 }
 
 @[heap]

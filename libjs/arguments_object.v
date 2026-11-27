@@ -62,6 +62,8 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 		object.define_direct_property(PropertyName.from_str('callee'),
 			Value.from_accessor(Accessor.create(thrower, thrower, none)), 0)
 	} else {
+		// Mapped arguments can outlive the frame and refer to its binding slots.
+		expose_function_environment(environment)
 		mut arguments := &ArgumentsObject{ environment: environment }
 		mut seen := map[string]bool{}
 		for index := function.data.parameters.len - 1; index >= 0; index-- {

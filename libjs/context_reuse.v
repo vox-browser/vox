@@ -316,7 +316,7 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	if context.async_execution != none || context.generator_execution != none || context.caller_frame != none {
 		return
 	}
-	size := frame_size_in_bytes(u64(context.values.cap)) + if context.can_recycle_call_environment() { uint(sizeof(FunctionEnvironment)) } else { uint(0) }
+	size := frame_size_in_bytes(u64(context.values.cap)) + context.recyclable_environment_bytes()
 	if size > reusable_context_bytes_limit { return }
 	if use_parked_frames() && size <= parked_frame_bytes_limit && stack.parked != unsafe { nil } {
 		if owner := context.executable {

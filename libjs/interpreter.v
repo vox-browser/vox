@@ -162,7 +162,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 
 				environment.set_mutable_binding(mut vm, name, left, instruction.strict)!
 			} else {
-				reference := vm.resolve_binding(name, instruction.strict, none)!
+				if retain_bound_call_environments { vm.expose_current_call_environment() }
+				reference := vm.resolve_binding_in_frame(name, instruction.strict, none)!
 				if instruction.op == .initialize_binding {
 					reference.initialize_referenced_binding(mut vm, left, .normal)!
 				} else {
@@ -384,7 +385,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.delete_binding {
 			// SlowPaths.cpp::asm_slow_path_delete_variable.
-			reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
+			if retain_bound_call_environments { vm.expose_current_call_environment() }
+			reference := vm.resolve_binding_in_frame(executable.get_identifier(instruction.identifier),
 				instruction.strict, none)!
 			result = Value.from_bool(reference.delete_(mut vm)!)
 		}
