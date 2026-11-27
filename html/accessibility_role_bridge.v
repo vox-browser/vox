@@ -6,6 +6,8 @@ module html
 import aria
 import contentsecuritypolicy
 import dom
+import os
+import platform
 import strings
 import svg
 import trustedtypes
@@ -260,32 +262,32 @@ fn document_csp_policies(document &dom.Document) []&contentsecuritypolicy.Policy
 	return policies
 }
 
-fn dom_inline_csp_check(target voidptr, element &dom.Element, inline_type string, source string) bool {
-	policy_document := if target == unsafe { nil } { element.document() } else { unsafe { &dom.Document(target) } }
-	policies := document_csp_policies(policy_document)
-	mut policy_list := contentsecuritypolicy.PolicyList.create(policies)
-	mut global := &contentsecuritypolicy.GlobalContext{
-		policy_list: policy_list
-	}
-	settings_pointer := policy_document.relevant_settings_object()
-	if settings_pointer != unsafe { nil } {
-		settings := unsafe { &EnvironmentSettingsObject(settings_pointer) }
-		global = settings.fetch_request_client_csp_global()
-	}
+fn inline_csp_element_context(element &dom.Element, policy_document &dom.Document, type_ contentsecuritypolicy.InlineType) contentsecuritypolicy.ElementContext {
+	if type_ == .navigation { return contentsecuritypolicy.ElementContext{} }
+	is_script := element.local_name() == 'script'
+	nonce := element.cryptographic_nonce()
 	mut attributes := map[string]string{}
-	for name in element.get_attribute_names() {
-		attributes[name] = element.get_attribute_value(name)
+	if type_ in [.script, .style] && is_script && nonce != '' {
+		for name in element.get_attribute_names() {
+			attributes[name] = element.get_attribute_value(name)
+		}
 	}
-	element_context := contentsecuritypolicy.ElementContext{
+	return contentsecuritypolicy.ElementContext{
 		dom_element: element
 		is_html_or_svg: element.is_html_element() || element.is_svg_element()
-		is_script: element.local_name() == 'script'
+		is_script: is_script
 		is_style: element.local_name() == 'style'
-		nonce: element.cryptographic_nonce()
+		nonce: nonce
 		had_duplicate_attribute: element.had_duplicate_attribute_during_tokenization
 		attributes: attributes
 		connected_to_policy_document: element.as_node().is_connected() && voidptr(element.document()) == voidptr(policy_document)
 	}
+}
+
+const retain_inline_csp_temporaries = os.getenv('VOX_RETAIN_INLINE_CSP_TEMPORARIES') != ''
+
+fn dom_inline_csp_check(target voidptr, element &dom.Element, inline_type string, source string) bool {
+	policy_document := if target == unsafe { nil } { element.document() } else { unsafe { &dom.Document(target) } }
 	type_ := match inline_type {
 		'script' { contentsecuritypolicy.InlineType.script }
 		'script-attribute' { contentsecuritypolicy.InlineType.script_attribute }
@@ -293,8 +295,29 @@ fn dom_inline_csp_check(target voidptr, element &dom.Element, inline_type string
 		'style-attribute' { contentsecuritypolicy.InlineType.style_attribute }
 		else { contentsecuritypolicy.InlineType.style }
 	}
+	element_context := inline_csp_element_context(element, policy_document, type_)
+	$if prealloc {
+		if !retain_inline_csp_temporaries {
+			// The allowed path has no report to publish. Reclaim its policy
+			// projection and matching allocations together.
+			work := platform.begin_thread_scratch('inline CSP check')
+			policies := contentsecuritypolicy.PolicyList.create(document_csp_policies(policy_document))
+			violates := policies.has_inline_violation(element_context, type_, source)
+			work.finish()
+			if !violates { return false }
+		}
+	}
+	settings_pointer := policy_document.relevant_settings_object()
+	mut global := if settings_pointer != unsafe { nil } {
+		settings := unsafe { &EnvironmentSettingsObject(settings_pointer) }
+		settings.fetch_request_client_csp_global()
+	} else {
+		&contentsecuritypolicy.GlobalContext{
+			policy_list: contentsecuritypolicy.PolicyList.create(document_csp_policies(policy_document))
+		}
+	}
 	return contentsecuritypolicy.should_elements_inline_type_behavior_be_blocked_by_content_security_policy(mut
-		global, if type_ == .navigation { contentsecuritypolicy.ElementContext{} } else { element_context }, type_, source) == .blocked
+		global, element_context, type_, source) == .blocked
 }
 
 fn dom_base_csp_check(document &dom.Document, base dom.URL) bool {

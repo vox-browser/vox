@@ -3,6 +3,7 @@ module fetch
 import adblock
 import dom
 import http
+import platform
 
 // Filtering uses the owning document, not the Referer header, which may have
 // been reduced or removed by referrer policy before a redirect is followed.
@@ -117,12 +118,16 @@ pub fn (mut request Request) apply_adblock() ?&Response {
 pub fn (request &Request) apply_adblock_response(response &Response) &Response {
 	if response.is_network_error() { return response }
 	internal := response.unsafe_response()
+	work := platform.begin_thread_scratch('adblock response check')
+	defer { work.finish() }
 	mut headers := []adblock.ResponseHeader{}
 	for header in internal.header_list.headers() {
 		headers << adblock.ResponseHeader{name: header.name, value: header.value}
 	}
 	decision := adblock.check_response(request.adblock_context(), headers)
 	if decision.error == '' && !decision.blocked { return response }
+	// Stop/error callbacks and the returned response belong to the caller.
+	work.leave()
 	if handle := internal.request_server_request() {
 		if stop := handle.stop { stop() }
 	}

@@ -180,13 +180,24 @@ pub fn should_navigation_response_to_navigation_request_of_type_in_target_be_blo
 	return result
 }
 
+// Report-only policies need the reporting path even when the caller may
+// proceed. This predicate only reads the projected policy and element.
+pub fn (list &PolicyList) has_inline_violation(element ElementContext, type_ InlineType, source string) bool {
+	for policy in list.policies {
+		for directive in policy.directives_ {
+			if directive.inline_check(element, type_, policy, source) == .blocked { return true }
+		}
+	}
+	return false
+}
+
 pub fn should_elements_inline_type_behavior_be_blocked_by_content_security_policy(mut global GlobalContext, element ElementContext, type_ InlineType, source string) Result {
 	if isnil(global.policy_list) {
 		return .allowed
 	}
 	mut result := Result.allowed
 	for policy in global.policy_list.policies {
-		for directive in policy.directives() {
+		for directive in policy.directives_ {
 			if directive.inline_check(element, type_, policy, source) == .blocked {
 				mut violation := create_a_violation_object_for_global_policy_and_directive(global,
 					policy, get_the_effective_directive_for_inline_checks(type_))

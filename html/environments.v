@@ -307,7 +307,7 @@ fn fetch_csp_policy_list(policies []SerializedCSPPolicy) &csp.PolicyList {
 	for policy in policies {
 		mut directives := []csp.SerializedDirective{}
 		for directive in policy.directives {
-			directives << csp.SerializedDirective{ name: directive.name, value: directive.value.clone() }
+			directives << csp.SerializedDirective{ name: directive.name, value: directive.value }
 		}
 		// Policy::create_from_serialized_policy copies the real Origin record.
 		// Serializing and reparsing loses opaque identity and tuple fields.
