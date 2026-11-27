@@ -16,3 +16,17 @@ fn take_scratch_list[T](mut scratch []T, mark int) []T {
 	}
 	return result
 }
+
+
+// Only growth allocates. Keep the backing arrays in the parser workspace;
+// elements and the completed lists still belong to the AST's allocator.
+@[inline]
+fn append_parser_list[T](mut collector ScopeCollector, mut scratch []T, item T) {
+	if scratch.len < scratch.cap {
+		push_within_capacity(mut scratch, item)
+		return
+	}
+	workspace := collector.enter_workspace()
+	scratch << item
+	collector.leave_workspace(workspace)
+}

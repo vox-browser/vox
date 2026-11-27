@@ -239,6 +239,10 @@ fn (p &Parser) make_identifier(start Position, name Utf16String) &Identifier {
 	return Identifier.new(p.range_from(start), name)
 }
 
+fn (mut p Parser) intern_name(units []u16) InternedName {
+	return p.names.intern(units, mut p.scope_collector)
+}
+
 fn (p &Parser) make_interned_identifier(start Position, name InternedName) &Identifier {
 	return Identifier.with_name(p.range_from(start), name.text)
 }
@@ -900,9 +904,11 @@ fn (mut p Parser) parse_statement_list(mut statements []Statement, allow_labelle
 			break
 		}
 		if p.match_declaration() {
-			p.statement_scratch << p.parse_declaration()
+			item := p.parse_declaration()
+			append_parser_list(mut p.scope_collector, mut p.statement_scratch, item)
 		} else if p.match_statement() {
-			p.statement_scratch << p.parse_statement(allow_labelled_functions)
+			item := p.parse_statement(allow_labelled_functions)
+			append_parser_list(mut p.scope_collector, mut p.statement_scratch, item)
 		} else {
 			break
 		}

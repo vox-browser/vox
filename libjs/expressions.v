@@ -181,10 +181,11 @@ fn (mut p Parser) parse_secondary_operators(lhs_start Position, expression_ Expr
 fn (mut p Parser) parse_comma_expression(start Position, expression Expression, min_precedence int) Expression {
 	if min_precedence <= 1 && p.match_token(.comma) {
 		mark := p.expression_scratch.len
-		p.expression_scratch << expression
+		append_parser_list(mut p.scope_collector, mut p.expression_scratch, expression)
 		for p.match_token(.comma) {
 			p.consume()
-			p.expression_scratch << p.parse_assignment_expression()
+			item := p.parse_assignment_expression()
+			append_parser_list(mut p.scope_collector, mut p.expression_scratch, item)
 		}
 		expressions := take_scratch_list(mut p.expression_scratch, mark)
 		return p.expression(start, ExpressionKind{
@@ -465,7 +466,7 @@ fn (mut p Parser) parse_primary_expression_identifier(start Position, forbidden 
 	}
 	id_token := p.consume_and_check_identifier()
 	// One shared copy and key per distinct name (parser_names.v).
-	name := p.names.intern(p.token_value(id_token))
+	name := p.intern_name(p.token_value(id_token))
 	id := p.make_interned_identifier(start, name)
 	p.scope_collector.register_identifier_key(id, name.key, none)
 	return p.expression(start, ExpressionKind.identifier_kind(id)), true
@@ -628,7 +629,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			} else if p.match_identifier_name() {
 				mem_token := p.consume()
 				property := p.expression(property_start, ExpressionKind.identifier_kind(p.make_interned_identifier(property_start,
-					p.names.intern(p.token_value(mem_token)))))
+					p.intern_name(p.token_value(mem_token)))))
 				return p.expression(start, ExpressionKind{
 					tag:      .member
 					left:   &lhs
@@ -891,10 +892,10 @@ fn (mut p Parser) parse_arguments() []CallArgument {
 	for !p.match_token(.paren_close) && !p.done() {
 		is_spread := p.eat(.triple_dot)
 		value := p.parse_assignment_expression()
-		p.argument_scratch << CallArgument{
+		append_parser_list(mut p.scope_collector, mut p.argument_scratch, CallArgument{
 			value:     value
 			is_spread: is_spread
-		}
+		})
 		if !p.match_token(.comma) {
 			break
 		}
@@ -947,7 +948,7 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 						mem_token := p.consume()
 						references << OptionalChainMemberRef{
 							identifier: p.make_interned_identifier(property_start,
-								p.names.intern(p.token_value(mem_token)))
+								p.intern_name(p.token_value(mem_token)))
 							mode:       .optional
 						}
 					} else {
@@ -975,7 +976,7 @@ fn (mut p Parser) parse_optional_chain(start Position, base Expression) Expressi
 				property_start := p.position()
 				mem_token := p.consume()
 				references << OptionalChainMemberRef{
-					identifier: p.make_interned_identifier(property_start, p.names.intern(p.token_value(mem_token)))
+					identifier: p.make_interned_identifier(property_start, p.intern_name(p.token_value(mem_token)))
 					mode:       .not_optional
 				}
 			} else {
@@ -1076,12 +1077,13 @@ fn (mut p Parser) parse_object_expression() Expression {
 		if p.match_token(.triple_dot) {
 			p.consume()
 			expression := p.parse_assignment_expression()
-			p.property_scratch << ObjectProperty{
+			property := ObjectProperty{
 				range:         p.range_from(start)
 				property_type: .spread
 				key:           expression
 				is_computed:   false
 			}
+			append_parser_list(mut p.scope_collector, mut p.property_scratch, property)
 		} else {
 			property := p.parse_object_property(start)
 			if property.property_type == .proto_setter {
@@ -1090,7 +1092,7 @@ fn (mut p Parser) parse_object_expression() Expression {
 				}
 				has_proto_setter = true
 			}
-			p.property_scratch << property
+			append_parser_list(mut p.scope_collector, mut p.property_scratch, property)
 		}
 
 		if !p.match_token(.comma) {
@@ -1378,7 +1380,7 @@ fn (mut p Parser) parse_property_key() PropertyKey {
 				is_ident := p.match_identifier()
 				id_token := p.consume_property_key_token()
 				// Object keys repeat as often as identifiers; share one copy per name.
-				name := p.names.intern(p.token_value(id_token))
+				name := p.intern_name(p.token_value(id_token))
 				value := *name.text
 				is_proto := utf16_equals(value.as_slice(), proto_name)
 				key_start := start
@@ -1413,7 +1415,7 @@ fn (mut p Parser) parse_array_expression() Expression {
 	mark := p.element_scratch.len
 	for !p.match_token(.bracket_close) && !p.done() {
 		if p.match_token(.comma) {
-			p.element_scratch << ?Expression(none)
+			append_parser_list(mut p.scope_collector, mut p.element_scratch, ?Expression(none))
 			p.consume()
 			continue
 		}
@@ -1421,12 +1423,11 @@ fn (mut p Parser) parse_array_expression() Expression {
 			p.consume()
 			expression := p.parse_assignment_expression()
 			// C++ uses the array's rule_start ([ position) for SpreadExpression.
-			p.element_scratch << ?Expression(p.expression(start, ExpressionKind{
-				tag:     .spread
-				left: &expression
-			}))
+			item := p.expression(start, ExpressionKind{tag: .spread, left: &expression})
+			append_parser_list(mut p.scope_collector, mut p.element_scratch, ?Expression(item))
 		} else {
-			p.element_scratch << ?Expression(p.parse_assignment_expression())
+			item := p.parse_assignment_expression()
+			append_parser_list(mut p.scope_collector, mut p.element_scratch, ?Expression(item))
 		}
 		if !p.match_token(.comma) {
 			break
@@ -1828,7 +1829,7 @@ fn (mut p Parser) try_parse_arrow_function_expression_impl(expect_parens bool, i
 		p.consume() // consume ')'
 	} else if p.match_identifier() || p.match_token(.await_kw) {
 		param_token := p.consume()
-		name := p.names.intern(p.token_value(param_token))
+		name := p.intern_name(p.token_value(param_token))
 		if name.key == 'await'
 			&& (is_async || p.program_type == .module || p.flags.in_class_static_init_block) {
 			p.syntax_error("'await' is a reserved identifier in async functions")

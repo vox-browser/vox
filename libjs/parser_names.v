@@ -29,9 +29,11 @@ fn parser_name_hash(units []u16) u64 {
 
 // The entry by value: a later intern() may reallocate the entry list.
 @[direct_array_access]
-fn (mut names ParserNames) intern(units []u16) InternedName {
+fn (mut names ParserNames) intern(units []u16, mut collector ScopeCollector) InternedName {
 	if names.slots.len == 0 {
+		workspace := collector.enter_workspace()
 		names.slots = []u32{len: 256}
+		collector.leave_workspace(workspace)
 	}
 	mask := u64(names.slots.len - 1)
 	mut slot := int(parser_name_hash(units) & mask)
@@ -45,16 +47,19 @@ fn (mut names ParserNames) intern(units []u16) InternedName {
 		}
 		slot = int((u64(slot) + 1) & mask)
 	}
-	names.entries << InternedName{
-		text: ast_text(Utf16String.from_slice(units))
-		key:  string_from_utf16_lossy(units)
-	}
+	// AST nodes keep the identifier text. The lookup vectors and UTF-8
+	// spelling are used only during parsing and scope analysis.
+	text := ast_text(Utf16String.from_slice(units))
+	workspace := collector.enter_workspace()
+	name := InternedName{text: text, key: string_from_utf16_lossy(units)}
+	names.entries << name
 	index := names.entries.len - 1
 	names.slots[slot] = u32(index + 1)
 	if names.entries.len * 2 > names.slots.len {
 		names.grow()
 	}
-	return names.entries[index]
+	collector.leave_workspace(workspace)
+	return name
 }
 
 @[direct_array_access]
