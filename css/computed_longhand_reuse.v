@@ -598,11 +598,11 @@ fn (s &StyleComputer) computed_longhand_reuse_key(element dom.AbstractElement,
 		count:                cascade_key.count
 		hash:                 hash
 	}
-	if key.font_size_units && !s.font_size_longhand_environment_is_stable(&key) { return none }
+	if key.font_size_units && !s.font_size_longhand_environment_is_stable(key) { return none }
 	return key
 }
 
-fn computed_longhand_reuse_keys_equal(first &ComputedLonghandReuseKey,
+fn computed_longhand_reuse_keys_equal(first ComputedLonghandReuseKey,
 	second &ComputedLonghandReuseKey) bool {
 	if first.count != second.count || first.parent_font_viewport != second.parent_font_viewport
 		|| first.viewport != second.viewport || first.root_font_size != second.root_font_size
@@ -621,7 +621,7 @@ fn computed_longhand_reuse_keys_equal(first &ComputedLonghandReuseKey,
 	return true
 }
 
-fn (s &StyleComputer) restore_computed_longhands(key &ComputedLonghandReuseKey,
+fn (s &StyleComputer) restore_computed_longhands(key ComputedLonghandReuseKey,
 	cascaded &CascadedProperties, mut properties ComputedProperties) bool {
 	if s.longhand_reuse_cache_ == unsafe { nil } { return false }
 	entry := s.longhand_reuse_cache_.entries[key.hash] or { return false }
