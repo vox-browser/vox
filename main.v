@@ -5254,10 +5254,7 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 			if image := app.chromium_jpeg_yuv_image(bytes) {
 				return image
 			}
-			if bitmap := native_jpeg_bitmap(bytes) {
-				mut image := gg.Image{width: bitmap.width, height: bitmap.height,
-					nr_channels: native_bitmap_channel_marker(bitmap, false), ok: true,
-					data: bitmap.data.data}
+			if mut image := native_jpeg_paint_image(bytes) {
 				image.id = app.ctx.cache_image(image)
 				return image
 			}
@@ -5412,6 +5409,7 @@ fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
 	if image_id := app.background_image_scope_ids[image_url] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}
@@ -5426,6 +5424,7 @@ fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
 	if image_id := app.background_image_ids[cache_key] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}

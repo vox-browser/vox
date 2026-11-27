@@ -2826,6 +2826,7 @@ static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 			native_make_scroll_raster_idle();
 			const char *keep_frames = getenv("VOX_KEEP_IDLE_FRAME_BUFFERS");
 			if (!keep_frames || !*keep_frames) native_layer_discard_idle_frame_buffers();
+			native_make_paint_jpegs_idle();
 		});
 	});
 }
@@ -6259,8 +6260,8 @@ static CGImageRef native_copy_cg_image(gg__Image *image) {
 	VoxImageColorProfile icc_color_profile = { 0 };
 	CGDataProviderRef provider = icc_pixels
 	    ? CGDataProviderCreateWithCFData((__bridge CFDataRef)icc_pixels)
-	    : CGDataProviderCreateWithData(NULL, image->data,
-	        bytes_per_row * (size_t)image->height, NULL);
+	    : native_paint_pixel_provider(image->data, bytes_per_row * (size_t)image->height);
+	if (!provider) return NULL;
 	CGColorSpaceRef color_space = icc_profile && (!icc_pixels || icc_color_profile.values[0] == -1)
 	    ? CGColorSpaceCreateWithICCData((__bridge CFDataRef)icc_profile) : NULL;
 	if (!color_space) color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
