@@ -182,15 +182,15 @@ enum LocalType {
 @[heap]
 struct Identifier {
 mut:
-	range SourceRange
-	name  &Utf16String = empty_identifier_name
+	name     &Utf16String = empty_identifier_name
+	position Position
 	// Scope analysis results — set by scope collector after parsing.
-	local_type                int // 0=none, 1=argument, 2=variable
 	local_index               u32
+	local_type                u8 // 0=none, 1=argument, 2=variable
+	declaration_kind          u8 // 0=none, 1=var, 2=let, 3=const
 	is_global                 bool
 	is_inside_scope_with_eval bool
 	is_inside_with            bool
-	declaration_kind          int // 0=none, 1=var, 2=let, 3=const
 }
 
 fn Identifier.new(range SourceRange, name Utf16String) &Identifier {
@@ -199,8 +199,8 @@ fn Identifier.new(range SourceRange, name Utf16String) &Identifier {
 
 fn Identifier.with_name(range SourceRange, name &Utf16String) &Identifier {
 	return &Identifier{
-		range: range
-		name:  name
+		name:     name
+		position: range.start
 	}
 }
 

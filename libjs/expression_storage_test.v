@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+fn test_identifier_scope_annotations_fit_in_32_bytes() {
+	assert sizeof(Identifier) <= 32
+}
+
 fn test_retained_expression_nodes_survive_parsing_and_delayed_closure_compilation() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

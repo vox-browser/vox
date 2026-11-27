@@ -674,7 +674,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 		}
 		.identifier_expr {
 			if ident := expression.kind.identifier() {
-				dump_identifier(ident, expression.range, state)
+				dump_identifier(ident, expression.range.start, state)
 			}
 		}
 		.private_identifier_expr {
@@ -783,7 +783,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 					}
 					OptionalChainMemberRef {
 						print_node(ref_state, 'MemberReference(${optional_mode_str(ref_.mode)})')
-						dump_identifier(ref_.identifier, ref_.identifier.range, child_state(ref_state,
+						dump_identifier(ref_.identifier, ref_.identifier.position, child_state(ref_state,
 							true))
 					}
 					OptionalChainPrivateMemberRef {
@@ -923,7 +923,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 // Identifier dumper
 // ============================================================================
 
-fn dump_identifier(ident &Identifier, range SourceRange, state DumpState) {
+fn dump_identifier(ident &Identifier, position Position, state DumpState) {
 	mut desc := color_node_name(state, 'Identifier')
 	desc += ' ' + color_string_utf16(state, ident.name)
 	if ident.is_local() {
@@ -945,7 +945,7 @@ fn dump_identifier(ident &Identifier, range SourceRange, state DumpState) {
 	if ident.is_inside_scope_with_eval {
 		desc += ' ' + color_flag(state, 'in-eval-scope')
 	}
-	desc += format_position(state, range)
+	desc += format_position(state, SourceRange{start: position})
 	print_node(state, desc)
 }
 
@@ -1006,7 +1006,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 				print_node(parameter_state, color_label(state, 'rest'))
 				match param.binding {
 					IdentifierBinding {
-						dump_identifier(param.binding.identifier, param.binding.identifier.range, child_state(parameter_state,
+						dump_identifier(param.binding.identifier, param.binding.identifier.position, child_state(parameter_state,
 							!has_default))
 					}
 					BindingPatternBinding {
@@ -1017,7 +1017,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 			} else {
 				match param.binding {
 					IdentifierBinding {
-						dump_identifier(param.binding.identifier, param.binding.identifier.range, child_state(parameters_state,
+					dump_identifier(param.binding.identifier, param.binding.identifier.position, child_state(parameters_state,
 							i == function_data.parameters.len - 1))
 					}
 					BindingPatternBinding {
@@ -1126,7 +1126,7 @@ fn dump_binding_pattern(pattern &BindingPattern, state DumpState, root_state Dum
 				if id := entry.name.identifier {
 					print_node(child_state(entry_state, !has_alias && !has_initializer), color_label(root_state,
 						'name'))
-					dump_identifier(id, id.range, child_state(child_state(entry_state, !has_alias
+					dump_identifier(id, id.position, child_state(child_state(entry_state, !has_alias
 						&& !has_initializer), true))
 				}
 			} else if entry.name.kind == .expression_kind {
@@ -1143,7 +1143,7 @@ fn dump_binding_pattern(pattern &BindingPattern, state DumpState, root_state Dum
 				if id := entry.alias.identifier {
 					print_node(child_state(entry_state, !has_initializer), color_label(root_state,
 						'alias'))
-					dump_identifier(id, id.range, child_state(child_state(entry_state,
+					dump_identifier(id, id.position, child_state(child_state(entry_state,
 						!has_initializer), true))
 				}
 			} else if entry.alias.kind == .binding_pattern_kind {
@@ -1182,7 +1182,7 @@ fn dump_variable_declarator(declaration &VariableDeclarator, state DumpState, ro
 	has_init := declaration.init != none
 	match declaration.target {
 		IdentifierVarTarget {
-			dump_identifier(declaration.target.identifier, declaration.target.identifier.range, child_state(state,
+			dump_identifier(declaration.target.identifier, declaration.target.identifier.position, child_state(state,
 				!has_init))
 		}
 		BindingPatternVarTarget {
@@ -1226,7 +1226,7 @@ fn dump_catch_clause(clause &CatchClause, state DumpState, root_state DumpState)
 		match param {
 			CatchBindingIdentifier {
 				print_node(child_state(state, false), color_label(root_state, 'parameter'))
-				dump_identifier(param.identifier, param.identifier.range, child_state(child_state(state,
+			dump_identifier(param.identifier, param.identifier.position, child_state(child_state(state,
 					false), true))
 			}
 			CatchBindingPattern {

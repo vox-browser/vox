@@ -1006,7 +1006,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 		if group.declaration_kind != 0 {
 			for id in group.identifiers {
 				unsafe {
-					id.declaration_kind = group.declaration_kind
+					id.declaration_kind = u8(group.declaration_kind)
 				}
 			}
 		}
