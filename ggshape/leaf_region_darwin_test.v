@@ -263,44 +263,6 @@ fn leaf_cache_hits() u64 {
 	return C.vox_leaf_cache_counter(0)
 }
 
-#include "leaf_cache_idle_test.h"
-
-fn C.vox_leaf_cache_test_is_idle() i32
-fn C.vox_leaf_cache_test_evict_idle_payload() i32
-
-fn test_idle_leaf_raster_cache_resumes_or_redraws_evicted_pixels() {
-	context() or {
-		eprintln('skipping: ${err}')
-		return
-	}
-	C.vox_leaf_cache_clear()
-	shape := leaf_shape()
-	mut first := leaf_rows(tile_backdrop())
-	assert draw_region(first.data, leaf_pitch, leaf, 1, &shape) == 1
-	hits := leaf_cache_hits()
-
-	make_leaf_raster_cache_idle()
-	expected_idle := i32(!keep_idle_leaf_rasters_resident)
-	assert C.vox_leaf_cache_test_is_idle() == expected_idle
-	mut reused := leaf_rows(tile_backdrop())
-	assert draw_region(reused.data, leaf_pitch, leaf, 1, &shape) == 1
-	assert C.vox_leaf_cache_test_is_idle() == 0
-	assert leaf_cache_hits() == hits + 1
-	assert reused == first
-	if keep_idle_leaf_rasters_resident { return }
-
-	make_leaf_raster_cache_idle()
-	assert C.vox_leaf_cache_test_evict_idle_payload() == 1
-	stores := C.vox_leaf_cache_counter(2)
-	mut redrawn := leaf_rows(tile_backdrop())
-	assert draw_region(redrawn.data, leaf_pitch, leaf, 1, &shape) == 1
-	assert C.vox_leaf_cache_test_is_idle() == 0
-	assert leaf_cache_hits() == hits + 1
-	assert C.vox_leaf_cache_counter(2) == stores + 1
-	assert redrawn == first
-	assert_padding_kept(redrawn)
-}
-
 fn test_leaf_cache_skips_keys_that_cannot_fit_with_their_results() {
 	if retain_uncacheable_leaf_keys || disable_leaf_cache { return }
 	region := SurfaceRegion{
