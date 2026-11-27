@@ -4079,3 +4079,209 @@ predates `02e9c7bfb`. The dedicated static initialization suite passes.
 The complete default suite hit the 12 GiB guard in retries with eight,
 four and two workers. The separate single-worker GC-none attempt
 completed 26 files before it was stopped when the source changed.
+
+## Metal transfer and attachment memory on World News
+
+These checks use the same original-script frozen listing, 1024 × 768 at
+scale 1, pinned clock, private profiles and caches, and fixed per-engine
+pixel references as the preceding PNG-boundary runs. The unchanged
+timestamp selector is the readiness condition and neither browser adds a
+fixed settle delay. OS caches are retained. Peak denotes the largest
+observed simultaneous physical footprint of the browser and sampled
+descendants between fresh launch and the first complete document PNG.
+The process-tree sampler can miss brief peaks or helpers, and excludes
+outside services such as WindowServer. The safety guard measures RSS
+separately.
+
+| Pair | Initial Vox peak (B) | Initial Brave peak (B) | Initial Brave pixels | Newer Vox baseline (B) | Newer Brave baseline (B) |
+| ---: | ---: | ---: | :--- | ---: | ---: |
+| 1 | 865,110,608 | 697,278,216 | Changed | 864,209,560 | 701,210,304 |
+| 2 | 865,094,296 | 709,795,688 | Exact | 865,946,312 | 699,145,776 |
+| 3 | 865,061,600 | 707,092,064 | Exact | 867,158,704 | 707,698,560 |
+| 4 | 866,732,720 | 712,744,544 | Exact | 865,897,088 | 711,368,744 |
+| 5 | 863,619,712 | 707,895,000 | Exact | 865,815,192 | 725,033,072 |
+| 6 | 852,249,240 | 700,538,560 | Exact | 865,372,848 | 708,222,560 |
+| 7 | 853,363,304 | 716,529,608 | Changed | 864,520,784 | 708,042,648 |
+
+The initial run used single-unit `-prod` build
+`20261127-032632-ffb8b67a`, executable
+`a46eff37f9b9d9173fe05485117619f56d9a53268585bfdaa269d89946d547b9`.
+Its two Brave mismatches cover a thumbnail-sized area and the right
+scrollbar respectively. The driver and guard exited 1. The later
+control used the newly published `20261127-033224-cae00696` with
+reclaimable JPEG pixels, executable
+`2dbf88c15ead1d9d6b28dec7dd9efab30490e0f22b162c75da5e66eca25d5641`.
+All seven alternating pairs in that cohort passed all pixel and document
+audits, with browser, driver and guard exits of zero. Its median peaks
+were 825.7 MiB for Vox and 675.2 MiB for Brave. The guard adopted 14
+browser roots in each cohort and observed 883,359,744 and 792,444,928
+B of peak RSS respectively. The host had 18 CPUs. One-minute load was
+21.55–25.89 from 03:36:29 to 03:37:13 and 16.17–18.17 from 03:46:44 to
+03:47:24 UTC+03 on November 27. The unchanged Brave executable and
+framework identities are recorded above.
+
+A separate texture-allocation trace observed the main process at
+360.5 MiB before the first GG passes and 734.5 MiB 21 ms later. The
+logged textures included 1024 × 256 color, 4× multisample color and
+depth/stencil targets. The first render/transfer interval used much
+more memory than the allocated textures alone. A guarded standalone
+Metal test with a 1024 × 768 resolve measured 330.66 MiB of process
+footprint after the first render with staging blits, 198.92 MiB with
+a shared color target and CPU transfers, and 186.17 MiB once it also
+used a memoryless multisample attachment. These are component data
+from a separate process.
+
+`944f79f6b` uses shared single-sampled color attachments for CPU
+transfers in Apple Silicon macOS GG. CPU access waits for submitted
+work and for any pending render pass to complete. `34cae49ce` keeps
+GG's discard-only sample, depth and stencil data in Metal tile memory.
+The native optimized and ASan/UBSan checks passed, including padded
+regions, upload readback, active-pass rejection, submitted-frame
+ordering and byte-identical resolves. The V and Python staging checks
+matched both the Sokol header and the GG attachment labels. The wider
+UI2 staging comparison still fails on a missing `vox_path_math.m`
+FastC adapter. One managed build rejected the generated
+`tools/pixel_diff.c`. `f9ce07cfb` excludes that generated file
+from future source inventories.
+
+The first containing build, `20261127-034942-d78f965b`, compiled from
+frozen inputs and failed its startup CSP check with exit 139 before
+Metal drawing. A subsequent compile rejected changing source inputs.
+The managed single-unit `-prod` build `20261127-040100-adb89feb`
+included the CSP owner fix and passed startup smoke. Its executable
+was `feed0b5652ee1ea1d5e330a51a8a182e1430368eb2218520f0b3d448c716797d`.
+
+| Pair | Shared targets Vox peak (B) | Brave peak (B) | Brave pixels |
+| ---: | ---: | ---: | :--- |
+| 1 | 807,029,400 | 708,255,592 | Changed |
+| 2 | 808,274,560 | 695,754,504 | Exact |
+| 3 | 807,406,232 | 699,031,184 | Exact |
+| 4 | 809,093,808 | 704,880,200 | Changed |
+| 5 | 807,504,512 | 706,289,512 | Exact |
+| 6 | 806,341,320 | 717,119,408 | Exact |
+| 7 | 806,914,736 | 699,932,328 | Exact |
+
+Vox's median was 770.0 MiB, above every Brave observation. All Vox
+captures were exact. Brave had two pixel mismatches. The browser exits
+were zero and the driver and guard exited 1. The guard adopted all 14
+roots and observed 792,821,760 B peak RSS. One-minute host load was
+23.27–27.25 from 04:14:03 to 04:14:48 UTC+03.
+
+On the same executable, seven alternating pairs of fresh Vox launches
+compared the new paths to `VOX_GG_PRIVATE_TRANSFERS=1` with
+`VOX_GG_BACKED_ATTACHMENTS=1`. All browser, driver and guard exits were
+zero, with exact document and pixel audits. The guard adopted all 14
+roots and observed 594,919,424 B peak RSS. One-minute load was
+19.75–21.24 from 04:15:09 to 04:15:48 UTC+03.
+
+| Pair | Private/backed peak (B) | Shared/memoryless peak (B) |
+| ---: | ---: | ---: |
+| 1 | 863,242,856 | 808,307,424 |
+| 2 | 863,652,552 | 807,291,544 |
+| 3 | 864,684,696 | 810,715,752 |
+| 4 | 863,062,704 | 809,585,328 |
+| 5 | 863,390,384 | 807,111,320 |
+| 6 | 864,127,640 | 808,995,480 |
+| 7 | 864,029,360 | 809,601,688 |
+
+The medians were 823.6 and 771.5 MiB, a
+6.33% reduction. Six native SVG captures from the newer
+bundle matched the prior bundle exactly, covering fills, dashes,
+gradients, mask mutation, sampled patterns and group opacity.
+The existing V pixel comparator aborted. A pinned ImageMagick
+absolute-error comparison returned zero changed pixels for all six.
+
+### Shadow filter render passes
+
+The instrumented shared-target build showed direct CPU readbacks
+from shared textures and memoryless depth and multisample color.
+Footprint was 592.0 MiB before its first R8 shadow compute pass and
+720.2 MiB after it. Suppressing that compute pipeline in a separate
+diagnostic gave 675,449,688 and 674,958,168 B peaks, with changed
+shadow pixels and a driver/guard exit of 1. Both browser exits
+were zero. These runs identify the allocation and do not establish
+a usable rendering mode.
+
+`c32168dde` draws the same R8 shadow filter as a fullscreen fragment
+pass on Apple Silicon. Readback and filtering still use Metal and
+the same input pixels, sampler and tap weights. The original compute
+path remains available on older devices and under
+`VOX_SHADOW_COMPUTE_FILTER=1`. A standalone comparison of both stages
+found no differences across 50 source/mapping/kernel combinations.
+In that process, physical footprint was 183.36 MiB after the first
+render and 311.67 MiB after the first compute. The focused production
+helper test passed 60 byte-identical mask cases with Metal API
+validation and with ASan/UBSan.
+
+
+### Verified peak memory below Brave
+
+All seven alternating pairs matched their fixed per-engine PNGs.
+Each passed the listing identity, viewport, 25-post ordering and
+five-script audit. Vox ran the original scripts in LibJS. Both
+browsers launched with private profiles, retained the OS caches
+and used the unchanged readiness selector with zero added settle
+time. Brave ended at the complete CDP PNG response and Vox at the
+first complete native PNG seen by the observer. The memory and
+instruction endpoints use the last complete sample before capture.
+
+| Pair | Vox peak (B) | Brave peak (B) | Vox instructions | Brave observed instructions | Vox elapsed (ms) | Brave elapsed (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 676,629,048 | 705,109,648 | 5,506,051,859 | 11,777,748,248 | 1463.116 | 1676.157 |
+| 2 | 678,169,216 | 710,778,728 | 5,462,289,908 | 11,754,497,845 | 1418.162 | 1516.201 |
+| 3 | 677,808,768 | 723,623,688 | 5,450,666,833 | 11,737,375,214 | 1410.351 | 1521.300 |
+| 4 | 677,317,248 | 701,750,976 | 5,464,283,266 | 11,696,115,588 | 1430.677 | 1532.384 |
+| 5 | 675,351,168 | 711,417,488 | 5,425,742,682 | 11,654,509,868 | 1429.255 | 1544.022 |
+| 6 | 676,825,704 | 703,585,936 | 5,482,496,559 | 11,693,676,017 | 1451.609 | 1547.039 |
+| 7 | 677,988,992 | 703,471,440 | 5,513,076,501 | 11,766,720,420 | 1445.693 | 1545.660 |
+
+Median peak was **645.9 MiB for Vox and 672.4 MiB for Brave**
+(3.94% lower). The highest observed Vox peak was
+678,169,216 B (646.8 MiB). The lowest observed
+Brave peak was 701,750,976 B (669.2 MiB).
+The current Vox median is 21.78% below the 825.7 MiB
+pre-change control. Median capture took 1430.677 ms and 1544.022 ms.
+Median observed instructions were 5,464,283,266 and 11,737,375,214
+(53.45% fewer for Vox), with the largest observed Vox count
+at 47.30% of the smallest observed Brave count.
+
+The tested production is single-unit V `-prod` C build
+`20261127-042138-5b0c97d7`, frozen at
+`c32168dde` with concurrent local edits recorded by
+the receipt. The executable SHA-256 is
+`84d7ddd873b1239f544143b9ea778d05eab5be96f43aa2b72d9c6ca1c83735bf`.
+Brave, native libraries, archived response bodies and pixel references
+were pinned throughout. The browser, controller and guard exits were
+zero. The guard adopted all 14 browser roots and observed
+786,792,448 B peak RSS. The 18-core host's one-minute load
+ranged from 4.12 to 5.28 from 04:29:09 to 04:29:37 UTC+03. Vox missed no
+final helper samples. Brave missed two in pairs 1, 3 and 6 and one in
+each other pair. This is an observed process-tree comparison of the
+frozen listing. Live listing performance remains unverified.
+
+### Shadow path control on the accepted executable
+
+Seven additional alternating Vox pairs pinned the accepted executable.
+All references and document audits passed. The control forced the old
+compute filter with `VOX_SHADOW_COMPUTE_FILTER=1`. Both arms kept
+shared targets and memoryless attachments.
+
+| Pair | Compute peak (B) | Fragment peak (B) |
+| ---: | ---: | ---: |
+| 1 | 806,849,128 | 677,759,664 |
+| 2 | 807,242,344 | 677,825,128 |
+| 3 | 805,898,880 | 676,907,576 |
+| 4 | 807,029,328 | 676,219,496 |
+| 5 | 807,242,368 | 676,792,936 |
+| 6 | 808,045,136 | 676,088,376 |
+| 7 | 807,357,008 | 676,858,448 |
+
+The compute and fragment medians were 769.8 and 645.5 MiB,
+a 124.3 MiB (16.15%) reduction on the same binary.
+All browser, driver and guard exits were zero, with 14 adopted roots
+and 591,036,416 B guard peak RSS. One-minute load ranged
+from 5.26 to 5.80 on 18 cores. Six production SVG captures
+again matched the old reference images exactly. A separate exact
+instrumented replay observed 18 shared R8 render-target allocations,
+zero shared R8 compute-output allocations, and 55 direct GG
+readback markers. The unprofiled runs supply the comparison.
