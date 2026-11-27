@@ -219,12 +219,18 @@ fn (mut app BrowserApp) request_script_inserted_stylesheets() bool {
 		}
 		if resolved_url in app.script_stylesheet_requests { continue }
 		app.script_stylesheet_requests[resolved_url] = true
+		// Installation copies its retained response into the document. Keep the
+		// disk lookup's intermediate copy alive only through that handoff.
+		cached_response := platform.begin_thread_scratch('script stylesheet disk response')
 		if cached := disk_cached_browser_resource(resolved_url, source_url, 'stylesheet') {
+			cached_response.leave()
 			if app.install_script_inserted_stylesheet(cached) {
 				installed = true
 			}
+			cached_response.finish()
 			continue
 		}
+		cached_response.finish()
 		persistent := platform.enter_persistent()
 		owned_url := resolved_url.clone()
 		owned_source := source_url.clone()

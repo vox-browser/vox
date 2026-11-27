@@ -4,7 +4,9 @@ import adblock
 import css
 import dom
 import html
+import os
 import platform
+import time
 
 fn failed_stylesheet_document(two_links bool) &dom.Document {
 	address := dom.URL{ value: 'https://failed-stylesheet.test/page' }
@@ -17,6 +19,42 @@ fn failed_stylesheet_document(two_links bool) &dom.Document {
 	document.set_scripting_enabled_by_embedder(false)
 	document.set_viewport_rect(dom.Rect{ width: 320, height: 200 })
 	return document
+}
+
+fn test_disk_cached_script_stylesheet_retires_the_lookup_copy_after_installation() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.vtmp_dir(), 'vox-script-stylesheet-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) }
+		else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	mut document := failed_stylesheet_document(false)
+	document.enable_native_storage()
+	defer {
+		document.finalize()
+		document.release_native_storage()
+	}
+	address := 'https://failed-stylesheet.test/late.css'
+	body := '/*' + 'x'.repeat(1024 * 1024) + '*/#text { display: none }'
+	cache_resource_response_headers_with_status(address, address, body, [
+		adblock.ResponseHeader{ name: 'Content-Type', value: 'text/css' },
+		adblock.ResponseHeader{ name: 'Cache-Control', value: 'public, max-age=60' },
+		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
+	], 200)
+	mut app := BrowserApp{ document: document, script_stylesheet_scan_version: max_u64 }
+	assert app.request_script_inserted_stylesheets()
+	reuse := platform.begin_thread_scratch('reuse stylesheet cache transport')
+	_ = []u8{len: body.len, init: 0xa5}
+	reuse.finish()
+	retained := app.script_stylesheet_responses[address].body
+	assert retained == body
+	$if prealloc {
+		assert document.native_storage().arena.contains(voidptr(retained.str))
+	}
+	text := document.get_element_by_id('text') or { panic('missing text') }
+	assert css.up_to_date_computed_properties_for_element(text).display().is_none()
 }
 
 fn test_failed_new_stylesheet_completion_preserves_layout_and_delivers_error() {
