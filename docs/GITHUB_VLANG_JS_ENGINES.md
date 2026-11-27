@@ -3337,3 +3337,160 @@ script audit reported a thrown object, and 635 decoded pixels
 differed from the archived reference. Browser exit and PID adoption
 passed. Controller and guard exits were 1, and peak guard RSS was
 1,528,561,664 B. Both installed-bundle visits are diagnostics.
+
+### Compact interpreter operand slots
+
+`04cf00176` reduces each cached operand entry from 16 B to 8 B.
+The inline interpreter prepares the table on first use, after checking
+the frame layout. Frames with more than 65,536 slots use full-width
+operand resolution. Native execution and forced checked execution can
+skip the inline table.
+
+A preallocation probe built one million moves and one return, then
+measured arena allocation during execution. It prepared the bytecode
+and frame before the measurement. The control allocated 16,000,047 B
+and the compact build allocated 8,000,039 B, a saving of 8,000,008 B.
+Both returned 42. A forced-slow run on the compact code also returned
+42 and allocated zero bytes over the measured interval. The same
+preallocation compiler and source fixture were used throughout, and
+all three guards exited zero.
+
+The operand tests cover the last 16-bit slot, the first wider slot,
+and layout changes after validation. The full interpreter test compile
+reached the 3 GiB focused guard. A separate compile completed at
+8,035,975,168 B under the normal build guard, and its executable
+passed under the 3 GiB runtime guard.
+
+Both browser builds used single-unit C, literal V `-prod` and Boehm.
+The control sealed source inputs
+`7de33394345acba82a6e512785c502e9def681caa68d7bb9a5a466016dc5579b`
+with executable SHA-256
+`01f6bcd1d1a1d105eae730b5298d41ca23a34dec0fee54317e59844a880adf6b`.
+The compact source digest was
+`bf28761322f0fb6d3fd53295a5ce17cd7b6b0a71ae97acf5012fdae4476f1ebe`.
+Substituting prior copies of the three edited production files reproduced
+the control digest exactly.
+
+Both builds passed LibJS startup smoke and their build guards, peaking
+at 7,574,290,432 B and 7,565,148,160 B RSS. The compact executable
+SHA-256 was
+`e7c128540e5dba75276f87afe5afe05b15dd75ec6bd406b5271468a2ffe3319d`.
+
+The five focused test files passed under Boehm, `-gc none`, and
+preallocation. They cover operand validation and width, compiler
+ownership, module lifetime, and generated native code cache reuse.
+
+The archived runs followed the prior archive and cache protocol with
+a 1024×768 document at 2×, Boehm divisor 256, unmap threshold 1,
+LibJS frontend caching enabled, and native compilation disabled.
+Fresh private profiles and HTTP caches were used with retained OS
+caches. The near-capture window spans four to one seconds before
+PNG delivery.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+|---|---:|---:|---:|---:|---:|---:|
+| Control 1 | 747,588,008 | 955,828,648 | 725,010,112 | 97.48 | 908,263,424 | 7.04 |
+| Compact 1 | 737,314,520 | 971,049,408 | 737,314,520 | 90.22 | 930,512,896 | 5.37 |
+| Control 2 | 744,146,672 | 967,870,960 | 744,146,672 | 95.74 | 933,117,952 | 7.51 |
+| Compact 2 | 758,204,840 | 955,238,824 | 725,649,064 | 99.36 | 909,623,296 | 7.33 |
+
+All four fulfilled the 81 LibJS modules, matched the exact document
+PNG and repository content, and passed browser, controller, guard
+and PID adoption checks on 18 host CPUs. Control and compact
+near-capture medians were 734,578,392 B and 731,481,792 B. The
+ranges overlap and two runs shed memory after second 60. These
+measurements leave the page-level savings uncertain.
+
+The intermediate managed build `20261128-000353-6c1e876a` stopped
+when the property-key edits changed the inputs before preprocessing.
+The previous installed bundle remained available.
+
+The live operand-slot build fulfilled 73 modules and held
+787,286,440 B near the 59.48-second capture. It failed the script
+audit with browser exit zero and adopted PID. Controller and guard
+exits were 1, and guard RSS peaked at 968,196,096 B.
+
+### Borrow constant property keys
+
+`aa5b804c3` derives a string property key directly from the operand's
+immutable UTF-16 header. The same conversion preserves array-index
+keys and ordinary strings such as `"01"`. It also reads the current
+operand when an embedding replaces a constant in place. The executable
+no longer retains a property-key array sized for all constants.
+
+A preallocation probe executed one property read against a body with
+50,000 constants. It created the body and frame before measuring arena
+allocation. The control used 800,495 B during execution and the direct
+key build used 463 B, a reduction of **800,032 B**. Both returned 42,
+ran with the same compiler and probe, and passed their guards.
+
+The private C `-prod` Boehm candidate sealed source inputs
+`9444c5da0ec39a4a2c75b20bdb3fec38f7d7158a1f617d581998f38b542fc0ea`.
+Substituting the prior copies of its four edited production files
+reproduced the compact operand control's input digest.
+The build guard exited zero at 7,394,082,816 B peak RSS. LibJS
+startup smoke passed. The executable SHA-256 was
+`0bcf684880eed5a2dccf5cb7e72e729fd38059abc05c0a866a4660b9373dc157`.
+
+Four focused test files passed under Boehm, `-gc none`, and
+preallocation. They cover numeric and ordinary property keys,
+replacing a constant without changing the table length, property
+reads, and native cache reuse. The property mutation test compile
+reached the focused guard. Its separate build completed at
+7,896,547,328 B peak RSS under the build guard, and its executable
+passed under the 3 GiB guard.
+
+The archived runs used the same capture and collector protocol as the
+operand-slot runs.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+|---|---:|---:|---:|---:|---:|---:|
+| Direct keys 1 | 728,581,824 | 966,773,160 | 728,598,208 | 94.99 | 916,209,664 | 4.98 |
+| Fresh operand-slot control | 729,794,264 | 965,822,912 | 729,794,264 | 89.34 | 918,306,816 | 4.99 |
+| Direct keys 2 | 721,127,128 | 955,419,096 | 721,127,128 | 89.67 | 903,790,592 | 4.96 |
+
+All three fulfilled 81 LibJS modules and matched the exact pixels and
+repository content. Browser, controller and guard exits were zero with
+all PIDs adopted. Across the three runs of the same compact operand
+control binary, near-capture footprint ranged from 725,649,064 to
+737,314,520 B with a 729,794,264 B median. The direct-key median was
+**724,862,668 B**, 4,931,596 B (0.68%) lower. The ranges overlap. The
+500 MB target remains 224,862,668 B below the direct-key median.
+
+The live direct-key build held 761,596,352 B near its 48.16-second
+capture. It fulfilled 73 modules and rendered 34 rows, the latest
+commit, 51 commit links and the README. The existing `CSSStyleSheet`
+and `indexOf` errors failed the script audit. Browser exit and PID
+adoption passed. The controller and guard exited 1, and peak guard
+RSS was 927,006,720 B.
+
+### Installed preallocation comparison
+
+The two installed control runs preceded publication, and the two
+candidate runs used the new bundle. Both builds used single-unit C
+with literal V `-prod` and preallocation. Their sealed inputs matched
+the control and combined private source snapshots. Each visit started
+a fresh LibJS process and used the same original-origin archive,
+private profile and HTTP cache, viewport and PNG checks. Native
+compilation was disabled and OS caches were retained.
+
+The installed control was published at `da0dd6512` with executable
+SHA-256
+`654d93cd62fbccae25a8e2e766fafc03197e194388095a68d62824e2d8359546`.
+The managed build at `aa5b804c3` published both changes with executable
+SHA-256
+`24f78212a44a2924c2fb73926bfee38cdf57c566d1c0e10e27638ca5f7fe654c`.
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load | Audit |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Installed control 1 | 1,324,108,776 | 1,588,530,920 | 1,324,108,776 | 65.60 | 1,515,225,088 | 9.20 | Pass |
+| Installed control 2 | 1,335,692,216 | 1,607,421,576 | 1,335,692,216 | 65.98 | 1,526,923,264 | 6.41 | Pass |
+| Installed candidate 1 | 1,334,316,056 | 1,596,526,312 | 1,334,316,056 | 65.05 | 1,523,433,472 | 5.11 | Pass |
+| Installed candidate 2 | 1,328,598,016 | 1,586,630,352 | 1,328,598,016 | 65.50 | 1,518,419,968 | 4.29 | Pass |
+
+All four installed runs fulfilled 81 LibJS modules, matched the exact
+pixels and repository content, and passed browser, controller, guard
+and PID adoption checks. The control median was 1,329,900,496 B and
+the candidate median was 1,331,457,036 B. The sample ranges overlap.
+The installed page remains near 1.33 GB, with no verified reduction
+in this comparison.
