@@ -73,6 +73,7 @@ pub mut:
 	weak_ref_constructor ?&Object
 	promise_prototype ?&Object
 	promise_constructor ?&Object
+	promise_capability_executor ?&Object
 	set_prototype ?&Object
 	set_constructor ?&Object
 	set_iterator_prototype ?&Object

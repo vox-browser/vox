@@ -276,6 +276,7 @@ mut:
 	global_symbol_registry_ map[string]GlobalSymbolRegistryEntry
 
 	promise_jobs                       []PromiseJob
+	intrinsic_promise_capability       PromiseCapabilityExecutor
 	promise_jobs_external bool
 	kept_objects []Value
 	running_promise_jobs bool

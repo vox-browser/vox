@@ -81,6 +81,42 @@ fn test_native_promise_capability_can_settle_outside_bytecode_and_drain_jobs() {
 	assert promise_eval(mut vm, 'answer')!.number == 42
 }
 
+fn test_intrinsic_promise_capabilities_reuse_the_executor_and_keep_resolvers_independent() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	constructor := Value.from_object(realm.promise_constructor_record())
+	first := new_promise_capability(mut vm, constructor)!
+	executor := realm.promise_capability_executor?
+	second := new_promise_capability(mut vm, constructor)!
+	assert voidptr(realm.promise_capability_executor?) == voidptr(executor)
+	assert voidptr(first.resolve.as_object()) != voidptr(second.resolve.as_object())
+	assert vm.intrinsic_promise_capability.resolve.is_undefined()
+	assert vm.intrinsic_promise_capability.reject.is_undefined()
+	call(mut vm, second.reject, js_undefined(), [Value.from_i32(7)])!
+	call(mut vm, first.resolve, js_undefined(), [Value.from_i32(42)])!
+	first_record := first.promise.as_object().promise_record?
+	second_record := second.promise.as_object().promise_record?
+	assert first_record.state == .fulfilled && first_record.result.as_i32() == 42
+	assert second_record.state == .rejected && second_record.result.as_i32() == 7
+	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
+}
+
+fn test_host_installed_promise_prototype_getter_uses_the_generic_executor() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	mut constructor := realm.promise_constructor_record()
+	prototype := realm.promise_prototype?
+	getter := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [prototype] (mut vm VM) !Value {
+		return Value.from_object(prototype)
+	}, 0, promise_resolver_name, none).object
+	constructor.define_direct_accessor(function_prototype_key, getter, none, 0)
+	capability := new_promise_capability(mut vm, Value.from_object(constructor))!
+	assert realm.promise_capability_executor == none
+	assert voidptr(capability.promise.as_object().internal_get_prototype_of()?) == voidptr(prototype)
+}
+
 fn test_external_promise_checkpoint_finishes_each_reaction_before_the_next_job() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
