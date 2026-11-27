@@ -1959,3 +1959,126 @@ diagnostic on that executable fulfilled all 73 modules, rendered 34 rows
 and 52 commit links, and recorded the same CSSStyleSheet and error-listener
 failures. Its browser exited zero and the controller and guard exited 1
 because of the script audit.
+
+The installed single-unit C `-prod` build `20261127-182222-e1e98b7e`
+then passed the same `reportError` fixture in a fresh LibJS process.
+It sealed `ccd13bac4` and published SHA-256
+`ba62480b12cfce36af4de4f53153dd19308edc4778146e49ea1ab18dab9ae408`.
+Browser, controller and 3 GiB guard exits were zero, and the guard
+adopted the browser PID.
+
+### Worker scope analysis
+
+Two alternating pairs on `c272d824…` disabled opportunistic document
+script pre-parsing with `VOX_LIBJS_SCRIPT_PREPARSE=0`. The 20-second
+replay protocol and pixel and content checks were unchanged. The
+default path queued 86 background parses. Disabling document
+pre-parsing reduced that count to 80 and saved 20,086,808 B of settled
+physical footprint at the median. Settled samples in launch order were
+1,703,693,552 / 1,684,851,904 / 1,684,671,704 / 1,706,003,672 B.
+Observed peak samples were 1,962,381,224 / 1,959,448,488 /
+1,959,366,544 / 1,972,604,816 B. Browser, controller and guard exits
+were zero, with every browser PID adopted.
+
+Another two alternating pairs on `ba62480b…` used
+`VOX_LIBJS_BACKGROUND_PARSE=0` to move every parse onto the main thread.
+The worker path queued 86 parses on both default launches. The
+main-thread path queued zero. Both fulfilled all 81 modules with the
+exact document PNG. Browser, controller and guard exits were zero,
+with every browser PID adopted. One-minute host load ranged from 5.92
+to 11.11 on 18 CPUs. Earlier worker and mapping diagnostics rejected
+the pinned executable after a bundle publication, before launching a
+browser. The completed diagnostics pinned the new executable.
+
+| Trial | LibJS parser | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Workers | 1,954,385,928 | 1,696,959,752 |
+| 2 | Main thread | 1,797,476,144 | 1,536,445,512 |
+| 3 | Main thread | 1,793,478,400 | 1,535,790,176 |
+| 4 | Workers | 1,960,742,824 | 1,699,826,928 |
+
+Main-thread parsing reduced the settled median by 162,275,496 B.
+On the same production executable a separate `vmmap -summary` run
+recorded 1.6 GiB of dirty untagged mappings at about 15 seconds. Its
+exact-pixel capture, module audit and PID adoption passed. The mapping
+tool, browser, controller and guard exited zero.
+
+`d7b36eab7` keeps the existing parallel parser and allocates
+scope records and lookup maps in a suspendable thread-local scratch
+scope. The worker retires that scope after publishing the AST and
+copying any retained diagnostics. A guarded preallocated C probe used
+one fresh worker per run to parse the same 86 archived scripts above.
+In control/default/default/control order the worker's base arena grew
+by 483,927,463 / 321,292,621 / 321,292,621 / 483,927,463 B. This saves
+162,634,842 B of retained parser allocation (33.6%). The control used
+`VOX_LIBJS_RETAIN_WORKER_SCOPE_ANALYSIS=1`. All parses and the 3 GiB
+guard exited zero, with 488,472,576 B peak guard RSS.
+
+The worker matched all 100 upstream LibJS AST fixtures with the
+retired scope mappings protected. The canonical driver matched
+the same corpus. Focused checks passed with the default allocator,
+with `-gc none` and under preallocation. They verify closure and
+local bindings, retained error diagnostics, and suspension across a
+growing parent scope.
+
+The managed single-unit C `-prod` build `20261127-183614-4d63b503`
+sealed `d7b36eab7`, passed startup smoke and published executable
+SHA-256 `d1a0958b02501b0c60c6b9afcc85fc5d650f88689b5948bac31c68b27141bd9d`.
+Two alternating pairs on that executable used the same 20-second
+replay protocol. Controls retained worker scope data with
+`VOX_LIBJS_RETAIN_WORKER_SCOPE_ANALYSIS=1`. Each of the four runs
+queued 86 background parses, had 14 frontend hits and 83 misses,
+fulfilled 81 modules, and matched the existing PNG exactly.
+
+| Trial | Worker scope data | Observed peak (B) | Settled (B) |
+|---:|---|---:|---:|
+| 1 | Retained | 1,966,854,056 | 1,704,578,240 |
+| 2 | Released | 1,799,212,800 | 1,532,611,680 |
+| 3 | Released | 1,813,106,504 | 1,538,804,832 |
+| 4 | Retained | 1,964,003,264 | 1,704,250,584 |
+
+The settled median fell **168,706,156 B (9.9%)**, from 1,704,414,412
+to 1,535,708,256 B. Median observed peak fell 159,269,008 B (8.1%),
+from 1,965,428,660 to 1,806,159,652 B. Host one-minute load ranged
+from 7.41 to 8.03 on 18 CPUs. The four browser processes, controller
+and 12 GiB guard exited zero, with all four PIDs adopted and
+1,899,249,664 B peak guard RSS.
+
+A separate protected-scope replay on the same executable passed exact
+pixels and all 81 modules, with 86 background parses. The browser,
+controller and guard exited zero with PID adoption. This also exercises
+the published parse results during module linking and execution.
+
+A fresh uninstrumented 64-second replay on the installed build settled
+at 1,542,376,568 B over seconds 57–60 and peaked at 1,803,734,784 B
+through second 60. It matched the reference PNG and fulfilled all 81
+modules. The browser, controller and 12 GiB guard exited zero with PID
+adoption and 1,730,379,776 B peak guard RSS. The settled footprint is
+1,042,376,568 B above the 500 MB target.
+
+A fresh live diagnostic on this build fulfilled 73 LibJS modules and
+rendered 34 rows, 52 commit links, the latest-commit section and the
+README. It observed 1,754,008,888 B settled over 15–18 s and
+2,023,247,856 B peak through second 18. LibJS recorded the missing
+`CSSStyleSheet` constructor and the site's `indexOf` exception.
+The browser exited zero and the guard adopted its PID. The controller
+and guard exited 1 because the script audit failed. This visit supplies
+live diagnostic evidence only.
+
+A separate allocation diagnostic linked the sealed `ba62480b…` C
+inputs at `-O0` with the base-arena sampler and in-place realloc growth
+hooks. Its executable SHA-256 was
+`ef7524ab19fc5a1380d67c9da4d0446910f15c2121480ee0753dc180a433f4a4`.
+It attributed 1,287.1 MiB of cumulative base-arena allocation through
+exit in 32 KiB samples. LibJS object creation accounted for 152.25 MiB,
+including 50.50 MiB with the ECMAScript function factory on the stack.
+Execution context creation accounted for 63.00 MiB, function environments
+53.50 MiB, and instruction-array growth 54.66 MiB. The frozen audit,
+exact pixels, PID adoption, browser exit and guard exit passed.
+
+Two alternating frozen pairs on the installed `ba62480b…` executable
+also checked `VOX_LIBJS_POOLED_FRAMES_ONLY=1`. The shared-pool-only
+path settled at 1,706,609,856 and 1,704,824,048 B. The ordinary parked
+frame path settled at 1,702,087,872 and 1,694,403,800 B. All four
+visits fulfilled 81 modules and matched the reference PNG, and the
+browser, controller and guard exits were zero with PID adoption.
