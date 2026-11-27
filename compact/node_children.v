@@ -1,13 +1,60 @@
 module main
 
 import browserjs
+import browserjs.querywire
 import dom
 import os
+import platform
 import x.json2
 
 // Sibling and child navigations, and childNodes lists, answered for scripts
 // in this process (tests).
 __global compact_navigation_query_counts [2]u64
+
+const keep_compact_node_insertion_json = os.getenv('VOX_KEEP_COMPACT_NODE_INSERTION_JSON') != ''
+const compact_node_insertion_diagnostics = os.getenv('VOX_COMPACT_NODE_INSERTION_DIAGNOSTICS') != ''
+__global compact_node_insertion_reported bool
+
+struct CompactNodeInsertionRequest {
+	child string
+	reference string
+	state ?json2.Any
+	workspace platform.ThreadScratchScope
+}
+
+fn compact_node_insertion_request(input string) !CompactNodeInsertionRequest {
+	if !keep_compact_node_insertion_json {
+		if child, reference := querywire.parse_node_insertion_keys(input) {
+			if compact_node_insertion_diagnostics && !compact_node_insertion_reported {
+				compact_node_insertion_reported = true
+				eprintln('VOX_COMPACT_NODE_INSERTION direct keys')
+			}
+			return CompactNodeInsertionRequest{child: child, reference: reference}
+		}
+	}
+	workspace := if keep_compact_node_insertion_json {
+		platform.ThreadScratchScope{}
+	} else {
+		platform.begin_thread_scratch('compact node insertion request')
+	}
+	fields := compact_decode_query[map[string]json2.Any](input) or {
+		workspace.leave()
+		message := err.msg().clone()
+		workspace.finish()
+		return error(message)
+	}
+	workspace.leave()
+	child := json_string_property(fields, 'child') or {
+		workspace.finish()
+		return error('TypeError: Invalid child node')
+	}
+	return CompactNodeInsertionRequest{
+		child: child
+		reference: json_string_property(fields, 'reference') or { '' }
+		state: if state := fields['state'] { ?json2.Any(state) } else { none }
+		workspace: workspace
+	}
+}
 
 fn (mut binding CompactElementQueryBinding) child_elements_query(root &dom.Node, action string, value string) string {
 	if action == 'childElementCount' {
@@ -59,18 +106,24 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 	if action == 'setNodeText' {
 		parent.set_text_content(value)!
 	} else {
-		request := compact_decode_query[map[string]json2.Any](value)!
-		key := json_string_property(request, 'child') or { return error('TypeError: Invalid child node') }
-		child := binding.node_for_key(key) or {
+		request := compact_node_insertion_request(value)!
+		defer { request.workspace.finish() }
+		child := binding.node_for_key(request.child) or {
 			// The facade sends a child's state only when asked: a node the
 			// native side already owns needs none.
-			state := request['state'] or {
+			state := request.state or {
 				compact_child_state_requests++
 				return error('TypeError: Unknown child node')
 			}
 			if state !is map[string]json2.Any { return error('TypeError: Invalid child node') }
+			// The decoder's JSON containers last through materialization. Only
+			// strings can escape into native node state or retained bridge keys.
+			mut owned := state as map[string]json2.Any
+			if !keep_compact_node_insertion_json {
+				owned = retain_compact_replay_strings(state) as map[string]json2.Any
+			}
 			mut elements := binding.elements.clone()
-			created := javascript_created_node(binding.document, state as map[string]json2.Any, mut elements) or {
+			created := javascript_created_node(binding.document, owned, mut elements) or {
 				return error('TypeError: Invalid child node')
 			}
 			for element_key, element in elements {
@@ -81,7 +134,7 @@ fn (mut binding CompactElementQueryBinding) node_tree_query(root &dom.Node, acti
 		}
 		was_connected := child.is_connected()
 		if action == 'insertNode' {
-			reference_key := json_string_property(request, 'reference') or { '' }
+			reference_key := request.reference
 			mut reference := ?&dom.Node(none)
 			if reference_key != '' {
 				reference = binding.node_for_key(reference_key) or { return error('TypeError: Invalid reference node') }

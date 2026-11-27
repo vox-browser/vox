@@ -170,7 +170,7 @@ fn (mut binding CompactElementQueryBinding) node_for_key(key string) ?&dom.Node 
 		binding.runtime.canvas_element_for_binding(key) or { return none }
 	}
 	binding.elements[key] = element
-	binding.keys[voidptr(element)] = key
+	binding.keys[voidptr(element)] = key.clone()
 	return element.as_node()
 }
 
