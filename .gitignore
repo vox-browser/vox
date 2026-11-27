@@ -13,6 +13,7 @@
 /tools/check_translation_corpora
 /tools/jpegxl_group_probe.c
 /tools/libjs_ast_corpus.c
+/tools/pixel_diff.c
 
 # Compiled V test binaries dropped next to their _test.v source
 *_test
