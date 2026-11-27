@@ -134,6 +134,7 @@ mut:
 	next_libjs_inline_module_ u64
 	libjs_native_cache_enabled_ bool
 	libjs_native_cache_pending_ bool
+	libjs_native_cache_deadline_ u64
 	libjs_native_cache_timer_ &platform.Timer = unsafe { nil }
 	libjs_native_template_jobs_ []&NativeModulePreparationJob
 	libjs_native_template_seen_ map[voidptr]bool
