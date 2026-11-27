@@ -119,6 +119,8 @@ pub mut:
 	override_mime_type_      ?string
 	response_                MockResponse
 	received_bytes           []u8
+	received_byte_workspace_ &platform.Arena = unsafe { nil }
+	response_byte_cleanup_registered_ bool
 	response_cache           ?XHRResponse
 	timed_out                bool
 	upload_complete          bool
@@ -285,6 +287,7 @@ pub fn (mut request XMLHttpRequest) open(method string, input_url string, async 
 	request.synchronous = !async
 	request.upload_listener = false
 	request.response_ = MockResponse{ body_is_null: true }
+	request.retire_received_byte_workspace(false)
 	request.received_bytes.clear()
 	request.response_cache = none
 	request.response_object_failed_ = false
@@ -524,7 +527,7 @@ pub fn (mut request XMLHttpRequest) receive_chunk(bytes []u8) {
 	if request.state !in [.headers_received, .loading] {
 		return
 	}
-	request.received_bytes << bytes
+	request.append_received_bytes(bytes)
 	request.response_cache = none
 	// XMLHttpRequest.cpp: processBodyChunk, steps 1–5. Preserve the bytes
 	// even when the LOADING/readystatechange/progress work is throttled.
@@ -550,6 +553,7 @@ pub fn (mut request XMLHttpRequest) complete_response() ! {
 		return
 	}
 	if request.response_.body.len > request.received_bytes.len {
+		request.retire_received_byte_workspace(false)
 		request.received_bytes = request.response_.body.clone()
 	}
 	request.handle_response_end_of_body()!
@@ -562,6 +566,7 @@ pub fn (mut request XMLHttpRequest) handle_response_end_of_body() ! {
 	if request.response_.network_error != none || request.response_.aborted || request.timed_out {
 		return
 	}
+	request.retire_received_byte_workspace(true)
 	transmitted := u64(request.received_bytes.len)
 	length := request.content_length()
 	if !request.synchronous {
@@ -616,6 +621,7 @@ fn (mut request XMLHttpRequest) request_error_steps(event string, exception_mess
 		network_error: 'Failed to load'
 		body_is_null: true
 	}
+	request.retire_received_byte_workspace(false)
 	request.response_cache = none
 	if request.synchronous {
 		return error(exception_message)
