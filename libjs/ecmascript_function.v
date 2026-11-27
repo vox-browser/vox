@@ -76,10 +76,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 	if ordinary && !data.is_arrow_function && data.kind == .normal { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	object.set_function_length(f64(data.function_length))
 	object.set_function_name_text(mut vm, function.name_for_call_stack())
-	code := source.source_code or { return error('Function executable is missing its source code') }
-	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.code.as_slice().len) {
-		return error('Function source range is out of bounds')
-	}
+	validate_function_source_range(source, data)!
 	// [[SourceText]] is a view of the immutable SourceCode the callable retains
 	// through its executable; source_text() forms it when it is read.
 	if scope := named {
@@ -97,6 +94,13 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		object.define_absent_property(function_prototype_key, Value.from_object(Object.create(realm, parent)), attribute_writable)
 	}
 	return object
+}
+
+fn validate_function_source_range(source &Executable, data &JsFunctionData) ! {
+	code := source.source_code or { return error('Function executable is missing its source code') }
+	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.code.as_slice().len) {
+		return error('Function source range is out of bounds')
+	}
 }
 
 // [[SourceText]]: a view of the defining SourceCode, checked at creation.
