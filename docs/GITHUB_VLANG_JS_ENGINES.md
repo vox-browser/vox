@@ -3701,3 +3701,148 @@ The existing `CSSStyleSheet` and `indexOf` script errors failed both
 live audits. The browsers exited zero with both PIDs adopted.
 Controller and guard exits were 1. Guard peaks were 1,636,515,840 B
 and 1,637,613,568 B respectively.
+
+### Reuse the intrinsic Promise capability executor
+
+`dfb7d7a67` keeps one executor in each realm that uses its own builtin
+Promise constructor with an ordinary own data prototype. The builtin
+still invokes it through the existing native constructor and call
+frames. Each capability gets an independent promise and resolving
+pair. Subclasses, custom species, foreign realms and prototype hooks
+take the generic path, which creates a callback the constructor can
+retain. The resolver functions also reuse the empty name key.
+
+In a guarded preallocation probe, each fresh process constructed and
+fulfilled 50,000 capabilities and checked every result. Median
+physical-footprint growth was 167,911,568 B before the change and
+121,544,800 B after it, a saving of **46,366,768 B (27.6%)**.
+Arena usage fell from 154,401,783 to 112,802,550 B. Control
+footprint increases were 167,919,760 and 167,903,376 B. Candidate
+increases were 121,552,992 and 121,536,608 B. All four runs passed
+their guards and used matching source fixtures and the same compiler.
+
+Six focused files passed under preallocation, Boehm and `-gc none`,
+including native cache replay, async continuations, custom species,
+`withResolvers`, combinators and the host job checkpoint. The
+standalone Fetch and browser Promise integration compiles exceeded
+the focused and standard build guards. A separate production loopback
+fixture exercises their Fetch, FIFO job and resolver behavior.
+
+### Release completed Promise microtask wrappers
+
+`e53ea320f` transfers the browser's one-shot wrapper closure to the
+HTML task. The task releases the wrapper after it runs or is
+discarded. The underlying caller-supplied job retains its original
+ownership.
+
+A guarded standalone preallocation diagnostic ran 100,000 captured
+one-shot callbacks and checked each arm's accumulated result. Physical
+footprint grew by 12,714,008 B while retaining the wrappers and by
+4,014,080 B when releasing them after execution. The diagnostic
+corresponds to wrapper lifecycle alone. The standalone HTML
+owned-task test exceeded its compile guard, including a split C retry.
+A smaller harness compiled against the public HTML task API and passed
+under the runtime guard. It verified that discarded steps stay idle,
+that a later task stays runnable and that its steps execute once.
+The installed browser checks exercise the production microtask path.
+
+### Installed Promise memory comparison
+
+Frozen visits used a fresh profile and HTTP cache, retained OS caches,
+LibJS with frontend caching enabled and native compilation disabled,
+and the original-origin archive at 1024×768 and 2×. All bundles used managed preallocation
+with single-unit C and literal V `-prod`. The physical-footprint
+observer sampled the process tree. Near-capture spans four to one
+seconds before PNG delivery. The separate guard samples RSS.
+
+| Published commit | Source inputs SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| `5ef069570` | `ffa81712f35d21a6e3561035bcdc2b06036b3b616c195a0d9b445d02ee84e6f9` | `928fec7b8957f622e63a7aa6d28ccafaccba3ec94a5f6fbbce8cf7c21d3984ac` |
+| `dfb7d7a67` | `51ec247170030d4e087e58bae8b0d2c7ccd8c0a672401c59463d1fc6d232b921` | `c5de6f103f2e46064f3fe0fc647c316f148e41813d4f2f05a18bd655e7cae0c1` |
+| `e53ea320f` | `5cf9f8843a74b8946406fd9c80c21c259fd51516b903c2fdaf5d72e17df0f42d` | `830be30a613d94a704a4a32752b3cf3a2ae3ff17ac9c771e8cb5a30b95fe90c3` |
+
+| Archived trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near capture (B) | PNG delivery (s) | Guard peak RSS (B) | Host load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Control 1 | 1,318,325,248 | 1,583,075,072 | 1,318,325,248 | 65.56 | 1,512,669,184 | 9.41 | Pass |
+| Control 2 | 1,319,160,808 | 1,580,306,128 | 1,319,160,808 | 66.21 | 1,511,686,144 | 8.55 | Pass |
+| Executor 1 | 1,310,018,488 | 1,572,785,824 | 1,310,018,488 | 66.35 | 1,505,230,848 | 10.69 | Pass |
+| Executor 2 | 1,311,984,592 | 1,579,994,760 | 1,311,984,592 | 66.38 | 1,501,560,832 | 9.70 | Fail |
+| Executor diagnostic | 1,322,175,464 | 1,584,565,920 | 1,322,175,464 | 66.15 | 1,509,785,600 | 10.38 | Pass |
+| Combined 1 | 1,328,778,216 | 1,587,908,304 | 1,328,778,216 | 65.51 | 1,516,486,656 | 9.41 | Pass |
+| Combined 2 | 1,329,712,128 | 1,587,318,480 | 1,329,712,128 | 65.82 | 1,515,028,480 | 8.87 | Pass |
+
+Both candidate bundles passed startup smoke. Build guard peaks were
+7,689,830,400 B and 7,687,143,424 B. Substituting each commit's preceding
+files reproduced the preceding sealed input digest. The replays pinned
+the executable, native libraries and archive manifest
+(`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`).
+
+All seven archived visits fulfilled 81 LibJS modules without opening
+an alternate JavaScript engine context. The exact repository content
+and PNG checks passed in six visits. Executor trial 2 rendered extra
+`editors/` and `vim` path fragments in `folder-row-4` and `folder-row-7`
+and differed from the reference in 22,875 of 786,432 pixels. Its
+response-body hash multiset matched the passing Executor trial 1. The
+separate diagnostic repeat passed. The cause of the difference remains
+unresolved. Browser exits were zero and the guard adopted every PID.
+Controller and guard exits were 1 for the mismatch and zero otherwise.
+
+Median near-capture footprint rose from 1,318,743,028 B in the two
+controls to **1,329,245,172 B** in the two combined trials. That is
+10,502,144 B higher (0.80%) and 829,245,172 B above the 500 MB goal.
+The executor's original pair has an invalid rendering result, so it
+provides no accepted page-level footprint comparison.
+
+The signed-out live visits on the executor and combined builds held
+1,492,274,272 B and 1,458,973,792 B at their respective 67.65- and
+67.15-second captures. Both fulfilled 73 LibJS modules and rendered
+34 rows, 51 commit links, the latest commit and the README. Both
+failed the script audit with the existing `CSSStyleSheet` and
+`indexOf` errors. Browser exits were zero with PID adoption.
+Controller and guard exits were 1, with peaks of 1,666,629,632 B and
+1,648,410,624 B RSS.
+
+### Installed loopback Promise checks
+
+Both fixtures ran in fresh browser processes with private profiles,
+800×528 document captures and LibJS without native compilation. Both
+exercised Fetch, a custom Promise constructor and FIFO microtask order.
+Near-capture footprint covers three to one seconds before PNG delivery.
+The loopback control was `94ce74b27` with the same sealed source as the
+archived control and executable SHA-256
+`10a1ba0e108a7861c295c70431a152e0c497d03367d83ae6c3c46b5ab7b47e7c`.
+
+| Loopback fixture | Near capture (B) | PNG delivery (s) | Guard peak RSS (B) | Host load |
+| --- | ---: | ---: | ---: | ---: |
+| 50,000 constructions, control 1 | 215,517,056 | 5.94 | 331,431,936 | 6.22 |
+| 50,000 constructions, control 2 | 215,893,984 | 5.74 | 331,776,000 | 6.19 |
+| 50,000 constructions, executor 1 | 169,625,520 | 5.58 | 285,409,280 | 7.67 |
+| 50,000 constructions, executor 2 | 169,592,728 | 6.14 | 285,327,360 | 7.54 |
+| 50,000 microtasks, executor 1 | 172,360,904 | 12.57 | 309,116,928 | 7.58 |
+| 50,000 microtasks, executor 2 | 172,262,600 | 12.11 | 309,231,616 | 10.50 |
+| 50,000 microtasks, combined 1 | 170,869,960 | 12.49 | 307,331,072 | 6.09 |
+| 50,000 microtasks, combined 2 | 170,820,808 | 12.18 | 307,068,928 | 5.60 |
+| 50,000 microtasks, pre-executor diagnostic | 219,186,400 | 12.16 | 356,204,544 | 6.89 |
+
+The construction fixture's median fell from 215,705,520 B to
+169,609,124 B, a saving of **46,096,396 B (21.4%)**. All four visits
+produced `40:2:3:42:49999:true:ab` and the same PNG
+(`1993f2691e4ae708d19a35e594071954929095463cd76f07278ee6483d848770`).
+Two earlier controller attempts rejected an incorrect revision pin
+before browser launch. The measured visits used the corrected pin.
+
+The serial microtask fixture's median fell from 172,311,752 B to
+170,845,384 B after the wrapper ownership change, a saving of
+**1,466,368 B (0.85%)** across the two pairs. All five visits including
+the pre-executor diagnostic produced `40:2:3:42:true:ab:50000` and the
+same PNG (`94199b0243c6badd81fe85d18bac4aba2e7e35fb88e83d260b593c97e5aecaf4`).
+Host load was lower in the combined trials. The standalone wrapper
+probe isolates the storage change from this variation.
+
+The construction and microtask response-body hashes were respectively
+`a21d535b286c637ab932927548ef65547f72e79b64ca9fdabd6d4a47a0748eaa`
+and `56cc37d6cf9bb252faf4259b15505a03266d81a8ab8401840144cdbf0db894f3`.
+Every visit loaded the same `/value.json` exactly once and produced
+zero script diagnostics. The smaller Fetch fixture also passed on all
+three builds. Browser, controller and guard exits were zero with PID
+adoption in all twelve completed loopback visits.
