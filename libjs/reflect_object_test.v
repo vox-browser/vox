@@ -25,7 +25,7 @@ fn test_reflect_object_initialization_retains_all_thirteen_method_descriptors_an
 			&& !Value.from_object(function).is_constructor()
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
 		assert function.get(mut vm, PropertyName.from_str('length'))!.number == lengths[index]
-		assert (*function.native_initial_name?).str() == name
+		assert (*function.function_slots.native_initial_name?).str() == name
 		for property in ['name', 'length'] {
 			metadata := function.internal_get_own_property(PropertyName.from_str(property))?
 			assert !metadata.writable? && !metadata.enumerable? && metadata.configurable?
@@ -60,6 +60,6 @@ fn test_reflect_descriptor_and_key_arrays_use_native_callee_realm_prototypes_aft
 	assert voidptr(keys.realm) == voidptr(foreign)
 		&& voidptr(keys.object.prototype?) == voidptr(array_parent)
 	assert keys.object.get(mut vm, PropertyName.from_number(0))!.as_string().str() == 'answer'
-	assert vm.running_execution_context() == base && voidptr(vm.realm()) == voidptr(local)
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && voidptr(vm.realm()) == voidptr(local)
 	assert vm.interpreter_stack().depth() == 0
 }

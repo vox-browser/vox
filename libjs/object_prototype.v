@@ -53,7 +53,7 @@ pub fn object_prototype_to_string(mut vm VM, primitives PrimitiveObjectPrototype
 	object := value.to_object_with_prototypes(mut vm, primitives)!
 	builtin_tag := if Value.from_object(object).is_array(mut vm)! { 'Array' }
 		else if object.is_arguments_object { 'Arguments' }
-		else if object.callable != none { 'Function' }
+		else if object.callable() != none { 'Function' }
 		else if object.slots.error_data != none { 'Error' }
 		else if object.slots.date_object != none { 'Date' }
 		else if object.slots.boolean_object != none { 'Boolean' }

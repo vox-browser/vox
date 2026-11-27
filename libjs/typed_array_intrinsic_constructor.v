@@ -11,11 +11,10 @@ struct TypedArrayIntrinsicConstructor {
 }
 
 fn create_typed_array_intrinsic_constructor(mut vm VM, realm &Realm, kind BufferElementType, parent &Object) &Object {
-	mut object := Object.create(realm, parent)
-	object.class_name = 'Function'; object.native_callable = true
+	mut object := Object.create_callable(realm, parent, true)
 	function := &TypedArrayIntrinsicConstructor{object: object, realm_: realm, kind: kind}
-	object.callable = FunctionObject(function)
-	object.constructor = ConstructorFunction(function)
+	object.set_callable(FunctionObject(function))
+	object.mut_function_slots().constructor = ConstructorFunction(function)
 	object.set_function_length(3)
 	object.set_function_name(mut vm, PropertyName.from_str(kind.typed_array_name()), none)
 	return object

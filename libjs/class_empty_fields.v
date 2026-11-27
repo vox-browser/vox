@@ -38,7 +38,7 @@ fn record_class_field(mut vm VM, target Value, key PropertyName, initializer Val
 	if mut function is BaseClassFunction {
 		if initializer.is_object() {
 			mut method := initializer.as_object()
-			method.home_object = if is_static { function.object } else { function.object.get(mut vm, PropertyName.from_str('prototype'))!.as_object() }
+			method.mut_function_slots().home_object = if is_static { function.object } else { function.object.get(mut vm, PropertyName.from_str('prototype'))!.as_object() }
 		}
 		field := ClassFieldDefinition{key: key, initializer: initializer, private_name: if is_private { ?PrivateName(resolve_class_private_name(mut vm, key.to_value(mut vm))!) } else { none }}
 		if is_static { function.static_fields << field } else { function.instance_fields << field }

@@ -47,8 +47,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		.generator { realm.generator_function_prototype }
 		.async_generator { realm.async_generator_function_prototype }
 	}
-	mut object := Object.create(realm, function_prototype)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(realm, function_prototype, false)
 	// length, name and, for constructors and generators, prototype.
 	has_prototype := (ordinary && !data.is_arrow_function && data.kind == .normal)
 		|| data.kind in [.generator, .async_generator]
@@ -73,8 +72,8 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		script_or_module: script_or_module
 		inferred_name: inferred_name
 	}
-	object.callable = FunctionObject(function)
-	if ordinary && !data.is_arrow_function && data.kind == .normal { object.constructor = ConstructorFunction(function) }
+	object.set_callable(FunctionObject(function))
+	if ordinary && !data.is_arrow_function && data.kind == .normal { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	object.set_function_length(f64(data.function_length))
 	object.set_function_name_text(mut vm, function.name_for_call_stack())
 	code := source.source_code or { return error('Function executable is missing its source code') }
@@ -201,7 +200,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	environment.set_function_object(FunctionObject(&function))
 	environment.set_new_target(new_target)
 	environment.class_constructor = class_constructor
-	environment.home_object = function.object.home_object
+	environment.home_object = function.object.function_slots.home_object
 	frame.function = FunctionObject(&function)
 	frame.realm = function.realm_
 	frame.script_or_module = function.script_or_module

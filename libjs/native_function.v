@@ -70,7 +70,7 @@ pub fn (mut object Object) set_function_name(mut vm VM, name FunctionName, prefi
 
 fn (mut object Object) set_function_name_text(mut vm VM, text Utf16String) {
 	assert object.extensible && !object.has_own_property(function_name_key)
-	if object.native_callable { object.native_initial_name = &Utf16String{...text} }
+	if object.function_slots.native_callable { object.function_slots.native_initial_name = &Utf16String{...text} }
 	object.define_absent_property(function_name_key,
 		Value.from_string(vm.create_string(text)), attribute_configurable)
 }
@@ -106,16 +106,14 @@ pub fn NativeFunction.create_constructor_record(mut vm VM, realm &Realm, prototy
 
 fn create_native_function(mut vm VM, realm &Realm, prototype ?&Object, behaviour NativeFunctionPointer, length f64, name FunctionName, prefix ?string, construct_behaviour NativeConstructPointer, raw bool, initialize_metadata bool) &NativeFunction {
 	assert behaviour != unsafe { nil }
-	mut object := Object.create(realm, prototype)
-	object.class_name = 'Function'
-	object.native_callable = true
+	mut object := Object.create_callable(realm, prototype, true)
 	text := make_function_name(name, prefix)
 	if initialize_metadata {
 		object.reserve_properties(2)
 		object.set_function_length(length)
 		object.set_function_name_text(mut vm, text)
 	} else {
-		object.native_initial_name = &Utf16String{...text}
+		object.function_slots.native_initial_name = &Utf16String{...text}
 	}
 	function := &NativeFunction{
 		object:             object
@@ -125,8 +123,8 @@ fn create_native_function(mut vm VM, realm &Realm, prototype ?&Object, behaviour
 		raw_function_index: if raw { vm.register_native_function(behaviour, .raw_native_function) } else { none }
 		construct_behaviour: construct_behaviour
 	}
-	object.callable = FunctionObject(function)
-	if construct_behaviour != unsafe { nil } { object.constructor = ConstructorFunction(function) }
+	object.set_callable(FunctionObject(function))
+	if construct_behaviour != unsafe { nil } { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	return function
 }
 
@@ -135,7 +133,7 @@ pub fn (function &NativeFunction) name_for_call_stack() Utf16String {
 }
 
 pub fn (function &NativeFunction) initial_name() ?Utf16String {
-	return function.object.native_initial_name
+	return function.object.function_slots.native_initial_name
 }
 
 pub fn (function &NativeFunction) realm() ?&Realm {

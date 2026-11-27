@@ -12,7 +12,7 @@ fn test_nested_bound_construction_forwards_arguments_and_substitutes_matching_ne
 	vm.pop_execution_context()
 	target := NativeFunction.create_constructor(mut vm, foreign, foreign.function_prototype,
 		bound_construction_call, fn [foreign] (mut vm VM, new_target &Object) !&Object {
-			assert vm.realm() == foreign
+			assert voidptr(vm.realm()) == voidptr(foreign)
 			assert vm.execution_context_stack().len == 2 && vm.interpreter_stack().depth() == 1
 			assert vm.running_execution_context().this_value == none
 			assert vm.argument_count() == 3
@@ -34,11 +34,12 @@ fn test_nested_bound_construction_forwards_arguments_and_substitutes_matching_ne
 	for new_target in [target.object, first.object, second.object, other.object] {
 		result := construct(mut vm, Value.from_object(second.object), [Value.from_i32(3)], new_target)!
 		final_target := result.get(mut vm, PropertyName.from_str('newTarget'))!.as_object()
-		assert final_target == if new_target == other.object { other.object } else { target.object }
-		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+		expected := if voidptr(new_target) == voidptr(other.object) { other.object } else { target.object }
+		assert voidptr(final_target) == voidptr(expected)
+		assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	}
 	default_result := construct(mut vm, Value.from_object(second.object), [Value.from_i32(3)], none)!
-	assert default_result.get(mut vm, PropertyName.from_str('newTarget'))!.as_object() == target.object
+	assert voidptr(default_result.get(mut vm, PropertyName.from_str('newTarget'))!.as_object()) == voidptr(target.object)
 }
 
 fn test_bound_constructor_errors_restore_the_caller_and_nonconstructable_targets_stay_callable_only() {
@@ -66,7 +67,7 @@ fn test_bound_constructor_errors_restore_the_caller_and_nonconstructable_targets
 	} else {
 		assert thrown_value(err).number == 17
 	}
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	mut stack := vm.interpreter_stack()
 	stack.limit = 0
 	if _ := construct(mut vm, Value.from_object(bound.object), []Value{}, none) {
@@ -74,7 +75,7 @@ fn test_bound_constructor_errors_restore_the_caller_and_nonconstructable_targets
 	} else {
 		assert thrown_value(err).as_object().error_kind()? == .internal_error
 	}
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }
 
 fn test_bound_construction_compares_new_target_identity_even_when_host_records_share_slots() {
@@ -88,8 +89,8 @@ fn test_bound_construction_compares_new_target_identity_even_when_host_records_s
 	bound := BoundFunction.create(realm, target.object, js_null(), []Value{})
 	mut distinct := Object.create(realm, bound.object.prototype)
 	distinct.class_name = bound.object.class_name
-	distinct.callable = bound.object.callable
-	distinct.constructor = bound.object.constructor
+	distinct.mut_function_slots().callable = bound.object.callable()
+	distinct.mut_function_slots().constructor = bound.object.constructor()
 	distinct.mut_slots().bound_function = bound.object.slots.bound_function
 	assert voidptr(distinct) != voidptr(bound.object)
 	result := construct(mut vm, Value.from_object(bound.object), []Value{}, distinct)!

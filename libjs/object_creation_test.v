@@ -1,5 +1,11 @@
 module libjs
 
+import platform
+
+$if gcboehm ? {
+	fn C.GC_gcollect()
+}
+
 // Object.create() allocates a zeroed record and sets the non-zero defaults;
 // it must equal the struct literal's defaults in every other byte.
 fn test_object_create_matches_struct_literal_defaults() {
@@ -21,6 +27,36 @@ fn test_object_create_matches_struct_literal_defaults() {
 	assert object.prototype == none
 	object.properties << OwnProperty{key: PropertyName.from_str('a'), value: Value.from_i32(1)}
 	assert object.properties.len == 1 && object.properties[0].value.number == 1
+}
+
+fn test_callable_metadata_is_local_to_functions() {
+	assert sizeof(Object) <= 384
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	mut ordinary := Object.create(realm, none)
+	other := Object.create(realm, none)
+	assert voidptr(ordinary.function_slots) == voidptr(other.function_slots)
+	assert ordinary.callable() == none && ordinary.constructor() == none
+
+	native := NativeFunction.create(mut vm, realm, realm.function_prototype,
+		fn (mut vm VM) !Value { return Value.from_i32(42) }, 0, PropertyName.from_str('answer'), none)
+	object := native.object
+	assert uint(voidptr(object.function_slots)) - uint(voidptr(object)) == sizeof(Object)
+	assert object.function_slots.native_callable && object.constructor() == none
+	assert (*object.function_slots.native_initial_name?).str() == 'answer'
+
+	work := platform.begin_thread_scratch('temporary callable installation')
+	ordinary.set_callable(object.callable()?)
+	work.finish()
+	churn := platform.begin_thread_scratch('overwrite temporary callable installation')
+	_ := []u8{len: 8192, init: 0xa5}
+	churn.finish()
+	$if gcboehm ? { C.GC_gcollect() }
+	assert voidptr(ordinary.function_slots) != voidptr(other.function_slots)
+	assert other.callable() == none && other.constructor() == none
+	assert call(mut vm, Value.from_object(ordinary), js_undefined(), [])!.as_i32() == 42
+	assert call(mut vm, Value.from_object(object), js_undefined(), [])!.as_i32() == 42
 }
 
 fn object_creation_eval(source string) !string {

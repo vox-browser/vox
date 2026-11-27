@@ -212,17 +212,40 @@ pub mut:
 
 const empty_object_slots = &ObjectSlots{}
 
-// The object's own slots record, allocated on first write. A record created
-// while a transient arena is entered must outlive it, like the object.
+// Ordinary objects share the empty record. Functions created with
+// create_callable own their slots in the same allocation as the object.
+struct ObjectFunctionSlots {
+mut:
+	callable            ?FunctionObject
+	constructor         ?ConstructorFunction
+	home_object         ?&Object
+	native_initial_name ?&Utf16String
+	// ECMAScript functions can read their original executable's source span.
+	// Class constructors can supply their own [[SourceText]].
+	source_text     ?&Utf16String
+	native_callable bool
+}
+
+const empty_function_slots = &ObjectFunctionSlots{}
+
+@[heap]
+struct CallableObjectStorage {
+mut:
+	object Object
+	slots  ObjectFunctionSlots
+}
+
 // A callable's [[SourceText]], when it has one.
 fn (object &Object) source_text() ?Utf16String {
-	if source := object.function_source_text { return *source }
-	if callable := object.callable {
+	if source := object.function_slots.source_text { return *source }
+	if callable := object.function_slots.callable {
 		if callable is ECMAScriptFunction { return callable.source_text() }
 	}
 	return none
 }
 
+// The object's own slots record, allocated on first write. A record created
+// while a transient arena is entered must outlive it, like the object.
 pub fn (mut object Object) mut_slots() &ObjectSlots {
 	if voidptr(object.slots) == voidptr(empty_object_slots) {
 		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
@@ -230,6 +253,30 @@ pub fn (mut object Object) mut_slots() &ObjectSlots {
 		platform.leave_persistent(persistent)
 	}
 	return object.slots
+}
+
+fn (mut object Object) mut_function_slots() &ObjectFunctionSlots {
+	if voidptr(object.function_slots) == voidptr(empty_function_slots) {
+		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
+		object.function_slots = &ObjectFunctionSlots{}
+		platform.leave_persistent(persistent)
+	}
+	return object.function_slots
+}
+
+@[inline]
+pub fn (object &Object) callable() ?FunctionObject {
+	return object.function_slots.callable
+}
+
+@[inline]
+pub fn (object &Object) constructor() ?ConstructorFunction {
+	return object.function_slots.constructor
+}
+
+// Host functions may use their own implementations of [[Call]].
+pub fn (mut object Object) set_callable(callable FunctionObject) {
+	object.mut_function_slots().callable = callable
 }
 
 @[heap]
@@ -241,20 +288,10 @@ pub mut:
 	properties []OwnProperty
 	extensible bool   = true
 	class_name string = 'Object'
-	home_object ?&Object // Function [[HomeObject]], retained independently of .prototype.
 	// ObjectPrototype's immutable-prototype exotic [[SetPrototypeOf]] override.
 	// The intrinsic record that selects this override remains a separate slice.
 	immutable_prototype bool
-	// [[ErrorData]] for Error instances created through create_error().
-	// FunctionObject inheritance is represented by a callable implementation.
-	callable             ?FunctionObject
-	constructor          ?ConstructorFunction
-	native_callable      bool
-	native_initial_name  ?&Utf16String
 	proxy_object         ?&ProxyObject
-	// [[SourceText]] recorded for class constructors; other ECMAScript
-	// callables form theirs from the defining source (source_text()).
-	function_source_text ?&Utf16String
 	host_properties ?HostProperties
 	// Pointer options: a by-value LegacyPlatformObject or Utf16String option
 	// would add 120 or 48 bytes to every object record.
@@ -270,6 +307,7 @@ pub mut:
 	array_buffer         ?&ArrayBufferObject
 	typed_array          ?&TypedArray
 mut:
+	function_slots &ObjectFunctionSlots = empty_function_slots
 	property_lookup_hints ?&PropertyLookupHints
 	indexed_properties ?&IndexedProperties
 	// A RegExp needs only its typed payload. Keep the other rare slots shared
@@ -279,17 +317,33 @@ mut:
 
 // 10.1.12 OrdinaryObjectCreate ( proto [ , additionalInternalSlotsList ] ), https://tc39.es/ecma262/#sec-ordinaryobjectcreate
 // The realm is reserved for intrinsic-backed shapes, which are not translated yet.
-// `&Object{}` builds the 1 KB record on the stack and copies it to the heap.
-// Allocate it zeroed (every option is none, every flag false) and set the
-// fields with non-zero defaults; object_creation_test.v compares the two.
+// Allocate the record zeroed and set its non-zero defaults.
 pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
 	mut object := unsafe { &Object(vcalloc(int(sizeof(Object)))) }
+	object.initialize(prototype)
+	object.function_slots = empty_function_slots
+	return object
+}
+
+// Embed function slots next to the object so closures and native functions
+// keep a single allocation and share its lifetime.
+pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable bool) &Object {
+	mut storage := unsafe { &CallableObjectStorage(vcalloc(int(sizeof(CallableObjectStorage)))) }
+	mut object := &storage.object
+	object.initialize(prototype)
+	object.class_name = 'Function'
+	object.function_slots = &storage.slots
+	storage.slots.native_callable = native_callable
+	return object
+}
+
+@[inline]
+fn (mut object Object) initialize(prototype ?&Object) {
 	object.prototype = prototype
 	object.extensible = true
 	object.class_name = 'Object'
 	object.slots = empty_object_slots
 	object.properties = []OwnProperty{}
-	return object
 }
 
 // An object or array literal knows how many properties it defines. Growing

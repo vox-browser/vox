@@ -57,14 +57,11 @@ fn test_base_class_module_exports_and_persisted_native_execution() {
 	}
 }
 
-fn test_untranslated_class_slices_fail_before_executing_author_effects() {
-	for source in ['class Static{static{effect=1}}'] {
-		mut vm := VM.create()
-		create_simple_execution_context(mut vm)
-		class_eval(mut vm, 'var effect=0')!
-		if _ := class_eval(mut vm, 'effect=42;'+source) { assert false } else { assert err.msg().contains('is not translated yet') }
-		assert class_eval(mut vm, 'effect')!.number == 0
-	}
+fn test_class_static_initialization_observes_earlier_author_effects() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	value := class_eval(mut vm, 'var effect=0;effect=42;class Static{static{effect++}}effect')!
+	assert value.number == 43
 }
 
 fn test_class_bytecode_rejects_invalid_source_records_and_method_kinds() {

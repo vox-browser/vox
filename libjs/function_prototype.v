@@ -11,12 +11,11 @@ pub:
 }
 
 pub fn FunctionPrototype.create(mut vm VM, realm &Realm, object_prototype ?&Object) &FunctionPrototype {
-	mut object := Object.create(realm, object_prototype)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(realm, object_prototype, false)
 	prototype := &FunctionPrototype{
 		object: object
 	}
-	object.callable = FunctionObject(prototype)
+	object.set_callable(FunctionObject(prototype))
 	for name, behaviour in {
 		'apply':    NativeFunctionPointer(function_prototype_apply)
 		'bind':     NativeFunctionPointer(function_prototype_bind)
@@ -132,8 +131,8 @@ fn function_prototype_to_string(mut vm VM) !Value {
 	if source := object.source_text() {
 		return Value.from_string(vm.create_string(source))
 	}
-	if object.native_callable {
-		name := if initial := object.native_initial_name { *initial } else { value.as_function().name_for_call_stack() }
+	if object.function_slots.native_callable {
+		name := if initial := object.function_slots.native_initial_name { *initial } else { value.as_function().name_for_call_stack() }
 		return Value.from_string(vm.create_string(utf16_concat([
 			utf16_string('function '),
 			name,

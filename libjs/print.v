@@ -225,9 +225,9 @@ fn (mut context PrintContext) print_value(value Value) ! {
 		if array := object.array_object { return context.print_array(array) }
 		if value.is_function() {
 			context.print_type(utf16_string(object.class_name))
-			if object.native_callable {
+			if object.function_slots.native_callable {
 				context.out(' ')
-				context.out_utf16(if name := object.native_initial_name { *name } else { Utf16String.new() })
+				context.out_utf16(if name := object.function_slots.native_initial_name { *name } else { Utf16String.new() })
 			}
 			return
 		}

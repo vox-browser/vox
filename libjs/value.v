@@ -160,11 +160,11 @@ pub fn (value Value) is_object() bool {
 }
 
 pub fn (value Value) is_function() bool {
-	return value.is_object() && value.as_object().callable != none
+	return value.is_object() && value.as_object().callable() != none
 }
 
 pub fn (value Value) as_function() FunctionObject {
-	return value.as_object().callable or { panic('Value.as_function() called on a non-function') }
+	return value.as_object().callable() or { panic('Value.as_function() called on a non-function') }
 }
 
 pub fn (value Value) is_bigint() bool {

@@ -153,11 +153,10 @@ fn create_base_class(mut vm VM, executable &Executable, index u32, body Value, n
 			prototype_parent = if prototype.is_object() { ?&Object(prototype.as_object()) } else { none }
 		}
 	}
-	mut object := Object.create(vm.realm(), constructor_parent)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(vm.realm(), constructor_parent, false)
 	function := &BaseClassFunction{ object: object, realm_: vm.realm(), body: body, name: name.as_string().utf16, derived: derived }
-	object.callable = FunctionObject(function)
-	object.constructor = ConstructorFunction(function)
+	object.set_callable(FunctionObject(function))
+	object.mut_function_slots().constructor = ConstructorFunction(function)
 	length := if body.is_function() { body.as_object().get(mut vm, PropertyName.from_str('length'))!.number } else { 0.0 }
 	object.set_function_length(length)
 	object.set_function_name(mut vm, PropertyName.from_utf16(function.name), none)
@@ -165,12 +164,12 @@ fn create_base_class(mut vm VM, executable &Executable, index u32, body Value, n
 	code := executable.source_code or { return error('Class executable has no source') }
 	units := code.code.as_slice()
 	if span.start > span.end || span.end > u32(units.len) { return error('Class source range is out of bounds') }
-	object.function_source_text = &Utf16String{...utf16_string_from_code_units(units[int(span.start)..int(span.end)])}
+	object.mut_function_slots().source_text = &Utf16String{...utf16_string_from_code_units(units[int(span.start)..int(span.end)])}
 	mut prototype := Object.create(vm.realm(), prototype_parent)
 	prototype.define_direct_property(PropertyName.from_str('constructor'), Value.from_object(object), attribute_writable | attribute_configurable)
 	object.define_direct_property(PropertyName.from_str('prototype'), Value.from_object(prototype), 0)
-	object.home_object = prototype
-	if body.is_object() { mut method := body.as_object(); method.home_object = prototype }
+	object.mut_function_slots().home_object = prototype
+	if body.is_object() { mut method := body.as_object(); method.mut_function_slots().home_object = prototype }
 	return Value.from_object(object)
 }
 
@@ -178,7 +177,7 @@ fn define_class_method(mut vm VM, target Value, name Value, function_value Value
 	mut target_object := target.as_object()
 	key := name.to_property_key(mut vm)!
 	mut method := function_value.as_object()
-	method.home_object = target_object
+	method.mut_function_slots().home_object = target_object
 	if kind == 0 {
 		target_object.define_property_or_throw(mut vm, key, PropertyDescriptor{ value: function_value, writable: true, enumerable: enumerable, configurable: true })!
 	} else if kind == 1 {

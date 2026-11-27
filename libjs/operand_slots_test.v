@@ -18,7 +18,7 @@ fn test_operand_slots_address_every_operand_kind() {
 		assert value.as_string().str() == '35,51,0', '${immutable}'
 		global := vm.realm().global_object or { panic('Missing global') }
 		f := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-		callable := f.as_object().callable or { panic('Missing function') }
+		callable := f.as_object().callable() or { panic('Missing function') }
 		if callable is ECMAScriptFunction {
 			executable := callable.executable or { panic('Missing bytecode') }
 			assert executable.operand_slots.len == executable.instructions.len
@@ -44,7 +44,7 @@ fn test_operand_slots_follow_layout_changes() {
 	assert operand_slots_eval(mut vm, 'function h(a,b){return a-b}h(9,4)')!.number == 5
 	global := vm.realm().global_object or { panic('Missing global') }
 	h := global.internal_get(mut vm, PropertyName.from_str('h'), Value.from_object(global))!
-	callable := h.as_object().callable or { panic('Missing function') }
+	callable := h.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
 		mut executable := callable.executable or { panic('Missing bytecode') }
 		before := executable.operand_bases()

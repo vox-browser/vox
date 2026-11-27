@@ -20,7 +20,7 @@ fn local_operand_function(source string, name string) !&Executable {
 	vm.run(mut script)!
 	global := script.realm.global_object or { return error('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global))!
-	callable := value.as_object().callable or { return error('Missing function') }
+	callable := value.as_object().callable() or { return error('Missing function') }
 	if callable is ECMAScriptFunction {
 		return callable.executable or { return error('Missing bytecode') }
 	}

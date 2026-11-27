@@ -77,11 +77,11 @@ fn test_native_calls_install_arguments_this_realm_and_restore_caller_environment
 	variable := caller.variable_environment?
 	function := NativeFunction.create(mut vm, foreign_realm, none, fn [foreign_realm, private, lexical, variable] (mut vm VM) !Value {
 		frame := vm.running_execution_context()
-		assert vm.realm() == foreign_realm
+		assert voidptr(vm.realm()) == voidptr(foreign_realm)
 		assert vm.active_function_object() != none
-		assert (frame.private_environment or { panic('missing environment') }) == private
-		assert (frame.lexical_environment or { panic('missing environment') }) == lexical
-		assert (frame.variable_environment or { panic('missing environment') }) == variable
+		assert voidptr(frame.private_environment or { panic('missing environment') }) == voidptr(private)
+		assert same_environment(frame.lexical_environment or { panic('missing environment') }, lexical)
+		assert same_environment(frame.variable_environment or { panic('missing environment') }, variable)
 		assert frame.script_or_module.is_empty()
 		assert vm.argument_count() == 2
 		assert frame.passed_argument_count == 2
@@ -95,11 +95,11 @@ fn test_native_calls_install_arguments_this_realm_and_restore_caller_environment
 		Value.from_i32(1),
 		Value.from_i32(2),
 	])!.number == 42
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
-	assert vm.realm() == base.realm?
-	assert vm.running_execution_context().private_environment? == private
+	assert voidptr(vm.realm()) == voidptr(base.realm?)
+	assert voidptr(vm.running_execution_context().private_environment?) == voidptr(private)
 }
 
 fn test_capturing_and_raw_native_functions_share_call_and_job_paths() {
@@ -144,7 +144,7 @@ fn test_native_call_errors_restore_frames_and_reject_non_callable_values() {
 		assert object.error_message()? == 'Native failure'
 		assert object.slots.error_data?.stack_string(false).contains('hostThrow')
 	}
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 	for value in [js_null(), js_undefined(), Value.from_i32(42),
@@ -162,6 +162,6 @@ fn test_native_call_errors_restore_frames_and_reject_non_callable_values() {
 	} else {
 		assert thrown_value(err).as_object().error_message()? == ErrorType.call_stack_size_exceeded.message()
 	}
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.interpreter_stack().depth() == 0
 }

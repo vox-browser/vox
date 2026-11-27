@@ -9,7 +9,7 @@ fn elision_eval(mut vm VM, text string) !Value {
 }
 
 fn elision_binding_needed(value Value) bool {
-	mut function := value.as_object().callable or { panic('Missing callable') }
+	mut function := value.as_object().callable() or { panic('Missing callable') }
 	if mut function is ECMAScriptFunction { return function.needs_arguments_binding() }
 	panic('Expected ECMAScript function')
 }
@@ -55,7 +55,7 @@ fn test_eval_and_parserless_function_records_keep_conservative_arguments_binding
 	}
 	value := elision_eval(mut vm, '(function(a){return a})')!
 	assert !elision_binding_needed(value)
-	mut function := value.as_object().callable or { panic('Missing callable') }
+	mut function := value.as_object().callable() or { panic('Missing callable') }
 	if mut function is ECMAScriptFunction {
 		mut source := unsafe { &Executable(function.source) }
 		parsed := source.parsed_source

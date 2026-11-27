@@ -10,7 +10,7 @@ fn lexical_eval(source string) !Value {
 fn lexical_function_for_test(mut vm VM, script &Script, name string) &ECMAScriptFunction {
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global)) or { panic(err) }
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction { return callable }
 	panic('Not an ECMAScript function')
 }

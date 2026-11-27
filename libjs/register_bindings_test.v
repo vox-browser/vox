@@ -62,7 +62,7 @@ fn test_register_bindings_emit_native_eligible_local_moves() {
 	assert vm.run(mut script)!.number == 42
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-	mut callable := value.as_object().callable or { panic('Missing function') }
+	mut callable := value.as_object().callable() or { panic('Missing function') }
 	if mut callable is ECMAScriptFunction {
 		executable := callable.executable or { panic('Missing bytecode') }
 		assert callable.register_bindings.len == 2
@@ -127,7 +127,7 @@ fn test_register_bindings_preserve_loop_budget_boundaries_and_cleanup() {
 fn global_function_for_test(mut vm VM, script &Script, name string) &ECMAScriptFunction {
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global)) or { panic(err) }
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction { return callable }
 	panic('Not an ECMAScript function')
 }

@@ -51,10 +51,9 @@ fn (mut function StreamAdoptionFunction) internal_call(mut vm libjs.VM, this_val
 }
 
 fn (mut host Host) stream_adoption_function(mut vm libjs.VM, binding &StreamPromiseAdoption, reject bool) libjs.Value {
-	mut object := libjs.Object.create(host.realm, host.realm.function_prototype)
-	object.class_name = 'Function'; object.native_callable = true
+	mut object := libjs.Object.create_callable(host.realm, host.realm.function_prototype, true)
 	function := &StreamAdoptionFunction{object: object, realm_: host.realm, binding: binding, reject: reject}
-	object.callable = libjs.FunctionObject(function)
+	object.set_callable(libjs.FunctionObject(function))
 	object.set_function_length(1)
 	object.set_function_name(mut vm, libjs.PropertyName.from_str(''), none)
 	return libjs.Value.from_object(object)

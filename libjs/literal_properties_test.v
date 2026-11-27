@@ -39,7 +39,7 @@ fn test_literal_constant_keys_skip_key_conversion() {
 	assert vm.run(mut script)!.as_bool()
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
 		executable := callable.executable or { panic('Missing bytecode') }
 		// Only the computed key is converted before its value is evaluated.
@@ -73,7 +73,7 @@ fn test_fresh_literal_names_skip_only_provably_new_keys() {
 	vm.run(mut script)!
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
 		executable := callable.executable or { panic('Missing bytecode') }
 		flags := executable.instructions.filter(it.op == .define_property).map(it.annex_b)

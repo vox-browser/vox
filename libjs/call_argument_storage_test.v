@@ -40,7 +40,7 @@ fn test_custom_callables_keep_owning_slices_and_native_views_keep_frames() {
 	create_simple_execution_context(mut vm)
 	mut keeper := &ArgumentSliceKeeper{}
 	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-	object.callable = FunctionObject(keeper)
+	object.set_callable(FunctionObject(keeper))
 	mut views := &BorrowArgumentViews{}
 	native := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut views] (mut vm VM) !Value {
 		views.views << vm.running_execution_context().arguments()

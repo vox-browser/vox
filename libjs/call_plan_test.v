@@ -44,7 +44,7 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	mut functions := []&ECMAScriptFunction{}
 	for name in ['p', 'q'] {
 		value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global))!
-		callable := value.as_object().callable or { panic('Missing function') }
+		callable := value.as_object().callable() or { panic('Missing function') }
 		if callable is ECMAScriptFunction { functions << callable } else { assert false }
 	}
 	first := functions[0].executable or { panic('Missing bytecode') }

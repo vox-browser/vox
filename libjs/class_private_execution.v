@@ -38,7 +38,7 @@ fn record_private_class_method(mut vm VM, target Value, name Value, method Value
 	mut function := target.as_function()
 	if mut function is BaseClassFunction {
 		mut method_object := method.as_object()
-		method_object.home_object = if is_static { function.object } else { function.object.get(mut vm, PropertyName.from_str('prototype'))!.as_object() }
+		method_object.mut_function_slots().home_object = if is_static { function.object } else { function.object.get(mut vm, PropertyName.from_str('prototype'))!.as_object() }
 		mut elements := if is_static { function.static_private_methods } else { function.instance_private_methods }
 		if kind == 0 {
 			elements << PrivateElement{key: key, kind: .method, value: method}

@@ -13,22 +13,21 @@ pub:
 }
 
 pub fn BoundFunction.create(realm &Realm, target &Object, bound_this Value, arguments []Value) &BoundFunction {
-	assert target.callable != none
+	assert target.callable() != none
 	return bound_function_with_prototype(realm, target, bound_this, arguments, target.internal_get_prototype_of())
 }
 
 fn bound_function_with_prototype(realm &Realm, target &Object, bound_this Value, arguments []Value, prototype ?&Object) &BoundFunction {
-	mut object := Object.create(realm, prototype)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(realm, prototype, false)
 	function := &BoundFunction{
 		object:                object
 		bound_target_function: target
 		bound_this:            bound_this
 		bound_arguments:       arguments.clone()
 	}
-	object.callable = FunctionObject(function)
+	object.set_callable(FunctionObject(function))
 	object.mut_slots().bound_function = function
-	if Value.from_object(target).is_constructor() { object.constructor = ConstructorFunction(function) }
+	if Value.from_object(target).is_constructor() { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	return function
 }
 
@@ -61,6 +60,6 @@ pub fn (mut function BoundFunction) internal_construct(mut vm VM, arguments []Va
 	mut combined := function.bound_arguments.clone()
 	combined << arguments
 	final_new_target := if voidptr(new_target) == voidptr(function.object) { function.bound_target_function } else { new_target }
-	mut target := function.bound_target_function.constructor or { panic('bound target is not a constructor') }
+	mut target := function.bound_target_function.constructor() or { panic('bound target is not a constructor') }
 	return target.internal_construct(mut vm, combined, final_new_target)
 }

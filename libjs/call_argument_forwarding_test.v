@@ -28,7 +28,7 @@ fn test_array_like_apply_keeps_independent_arguments_for_custom_callees() {
 	create_simple_execution_context(mut vm)
 	mut keeper := &ForwardingKeeper{}
 	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-	object.callable = FunctionObject(keeper)
+	object.set_callable(FunctionObject(keeper))
 	mut global := vm.global_object()
 	global.define_direct_property(PropertyName.from_str('keeper'), Value.from_object(object), 7)
 	assert forwarding_eval(mut vm, 'keeper.apply(null,[42]);Reflect.apply(function(x){return x},null,[99])')!.number == 99
@@ -43,7 +43,7 @@ fn test_forwarded_call_arguments_keep_custom_retention_and_native_views_independ
 		vm.profile_native_code()!
 		mut keeper := &ForwardingKeeper{}
 		mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-		object.callable = FunctionObject(keeper)
+		object.set_callable(FunctionObject(keeper))
 		mut views := &ForwardingViews{}
 		capture := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut views] (mut vm VM) !Value {
 			views.views << vm.running_execution_context().arguments()
