@@ -214,7 +214,8 @@ fn deferred_property_sources(declarations []Declaration) []DeferredPropertySourc
 	return result
 }
 
-fn (mut parser RuleSelectorParser) convert_source_declarations(sources []DeferredPropertySource) &CSSStyleProperties {
+fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
+	mut target CSSStyleProperties) {
 	mut parsed_values := []&dom.StyleValue{}
 	if !disable_simple_declaration_value_reuse && parsed_value_cache_available() {
 		parsed_values = []&dom.StyleValue{len: sources.len, init: unsafe { nil }}
@@ -237,5 +238,5 @@ fn (mut parser RuleSelectorParser) convert_source_declarations(sources []Deferre
 	defer { scratch.finish() }
 	parser.raw_rules_transient = true
 	parser.component_input_transient = true
-	return parser.convert_to_style_declaration_with_values(declarations, parsed_values)
+	parser.write_style_declaration(declarations, parsed_values, mut target)
 }

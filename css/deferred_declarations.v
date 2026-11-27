@@ -80,13 +80,13 @@ fn (properties &CSSStyleProperties) ensure_declarations_parsed() {
 		declared_namespaces: params.declared_namespaces
 		is_ua_style_sheet:   params.is_ua_style_sheet
 	}
-	mut parsed := if deferred.source_declarations.len > 0 {
-		parser.convert_source_declarations(deferred.source_declarations)
+	// The rule already owns the CSSOM declaration. Publish its values into
+	// that object so materialization consumes only one declaration allocation.
+	if deferred.source_declarations.len > 0 {
+		parser.write_source_declarations(deferred.source_declarations, mut target)
 	} else {
-		parser.convert_to_style_declaration(deferred.declarations)
+		parser.write_style_declaration(deferred.declarations, []&dom.StyleValue{}, mut target)
 	}
-	target.properties = parsed.properties
-	target.custom_properties = parsed.custom_properties.move()
 	target.typed_properties_cache_ = none
 	target.typed_importance_mask_ = 0
 	target.set_rule_base_url(deferred.base_url)

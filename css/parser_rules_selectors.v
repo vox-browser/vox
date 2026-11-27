@@ -2533,18 +2533,21 @@ fn (mut parser RuleSelectorParser) convert_child_rule_list(children []RuleOrList
 }
 
 fn (mut parser RuleSelectorParser) convert_to_style_declaration(declarations ParserRuleDeclarations) &CSSStyleProperties {
-	return parser.convert_to_style_declaration_with_values(declarations, []&dom.StyleValue{})
+	mut result := &CSSStyleProperties{}
+	parser.write_style_declaration(declarations, []&dom.StyleValue{}, mut result)
+	return result
 }
 
-fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(declarations ParserRuleDeclarations, parsed_values []&dom.StyleValue) &CSSStyleProperties {
-	mut result := CSSStyleProperties.create()
+fn (mut parser RuleSelectorParser) write_style_declaration(declarations ParserRuleDeclarations,
+	parsed_values []&dom.StyleValue, mut result CSSStyleProperties) {
 	mut builder := CSSOMDeclarationBuilder{}
+	mut custom_properties := map[string]StyleProperty{}
 	params := parser.parsing_params()
 	for index, declaration in declarations {
 		if is_a_custom_property_name_string(declaration.name) {
 			// Parsing preserves an earlier important declaration; equal priority
 			// still uses the last value. CSSOM setters replace unconditionally.
-			if previous := result.custom_properties[declaration.name] {
+			if previous := custom_properties[declaration.name] {
 				if previous.important == .yes && declaration.important != .yes {
 					continue
 				}
@@ -2554,7 +2557,7 @@ fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(decl
 			} else {
 				parser_component_values_to_string(declaration.value).trim_space()
 			}
-			result.custom_properties[if parser.component_input_transient { declaration.name.clone() } else { declaration.name }] = StyleProperty{
+			custom_properties[if parser.component_input_transient { declaration.name.clone() } else { declaration.name }] = StyleProperty{
 				important: declaration.important
 				property_id: .color
 				value: parse_custom_property_components(if parser.component_input_transient { own_stylesheet_components(declaration.value) } else { declaration.value }, value_text)
@@ -2586,7 +2589,7 @@ fn (mut parser RuleSelectorParser) convert_to_style_declaration_with_values(decl
 		}
 	}
 	publish_cssom_declarations(voidptr(&builder), voidptr(result))
-	return result
+	result.custom_properties = custom_properties.move()
 }
 
 // Parser::DescriptorList::append(). A shorthand descriptor is expanded into its
