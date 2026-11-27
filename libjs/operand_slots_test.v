@@ -25,13 +25,49 @@ fn test_operand_slots_address_every_operand_kind() {
 			bases := executable.operand_bases()
 			for index, instruction in executable.instructions {
 				slots := executable.operand_slots[index]
-				assert slots.dst == operand_slot(instruction.dst, bases)
-				assert slots.lhs == operand_slot(instruction.lhs, bases)
-				assert slots.rhs == operand_slot(instruction.rhs, bases)
-				assert slots.src == operand_slot(instruction.src, bases)
+				assert slots.dst == u16(operand_slot(instruction.dst, bases))
+				assert slots.lhs == u16(operand_slot(instruction.lhs, bases))
+				assert slots.rhs == u16(operand_slot(instruction.rhs, bases))
+				assert slots.src == u16(operand_slot(instruction.src, bases))
 			}
 		} else {
 			assert false
+		}
+	}
+}
+
+fn test_compact_operand_slots_keep_the_full_u16_range_and_use_wide_execution_after_it() {
+	assert sizeof(OperandSlots) == 8
+	mut vm := VM.create()
+	vm.use_immutable_compiler_executables(true)!
+	create_simple_execution_context(mut vm)
+	mut stack := vm.interpreter_stack()
+	for slot in [u32(compact_operand_slot_count - 1), u32(compact_operand_slot_count)] {
+		executable := &Executable{
+			registers_and_locals_count: slot
+			constants: [Value.from_i32(42)]
+			instructions: [
+				Instruction{op: .mov, dst: Operand.register(5), lhs: Operand.constant(0)},
+				Instruction{op: .end, lhs: Operand.register(5)},
+			]
+			bytecode_length: 2
+		}
+		executable.validate(0)!
+		vm.remember_compiler_validation(executable)
+		assert executable.operand_slots.len == 0
+		mark := stack.top()
+		mut frame := stack.allocate(executable.registers_and_locals_count, executable.constants, 0) or {
+			panic('Missing executable frame')
+		}
+		vm.push_execution_context_checked(mut frame)!
+		result := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+		vm.pop_current_context()
+		stack.deallocate(mark)
+		assert result.number == 42
+		if u64(slot) < compact_operand_slot_count {
+			assert executable.operand_slots[0].lhs == slot
+		} else {
+			assert executable.operand_slots.len == 0
 		}
 	}
 }

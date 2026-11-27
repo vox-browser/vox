@@ -551,6 +551,7 @@ enum InlineHandler as u8 {
 	logical_not
 }
 
+const slow_handlers_by_opcode = []u8{len: opcode_count}
 const inline_handlers_by_opcode = compute_inline_handlers()
 
 fn compute_inline_handlers() []u8 {
@@ -559,12 +560,12 @@ fn compute_inline_handlers() []u8 {
 	// reads) take execute_instruction() while the other inline handlers stay.
 	// Their code remains in the loop, so this measures their dynamic effect.
 	slow_calling_dispatch := os.getenv('VOX_LIBJS_SLOW_CALLING_DISPATCH') != ''
-	mut handlers := []u8{len: opcode_count}
 	// VOX_LIBJS_SLOW_DISPATCH and checked operands (inline_interpreter_dispatch)
 	// send every instruction to execute_instruction(): leave the table all slow.
 	if os.getenv('VOX_LIBJS_SLOW_DISPATCH') != '' || os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != '' {
-		return handlers
+		return slow_handlers_by_opcode
 	}
+	mut handlers := []u8{len: opcode_count}
 	for index in 0 .. handlers.len {
 		op := unsafe { OpCode(index) }
 		handlers[index] = u8(match op {
@@ -701,13 +702,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		return error('Bytecode length exceeds the instruction stream')
 	}
 	instructions := unsafe { &Instruction(executable.instructions.data) }
-	slots := if !inline_interpreter_dispatch {
+	// Every validated slot is less than the frame length. Wide frames use
+	// execute_instruction(), which resolves full-width slots directly.
+	slots := if !inline_interpreter_dispatch || required > compact_operand_slot_count {
 		unsafe { &OperandSlots(nil) }
 	} else if layout_vouched && executable.operand_slots.len == executable.instructions.len {
 		unsafe { &OperandSlots(executable.operand_slots.data) }
 	} else {
 		executable.operand_slots_for(executable.operand_bases())
 	}
+	handlers := if slots == unsafe { nil } { slow_handlers_by_opcode } else { inline_handlers_by_opcode }
 	for frame.program_counter < executable.bytecode_length {
 		// consume_execution_budget(), with its call only for an exhausted budget.
 		if vm.instruction_budget_active {
@@ -719,8 +723,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		// execute_instruction() still handles every other case, including an
 		// uninitialized operand, so its prologue and long opcode chain are
 		// skipped only for these steps.
-		// All slow unless inline_interpreter_dispatch (compute_inline_handlers()).
-		handler := unsafe { InlineHandler(inline_handlers_by_opcode[int(instruction.op)]) }
+		handler := unsafe { InlineHandler(handlers[int(instruction.op)]) }
 		if handler != .slow {
 			values := unsafe { &Value(frame.values.data) }
 			slot := unsafe { &slots[frame.program_counter] }
