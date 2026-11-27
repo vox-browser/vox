@@ -1108,38 +1108,9 @@ const browser_cache_miss_code = 1404
 fn cached_browser_resource_response(resolved string, filtered_url string, owner_url string, request_type string) !PreloadedResource {
 	for cache_key in [resource_accept_cache_key(filtered_url, request_type), filtered_url] {
 		path := browser_cache_entry_path(browser_cache_root(), 'resources', cache_key)
-		entry := browser_resource_cache_entry(path) or { continue }
-		final_url := entry.final_url
-		final_request := adblock.Request{url: final_url, source_url: owner_url, request_type: request_type}
-		final_filter := if final_url == resolved && filtered_url == resolved {
-			browsernet.FilteredRequest{url: final_url}
-		} else {
-			browsernet.filter(final_request)!
-		}
-		if replacement := final_filter.replacement {
-			return PreloadedResource{url: resolved, body: replacement.body, source_url: owner_url, final_url: final_url, request_type: request_type, adblock_replacement: true}
-		}
-		// Only the final response is retained. Redirect reuse would need every
-		// intermediate response-header condition and its filter provenance.
-		if final_filter.url != final_url || final_url != filtered_url { continue }
-		filter_browser_response_headers(final_request, entry.headers)!
-		if cache_key == filtered_url && resource_response_varies_on_accept(entry.headers) { continue }
-		decision := cachepolicy.evaluate(cachepolicy.Request{}, entry.metadata,
-			cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
-			time.now().unix_milli())
-		if !decision.can_reuse() { continue }
-		timing := entry.metadata.timing or { continue }
-		return PreloadedResource{
-			url: resolved
-			body: entry.body
-			source_url: owner_url
-			final_url: final_url
-			request_type: request_type
-			response_headers: entry.headers
-			status_code: int(entry.metadata.status)
-			request_time: timing.request_time
-			response_time: timing.response_time
-		}
+		candidate := cached_browser_resource_candidate(path, resolved, filtered_url, owner_url,
+			request_type, cache_key == filtered_url)!
+		if candidate.url != '' { return candidate }
 	}
 	return error_with_code('not in the disk cache', browser_cache_miss_code)
 }
