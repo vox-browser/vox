@@ -3164,3 +3164,23 @@ The archived cache trials straddled the fresh control and compiled
 live saving. The compilation-cache experiment was reverted. The verified
 archived rendering improvement leaves 240,329,152 B to reach the
 500 MB target.
+
+### Retained heap diagnostic
+
+A separate 64-second archived visit on the rendering-cache build
+enabled Boehm statistics in a dedicated log and sampled the verified
+browser PID with `vmmap -summary`. At 26.68 s, while loading, the
+process had 648.3 MiB of physical footprint and 635.9 MiB of dirty
+untagged memory. The first idle collection pair ended at 684,768 KiB
+of mapped Boehm heap and 608,484 KiB in use. Its second collection
+freed zero bytes. The final recorded collection followed additional
+capture allocations and left 613,360 KiB in use, of which the
+collector classified 514,342 KiB as pointer-containing.
+
+This diagnostic replay fulfilled all 81 LibJS modules, passed the
+content audit, and matched the exact document PNG. Its near-capture
+footprint was 740,460,224 B at 92.61 s and its peak through second 60
+was 971,704,792 B. The browser, controller and guard exited zero,
+PID adoption passed, and guard RSS peaked at 923,189,248 B.
+One-minute host load was 4.87 on 18 CPUs. The in-use heap alone
+exceeded 500 MB after the idle collection pair.
