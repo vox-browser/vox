@@ -5,6 +5,7 @@
 module streams
 
 import webidl
+import platform
 
 pub interface ReadRequest {
 	// The request object itself: pending reads are removed by identity, and
@@ -48,6 +49,7 @@ struct ReadLoopReadRequest {
 	failure_steps ReadLoopFailureSteps @[required]
 mut:
 	bytes []u8
+	storage &platform.Arena = unsafe { nil }
 }
 
 fn (request &ReadLoopReadRequest) read_request_identity() voidptr {
@@ -56,13 +58,13 @@ fn (request &ReadLoopReadRequest) read_request_identity() voidptr {
 
 fn (mut request ReadLoopReadRequest) on_chunk(chunk Value) {
 	bytes := read_loop_uint8_bytes(request.realm, chunk) or {
-		request.failure_steps(webidl.exception_value(err))
+		request.on_error(webidl.exception_value(err))
 		return
 	}
 	if value := bytes.bytes {
-		request.bytes << value
+		request.append_bytes(value)
 	} else {
-		request.failure_steps(webidl.simple_exception_value(webidl.SimpleException{
+		request.on_error(webidl.simple_exception_value(webidl.SimpleException{
 			type_:   .type_error
 			message: 'Chunk data is not Uint8Array'
 		}))
@@ -74,13 +76,46 @@ fn (mut request ReadLoopReadRequest) on_chunk(chunk Value) {
 	readable_stream_default_reader_read_request(mut reader, mut request)
 }
 
-fn (mut request ReadLoopReadRequest) on_close() {
-	bytes := request.bytes
+fn (mut request ReadLoopReadRequest) append_bytes(bytes []u8) {
+	$if prealloc {
+		promote := request.storage == unsafe { nil } && request.bytes.len + bytes.len >= 16 * 1024
+			&& platform.arena_thread_is_current()
+		if promote {
+			request.storage = platform.new_arena('stream byte aggregation')
+		}
+		if request.storage != unsafe { nil } {
+			entry := request.storage.enter()
+			if promote {
+				request.bytes = request.bytes.clone()
+			}
+			request.bytes << bytes
+			request.storage.leave(entry)
+			return
+		}
+	}
+	request.bytes << bytes
+}
+
+fn (mut request ReadLoopReadRequest) discard_bytes() {
 	request.bytes = []
+	$if prealloc {
+		if request.storage != unsafe { nil } {
+			request.storage.release()
+			request.storage = unsafe { nil }
+		}
+	}
+}
+
+fn (mut request ReadLoopReadRequest) on_close() {
+	// Preserve the completed array for the callback while retiring any earlier
+	// growth buffers, including when the callback immediately reads another stream.
+	bytes := if request.storage == unsafe { nil } { request.bytes } else { request.bytes.clone() }
+	request.discard_bytes()
 	request.success_steps(bytes)
 }
 
 fn (mut request ReadLoopReadRequest) on_error(reason webidl.Value) {
+	request.discard_bytes()
 	request.failure_steps(reason)
 }
 
