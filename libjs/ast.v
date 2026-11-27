@@ -1276,35 +1276,30 @@ enum ExprKindTag as u8 {
 struct ExpressionKind {
 	ExpressionValue
 mut:
-	tag ExprKindTag
-	// Literal data
-	bool_value bool
-	// Operator data
-	binary_op     BinaryOp
-	logical_op    LogicalOp
-	unary_op      UnaryOp
-	update_op     UpdateOp
-	assignment_op AssignmentOp
+	tag                  ExprKindTag
+	bool_value           bool
+	assignment_op        AssignmentOp
+	prefixed             bool
+	computed             bool
+	is_yield_from        bool
+	lhs_is_parenthesized bool
 	// Operator inputs, member base/key, and pairs of related expressions.
 	// Unary expressions only use the first slot.
 	left  &Expression = unsafe { nil }
 	right &Expression = unsafe { nil }
-	// Flags
-	prefixed      bool
-	computed      bool
-	is_yield_from bool
-	// Assignment lhs
-	lhs_is_parenthesized bool
-	// Meta property
-	meta_property_type MetaPropertyType
 }
 
 // The expression tag selects one value. Operand links are independent of
-// this storage, so an assignment can still carry its pattern and RHS.
+// this storage. Assignments keep their operator alongside the binding pattern.
 union ExpressionValue {
 mut:
 	numeric_value          f64
 	function_id            FunctionId
+	binary_op              BinaryOp
+	logical_op             LogicalOp
+	unary_op               UnaryOp
+	update_op              UpdateOp
+	meta_property_type     MetaPropertyType
 	big_int_payload        &BigIntExpressionData = unsafe { nil }
 	regexp_payload         &RegExpLiteralData = unsafe { nil }
 	private_payload        &PrivateIdentifier = unsafe { nil }
@@ -1507,7 +1502,6 @@ enum StmtKindTag as u8 {
 struct StatementKind {
 	StatementValue
 mut:
-	tag StmtKindTag
 	// Condition, expression statement, return/throw value, or loop source.
 	expression_ &Expression = unsafe { nil }
 	// Loop body, labelled item, or the consequent of an if statement.
@@ -1520,6 +1514,7 @@ mut:
 	function_id FunctionId
 	func_kind FunctionKind
 	for_in_of_kind ForInOfKind
+	tag StmtKindTag
 	is_hoisted bool
 	in_strict_mode bool
 }

@@ -3,6 +3,8 @@ module libjs
 fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
 	assert sizeof(ExpressionValue) == sizeof(f64)
 	assert sizeof(StatementValue) == sizeof(voidptr)
+	assert sizeof(ExpressionKind) <= sizeof(ExpressionValue) + 2 * sizeof(voidptr) + sizeof(u64)
+	assert sizeof(StatementKind) <= sizeof(StatementValue) + 5 * sizeof(voidptr) + 6 * sizeof(u32)
 	value := ExpressionKind{tag: .numeric_literal, numeric_value: 1.25}
 	assert value.numeric_value == 1.25
 	assert value.identifier() == none
