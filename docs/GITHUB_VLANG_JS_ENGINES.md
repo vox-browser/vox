@@ -2474,3 +2474,141 @@ full collection. It ran all 81 modules, matched the PNG, and passed
 browser, controller and guard exits with PID adoption. The instrumented
 visit's settled and peak footprints were 854,641,088 and 1,058,048,448 B.
 Peak guard RSS was 1,076,903,936 B.
+
+### Compact UTF-16 strings
+
+`a68f9123e` stores a typed pointer and length for the UTF-16 units, plus
+optional metadata for unchecked byte and IPC constructors. LibJS builds
+strings in temporary arrays and publishes their final spans. Public callers
+still receive copies of the units. The native code cache identity includes
+the new field offsets and integer width.
+
+A preallocation probe held the syntax trees for all 86 archived scripts
+with a parser depth limit of 256. The archive manifest and all JS response
+bodies matched their recorded SHA-256 values. Both runs had zero parse
+diagnostics. `sizeof(Utf16String)` and `sizeof(PrimitiveString)` fell from
+56 to 24 B. The parser's retained arena allocation fell from 321,298,841 B
+to 308,493,731 B, a saving of 12,805,110 B. Holding 65,536 independently
+backed property names used 7,340,025 B, down from 9,437,169 B. The probe,
+compiler and 3 GiB guard exited zero in both runs.
+
+Focused runtime checks covered overlapping UTF-16 views, full-collection
+ownership, public copies, unchecked ASCII, surrogate handling, string
+iteration, property hints and native string operations and cache reuse.
+They passed in default GC, preallocation and `-gc none` runs. Earlier
+combined jobs hit the 3 GiB guard during compiler expansion of deep test
+comparisons. The focused RegExp and string iterator checks passed after
+comparing the execution-context addresses. Of 88 test files checked for
+types, two had existing compile errors in the DataView and native compile
+workspace tests. All 100 upstream AST fixtures matched exactly.
+
+Production build `20261127-203601-5be9995a` passed startup smoke and
+published single-unit C with literal V `-prod`. The control was installed
+build `20261127-201311-37dea1ce`, with executable SHA-256
+`1e54a4c1a33c6f91d411cec0e78579a1911fd4ea311ef6552bc1e6fcfb7d07c1`.
+The candidate executable SHA-256 was
+`2ea4c48ae34c16eb7f65894f4f6dbdf15db4fcfbdf3e4d9ee530417922998bd0`.
+The candidate's source snapshot
+`afb9d92cee3b7ae7f73e0b10cfb6ae2c26321ee35fe9e736db3bda76d81ee2a8`
+also included in-progress UTF-16 source sharing and native drop-shadow
+publication work. The complete-build measurement includes those changes.
+Earlier builds rejected changed repository inputs during source sealing.
+
+Each archived launch used a fresh profile and cache, a 1024×768 document
+viewport at 2×, and LibJS with the frontend cache on and native
+compilation off. OS caches were retained. Settled memory is the median
+process-tree physical footprint sampled over seconds 15–18 or 57–60.
+The observed peak covers launch through the end of that window.
+
+| Build and settle window | Settled footprint (B) | Observed peak (B) |
+| --- | ---: | ---: |
+| Control, 15–18 s | 1,467,436,056 | 1,734,348,544 |
+| Control, 15–18 s | 1,474,808,880 | 1,736,068,864 |
+| Candidate, 15–18 s | 1,398,623,256 | 1,659,916,032 |
+| Candidate, 15–18 s | 1,406,176,256 | 1,668,091,624 |
+| Control, 57–60 s | 1,461,505,072 | 1,729,728,280 |
+| Candidate, 57–60 s | 1,414,728,776 | 1,670,795,056 |
+
+The short-run median fell by **68,722,712 B (4.7%)** from 1,471,122,468 B
+to **1,402,399,756 B**. Every replay evaluated 81 LibJS modules, passed the
+repository content audit, and matched the exact PNG. Browser, controller
+and guard exits were zero with PID adoption. The 12 GiB guard measured
+1,666,940,928 and 1,596,506,112 B peak RSS for the short control and
+candidate cohorts. Its long-run peaks were 1,659,191,296 and 1,599,848,448 B.
+One-minute host load ranged from 6.77 to 8.90 on 18 CPUs.
+
+The fresh live control observed 1,662,618,840 B settled and
+1,925,042,064 B peak. The candidate observed 1,582,386,368 B settled
+and 1,839,648,632 B peak. Each evaluated 73 modules and rendered 34
+rows, 52 commit links, the latest-commit section and the README.
+Both reported the missing `CSSStyleSheet` constructor and the site's
+`indexOf` exception. The browser exits and PID adoption passed. The
+controller and guard exited 1 on the script audit. Peak guard RSS was
+1,860,632,576 B for the control and 1,773,355,008 B for the candidate.
+These live measurements are diagnostics.
+
+The first private Boehm build rejected a concurrently edited native
+source before compilation completed. Its retry sealed the same
+`afb9d92c…` source snapshot as the managed candidate with
+`LADYBIRD_V_GC=boehm`, single-unit C, and literal V `-prod`.
+The guarded build exited zero at 7,961,952,256 B peak RSS and passed
+startup smoke. Executable SHA-256 was
+`586902113e1f7c696abb3185e6088b0124391abd3f0c0212f38215e3916bcebf`.
+
+Two fresh archived visits with `GC_FREE_SPACE_DIVISOR=128` and
+`GC_UNMAP_THRESHOLD=1` settled at 870,631,200 and 870,680,376 B
+over seconds 57–60. Observed peaks were 1,107,659,272 and
+1,105,316,360 B. Both fulfilled all 81 modules, matched the PNG and
+passed browser, controller and guard exits with PID adoption. The
+guard observed 1,067,302,912 B peak RSS. The one-minute host loads
+were 6.47 and 5.85 on 18 CPUs. The **870,655,788 B** median is
+7,364,584 B below the previous private Boehm median and 370,655,788 B
+above the 500 MB target.
+
+The private live visit observed 862,029,576 B settled and
+1,091,652,080 B peak, with 73 modules, 34 rows, 52 commit links, the
+latest-commit section and the README. Its browser exited zero and the
+guard adopted its PID. Its script audit, controller and guard exited 1
+with the same errors. Peak guard RSS was 1,049,755,648 B.
+
+### Allocate function metadata for function scopes
+
+`9c870104f` gives function scopes their own metadata record. Ordinary
+block scopes carry only a pointer option. The retained variable entries
+already store each name, so the frontend no longer allocates a duplicate
+name vector. The last-declaration lookup lives in the parser workspace
+and the published initializer vector keeps source order.
+
+The 86-script probe measured 299,912,649 B of arena allocation, down
+8,581,082 B from 308,493,731 B. Both probes parsed every script with zero
+diagnostics and passed their 3 GiB guards. The focused arguments,
+register binding, labelled function and Unicode checks passed. Three
+preallocation tests and all 100 upstream AST fixtures passed with
+the retired scope workspace protected. An initial AST driver build
+could not write generated C to the checkout. The successful retry used
+the mounted scratch volume for the test executable and compiler output.
+
+Build `20261127-204302-30989c86` sealed input SHA-256
+`38c6dfe48eacffaf343e961d481fdc6d92759573f3248ef7b7b304cbbb926162`
+with the scope change and passed smoke. The managed worker ran out of
+disk space while writing the staging receipt. The completed staged
+single-unit C `-prod` executable, SHA-256
+`6deadb2b7f1240a502146f53f32f15db60aacabe520abae8ff4cd1e4e0ffe974`,
+was available for guarded replays. The first replay attempt could
+not open its guard files on the checkout volume. The successful
+runs used guard files on the mounted scratch volume.
+
+| Staged build settle window | Settled footprint (B) | Observed peak (B) |
+| --- | ---: | ---: |
+| 15–18 s | 1,413,499,928 | 1,673,809,640 |
+| 15–18 s | 1,402,342,448 | 1,663,733,504 |
+| 57–60 s | 1,450,445,872 | 1,712,164,608 |
+
+All three launches fulfilled 81 modules and matched the exact PNG
+and repository audit. The browser, controller and guard exited zero
+with PID adoption. Guard peaks were 1,600,356,352 B for the short cohort
+and 1,638,858,752 B for the long run. One-minute host load ranged from
+5.06 to 7.46. The staged build's short median was 1,407,921,188 B,
+5,521,432 B higher than the previous candidate. The separate snapshots
+include concurrent native source work. The measured scope saving
+applies to the parser probe. The 500 MB browser target remains open.
