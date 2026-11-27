@@ -3182,22 +3182,8 @@ fn (mut parser RuleSelectorParser) parse_layer_name(mut tokens ParserTokenStream
 fn (mut parser RuleSelectorParser) parse_a_selector_list(mut tokens ParserTokenStream, mode ParserSelectorType, parsing_mode SelectorParsingMode) ?SelectorList {
 	mut selectors := SelectorList{}
 	for {
-		selector_text := parser.consume_selector_source(mut tokens)
-		if selector_text.len == 0 {
-			if parsing_mode == .forgiving {
-				selectors.selectors << selector_from_text('')
-			} else {
-				return none
-			}
-		} else if selector := parser.parse_memoized_rule_selector(selector_text, mode) {
-			selectors.selectors << selector
-		} else if parsing_mode == .forgiving {
-			selectors.selectors << create_selector(selector_text, [CompoundSelector{
-				simple_selectors: [invalid_simple_selector(selector_text)]
-			}])
-		} else {
-			return none
-		}
+		selector := parser.parse_selector_list_member(mut tokens, mode, parsing_mode) or { return none }
+		selectors.selectors << selector
 
 		if tokens.is_empty() {
 			break
