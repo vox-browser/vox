@@ -9654,3 +9654,307 @@ Browsers, driver and guard exited 0 at 798,916,608 B peak guard RSS.
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Restored A | 53184 | 06:39:35 | 12.88 s | 914,820,888 B | 6.76→6.69 |
 | Restored B | 53675 | 06:39:48 | 6.40 s | 879,907,136 B | 6.69→6.48 |
+
+## Cropping large clipped shadow transfers
+
+The restored production executable in receipt
+`20261127-062913-f606e236` was traced with 240 precise wheel
+events, reversal at event 120, and a 23-second matching-title
+settle. During input it logged 139 blurred shadow region draws
+and 103 existing rectangular shadow culls. Comparing the clip
+with the ordinary shape geometry identified 206 rectangular
+shadow draws whose intersection was smaller than the surface
+and still covered more than half of it. At four bytes per
+pixel, the difference between those rectangles covered
+236,108,720 B across the 206 draws. This was a geometry estimate
+before testing eligibility for the expanded route.
+
+Commit `7e8e8876b` extends the existing region path for blurred
+outer shadows. The active bitmap context must supply its
+backdrop directly. The shadow and Quartz transforms must
+preserve the device grid. The new branch requires at least
+16,384 omitted pixels, or 64 KiB of RGBA rows. The GPU pass keeps
+the original surface coordinates and tile boundaries, while
+the backdrop copy, channel conversion, and bitmap returned to
+Quartz use the clipped rectangle. `VOX_RETAIN_HALF_AREA_SHADOW_CROPS=1`
+selects the previous limit on the same executable.
+
+The C preallocation geometry suite compared whole and cropped
+draws for rectangular and rounded shadows on untiled and tiled
+targets. It checked narrow and majority-area crops, mixed
+backdrop pixels, and unchanged row padding. The rectangular
+blur suite also passed, including the existing Brave card
+reference at its existing channel tolerance. Compiler guards
+exited 0 at 7,205,847,040 B and 788,168,704 B peak RSS. Both
+test binaries and 3 GiB runtime guards exited 0 at 75,137,024 B
+and 111,738,880 B peak RSS.
+
+The managed single-unit C `-prod` build from receipt
+`20261127-064524-4d0f17b0` used the exact committed
+`native_capture_darwin.m` bytes. Its source inventory recorded
+SHA-256 `78bebe5f1dffcc4af14e5d0daaba6203a44ec04bb2c332fbf0dfcd7c5ebfbb3b`.
+Compilation started before the commit. The source and build
+input digests matched at verification and after the build,
+when the repository head was `7e8e8876b`. The executable
+SHA-256 was
+`b4153ced420934acdbfdce1ce3c843ad21641e1ae72d24665578494f2e2d871f`
+and its UUID was `E2D355EB-6A45-38CF-A557-4520E0CECAAB`.
+Build and headless smoke guards exited 0 at 7,663,566,848 B
+and 32,079,872 B peak RSS. Comparison launches pinned the
+browser and runtime file hashes and used fresh processes.
+
+### Live input diagnostic
+
+The separate 240-event diagnostic enabled
+`VOX_GG_DIAGNOSTICS`, `VOX_SCROLL_SHAPE_REGION_DIAGNOSTICS`,
+and `VOX_RECT_SHADOW_CLIP_DIAGNOSTICS`. The default used the
+expanded crop on 215 draws during input, all on reused frames.
+The difference in four-byte backdrop or output bitmap area
+was 253,304,608 B summed across those draws. Varying input times
+can change which draws occur. The prior-limit control emitted
+no expanded crops and neither launch emitted any before input.
+This diagnostic counts avoided raster area across draws.
+Settled process footprint and publication timing are measured
+separately.
+
+| Launch | PID | Start MSK | Inputs / publications | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored geometry trace | 58220 | 06:42:45 | 240 / 160 | 1,011,204,096 B | 6.07→6.35 | 0 / 0 / 0 |
+| Expanded crop trace | 69314 | 06:51:52 | 240 / 172 | 1,089,536,000 B | 6.94→6.49 | 0 / 0 / 0 |
+| Prior-limit trace | 70174 | 06:52:26 | 240 / 178 | 1,037,156,352 B | 6.49→5.52 | 0 / 0 / 0 |
+
+### Native wheel input and reference pixels
+
+All launches used the live 7.42a URL, direct HTTPS, private
+empty profiles and HTTP caches, retained OS caches, and a
+1024×768 document viewport at scale two with 112 CSS pixels
+of browser chrome. The required title was
+`Dota Patch Notes - 7.42a`. Each audit checked the normalized
+15,620-byte patch text, 133 loaded images, loaded fonts,
+document readiness and visibility, and the initialized
+JavaScriptCore context. The seven large response body hashes
+matched across the audited Vox launches.
+
+The unprofiled tests used `tools/measure_precise_scroll.py`
+with 720 native delta-16 wheel events at nominal 60 Hz after
+the matching title settled for 23 seconds. The direction
+reversed at event 360. Throughput uses the entire first-to-last
+input interval. Scroll-changing publications are counted
+after native frame installation, independently of animation
+and physical display scanout.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior limit A | 71080 | 06:53:10 | 26.24 | 38.33 / 57.18 / 125.45 ms | 326/349 | 720 / 387 | 54.06 Hz | 80.74 / 12.82 ms | 13.3012 s | 1,078,771,712 B | 5.48→5.34 | 0 / 0 / 0 |
+| Expanded A | 71658 | 06:53:52 | 25.55 | 40.01 / 59.02 / 128.94 ms | 317/339 | 720 / 378 | 54.19 Hz | 53.57 / 11.93 ms | 13.2671 s | 1,158,086,656 B | 5.34→4.54 | 0 / 0 / 0 |
+| Expanded B | 72341 | 06:54:34 | 25.74 | 38.64 / 57.50 / 128.16 ms | 320/342 | 720 / 378 | 54.12 Hz | 81.07 / 7.23 ms | 13.2851 s | 1,141,374,976 B | 4.50→4.24 | 0 / 0 / 0 |
+| Prior limit B | 72784 | 06:55:16 | 25.84 | 38.57 / 57.48 / 133.43 ms | 304/323 | 720 / 359 | 57.51 Hz | 93.28 / 11.54 ms | 12.5014 s | 1,043,300,352 B | 4.24→4.29 | 0 / 0 / 0 |
+
+All four launches moved over 12,000 CSS pixels and returned
+to zero. The expanded crop delivered 25.55–25.74 scroll-changing
+publications per second. The prior-limit control delivered
+25.84–26.24. More than 93% of scroll intervals exceeded 16.67 ms
+in both modes. Peak process-tree RSS under the guard rose by
+79,314,944 B in pair A and 98,074,624 B in pair B. The 18-CPU
+host had similar or lower one-minute load during the expanded
+launches.
+
+The two modes passed the overflow-hidden shadow, flex percentage
+height, same-size SVG image source, and two live selection
+reference cases. All 15 generated PNGs matched between modes.
+Drivers and guards exited 0 at 167,526,400 B for the expanded
+mode and 156,205,056 B for the prior limit.
+
+### Settled memory and first complete load
+
+The paired RAM experiment used fresh launches at the same
+viewport, with script execution enabled on the live page.
+It sampled running process-tree physical footprint every
+50 ms. The settled statistic is the median of the last
+three seconds of the 12-second window after the full audit.
+Brave used a native window and the same viewport at scale two.
+The audit required the matching URL, text, fonts, images,
+and document state. System caches were retained across launches.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior limit A | 74389 | 06:56:52 | 22.17 s | 397,840,128 B | 884,167,120 B | 51 | 5.35→6.04 | 0 |
+| Expanded A | 75168 | 06:57:26 | 22.16 s | 422,088,496 B | 876,924,864 B | 52 | 6.04→7.36 | 0 |
+| Brave A | 76203 | 06:58:01 | 22.01 s | 380,591,952 B | 864,935,616 B | 55 | 7.36→9.36 | 0 |
+| Expanded B | 77815 | 06:58:36 | 22.17 s | 400,035,536 B | 874,598,864 B | 52 | 9.36→8.61 | 0 |
+| Prior limit B | 79063 | 06:59:11 | 22.16 s | 400,494,336 B | 883,380,088 B | 53 | 8.61→7.18 | 0 |
+| Brave B | 80698 | 06:59:45 | 22.01 s | 325,165,024 B | 849,764,296 B | 51 | 7.18→6.99 | 0 |
+
+Settled medians were 411,062,016 B for the expanded crop,
+399,167,232 B for the prior limit, and 352,878,488 B for
+Brave. Vox with the expanded crop exceeded Brave by 58,183,528 B.
+Brave 158.1.100.59 reported Chromium 158.0.8127.92. Its executable
+SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+The driver and 3 GiB guard exited 0 at 1,320,042,496 B peak RSS.
+One focused compile and the start of the managed cache-key
+build overlapped the cohort.
+
+Two fresh default launches requested the whole audit every
+250 ms. Both passed with all seven large response hashes.
+An earlier driver attempt exited 1 before launch because its
+receipt check expected individual hashes for V files in the
+native source inventory. The retry used the original native
+source hash check.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Expanded A | 82435 | 07:01:12 | 8.67 s | 904,155,528 B | 9.83→9.77 | 0 |
+| Expanded B | 82716 | 07:01:20 | 6.38 s | 889,131,208 B | 9.77→9.47 | 0 |
+
+The readiness driver and guard exited 0 at 812,974,080 B peak RSS.
+
+## Skipping leaf raster keys that exceed the cache budget
+
+Commit `dab3d70de` skips leaf cache lookup and storage when
+the input key and result rows cannot fit in a 512 KiB entry.
+The early check includes the backdrop bytes when the draw
+uses them, plus the result and fixed key fields. Additional
+descriptor bytes are checked before being added. These draws
+still use the same render target and shape operations.
+`VOX_RETAIN_UNCACHEABLE_LEAF_KEYS=1` runs the old lookup
+behavior on the same executable.
+
+The focused C preallocation leaf-region test verified that a
+256×256 RGBA result fits without an identical-size backdrop,
+that the corresponding backdrop draw builds no key, and that
+extra descriptor bytes can make an initially eligible entry too
+large. It also exercised the existing exact region, row padding,
+and cache hit cases. Compiler guard exit was 0 at 791,117,824 B
+peak RSS. Both runtime guards and test processes exited 0,
+at peaks of 31,588,352 B in the default mode and 3,047,424 B
+with the prior key behavior. The sample rates miss brief
+allocation peaks on these short tests.
+
+The managed single-unit C `-prod` build from receipt
+`20261127-065807-25ee3712` published `dab3d70de` as SHA-256
+`9cec6cd261b153b13a3562c76330d3b0e2e4febcb5411f7beda49cd5bb82f8a9`
+and UUID `AA27F0C6-161C-3A4B-BD5D-5B3FEE9E4214`. Build and
+headless smoke guards exited 0 at 7,646,216,192 B and
+51,281,920 B peak RSS. The trials pinned runtime files and
+reused the live document and viewport checks above.
+
+A separate 240-event trace enabled
+`VOX_LEAF_RASTER_KEY_DIAGNOSTICS=1` and kept the prior shadow
+crop limit. The 280 skipped keys before input would have
+included 210,490,688 B of cumulative backdrop data. The 190
+skipped keys during input would have included 154,761,672 B.
+Each figure sums the per-draw backdrop bytes that would have
+been copied into temporary cache keys. Browser PID 86463
+started at 07:03:30 MSK, passed the full audit and exited 0
+with the driver and guard. Peak guard RSS was 969,949,184 B
+and one-minute load was 6.71→6.11.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior keys A | 86994 | 07:04:03 | 26.15 | 38.57 / 56.71 / 126.74 ms | 323/343 | 720 / 380 | 54.81 Hz | 55.71 / 12.47 ms | 13.1171 s | 1,055,031,296 B | 6.11→7.76 | 0 / 0 / 0 |
+| Bounded keys A | 88013 | 07:04:45 | 25.60 | 39.30 / 59.63 / 140.40 ms | 311/332 | 720 / 369 | 55.44 Hz | 51.87 / 11.55 ms | 12.9681 s | 1,033,666,560 B | 7.76→7.02 | 0 / 0 / 0 |
+| Bounded keys with wider crop A | 88862 | 07:05:27 | 26.90 | 37.41 / 56.16 / 130.98 ms | 328/351 | 720 / 389 | 55.09 Hz | 41.97 / 12.23 ms | 13.0504 s | 1,041,334,272 B | 7.02→7.60 | 0 / 0 / 0 |
+| Bounded keys with wider crop B | 89809 | 07:06:10 | 23.02 | 42.81 / 68.65 / 139.27 ms | 284/302 | 720 / 339 | 54.81 Hz | 46.39 / 11.45 ms | 13.1183 s | 1,058,422,784 B | 7.63→7.06 | 0 / 0 / 0 |
+| Bounded keys B | 91220 | 07:06:53 | 18.26 | 54.84 / 83.37 / 218.96 ms | 234/248 | 720 / 274 | 52.93 Hz | 94.18 / 10.89 ms | 13.5851 s | 1,033,748,480 B | 7.06→8.74 | 0 / 0 / 0 |
+| Prior keys B | 92654 | 07:07:35 | 24.56 | 40.69 / 62.25 / 138.18 ms | 301/323 | 720 / 359 | 54.67 Hz | 56.28 / 10.30 ms | 13.1504 s | 1,036,713,984 B | 8.68→7.82 | 0 / 0 / 0 |
+
+All six trials passed the full audit with matching large body
+hashes. With the same smaller crop limit, the cache-key change
+reduced peak guard RSS by 21,364,736 B in pair A and 2,965,504 B
+in pair B. The two expanded-crop runs used 7,667,712 B and
+24,674,304 B more peak guard RSS than their smaller-crop
+counterparts. The throughput and interval measurements varied
+across both modes. A separate production build overlapped part
+of the cohort. The results leave a scrolling speed improvement
+unverified and both modes above the 16.67 ms budget on more than
+93% of intervals.
+
+### Settled footprint with bounded keys
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Prior keys A | 93732 | 07:08:19 | 22.16 s | 430,821,072 B | 869,928,512 B | 57 | 7.82→10.99 | 0 |
+| Bounded keys A | 95478 | 07:08:54 | 22.25 s | 395,103,880 B | 860,049,008 B | 58 | 10.99→25.13 | 0 |
+| Brave A | 96565 | 07:09:29 | 22.01 s | 324,132,976 B | 862,003,240 B | 59 | 25.13→26.35 | 0 |
+| Bounded keys B | 97976 | 07:10:04 | 22.20 s | 480,546,512 B | 916,164,304 B | 54 | 26.35→18.03 | 0 |
+| Prior keys B | 99228 | 07:10:38 | 22.20 s | 470,765,216 B | 910,249,632 B | 54 | 18.03→13.48 | 0 |
+| Brave B | 972 | 07:11:13 | 22.01 s | 319,348,584 B | 845,488,000 B | 53 | 13.48→10.18 | 0 |
+
+The bounded-key and prior-key medians were 437,825,196 B and
+450,793,144 B. The bounded-key run in pair A was 35,717,192 B
+lower. In pair B it was 9,781,296 B higher. Both bounded-key
+launches exceeded the Brave settled median of 321,740,780 B.
+This cohort overlapped focused and managed compilation and
+the one-minute load reached 26.35 on 18 CPUs. The sampled RSS
+guard and driver exited 0 at a peak of 1,284,440,064 B.
+
+### Restoring the prior crop limit
+
+Commit `36281047a` restored the previous shadow selection code
+and its focused geometry tests byte for byte. The cache-key guard
+remains active. The restored C preallocation geometry suite ran
+successfully. Its compiler and 3 GiB runtime guards exited 0 at
+6,554,664,960 B and 42,893,312 B peak RSS.
+
+The smaller crop with bounded keys also passed the five
+windowed references on `dab3d70de`. Its 15 generated PNGs
+matched those from the prior-limit run on `7e8e8876b`. Its
+driver and 3 GiB guard exited 0 at 179,404,800 B peak RSS.
+
+The managed worker rejected receipts
+`20261127-070356-1a262029`, `20261127-070643-d661bddd`, and
+`20261127-071027-23cb3f6f` after source changes during build
+preparation. Their build and guard exits were 1. Peak guard
+RSS was 7,658,782,720 B, 7,638,564,864 B, and 7,672,184,832 B
+respectively. The prior executable remained available.
+
+Receipt `20261127-071302-06d6d598` published `36281047a` as
+single-unit C `-prod` with SHA-256
+`523d372d96022509b694513aa9eddf1ed4709c8eb2b0754430c8ae270e3e266a`
+and UUID `E048EA18-AD4B-351C-AA2E-3A6FBB2AB84A`. The build
+and headless smoke guards exited 0 at 7,677,165,568 B and
+32,178,176 B peak RSS. Two default launches drove the same
+720-event wheel sequence after the full content audit.
+
+| Launch | PID | Start MSK | Publications/s | Median / p95 / max interval | Over 16.67 ms | Inputs / publications | Actual rate | Leading / trailing gap | Input window | Peak guard RSS | One-minute load | Browser / driver / guard |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored A | 16152 | 07:18:52 | 25.17 | 40.50 / 59.93 / 139.31 ms | 317/336 | 720 / 374 | 53.86 Hz | 60.09 / 11.12 ms | 13.3500 s | 1,037,139,968 B | 6.16→5.94 | 0 / 0 / 0 |
+| Restored B | 17434 | 07:19:35 | 25.04 | 40.05 / 59.84 / 124.23 ms | 304/326 | 720 / 363 | 55.24 Hz | 59.76 / 7.11 ms | 13.0166 s | 1,052,442,624 B | 5.94→5.39 | 0 / 0 / 0 |
+
+The default runs moved over 12,000 CSS pixels and returned to
+zero. They delivered about 25 scroll-changing native publications
+per second, with 93–94% of the intervals over the frame budget.
+
+The rebuilt default passed the same five pixel references.
+All 15 PNGs matched the earlier smaller-crop captures. Its
+driver and 3 GiB guard exited 0 at 192,659,456 B peak RSS.
+
+The bundled default repeated the settled physical footprint
+comparison in Vox, Brave, Brave, Vox order with the same
+direct network and fresh-profile policy. All four full audits
+passed. Both Vox launches matched the seven large response
+hashes. A separate managed build overlapped this cohort.
+
+| Launch | PID | Start MSK | Full audit | Settled footprint | Sampled peak | Samples | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored Vox A | 19892 | 07:20:46 | 22.18 s | 402,935,384 B | 870,076,064 B | 55 | 5.71→5.54 | 0 |
+| Brave A | 20864 | 07:21:21 | 22.01 s | 325,295,880 B | 847,339,248 B | 57 | 5.54→5.89 | 0 |
+| Brave B | 22240 | 07:21:55 | 22.01 s | 321,904,512 B | 827,596,648 B | 57 | 5.89→5.94 | 0 |
+| Restored Vox B | 23316 | 07:22:30 | 22.19 s | 419,614,440 B | 853,692,136 B | 58 | 5.94→6.22 | 0 |
+
+The settled median was 411,274,912 B in Vox and 323,600,196 B
+in Brave. Vox used 87,674,716 B more under these conditions.
+The comparison driver and guard exited 0 at 1,285,734,400 B
+peak RSS. This build still exceeds the Brave memory target.
+
+Two fresh default launches polled the full content audit every
+250 ms and matched the same response hashes. The first passing
+audit included startup, network loading, and document readiness.
+
+| Launch | PID | Start MSK | First full audit | Sampled startup peak | One-minute load | Browser exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Restored A | 24783 | 07:23:07 | 8.20 s | 873,910,688 B | 6.20→6.67 | 0 |
+| Restored B | 25006 | 07:23:15 | 6.41 s | 885,428,640 B | 6.67→7.18 | 0 |
+
+The readiness driver and guard exited 0 at 800,129,024 B peak RSS.
