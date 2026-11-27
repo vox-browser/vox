@@ -2754,3 +2754,122 @@ full-page checks. The three protected lifetime, worker and source
 location tests passed on the restored code. The accepted archived
 LibJS results in this round are the private Boehm range build.
 The 500 MB browser target remains open.
+
+### Pack expression and statement nodes
+
+`84e7630f8` shares the expression value slot with mutually exclusive
+operator data and moves the statement tag into its trailing scalar fields.
+An assignment still holds its operator, binding pattern and right-hand side.
+The expression and statement records each lose eight bytes on arm64.
+
+The guarded preallocation probe held the same 87 archived parsed scripts
+at recursion depth limit 256. Both runs verified the original response
+hashes and had zero diagnostics. Retained arena allocation fell from
+281,465,267 to 262,136,569 B, a saving of **19,328,698 B (6.9%)**. The
+probe and guard exited zero in both runs.
+
+Six focused test files passed with default GC and `-gc none`, covering
+AST lifetimes, operator parsing, assignments, statement positions and
+worker scope ownership. The lifetime and worker checks also passed with
+preallocation and protected scope pages. All 100 upstream AST fixtures
+matched exactly under the same preallocation protection. The driver
+wrote its outputs to the scratch volume after the checkout volume
+rejected writes. Fixture selection and comparison were unchanged.
+
+The private rollback control and compact-node candidate sealed
+single-unit C with literal V `-prod` and preallocation. Control source
+inputs were `e3e6817977fd336ec3e160cd8895bb92c260add984b1d14717c9ea6771f85bdb`.
+Candidate source inputs were
+`90760cf54dbc16a9c8407c2099376f27b8e1218dce241530a6fdf9a3d4244c23`.
+Substituting the control copy of `libjs/ast.v` reproduced its input digest
+exactly. Both startup smokes passed. Compiler guards exited zero and
+observed peaks of 8,179,777,536 and 8,168,112,128 B.
+
+The control executable SHA-256 was
+`aafe3d93b0375271bf90f26c1ff415722f30021985ffd3b2218efd56fb52324d`.
+The candidate executable SHA-256 was
+`a27354e5b6bde211561ef259185524784c9e42ee2a1c1512f5e780a908f6c409`.
+Both initial rollback control visits fulfilled 81 modules, matched the
+reference PNG and passed the content audits. They settled at
+1,394,707,456 and 1,378,765,800 B and peaked at 1,655,787,216 and
+1,640,255,136 B. The browser, controller and guard exits were zero with
+both PIDs adopted and 1,580,613,632 B peak guard RSS. The invalid AST tags
+from the withdrawn workspace snapshot did not recur.
+
+The paired 20-second replay kept the existing LibJS-only settings,
+1024×768 viewport at 2×, empty private profiles and HTTP caches, and
+retained OS caches. Settled footprint is sampled over seconds 15–18.
+
+| Trial | Build | Settled footprint (B) | Observed peak (B) | Peak guard RSS (B) | Audit |
+|---:|---|---:|---:|---:|---|
+| 1 | Candidate | 1,367,690,192 | 1,630,097,080 | 1,553,612,800 | Pass |
+| 2 | Control | 1,383,418,856 | 1,646,218,912 | 1,577,943,040 | Pass |
+| 3 | Candidate | 1,390,660,680 | 1,650,855,704 | 1,576,435,712 | Pass |
+| 4 | Control | 1,388,710,984 | 1,650,462,464 | 1,577,091,072 | Pass |
+| 5 | Control | 1,380,879,408 | 1,638,190,872 | 1,565,573,120 | Pass |
+| 6 | Candidate | 1,373,178,928 | 1,634,094,824 | 1,559,986,176 | Pass |
+| 7 | Control | 1,386,613,856 | 1,644,187,440 | 1,572,372,480 | Missing row date |
+| 8 | Candidate | 1,354,992,688 | 1,616,400,080 | 1,543,487,488 | Pass |
+
+All eight visits matched the exact PNG, fulfilled 81 modules, exited
+zero and passed PID adoption. The seventh visit omitted the
+`.gitly-ci.yml` row's date from the content audit. Its controller and
+guard exited 1. All other controller and guard exits were zero.
+One-minute host loads ranged from 4.47 to 5.41 on 18 CPUs. The first
+two pairs passed every check. Their median moved from 1,386,064,920 to
+1,379,175,436 B, a 6,889,484 B difference within the observed trial
+variation. The second cohort contains the failed control and remains
+incomplete.
+
+In the separate 64-second pair, the candidate settled at 1,347,898,344 B
+over seconds 57–60 and peaked at 1,616,481,976 B. The control settled at
+1,366,789,120 B and peaked at 1,631,751,864 B. Both matched the archived
+PNG and complete content audit, fulfilled 81 modules and passed
+browser, controller and guard exits with PID adoption. Guard peaks were
+1,535,737,856 and 1,555,333,120 B. The one-minute host loads at launch
+were 5.03 and 7.50. This pair adds a longer observation under differing
+host load.
+
+A private Boehm build sealed the same candidate inputs with single-unit C
+and literal V `-prod`. Its executable SHA-256 was
+`5b6096709747e43ee69a9e6192efb2505eb0d9e42455b8ec703d435c74534897`.
+The build guard exited zero at 7,964,508,160 B peak RSS, and the
+startup smoke passed.
+
+Four frozen visits used `GC_UNMAP_THRESHOLD=1` with the divisors below and
+requested a 64-second capture delay. The table retains both the fixed
+57–60 s sampling window and the median from four to one seconds before
+PNG delivery, timed from the output file's modification time. Observed
+peaks cover launch through second 60.
+
+| Divisor | 57–60 s footprint (B) | Observed peak (B) | Near-capture footprint (B) | PNG delivery from launch (s) | Peak guard RSS (B) |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 780,634,512 | 955,255,160 | 857,949,960 | 111.65 | 1,039,155,200 |
+| 256 | 816,514,752 | 1,048,037,800 | 816,514,752 | 88.84 | 1,004,896,256 |
+| 256 | 816,400,160 | 1,051,675,144 | 816,400,160 | 90.20 | 1,004,896,256 |
+| 512 | 812,419,496 | 955,156,880 | 861,390,600 | 105.30 | 1,051,901,952 |
+
+All four visits fulfilled 81 LibJS modules and matched the exact pixels
+and complete content audit. Browser, controller and guard exits were
+zero with all PIDs adopted. The two divisor-256 runs share a guard peak.
+One-minute host loads ranged from 3.33 to 5.50 on 18 CPUs. Divisor 256
+held a median **816,457,456 B** at both sampling windows, 316,457,456 B
+above the target. Divisor 512 had a lower early footprint, longer
+capture latency and higher late footprint in both runs.
+
+The live divisor-256 visit captured after 46.71 s. The early 15–18 s
+window sampled 453,462,104 B during loading, and the peak through
+second 18 was 501,565,552 B. Near capture it held 835,439,040 B.
+It fulfilled all 73 observed modules and rendered 34 directory rows,
+52 commit links, the latest commit and the README. The missing
+`CSSStyleSheet` constructor and the error listener's `indexOf` exception
+failed the script audit. The browser exited zero and PID adoption
+passed. The controller and guard exited 1 with 1,003,208,704 B peak RSS.
+
+Managed build `20261127-214759-917209f4` exhausted the checkout volume
+while writing the final sealed compiler receipt. The shared bundle
+still identified `a68f9123e` when the checks ended. Fresh archived
+controls on that installed build settled at 1,427,115,056 and
+1,397,967,944 B and peaked at 1,684,360,984 and 1,655,017,264 B.
+Both passed exact pixels, 81 fulfilled modules, content and PID adoption,
+with zero browser, controller and guard exits.
