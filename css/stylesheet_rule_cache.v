@@ -26,6 +26,7 @@ struct StylesheetRuleEntry {
 mut:
 	last_used u64
 	reused bool
+	deferred_sources_ &SharedDeferredStylesheetSources = unsafe { nil }
 }
 
 // A lookup owns a lease until conversion has exported every retained value.

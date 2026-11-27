@@ -25,10 +25,11 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 		eprintln('VOX_CSS_PARSE location=${location or { '-' }} bytes=${text.len} deferred=${deferred} cached=${cache_rules && stylesheet_rule_cache_.contains(text)} rule_context=${params.rule_context.len}')
 	}
 	if cache_rules {
-		if entry := stylesheet_rule_cache_.lookup(text) {
+		if mut entry := stylesheet_rule_cache_.lookup(text) {
 			defer { entry.release() }
+			shared := if deferred { entry.shared_deferred_sources(params.document) } else { unsafe { nil } }
 			return convert_transient_stylesheet_rules(params, entry.rules, location, media_list,
-				deferred: deferred, syntax_id: entry.id)
+				deferred: deferred, syntax_id: entry.id, shared_deferred_sources: shared)
 		}
 	}
 	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no {
@@ -82,6 +83,7 @@ struct TransientStylesheetOptions {
 	deferred bool
 	syntax_id u64
 	prepared_selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
 }
 
 // Raw syntax can belong to a scratch arena, a retained cache or a worker.
@@ -99,11 +101,15 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		raw_rules_transient: true
 		component_input_transient: true
 		prepared_rule_selectors: options.prepared_selectors
+		shared_deferred_sources: options.shared_deferred_sources
 	}
 	parser.share_empty_deferred_style_params()
 	rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw_rules))
 	if stylesheet_parse_diagnostics && parser.reused_media_rule_queries > 0 {
 		eprintln('VOX_CSS_MEDIA_QUERIES distinct=${parser.media_rule_query_memo.len} reused=${parser.reused_media_rule_queries}')
+	}
+	if shared_deferred_stylesheet_sources_diagnostics && parser.reused_deferred_source_lists > 0 {
+		eprintln('VOX_SHARED_DEFERRED_STYLESHEET_SOURCES location=${location or { "-" }} reused=${parser.reused_deferred_source_lists}')
 	}
 	if options.prepared_selectors != unsafe { nil } {
 		if params.is_ua_style_sheet == .yes && user_agent_syntax_diagnostics {
