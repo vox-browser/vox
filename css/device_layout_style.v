@@ -188,7 +188,7 @@ fn device_layout_fonts(source &FontCascadeList, factor f64, pixel_size f64) &Fon
 		platform.RetainedAllocationScope{}
 	}
 	defer { retained.finish() }
-	mut result := FontCascadeList.create()
+	mut result := &FontCascadeList{fonts: []FontCascadeEntry{cap: source.fonts.len}}
 	for index in 0 .. source.fonts.len {
 		entry := unsafe { &source.fonts[index] }
 		result.add(device_layout_font(&entry.font, factor, pixel_size), entry.unicode_ranges)
