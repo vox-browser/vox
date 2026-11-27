@@ -1247,11 +1247,12 @@ static void native_v_shape_filter_clip(VoxGraphiteShape* shape, int32_t* geometr
 }
 
 // The original surface fixes the shape's samples and filter coordinates.
-// Quartz consumes only the portion under the current repaint clip, so read
-// and publish that part of the bitmap while drawing on the same GPU grid.
+// Quartz consumes only the portion under the current clip, so read and
+// publish that part of the bitmap while drawing on the same GPU grid.
 static int native_try_scroll_shape_region(CGContextRef context, VoxGraphiteShape *shape,
     const int32_t *geometry, float scale, float canvas_height, int first_x, int first_y) {
-    if (!native_scroll_raster.active || !native_scroll_raster.reused
+    bool extend_shadow_crops = shape->fill == 10 && !getenv("VOX_RETAIN_HALF_AREA_SHADOW_CROPS");
+    if (!native_scroll_raster.active || (!native_scroll_raster.reused && !extend_shadow_crops)
         || context != native_scroll_raster.context || !geometry[4]
         || shape->matrix[1] != 0 || shape->matrix[3] != 0
         || shape->matrix[0] <= 0 || shape->matrix[0] != shape->matrix[4]
@@ -1270,9 +1271,21 @@ static int native_try_scroll_shape_region(CGContextRef context, VoxGraphiteShape
     int height = (int)lround(CGRectGetHeight(cropped) * scale);
     int x = (int)lround((CGRectGetMinX(cropped) - CGRectGetMinX(leaf)) * scale);
     int y = (int)lround((CGRectGetMinY(cropped) - CGRectGetMinY(leaf)) * scale);
-    if ((int64_t)width * height * 2 > (int64_t)geometry[2] * geometry[3]
-        || width <= 0 || height <= 0 || x < 0 || y < 0
+    if (width <= 0 || height <= 0 || x < 0 || y < 0
         || x + width > geometry[2] || y + height > geometry[3]) return 0;
+    int64_t full_pixels = (int64_t)geometry[2] * geometry[3];
+    int64_t cropped_pixels = (int64_t)width * height;
+    bool extended = !native_scroll_raster.reused || cropped_pixels * 2 > full_pixels;
+    if (extended) {
+        // Cover the extra region setup only when a blurred shadow saves at
+        // least 64 KiB of pixel transfers. Keep full repaint and reused
+        // repaint on the same device-aligned grid.
+        if (!extend_shadow_crops || full_pixels - cropped_pixels < 16384) return 0;
+        CGAffineTransform ctm = CGContextGetCTM(context);
+        if (ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
+            || ctm.tx != 0 || ctm.ty != 0
+            || canvas_height * scale != roundf(canvas_height * scale)) return 0;
+    }
     int left = (int)CGRectGetMinX(cropped), top = (int)CGRectGetMinY(cropped);
     // The readback and display rectangles must land on the same device pixels.
     if (left * scale != round(left * scale) || top * scale != round(top * scale)
@@ -1288,9 +1301,13 @@ static int native_try_scroll_shape_region(CGContextRef context, VoxGraphiteShape
     }
     int drawn = native_finish_owned_document_shape_raster(pixels, left, top, width, height,
         (int)CGRectGetWidth(cropped), (int)CGRectGetHeight(cropped), canvas_height, geometry[4]);
-    if (drawn && getenv("VOX_SCROLL_SHAPE_REGION_DIAGNOSTICS"))
+    if (drawn && getenv("VOX_SCROLL_SHAPE_REGION_DIAGNOSTICS")) {
         fprintf(stderr, "VOX_SCROLL_SHAPE_REGION fill=%d full=%dx%d region=%dx%d\n",
             shape->fill, geometry[2], geometry[3], width, height);
+        if (extended)
+            fprintf(stderr, "VOX_EXTENDED_SHADOW_TRANSFER reused=%d full=%dx%d region=%dx%d\n",
+                native_scroll_raster.reused, geometry[2], geometry[3], width, height);
+    }
     return drawn;
 }
 
