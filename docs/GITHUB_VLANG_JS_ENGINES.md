@@ -3588,3 +3588,116 @@ Both live audits encountered the existing `CSSStyleSheet` and
 `indexOf` script errors. Browser exits were zero with PID adoption.
 Controller and guard exits were 1, and guard peaks were 1,607,254,016 B
 and 1,659,338,752 B respectively.
+
+### Return replaced bytecode buffer pages
+
+`3c912cead` returns the complete pages of replaced LibJS instruction,
+constant and source-position buffers. The compiler owns each buffer
+until it publishes the executable. Growth copies the entries into new
+storage before the preallocation runtime returns any old pages.
+
+A guarded standalone probe prepared and parsed the source before
+sampling process physical footprint. It sampled again after compilation
+and before execution. The large source emitted 800,005 instructions in
+each fresh process and returned 200,000 when executed.
+
+| Compiler probe | Control footprint increase (B) | Candidate footprint increase (B) |
+| --- | ---: | ---: |
+| 32 statements | 32,768 | 32,768 |
+| 200,000 statements, trial 1 | 152,731,816 | 90,423,440 |
+| 200,000 statements, trial 2 | 152,764,584 | 90,423,464 |
+
+The large probe saved **62,324,748 B** at the median (40.8% of the
+footprint increase). The arena allocation counter stayed at
+167,432,684 B in both arms because it counts allocated bytes even
+after their physical pages are returned. The builds and all six
+probe visits passed their guards and used the same verified V
+compiler and input. A first attempt to set array flags used methods
+the current compiler does not expose in this generic context. The
+verified change calls the preallocation page-retirement primitive.
+
+Five focused test files passed with preallocation, Boehm and
+`-gc none`. They cover large bytecode buffers, constant values, call
+operands, source locations, lexical register recompilation, module
+execution and native templates.
+
+### Return parser scratch pages after publishing syntax
+
+`5ef069570` releases scratch container pages at parse completion.
+
+The parser returns complete pages from its private list buffers
+and its identifier lookup table after it has copied the syntax lists
+and constructed the parsed source. Interned names and their strings
+remain in the parsed source's owning storage.
+
+The standalone preallocation probe verified the sealed archive and
+every body hash for its 87 distinct JavaScript sources (5,250,749 B).
+It held every parsed source with zero diagnostics at depth limit 256.
+The control footprint increases were 253,853,888 and 253,886,656 B.
+The candidate increases were 252,543,168 and 252,559,576 B. The
+median saving was **1,318,900 B**. Both arms allocated 251,830,558 B
+in the caller arena and produced matching AST hashes for the 36 inputs
+at most 16 KiB. A preliminary full AST dump exceeded the 3 GiB guard
+after taking its memory sample. The corrected probe bounded the
+individual dump size and passed all four guards.
+
+All 100 upstream AST fixtures matched in preallocation with protected
+scope pages. The four focused test files passed under preallocation,
+Boehm and `-gc none`. The large lifetime check executes syntax with
+2,500-entry statement, argument, property, array and comma lists
+after returning the scratch pages.
+
+### Installed LibJS bytecode and parser page-return comparison
+
+The frozen visits used the original-origin archive, 1024×768 document
+at 2×, fresh private profiles and HTTP caches, retained OS caches and
+the LibJS interpreter with frontend caching. Native compilation was
+disabled. All bundles used the managed preallocation build with C
+in a single unit and literal V `-prod`. A 3 GiB guard sampled
+process-tree RSS separately from the physical-footprint observer.
+Near-capture samples span four to one seconds before PNG delivery.
+
+| Published commit | Build input SHA-256 | Executable SHA-256 |
+| --- | --- | --- |
+| `09e94438b` | `5034123c1fcc037ed80287a44c592cc3069c9a09fde82df009e61a567a64b96c` | `0d8249aadcd79a141276bae94f00346839eec21fcd5b2c24bd1c97f62ba1a1a7` |
+| `3c912cead` | `a064a5c36c0fda3e46136c0a3fefa469a174e5a79ce42992f9b732c0022f4de6` | `f831fd5046d9ae8a62747d3a7f36621e212b3b14dbc67bbbfbc4c585f770e16a` |
+| `5ef069570` | `ffa81712f35d21a6e3561035bcdc2b06036b3b616c195a0d9b445d02ee84e6f9` | `928fec7b8957f622e63a7aa6d28ccafaccba3ec94a5f6fbbce8cf7c21d3984ac` |
+
+| Trial | 57–60 s footprint (B) | Peak through 60 s (B) | Near-capture footprint (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,327,532,984 | 1,590,546,104 | 1,327,532,984 | 65.86 | 1,522,581,504 | 7.23 |
+| Control 2 | 1,312,410,576 | 1,582,894,776 | 1,312,410,576 | 66.32 | 1,503,559,680 | 7.50 |
+| Bytecode 1 | 1,342,655,464 | 1,601,867,424 | 1,342,655,464 | 64.85 | 1,525,334,016 | 7.70 |
+| Bytecode 2 | 1,326,287,848 | 1,590,595,280 | 1,326,287,848 | 65.07 | 1,521,057,792 | 6.33 |
+| Bytecode and parser 1 | 1,311,722,496 | 1,573,408,488 | 1,311,722,496 | 66.16 | 1,503,100,928 | 6.63 |
+| Bytecode and parser 2 | 1,325,747,200 | 1,589,137,080 | 1,325,747,200 | 65.08 | 1,518,518,272 | 5.76 |
+
+All six archived visits evaluated and fulfilled 81 modules in LibJS,
+and matched the repository content and reference PNG exactly. The
+browser, controller and guard exited zero with all PIDs adopted on
+the 18-CPU host. Substituting the preceding production files for each
+change reproduced the preceding build input digest exactly. Both new
+managed builds passed startup smoke and the build guard, with peak
+RSS of 7,663,222,784 B and 7,699,038,208 B respectively.
+
+The control, bytecode and combined medians were 1,319,971,780 B,
+1,334,471,656 B and **1,318,734,848 B**. The combined median is
+1,236,932 B (0.09%) below the control, with overlapping ranges.
+The full-page measurements leave the savings uncertain and the
+combined archived median 818,734,848 B above the 500 MB target.
+
+A separate foreground-parsing diagnostic on the bytecode build used
+`VOX_LIBJS_BACKGROUND_PARSE=0`. It fulfilled 81 modules and matched
+the archived content and PNG at 66.33 seconds. It held 1,324,141,448 B
+near capture and peaked at 1,577,619,056 B through second 60. Browser,
+controller and guard exits were zero with PID adoption. The guard
+peaked at 1,503,952,896 B RSS and the host one-minute load was 7.84.
+
+The bytecode and combined builds held 1,450,937,464 B and
+1,457,294,432 B near their live captures at 67.96 and 68.88 seconds.
+Both signed-out visits fulfilled 73 LibJS modules and rendered
+34 rows, 51 commit links, the latest-commit section and the README.
+The existing `CSSStyleSheet` and `indexOf` script errors failed both
+live audits. The browsers exited zero with both PIDs adopted.
+Controller and guard exits were 1. Guard peaks were 1,636,515,840 B
+and 1,637,613,568 B respectively.
