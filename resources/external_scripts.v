@@ -188,7 +188,7 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 			eprintln('VOX_SCRIPT_DISCOVERY scan candidates=${loader.candidates.len}')
 		}
 	}
-	mut pending := []&dom.Element{}
+	mut pending_count := 0
 	for element in loader.candidates {
 		if !element.is_html_element() { continue }
 		script := unsafe { &dom.HTMLScriptElement(element) }
@@ -196,8 +196,9 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		if model.has_already_started() || model.is_parser_inserted() { continue }
 		// Attribute changes do not advance the script tree version. Retain unprepared
 		// candidates so a later src/type change can prepare the existing element.
-		if !element.has_attribute('src') {
-			pending << element
+		source := element.get_attribute('src') or {
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		type_ := if value := element.get_attribute('type') {
@@ -209,7 +210,8 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		}
 		// Dynamic module fetching/linking is a separate, still pending path.
 		if type_ != '' && !mimesniff.is_javascript_mime_type_essence_match(type_) {
-			pending << element
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		model.set_already_started(true)
@@ -217,12 +219,12 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		mut document := unsafe { &dom.Document(loader.document) }
 		mut request := &BrowserScriptRequest{
 			element: element
-			url:     resolve_document_reference(element.get_attribute_value('src'), document.base_url().serialize())
+			url:     resolve_document_reference(source, document.base_url().serialize())
 			ordered: !html.html_script_element_async(script)
 			delayer: dom.DocumentLoadEventDelayer.new(mut document)
 		}
 		loader.requests << request
-		if element.get_attribute_value('src') == '' {
+		if source == '' {
 			request.ready = true
 			request.resource = PreloadedResource{ url: request.url, source_url: document.url.serialize(), request_type: 'script', error: 'Empty external script URL' }
 		} else if request.url !in loader.fetching {
@@ -230,7 +232,9 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 			loader.queued << request.url
 		}
 	}
-	loader.candidates = pending
+	if pending_count < loader.candidates.len {
+		loader.candidates.delete_many(pending_count, loader.candidates.len - pending_count)
+	}
 	loader.start_fetches()
 }
 

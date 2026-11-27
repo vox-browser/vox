@@ -220,8 +220,20 @@ globalThis.lateType=document.createElement("script");lateType.type="application/
 	}
 	assert messages == []
 	assert loader.requests.len == 0
+	assert loader.candidates.len == 2
+	candidate_storage := loader.candidates.data
+	for _ in 0 .. 128 {
+		loader.discover()
+		assert loader.candidates.len == 2
+		assert loader.candidates.data == candidate_storage
+	}
 	version := document.dom_tree_version()
-	runtime.evaluate_host('lateSource.src="source.js";lateType.type="text/javascript";__ladybirdFlushPendingScriptMutations();')!
+	runtime.evaluate_host('lateSource.src="source.js";__ladybirdFlushPendingScriptMutations();')!
+	loader.discover()
+	assert loader.requests.len == 1
+	assert loader.candidates.len == 1
+	assert loader.candidates.data == candidate_storage
+	runtime.evaluate_host('lateType.type="text/javascript";__ladybirdFlushPendingScriptMutations();')!
 	assert document.dom_tree_version() == version
 	loader.discover()
 	assert loader.requests.len == 2
