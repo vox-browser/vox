@@ -1265,11 +1265,11 @@ enum ExprKindTag as u8 {
 }
 
 struct ExpressionKind {
+	ExpressionValue
 mut:
 	tag ExprKindTag
 	// Literal data
-	numeric_value f64
-	bool_value    bool
+	bool_value bool
 	// Operator data
 	binary_op     BinaryOp
 	logical_op    LogicalOp
@@ -1286,21 +1286,32 @@ mut:
 	is_yield_from bool
 	// Assignment lhs
 	lhs_is_parenthesized bool
-	// Function
-	function_id FunctionId
-	// Only nodes that need an auxiliary record allocate its concrete variant.
-	payload ?ExpressionPayload
 	// Meta property
 	meta_property_type MetaPropertyType
 }
 
-// The payload's type identifies the auxiliary record. A list or literal
-// holds only the record for its own kind, rather than a record containing
-// storage for every less common expression.
-type ExpressionPayload = &SequenceExpressionData | &ArrayExpressionData | &ObjectExpressionData
-	| &BigIntExpressionData | &BindingPattern | &RegExpLiteralData | &PrivateIdentifier
-	| &SuperCallData | &ClassData | &OptionalChainData | &TemplateLiteralData
-	| &Identifier | &Utf16String | &ConditionalExpressionData | &CallExpressionData
+// The expression tag selects one value. Operand links are independent of
+// this storage, so an assignment can still carry its pattern and RHS.
+union ExpressionValue {
+mut:
+	numeric_value          f64
+	function_id            FunctionId
+	big_int_payload        &BigIntExpressionData = unsafe { nil }
+	regexp_payload         &RegExpLiteralData = unsafe { nil }
+	private_payload        &PrivateIdentifier = unsafe { nil }
+	super_call_payload     &SuperCallData = unsafe { nil }
+	class_payload          &ClassData = unsafe { nil }
+	optional_chain_payload &OptionalChainData = unsafe { nil }
+	template_payload       &TemplateLiteralData = unsafe { nil }
+	sequence_payload       &SequenceExpressionData = unsafe { nil }
+	array_payload          &ArrayExpressionData = unsafe { nil }
+	object_payload         &ObjectExpressionData = unsafe { nil }
+	string_payload         &Utf16String = unsafe { nil }
+	identifier_payload     &Identifier = unsafe { nil }
+	conditional_payload    &ConditionalExpressionData = unsafe { nil }
+	call_payload           &CallExpressionData = unsafe { nil }
+	binding_payload        &BindingPattern = unsafe { nil }
+}
 
 struct SequenceExpressionData {
 	expressions []Expression
@@ -1319,22 +1330,22 @@ struct BigIntExpressionData {
 }
 
 fn (kind &ExpressionKind) big_int_value() string {
-	if payload := kind.payload {
-		if payload is &BigIntExpressionData { return payload.big_int_value }
+	if kind.tag == .big_int_literal && kind.big_int_payload != unsafe { nil } {
+		return kind.big_int_payload.big_int_value
 	}
 	return ''
 }
 
 fn (kind &ExpressionKind) regexp_data() ?&RegExpLiteralData {
-	if payload := kind.payload {
-		if payload is &RegExpLiteralData { return payload }
+	if kind.tag == .regexp_literal && kind.regexp_payload != unsafe { nil } {
+		return kind.regexp_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) private_identifier() ?&PrivateIdentifier {
-	if payload := kind.payload {
-		if payload is &PrivateIdentifier { return payload }
+	if kind.tag == .private_identifier_expr && kind.private_payload != unsafe { nil } {
+		return kind.private_payload
 	}
 	return none
 }
@@ -1356,58 +1367,58 @@ fn (kind &ExpressionKind) template_literal_expr() ?&Expression {
 }
 
 fn (kind &ExpressionKind) super_call_data() ?&SuperCallData {
-	if payload := kind.payload {
-		if payload is &SuperCallData { return payload }
+	if kind.tag == .super_call && kind.super_call_payload != unsafe { nil } {
+		return kind.super_call_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) class_data() ?&ClassData {
-	if payload := kind.payload {
-		if payload is &ClassData { return payload }
+	if kind.tag == .class_expr && kind.class_payload != unsafe { nil } {
+		return kind.class_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) optional_chain_data() ?&OptionalChainData {
-	if payload := kind.payload {
-		if payload is &OptionalChainData { return payload }
+	if kind.tag == .optional_chain && kind.optional_chain_payload != unsafe { nil } {
+		return kind.optional_chain_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) template_data() ?&TemplateLiteralData {
-	if payload := kind.payload {
-		if payload is &TemplateLiteralData { return payload }
+	if kind.tag == .template_literal && kind.template_payload != unsafe { nil } {
+		return kind.template_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) expressions() []Expression {
-	if payload := kind.payload {
-		if payload is &SequenceExpressionData { return payload.expressions }
+	if kind.tag == .sequence && kind.sequence_payload != unsafe { nil } {
+		return kind.sequence_payload.expressions
 	}
 	return []Expression{}
 }
 
 fn (kind &ExpressionKind) array_elements() []?Expression {
-	if payload := kind.payload {
-		if payload is &ArrayExpressionData { return payload.array_elements }
+	if kind.tag == .array_expr && kind.array_payload != unsafe { nil } {
+		return kind.array_payload.array_elements
 	}
 	return []?Expression{}
 }
 
 fn (kind &ExpressionKind) object_properties() []ObjectProperty {
-	if payload := kind.payload {
-		if payload is &ObjectExpressionData { return payload.object_properties }
+	if kind.tag == .object_expr && kind.object_payload != unsafe { nil } {
+		return kind.object_payload.object_properties
 	}
 	return []ObjectProperty{}
 }
 
 fn (kind &ExpressionKind) assignment_lhs() ?AssignmentLhs {
 	if expression := kind.lhs() { return AssignmentLhsExpression{expression: expression} }
-	if payload := kind.payload {
-		if payload is &BindingPattern { return AssignmentLhsPattern{pattern: *payload} }
+	if kind.tag == .assignment && kind.binding_payload != unsafe { nil } {
+		return AssignmentLhsPattern{pattern: *kind.binding_payload}
 	}
 	return none
 }
@@ -1421,7 +1432,7 @@ fn ExpressionKind.error() ExpressionKind {
 fn ExpressionKind.identifier_kind(id &Identifier) ExpressionKind {
 	return ExpressionKind{
 		tag:        .identifier_expr
-		payload: id
+		identifier_payload: id
 	}
 }
 
@@ -1485,6 +1496,7 @@ enum StmtKindTag as u8 {
 }
 
 struct StatementKind {
+	StatementValue
 mut:
 	tag StmtKindTag
 	// Condition, expression statement, return/throw value, or loop source.
@@ -1495,8 +1507,6 @@ mut:
 	update_ &Expression = unsafe { nil }
 	// Labels are shared by labelled statements and break/continue.
 	label &Utf16String = unsafe { nil }
-	// Data whose shape depends on the statement's tag.
-	payload ?StatementPayload
 	decl_kind DeclarationKind
 	function_id FunctionId
 	func_kind FunctionKind
@@ -1505,9 +1515,21 @@ mut:
 	in_strict_mode bool
 }
 
-type StatementPayload = &ProgramData | &ScopeData | &StatementForInit | &StatementForInOfLhs
-	| &SwitchStatementData | &TryStatementData | &StatementDeclarations | &Identifier
-	| &ClassData | &ImportStatementData | &ExportStatementData
+// StatementKind.tag selects the auxiliary record, when the statement has one.
+union StatementValue {
+mut:
+	program_payload       &ProgramData = unsafe { nil }
+	scope_payload         &ScopeData = unsafe { nil }
+	for_init_payload      &StatementForInit = unsafe { nil }
+	for_in_of_payload     &StatementForInOfLhs = unsafe { nil }
+	switch_payload        &SwitchStatementData = unsafe { nil }
+	try_payload           &TryStatementData = unsafe { nil }
+	function_name_payload &Identifier = unsafe { nil }
+	class_payload         &ClassData = unsafe { nil }
+	import_payload        &ImportStatementData = unsafe { nil }
+	export_payload        &ExportStatementData = unsafe { nil }
+	declarations_payload  &StatementDeclarations = unsafe { nil }
+}
 
 struct StatementForInit {
 	value ForInit
@@ -1522,78 +1544,76 @@ struct StatementDeclarations {
 }
 
 fn (kind &StatementKind) program_data() ?ProgramData {
-	if payload := kind.payload {
-		if payload is &ProgramData { return *payload }
+	if kind.tag == .program && kind.program_payload != unsafe { nil } {
+		return *kind.program_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) scope() ?&ScopeData {
-	if payload := kind.payload {
-		if payload is &ScopeData { return payload }
+	if kind.tag in [.block, .function_body] && kind.scope_payload != unsafe { nil } {
+		return kind.scope_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) for_init() ?ForInit {
-	if payload := kind.payload {
-		if payload is &StatementForInit { return payload.value }
+	if kind.tag == .for_stmt && kind.for_init_payload != unsafe { nil } {
+		return kind.for_init_payload.value
 	}
 	return none
 }
 
 fn (kind &StatementKind) for_in_of_lhs() ?ForInOfLhs {
-	if payload := kind.payload {
-		if payload is &StatementForInOfLhs { return payload.value }
+	if kind.tag == .for_in_of && kind.for_in_of_payload != unsafe { nil } {
+		return kind.for_in_of_payload.value
 	}
 	return none
 }
 
 fn (kind &StatementKind) switch_data() ?&SwitchStatementData {
-	if payload := kind.payload {
-		if payload is &SwitchStatementData { return payload }
+	if kind.tag == .switch_stmt && kind.switch_payload != unsafe { nil } {
+		return kind.switch_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) try_data() ?&TryStatementData {
-	if payload := kind.payload {
-		if payload is &TryStatementData { return payload }
-	}
+	if kind.tag == .try_stmt && kind.try_payload != unsafe { nil } { return kind.try_payload }
 	return none
 }
 
 fn (kind &StatementKind) func_name() ?&Identifier {
-	if payload := kind.payload {
-		if payload is &Identifier { return payload }
+	if kind.tag == .function_declaration && kind.function_name_payload != unsafe { nil } {
+		return kind.function_name_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) class_data() ?&ClassData {
-	if payload := kind.payload {
-		if payload is &ClassData { return payload }
+	if kind.tag == .class_declaration && kind.class_payload != unsafe { nil } {
+		return kind.class_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) import_data() ?&ImportStatementData {
-	if payload := kind.payload {
-		if payload is &ImportStatementData { return payload }
+	if kind.tag == .import_stmt && kind.import_payload != unsafe { nil } {
+		return kind.import_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) export_data() ?&ExportStatementData {
-	if payload := kind.payload {
-		if payload is &ExportStatementData { return payload }
+	if kind.tag == .export_stmt && kind.export_payload != unsafe { nil } {
+		return kind.export_payload
 	}
 	return none
 }
 
 fn (kind &StatementKind) declarations() []VariableDeclarator {
-	if payload := kind.payload {
-		if payload is &StatementDeclarations { return payload.values }
+	if kind.tag in [.variable_declaration, .using_declaration] && kind.declarations_payload != unsafe { nil } {
+		return kind.declarations_payload.values
 	}
 	return []VariableDeclarator{}
 }
@@ -1661,7 +1681,7 @@ fn (statement &Statement) function_declaration_for_labelled_item() ?&Statement {
 fn StatementKind.program(data ProgramData) StatementKind {
 	return StatementKind{
 		tag:          .program
-		payload: &ProgramData{...data}
+		program_payload: &ProgramData{...data}
 	}
 }
 
@@ -1679,29 +1699,29 @@ mut:
 
 // A string literal's text.
 fn (kind &ExpressionKind) literal_string() Utf16String {
-	if payload := kind.payload {
-		if payload is &Utf16String { return *payload }
+	if kind.tag == .string_literal && kind.string_payload != unsafe { nil } {
+		return *kind.string_payload
 	}
 	return Utf16String{}
 }
 
 fn (kind &ExpressionKind) identifier() ?&Identifier {
-	if payload := kind.payload {
-		if payload is &Identifier { return payload }
+	if kind.tag == .identifier_expr && kind.identifier_payload != unsafe { nil } {
+		return kind.identifier_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) conditional_data() ?&ConditionalExpressionData {
-	if payload := kind.payload {
-		if payload is &ConditionalExpressionData { return payload }
+	if kind.tag == .conditional && kind.conditional_payload != unsafe { nil } {
+		return kind.conditional_payload
 	}
 	return none
 }
 
 fn (kind &ExpressionKind) call_data() ?&CallExpressionData {
-	if payload := kind.payload {
-		if payload is &CallExpressionData { return payload }
+	if kind.tag in [.call, .new_expr] && kind.call_payload != unsafe { nil } {
+		return kind.call_payload
 	}
 	return none
 }

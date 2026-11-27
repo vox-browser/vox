@@ -264,7 +264,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 	return p.statement(start, StatementKind{
 		tag:          .variable_declaration
 		decl_kind:    kind
-		payload: &StatementDeclarations{values: declarators}
+		declarations_payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -339,7 +339,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .using_declaration
-		payload: &StatementDeclarations{values: declarators}
+		declarations_payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -396,7 +396,7 @@ fn (mut p Parser) parse_function_declaration() Statement {
 	return p.statement(start, StatementKind{
 		tag:         .function_declaration
 		function_id: function_id
-		payload: if id := decl_name { StatementPayload(id) } else { none }
+		function_name_payload: decl_name or { unsafe { nil } }
 		func_kind:   decl_kind
 		is_hoisted:  false
 	})
@@ -643,7 +643,7 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 
 	return p.expression(start, ExpressionKind{
 		tag:        .class_expr
-		payload: &ClassData{
+		class_payload: &ClassData{
 			name:              name_id
 			source_text_start: start.offset
 			source_text_end:   p.source_text_end_offset()
@@ -667,7 +667,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 			}
 			return p.statement(start, StatementKind{
 				tag:        .class_declaration
-				payload: cd
+				class_payload: cd
 			})
 		}
 	}
@@ -688,7 +688,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 
 		super_call := p.expression(start, ExpressionKind{
 			tag:             .super_call
-			payload: &SuperCallData{
+			super_call_payload: &SuperCallData{
 				arguments:    [
 					CallArgument{
 						value:     arguments_expression
@@ -704,7 +704,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 		})
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			payload: StatementPayload(ScopeData.shared_with_children([return_stmt]))
+			scope_payload: ScopeData.shared_with_children([return_stmt])
 		})
 
 		arguments_binding := Identifier.new(p.range_from(start), arguments_name)
@@ -739,7 +739,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 	} else {
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			payload: StatementPayload(ScopeData.shared_with_children([]Statement{}))
+			scope_payload: ScopeData.shared_with_children([]Statement{})
 		})
 
 		function_id := p.function_table.insert(JsFunctionData{
@@ -804,7 +804,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 			p.scope_collector.close_scope()
 			body := p.statement(class_start, StatementKind{
 				tag:            .function_body
-				payload:          scope
+				scope_payload:          scope
 				in_strict_mode: p.flags.strict_mode
 			})
 			return ClassElementNode{
@@ -872,7 +872,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 		}
 		key_expression := p.expression(class_start, ExpressionKind{
 			tag:          .string_literal
-			payload: ExpressionPayload(ast_text(Utf16String.from_slice(modifier_name)))
+			string_payload: ast_text(Utf16String.from_slice(modifier_name))
 		})
 		key = PropertyKey{
 			expression:    key_expression
@@ -1074,7 +1074,7 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 
 	body := p.statement(start, StatementKind{
 		tag:            .function_body
-		payload:          scope
+		scope_payload:          scope
 		in_strict_mode: body_is_strict
 	})
 
@@ -1537,7 +1537,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 		p.consume_or_insert_semicolon()
 		return p.statement(start, StatementKind{
 			tag:         .import_stmt
-			payload: &ImportStatementData{
+			import_payload: &ImportStatementData{
 				module_request: ModuleRequest{
 					module_specifier: module_specifier
 					attributes:       attributes
@@ -1664,7 +1664,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .import_stmt
-		payload: &ImportStatementData{
+		import_payload: &ImportStatementData{
 			module_request: ModuleRequest{
 				module_specifier: module_specifier
 				attributes:       attributes
@@ -1879,7 +1879,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .export_stmt
-		payload: &ExportStatementData{
+		export_payload: &ExportStatementData{
 			statement:         export_statement
 			entries:           entries
 			is_default_export: is_default

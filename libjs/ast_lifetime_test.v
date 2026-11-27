@@ -1,5 +1,18 @@
 module libjs
 
+fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
+	assert sizeof(ExpressionValue) == sizeof(f64)
+	assert sizeof(StatementValue) == sizeof(voidptr)
+	value := ExpressionKind{tag: .numeric_literal, numeric_value: 1.25}
+	assert value.numeric_value == 1.25
+	assert value.identifier() == none
+	assert value.call_data() == none
+	block := StatementKind{tag: .block, scope_payload: ScopeData.new_shared()}
+	assert block.scope() != none
+	assert block.func_name() == none
+	assert block.try_data() == none
+}
+
 fn test_retained_ast_children_survive_nested_functions_and_later_parses() {
 	parsed := parse_source('function outer(x) { const f = y => x + y; return f(123); }\nfunction later() { return "saved"; }', .script)
 	assert !parsed.has_errors(), '${parsed.diagnostics}'

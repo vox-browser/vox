@@ -55,7 +55,7 @@ fn (mut parser Parser) parse_conditional_tail(lhs Expression, forbidden Forbidde
 		branches.alternate = alternate
 		alternate = parser.expression(tail.start, ExpressionKind{
 			tag:              .conditional
-			payload: branches
+			conditional_payload: branches
 		})
 	}
 	return alternate

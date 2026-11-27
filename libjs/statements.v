@@ -126,7 +126,7 @@ fn (mut p Parser) parse_block_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		payload: scope
+		scope_payload: scope
 	})
 }
 
@@ -327,7 +327,7 @@ fn (mut p Parser) parse_function_declaration_as_block_statement(if_start Positio
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		payload: scope
+		scope_payload: scope
 	})
 }
 
@@ -456,7 +456,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 		result := p.statement(forin_start, StatementKind{
 			tag:            .for_in_of
 			for_in_of_kind: .for_in
-			payload: &StatementForInOfLhs{value: lhs}
+			for_in_of_payload: &StatementForInOfLhs{value: lhs}
 			expression_: &rhs
 			body_: &body
 		})
@@ -516,7 +516,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 			result := p.statement(forof_start, StatementKind{
 				tag:            .for_in_of
 				for_in_of_kind: for_of_kind
-				payload: &StatementForInOfLhs{value: lhs}
+				for_in_of_payload: &StatementForInOfLhs{value: lhs}
 				expression_: &rhs
 				body_: &body
 			})
@@ -567,7 +567,7 @@ fn (mut p Parser) close_for_loop_scope(start Position, inner Statement) Statemen
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		payload: scope
+		scope_payload: scope
 	})
 }
 
@@ -590,7 +590,7 @@ fn (mut p Parser) parse_standard_for_loop(start Position, init ?ForInit) Stateme
 
 	return p.statement(start, StatementKind{
 		tag:      .for_stmt
-		payload: if init_data := init { StatementPayload(&StatementForInit{value: init_data}) } else { none }
+		for_init_payload: if init_data := init { &StatementForInit{value: init_data} } else { unsafe { nil } }
 		expression_: test or { unsafe { nil } }
 		update_: update or { unsafe { nil } }
 		body_: &body
@@ -652,7 +652,7 @@ fn (mut p Parser) parse_switch_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .switch_stmt
-		payload: &SwitchStatementData{
+		switch_payload: &SwitchStatementData{
 			scope:        scope
 			discriminant: discriminant
 			cases:        cases
@@ -715,7 +715,7 @@ fn (mut p Parser) parse_try_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:      .try_stmt
-		payload: &TryStatementData{
+		try_payload: &TryStatementData{
 			block:     block
 			handler:   handler
 			finalizer: finalizer
