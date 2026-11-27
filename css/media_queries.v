@@ -1124,11 +1124,12 @@ fn media_query_entries_from_queries(queries []&MediaQuery) []MediaQueryListEntry
 	mut entries := []MediaQueryListEntry{cap: queries.len}
 	for query in queries {
 		cacheable, font_relative := literal_media_query_dependencies(query)
+		text := query.to_string()
 		entries << MediaQueryListEntry{
-			text:                      query.to_string()
+			text:                      text
 			matches:                   query.matches()
 			parsed_query_:             query
-			parsed_text_:              query.to_string()
+			parsed_text_:              text
 			has_parsed_query_:         true
 			viewport_query_cacheable_: cacheable
 			viewport_font_relative_: font_relative

@@ -77,6 +77,8 @@ mut:
 	component_input_transient bool
 	parsed_rule_selectors map[string]RuleSelectorMemoEntry
 	parsed_rule_selector_bytes int
+	media_rule_query_memo map[string][]MediaQueryListEntry
+	reused_media_rule_queries int
 	prepared_rule_selectors &PreparedStyleRuleSelectors = unsafe { nil }
 	prepared_rule_selector_hits int
 	shared_deferred_style_params &ParsingParams = unsafe { nil }
@@ -1601,13 +1603,10 @@ fn (mut parser RuleSelectorParser) convert_to_layer_rule(rule AtRule, nested Par
 }
 
 fn (mut parser RuleSelectorParser) convert_to_media_rule(rule AtRule, nested ParserNested, declaration_rule_kind NestedDeclarationRuleKind) ?&CSSRule {
-	mut prelude_tokens := ParserTokenStream.from_values(rule.prelude)
 	if !rule.is_block_rule {
 		return none
 	}
-	mut media := MediaList.create_empty()
-	mut mutable_media := unsafe { &MediaList(media) }
-	mutable_media.set_media_text(prelude_tokens.dump_string())
+	media := parser.media_list_for_rule(rule.prelude)
 	return CSSRule.create_media(media, CSSRuleList.create(parser.convert_child_rule_list(rule.child_rules_and_lists_of_declarations,
 		nested, declaration_rule_kind)))
 }

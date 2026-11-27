@@ -102,6 +102,9 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 	}
 	parser.share_empty_deferred_style_params()
 	rules := CSSRuleList.create(parser.convert_rules(raw_rules))
+	if stylesheet_parse_diagnostics && parser.reused_media_rule_queries > 0 {
+		eprintln('VOX_CSS_MEDIA_QUERIES distinct=${parser.media_rule_query_memo.len} reused=${parser.reused_media_rule_queries}')
+	}
 	if options.prepared_selectors != unsafe { nil } {
 		if params.is_ua_style_sheet == .yes && user_agent_syntax_diagnostics {
 			eprintln('VOX_UA_STYLESHEET_SELECTORS prepared=${options.prepared_selectors.lists.len} used=${parser.prepared_rule_selector_hits}')
