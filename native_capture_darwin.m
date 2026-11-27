@@ -4435,6 +4435,50 @@ static unsigned native_test_empty_pointwise_filters;
 static unsigned native_test_empty_spatial_filters;
 #endif
 
+static BOOL native_css_filter_input_has_ink(const uint8_t *pixels, size_t pitch,
+    int left, int top, int right, int bottom, BOOL spatial) {
+    const int width = right - left, height = bottom - top;
+    BOOL ink = NO;
+    const char *scan = "rows";
+    if (spatial && !getenv("VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW")) {
+        // A single painted pixel proves the filter has input. Try the middle
+        // of large layers first, where artwork often follows blank margins.
+        if (width >= 64 && height >= 64) {
+            const int fractions[] = {2, 1, 3};
+            for (int y = 0; y < 3; ++y) {
+                const size_t offset = (size_t)(top + height * fractions[y] / 4) * pitch;
+                const uint32_t *row = (const uint32_t *)(pixels + offset);
+                for (int x = 0; x < 3; ++x) {
+                    if (row[left + width * fractions[x] / 4]) {
+                        ink = YES;
+                        scan = "sample";
+                        goto finished;
+                    }
+                }
+            }
+        }
+        if (left == 0 && pitch == (size_t)width * sizeof(uint32_t)) {
+            // The caller bounds bitmap storage to 64 MiB. A packed span fits
+            // in the row scanner's indices and needs one loop for all rows.
+            ink = native_opacity_row_has_ink((const uint32_t *)(pixels + (size_t)top * pitch),
+                0, width * height);
+            scan = "packed";
+            goto finished;
+        }
+    }
+    for (int y = top; y < bottom; ++y) {
+        const uint32_t *row = (const uint32_t *)(pixels + (size_t)y * pitch);
+        if (native_opacity_row_has_ink(row, left, right)) {
+            ink = YES;
+            break;
+        }
+    }
+finished:
+    if (spatial && getenv("VOX_SPATIAL_FILTER_INK_DIAGNOSTICS"))
+        fprintf(stderr, "VOX_SPATIAL_FILTER_INK scan=%s ink=%d size=%dx%d\n", scan, ink, width, height);
+    return ink;
+}
+
 // Pointwise filters preserve zero alpha. If every source pixel that can reach
 // the destination clip is transparent, filtering and source-over publication
 // cannot change that destination. Blur and drop shadows can spread ink, so
@@ -4470,12 +4514,9 @@ static BOOL native_css_filter_visible_input_is_empty(NativeCSSFilterLayer const 
     const uint8_t *pixels = CGBitmapContextGetData(context);
     if (!pixels || (uintptr_t)pixels % sizeof(uint32_t) != 0) return NO;
     CGRect rect = spatial ? whole : native_css_filter_output_rect(layer, whole);
-    size_t left = rect.origin.x, right = CGRectGetMaxX(rect);
-    size_t top = height - CGRectGetMaxY(rect), bottom = height - rect.origin.y;
-    for (size_t y = top; y < bottom; ++y) {
-        const uint32_t *row = (const uint32_t *)(pixels + y * pitch);
-        if (native_opacity_row_has_ink(row, (int)left, (int)right)) return NO;
-    }
+    if (native_css_filter_input_has_ink(pixels, pitch, (int)CGRectGetMinX(rect),
+        (int)(height - CGRectGetMaxY(rect)), (int)CGRectGetMaxX(rect),
+        (int)(height - CGRectGetMinY(rect)), spatial)) return NO;
     if (spatial) {
 #ifdef VOX_TEST_EMPTY_SPATIAL_FILTERS
         ++native_test_empty_spatial_filters;
