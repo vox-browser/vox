@@ -40,7 +40,7 @@ fn test_idle_syntax_release_keeps_deferred_cssom_and_document_url_resolution() {
 	mut parser := RuleSelectorParser.create_for_stylesheet(ParsingParams{document:document}, text)
 	parser.defer_style_declarations = true
 	sheet := parser.parse_as_css_stylesheet('https://idle-syntax.test/assets/style.css', none)
-	assert sheet.rules.rules[0].declaration?.deferred_declarations_ != none
+	assert sheet.rules.rules[0].declaration()?.deferred_declarations_ != none
 	release_unused_stylesheet_syntax()
 	gc_collect()
 	mut declaration := sheet.rules.rules[0].style()?

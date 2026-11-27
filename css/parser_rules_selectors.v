@@ -1377,13 +1377,17 @@ fn (mut parser RuleSelectorParser) convert_to_style_rule(qualified_rule Qualifie
 				}
 			}
 			DeclarationList {
-				child_rules << CSSRule.create_nested_declarations(parser.declaration_for_style_rule(child.declarations))
+				mut rule := CSSRule.create(.nested_declarations)
+				rule.set_declaration_input(parser.declaration_for_style_rule(child.declarations))
+				child_rules << rule
 			}
 		}
 	}
 
 	children := if child_rules.len == 0 { ?&CSSRuleList(none) } else { CSSRuleList.from_converted_rules(child_rules) }
-	return CSSRule.create_style(selectors, declaration, children)
+	mut rule := CSSRule.create_style_with_children(selectors, children)
+	rule.set_declaration_input(declaration)
+	return rule
 }
 
 // https://drafts.csswg.org/css-conditional-5/#container-rule

@@ -108,8 +108,8 @@ fn preload_preserve_rule_resource_urls(rules &css.CSSRuleList, base_url string,
 		}
 		// CSSRule.style() is a CSSOM accessor that materializes deferred
 		// declarations. Resource discovery only needs the retained URL tokens.
-		if declaration := rule.declaration {
-			for candidate in declaration.resource_url_candidates(base_url) {
+		if candidates := rule.declaration_resource_url_candidates(base_url) {
+			for candidate in candidates {
 				resource_url := resolve_document_reference(candidate.url, candidate.base_url)
 				if resource_url in hidden_by_url { hidden_by_url[resource_url] = false }
 			}

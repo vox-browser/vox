@@ -126,8 +126,8 @@ fn test_cached_rule_syntax_keeps_cssom_document_and_base_url_owners_independent(
 	assert voidptr(first.rules.rules[1]) != voidptr(second.rules.rules[1])
 	assert voidptr(first.rules.rules[1].parent_style_sheet?) == voidptr(first)
 	assert voidptr(second.rules.rules[1].parent_style_sheet?) == voidptr(second)
-	assert voidptr(first.rules.rules[1].declaration?.deferred_declarations_?.params?.document) == voidptr(first_document)
-	assert voidptr(second.rules.rules[1].declaration?.deferred_declarations_?.params?.document) == voidptr(second_document)
+	assert voidptr(first.rules.rules[1].declaration()?.deferred_declarations_?.params?.document) == voidptr(first_document)
+	assert voidptr(second.rules.rules[1].declaration()?.deferred_declarations_?.params?.document) == voidptr(second_document)
 	mut declaration := first.rules.rules[1].style()?
 	declaration.set_property('color', 'blue', '')!
 	assert second.rules.rules[1].style()?.get_property_value('color') == 'red'
@@ -169,7 +169,7 @@ fn test_warm_sheet_owns_position_try_and_deferred_payloads_after_cache_retiremen
 	defer { consumer.release() }
 	mut sheet_scope := consumer.enter()
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{}, source, location, none, true)
-	assert sheet.rules.rules[1].declaration?.deferred_declarations_ != none
+	assert sheet.rules.rules[1].declaration()?.deferred_declarations_ != none
 	$if prealloc {
 		assert consumer.arena.contains(voidptr(sheet))
 	}
@@ -275,12 +275,12 @@ fn test_initially_unused_cached_rule_remains_available_after_a_class_change() {
 	before := computer.compute_style(dom.AbstractElement.new(target, none))
 	assert before.property(.color, .no)?.css_text == 'rgb(255, 0, 0)'
 	assert sheet.css_rules().length() == 2
-	assert sheet.rules.rules[1].declaration?.deferred_declarations_ != none
+	assert sheet.rules.rules[1].declaration()?.deferred_declarations_ != none
 	target.set_attribute_value('class', 'later')
 	after := computer.compute_style(dom.AbstractElement.new(target, none))
 	assert after.property(.color, .no)?.css_text == 'rgb(0, 0, 255)'
 	assert after.property(.width, .no)?.css_text == '23px'
-	assert sheet.rules.rules[1].declaration?.deferred_declarations_ == none
+	assert sheet.rules.rules[1].declaration()?.deferred_declarations_ == none
 }
 
 fn test_cached_media_rules_follow_each_documents_viewport_and_later_resizes() {

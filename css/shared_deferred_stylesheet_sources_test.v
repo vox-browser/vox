@@ -27,11 +27,11 @@ fn test_shared_declaration_sources_outlive_cached_syntax_and_each_document() {
 			source, second_url, none, true)
 		second_owner.finish()
 
-		cold_style := cold.css_rules().rules[0].css_rules()?.rules[0].declaration?
-		first_style := first.css_rules().rules[0].css_rules()?.rules[0].declaration?
-		again_style := again.css_rules().rules[0].css_rules()?.rules[0].declaration?
-		second_style := second.css_rules().rules[0].css_rules()?.rules[0].declaration?
-		other_style := second.css_rules().rules[0].css_rules()?.rules[1].declaration?
+		cold_style := cold.css_rules().rules[0].css_rules()?.rules[0].declaration()?
+		first_style := first.css_rules().rules[0].css_rules()?.rules[0].declaration()?
+		again_style := again.css_rules().rules[0].css_rules()?.rules[0].declaration()?
+		second_style := second.css_rules().rules[0].css_rules()?.rules[0].declaration()?
+		other_style := second.css_rules().rules[0].css_rules()?.rules[1].declaration()?
 		cold_sources := cold_style.deferred_declarations_?.source_declarations
 		first_sources := first_style.deferred_declarations_?.source_declarations
 		assert voidptr(cold_sources.data) != voidptr(first_sources.data)

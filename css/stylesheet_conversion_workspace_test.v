@@ -109,7 +109,7 @@ fn test_deferred_workspace_declarations_keep_source_without_token_trees() {
 	source := '.probe { width: 1/**/px; height: 2px !important; --word: "hello\\20 world"; --empty: ; background: url("../image.png"); padding: var(--size, calc(2px + 3%)); }'
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{}, source, 'https://workspace.test/css/theme.css', none, true)
 	rule := sheet.css_rules().item(0) or { panic('missing rule') }
-	style := rule.declaration or { panic('missing declaration') }
+	style := rule.declaration() or { panic('missing declaration') }
 	deferred := style.deferred_declarations_ or { panic('expected lazy declaration') }
 	$if prealloc {
 		assert deferred.declarations.len == 0
@@ -175,8 +175,8 @@ fn test_deferred_source_fallback_retains_one_buffer() {
 fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{},
 		'a { width: 1px; } b { width: 2px; }', none, none, true)
-	first := sheet.css_rules().rules[0].declaration?
-	second := sheet.css_rules().rules[1].declaration?
+	first := sheet.css_rules().rules[0].declaration()?
+	second := sheet.css_rules().rules[1].declaration()?
 	first_params := first.deferred_declarations_?.params?
 	second_params := second.deferred_declarations_?.params?
 	assert voidptr(first_params) == voidptr(second_params)
@@ -186,8 +186,8 @@ fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	namespaced := parse_css_stylesheet_in_workspace(ParsingParams{},
 		'@namespace s "http://www.w3.org/2000/svg"; s|a { width: 3px; } s|b { width: 4px; }',
 		none, none, true)
-	namespaced_first := namespaced.css_rules().rules[1].declaration?
-	namespaced_second := namespaced.css_rules().rules[2].declaration?
+	namespaced_first := namespaced.css_rules().rules[1].declaration()?
+	namespaced_second := namespaced.css_rules().rules[2].declaration()?
 	namespaced_first_params := namespaced_first.deferred_declarations_?.params?
 	namespaced_second_params := namespaced_second.deferred_declarations_?.params?
 	assert voidptr(namespaced_first_params) != voidptr(namespaced_second_params)

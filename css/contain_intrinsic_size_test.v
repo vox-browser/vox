@@ -96,6 +96,6 @@ fn test_contain_intrinsic_values_compute_lengths_and_logical_aliases() {
 fn test_contain_intrinsic_longhands_reassemble_as_shorthand() {
 	rules := parse_css_stylesheet_contents_with_parser('a { contain-intrinsic-width: 111px; contain-intrinsic-height: 222px; }', map[string]bool{})
 	assert rules.len == 1
-	declaration := rules[0].declaration or { panic('missing declaration') }
+	declaration := rules[0].declaration() or { panic('missing declaration') }
 	assert declaration.serialized() == 'contain-intrinsic-size: 111px 222px;'
 }

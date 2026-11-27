@@ -644,12 +644,13 @@ pub mut:
 
 	selectors                    SelectorList
 	cached_absolutized_selectors ?SelectorList
-	declaration                  ?&CSSStyleProperties
 	style_map_cache              ?&CSSOMStylePropertyMap
 
 mut:
 	kind_data_ &CSSRuleKindData = unsafe { nil }
-	empty_rule_list_owner_ &platform.RetainedArena = unsafe { nil }
+	declaration_ ?&CSSStyleProperties
+	deferred_declaration_ &DeferredStyleDeclaration = unsafe { nil }
+	storage_owner_ &platform.RetainedArena = unsafe { nil }
 }
 
 pub fn CSSRule.create(type_ CSSRuleType) &CSSRule {
@@ -752,32 +753,30 @@ pub fn CSSRule.create_namespace(prefix ?string, namespace_uri string) &CSSRule {
 }
 
 pub fn CSSRule.create_style(selectors SelectorList, declaration &CSSStyleProperties, nested_rules ?&CSSRuleList) &CSSRule {
+	mut rule := CSSRule.create_style_with_children(selectors, nested_rules)
+	rule.set_declaration(declaration)
+	return rule
+}
+
+fn CSSRule.create_style_with_children(selectors SelectorList, nested_rules ?&CSSRuleList) &CSSRule {
 	mut rule := CSSRule.create(.style)
 	if mut children := nested_rules {
 		rule.rules = children
 		children.set_owner_rule(rule)
 	} else {
-		owner := platform.current_retained_arena()
-		if owner != unsafe { nil } && platform.arena_entered() && !platform.transient_arena_entered() {
-			// The rule's arena also owns its eventual CSSOM list, even when
-			// another document or a temporary script scope requests the list.
-			rule.empty_rule_list_owner_ = owner
-		} else {
+		rule.storage_owner_ = current_style_rule_storage()
+		// The rule's arena owns its eventual CSSOM list.
+		if rule.storage_owner_ == unsafe { nil } {
 			rule.rules = &CSSRuleList{owner_rule: rule}
 		}
 	}
 	rule.selectors = selectors
-	rule.declaration = declaration
-	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-	mutable_declaration.set_parent_rule(rule)
 	return rule
 }
 
 pub fn CSSRule.create_nested_declarations(declaration &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.nested_declarations)
-	rule.declaration = declaration
-	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-	mutable_declaration.set_parent_rule(rule)
+	rule.set_declaration(declaration)
 	return rule
 }
 
@@ -828,8 +827,7 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 	if mut counter_style_rule := rule.kind_data().counter_style_rule {
 		counter_style_rule.set_parent_style_sheet(parent_style_sheet)
 	}
-	if declaration := rule.declaration {
-		mut declaration_with_base := unsafe { &CSSStyleProperties(declaration) }
+	if rule.declaration_ != none || rule.deferred_declaration_ != unsafe { nil } {
 		mut base_url := ''
 		if sheet := parent_style_sheet {
 			if explicit_base_url := sheet.base_url {
@@ -838,7 +836,11 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 				base_url = location
 			}
 		}
-		declaration_with_base.set_rule_base_url(base_url)
+		if rule.deferred_declaration_ != unsafe { nil } {
+			if base_url != '' { rule.deferred_declaration_.base_url = base_url }
+		} else if mut declaration := rule.declaration_ {
+			declaration.set_rule_base_url(base_url)
+		}
 	}
 	rule.clear_own_caches()
 
@@ -867,9 +869,11 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 
 	if rule.type_ == .style {
 		// This is annoying: Style values that request resources need to know their CSSStyleSheet in order to fetch them.
-		if declaration := rule.declaration {
-			mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-			mutable_declaration.set_rule_resource_owner(parent_style_sheet)
+		if rule.deferred_declaration_ != unsafe { nil } {
+			rule.deferred_declaration_.resource_owner = parent_style_sheet
+			rule.deferred_declaration_.resource_owner_was_set = true
+		} else if mut declaration := rule.declaration_ {
+			declaration.set_rule_resource_owner(parent_style_sheet)
 		}
 	}
 }
@@ -1069,7 +1073,7 @@ pub fn (rule &CSSRule) serialized() string {
 			}
 		}
 		.nested_declarations {
-			if declaration := rule.declaration {
+			if declaration := rule.style() {
 				declaration.serialized()
 			} else {
 				''
@@ -1080,14 +1084,13 @@ pub fn (rule &CSSRule) serialized() string {
 
 pub fn (rule &CSSRule) css_rules() ?&CSSRuleList {
 	if children := rule.rules { return children }
-	mut owner := rule.empty_rule_list_owner_
-	if owner == unsafe { nil } { return none }
+	mut owner := rule.storage_owner_
+	if rule.type_ != .style || owner == unsafe { nil } { return none }
 	mut allocations := owner.enter_nested()
 	defer { allocations.finish() }
 	mut target := unsafe { &CSSRule(rule) }
 	children := &CSSRuleList{owner_rule: rule, owner_style_sheet: rule.parent_style_sheet}
 	target.rules = children
-	target.empty_rule_list_owner_ = unsafe { nil }
 	return children
 }
 
@@ -1579,7 +1582,7 @@ fn (rule &CSSRule) serialized_namespace_rule() string {
 
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-style
 pub fn (rule &CSSRule) style() ?&CSSStyleProperties {
-	declaration := rule.declaration or { return none }
+	declaration := rule.declaration() or { return none }
 	declaration.ensure_declarations_parsed()
 	return declaration
 }
@@ -1606,7 +1609,7 @@ fn (rule &CSSRule) serialized_style_rule() string {
 	// 2. Let decls be the result of performing serialize a CSS declaration block on the rule's associated declarations,
 	//    or null if there are no such declarations.
 	mut decls := ?string(none)
-	if declaration := rule.declaration {
+	if declaration := rule.style() {
 		if declaration.length() > 0 {
 			decls = declaration.serialized()
 		}
