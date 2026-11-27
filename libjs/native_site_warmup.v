@@ -14,7 +14,7 @@ pub:
 }
 
 fn native_site_cache_path(directory string, identity string) string {
-	return os.join_path(directory, 'site-v1-' + sha256.hexhash(identity) + '.ready')
+	return os.join_path(directory, 'site-v2-' + sha256.hexhash(identity) + '.ready')
 }
 
 fn native_site_cache_directory(root string, options NativeCodeCacheOptions) !string {
@@ -61,8 +61,17 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 	mut tier := vm.native_tier or { return error('Missing native tier') }
 	mut cache := tier.persistent or { return error('Missing disk cache') }
 	mut keys := []string{cap: sources.len}
+	mut failed_programs := 0
+	mut templates := NativeTemplatePreparation{}
 	for source in sources {
-		keys << prepare_site_program(mut vm, mut cache, vm.realm(), source)!
+		key := prepare_site_program(mut vm, mut cache, vm.realm(), source, mut templates) or {
+			failed_programs++
+			if templates.diagnostics.len < 16 {
+				templates.diagnostics << '${source.filename}: ${err.msg()}'
+			}
+			continue
+		}
+		keys << key
 	}
 	mut pending := vm.native_code_cache_stats().pending_executables
 	total := pending
@@ -70,6 +79,11 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 		pending = vm.flush_native_code_cache_batch()!.pending_executables
 		if on_progress := observer.on_progress { on_progress(total - pending, total) }
 	}
+	if failed_programs > 0 || templates.unsupported > 0 {
+		return error('Incomplete LibJS site preparation (${failed_programs} unavailable programs, ${templates.unsupported} unsupported templates)\n' + templates.diagnostics.join('\n'))
+	}
+	// Version 2 certifies complete traversal of the supplied sources. The
+	// program keys qualify cache availability without executing author code.
 	marker := native_site_cache_path(cache.directory, identity)
 	temporary := marker + '.' + rand.bytes(16)!.hex() + '.tmp'
 	defer { os.rm(temporary) or {} }
@@ -77,9 +91,11 @@ pub fn compile_native_site_cache(root string, identity string, compiler string,
 	os.mv(temporary, marker)!
 }
 
-fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, source NativeWarmupSource) !string {
+fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, source NativeWarmupSource,
+	mut templates NativeTemplatePreparation) !string {
 	parsed := parse_source_with_options(source.code, source.kind, ParseOptions{max_recursion_depth: 256})
-	if parsed.has_errors() || parsed.reached_recursion_limit { return error('Unsupported LibJS script syntax') }
+	if parsed.reached_recursion_limit { return error('LibJS parser recursion limit reached') }
+	if parsed.has_errors() { return error(parsed.diagnostics[0].message) }
 	mut context := ExecutionContext.create(0, [], 0)
 	context.realm = realm
 	context.lexical_environment = Environment(realm.global_environment_record())
@@ -101,7 +117,17 @@ fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, sour
 	if !native_site_program_exists(cache.directory, key) {
 		cache.pending[key] = executable
 	}
-	_ = prepare_native_source_templates(mut vm, mut cache, executable, source.filename,
-		0, 128)!
+	mut index := 0
+	for {
+		batch := prepare_native_source_templates(mut vm, mut cache, executable, source.filename,
+			index, 128)!
+		templates.unsupported += batch.unsupported
+		for diagnostic in batch.diagnostics {
+			if templates.diagnostics.len == 16 { break }
+			templates.diagnostics << diagnostic
+		}
+		if batch.done { break }
+		index = batch.next_index
+	}
 	return key
 }

@@ -160,7 +160,7 @@ fn run_site_native_warmup(root string, identity string, compiler string,
 			stdatomic.store_i64(&job.percent, i64(completed * 100 / total))
 			wake()
 		}
-	) or {}
+	) or { eprintln('LibJS site warmup failed for ${identity}: ${err.msg()}') }
 	stdatomic.store_i64(&job.percent, -1)
 	wake()
 	_ := <-site_warmup_worker
