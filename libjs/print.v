@@ -75,7 +75,7 @@ pub fn (value Value) to_utf16_string_without_side_effects() Utf16String {
 		}
 		.object { '[object ${value.as_object().class_name}]' }
 		.accessor { '<accessor>' }
-		.binding_reference, .super_reference, .iterator_record { value.str() }
+		.binding_reference, .super_reference, .iterator_record, .property_name_iterator { value.str() }
 		else { panic('Unexpected Value tag') }
 	})
 }

@@ -208,7 +208,6 @@ pub mut:
 	bigint_object        ?&BigIntObject  // [[BigIntData]]
 	symbol_object        ?&SymbolObject // [[SymbolData]]
 	string_iterator      ?&StringIterator
-	property_name_iterator ?&PropertyNameIterator
 	data_view            ?&DataView
 }
 

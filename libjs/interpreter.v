@@ -323,10 +323,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				if instruction.op == .close_sync_iterator && closed.is_error() { return closed.release_error() }
 			}
 		}
-		.get_object_property_iterator { result = Value.from_object(create_property_name_iterator(mut vm, left)!) }
+		.get_object_property_iterator { result = value_from_cell(voidptr(create_property_name_iterator(mut vm, left)!)) }
 		.property_name_iterator_next {
-			if !left.is_object() { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
-			mut iterator := left.as_object().slots.property_name_iterator or { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
+			if left.tag() != .property_name_iterator { return vm.throw_error(.internal_error, 'Invalid property-name iterator') }
+			mut iterator := unsafe { &PropertyNameIterator(left.cell()) }
 			step := iterator.next(mut vm)!
 			if step.done { return instruction.target }
 			result = step.value

@@ -145,7 +145,7 @@ fn assert_empty_slots_unchanged() {
 	assert empty.keyed_collection == none && empty.keyed_iterator == none && empty.weak_map == none
 	assert empty.weak_set == none && empty.weak_ref == none && empty.date_object == none
 	assert empty.boolean_object == none && empty.number_object == none && empty.bigint_object == none
-	assert empty.symbol_object == none && empty.string_iterator == none && empty.property_name_iterator == none
+	assert empty.symbol_object == none && empty.string_iterator == none
 	assert empty.bound_function == none && empty.data_view == none && empty.regexp_string_iterator == none
 	assert empty.intl_locale == none && empty.intl_collator == none && empty.intl_number_format == none
 }

@@ -21,6 +21,7 @@ pub enum ValueTag as u8 {
 	binding_reference
 	super_reference
 	iterator_record
+	property_name_iterator
 }
 
 // The low page is reserved for immediates. Biasing double bits separates
@@ -279,7 +280,8 @@ pub fn (value Value) to_boolean() bool {
 			number != 0.0 && number == number
 		}
 		.string { !value.as_string().is_empty() }
-		.symbol, .object, .accessor, .binding_reference, .super_reference, .iterator_record { true }
+		.symbol, .object, .accessor, .binding_reference, .super_reference, .iterator_record,
+		.property_name_iterator { true }
 		.bigint { value.as_bigint().big_integer.signum != 0 }
 	}
 }
@@ -361,5 +363,6 @@ pub fn (value Value) str() string {
 		.binding_reference { '<binding reference>' }
 		.super_reference { '<super reference>' }
 		.iterator_record { '<iterator record>' }
+		.property_name_iterator { '<property name iterator>' }
 	}
 }
