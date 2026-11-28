@@ -6065,3 +6065,133 @@ warm-up. Allocation per call fell from 3,041 to 1,569 B for a sloppy
 three-parameter function, from 1,537 to 1,121 B with no parameters and
 from 753 to 609 B in strict mode. Arguments tests passed with Boehm,
 `-gc none` and preallocation. No page measurement yet.
+
+### Write LibJS environment bindings without a Reference
+
+`1b2ba4ede` stops building a `Reference` for `set_binding` and
+`initialize_binding`. An environment reference heap-copied its
+`[[ReferencedName]]`, so each write to a captured, global or
+script-level binding allocated 32 B. `put_binding_in_frame()` walks the
+same HasBinding chain and calls SetMutableBinding or InitializeBinding
+directly. `VOX_LIBJS_REFERENCE_BINDING_WRITES=1` restores the reference
+path in the same executable. A `-prealloc` probe of 10,000 writes went
+from 32 B to 0 B per write for captured variables, global `var`,
+global `let` and undeclared sloppy names. The probe also found that plain
+calls, local writes and binding reads allocate nothing.
+
+Sixty of 63 binding, scope, `with`, eval, global and closure test files
+passed. `native_binding_read_test:22`, `global_value_bindings_test:10`
+and `object_constructor_test` failed identically with the reference
+path restored, so they predate the change. The new
+`binding_writes_test.v` passed with Boehm, `-gc none`, preallocation
+and the control path.
+
+### Iterate LibJS for-in without per-loop maps and wrapper objects
+
+`dbae260bc` makes the for-in iterator an interpreter-private register
+cell instead of an `Object` with a full `ObjectSlots` record. Visited
+names stay in a linear list up to 32 entries before the hashed maps.
+A level ends the loop once it and every later prototype are plain
+ordinary storage without enumerable string keys. While that holds for
+the rest of the chain, a level marks processed positions in a 64-bit
+mask instead of recording names. If a prototype gains properties
+mid-loop, it backfills them. React's element factory runs for-in over
+every element's props. A `-prealloc` probe of 10,000 loops over a
+two-key object allocated 352 B per loop, down from 3,120 B. Focused
+for-in, object creation, proxy, own-keys and iterator tests passed with
+Boehm, `-gc none` and preallocation. They include mid-loop prototype
+mutation, deletion before a key is reached, an 80-key receiver and
+class instances. The change has no same-binary control.
+
+#### Archived GitHub with compiled LibJS
+
+Managed receipt `20261128-142645-809d2a93` built `dbae260bc` with
+single-unit C `-prod` preallocation. Its source-input SHA-256 was
+`ba612897faa1e7702c3abaa48f0e7012b8cdd92fa5ea0bc2d4e8944249a72bc9`
+and executable SHA-256
+`6753997ebc7425875a121957a320c91baa919f0f793ffd7036db0c48fcfec35f`.
+Both arms contain the for-in change; the control restores reference
+binding writes. The seed produced 1,536 native records and warm visits
+used the 128-record library
+`f45642c0e3084ddd420d4a1b2b3b38ce20fc032c631576cfd7b29df66360d64d`.
+Its guard reported the expected remaining children with a zero browser
+exit. Control 1 rendered the reference PNG but repeated the two vinix
+screenshot redirects, so the 152-response gate rejected it. Control 3
+replaced it.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | rejected: 154 responses | | | | |
+| Candidate 1 | 1,113,115,432 | 1,368,608,272 | 65.99 | 1,298,169,856 | 7.28 |
+| Candidate 2 | 1,107,479,312 | 1,357,614,584 | 65.92 | 1,284,636,672 | 5.85 |
+| Control 2 | 1,118,374,696 | 1,371,868,712 | 65.98 | 1,297,793,024 | 5.87 |
+| Control 3 | 1,115,704,104 | 1,368,067,624 | 65.98 | 1,297,022,976 | 23.41 |
+| Candidate 3 | 1,102,416,656 | 1,354,452,472 | 66.13 | 1,284,276,224 | 22.15 |
+
+The accepted visits matched the exact content and PNG, evaluated all 81
+modules and hit all 128 native records with JavaScriptCore
+uninitialized. Browser, controller and guard exits were zero with PID
+adoption. Binding writes lowered the median from 1,117,039,400 B to
+**1,107,479,312 B**, saving **9,560,088 B (0.86%)**. Every candidate
+was below both accepted controls. The candidate median is 607,479,312 B
+above 500 MB, and 18.7 MB below the `e1592dfd8` candidate median from a
+separate build and time.
+
+### Allocate LibJS string code units once
+
+`f25dc9dc5` stores string code units without a V array data header.
+Each V array allocation reserves a 32 B header, so a five-unit string
+used 48 B for 10 B of text. String constructors no longer copy text
+built for them: `adopt_string()` keeps fresh storage at 39 call sites
+that passed it to `create_string()`. Short ASCII text is widened directly
+into the string's storage, integral numbers below 2^53 format their
+digits directly, and `PropertyName.to_value()` shares the key's immutable
+units. A `-prealloc` probe of 10,000 iterations each measured:
+`String(i)` 272 to 47 B, `s+"x"` 48 to 16 B, `"k"+n` 128 to 16 B, a
+template with two substitutions 144 to 80 B, `s+t` 96 to 64 B and
+`s.slice(1,3)` 48 to 16 B. A fixed V array whose element address is
+taken is copied to the heap, so stack buffers would not reduce these
+costs.
+
+`45a05a4c3` records `%Function.prototype%[@@hasInstance]` on the realm.
+An unmodified default handler runs OrdinaryHasInstance directly instead
+of a generic call with a one-element argument list. The `prototype` key
+is the shared constant. `instanceof` went from 144 B to 0 B per check
+for functions and classes.
+
+Twenty-five focused string, number, JSON, RegExp replacement, UTF-16,
+own-key, for-in and instanceof test files passed with preallocation
+and Boehm. The existing `instanceof_test.v` keeps its cases and adds
+default-handler, override, bound, non-object prototype and non-callable
+cases.
+
+#### Archived GitHub with compiled LibJS
+
+Managed receipt `20261128-151711-8921210c` built `45a05a4c3`. Its
+source-input SHA-256 was
+`079ad99bb323385a13d54ac9b6c4fca5d293d8520d5f6fa790343b02c6e75945`
+and executable SHA-256
+`6e2d2d37064d61e20f34e02b3a58526f9c9868cd07916b872913c0ba28c9df17`.
+The seed produced 1,397 records. Warm visits used the 128-record library
+`278f8a07fdf7684796e433adf090f3c09b2fae235fe884da99958be267033101`.
+The two changes have no same-binary control. The table compares them
+with the `dbae260bc` cohort above, which used a different build at a
+different time. Control arms restore reference binding writes in both
+builds. Control 2 repeated the two vinix screenshot redirects and failed
+the 152-response gate.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,090,882,296 | 1,340,444,128 | 65.91 | 1,268,416,512 | 5.82 |
+| Candidate 1 | 1,079,266,064 | 1,328,811,536 | 65.87 | 1,258,012,672 | 7.05 |
+| Candidate 2 | 1,080,380,200 | 1,332,203,024 | 66.18 | 1,265,139,712 | 9.73 |
+| Control 2 | rejected: 154 responses | | | | |
+| Candidate 3 | 1,081,068,280 | 1,329,335,800 | 66.04 | 1,259,159,552 | 13.20 |
+
+The accepted visits matched the exact content and PNG, evaluated all 81
+modules and hit all 128 native records with JavaScriptCore
+uninitialized. Browser, controller and guard exits were zero with PID
+adoption. The candidate median was **1,080,380,200 B**, 27,099,112 B
+(2.45%) below the `dbae260bc` candidate median. The control arm moved by
+a similar 26,157,104 B, from a 1,117,039,400 B median to 1,090,882,296 B.
+The candidate median remains 580,380,200 B above 500 MB.
