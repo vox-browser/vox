@@ -31,8 +31,7 @@ $if test {
 	}
 }
 
-fn (mut function ECMAScriptFunction) prepare_register_bindings(mut generator BytecodeGenerator, exclusions LexicalRegisterExclusions) {
-	function.register_bindings = []FunctionRegisterBinding{}
+fn (function &ECMAScriptFunction) prepare_register_bindings(mut generator BytecodeGenerator, exclusions LexicalRegisterExclusions) {
 	$if test {
 		if register_bindings_disabled_for_test { return }
 	}
@@ -52,9 +51,11 @@ fn (mut function ECMAScriptFunction) prepare_register_bindings(mut generator Byt
 	// Complex parameter lists and observable arguments keep parameters and vars
 	// in the environment; the body's own let/const bindings can still be slots.
 	if function.data.simple_parameters() && function.arguments_are_unobservable(scope) {
-		function.prepare_parameter_and_var_registers(scope)
+		mut bindings := []FunctionRegisterBinding{}
+		function.prepare_parameter_and_var_registers(scope, mut bindings)
+		generator.executable.function_register_bindings = bindings
+		generator.register_bindings = bindings.clone()
 	}
-	generator.register_bindings = function.register_bindings.clone()
 	generator.add_lexical_registers(&function.data.body, scope, exclusions)
 	if generator.register_bindings.len == 0 { return }
 	generator.lexical_initialized = []bool{len: generator.register_bindings.len}
@@ -71,7 +72,7 @@ fn (mut function ECMAScriptFunction) prepare_register_bindings(mut generator Byt
 	generator.executable.registers_and_locals_count += u32(generator.register_bindings.len)
 }
 
-fn (mut function ECMAScriptFunction) prepare_parameter_and_var_registers(scope &ScopeData) {
+fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &ScopeData, mut bindings []FunctionRegisterBinding) {
 	data := scope.function_scope_data or { return }
 	// Arrow functions and functions with nested declarations keep their
 	// uncaptured parameters and vars in registers, as upstream LibJS does. A
@@ -102,9 +103,9 @@ fn (mut function ECMAScriptFunction) prepare_parameter_and_var_registers(scope &
 			identifier := parameter.binding.identifier
 			if identifier.local_type != 1 || identifier.is_inside_scope_with_eval { continue }
 			if hoisted.any(it == identifier.name) { continue }
-			function.register_bindings << FunctionRegisterBinding{
+			bindings << FunctionRegisterBinding{
 				name:            identifier.name
-				slot:            u32(function.register_bindings.len)
+				slot:            u32(bindings.len)
 				local_type:      1
 				local_index:     identifier.local_index
 				parameter_index: index
@@ -119,24 +120,24 @@ fn (mut function ECMAScriptFunction) prepare_parameter_and_var_registers(scope &
 			continue
 		}
 		if hoisted.any(it == variable.name) { continue }
-		function.register_bindings << FunctionRegisterBinding{
+		bindings << FunctionRegisterBinding{
 			name:        variable.name
-			slot:        u32(function.register_bindings.len)
+			slot:        u32(bindings.len)
 			local_type:  2
 			local_index: u32(index)
 		}
 	}
 }
 
-fn (function &ECMAScriptFunction) parameter_in_register(index int) bool {
-	return function.register_bindings.any(it.parameter_index == index)
+fn (executable &Executable) parameter_in_register(index int) bool {
+	return executable.function_register_bindings.any(it.parameter_index == index)
 }
 
-fn (function &ECMAScriptFunction) variable_in_register(name Utf16String) bool {
+fn (executable &Executable) variable_in_register(name Utf16String) bool {
 	if use_register_call_metadata() {
-		if found := function.indexed_register_name(name) { return found }
+		if found := executable.indexed_register_name(name) { return found }
 	}
-	return function.register_bindings.any(it.name == name)
+	return executable.function_register_bindings.any(it.name == name)
 }
 
 fn (generator &BytecodeGenerator) variable_register(name Utf16String) ?Operand {

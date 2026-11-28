@@ -31,7 +31,7 @@ $if test {
 						false
 					}
 					function_flags = '${function.data.kind}:${function.data.is_arrow_function}:${function.data.is_strict_mode}:${unobservable}'
-					for index, binding in function.register_bindings {
+					for index, binding in executable.function_register_bindings {
 						if index >= 64 { break }
 						parameters << '${binding.slot}:${binding.parameter_index}'
 					}

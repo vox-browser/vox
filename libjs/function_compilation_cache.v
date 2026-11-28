@@ -10,7 +10,6 @@ struct FunctionExecutableCacheEntry {
 	name              Utf16String
 	registers_enabled bool
 	executable        &Executable
-	register_bindings []FunctionRegisterBinding
 }
 
 pub struct FunctionCompilationActivity {
@@ -65,7 +64,6 @@ fn (function &ECMAScriptFunction) remember_function_compilation(executable &Exec
 		name:              function.name_for_call_stack()
 		registers_enabled: register_compilation_enabled()
 		executable:        executable
-		register_bindings: function.register_bindings
 	}
 	realm.function_executable_cache[voidptr(function.data)] = entries
 	realm.function_compilation_activity.entries++

@@ -21,8 +21,8 @@ struct FunctionCallPlan {
 @[inline]
 fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCallPlan {
 	if plan := executable.call_plan {
-		if plan.bindings == function.register_bindings.data
-			&& plan.count == function.register_bindings.len
+		if plan.bindings == executable.function_register_bindings.data
+			&& plan.count == executable.function_register_bindings.len
 			&& plan.parameter_slots.len == function.data.parameters.len {
 			return plan
 		}
@@ -34,17 +34,17 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	persistent := platform.enter_persistent()
 	mut slots := []i64{len: function.data.parameters.len, init: -1}
 	// parameter_register(): the first binding for each parameter index.
-	for binding in function.register_bindings {
+	for binding in executable.function_register_bindings {
 		index := binding.parameter_index
 		if index >= 0 && index < slots.len && slots[index] < 0 { slots[index] = i64(binding.slot) }
 	}
 	mut variables := []Utf16String{}
 	for binding in executable.global_bindings {
-		if !function.variable_in_register(binding.name) { variables << binding.name }
+		if !executable.variable_in_register(binding.name) { variables << binding.name }
 	}
 	plan := &FunctionCallPlan{
-		bindings:         function.register_bindings.data
-		count:            function.register_bindings.len
+		bindings:         executable.function_register_bindings.data
+		count:            executable.function_register_bindings.len
 		parameter_slots:  slots
 		environment_vars: variables
 		simple_parameters: function.data.simple_parameters()

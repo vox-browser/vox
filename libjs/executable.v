@@ -102,6 +102,9 @@ mut:
 	operand_slot_instructions voidptr
 	operand_slot_bases        [4]u32
 	bytecode_source_positions []BytecodeSourcePosition
+	// Parameter and var registers used by function entry. All closures using
+	// this body share its layout.
+	function_register_bindings []FunctionRegisterBinding
 }
 
 pub fn (executable &Executable) get_identifier(index u32) Utf16String {

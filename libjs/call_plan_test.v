@@ -55,8 +55,11 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	assert plan.environment_vars.len == 0
 	assert voidptr(functions[0].call_plan(first)) == voidptr(plan)
 	// Replacement register metadata (a reloaded body) gets its own plan.
-	mut changed := functions[1]
-	changed.register_bindings = changed.register_bindings.clone()
-	rebuilt := changed.call_plan(second)
+	changed := &Executable{
+		...*second
+		function_register_bindings: second.function_register_bindings.clone()
+	}
+	rebuilt := functions[1].call_plan(changed)
 	assert voidptr(rebuilt) != voidptr(plan) && rebuilt.parameter_slots == plan.parameter_slots
+	assert voidptr(first.call_plan?) == voidptr(plan)
 }

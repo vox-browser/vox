@@ -19,7 +19,6 @@ struct ECMAScriptFunction {
 	script_or_module ScriptOrModule
 	inferred_name ?Utf16String
 mut:
-	register_bindings []FunctionRegisterBinding
 	executable ?&Executable
 	field_initializer_name ?PropertyName
 	// Own properties of the last object this function constructed, reserved
@@ -127,7 +126,6 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	if executable := function.executable { return executable }
 	if cached := function.cached_function_compilation() {
 		function.executable = cached.executable
-		function.register_bindings = cached.register_bindings
 		return cached.executable
 	}
 	mut generator := BytecodeGenerator{
@@ -250,9 +248,9 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 				}
 				continue
 			}
-		} else if function.parameter_in_register(index) {
+		} else if executable.parameter_in_register(index) {
 			value := if index < arguments.len { arguments[index] } else { js_undefined() }
-			for binding in function.register_bindings {
+			for binding in executable.function_register_bindings {
 				if binding.parameter_index == index { frame.values[executable.local_index_base + binding.slot] = value }
 			}
 			continue
@@ -286,7 +284,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
 		} else {
 			for binding in executable.global_bindings {
-				if function.variable_in_register(binding.name) { continue }
+				if executable.variable_in_register(binding.name) { continue }
 				initialize_function_var(mut vm, mut environment, binding.name)!
 			}
 		}

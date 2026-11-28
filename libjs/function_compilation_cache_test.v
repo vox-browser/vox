@@ -14,8 +14,11 @@ fn test_sibling_closures_share_compilation_but_retain_separate_environments_and_
 	b := vm.global_object().get(mut vm, PropertyName.from_str('second'))!.as_function()
 	if a is ECMAScriptFunction {
 		if b is ECMAScriptFunction {
-			assert voidptr(a.executable?) == voidptr(b.executable?)
-			assert a.register_bindings.len == b.register_bindings.len
+			body := a.executable?
+			assert voidptr(body) == voidptr(b.executable?)
+			assert body.function_register_bindings.len == 1
+			assert body.function_register_bindings[0].name == utf16_string('x')
+			assert body.function_register_bindings[0].parameter_index == 0
 		} else {
 			assert false
 		}

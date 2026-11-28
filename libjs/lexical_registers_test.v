@@ -90,7 +90,7 @@ fn test_lexical_registers_remove_block_environments() {
 			// a stays a parameter register; s, i, v, w and x are lexical registers.
 			assert executable.local_variable_names.len == 6
 			// Call-time parameter metadata excludes lexical bindings.
-			assert function.register_bindings.len == 1
+			assert executable.function_register_bindings.len == 1
 		} else {
 			assert environment_ops > 0
 		}
@@ -153,7 +153,7 @@ fn test_lexical_registers_with_environment_parameters() {
 	function := lexical_function_for_test(mut vm, script, 'f')
 	executable := function.executable or { panic('Missing bytecode') }
 	// The destructured parameter stays in the environment; s and t are slots.
-	assert function.register_bindings.len == 0
+	assert executable.function_register_bindings.len == 0
 	assert executable.local_variable_names.len == 2
 	assert !executable.instructions.any(it.op in [.enter_scope, .create_immutable_binding])
 }
