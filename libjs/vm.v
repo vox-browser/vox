@@ -1111,6 +1111,28 @@ pub fn (mut vm VM) resolve_this_binding() !Value {
 	return environment.get_this_binding(mut vm)
 }
 
+// set_binding/initialize_binding: ResolveBinding followed by PutValue or
+// InitializeReferencedBinding, walking the same HasBinding chain without a
+// Reference. An environment Reference heap-copies its [[ReferencedName]].
+fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, initialize bool) ! {
+	mut current := ?Environment(vm.current_context().lexical_environment or {
+		panic('ResolveBinding: the running execution context has no lexical environment')
+	})
+	for {
+		mut env := current or { break }
+		exists, _ := env.has_binding(mut vm, name)!
+		if exists {
+			if initialize { return env.initialize_binding(mut vm, name, value, .normal) }
+			return env.set_mutable_binding(mut vm, name, value, strict)
+		}
+		current = env.outer_environment()
+	}
+	if initialize { panic('InitializeReferencedBinding on an unresolvable reference') }
+	if strict { return vm.throw_error_type(.reference_error, .unknown_identifier, name.str()) }
+	mut global_object := vm.get_global_object()
+	global_object.set(mut vm, PropertyName.from_utf16(name), value, .no)!
+}
+
 // 9.4.5 GetNewTarget ( ), https://tc39.es/ecma262/#sec-getnewtarget
 pub fn (vm &VM) get_new_target() Value {
 	// 1. Let envRec be GetThisEnvironment().

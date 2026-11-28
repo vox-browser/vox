@@ -3,6 +3,8 @@ module libjs
 import math.big
 import os
 
+const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
+
 pub struct ExecutionLimits {
 pub:
 	// Zero permits unlimited instructions, matching upstream execution.
@@ -163,6 +165,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				environment.set_mutable_binding(mut vm, name, left, instruction.strict)!
 			} else {
 				if retain_bound_call_environments { vm.expose_current_call_environment() }
+				if !reference_binding_writes {
+					vm.put_binding_in_frame(name, left, instruction.strict, instruction.op == .initialize_binding)!
+					return next
+				}
 				reference := vm.resolve_binding_in_frame(name, instruction.strict, none)!
 				if instruction.op == .initialize_binding {
 					reference.initialize_referenced_binding(mut vm, left, .normal)!
