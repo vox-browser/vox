@@ -4286,3 +4286,96 @@ The control median was 1,314,229,200 B and the string build median
 was **1,315,081,180 B**. The ranges overlap and the page-level memory
 saving remains unverified. The archived median is 815,081,180 B
 above the 500 MB goal.
+
+### Share LibJS register metadata across closures
+
+`c9c628e0f` stores the parameter and var register layout on the compiled
+body. Sibling closures share the body and its call plan while keeping
+their individual environments. Lexical registers remain represented
+by the compiler's full slot layout, and the call plan rebuilds when
+the compiled body's binding metadata changes.
+
+A guarded layout check compiled the relevant declarations from the two
+production C outputs. The ECMAScript function record shrank from 248
+to **200 bytes**, and its realm cache entry shrank from 104 to 56 bytes.
+Each removed field was a 48-byte array header. The compiled body retains
+one header for the shared bindings.
+
+Four focused C-backend test files passed under preallocation, Boehm
+and `-gc none`. Three more preallocation files covered async execution,
+source ownership and compiled module templates. The first call-plan test
+attempt failed to compile because the test tried to mutate an immutable
+reference. The corrected test creates a replacement body and verifies
+that its new plan leaves the original plan intact.
+
+#### Production bundle and closure fixture
+
+The control used `d1ef05cd8`, source-input SHA-256
+`69f45aceab454614007069985f8c28a7cd7dd75417e812e2f80d73bd1c4e783f`
+and executable SHA-256
+`fc14e3125c4083886f0f1bb876a46d521911277a5d6d931c81311a0a32e70ec8`.
+The candidate published as `20261128-040152-3b9bac4a`, source-input
+SHA-256 `d38185e48dd266220625b190c56cd9ad388e21318dced56673a94ed02e91c239`
+and executable SHA-256
+`c3bc1b81c39fffb6dd86b36fd2a6b8b7a7a1fc2fc643c12e38dc22813961a791`.
+Both used single-unit C with literal V `-prod` and preallocation.
+Candidate build and startup smoke exited zero, with 7,654,260,736 B
+peak build-guard RSS.
+
+A loopback document retained 100,000 arrow closures, then checked
+captures from the first, middle and last closures. The response body
+SHA-256 was `ac4edf88184d036935fb4bdce5089e5d7e22074ef30393afb2a7540d6f6880dd`.
+Fresh profiles and HTTP caches, retained OS caches, a 1024×768
+viewport at 2× and a 12-second capture delay applied to all visits.
+The warm launches pinned the same generated code and disabled the
+compiler. Each hit four records with zero misses. All captures
+rendered `100000:42:50000:100000` with the same PNG SHA-256
+`79556407b60a42c7b6dc059e6f5d280ea066d6bc29ca0a954ad30edcb4ab0ad9`.
+
+| Closure fixture trial | Near capture (B) | Observed peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 188,368,072 | 214,550,400 | 12.94 | 326,959,104 | 8.64 |
+| Control 2 | 188,302,560 | 214,566,856 | 12.96 | 326,893,568 | 8.79 |
+| Candidate 1 | 184,026,336 | 210,257,864 | 13.07 | 320,372,736 | 8.83 |
+| Candidate 2 | 183,829,728 | 210,012,080 | 12.93 | 322,240,512 | 9.33 |
+
+The uninstrumented near-capture median fell from 188,335,316 to
+**183,928,032 B**, a saving of **4,407,284 B (2.34%)**. The warm
+browser, controller and guard exits were zero with PID adoption.
+The separate control and candidate diagnostics each counted
+100,006 native entries. The first control diagnostic exited 1
+because its controller expected 100,004 entries. Its capture and
+content checks passed. The corrected diagnostic passed with the
+same 100,006 observed entries as the first.
+Both closure diagnostics ran 1,200,034 fast steps and 1,000,034 slow
+steps.
+
+#### Archived GitHub replay
+
+The exact original-origin archive and document reference above were
+used with fresh profiles and HTTP caches, the 64-second capture delay
+and the same 1024×768 viewport at 2×. The seed published 384 native
+records in three libraries. The browser and controller exited zero.
+The guard exited 125 after cleaning up a remaining compiler. Every
+warm launch pinned the seed files, kept the compiler disabled and
+hit the same 381 generated-code records. LibJS interpreted the misses.
+
+| Archived trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,318,570,984 | 1,566,953,120 | 66.47 | 1,497,546,752 | 7.59 |
+| Control 2 | 1,323,977,728 | 1,572,376,296 | 66.28 | 1,504,509,952 | 6.20 |
+| Control diagnostic | 1,318,816,744 | 1,573,899,912 | 66.57 | 1,502,494,720 | 10.74 |
+| Candidate 1 | 1,305,578,520 | 1,553,911,528 | 66.42 | 1,485,373,440 | 9.94 |
+| Candidate 2 | 1,311,411,200 | 1,555,549,880 | 65.98 | 1,486,700,544 | 6.60 |
+| Candidate diagnostic | 1,314,261,992 | 1,564,872,400 | 66.32 | 1,496,334,336 | 6.14 |
+
+All six warm visits matched the reference PNG and complete content
+audit, fulfilled 81 LibJS modules, and made the same 152 requests.
+The browser, controller and guard exited zero with PID adoption.
+Pinned runtime dependencies matched. The diagnostics recorded 60,075
+native entries on the control and 59,147 on the candidate.
+
+The uninstrumented near-capture median fell from 1,321,274,356 to
+**1,308,494,860 B**, a saving of **12,779,496 B (0.97%)**. Both
+candidate measurements were lower than both controls. This archived
+cohort leaves 808,494,860 B to reach the 500 MB target.
