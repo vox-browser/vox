@@ -4453,3 +4453,89 @@ an increase of 4,374,576 B (0.33%). The ranges overlapped and the
 control visits ran at higher host load. The measured footprint
 saving applies to the closure fixture. The archived GitHub result
 leaves 812,287,756 B to reach the 500 MB target.
+
+### Allocate function prototypes on first use
+
+`9729e200a` defers the default prototype of an ordinary constructor
+or generator until code needs its value. The function retains an own
+data property in the original key order. A direct assignment can
+replace it before allocation. Reading or constructing through the
+property creates the same per-function object with its original
+attributes and prototype links. On arm64 the state fits in the existing
+40-byte `OwnProperty` record. Each unused ordinary prototype avoids
+a 352-byte object and its constructor property backing storage.
+
+The focused C suites covered own and inherited reads, property
+replacement, reflection, constructor identity, generators, and
+compiled module templates. The new suite passed in eager and
+deferred modes with arena poisoning and in deferred mode with
+Boehm and `-gc none`. Property descriptor, property mutation,
+prototype reflection and constructor tests initially hit the 3 GiB
+guard during compilation. All four passed after separating
+compilation from execution and keeping the 3 GiB runtime guard.
+The production build and startup smoke exited zero, with
+7,684,702,208 B peak build-guard RSS.
+
+Both modes used the single-unit C `-prod` preallocated executable
+from receipt `20261128-044233-faa8d9d3`, verified at
+`9729e200a`. Its source-input and executable SHA-256 values were
+`1d925420299df6d0ff0e5da21d29186959dd6bf53c00f67f93bbeba8d5683885`
+and `6ef5570647f581a57bce2478a878987d943ce2e4041b2547977bcbe3764dbf6b`.
+The eager control set `VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES=1`.
+Trials used fresh processes, private profiles and HTTP caches,
+retained OS caches, and the same read-only compiled cache for
+each fixture. The pair order was eager/deferred, then deferred/eager.
+The physical footprint sums the sampled process tree, with each
+near-capture value taking the median 4 to 1 seconds before PNG delivery.
+
+#### Archived GitHub
+
+The sealed archive and reference PNG were the same as above.
+Each visit used a 1024×768 viewport at 2× and a 64-second capture
+delay. Every warm visit matched the full repository content and
+exact PNG, fulfilled 81 LibJS modules, and replayed the same 152
+requests. The one-library seed supplied 128 compiled records. Each
+warm visit hit all 128 and used the LibJS interpreter for the
+4,057–4,059 misses. The runtime audit showed JavaScriptCore never
+initialized. The seed's browser and controller exited zero. Its
+guard exited 125 after cleaning up a remaining compiler. All warm
+browsers, controllers and guards exited zero with PID adoption.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eager 1 | 1,307,626,496 | 1,560,121,016 | 66.05 | 1,489,076,224 | 6.96 |
+| Deferred 1 | 1,282,640,824 | 1,539,395,256 | 66.97 | 1,465,581,568 | 5.73 |
+| Deferred 2 | 1,285,491,688 | 1,544,818,336 | 66.63 | 1,467,432,960 | 7.76 |
+| Eager 2 | 1,302,940,648 | 1,556,385,464 | 66.16 | 1,485,340,672 | 6.33 |
+
+The median fell from 1,305,283,572 to **1,284,066,256 B**, a
+saving of **21,217,316 B (1.63%)**. Both deferred visits were below
+both eager visits. Separate diagnostics executed 19,162 native
+LibJS entries with eager allocation and 19,032 with deferred
+allocation. The archived result leaves 784,066,256 B to reach the
+500 MB target.
+
+#### Constructible closure fixture
+
+The loopback document retained 100,000 ordinary function closures.
+It checked captures from the first, middle and last closures
+without using their `prototype` properties. The response SHA-256 was
+`689c2ce958ab74e79e09d234398e1112e4f3ff6225562766bae232b66d289bcd`.
+A 12-second capture delay and the same viewport and scale applied
+to every visit. All captures showed `100000:42:50000:100000` and
+matched the closure reference PNG above. The peak window ran from
+launch through PNG delivery.
+
+| Trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eager 1 | 228,558,048 | 254,805,960 | 12.89 | 367,296,512 | 6.79 |
+| Deferred 1 | 186,156,256 | 211,601,304 | 12.88 | 324,059,136 | 6.56 |
+| Deferred 2 | 185,550,048 | 211,748,760 | 12.96 | 324,894,720 | 8.15 |
+| Eager 2 | 228,607,200 | 254,789,576 | 12.85 | 367,050,752 | 7.52 |
+
+The median fell from 228,582,624 to **185,853,152 B**, a
+saving of **42,729,472 B (18.69%)**. Each warm visit hit four
+native records with zero misses. Both diagnostics executed
+100,006 native entries with identical fast and slow step counts.
+The seed, warm visits and diagnostics passed browser, controller
+and guard exits with PID adoption.
