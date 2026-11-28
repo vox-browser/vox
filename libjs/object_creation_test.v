@@ -22,12 +22,13 @@ fn test_object_create_matches_struct_literal_defaults() {
 	mut copy := *created
 	// Equal but separately allocated: compare every other byte.
 	copy.properties = reference.properties
+	copy.property_shape = reference.property_shape
 	copy.class_name = reference.class_name
 	assert unsafe { vmemcmp(&copy, &reference, int(sizeof(Object))) } == 0
 	mut object := Object.create(vm.realm(), none)
 	assert object.prototype == none
-	object.properties << OwnProperty{key: PropertyName.from_str('a'), value: Value.from_i32(1)}
-	assert object.properties.len == 1 && object.properties[0].value.as_double() == 1
+	object.define_direct_property(PropertyName.from_str('a'), Value.from_i32(1), 0)
+	assert object.properties.len == 1 && object.stored_own_value(0).as_double() == 1
 }
 
 fn test_callable_metadata_is_local_to_functions() {

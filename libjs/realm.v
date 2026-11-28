@@ -15,6 +15,7 @@ pub interface RealmHostDefined {
 // 9.3 Realms, https://tc39.es/ecma262/#realm-record
 @[heap]
 pub struct Realm {
+	empty_property_shape &PropertyShape = unsafe { nil }
 pub mut:
 	global_object                  ?&Object                 // [[GlobalObject]]
 	global_environment             ?&GlobalEnvironment      // [[GlobalEnv]]
@@ -109,7 +110,7 @@ pub mut:
 }
 
 pub fn Realm.create() &Realm {
-	return &Realm{}
+	return &Realm{empty_property_shape: new_empty_property_shape()}
 }
 
 pub fn (realm &Realm) global_object_record() &Object {

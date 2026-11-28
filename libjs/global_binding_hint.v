@@ -40,7 +40,7 @@ fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value
 			if voidptr(hint.object) == voidptr(object) && hint.owner != unsafe { nil }
 				&& utf16_equals(hint.owner.utf16.as_slice(), name.as_slice())
 				&& hint.index >= 0 && hint.index < object.properties.len
-				&& object.properties[hint.index].key.equals(hint.key) {
+				&& object.own_key_at(hint.index).equals(hint.key) {
 				value := object.own_property_value(hint.index)
 				if value.is_accessor() { return none }
 				if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.global_binding_hint_hits++ } }

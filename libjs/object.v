@@ -4,8 +4,8 @@ import platform
 
 // Translated from the parts of LibJS/Runtime/Object.{h,cpp} and PropertyKey.h that
 // the VM, environments, and error records depend on. Ordinary and array exotic
-// properties plus String/Boolean/Symbol internal slots are translated; shapes, proxies,
-// and other exotic hooks remain pending.
+// properties plus String/Boolean/Symbol internal slots use the runtime
+// storage below.
 // The parser owns the name PropertyKey, so the runtime key is PropertyName.
 
 pub enum PropertyNameKind as u8 {
@@ -305,7 +305,6 @@ pub mut:
 	// Rare internal slots, shared read-only while empty; write them through mut_slots().
 	slots &ObjectSlots = empty_object_slots
 	prototype  ?&Object
-	properties []OwnProperty
 	extensible bool   = true
 	class_name string = 'Object'
 	// ObjectPrototype's immutable-prototype exotic [[SetPrototypeOf]] override.
@@ -321,6 +320,8 @@ pub mut:
 	array_buffer         ?&ArrayBufferObject
 	typed_array          ?&TypedArray
 mut:
+	properties []OwnProperty
+	property_shape &PropertyShape = unsafe { nil }
 	function_slots &ObjectFunctionSlots = empty_function_slots
 	exotic_slots &ObjectExoticSlots = empty_exotic_object_slots
 	property_lookup_hints ?&PropertyLookupHints
@@ -331,11 +332,10 @@ mut:
 }
 
 // 10.1.12 OrdinaryObjectCreate ( proto [ , additionalInternalSlotsList ] ), https://tc39.es/ecma262/#sec-ordinaryobjectcreate
-// The realm is reserved for intrinsic-backed shapes, which are not translated yet.
 // Allocate the record zeroed and set its non-zero defaults.
 pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
 	mut object := unsafe { &Object(vcalloc(int(sizeof(Object)))) }
-	object.initialize(prototype)
+	object.initialize(realm, prototype)
 	object.function_slots = empty_function_slots
 	return object
 }
@@ -345,7 +345,7 @@ pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
 pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable bool) &Object {
 	mut storage := unsafe { &CallableObjectStorage(vcalloc(int(sizeof(CallableObjectStorage)))) }
 	mut object := &storage.object
-	object.initialize(prototype)
+	object.initialize(realm, prototype)
 	object.class_name = 'Function'
 	object.function_slots = &storage.slots
 	storage.slots.native_callable = native_callable
@@ -353,14 +353,20 @@ pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable 
 }
 
 @[inline]
-fn (mut object Object) initialize(prototype ?&Object) {
+fn (mut object Object) initialize(realm &Realm, prototype ?&Object) {
 	object.value_tag = .object
 	object.prototype = prototype
 	object.extensible = true
 	object.class_name = 'Object'
 	object.slots = empty_object_slots
 	object.exotic_slots = empty_exotic_object_slots
-	object.properties = []OwnProperty{}
+	shape := realm.empty_property_shape
+	if shape != unsafe { nil } && shape.uses_current_allocation_owner() {
+		object.property_shape = shape
+		object.set_shaped_values([]Value{})
+	} else {
+		object.properties = []OwnProperty{}
+	}
 }
 
 // An object or array literal knows how many properties it defines. Growing
@@ -373,7 +379,11 @@ fn (mut object Object) reserve_properties(count u32) {
 		|| object.properties.cap >= int(count) {
 		return
 	}
-	object.properties = []OwnProperty{cap: int(count)}
+	if object.property_shape == unsafe { nil } {
+		object.properties = []OwnProperty{cap: int(count)}
+	} else {
+		object.set_shaped_values([]Value{cap: int(count)})
+	}
 }
 
 fn (object &Object) find_own_property(key PropertyName) int {
@@ -391,8 +401,8 @@ fn (object &Object) find_own_property_linear(key PropertyName) int {
 	if key.kind == .string_key && use_string_key_scans() {
 		return object.find_own_string_property(key.string_value)
 	}
-	for index, property in object.properties {
-		if property.key.equals(key) {
+	for index in 0 .. object.properties.len {
+		if object.own_key_at(index).equals(key) {
 			return index
 		}
 	}
@@ -489,7 +499,10 @@ pub fn (object &Object) is_error_object() bool {
 pub fn (object &Object) own_property_keys() []PropertyName {
 	if host := object.host_properties {
 		mut keys := host.own_property_keys()
-		for property in object.properties { if !keys.any(it.equals(property.key)) { keys << property.key } }
+		for index in 0 .. object.properties.len {
+			key := object.own_key_at(index)
+			if !keys.any(it.equals(key)) { keys << key }
+		}
 		return keys
 	}
 	if array := object.typed_array { return array.own_property_keys() }
@@ -500,16 +513,17 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 	mut index_count := string_length
 	mut string_count := if array_length { 1 } else { 0 }
 	mut symbol_count := 0
-	for property in object.properties {
-		match property.key.kind {
+	for index in 0 .. object.properties.len {
+		key := object.own_key_at(index)
+		match key.kind {
 			.number_key {
-				if u64(property.key.number) >= u64(string_length) { index_count++ }
+				if u64(key.number) >= u64(string_length) { index_count++ }
 			}
 			.string_key {
 				string_count++
 			}
 			.symbol_key {
-				if !property.key.as_symbol().is_private() { symbol_count++ }
+				if !key.as_symbol().is_private() { symbol_count++ }
 			}
 		}
 	}
@@ -524,8 +538,8 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 		keys[text] = PropertyName.from_str('length')
 		text++
 	}
-	for property in object.properties {
-		key := property.key
+	for index in 0 .. object.properties.len {
+		key := object.own_key_at(index)
 		match key.kind {
 			.number_key {
 				if u64(key.number) >= u64(string_length) {
@@ -568,7 +582,7 @@ pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDes
 		if text := object.exotic_slots.string_object { return text.character_descriptor(key) }
 		return none
 	}
-	property := object.properties[index]
+	property := object.own_property_at(index)
 	value := object.own_property_value(index)
 	if value.is_accessor() {
 		accessor := value.as_accessor()
@@ -711,10 +725,10 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 	index := object.find_own_property(key)
 	// A host descriptor may have no ordinary property cell, or override a
 	// data/accessor cell. Only the matching owned Accessor carries cache state.
-	if index<0 || !object.properties[index].value.is_accessor() {
+	if index<0 || !object.stored_own_value(index).is_accessor() {
 		return call(mut vm,getter,receiver,[]Value{})
 	}
-	accessor := object.properties[index].value.as_accessor()
+	accessor := object.stored_own_value(index).as_accessor()
 	if !same_value(getter,accessor_function_value(accessor.getter)) {
 		return call(mut vm,getter,receiver,[]Value{})
 	}
@@ -746,7 +760,7 @@ fn (object &Object) get_accessor_value(mut vm VM, key PropertyName, receiver Val
 		if cached_key := accessor.cached_value_key {
 			current_index := object.find_own_property(key)
 			if current_index >= 0 {
-				value := object.properties[current_index].value
+				value := object.stored_own_value(current_index)
 				// A getter may delete or replace itself. Only the same Accessor
 				// cell may publish the value under its private cache key.
 				if value.is_accessor() && voidptr(value.as_accessor()) == voidptr(accessor) {
@@ -799,7 +813,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 		&& object.exotic_slots.arguments_object == none {
 		index := object.find_own_property(key)
 		if index >= 0 {
-			property := object.properties[index]
+			property := object.own_property_at(index)
 			if property.value.is_accessor() {
 				setter := accessor_function_value(property.value.as_accessor().setter)
 				if setter.is_undefined() { return false }
@@ -872,11 +886,10 @@ pub fn (mut object Object) internal_delete(key PropertyName) bool {
 	if index < 0 {
 		return true
 	}
-	if !object.properties[index].configurable {
+	if !object.own_property_at(index).configurable {
 		return false
 	}
-	object.properties.delete(index)
-	object.reindex_deleted_property()
+	object.delete_own_property_at(index)
 	if mut arguments := object.exotic_slots.arguments_object {
 		if key.is_number() { arguments.parameter_map.delete(key.number) }
 	}
@@ -961,17 +974,24 @@ pub fn (mut object Object) delete_property_or_throw(mut vm VM, key PropertyName)
 
 @[inline]
 fn (object &Object) own_property_value(index int) Value {
-	if object.properties[index].lazy_function_prototype {
+	if object.has_lazy_function_prototype(index) {
 		mut holder := unsafe { &Object(object) }
 		return holder.materialize_function_prototype(index)
 	}
-	return object.properties[index].value
+	return object.stored_own_value(index)
 }
 
 @[inline]
 fn (mut object Object) set_own_property_value(index int, value Value) {
-	object.properties[index].value = value
-	object.properties[index].lazy_function_prototype = false
+	if object.property_shape != unsafe { nil } {
+		unsafe { (&Value(object.properties.data))[index] = value }
+	} else {
+		unsafe {
+			property := &OwnProperty(object.properties.data) + index
+			property.value = value
+			property.lazy_function_prototype = false
+		}
+	}
 }
 
 // Object::define_direct_property: installs a data property without validation.
@@ -986,13 +1006,7 @@ fn (mut object Object) define_absent_property(key PropertyName, value Value, att
 		object.define_direct_property(key, value, attributes)
 		return
 	}
-	push_within_capacity(mut object.properties, OwnProperty{
-		key:          key
-		value:        value
-		writable:     attributes & attribute_writable != 0
-		enumerable:   attributes & attribute_enumerable != 0
-		configurable: attributes & attribute_configurable != 0
-	})
+	object.append_own_property(own_property_record(key, value, attributes))
 }
 
 pub fn (mut object Object) define_direct_property(key PropertyName, value Value, attributes u8) {
@@ -1005,18 +1019,10 @@ pub fn (mut object Object) define_direct_property(key PropertyName, value Value,
 		assert !key.is_length_property()
 		if key.is_number() && key.number >= array.length { array.length = key.number + 1 }
 	}
-	property := OwnProperty{
-		key:          key
-		value:        value
-		writable:     attributes & attribute_writable != 0
-		enumerable:   attributes & attribute_enumerable != 0
-		configurable: attributes & attribute_configurable != 0
-	}
+	property := own_property_record(key, value, attributes)
 	if index >= 0 {
-		object.properties[index] = property
+		object.replace_own_property(index, property)
 		return
 	}
-	object.properties << property
-	object.index_appended_property()
-	object.count_appended_array_property(key)
+	object.append_own_property(property)
 }

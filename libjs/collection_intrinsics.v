@@ -212,7 +212,7 @@ fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 		return none
 	}
 	last := object.properties.len - 1
-	property := object.properties[last]
+	property := object.own_property_at(last)
 	if !property.key.is_number() || u64(property.key.number) != length - 1 || !property.configurable
 		|| property.value.is_accessor() {
 		return none

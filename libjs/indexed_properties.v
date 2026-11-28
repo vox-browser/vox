@@ -2,10 +2,8 @@ module libjs
 
 import platform
 
-// Opt-in ordinary storage, retaining the authoritative insertion-ordered
-// property vector. Owners must use the object mutation methods after opting
-// in; direct key edits/reordering of the public vector are not supported.
-// Unindexed objects retain the existing externally mutable storage behavior.
+// Opt-in index for native binding objects with large property dictionaries.
+// The insertion-ordered dictionary stays authoritative.
 @[heap]
 struct IndexedProperties {
 mut:
@@ -56,6 +54,7 @@ pub fn (mut object Object) enable_indexed_properties() bool {
 	if object.indexed_properties != none { return true }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	object.use_dictionary_properties(0)
 	mut index := &IndexedProperties{}
 	index.rebuild(object)
 	object.indexed_properties = index
@@ -64,11 +63,11 @@ pub fn (mut object Object) enable_indexed_properties() bool {
 }
 
 fn (mut index IndexedProperties) insert(object &Object, position int) {
-	key := object.properties[position].key
+	key := object.own_key_at(position)
 	mut hash := property_lookup_hash(key)
 	for {
 		if previous := index.positions.get(hash) {
-			if object.properties[previous].key.equals(key) { return }
+			if object.own_key_at(previous).equals(key) { return }
 			hash++
 			continue
 		}
@@ -102,7 +101,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 			}
 			return -1
 		}
-		if position >= 0 && position < object.properties.len && object.properties[position].key.equals(key) {
+		if position >= 0 && position < object.properties.len && object.own_key_at(position).equals(key) {
 			$if test {
 				if indexed_properties_diagnostics { indexed_property_hits++ }
 			}

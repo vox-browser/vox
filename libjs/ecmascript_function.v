@@ -92,21 +92,23 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		// is observed. A direct write may replace it without allocating.
 		value := if eager_function_prototypes { function.create_default_prototype() } else { js_undefined() }
 		object.define_absent_property(function_prototype_key, value, attribute_writable)
-		object.properties[object.properties.len - 1].lazy_function_prototype = !eager_function_prototypes
+		if !eager_function_prototypes { object.mark_lazy_function_prototype(object.properties.len - 1) }
 	}
 	return object
 }
 
 fn (mut object Object) materialize_function_prototype(index int) Value {
 	function := object.callable() or { panic('Missing callable for function prototype') }
-	if function !is ECMAScriptFunction { panic('Missing ECMAScript function for prototype') }
-	// A read in a disposable arena can publish the value on a longer-lived
-	// function. Store both the prototype and its properties outside it.
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
-	value := function.create_default_prototype()
-	object.set_own_property_value(index, value)
-	return value
+	if function is ECMAScriptFunction {
+		// A read in a disposable arena can publish the value on a longer-lived
+		// function. Store both the prototype and its properties outside it.
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		value := function.create_default_prototype()
+		object.set_own_property_value(index, value)
+		return value
+	}
+	panic('Missing ECMAScript function for prototype')
 }
 
 fn (function &ECMAScriptFunction) create_default_prototype() Value {

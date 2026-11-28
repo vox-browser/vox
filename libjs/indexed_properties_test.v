@@ -41,15 +41,17 @@ fn test_indexed_storage_keeps_key_identity_and_recovers_from_whole_vector_replac
 	for index, key in keys {
 		assert object.get(mut vm, key)!.as_double() == index
 	}
-	object.properties = object.properties.clone()
-	object.properties.reverse_in_place()
+	mut replacement := object.properties.clone()
+	replacement.reverse_in_place()
+	object.properties = replacement
 	for index, key in keys {
 		assert object.get(mut vm, key)!.as_double() == index
 	}
-	// Ordinary public storage keeps its prior same-buffer mutation behavior.
+	// Dictionary lookups still read the live key after an in-place edit.
 	mut ordinary := Object.create(vm.realm(), none)
 	ordinary.define_direct_property(keys[2], Value.from_i32(7), 7)
-	ordinary.properties[0].key = keys[3]
+	ordinary.use_dictionary_properties(0)
+	unsafe { (&OwnProperty(ordinary.properties.data))[0].key = keys[3] }
 	assert ordinary.get(mut vm, keys[2])!.is_undefined()
 	assert ordinary.get(mut vm, keys[3])!.as_double() == 7
 }
@@ -59,11 +61,7 @@ fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {
 	create_simple_execution_context(mut vm)
 	mut object := Object.create(vm.realm(), none)
 	for index in 0 .. 49 {
-		object.properties << OwnProperty{
-			key:          PropertyName.from_number(u32(index))
-			value:        Value.from_i32(i32(index))
-			configurable: true
-		}
+		object.define_direct_property(PropertyName.from_number(u32(index)), Value.from_i32(i32(index)), attribute_configurable)
 	}
 	assert object.enable_indexed_properties()
 	index := object.indexed_properties?

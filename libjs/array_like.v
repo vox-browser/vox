@@ -54,7 +54,7 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 		// Dense arrays store each element at its index. A missing, reordered,
 		// or accessor property needs the full lookup and can change later entries.
 		for index < count && index < object.properties.len {
-			property := &object.properties[index]
+			property := object.own_property_at(index)
 			if property.key.kind != .number_key || property.key.number != u32(index)
 				|| property.value.is_accessor() { break }
 			workspace.values[index] = property.value

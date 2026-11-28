@@ -79,9 +79,9 @@ fn (object &Object) legacy_named_property_keys(mut vm VM) ![]PropertyName {
 	}
 	// Legacy keys use native indices, visible names, ordinary strings, symbols.
 	for symbols in [false, true] {
-		for property in object.properties {
+		for index in 0 .. object.properties.len {
 			vm.consume_execution_budget()!
-			key := property.key
+			key := object.own_key_at(index)
 			if key.is_symbol() != symbols { continue }
 			if key.is_symbol() && key.as_symbol().is_private() { continue }
 			identity := property_name_identity(key)

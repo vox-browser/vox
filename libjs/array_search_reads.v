@@ -18,7 +18,7 @@ fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	// the live key so holes, extra properties and writes in a callback
 	// cannot change which slot is read.
 	if key.is_number() && u64(key.number) < u64(object.properties.len) {
-		property := &object.properties[int(key.number)]
+		property := object.own_property_at(int(key.number))
 		if property.key.is_number() && property.key.number == key.number {
 			if property.value.is_accessor() { return none }
 			return property.value
@@ -26,7 +26,7 @@ fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	}
 	index := object.find_own_property(key)
 	if index < 0 { return none }
-	value := object.properties[index].value
+	value := object.stored_own_value(index)
 	if value.is_accessor() { return none }
 	return value
 }

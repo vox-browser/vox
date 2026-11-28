@@ -64,7 +64,7 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 	key := PropertyName.from_number(index)
 	position := native_index_position(object, key)
 	if position < 0 { return 0 }
-	value := object.properties[position].value
+	value := object.stored_own_value(position)
 	if value.is_accessor() { return 0 }
 	unsafe { *(&Value(output)) = value }
 	if mut tier := vm.native_tier {
@@ -80,7 +80,7 @@ fn native_index_position(object &Object, key PropertyName) int {
 	$if test { if property_lookup_hints_disabled_for_test { return -1 } }
 	if hints := object.property_lookup_hints {
 		if position := hints.positions.get(property_lookup_hash(key)) {
-			if position >= 0 && position < object.properties.len && object.properties[position].key.equals(key) {
+			if position >= 0 && position < object.properties.len && object.own_key_at(position).equals(key) {
 				$if test { if property_lookup_hints_diagnostic_for_test { property_lookup_hint_hits_for_test++ } }
 				return position
 			}

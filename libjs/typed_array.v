@@ -231,12 +231,14 @@ fn (array &TypedArray) own_property_keys() []PropertyName {
 			keys << PropertyName.from_number(index)
 		}
 	}
-	for property in array.object.properties {
-		if property.key.is_string() { keys << property.key }
+	for index in 0 .. array.object.properties.len {
+		key := array.object.own_key_at(index)
+		if key.is_string() { keys << key }
 	}
-	for property in array.object.properties {
-		if property.key.is_symbol() && !property.key.as_symbol().is_private() {
-			keys << property.key
+	for index in 0 .. array.object.properties.len {
+		key := array.object.own_key_at(index)
+		if key.is_symbol() && !key.as_symbol().is_private() {
+			keys << key
 		}
 	}
 	return keys

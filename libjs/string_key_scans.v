@@ -30,9 +30,9 @@ fn (object &Object) find_own_string_property(key &Utf16String) int {
 	}
 	units := if key == unsafe { nil } { []u16{} } else { key.as_slice() }
 	for index in 0 .. object.properties.len {
-		property := &object.properties[index]
-		if property.key.kind != .string_key { continue }
-		candidate := property.key.string_value
+		name := object.own_key_at(index)
+		if name.kind != .string_key { continue }
+		candidate := name.string_value
 		if voidptr(candidate) == voidptr(key) { return index }
 		if candidate == unsafe { nil } {
 			if units.len == 0 { return index }

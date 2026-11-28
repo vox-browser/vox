@@ -115,7 +115,7 @@ fn (object &Object) has_intrinsic_promise_constructor() bool {
 		return false
 	}
 	index := object.find_own_property(function_prototype_key)
-	if index < 0 || !object.properties[index].value.is_object() { return false }
+	if index < 0 || !object.stored_own_value(index).is_object() { return false }
 	implementation := object.constructor() or { return false }
 	return implementation is NativeFunction
 		&& voidptr(implementation.construct_behaviour) == voidptr(promise_constructor_construct)

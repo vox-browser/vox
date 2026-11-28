@@ -14,7 +14,7 @@ fn test_ordinary_function_prototype_is_created_once_and_reflects_as_a_data_prope
 	function := prototype_storage_eval(mut vm, 'function F(){}; F')!.as_object()
 	index := function.find_own_property(function_prototype_key)
 	assert function.own_property_keys().map(it.str()) == ['length', 'name', 'prototype']
-	assert function.properties[index].lazy_function_prototype == !eager_function_prototypes
+	assert function.has_lazy_function_prototype(index) == !eager_function_prototypes
 
 	assert prototype_storage_eval(mut vm, '
 		var child = Object.create(F);
@@ -31,7 +31,7 @@ fn test_ordinary_function_prototype_is_created_once_and_reflects_as_a_data_prope
 			Object.getPrototypeOf(first) === Object.prototype &&
 			Object.getPrototypeOf(instance) === first && instance instanceof F;
 	')!.as_bool()
-	assert !function.properties[index].lazy_function_prototype
+	assert !function.has_lazy_function_prototype(index)
 }
 
 fn test_unused_function_prototypes_can_be_replaced_and_generator_prototypes_stay_distinct() {

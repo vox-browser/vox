@@ -8,9 +8,19 @@ The opt-in browser backend and its 2026-11-14 validation are documented in
 ## Packed values
 
 LibJS stores each `Value` in eight bytes on its 64-bit targets. Int32 values,
-primitives and biased IEEE-754 doubles fit in the word. Cell values retain
+booleans, sentinels and biased IEEE-754 doubles fit in the word. Cell values retain
 their original pointers for conservative GC. Native code uses the same frame
 layout and the disk-cache ABI changes with it.
+
+## Shared property shapes
+
+Small ordinary objects and functions share realm-local shapes keyed by ordered
+property names, descriptor attributes and accessor kind. Their per-object
+storage is an array of packed values, including independent accessor cells
+and lazy function prototypes. Descriptor changes reuse matching shapes.
+Deletion, large or uncacheable layouts, and indexed and exotic storage use
+the ordered property dictionary. The bounded shape cache uses weak references
+under Boehm GC so it does not retain unused shapes or their symbol keys.
 
 The [November 17 Old Reddit fixes](../docs/LIBJS_OLD_REDDIT.md) add Annex B block
 functions, independent `for (let)` iteration bindings, native inline handlers and

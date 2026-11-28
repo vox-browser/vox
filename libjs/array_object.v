@@ -19,6 +19,7 @@ pub mut:
 pub fn ArrayObject.create(mut vm VM, realm &Realm, length u64, prototype &Object) !&ArrayObject {
 	if length > 0xffffffff { return vm.throw_error_type(.range_error, .invalid_length, 'array') }
 	mut object := Object.create(realm, prototype)
+	object.use_dictionary_properties(0)
 	object.class_name = 'Array'
 	// The fresh array's virtual length descriptor reads these initialized slots.
 	array := &ArrayObject{
@@ -107,10 +108,11 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 		return true
 	}
 	mut object := array.object
+	mut properties := unsafe { object.properties }
 	mut highest_non_configurable := ?u32(none)
 	mut removable := false
 	for index in 0 .. object.properties.len {
-		property := unsafe { &object.properties[index] }
+		property := unsafe { &properties[index] }
 		if property.key.is_number() && property.key.number >= new_length {
 			if !property.configurable {
 				if highest := highest_non_configurable {
@@ -130,18 +132,19 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 	if removable {
 		mut write := 0
 		for read in 0 .. object.properties.len {
-			property := object.properties[read]
+			property := properties[read]
 			if property.key.is_number() && property.key.number >= boundary && property.configurable {
 				continue
 			}
-			if write != read { object.properties[write] = property }
+			if write != read { properties[write] = property }
 			write++
 		}
 		// A conservative collector also scans the unused capacity.
-		for index in write .. object.properties.len { object.properties[index] = OwnProperty{} }
+		for index in write .. object.properties.len { properties[index] = OwnProperty{} }
 		unsafe {
-			object.properties.len = write
+			properties.len = write
 		}
+		object.properties = properties
 	}
 	array.length = boundary
 	return highest_non_configurable == none

@@ -80,7 +80,7 @@ fn (object &Object) direct_array_element(index u64) ?Value {
 	_ := object.direct_array_record() or { return none }
 	position := object.array_index_position(PropertyName.from_number(u32(index)))
 	if position < 0 { return none }
-	value := object.properties[position].value
+	value := object.stored_own_value(position)
 	if value.is_accessor() { return none }
 	return value
 }
