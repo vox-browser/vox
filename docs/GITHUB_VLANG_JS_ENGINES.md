@@ -5078,3 +5078,118 @@ its rounded units. This was a process-level observation. It does not
 identify which LibJS objects or browser allocations own those pages.
 The first observer failed before sampling because macOS `ps` rejected
 its elapsed-time field. The corrected observer and guard exited zero.
+
+### Pack contiguous LibJS array elements
+
+`b8c93ca1f` stores the values of contiguous default array elements
+in an 8-byte-per-element buffer. The index and the writable, enumerable
+and configurable attributes are implicit. The Array record keeps the
+logical length, including any trailing holes. Named properties, interior
+holes and custom descriptors use the dictionary. Shrink and pop clear
+unused values. Native index reads use the same packed slots.
+
+Focused C tests passed with preallocation and arena poisoning, Boehm and
+`-gc none`. They covered dictionary conversion, length and descriptors,
+reclaiming tail slots, arena ownership and compiled index reads. All 100
+upstream AST corpus comparisons matched.
+
+The same guarded preallocation executable created 64 fresh 16,384-element
+arrays in each trial. Both dictionary controls added 33,577,984 B of
+arena allocations and both packed candidates added 8,412,160 B.
+The difference was **25,165,824 B**, exactly 24 B per element.
+All four verified that the last element was present and exited zero
+under the 3 GiB runtime guard. The fixture executable SHA-256 was
+`940a88f917788fee08fb6278d2b28003f2d65ee26c092b17fe2ea159d2bec579`.
+
+#### Matched GitHub replay with compiled LibJS
+
+The control and candidate used the same production single-unit C `-prod`
+preallocation executable, receipt `20261128-075252-a351750c`. Build and startup
+smoke exited zero. The verified source input SHA-256 was
+`6efe361b1d03f8240787f37751ee3c95f2fa1e0c42c766b616764855aa206841`.
+The executable SHA-256 was
+`1de510478a98af75094512bfc7df9bc57e320c31dcb6964df611a84737d4b935`.
+
+A separate seed compiled 768 functions with the existing clang
+capture tool and matched the archive and the document PNG. Browser and
+controller exits were zero. The guard exit was 125.
+The guard cleaned up the in-flight compiler after the browser exited.
+
+The initial 384-record pair rendered the exact pixels and served 156 and 152
+responses for the control and candidate. The control fetched four additional
+out-of-viewport README image-related responses. Its controller and guard
+exited 1. The candidate controller and guard exited zero.
+The footprints were 1,218,268,088 B and 1,212,435,384 B, with 383 and
+384 cache hits respectively. The cohort stopped after this pair because
+the resource sets differed.
+
+The rerun used the earlier 128-record cache scope. Both settings reopened
+the seed's first verified library with 128 read-only records under ABI
+`f2c1768636a8b915f8ac24c9361cc297ba06181a7044eb84e30f93f96ace86f0`.
+Generated C and library SHA-256 digests were verified against the captured
+compiler inputs and exported symbols.
+
+| Records | Generated C SHA-256 | Library SHA-256 |
+| ---: | --- | --- |
+| 128 | `1f5e40f9cbb088f7b5000658f8da63ec7780d2978679dcb99f19e03a2d274009` | `88b679a7dabbf073a3bb67990264afad292fbd9137d8aa5302164d2a623432a2` |
+
+The control selected `VOX_LIBJS_KEEP_DICTIONARY_ARRAYS=1`. Both settings
+launched fresh processes with private profiles and HTTP caches, retained
+OS caches and used the same 1024×768 archive document at 2×. Cache misses
+used the LibJS interpreter. Both arms directed new compilation attempts to
+`/usr/bin/false`, so they measured the same warm-cache policy. The median
+near-capture process-tree physical footprint spans four to one seconds
+before PNG delivery after a 64-second capture delay. The archive manifest
+and PNG SHA-256 were
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`
+and
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | One-minute load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Control 1 | 1,223,576,480 | 1,462,947,416 | 65.89 | 1,393,639,424 | 128 | 4.16 | Pass |
+| Candidate 1 | 1,214,204,832 | 1,454,968,408 | 65.80 | 1,385,742,336 | 128 | 4.17 | Pass |
+| Control 2 | 1,225,755,552 | 1,466,814,040 | 65.96 | 1,395,572,736 | 128 | 4.18 | Pass |
+| Candidate 2 | 1,220,611,000 | 1,465,241,224 | 65.91 | 1,393,623,040 | 128 | 6.77 | Pass |
+
+All four measured trials served the same 152 requests, fulfilled all
+81 modules in LibJS and passed exact content, pixels and PID adoption.
+The browser, controller and guard exited zero in each trial.
+
+The near-capture median moved from 1,224,666,016 B to **1,217,407,916 B**,
+7,258,100 B (0.59%) lower.
+Both packed trials came in below both controls. The first pair began at
+nearly identical host load. The second candidate started at higher load
+and showed a saving in the same direction.
+The candidate remains 717,407,916 B above 500 MB.
+
+#### Separate path and native execution diagnostics
+
+The control diagnostic executed 33,139 native entries with 934,779 fast
+and 214,412 slow steps, loaded one verified library and recorded 128 cache hits. It created 0 packed arrays
+and initialized 0 elements in the packed list factory.
+
+The candidate diagnostic executed 32,893 native entries with 926,003 fast
+and 210,886 slow steps, loaded one verified library and recorded 128 cache hits. It created 55,621 packed arrays
+and initialized 30,666 elements in the packed list factory.
+
+Both diagnostics loaded the same compiled library.
+Instrumented runs are outside the memory comparison.
+
+#### Signed-out live diagnostic
+
+A direct visit on the same packed build used a fresh private profile and
+HTTP cache. At 69.51 seconds it captured the 1024×768 document
+at 2×. The visit used **1,382,714,416 B** near capture. It fulfilled
+73 modules and showed 34 repository rows, 51 commit links,
+the latest commit and the README.
+
+The runtime hit 114 verified cache records and executed
+46,090 native entries. It created 65,935
+packed arrays and left JavaScriptCore uninitialized. The existing
+`CSSStyleSheet` and `indexOf` errors were present. The browser
+exited zero with PID adoption. The controller and guard exited 1
+because the diagnostic requires zero cache misses and no compiler
+error. Guard RSS peaked at 1,594,343,424 B.
+This single instrumented live visit supplies a footprint observation.
+The matched saving above applies to the archive.
