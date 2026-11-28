@@ -157,7 +157,10 @@ fn (s &StyleComputer) can_refresh_font_inputs(abstract_element dom.AbstractEleme
 		}
 	}
 	if computed.inheritance_specified_storage_ != unsafe { nil } {
-		for _, value in computed.inheritance_specified_storage_.values {
+		for property_id, value in computed.inheritance_specified_storage_.values {
+			// A bare justify-items legacy depends on the parent's justify-items
+			// alone, never on fonts.
+			if property_id == .justify_items && !retain_justify_items_refresh { continue }
 			length := computed_interpolation_length_from_dom_style_value(value) or { return diagnostic_font_guard_reject(6) }
 			if length.unit() !in [.em, .rem] { return diagnostic_font_guard_reject(7) }
 		}
@@ -209,15 +212,10 @@ fn (s &StyleComputer) refresh_font_inputs(abstract_element dom.AbstractElement) 
 	}
 	computed.cached_first_available_computed_font_ = computed.first_available_computed_font(s.font_computer())
 	computed.computed_values_line_height_ = computed.line_height()
-	if abstract_element.pseudo_element() == none && abstract_element.element().is_html_element()
-		&& abstract_element.element().local_name().to_lower() == 'html' {
-		if root := abstract_element.document().document_element() {
-			if voidptr(root) == voidptr(abstract_element.element()) {
-				mut mutable_s := unsafe { &StyleComputer(s) }
-				mutable_s.root_element_font_metrics = s.calculate_root_element_font_metrics(computed)
-				mutable_s.root_element_font_metrics_depend_on_viewport_metrics = computed.font_metrics_depend_on_viewport_metrics()
-			}
-		}
+	if abstract_element.pseudo_element() == none && abstract_element.element().is_document_element() {
+		mut mutable_s := unsafe { &StyleComputer(s) }
+		mutable_s.root_element_font_metrics = s.calculate_root_element_font_metrics(computed)
+		mutable_s.root_element_font_metrics_depend_on_viewport_metrics = computed.font_metrics_depend_on_viewport_metrics()
 	}
 	computed.root_font_size_px_ = s.root_element_font_metrics.font_size.to_double()
 	computed.root_line_height_px_ = s.root_element_font_metrics.line_height.to_double()
