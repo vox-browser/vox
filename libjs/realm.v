@@ -16,6 +16,7 @@ pub interface RealmHostDefined {
 @[heap]
 pub struct Realm {
 	empty_property_shape &PropertyShape = unsafe { nil }
+	dense_array_property_shape &PropertyShape = unsafe { nil }
 pub mut:
 	global_object                  ?&Object                 // [[GlobalObject]]
 	global_environment             ?&GlobalEnvironment      // [[GlobalEnv]]
@@ -110,7 +111,11 @@ pub mut:
 }
 
 pub fn Realm.create() &Realm {
-	return &Realm{empty_property_shape: new_empty_property_shape()}
+	shape := new_empty_property_shape()
+	return &Realm{
+		empty_property_shape: shape
+		dense_array_property_shape: &PropertyShape{cache: shape.cache, dense_array: true}
+	}
 }
 
 pub fn (realm &Realm) global_object_record() &Object {

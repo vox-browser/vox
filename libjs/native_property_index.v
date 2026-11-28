@@ -74,6 +74,7 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 }
 
 fn native_index_position(object &Object, key PropertyName) int {
+	if object.has_dense_array_properties() { return object.dense_array_property_position(key) }
 	if object.properties.len < property_lookup_minimum() { return object.find_own_property_linear(key) }
 	// Reuse an existing hint, validating its live key. A miss falls back instead
 	// of allocating a hint table in this nonthrowing native operation.

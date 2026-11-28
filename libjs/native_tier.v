@@ -42,6 +42,8 @@ pub mut:
 	function_environments_allocated u64
 	forwarded_call_slices u64
 	direct_array_search_reads u64
+	packed_arrays_created u64
+	packed_array_elements_initialized u64
 	empty_binding_environments_skipped u64
 	direct_accessor_gets u64
 	direct_accessor_sets u64

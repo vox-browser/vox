@@ -19,6 +19,7 @@ struct PropertyShape {
 	cache &PropertyShapeCache
 	metadata []PropertyMetadata
 	hash u64 = 14695981039346656037
+	dense_array bool
 }
 
 @[heap]
@@ -136,8 +137,8 @@ fn own_property_record(key PropertyName, value Value, attributes u8) OwnProperty
 	}
 }
 
-// The array header is identical in both representations. Each operation
-// selects its element type from the shape before it reads or changes storage.
+// The array header is identical in both representations. A shape selects
+// packed values, with explicit metadata or implicit dense array indices.
 @[inline]
 fn (object &Object) shaped_values() []Value {
 	return unsafe { *(&[]Value(&object.properties)) }
@@ -150,7 +151,10 @@ fn (mut object Object) set_shaped_values(values []Value) {
 
 @[inline]
 fn (object &Object) own_key_at(index int) PropertyName {
-	if object.property_shape != unsafe { nil } { return object.property_shape.metadata[index].key }
+	if object.property_shape != unsafe { nil } {
+		if object.property_shape.dense_array { return PropertyName.from_number(u32(index)) }
+		return object.property_shape.metadata[index].key
+	}
 	return object.properties[index].key
 }
 
@@ -163,8 +167,11 @@ fn (object &Object) stored_own_value(index int) Value {
 @[inline]
 fn (object &Object) own_property_at(index int) OwnProperty {
 	if object.property_shape == unsafe { nil } { return object.properties[index] }
-	metadata := object.property_shape.metadata[index]
 	value := object.shaped_values()[index]
+	if object.property_shape.dense_array {
+		return own_property_record(PropertyName.from_number(u32(index)), value, dense_array_attributes)
+	}
+	metadata := object.property_shape.metadata[index]
 	mut property := own_property_record(metadata.key, value, metadata.attributes)
 	if u64(value.bits) == lazy_function_prototype_bits {
 		property.value = js_undefined()
@@ -221,7 +228,15 @@ fn (mut object Object) use_dictionary_properties(minimum_capacity int) {
 
 fn (mut object Object) append_own_property(property OwnProperty) {
 	if object.property_shape != unsafe { nil } {
-		if object.indexed_properties == none && object.is_plain_ordinary_storage() {
+		if object.property_shape.dense_array {
+			if is_dense_array_property(property, object.properties.len)
+				&& (object.properties.len < object.properties.cap || object.property_shape.uses_current_allocation_owner()) {
+				mut values := object.shaped_values()
+				push_within_capacity(mut values, property.value)
+				object.set_shaped_values(values)
+				return
+			}
+		} else if object.indexed_properties == none && object.is_plain_ordinary_storage() {
 			if next := object.property_shape.transition(object.properties.len, property.metadata()) {
 				mut values := object.shaped_values()
 				push_within_capacity(mut values, property.value)
@@ -239,15 +254,22 @@ fn (mut object Object) append_own_property(property OwnProperty) {
 
 fn (mut object Object) replace_own_property(index int, property OwnProperty) {
 	if object.property_shape != unsafe { nil } {
-		metadata := property.metadata()
-		if property_metadata_equal(object.property_shape.metadata[index], metadata) {
-			object.set_own_property_value(index, property.value)
-			return
-		}
-		if next := object.property_shape.transition(index, metadata) {
-			object.set_own_property_value(index, property.value)
-			object.property_shape = next
-			return
+		if object.property_shape.dense_array {
+			if is_dense_array_property(property, index) {
+				object.set_own_property_value(index, property.value)
+				return
+			}
+		} else {
+			metadata := property.metadata()
+			if property_metadata_equal(object.property_shape.metadata[index], metadata) {
+				object.set_own_property_value(index, property.value)
+				return
+			}
+			if next := object.property_shape.transition(index, metadata) {
+				object.set_own_property_value(index, property.value)
+				object.property_shape = next
+				return
+			}
 		}
 		object.use_dictionary_properties(0)
 	}
@@ -255,6 +277,10 @@ fn (mut object Object) replace_own_property(index int, property OwnProperty) {
 }
 
 fn (mut object Object) delete_own_property_at(index int) {
+	if object.has_dense_array_properties() && index == object.properties.len - 1 {
+		object.truncate_dense_array_properties(index)
+		return
+	}
 	object.use_dictionary_properties(0)
 	object.properties.delete(index)
 	object.reindex_deleted_property()

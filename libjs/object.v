@@ -387,6 +387,9 @@ fn (mut object Object) reserve_properties(count u32) {
 }
 
 fn (object &Object) find_own_property(key PropertyName) int {
+	if object.has_dense_array_properties() {
+		return object.dense_array_property_position(key)
+	}
 	if use_indexed_properties() && object.indexed_properties != none { return object.find_indexed_property(key) }
 	$if test {
 		if property_lookup_hints_disabled_for_test { return object.find_own_property_linear(key) }

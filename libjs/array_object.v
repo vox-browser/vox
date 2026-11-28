@@ -1,8 +1,13 @@
 module libjs
 
+import os
+
+const keep_dictionary_arrays = os.getenv('VOX_LIBJS_KEEP_DICTIONARY_ARRAYS') != ''
+const dense_array_attributes = attribute_writable | attribute_enumerable | attribute_configurable
+
 // Runtime/Array.{h,cpp}: ArrayCreate, CreateArrayFromList and the array exotic
-// property methods. The caller supplies the prototype while Array intrinsics
-// are pending. Ordinary property storage replaces the indexed storage tiers.
+// property methods. Default contiguous indices use packed values. A separate
+// length preserves trailing holes without reserving slots for them.
 @[heap]
 pub struct ArrayObject {
 pub:
@@ -19,7 +24,14 @@ pub mut:
 pub fn ArrayObject.create(mut vm VM, realm &Realm, length u64, prototype &Object) !&ArrayObject {
 	if length > 0xffffffff { return vm.throw_error_type(.range_error, .invalid_length, 'array') }
 	mut object := Object.create(realm, prototype)
-	object.use_dictionary_properties(0)
+	if !keep_dictionary_arrays && object.property_shape != unsafe { nil } {
+		object.property_shape = realm.dense_array_property_shape
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.packed_arrays_created++ }
+		}
+	} else {
+		object.use_dictionary_properties(0)
+	}
 	object.class_name = 'Array'
 	// The fresh array's virtual length descriptor reads these initialized slots.
 	array := &ArrayObject{
@@ -35,12 +47,21 @@ pub fn ArrayObject.create_from(mut vm VM, realm &Realm, elements []Value, protot
 	if use_fresh_array_storage() && u64(elements.len) < u64(0xffffffff) {
 		array := ArrayObject.create(mut vm, realm, u64(elements.len), prototype)!
 		mut object := array.object
-		mut properties := []OwnProperty{len: elements.len}
-		for index, value in elements {
-			properties[index] = OwnProperty{key: PropertyName.from_number(u32(index)), value: value,
-				writable: true, enumerable: true, configurable: true}
+		if object.has_dense_array_properties() {
+			mut values := []Value{cap: elements.len}
+			values << elements
+			object.set_shaped_values(values)
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.packed_array_elements_initialized += u64(elements.len) }
+			}
+		} else {
+			mut properties := []OwnProperty{len: elements.len}
+			for index, value in elements {
+				properties[index] = own_property_record(PropertyName.from_number(u32(index)), value,
+					dense_array_attributes)
+			}
+			object.properties = properties
 		}
-		object.properties = properties
 		record_fresh_array_storage()
 		return array
 	}
@@ -52,6 +73,29 @@ pub fn ArrayObject.create_from(mut vm VM, realm &Realm, elements []Value, protot
 		assert defined
 	}
 	return array
+}
+
+@[inline]
+fn (object &Object) has_dense_array_properties() bool {
+	return object.property_shape != unsafe { nil } && object.property_shape.dense_array
+}
+
+@[inline]
+fn (object &Object) dense_array_property_position(key PropertyName) int {
+	return if is_array_index_key(key) && u64(key.number) < u64(object.properties.len) { int(key.number) } else { -1 }
+}
+
+@[inline]
+fn is_dense_array_property(property OwnProperty, index int) bool {
+	return is_array_index_key(property.key) && u64(property.key.number) == u64(index)
+		&& property.metadata().attributes == dense_array_attributes
+}
+
+fn (mut object Object) truncate_dense_array_properties(length int) {
+	mut values := object.shaped_values()
+	// Unused capacity must keep no references after a shrink.
+	for index in length .. values.len { values[index] = Value{} }
+	unsafe { object.properties.len = length }
 }
 
 pub fn (array &ArrayObject) length_descriptor() PropertyDescriptor {
@@ -108,6 +152,13 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 		return true
 	}
 	mut object := array.object
+	if object.has_dense_array_properties() {
+		if u64(new_length) < u64(object.properties.len) {
+			object.truncate_dense_array_properties(int(new_length))
+		}
+		array.length = new_length
+		return true
+	}
 	mut properties := unsafe { object.properties }
 	mut highest_non_configurable := ?u32(none)
 	mut removable := false
