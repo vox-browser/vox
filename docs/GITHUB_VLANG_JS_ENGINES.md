@@ -4774,3 +4774,122 @@ The control median was 1,280,969,680 B. Its diagnostic recorded 19,028
 native entries, 396,591 native fast steps and 294,383 native slow steps.
 The candidate median was 1,266,879,452 B. Its diagnostic recorded 34,279
 native entries, 2,251,978 native fast steps and 793,725 native slow steps.
+
+### Compact LibJS property record experiment
+
+`b90d98783` packs the key tag beside the descriptor flags and keeps
+the string, symbol or index payload. Clang verified that `OwnProperty`
+shrinks from 40 B to 32 B in the sealed ARM64 C. The new regression
+test checks all three key kinds and descriptor flags after the
+property vector grows and keys are deleted or reinserted.
+
+Focused lookup, array, typed-array, legacy-property, native property
+read, descriptor and deferred prototype tests passed with
+preallocation and arena poisoning. Object creation passed under
+Boehm and `-gc none`. Integrity and typed-array compilations hit the
+3 GiB guard on the first try. Separate compilation under 12 GiB and
+runtime checks under 3 GiB passed. All 100 upstream AST fixtures matched.
+
+The first 64-second control seed rendered correctly and exited before
+its first batch was installed. Its controller exited 1, and the guard
+exited 125 while cleaning up a compiler. The 110-second control seed
+compiled 256 records across two libraries and rendered the exact
+reference. The candidate compiled 1,152 records across nine libraries
+at the 110-second delay. It fulfilled 81 modules and reported a LibJS
+`[object Object]` diagnostic and changed the rendered image. Its
+browser exited zero, controller exited 1, and guard exited 125 after
+cleaning up a compiler. These cold visits are outside the memory
+comparison.
+
+`487b8b697` reverted the experiment while checking the diagnostic.
+The managed rollback reproduced the original control source digest.
+The control and candidate separately linked 83 common generated C
+bodies with their own ABI-specific keys. The relinked libraries had
+identical bytes and SHA-256
+`2d086fece8330217d4150dfb4378d6d9e30029ed3dcdd601c225237952952bae`.
+The generated C SHA-256 was
+`04b941f5371186a768be529b32f4feffcad213235c57fc12be232b66ea0c45cd`.
+The compiler captures and library exports passed validation, including
+the batches from the failed seed.
+
+#### Matched archived GitHub replay
+
+Both builds used single-unit C, literal V `-prod` and preallocation.
+The initial control seed at source digest
+`5e24b7e9a05aa4775225afe95db8863f02278bbd56da1370b0dfc03d0979ab36`
+precedes the matched pairs. The paired control used restored receipt
+`20261128-062732-de995743` with executable SHA-256
+`6b41062a37d707d3f6092151464b6f9017a9f6735ce0e9c4b50398051e4e803d`.
+The candidate used receipt `20261128-061500-a7d22b5a` with executable SHA-256
+`01a2e1521e0258e8bce7d22757cc5ced2971e3846e6ce1ee7ae51041bac5eb73`
+and sealed source digest
+`634b2971c9546664860de2af0f1bf131bf90efeaf06c06328ac203d528ada086`.
+Startup smoke and build guards exited zero. The candidate build
+began before the feature commit and sealed the exact feature sources.
+
+Two alternating fresh-process pairs used fresh profiles and HTTP
+caches, retained OS caches and matching bundled dependencies. The
+replay served the same 152 requests. The document viewport was
+1024×768 at 2× with a 64-second capture delay. Near-capture footprint
+is the process-tree median from 4 to 1 seconds before PNG delivery.
+All rows fulfilled 81 modules in LibJS, left JavaScriptCore
+uninitialized, passed the content and exact pixel audits, and passed
+the browser, controller, guard and PID checks. Warm cache contents
+stayed unchanged. Missing functions used the LibJS interpreter, and
+any compile attempts went to `/usr/bin/false`.
+The reference PNG SHA-256 was
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+The archive manifest SHA-256 was
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,280,510,952 | 1,524,944,568 | 66.52 | 1,455,996,928 | 10.65 |
+| Candidate 1 | 1,278,626,768 | 1,528,532,664 | 66.19 | 1,454,751,744 | 7.25 |
+| Control 2 | 1,272,171,472 | 1,523,535,472 | 66.42 | 1,444,823,040 | 6.08 |
+| Candidate 2 | 1,268,141,008 | 1,528,450,720 | 66.53 | 1,448,361,984 | 8.05 |
+| Control diag | 1,282,460,672 | 1,525,665,536 | 66.03 | 1,451,573,248 | 6.26 |
+| Candidate diag | 1,275,481,016 | 1,525,878,408 | 65.81 | 1,452,113,920 | 6.75 |
+
+The near-capture median fell from 1,276,341,212 B to **1,273,383,888 B**.
+The difference was **2,957,324 B (0.23%)**.
+The control diagnostic recorded 19,563 native entries,
+289,945 fast steps and 260,779 slow steps.
+The control warm visits hit all 83 functions, with 3,967 and 3,966 misses.
+The candidate diagnostic recorded 19,419 native entries,
+285,186 fast steps and 255,616 slow steps.
+The candidate warm visits hit all 83 functions, with 3,968 and 3,967 misses.
+Median peak footprint increased by 4,251,672 B.
+The settled ranges overlap and the within-build spread is larger
+than the median difference. The experiment remains reverted.
+The restored control remains 776,341,212 B above 500 MB.
+
+#### Separate cache and cold-run diagnostics
+
+The initial two-batch control seed used executable SHA-256
+`f4161e5ebd8bb5cdd7f02b8c330e8884ac6bac13e774d0c59915b9366b038296`.
+The failed candidate seed produced PNG SHA-256
+`769fdf1a4200499478d6fcbb14a0c410181466680e2dcaf3f8eb873aa9ac9abc`.
+Three separate warm diagnostics passed all content, script, pixel and
+exit checks with verified native execution.
+
+| Diagnostic | Near capture (B) | Native cache hits | Native entries |
+| --- | ---: | ---: | ---: |
+| Original control, first batch | 1,264,929,720 | 128 | 34,221 |
+| Candidate, matched functions | 1,271,466,960 | 83 | 19,419 |
+| Candidate, all nine cached batches | 1,308,576,792 | 987 | 277,186 |
+
+The 110-second cold rechecks below matched the reference PNG and
+passed the script audit and PID adoption. The candidate rechecks
+reproduced the first two and first eight C batch digests of the
+nine-batch failure. The failure's cause remains unresolved.
+
+| Cold recheck | Compiled functions | Compiler batches | Browser exit | Controller exit | Guard exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Candidate during rollback compilation | 256 | 2 | 0 | 0 | 125 |
+| Candidate after the rollback compiler finished | 1,024 | 8 | 0 | 0 | 0 |
+| Published rollback | 512 | 4 | 0 | 0 | 0 |
+
+The guard exited 125 after cleaning up a compiler still running when
+the browser closed. The managed rollback published the exact tested
+restored executable.
