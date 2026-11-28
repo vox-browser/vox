@@ -18,7 +18,7 @@ fn test_shared_array_buffer_constructor_installs_metadata_species_and_intrinsic_
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'length', 'name',
 		'Symbol(Symbol.species)']
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'SharedArrayBuffer'
 	descriptor := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(descriptor.value?.as_object()) == voidptr(prototype)
@@ -38,9 +38,9 @@ fn test_shared_array_buffer_constructor_installs_metadata_species_and_intrinsic_
 	assert species.configurable? && !species.enumerable? && species.setter?.is_undefined()
 	getter := species.getter?.as_object()
 	assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get [Symbol.species]'
-	assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert constructor.internal_get(mut vm,
-		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.number == 42
+		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.as_double() == 42
 }
 
 fn test_shared_array_buffer_constructor_coercion_order_precedes_allocation_and_prototype_lookup() {

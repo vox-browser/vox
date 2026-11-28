@@ -56,7 +56,7 @@ fn test_cached_window_microtask_callback_executes_after_revisit_without_compiler
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		runtime.evaluate('var answer=0;queueMicrotask(()=>{answer=42})')!
-		assert runtime.realm.global_object_record().get(mut vm, libjs.PropertyName.from_str('answer'))!.number == 42
+		assert runtime.realm.global_object_record().get(mut vm, libjs.PropertyName.from_str('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!; stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits >= 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
 		assert !runtime.native_context_initialized()

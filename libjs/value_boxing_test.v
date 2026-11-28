@@ -52,7 +52,7 @@ fn test_to_object_boxes_every_primitive_with_preserved_payload_and_fresh_identit
 			}
 			2 {
 				assert voidptr(a.exotic_slots.string_object?.value) == voidptr(text)
-				assert a.get(mut vm, PropertyName.from_str('length'))!.number == 5
+				assert a.get(mut vm, PropertyName.from_str('length'))!.as_double() == 5
 				assert a.get(mut vm, PropertyName.from_number(1))!.as_string().utf16.as_slice() == [u16(0xd800)]
 			}
 			3 {

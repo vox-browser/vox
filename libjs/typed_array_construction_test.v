@@ -107,7 +107,7 @@ fn test_typed_array_construction_uses_new_target_prototype_and_foreign_realm_fal
 			assert result.typed_array?.array_length.length() == 2
 			assert voidptr(result.typed_array?.viewed_buffer.object.prototype?) == voidptr(local.array_buffer_prototype_record())
 		} else {
-			assert mode == 'throw' && thrown_value(err).number == 17
+			assert mode == 'throw' && thrown_value(err).as_double() == 17
 		}
 		assert log.events == ['prototype']
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -134,7 +134,7 @@ fn test_typed_array_construction_object_branch_never_uses_to_index_and_gets_prot
 		Value.from_object(source),
 	], none)!.typed_array?
 	assert array.array_length.length() == 1
-		&& typed_array_get_element(array, CanonicalIndex.create(.index, 0)).number == 42
+		&& typed_array_get_element(array, CanonicalIndex.create(.index, 0)).as_double() == 42
 	for mode in ['success', 'prototype throws', 'prototype detaches', 'offset throws'] {
 		mut log := &TypedArrayConstructionLog{}
 		mut buffer := ArrayBufferObject.create(mut vm, realm, 8, parent)!
@@ -169,7 +169,7 @@ fn test_typed_array_construction_object_branch_never_uses_to_index_and_gets_prot
 			if mode == 'prototype detaches' {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			} else {
-				assert thrown_value(err).number == if mode == 'prototype throws' {
+				assert thrown_value(err).as_double() == if mode == 'prototype throws' {
 					17
 				} else {
 					42
@@ -246,7 +246,7 @@ fn test_typed_array_construction_collects_iterators_before_converting_and_does_n
 			assert mode == 'success'
 				&& result.typed_array?.viewed_buffer.read_bytes(0, 2) == [u8(42), 43]
 		} else {
-			assert mode != 'success' && thrown_value(err).number == if mode == 'next throws' {
+			assert mode != 'success' && thrown_value(err).as_double() == if mode == 'next throws' {
 				17
 			} else {
 				42

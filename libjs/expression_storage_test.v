@@ -15,11 +15,11 @@ fn test_retained_expression_nodes_survive_parsing_and_delayed_closure_compilatio
 	// Reuse parser/call stack frames before compiling either retained body.
 	for index in 0 .. 100 {
 		mut other := Script.parse('var noise={x:[1,2,3]};noise.x[0]+noise.x[1]*noise.x[2]', vm.realm(), 'noise-${index}.js', unsafe { nil })!
-		assert vm.run(mut other)!.number == 7
+		assert vm.run(mut other)!.as_double() == 7
 	}
-	assert call(mut vm, first, js_undefined(), [])!.number == 42
-	assert call(mut vm, second, js_undefined(), [])!.number == 2
-	assert call(mut vm, first, js_undefined(), [])!.number == 42
+	assert call(mut vm, first, js_undefined(), [])!.as_double() == 42
+	assert call(mut vm, second, js_undefined(), [])!.as_double() == 2
+	assert call(mut vm, first, js_undefined(), [])!.as_double() == 42
 }
 
 fn test_expression_snapshots_preserve_nested_member_and_assignment_owners() {

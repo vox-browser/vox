@@ -4,7 +4,7 @@ module libjs
 // arbitrary construction, then validate both the brand/bounds and minimum size.
 pub fn typed_array_create(mut vm VM, constructor &Object, arguments []Value) !&TypedArray {
 	first := if arguments.len == 1 && arguments[0].is_number() {
-		?f64(arguments[0].number)
+		?f64(arguments[0].as_double())
 	} else {
 		none
 	}

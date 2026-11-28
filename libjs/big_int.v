@@ -8,6 +8,7 @@ import platform
 // arithmetic substrate in place of LibCrypto's LibTomMath-backed integer.
 @[heap]
 pub struct BigInt {
+	value_tag ValueTag = .bigint
 pub:
 	big_integer big.Integer
 }
@@ -48,11 +49,11 @@ fn big_integer_from_double(number f64) big.Integer {
 // Runtime/BigInt.cpp::NumberToBigInt.
 pub fn number_to_bigint(mut vm VM, number Value) !&BigInt {
 	assert number.is_number()
-	if math.is_nan(number.number) || math.is_inf(number.number, 0)
-		|| math.trunc(number.number) != number.number {
+	if math.is_nan(number.as_double()) || math.is_inf(number.as_double(), 0)
+		|| math.trunc(number.as_double()) != number.as_double() {
 		return vm.throw_error_type(.range_error, .big_int_from_non_integral)
 	}
-	return BigInt.create(big_integer_from_double(number.number))
+	return BigInt.create(big_integer_from_double(number.as_double()))
 }
 
 // Runtime/Value.cpp::parse_bigint_text and StringToBigInt. Validate UTF-16
@@ -106,7 +107,7 @@ pub fn string_to_bigint(text Utf16String) ?&BigInt {
 // Runtime/Value.cpp::ToBigInt.
 pub fn (value Value) to_bigint(mut vm VM) !&BigInt {
 	primitive := value.to_primitive_with_hint(mut vm, .number)!
-	match primitive.tag {
+	match primitive.tag() {
 		.bigint {
 			return primitive.as_bigint()
 		}
@@ -122,7 +123,7 @@ pub fn (value Value) to_bigint(mut vm VM) !&BigInt {
 			}
 		}
 		else {
-			type_name := if primitive.is_number() { 'number' } else { primitive.tag.str() }
+			type_name := if primitive.is_number() { 'number' } else { primitive.tag().str() }
 			return vm.throw_error_type(.type_error, .convert, type_name, 'BigInt')
 		}
 	}

@@ -27,7 +27,7 @@ fn test_object_create_matches_struct_literal_defaults() {
 	mut object := Object.create(vm.realm(), none)
 	assert object.prototype == none
 	object.properties << OwnProperty{key: PropertyName.from_str('a'), value: Value.from_i32(1)}
-	assert object.properties.len == 1 && object.properties[0].value.number == 1
+	assert object.properties.len == 1 && object.properties[0].value.as_double() == 1
 }
 
 fn test_callable_metadata_is_local_to_functions() {
@@ -137,7 +137,7 @@ fn test_rare_internal_slots_are_allocated_per_object() {
 	assert voidptr(second.slots) == voidptr(empty_object_slots)
 	slots := first.slots
 	first.mut_slots().private_elements[0].value = Value.from_i32(2)
-	assert voidptr(first.slots) == voidptr(slots) && first.slots.private_elements[0].value.number == 2
+	assert voidptr(first.slots) == voidptr(slots) && first.slots.private_elements[0].value.as_double() == 2
 	assert_empty_slots_unchanged()
 	for source, expected in {
 		'var o={a:1},f=function(){};[typeof o,typeof f].join()':                                                       'object,function'

@@ -37,7 +37,7 @@ fn test_array_to_string_calls_observable_join_with_boxed_object_and_no_forwarded
 			if receiver.is_object() {
 				assert voidptr(object) == voidptr(receiver.as_object())
 			} else if receiver.is_number() {
-				assert (object.slots.number_object or { panic('fixture') }).value == receiver.number
+				assert (object.slots.number_object or { panic('fixture') }).value == receiver.as_double()
 			} else if receiver.is_bigint() {
 				assert voidptr((object.slots.bigint_object or { panic('fixture') }).bigint) == voidptr(receiver.as_bigint())
 			} else {
@@ -54,7 +54,7 @@ fn test_array_to_string_calls_observable_join_with_boxed_object_and_no_forwarded
 			panic('callable join does not request fallback')
 		}
 		result := array_string_call(mut vm, receiver, prototypes, fallback)!
-		assert result.number == 77 && log.events == ['get', 'call']
+		assert result.as_double() == 77 && log.events == ['get', 'call']
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
 }
@@ -94,7 +94,7 @@ fn test_array_to_string_noncallable_join_uses_current_realm_retained_intrinsic_a
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	for nullish in [js_null(), js_undefined()] {
 		if _ := array_string_call(mut vm, nullish, PrimitiveObjectPrototypes{}, fallback) {

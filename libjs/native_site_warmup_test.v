@@ -45,15 +45,15 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	vm.diagnose_native_code(true)!
 	mut script := Script.parse(classic, vm.realm(), address, unsafe { nil })!
 	script.starting_line = 4
-	assert vm.run_with_limits(mut script, ExecutionLimits{})!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == 42
 	assert vm.native_code_cache_stats().cache_hits == 2
-	assert vm.global_object().get(mut vm, PropertyName.from_str('staticRuns'))!.number == 0
+	assert vm.global_object().get(mut vm, PropertyName.from_str('staticRuns'))!.as_double() == 0
 	for i in [127, 254, 255] {
 		body := vm.global_object().get(mut vm, PropertyName.from_str('staged${i}'))!
-		assert call(mut vm, body, js_undefined(), [])!.number == i
+		assert call(mut vm, body, js_undefined(), [])!.as_double() == i
 	}
 	late_class := vm.global_object().get(mut vm, PropertyName.from_str('lateClass'))!
-	assert call(mut vm, late_class, js_undefined(), [])!.number == 41
+	assert call(mut vm, late_class, js_undefined(), [])!.as_double() == 41
 	stats := vm.flush_native_code_cache()!
 	assert stats.cache_hits == 9 && stats.cache_misses == 0 && stats.compiler_invocations == 0
 	assert vm.diagnose_native_code(false)!.entries == 9
@@ -99,7 +99,7 @@ fn test_untranslatable_script_leaves_site_cold() {
 	create_simple_execution_context(mut vm)
 	vm.enable_native_code_cache(directory, '/usr/bin/false')!
 	mut script := Script.parse(supported, vm.realm(), address, unsafe { nil })!
-	assert vm.run_with_limits(mut script, ExecutionLimits{})!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == 42
 	stats := vm.flush_native_code_cache()!
 	assert stats.cache_hits == 2 && stats.cache_misses == 0 && stats.compiler_invocations == 0
 	vm.close_native_code()!

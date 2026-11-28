@@ -107,7 +107,7 @@ fn test_typed_array_slice_species_aliases_follow_forward_byte_copy_and_numeric_k
 	result := typed_slice_call(mut vm, source, []Value{}, parent)!
 	assert voidptr(result) == voidptr(destination)
 	for index, expected in [65535, 1, 65408] {
-		assert typed_array_get_element(result, CanonicalIndex.create(.index, u32(index))).number == expected
+		assert typed_array_get_element(result, CanonicalIndex.create(.index, u32(index))).as_double() == expected
 	}
 }
 

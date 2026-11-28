@@ -72,9 +72,9 @@ fn test_generator_snapshot_keeps_private_records_across_yield() {
 		mut roots := HeapRoots{}
 		context.visit_roots(mut roots)
 		for value in context.values {
-			if value.tag in [.binding_reference, .iterator_record, .super_reference] {
-				assert roots.contains(value.cell) && !value.is_object()
-				if value.tag !in seen { seen << value.tag }
+			if value.tag() in [.binding_reference, .iterator_record, .super_reference] {
+				assert roots.contains(value.cell()) && !value.is_object()
+				if value.tag() !in seen { seen << value.tag() }
 			}
 		}
 	}
@@ -99,7 +99,7 @@ fn test_generator_suspension_and_resumption_share_the_callers_instruction_budget
 	mut script := Script.parse('for(var n of endless){}', vm.realm(), 'generator-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert generator_eval(mut vm, '6*7')!.number == 42
+		assert generator_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Generator resumes must share the active instruction budget'

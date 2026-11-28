@@ -38,7 +38,7 @@ fn test_instanceof_custom_handlers_keep_target_receiver_and_boolean_conversion()
 		Value.from_object(target)] {
 		method := NativeFunction.create(mut vm, vm.realm(), none, fn [target, result] (mut vm VM) !Value {
 			assert vm.this_value().as_object() == target
-			assert vm.argument_count() == 1 && vm.argument(0).number == 7
+			assert vm.argument_count() == 1 && vm.argument(0).as_double() == 7
 			return result
 		}, 1, PropertyName.from_str('handler'), none)
 		target.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_has_instance()),
@@ -67,7 +67,7 @@ fn test_instanceof_accessor_errors_propagate_and_bound_targets_use_their_own_han
 	if _ := ordinary_has_instance(mut vm, Value.from_i32(7), Value.from_object(bound.object)) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	method := NativeFunction.create(mut vm, vm.realm(), none, fn (mut vm VM) !Value {

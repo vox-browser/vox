@@ -84,7 +84,7 @@ fn test_typed_array_join_captures_length_before_separator_conversion_but_reads_l
 		} else {
 			assert mode in ['throw', 'initially detached']
 			if mode == 'throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_message()?.str().contains('bounds')
 			}

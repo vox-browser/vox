@@ -26,9 +26,9 @@ fn test_numeric_and_string_property_names_share_one_live_property() {
 	assert object.create_data_property(mut vm, PropertyName.from_number(3), Value.from_i32(41)) or {
 		panic(err)
 	}
-	assert object.get(mut vm, PropertyName.from_str('3'))!.number == 41
+	assert object.get(mut vm, PropertyName.from_str('3'))!.as_double() == 41
 	object.set(mut vm, PropertyName.from_str('3'), Value.from_i32(42), .yes)!
-	assert object.get(mut vm, PropertyName.from_number(3))!.number == 42
+	assert object.get(mut vm, PropertyName.from_number(3))!.as_double() == 42
 	assert object.own_property_keys().len == 1
 	assert object.internal_delete(PropertyName.from_str('3'))
 	assert !object.has_own_property(PropertyName.from_number(3))
@@ -69,9 +69,9 @@ fn test_environment_reference_names_remain_strings_when_they_resemble_indices() 
 	environment.initialize_binding(mut vm, name, Value.from_i32(42), .normal)!
 	reference := Reference.for_environment(Environment(environment), name, false, none)
 	assert reference.name.is_string()
-	assert reference.get_value(mut vm)!.number == 42
+	assert reference.get_value(mut vm)!.as_double() == 42
 	reference.put_value(mut vm, Value.from_i32(43))!
-	assert reference.get_value(mut vm)!.number == 43
+	assert reference.get_value(mut vm)!.as_double() == 43
 }
 
 fn test_compact_property_keys_retain_owned_or_immutable_string_headers_and_empty_identity() {
@@ -100,7 +100,7 @@ fn test_compact_property_keys_retain_owned_or_immutable_string_headers_and_empty
 	mut object := Object.create(vm.realm(), none)
 	object.define_direct_property(borrowed, Value.from_i32(42), 7)
 	for index in 0 .. 2000 { vm.create_fly_string(utf16_string('evict${index}')) }
-	assert object.get(mut vm, PropertyName.from_str('immutable'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('immutable'))!.as_double() == 42
 	first := vm.binding_property_key(utf16_string('binding'))
 	second := vm.binding_property_key(utf16_string('binding'))
 	assert voidptr(first.string_value) == voidptr(second.string_value)
@@ -119,6 +119,6 @@ fn test_compact_property_key_keeps_string_storage_alive_across_collection() {
 	create_simple_execution_context(mut vm)
 	object := compact_key_gc_object(mut vm)
 	for _ in 0 .. 5 { gc_collect() }
-	assert object.get(mut vm, PropertyName.from_str('key retained only by its object'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('key retained only by its object'))!.as_double() == 42
 	assert object.own_property_keys()[0].str() == 'key retained only by its object'
 }

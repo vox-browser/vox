@@ -25,7 +25,7 @@ fn test_typed_array_of_conversion_errors_preserve_prior_writes_and_restore_outer
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.events == ['construct', 'convert']
 	assert (log.created or { panic('fixture') }).viewed_buffer.read_bytes(0, 3) == [
@@ -75,10 +75,10 @@ fn test_typed_array_from_collects_iterable_before_construction_mapping_and_conve
 		source := typed_static_iterable(mut vm, mut log, mode, parent)
 		callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mode, mut log] (mut vm VM) !Value {
 			index := vm.argument(1).as_i32()
-			assert log.index == 4 && vm.argument_count() == 2 && vm.this_value().number == 10
+			assert log.index == 4 && vm.argument_count() == 2 && vm.this_value().as_double() == 10
 			log.events << 'map${index}'
 			if mode == 'map throws' && index == 1 { return throw_completion(Value.from_i32(88)) }
-			return Value.from_f64(vm.argument(0).number + 10)
+			return Value.from_f64(vm.argument(0).as_double() + 10)
 		}, 2, PropertyName.from_str('map'), none)
 		if value := typed_static_method_call(mut vm, abstract, 'from',
 			Value.from_object(constructor), [Value.from_object(source),
@@ -88,7 +88,7 @@ fn test_typed_array_from_collects_iterable_before_construction_mapping_and_conve
 			result := value.as_object().typed_array?
 			assert result.viewed_buffer.read_bytes(0, 3) == [u8(11), 12, 13]
 		} else {
-			assert thrown_value(err).number == if mode == 'next throws' {
+			assert thrown_value(err).as_double() == if mode == 'next throws' {
 				77
 			} else {
 				88
@@ -185,7 +185,7 @@ fn test_typed_array_from_of_validate_constructor_mapping_and_result_before_eleme
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	assert log.events.len == 0
 	for nullish in [js_null(), js_undefined()] {
@@ -280,7 +280,7 @@ fn test_typed_array_abstract_constructor_metadata_species_and_call_construct_cle
 		property := abstract.object.internal_get_own_property(PropertyName.from_str(name))?
 		assert property.writable? && property.configurable? && !property.enumerable?
 		method := property.value?.as_object()
-		assert method.get_without_side_effects(PropertyName.from_str('length')).number == length
+		assert method.get_without_side_effects(PropertyName.from_str('length')).as_double() == length
 		assert method.get_without_side_effects(PropertyName.from_str('name')).as_string().str() == name
 		assert !Value.from_object(method).is_constructor()
 	}
@@ -368,18 +368,18 @@ fn test_typed_array_from_array_like_gets_captured_length_then_interleaves_mappin
 	for index in 0 .. 3 {
 		source.define_native_accessor(mut vm, vm.realm(), PropertyName.from_number(u32(index)), fn [index, mut log] (mut vm VM) !Value {
 			log.events << 'get${index}'
-			if index == 1 { assert typed_array_get_element(log.created or { panic('fixture') }, CanonicalIndex.create(.index, 0)).number == 11
+			if index == 1 { assert typed_array_get_element(log.created or { panic('fixture') }, CanonicalIndex.create(.index, 0)).as_double() == 11
 			 }
 			return Value.from_i32(index + 1)
 		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
 	}
 	callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [source, mut log] (mut vm VM) !Value {
-		assert vm.this_value().number == 10 && vm.argument_count() == 2
+		assert vm.this_value().as_double() == 10 && vm.argument_count() == 2
 		index := vm.argument(1).as_i32()
 		log.events << 'map${index}'
 		mut object := source
 		object.define_direct_property(PropertyName.from_str('length'), Value.from_i32(0), 7)
-		return Value.from_f64(vm.argument(0).number + vm.this_value().number)
+		return Value.from_f64(vm.argument(0).as_double() + vm.this_value().as_double())
 	}, 2, PropertyName.from_str('map'), none)
 	result := typed_static_method_call(mut vm, abstract, 'from', Value.from_object(constructor), [
 		Value.from_object(source),

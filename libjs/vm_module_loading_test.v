@@ -352,7 +352,7 @@ fn test_source_text_modules_execute_local_exports_and_import_meta_is_memoized() 
 	assert load_capability.promise.state == .fulfilled
 	module_record.link(mut vm)!
 	assert module_record.evaluate(mut vm)!.promise.state == .fulfilled
-	assert source_module.local_export_value(mut vm, 'value')!.number == 1
+	assert source_module.local_export_value(mut vm, 'value')!.as_double() == 1
 	SourceTextModule.parse('export let ;', realm, 'bad.js', unsafe { nil }) or {
 		assert err is ModuleParseError
 	}

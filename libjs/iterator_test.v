@@ -60,7 +60,7 @@ fn test_iterator_acquisition_caches_next_without_callability_validation() {
 	}
 	assert log.events == ['get iterator', 'iterator', 'get next', 'next', 'next', 'next']
 	mut invalid := get_iterator_direct(mut vm, iterator)!
-	assert !invalid.done && invalid.next_method.number == 17
+	assert !invalid.done && invalid.next_method.as_double() == 17
 	if _ := iterator_next(mut vm, mut invalid, none) { assert false } else {
 		assert thrown_value(err).as_object().error_kind()? == .type_error
 	}
@@ -104,11 +104,11 @@ fn test_iterator_step_defers_value_errors_and_marks_abrupt_exhaustion() {
 		if mode == 'value throws' {
 			step := iterator_step(mut vm, mut record)!
 			assert !record.done && !step.done
-			assert step.result.done.number == 0
+			assert step.result.done.as_double() == 0
 			assert !step.result.value.is_error() && step.result.value.value.is_undefined()
 			assert log.events == ['next', 'done']
 			if _ := iterator_step_value(mut vm, mut record) { assert false } else {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			}
 			assert log.events == ['next', 'done', 'next', 'done', 'value']
 		} else if mode == 'exhausted' {
@@ -119,7 +119,7 @@ fn test_iterator_step_defers_value_errors_and_marks_abrupt_exhaustion() {
 			if _ := iterator_step(mut vm, mut record) { assert false } else {
 				failure := thrown_value(err)
 				if mode == 'next primitive' { assert failure.as_object().error_kind()? == .type_error }
-				else { assert failure.number == if mode == 'next throws' { 9 } else { 17 } }
+				else { assert failure.as_double() == if mode == 'next throws' { 9 } else { 17 } }
 			}
 			assert log.events == if mode == 'done throws' { ['next', 'done'] } else { ['next'] }
 		}
@@ -145,8 +145,8 @@ fn test_iterator_collection_distinguishes_yielded_undefined_from_done_and_result
 	other := create_iterator_result_object(vm.realm(), Value.from_i32(42), false, prototype)
 	result.set(mut vm, PropertyName.from_str('value'), Value.from_i32(9), .yes)!
 	result.set(mut vm, PropertyName.from_str('done'), Value.from_bool(true), .yes)!
-	assert iterator_value(mut vm, result)!.number == 9 && iterator_complete(mut vm, result)!
-	assert iterator_value(mut vm, other)!.number == 42 && !iterator_complete(mut vm, other)!
+	assert iterator_value(mut vm, result)!.as_double() == 9 && iterator_complete(mut vm, result)!
+	assert iterator_value(mut vm, other)!.as_double() == 42 && !iterator_complete(mut vm, other)!
 	mut log := &IteratorTestState{}
 	mut record := iterator_test_record(mut vm, fn [mut log, prototype] (mut vm VM) !Value {
 		index := log.index
@@ -194,7 +194,7 @@ fn test_iterator_close_observes_return_before_preserving_original_throw_priority
 			} else {
 				assert result.is_error()
 				if mode in ['get throws', 'call throws'] {
-					assert result.value.number == if mode == 'get throws' { 17 } else { 42 }
+					assert result.value.as_double() == if mode == 'get throws' { 17 } else { 42 }
 				} else { assert result.value.as_object().error_kind()? == .type_error }
 			}
 			assert log.events == if mode == 'missing' { []string{} }
@@ -221,7 +221,7 @@ fn test_iterator_close_all_visits_reverse_order_and_keeps_first_reverse_failure(
 		records << record
 	}
 	result := iterator_close_all(mut vm, records, normal_completion(Value.from_i32(42)))
-	assert result.is_error() && result.value.number == 2
+	assert result.is_error() && result.value.as_double() == 2
 	assert log.events == ['2', '1', '0']
 	assert records.all(!it.done)
 	assert iterator_close_all(mut vm, []&IteratorRecord{}, normal_completion(js_undefined())).value.is_undefined()

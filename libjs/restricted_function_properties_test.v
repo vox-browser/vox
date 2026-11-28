@@ -11,7 +11,7 @@ fn test_throw_type_error_function_is_nonextensible_with_fixed_empty_metadata() {
 		descriptor := thrower.internal_get_own_property(PropertyName.from_str(name))?
 		assert !descriptor.writable? && !descriptor.enumerable? && !descriptor.configurable?
 	}
-	assert thrower.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert thrower.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert thrower.get(mut vm, PropertyName.from_str('name'))!.as_string().is_empty()
 	if _ := call(mut vm, Value.from_object(thrower), js_null(), [
 		Value.from_i32(42)])

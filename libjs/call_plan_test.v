@@ -26,7 +26,7 @@ fn test_call_plan_preserves_parameters_and_var_bindings() {
 		} {
 			actual := call_plan_eval(source)!
 			assert actual.is_number(), source
-			assert actual.number == expected, '${enabled}: ${source}: ${actual.number}'
+			assert actual.as_double() == expected, '${enabled}: ${source}: ${actual.as_double()}'
 		}
 	}
 	set_register_call_metadata_for_testing(true)
@@ -39,7 +39,7 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function mk(n){return function(a){var b=1,c=2,d=3,e=4,g=5,h=6,i=7,j=8;return a+n+b+c+d+e+g+h+i+j}}var p=mk(1),q=mk(2);p(1)+q(2)',
 		vm.realm(), 'call-plan-shared.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 78
+	assert vm.run(mut script)!.as_double() == 78
 	global := script.realm.global_object or { panic('Missing global') }
 	mut functions := []&ECMAScriptFunction{}
 	for name in ['p', 'q'] {

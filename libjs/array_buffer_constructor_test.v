@@ -16,7 +16,7 @@ fn test_array_buffer_constructor_installs_intrinsics_and_standard_descriptors() 
 	assert Value.from_object(constructor).is_constructor()
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'isView', 'length', 'name',
 		'Symbol(Symbol.species)']
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'ArrayBuffer'
 	descriptor := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(descriptor.value?.as_object()) == voidptr(prototype)
@@ -31,10 +31,10 @@ fn test_array_buffer_constructor_installs_intrinsics_and_standard_descriptors() 
 		constructor.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_species()))?
 	assert species.configurable? && !species.enumerable? && species.setter?.is_undefined()
 	assert constructor.internal_get(mut vm,
-		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.number == 42
+		PropertyName.from_symbol(vm.well_known_symbol_species()), Value.from_i32(42))!.as_double() == 42
 	getter := species.getter?.as_object()
 	assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get [Symbol.species]'
-	assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 }
 
 fn test_array_buffer_construction_converts_length_before_options_and_prototype() {

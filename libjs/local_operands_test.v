@@ -64,7 +64,7 @@ fn test_local_operands_preserve_left_to_right_reads() {
 		} {
 			actual := local_operand_eval(source)!
 			assert actual.is_number(), source
-			assert actual.number == expected, '${source}: ${actual.number}'
+			assert actual.as_double() == expected, '${source}: ${actual.as_double()}'
 		}
 		assert local_operand_string('function f(){var i="5";var j=i++;return typeof j+j+i}f()')! == 'number56'
 		assert local_operand_string('function f(){var i=1,g=function(a,b,c){return ""+a+b+c};return g(i,i+=1,i)}f()')! == '122'
@@ -74,8 +74,8 @@ fn test_local_operands_preserve_left_to_right_reads() {
 }
 
 fn test_local_operands_keep_script_completion_and_drop_function_completion() {
-	assert local_operand_eval('var x=3; x+1;')!.number == 4
-	assert local_operand_eval('1; if (true) { 2; }')!.number == 2
+	assert local_operand_eval('var x=3; x+1;')!.as_double() == 4
+	assert local_operand_eval('1; if (true) { 2; }')!.as_double() == 2
 	assert local_operand_eval('function f(){1;2;} f()')!.is_undefined()
 	assert local_operand_eval('function f(){try{1}finally{2}} f()')!.is_undefined()
 }

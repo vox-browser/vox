@@ -157,7 +157,7 @@ fn create_base_class(mut vm VM, executable &Executable, index u32, body Value, n
 	function := &BaseClassFunction{ object: object, realm_: vm.realm(), body: body, name: name.as_string().utf16, derived: derived }
 	object.set_callable(FunctionObject(function))
 	object.mut_function_slots().constructor = ConstructorFunction(function)
-	length := if body.is_function() { body.as_object().get(mut vm, PropertyName.from_str('length'))!.number } else { 0.0 }
+	length := if body.is_function() { body.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() } else { 0.0 }
 	object.set_function_length(length)
 	object.set_function_name(mut vm, PropertyName.from_utf16(function.name), none)
 	span := executable.class_source_spans[index]

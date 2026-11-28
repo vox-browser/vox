@@ -106,7 +106,7 @@ fn test_typed_array_native_cells_backing_owner_and_iterator_survive_arena_reset(
 	mut actual := unsafe { &TypedArray(array) }
 	typed_array_set_element(mut vm, mut actual, CanonicalIndex.create(.index, 0), Value.from_i32(7))!
 	mut actual_iterator := unsafe { &ArrayIterator(iterator) }
-	assert actual_iterator.next(mut vm, realm.array_prototype_record())!.value.number == 7
+	assert actual_iterator.next(mut vm, realm.array_prototype_record())!.value.as_double() == 7
 }
 
 fn test_typed_array_native_loops_and_dense_own_keys_obey_instruction_limits() {
@@ -118,7 +118,7 @@ fn test_typed_array_native_loops_and_dense_own_keys_obey_instruction_limits() {
 	}
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	mut script := Script.parse('new Uint8Array(1000).indexOf(0)', vm.realm(), 'typed-array-budget-early-return.js', unsafe { nil })!
-	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 200})!.number == 0
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 200})!.as_double() == 0
 }
 
 fn test_cached_typed_array_constructors_views_and_callbacks_revisit_without_compiler() {

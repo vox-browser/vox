@@ -48,7 +48,7 @@ fn test_string_iterator_prototype_has_native_metadata_tag_and_unforgeable_brand(
 	assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 	method := descriptor.value?
 	assert method.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'next'
-	assert method.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert method.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	tag := prototype.object.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()))?
 	assert !tag.writable? && !tag.enumerable? && tag.configurable?
 	assert tag.value?.as_string().str() == 'String Iterator'
@@ -86,7 +86,7 @@ fn test_string_iterator_records_collect_through_cached_next_and_respect_replacem
 	assert record.done && iterator.done
 	mut changed := get_iterator_direct(mut vm, iterator.object)!
 	if _ := iterator_step_value(mut vm, mut changed) { assert false } else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert changed.done
 	// No builtin fast path may bypass a user-supplied return method.
@@ -95,5 +95,5 @@ fn test_string_iterator_records_collect_through_cached_next_and_respect_replacem
 		0, PropertyName.from_str('return'), none)
 	object.define_direct_property(PropertyName.from_str('return'), Value.from_object(return_method.object), 7)
 	closed := iterator_close(mut vm, record, normal_completion(js_undefined()))
-	assert closed.is_error() && closed.value.number == 42
+	assert closed.is_error() && closed.value.as_double() == 42
 }

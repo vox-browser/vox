@@ -54,7 +54,7 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 	left := unsafe { (&Value(values))[plan[1]] }
 	right := unsafe { (&Value(values))[plan[2]] }
 	if !right.is_number() || !left.is_object() { return 0 }
-	number := right.number
+	number := right.as_double()
 	if !(number >= 0 && number < f64(0xffffffff)) { return 0 }
 	index := u32(number)
 	if f64(index) != number { return 0 }

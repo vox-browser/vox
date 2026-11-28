@@ -70,7 +70,7 @@ pub fn (mut array ArrayObject) set_length(mut vm VM, descriptor PropertyDescript
 	if value := descriptor.value {
 		mut number_length := f64(0)
 		if value.is_number() {
-			number_length = value.number
+			number_length = value.as_double()
 			// Guard the cast, including NaN, before checking for a fraction.
 			if !(number_length >= 0 && number_length <= f64(0xffffffff)) {
 				return vm.throw_error_type(.range_error, .invalid_length, 'array')
@@ -78,7 +78,7 @@ pub fn (mut array ArrayObject) set_length(mut vm VM, descriptor PropertyDescript
 			new_length = u32(number_length)
 		} else {
 			new_length = value.to_u32(mut vm)!
-			number_length = value.to_number(mut vm)!.number
+			number_length = value.to_number(mut vm)!.as_double()
 		}
 		if f64(new_length) != number_length {
 			return vm.throw_error_type(.range_error, .invalid_length, 'array')

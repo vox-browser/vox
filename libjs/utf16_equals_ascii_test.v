@@ -24,7 +24,7 @@ fn test_escaped_ascii_identifiers_still_mark_the_implicit_arguments_object() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function f(a){return \\u0061rguments[0]};f(42)', vm.realm(), 'ascii-identifiers.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 }
 
 fn test_escaped_eval_spelling_marks_the_implicit_arguments_object() {

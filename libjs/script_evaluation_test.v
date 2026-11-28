@@ -93,7 +93,7 @@ fn test_global_bindings_persist_between_scripts_and_instantiation_checks_are_ato
 		assert !vm.realm().global_environment_record().has_lexical_declaration(utf16_string('fresh'))
 		assert !vm.get_global_object().has_own_property(PropertyName.from_utf16(utf16_string('fresh')))
 	}
-	assert run_test_source(mut vm, 'var count; count;')!.number == 2
+	assert run_test_source(mut vm, 'var count; count;')!.as_double() == 2
 	assert vm.interpreter_stack().depth() == 0
 }
 
@@ -124,10 +124,10 @@ fn test_runtime_errors_preserve_tdz_const_strictness_tracebacks_and_stack_cleanu
 	if _ := run_test_source(mut vm, '{let x=1; throw 42;}') {
 		assert false
 	} else {
-		assert thrown_value(err).number == 42
+		assert thrown_value(err).as_double() == 42
 	}
 	assert run_test_source(mut vm, 'typeof x;')!.as_string().str() == 'undefined'
-	assert run_test_source(mut vm, 'sloppy=42; sloppy;')!.number == 42
+	assert run_test_source(mut vm, 'sloppy=42; sloppy;')!.as_double() == 42
 }
 
 fn test_strict_with_is_rejected_before_any_execution_or_declarations() {
@@ -149,7 +149,7 @@ fn test_array_spread_errors_happen_at_runtime_after_prior_declarations() {
 	create_simple_execution_context(mut vm)
 	if _ := run_test_source(mut vm, 'var changed=1; [...missing];') { assert false }
 	else { assert is_throw_completion(err) && thrown_value(err).as_object().error_kind()? == .reference_error }
-	assert vm.get_global_object().get(mut vm, PropertyName.from_str('changed'))!.number == 1
+	assert vm.get_global_object().get(mut vm, PropertyName.from_str('changed'))!.as_double() == 1
 	assert vm.execution_generation() > 0 && vm.interpreter_stack().depth() == 0
 }
 
@@ -163,7 +163,7 @@ fn test_compilation_caches_executable_and_preserves_utf16_and_source_locations()
 	assert voidptr(first) == voidptr(second)
 	assert first.source_code?.code == utf16_string(script.parsed.source_text)
 	assert first.source_range_at(first.bytecode_length - 2)?.start.line == 2
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	mut joined := Script.parse('"\\ud800" + "\\udc00";', vm.realm(), 'utf16.js', unsafe { nil })!
 	assert vm.run(mut joined)!.as_string().utf16.as_slice() == [u16(0xd800), 0xdc00]
 }

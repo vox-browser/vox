@@ -7,13 +7,13 @@ import math
 fn global_is_finite(mut vm VM) !Value {
 	// 19.2.2 isFinite ( number ).
 	number := vm.argument(0).to_number(mut vm)!
-	return Value.from_bool(!math.is_nan(number.number) && !math.is_inf(number.number, 0))
+	return Value.from_bool(!math.is_nan(number.as_double()) && !math.is_inf(number.as_double(), 0))
 }
 
 fn global_is_nan(mut vm VM) !Value {
 	// 19.2.3 isNaN ( number ).
 	number := vm.argument(0).to_number(mut vm)!
-	return Value.from_bool(math.is_nan(number.number))
+	return Value.from_bool(math.is_nan(number.as_double()))
 }
 
 // AK::parse_first_number<double>'s decimal prefix path delegates to fast_float
@@ -58,7 +58,7 @@ fn global_parse_float(mut vm VM) !Value {
 	// 19.2.4 parseFloat ( string ).
 	argument := vm.argument(0)
 	if argument.is_number() {
-		if argument.number == 0 && math.signbit(argument.number) { return Value.from_i32(0) }
+		if argument.as_double() == 0 && math.signbit(argument.as_double()) { return Value.from_i32(0) }
 		return argument
 	}
 	input := argument.to_primitive_string(mut vm)!

@@ -131,7 +131,7 @@ fn test_string_split_converts_receiver_limit_separator_before_zero_limit_return(
 		if result := string_split_call(mut vm, values[0], [values[2], values[1]], prototype) {
 			assert failing == -1 && result.as_object().array_object?.length == 0
 		} else {
-			assert failing >= 0 && thrown_value(err).number == 77
+			assert failing >= 0 && thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['receiver:string', 'limit:number', 'separator:string'][..if failing < 0 {
 			3

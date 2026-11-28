@@ -69,7 +69,7 @@ pub fn (mut roots HeapRoots) add(cell voidptr) {
 
 pub fn (mut roots HeapRoots) add_value(value Value) {
 	if value.is_cell() {
-		roots.add(value.cell)
+		roots.add(value.cell())
 	}
 }
 

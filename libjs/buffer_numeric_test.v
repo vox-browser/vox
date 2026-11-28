@@ -34,7 +34,7 @@ fn test_buffer_numeric_integer_layouts_endianness_and_bigint_modulo_are_exact() 
 					'18446744073709551615'
 				}
 			} else {
-				assert value.number == numbers[index]
+				assert value.as_double() == numbers[index]
 			}
 		}
 	}
@@ -103,12 +103,12 @@ fn test_buffer_element_reads_writes_and_modify_callbacks_use_the_requested_subra
 		vm.realm().array_buffer_prototype_record())
 	buffer.set_value(mut vm, 1, .uint32, Value.from_f64(0x12345678), false, .unordered, false)
 	assert storage.bytes == [u8(9), 0x12, 0x34, 0x56, 0x78, 9]
-	assert alias.get_value(mut vm, 1, .uint32, false, .seq_cst, true).number == 0x78563412
+	assert alias.get_value(mut vm, 1, .uint32, false, .seq_cst, true).as_double() == 0x78563412
 	old := buffer.get_modify_set_value(mut vm, 1, .uint16, Value.from_i32(255), fn (read []u8, argument []u8) []u8 {
 		assert read == [u8(0x12), 0x34] && argument == [u8(0), 255]
 		return [read[0] ^ argument[0], read[1] ^ argument[1]]
 	}, false)
-	assert old.number == 0x1234 && storage.bytes == [u8(9), 0x12, 0xcb, 0x56, 0x78, 9]
+	assert old.as_double() == 0x1234 && storage.bytes == [u8(9), 0x12, 0xcb, 0x56, 0x78, 9]
 	buffer.detach_buffer()
-	assert alias.get_value(mut vm, 1, .uint16, false, .unordered, false).number == 0x12cb
+	assert alias.get_value(mut vm, 1, .uint16, false, .unordered, false).as_double() == 0x12cb
 }

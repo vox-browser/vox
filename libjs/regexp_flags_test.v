@@ -65,7 +65,7 @@ fn test_regexp_flag_vm_boundary_throws_syntax_error_and_restores_execution_conte
 			Value.from_string(vm.create_string_from_str(text)),
 		])
 		{
-			assert text == 'g' && result.number == 2
+			assert text == 'g' && result.as_double() == 2
 		} else {
 			assert text != 'g' && thrown_value(err).as_object().error_kind()? == .syntax_error
 		}

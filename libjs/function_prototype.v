@@ -108,9 +108,9 @@ fn function_prototype_bind(mut vm VM) !Value {
 	if target.as_object().has_own_property_checked(mut vm, PropertyName.from_str('length'))! {
 		target_length := target.as_object().get(mut vm, PropertyName.from_str('length'))!
 		if target_length.is_number() {
-			if math.is_inf(target_length.number, 1) {
-				length = target_length.number
-			} else if !math.is_inf(target_length.number, -1) {
+			if math.is_inf(target_length.as_double(), 1) {
+				length = target_length.as_double()
+			} else if !math.is_inf(target_length.as_double(), -1) {
 				length = math.max(target_length.to_integer_or_infinity(mut vm)! - call_arguments.len, 0)
 			}
 		}

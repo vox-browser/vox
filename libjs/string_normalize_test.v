@@ -113,7 +113,7 @@ fn test_string_normalize_converts_receiver_then_form_once_and_restores_abrupt_co
 			assert result.as_string().str() == 'ṩ'
 		} else {
 			assert mode != 'normal'
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.steps == if mode == 'receiver throws' {
 			[0]

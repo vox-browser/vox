@@ -16,7 +16,7 @@ pub enum PropertyNameKind as u8 {
 
 // Only the selected payload is live. Keep keys small enough for the register
 // ABI; ordinary construction owns a string header, primitive-string conversion
-// retains the immutable string cell's header (its first field).
+// retains the immutable string cell's UTF-16 header.
 pub union PropertyNamePayload {
 pub:
 	string_value &Utf16String = unsafe { nil }
@@ -299,6 +299,8 @@ pub fn (mut object Object) set_callable(callable FunctionObject) {
 
 @[heap]
 pub struct Object {
+mut:
+	value_tag ValueTag = .object
 pub mut:
 	// Rare internal slots, shared read-only while empty; write them through mut_slots().
 	slots &ObjectSlots = empty_object_slots
@@ -352,6 +354,7 @@ pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable 
 
 @[inline]
 fn (mut object Object) initialize(prototype ?&Object) {
+	object.value_tag = .object
 	object.prototype = prototype
 	object.extensible = true
 	object.class_name = 'Object'

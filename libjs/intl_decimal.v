@@ -31,7 +31,7 @@ fn intl_decimal_parse(text string, negative_zero bool) IntlDecimal {
 fn intl_mathematical_value(mut vm VM, value Value) !IntlDecimal {
 	primitive := value.to_primitive_with_hint(mut vm, .number)!
 	if primitive.is_bigint() { return intl_decimal_parse(primitive.as_bigint().big_integer.str(), false) }
-	number := primitive.to_number(mut vm)!.number
+	number := primitive.to_number(mut vm)!.as_double()
 	negative := math.f64_bits(number) >> 63 != 0
 	if math.is_nan(number) { return IntlDecimal{special: 'nan'} }
 	if math.is_inf(number, 0) { return IntlDecimal{negative: negative, special: 'infinity'} }

@@ -7,7 +7,6 @@ module libjs
 @[heap]
 pub struct WeakRefObject {
 	target WeakCellReference
-	target_tag ValueTag
 }
 
 fn initialize_weak_ref_intrinsics(mut vm VM, mut realm Realm) {
@@ -29,7 +28,7 @@ fn weak_ref_construct(mut vm VM, new_target &Object) !&Object {
 	if !can_be_held_weakly(value) { return vm.throw_error_type(.type_error, .cannot_be_held_weakly, value.str()) }
 	prototype := get_prototype_from_constructor(mut vm, new_target, fn (realm &Realm) &Object { return realm.weak_ref_prototype or { panic('Missing WeakRef prototype') } })!
 	mut object := Object.create(vm.realm(), prototype)
-	object.mut_slots().weak_ref = &WeakRefObject{target: WeakCellReference.create(value.cell)!, target_tag: value.tag}
+	object.mut_slots().weak_ref = &WeakRefObject{target: WeakCellReference.create(value.cell())!}
 	vm.add_to_kept_objects(value)
 	return object
 }
@@ -40,7 +39,7 @@ fn weak_ref_deref(mut vm VM) !Value {
 		if reference := value.as_object().slots.weak_ref {
 			cell := reference.target.cell()
 			if cell == unsafe { nil } { return js_undefined() }
-			target := Value{tag: reference.target_tag, cell: cell}
+			target := value_from_cell(cell)
 			vm.add_to_kept_objects(target)
 			return target
 		}
@@ -49,7 +48,7 @@ fn weak_ref_deref(mut vm VM) !Value {
 }
 
 fn (mut vm VM) add_to_kept_objects(value Value) {
-	if !vm.kept_objects.any(it.cell == value.cell) { vm.kept_objects << value }
+	if !vm.kept_objects.any(it.cell() == value.cell()) { vm.kept_objects << value }
 }
 
 // ClearKeptObjects runs after a full microtask checkpoint, not after each

@@ -45,7 +45,7 @@ fn test_report_error_dispatches_a_cancelable_window_event_with_the_original_valu
 	')!.as_bool()
 	raw := scope.reported_errors()
 	assert raw.len == 1
-	assert host.abort_reason_value(mut vm, raw[0].as_webidl_value()!)!.number == 42
+	assert host.abort_reason_value(mut vm, raw[0].as_webidl_value()!)!.as_double() == 42
 }
 
 fn test_error_event_constructor_preserves_event_metadata_and_value() {

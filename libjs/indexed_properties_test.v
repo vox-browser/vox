@@ -13,19 +13,19 @@ fn test_indexed_ordinary_storage_observes_add_delete_reinsert_and_value_changes(
 	key := PropertyName.from_str('answer')
 	assert object.get(mut vm, key)!.is_undefined()
 	object.define_direct_property(key, Value.from_i32(42), 7)
-	assert object.get(mut vm, key)!.number == 42
+	assert object.get(mut vm, key)!.as_double() == 42
 	for index in 0 .. 100 {
 		other := PropertyName.from_str('field${index}')
 		object.define_direct_property(other, Value.from_i32(i32(index)), 7)
-		assert object.get(mut vm, key)!.number == 42
+		assert object.get(mut vm, key)!.as_double() == 42
 		assert object.internal_delete(other)
 	}
 	object.define_direct_property(key, Value.from_i32(43), 7)
-	assert object.get(mut vm, key)!.number == 43
+	assert object.get(mut vm, key)!.as_double() == 43
 	assert object.internal_delete(key)
 	assert object.get(mut vm, key)!.is_undefined()
 	object.define_direct_property(key, Value.from_i32(44), 0)
-	assert object.get(mut vm, key)!.number == 44
+	assert object.get(mut vm, key)!.as_double() == 44
 	assert !object.internal_delete(key)
 }
 
@@ -39,19 +39,19 @@ fn test_indexed_storage_keeps_key_identity_and_recovers_from_whole_vector_replac
 		PropertyName.from_utf16(utf16_string_from_code_units([u16(0xd801)]))]
 	for index, key in keys { object.define_direct_property(key, Value.from_i32(i32(index)), 7) }
 	for index, key in keys {
-		assert object.get(mut vm, key)!.number == index
+		assert object.get(mut vm, key)!.as_double() == index
 	}
 	object.properties = object.properties.clone()
 	object.properties.reverse_in_place()
 	for index, key in keys {
-		assert object.get(mut vm, key)!.number == index
+		assert object.get(mut vm, key)!.as_double() == index
 	}
 	// Ordinary public storage keeps its prior same-buffer mutation behavior.
 	mut ordinary := Object.create(vm.realm(), none)
 	ordinary.define_direct_property(keys[2], Value.from_i32(7), 7)
 	ordinary.properties[0].key = keys[3]
 	assert ordinary.get(mut vm, keys[2])!.is_undefined()
-	assert ordinary.get(mut vm, keys[3])!.number == 7
+	assert ordinary.get(mut vm, keys[3])!.as_double() == 7
 }
 
 fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {

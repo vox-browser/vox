@@ -106,8 +106,8 @@ fn test_same_value_zero_equates_zero_signs_and_retains_other_type_boundaries() {
 	assert same_value_zero(Value.from_f64(math.nan()), Value.from_f64(math.nan()))
 	assert !same_value_zero(Value.from_i32(0), js_null())
 	assert !same_value_zero(Value.from_f64(math.nan()), js_undefined())
-	assert same_value(Value.from_i32(42), Value{ tag: .double, number: 42 })
-	assert !same_value(Value{ tag: .double, number: 0 }, Value.from_f64(-0.0))
+	assert same_value(Value.from_i32(42), value_from_double(42))
+	assert !same_value(value_from_double(0), Value.from_f64(-0.0))
 	a := Value.from_string(&PrimitiveString{
 		utf16: Utf16String.from_units([u16(0xd800)])
 	})

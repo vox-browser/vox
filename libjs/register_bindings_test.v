@@ -33,7 +33,7 @@ fn test_register_bindings_preserve_reads_writes_missing_arguments_and_shadowing(
 			'function f(a){return delete a ? 0 : 42}f(0)',
 			'function f(a){return a(21)}f(function(x){"use strict";return this===undefined?x*2:0})',
 		] {
-			assert register_eval(source)!.number == 42, source
+			assert register_eval(source)!.as_double() == 42, source
 		}
 	}
 	set_register_bindings_for_testing(true)
@@ -50,7 +50,7 @@ fn test_register_bindings_keep_captures_arguments_eval_and_complex_parameters() 
 		'function f({a}){return a}f({a:42})',
 		'function f(a){function a(){return 42}return a()}f(0)',
 	] {
-		assert register_eval(source)!.number == 42, source
+		assert register_eval(source)!.as_double() == 42, source
 	}
 }
 
@@ -59,7 +59,7 @@ fn test_register_bindings_emit_native_eligible_local_moves() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function f(a){var b=a+1;return b}f(41)', vm.realm(), 'registers.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
 	mut callable := value.as_object().callable() or { panic('Missing function') }
@@ -86,7 +86,7 @@ fn test_register_bindings_native_cache_revisit_preserves_values_and_frame_cleanu
 		})!
 		vm.diagnose_native_code(true)!
 		mut script := Script.parse('function sum(n){var a=0;while(n>0){a+=n;n--}return a}sum(6)', vm.realm(), 'register-native.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 21
+		assert vm.run(mut script)!.as_double() == 21
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 {
@@ -108,7 +108,7 @@ fn test_register_bindings_preserve_loop_budget_boundaries_and_cleanup() {
 			create_simple_execution_context(mut vm)
 			mut script := Script.parse('function sum(n){var a=0;while(n>0){a+=n;n--}return a}sum(6)', vm.realm(), 'register-budget.js', unsafe { nil })!
 			if value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: u64(budget) }) {
-				assert value.number == 21
+				assert value.as_double() == 21
 				completed << true
 			} else {
 				assert is_throw_completion(err)
@@ -147,14 +147,14 @@ fn test_register_bindings_cover_arrows_and_functions_with_nested_declarations() 
 			'function f(a){if(a){function g(){return 42}}return g()}f(1)',
 			'function f(a){var g=a;{function g(){return 0}}return typeof g=="function"?42:0}f(1)',
 		] {
-			assert register_eval(source)!.number == 42, source
+			assert register_eval(source)!.as_double() == 42, source
 		}
 	}
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('var f=(a)=>{var b=a+1;return b};function g(a){function h(){return 1}var c=a+h();return c}f(41)+g(41)',
 		vm.realm(), 'registers.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 84
+	assert vm.run(mut script)!.as_double() == 84
 	arrow := global_function_for_test(mut vm, script, 'f')
 	arrow_code := arrow.executable or { panic('Missing bytecode') }
 	assert arrow_code.function_register_bindings.len == 2

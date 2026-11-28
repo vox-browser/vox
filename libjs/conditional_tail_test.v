@@ -14,7 +14,7 @@ fn test_long_conditional_resource_maps_parse_and_execute_without_native_recursio
 	parsed := parse_source(source, .script)
 	assert !parsed.has_errors(), '${parsed.diagnostics}'
 	assert !parsed.reached_recursion_limit
-	assert conditional_tail_result(source)!.number == 1798
+	assert conditional_tail_result(source)!.as_double() == 1798
 }
 
 fn test_conditional_tail_preserves_precedence_evaluation_order_and_nested_arms() {
@@ -31,7 +31,7 @@ fn test_conditional_tail_preserves_precedence_evaluation_order_and_nested_arms()
 		'var f=false?null:(x)=>x?2:3;f(false)': 3
 		'var x=0;for(var y=false?1:2;y<3;y++)x+=y;x': 2
 	} {
-		assert conditional_tail_result(source)!.number == expected, source
+		assert conditional_tail_result(source)!.as_double() == expected, source
 	}
 	assert parse_source('false ? 1 : ({x}) = {x:2}', .script).has_errors()
 	assert parse_source('('.repeat(40)+'1'+')'.repeat(40), .script).reached_recursion_limit
@@ -64,6 +64,6 @@ fn test_retained_conditional_branches_preserve_their_nested_functions() {
 	for _ in 0 .. 20 {
 		assert !parse_source('function unrelated(){return false?1:true?2:3}', .script).has_errors()
 	}
-	assert call(mut vm, closure, js_undefined(), [Value.from_i32(12)])!.number == 42
-	assert call(mut vm, closure, js_undefined(), [Value.from_i32(-2)])!.number == -3
+	assert call(mut vm, closure, js_undefined(), [Value.from_i32(12)])!.as_double() == 42
+	assert call(mut vm, closure, js_undefined(), [Value.from_i32(-2)])!.as_double() == -3
 }

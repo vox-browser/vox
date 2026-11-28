@@ -67,16 +67,16 @@ fn test_string_character_access_indexes_units_with_method_specific_negative_and_
 		])!.as_string().utf16.as_slice() == [unit]
 		assert string_character_call(mut vm, 'charCodeAt', text, [
 			Value.from_i32(index),
-		])!.number == unit
+		])!.as_double() == unit
 		expected := if index == 1 { u32(0x1f600) } else { u32(unit) }
 		assert string_character_call(mut vm, 'codePointAt', text, [
 			Value.from_i32(index),
-		])!.number == expected
+		])!.as_double() == expected
 	}
 	for argument in [js_undefined(), Value.from_f64(math.nan()),
 		Value.from_f64(-0.0)] {
 		assert string_character_call(mut vm, 'at', text, [argument])!.as_string().str() == 'A'
-		assert string_character_call(mut vm, 'codePointAt', text, [argument])!.number == 65
+		assert string_character_call(mut vm, 'codePointAt', text, [argument])!.as_double() == 65
 	}
 	for position in [f64(-8), f64(7), math.inf(1), math.inf(-1)] {
 		assert string_character_call(mut vm, 'at', text, [Value.from_f64(position)])!.is_undefined()
@@ -136,7 +136,7 @@ fn test_string_character_methods_coerce_receiver_before_index_and_reject_nullish
 		if name in ['at', 'charAt'] {
 			assert result.as_string().str() == 'B'
 		} else {
-			assert result.number == 66
+			assert result.as_double() == 66
 		}
 		log.hints.clear()
 		for value in [js_null(), js_undefined()] {

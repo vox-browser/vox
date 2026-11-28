@@ -32,7 +32,7 @@ fn test_source_string_virtual_property_lookup_retains_raw_units_and_bypasses_rec
 	text := Value.from_string(vm.create_string(Utf16String.from_slice(units)))
 	// Own virtual properties do not perform [[Get]] on the supplied receiver.
 	length := Reference.for_value(text, PropertyName.from_str('length'), Value.from_i32(37), true)
-	assert length.get_value(mut vm)!.number == 3
+	assert length.get_value(mut vm)!.as_double() == 3
 	for index, unit in units {
 		reference := Reference.for_value(text, PropertyName.from_str(index.str()), js_null(), false)
 		assert reference.get_value(mut vm)!.as_string().utf16_string().as_slice() == [unit]

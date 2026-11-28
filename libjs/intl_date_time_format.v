@@ -109,7 +109,7 @@ fn create_intl_date_time_format(mut vm VM, prototype &Object, locales Value, opt
 		if name == 'fractionalSecondDigits' {
 			value := options.get(mut vm, PropertyName.from_str(name))!
 			if !value.is_undefined() {
-				number := value.to_number(mut vm)!.number
+				number := value.to_number(mut vm)!.as_double()
 				if math.is_nan(number) || number < 1 || number > 3 { return vm.throw_error(.range_error, 'Invalid fractionalSecondDigits') }
 				fractional = int(math.floor(number)); wanted[name] = fractional.str()
 			}

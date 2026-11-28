@@ -102,7 +102,7 @@ fn test_string_html_converts_receiver_before_attribute_ignores_unused_values_and
 				 }
 			} else {
 				assert mode == 'receiver throws' || (mode == 'attribute throws' && has_attribute)
-				assert thrown_value(err).number == 77
+				assert thrown_value(err).as_double() == 77
 			}
 			assert log.steps == if has_attribute && mode != 'receiver throws' {
 				[0, 1]

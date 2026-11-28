@@ -44,8 +44,8 @@ fn generator_delegate_packet(mut vm VM, value Value, done bool, returning bool) 
 
 fn generator_delegate_step(mut vm VM, record Value, received Value, kind_value Value) !Value {
 	mut iterator := record.get_iterator_record(mut vm)!
-	if !kind_value.is_number() || kind_value.number !in [f64(0), 1, 2] { return vm.throw_error(.internal_error, 'Invalid generator resume completion') }
-	kind := if kind_value.number == 0 { GeneratorResumeKind.normal } else if kind_value.number == 1 { GeneratorResumeKind.return_ } else { GeneratorResumeKind.throw_ }
+	if !kind_value.is_number() || kind_value.as_double() !in [f64(0), 1, 2] { return vm.throw_error(.internal_error, 'Invalid generator resume completion') }
+	kind := if kind_value.as_double() == 0 { GeneratorResumeKind.normal } else if kind_value.as_double() == 1 { GeneratorResumeKind.return_ } else { GeneratorResumeKind.throw_ }
 	mut result := js_undefined()
 	if kind == .normal {
 		result = call(mut vm, iterator.next_method, Value.from_object(iterator.iterator), [received])!

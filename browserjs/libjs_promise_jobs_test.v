@@ -69,7 +69,7 @@ fn test_external_libjs_jobs_run_without_a_new_script_entry_and_restore_current_s
 	runtime.clean_up_html_script()
 	// Inspect native storage directly: no evaluate() call is allowed to make
 	// this reaction progress, and the enclosing classic-script identity returns.
-	assert global.get(mut vm, libjs.PropertyName.from_str('answer'))!.number == 42
+	assert global.get(mut vm, libjs.PropertyName.from_str('answer'))!.as_double() == 42
 	assert !global.get(mut vm, libjs.PropertyName.from_str('sawCurrentScript'))!.as_bool()
 	assert voidptr(document.current_script()?) == voidptr(script)
 	document.set_current_script(none)
@@ -117,7 +117,7 @@ fn test_libjs_weak_ref_targets_survive_gc_across_the_full_document_checkpoint() 
 	global.define_direct_property(libjs.PropertyName.from_str('collect'), libjs.Value.from_object(collect.object), 0)
 	runtime.bind_scripting_environment(settings)!
 	runtime.evaluate('var reference=new WeakRef({answer:42}),first=0,last=0;collect();first=reference.deref().answer;Promise.resolve().then(()=>{collect();last=reference.deref().answer})')!
-	assert global.get(mut vm, libjs.PropertyName.from_str('first'))!.number == 42
-	assert global.get(mut vm, libjs.PropertyName.from_str('last'))!.number == 42
+	assert global.get(mut vm, libjs.PropertyName.from_str('first'))!.as_double() == 42
+	assert global.get(mut vm, libjs.PropertyName.from_str('last'))!.as_double() == 42
 	assert runtime.take_libjs_messages() == []string{} && !runtime.native_context_initialized()
 }

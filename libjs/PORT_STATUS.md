@@ -5,6 +5,13 @@ Audited: 2026-10-02.
 The opt-in browser backend and its 2026-11-14 validation are documented in
 [`docs/LIBJS_ENGINE.md`](../docs/LIBJS_ENGINE.md). JavaScriptCore remains the default.
 
+## Packed values
+
+LibJS stores each `Value` in eight bytes on its 64-bit targets. Int32 values,
+primitives and biased IEEE-754 doubles fit in the word. Cell values retain
+their original pointers for conservative GC. Native code uses the same frame
+layout and the disk-cache ABI changes with it.
+
 The [November 17 Old Reddit fixes](../docs/LIBJS_OLD_REDDIT.md) add Annex B block
 functions, independent `for (let)` iteration bindings, native inline handlers and
 `HTMLElement.click()`, owning-Window geometry and LibJS `javascript:` completions.

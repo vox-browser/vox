@@ -128,7 +128,7 @@ fn test_typed_array_to_locale_string_empty_avoids_lookup_and_propagates_lookup_c
 		}, 0, PropertyName.from_str('locale'), none)
 		parent.define_native_accessor(mut vm, vm.realm(), PropertyName.from_str('toLocaleString'), fn [mode, function, mut log] (mut vm VM) !Value {
 			log.events << 'get'
-			assert vm.this_value().number == 1
+			assert vm.this_value().as_double() == 1
 			if mode == 'getter' { return throw_completion(Value.from_i32(99)) }
 			return if mode == 'noncallable' { js_null() } else { Value.from_object(function.object) }
 		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
@@ -144,9 +144,9 @@ fn test_typed_array_to_locale_string_empty_avoids_lookup_and_propagates_lookup_c
 		} else {
 			value := thrown_value(err)
 			if mode == 'getter' {
-				assert value.number == 99
+				assert value.as_double() == 99
 			} else if mode == 'call' {
-				assert value.number == 77
+				assert value.as_double() == 77
 			} else {
 				assert value.as_object().error_kind()? == .type_error
 			}

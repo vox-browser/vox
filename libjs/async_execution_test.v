@@ -94,7 +94,7 @@ fn test_async_await_continuations_execute_persisted_native_code_with_compiler_di
 		async_eval(mut vm, 'var answer=0;async function work(value){let first=await Promise.resolve(value);return first+await 22}work(20).then(v=>answer=v)')!
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
-		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		if visit == 0 { expected = stats.compiled_executables; assert expected >= 3 }
 		else { assert stats.cache_hits == expected && stats.compiler_invocations == 0 && activity.entries >= u64(expected+2) }
 		vm.close_native_code()!

@@ -109,7 +109,7 @@ fn test_get_substitution_propagates_named_getter_and_capture_conversion_errors()
 				assert false
 			} else {
 				if mode == 'throw' {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					assert thrown_value(err).as_object().error_kind()? == .type_error
 				}
@@ -128,7 +128,7 @@ fn test_get_substitution_propagates_named_getter_and_capture_conversion_errors()
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 88
+		assert thrown_value(err).as_double() == 88
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

@@ -96,7 +96,7 @@ fn test_legacy_function_metadata_coercion_and_abrupt_completion() {
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		assert descriptor.value?.as_object().internal_get_prototype_of()? == vm.realm().function_prototype_record()
 		assert execute_legacy_source(mut vm, '${name}.name;')!.as_string().str() == name
-		assert execute_legacy_source(mut vm, '${name}.length;')!.number == 1
+		assert execute_legacy_source(mut vm, '${name}.length;')!.as_double() == 1
 		for expression, expected in {
 			'':     'undefined'
 			'null': 'null'
@@ -122,7 +122,7 @@ fn test_legacy_function_metadata_coercion_and_abrupt_completion() {
 		if _ := execute_legacy_source(mut vm, '${name}(object);') {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}

@@ -38,11 +38,11 @@ fn (host &Host) history_platform_object(object &libjs.Object) bool {
 
 fn (mut clone HistoryClone) project(mut vm libjs.VM, value libjs.Value, depth int) !dom.JSValue {
 	vm.consume_execution_budget()!
-	match value.tag {
+	match value.tag() {
 		.undefined { return dom.js_undefined() }
 		.null { return dom.js_null() }
 		.boolean { return dom.js_bool(value.as_bool()) }
-		.int32, .double { return dom.js_number(value.number) }
+		.int32, .double { return dom.js_number(value.as_double()) }
 		.string { return dom.js_utf16_string(value.as_string().utf16) }
 		.bigint { return dom.js_webidl_value(webidl.bigint_value_for_record(value.as_bigint())) }
 		.object {}

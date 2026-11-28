@@ -97,7 +97,7 @@ fn (host &Host) blob_receiver(mut vm libjs.VM) !&fileapi.Blob {
 fn blob_slice_position(mut vm libjs.VM, value libjs.Value) !i64 {
 	// ToNumber runs on the actual JS value once; the existing WebIDL helper
 	// supplies signed 64-bit Clamp, including NaN, infinities and ties to even.
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	return i64(webidl.convert_to_int(webidl.number_value(number), 64, true, .no, .yes)!)
 }
 

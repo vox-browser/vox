@@ -40,7 +40,7 @@ fn test_string_concat_preserves_utf16_empty_identity_and_ordered_string_conversi
 	if _ := call(mut vm, function, values[0], values[1..]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.indices == [0, 1, 2]
 	log.indices.clear()

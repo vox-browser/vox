@@ -6,6 +6,7 @@ module libjs
 
 @[heap]
 pub struct PrimitiveString {
+	value_tag ValueTag = .string
 pub:
 	utf16 Utf16String
 }

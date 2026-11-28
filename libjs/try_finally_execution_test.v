@@ -11,9 +11,9 @@ fn finally_exec_eval(mut vm VM, source string) !Value {
 
 fn test_finally_preserves_normal_completion_and_runs_after_catch() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
-	assert finally_exec_eval(mut vm, 'try{42}finally{7}')!.number == 42
+	assert finally_exec_eval(mut vm, 'try{42}finally{7}')!.as_double() == 42
 	assert finally_exec_eval(mut vm, '42;try{}finally{7}')!.is_undefined()
-	assert finally_exec_eval(mut vm, 'try{throw 1}catch(e){e+41}finally{99}')!.number == 42
+	assert finally_exec_eval(mut vm, 'try{throw 1}catch(e){e+41}finally{99}')!.as_double() == 42
 	assert finally_exec_eval(mut vm, 'var order="";try{order+="t";throw 1}catch(e){order+="c"}finally{order+="f"}order')!.as_string().str() == 'tcf'
 }
 
@@ -63,7 +63,7 @@ fn test_finally_body_is_emitted_once_and_budget_exhaustion_releases_frames() {
 	mut script := Script.parse('f()', vm.realm(), 'finally-budget.js', unsafe { nil })!
 	if _ := vm.run_with_limits(mut script, ExecutionLimits{max_instructions:100}) { assert false }
 	assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
-	assert finally_exec_eval(mut vm, '42')!.number == 42
+	assert finally_exec_eval(mut vm, '42')!.as_double() == 42
 }
 
 fn test_cached_finally_cleanup_runs_in_fresh_vm_without_compiler() {

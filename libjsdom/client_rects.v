@@ -119,7 +119,7 @@ fn (mut host Host) install_client_rects() ! {
 			return libjs.Value.from_f64(rect_coordinate(host.dom_rect_receiver(mut vm)!.as_read_only(), name))
 		}, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut native := host.dom_rect_receiver(mut vm)!
-			value := vm.argument(0).to_number(mut vm)!.number
+			value := vm.argument(0).to_number(mut vm)!.as_double()
 			match name {
 				'x' { native.set_x(value) }
 				'y' { native.set_y(value) }

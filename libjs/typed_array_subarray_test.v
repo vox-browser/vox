@@ -110,13 +110,13 @@ fn test_typed_array_subarray_species_receives_two_arguments_only_for_tracking_wi
 			}], parent)!
 			assert result.kind == .uint8 && result.byte_offset == 6
 			assert voidptr(log.arguments[0].as_object()) == voidptr(buffer.object)
-			assert log.arguments[1].number == 6
+			assert log.arguments[1].as_double() == 6
 			assert log.arguments.len == if tracking && !explicit_end {
 				2
 			} else {
 				3
 			}
-			if log.arguments.len == 3 { assert log.arguments[2].number == if explicit_end {
+			if log.arguments.len == 3 { assert log.arguments[2].as_double() == if explicit_end {
 					3
 				} else {
 					5
@@ -163,8 +163,8 @@ fn test_typed_array_subarray_out_of_bounds_source_coerces_begin_and_end_before_d
 				vm.realm().function_prototype, fn (mut vm VM) !Value {
 				return js_undefined()
 			}, fn [buffer, destination] (mut vm VM, target &Object) !&Object {
-				assert vm.argument_count() == 3 && vm.argument(1).number == 2
-					&& vm.argument(2).number == 0
+				assert vm.argument_count() == 3 && vm.argument(1).as_double() == 2
+					&& vm.argument(2).as_double() == 0
 				assert voidptr(vm.argument(0).as_object()) == voidptr(buffer.object)
 				return destination.object
 			}, 3, PropertyName.from_str('Species'))

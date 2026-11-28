@@ -110,7 +110,7 @@ fn array_constructor_call(mut vm VM) !Value {
 fn array_constructor_with_prototype(mut vm VM, prototype &Object) !Value {
 	realm := vm.realm()
 	if vm.argument_count() == 1 && vm.argument(0).is_number() {
-		length := vm.argument(0).number
+		length := vm.argument(0).as_double()
 		if length < 0 || length > 0xffffffff || math.trunc(length) != length || math.is_nan(length) {
 			return vm.throw_error_type(.range_error, .invalid_length, 'array')
 		}

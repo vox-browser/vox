@@ -27,10 +27,10 @@ pub fn number_prototype_to_string(mut vm VM) !Value {
 	}
 	if radix_mv < 2 || radix_mv > 36 { return vm.throw_error_type(.range_error, .invalid_radix) }
 	if radix_mv == 10 { return Value.from_string(number_value.to_primitive_string(mut vm)!) }
-	if !number_value.is_finite_number() || number_value.number == 0 {
+	if !number_value.is_finite_number() || number_value.as_double() == 0 {
 		return Value.from_string(number_value.to_primitive_string(mut vm)!)
 	}
-	mut number := number_value.number
+	mut number := number_value.as_double()
 	negative := number < 0
 	if negative { number *= -1 }
 	mut int_part := math.floor(number)

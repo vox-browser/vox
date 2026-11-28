@@ -94,7 +94,7 @@ fn test_uri_global_metadata_coercion_and_symbol_errors() {
 		descriptor := global.internal_get_own_property(PropertyName.from_str(name))?
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		assert execute_uri_source(mut vm, '${name}.name;')!.as_string().str() == name
-		assert execute_uri_source(mut vm, '${name}.length;')!.number == 1
+		assert execute_uri_source(mut vm, '${name}.length;')!.as_double() == 1
 		assert execute_uri_source(mut vm, '${name}();')!.as_string().str() == 'undefined'
 		assert execute_uri_source(mut vm, '${name}(null);')!.as_string().str() == 'null'
 		assert execute_uri_source(mut vm, '${name}(42n);')!.as_string().str() == '42'

@@ -124,7 +124,7 @@ fn test_string_raw_snapshots_length_but_reads_live_literals_and_converts_interle
 	if _ := string_raw_call(mut vm, prototypes, [Value.from_object(cooked), thrower, second]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.events == ['get raw', 'length', 'get 0', 'literal0', 'throw']
 	log.events.clear()

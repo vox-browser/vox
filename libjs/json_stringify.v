@@ -144,7 +144,7 @@ fn (mut state JSONStringifyState) serialize_value(mut vm VM, value Value) !bool 
 	if value.is_boolean() { state.ascii(mut vm, if value.as_bool() { 'true' } else { 'false' })!; return true }
 	if value.is_string() { state.quote(mut vm, value.as_string().utf16)!; return true }
 	if value.is_number() {
-		state.ascii(mut vm, if math.is_nan(value.number) || math.is_inf(value.number, 0) { 'null' } else { format_f64_value(value.number) })!
+		state.ascii(mut vm, if math.is_nan(value.as_double()) || math.is_inf(value.as_double(), 0) { 'null' } else { format_f64_value(value.as_double()) })!
 		return true
 	}
 	if !value.is_object() || value.is_function() { return false }

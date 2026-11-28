@@ -16,7 +16,7 @@ fn test_nested_bound_construction_forwards_arguments_and_substitutes_matching_ne
 			assert vm.execution_context_stack().len == 2 && vm.interpreter_stack().depth() == 1
 			assert vm.running_execution_context().this_value == none
 			assert vm.argument_count() == 3
-			assert vm.argument(0).number == 1 && vm.argument(1).number == 2 && vm.argument(2).number == 3
+			assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2 && vm.argument(2).as_double() == 3
 			mut result := Object.create(foreign, none)
 			result.define_direct_property(PropertyName.from_str('newTarget'), Value.from_object(new_target), 7)
 			return result
@@ -50,7 +50,7 @@ fn test_bound_constructor_errors_restore_the_caller_and_nonconstructable_targets
 		0, PropertyName.from_str('Plain'), none)
 	bound_plain := BoundFunction.create(realm, plain.object, js_null(), []Value{})
 	assert !bound_plain.has_constructor() && !Value.from_object(bound_plain.object).is_constructor()
-	assert call(mut vm, Value.from_object(bound_plain.object), js_null(), [Value.from_i32(42)])!.number == 42
+	assert call(mut vm, Value.from_object(bound_plain.object), js_null(), [Value.from_i32(42)])!.as_double() == 42
 	if _ := construct(mut vm, Value.from_object(bound_plain.object), []Value{}, none) {
 		assert false
 	} else {
@@ -58,14 +58,14 @@ fn test_bound_constructor_errors_restore_the_caller_and_nonconstructable_targets
 	}
 	target := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype,
 		bound_construction_call, fn (mut vm VM, new_target &Object) !&Object {
-			assert vm.argument(0).number == 42
+			assert vm.argument(0).as_double() == 42
 			return throw_completion(Value.from_i32(17))
 		}, 0, PropertyName.from_str('Fail'))
 	bound := BoundFunction.create(realm, target.object, js_null(), [Value.from_i32(42)])
 	if _ := construct(mut vm, Value.from_object(bound.object), []Value{}, none) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	mut stack := vm.interpreter_stack()

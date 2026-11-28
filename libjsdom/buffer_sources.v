@@ -46,7 +46,7 @@ fn copy_native_buffer_source(mut vm libjs.VM, object &libjs.Object) ![]u8 {
 	// Shared memory retains the source's byte-wise read boundary.
 	mut result := []u8{len: int(length)}
 	for index in 0 .. length {
-		result[int(index)] = u8(buffer.get_value(mut vm, offset + index, .uint8, true, .unordered, true).number)
+		result[int(index)] = u8(buffer.get_value(mut vm, offset + index, .uint8, true, .unordered, true).as_double())
 	}
 	return result
 }

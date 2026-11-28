@@ -93,8 +93,10 @@ fn native_cache_abi() !string {
 	} $else {
 		// Invalidate machine code when the ABI or generated fast-path semantics
 		// change, without invalidating it for unrelated browser/docs commits.
-		return sha256.hexhash('native-disk-v3:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
+		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +
+			$embed_file('@VMODROOT/libjs/value.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_number_ops.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_dynamic_dispatch.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_property_read.v').to_string() +

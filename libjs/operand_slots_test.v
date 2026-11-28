@@ -63,7 +63,7 @@ fn test_compact_operand_slots_keep_the_full_u16_range_and_use_wide_execution_aft
 		result := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
 		vm.pop_current_context()
 		stack.deallocate(mark)
-		assert result.number == 42
+		assert result.as_double() == 42
 		if u64(slot) < compact_operand_slot_count {
 			assert executable.operand_slots[0].lhs == slot
 		} else {
@@ -77,7 +77,7 @@ fn test_compact_operand_slots_keep_the_full_u16_range_and_use_wide_execution_aft
 fn test_operand_slots_follow_layout_changes() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert operand_slots_eval(mut vm, 'function h(a,b){return a-b}h(9,4)')!.number == 5
+	assert operand_slots_eval(mut vm, 'function h(a,b){return a-b}h(9,4)')!.as_double() == 5
 	global := vm.realm().global_object or { panic('Missing global') }
 	h := global.internal_get(mut vm, PropertyName.from_str('h'), Value.from_object(global))!
 	callable := h.as_object().callable() or { panic('Missing function') }
@@ -93,5 +93,5 @@ fn test_operand_slots_follow_layout_changes() {
 	} else {
 		assert false
 	}
-	assert operand_slots_eval(mut vm, 'h(10,3)')!.number == 7
+	assert operand_slots_eval(mut vm, 'h(10,3)')!.as_double() == 7
 }

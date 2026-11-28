@@ -50,7 +50,7 @@ fn (mut host Host) timer_argument(mut record TimerBinding, value libjs.Value) do
 		return owner.native_value_string(*boxed)
 	}
 	record.conversions << voidptr(stringify)
-	return dom.js_webidl_value(webidl.runtime_value(webidl.RuntimeValue{context: voidptr(&host), value: voidptr(boxed), is_undefined: value.is_undefined(), number_primitive: if value.is_number() { ?f64(value.number) } else { none }, string_conversion: stringify}))
+	return dom.js_webidl_value(webidl.runtime_value(webidl.RuntimeValue{context: voidptr(&host), value: voidptr(boxed), is_undefined: value.is_undefined(), number_primitive: if value.is_number() { ?f64(value.as_double()) } else { none }, string_conversion: stringify}))
 }
 
 // The native scope owns clocks, tasks, nesting, clamping, cancellation, CSP and

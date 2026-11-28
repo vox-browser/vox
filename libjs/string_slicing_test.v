@@ -77,7 +77,7 @@ fn test_string_slicing_converts_receiver_start_and_end_in_order_even_for_empty_r
 		if _ := string_slicing_call(mut vm, name, values[0], values[1..]) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['receiver:string', 'start:number', 'end:number']
 		log.events.clear()

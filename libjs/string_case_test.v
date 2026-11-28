@@ -75,7 +75,7 @@ fn test_string_case_coerces_once_ignores_arguments_and_restores_conversion_error
 			} else {
 				assert mode != 'normal'
 				if mode == 'throw' {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					assert thrown_value(err).as_object().error_kind()? == .type_error
 				}

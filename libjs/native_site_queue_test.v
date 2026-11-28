@@ -39,7 +39,7 @@ fn test_site_warmup_spools_large_collections_without_losing_late_sources() {
 	vm.enable_native_code_cache_with_options(directory, '/usr/bin/false', options)!
 	defer { vm.close_native_code() or { panic(err) } }
 	mut script := Script.parse(last.code, vm.realm(), last.filename, unsafe { nil })!
-	assert vm.run_with_limits(mut script, ExecutionLimits{})!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == 42
 	stats := vm.native_code_cache_stats()
 	assert stats.cache_hits == 2 && stats.cache_misses == 0 && stats.compiler_invocations == 0
 }
@@ -69,7 +69,7 @@ fn test_site_warmup_retains_admitted_sources_when_one_source_is_omitted() {
 	defer { vm.close_native_code() or { panic(err) } }
 	for index, source in [before, after] {
 		mut script := Script.parse(source.code, vm.realm(), source.filename, unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{})!.number == index + 1
+		assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == index + 1
 	}
 	assert vm.native_code_cache_stats().cache_hits == 2
 }

@@ -37,7 +37,7 @@ fn test_lexical_registers_preserve_block_loop_and_destructuring_semantics() {
 			'function f(){let x=40;x++;++x;return x}f()',
 			'var f=(n)=>{let a=[];for(const [k,v] of Object.entries({p:n})){a.push(k,v)}return a[1]+(a[0]=="p"?2:0)};f(40)',
 		] {
-			assert lexical_eval(source)!.number == 42, '${enabled}: ${source}'
+			assert lexical_eval(source)!.as_double() == 42, '${enabled}: ${source}'
 		}
 	}
 }
@@ -62,7 +62,7 @@ fn test_lexical_registers_keep_tdz_and_const_errors() {
 			'function f(){let a=1,b=a+41;return b}f()',
 			'function f(){const {a,b=a+40}={a:2};return a+b-2}f()',
 		] {
-			assert lexical_eval(source)!.number == 42, '${enabled}: ${source}'
+			assert lexical_eval(source)!.as_double() == 42, '${enabled}: ${source}'
 		}
 		recompiled := lexical_register_recompilations_for_testing() - before
 		// Each function with an early read, a const write or a self-reference
@@ -79,7 +79,7 @@ fn test_lexical_registers_remove_block_environments() {
 		create_simple_execution_context(mut vm)
 		mut script := Script.parse('function f(a){let s=0;for(let i=0;i<a.length;i++){const v=a[i];if(v){let w=v*2;s+=w}}for(const x of a){s+=x}return s}f([1,2,3])',
 			vm.realm(), 'lexical-registers.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 18
+		assert vm.run(mut script)!.as_double() == 18
 		function := lexical_function_for_test(mut vm, script, 'f')
 		executable := function.executable or { panic('Missing bytecode') }
 		environment_ops := executable.instructions.filter(it.op in [.enter_scope, .leave_scope,
@@ -104,7 +104,7 @@ fn async_register_result(source string) !f64 {
 	vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 200000 })!
 	// Reactions run after the script; a later script observes their result.
 	mut read := Script.parse('result', vm.realm(), 'async-result.js', unsafe { nil })!
-	return vm.run_with_limits(mut read, ExecutionLimits{ max_instructions: 1000 })!.number
+	return vm.run_with_limits(mut read, ExecutionLimits{ max_instructions: 1000 })!.as_double()
 }
 
 fn test_async_function_registers_survive_await() {
@@ -143,13 +143,13 @@ fn test_lexical_registers_with_environment_parameters() {
 			'function f(a,b=1){try{q;let q=1;return 0}catch(e){return e instanceof ReferenceError?41+b:0}}f(0)',
 			'var f=async ({a})=>{let s=a;s+=await 2;return s};var result=0;f({a:40}).then(v=>{result=v});42',
 		] {
-			assert lexical_eval(source)!.number == 42, '${enabled}: ${source}'
+			assert lexical_eval(source)!.as_double() == 42, '${enabled}: ${source}'
 		}
 	}
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function f({a}){let s=a;{const t=1;s+=t}return s}f({a:41})', vm.realm(), 'lexical-registers.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	function := lexical_function_for_test(mut vm, script, 'f')
 	executable := function.executable or { panic('Missing bytecode') }
 	// The destructured parameter stays in the environment; s and t are slots.

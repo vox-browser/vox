@@ -36,7 +36,7 @@ pub fn string_constructor_from_code_point(mut vm VM) !Value {
 		if !number.is_integral_number() {
 			return vm.throw_error_type(.range_error, .invalid_code_point, number.str())
 		}
-		code_point := number.number
+		code_point := number.as_double()
 		if code_point < 0 || code_point > 0x10ffff {
 			return vm.throw_error_type(.range_error, .invalid_code_point, number.str())
 		}

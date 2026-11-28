@@ -5,6 +5,7 @@ module libjs
 // alive. An absent pointer represents JavaScript undefined.
 @[heap]
 pub struct Accessor {
+	value_tag ValueTag = .accessor
 pub mut:
 	getter           ?&Object
 	setter           ?&Object

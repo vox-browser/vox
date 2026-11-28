@@ -67,12 +67,12 @@ fn test_typed_array_records_read_and_write_every_numeric_kind_through_shared_buf
 	mut floating := TypedArray.create(vm.realm(), .float64, 1, float_buffer, prototype)
 	typed_array_set_element(mut vm, mut floating, CanonicalIndex.create(.index, 0),
 		Value.from_f64(math.nan()))!
-	assert math.is_nan(floating.object.internal_get_own_property(PropertyName.from_number(0))?.value?.number)
+	assert math.is_nan(floating.object.internal_get_own_property(PropertyName.from_number(0))?.value?.as_double())
 	// The virtual buffer modify operation returns the old value and shares writes.
 	old := clamped.get_modify_set_value_in_buffer(mut vm, 0, Value.from_i32(42), fn (read []u8, argument []u8) []u8 {
 		return argument.clone()
 	}, true)
-	assert old.number == 2 && buffer.read_bytes(0, 1) == [u8(42)]
+	assert old.as_double() == 2 && buffer.read_bytes(0, 1) == [u8(42)]
 }
 
 fn test_typed_array_witnesses_track_whole_elements_and_preserve_snapshot_lengths() {

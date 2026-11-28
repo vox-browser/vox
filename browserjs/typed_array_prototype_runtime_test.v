@@ -156,9 +156,9 @@ fn test_browser_typed_array_set_slice_subarray_filter_and_map_run_through_transl
 		callback := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [name] (mut vm libjs.VM) !libjs.Value {
 			assert vm.argument_count() == 3 && vm.argument(2).is_object()
 			return if name == 'select' {
-				libjs.Value.from_bool(vm.argument(1).number != 1)
+				libjs.Value.from_bool(vm.argument(1).as_double() != 1)
 			} else {
-				libjs.Value.from_f64(vm.argument(0).number + vm.this_value().number)
+				libjs.Value.from_f64(vm.argument(0).as_double() + vm.this_value().as_double())
 			}
 		}, 3, libjs.PropertyName.from_str(name), none)
 		global.define_direct_property(libjs.PropertyName.from_str(name),
@@ -183,8 +183,8 @@ fn test_browser_typed_array_static_from_of_shared_to_string_and_inherited_specie
 	install_typed_prototype_test_host(mut runtime)
 	mut vm := runtime.libjs_vm()
 	callback := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
-		assert vm.argument_count() == 2 && vm.this_value().number == 10
-		return libjs.Value.from_f64(vm.argument(0).to_number(mut vm)!.number + 10)
+		assert vm.argument_count() == 2 && vm.this_value().as_double() == 10
+		return libjs.Value.from_f64(vm.argument(0).to_number(mut vm)!.as_double() + 10)
 	}, 2, libjs.PropertyName.from_str('mapValue'), none)
 	mut global := vm.get_global_object()
 	global.define_direct_property(libjs.PropertyName.from_str('mapValue'),
@@ -247,7 +247,7 @@ fn test_browser_typed_array_to_locale_string_uses_explicit_host_locale_dependenc
 	mut prototype := vm.realm().data_view_prototype_record()
 	function := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.argument_count() == 2
-		assert vm.argument(0).as_string().str() == 'host-locale' && vm.argument(1).number == 42
+		assert vm.argument(0).as_string().str() == 'host-locale' && vm.argument(1).as_double() == 42
 		return vm.this_value()
 	}, 0, libjs.PropertyName.from_str('hostLocale'), none)
 	prototype.define_direct_property(libjs.PropertyName.from_str('toLocaleString'),
@@ -290,7 +290,7 @@ fn test_browser_typed_array_copying_errors_recover_and_to_sorted_uses_bound_nati
 	mut vm := runtime.libjs_vm()
 	compare := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_null() && vm.argument_count() == 2
-		return libjs.Value.from_f64(vm.argument(1).number - vm.argument(0).number)
+		return libjs.Value.from_f64(vm.argument(1).as_double() - vm.argument(0).as_double())
 	}, 2, libjs.PropertyName.from_str('compare'), none)
 	mut global := vm.get_global_object()
 	global.define_direct_property(libjs.PropertyName.from_str('compare'),
@@ -329,8 +329,8 @@ fn test_browser_typed_array_callbacks_find_and_reduce_execute_bound_native_calls
 	predicate := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut log] (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_null() && vm.argument_count() == 3
 		assert vm.argument(2).as_object().typed_array != none
-		log.indices << int(vm.argument(1).number)
-		return libjs.Value.from_bool(vm.argument(0).number == 42)
+		log.indices << int(vm.argument(1).as_double())
+		return libjs.Value.from_bool(vm.argument(0).as_double() == 42)
 	}, 3, libjs.PropertyName.from_str('predicate'), none)
 	reducer := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_undefined() && vm.argument_count() == 4
@@ -372,7 +372,7 @@ fn test_browser_typed_array_callback_resize_and_abrupt_completion_recover_betwee
 	mut vm := runtime.libjs_vm()
 	mut log := &BrowserTypedCallbackLog{}
 	callback := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut log] (mut vm libjs.VM) !libjs.Value {
-		index := int(vm.argument(1).number)
+		index := int(vm.argument(1).as_double())
 		log.indices << index
 		log.values << vm.argument(0)
 		if index == 0 {
@@ -507,7 +507,7 @@ fn test_browser_typed_array_sort_uses_translated_bound_native_comparator() {
 	mut vm := runtime.libjs_vm()
 	comparator := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_null() && vm.argument_count() == 2
-		return libjs.Value.from_f64(vm.argument(1).number - vm.argument(0).number)
+		return libjs.Value.from_f64(vm.argument(1).as_double() - vm.argument(0).as_double())
 	}, 2, libjs.PropertyName.from_str('compare'), none)
 	mut global := vm.get_global_object()
 	global.define_direct_property(libjs.PropertyName.from_str('compare'),

@@ -26,7 +26,7 @@ pub fn (mut vm VM) consume_execution_budget() ! {
 
 fn typeof_value(value Value) string {
 	if value.is_function() { return 'function' }
-	return match value.tag {
+	return match value.tag() {
 		.undefined { 'undefined' }
 		.boolean { 'boolean' }
 		.int32, .double { 'number' }
@@ -140,10 +140,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			define_literal_property(mut vm, mut object, vm.operand_property_key(instruction.rhs, right)!, source, instruction.annex_b)!
 		}
 		.new_array {
-			mut array := ArrayObject.create(mut vm, vm.realm(), u64(left.number), vm.realm().array_prototype_record())!
+			mut array := ArrayObject.create(mut vm, vm.realm(), u64(left.as_double()), vm.realm().array_prototype_record())!
 			// An array literal defines one element per entry after this instruction.
-			if left.number >= 0 && left.number <= f64(literal_property_reservation_limit) {
-				array.object.reserve_properties(u32(left.number))
+			if left.as_double() >= 0 && left.as_double() <= f64(literal_property_reservation_limit) {
+				array.object.reserve_properties(u32(left.as_double()))
 			}
 			result = Value.from_object(array.object)
 		}
@@ -302,7 +302,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.get_sync_iterator {
 			record := get_iterator_sync_value(mut vm, left)!
-			result = Value{tag: .iterator_record, cell: voidptr(record)}
+			result = value_from_cell(voidptr(record))
 		}
 		.sync_iterator_next, .close_sync_iterator, .close_sync_iterator_throw {
 			mut record := left.get_iterator_record(mut vm)!
@@ -356,7 +356,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 		}
 		.new_class_method {
-			prefix := if right.number == 1 { ?string('get') } else if right.number == 2 { ?string('set') } else { none }
+			prefix := if right.as_double() == 1 { ?string('get') } else if right.as_double() == 2 { ?string('set') } else { none }
 			result = Value.from_object(create_ecmascript_function(mut vm, executable, instruction.identifier, false, make_function_name(left.to_property_key(mut vm)!, prefix), false)!)
 		}
 		.new_class { result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)! }
@@ -390,7 +390,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.add, .sub, .mul, .div, .mod_, .exp {
 			// AsmInterpreter's Number fast paths: no operand needs coercion.
 			result = if left.is_number() && right.is_number() {
-				Value.from_f64(number_binary_operation(left.number, right.number, instruction.op))
+				Value.from_f64(number_binary_operation(left.as_double(), right.as_double(), instruction.op))
 			} else if instruction.op == .add {
 				add(mut vm, left, right)!
 			} else {
@@ -413,7 +413,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.less_than, .less_than_equals, .greater_than, .greater_than_equals {
 			comparison := if left.is_number() && right.is_number() {
-				compare_numbers(left.number, right.number)
+				compare_numbers(left.as_double(), right.as_double())
 			} else {
 				compare_primitive_values(mut vm, left, right)!
 			}
@@ -426,8 +426,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift, .unsigned_right_shift {
 			result = if left.is_number() && right.is_number() {
-				bits := number_bitwise_operation(number_to_i32(left.number),
-					number_to_i32(right.number), instruction.op)
+				bits := number_bitwise_operation(number_to_i32(left.as_double()),
+					number_to_i32(right.as_double()), instruction.op)
 				if instruction.op == .unsigned_right_shift {
 					Value.from_f64(f64(u32(bits)))
 				} else {
@@ -457,7 +457,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			numeric := if left.is_number() { left } else { left.to_numeric(mut vm)! }
 			step := if instruction.op == .increment { 1 } else { -1 }
 			result = if numeric.is_number() {
-				Value.from_f64(numeric.number + step)
+				Value.from_f64(numeric.as_double() + step)
 			} else {
 				Value.from_bigint(BigInt.create(numeric.as_bigint().big_integer +
 					big.integer_from_int(step)))
@@ -469,13 +469,13 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.get_binding_reference {
 			reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
 				instruction.strict, none)!
-			result = Value{tag: .binding_reference, cell: voidptr(&Reference{...reference})}
+			result = value_from_cell(voidptr(&Reference{...reference}))
 		}
 		.read_binding_reference, .put_binding_reference {
-			if left.tag != .binding_reference {
+			if left.tag() != .binding_reference {
 				return vm.throw_error(.internal_error, 'Invalid binding reference')
 			}
-			reference := unsafe { &Reference(left.cell) }
+			reference := unsafe { &Reference(left.cell()) }
 			if instruction.op == .read_binding_reference {
 				result = reference.get_value(mut vm)!
 			} else {
@@ -741,15 +741,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// 7.1.2 ToBoolean, except for an uninitialized operand and BigInts.
 					mut truthy := false
 					mut known := true
-					if value.tag == .boolean {
-						truthy = value.number != 0.0
-					} else if value.tag == .object || value.tag == .symbol {
+					if value.tag() == .boolean {
+						truthy = value.as_bool()
+					} else if value.tag() == .object || value.tag() == .symbol {
 						truthy = true
-					} else if value.tag == .undefined || value.tag == .null {
+					} else if value.tag() == .undefined || value.tag() == .null {
 						truthy = false
 					} else if value.is_number() {
-						truthy = value.number != 0.0 && value.number == value.number
-					} else if value.tag == .string {
+						truthy = value.as_double() != 0.0 && value.as_double() == value.as_double()
+					} else if value.tag() == .string {
 						truthy = value.as_string().utf16.len() != 0
 					} else {
 						known = false
@@ -767,7 +767,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
 					if left.is_number() && right.is_number() {
-						x, y := left.number, right.number
+						x, y := left.as_double(), right.as_double()
 						result := match instruction.op {
 							.add { Value.from_f64(x + y) }
 							.sub { Value.from_f64(x - y) }
@@ -789,15 +789,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					value := unsafe { values[slot.lhs] }
 					mut truthy := false
 					mut known := true
-					if value.tag == .boolean {
-						truthy = value.number != 0.0
-					} else if value.tag == .object || value.tag == .symbol {
+					if value.tag() == .boolean {
+						truthy = value.as_bool()
+					} else if value.tag() == .object || value.tag() == .symbol {
 						truthy = true
-					} else if value.tag == .undefined || value.tag == .null {
+					} else if value.tag() == .undefined || value.tag() == .null {
 						truthy = false
 					} else if value.is_number() {
-						truthy = value.number != 0.0 && value.number == value.number
-					} else if value.tag == .string {
+						truthy = value.as_double() != 0.0 && value.as_double() == value.as_double()
+					} else if value.tag() == .string {
 						truthy = value.as_string().utf16.len() != 0
 					} else {
 						known = false
@@ -821,17 +821,17 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						mut known := true
 						mut equal := false
 						if left.is_number() && right.is_number() {
-							equal = left.number == right.number
-						} else if left.tag != right.tag {
+							equal = left.as_double() == right.as_double()
+						} else if left.tag() != right.tag() {
 							equal = false
-						} else if left.tag == .undefined || left.tag == .null {
+						} else if left.tag() == .undefined || left.tag() == .null {
 							equal = true
-						} else if left.tag == .boolean {
-							equal = left.number == right.number
-						} else if left.tag == .object || left.tag == .symbol {
-							equal = left.cell == right.cell
-						} else if left.tag == .string {
-							if left.cell == right.cell {
+						} else if left.tag() == .boolean {
+							equal = left.as_bool() == right.as_bool()
+						} else if left.tag() == .object || left.tag() == .symbol {
+							equal = left.cell() == right.cell()
+						} else if left.tag() == .string {
+							if left.cell() == right.cell() {
 								equal = true
 							} else if left.as_string().utf16.len() != right.as_string().utf16.len() {
 								equal = false
@@ -854,8 +854,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
 					if left.is_number() && right.is_number() {
-						bits := number_bitwise_operation(number_to_i32(left.number),
-							number_to_i32(right.number), instruction.op)
+						bits := number_bitwise_operation(number_to_i32(left.as_double()),
+							number_to_i32(right.as_double()), instruction.op)
 						result := if instruction.op == .unsigned_right_shift {
 							Value.from_f64(f64(u32(bits)))
 						} else {
@@ -873,7 +873,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if value.is_number() {
 						step := if instruction.op == .increment { 1.0 } else { -1.0 }
 						unsafe {
-							values[slot.dst] = Value.from_f64(value.number + step)
+							values[slot.dst] = Value.from_f64(value.as_double() + step)
 						}
 						frame.program_counter++
 						continue

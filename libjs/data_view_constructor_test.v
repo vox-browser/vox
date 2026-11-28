@@ -14,7 +14,7 @@ fn test_data_view_constructor_metadata_and_fixed_tracking_lengths() {
 	prototype := realm.data_view_prototype_record()
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'length', 'name']
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'DataView'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 	property := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(property.value?.as_object()) == voidptr(prototype)
@@ -125,7 +125,7 @@ fn test_data_view_constructor_rechecks_buffer_after_prototype_lookup_and_preserv
 			assert voidptr(result.internal_get_prototype_of()?) == voidptr(foreign.data_view_prototype_record())
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == if mode == 'detach' {
 					ErrorKind.type_error

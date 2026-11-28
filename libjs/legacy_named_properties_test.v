@@ -47,9 +47,9 @@ fn test_legacy_named_getters_are_live_readonly_unenumerable_and_configurable() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	object, mut fixture := named_protocol_fixture(mut vm, false)
 	key := PropertyName.from_str('field')
-	assert object.get(mut vm, key)!.number == 42 && fixture.reads == 1
+	assert object.get(mut vm, key)!.as_double() == 42 && fixture.reads == 1
 	fixture.values[0] = Value.from_i32(43)
-	assert object.get(mut vm, key)!.number == 43 && fixture.reads == 2
+	assert object.get(mut vm, key)!.as_double() == 43 && fixture.reads == 2
 	descriptor := object.get_own_property_checked(mut vm, key)!.descriptor or { panic('Missing name') }
 	assert descriptor.writable? == false && descriptor.enumerable? == false && descriptor.configurable? == true
 	assert object.has_property_checked(mut vm, key)! && object.has_own_property_checked(mut vm, key)!
@@ -62,16 +62,16 @@ fn test_legacy_named_prototype_visibility_and_override_flag_follow_webidl() {
 	key := PropertyName.from_str('field')
 	prototype.define_direct_property(key, Value.from_i32(7), attribute_configurable)
 	assert object.internal_set_prototype_of(prototype)
-	assert object.get(mut vm, key)!.number == 7
+	assert object.get(mut vm, key)!.as_double() == 7
 	assert !object.has_own_property_checked(mut vm, key)!
 	assert !object.internal_define_own_property(mut vm, key, PropertyDescriptor{value: Value.from_i32(8)})!
 	assert object.delete_checked(mut vm, key)!
 	assert prototype.internal_delete(key)
-	assert object.get(mut vm, key)!.number == 42 && !object.delete_checked(mut vm, key)!
+	assert object.get(mut vm, key)!.as_double() == 42 && !object.delete_checked(mut vm, key)!
 	mut overriding, _ := named_protocol_fixture(mut vm, true)
 	prototype.define_direct_property(key, Value.from_i32(7), attribute_configurable)
 	assert overriding.internal_set_prototype_of(prototype)
-	assert overriding.get(mut vm, key)!.number == 42
+	assert overriding.get(mut vm, key)!.as_double() == 42
 }
 
 fn test_legacy_named_ordinary_own_storage_hides_native_names_until_deleted() {
@@ -79,10 +79,10 @@ fn test_legacy_named_ordinary_own_storage_hides_native_names_until_deleted() {
 	mut object, _ := named_protocol_fixture(mut vm, false)
 	key := PropertyName.from_str('field')
 	object.define_direct_property(key, Value.from_i32(9), attribute_writable | attribute_configurable)
-	assert object.get(mut vm, key)!.number == 9
+	assert object.get(mut vm, key)!.as_double() == 9
 	assert object.internal_define_own_property(mut vm, key, PropertyDescriptor{value: Value.from_i32(10)})!
 	assert object.delete_checked(mut vm, key)!
-	assert object.get(mut vm, key)!.number == 42
+	assert object.get(mut vm, key)!.as_double() == 42
 }
 
 fn test_legacy_named_visibility_observes_proxy_own_property_and_prototype_traps() {
@@ -103,14 +103,14 @@ fn test_legacy_named_utf16_identity_symbols_and_missing_indices_remain_distinct(
 	mut object, mut fixture := named_protocol_fixture(mut vm, false)
 	lone := Utf16String.from_units([u16(0xd800)])
 	fixture.names = [lone, utf16_string('1')]; fixture.values = [Value.from_i32(11), Value.from_i32(12)]
-	assert object.get(mut vm, PropertyName.from_utf16(lone))!.number == 11
+	assert object.get(mut vm, PropertyName.from_utf16(lone))!.as_double() == 11
 	checks := fixture.checks
 	assert object.get(mut vm, PropertyName.from_symbol(Symbol.create(utf16_string('x'), .unique)))!.is_undefined()
 	assert fixture.checks == checks
 	metadata := object.legacy_platform_object or { panic('Missing metadata') }
 	object.host_properties = HostProperties(fixture)
 	object.legacy_platform_object = &LegacyPlatformObject{...*metadata, indexed_properties: LegacyIndexedProperties(fixture)}
-	assert object.get(mut vm, PropertyName.from_number(0))!.number == 100
+	assert object.get(mut vm, PropertyName.from_number(0))!.as_double() == 100
 	assert object.get(mut vm, PropertyName.from_number(1))!.is_undefined()
 }
 
@@ -130,7 +130,7 @@ fn test_legacy_named_properties_object_is_skipped_during_prototype_visibility() 
 	prototype.define_direct_property(PropertyName.from_str('field'), Value.from_i32(7), attribute_configurable)
 	prototype.legacy_platform_object = &LegacyPlatformObject{is_named_properties_object: true}
 	assert object.internal_set_prototype_of(prototype)
-	assert object.get(mut vm, PropertyName.from_str('field'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('field'))!.as_double() == 42
 	prototype.legacy_platform_object = none
-	assert object.get(mut vm, PropertyName.from_str('field'))!.number == 7
+	assert object.get(mut vm, PropertyName.from_str('field'))!.as_double() == 7
 }

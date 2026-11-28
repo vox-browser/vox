@@ -23,7 +23,7 @@ fn test_statement_temporaries_keep_locals_captures_loops_and_completions() {
 			'function* f(){var x=20;yield x+1;x+=22;return x}var g=f();g.next();g.next().value',
 			'var a=0;try{a=21}finally{a*=2}a',
 		] {
-			assert temporary_statement_eval(source, 100000)!.number == 42, source
+			assert temporary_statement_eval(source, 100000)!.as_double() == 42, source
 		}
 	}
 }
@@ -40,7 +40,7 @@ fn test_statement_temporaries_reduce_registers_without_changing_instruction_coun
 		executable := script.compile(mut vm)!
 		sizes << executable.registers_and_locals_count
 		lengths << executable.bytecode_length
-		assert vm.run(mut script)!.number == 10
+		assert vm.run(mut script)!.as_double() == 10
 	}
 	assert sizes[1] < sizes[0] && lengths[0] == lengths[1]
 }

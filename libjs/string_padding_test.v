@@ -132,7 +132,7 @@ fn test_string_padding_conversion_order_early_returns_and_errors_match_source() 
 				}
 			} else {
 				assert mode in ['count throws', 'fill throws']
-				assert thrown_value(err).number == 77
+				assert thrown_value(err).as_double() == 77
 			}
 			assert log.steps == if mode in ['no fill', 'count throws'] {
 				[0, 1]

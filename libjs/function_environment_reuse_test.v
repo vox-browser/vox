@@ -48,12 +48,12 @@ fn test_small_private_function_environment_reuses_clean_binding_storage() {
 	assert voidptr(reused) == voidptr(environment)
 	assert reused.bindings.data == storage && reused.bindings.len == 0
 	assert reused.serial_number == 0 && !reused.has_binding_named(name)
-	assert unsafe { (&DeclarativeBinding(storage)).value.cell } == unsafe { nil }
+	assert unsafe { (&DeclarativeBinding(storage)).value.cell() } == unsafe { nil }
 	replacement := utf16_string('replacement')
 	reused.create_immutable_binding(mut vm, replacement, true)!
 	reused.initialize_binding(mut vm, replacement, Value.from_i32(42), .normal)!
 	assert reused.bindings.data == storage
-	assert reused.get_binding_value(mut vm, replacement, true)!.number == 42
+	assert reused.get_binding_value(mut vm, replacement, true)!.as_double() == 42
 	stack.deallocate(0)
 }
 
@@ -77,7 +77,7 @@ fn test_function_environment_reuse_executes_and_preserves_escaping_this_closures
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		vm.diagnose_native_code(true)!
-		assert environment_reuse_eval(mut vm, 'function plus(a){return a+1}plus(40);plus(41);plus(42)')!.number == 43
+		assert environment_reuse_eval(mut vm, 'function plus(a){return a+1}plus(40);plus(41);plus(42)')!.as_double() == 43
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.function_environments_reused > 0) == enabled
 		assert environment_reuse_eval(mut vm, 'function outer(){return ()=>this.n}var a=outer.call({n:41}),b=outer.call({n:42});a()===41&&b()===42')!.as_bool()
@@ -109,7 +109,7 @@ fn test_generated_code_recycles_environments_after_reading_this_and_new_target()
 			if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' },
 			NativeCodeCacheOptions{generated_code_identity: true})!
 		vm.diagnose_native_code(true)!
-		assert environment_reuse_eval(mut vm, source)!.number == 42
+		assert environment_reuse_eval(mut vm, source)!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		assert activity.function_environments_allocated <= 2
@@ -164,12 +164,12 @@ fn test_environment_and_native_frame_exposure_keep_original_this_bindings_after_
 		},0,PropertyName.from_str('capture'),none)
 		mut global := vm.global_object()
 		global.define_direct_property(PropertyName.from_str('capture'),Value.from_object(capture.object),7)
-		assert environment_reuse_eval(mut vm,'function run(){capture();return 0}run.call({n:41});run.call({n:42})')!.number == 0
+		assert environment_reuse_eval(mut vm,'function run(){capture();return 0}run.call({n:41});run.call({n:42})')!.as_double() == 0
 		assert saved.environments.len == 2
 		assert environment_identity(saved.environments[0]) != environment_identity(saved.environments[1])
 		for index, environment in saved.environments {
 			value := environment.get_this_binding(mut vm)!
-			assert value.as_object().get(mut vm,PropertyName.from_str('n'))!.number == 41 + index
+			assert value.as_object().get(mut vm,PropertyName.from_str('n'))!.as_double() == 41 + index
 		}
 		assert vm.interpreter_stack().depth() == 0
 	}

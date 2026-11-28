@@ -150,14 +150,14 @@ fn test_call_argument_workspace_pool_is_bounded_and_releases_references() {
 		buffers << buffer
 	}
 	assert stack.call_argument_workspaces.len == call_argument_workspace_limit
-	assert vm.heap_roots().contains(value.cell)
+	assert vm.heap_roots().contains(value.cell())
 	for index := buffers.len - 1; index >= 0; index-- {
 		mut buffer := buffers[index]
 		stack.release_call_argument_workspace(mut buffer, call_argument_workspace_capacity)
 		for item in buffer.values { assert item.is_undefined() }
 	}
 	assert stack.call_argument_depth == 0
-	assert !vm.heap_roots().contains(value.cell)
+	assert !vm.heap_roots().contains(value.cell())
 	mut reused := stack.acquire_call_argument_workspace()
 	assert voidptr(reused) == voidptr(buffers[0])
 	for item in reused.values { assert item.is_undefined() }

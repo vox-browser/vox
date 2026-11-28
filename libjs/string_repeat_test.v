@@ -102,7 +102,7 @@ fn test_string_repeat_coerces_receiver_then_count_once_and_restores_errors() {
 	if _ := string_repeat_call(mut vm, values[0], values[2]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert log.steps == [0, 2]
 	log.steps.clear()

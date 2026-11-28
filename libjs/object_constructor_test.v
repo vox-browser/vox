@@ -13,7 +13,7 @@ fn test_object_constructor_intrinsic_descriptors_and_realm_identity() {
 	constructor := realm.object_constructor_record()
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(realm.function_prototype_record())
 	assert Value.from_object(constructor).is_constructor()
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'Object'
 	prototype := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(prototype.value?.as_object()) == voidptr(realm.object_prototype_record())
@@ -36,7 +36,7 @@ fn test_object_constructor_intrinsic_descriptors_and_realm_identity() {
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == length
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == length
 		assert !Value.from_object(method).is_constructor()
 	}
 	foreign := create_simple_execution_context(mut vm).realm?
@@ -99,7 +99,7 @@ fn test_object_call_and_construction_box_values_and_honor_new_target() {
 	if _ := construct(mut vm, constructor, []Value{}, abrupt) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
@@ -109,7 +109,7 @@ fn test_object_property_definitions_preserve_descriptors_and_conversion_order() 
 	create_simple_execution_context(mut vm)
 	assert object_constructor_eval(mut vm, 'var o={};Object.defineProperty(o,"answer",{value:42});var d=Object.getOwnPropertyDescriptor(o,"answer");d.value+":"+d.writable+":"+d.enumerable+":"+d.configurable')!.as_string().str() == '42:false:false:false'
 	assert object_constructor_eval(mut vm, 'var getter=function(){return 42};Object.defineProperty(o,"live",{get:getter,enumerable:true,configurable:true});var desc=Object.getOwnPropertyDescriptors(o);(desc.live.get===getter)+":"+o.live+":"+("value" in desc.live)')!.as_string().str() == 'true:42:false'
-	assert object_constructor_eval(mut vm, 'var p={};var conversions=0;try{Object.defineProperty(1,{toString:function(){conversions++;return "x"}},{value:1})}catch(e){};conversions')!.number == 0
+	assert object_constructor_eval(mut vm, 'var p={};var conversions=0;try{Object.defineProperty(1,{toString:function(){conversions++;return "x"}},{value:1})}catch(e){};conversions')!.as_double() == 0
 	assert object_constructor_eval(mut vm, 'try{Object.defineProperties(p,{first:{value:1},bad:{get:1}})}catch(e){};Object.hasOwn(p,"first")')!.as_bool() == false
 	assert object_constructor_eval(mut vm, 'Object.defineProperty(p,"locked",{value:1});try{Object.defineProperties(p,{first:{value:2},locked:{value:3}})}catch(e){};p.first+":"+p.locked')!.as_string().str() == '2:1'
 	assert object_constructor_eval(mut vm, 'var nullProto=Object.create(null,{answer:{value:42,enumerable:true}});(Object.getPrototypeOf(nullProto)===null)+":"+nullProto.answer+":"+Object.hasOwn(nullProto,"toString")')!.as_string().str() == 'true:42:false'
@@ -168,7 +168,7 @@ fn test_object_enumeration_is_bounded_by_the_callers_execution_budget() {
 	mut script := Script.parse('Object.entries(many)', vm.realm(), 'object-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 20 }) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert object_constructor_eval(mut vm, '6*7')!.number == 42
+		assert object_constructor_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Object.entries must share the caller instruction budget'

@@ -15,7 +15,7 @@ fn test_from_entries_uses_intrinsic_object_and_defines_ordinary_data_properties(
 	assert method.writable? && method.configurable? && !method.enumerable?
 	function := method.value?
 	assert !function.is_constructor()
-	assert function.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert function.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert function.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'fromEntries'
 }
 
@@ -53,7 +53,7 @@ fn test_from_entries_shares_the_callers_budget_for_unbounded_iterables() {
 	mut script := Script.parse('Object.fromEntries(infinite)', vm.realm(), 'from-entries-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert from_entries_eval(mut vm, '6*7')!.number == 42
+		assert from_entries_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Object.fromEntries must consume the caller execution budget'

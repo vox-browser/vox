@@ -157,8 +157,8 @@ fn test_uint8_array_set_from_hex_writes_prefix_before_syntax_error_and_counts_on
 	result := uint8_hex_test_call(mut vm, 'setFromHex', receiver, [
 		Value.from_string(vm.create_string_from_str('2a')),
 	], parent)!.as_object()
-	assert result.get(mut vm, PropertyName.from_str('read'))!.number == 2
-	assert result.get(mut vm, PropertyName.from_str('written'))!.number == 1
+	assert result.get(mut vm, PropertyName.from_str('read'))!.as_double() == 2
+	assert result.get(mut vm, PropertyName.from_str('written'))!.as_double() == 1
 	assert result.own_property_keys() == [PropertyName.from_str('read'),
 		PropertyName.from_str('written')]
 	assert voidptr(result.prototype?) == voidptr(parent)
@@ -188,8 +188,8 @@ fn test_uint8_array_set_from_hex_writes_prefix_before_syntax_error_and_counts_on
 	limited := uint8_hex_test_call(mut vm, 'setFromHex', receiver, [
 		Value.from_string(vm.create_string_from_str('010203zz')),
 	], parent)!.as_object()
-	assert limited.get(mut vm, PropertyName.from_str('read'))!.number == 6
-	assert limited.get(mut vm, PropertyName.from_str('written'))!.number == 3
+	assert limited.get(mut vm, PropertyName.from_str('read'))!.as_double() == 6
+	assert limited.get(mut vm, PropertyName.from_str('written'))!.as_double() == 3
 	assert buffer.read_bytes(0, 5) == [u8(9), 1, 2, 3, 9]
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
@@ -221,8 +221,8 @@ fn test_uint8_array_hex_live_fixed_tracking_shared_bounds_and_argument_error_ord
 		zero := uint8_hex_test_call(mut vm, 'setFromHex', Value.from_object(tracking.object), [
 			Value.from_string(vm.create_string_from_str('zz')),
 		], parent)!.as_object()
-		assert zero.get(mut vm, PropertyName.from_str('read'))!.number == 0
-		assert zero.get(mut vm, PropertyName.from_str('written'))!.number == 0
+		assert zero.get(mut vm, PropertyName.from_str('read'))!.as_double() == 0
+		assert zero.get(mut vm, PropertyName.from_str('written'))!.as_double() == 0
 		for name in ['toHex', 'setFromHex'] {
 			if _ := uint8_hex_test_call(mut vm, name, Value.from_object(fixed.object), [
 				Value.from_string(vm.create_string_from_str('')),

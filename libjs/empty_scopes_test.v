@@ -21,7 +21,7 @@ fn test_empty_scope_elision_preserves_lexical_shadowing_catch_finally_and_closur
 		] {
 			mut vm := VM.create()
 			create_simple_execution_context(mut vm)
-			assert empty_scope_eval(mut vm, source)!.number == 42, source
+			assert empty_scope_eval(mut vm, source)!.as_double() == 42, source
 			assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
 		}
 	}
@@ -36,7 +36,7 @@ fn test_empty_blocks_emit_native_noops_but_lexical_blocks_retain_environments() 
 	executable := script.compile(mut vm)!
 	assert executable.instructions.any(it.op == .nop)
 	assert executable.instructions.any(it.op == .enter_scope)
-	assert vm.run(mut script)!.number == 1
+	assert vm.run(mut script)!.as_double() == 1
 	activity := diagnose_empty_scopes_for_testing(false)
 	assert activity.elided > 0 && activity.retained > 0
 }
@@ -51,7 +51,7 @@ fn test_empty_scope_noops_preserve_loop_instruction_budget_and_cleanup() {
 			create_simple_execution_context(mut vm)
 			mut script := Script.parse('var n=0;while(n<3){n++}n', vm.realm(), 'scope-budget.js', unsafe { nil })!
 			if value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: u64(budget) }) {
-				assert value.number == 3
+				assert value.as_double() == 3
 				completed << true
 			} else {
 				assert is_throw_completion(err)

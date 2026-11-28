@@ -142,7 +142,7 @@ fn test_delayed_function_keeps_statement_and_expression_payloads() {
 	for _ in 0 .. 16 {
 		assert !parse_source('function noise(){for(let i=0;i<4;i++){};return [77]}', .script).has_errors()
 	}
-	assert call(mut vm, function, js_undefined(), [Value.from_bool(true)])!.number == 26
+	assert call(mut vm, function, js_undefined(), [Value.from_bool(true)])!.as_double() == 26
 	assert call(mut vm, function, js_undefined(), [Value.from_bool(false)])!.as_string().str() == 'retained'
 }
 
@@ -155,5 +155,5 @@ fn test_delayed_function_keeps_parameter_and_binding_initializers() {
 	for _ in 0 .. 16 {
 		assert !parse_source('function noise(a=1){var local=3;return a+local}', .script).has_errors()
 	}
-	assert call(mut vm, function, js_undefined(), [])!.number == 42
+	assert call(mut vm, function, js_undefined(), [])!.as_double() == 42
 }

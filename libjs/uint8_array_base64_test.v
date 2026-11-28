@@ -129,8 +129,8 @@ fn test_uint8_array_base64_set_result_tracks_capacity_offsets_partial_chunks_and
 			], parent)!.as_object()
 			written := [0, 0, 0, 3, 4][length]
 			read := [0, 0, 0, 4, 8][length]
-			assert result.get(mut vm, PropertyName.from_str('read'))!.number == f64(read)
-			assert result.get(mut vm, PropertyName.from_str('written'))!.number == f64(written)
+			assert result.get(mut vm, PropertyName.from_str('read'))!.as_double() == f64(read)
+			assert result.get(mut vm, PropertyName.from_str('written'))!.as_double() == f64(written)
 			assert voidptr(result.prototype?) == voidptr(parent)
 			assert result.own_property_keys() == [PropertyName.from_str('read'),
 				PropertyName.from_str('written')]
@@ -188,7 +188,7 @@ fn test_uint8_array_base64_options_are_read_before_fresh_bounds_and_do_not_coerc
 				Value.from_string(vm.create_string_from_str('Zm9v')),
 				Value.from_object(options),
 			], parent)!.as_object()
-			assert result.get(mut vm, PropertyName.from_str('written'))!.number == 3
+			assert result.get(mut vm, PropertyName.from_str('written'))!.as_double() == 3
 			assert buffer.read_bytes(1, 3) == 'foo'.bytes()
 		} else {
 			if _ := uint8_base64_test_call(mut vm, 'setFromBase64',
@@ -200,7 +200,7 @@ fn test_uint8_array_base64_options_are_read_before_fresh_bounds_and_do_not_coerc
 				assert false
 			} else {
 				if mode == 'throw' {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					assert thrown_value(err).as_object().error_message()?.str().contains("buffer's bounds")
 				}

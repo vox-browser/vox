@@ -87,7 +87,7 @@ fn test_string_character_constructors_convert_left_to_right_once_and_stop_on_err
 		if _ := string_units_call(mut vm, code_points, arguments) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.indices == [0, 1]
 		log.indices.clear()

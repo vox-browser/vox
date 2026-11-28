@@ -70,7 +70,7 @@ fn test_string_replace_converts_before_absent_match_and_propagates_each_conversi
 		if result := string_replace_call(mut vm, values[0], values[1..]) {
 			assert failing == -1 && result.as_string().str() == 'x'
 		} else {
-			assert failing >= 0 && thrown_value(err).number == 77
+			assert failing >= 0 && thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['receiver:string', 'search:string', 'replacement:string'][..if failing < 0 {
 			3
@@ -160,7 +160,7 @@ fn test_string_replace_callable_arguments_result_conversion_and_error_recovery()
 			log.events << 'call'
 			assert vm.this_value().is_undefined() && vm.argument_count() == 3
 			assert vm.argument(0).as_string().str() == 'b'
-			assert vm.argument(1).number == 2
+			assert vm.argument(1).as_double() == 2
 			assert vm.argument(2).as_string().str() == '😀b-tail'
 			if mode == 'throw' { return throw_completion(Value.from_i32(77)) }
 			if mode == 'symbol' { return Value.from_symbol(Symbol.create(none, .unique)) }
@@ -175,7 +175,7 @@ fn test_string_replace_callable_arguments_result_conversion_and_error_recovery()
 			assert mode == 'normal' && result.as_string().str() == '😀$&-tail'
 		} else {
 			if mode == 'throw' {
-				assert thrown_value(err).number == 77
+				assert thrown_value(err).as_double() == 77
 			} else {
 				assert mode == 'symbol'
 					&& thrown_value(err).as_object().error_kind()? == .type_error

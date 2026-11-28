@@ -78,7 +78,7 @@ fn test_native_promise_capability_can_settle_outside_bytecode_and_drain_jobs() {
 	call(mut vm, capability.resolve, js_undefined(), [Value.from_i32(42)])!
 	assert vm.promise_job_count() == 1
 	vm.run_queued_promise_jobs()
-	assert promise_eval(mut vm, 'answer')!.number == 42
+	assert promise_eval(mut vm, 'answer')!.as_double() == 42
 }
 
 fn test_intrinsic_promise_capabilities_reuse_the_executor_and_keep_resolvers_independent() {
@@ -151,7 +151,7 @@ fn test_promise_reaction_scripts_reuse_native_code_in_a_fresh_vm_without_compile
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		promise_eval(mut vm, 'var answer=0;Promise.resolve(40).then(function(x){return x+2}).then(function(x){answer=x})')!
-		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 3 && stats.compiler_invocations == 0 && activity.entries >= 3 }

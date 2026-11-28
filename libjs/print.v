@@ -65,8 +65,8 @@ pub fn (value Value) to_utf16_string_without_side_effects() Utf16String {
 	if value.is_string() { return value.as_string().utf16 }
 	if value.is_symbol() { return value.as_symbol().descriptive_string() }
 	if value.is_bigint() { return value.as_bigint().to_utf16_string() }
-	if value.is_number() { return utf16_string(format_f64_value(value.number)) }
-	return utf16_string(match value.tag {
+	if value.is_number() { return utf16_string(format_f64_value(value.as_double())) }
+	return utf16_string(match value.tag() {
 		.empty { '<empty>' }
 		.undefined { 'undefined' }
 		.null { 'null' }
@@ -277,7 +277,7 @@ fn (mut context PrintContext) print_value(value Value) ! {
 	}
 	if value.is_string() && !context.options.raw_strings {
 		context.out('"')
-	} else if value.is_number() && value.number == 0 && math.signbit(value.number) {
+	} else if value.is_number() && value.as_double() == 0 && math.signbit(value.as_double()) {
 		context.out('-')
 	}
 	contents := value.to_utf16_string_without_side_effects()

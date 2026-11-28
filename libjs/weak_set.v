@@ -22,18 +22,18 @@ fn (mut collection WeakSetObject) remove_dead_cells() {
 fn (mut collection WeakSetObject) has(value Value) bool {
 	if collection.epoch != weak_cell_epoch() { collection.remove_dead_cells() }
 	if !can_be_held_weakly(value) { return false }
-	reference := collection.values[~u64(value.cell)] or { return false }
-	return reference.cell() == value.cell
+	reference := collection.values[~u64(value.cell())] or { return false }
+	return reference.cell() == value.cell()
 }
 
 fn (mut collection WeakSetObject) add(value Value) ! {
 	if collection.has(value) { return }
-	collection.values[~u64(value.cell)] = WeakCellReference.create(value.cell)!
+	collection.values[~u64(value.cell())] = WeakCellReference.create(value.cell())!
 }
 
 fn (mut collection WeakSetObject) remove(value Value) bool {
 	if !collection.has(value) { return false }
-	collection.values.delete(~u64(value.cell))
+	collection.values.delete(~u64(value.cell()))
 	return true
 }
 

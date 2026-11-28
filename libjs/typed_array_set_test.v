@@ -148,7 +148,7 @@ fn test_typed_array_set_array_like_getters_convert_after_resize_and_stop_on_conv
 		if result := typed_set_call(mut vm, target, [Value.from_object(source)], parent) {
 			assert mode != 'throw' && result.is_undefined()
 		} else {
-			assert mode == 'throw' && thrown_value(err).number == 77
+			assert mode == 'throw' && thrown_value(err).as_double() == 77
 		}
 		assert log.events == if mode == 'throw' {
 			['length', 'get0', 'convert0', 'get1', 'convert1']
@@ -182,7 +182,7 @@ fn test_typed_array_set_range_bounds_and_array_like_length_error_order_and_strin
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	detach_array_buffer(mut vm, mut target_buffer, none)!
 	for offset in [f64(-1), math.inf(1)] {

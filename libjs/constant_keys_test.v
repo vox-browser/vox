@@ -50,6 +50,6 @@ fn test_constant_property_keys_follow_replaced_constants() {
 		vm.push_execution_context_checked(mut frame)!
 		result := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
 		vm.pop_execution_context()
-		assert result.number == 41 + index
+		assert result.as_double() == 41 + index
 	}
 }

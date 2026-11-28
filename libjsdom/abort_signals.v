@@ -144,7 +144,7 @@ fn (mut host Host) install_abort_signals() ! {
 	host.method_attributes(mut signal, 'timeout', 1, fn [host] (mut vm libjs.VM) !libjs.Value {
 		host.require_open(mut vm)!
 		if vm.argument_count() == 0 { return vm.throw_error(.type_error, 'AbortSignal.timeout requires milliseconds') }
-		number := vm.argument(0).to_number(mut vm)!.number
+		number := vm.argument(0).to_number(mut vm)!.as_double()
 		milliseconds := webidl.convert_to_int(webidl.number_value(number), 64, false, .yes, .no) or { return vm.throw_error(.type_error, err.msg()) }
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }

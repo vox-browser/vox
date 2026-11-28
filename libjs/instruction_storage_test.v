@@ -26,7 +26,7 @@ fn test_instruction_retains_compact_operand_storage() {
 }
 
 fn test_compiler_output_survives_repeated_buffer_growth() {
-	repetitions := 6000
+	repetitions := 10000
 	mut source := strings.new_builder(repetitions * 26 + 80)
 	source.write_string('function add(a,b){return a+b}\nvar result=0;\n')
 	for _ in 0 .. repetitions {
