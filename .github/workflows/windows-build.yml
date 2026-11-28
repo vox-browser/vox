@@ -158,10 +158,16 @@ jobs:
       - name: Check GG rendering on D3D11 and Mesa OpenGL
         if: ${{ !cancelled() && steps.windows_v.outcome == 'success' && steps.windows_mesa.outcome == 'success' }}
         shell: msys2 {0}
+        env:
+          # Same UI2 pin as the Linux build; HEAD can drift past the adapter
+          # patches that tools/buildtools applies to the GG canvas sources.
+          UI2_REVISION: d6024121947e7f805be9a0f4f02619f79c7cd40d
         run: |
           set -euo pipefail
           vox_ui2_dir="$(cygpath -u "$RUNNER_TEMP")/ui2"
           git clone --depth 1 https://github.com/vlang/ui2.git "$vox_ui2_dir"
+          git -C "$vox_ui2_dir" fetch --depth 1 origin "$UI2_REVISION"
+          git -C "$vox_ui2_dir" checkout --detach FETCH_HEAD
           export UI2_SOURCE_DIR="$(cygpath -m "$vox_ui2_dir")"
           vox_modules=$(sh tools/run_v_tool.sh prepare_ui2 "$V_BIN")
           vox_repo=$(cygpath -m "$PWD")
