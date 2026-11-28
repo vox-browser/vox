@@ -1,7 +1,6 @@
 module css
 
 import processmetrics
-import dom
 
 import platform
 import os

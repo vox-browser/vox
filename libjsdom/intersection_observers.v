@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjsdom
 
-import dom
 import intersectionobserver
 import libjs
 import math

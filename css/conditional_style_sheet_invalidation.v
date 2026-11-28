@@ -1,7 +1,6 @@
 @[has_globals]
 module css
 
-import dom
 import os
 
 const disable_conditional_sheet_invalidation = os.getenv('VOX_DISABLE_CONDITIONAL_SHEET_INVALIDATION') != ''

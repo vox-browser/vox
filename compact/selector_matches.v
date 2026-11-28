@@ -3,7 +3,6 @@ module main
 
 import browserjs
 import css
-import dom
 import os
 import platform
 import sync.stdatomic

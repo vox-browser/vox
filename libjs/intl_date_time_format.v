@@ -4,7 +4,6 @@ module libjs
 import platform
 
 import math
-import time
 
 @[heap]
 pub struct IntlDateTimeFormat {
