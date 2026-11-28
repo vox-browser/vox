@@ -4896,3 +4896,185 @@ nine-batch failure. The failure's cause remains unresolved.
 The guard exited 125 after cleaning up a compiler still running when
 the browser closed. The managed rollback published the exact tested
 restored executable.
+
+### Return finished LibJS module bytecode pages
+
+`a6ec8f911` returns complete pages from module-owned instruction,
+constant and source-position buffers at the existing bytecode retirement
+point. It releases interpreter operand slots and lookup hints when the
+module finishes, even while its instructions are queued for native
+compilation. Exports retain their values and defining source.
+
+Preallocation with arena poisoning, Boehm and `-gc none` passed the
+new large-module fixture. Under preallocation, `mincore` observed
+resident instruction pages before evaluation and zero resident full
+pages afterward. The exported closure still returned the live binding
+and its retained string. Focused module execution, linking, and native
+template compilation and reopen tests passed. All 100 upstream AST
+fixtures matched.
+
+A separate mapping probe ran the same fixture with and without
+`VOX_LIBJS_KEEP_EVALUATED_MODULE_PAGES=1`. It verified the loaded
+executable and symbol ranges. The candidate remapped **4,341,760 B**
+at retirement across five operations, including 458,752 B of execution
+tables. The control recorded zero retirement remaps. A remap can include
+pages that were already nonresident.
+
+#### Matched compiled LibJS replay
+
+The seed ran on the preceding managed source at executable SHA-256
+`6b41062a37d707d3f6092151464b6f9017a9f6735ce0e9c4b50398051e4e803d`.
+It compiled 256 functions and passed the exact archive audit.
+Browser and controller exited zero. The guard exited 125 while cleaning
+up a remaining compiler. Each warm trial used the seed's first verified
+128-function library and ABI-keyed cache records. Generated C SHA-256
+was `0b74e88f6bae1e0a9f834884a1e50e3a5d6a231d868e7aa877688f4b227ba923`.
+The library SHA-256 was
+`ad721aa294be9aba9df76e21668a21bb371b247fa58cd56dbd319e423ca14b05`.
+
+Both arms used the same published C `-prod` executable with single-unit
+C and preallocation, receipt `20261128-065506-83f22dcc`. Startup smoke and
+the build guard exited zero. The build guard peaked at
+7,662,010,368 B RSS. The source-input SHA-256 was
+`0f7da00bbab25d461853febfe0956dc485acca2ea0dc033951fc71d1ce23dd97`.
+The executable SHA-256 was
+`ab7a9b5bf1e59c89cccf9e34ee6b8c9d871d6422a4619f7dba6b190908a32a3a`.
+The control enabled `VOX_LIBJS_KEEP_EVALUATED_MODULE_PAGES` to preserve
+page backing. Both arms dropped the same references and used identical
+binary, dependencies and cache files.
+
+The alternating pairs used fresh processes, profiles and HTTP caches,
+retained OS caches, and compared the same 152 replay requests. The
+document viewport was 1024×768 at 2× with a 64-second capture delay.
+Near-capture footprint is the process-tree median from four to one
+seconds before PNG delivery. Both settings fulfilled all 81 modules
+in LibJS, left JavaScriptCore uninitialized, and passed the content,
+exact pixel, PID adoption and exit checks. Cached code loaded without
+installing new native batches. Misses executed in the LibJS interpreter.
+The archive manifest SHA-256 was
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+The PNG SHA-256 was
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,259,506,616 | 1,515,048,584 | 66.32 | 1,446,215,680 | 8.10 |
+| Candidate 1 | 1,268,075,424 | 1,524,993,648 | 66.43 | 1,455,357,952 | 7.57 |
+| Control 2 | 1,264,929,744 | 1,521,487,472 | 67.19 | 1,447,215,104 | 8.75 |
+| Candidate 2 | 1,266,748,320 | 1,521,569,416 | 67.00 | 1,461,714,944 | 13.54 |
+| Control diag | 1,262,406,536 | 1,518,407,280 | 66.96 | 1,448,378,368 | 8.19 |
+| Candidate diag | 1,249,381,304 | 1,503,891,008 | 67.30 | 1,443,381,248 | 9.09 |
+
+The near-capture median moved from 1,262,218,180 B to **1,267,411,872 B**.
+The candidate was 5,193,692 B (0.41%) higher.
+The candidate remains 767,411,872 B above 500 MB.
+The control diagnostic executed 34,218 native entries, with 2,236,757 fast and 789,579 slow steps.
+The candidate diagnostic executed 33,875 native entries, with 2,184,113 fast and 775,108 slow steps.
+
+#### Page-remapping diagnostics
+
+The initial preload aborted during thread-local initialization. The next
+attempt loaded the probe and failed the script audit because dyld image
+zero changed the bundled Intl resource lookup. Both attempts were
+excluded from the memory comparison.
+The corrected traces each rendered the reference pixels, loaded all
+128 cache records and served the same 156 requests. Four additional
+README image-related requests differed from the uninstrumented cohort.
+Both controllers exited 1 on the request-count check and were excluded
+from the memory comparison. The validated stacks recorded zero remaps
+in the module-retirement path for either setting.
+
+The uninstrumented runs ended with 2,820–2,821 pending executables
+after the browser stopped compiling. The measured variation supplies
+no evidence of a GitHub footprint reduction from this change alone.
+
+### Release abandoned LibJS compiler work
+
+`77176569a` releases finished module bytecode when the document's
+native compiler fails and the browser stops scheduling compilation.
+Later idle script boundaries clear newly abandoned work. The VM
+keeps installed native entries and can still load verified entries
+from disk. Cleanup waits for active execution and background batches.
+
+The focused test passed with preallocation and arena poisoning,
+Boehm and -gc none. It seeds a compiled cache, fails a later compilation,
+and verifies that two finished modules release their instruction
+buffers while their exports remain callable. A later disk-cache hit
+executes native code.
+
+#### Matched compiled LibJS replay after a compiler failure
+
+Both arms used the same single-unit C `-prod` preallocation executable.
+Managed receipt 20261128-072138-faf56fb5 verified revision
+86d961bb3, which includes both cleanup
+commits and the concurrent packed-value and object shape changes.
+Build and startup smoke exited zero. Build guard peak RSS was
+7,670,857,728 B.
+The sealed source SHA-256 was
+e2ba166e8efcadde8acea28aafc503e937dce428291d2f256e9984320d31d19f.
+The executable SHA-256 was
+67d1ab1955634d681b7e20fb42b9f63656370571b3bec76deeb471d9330fb2b8.
+
+The seed on that executable compiled 1,280 functions and passed the
+exact page audit. The browser, controller and guard exited zero.
+Warm visits used 128 verified cache records from its first
+compiled library. Generated C SHA-256 was
+c125b4a2206f4a66b067e2a651344f042bba721786093633ee6f898840d84143.
+Library SHA-256 was
+47872fe95884ab5abf5478a914908e2a3cc1ddac5e719fb3b9072f66a57cfd8e.
+The generated-code cache ABI was
+9068c5487a04e7fa88979d8029bbc43306902929717af0674d2b1ccf0b7f4199.
+
+The control set `VOX_LIBJS_KEEP_ABANDONED_NATIVE_WORK=1`. Both arms
+used the same read-only cache files and directed attempted cache-miss
+compilation to `/usr/bin/false` to reproduce the compiler-failure path.
+Warm visits used fresh processes, profiles and HTTP caches, retained
+OS caches, and used the same original-origin archive and 1024×768
+document at 2×. The near-capture footprint is the process-tree median
+from four to one seconds before PNG delivery after a 64-second delay.
+All measured visits served the same 152 responses, fulfilled all
+81 modules in LibJS, left JavaScriptCore uninitialized, and passed
+the exact content, PNG, PID adoption and exit checks. Cache misses
+used the LibJS interpreter. Archive and PNG digests match the
+preceding comparison.
+
+The first warm control hit 127 of the 128 prepared records.
+Its browser exited zero at 66.03 s with 1,207,061,432 B near
+capture. The all-records gate exited 1, as did the memory guard.
+The alternating pairs below kept the same prepared cache and checked
+actual coverage separately.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Native hits | Pending | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,211,419,576 | 1,462,800,032 | 66.53 | 1,396,948,992 | 127 | 2,821 | 5.52 |
+| Candidate 1 | 1,214,368,720 | 1,464,602,296 | 66.29 | 1,394,016,256 | 127 | 0 | 7.39 |
+| Control 2 | 1,217,104,824 | 1,466,519,176 | 66.36 | 1,397,522,432 | 127 | 2,821 | 6.07 |
+| Candidate 2 | 1,221,938,104 | 1,467,436,680 | 65.98 | 1,399,701,504 | 127 | 0 | 5.85 |
+
+The near-capture median moved from 1,214,262,200 B to **1,218,153,412 B**.
+The candidate was 3,891,212 B (0.32%) higher.
+The replay provides no evidence of a GitHub footprint saving.
+The candidate remains 718,153,412 B above 500 MB.
+The queue cleanup removed all remaining pending work after the failure.
+
+#### Separate native execution and page-remapping diagnostics
+
+The control diagnostic executed 8,174 native entries with 167,268 fast and 86,849 slow steps.
+It opened 127 distinct prepared cache records, recorded 127 cache hits,
+and observed no module-retirement page remaps.
+It also passed the archive, content and exact pixel comparison.
+
+The candidate diagnostic executed 8,173 native entries with 167,451 fast and 86,885 slow steps.
+It opened 127 distinct prepared cache records, recorded 127 cache hits,
+and observed no module-retirement page remaps.
+It also passed the archive, content and exact pixel comparison.
+
+Both diagnostics opened the same set of prepared cache records.
+These instrumented processes are outside the footprint comparison.
+
+At 54 seconds in the candidate diagnostic, macOS `vmmap` reported
+1.1G physical footprint and 1.1G of dirty untagged pages, using
+its rounded units. This was a process-level observation. It does not
+identify which LibJS objects or browser allocations own those pages.
+The first observer failed before sampling because macOS `ps` rejected
+its elapsed-time field. The corrected observer and guard exited zero.
