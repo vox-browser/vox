@@ -148,7 +148,7 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 	defer { frontend_stage.finish() }
 	preparsed := host.libjs_preparsed[key] or { unsafe { &libjs.ParsedSource(nil) } }
 	if preparsed != unsafe { nil } { host.libjs_preparsed.delete(key) }
-	parsed := runtime.prepare_libjs_frontend_with(code, .module, libjs.ParseOptions{max_recursion_depth:256}, preparsed)
+	parsed := runtime.prepare_libjs_frontend_with(code, .module, libjs_module_parse_options, preparsed)
 	if parsed.has_errors() { return libjs.ModuleParseError{diagnostics: parsed.diagnostics} }
 	mut created := &libjs.SourceTextModule{module_realm:runtime.realm, module_filename:key,
 		host_defined:voidptr(runtime), parsed:parsed}
@@ -162,18 +162,27 @@ fn (mut host ModuleHost) parse_libjs_module(key string,code string,starting_line
 
 // Parse a fetched JavaScript module on a worker, then resume its fetch from an
 // ordinary networking task on this thread. Returns false when the module is
-// handled synchronously: other engines, cached or non-JavaScript modules, a
-// failed decode, or no available worker.
+// handled synchronously by the regular fetch completion.
 fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserModuleOperation, fetched html.FetchedModuleResponse, callback html.OnFetchScriptComplete) bool {
-	if host.runtime.engine != .libjs || host.closed { return false }
+	if host.runtime.engine != .libjs || host.closed || !libjs_background_parse_available() { return false }
 	runtime := unsafe { &Runtime(host.runtime) }
 	if _ := runtime.libjs_modules_[operation.key] { return false }
+	// A preload fills HTML's module map. Parse when an import needs the bytes.
+	waiters := host.in_flight[operation.key] or { return false }
+	if waiters.len == 0 { return false }
 	if !fetch.is_ok_status(fetched.response.status) { return false }
 	mime := fetch.extract_mime_type(fetched.response.header_list) or { return false }
 	if !mime.is_javascript() { return false }
+	scratch := platform.begin_thread_scratch('LibJS module source lookup')
+	defer { scratch.finish() }
+	source := html.decode_module_script_source(fetched.body) or { return false }
+	if parsed := host.libjs_preparsed[operation.key] {
+		if libjs_preparsed_matches(parsed, source) { return false }
+	}
+	if runtime.has_cached_libjs_frontend(source, .module, libjs_module_parse_options) { return false }
+	scratch.leave()
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	source := html.decode_module_script_source(fetched.body) or { return false }
 	owner := voidptr(host)
 	op := voidptr(operation)
 	key := operation.key.clone()
@@ -194,7 +203,9 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 			host.complete_module_fetch(operation, fetched, callback)
 		})
 	}
-	if !submit_libjs_module_parse(source, libjs.ParseOptions{ max_recursion_depth: 256 }, done) {
+	// The worker can outlive the temporary decoder and the fetch callback.
+	worker_source := $if prealloc { source.clone() } $else { source }
+	if !submit_libjs_module_parse(worker_source, libjs_module_parse_options, done) {
 		platform.release_closure(voidptr(done))
 		return false
 	}

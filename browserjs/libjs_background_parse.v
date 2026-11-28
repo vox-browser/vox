@@ -15,6 +15,7 @@ import sync
 // the main thread as before.
 const libjs_parse_worker_count = 4
 const libjs_background_parse_disabled = os.getenv('VOX_LIBJS_BACKGROUND_PARSE') == '0'
+const libjs_module_parse_options = libjs.ParseOptions{max_recursion_depth: 256}
 
 struct LibJSParseJob {
 	source  string

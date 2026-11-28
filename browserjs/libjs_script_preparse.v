@@ -11,7 +11,7 @@ const libjs_script_preparse_disabled = os.getenv('VOX_LIBJS_SCRIPT_PREPARSE') ==
 
 pub fn (runtime &Runtime) preparse_libjs_document_module(url string, body string) {
 	if libjs_script_preparse_disabled || runtime == unsafe { nil } || runtime.engine != .libjs
-		|| runtime.closed || url == '' || body.len == 0 {
+		|| runtime.closed || url == '' || body.len == 0 || !libjs_background_parse_available() {
 		return
 	}
 	mut host := runtime.module_host_ or { return }
@@ -19,6 +19,7 @@ pub fn (runtime &Runtime) preparse_libjs_document_module(url string, body string
 		|| url in host.libjs_preparsing {
 		return
 	}
+	if runtime.has_cached_libjs_frontend(body, .module, libjs_module_parse_options) { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	key := url.clone()
@@ -35,7 +36,7 @@ pub fn (runtime &Runtime) preparse_libjs_document_module(url string, body string
 		defer { platform.leave_persistent(persistent) }
 		host.libjs_preparsed[key] = parsed
 	}
-	if !submit_libjs_module_parse(source, libjs.ParseOptions{ max_recursion_depth: 256 }, done) {
+	if !submit_libjs_module_parse(source, libjs_module_parse_options, done) {
 		platform.release_closure(voidptr(done))
 		return
 	}

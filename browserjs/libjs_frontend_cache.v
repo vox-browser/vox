@@ -51,9 +51,32 @@ fn (runtime &Runtime) use_libjs_frontend_cache() bool {
 	}
 }
 
+fn (runtime &Runtime) caches_libjs_frontend_source(source string) bool {
+	return source.len <= libjs_frontend_cache_max_entry_bytes && runtime.use_libjs_frontend_cache()
+}
+
 fn libjs_frontend_key(partition string, source string, kind libjs.SourceType, options libjs.ParseOptions) string {
 	fingerprint := hash.sum64_string(source, 0)
 	return '${partition}:${kind}:${options.max_recursion_depth}:${fingerprint}'
+}
+
+// Worker scheduling is only a lookup hint. The ordinary frontend lookup owns
+// hit statistics and LRU updates when the module actually asks for its syntax.
+fn (runtime &Runtime) has_cached_libjs_frontend(source string, kind libjs.SourceType, options libjs.ParseOptions) bool {
+	if !runtime.caches_libjs_frontend_source(source) { return false }
+	scratch := platform.begin_thread_scratch('LibJS frontend cache lookup')
+	defer { scratch.finish() }
+	key := libjs_frontend_key(runtime.libjs_native_cache_partition_, source, kind, options)
+	mut cache := libjs_frontend_cache
+	cache.lock.lock()
+	defer { cache.lock.unlock() }
+	entry := cache.entries[key] or { return false }
+	return entry.parsed.source_text == source
+}
+
+fn libjs_preparsed_matches(parsed &libjs.ParsedSource, source string) bool {
+	return parsed != unsafe { nil } && parsed.source_text == source && !parsed.has_errors()
+		&& !parsed.reached_recursion_limit
 }
 
 fn (runtime &Runtime) prepare_libjs_frontend(source string, kind libjs.SourceType, options libjs.ParseOptions) &libjs.ParsedSource {
@@ -69,9 +92,8 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &Runtime(runtime) }
-	usable := preparsed != unsafe { nil } && preparsed.source_text == source
-		&& !preparsed.has_errors() && !preparsed.reached_recursion_limit
-	if !runtime.use_libjs_frontend_cache() || source.len > libjs_frontend_cache_max_entry_bytes {
+	usable := libjs_preparsed_matches(preparsed, source)
+	if !runtime.caches_libjs_frontend_source(source) {
 		owner.libjs_frontend_cache_misses_++
 		if usable { return preparsed }
 		return libjs.parse_source_with_options(source.clone(), kind, options)
