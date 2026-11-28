@@ -4,6 +4,7 @@
 
 // Translation of XHR/XMLHttpRequest.{h,cpp}. Real settings objects bind send
 // to Fetch; manual response entry points remain available for focused fixtures.
+@[has_globals]
 module xhr
 
 import fileapi

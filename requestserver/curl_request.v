@@ -4,6 +4,7 @@
 // timing and detach/free; Fetching.cpp: ResourceLoader callback projection.
 // This in-process adapter is not the unported RequestServer IPC/cache/DNS state
 // machine. It uses the OS/libcurl resolver and system certificate verification.
+@[has_globals]
 module requestserver
 
 import browsersettings

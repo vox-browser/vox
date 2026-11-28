@@ -1,6 +1,7 @@
 // Copyright (c) 2018 Google Inc. All rights reserved.
 // SPDX-License-Identifier: BSD-3-Clause
 // Scalar skcms adaptations: see licenses/skcms-BSD.txt.
+@[has_globals]
 module main
 
 import math

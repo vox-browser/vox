@@ -1,4 +1,5 @@
 // Retain native canvas element identity across the compact DOM replay pass.
+@[has_globals]
 module browserjs
 
 import dom

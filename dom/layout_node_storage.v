@@ -1,3 +1,4 @@
+@[has_globals]
 module dom
 
 // All layout mirrors use the same bridge functions. Keep those functions in

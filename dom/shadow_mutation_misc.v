@@ -25,6 +25,7 @@
 // - Libraries/LibWeb/DOM/Utils.cpp/.h
 // - Libraries/LibWeb/DOM/XMLDocument.cpp/.h
 
+@[has_globals]
 module dom
 
 import encoding as textencoding
