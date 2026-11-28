@@ -5655,3 +5655,98 @@ with JavaScriptCore uninitialized. Its identity-checked memory map
 at 58.01 seconds reported 740.9 MiB of main-process physical footprint
 and 713.0 MiB of dirty untagged regions. Instrumented footprints
 are recorded separately from the uninstrumented observations.
+
+### Compact LibJS secondary expressions
+
+`6fb1bc4da` stores dotted member names on the member node and keeps
+computed keys as child expressions. The AST dumper reconstructs the
+original name span, and bytecode generation reads the identifier
+directly. Calls, conditional tails and optional chains pass their left
+operand by value. Only branches that retain a pointer allocate its
+storage. Generated C confirmed that the eager copy is gated by the benchmark
+control and bytecode generation borrows both parsed inputs in place.
+
+A preallocated C-backend probe parsed all 87 distinct archive scripts
+(5,250,749 B) with the module parse goal and a recursion limit of 256.
+Each trial had zero syntax or recursion failures. The guard and probe
+exited zero in all four fresh processes. The same binary used
+`VOX_LIBJS_KEEP_BOXED_SECONDARY_EXPRESSIONS=1` to select the eager
+operand and boxed name control. Both control trials used 251,831,090 B
+of arena allocation and both candidate trials used 240,109,034 B,
+a reduction of **11,722,056 B (4.65%)**. The probe executable SHA-256
+was `f25226a55cc2e934594ebe3046eab182d8fe0f93fc87ba9f84cb0a598551d3b6`.
+
+All 100 upstream AST fixtures matched exactly in both settings.
+Unicode ownership, private-class execution and local-operand checks
+passed with preallocation and arena poisoning, Boehm and `-gc none`.
+The private-class checks reopened native code in a fresh VM with
+the compiler disabled and verified execution. All three focused
+checks passed in the preallocated boxed control as well. The existing
+`date_locale_string_test.v` failure for cross-file helper
+`intl_date_eval` reproduced in the focused compiler check for both
+Boehm and `-gc none`.
+
+A separate Boehm parser probe kept the 87 trees on a worker and
+forced collection before and after it exited. The candidate process
+held 248,562,336 B and 248,513,184 B with the syntax live and
+43,156,104 B in both trials after the worker exited. This diagnoses
+the cost of retaining the syntax in an isolated process. The browser
+can still need it to compile functions that have never been called.
+The probe executable SHA-256 was
+`fb984276d1cb7c84a602423594b04fe33bfc09ac32b16524961b82a58cd3bcc2`.
+
+#### Installed GitHub replay with compiled LibJS
+
+The managed single-unit C `-prod` preallocation build and startup
+smoke passed in receipt `20261128-111840-3c3b225a`. The sealed
+source-input SHA-256 was
+`f8ce072bf473e8b03699ce46601059639b68585207d3a21f19d1aebcfebb3081`
+and the executable SHA-256 was
+`d38bde5553aeb34bbbad03b87ffa98d9e3807ebff1a2dbda40b12a0c3c25d3f3`.
+
+The 98-second seed produced 896 compiled records in seven compiler
+invocations. Its browser and controller exited zero with PID adoption.
+The guard returned 125 after cleaning up a remaining compiler process.
+The warm cache pinned the first verified 128-record library, its
+generated C and its metadata. The cache ABI was
+`bff3fd6aa0217c95c3645437ce96fc0a3685ae5f2f984af3c9979cb93fd191be`.
+The library and generated C SHA-256 digests were
+`dc03ba9148c4502cc96d12d3aa29507ed06276d99d16d1d375a2aaf296b3c807`
+and `9c78eaef4dfe129ed6be33aa29db3d78f0f49d8d35e88b839382aef28ce0e274`.
+
+Fresh browsers used empty private profiles and HTTP caches, retained
+OS caches, and used the same archive and 1024×768 document viewport
+at 2× as the preceding replay. The archived response manifest SHA-256 was
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+The delay was 64 seconds. Warm launches used `/usr/bin/false` as
+the compiler, so cache misses ran in the LibJS interpreter.
+Near capture is the median process-tree physical footprint from
+four to one seconds before PNG delivery. Peak covers the first 60
+seconds. The main-process near-capture figures agree with the tree
+figures in all four measured launches.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,185,876,824 | 1,437,650,496 | 66.75 | 1,370,554,368 | 128 | 9.37 |
+| Candidate 1 | 1,155,926,848 | 1,420,447,248 | 67.90 | 1,348,026,368 | 128 | 9.69 |
+| Candidate 2 | 1,169,345,368 | 1,422,708,240 | 67.15 | 1,357,201,408 | 128 | 11.30 |
+| Control 2 | 1,184,435,056 | 1,437,978,224 | 67.06 | 1,373,487,104 | 128 | 11.04 |
+
+The four measured visits hit the same 128 native records, evaluated
+and fulfilled all 81 LibJS modules, and passed the complete content
+audit. All served the same 152 requests, including 150 archived
+responses, and matched PNG SHA-256
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+Browser, controller and guard exits were zero with PID adoption.
+
+The near-capture median fell from 1,185,155,940 B to **1,162,636,108 B**,
+a saving of **22,519,832 B (1.90%)**. The two paired
+savings were 29,949,976 B and 15,089,688 B. This archived replay
+remains 662,636,108 B above the 500 MB target.
+
+The separate execution traces both loaded the pinned library with
+JavaScriptCore uninitialized. The control executed 10,965
+native entries and 641,824 fast steps. The candidate
+executed 11,003 native entries and 643,009
+fast steps. Both passed the same content, resource, module and pixel
+checks, and all exits were zero with PID adoption.
