@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 
 // Compact ordinary objects share their insertion-ordered keys and attributes.
@@ -11,7 +12,11 @@ struct PropertyMetadata {
 
 const shape_property_limit = 16
 const shape_key_length_limit = 128
-const shape_transition_limit = 2048
+// Without a collector the transitions never die and the cache never sweeps,
+// so a page that has reached the limit keeps every later layout in
+// dictionary storage (an OwnProperty per property instead of a Value).
+const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1' { 2048 } else { 16384 }
+const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
 const shape_accessor = u8(8)
 
 @[heap]
@@ -20,6 +25,9 @@ struct PropertyShape {
 	metadata []PropertyMetadata
 	hash u64 = 14695981039346656037
 	dense_array bool
+mut:
+	// A child appended its key in this shape's metadata buffer.
+	extended bool
 }
 
 @[heap]
@@ -82,8 +90,24 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 		cache.sweep_dead_transitions()
 		if cache.transitions.len >= shape_transition_limit { return none }
 	}
-	mut descriptors := []PropertyMetadata{cap: count}
-	descriptors << shape.metadata
+	// A chain of additions shares one metadata buffer: the first child of a
+	// shape writes its key into the spare slot after the shape's own keys.
+	// Copying the whole prefix at every step cost quadratic memory per layout.
+	shares_buffer := adding && !copy_shape_metadata && !shape.extended
+		&& shape.metadata.len < shape.metadata.cap
+	mut descriptors := if shares_buffer {
+		unsafe { shape.metadata }
+	} else {
+		[]PropertyMetadata{cap: if copy_shape_metadata { count } else { shape_metadata_capacity(count) }}
+	}
+	if shares_buffer {
+		unsafe {
+			mut owner := &PropertyShape(shape)
+			owner.extended = true
+		}
+	} else {
+		descriptors << shape.metadata
+	}
 	if adding {
 		// Own the UTF-16 units, which may come from temporary lookup storage.
 		owned_key := if key.is_string() { PropertyName.from_utf16(Utf16String.from_slice(key.as_string().as_slice())) } else { key }
@@ -94,6 +118,10 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash}
 	cache.transitions[hash] = WeakCellReference.create(voidptr(next)) or { return none }
 	return next
+}
+
+fn shape_metadata_capacity(count int) int {
+	return if count <= 4 { 4 } else if count <= 8 { 8 } else if count <= shape_property_limit { shape_property_limit } else { count }
 }
 
 fn (mut cache PropertyShapeCache) sweep_dead_transitions() {
