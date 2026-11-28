@@ -78,11 +78,23 @@ fn test_xml_document_queues_browsing_context_lifecycle_events() {
 		document.finalize()
 	}
 	window := WindowModel.create_top_level(document, none, 'xml-lifecycle')!
+	document.set_load_timing_info(dom.DocumentLoadTimingInfo{
+		load_event_start_time: -1
+		load_event_end_time: -1
+	})
 	observation := &XMLLifecycleObservation{}
 	listener := dom.IDLEventListener.create(&dom.CallbackType{
-		handle_event: fn [observation] (event &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
+		handle_event: fn [observation, document] (event &dom.Event, _ ?&dom.EventTarget) dom.JSValue {
 			mut mutable_observation := unsafe { &XMLLifecycleObservation(observation) }
 			mutable_observation.events << event.type_name()
+			timing := document.document_load_timing_info()
+			if event.type_name() == 'load' {
+				assert timing.load_event_start_time >= 0
+				assert timing.load_event_end_time == -1
+			} else if event.type_name() == 'pageshow' {
+				assert timing.load_event_end_time >= timing.load_event_start_time
+				assert document.document_page_showing()
+			}
 			return dom.js_undefined()
 		}
 	})
@@ -93,8 +105,10 @@ fn test_xml_document_queues_browsing_context_lifecycle_events() {
 
 	parse_xml_document(document, '<root/>')!
 	assert document.readiness() == .interactive
-	assert document.document_ready_for_post_load_tasks()
+	assert !document.document_ready_for_post_load_tasks()
 	assert observation.events.len == 0
+	// A second readiness notification must share the pending completion.
+	finish_xml_document_parsing(document)
 
 	mut event_loop := main_thread_event_loop()
 	for _ in 0 .. 10 {
@@ -103,5 +117,32 @@ fn test_xml_document_queues_browsing_context_lifecycle_events() {
 	}
 	assert document.readiness() == .complete
 	assert observation.events == ['DOMContentLoaded', 'load', 'pageshow']
+	assert document.document_ready_for_post_load_tasks()
 	assert document.is_completely_loaded()
+}
+
+fn test_inert_xml_svg_use_instances_resolve_in_both_directions_and_refresh_after_parse() {
+	parser := DOMParser.create(dom.Document.create(dom.URL{ value: 'https://example.test/image.svg' }))
+	mut document := parser.parse_from_string('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><use href="#shape"/><rect id="shape" width="12"/><use xlink:href="#%73hape"/></svg>',
+		.image_svg_xml)!
+	defer { document.finalize() }
+	root := document.document_element()?
+	children := root.as_node().children_as_vector()
+	first_use := children[0].as_element()?
+	last_use := children[2].as_element()?
+	mut target := children[1].as_element()?
+	for instance in [first_use, last_use] {
+		shadow := instance.shadow_root()?
+		shadow_node := unsafe { &dom.Node(shadow) }
+		clone := shadow_node.first_child()?.as_element()?
+		assert clone.local_name() == 'rect'
+		assert clone.get_attribute_value('width') == '12'
+	}
+	target.set_attribute_value('width', '24')
+	for instance in [first_use, last_use] {
+		shadow := instance.shadow_root()?
+		shadow_node := unsafe { &dom.Node(shadow) }
+		clone := shadow_node.first_child()?.as_element()?
+		assert clone.get_attribute_value('width') == '24'
+	}
 }

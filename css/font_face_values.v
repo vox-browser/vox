@@ -2,7 +2,6 @@ module css
 
 import dom
 import fetch
-import gfxfont
 import math
 import mimesniff
 import os
@@ -2221,14 +2220,16 @@ fn (mut face FontFaceObject) resolve_for_rendering() PendingFontState {
 	if face.status_ == .loaded {
 		return .visible
 	}
-	if face.font_download_timer_start_ns_ == none {
+	face.load_for_style()
+	// A synchronously resolved font has nothing left to download. Start the
+	// display deadline only after attempting that resolution.
+	if face.font_download_timer_start_ns_ == none && !face.font_download_completed_ {
 		face.font_download_timer_start_ns_ = time.sys_mono_now()
 		if face.font_display_ == .swap {
 			face.font_display_period_ = .swap
 		}
 		face.update_font_display_period()
 	}
-	face.load_for_style()
 	if mut loader := face.font_loader_ {
 		loader.did_request_for_rendering()
 	}
@@ -3636,6 +3637,9 @@ pub mut:
 mut:
 	invisible_font_storage_ &FontCascadeInvisibleStorage = unsafe { nil }
 	device_layout_font_projection_ &FontCascadeList = unsafe { nil }
+	// The cascade that this device-layout projection scales. The font
+	// computer publishes and expires its stamps on that cascade only.
+	device_layout_source_ &FontCascadeList = unsafe { nil }
 	// Only the font-computer cache publishes these stamps. Retired entries
 	// remain immutable font snapshots for their readers, but cannot supply a
 	// style's inputs after another font-environment change.
@@ -3645,7 +3649,22 @@ mut:
 	computed_cache_created_generation_ u64
 }
 
-fn (computer &FontComputer) cached_cascade_is_current(list &FontCascadeList) bool {
+// Same-binary control: a device-layout projection of a cascade never counts
+// as current, so text shaped with it is laid out again in every pass.
+const disable_device_layout_font_stamps = os.getenv('VOX_DISABLE_DEVICE_LAYOUT_FONT_STAMPS') != ''
+
+// The list that carries a cascade's cache stamps: the cascade itself, or the
+// one it projects into device layout coordinates. A projection scales the
+// immutable faces of its source, so it is current exactly while its source is.
+fn (list &FontCascadeList) cache_stamp_owner() &FontCascadeList {
+	if list.device_layout_source_ != unsafe { nil } && !disable_device_layout_font_stamps {
+		return list.device_layout_source_
+	}
+	return unsafe { list }
+}
+
+fn (computer &FontComputer) cached_cascade_is_current(cascade &FontCascadeList) bool {
+	list := cascade.cache_stamp_owner()
 	current := !disable_live_font_cascade_reuse && list.computed_cache_current_
 		&& voidptr(list.computed_cache_owner_) == voidptr(computer)
 		&& list.computed_cache_policy_ == computer.font_rendering_policy()
@@ -4175,18 +4194,20 @@ pub fn (loader &FontLoader) family_name() string {
 pub fn (loader &FontLoader) try_load_font(response &fetch.Response, bytes []u8) !&PlatformTypeface {
 	mime := loader.try_load_font_mime_type_essence(response, bytes)
 	if requires_off_thread_vector_font_preparation(bytes, mime) {
-		return font_typeface_from_prepared_bytes(gfxfont.convert_woff2_to_sfnt(bytes)!, loader.family_name_)
+		return vector_font_typeface(bytes, loader.family_name_, .woff2)
 	}
 	return try_load_vector_font(bytes, mime, loader.family_name_)
 }
 
 pub fn (_ &FontLoader) try_load_font_mime_type_essence(response &fetch.Response, bytes []u8) ?string {
 	if mime := fetch.extract_mime_type(response.header_list) {
-		if mime.is_font() { return mime.essence() }
+		if is_supported_font_mimetype(mime.essence()) { return mime.essence() }
 	}
 	// Resource::sniff in the font context with no supplied MIME returns the
 	// font-pattern match, including null when no font pattern matches.
-	if mime := mimesniff.match_a_font_type_pattern(bytes) { return mime.essence() }
+	if mime := mimesniff.match_a_font_type_pattern(bytes) {
+		if is_supported_font_mimetype(mime.essence()) { return mime.essence() }
+	}
 	return none
 }
 
@@ -4525,7 +4546,15 @@ pub fn (mut computer FontComputer) load_font_face(font_face ParsedFontFace, on_l
 		return none
 	}
 
-	key := urls[0].url()
+	// A failed first URL can lead to a different fallback for each rule.
+	// Keep the complete ordered source list, including request modifiers,
+	// in the cache identity rather than aliasing lists by their first URL.
+	mut key_builder := strings.new_builder(128)
+	for url in urls {
+		serialized := url.to_string()
+		key_builder.write_string('${serialized.len}:${serialized}')
+	}
+	key := key_builder.str()
 	if existing := computer.loaders_by_url[key] {
 		if callback := on_load {
 			mut mutable_loader := unsafe { &FontLoader(existing) }
