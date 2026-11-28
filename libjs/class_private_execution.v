@@ -72,7 +72,7 @@ fn member_property_opcode(expression &Expression, ordinary OpCode) OpCode {
 			return if ordinary == .put_property { OpCode.put_super_property } else if ordinary == .delete_property { OpCode.delete_super_property } else { OpCode.get_super_property }
 		}
 	}
-	if property := expression.kind.property() {
+	if property := expression.member_property() {
 		if property.kind.tag == .private_identifier_expr {
 			return if ordinary == .put_property { OpCode.put_private } else { OpCode.get_private }
 		}

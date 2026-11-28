@@ -65,9 +65,12 @@ fn test_expression_identifier_names_own_their_utf16_spelling() {
 		panic('Missing regular member')
 	}
 	member := data.scope.children[1].kind.expression() or { panic('Missing member expression') }
-	property := member.kind.property() or { panic('Missing member name') }
+	assert (member.kind.right != unsafe { nil }) == keep_boxed_secondary_expressions
+	property := member.member_property() or { panic('Missing member name') }
 	name := property.kind.identifier() or { panic('Missing property identifier') }
 	assert name.name_string() == 'b'
+	assert property.range.start.offset > member.range.start.offset
+	assert property.range.end_offset == member.range.end_offset
 	async_expr := data.scope.children[2].kind.expression() or { panic('Missing async expression') }
 	async_id := async_expr.kind.identifier() or { panic('Missing async identifier') }
 	assert async_id.name_string() == 'async'

@@ -34,7 +34,7 @@ fn might_contain_assignment(expression &Expression) bool {
 			if object.kind.tag == .super_expr { return true }
 			if might_contain_assignment(object) { return true }
 			if !kind.computed { return false }
-			property := kind.property() or { return true }
+			property := kind.rhs() or { return true }
 			might_contain_assignment(property)
 		}
 		.call, .new_expr {

@@ -604,7 +604,8 @@ fn (mut ft FunctionTable) collect_from_expression(expr &Expression, mut result F
 			if obj := expr.kind.object() {
 				ft.collect_from_expression(obj, mut result)
 			}
-			if prop := expr.kind.property() {
+			if expr.kind.computed {
+				prop := expr.kind.rhs() or { return }
 				ft.collect_from_expression(prop, mut result)
 			}
 		}
@@ -1281,6 +1282,7 @@ mut:
 	assignment_op        AssignmentOp
 	prefixed             bool
 	computed             bool
+	private_member       bool
 	is_yield_from        bool
 	lhs_is_parenthesized bool
 	// Operator inputs, member base/key, and pairs of related expressions.
@@ -1752,8 +1754,38 @@ fn (kind &ExpressionKind) object() ?&Expression {
 	return kind.lhs()
 }
 
-fn (kind &ExpressionKind) property() ?&Expression {
-	return kind.rhs()
+fn (kind &ExpressionKind) dotted_member_name() ?Utf16String {
+	if kind.private_member {
+		name := kind.private_payload
+		if name != unsafe { nil } { return name.name }
+	} else {
+		name := kind.identifier_payload
+		if name != unsafe { nil } { return *name.name }
+	}
+	return none
+}
+
+// A dotted member's identifier owns its start position, and the member
+// already carries the same exclusive end. Computed keys own their AST.
+fn (expression &Expression) member_property() ?Expression {
+	kind := expression.kind
+	if kind.tag != .member { return none }
+	if property := kind.rhs() { return *property }
+	if kind.computed { return none }
+	if kind.private_member {
+		name := kind.private_payload
+		if name == unsafe { nil } { return none }
+		return Expression.new(name.range, ExpressionKind{
+			tag: .private_identifier_expr
+			private_payload: name
+		})
+	}
+	name := kind.identifier_payload
+	if name == unsafe { nil } { return none }
+	return Expression.new(SourceRange{
+		start: name.position
+		end_offset: expression.range.end_offset
+	}, ExpressionKind.identifier_kind(name))
 }
 
 // A labelled statement's label (empty for other statements).

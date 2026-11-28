@@ -22,7 +22,8 @@ fn local_operand_function(source string, name string) !&Executable {
 	value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global))!
 	callable := value.as_object().callable() or { return error('Missing function') }
 	if callable is ECMAScriptFunction {
-		return callable.executable or { return error('Missing bytecode') }
+		if callable.executable == unsafe { nil } { return error('Missing bytecode') }
+		return callable.executable
 	}
 	return error('Not an ECMAScript function')
 }

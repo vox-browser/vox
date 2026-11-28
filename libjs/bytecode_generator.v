@@ -212,9 +212,15 @@ fn (mut generator BytecodeGenerator) member_reference(mut vm VM, expression &Exp
 // `retained` keeps the base and key across later evaluation that may assign
 // this frame's locals; otherwise the caller consumes them first.
 fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expression &Expression, retained bool) !(Operand, Operand) {
-	kind := expression.kind
+	kind := &expression.kind
 	object := kind.object() or { return error('Missing member base') }
-	property := kind.property() or { return error('Missing member property') }
+	mut property := &Expression(unsafe { nil })
+	mut name := Utf16String{}
+	if kind.computed {
+		property = kind.rhs() or { return error('Missing member property') }
+	} else {
+		name = kind.dotted_member_name() or { return error('Missing member property') }
+	}
 	mut base := Operand{}
 	if object.kind.tag == .super_expr {
 		base = generator.temporary()
@@ -224,12 +230,7 @@ fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expres
 	} else { base = generator.expression(mut vm, object)! }
 	key := if kind.computed {
 		if retained { generator.expression(mut vm, property)! } else { generator.immediate_value(mut vm, property)! }
-	} else if identifier := property.kind.private_identifier() {
-		generator.constant(Value.from_string(vm.create_string(identifier.name)))
 	} else {
-		name := identifier_name(property) or {
-			return generator.unsupported('private property access')
-		}
 		generator.constant(Value.from_string(vm.create_string(name)))
 	}
 	if object.kind.tag == .super_expr {

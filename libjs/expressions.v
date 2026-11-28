@@ -1,11 +1,23 @@
 module libjs
 
+import os
 import platform
 
 // Expression parsing: primary, secondary (binary/postfix), unary, and
 // precedence climbing.
 //
 // Translated from expressions.rs.
+
+// Same-binary memory control for the old eager left operand and boxed names.
+const keep_boxed_secondary_expressions = os.getenv('VOX_LIBJS_KEEP_BOXED_SECONDARY_EXPRESSIONS') != ''
+
+fn (expression Expression) retain_secondary_operand(eager &Expression) &Expression {
+	if eager != unsafe { nil } { return eager }
+	return &Expression{
+		range: expression.range
+		kind: expression.kind
+	}
+}
 
 enum EscapeMode {
 	// Tagged template literals: invalid escapes produce `undefined` cooked value.
@@ -503,6 +515,13 @@ fn (mut p Parser) validate_regex_literal(pattern Utf16String, flags Utf16String,
 }
 
 fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int, forbidden ForbiddenTokens, lhs_is_parenthesized bool) (Expression, ForbiddenTokens) {
+	// Calls, conditional tails and optional chains already store the left
+	// expression by value. Publish a pointer only for a branch that uses it.
+	eager_lhs := if keep_boxed_secondary_expressions {
+		lhs.retain_secondary_operand(unsafe { nil })
+	} else {
+		unsafe { nil }
+	}
 	start := p.position()
 	tt := p.current_token_type()
 
@@ -518,7 +537,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .binary
 				binary_op: op
-				left:       &lhs
+				left:       lhs.retain_secondary_operand(eager_lhs)
 				right:       &rhs
 			}), ForbiddenTokens{}
 		}
@@ -530,7 +549,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .and_op
-				left:        &lhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
 				right:        &rhs
 			}), new_forbidden
 		}
@@ -541,7 +560,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .or_op
-				left:        &lhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
 				right:        &rhs
 			}), new_forbidden
 		}
@@ -552,7 +571,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:        .logical
 				logical_op: .nullish_coalescing
-				left:        &lhs
+				left:        lhs.retain_secondary_operand(eager_lhs)
 				right:        &rhs
 			}), new_forbidden
 		}
@@ -591,7 +610,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in assignment')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier() {
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
 					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
@@ -601,7 +621,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				tag:                  .assignment
 				assignment_op:        op
 				lhs_is_parenthesized: lhs_is_parenthesized
-				left: &lhs
+				left: lhs.retain_secondary_operand(eager_lhs)
 				right:                  &rhs
 			}), ForbiddenTokens{}
 		}
@@ -615,25 +635,37 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			property_start := p.position()
 			if p.match_token(.private_identifier) {
 				id := p.parse_private_identifier(property_start)
-				property := p.expression(property_start, ExpressionKind{
-					tag:                .private_identifier_expr
-					private_payload: id
-				})
+				boxed := if keep_boxed_secondary_expressions {
+					&Expression{
+						range: id.range
+						kind: ExpressionKind{tag: .private_identifier_expr, private_payload: id}
+					}
+				} else {
+					unsafe { nil }
+				}
 				return p.expression(start, ExpressionKind{
-					tag:      .member
-					left:   &lhs
-					right: &property
-					computed: false
+					tag: .member
+					left: lhs.retain_secondary_operand(eager_lhs)
+					right: boxed
+					private_member: true
+					private_payload: id
 				}), ForbiddenTokens{}
 			} else if p.match_identifier_name() {
 				mem_token := p.consume()
-				property := p.expression(property_start, ExpressionKind.identifier_kind(p.make_interned_identifier(property_start,
-					p.names.intern(p.token_value(mem_token)))))
+				id := p.make_interned_identifier(property_start, p.names.intern(p.token_value(mem_token)))
+				boxed := if keep_boxed_secondary_expressions {
+					&Expression{
+						range: p.range_from(property_start)
+						kind: ExpressionKind.identifier_kind(id)
+					}
+				} else {
+					unsafe { nil }
+				}
 				return p.expression(start, ExpressionKind{
-					tag:      .member
-					left:   &lhs
-					right: &property
-					computed: false
+					tag: .member
+					left: lhs.retain_secondary_operand(eager_lhs)
+					right: boxed
+					identifier_payload: id
 				}), ForbiddenTokens{}
 			} else {
 				p.expected('property name')
@@ -647,7 +679,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			p.consume_token(.bracket_close)
 			return p.expression(start, ExpressionKind{
 				tag:      .member
-				left:   &lhs
+				left:   lhs.retain_secondary_operand(eager_lhs)
 				right: &property
 				computed: true
 			}), ForbiddenTokens{}
@@ -668,7 +700,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier() {
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
 					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
@@ -676,7 +709,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .increment
-				left:  &lhs
+				left:  lhs.retain_secondary_operand(eager_lhs)
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -685,7 +718,8 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 				p.syntax_error('Invalid left-hand side in postfix operation')
 			}
 			if lhs.kind.tag == .identifier_expr {
-				if id := lhs.kind.identifier() {
+				id := lhs.kind.identifier_payload
+				if id != unsafe { nil } {
 					p.check_identifier_name_for_assignment_validity(id.name.as_slice(), false)
 				}
 			}
@@ -693,7 +727,7 @@ fn (mut p Parser) parse_secondary_expression(lhs Expression, min_precedence int,
 			return p.expression(start, ExpressionKind{
 				tag:       .update
 				update_op: .decrement
-				left:  &lhs
+				left:  lhs.retain_secondary_operand(eager_lhs)
 				prefixed:  false
 			}), ForbiddenTokens{}
 		}
@@ -775,7 +809,7 @@ fn (mut p Parser) parse_unary_prefixed_expression() Expression {
 					rhs_start.line, rhs_start.column)
 			}
 			if expression.kind.tag == .member {
-				if prop := expression.kind.property() {
+				if prop := expression.member_property() {
 					if prop.kind.tag == .private_identifier_expr {
 						p.syntax_error('Private fields cannot be deleted')
 					}

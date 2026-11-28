@@ -759,7 +759,7 @@ fn dump_expression(expression &Expression, state DumpState) {
 			if obj := expression.kind.object() {
 				dump_expression(obj, child_state(state, false))
 			}
-			if prop := expression.kind.property() {
+			if prop := expression.member_property() {
 				dump_expression(prop, child_state(state, true))
 			}
 		}
