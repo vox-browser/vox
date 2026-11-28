@@ -302,20 +302,22 @@ pub struct Object {
 mut:
 	value_tag ValueTag = .object
 pub mut:
-	// Rare internal slots, shared read-only while empty; write them through mut_slots().
-	slots &ObjectSlots = empty_object_slots
-	prototype  ?&Object
-	extensible bool   = true
-	class_name string = 'Object'
+	// The flags share the tag's first word; between pointer fields each one
+	// occupied 8 bytes of padding.
+	extensible bool = true
 	// ObjectPrototype's immutable-prototype exotic [[SetPrototypeOf]] override.
 	// The intrinsic record that selects this override remains a separate slice.
 	immutable_prototype bool
+	is_arguments_object bool // Also brands ordinary strict/unmapped arguments.
+	// Rare internal slots, shared read-only while empty; write them through mut_slots().
+	slots &ObjectSlots = empty_object_slots
+	prototype  ?&Object
+	class_name string = 'Object'
 	host_properties ?HostProperties
 	// Pointer options: a by-value LegacyPlatformObject or Utf16String option
 	// would add 120 or 48 bytes to every object record.
 	legacy_platform_object ?&LegacyPlatformObject
 	array_object         ?&ArrayObject
-	is_arguments_object  bool // Also brands ordinary strict/unmapped arguments.
 	promise_record ?&Promise
 	array_buffer         ?&ArrayBufferObject
 	typed_array          ?&TypedArray
