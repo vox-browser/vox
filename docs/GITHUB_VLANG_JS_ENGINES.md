@@ -5354,3 +5354,96 @@ executed 17,383 native entries and created 73,946 ECMAScript functions.
 
 The separate candidate diagnostic loaded the verified library, hit 128 records,
 executed 17,625 native entries and created 74,366 ECMAScript functions.
+
+### Compact LibJS own-property storage headers
+
+`1d0a8b0fc` stores the own-property buffer pointer, length and capacity
+in each object. The shape determines the element type. Growth and
+deletion reconstruct the managed V array header locally and publish
+the resulting storage. Tests cover empty storage, dictionary growth
+and deletion, object references after Boehm collection, and property
+storage across arena ownership changes.
+
+Static assertions against the previous and current sealed C verified
+that ordinary object records shrank from 296 B to 272 B and callable
+records from 400 B to 376 B. Both factories still issue one allocation.
+The previous empty arrays allocated no buffer.
+
+The guarded preallocation fixture created 200,000 ordinary objects and
+200,000 callable objects twice per setting. The padded control used
+60,799,961 B for ordinary objects and 80,000,008 B for callable objects.
+The compact setting used 54,400,001 B and 76,799,952 B. Both pairs
+reproduced **9,600,016 B less arena allocation**. The fixture
+executable SHA-256 was
+`dc59a3506d84d461e18278f2fed7af4155cd0af473536c8273ce2cae28e3dba5`.
+
+Eight focused preallocation suites passed with arena poisoning, including
+shape transitions, dense arrays, indexed reads and lazy function
+prototypes. Object creation, shapes and dense arrays also passed with
+Boehm and `-gc none`. All 100 upstream AST fixtures matched.
+The broader suite hit the 12 GiB guard at four workers in both modes.
+A two-worker Boehm retry exposed a stale DataView test from the earlier
+slot move and a separate missing `intl_date_eval` test helper in
+`date_locale_string_test.v`. The DataView test was corrected and
+passed in both modes. The broad retry stopped after reproducing the
+existing Intl compile failure.
+
+#### Archived GitHub with compiled LibJS
+
+Both settings used production receipt `20261128-091128-3a390da2`,
+single-unit C, literal V `-prod` and preallocation. Build and startup
+smoke passed. The sealed source-input SHA-256 was
+`137b98f8c45235cc72535de0f5ee438ce34fb3a1c6bed3154a10638d855aa909`
+and executable SHA-256 was
+`1315978a28cb2eaefabfee02e70136adbf4135d94ac0d69b32b24f49005a71fe`.
+
+The 98-second seed compiled 640 records and passed the content, pixel
+and module checks. The browser exited zero. A cache selection script
+error caused controller exit 1, and the guard exited 125 after cleaning
+up a remaining compiler. The recovered selection held 128 records,
+compiled C SHA-256
+`392f43cbd4782216d07b23b691cd90d4a74a0e9e231db27ea604083b959f26df`
+and library SHA-256
+`b13539de3208b31ad008148552fdf1a2d8e36ef3c9c4dab9edd2808dd1071dea`
+under generated-code ABI
+`ef33d041a873f653a570c8d883560791c3acf0520f8f318bb706656288d08bb1`.
+
+The control set `VOX_LIBJS_KEEP_OBJECT_PROPERTY_HEADER_SIZE=1` to restore
+24 B of allocation space to both records. Fresh Vox processes shared
+the same pinned code and response data, used empty private profiles and
+HTTP caches, and retained OS caches. Each warm run loaded the read-only
+compiled records, with `/usr/bin/false` disabling new compilation and
+the LibJS interpreter handling cache misses. The initial control
+observed 1,202,834,336 B and passed pixels, content and browser exit.
+The controller and guard exited 1 because the validator incorrectly
+required zero misses from the partial cache. The corrected check
+requires all 128 hits, zero invalid entries and no new compiled code.
+
+The viewport was 1024×768 at 2×. The near-capture process-tree physical
+footprint takes the median from four to one seconds before the PNG
+after the 64-second screenshot delay. The archive manifest and exact
+PNG hashes match the previous comparison.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,197,935,496 | 1,448,627,800 | 66.15 | 1,375,076,352 | 128 | 6.33 |
+| Compact 1 | 1,190,448,032 | 1,446,907,504 | 66.81 | 1,370,062,848 | 128 | 7.24 |
+| Control 2 | 1,201,097,608 | 1,454,018,160 | 66.26 | 1,385,512,960 | 128 | 8.23 |
+| Compact 2 | 1,189,235,544 | 1,440,845,376 | 66.66 | 1,377,632,256 | 128 | 8.75 |
+
+All four visits replayed the same 152 requests and matched the exact
+repository content and PNG. All 81 LibJS modules evaluated and fulfilled.
+The pinned executable, runtime libraries and cache hashes matched throughout.
+The browser, controller and guard exited zero with PID adoption in all
+four trials. One-minute load ranged from 6.33 to 8.75 on 18 CPUs.
+
+The near-capture median fell from 1,199,516,552 B to **1,189,841,788 B**,
+a reduction of **9,674,764 B (0.81%)**. Both compact trials used less memory
+than both controls. The compact median was 689,841,788 B above 500 MB.
+
+The separate execution diagnostics loaded the same verified native image
+and hit all 128 records. The control executed 112,323 native entries with
+1,378,152 fast steps. The compact run executed 112,086 native entries with
+1,372,448 fast steps. Both passed the same requests, content, pixels,
+module and exit checks with JavaScriptCore uninitialized. The footprint
+comparison excludes these instrumented runs.
