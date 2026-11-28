@@ -126,14 +126,15 @@ fn patch_allocator(allocation string, prealloc string) !(string, string) {
 }
 
 // Diagnostic builds (`-d prealloc_alloc_hook`, VOX_PREALLOC_SAMPLER=1) report
-// every bump allocation to tools/prealloc_allocation_sampler.c.
+// every bump allocation to tools/prealloc_allocation_sampler.c, which samples
+// those from a thread's base arena.
 fn add_allocation_hook(prealloc string) !string {
 	if prealloc.contains('v_prealloc_base_alloc_hook') { return prealloc }
 	start, end := function_span(prealloc, 'fn vmemory_block_malloc_aligned(n int, align int) &u8') or {
 		return error('Unsupported V allocator: the allocation hook cannot be staged')
 	}
 	body := replace_once(prealloc[start..end], '\t\treturn res\n',
-		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\tC.v_prealloc_base_alloc_hook(res, i64(n))\n\t\t}\n\t\treturn res\n')!
+		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\t// Scoped allocations pass a negative size: the sampler counts only\n\t\t\t// the never-reset base arena, where the JavaScript heap lives.\n\t\t\tC.v_prealloc_base_alloc_hook(res, if mb.is_scope { -i64(n) } else { i64(n) })\n\t\t}\n\t\treturn res\n')!
 	return prealloc[..start] + body + prealloc[end..] + '\n\$if prealloc_alloc_hook ? {\n\t#include "@DIR/prealloc_alloc_hook.h"\n}\n\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64)\n'
 }
 
