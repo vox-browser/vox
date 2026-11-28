@@ -296,7 +296,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	}
 	if function.needs_arguments_binding() {
 		object := create_arguments_object(mut vm, &function, environment, arguments)!
-		name := utf16_string('arguments')
+		name := arguments_binding_name
 		if function.data.is_strict_mode {
 			environment.create_immutable_binding(mut vm, name, false)!
 		} else { environment.create_mutable_binding(mut vm, name, false)! }

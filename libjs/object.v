@@ -903,7 +903,7 @@ pub fn (mut object Object) internal_delete(key PropertyName) bool {
 	}
 	object.delete_own_property_at(index)
 	if mut arguments := object.exotic_slots.arguments_object {
-		if key.is_number() { arguments.parameter_map.delete(key.number) }
+		arguments.unmap(key)
 	}
 	return true
 }

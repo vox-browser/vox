@@ -4,18 +4,30 @@ module libjs
 // Runtime/ArgumentsObject.cpp and AbstractOperations.cpp. Parameter bindings
 // have stable indices in this port's declarative environment. Keep the actual
 // environment alive when an arguments object escapes its call frame.
+const arguments_binding_name = utf16_string('arguments')
+const arguments_callee_key = PropertyName.from_str('callee')
+
 @[heap]
 struct ArgumentsObject {
 mut:
 	environment &FunctionEnvironment
-	parameter_map map[u32]int
+	// ParameterMap: the binding index for each mapped argument index, or -1
+	// once the mapping is removed. Arguments past the list are never mapped.
+	parameter_bindings []int
 }
 
 fn (arguments &ArgumentsObject) mapped_binding(key PropertyName) ?int {
-	if key.is_number() {
-		if index := arguments.parameter_map[key.number] { return index }
+	if key.is_number() && key.number < u32(arguments.parameter_bindings.len) {
+		index := arguments.parameter_bindings[key.number]
+		if index >= 0 { return index }
 	}
 	return none
+}
+
+fn (mut arguments ArgumentsObject) unmap(key PropertyName) {
+	if key.is_number() && key.number < u32(arguments.parameter_bindings.len) {
+		arguments.parameter_bindings[key.number] = -1
+	}
 }
 
 fn (arguments &ArgumentsObject) mapped_value(key PropertyName) ?Value {
@@ -33,10 +45,10 @@ fn (mut arguments ArgumentsObject) define_own_property(mut object Object, key Pr
 	if !object.ordinary_define_own_property(key, adjusted) { return false }
 	if index := binding {
 		if descriptor.is_accessor_descriptor() {
-			arguments.parameter_map.delete(key.number)
+			arguments.unmap(key)
 		} else {
 			if value := descriptor.value { arguments.environment.bindings[index].value = value }
-			if descriptor.writable == ?bool(false) { arguments.parameter_map.delete(key.number) }
+			if descriptor.writable == ?bool(false) { arguments.unmap(key) }
 		}
 	}
 	return true
@@ -59,24 +71,31 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 		realm.array_prototype_values, attribute_writable | attribute_configurable)
 	if function.data.is_strict_mode || !function.data.simple_parameters() {
 		thrower := realm.throw_type_error_function or { panic('Missing ThrowTypeError intrinsic') }
-		object.define_direct_property(PropertyName.from_str('callee'),
+		object.define_direct_property(arguments_callee_key,
 			Value.from_accessor(Accessor.create(thrower, thrower, none)), 0)
 	} else {
 		// Mapped arguments can outlive the frame and refer to its binding slots.
 		expose_function_environment(environment)
-		mut arguments := &ArgumentsObject{ environment: environment }
-		mut seen := map[string]bool{}
-		for index := function.data.parameters.len - 1; index >= 0; index-- {
-			binding := function.data.parameters[index].binding as IdentifierBinding
-			name := binding.identifier.name
-			if name.str() in seen { continue }
-			seen[name.str()] = true
-			if index < values.len {
-				arguments.parameter_map[u32(index)] = environment.find_binding_index(name)
+		parameters := function.data.parameters
+		mapped := if values.len < parameters.len { values.len } else { parameters.len }
+		mut arguments := &ArgumentsObject{
+			environment:        environment
+			parameter_bindings: []int{len: mapped, init: -1}
+		}
+		// A repeated sloppy-mode name maps only its last occurrence.
+		for index in 0 .. mapped {
+			name := *(parameters[index].binding as IdentifierBinding).identifier.name
+			mut repeated := false
+			for later in index + 1 .. parameters.len {
+				if *(parameters[later].binding as IdentifierBinding).identifier.name == name {
+					repeated = true
+					break
+				}
 			}
+			if !repeated { arguments.parameter_bindings[index] = environment.find_binding_index(name) }
 		}
 		object.exotic_slots = &ObjectExoticSlots{arguments_object: arguments}
-		object.define_direct_property(PropertyName.from_str('callee'), Value.from_object(function.object),
+		object.define_direct_property(arguments_callee_key, Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
 	}
 	return object

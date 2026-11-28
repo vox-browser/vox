@@ -26,6 +26,7 @@ fn test_sloppy_arguments_alias_parameters_and_only_last_duplicate_parameter() {
 	assert arguments_eval(mut vm, 'function f(a){arguments[0]=2;if(a!==2)return false;a=3;return arguments[0]===3&&Object.getOwnPropertyDescriptor(arguments,"0").value===3};f(1)')!.as_bool()
 	assert arguments_eval(mut vm, 'function duplicate(a,a){arguments[0]=7;if(a!==2)return false;a=3;return arguments[0]===7&&arguments[1]===3};duplicate(1,2)')!.as_bool()
 	assert arguments_eval(mut vm, 'function absent(a,a){a=3;return arguments[0]===1&&!Object.prototype.hasOwnProperty.call(arguments,"1")};absent(1)')!.as_bool()
+	assert arguments_eval(mut vm, 'function mixed(a,b,a){a=5;b=6;arguments[3]=7;return arguments[0]===1&&arguments[1]===6&&arguments[2]===5&&arguments[3]===7&&a===5};mixed(1,2,3,4)')!.as_bool()
 	assert arguments_eval(mut vm, 'function inherited(a){var child=Object.create(arguments);child[0]=5;return a===1&&arguments[0]===1&&child[0]===5};inherited(1)')!.as_bool()
 	assert arguments_eval(mut vm, 'function escape(a){return [arguments,function(v){a=v}]};var pair=escape(1);pair[1](42);pair[0][0]===42')!.as_bool()
 }
