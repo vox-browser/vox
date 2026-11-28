@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import time
 
 // Translated from LibJS/Runtime/Realm.{h,cpp}. The Intrinsics prototype graph
 // and global bindings use the source-defined prototype ancestry.
@@ -45,6 +46,8 @@ pub mut:
 	intl_default_locale string = 'en-US'
 	intl_core_data ?&IntlCoreData
 	intl_date_locales map[string]&IntlDateLocaleData
+	intl_date_patterns map[string][]IntlDatePatternToken
+	intl_time_zone_locations map[string]&time.Location
 	json_object                    ?&Object
 	date_prototype                 ?&Object
 	date_constructor               ?&Object
