@@ -236,6 +236,10 @@ fn collect_nodes_for_scope(root &Node, scope CollectionScope, filter fn(&Node) b
 
 fn collect_elements_for_scope(root &Node, scope CollectionScope, filter fn(&Element) bool) []&Element {
 	mut elements := []&Element{}
+	if use_direct_collection_walk() {
+		append_collection_elements(root, scope, filter, mut elements)
+		return elements
+	}
 	elements_ptr := &elements
 	node_filter := fn [elements_ptr, filter] (node &Node) TraversalDecision {
 		if element := node.as_element() {
@@ -338,39 +342,49 @@ fn collection_scope_from_live_node_list_scope(scope LiveNodeListScope) Collectio
 	return if scope == .descendants { .descendants } else { .children }
 }
 
-pub fn (nl &NodeList) collection() []&Node {
+// Readers may borrow an unfiltered list for the duration of the operation.
+// Full collection snapshots still own their vector.
+fn (nl &NodeList) unfiltered_nodes() ?[]&Node {
+	if nl.is_live && nl.node_root != unsafe { nil } {
+		if nl.live_scope == .children && voidptr(nl.live_filter) == voidptr(always_accept_node) {
+			return nl.node_root.children
+		}
+		return none
+	}
+	if nl.nodes.len > 0 || (nl.node_root == unsafe { nil } && nl.root == unsafe { nil }) {
+		return nl.nodes
+	}
+	if nl.node_root != unsafe { nil } && nl.name_filter.len == 0 {
+		return nl.node_root.children
+	}
+	return none
+}
+
+fn (nl &NodeList) filtered_nodes() []&Node {
 	if nl.is_live && nl.node_root != unsafe { nil } {
 		return collect_nodes_for_scope(nl.node_root, collection_scope_from_live_node_list_scope(nl.live_scope), nl.live_filter)
 	}
-	if nl.nodes.len > 0 {
-		return nl.nodes.clone()
-	}
-	if nl.node_root != unsafe { nil } {
-		if nl.name_filter.len == 0 {
-			return nl.node_root.children.clone()
-		}
-		return collect_nodes_for_scope(nl.node_root, .descendants, fn [nl] (node &Node) bool {
-			return node_matches_name_filter(node, nl.name_filter)
-		})
-	}
-	if nl.root != unsafe { nil } {
-		root_node := unsafe { &Node(nl.root) }
-		return collect_nodes_for_scope(root_node, .descendants, fn [nl] (node &Node) bool {
-			return node_matches_name_filter(node, nl.name_filter)
-		})
-	}
-	return []
+	root_node := if nl.node_root != unsafe { nil } { nl.node_root } else { unsafe { &Node(nl.root) } }
+	return collect_nodes_for_scope(root_node, .descendants, fn [nl] (node &Node) bool {
+		return node_matches_name_filter(node, nl.name_filter)
+	})
+}
+
+pub fn (nl &NodeList) collection() []&Node {
+	if nodes := nl.unfiltered_nodes() { return nodes.clone() }
+	return nl.filtered_nodes()
 }
 
 // https://dom.spec.whatwg.org/#dom-nodelist-length
 pub fn (nl &NodeList) length() int {
-	return nl.collection().len
+	if nodes := nl.unfiltered_nodes() { return nodes.len }
+	return nl.filtered_nodes().len
 }
 
 // https://dom.spec.whatwg.org/#dom-nodelist-item
 pub fn (nl &NodeList) item(index int) ?&Node {
 	// The item(index) method must return the indexth node in the collection. If there is no indexth node in the collection, then the method must return null.
-	nodes := nl.collection()
+	nodes := nl.unfiltered_nodes() or { nl.filtered_nodes() }
 	if index < 0 || index >= nodes.len {
 		return none
 	}
@@ -411,16 +425,12 @@ pub fn (l &LiveNodeList) first_matching(filter fn(&Node) bool) ?&Node {
 
 // https://dom.spec.whatwg.org/#dom-nodelist-length
 pub fn (l &LiveNodeList) length() int {
-	return l.collection().len
+	return l.NodeList.length()
 }
 
 // https://dom.spec.whatwg.org/#dom-nodelist-item
 pub fn (l &LiveNodeList) item(index int) ?&Node {
-	nodes := l.collection()
-	if index < 0 || index >= nodes.len {
-		return none
-	}
-	return nodes[index]
+	return l.NodeList.item(index)
 }
 
 pub fn StaticNodeList.create(static_nodes []&Node) &NodeList {
@@ -450,14 +460,18 @@ pub fn (s &StaticNodeList) item(index int) ?&Node {
 
 // --- HTMLCollection ---
 pub fn HTMLCollection.create(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
-	mut collection := &HTMLCollection{
+	collection := HTMLCollection.create_without_cache(root, scope, filter, sort)
+	collection.update_cache_if_needed()
+	return collection
+}
+
+fn HTMLCollection.create_without_cache(root &ParentNode, scope HTMLCollectionScope, filter fn(&Element) bool, sort fn(&Element, &Element) bool) &HTMLCollection {
+	return &HTMLCollection{
 		root: root
 		scope: scope
 		filter: filter
 		sort: sort
 	}
-	collection.update_cache_if_needed()
-	return collection
 }
 
 fn sort_elements_with_comparator(mut elements []&Element, sort fn(&Element, &Element) bool) {
@@ -559,7 +573,10 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	} else {
 		document.dom_tree_version()
 	}
-	if c.cache_initialized && c.cached_dom_tree_version == current_dom_tree_version {
+	current_attribute_version := if document == unsafe { nil } { u64(0) } else { document.attribute_version() }
+	if c.cache_initialized && c.cached_dom_tree_version == current_dom_tree_version
+		&& c.cached_attribute_version == current_attribute_version
+		&& c.cached_document_identity == voidptr(document) {
 		return
 	}
 
@@ -574,6 +591,8 @@ pub fn (c &HTMLCollection) update_cache_if_needed() {
 	mut mutable_collection := unsafe { &HTMLCollection(c) }
 	mutable_collection.cached_elements = elements
 	mutable_collection.cached_dom_tree_version = current_dom_tree_version
+	mutable_collection.cached_attribute_version = current_attribute_version
+	mutable_collection.cached_document_identity = voidptr(document)
 	mutable_collection.cache_generation++
 	mutable_collection.cache_initialized = true
 }
@@ -597,8 +616,26 @@ pub fn (c &HTMLCollection) length() int {
 // https://dom.spec.whatwg.org/#dom-htmlcollection-item
 pub fn (c &HTMLCollection) item(index int) ?&Element {
 	// The item(index) method steps are to return the indexth element in the collection. If there is no indexth element in the collection, then the method must return null.
+	if index < 0 {
+		return none
+	}
+	// Unsorted tag queries start without a cache. An index-zero read only
+	// needs the first match in tree order. Other readers can build the cache.
+	if index == 0 && !c.cache_initialized && c.root != unsafe { nil }
+		&& c.scope == .descendants && voidptr(c.sort) == voidptr(never_sort_elements) {
+		root := c.root.as_node()
+		mut node := root.first_child() or { return none }
+		for {
+			if element := node.as_element() {
+				if c.filter(element) {
+					return element
+				}
+			}
+			node = node.next_in_pre_order(root) or { return none }
+		}
+	}
 	c.update_cache_if_needed()
-	if index < 0 || index >= c.cached_elements.len {
+	if index >= c.cached_elements.len {
 		return none
 	}
 	return c.cached_elements[index]
@@ -996,6 +1033,8 @@ pub mut:
 	associated_element   &Element = unsafe { nil }
 	associated_attribute string
 	token_set            []string
+mut:
+	updating_attribute   bool
 }
 
 pub fn DOMTokenList.create(associated_element &Element, associated_attribute string) &DOMTokenList {
@@ -1025,6 +1064,7 @@ pub fn (mut d DOMTokenList) visit_edges(mut visitor CellVisitor) {
 
 // https://dom.spec.whatwg.org/#ref-for-domtokenlist
 pub fn (mut d DOMTokenList) associated_attribute_changed(value string) {
+	if d.updating_attribute { return }
 	// 1. If localName is set's attribute name, namespace is null, and value is null, then empty token set.
 	// 2. Otherwise, if localName is set's attribute name and namespace is null, then set set's token set to value, parsed.
 	// AD-HOC: The caller is responsible for checking the name and namespace.
@@ -1246,6 +1286,8 @@ pub fn (mut d DOMTokenList) run_update_steps() {
 	}
 	// 2. Set an attribute value given set's element, set's attribute name, and the result of running the ordered set serializer for set's token set.
 	mut element := unsafe { &Element(d.associated_element) }
+	d.updating_attribute = true
+	defer { d.updating_attribute = false }
 	element.set_attribute_value(d.associated_attribute, d.serialize_ordered_set())
 }
 
@@ -1993,13 +2035,14 @@ pub fn (mut p ParentNode) children_collection() &HTMLCollection {
 pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLCollection {
 	// 1. If qualifiedName is "*" (U+002A), return a HTMLCollection rooted at root, whose filter matches only descendant elements.
 	if qualified_name == '*' {
-		return HTMLCollection.create(&p, .descendants, always_accept_element, never_sort_elements)
+		return HTMLCollection.create_without_cache(&p, .descendants, always_accept_element,
+			never_sort_elements)
 	}
 	root_node := p.as_node()
 	// 2. Otherwise, if root's node document is an HTML document, return a HTMLCollection rooted at root, whose filter matches the following descendant elements:
 	if root_node.document().document_type() == .html {
 		qualified_name_in_ascii_lowercase := to_ascii_lowercase(qualified_name)
-		return HTMLCollection.create(&p, .descendants, fn [qualified_name, qualified_name_in_ascii_lowercase] (element &Element) bool {
+		return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name, qualified_name_in_ascii_lowercase] (element &Element) bool {
 			// - Whose namespace is the HTML namespace and whose qualified name is qualifiedName, in ASCII lowercase.
 			if element.namespace_uri() or { '' } == namespace_html_uri {
 				return element.qualified_name_str() == qualified_name_in_ascii_lowercase
@@ -2009,7 +2052,7 @@ pub fn (mut p ParentNode) get_elements_by_tag_name(qualified_name string) &HTMLC
 		}, never_sort_elements)
 	}
 	// 3. Otherwise, return a HTMLCollection rooted at root, whose filter matches descendant elements whose qualified name is qualifiedName.
-	return HTMLCollection.create(&p, .descendants, fn [qualified_name] (element &Element) bool {
+	return HTMLCollection.create_without_cache(&p, .descendants, fn [qualified_name] (element &Element) bool {
 		return element.qualified_name_str() == qualified_name
 	}, never_sort_elements)
 }
@@ -3271,29 +3314,27 @@ pub fn (r &Range) get_client_rects() &DOMRectList {
 			start_node = r.start_container_.next_in_pre_order(none)
 		}
 	}
-	mut end_node := ?&Node(r.end_container_)
-	if !r.end_container_.is_text() {
-		// end offset shouldn't be 0.
-		if r.end_offset_ == 0 {
-			return DOMRectList.create([])
-		}
-		end_node = r.end_container_.child_at_index(r.end_offset_ - 1)
+	// Element offsets count children; stop after all descendants of the last
+	// selected child, including ranges whose end offset is zero.
+	stop_node := if r.end_container_.is_character_data() {
+		r.end_container_.next_in_pre_order(none)
+	} else if end_child := r.end_container_.child_at_index(r.end_offset_) {
+		?&Node(end_child)
+	} else {
+		next_after_range_subtree(r.end_container_)
 	}
-	start := start_node or { return DOMRectList.create([]) }
-	end := end_node or { return DOMRectList.create([]) }
-	end_next := end.next_in_pre_order(none)
-	for node := ?&Node(start); node != none;  {
+	for node := start_node; node != none; {
 		current := node or { break }
-		if stop := end_next {
-			if current == stop {
-				break
-			}
+		if stop := stop_node {
+			if voidptr(current) == voidptr(stop) { break }
 		}
-		selection_state := if current == start && current == end {
+		is_start_container := voidptr(current) == voidptr(r.start_container_)
+		is_end_container := voidptr(current) == voidptr(r.end_container_)
+		selection_state := if is_start_container && is_end_container {
 			if r.start_offset_ == r.end_offset_ { SelectionState.none } else { SelectionState.start_and_end }
-		} else if current == start {
+		} else if is_start_container {
 			SelectionState.start
-		} else if current == end {
+		} else if is_end_container {
 			SelectionState.end
 		} else {
 			SelectionState.full

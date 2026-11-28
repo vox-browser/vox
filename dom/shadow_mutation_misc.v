@@ -56,6 +56,24 @@ pub fn mutation_type_from_string(type_ string) MutationType {
 	}
 }
 
+// Remember every requested record type for this document's lifetime. Removing
+// observers need not clear a bit: a false positive only retains the usual walk.
+pub fn (mut document Document) add_mutation_observer_types(options MutationObserverOptions) {
+	if options.attributes or { false } {
+		document.mutation_observer_types_ |= u8(1) << u8(MutationType.attributes)
+	}
+	if options.character_data or { false } {
+		document.mutation_observer_types_ |= u8(1) << u8(MutationType.character_data)
+	}
+	if options.child_list {
+		document.mutation_observer_types_ |= u8(1) << u8(MutationType.child_list)
+	}
+}
+
+pub fn (document &Document) has_mutation_observers_of_type(type_ MutationType) bool {
+	return document.mutation_observer_types_ & (u8(1) << u8(type_)) != 0
+}
+
 // https://dom.spec.whatwg.org/#mutationrecord
 pub fn MutationRecord.create(type_ string, target &Node, added_nodes []&Node, removed_nodes []&Node, previous_sibling ?&Node, next_sibling ?&Node, attribute_name ?string, attribute_namespace ?string, old_value ?string) &MutationRecord {
 	// Records can outlive both the insertion snapshot and their delivery callback.
@@ -201,6 +219,10 @@ pub fn (mut observer MutationObserver) observe(target &Node, mut options Mutatio
 			// 2. Set registered's options to options.
 			mut mutable_registered_observer := unsafe { &RegisteredObserver(registered_observer) }
 			mutable_registered_observer.set_options(options)
+			mut document := target.document()
+			if document != unsafe { nil } {
+				document.add_mutation_observer_types(options)
+			}
 			return
 		}
 	}
@@ -1297,6 +1319,7 @@ pub fn (mut invalidator StyleInvalidator) invalidate(mut node Node) {
 	invalidator.perform_pending_style_invalidations(mut node, false)
 	invalidator.pending_invalidations.clear()
 	invalidator.active_descendant_invalidations.clear()
+	invalidator.reset_consumed_plan_storage()
 }
 
 fn (mut invalidator StyleInvalidator) add_pending_invalidation(node &Node, reason StyleInvalidationReason, plan InvalidationPlan) {
@@ -3162,7 +3185,8 @@ pub fn (mut delayer DocumentLoadEventDelayer) move_from(mut other DocumentLoadEv
 }
 
 pub fn (mut delayer DocumentLoadEventDelayer) finish() {
-	if delayer.active && delayer.document != unsafe { nil } {
+	if delayer.active && delayer.document != unsafe { nil }
+		&& !delayer.document.has_been_destroyed() {
 		mut document := unsafe { &Document(delayer.document) }
 		if delayer.reason == .style_sheet_request { document.decrement_number_of_pending_style_sheet_requests() }
 		document.decrement_number_of_things_delaying_the_load_event()
@@ -3416,7 +3440,7 @@ fn append_media_document_style(document &Document) ! {
 	head_node.append_child(style_element.as_node())!
 }
 
-fn convert_to_xml_error_document(mut document Document, error_string string) {
+pub fn convert_to_xml_error_document(mut document Document, error_string string) {
 	html_element := create_element(document, 'html', namespace_html_, none, none, false) or {
 		return
 	}
