@@ -235,6 +235,23 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	return released
 }
 
+// When the earliest attached source becomes idle, or none when every
+// registered source is released.
+pub fn (vm &VM) next_idle_syntax_release_ns() ?i64 {
+	mut next := i64(0)
+	mut found := false
+	for source in vm.syntax_sources {
+		if source.syntax_released || !source.syntax_attached { continue }
+		due := source.syntax_last_use + syntax_release_idle_ns
+		if !found || due < next {
+			next = due
+			found = true
+		}
+	}
+	if !found { return none }
+	return next
+}
+
 fn (function &ECMAScriptFunction) parsed_source() ?&ParsedSource {
 	if function.source == unsafe { nil } || function.source.parsed_source == unsafe { nil } { return none }
 	return function.source.parsed_source

@@ -14,6 +14,7 @@ mut:
 	pending_document_work    bool
 	presentation_pending     bool
 	cleanup_timer           &platform.Timer = unsafe { nil }
+	syntax_release_timer    &platform.Timer = unsafe { nil }
 }
 
 fn (mut maintenance BrowserMemoryMaintenance) document_changed(now_ns i64) {

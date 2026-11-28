@@ -152,9 +152,12 @@ fn test_idle_release_waits_for_the_last_compile() {
 	mut script := &Script{realm: vm.realm(), filename: 'idle.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
 	vm.run(mut script)!
 	if keep_parse_syntax { return }
-	assert vm.release_idle_syntax(parsed.syntax_last_use + syntax_release_idle_ns - 1) == 0
-	assert vm.release_idle_syntax(parsed.syntax_last_use + syntax_release_idle_ns) == 1
+	due := vm.next_idle_syntax_release_ns() or { panic('An attached source must have a release time') }
+	assert due == parsed.syntax_last_use + syntax_release_idle_ns
+	assert vm.release_idle_syntax(due - 1) == 0
+	assert vm.release_idle_syntax(due) == 1
 	assert parsed.syntax_is_released()
+	assert vm.next_idle_syntax_release_ns() == none
 	assert release_probe_eval(mut vm, 'f()') == '7'
 }
 

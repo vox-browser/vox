@@ -39,12 +39,16 @@ fn (app &BrowserApp) uses_native_arena_memory_policy() bool {
 		&& app.document != unsafe { nil }
 }
 
+fn (app &BrowserApp) idle_memory_release_allowed() bool {
+	return app.uses_native_arena_memory_policy() && app.pending_navigation == none
+		&& !app.has_navigation_fetch_in_flight() && app.pending_page_preload == none
+		&& app.background_resource_pending.len == 0 && app.frame_preparation_depth == 0
+		&& app.navigation_work_depth == 0 && app.document.readiness() == .complete
+}
+
 fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 	$if prealloc {
-		if !app.uses_native_arena_memory_policy() || app.pending_navigation != none
-			|| app.has_navigation_fetch_in_flight() || app.pending_page_preload != none
-			|| app.background_resource_pending.len > 0 || app.frame_preparation_depth > 0
-			|| app.navigation_work_depth > 0 || app.document.readiness() != .complete {
+		if !app.idle_memory_release_allowed() {
 			return
 		}
 		if app.memory_maintenance.cleanup_due(now_ns, 0) {
@@ -71,11 +75,47 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			if !keep_idle_libjs_syntax && app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
 				mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
 				vm.release_idle_syntax(now_ns)
+				app.schedule_idle_syntax_release(vm, now_ns)
 			}
 			// Scripted documents also leave recycled transport/replay pages
 			// behind. These pages contain no live allocations, independently
 			// of the DOM, JavaScript runtime or retained shaping caches.
 			platform.release_unused_browser_memory()
 		}
+	}
+}
+
+// A cleanup skips sources compiled from within the idle period, and the next
+// cleanup waits for more document work, which a settled page may never do.
+// Release those sources when they become idle.
+fn (mut app BrowserApp) schedule_idle_syntax_release(vm &libjs.VM, now_ns i64) {
+	$if prealloc {
+		due := vm.next_idle_syntax_release_ns() or { return }
+		delay_ms := int(if due > now_ns { (due - now_ns) / 1_000_000 } else { 0 }) + 50
+		if app.memory_maintenance.syntax_release_timer == unsafe { nil } {
+			persistent := platform.enter_persistent()
+			owner := voidptr(&app)
+			app.memory_maintenance.syntax_release_timer = platform.Timer.create_single_shot(delay_ms, fn [owner] () {
+				mut browser := unsafe { &BrowserApp(owner) }
+				browser.release_idle_libjs_syntax(time.sys_mono_now())
+			})
+			platform.leave_persistent(persistent)
+		}
+		app.memory_maintenance.syntax_release_timer.restart_with_interval(delay_ms)
+	}
+}
+
+fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
+	$if prealloc {
+		// Navigation or loading defers the release to the next idle cleanup.
+		if keep_idle_libjs_syntax || !app.idle_memory_release_allowed() || app.js_runtime == unsafe { nil }
+			|| app.js_runtime.engine != .libjs {
+			return
+		}
+		mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+		if vm.release_idle_syntax(now_ns) > 0 {
+			platform.release_unused_browser_memory()
+		}
+		app.schedule_idle_syntax_release(vm, now_ns)
 	}
 }
