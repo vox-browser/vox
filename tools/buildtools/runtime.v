@@ -125,6 +125,18 @@ fn patch_allocator(allocation string, prealloc string) !(string, string) {
 	return allocation[..start] + body + allocation[end..], prealloc + '\n' + helper.all_after('module builtin\n')
 }
 
+// Diagnostic builds (`-d prealloc_alloc_hook`, VOX_PREALLOC_SAMPLER=1) report
+// every bump allocation to tools/prealloc_allocation_sampler.c.
+fn add_allocation_hook(prealloc string) !string {
+	if prealloc.contains('v_prealloc_base_alloc_hook') { return prealloc }
+	start, end := function_span(prealloc, 'fn vmemory_block_malloc_aligned(n int, align int) &u8') or {
+		return error('Unsupported V allocator: the allocation hook cannot be staged')
+	}
+	body := replace_once(prealloc[start..end], '\t\treturn res\n',
+		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\tC.v_prealloc_base_alloc_hook(res, i64(n))\n\t\t}\n\t\treturn res\n')!
+	return prealloc[..start] + body + prealloc[end..] + '\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64)\n'
+}
+
 // The bounds checks V emits for fixed-array indexes, as V defines them in
 // builtin.c.v. When every one is found unchanged they are replaced by
 // tools/prealloc_runtime/fixed_index.c.v; other V versions keep their own.
@@ -165,7 +177,8 @@ fn prepare_prealloc(selected string, output_root string) !string {
 	defer { remove(tmp) or {} }
 	vlib := compiler_vlib(resolved, tmp)!
 	builtin := join(vlib, 'builtin')
-	allocation, prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
+	allocation, bounded_prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
+	prealloc := add_allocation_hook(bounded_prealloc)!
 	mut inputs := map[string]string{}
 	mut owned := map[string]string{}
 	for path in listing(builtin)! {
