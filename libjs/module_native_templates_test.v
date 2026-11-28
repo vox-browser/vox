@@ -20,6 +20,7 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 		assert module_record.evaluate(mut vm)!.promise.state == .fulfilled
 		if visit == 0 {
 			assert module_record.module_executable?.instructions.len > 0
+			assert module_record.module_executable?.operand_slots.cap == 0
 			first := module_record.prepare_native_function_templates(mut vm, 0, 1)!
 			assert !first.done && first.prepared == 1 && first.unsupported == 0
 			last := module_record.prepare_native_function_templates(mut vm, first.next_index, 128)!
