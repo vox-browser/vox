@@ -134,8 +134,11 @@ fn add_allocation_hook(prealloc string) !string {
 	}
 	body := replace_once(prealloc[start..end], '\t\treturn res\n',
 		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\tC.v_prealloc_base_alloc_hook(res, i64(n))\n\t\t}\n\t\treturn res\n')!
-	return prealloc[..start] + body + prealloc[end..] + '\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64)\n'
+	return prealloc[..start] + body + prealloc[end..] + '\n\$if prealloc_alloc_hook ? {\n\t#include "@DIR/prealloc_alloc_hook.h"\n}\n\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64)\n'
 }
+
+// V declares no C prototype for the hook; the sampler defines it.
+const prealloc_alloc_hook_header = '#include <stdint.h>\nvoid v_prealloc_base_alloc_hook(void *pointer, int64_t size);\n'
 
 // The bounds checks V emits for fixed-array indexes, as V defines them in
 // builtin.c.v. When every one is found unchanged they are replaced by
@@ -192,6 +195,7 @@ fn prepare_prealloc(selected string, output_root string) !string {
 	}
 	owned['builtin/allocation.c.v'] = allocation
 	owned['builtin/prealloc.c.v'] = prealloc
+	owned['builtin/prealloc_alloc_hook.h'] = prealloc_alloc_hook_header
 	owned['builtin/closure/closure_prealloc_metadata.c.v'] = read(join(root_dir(), 'tools/prealloc_runtime/closure_prealloc_metadata.c.v'))!
 	builtin_c_path := join(builtin, 'builtin.c.v')
 	if os.is_file(builtin_c_path) {
