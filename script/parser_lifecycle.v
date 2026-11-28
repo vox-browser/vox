@@ -1,5 +1,6 @@
 module main
 
+import browserextensions
 import browserjs
 import dom
 import html
@@ -18,6 +19,7 @@ struct BrowserParserScriptHost {
 	media_loader      ?browserjs.MediaElementCreatedHook
 	on_runtime_created ?BrowserParserRuntimeCreated
 mut:
+	site_native_warmup ?&browserjs.SiteNativeWarmup
 	runtime           &browserjs.Runtime = unsafe { nil }
 	initial_resources map[string]PreloadedResource
 	svg_resources     map[string]PreloadedResource
@@ -26,6 +28,7 @@ mut:
 	initialization_attempted bool
 	closed            bool
 	parser_generation u64
+	extension_scripts []browserextensions.Injection
 }
 
 fn install_browser_parser_script_host(document &dom.Document, engine browserjs.Engine,
@@ -82,6 +85,23 @@ fn browser_parser_created(target voidptr, parser &html.HTMLParser) {
 		mut binding := unsafe { &BrowserParserScriptHost(host) }
 		binding.did_finish_parsing()
 	})
+	first_parser := host.parser_generation == 1
+	if (first_parser && host.extension_scripts.len > 0) || host.site_native_warmup != none {
+		owner.set_navigation_readiness_callback(fn [host, first_parser] (readiness dom.DocumentReadyState) {
+			mut binding := unsafe { &BrowserParserScriptHost(host) }
+			if first_parser {
+				binding.run_browser_extensions(if readiness == .interactive { .document_end } else { .document_idle })
+			}
+			if readiness == .complete {
+				if mut warmup := binding.site_native_warmup {
+					// The compiler publishes from its worker. Native wake delivery
+					// schedules the chrome update on the browser thread.
+					warmup.start_after_load(fn () { C.native_wake_browser() })
+				}
+			}
+		})
+		if first_parser { host.run_browser_extensions(.document_start) }
+	}
 }
 
 fn (mut host BrowserParserScriptHost) initialize() bool {
@@ -90,11 +110,12 @@ fn (mut host BrowserParserScriptHost) initialize() bool {
 	if !host.document.as_node().is_scripting_enabled() { return false }
 	host.initialization_attempted = true
 	host.runtime = create_browser_script_runtime(host.engine)
+	mut runtime := host.runtime
+	runtime.set_site_native_warmup(host.site_native_warmup)
 	if callback := host.on_runtime_created { callback(host.runtime) }
 	host.initialized = initialize_document_script_runtime(host.document, host.document.url.serialize(),
 		[]browserjs.ScriptSource{}, host.runtime, browser_fetch_image_request, host.images.callback(),
 		host.scripts, host.media_loader, mut host.messages)
-	mut runtime := host.runtime
 	runtime.add_close_handler(fn [host] () {
 		mut binding := unsafe { &BrowserParserScriptHost(host) }
 		binding.closed = true
@@ -124,7 +145,15 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 	if host.engine != .libjs { host.runtime.evaluate_host('__ladybirdRefreshNamedElements()')! }
 	// The element model sets currentScript and restores it across nested writes.
 	// Each evaluation flushes mutations before the parser consumes another token.
-	host.runtime.run_document_scripts([source])!
+	host.runtime.run_document_scripts([source]) or {
+		// HTML's element model consumes evaluation failures while dispatching
+		// its error event. Retain the translated backend's diagnostic before
+		// that boundary, just as the JSC backend reports through its console.
+		if host.engine == .libjs {
+			host.messages << 'JavaScript (LibJS): ${source.url}: ${err.msg()}'
+		}
+		return err
+	}
 	if host.engine != .libjs {
 		flush_compact_dom_mutations(host.document, host.runtime)!
 	}
@@ -167,7 +196,12 @@ fn (mut host BrowserParserScriptHost) did_finish_parsing() {
 fn (mut host BrowserParserScriptHost) flush(mut messages []string) ?string {
 	messages << host.messages
 	host.messages = []string{}
-	if !host.initialized || host.closed || host.engine == .libjs { return none }
+	if !host.initialized || host.closed { return none }
+	if host.engine == .libjs {
+		mut runtime := host.runtime
+		messages << runtime.take_libjs_messages()
+		return none
+	}
 	commit := commit_compact_dom_task(host.document, host.runtime, mut messages) or {
 		messages << 'JavaScript parser state: ${err.msg()}'
 		return none

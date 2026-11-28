@@ -334,6 +334,10 @@ pub fn origin_create_opaque_file() Origin {
 	return origin_from_liburl(liburl.Origin.create_opaque(.file))
 }
 
+pub fn origin_create_opaque_sandboxed_file() Origin {
+	return origin_from_liburl(liburl.Origin.create_opaque(.sandboxed_file))
+}
+
 pub fn origin_from_tuple(scheme string, host string, port ?u16) Origin {
 	return origin_from_liburl(liburl.Origin.tuple(scheme, liburl.Host.from_string(host), port, none))
 }
@@ -346,8 +350,11 @@ pub fn origin_from_liburl(record liburl.Origin) Origin {
 }
 
 pub fn origin_from_ipc(value string) Origin {
-	if value.starts_with('opaque:') || value.starts_with('opaque-file:') {
-		prefix := if value.starts_with('opaque-file:') { 'opaque-file:' } else { 'opaque:' }
+	if value.starts_with('opaque:') || value.starts_with('opaque-file:')
+		|| value.starts_with('opaque-sandboxed-file:') {
+		prefix := if value.starts_with('opaque-sandboxed-file:') {
+			'opaque-sandboxed-file:'
+		} else if value.starts_with('opaque-file:') { 'opaque-file:' } else { 'opaque:' }
 		hex := value[prefix.len..]
 		if hex.len == 32 {
 			mut nonce := [16]u8{}
@@ -364,7 +371,9 @@ pub fn origin_from_ipc(value string) Origin {
 				nonce[index] = (high << 4) | low
 			}
 			if valid {
-				return origin_from_liburl(liburl.Origin.opaque(nonce, if prefix == 'opaque-file:' {
+				return origin_from_liburl(liburl.Origin.opaque(nonce, if prefix == 'opaque-sandboxed-file:' {
+					liburl.OpaqueOriginType.sandboxed_file
+				} else if prefix == 'opaque-file:' {
 					liburl.OpaqueOriginType.file
 				} else {
 					liburl.OpaqueOriginType.standard
@@ -382,7 +391,11 @@ pub fn (o Origin) serialize_for_ipc() string {
 			for byte in opaque.nonce {
 				hex += '${byte:02x}'
 			}
-			prefix := if opaque.type_ == .file { 'opaque-file:' } else { 'opaque:' }
+			prefix := match opaque.type_ {
+				.file { 'opaque-file:' }
+				.sandboxed_file { 'opaque-sandboxed-file:' }
+				.standard { 'opaque:' }
+			}
 			return prefix + hex
 		}
 		return typed.serialize()
@@ -394,7 +407,7 @@ pub fn (o Origin) liburl_origin() ?liburl.Origin {
 	if typed := o.typed {
 		return typed
 	}
-	if o.value in ['', 'opaque', 'opaque-file', 'null'] {
+	if o.value in ['', 'opaque', 'opaque-file', 'opaque-sandboxed-file', 'null'] {
 		return none
 	}
 	parsed := liburl.parse(o.value) or { return none }
@@ -409,7 +422,7 @@ pub fn (o Origin) is_opaque() bool {
 	if typed := o.typed {
 		return typed.is_opaque()
 	}
-	return o.value in ['', 'opaque', 'opaque-file', 'null']
+	return o.value in ['', 'opaque', 'opaque-file', 'opaque-sandboxed-file', 'null']
 }
 
 pub fn (o Origin) is_opaque_file_origin() bool {
@@ -417,6 +430,11 @@ pub fn (o Origin) is_opaque_file_origin() bool {
 		return typed.is_opaque_file_origin()
 	}
 	return o.value == 'opaque-file'
+}
+
+pub fn (o Origin) is_file_origin() bool {
+	if typed := o.liburl_origin() { return typed.is_file_origin() }
+	return o.value in ['opaque-file', 'opaque-sandboxed-file']
 }
 
 pub fn (o Origin) serialize() string {
@@ -491,6 +509,8 @@ pub mut:
 
 	needs_layout_tree_update                           bool
 	child_needs_layout_tree_update                     bool
+	// One bit per SetNeedsLayoutTreeUpdateReason given while the flag is set.
+	layout_tree_update_reasons                         u32
 	needs_style_update_                                bool
 	child_needs_style_update_                          bool
 	entire_subtree_needs_style_update_                 bool
@@ -635,6 +655,7 @@ pub struct HTMLDetailsElement {
 pub mut:
 	details_toggle_task_id_   u64
 	details_toggle_old_state_ string
+	default_summary_          ?&HTMLSummaryElement
 	summary_slot_             ?&HTMLSlotElement
 	descendants_slot_         ?&HTMLSlotElement
 }
@@ -1531,6 +1552,10 @@ pub mut:
 	css_handle                                 voidptr = unsafe { nil }
 	invalidation_property_used_in_has_callback StyleComputerInvalidationPropertyUsedInHasCallback = unsafe { nil }
 	invalidation_plan_callback                 StyleComputerInvalidationPlanCallback = unsafe { nil }
+	// Whether a scope's attribute selectors answer alike for the old and the
+	// new value of a changed attribute, and the count of those decisions.
+	attribute_change_keeps_selectors_callback  StyleComputerAttributeChangeKeepsSelectorsCallback = unsafe { nil }
+	attribute_change_decided_callback          StyleComputerAttributeChangeDecidedCallback = unsafe { nil }
 	shadow_root_may_match_host_callback        StyleComputerShadowRootMayMatchHostCallback = unsafe { nil }
 	recompute_style_callback                   StyleComputerRecomputeStyleCallback = unsafe { nil }
 	recompute_inherited_style_callback         StyleComputerRecomputeInheritedStyleCallback = unsafe { nil }
@@ -1776,7 +1801,14 @@ pub:
 
 pub type StyleComputerInvalidationPropertyUsedInHasCallback = fn (voidptr, InvalidationProperty, &StyleScope) bool
 
-pub type StyleComputerInvalidationPlanCallback = fn (voidptr, []InvalidationProperty, &StyleScope) InvalidationPlan
+// A supplied arena may hold plan payloads until the DOM invalidator drains
+// them. Cached style rules and other scope state keep their original owner.
+pub type StyleComputerInvalidationPlanCallback = fn (voidptr, []InvalidationProperty, &StyleScope, &platform.Arena) InvalidationPlan
+
+// (css handle, element, attribute name, old present, old value, new present, new value, scope)
+pub type StyleComputerAttributeChangeKeepsSelectorsCallback = fn (voidptr, &Element, string, bool, string, bool, string, &StyleScope) bool
+
+pub type StyleComputerAttributeChangeDecidedCallback = fn (voidptr, bool)
 
 pub type StyleComputerShadowRootMayMatchHostCallback = fn (voidptr, &ShadowRoot) bool
 
@@ -1963,6 +1995,10 @@ pub type DocumentSelectorQueryValidateCallback = fn (voidptr, string) bool
 
 pub type DocumentSelectorQueryMatchCallback = fn (voidptr, string, &Element, &ParentNode) bool
 
+// A selector engine can validate and match in one call without an opaque
+// DOM selector-list allocation. Other bridges keep the separate callbacks.
+pub type DocumentSelectorCheckedMatchCallback = fn (voidptr, string, &Element, &ParentNode) !bool
+
 pub type DocumentSelectorQueryContainsNamedNamespaceCallback = fn (voidptr, string) bool
 
 pub type DocumentSelectorScopeQueryCallback = fn (voidptr, string, &ParentNode, bool) ?[]&Node
@@ -1972,6 +2008,7 @@ pub:
 	target                   voidptr = unsafe { nil }
 	validate                 DocumentSelectorQueryValidateCallback = unsafe { nil }
 	matches                  DocumentSelectorQueryMatchCallback = unsafe { nil }
+	matches_checked          DocumentSelectorCheckedMatchCallback = unsafe { nil }
 	contains_named_namespace DocumentSelectorQueryContainsNamedNamespaceCallback = unsafe { nil }
 	scope_query              DocumentSelectorScopeQueryCallback = unsafe { nil }
 }
@@ -2661,6 +2698,8 @@ pub mut:
 	sort                    fn (&Element, &Element) bool = never_sort_elements
 	cached_elements         []&Element
 	cached_dom_tree_version u64
+	cached_attribute_version u64
+	cached_document_identity voidptr
 	cache_generation        u64
 	cache_initialized       bool
 }
@@ -2794,6 +2833,8 @@ pub mut:
 @[heap]
 pub struct Attr {
 	Node
+mut:
+	attribute_record_ ?&Attr_
 pub mut:
 	name_          string
 	value_         string
@@ -2914,6 +2955,8 @@ pub struct StyleInvalidator {
 pub mut:
 	pending_invalidations           map[UniqueNodeID][]PendingDescendantInvalidation
 	active_descendant_invalidations []PendingDescendantInvalidation
+mut:
+	pending_plan_arena &platform.Arena = unsafe { nil }
 }
 
 pub type InputEventsTargetCursorPositionCallback = fn (voidptr) ?&Position
@@ -3676,7 +3719,9 @@ pub fn (w &Window) dispatch_popstate_event(state JSValue) {
 		state: state
 	})
 	event.set_is_trusted(true)
-	event_target_dispatch_event(unsafe { &EventTarget(w) }, unsafe { &Event(event) })
+	// History traversal targets the relevant global object without the legacy
+	// document target override used by the window load event.
+	EventDispatcher.dispatch(unsafe { &EventTarget(w) }, unsafe { &Event(event) }, false)
 }
 
 pub fn (w &Window) current_event() ?&Event {
@@ -4019,6 +4064,15 @@ pub fn (n &Navigable) is_focused() bool {
 // Navigable's virtual destroyed-state query on the actual local identity.
 pub fn (n &Navigable) has_been_destroyed() bool {
 	return n.has_been_destroyed_
+}
+
+// A detached subtree keeps its navigables until queued unload steps complete.
+pub fn (n &Navigable) is_in_a_destroyed_subtree() bool {
+	mut current := unsafe { &Navigable(n) }
+	for {
+		if current.has_been_destroyed() { return true }
+		current = current.parent() or { return false }
+	}
 }
 
 // The flag assignment from LocalNavigable::set_has_been_destroyed. Its other
@@ -5333,12 +5387,22 @@ pub mut:
 
 	// Version tracking
 	dom_tree_version                         u64
+	// A native copy of dom_tree_version that scripts read without a host
+	// call (compact facade navigation caches). Never freed: a script context
+	// may outlive the document.
+	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
 	attribute_version_                       u64
 	// Local names are immutable. Keep a conservative history without retaining
 	// elements, so an absent tag can rule out document-wide selector walks.
 	seen_element_local_names_                map[string]u64
+	// Advances whenever seen_element_local_names_ gains a name. A name absent
+	// from the history stays absent while this is unchanged; the cell gives
+	// scripts the same number without a host call (never freed, like
+	// dom_tree_version_cell_).
+	seen_element_local_name_generation_      u64
+	seen_element_local_name_generation_cell_ &u64 = unsafe { nil }
 	seen_element_classes_ map[string]bool
 	seen_element_classes_unknown_ bool
 	seen_element_class_bytes_ int
@@ -5356,7 +5420,9 @@ pub mut:
 	font_rendering_policy_ FontRenderingPolicy
 	layout_coordinate_scale_ f64
 	svg_use_resource_hook_ ?DocumentSVGUseResourceHook
+	defer_initial_svg_use_updates_ bool
 	display_device_pixel_ratio_ f64
+	rendering_device_pixel_ratio_ f64
 	embedder_window_inactive_ bool
 
 	// Encoding
@@ -5442,6 +5508,8 @@ pub mut:
 	layout_pass_generation             u64
 	// VOX_DOCUMENT_LAYOUT_DIAGNOSTICS: what dirtied layout since the last pass.
 	layout_dirty_reasons_              map[string]int
+	// Ids that layout or paint resolved from a URL fragment (rendering_element_by_id).
+	rendering_referenced_ids_          map[string]bool
 	paint_scene_generation             u64
 	oldest_live_paint_scene_generation u64
 	// Native shell snapshots retain/release their contiguous paint-tree slots.
@@ -5537,6 +5605,7 @@ pub mut:
 	custom_element_construction_hook_               ?CustomElementConstructionHook
 	processing_custom_element_reaction_backup_queue bool
 	invoking_custom_element_reactions               bool
+	mutation_observer_types_                        u8
 	mutation_observer_microtask_queued              bool
 	pending_mutation_observers                      []&MutationObserver
 	signal_slots                                    []&HTMLSlotElement
@@ -5601,6 +5670,10 @@ pub mut:
 	// Visibility
 	visibility_state VisibilityState = .hidden
 	initial_visibility_state_entry_pending_ bool
+
+	// Title setters replace children in several mutations; publish only the result.
+	title_change_report_batch_depth_ int
+	title_change_report_pending_ bool
 
 	// Last modified
 	last_modified_ ?string
@@ -6140,6 +6213,21 @@ pub fn (d &Document) dom_tree_version() u64 {
 
 pub fn (mut d Document) bump_dom_tree_version() {
 	d.dom_tree_version++
+	if d.dom_tree_version_cell_ != unsafe { nil } {
+		unsafe { *d.dom_tree_version_cell_ = d.dom_tree_version }
+	}
+}
+
+// The document's tree version cell, created on first use and current from
+// then on. Every script context of the document reads the same cell.
+pub fn (mut d Document) dom_tree_version_cell() &u64 {
+	if d.dom_tree_version_cell_ == unsafe { nil } {
+		cell := unsafe { &u64(C.calloc(1, sizeof(u64))) }
+		if cell == unsafe { nil } { panic('Tree version cell allocation failed') }
+		d.dom_tree_version_cell_ = cell
+	}
+	unsafe { *d.dom_tree_version_cell_ = d.dom_tree_version }
+	return d.dom_tree_version_cell_
 }
 
 // Attribute edits do not change tree structure. Consumers caching discoveries
@@ -6173,7 +6261,30 @@ pub fn (mut d Document) bump_attribute_version() {
 }
 
 pub fn (mut d Document) note_element_local_name(local_name string) {
-	d.seen_element_local_names_[local_name] |= u64(1)
+	d.note_seen_element_local_name(local_name, u64(1))
+}
+
+fn (mut d Document) note_seen_element_local_name(key string, bits u64) {
+	previous := d.seen_element_local_names_[key]
+	d.seen_element_local_names_[key] = previous | bits
+	if previous == 0 {
+		d.seen_element_local_name_generation_++
+		if d.seen_element_local_name_generation_cell_ != unsafe { nil } {
+			unsafe { *d.seen_element_local_name_generation_cell_ = d.seen_element_local_name_generation_ }
+		}
+	}
+}
+
+// The local name history's generation cell, created on first use and current
+// from then on, like dom_tree_version_cell().
+pub fn (mut d Document) seen_element_local_name_generation_cell() &u64 {
+	if d.seen_element_local_name_generation_cell_ == unsafe { nil } {
+		cell := unsafe { &u64(C.calloc(1, sizeof(u64))) }
+		if cell == unsafe { nil } { panic('Local name generation cell allocation failed') }
+		d.seen_element_local_name_generation_cell_ = cell
+	}
+	unsafe { *d.seen_element_local_name_generation_cell_ = d.seen_element_local_name_generation_ }
+	return d.seen_element_local_name_generation_cell_
 }
 
 // Removal may leave a positive entry; only a negative result is a proof.
@@ -6198,7 +6309,7 @@ fn tag_attribute_history_mask(attribute_name string) u64 {
 
 pub fn (mut d Document) note_element_attribute_name(local_name string, attribute_name string) {
 	key := local_name.to_lower()
-	d.seen_element_local_names_[key] |= u64(1) | tag_attribute_history_mask(attribute_name)
+	d.note_seen_element_local_name(key, u64(1) | tag_attribute_history_mask(attribute_name))
 }
 
 pub fn (d &Document) may_have_tag_attribute(local_name string, attribute_name string) bool {
@@ -6411,7 +6522,7 @@ pub fn (mut d Document) update_base_element() {
 fn first_base_element_with_attribute(root &Node, attribute_name string) ?&HTMLBaseElement {
 	for child in root.children_as_vector() {
 		if element := child.as_element() {
-			if element.local_name() == 'base' && (element.namespace_uri() or { namespace_html_ }) == namespace_html_ && element.has_attribute(attribute_name) {
+			if element.local_name() == 'base' && (element.namespace_uri() or { namespace_html_ }) == namespace_html_ && (if attribute_name == 'href' { element.has_attribute_ns(none, attribute_name) } else { element.has_attribute(attribute_name) }) {
 				return unsafe { &HTMLBaseElement(element) }
 			}
 		}
@@ -6509,6 +6620,11 @@ pub fn (mut d Document) update_readiness(readiness_value DocumentReadyState) {
 		else {}
 	}
 
+	// SVG use forward references must exist before DOMContentLoaded, and
+	// resources discovered by their clones must still be able to delay load.
+	if readiness_value == .interactive {
+		d.refresh_svg_use_shadow_trees()
+	}
 	d.notify_each_document_observer_readiness()
 
 	// Fire a readystatechange event at the document.
@@ -6739,6 +6855,29 @@ pub fn (mut d Document) set_body(new_body &HTMLElement) ! {
 	document_element_node.append_child(new_body_node)!
 }
 
+fn (mut d Document) begin_title_change_report_batch() {
+	d.title_change_report_batch_depth_++
+}
+
+fn (mut d Document) end_title_change_report_batch() {
+	assert d.title_change_report_batch_depth_ > 0
+	d.title_change_report_batch_depth_--
+	if d.title_change_report_batch_depth_ != 0 || !d.title_change_report_pending_ { return }
+	d.title_change_report_pending_ = false
+	d.report_title_change_to_page()
+}
+
+fn (mut d Document) report_title_change_to_page() {
+	navigable := d.navigable() or { return }
+	if !navigable.is_traversable() || d.page() == unsafe { nil } { return }
+	if d.title_change_report_batch_depth_ > 0 {
+		d.title_change_report_pending_ = true
+		return
+	}
+	mut page := unsafe { &Page(d.page()) }
+	page.client_page_did_change_title(d.title())
+}
+
 // https://html.spec.whatwg.org/multipage/dom.html#document.title
 pub fn (d &Document) title() string {
 	mut value := ''
@@ -6777,6 +6916,10 @@ pub fn (mut d Document) set_title(value string) ! {
 	// Sets the document title by creating/updating the title element.
 	// Different behavior for HTML vs SVG documents.
 	document_element := d.document_element() or { return }
+	// Include inserting a new title in the batch, so its empty initial value
+	// cannot be reported before the assigned text.
+	d.begin_title_change_report_batch()
+	defer { d.end_title_change_report_batch() }
 	if document_element.namespace_uri() or { '' } == namespace_svg_uri && document_element.local_name() == 'svg' {
 		mut title_target := ?&Element(none)
 		for child in document_element.as_node().children {
@@ -6795,8 +6938,8 @@ pub fn (mut d Document) set_title(value string) ! {
 			document_element_node.pre_insert(new_title.as_node(), document_element.as_node().first_child())!
 			unsafe { &Element(new_title) }
 		}
-		mut target_node := unsafe { &Node(target.as_node()) }
-		target_node.string_replace_all(value)
+		mut title_element := unsafe { &Element(target) }
+		title_element.set_title_text(value)
 		return
 	}
 
@@ -6816,8 +6959,8 @@ pub fn (mut d Document) set_title(value string) ! {
 			head_node.append_child(new_title.as_node())!
 			unsafe { &Element(new_title) }
 		}
-		mut target_node := unsafe { &Node(target.as_node()) }
-		target_node.string_replace_all(value)
+		mut title_element := unsafe { &Element(target) }
+		title_element.set_title_text(value)
 	}
 }
 
@@ -8266,6 +8409,12 @@ pub fn (mut d Document) adopt_node(node &Node) {
 			// 1. Set inclusiveDescendant's node document to document.
 			mut mutable_descendant := unsafe { &Node(inclusive_descendant) }
 			mutable_descendant.set_document(d_ptr)
+			// Adopted registrations, including transient ones, must keep record
+			// delivery enabled in their new document.
+			mut new_document := unsafe { &Document(d_ptr) }
+			for registered in inclusive_descendant.registered_observers() {
+				new_document.add_mutation_observer_types(registered.options())
+			}
 
 			if shadow_root := inclusive_descendant.as_shadow_root() {
 				registry := shadow_root.custom_element_registry()
@@ -8816,8 +8965,21 @@ pub fn (mut d Document) open_document() !&Document {
 	}
 	if d.parser != unsafe { nil } { d.parser.abort() }
 	d.reset_html_parser_stream()
-	// 11. Replace all with null (clear document).
+	// 9. Erase listeners and handlers on the document and its shadow-including descendants.
 	mut document_node := unsafe { &Node(&d) }
+	document_node.visit_shadow_including_inclusive_descendants(fn (node &Node) TraversalDecision {
+		target := unsafe { &EventTarget(node) }
+		target.erase_all_event_listeners_and_handlers()
+		return .@continue
+	})
+	// 10. Erase the relevant global object's listeners when this is its associated document.
+	if window := d.get_window() {
+		if voidptr(window.associated_document_) == voidptr(&d) {
+			target := unsafe { &EventTarget(window) }
+			target.erase_all_event_listeners_and_handlers()
+		}
+	}
+	// 11. Replace all with null (clear document).
 	document_node.replace_all(none)
 
 	// Reset editing state
@@ -9082,6 +9244,7 @@ pub fn (d &Document) get_location() ?&Location {
 
 // --- Loading ---
 pub fn (d &Document) anything_is_delaying_the_load_event() bool {
+	if d.has_been_destroyed { return false }
 	if d.number_of_things_delaying_the_load_event > 0 {
 		return true
 	}
@@ -9108,7 +9271,8 @@ pub fn (d &Document) anything_is_delaying_the_load_event() bool {
 }
 
 pub fn (d &Document) has_pending_style_sheet_requests() bool {
-	return d.number_of_pending_style_sheet_requests > 0 || d.pending_css_import_rules.len > 0
+	return !d.has_been_destroyed
+		&& (d.number_of_pending_style_sheet_requests > 0 || d.pending_css_import_rules.len > 0)
 }
 
 pub fn (mut d Document) increment_number_of_pending_style_sheet_requests() {
@@ -9156,8 +9320,6 @@ pub fn (mut d Document) completely_finish_loading() {
 	// 1. Assert: document's browsing context is non-null.
 	// 2. The completely loaded time was recorded above even when activation was
 	// deferred.
-	d.refresh_svg_use_shadow_trees()
-
 	// NOTE: Start the active refresh timer if set.
 	if d.active_refresh_timer != unsafe { nil } {
 		d.active_refresh_timer.start()
@@ -9313,7 +9475,7 @@ fn (mut d Document) queue_visibility_state_entry(initial bool) {
 		// association, and a reused Window may still own the outgoing one.
 		if d.window == unsafe { nil } { return }
 		associated := d.window.associated_document() or { return }
-		if associated != &d { return }
+		if voidptr(associated) != voidptr(&d) { return }
 	}
 	hook.queue_visibility_state_entry(hook.target, d, initial)
 	if initial { d.initial_visibility_state_entry_pending_ = false }
@@ -9893,6 +10055,10 @@ pub fn (d &Document) is_fully_active() bool {
 	// A Document d is said to be fully active when d is the active document of a navigable navigable,
 	// and either navigable is a top-level traversable or navigable's parent has a fully active document.
 	nav := d.navigable() or { return false }
+	// The document can keep its navigable until unloading completes.
+	if nav.is_in_a_destroyed_subtree() {
+		return false
+	}
 
 	if nav.is_top_level_traversable() {
 		return true
@@ -10103,7 +10269,9 @@ pub fn (d &Document) inclusive_ancestor_navigables() []&Navigable {
 // https://html.spec.whatwg.org/multipage/document-sequences.html#document-tree-child-navigables
 pub fn (d &Document) document_tree_child_navigables() []&Navigable {
 	// 1. If document's node navigable is null, return the empty list.
-	_ = d.navigable() or { return [] }
+	navigable := d.navigable() or { return [] }
+	// Destruction detaches the whole subtree before queued unload steps finish.
+	if navigable.is_in_a_destroyed_subtree() { return [] }
 	// 2. Let navigables be new list.
 	mut navigables := []&Navigable{}
 	// 3-4. Iterate all registered navigables.
@@ -10203,6 +10371,7 @@ pub fn (mut d Document) destroy() {
 		d.scripts_ = unsafe { nil }
 		d.all_ = unsafe { nil }
 		d.parser = unsafe { nil }
+		d.release_pending_style_invalidation_storage()
 		d.style_invalidator_ = unsafe { nil }
 		d.adopted_style_sheets = []
 		d.media_query_lists = []
@@ -10576,6 +10745,20 @@ pub fn (mut d Document) set_scheduled_selectionchange_event(value bool) {
 
 // --- Permissions ---
 
+// The default "self" allowlist requires every ancestor navigable to have the
+// document's origin, including a same-origin document below a foreign ancestor.
+fn (d &Document) default_allowlist_enables_feature() bool {
+	navigable := d.navigable() or { return false }
+	mut ancestor := navigable.parent()
+	for ancestor != none {
+		current := ancestor or { break }
+		ancestor_origin := current.active_document_origin() or { return false }
+		if !ancestor_origin.is_same_origin(d.origin()) { return false }
+		ancestor = current.parent()
+	}
+	return true
+}
+
 // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#allowed-to-use
 pub fn (d &Document) is_allowed_to_use_feature(feature PolicyControlledFeature) bool {
 	// 1. If document's browsing context is null, return false.
@@ -10595,7 +10778,9 @@ pub fn (d &Document) is_allowed_to_use_feature(feature PolicyControlledFeature) 
 		// FIXME: Implement allowlist for this.
 		.camera { true }
 		// FIXME: Implement allowlist for this.
-		.focus_without_user_activation, .encrypted_media { true }
+		.focus_without_user_activation { d.default_allowlist_enables_feature() }
+		// FIXME: Implement allowlist for this.
+		.encrypted_media { true }
 		// FIXME: Implement allowlist for this.
 		.fullscreen { true }
 		// FIXME: Implement allowlist for this.
@@ -10708,6 +10893,11 @@ fn resolve_intersection_observer_margin(value IntersectionObserverMarginValue, r
 
 // https://www.w3.org/TR/intersection-observer/#run-the-update-intersection-observations-steps
 pub fn (mut d Document) run_the_update_intersection_observations_steps(time f64) {
+	// Painting prepares this state independently. With no observations, there
+	// is no reason to flush paint and hit-testing properties here.
+	if d.intersection_observers.len == 0 {
+		return
+	}
 	// 1-2. Copy the observer list so callbacks/GC finalizers cannot mutate the
 	// registry while this rendering update walks it.
 	observer_list := d.intersection_observers.clone()
@@ -11242,7 +11432,8 @@ pub fn (mut d Document) element_id_changed(element &Element, old_id ?string) {
 	if new_id := element.id() {
 		d.add_element_by_id(new_id, element)
 	}
-	d.note_svg_paint_resources_changed()
+	d.note_rendering_id_changed(old_id)
+	d.note_rendering_id_changed(element.id())
 }
 
 pub fn (mut d Document) element_with_id_was_added(element &Element) {
@@ -11254,7 +11445,7 @@ pub fn (mut d Document) element_with_id_was_added(element &Element) {
 	}
 	if id := element.id() {
 		d.add_element_by_id(id, element)
-		d.note_svg_paint_resources_changed()
+		d.note_rendering_id_changed(id)
 	}
 }
 
@@ -11267,7 +11458,7 @@ pub fn (mut d Document) element_with_id_was_removed(element &Element) {
 	}
 	if id := element.id() {
 		d.remove_element_by_id(id, element)
-		d.note_svg_paint_resources_changed()
+		d.note_rendering_id_changed(id)
 	}
 }
 
@@ -12480,8 +12671,11 @@ pub fn (d &Document) cached_query_selector_result(selector_text string) ?Selecto
 	return none
 }
 
+// A lazy custom-element loader cycles through a few hundred tag-name
+// selectors; a bound below that count emptied the cache on every round and
+// parsed each selector again.
 pub fn (mut d Document) cache_query_selector_result(selector_text string, result ?SelectorList) {
-	if d.selector_query_cache.len >= 256 {
+	if d.selector_query_cache.len >= 2048 {
 		d.selector_query_cache.clear()
 	}
 	d.selector_query_cache[selector_text] = result
@@ -12667,6 +12861,10 @@ pub fn (mut d Document) restore_the_history_object_state(entry &SessionHistoryEn
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#update-document-for-history-step-application
 pub fn (mut d Document) update_for_history_step_application(entry &SessionHistoryEntry, do_not_reactivate bool, script_history_length int, script_history_index int, navigation_type ?NavigationType) {
+	d.apply_history_step(entry, do_not_reactivate, script_history_length, script_history_index, navigation_type, none)
+}
+
+pub fn (mut d Document) apply_history_step(entry &SessionHistoryEntry, do_not_reactivate bool, script_history_length int, script_history_index int, navigation_type ?NavigationType, before_popstate ?fn ()) {
 	// 1. Let documentIsNew be true if document's latest entry is null; otherwise false.
 	document_is_new := d.latest_entry == unsafe { nil }
 
@@ -12690,11 +12888,13 @@ pub fn (mut d Document) update_for_history_step_application(entry &SessionHistor
 		// 4. If documentIsNew is false:
 		if !document_is_new {
 			// Update document URL
-			d.url = entry.url
+			d.set_url(entry.url)
+			state := d.history().state
+			if update := before_popstate { update() }
 
 			// Fire popstate event at document's relevant global object
 			if d.window != unsafe { nil } {
-				d.window.dispatch_popstate_event(d.history().state)
+				d.window.dispatch_popstate_event(state)
 			}
 
 			// 5. If oldURL's fragment differs from entry's URL's fragment, fire hashchange event.
@@ -14358,6 +14558,36 @@ pub fn (p &Page) title_change_count() int {
 
 pub fn (d &Document) get_element_by_id(id string) ?&Element {
 	return d.element_by_id(id)
+}
+
+// Layout and paint resolve URL fragments (url(#id), href="#id") through this
+// lookup. It records the id: an element entering, leaving or renaming that id
+// can change what the reference resolves to, while any other id change leaves
+// rendering alone. The set only grows, so a stale entry costs a rebuild and
+// never a missed one.
+pub fn (d &Document) rendering_element_by_id(id string) ?&Element {
+	mut document := unsafe { &Document(d) }
+	document.rendering_referenced_ids_[id] = true
+	return d.element_by_id(id)
+}
+
+// The shadow-root form of rendering_element_by_id: ids are recorded on the
+// node document, whose id hooks see shadow-tree elements too.
+pub fn (p &ParentNode) rendering_element_by_id(id string) ?&Element {
+	mut document := unsafe { &Document(p.as_node().document()) }
+	document.rendering_referenced_ids_[id] = true
+	return p.get_element_by_id(id)
+}
+
+pub fn (d &Document) rendering_references_id(id string) bool {
+	return id in d.rendering_referenced_ids_
+}
+
+fn (mut d Document) note_rendering_id_changed(id ?string) {
+	value := id or { return }
+	if rebuild_layout_for_every_id_change || value in d.rendering_referenced_ids_ {
+		d.note_svg_paint_resources_changed()
+	}
 }
 
 fn url_percent_decode(s string) string {

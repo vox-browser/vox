@@ -19,6 +19,11 @@ fn (mut reader OkpDerReader) byte() !u8 {
 }
 
 fn (mut reader OkpDerReader) read(sequence bool) ![]u8 {
+	return reader.read_contents(sequence, sequence)
+}
+
+// Container entry points validate their own tag kind before reading contents.
+fn (mut reader OkpDerReader) read_contents(sequence bool, constructed_value bool) ![]u8 {
 	mut tag := reader.byte()!
     constructed := tag & 0x20 != 0
 	mut kind := tag & 0x1f
@@ -32,13 +37,19 @@ fn (mut reader OkpDerReader) read(sequence bool) ![]u8 {
 	if sequence && (kind != 16 || !constructed) {
 		return error('DataError: ASN1::Decoder: Expected a constructed Sequence')
 	}
+	if !constructed_value && constructed {
+		return error('DataError: ASN1::Decoder: Trying to read a constructed value as primitive')
+	}
+	if constructed_value && !constructed {
+		return error('DataError: ASN1::Decoder: Entering a non-constructed type')
+	}
 	// READ_OBJECT supplies universal class/kind overrides in the source. Its
 	// primitive reads decode the bytes without checking the original tag kind.
 	first := reader.byte()!
 	mut length := u64(first)
 	if first & 0x80 != 0 {
 		count := int(first & 0x7f)
-		if count == 0x7f {
+		if count == 0 || count == 0x7f {
 			return error('DataError: ASN1::Decoder: Length has an invalid count value')
 		}
 		if count > 8 {
@@ -63,19 +74,28 @@ fn (reader &OkpDerReader) exact() ! {
 }
 
 fn decode_okp_oid(bytes []u8) ![]u32 {
+	if bytes.len == 0 {
+		return error('DataError: ASN1::Decoder: Decoding object identifier from an empty span')
+	}
 	mut result := [u32(0)]
-	mut value := u32(0)
+	mut value := u64(0)
 	for byte in bytes {
 		if value == 0 && byte == 0x80 {
-			return error('DataError: ASN1::Decoder: Invalid first byte in object identifier')
+			return error('DataError: ASN1::Decoder: Object identifier has a non-minimally encoded subidentifier')
 		}
-		value = (value << 7) | u32(byte & 0x7f)
+		value = (value << 7) | u64(byte & 0x7f)
+		if value > 0x0fffffff {
+			return error('DataError: ASN1::Decoder: Object identifier has an excessively large subidentifier')
+		}
 		if byte & 0x80 == 0 {
-			result << value
+			result << u32(value)
 			value = 0
 		}
 	}
-	if result.len == 1 || result[1] >= 1600 {
+	if value != 0 {
+		return error('DataError: ASN1::Decoder: Object identifier ends with an unterminated subidentifier')
+	}
+	if result[1] >= 1600 {
 		return error('DataError: ASN1::Decoder: Invalid encoding in object identifier')
 	}
 	result[0] = result[1] / 40
