@@ -6526,3 +6526,55 @@ memory, so a footprint dump cannot split arenas. With the syntax
 released, the main thread's arena chain holds about 443 MB and the
 document arena about 282 MB, about 82% of the footprint between them.
 The page remains about 387 MB above 500 MB.
+
+### Where the remaining memory is
+
+A diagnostic build (`VOX_PREALLOC_SAMPLER=1`, `-prod`; the non-`-prod`
+single-unit `-O3` compile exceeds the 12 GiB guard) of `10fdbee63`
+sampled one visit every 16 KiB. `889eb1ab7` lets the sampler also record
+scoped allocations by scope (`VOX_PREALLOC_SAMPLE_SCOPED_OUT`), and
+`ebf8781b2` names the document arena's scope in the capture audit, so
+its samples can be selected.
+
+- The main thread's base arena received 413.5 MB of sampled
+  allocations (523 MB before the regex, frame and cache-key fixes).
+  The largest sites: `Object.create` 25.8 MB, `call_body` (mostly call
+  environments captured by closures) 22.2 MB, callable objects 18.5 MB,
+  UTF-16 conversion 18.4 MB (9.6 MB of it each compiled script's or
+  module's source copy), bytecode publication 16.1 MB, function objects
+  14.1 MB, declarative environments 12.2 MB.
+- The document arena received 233.9 MB: CSS 107.7 MB and layout
+  82.4 MB. Converting the 2.56 MB of fixture stylesheets into rules took
+  44.8 MB and building the rule cache 22.4 MB; style computation 33.3 MB,
+  formatting-context layout 50.4 MB and display-list recording 35.3 MB.
+
+Three follow-ups came from the base-arena sample:
+
+- `51243ef14` forms native-cache record paths in a scratch scope
+  (4.6 MB of joined paths, one per executable).
+- `ac32176c1` keeps Intl date pattern selections and loaded time zones
+  per realm. Every `DateTimeFormat`, including the one each Date
+  `toLocale*String()` call creates, parsed and scored all candidate
+  patterns and loaded the system zone file. A construction fell from
+  21.2 KB to 14.0 KB; the sample attributed 14.5 MB to constructions.
+- `9050d0cc0` uses module constants for RegExp property keys that
+  `replace` and `exec` built from string literals per call or per match,
+  and starts the replacement output at the input's length. A short
+  global replace fell from 1,792 to 1,376 B, `re.exec` from 1,056 to
+  816 B.
+
+Managed receipt `20261129-001428-814cca08` built `9050d0cc0` (executable
+SHA-256 `d7149846ea4aafac7a405852a597f624fffb0ebe5b85df9f1630c8f9893ea056`).
+Three default visits after a fresh seed passed every gate:
+
+| Trial | Near capture (B) | Main-thread arena used (B) | Document arena used (B) |
+| --- | ---: | ---: | ---: |
+| Visit 1 | 868,485,928 | 429,963,244 | 278,593,747 |
+| Visit 2 | 885,295,912 | 434,782,244 | 288,863,136 |
+| Visit 3 | 867,535,656 | 425,532,650 | 281,713,458 |
+
+The median, **868.5 MB**, is 18 MB below the `1470b8d49` candidates
+(cross-build, no same-binary control) and 368.5 MB above 500 MB. The
+two arenas hold about 80% of it. Because the preallocation runtime never
+reclaims the base arena, dead JavaScript objects stay resident; the
+remaining single sites are 1% to 3% each.
