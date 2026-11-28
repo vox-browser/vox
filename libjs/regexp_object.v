@@ -1,5 +1,8 @@
 module libjs
 
+import os
+import platform
+
 // RegExpObject.cpp / RegExpPrototype.cpp: ordinary builtin execution over the
 // translated UTF-16 RegexEngine. No native regex or JavaScript engine is used.
 @[heap]
@@ -54,8 +57,64 @@ fn regexp_ast_flags(flags RegExpFlags) RegexAstFlags {
 }
 
 fn create_regexp_object(mut vm VM, pattern Utf16String, text Utf16String) !&Object {
-	engine := compile_regexp_engine(pattern, text) or { return vm.throw_error(.syntax_error, err.msg()) }
+	engine := vm.cached_regexp_engine(pattern, text) or { return vm.throw_error(.syntax_error, err.msg()) }
 	return create_regexp_object_with_engine(mut vm, pattern, text, engine)
+}
+
+// Runtime `new RegExp(source, flags)` calls repeat the same few patterns.
+// Compiled engines are immutable apart from their match scratch, and regular
+// expression literals already share one engine between all their objects,
+// so reuse an engine compiled for the same source and flags. The table is
+// direct-mapped and bounded: a collision replaces the older entry.
+const regexp_engine_cache_slots = 256
+const regexp_engine_cache_max_units = 4096
+const keep_regexp_engine_compiles = os.getenv('VOX_LIBJS_COMPILE_EVERY_REGEXP') == '1'
+
+struct RegexEngineCacheEntry {
+	hash    u64
+	pattern Utf16String
+	flags   Utf16String
+	engine  &RegexEngine = unsafe { nil }
+}
+
+fn regexp_engine_cache_hash(pattern Utf16String, flags Utf16String) u64 {
+	mut hash := u64(14695981039346656037)
+	for unit in pattern.as_slice() {
+		hash = (hash ^ u64(unit)) * 1099511628211
+	}
+	hash = (hash ^ 0x10000) * 1099511628211
+	for unit in flags.as_slice() {
+		hash = (hash ^ u64(unit)) * 1099511628211
+	}
+	return hash
+}
+
+fn (mut vm VM) cached_regexp_engine(pattern Utf16String, flags Utf16String) !&RegexEngine {
+	if keep_regexp_engine_compiles || pattern.len() > regexp_engine_cache_max_units {
+		return compile_regexp_engine(pattern, flags)
+	}
+	hash := regexp_engine_cache_hash(pattern, flags)
+	slot := int(hash % u64(regexp_engine_cache_slots))
+	if vm.regexp_engine_cache.len != 0 {
+		entry := vm.regexp_engine_cache[slot]
+		if entry.engine != unsafe { nil } && entry.hash == hash && entry.pattern == pattern
+			&& entry.flags == flags {
+			return entry.engine
+		}
+	}
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	engine := compile_regexp_engine(pattern, flags)!
+	if vm.regexp_engine_cache.len == 0 {
+		vm.regexp_engine_cache = []RegexEngineCacheEntry{len: regexp_engine_cache_slots}
+	}
+	vm.regexp_engine_cache[slot] = RegexEngineCacheEntry{
+		hash:    hash
+		pattern: pattern.clone()
+		flags:   flags.clone()
+		engine:  engine
+	}
+	return engine
 }
 
 fn create_regexp_object_with_engine(mut vm VM, pattern Utf16String, text Utf16String, engine &RegexEngine) &Object {
