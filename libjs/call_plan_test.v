@@ -65,3 +65,30 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	assert voidptr(rebuilt) != voidptr(plan) && rebuilt.parameter_slots == plan.parameter_slots
 	assert voidptr(first.call_plan?) == voidptr(plan)
 }
+
+fn test_complex_call_plan_keeps_nested_names_in_parameter_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		function make(n) {
+			return function (read = () => a, { x: [a, b = 2] } = { x: [n] }, ...tail) {
+				var n = 0;
+				return read() + b + tail.length + n;
+			}
+		}
+		var f = make(40), g = make(38);
+		f() + g(undefined, undefined, 0, 1);
+	', vm.realm(), 'complex-call-plan.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 84
+	global := vm.global_object()
+	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
+	callable := value.as_object().callable() or { panic('Missing function') }
+	assert callable is ECMAScriptFunction
+	plan := (callable as ECMAScriptFunction).executable.call_plan?
+	assert !plan.simple_parameters
+	assert plan.parameter_names.map(it.str()) == if keep_call_binding_allocations {
+		[]string{}
+	} else {
+		['read', 'a', 'b', 'tail']
+	}
+}

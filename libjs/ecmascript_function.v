@@ -282,7 +282,52 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 		environment.bind_this_value(mut vm, bound_this)!
 		frame.this_value = bound_this
 	}
-	for index, parameter in function.data.parameters {
+	if !simple_parameters && !keep_call_binding_allocations {
+		// Bytecode evaluates initializers later, after all parameter
+		// bindings are present and uninitialized.
+		if environment.bindings.len == 0 && environment.bindings.cap < call_plan.parameter_names.len {
+			environment.bindings = []DeclarativeBinding{cap: call_plan.parameter_names.len}
+		}
+		for name in call_plan.parameter_names {
+			if !environment.has_binding_named(name) { environment.create_mutable_binding(mut vm, name, false)! }
+		}
+	} else {
+		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameters, arguments)!
+	}
+	if function.needs_arguments_binding() {
+		object := create_arguments_object(mut vm, &function, environment, arguments)!
+		name := utf16_string('arguments')
+		if function.data.is_strict_mode {
+			environment.create_immutable_binding(mut vm, name, false)!
+		} else { environment.create_mutable_binding(mut vm, name, false)! }
+		environment.initialize_binding(mut vm, name, Value.from_object(object), .normal)!
+	}
+	if simple_parameters {
+		if use_register_call_metadata() {
+			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
+		} else {
+			for binding in executable.global_bindings {
+				if executable.variable_in_register(binding.name) { continue }
+				initialize_function_var(mut vm, mut environment, binding.name)!
+			}
+		}
+	}
+	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+	if frame.yield_is_await { return js_special_empty_value() }
+	if constructor := class_constructor {
+		if constructor.derived {
+			if returned.is_object() { return returned }
+			if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
+			return environment.get_this_binding(mut vm)
+		}
+	}
+	return returned
+}
+
+fn initialize_call_parameters(mut vm VM, mut frame ExecutionContext, mut environment FunctionEnvironment,
+	executable &Executable, call_plan &FunctionCallPlan, parameters []FunctionParameter, arguments []Value) ! {
+	simple_parameters := call_plan.simple_parameters
+	for index, parameter in parameters {
 		if use_register_call_metadata() {
 			// call_plan() matched parameter_slots.len to this parameter list.
 			slot := unsafe { (&i64(call_plan.parameter_slots.data))[index] }
@@ -323,34 +368,6 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 			}
 		}
 	}
-	if function.needs_arguments_binding() {
-		object := create_arguments_object(mut vm, &function, environment, arguments)!
-		name := utf16_string('arguments')
-		if function.data.is_strict_mode {
-			environment.create_immutable_binding(mut vm, name, false)!
-		} else { environment.create_mutable_binding(mut vm, name, false)! }
-		environment.initialize_binding(mut vm, name, Value.from_object(object), .normal)!
-	}
-	if simple_parameters {
-		if use_register_call_metadata() {
-			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
-		} else {
-			for binding in executable.global_bindings {
-				if executable.variable_in_register(binding.name) { continue }
-				initialize_function_var(mut vm, mut environment, binding.name)!
-			}
-		}
-	}
-	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
-	if frame.yield_is_await { return js_special_empty_value() }
-	if constructor := class_constructor {
-		if constructor.derived {
-			if returned.is_object() { return returned }
-			if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
-			return environment.get_this_binding(mut vm)
-		}
-	}
-	return returned
 }
 
 fn (mut function ECMAScriptFunction) internal_construct(mut vm VM, arguments []Value, new_target &Object) !&Object {

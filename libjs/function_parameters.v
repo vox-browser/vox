@@ -49,6 +49,9 @@ fn (mut generator BytecodeGenerator) initialize_function_parameters(mut vm VM, d
 fn enter_function_body(mut vm VM, mut frame ExecutionContext, executable &Executable) ! {
 	mut parameters := frame.lexical_environment or { return error('Missing parameter environment') }
 	mut body := DeclarativeEnvironment.create(parameters)
+	if !keep_call_binding_allocations && executable.global_bindings.len > 0 {
+		body.bindings = []DeclarativeBinding{cap: executable.global_bindings.len}
+	}
 	for binding in executable.global_bindings {
 		mut value := js_undefined()
 		has, _ := parameters.has_binding(mut vm, binding.name)!

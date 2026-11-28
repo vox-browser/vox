@@ -1,18 +1,20 @@
 module libjs
 
+import os
 import platform
 
+const keep_call_binding_allocations = os.getenv('VOX_LIBJS_KEEP_CALL_BINDING_ALLOCATIONS') == '1'
+
 // Where call_body() stores each register parameter and which function-scope
-// var names still need environment bindings. Closure instances share one
-// compiled body and its immutable register metadata, so the plan is built once
-// per body instead of scanning the register bindings for every parameter and
-// hashing every var name on each call. A recompiled or reloaded body (new
-// register metadata) rebuilds it.
+// var names still need environment bindings. Complex lists also keep their
+// bound names in declaration order for the TDZ setup. Closure instances share
+// the plan with their compiled body. Reloading its register metadata rebuilds it.
 @[heap]
 struct FunctionCallPlan {
 	bindings         voidptr
 	count            int
 	parameter_slots  []i64
+	parameter_names  []Utf16String
 	environment_vars []Utf16String
 	// JsFunctionData.simple_parameters() of the shared function data.
 	simple_parameters bool
@@ -32,6 +34,7 @@ fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCal
 
 fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &FunctionCallPlan {
 	persistent := platform.enter_persistent()
+	simple := function.data.simple_parameters()
 	mut slots := []i64{len: function.data.parameters.len, init: -1}
 	// parameter_register(): the first binding for each parameter index.
 	for binding in executable.function_register_bindings {
@@ -42,12 +45,23 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	for binding in executable.global_bindings {
 		if !executable.variable_in_register(binding.name) { variables << binding.name }
 	}
+	mut parameter_names := []Utf16String{}
+	if !simple && !keep_call_binding_allocations {
+		for parameter in function.data.parameters {
+			if parameter.binding is IdentifierBinding {
+				parameter_names << *parameter.binding.identifier.name
+			} else {
+				collect_pattern_names((parameter.binding as BindingPatternBinding).pattern, mut parameter_names)
+			}
+		}
+	}
 	plan := &FunctionCallPlan{
 		bindings:         executable.function_register_bindings.data
 		count:            executable.function_register_bindings.len
 		parameter_slots:  slots
+		parameter_names:  parameter_names
 		environment_vars: variables
-		simple_parameters: function.data.simple_parameters()
+		simple_parameters: simple
 	}
 	platform.leave_persistent(persistent)
 	mut owner := unsafe { &Executable(executable) }
