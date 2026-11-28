@@ -5826,3 +5826,95 @@ probes and guards exited zero. The executable SHA-256 was
 `276b607b7f421273da0a8777be3447d15fbcf82be4b4627760c336ff2aecb435`.
 The probe controls every syntax reference's lifetime. A live module
 can still need those trees to compile functions on their first call.
+
+### Skip redundant LibJS worker parses
+
+`01daca7d7` keeps completed preloads in HTML's module map. It queues
+syntax only while an import is waiting. Matching prepared syntax and
+exact frontend cache hits skip the redundant worker job. The ordinary
+frontend path still updates the cache's use order and hit statistics.
+The worker receives source text owned outside the decoder scratch scope.
+
+The archived page names 67 module preloads. Five of them have no
+corresponding evaluated module in the reference audit, covering
+157,743 B of source. A standalone preallocated C parser spent
+7,458,137 B of arena allocation on those five bodies in each of
+two runs with arena poisoning. The probes and guards exited zero.
+Its executable SHA-256 was
+`a6291c1232d213a5ec30650173fcb37248f2fdac7f0582b18ccc05c1e2db35de`.
+
+Production-mode V-to-C generation passed at
+7,033,569,280 B sampled peak RSS.
+The standalone `browserjs` checks reached the compiler or
+process-tree memory limit. Installed-browser results follow.
+
+#### Archived GitHub with compiled LibJS
+
+The control was single-unit C `-prod` receipt
+`20261128-113659-c48ab97f`, executable SHA-256
+`0b64923b01cc7e742bd0bc90be54a6fe4977f8120f97d7bf85b6a983443e1ec9`.
+The managed candidate passed production compilation and startup
+smoke in receipt `20261128-122150-00a7914b`. Its executable SHA-256
+was `a0cc34ea828a958e62a13bd15e67520e9958c75ffd04b10370a1dcfd6387d88b`
+with source-input SHA-256
+`dbdc8f88364be9209cf21171a9b126e330f35b2f3582ed37983f3e1a2311a6dd`.
+This complete-build comparison also includes the earlier LibJS
+binding compaction and stock V XML and build changes.
+
+The control seed compiled 640
+records. The selected 128-record library had SHA-256
+`4990d8950519460b29eaca6484875983210d65877f8f91d7e3ddabd99d111888`
+and generated C SHA-256
+`9c78eaef4dfe129ed6be33aa29db3d78f0f49d8d35e88b839382aef28ce0e274`.
+All warm runs used that same library and metadata with new
+compilation disabled. Cache misses ran in the LibJS interpreter.
+
+Fresh browsers used private profiles and HTTP caches, retained OS
+caches, and reused the original-origin archive and 1024×768 viewport
+at 2×. The delay was 64 seconds. Near capture is the median tree
+physical footprint from four to one seconds before PNG delivery.
+Peak covers the first 60 seconds.
+
+| Build and trial | Worker parses | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 86 | 1,167,149,912 | 1,427,164,712 | 67.39 | 1,363,787,776 | 17.56 |
+| Control 2 | 86 | 1,168,755,520 | 1,420,791,384 | 66.97 | 1,350,402,048 | 14.45 |
+| Candidate 1 | 19 | 1,158,499,136 | 1,412,222,504 | 66.56 | 1,342,521,344 | 10.54 |
+| Candidate 2 | 19 | 1,133,857,624 | 1,414,893,144 | 67.49 | 1,340,506,112 | 10.80 |
+
+All four visits evaluated and fulfilled 81 modules, hit all 128
+cached native records, and matched the complete content, 152-response
+and PNG checks. All browser, controller and guard exits were zero
+with PID adoption. Both candidate launches queued 19 worker jobs,
+down from 86. Used preloads that completed before an import
+could first be parsed in the ordinary import path.
+
+The near-capture median fell from 1,167,952,716 B to **1,146,178,380 B**, a reduction
+of **21,774,336 B (1.86%)** for the complete build.
+The archived replay remains 646,178,380 B above 500 MB.
+
+The archived response manifest SHA-256 was
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+The PNG SHA-256 was
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+The main-process near-capture figures agreed with the tree figures
+during all four measured launches.
+
+Separate traces loaded the selected native library with JavaScriptCore
+uninitialized. The control executed 10,713 native entries and
+638,201 fast steps. The candidate executed 10,778
+native entries and 638,676 fast steps. Both traces passed the
+same content, response, module, pixel and exit checks.
+
+#### Preload and frontend cache fixture
+
+A loopback page preloaded two modules and later imported one of them.
+Two successive imports at different URLs received identical JavaScript
+bytes. Both builds displayed `42:42:42`, fetched each module once,
+left the unused preload unevaluated, and matched PNG SHA-256
+`d0f19990c5ce1d25d478183bbfa933daa67ea8947c97a68069a00350f22b4759`.
+Worker jobs fell from four to one. Both warm launches loaded the same
+native library, hit six records and executed 16 native entries with
+the compiler disabled and JavaScriptCore uninitialized. Its SHA-256
+was `d380193a5d0961ae1ab3aa921181f9b38961cfa2f04226ca97fc48f485ca6e6b`. The
+browser, controller and guard exits were zero with PID adoption.
