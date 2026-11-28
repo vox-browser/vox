@@ -5918,3 +5918,95 @@ native library, hit six records and executed 16 native entries with
 the compiler disabled and JavaScriptCore uninitialized. Its SHA-256
 was `d380193a5d0961ae1ab3aa921181f9b38961cfa2f04226ca97fc48f485ca6e6b`. The
 browser, controller and guard exits were zero with PID adoption.
+
+### Release LibJS bytecode growth buffers after compilation
+
+`b47de3a26` grows instruction, constant and source-position arrays in a
+thread scratch scope. The completed executable keeps exact-size copies in
+the caller's arena before validation and native-cache lookup. Compilation
+errors and lexical-register retries release their unfinished buffers.
+`VOX_LIBJS_KEEP_COMPILER_OUTPUT_BUFFERS=1` restores the prior allocation path
+in the same preallocation executable.
+
+A standalone C `-prod` fixture parsed, compiled and ran 1,600 functions.
+Every visit returned 387,255. The controls allocated 34,229,295 and
+34,229,302 B after parsing. The scratch-buffer runs allocated 24,801,664
+and 24,801,656 B, 27.54% less by median. Physical footprint after
+idle trimming moved from 53,797,392 to 45,228,536 B. The median
+execution interval, including compilation, rose from 16.60 to 18.41 ms.
+All fixture and guard exits were zero. The executable SHA-256 was
+`d925341f541027f97c6c46bd94df1fa82219560f6b3225ca2e36e17c5115f92e`.
+
+The focused preallocation tests passed with bytecode arena poisoning.
+They covered buffer growth and reuse, lexical and ordinary register
+bindings, private fields, script and module execution errors, lazy
+module templates and abandoned native compiler work. Buffer growth also passed with Boehm and `-gc none`.
+All 100 upstream AST fixtures matched. The existing suite compile
+error for `intl_date_eval` reproduced in `date_locale_string_test.v`.
+
+#### Archived GitHub with compiled LibJS
+
+Both arms used the same single-unit C `-prod` preallocation browser.
+The managed build and startup smoke passed in receipt
+`20261128-124131-a4bd836a`. The source-input SHA-256 was
+`3252efe7f9440a138fbb746b71b70406764c2e73e27b90088751463b99f48cb1`
+and executable SHA-256 was
+`26832b8e22f4917bfee194041c6c25632f8d859873f7c1ac35512b6aabefd638`.
+Both arms included the checkout's other source-ownership edits.
+
+The 98-second seed produced 1,536 native records and exited zero
+with PID adoption. Warm visits used the first 128-record library under
+ABI `bff3fd6aa0217c95c3645437ce96fc0a3685ae5f2f984af3c9979cb93fd191be`.
+The library SHA-256 was
+`d9792d966adc52b568ccffab1aece0ecc6b4ffa5334cb357af98e01e82eead3d`
+and generated C SHA-256 was
+`9c78eaef4dfe129ed6be33aa29db3d78f0f49d8d35e88b839382aef28ce0e274`.
+The read-only cache hit all 128 records at capture and shutdown. The
+cache recorded 4,102 misses. LibJS used its interpreter for uncached
+execution with new native compilation disabled.
+
+The pinned archive and reference PNG were the same as in the worker
+parse comparison above. Each visit launched a new browser with private
+empty profiles and HTTP caches, retained OS caches and captured the
+1024×768 document at 2× after a 64-second delay. Near capture is the
+median physical footprint of the process tree from four to one seconds
+before PNG delivery. The main process accounted for the entire near-capture
+footprint. Peak covers the first 60 seconds.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,160,792,920 | 1,411,993,176 | 65.94 | 1,340,653,568 | 14.37 |
+| Candidate 1 | 1,128,434,496 | 1,380,765,248 | 65.97 | 1,310,031,872 | 19.78 |
+| Candidate 2 | 1,128,139,584 | 1,380,617,816 | 65.90 | 1,309,720,576 | 23.46 |
+| Control 2 | 1,155,566,424 | 1,405,816,384 | 65.95 | 1,335,246,848 | 22.14 |
+
+All four visits matched the 152-response multiset, exact content and
+PNG. All 81 LibJS modules evaluated and fulfilled. Browser, controller
+and guard exits were zero with PID adoption in every visit.
+
+The near-capture median fell from 1,158,179,672 B to **1,128,287,040 B**,
+a saving of **29,892,632 B (2.58%)**. Both candidates came in below both
+controls. The 18-CPU host's one-minute load ranged from 14.37 to 23.46.
+The candidate median remains 628,287,040 B above 500 MB.
+
+#### Separate execution and memory diagnostics
+
+Both archived traces loaded the pinned library, executed 11,022 native
+entries and ran 640,019 fast steps with JavaScriptCore uninitialized in
+the page. They passed the same content, pixels, requests and exit checks.
+A guarded `vmmap -summary` during the candidate trace reported about
+1.0 GiB of dirty untagged memory. That OS category gives the size of the
+dominant region without distinguishing live objects from obsolete
+arena allocations.
+
+The signed-out direct visit to the live URL captured at 68.20 s and
+used **1,248,709,536 B** near capture, with a 1,497,648,800 B peak
+through 60 s. It rendered 34 rows, 52 commit links, the latest
+commit and the README. Seventy-three modules fulfilled. It hit
+114 native records, loaded the verified library and executed
+13,615 native entries and 1,001,387 fast steps. The existing
+`CSSStyleSheet` and `indexOf` script errors were present.
+The browser, controller and guard exited zero with PID adoption.
+Guard RSS peaked at 1,417,003,008 B. Two earlier controller attempts
+stopped at path-alias checks before browser launch. The direct visit
+is instrumented and has no paired live control.
