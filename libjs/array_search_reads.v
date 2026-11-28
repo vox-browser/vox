@@ -19,8 +19,7 @@ fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	// cannot change which slot is read.
 	if key.is_number() && u64(key.number) < u64(object.properties.len) {
 		property := &object.properties[int(key.number)]
-		stored_key := property.key()
-		if stored_key.is_number() && stored_key.number == key.number {
+		if property.key.is_number() && property.key.number == key.number {
 			if property.value.is_accessor() { return none }
 			return property.value
 		}

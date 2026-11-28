@@ -33,7 +33,8 @@ fn define_literal_property(mut vm VM, mut object Object, key PropertyName, value
 		}
 	}
 	if object.is_ordinary_for_data_definition() && (fresh || object.find_own_property(key) < 0) {
-		object.properties << OwnProperty.create(key, value, data_property_attributes)
+		object.properties << OwnProperty{key: key, value: value, writable: true, enumerable: true,
+			configurable: true}
 		if object.indexed_properties != none { object.index_appended_property() }
 		return
 	}
@@ -43,7 +44,8 @@ fn define_literal_property(mut vm VM, mut object Object, key PropertyName, value
 	if fresh && key.kind == .number_key && object.extensible && object.indexed_properties == none {
 		if mut array := object.array_object {
 			if array.length_writable {
-				push_within_capacity(mut object.properties, OwnProperty.create(key, value, data_property_attributes))
+				push_within_capacity(mut object.properties, OwnProperty{key: key, value: value, writable: true,
+					enumerable: true, configurable: true})
 				if key.number >= array.length { array.length = key.number + 1 }
 				return
 			}

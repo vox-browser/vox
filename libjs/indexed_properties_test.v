@@ -49,7 +49,7 @@ fn test_indexed_storage_keeps_key_identity_and_recovers_from_whole_vector_replac
 	// Ordinary public storage keeps its prior same-buffer mutation behavior.
 	mut ordinary := Object.create(vm.realm(), none)
 	ordinary.define_direct_property(keys[2], Value.from_i32(7), 7)
-	ordinary.properties[0].set_key(keys[3])
+	ordinary.properties[0].key = keys[3]
 	assert ordinary.get(mut vm, keys[2])!.is_undefined()
 	assert ordinary.get(mut vm, keys[3])!.number == 7
 }
@@ -59,8 +59,11 @@ fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {
 	create_simple_execution_context(mut vm)
 	mut object := Object.create(vm.realm(), none)
 	for index in 0 .. 49 {
-		object.properties << OwnProperty.create(PropertyName.from_number(u32(index)),
-			Value.from_i32(i32(index)), attribute_configurable)
+		object.properties << OwnProperty{
+			key:          PropertyName.from_number(u32(index))
+			value:        Value.from_i32(i32(index))
+			configurable: true
+		}
 	}
 	assert object.enable_indexed_properties()
 	index := object.indexed_properties?

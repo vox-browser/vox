@@ -40,7 +40,7 @@ fn test_property_hints_validate_collisions_and_live_public_storage() {
 	object.properties.reverse_in_place()
 	assert object.get(mut vm, key)!.number == 30
 	index := object.find_own_property(key)
-	object.properties[index].set_key(PropertyName.from_str('renamed'))
+	object.properties[index].key = PropertyName.from_str('renamed')
 	assert object.get(mut vm, key)!.is_undefined()
 	assert object.get(mut vm, PropertyName.from_str('renamed'))!.number == 30
 }

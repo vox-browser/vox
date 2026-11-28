@@ -64,11 +64,11 @@ pub fn (mut object Object) enable_indexed_properties() bool {
 }
 
 fn (mut index IndexedProperties) insert(object &Object, position int) {
-	key := object.properties[position].key()
+	key := object.properties[position].key
 	mut hash := property_lookup_hash(key)
 	for {
 		if previous := index.positions.get(hash) {
-			if object.properties[previous].key().equals(key) { return }
+			if object.properties[previous].key.equals(key) { return }
 			hash++
 			continue
 		}
@@ -102,7 +102,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 			}
 			return -1
 		}
-		if position >= 0 && position < object.properties.len && object.properties[position].key().equals(key) {
+		if position >= 0 && position < object.properties.len && object.properties[position].key.equals(key) {
 			$if test {
 				if indexed_properties_diagnostics { indexed_property_hits++ }
 			}

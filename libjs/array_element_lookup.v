@@ -46,8 +46,8 @@ fn (object &Object) array_index_position(key PropertyName) int {
 	if key.number >= array.length { return -1 }
 	index := int(key.number)
 	if index < object.properties.len {
-		candidate := object.properties[index].key()
-		if candidate.kind == .number_key && candidate.number == key.number { return index }
+		candidate := &object.properties[index]
+		if candidate.key.kind == .number_key && candidate.key.number == key.number { return index }
 	}
 	return array_index_position_unknown
 }

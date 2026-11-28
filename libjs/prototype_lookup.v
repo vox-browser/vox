@@ -70,7 +70,7 @@ fn (entry &IndexedPrototypeEntry) lookup(start &Object, key PropertyName) ?Index
 	}
 	holder := entry.states[entry.count - 1].object
 	if entry.position < 0 || entry.position >= holder.properties.len
-		|| !holder.properties[entry.position].key().equals(key) {
+		|| !holder.properties[entry.position].key.equals(key) {
 		return none
 	}
 	return IndexedPrototypeProperty{holder, entry.position}

@@ -154,43 +154,15 @@ pub const attribute_writable = u8(1)
 pub const attribute_enumerable = u8(2)
 pub const attribute_configurable = u8(4)
 
-const data_property_attributes = attribute_writable | attribute_enumerable | attribute_configurable
-
 pub struct OwnProperty {
 pub mut:
+	key          PropertyName
 	value        Value
 	writable     bool
 	enumerable   bool
 	configurable bool
 mut:
 	lazy_function_prototype bool
-	// Keep the tag beside the descriptor flags so the key needs no padding of
-	// its own. The payload still holds a real string or symbol pointer.
-	key_kind    PropertyNameKind
-	key_payload PropertyNamePayload
-}
-
-@[inline]
-pub fn OwnProperty.create(key PropertyName, value Value, attributes u8) OwnProperty {
-	return OwnProperty{
-		value:        value
-		writable:     attributes & attribute_writable != 0
-		enumerable:   attributes & attribute_enumerable != 0
-		configurable: attributes & attribute_configurable != 0
-		key_kind:     key.kind
-		key_payload:  key.PropertyNamePayload
-	}
-}
-
-@[inline]
-pub fn (property &OwnProperty) key() PropertyName {
-	return PropertyName{PropertyNamePayload: property.key_payload, kind: property.key_kind}
-}
-
-// Direct key edits are supported on unindexed property vectors.
-pub fn (mut property OwnProperty) set_key(key PropertyName) {
-	property.key_kind = key.kind
-	property.key_payload = key.PropertyNamePayload
 }
 
 pub enum ShouldThrowExceptions {
@@ -417,7 +389,7 @@ fn (object &Object) find_own_property_linear(key PropertyName) int {
 		return object.find_own_string_property(key.string_value)
 	}
 	for index, property in object.properties {
-		if property.key().equals(key) {
+		if property.key.equals(key) {
 			return index
 		}
 	}
@@ -514,10 +486,7 @@ pub fn (object &Object) is_error_object() bool {
 pub fn (object &Object) own_property_keys() []PropertyName {
 	if host := object.host_properties {
 		mut keys := host.own_property_keys()
-		for property in object.properties {
-			key := property.key()
-			if !keys.any(it.equals(key)) { keys << key }
-		}
+		for property in object.properties { if !keys.any(it.equals(property.key)) { keys << property.key } }
 		return keys
 	}
 	if array := object.typed_array { return array.own_property_keys() }
@@ -529,16 +498,15 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 	mut string_count := if array_length { 1 } else { 0 }
 	mut symbol_count := 0
 	for property in object.properties {
-		key := property.key()
-		match key.kind {
+		match property.key.kind {
 			.number_key {
-				if u64(key.number) >= u64(string_length) { index_count++ }
+				if u64(property.key.number) >= u64(string_length) { index_count++ }
 			}
 			.string_key {
 				string_count++
 			}
 			.symbol_key {
-				if !key.as_symbol().is_private() { symbol_count++ }
+				if !property.key.as_symbol().is_private() { symbol_count++ }
 			}
 		}
 	}
@@ -554,7 +522,7 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 		text++
 	}
 	for property in object.properties {
-		key := property.key()
+		key := property.key
 		match key.kind {
 			.number_key {
 				if u64(key.number) >= u64(string_length) {
@@ -1015,7 +983,13 @@ fn (mut object Object) define_absent_property(key PropertyName, value Value, att
 		object.define_direct_property(key, value, attributes)
 		return
 	}
-	push_within_capacity(mut object.properties, OwnProperty.create(key, value, attributes))
+	push_within_capacity(mut object.properties, OwnProperty{
+		key:          key
+		value:        value
+		writable:     attributes & attribute_writable != 0
+		enumerable:   attributes & attribute_enumerable != 0
+		configurable: attributes & attribute_configurable != 0
+	})
 }
 
 pub fn (mut object Object) define_direct_property(key PropertyName, value Value, attributes u8) {
@@ -1028,7 +1002,13 @@ pub fn (mut object Object) define_direct_property(key PropertyName, value Value,
 		assert !key.is_length_property()
 		if key.is_number() && key.number >= array.length { array.length = key.number + 1 }
 	}
-	property := OwnProperty.create(key, value, attributes)
+	property := OwnProperty{
+		key:          key
+		value:        value
+		writable:     attributes & attribute_writable != 0
+		enumerable:   attributes & attribute_enumerable != 0
+		configurable: attributes & attribute_configurable != 0
+	}
 	if index >= 0 {
 		object.properties[index] = property
 		return

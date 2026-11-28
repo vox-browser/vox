@@ -64,7 +64,7 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 	}
 	position := unsafe { *hint }
 	mut index := int(position)
-	if position < u32(object.properties.len) && object.properties[position].key().equals(key) {
+	if position < u32(object.properties.len) && object.properties[position].key.equals(key) {
 		$if test { if property_hint_diagnostics { property_hint_hits++ } }
 	} else {
 		// reads_key_hinted(): no virtual own properties, so none at all here.
@@ -94,7 +94,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 	}
 	if position & inherited_property_hint != 0 {
 		held := position & ~inherited_property_hint
-		if held < u32(parent.properties.len) && parent.properties[held].key().equals(key) {
+		if held < u32(parent.properties.len) && parent.properties[held].key.equals(key) {
 			value := parent.own_property_value(int(held))
 			if !value.is_accessor() {
 				$if test { if property_hint_diagnostics { inherited_property_hint_hits++ } }
@@ -128,7 +128,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 fn (object &Object) hinted_set(key PropertyName, value Value, hint &u32) bool {
 	position := unsafe { *hint }
 	mut index := int(position)
-	if position >= u32(object.properties.len) || !object.properties[position].key().equals(key) {
+	if position >= u32(object.properties.len) || !object.properties[position].key.equals(key) {
 		if position == property_hint_adding || !object.writes_directly() { return false }
 		index = object.find_own_property(key)
 		if index < 0 {

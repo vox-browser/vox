@@ -232,13 +232,11 @@ fn (array &TypedArray) own_property_keys() []PropertyName {
 		}
 	}
 	for property in array.object.properties {
-		key := property.key()
-		if key.is_string() { keys << key }
+		if property.key.is_string() { keys << property.key }
 	}
 	for property in array.object.properties {
-		key := property.key()
-		if key.is_symbol() && !key.as_symbol().is_private() {
-			keys << key
+		if property.key.is_symbol() && !property.key.as_symbol().is_private() {
+			keys << property.key
 		}
 	}
 	return keys

@@ -55,8 +55,7 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 		// or accessor property needs the full lookup and can change later entries.
 		for index < count && index < object.properties.len {
 			property := &object.properties[index]
-			key := property.key()
-			if key.kind != .number_key || key.number != u32(index)
+			if property.key.kind != .number_key || property.key.number != u32(index)
 				|| property.value.is_accessor() { break }
 			workspace.values[index] = property.value
 			record_direct_property_read()
