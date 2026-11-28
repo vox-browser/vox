@@ -51,7 +51,7 @@ const inherited_property_hint = u32(0x80000000)
 fn (object &Object) reads_key_hinted(key PropertyName) bool {
 	if !use_wide_property_hints() {
 		return object.exotic_slots.proxy_object == none && object.array_object == none
-			&& object.indexed_properties == none && object.reads_directly()
+			&& object.slots.indexed_properties == none && object.reads_directly()
 	}
 	if object.exotic_slots.proxy_object != none || !object.reads_key_directly(key) { return false }
 	if object.array_object != none { return key.kind != .number_key && !key.is_length_property() }
@@ -187,7 +187,7 @@ fn use_hinted_adds() bool {
 
 fn (object &Object) writes_directly() bool {
 	return object.exotic_slots.proxy_object == none && object.array_object == none
-		&& object.indexed_properties == none && object.exotic_object_slots().typed_array == none
+		&& object.slots.indexed_properties == none && object.exotic_object_slots().typed_array == none
 		&& object.exotic_object_slots().host_properties == none && object.exotic_object_slots().legacy_platform_object == none
 		&& object.exotic_slots.string_object == none && object.exotic_slots.arguments_object == none
 		&& use_direct_accessor_dispatch()

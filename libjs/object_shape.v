@@ -236,7 +236,7 @@ fn (mut object Object) append_own_property(property OwnProperty) {
 				object.set_shaped_values(values)
 				return
 			}
-		} else if object.indexed_properties == none && object.is_plain_ordinary_storage() {
+		} else if object.slots.indexed_properties == none && object.is_plain_ordinary_storage() {
 			if next := object.property_shape.transition(object.properties.len, property.metadata()) {
 				mut values := object.shaped_values()
 				push_within_capacity(mut values, property.value)

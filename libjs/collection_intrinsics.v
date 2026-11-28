@@ -208,7 +208,7 @@ fn array_prototype_pop(mut vm VM) !Value {
 fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 	mut array := object.array_object or { return none }
 	if length == 0 || length != u64(array.length) || !array.length_writable || array.named_properties != 0
-		|| u64(object.properties.len) != length || object.indexed_properties != none {
+		|| u64(object.properties.len) != length || object.slots.indexed_properties != none {
 		return none
 	}
 	last := object.properties.len - 1

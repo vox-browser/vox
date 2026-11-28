@@ -16,8 +16,8 @@ const regexp_last_index_key = PropertyName.from_str('lastIndex')
 const regexp_exec_key = PropertyName.from_str('exec')
 
 pub fn (object &Object) regexp_object() ?&RegExpObject {
-	if object.regexp_data == unsafe { nil } { return none }
-	return object.regexp_data
+	if object.exotic_slots.regexp_data == unsafe { nil } { return none }
+	return object.exotic_slots.regexp_data
 }
 
 fn regexp_pattern_points(pattern Utf16String) []rune {
@@ -61,7 +61,7 @@ fn create_regexp_object(mut vm VM, pattern Utf16String, text Utf16String) !&Obje
 fn create_regexp_object_with_engine(mut vm VM, pattern Utf16String, text Utf16String, engine &RegexEngine) &Object {
 	mut object := Object.create(vm.realm(), vm.realm().regexp_prototype)
 	object.class_name = 'RegExp'
-	object.regexp_data = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
+	object.mut_exotic_slots().regexp_data = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
 	object.reserve_properties(1)
 	object.define_direct_property(regexp_last_index_key, Value.from_i32(0), attribute_writable)
 	return object

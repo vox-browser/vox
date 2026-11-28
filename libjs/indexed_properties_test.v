@@ -64,7 +64,7 @@ fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {
 		object.define_direct_property(PropertyName.from_number(u32(index)), Value.from_i32(i32(index)), attribute_configurable)
 	}
 	assert object.enable_indexed_properties()
-	index := object.indexed_properties?
+	index := object.slots.indexed_properties?
 	assert index.positions.keys.len == 128
 	keys := index.positions.keys.data
 	positions := index.positions.positions.data

@@ -51,14 +51,16 @@ pub fn (mut object Object) enable_indexed_properties() bool {
 		|| object.exotic_slots.string_object != none || object.exotic_object_slots().legacy_platform_object != none {
 		return false
 	}
-	if object.indexed_properties != none { return true }
+	if object.slots.indexed_properties != none { return true }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	object.use_dictionary_properties(0)
 	mut index := &IndexedProperties{}
 	index.rebuild(object)
-	object.indexed_properties = index
-	object.property_lookup_hints = none
+	mut slots := object.mut_slots()
+	slots.indexed_properties = index
+	slots.property_lookup_hints = none
+	object.has_indexed_properties = true
 	return true
 }
 
@@ -85,7 +87,7 @@ fn (mut index IndexedProperties) rebuild(object &Object) {
 }
 
 fn (object &Object) find_indexed_property(key PropertyName) int {
-	owner := object.indexed_properties or { return object.find_own_property_linear(key) }
+	owner := object.slots.indexed_properties or { return object.find_own_property_linear(key) }
 	mut index := unsafe { &IndexedProperties(owner) }
 	// Detect whole-vector replacement or growth by an embedding caller too.
 	if index.count != object.properties.len || index.data != object.properties.data {
@@ -113,7 +115,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 }
 
 fn (object &Object) index_appended_property() {
-	owner := object.indexed_properties or { return }
+	owner := object.slots.indexed_properties or { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut index := unsafe { &IndexedProperties(owner) }
@@ -124,7 +126,7 @@ fn (object &Object) index_appended_property() {
 }
 
 fn (object &Object) reindex_deleted_property() {
-	owner := object.indexed_properties or { return }
+	owner := object.slots.indexed_properties or { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut index := unsafe { &IndexedProperties(owner) }

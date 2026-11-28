@@ -187,6 +187,9 @@ pub interface HostProperties {
 // keeping them inline more than doubled every object record.
 pub struct ObjectSlots {
 pub mut:
+	// Lookup accelerators of large objects and indexed prototypes.
+	property_lookup_hints ?&PropertyLookupHints
+	indexed_properties    ?&IndexedProperties
 	private_elements []PrivateElement // [[PrivateElements]], separate from own properties
 	error_data ?&ErrorData
 	intl_list_format ?&IntlListFormat
@@ -225,6 +228,8 @@ pub mut:
 	generator_execution ?&GeneratorExecution
 	string_object       ?&StringObject
 	array_iterator      ?&ArrayIterator
+	// A RegExp needs only its typed payload; the other rare slots stay shared.
+	regexp_data         &RegExpObject = unsafe { nil }
 	host_properties     ?HostProperties
 	// Pointer options: a by-value LegacyPlatformObject would add 120 bytes.
 	legacy_platform_object ?&LegacyPlatformObject
@@ -327,6 +332,8 @@ pub mut:
 	// The intrinsic record that selects this override remains a separate slice.
 	immutable_prototype bool
 	is_arguments_object bool // Also brands ordinary strict/unmapped arguments.
+	// slots.indexed_properties is set; every own-property lookup tests this.
+	has_indexed_properties bool
 	// Rare internal slots, shared read-only while empty; write them through mut_slots().
 	slots &ObjectSlots = empty_object_slots
 	prototype  ?&Object
@@ -337,11 +344,6 @@ mut:
 	property_shape &PropertyShape = unsafe { nil }
 	function_slots &ObjectFunctionSlots = empty_function_slots
 	exotic_slots &ObjectExoticSlots = empty_exotic_object_slots
-	property_lookup_hints ?&PropertyLookupHints
-	indexed_properties ?&IndexedProperties
-	// A RegExp needs only its typed payload. Keep the other rare slots shared
-	// until it acquires another kind of internal state.
-	regexp_data &RegExpObject = unsafe { nil }
 }
 
 // The same-executable memory control restores the old array header's size.
@@ -381,6 +383,7 @@ fn (mut object Object) initialize(realm &Realm, prototype ?&Object) {
 	object.value_tag = .object
 	object.prototype = prototype
 	object.extensible = true
+	object.has_indexed_properties = false
 	object.class_name = 'Object'
 	object.slots = empty_object_slots
 	object.exotic_slots = empty_exotic_object_slots
@@ -411,7 +414,7 @@ fn (object &Object) find_own_property(key PropertyName) int {
 	if object.has_dense_array_properties() {
 		return object.dense_array_property_position(key)
 	}
-	if use_indexed_properties() && object.indexed_properties != none { return object.find_indexed_property(key) }
+	if use_indexed_properties() && object.has_indexed_properties { return object.find_indexed_property(key) }
 	$if test {
 		if property_lookup_hints_disabled_for_test { return object.find_own_property_linear(key) }
 	}
@@ -1026,7 +1029,7 @@ fn (mut object Object) define_absent_property(key PropertyName, value Value, att
 	$if test {
 		assert object.find_own_property(key) < 0
 	}
-	if object.array_object != none || object.indexed_properties != none {
+	if object.array_object != none || object.slots.indexed_properties != none {
 		object.define_direct_property(key, value, attributes)
 		return
 	}
