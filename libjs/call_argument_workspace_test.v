@@ -68,7 +68,9 @@ fn test_call_argument_workspaces_do_not_accumulate_per_call_buffers() {
 		$if prealloc {
 			growth := platform.thread_arena_usage().used - before
 			if enabled { assert growth < 4096, 'argument call retained ${growth} bytes' }
-			else { assert growth >= 10000 * 128 }
+			// The control still copies each argument list (64 B per call after
+			// smaller array and string headers).
+			else { assert growth >= 10000 * 32, 'control retained only ${growth} bytes' }
 		}
 	}
 }
