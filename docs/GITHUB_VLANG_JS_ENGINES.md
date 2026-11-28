@@ -4633,3 +4633,144 @@ native call frame and execution-budget suites passed on the restored
 source. A supplementary rebuild of the error intrinsics suite was
 interrupted during compilation. The revert requested a managed
 production rebuild.
+
+### Allocate uncommon LibJS object slots on demand
+
+`a0b0ed918` moves proxy, mapped arguments, generator, boxed string and
+array iterator payload pointers to a record that their factories allocate
+in the object's arena. Ordinary objects and ordinary functions share the
+empty record. Clang's ARM64 layouts from the two sealed C inputs put
+`Object` at 352 B before and 280 B after. A populated side record uses 80 B.
+
+Focused C-backend checks passed with preallocation and arena poisoning for
+object creation, proxies, arguments, generators, boxed strings, typed array
+iterators and compiled property, index and length reads. Object creation
+and generator checks passed under Boehm, and object creation also passed
+under `-gc none`. The initial string and iterator compilations reached the
+3 GiB guard. Separate compilations under 12 GiB and runtime checks under
+3 GiB passed. The current V compiler also matched all 100 upstream AST
+fixtures in the guarded corpus run.
+
+The control was managed C `-prod` with preallocation at receipt
+`20261128-052644-d57b99f9`. Its executable SHA-256 was
+`f4161e5ebd8bb5cdd7f02b8c330e8884ac6bac13e774d0c59915b9366b038296`,
+with source-input digest
+`1d925420299df6d0ff0e5da21d29186959dd6bf53c00f67f93bbeba8d5683885`.
+The candidate input digest was
+`5e24b7e9a05aa4775225afe95db8863f02278bbd56da1370b0dfc03d0979ab36`.
+The first candidate build, receipt `20261128-053745-f9d19d58`, compiled
+and passed startup smoke. It ran out of disk space while writing the
+publication receipt. Its signed staged bundle, executable SHA-256
+`e5e685be681e2548ad60313fac947cec5e649c25fdb1eab4fa5b37fc5f51ac7d`,
+supplied candidate seed records. The managed worker retried after space
+became available.
+
+The object layout changes the cache ABI. The first GitHub seed in each
+build produced 128 compiled records, but sorting the ABI-specific keys
+selected different function bodies. The candidate's exact-batch check
+exited 1 following a successful render and module audit. The guard
+exited 125 while cleaning up a remaining compiler. The warm comparisons
+below keep both ABI-specific key sets and recompile the five common
+generated C bodies in a common order, changing only entry symbol names.
+The two rebuilt libraries were each 34,904 B. The original 128-record
+batches provide a separate diagnostic.
+
+Every warm run started a fresh process, profile and HTTP cache. OS
+caches were retained. The browsers used identical runtime dependencies
+apart from the executable. The launch set `--js-engine=libjs` and
+`--enable-javascript`, and the runtime audit verified LibJS with
+JavaScriptCore uninitialized. Warm runs read precompiled cache files and directed missing-code
+compile attempts to `/usr/bin/false`. The cache files stayed unchanged. The process-tree physical footprint is the
+median from 4 to 1 seconds before PNG delivery. The separate diagnostic
+runs count entries into generated native code.
+
+The retry published the candidate in receipt
+`20261128-055003-2ee2e92e` with executable SHA-256
+`f1baf4d6833b65b603aaa01593043237b7596e51f1fc5120eaf01ee38522216d`.
+The C `-prod` preallocation build and startup smoke exited zero.
+The build guard peaked at 7,655,014,400 B RSS. All warm candidate
+and diagnostic visits used the published executable.
+
+#### Matched GitHub replay
+
+The original-origin archive served the same 152 requests, including
+150 archived responses. All visits passed the full repository content
+audit, fulfilled 81 LibJS modules and matched the same 1024×768
+document PNG at 2× after the 64-second capture delay. Peak footprint
+covers the first 60 seconds. Browser, controller and guard exits
+were zero with successful PID adoption.
+
+| Trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,293,323,240 | 1,537,478,352 | 66.35 | 1,466,744,832 | 7.23 |
+| Control 2 | 1,297,730,488 | 1,547,570,800 | 66.40 | 1,472,544,768 | 5.85 |
+| Control diag | 1,294,044,136 | 1,536,397,008 | 66.18 | 1,464,778,752 | 5.53 |
+| Candidate 1 | 1,280,838,608 | 1,521,340,040 | 66.03 | 1,451,261,952 | 5.43 |
+| Candidate 2 | 1,276,087,200 | 1,523,355,272 | 66.69 | 1,449,443,328 | 4.46 |
+| Candidate diag | 1,287,211,960 | 1,529,220,744 | 65.80 | 1,457,979,392 | 3.64 |
+
+The near-capture median fell from 1,295,526,864 B to
+**1,278,462,904 B**, a savings of **17,063,960 B (1.32%)**. The two
+warm visits for each build hit all five compiled functions, with 4,261
+and 4,260 LibJS interpreter misses. Both diagnostics
+observed 107 native entries, 2,832 native fast steps and 2,742 native
+slow steps. The control ran first, while the managed build was in progress.
+Host load was higher during those visits.
+The measured footprint remains 778,462,904 B above 500 MB.
+
+The archive manifest SHA-256 was
+`6967318760385b54c6abc8159419233f70ba64657e90780baaa7d0172e96b357`.
+The document PNG SHA-256 was
+`12675a3ea7b014919543ddb7506d28c5a2a0b587c69b3cd966e3c6382ff1ea45`.
+The shared generated C SHA-256 was
+`b2676628fe1f60f2b64f45afe0ade110af3c2dc0ee53f0eda43626aa04e7bf5c`.
+
+#### Constructible closure fixture
+
+The loopback fixture creates and retains 100,000 ordinary constructible
+closures and calls three of them. Each visit rendered
+`100000:42:50000:100000` and the exact reference PNG. All four generated
+bodies matched and were relinked in the same order. The peak covers
+launch through PNG delivery. All six browser, controller and guard
+exits were zero with PID adoption.
+
+| Trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 185,369,824 | 211,683,248 | 13.09 | 325,533,696 | 5.09 |
+| Control 2 | 185,337,032 | 211,470,232 | 12.83 | 324,419,584 | 5.06 |
+| Control diag | 185,369,800 | 211,470,208 | 12.86 | 324,616,192 | 4.67 |
+| Candidate 1 | 177,145,056 | 203,458,480 | 13.03 | 314,343,424 | 4.61 |
+| Candidate 2 | 176,948,424 | 203,114,416 | 12.91 | 316,391,424 | 5.02 |
+| Candidate diag | 176,932,064 | 203,032,472 | 12.88 | 316,309,504 | 4.96 |
+
+The median fell from 185,353,428 B to **177,046,740 B**, a savings of
+**8,306,688 B (4.48%)**. All visits hit four native records with zero
+misses. Both diagnostics counted 100,006 native entries, 1,200,034
+native fast steps and 1,000,034 native slow steps. The loopback
+response SHA-256 was
+`689c2ce958ab74e79e09d234398e1112e4f3ff6225562766bae232b66d289bcd`.
+The PNG SHA-256 was
+`79556407b60a42c7b6dc059e6f5d280ea066d6bc29ca0a954ad30edcb4ab0ad9`.
+
+#### GitHub with the original 128-record caches
+
+Each build used its own 128-function seed, which covers a different
+set of compiled bodies. These visits check behavior with a larger
+native cache. They used the same page, capture and exit checks as
+the matched replay.
+
+| Trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,285,524,456 | 1,538,952,936 | 66.46 | 1,471,725,568 | 7.58 |
+| Control 2 | 1,276,414,904 | 1,532,956,296 | 66.44 | 1,459,666,944 | 8.67 |
+| Control diag | 1,277,529,088 | 1,531,940,560 | 66.39 | 1,461,649,408 | 7.46 |
+| Candidate 1 | 1,272,499,176 | 1,525,157,584 | 65.98 | 1,455,259,648 | 3.70 |
+| Candidate 2 | 1,261,259,728 | 1,516,555,960 | 66.11 | 1,445,265,408 | 4.19 |
+| Candidate diag | 1,269,582,800 | 1,521,208,992 | 66.10 | 1,450,999,808 | 5.52 |
+
+Both builds hit 128 cached functions on every warm visit. The control
+had 4,059 and 4,058 misses. The candidate had 3,911 and 3,912 misses.
+The control median was 1,280,969,680 B. Its diagnostic recorded 19,028
+native entries, 396,591 native fast steps and 294,383 native slow steps.
+The candidate median was 1,266,879,452 B. Its diagnostic recorded 34,279
+native entries, 2,251,978 native fast steps and 793,725 native slow steps.
