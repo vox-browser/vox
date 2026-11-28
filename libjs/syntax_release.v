@@ -14,6 +14,7 @@ import time
 
 const syntax_arena_minimum_bytes = 16384
 const keep_parse_syntax = os.getenv('VOX_LIBJS_KEEP_SYNTAX') == '1'
+const report_syntax_release = os.getenv('VOX_LIBJS_SYNTAX_DIAGNOSTICS') == '1'
 // A released source is parsed again on demand, so release only sources that
 // have not been compiled from for a while.
 const syntax_release_idle_ns = i64(3 * time.second)
@@ -149,6 +150,7 @@ pub fn (source &ParsedSource) release_syntax() {
 // Parses a released source again and attaches the bodies to its records.
 pub fn (source &ParsedSource) ensure_syntax() ! {
 	if !source.syntax_released { return }
+	if report_syntax_release { eprintln('LibJS syntax: parsing a released source again (${source.source_text.len} B)') }
 	mut owner := unsafe { &ParsedSource(source) }
 	parsed, scope := parse_syntax_scope(source.source_text, source.syntax_type,
 		ParseOptions{max_recursion_depth: source.syntax_recursion_depth}, true)
@@ -215,11 +217,20 @@ fn (mut vm VM) note_syntax_use(source &ParsedSource) {
 // The embedder calls this when the page is idle; returns the number released.
 pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut released := 0
+	mut released_bytes := i64(0)
+	mut recent := 0
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		if now_ns - source.syntax_last_use < syntax_release_idle_ns { continue }
+		if now_ns - source.syntax_last_use < syntax_release_idle_ns {
+			recent++
+			continue
+		}
+		if report_syntax_release { released_bytes += source.syntax_scope.capacity() }
 		source.release_syntax()
 		released++
+	}
+	if report_syntax_release {
+		eprintln('LibJS syntax release: ${released} sources (${released_bytes} B of scope capacity), ${recent} used within the idle period, ${vm.syntax_sources.len} registered')
 	}
 	return released
 }
