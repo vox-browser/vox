@@ -34,7 +34,7 @@ struct NativeCachedLibrary {
 }
 
 struct NativeLoadedEntry {
-	entry   NativeEntry
+	entry   NativeEntry @[required]
 	handle  voidptr
 	library string
 	digest  string
@@ -195,6 +195,19 @@ fn (mut cache NativeCodeCache) key(executable &Executable) string {
 		cache.source_hashes[voidptr(parsed)] = hash
 		hash
 	}
+	// The per-source digest is retained; the bytecode encoding is temporary
+	// workspace (about 50 MB over a GitHub visit in the never-reset arena).
+	$if prealloc {
+		scope := unsafe { prealloc_scope_begin() }
+		defer { unsafe { prealloc_scope_free_after(scope) } }
+		key := cache.encoded_key_in_workspace(source_hash, executable)
+		unsafe { prealloc_scope_leave(scope) }
+		return key.clone()
+	}
+	return cache.encoded_key_in_workspace(source_hash, executable)
+}
+
+fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, executable &Executable) string {
 	mut bytes := []u8{cap: executable.instructions.len * 40}
 	for value in [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
