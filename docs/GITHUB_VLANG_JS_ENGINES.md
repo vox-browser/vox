@@ -5447,3 +5447,92 @@ and hit all 128 records. The control executed 112,323 native entries with
 1,372,448 fast steps. Both passed the same requests, content, pixels,
 module and exit checks with JavaScriptCore uninitialized. The footprint
 comparison excludes these instrumented runs.
+
+### Reuse retired LibJS call frame records
+
+`ad4e6bd5b` keeps up to 64 empty records from private frames that
+leave the layout pool or exceed its byte budget. A later allocation
+miss can refill a record with the required value array. Active frames
+keep their existing stack accounting, and the layout pool keeps its
+count and byte limits. Publicly exposed, suspended and linked
+frames retain their existing lifetimes. Preallocation can discard
+eligible full pages from retired value buffers.
+
+The sealed production C resets retired records in place. The
+guarded recursive JavaScript fixture ran 1,024 calls at a depth of
+128 and verified the result 131,072. Both control visits allocated
+54,601,623 B in the arena. Both reuse visits allocated 26,290,072 B,
+a reduction of **28,311,551 B (51.85%)**. The fixture executable
+SHA-256 was
+`4a6076878579ddc88088db96012c5a6cb1a21e4b8e981b3e543465faaa6593b4`.
+
+The frame retirement tests and their controls passed in poisoned
+preallocation, Boehm and `-gc none`. Focused checks covered parked
+frames, saved and exposed frames, stack limits, value initialization
+and clearing, native calls, call environments, generators and native
+module templates. All 100 upstream AST comparisons matched.
+The full Boehm and `-gc none` runs each passed 113 files before the
+existing `date_locale_string_test.v` compile error for `intl_date_eval`
+stopped the suite.
+
+#### Archived GitHub with compiled LibJS
+
+Both settings used the single-unit C `-prod` preallocation executable
+from production receipt `20261128-094404-8ebc19ea`. Build and startup
+smoke passed. The sealed source-input SHA-256 was
+`1e6a19257aae7905b4ddd0b3c177cbe10c3266c7a5eb982907806c93084199c2`.
+The executable SHA-256 was
+`18e00eb15f2836c03c1255bc71366afb30cae75899643b00ff2cbf103aeb49da`.
+
+The guarded 98-second seed compiled 768 records. The browser, controller
+and guard exited zero, with PID adoption. Warm trials used the first
+verified 128-record library under generated-code ABI
+`bff3fd6aa0217c95c3645437ce96fc0a3685ae5f2f984af3c9979cb93fd191be`.
+The generated C and native library SHA-256 digests were
+`9c78eaef4dfe129ed6be33aa29db3d78f0f49d8d35e88b839382aef28ce0e274` and
+`a34257e227e7b0a02249f9c9e47a2104e216f7750f1c86a2c5c735ecc3d1b384`.
+
+The control set `VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS=1`.
+Fresh Vox processes used private profiles and HTTP caches, retained OS
+caches, and loaded the same read-only compiled records. Invoking
+`/usr/bin/false` disabled new compilation and left misses to the
+LibJS interpreter. Near capture takes the median physical footprint of
+the process tree from four to one seconds before PNG delivery. The
+64-second delay, 1024×768 viewport at 2×, archive and exact PNG
+reference match the previous comparison.
+
+The first two pairs ran with the broader tests active. Their
+overlap prompted two additional pairs after those tests finished.
+All eight attempts are included below in launch order.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,170,148,184 | 1,435,553,296 | 67.80 | 1,360,592,896 | 128 | 21.90 |
+| Candidate 1 | 1,171,737,432 | 1,434,308,112 | 67.86 | 1,360,478,208 | 128 | 18.29 |
+| Candidate 2 | 1,185,401,736 | 1,443,384,872 | 66.81 | 1,371,357,184 | 128 | 12.77 |
+| Control 2 | 1,188,809,560 | 1,449,905,680 | 67.08 | 1,381,548,032 | 128 | 11.20 |
+| Control 3 | 1,184,172,888 | 1,436,732,992 | 66.67 | 1,368,965,120 | 128 | 13.27 |
+| Candidate 3 | 1,185,237,896 | 1,438,305,904 | 66.72 | 1,368,571,904 | 128 | 10.09 |
+| Candidate 4 | 1,192,479,624 | 1,439,534,704 | 65.98 | 1,369,833,472 | 128 | 7.65 |
+| Control 4 | 1,190,038,384 | 1,445,613,120 | 66.82 | 1,373,028,352 | 128 | 6.06 |
+
+All eight measured visits passed the pinned input, 152-response,
+exact content and exact PNG checks. All 81 LibJS modules evaluated
+and fulfilled. Each browser, controller and guard exited zero with
+PID adoption.
+
+The combined median moved from 1,186,491,224 B to **1,185,319,816 B**,
+a difference of 1,171,408 B (0.10%). The first two pairs measured
+909,288 B lower. The two follow-up pairs measured
+1,753,124 B higher. Trial ranges overlap, leaving a
+page-level saving unconfirmed. The candidate median remains
+685,319,816 B above 500 MB.
+
+Separate instrumented visits loaded the same verified native image with
+JavaScriptCore uninitialized. The control executed 10,713 native
+entries and reused zero retired frames. The candidate executed 10,778
+native entries with 638,676 fast steps and reused 5,071 frame records.
+It retired buffers totaling 37,145,368 B of capacity. The counter
+measures retired capacity. Actual page release depends on each
+buffer's size and page alignment. Both diagnostics passed the same
+content, resource, pixel, module and exit checks.
