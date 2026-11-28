@@ -4539,3 +4539,97 @@ native records with zero misses. Both diagnostics executed
 100,006 native entries with identical fast and slow step counts.
 The seed, warm visits and diagnostics passed browser, controller
 and guard exits with PID adoption.
+
+### Error stack frame reuse experiment
+
+`4bed9446d` took JavaScript error snapshots without exposing live
+execution contexts. It copied function names and source locations
+directly into the error record. The separate public VM stack API
+continued to preserve frames that callers could retain. Both benchmark
+modes used the new snapshot construction. The control set
+`VOX_LIBJS_EXPOSE_ERROR_STACK_CONTEXTS=1` to preserve the old frame
+exposure behavior.
+
+The new regression suite passed under preallocation with arena
+poisoning, Boehm, and `-gc none`. It checked the original stack
+after 192 additional captures and verified frame reuse. The exposed
+control also passed. Context reuse, retained native call frames,
+error intrinsics, and execution-budget checks passed. The error
+intrinsics build initially hit the 3 GiB guard and passed after
+separating compilation from the capped runtime.
+
+Receipt `20261128-050601-fc91da3f` used single-unit C with literal
+V `-prod` and preallocation. Its build and startup smoke exited zero.
+The build guard peaked at 7,658,520,576 B RSS. The receipt recorded
+`4bed9446d` after build with the same source-input SHA-256 as the
+sealed compilation,
+`2493470e55aacb8a1c729e00c02155b2fbe4eca9befec24679ae9270bdceb74c`.
+The executable SHA-256 was
+`b2fcec0989f6a914d82b9cc57448f7f8ee8326ef177e27ec3691aa94415800d3`.
+Each pair used the same executable, identical native dependencies,
+the same read-only generated-code cache, a fresh process, profile
+and HTTP cache, and retained OS caches. The near-capture statistic
+is the process-tree median from 4 to 1 seconds before PNG delivery.
+
+#### Archived GitHub
+
+All visits matched the 1024×768 reference PNG at 2× after the
+64-second capture delay, passed the full repository content audit,
+fulfilled all 81 modules in LibJS, and replayed the same 152
+requests. The seed compiled 256 records into two libraries. Its
+browser and controller exited zero. Its guard exited 125 after
+cleaning up a remaining compiler. Warm visits hit all 256 compiled
+records and interpreted 3,917–3,919 misses in LibJS. The script
+audit showed JavaScriptCore never initialized. All six warm and
+diagnostic browsers, controllers and guards exited zero with PID
+adoption.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exposed 1 | 1,280,052,200 | 1,529,450,144 | 66.04 | 1,455,915,008 | 4.47 |
+| Reused 1 | 1,301,138,384 | 1,555,205,792 | 65.81 | 1,485,209,600 | 4.99 |
+| Reused 2 | 1,305,791,464 | 1,553,993,424 | 65.77 | 1,483,784,192 | 4.22 |
+| Exposed 2 | 1,280,904,144 | 1,527,566,008 | 66.19 | 1,458,634,752 | 7.60 |
+| Exposed diagnostic | 1,289,227,216 | 1,545,850,528 | 66.10 | 1,472,774,144 | 5.96 |
+| Reused diagnostic | 1,281,985,488 | 1,536,282,272 | 65.94 | 1,466,957,824 | 5.38 |
+
+The uninstrumented median rose from 1,280,478,172 to
+**1,303,464,924 B**, a regression of **22,986,752 B (1.80%)**.
+Both reuse runs exceeded both exposed runs. The separate diagnostics
+executed 30,414 exposed and 29,935 reused native entries. The
+diagnostic footprints moved in the opposite direction. Their
+counters recorded 61,507 and 59,420 function environment allocations
+respectively.
+
+#### Repeated error capture
+
+The loopback fixture created 50,000 errors and checked the first
+stack after the remaining calls returned. Its response SHA-256 was
+`eaf118332b1f11a81869a144d0f2aab6c0d61f102536f01000447bc68db973cb`.
+All visits captured the expected `50000:saved:true` output at
+1024×768 and 2× with a 12-second delay. Every PNG matched the
+seed's SHA-256
+`dfb521ea4372d17e38596009bbf0296f88a7bb97a513c7132d71ade985d1a801`.
+The peak window ran from launch through PNG delivery. The browser,
+controller and guard exited zero with PID adoption on every visit.
+
+| Trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Exposed 1 | 219,890,912 | 246,024,088 | 12.84 | 358,891,520 | 4.19 |
+| Reused 1 | 149,423,280 | 175,540,096 | 12.81 | 288,555,008 | 4.00 |
+| Reused 2 | 149,603,504 | 175,818,672 | 12.84 | 288,571,392 | 6.59 |
+| Exposed 2 | 219,874,528 | 246,073,264 | 12.84 | 358,875,136 | 6.03 |
+
+The fixture median fell from 219,882,720 to **149,513,392 B**,
+a saving of **70,369,328 B (32.00%)**. All warm visits hit the
+three compiled records with zero misses. Each diagnostic executed
+50,003 native entries. The control allocated 50,000 function
+environments. The reuse path allocated one and reused it for
+the following 49,999 calls.
+
+`be6dc15` reverted the experiment after the GitHub regression.
+The affected files match `730187183` exactly. The context reuse,
+native call frame and execution-budget suites passed on the restored
+source. A supplementary rebuild of the error intrinsics suite was
+interrupted during compilation. The revert requested a managed
+production rebuild.
