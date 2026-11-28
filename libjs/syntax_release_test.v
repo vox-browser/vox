@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Releasing a large source's syntax keeps compiled code running and parses the
 // source again for a function first compiled afterwards (syntax_release.v).
 const release_probe_source = '
@@ -64,7 +66,7 @@ fn test_released_script_syntax_keeps_compiled_code_and_parses_again_for_new_func
 	create_simple_execution_context(mut vm)
 	parsed := parse_source_releasable(release_probe_source + release_probe_late + release_probe_padding(), .script,
 		ParseOptions{max_recursion_depth: 256})
-	assert !parsed.has_errors() && (parsed.syntax_arena != unsafe { nil } || keep_parse_syntax)
+	assert !parsed.has_errors() && (parsed.syntax_attached || keep_parse_syntax)
 	mut script := &Script{realm: vm.realm(), filename: 'probe.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
 	vm.run(mut script)!
 	expected := '19;m1:17!2,4,6;COUNT;true;a|b|c3+4plain 3;true|aBBc;0,1,4,9;p,q,3,4,00,10,n6;ok;boom 2;1key2none;LOG'
@@ -136,11 +138,11 @@ var made = makeClass(Base); makeObject("w"); makeRegExp();
 
 fn test_small_and_invalid_sources_keep_their_syntax() {
 	small := parse_source_releasable('function f() { return 1 }', .script, ParseOptions{})
-	assert small.syntax_arena == unsafe { nil }
+	assert !small.syntax_attached
 	small.release_syntax()
 	assert !small.syntax_is_released()
 	invalid := parse_source_releasable('function (' + release_probe_padding(), .script, ParseOptions{})
-	assert invalid.has_errors() && invalid.syntax_arena == unsafe { nil }
+	assert invalid.has_errors() && !invalid.syntax_attached
 }
 
 fn test_idle_release_waits_for_the_last_compile() {
@@ -203,4 +205,24 @@ export function now() { return count; } bump(); export const thing = new Thing()
 export const summary = [later("x"), now(), thing.size(), ns.bump(), Object.keys(ns).join(",")].join("|");')!
 	late := fixture.evaluate('/late.js')!
 	assert late.export_value(mut vm, utf16_string('summary'))!.as_string().str() == 'x:2|2|20|3|bump,count,default,later'
+}
+
+fn parse_releasable_on_worker(source string) &ParsedSource {
+	// Parse workers keep their base allocations for the process lifetime.
+	platform.retain_thread_allocations()
+	return parse_source_releasable(source, .script, ParseOptions{max_recursion_depth: 256})
+}
+
+fn test_syntax_parsed_on_a_worker_is_released_and_parsed_again_here() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	handle := spawn parse_releasable_on_worker('var first = function () { return 5 }; var later = function (x) { return x * 3 };'
+		+ release_probe_padding())
+	parsed := handle.wait()
+	assert parsed.syntax_attached || keep_parse_syntax
+	mut script := &Script{realm: vm.realm(), filename: 'worker.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	assert release_probe_eval(mut vm, 'first()') == '5'
+	parsed.release_syntax()
+	assert release_probe_eval(mut vm, 'first() + later(4)') == '17'
 }

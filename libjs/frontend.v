@@ -34,7 +34,8 @@ pub:
 	reached_recursion_limit bool
 mut:
 	// Releasable syntax of a large source (syntax_release.v); written only there.
-	syntax_arena           &platform.Arena = unsafe { nil }
+	syntax_scope           platform.DetachedThreadScratch
+	syntax_attached        bool
 	syntax_released        bool
 	syntax_type            SourceType
 	syntax_recursion_depth u32

@@ -32,8 +32,7 @@ pub fn parse_source_releasable(source string, source_type SourceType, options Pa
 	if keep_parse_syntax || source.len < syntax_arena_minimum_bytes {
 		return parse_source_with_options(source, source_type, options)
 	}
-	mut arena := platform.new_arena('libjs-syntax')
-	parsed := parse_syntax_in(source, source_type, options, mut arena, false)
+	parsed, scope := parse_syntax_scope(source, source_type, options, false)
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	releasable := parsed.diagnostics.len == 0 && !parsed.reached_recursion_limit
@@ -45,16 +44,23 @@ pub fn parse_source_releasable(source string, source_type SourceType, options Pa
 		is_strict_mode:          parsed.is_strict_mode
 		has_top_level_await:     parsed.has_top_level_await
 		reached_recursion_limit: parsed.reached_recursion_limit
-		syntax_arena:            if releasable { arena } else { unsafe { nil } }
+		syntax_scope:            scope
+		syntax_attached:         releasable
 		syntax_type:             source_type
 		syntax_recursion_depth:  options.max_recursion_depth
 	}
 	return result
 }
 
-fn parse_syntax_in(source string, source_type SourceType, options ParseOptions, mut arena platform.Arena, records_in_arena bool) SyntaxParse {
-	entry := arena.enter()
-	defer { arena.leave(entry) }
+// Parses into a thread scratch scope that any thread may later discard; module
+// sources are parsed on background workers and released on the main thread.
+fn parse_syntax_scope(source string, source_type SourceType, options ParseOptions, records_in_arena bool) (SyntaxParse, platform.DetachedThreadScratch) {
+	scratch := platform.begin_thread_scratch('libjs-syntax')
+	parsed := parse_syntax(source, source_type, options, records_in_arena)
+	return parsed, scratch.detach()
+}
+
+fn parse_syntax(source string, source_type SourceType, options ParseOptions, records_in_arena bool) SyntaxParse {
 	program_type := if source_type == .module { ProgramType.module } else { ProgramType.script }
 	mut parser := Parser.new(source_utf16(source), program_type)
 	parser.function_table.records_in_arena = records_in_arena
@@ -97,7 +103,7 @@ fn class_field_initializer_body(expression Expression) Statement {
 // Class field initializers and static blocks: records outside the function
 // table that release_syntax() and ensure_syntax() must also cover.
 fn (source &ParsedSource) register_synthesized_record(record &JsFunctionData) {
-	if source == unsafe { nil } || source.syntax_arena == unsafe { nil } { return }
+	if source == unsafe { nil } || !source.syntax_attached { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &ParsedSource(source) }
@@ -111,7 +117,7 @@ pub fn (source &ParsedSource) syntax_is_released() bool {
 // Frees the syntax trees. Compiled bodies keep running; any later compile
 // from this source calls ensure_syntax() first.
 pub fn (source &ParsedSource) release_syntax() {
-	if source.syntax_arena == unsafe { nil } || source.syntax_released { return }
+	if !source.syntax_attached || source.syntax_released { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &ParsedSource(source) }
@@ -135,9 +141,8 @@ pub fn (source &ParsedSource) release_syntax() {
 		mut program := &Statement(&owner.program)
 		*program = Statement{}
 	}
-	mut arena := owner.syntax_arena
-	arena.release()
-	owner.syntax_arena = unsafe { nil }
+	owner.syntax_scope.discard('libjs-syntax')
+	owner.syntax_attached = false
 	owner.syntax_released = true
 }
 
@@ -145,28 +150,28 @@ pub fn (source &ParsedSource) release_syntax() {
 pub fn (source &ParsedSource) ensure_syntax() ! {
 	if !source.syntax_released { return }
 	mut owner := unsafe { &ParsedSource(source) }
-	mut arena := platform.new_arena('libjs-syntax')
-	parsed := parse_syntax_in(source.source_text, source.syntax_type,
-		ParseOptions{max_recursion_depth: source.syntax_recursion_depth}, mut arena, true)
+	parsed, scope := parse_syntax_scope(source.source_text, source.syntax_type,
+		ParseOptions{max_recursion_depth: source.syntax_recursion_depth}, true)
+	mut arena := scope
 	if parsed.diagnostics.len != 0 || parsed.reached_recursion_limit
 		|| parsed.function_table.entries.len != owner.function_table.entries.len {
-		arena.release()
+		arena.discard('libjs-syntax')
 		return error('LibJS could not parse a released source again')
 	}
 	for index, entry in owner.function_table.entries {
 		record := entry or { continue }
 		fresh := parsed.function_table.entries[index] or {
-			arena.release()
+			arena.discard('libjs-syntax')
 			return error('LibJS function table changed when parsing a released source')
 		}
 		if fresh.source_text_start != record.source_text_start || fresh.source_text_end != record.source_text_end {
-			arena.release()
+			arena.discard('libjs-syntax')
 			return error('LibJS function ranges changed when parsing a released source')
 		}
 	}
 	for record in owner.synthesized_records {
 		if record.source_text_start !in parsed.function_table.class_element_bodies {
-			arena.release()
+			arena.discard('libjs-syntax')
 			return error('LibJS class element moved when parsing a released source')
 		}
 	}
@@ -187,14 +192,15 @@ pub fn (source &ParsedSource) ensure_syntax() ! {
 		mut program := &Statement(&owner.program)
 		*program = parsed.program
 	}
-	owner.syntax_arena = arena
+	owner.syntax_scope = arena
+	owner.syntax_attached = true
 	owner.syntax_released = false
 }
 
 // Called on every compile from `source`: registers a releasable source with
 // the VM and restarts its idle period.
 fn (mut vm VM) note_syntax_use(source &ParsedSource) {
-	if source == unsafe { nil } || (source.syntax_arena == unsafe { nil } && !source.syntax_released) { return }
+	if source == unsafe { nil } || (!source.syntax_attached && !source.syntax_released) { return }
 	mut owner := unsafe { &ParsedSource(source) }
 	owner.syntax_last_use = time.sys_mono_now()
 	if !owner.syntax_registered {
@@ -210,7 +216,7 @@ fn (mut vm VM) note_syntax_use(source &ParsedSource) {
 pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut released := 0
 	for source in vm.syntax_sources {
-		if source.syntax_released || source.syntax_arena == unsafe { nil } { continue }
+		if source.syntax_released || !source.syntax_attached { continue }
 		if now_ns - source.syntax_last_use < syntax_release_idle_ns { continue }
 		source.release_syntax()
 		released++
