@@ -237,8 +237,11 @@ fn (p &Parser) statement(start Position, stmt StatementKind) Statement {
 	return Statement.new(p.range_from(start), stmt)
 }
 
-fn (p &Parser) make_identifier(start Position, name Utf16String) &Identifier {
-	return Identifier.new(p.range_from(start), name)
+// Interned like every other parsed name: compiled code (executable names,
+// for example) keeps these units after release_syntax() frees the parse.
+fn (mut p Parser) make_identifier(start Position, name Utf16String) &Identifier {
+	if name.len() == 0 { return Identifier.new(p.range_from(start), name) }
+	return Identifier.with_name(p.range_from(start), p.names.intern(name.as_slice()).text)
 }
 
 fn (p &Parser) make_interned_identifier(start Position, name InternedName) &Identifier {

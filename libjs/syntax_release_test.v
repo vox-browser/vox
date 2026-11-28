@@ -229,3 +229,39 @@ fn test_syntax_parsed_on_a_worker_is_released_and_parsed_again_here() {
 	parsed.release_syntax()
 	assert release_probe_eval(mut vm, 'first() + later(4)') == '17'
 }
+
+fn released_names(realm &Realm) []string {
+	mut names := []string{}
+	for _, entries in realm.function_executable_cache {
+		for entry in entries {
+			names << entry.name.str() + '/' + entry.executable.name.str() + '/'
+				+ entry.executable.local_variable_names.map(it.str()).join(',')
+		}
+	}
+	names.sort()
+	return names
+}
+
+// Executables keep names after release: a capture audit read a pending native
+// executable's class name from a freed scope.
+fn test_compiled_function_names_survive_release() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'var o = { "quoted-key": function () { return 1 }, plain: function () { return 2 }, [`computed` + 1]: () => 3,
+	method() { return 4 }, get getter() { return 5 }, 7: function () { return 6 } };
+var assigned = function () { return 7 }; let arrow = () => 8; const named = function inner(p) { var q = p; return 9 };
+class K { static s = () => 10; field = function () { return 11 }; m() { return 12 } static "q-s"() { return 13 } }
+var k = new K();
+var all = [o["quoted-key"](), o.plain(), o.computed1(), o.method(), o.getter, o[7](), assigned(), arrow(), named(),
+	K.s(), k.field(), k.m(), K["q-s"]()];
+' + release_probe_padding()
+	parsed := parse_source_releasable(source, .script, ParseOptions{max_recursion_depth: 256})
+	mut script := &Script{realm: vm.realm(), filename: 'names.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	before := released_names(vm.realm())
+	assert before.len > 0
+	parsed.release_syntax()
+	assert released_names(vm.realm()) == before
+	assert release_probe_eval(mut vm, 'all.join()') == '"1,2,3,4,5,6,7,8,9,10,11,12,13"'
+	assert released_names(vm.realm()) == before
+}

@@ -1034,6 +1034,9 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 		} else {
 			[]u16{}
 		}
+		// Identifier text is interned outside the parse arena; compiled code
+		// keeps local names after release_syntax() frees that arena.
+		local_name := if group.identifiers.len > 0 { *group.identifiers[0].name } else { Utf16String{} }
 		if sc.records[index].scope_type == .function_scope && !sc.records[index].is_arrow_function
 			&& utf16_equals_ascii(name_u16, 'arguments') {
 			local_var_kind = int(LocalVarKind.arguments_object)
@@ -1145,7 +1148,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 								} else {
 									lvi := u32(sd.local_variables.len)
 									sd.local_variables << LocalVariable{
-										name: Utf16String.from_slice(name_u16)
+										name: local_name
 										kind: .var_kind
 									}
 									for id in group.identifiers {
@@ -1157,7 +1160,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 								kind := LocalVarKind(local_var_kind)
 								lvi := u32(sd.local_variables.len)
 								sd.local_variables << LocalVariable{
-									name: Utf16String.from_slice(name_u16)
+									name: local_name
 									kind: kind
 								}
 								for id in group.identifiers {
