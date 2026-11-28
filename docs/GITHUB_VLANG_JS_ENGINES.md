@@ -6317,3 +6317,27 @@ The control median fell from 1,084,279,520 B (`9391fb70f`) to
 **1,050,430,128 B**: about **32-35 MB (3.0-3.2%)** for the two
 Object layout commits, with controls and candidates moving alike. The
 candidate median is 550,430,128 B above 500 MB.
+
+#### Lookup accelerators out of line
+
+`451cd9aea` moved `property_lookup_hints` and `indexed_properties` into
+`ObjectSlots` and the RegExp payload into the exotic record (Object 120
+B). Its archived cohort on receipt `20261128-163442-206be068` had
+medians of 1,056,394,000 B (controls) and 1,054,198,472 B (candidates).
+That was 4-7 MB above `683704784`, although Object was 40 B smaller:
+every object with eight or more properties receives lookup hints and
+therefore allocated a 416 B slots record. `31101f542` keeps the hints
+on the Object as a nullable 8 B pointer. Only the complete key index of
+indexed prototypes and very large objects stays in `ObjectSlots`. Object
+is 128 B and `CallableObjectStorage` 232 B.
+
+The `31101f542` cohort on receipt `20261128-165316-181ae6e1` measured
+controls at 1,053,018,848, 1,054,100,192 and 1,060,473,568 B and
+candidates at 1,053,084,384, 1,059,408,584 and 1,089,260,256 B. All
+six visits passed content, PNG, request and exit gates. The medians,
+1,054,100,192 and 1,059,408,584 B, are 3-5 MB above `683704784`. Today's
+cross-build variation has been about ±5 MB, so the replay shows no
+page-level gain from the 160 to 128 B step. The third candidate was a
+35 MB outlier. Indexed prototypes now pay a 400 B slots record. The
+saving per ordinary object remains, but these replays do not measure
+it.
