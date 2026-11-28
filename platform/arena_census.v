@@ -24,3 +24,8 @@ pub fn arena_census() ArenaCensus {
 	}
 	return ArenaCensus{}
 }
+
+// The runtime scope behind an arena, as allocation samplers report it.
+pub fn (arena &Arena) scope_address() u64 {
+	return u64(voidptr(arena.scope))
+}

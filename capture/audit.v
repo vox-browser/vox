@@ -198,6 +198,8 @@ struct CaptureAudit {
 	javascript_runtime ?browserjs.RuntimeExecutionAudit
 	arena_census platform.ArenaCensus
 	document_arena platform.ArenaUsage
+	// Matches the scope column of a VOX_PREALLOC_SAMPLE_SCOPED_OUT report.
+	document_arena_scope u64
 	// Native HTML timer/event exceptions bypass the compact bridge log.
 	native_reported_error_count int
 	native_reported_errors      []string
@@ -370,6 +372,7 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 		javascript_runtime: if app.js_runtime != unsafe { nil } { ?browserjs.RuntimeExecutionAudit(app.js_runtime.execution_audit()) } else { none }
 		arena_census:                platform.arena_census()
 		document_arena:              capture_audit_document_arena(app.document)
+		document_arena_scope:        capture_audit_document_arena_scope(app.document)
 		native_reported_error_count: native_reported_error_count
 		native_reported_errors:      native_reported_errors
 		native_reported_error_information: native_reported_error_information
@@ -381,6 +384,12 @@ fn capture_audit_document_arena(document &dom.Document) platform.ArenaUsage {
 	storage := document.native_storage()
 	if storage == unsafe { nil } || storage.arena == unsafe { nil } { return platform.ArenaUsage{} }
 	return storage.arena.usage()
+}
+
+fn capture_audit_document_arena_scope(document &dom.Document) u64 {
+	storage := document.native_storage()
+	if storage == unsafe { nil } || storage.arena == unsafe { nil } { return 0 }
+	return storage.arena.scope_address()
 }
 
 fn (app &BrowserApp) write_capture_audit_if_requested() {
