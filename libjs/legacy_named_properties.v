@@ -81,7 +81,7 @@ fn (object &Object) legacy_named_property_keys(mut vm VM) ![]PropertyName {
 	for symbols in [false, true] {
 		for property in object.properties {
 			vm.consume_execution_budget()!
-			key := property.key
+			key := property.key()
 			if key.is_symbol() != symbols { continue }
 			if key.is_symbol() && key.as_symbol().is_private() { continue }
 			identity := property_name_identity(key)

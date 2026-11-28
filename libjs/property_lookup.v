@@ -110,7 +110,7 @@ fn (object &Object) find_own_property_with_hints(key PropertyName) int {
 			// Hash collisions also take the ordered fallback; no negative cache
 			// can hide additions or a property on the prototype chain.
 			if index >= 0 && index < object.properties.len
-				&& object.properties[index].key.equals(key) {
+				&& object.properties[index].key().equals(key) {
 				$if test {
 					if small_property_hints_diagnostics && object.properties.len < 16 { small_property_hint_hits++ }
 					if property_lookup_hints_diagnostic_for_test {

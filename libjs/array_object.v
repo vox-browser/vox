@@ -36,8 +36,8 @@ pub fn ArrayObject.create_from(mut vm VM, realm &Realm, elements []Value, protot
 		mut object := array.object
 		mut properties := []OwnProperty{len: elements.len}
 		for index, value in elements {
-			properties[index] = OwnProperty{key: PropertyName.from_number(u32(index)), value: value,
-				writable: true, enumerable: true, configurable: true}
+			properties[index] = OwnProperty.create(PropertyName.from_number(u32(index)), value,
+				data_property_attributes)
 		}
 		object.properties = properties
 		record_fresh_array_storage()
@@ -111,12 +111,13 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 	mut removable := false
 	for index in 0 .. object.properties.len {
 		property := unsafe { &object.properties[index] }
-		if property.key.is_number() && property.key.number >= new_length {
+		key := property.key()
+		if key.is_number() && key.number >= new_length {
 			if !property.configurable {
 				if highest := highest_non_configurable {
-					if property.key.number > highest { highest_non_configurable = property.key.number }
+					if key.number > highest { highest_non_configurable = key.number }
 				} else {
-					highest_non_configurable = property.key.number
+					highest_non_configurable = key.number
 				}
 			} else {
 				removable = true
@@ -131,7 +132,8 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 		mut write := 0
 		for read in 0 .. object.properties.len {
 			property := object.properties[read]
-			if property.key.is_number() && property.key.number >= boundary && property.configurable {
+			key := property.key()
+			if key.is_number() && key.number >= boundary && property.configurable {
 				continue
 			}
 			if write != read { object.properties[write] = property }

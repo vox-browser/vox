@@ -26,7 +26,7 @@ fn test_object_create_matches_struct_literal_defaults() {
 	assert unsafe { vmemcmp(&copy, &reference, int(sizeof(Object))) } == 0
 	mut object := Object.create(vm.realm(), none)
 	assert object.prototype == none
-	object.properties << OwnProperty{key: PropertyName.from_str('a'), value: Value.from_i32(1)}
+	object.properties << OwnProperty.create(PropertyName.from_str('a'), Value.from_i32(1), 0)
 	assert object.properties.len == 1 && object.properties[0].value.number == 1
 }
 
@@ -85,6 +85,13 @@ fn object_creation_eval(source string) !string {
 	value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 200000 })!
 	assert value.is_string(), source
 	return value.as_string().str()
+}
+
+fn test_compact_properties_preserve_keys_and_descriptor_flags_through_growth() {
+	if sizeof(voidptr) == 8 {
+		assert sizeof(OwnProperty) == 32
+	}
+	assert object_creation_eval('var s=Symbol("key"),o={z:1,4:2,[s]:3,1:4};Object.defineProperty(o,"fixed",{value:5});for(var i=0;i<30;i++)o["p"+i]=i;delete o.z;o.z=8;o[s]=9;var d=Object.getOwnPropertyDescriptor(o,"fixed"),k=Reflect.ownKeys(o);[k[0],k[1],k[2],k[k.length-2],k[k.length-1]===s,o[s],d.value,d.writable,d.enumerable,d.configurable].join()')! == '1,4,fixed,z,true,9,5,false,false,false'
 }
 
 // Literals reserve storage for their definitions; later additions still grow it.

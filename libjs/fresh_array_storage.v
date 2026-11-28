@@ -21,8 +21,7 @@ fn record_fresh_array_storage() {
 }
 
 fn (mut object Object) append_fresh_array_index(key PropertyName, value Value) {
-	object.properties << OwnProperty{key: key, value: value,
-		writable: true, enumerable: true, configurable: true}
+	object.properties << OwnProperty.create(key, value, data_property_attributes)
 	record_fresh_array_storage()
 }
 
