@@ -59,7 +59,7 @@ pub fn (mut object Object) enable_indexed_properties() bool {
 	index.rebuild(object)
 	mut slots := object.mut_slots()
 	slots.indexed_properties = index
-	slots.property_lookup_hints = none
+	object.lookup_hints = unsafe { nil }
 	object.has_indexed_properties = true
 	return true
 }

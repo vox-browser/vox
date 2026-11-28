@@ -14,7 +14,7 @@ fn test_property_hints_observe_deletion_reinsertion_replacement_and_descriptors(
 	mut vm, mut object := lookup_test_object()
 	key := PropertyName.from_str('field30')
 	assert object.get(mut vm, key)!.as_double() == 30
-	assert object.slots.property_lookup_hints != none
+	assert object.property_lookup_hints() != none
 	assert object.internal_delete(PropertyName.from_str('field0'))
 	assert object.get(mut vm, key)!.as_double() == 30
 	object.define_direct_property(key, Value.from_i32(80), 0)
@@ -33,7 +33,7 @@ fn test_property_hints_validate_collisions_and_live_public_storage() {
 	mut vm, mut object := lookup_test_object()
 	key := PropertyName.from_str('field30')
 	assert object.get(mut vm, key)!.as_double() == 30
-	mut hints := object.slots.property_lookup_hints or { panic('No hints') }
+	mut hints := object.property_lookup_hints() or { panic('No hints') }
 	hints.positions.set(property_lookup_hash(key), 2)
 	assert object.get(mut vm, key)!.as_double() == 30
 	// Same-size external replacement/reordering cannot return stale values.
@@ -82,12 +82,12 @@ fn test_property_hints_keep_misses_prototypes_accessors_and_bounded_storage_live
 		assert object.get(mut vm, name)!.as_double() == 1
 		assert object.internal_delete(name)
 	}
-	hints := object.slots.property_lookup_hints or { panic('No hints') }
+	hints := object.property_lookup_hints() or { panic('No hints') }
 	assert hints.positions.count <= property_lookup_hint_limit
 	mut small := Object.create(vm.realm(), none)
 	small.define_direct_property(key, Value.from_i32(1), 7)
 	assert small.get(mut vm, key)!.as_double() == 1
-	assert small.slots.property_lookup_hints == none
+	assert small.property_lookup_hints() == none
 }
 
 fn test_property_hint_control_and_diagnostic_do_not_change_values() {
@@ -96,7 +96,7 @@ fn test_property_hint_control_and_diagnostic_do_not_change_values() {
 	set_property_lookup_hints_for_testing(false)
 	defer { set_property_lookup_hints_for_testing(true) }
 	assert object.get(mut vm, key)!.as_double() == 30
-	assert object.slots.property_lookup_hints == none
+	assert object.property_lookup_hints() == none
 	set_property_lookup_hints_for_testing(true)
 	diagnose_property_lookup_hints_for_testing(true)
 	assert object.get(mut vm, key)!.as_double() == 30

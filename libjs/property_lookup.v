@@ -104,7 +104,7 @@ fn (object &Object) find_own_property_with_hints(key PropertyName) int {
 		if position != array_index_position_unknown { return position }
 	}
 	hash := property_lookup_hash(key)
-	if hints := object.slots.property_lookup_hints {
+	if hints := object.property_lookup_hints() {
 		if index := hints.positions.get(hash) {
 			// Deletions, compaction or key replacement can invalidate positions.
 			// Hash collisions also take the ordered fallback; no negative cache
@@ -129,9 +129,9 @@ fn (object &Object) find_own_property_with_hints(key PropertyName) int {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &Object(object) }
-	mut hints := owner.slots.property_lookup_hints or {
+	mut hints := owner.property_lookup_hints() or {
 		created := &PropertyLookupHints{}
-		owner.mut_slots().property_lookup_hints = created
+		owner.lookup_hints = created
 		created
 	}
 	if hints.positions.count >= property_lookup_hint_limit { hints.positions.clear() }

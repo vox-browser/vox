@@ -187,9 +187,8 @@ pub interface HostProperties {
 // keeping them inline more than doubled every object record.
 pub struct ObjectSlots {
 pub mut:
-	// Lookup accelerators of large objects and indexed prototypes.
-	property_lookup_hints ?&PropertyLookupHints
-	indexed_properties    ?&IndexedProperties
+	// The complete key index of indexed prototypes and very large objects.
+	indexed_properties ?&IndexedProperties
 	private_elements []PrivateElement // [[PrivateElements]], separate from own properties
 	error_data ?&ErrorData
 	intl_list_format ?&IntlListFormat
@@ -302,6 +301,12 @@ pub fn (object &Object) constructor() ?ConstructorFunction {
 	return object.function_slots.constructor
 }
 
+@[inline]
+fn (object &Object) property_lookup_hints() ?&PropertyLookupHints {
+	if object.lookup_hints == unsafe { nil } { return none }
+	return object.lookup_hints
+}
+
 pub fn (object &Object) exotic_object_slots() &ObjectExoticSlots {
 	return object.exotic_slots
 }
@@ -340,6 +345,9 @@ pub mut:
 	class_name string = 'Object'
 	array_object         ?&ArrayObject
 mut:
+	// Objects with property_lookup_hint_minimum (8) or more properties keep
+	// lookup hints; a nullable pointer instead of a 16 B option.
+	lookup_hints &PropertyLookupHints = unsafe { nil }
 	properties ObjectPropertyStorage
 	property_shape &PropertyShape = unsafe { nil }
 	function_slots &ObjectFunctionSlots = empty_function_slots
