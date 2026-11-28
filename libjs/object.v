@@ -161,6 +161,8 @@ pub mut:
 	writable     bool
 	enumerable   bool
 	configurable bool
+mut:
+	lazy_function_prototype bool
 }
 
 pub enum ShouldThrowExceptions {
@@ -550,8 +552,9 @@ pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDes
 		return none
 	}
 	property := object.properties[index]
-	if property.value.is_accessor() {
-		accessor := property.value.as_accessor()
+	value := object.own_property_value(index)
+	if value.is_accessor() {
+		accessor := value.as_accessor()
 		return PropertyDescriptor{
 			getter:       accessor_function_value(accessor.getter)
 			setter:       accessor_function_value(accessor.setter)
@@ -560,7 +563,7 @@ pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDes
 		}
 	}
 	return PropertyDescriptor{
-		value:        if arguments := object.arguments_object { arguments.mapped_value(key) or { property.value } } else { property.value }
+		value:        if arguments := object.arguments_object { arguments.mapped_value(key) or { value } } else { value }
 		writable:     property.writable
 		enumerable:   property.enumerable
 		configurable: property.configurable
@@ -635,7 +638,7 @@ fn (object &Object) get_inherited(mut vm VM, key PropertyName, receiver Value) !
 		if found := vm.indexed_prototype_property(parent, key) {
 			if found.position == -1 { return found.holder.internal_get(mut vm, key, receiver) }
 			if found.position == -2 { return js_undefined() }
-			inherited := found.holder.properties[found.position].value
+			inherited := found.holder.own_property_value(found.position)
 			if !inherited.is_accessor() { record_direct_property_read(); return inherited }
 			if use_direct_accessor_dispatch() {
 				vm.record_direct_accessor_dispatch(false)
@@ -662,7 +665,7 @@ pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value
 		}
 		index := object.find_own_property(key)
 		if index < 0 { return object.get_inherited(mut vm, key, receiver) }
-		value := object.properties[index].value
+		value := object.own_property_value(index)
 		if !value.is_accessor() {
 			record_direct_property_read()
 			return value
@@ -789,7 +792,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 			}
 			if receiver.is_object() && voidptr(receiver.as_object()) == voidptr(&object) {
 				if !property.writable { return false }
-				object.properties[index].value = value
+				object.set_own_property_value(index, value)
 				return true
 			}
 		} else if parent := object.prototype {
@@ -885,7 +888,7 @@ pub fn (object &Object) get_without_side_effects(key PropertyName) Value {
 			}
 		}
 		index := holder.find_own_property(key)
-		if index >= 0 { return holder.properties[index].value }
+		if index >= 0 { return holder.own_property_value(index) }
 		current = holder.prototype
 	}
 	return js_special_empty_value()
@@ -937,6 +940,21 @@ pub fn (mut object Object) delete_property_or_throw(mut vm VM, key PropertyName)
 	if !success {
 		return vm.throw_error_type(.type_error, .object_delete_returned_false)
 	}
+}
+
+@[inline]
+fn (object &Object) own_property_value(index int) Value {
+	if object.properties[index].lazy_function_prototype {
+		mut holder := unsafe { &Object(object) }
+		return holder.materialize_function_prototype(index)
+	}
+	return object.properties[index].value
+}
+
+@[inline]
+fn (mut object Object) set_own_property_value(index int, value Value) {
+	object.properties[index].value = value
+	object.properties[index].lazy_function_prototype = false
 }
 
 // Object::define_direct_property: installs a data property without validation.

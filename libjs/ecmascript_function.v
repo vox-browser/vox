@@ -1,9 +1,14 @@
 module libjs
 
+import os
+import platform
+
 const function_prototype_key = PropertyName.from_str('prototype')
 const function_constructor_key = PropertyName.from_str('constructor')
 const default_export_identifier = utf16_string('*default*')
 const default_export_name = utf16_string('default')
+// Same-build memory comparison for ordinary function creation.
+const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
@@ -82,17 +87,42 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		mut binding := scope
 		binding.initialize_binding(mut vm, data.name or { panic('missing function name') }.name, Value.from_object(object), .normal)!
 	}
-	if ordinary && !data.is_arrow_function && data.kind == .normal {
-		mut prototype := Object.create(realm, realm.object_prototype)
-		prototype.reserve_properties(1)
-		prototype.define_absent_property(function_constructor_key, Value.from_object(object), attribute_writable | attribute_configurable)
-		object.define_absent_property(function_prototype_key, Value.from_object(prototype), attribute_writable)
-	} else if data.kind in [.generator, .async_generator] {
-		// Generator methods also own a prototype, but have no [[Construct]].
-		parent := if data.kind == .generator { realm.generator_prototype } else { realm.async_generator_prototype }
-		object.define_absent_property(function_prototype_key, Value.from_object(Object.create(realm, parent)), attribute_writable)
+	if has_prototype {
+		// Keep the own entry and its insertion order even before the value
+		// is observed. A direct write may replace it without allocating.
+		value := if eager_function_prototypes { function.create_default_prototype() } else { js_undefined() }
+		object.define_absent_property(function_prototype_key, value, attribute_writable)
+		object.properties[object.properties.len - 1].lazy_function_prototype = !eager_function_prototypes
 	}
 	return object
+}
+
+fn (mut object Object) materialize_function_prototype(index int) Value {
+	function := object.callable() or { panic('Missing callable for function prototype') }
+	if function !is ECMAScriptFunction { panic('Missing ECMAScript function for prototype') }
+	// A read in a disposable arena can publish the value on a longer-lived
+	// function. Store both the prototype and its properties outside it.
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	value := function.create_default_prototype()
+	object.set_own_property_value(index, value)
+	return value
+}
+
+fn (function &ECMAScriptFunction) create_default_prototype() Value {
+	realm := function.realm_
+	parent := match function.data.kind {
+		.normal { realm.object_prototype }
+		.generator { realm.generator_prototype }
+		.async_generator { realm.async_generator_prototype }
+		.async_kind { panic('Async functions have no default prototype') }
+	}
+	mut prototype := Object.create(realm, parent)
+	if function.data.kind == .normal {
+		prototype.reserve_properties(1)
+		prototype.define_absent_property(function_constructor_key, Value.from_object(function.object), attribute_writable | attribute_configurable)
+	}
+	return Value.from_object(prototype)
 }
 
 fn validate_function_source_range(source &Executable, data &JsFunctionData) ! {

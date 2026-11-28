@@ -41,7 +41,7 @@ fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value
 				&& utf16_equals(hint.owner.utf16.as_slice(), name.as_slice())
 				&& hint.index >= 0 && hint.index < object.properties.len
 				&& object.properties[hint.index].key.equals(hint.key) {
-				value := object.properties[hint.index].value
+				value := object.own_property_value(hint.index)
 				if value.is_accessor() { return none }
 				if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.global_binding_hint_hits++ } }
 				return value
@@ -51,7 +51,7 @@ fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value
 	key := vm.binding_property_key(name)
 	index := object.find_own_property(key)
 	if index < 0 { return none }
-	value := object.properties[index].value
+	value := object.own_property_value(index)
 	if value.is_accessor() { return none }
 	if eligible {
 		if vm.global_binding_hints.len == 0 {

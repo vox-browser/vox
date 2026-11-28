@@ -74,7 +74,7 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 			*hint = u32(index)
 		}
 	}
-	value := object.properties[index].value
+	value := object.own_property_value(index)
 	if !value.is_accessor() {
 		record_direct_property_read()
 		return value
@@ -95,7 +95,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 	if position & inherited_property_hint != 0 {
 		held := position & ~inherited_property_hint
 		if held < u32(parent.properties.len) && parent.properties[held].key.equals(key) {
-			value := parent.properties[held].value
+			value := parent.own_property_value(int(held))
 			if !value.is_accessor() {
 				$if test { if property_hint_diagnostics { inherited_property_hint_hits++ } }
 				record_direct_property_read()
@@ -114,7 +114,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 			*hint = inherited_property_hint | u32(found)
 		}
 	}
-	value := parent.properties[found].value
+	value := parent.own_property_value(found)
 	if !value.is_accessor() {
 		record_direct_property_read()
 		return value
@@ -147,7 +147,7 @@ fn (object &Object) hinted_set(key PropertyName, value Value, hint &u32) bool {
 	if property.value.is_accessor() || !property.writable { return false }
 	$if test { if property_hint_diagnostics { property_hint_hits++ } }
 	mut owner := unsafe { &Object(object) }
-	owner.properties[index].value = value
+	owner.set_own_property_value(index, value)
 	return true
 }
 
