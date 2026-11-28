@@ -4379,3 +4379,77 @@ The uninstrumented near-capture median fell from 1,321,274,356 to
 **1,308,494,860 B**, a saving of **12,779,496 B (0.97%)**. Both
 candidate measurements were lower than both controls. This archived
 cohort leaves 808,494,860 B to reach the 500 MB target.
+
+### Compact script and module references
+
+`c4738f67c` stores one defining script or module reference in each
+LibJS closure and execution context. The emitted production C layout
+shrinks `ScriptOrModule` from 48 to 24 bytes, `ECMAScriptFunction`
+from 200 to 176 bytes, and `ExecutionContext` from 480 to 456 bytes.
+The typed accessors check the tag before reading the payload.
+
+Five focused C test files passed under preallocation with arena
+poisoning, Boehm, and `-gc none`. They cover frame copying and roots,
+import metadata, dynamic imports, async and generator suspension,
+and compiled module templates. The separate browser source test hit
+the 12 GiB C build guard, and the FastC check failed compiling its
+generated fixed-array code. The current V rejects `-old-compiler`.
+The managed production browser build and its startup smoke passed,
+with 7,670,743,040 B peak build-guard RSS.
+
+The control executable SHA-256 was
+`c3bc1b81c39fffb6dd86b36fd2a6b8b7a7a1fc2fc643c12e38dc22813961a791`.
+Candidate receipt `20261128-042500-34c11615` verified
+`c4738f67c` at publication with source-input SHA-256
+`8cc6982dfa690374a776f190b3fc9f8b766c2e2fea18f97635b474300133f90e`
+and executable SHA-256
+`155133078165c383ca94fd5d412127ad3d73d99bf01b4e463636fd95c7553f9f`.
+Both used single-unit C with literal V `-prod` and preallocation.
+Warm visits used fresh processes, private profiles and HTTP caches,
+retained OS caches, identical native dependencies, and the same
+read-only native cache with the compiler disabled. The physical
+footprint is the median of process-tree samples 4 to 1 seconds
+before PNG delivery. The separate guard sampled RSS and verified PID
+adoption. All tabulated browser, controller and guard exits were zero.
+
+| Fixture and trial | Near capture (B) | Peak (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Closures control 1 | 183,813,320 | 209,979,312 | 12.96 | 324,091,904 | 10.19 |
+| Closures control 2 | 183,846,112 | 210,061,256 | 12.97 | 324,321,280 | 9.48 |
+| Closures candidate 1 | 180,913,352 | 207,259,544 | 13.05 | 321,929,216 | 8.44 |
+| Closures candidate 2 | 180,798,688 | 206,948,320 | 12.92 | 320,536,576 | 8.18 |
+| GitHub control 2 | 1,313,541,096 | 1,567,559,400 | 66.72 | 1,497,825,280 | 11.38 |
+| GitHub control 3 | 1,302,285,264 | 1,554,796,216 | 66.75 | 1,487,929,344 | 17.63 |
+| GitHub candidate 1 | 1,311,738,904 | 1,556,909,824 | 66.48 | 1,488,879,616 | 6.82 |
+| GitHub candidate 2 | 1,312,836,608 | 1,570,016,976 | 66.64 | 1,500,119,040 | 6.94 |
+
+The closure fixture used the same 100,000 retained closures and
+exact output above. Its peak window ended at second 8. The median
+fell from 183,829,716 to 180,856,020 B, a saving of **2,973,696 B
+(1.62%)**. Every warm visit hit four native records with zero
+misses, and the separate diagnostics each executed 100,006 native
+entries with the same fast and slow step counts.
+
+GitHub used the same sealed archive and reference PNG, a 1024×768
+viewport at 2×, a 64-second capture delay, and a peak window through
+second 60. The warm visits matched the full repository audit and
+exact PNG, fulfilled all 81 LibJS modules, and replayed the same
+152 requests. Each hit 381 compiled cache entries out of 384 seeded
+records. LibJS interpreted the 3,791 to 3,793 cache misses, and the
+runtime audit showed JavaScriptCore never initialized. Separate
+diagnostics recorded 59,314 control and 61,537 candidate native entries.
+
+The cold GitHub seed produced three verified libraries. Its browser
+exited zero. A controller request-list comparison failed after
+capture, and the guard exited 125 while cleaning up the remaining
+compiler. GitHub control 1 passed the pixel, content and replay
+checks at 1,323,666,408 B near capture. Its browser exited zero.
+The controller and guard exited 1 because the controller used the
+wrong cache counter name. The table includes the two subsequent
+clean controls. All warm visits replayed the exact seeded files.
+
+The GitHub median moved from 1,307,913,180 to **1,312,287,756 B**,
+an increase of 4,374,576 B (0.33%). The ranges overlapped and the
+control visits ran at higher host load. The measured footprint
+saving applies to the closure fixture. The archived GitHub result
+leaves 812,287,756 B to reach the 500 MB target.
