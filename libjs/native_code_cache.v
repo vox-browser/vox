@@ -357,7 +357,7 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 		tier.set_native_entry(executable, entry)
 		return
 	}
-	if os.is_file(os.join_path(cache.directory, key + '.json')) {
+	if native_cache_record_exists(cache.directory, key) {
 		started := time.sys_mono_now()
 		if entry := cache.load(key) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
@@ -372,6 +372,19 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 	}
 	cache.stats.cache_misses++
 	cache.pending[key] = executable
+}
+
+// Every executable checks for its record once; the path is temporary (about
+// 1 KB each, 4.6 MB over a GitHub visit in the never-reset arena).
+fn native_cache_record_exists(directory string, key string) bool {
+	$if prealloc {
+		scope := unsafe { prealloc_scope_begin() }
+		defer { unsafe { prealloc_scope_free_after(scope) } }
+		exists := os.is_file(os.join_path(directory, key + '.json'))
+		unsafe { prealloc_scope_leave(scope) }
+		return exists
+	}
+	return os.is_file(os.join_path(directory, key + '.json'))
 }
 
 // Run after the outer script/callback/module entry has finished, or before
