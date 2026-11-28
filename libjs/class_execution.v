@@ -35,12 +35,14 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 		if element.kind is ClassElementStaticInit {
 			static_body := element.kind.body
 			index := u32(generator.executable.class_field_initializers.len)
-			generator.executable.class_field_initializers << &JsFunctionData{
+			record := &JsFunctionData{
 				source_text_start: static_body.range.start.offset
 				source_text_end: static_body.range.end_offset
 				body: static_body
 				is_strict_mode: true
 			}
+			generator.executable.class_field_initializers << record
+			generator.executable.parsed_source.register_synthesized_record(record)
 			initializer := generator.temporary()
 			generator.emit(Instruction{op: .new_class_field_initializer, dst: initializer, lhs: generator.constant(Value.from_string(vm.empty_string())), identifier: index})
 			generator.emit(Instruction{op: .record_class_static_block, lhs: result, rhs: initializer})
@@ -56,12 +58,14 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 			mut initializer := generator.constant(js_undefined())
 			if expression := element.kind.initializer {
 				index := u32(generator.executable.class_field_initializers.len)
-				generator.executable.class_field_initializers << &JsFunctionData{
+				record := &JsFunctionData{
 					source_text_start: expression.range.start.offset
-				source_text_end: expression.range.end_offset
-					body: Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression_: &Expression{...expression}}}
+					source_text_end: expression.range.end_offset
+					body: class_field_initializer_body(expression)
 					is_strict_mode: true
 				}
+				generator.executable.class_field_initializers << record
+				generator.executable.parsed_source.register_synthesized_record(record)
 				initializer = generator.temporary()
 				generator.emit(Instruction{op: .new_class_field_initializer, dst: initializer, lhs: key, identifier: index})
 			}

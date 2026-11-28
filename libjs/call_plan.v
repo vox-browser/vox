@@ -46,7 +46,9 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 		if !executable.variable_in_register(binding.name) { variables << binding.name }
 	}
 	mut parameter_names := []Utf16String{}
-	if !simple && !keep_call_binding_allocations {
+	if !simple && function.data.released {
+		parameter_names = function.data.released_bound_names.clone()
+	} else if !simple && !keep_call_binding_allocations {
 		for parameter in function.data.parameters {
 			if parameter.binding is IdentifierBinding {
 				parameter_names << *parameter.binding.identifier.name

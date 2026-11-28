@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 pub enum SourceType {
 	script
 	module
@@ -30,6 +32,16 @@ pub:
 	has_top_level_await bool
 	// An embedding VM may accept deeper input than this frontend's stack budget.
 	reached_recursion_limit bool
+mut:
+	// Releasable syntax of a large source (syntax_release.v); written only there.
+	syntax_arena           &platform.Arena = unsafe { nil }
+	syntax_released        bool
+	syntax_type            SourceType
+	syntax_recursion_depth u32
+	syntax_last_use        i64
+	syntax_registered      bool
+	// Class element records the bytecode generator created from this syntax.
+	synthesized_records []&JsFunctionData
 }
 
 // The translated frontend is usable independently of the browser's VM host.

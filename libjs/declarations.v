@@ -809,6 +809,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 				scope_payload:          scope
 				in_strict_mode: p.flags.strict_mode
 			})
+			p.function_table.class_element_bodies[body.range.start.offset] = body
 			return ClassElementNode{
 				range: p.range_from(static_start)
 				kind:  ClassElementStaticInit{
@@ -1013,6 +1014,9 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 		p.flags.await_expression_is_valid = saved_await
 		p.flags.in_class_field_initializer = saved_field_init
 		p.flags.allow_super_property_lookup = saved_super_lookup
+		if expression := init {
+			p.function_table.class_element_bodies[expression.range.start.offset] = class_field_initializer_body(expression)
+		}
 	}
 
 	p.consume_or_insert_semicolon()

@@ -252,6 +252,8 @@ mut:
 	global_binding_hints []GlobalBindingHint
 	string_to_atom_cache       []StringToAtomCacheEntry
 	fly_string_cache           []?&PrimitiveString
+	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
+	syntax_sources []&ParsedSource
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 

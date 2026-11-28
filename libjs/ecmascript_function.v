@@ -175,6 +175,10 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function.executable = cached.executable
 		return cached.executable
 	}
+	if parsed := function.parsed_source() {
+		if function.data.released { parsed.ensure_syntax()! }
+		vm.note_syntax_use(parsed)
+	}
 	mut generator := BytecodeGenerator{
 		executable: &Executable{
 			name: function.name_for_call_stack()

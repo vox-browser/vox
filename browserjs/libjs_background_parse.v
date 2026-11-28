@@ -73,7 +73,7 @@ fn libjs_parse_worker(jobs chan LibJSParseJob) {
 	platform.retain_thread_allocations()
 	for {
 		job := <-jobs or { return }
-		parsed := libjs.parse_source_with_options(job.source, .module, job.options)
+		parsed := libjs.parse_source_releasable(job.source, .module, job.options)
 		done := job.done
 		job.invoker.deferred_invoke(fn [done, parsed] () {
 			done(parsed)

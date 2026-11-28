@@ -1,0 +1,281 @@
+module libjs
+
+import os
+import platform
+import time
+
+// Releasable syntax. A large source's syntax trees live in an arena of their
+// own. Once compiled code stops asking for function bodies, release_syntax()
+// frees that arena: function records stay valid (FunctionTable.insert
+// allocates them outside the parse arena) and keep what calls of compiled
+// bodies still read. ensure_syntax() parses the same text again and attaches
+// the new bodies to the existing records by function-table index; the parse
+// is deterministic, so the indices and source ranges match.
+
+const syntax_arena_minimum_bytes = 16384
+const keep_parse_syntax = os.getenv('VOX_LIBJS_KEEP_SYNTAX') == '1'
+// A released source is parsed again on demand, so release only sources that
+// have not been compiled from for a while.
+const syntax_release_idle_ns = i64(3 * time.second)
+
+struct SyntaxParse {
+	program                 Statement
+	function_table          FunctionTable
+	diagnostics             []SyntaxDiagnostic
+	is_strict_mode          bool
+	has_top_level_await     bool
+	reached_recursion_limit bool
+}
+
+// parse_source_with_options() for a source whose syntax may be released later.
+pub fn parse_source_releasable(source string, source_type SourceType, options ParseOptions) &ParsedSource {
+	if keep_parse_syntax || source.len < syntax_arena_minimum_bytes {
+		return parse_source_with_options(source, source_type, options)
+	}
+	mut arena := platform.new_arena('libjs-syntax')
+	parsed := parse_syntax_in(source, source_type, options, mut arena, false)
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	releasable := parsed.diagnostics.len == 0 && !parsed.reached_recursion_limit
+	result := &ParsedSource{
+		source_text:             source
+		program:                 parsed.program
+		function_table:          parsed.function_table
+		diagnostics:             parsed.diagnostics.clone()
+		is_strict_mode:          parsed.is_strict_mode
+		has_top_level_await:     parsed.has_top_level_await
+		reached_recursion_limit: parsed.reached_recursion_limit
+		syntax_arena:            if releasable { arena } else { unsafe { nil } }
+		syntax_type:             source_type
+		syntax_recursion_depth:  options.max_recursion_depth
+	}
+	return result
+}
+
+fn parse_syntax_in(source string, source_type SourceType, options ParseOptions, mut arena platform.Arena, records_in_arena bool) SyntaxParse {
+	entry := arena.enter()
+	defer { arena.leave(entry) }
+	program_type := if source_type == .module { ProgramType.module } else { ProgramType.script }
+	mut parser := Parser.new(source_utf16(source), program_type)
+	parser.function_table.records_in_arena = records_in_arena
+	parser.scope_collector.begin_workspace()
+	defer {
+		parser.scope_collector.release_workspace()
+		parser.release_scratch_pages()
+	}
+	parser.recursion_limit = if options.max_recursion_depth == 0 {
+		max_parser_recursion_depth
+	} else if options.max_recursion_depth > 1024 {
+		u32(1024)
+	} else { options.max_recursion_depth }
+	program := parser.parse_program(false)
+	if !parser.has_errors() {
+		parser.scope_collector.analyze(false)
+	}
+	mut diagnostics := []SyntaxDiagnostic{}
+	for diagnostic in parser.errors {
+		diagnostics << SyntaxDiagnostic{diagnostic.message, diagnostic.line, diagnostic.column}
+	}
+	for diagnostic in parser.scope_collector.drain_errors() {
+		diagnostics << SyntaxDiagnostic{diagnostic.message, diagnostic.line, diagnostic.column}
+	}
+	data := program.kind.program_data() or { panic('parser returned a non-program root') }
+	return SyntaxParse{
+		program:                 program
+		function_table:          parser.function_table
+		diagnostics:             diagnostics
+		is_strict_mode:          data.is_strict_mode
+		has_top_level_await:     data.has_top_level_await
+		reached_recursion_limit: parser.recursion_limit_reached
+	}
+}
+
+fn class_field_initializer_body(expression Expression) Statement {
+	return Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression_: &Expression{...expression}}}
+}
+
+// Class field initializers and static blocks: records outside the function
+// table that release_syntax() and ensure_syntax() must also cover.
+fn (source &ParsedSource) register_synthesized_record(record &JsFunctionData) {
+	if source == unsafe { nil } || source.syntax_arena == unsafe { nil } { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut owner := unsafe { &ParsedSource(source) }
+	owner.synthesized_records << unsafe { &JsFunctionData(record) }
+}
+
+pub fn (source &ParsedSource) syntax_is_released() bool {
+	return source.syntax_released
+}
+
+// Frees the syntax trees. Compiled bodies keep running; any later compile
+// from this source calls ensure_syntax() first.
+pub fn (source &ParsedSource) release_syntax() {
+	if source.syntax_arena == unsafe { nil } || source.syntax_released { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut owner := unsafe { &ParsedSource(source) }
+	mut entries := []?&JsFunctionData{cap: owner.function_table.entries.len}
+	for entry in owner.function_table.entries {
+		if record := entry {
+			mut data := unsafe { &JsFunctionData(record) }
+			data.detach_syntax()
+		}
+		entries << entry
+	}
+	for record in owner.synthesized_records {
+		mut data := unsafe { &JsFunctionData(record) }
+		data.detach_syntax()
+	}
+	// ParsedSource's syntax fields are immutable to every other caller.
+	unsafe {
+		mut table := &FunctionTable(&owner.function_table)
+		table.entries = entries
+		table.class_element_bodies = map[u32]Statement{}
+		mut program := &Statement(&owner.program)
+		*program = Statement{}
+	}
+	mut arena := owner.syntax_arena
+	arena.release()
+	owner.syntax_arena = unsafe { nil }
+	owner.syntax_released = true
+}
+
+// Parses a released source again and attaches the bodies to its records.
+pub fn (source &ParsedSource) ensure_syntax() ! {
+	if !source.syntax_released { return }
+	mut owner := unsafe { &ParsedSource(source) }
+	mut arena := platform.new_arena('libjs-syntax')
+	parsed := parse_syntax_in(source.source_text, source.syntax_type,
+		ParseOptions{max_recursion_depth: source.syntax_recursion_depth}, mut arena, true)
+	if parsed.diagnostics.len != 0 || parsed.reached_recursion_limit
+		|| parsed.function_table.entries.len != owner.function_table.entries.len {
+		arena.release()
+		return error('LibJS could not parse a released source again')
+	}
+	for index, entry in owner.function_table.entries {
+		record := entry or { continue }
+		fresh := parsed.function_table.entries[index] or {
+			arena.release()
+			return error('LibJS function table changed when parsing a released source')
+		}
+		if fresh.source_text_start != record.source_text_start || fresh.source_text_end != record.source_text_end {
+			arena.release()
+			return error('LibJS function ranges changed when parsing a released source')
+		}
+	}
+	for record in owner.synthesized_records {
+		if record.source_text_start !in parsed.function_table.class_element_bodies {
+			arena.release()
+			return error('LibJS class element moved when parsing a released source')
+		}
+	}
+	for record in owner.synthesized_records {
+		mut data := unsafe { &JsFunctionData(record) }
+		data.body = parsed.function_table.class_element_bodies[record.source_text_start] or { continue }
+		data.released = false
+	}
+	for index, entry in owner.function_table.entries {
+		record := entry or { continue }
+		fresh := parsed.function_table.entries[index] or { continue }
+		mut data := unsafe { &JsFunctionData(record) }
+		data.body = fresh.body
+		data.parameters = fresh.parameters
+		data.released = false
+	}
+	unsafe {
+		mut program := &Statement(&owner.program)
+		*program = parsed.program
+	}
+	owner.syntax_arena = arena
+	owner.syntax_released = false
+}
+
+// Called on every compile from `source`: registers a releasable source with
+// the VM and restarts its idle period.
+fn (mut vm VM) note_syntax_use(source &ParsedSource) {
+	if source == unsafe { nil } || (source.syntax_arena == unsafe { nil } && !source.syntax_released) { return }
+	mut owner := unsafe { &ParsedSource(source) }
+	owner.syntax_last_use = time.sys_mono_now()
+	if !owner.syntax_registered {
+		persistent := platform.enter_persistent()
+		vm.syntax_sources << owner
+		platform.leave_persistent(persistent)
+		owner.syntax_registered = true
+	}
+}
+
+// Releases the syntax of sources not compiled from for `syntax_release_idle_ns`.
+// The embedder calls this when the page is idle; returns the number released.
+pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
+	mut released := 0
+	for source in vm.syntax_sources {
+		if source.syntax_released || source.syntax_arena == unsafe { nil } { continue }
+		if now_ns - source.syntax_last_use < syntax_release_idle_ns { continue }
+		source.release_syntax()
+		released++
+	}
+	return released
+}
+
+fn (function &ECMAScriptFunction) parsed_source() ?&ParsedSource {
+	if function.source == unsafe { nil } || function.source.parsed_source == unsafe { nil } { return none }
+	return function.source.parsed_source
+}
+
+fn (mut data JsFunctionData) detach_syntax() {
+	if data.released { return }
+	if name := data.name {
+		data.name = &Identifier{
+			...*name
+			name: &Utf16String{...name.name.clone()}
+		}
+	}
+	simple := data.simple_parameters()
+	data.released_simple_parameters = simple
+	data.released_needs_arguments = data.syntax_needs_arguments_binding()
+	data.released_field_initializer = data.body.kind.tag == .class_field_initializer
+	mut skeleton := []FunctionParameter{cap: data.parameters.len}
+	mut bound_names := []Utf16String{}
+	for parameter in data.parameters {
+		if parameter.binding is IdentifierBinding {
+			identifier := parameter.binding.identifier
+			copy := &Identifier{
+				...*identifier
+				name: &Utf16String{...identifier.name.clone()}
+			}
+			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: copy}, is_rest: parameter.is_rest}
+			if !simple { bound_names << *copy.name }
+		} else {
+			// Calls of complex lists read only their bound names.
+			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: &Identifier{}}, is_rest: parameter.is_rest}
+			for name in parameter_bound_names(parameter) { bound_names << name.clone() }
+		}
+	}
+	data.released_bound_names = bound_names
+	data.parameters = skeleton
+	data.body = Statement{}
+	data.released = true
+}
+
+fn (data &JsFunctionData) is_field_initializer() bool {
+	if data.released { return data.released_field_initializer }
+	return data.body.kind.tag == .class_field_initializer
+}
+
+// needs_arguments_binding() for a parser-owned function, from its syntax.
+fn (data &JsFunctionData) syntax_needs_arguments_binding() bool {
+	if data.is_arrow_function { return false }
+	scope := data.body.kind.scope() or { return false }
+	if function_data := scope.function_scope_data {
+		if function_data.has_argument_parameter { return false }
+		if data.simple_parameters() && (function_data.has_function_named_arguments
+			|| function_data.has_lexically_declared_arguments) { return false }
+	}
+	$if test {
+		if argument_elision_disabled_for_test { return true }
+	}
+	return data.parsing_insights.might_need_arguments_object
+		|| data.parsing_insights.contains_direct_call_to_eval
+		|| scope.contains_direct_call_to_eval || scope.contains_access_to_arguments_object
+}

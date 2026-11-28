@@ -6,6 +6,7 @@ module libjs
 // order with all names initially in the TDZ. A separate body environment keeps
 // body var/functions invisible to closures created by parameter expressions.
 fn (data &JsFunctionData) simple_parameters() bool {
+	if data.released { return data.released_simple_parameters }
 	for parameter in data.parameters {
 		if parameter.binding !is IdentifierBinding || parameter.default_value != none || parameter.is_rest { return false }
 	}

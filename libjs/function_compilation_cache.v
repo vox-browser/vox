@@ -33,7 +33,7 @@ fn register_compilation_enabled() bool {
 fn (function &ECMAScriptFunction) can_share_function_compilation() bool {
 	// Field initializers embed their instance-specific property key in the
 	// anonymous function's name operand, including unique Symbols.
-	return !function.has_field_initializer_name && function.data.body.kind.tag != .class_field_initializer
+	return !function.has_field_initializer_name && !function.data.is_field_initializer()
 }
 
 fn (function &ECMAScriptFunction) cached_function_compilation() ?FunctionExecutableCacheEntry {

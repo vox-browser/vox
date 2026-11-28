@@ -7,10 +7,12 @@ $if prealloc {
 	import platform
 	import time
 	import layout
+	import libjs
 }
 
 const keep_scripted_layout_pages = os.getenv('VOX_KEEP_SCRIPTED_LAYOUT_PAGES') != ''
 const keep_idle_stylesheet_tokens = os.getenv('VOX_KEEP_IDLE_STYLESHEET_TOKENS') != ''
+const keep_idle_libjs_syntax = os.getenv('VOX_LIBJS_KEEP_IDLE_SYNTAX') == '1'
 
 fn (mut app BrowserApp) arm_arena_cache_cleanup() {
 	$if prealloc {
@@ -63,6 +65,12 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			}
 			if app.native_replay_scratch != unsafe { nil } {
 				app.native_replay_scratch.trim_empty_pages()
+			}
+			// Syntax trees of large scripts that compiled code no longer asks
+			// for; a later first call parses the source again.
+			if !keep_idle_libjs_syntax && app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
+				mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+				vm.release_idle_syntax(now_ns)
 			}
 			// Scripted documents also leave recycled transport/replay pages
 			// behind. These pages contain no live allocations, independently

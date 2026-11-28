@@ -1,0 +1,206 @@
+module libjs
+
+// Releasing a large source's syntax keeps compiled code running and parses the
+// source again for a function first compiled afterwards (syntax_release.v).
+const release_probe_source = '
+var log = [];
+function outer(a, b = 2, {c, d: [e] = [5]} = {}, ...rest) {
+	var captured = a + b;
+	let block = "x";
+	function inner(y) { return captured + y + block.length + arguments.length; }
+	const arrow = (z) => inner(z) + rest.length + (c || 0) + e;
+	return arrow;
+}
+class Base { #secret = 7; static count = 0; constructor(n) { this.n = n; Base.count++; }
+	get value() { return this.n + this.#secret; } method(x) { return `m\${x}:\${this.value}`; }
+	static make(n) { return new this(n); } }
+class Derived extends Base { constructor(n) { super(n * 2); this.extra = [1, 2, 3]; }
+	method(x) { return super.method(x) + "!" + this.extra.map(v => v * 2).join(","); } }
+function tag(strings, ...values) { return strings.raw.join("|") + values.join("+"); }
+function templates(v) { return tag`a\${v}b\${v + 1}c` + `plain \${v}`; }
+function regex(s) { return /a(b+)c/g.test(s) + "|" + s.replace(/b/g, "B"); }
+function* gen(n) { for (let i = 0; i < n; i++) yield i * i; }
+function loops(o) { var out = []; for (var k in o) out.push(k); for (const v of [3, 4]) out.push(v);
+	label: for (let i = 0; i < 3; i++) { for (let j = 0; j < 3; j++) { if (j == 1) continue label; if (i == 2) break label; out.push(i + "" + j); } }
+	switch (out.length) { case 3: out.push("three"); break; default: out.push("n" + out.length); } return out.join(","); }
+function errors(x) { try { if (x) throw new TypeError("boom " + x); return "ok"; } catch ({ message }) { return message; } finally { log.push(x); } }
+function objects(k) { var o = { [k]: 1, f() { return this[k]; }, get g() { return k; }, ...{ s: 2 } }; return o.f() + o.g + o.s + (o?.missing?.x ?? "none"); }
+var api = {
+	closure: outer(1, undefined, {c: 3}, 9, 9),
+	run() {
+		var results = [];
+		results.push(this.closure(4));
+		var d = Derived.make(5); results.push(d.method(1), Base.count, d instanceof Base);
+		results.push(templates(3), regex("abbc"), [...gen(4)].join(","), loops({p: 1, q: 2}));
+		results.push(errors(0), errors(2), objects("key"), log.length);
+		return results.join(";");
+	}
+};
+api.run();
+'
+
+const release_probe_late = '
+function lateDeclared(a, {b} = {b: 2}) { var inner = (x) => x + a + b; return inner(1) + arguments.length; }
+class LateClass { #p = 3; static s = 4; m(v = 1) { return this.#p + v + LateClass.s; } }
+var lateArrow = (...xs) => xs.reduce((s, x) => s + x, 0);
+api.late = function () { return lateDeclared(5) + "/" + new LateClass().m() + "/" + lateArrow(1, 2, 3) + "/" + templates(9); };
+'
+
+fn release_probe_eval(mut vm VM, source string) string {
+	mut script := Script.parse(source, vm.realm(), 'again.js', unsafe { nil }) or { return 'parse error' }
+	value := vm.run(mut script) or {
+		message := if is_throw_completion(err) { thrown_value(err).as_object().error_message() or { 'thrown' } } else { err.msg() }
+		return 'error=\${message}'
+	}
+	return value.str()
+}
+
+fn release_probe_padding() string {
+	return '/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+}
+
+fn test_released_script_syntax_keeps_compiled_code_and_parses_again_for_new_functions() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	parsed := parse_source_releasable(release_probe_source + release_probe_late + release_probe_padding(), .script,
+		ParseOptions{max_recursion_depth: 256})
+	assert !parsed.has_errors() && (parsed.syntax_arena != unsafe { nil } || keep_parse_syntax)
+	mut script := &Script{realm: vm.realm(), filename: 'probe.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	expected := '19;m1:17!2,4,6;COUNT;true;a|b|c3+4plain 3;true|aBBc;0,1,4,9;p,q,3,4,00,10,n6;ok;boom 2;1key2none;LOG'
+	mut count := 2
+	assert release_probe_eval(mut vm, 'api.run()') == '"' + expected.replace('COUNT', '2').replace('LOG', '4') + '"'
+	for cycle in 0 .. 3 {
+		parsed.release_syntax()
+		assert parsed.syntax_is_released() || keep_parse_syntax
+		count++
+		assert release_probe_eval(mut vm, 'api.run()') == '"' + expected.replace('COUNT', count.str()).replace('LOG', (count * 2).str()) + '"'
+		// The first late call compiles functions that were never compiled.
+		assert release_probe_eval(mut vm, 'api.late()') == '"9/8/6/a|b|c9+10plain 9"'
+		if cycle == 0 { assert !parsed.syntax_is_released() }
+	}
+}
+
+fn test_released_module_syntax_compiles_uncalled_exports_and_reads_its_program() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'export function called(x) { return x * 2; }
+export function uncalled(a, ...rest) { const inner = () => a + rest.length; return inner() + helper(); }
+function helper() { return 100; }
+export const value = called(21);
+' + release_probe_padding()
+	mut module_record := SourceTextModule.parse_with_options(source, vm.realm(), 'release.mjs', unsafe { nil },
+		ParseOptions{max_recursion_depth: 256})!
+	module_record.link(mut vm) or {
+		if is_throw_completion(err) { panic(thrown_value(err).as_object().error_message() or { 'thrown' }) }
+		panic(err)
+	}
+	evaluation := module_record.evaluate(mut vm) or {
+		if is_throw_completion(err) { panic(thrown_value(err).as_object().error_message() or { 'thrown' }) }
+		panic(err)
+	}
+	assert evaluation.promise.state == .fulfilled
+	module_record.parsed.release_syntax()
+	assert module_record.parsed.syntax_is_released() || keep_parse_syntax
+	assert module_record.export_value(mut vm, utf16_string('value'))!.as_double() == 42
+	called := module_record.export_value(mut vm, utf16_string('called'))!
+	assert call(mut vm, called, js_undefined(), [Value.from_i32(5)])!.as_double() == 10
+	uncalled := module_record.export_value(mut vm, utf16_string('uncalled'))!
+	assert call(mut vm, uncalled, js_undefined(), [Value.from_i32(1), Value.from_i32(2), Value.from_i32(3)])!.as_double() == 103
+	assert !module_record.parsed.syntax_is_released()
+	assert module_record.requested_module_requests().len == 0
+}
+
+fn test_runtime_constructs_of_compiled_bodies_survive_release() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function makeClass(base) {
+	return class extends base { #own = 1; static tag = "t"; constructor(v) { super(v); this.w = v * 2; }
+		get both() { return this.v + this.w + this.#own; } [Symbol.iterator]() { return [this.v][Symbol.iterator](); } };
+}
+function makeObject(k) { return { [k + "x"]: 1, m() { return k; }, get g() { return k.length; }, async a() { return 1; }, *gen() { yield k; } }; }
+function makeRegExp() { return /q(u+)x/y.exec("quux")[1]; }
+function Base(v) { this.v = v; }
+var made = makeClass(Base); makeObject("w"); makeRegExp();
+' + release_probe_padding()
+	parsed := parse_source_releasable(source, .script, ParseOptions{max_recursion_depth: 256})
+	mut script := &Script{realm: vm.realm(), filename: 'constructs.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	parsed.release_syntax()
+	assert release_probe_eval(mut vm, 'var C = makeClass(Base); var c = new C(3); [c.both, C.tag, [...c].join()].join("|")') == '"10|t|3"'
+	assert release_probe_eval(mut vm, 'var o = makeObject("key"); [o.keyx, o.m(), o.g, [...o.gen()].join()].join("|")') == '"1|key|3|key"'
+	assert release_probe_eval(mut vm, 'makeRegExp() + new made(1).both') == '"uu4"'
+	// A new class compiles its field initializers again, from parsed syntax.
+	assert !parsed.syntax_is_released()
+}
+
+fn test_small_and_invalid_sources_keep_their_syntax() {
+	small := parse_source_releasable('function f() { return 1 }', .script, ParseOptions{})
+	assert small.syntax_arena == unsafe { nil }
+	small.release_syntax()
+	assert !small.syntax_is_released()
+	invalid := parse_source_releasable('function (' + release_probe_padding(), .script, ParseOptions{})
+	assert invalid.has_errors() && invalid.syntax_arena == unsafe { nil }
+}
+
+fn test_idle_release_waits_for_the_last_compile() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	parsed := parse_source_releasable('var f = function () { return 7 };' + release_probe_padding(), .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'idle.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	if keep_parse_syntax { return }
+	assert vm.release_idle_syntax(parsed.syntax_last_use + syntax_release_idle_ns - 1) == 0
+	assert vm.release_idle_syntax(parsed.syntax_last_use + syntax_release_idle_ns) == 1
+	assert parsed.syntax_is_released()
+	assert release_probe_eval(mut vm, 'f()') == '7'
+}
+
+@[heap]
+struct ReleaseGraphFixture {
+mut:
+	vm      &VM
+	modules map[string]&SourceTextModule
+}
+
+fn (mut fixture ReleaseGraphFixture) add(filename string, source string) ! {
+	fixture.modules[filename] = SourceTextModule.parse(source + release_probe_padding(), fixture.vm.realm(), filename,
+		unsafe { nil })!
+}
+
+fn (mut fixture ReleaseGraphFixture) evaluate(filename string) !&SourceTextModule {
+	mut entry := fixture.modules[filename] or { return error('Missing ${filename}') }
+	capability := entry.load_requested_modules(mut fixture.vm, unsafe { nil })
+	if capability.promise.state == .rejected { return throw_completion(capability.promise.result) }
+	entry.link(mut fixture.vm)!
+	assert entry.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	return entry
+}
+
+fn test_modules_link_against_released_dependencies() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut fixture := &ReleaseGraphFixture{vm: vm}
+	owner := fixture
+	vm.host_load_imported_module = fn [owner] (referrer ImportedModuleReferrer, request ModuleRequest, _ voidptr, payload ImportedModulePayload) {
+		key := '/' + request.module_specifier.str().all_after_last('/')
+		result := if target := owner.modules[key] { ModuleLoadResult.from_module(Module(target)) } else {
+			ModuleLoadResult.from_error(owner.vm.throw_error(.syntax_error, 'Missing fixture module ${key}'))
+		}
+		finish_loading_imported_module(referrer, request, payload, result)
+	}
+	fixture.add('/a.js', 'export let count = 1; export function bump() { count++; return count; }
+export function later(x) { return [x, count].join(":"); } export default class Thing { size() { return count * 10; } }')!
+	fixture.add('/main.js', 'import Thing, { bump, count } from "./a.js"; export { later } from "./a.js";
+export function now() { return count; } bump(); export const thing = new Thing();')!
+	main := fixture.evaluate('/main.js')!
+	a := fixture.modules['/a.js'] or { panic('missing a') }
+	a.parsed.release_syntax()
+	main.parsed.release_syntax()
+	assert a.parsed.syntax_is_released() && main.parsed.syntax_is_released()
+	// A module linked afterwards resolves exports of both released modules.
+	fixture.add('/late.js', 'import * as ns from "./a.js"; import { later, now, thing } from "./main.js";
+export const summary = [later("x"), now(), thing.size(), ns.bump(), Object.keys(ns).join(",")].join("|");')!
+	late := fixture.evaluate('/late.js')!
+	assert late.export_value(mut vm, utf16_string('summary'))!.as_string().str() == 'x:2|2|20|3|bump,count,default,later'
+}

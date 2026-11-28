@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 const empty_identifier_name = &Utf16String{}
 
 // Identifier names interned per parse. Every occurrence of a name shares one
@@ -45,8 +47,13 @@ fn (mut names ParserNames) intern(units []u16) InternedName {
 		}
 		slot = int((u64(slot) + 1) & mask)
 	}
+	// Executables and environments keep sharing these units after
+	// release_syntax() frees the parse arena; the UTF-8 key is parse-only.
+	persistent := platform.enter_persistent()
+	text := ast_text(Utf16String.from_slice(units))
+	platform.leave_persistent(persistent)
 	names.entries << InternedName{
-		text: ast_text(Utf16String.from_slice(units))
+		text: text
 		key:  string_from_utf16_lossy(units)
 	}
 	index := names.entries.len - 1

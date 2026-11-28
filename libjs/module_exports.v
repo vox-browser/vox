@@ -26,6 +26,7 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
 	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
+	module_record.parsed.ensure_syntax() or { return none }
 	program := module_record.parsed.program.kind.program_data() or { return none }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
@@ -74,12 +75,14 @@ fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Ut
 	if visited.contains(voidptr(module_record)) { return [] }
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
+	module_record.parsed.ensure_syntax() or { return names }
 	program := module_record.parsed.program.kind.program_data() or { return names }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
 		export := statement.kind.export_data() or { continue }
 		for entry in export.entries {
-			if name := entry.export_name { if !names.contains(name) { names << name } }
+			// Namespace keys and bindings outlive release_syntax(); own the names.
+			if name := entry.export_name { if !names.contains(name) { names << name.clone() } }
 			if entry.kind!=.module_request_all_but_default { continue }
 			target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 			for name in target.module_export_names(seen) { if name!=utf16_string('default') && !names.contains(name) { names << name } }
@@ -145,7 +148,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 	module_record.module_namespace_=object
 	mut properties := []ModuleNamespaceProperty{}
 	for name in names {
-		resolved := module_record.resolve_module_export(name,[]) or { continue }
+		found := module_record.resolve_module_export(name,[]) or { continue }
+		// The getter outlives release_syntax(); own the binding name.
+		resolved := ResolvedModuleExport{...found, name: found.name.clone()}
 		if resolved.ambiguous { continue }
 		key := PropertyName.from_utf16(name)
 		// Namespace creation fixes the target binding. Read its current value

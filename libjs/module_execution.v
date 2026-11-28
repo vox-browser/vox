@@ -44,6 +44,8 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	if module_record.has_top_level_await() {
 		return vm.throw_error(.internal_error, 'LibJS top-level await execution is not translated yet')
 	}
+	module_record.parsed.ensure_syntax()!
+	vm.note_syntax_use(module_record.parsed)
 	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	mut body := []Statement{}
 	mut default_expression := ?&Statement(none)
@@ -152,6 +154,7 @@ pub fn (mut module_record SourceTextModule) evaluate_with_limits(mut vm VM, limi
 // re-exports and namespace exports without materializing binding snapshots.
 pub fn (module_record &SourceTextModule) local_export_value(mut vm VM, name string) !Value {
 	mut environment := module_record.module_environment or { return vm.throw_error(.reference_error, 'Module has no environment') }
+	module_record.parsed.ensure_syntax()!
 	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	for statement in program.scope.children {
 		if statement.kind.tag != .export_stmt { continue }

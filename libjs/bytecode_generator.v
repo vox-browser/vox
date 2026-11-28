@@ -1076,6 +1076,8 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 		return error('Script source is owned by an external JavaScript backend; no translated AST is available')
 	}
 	if cached := script.cached_executable { return cached }
+	script.parsed.ensure_syntax()!
+	vm.note_syntax_use(script.parsed)
 	if script.parsed.has_errors() { return ScriptParseError{
 			diagnostics: script.parsed.diagnostics
 		} }

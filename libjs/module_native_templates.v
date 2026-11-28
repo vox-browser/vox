@@ -97,6 +97,7 @@ pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mu
 
 fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source &Executable,
 	filename string, start int, limit int) !NativeModuleTemplateBatch {
+	if source.parsed_source != unsafe { nil } { source.parsed_source.ensure_syntax()! }
 	table := source.parsed_source.function_table
 	count := table.entries.len
 	end := if limit > count - start { count } else { start + limit }

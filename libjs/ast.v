@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // AST types for JavaScript.
 //
 // Translated from ast.rs. Every node carries a SourceRange for error
@@ -266,6 +268,14 @@ mut:
 	is_strict_mode    bool
 	is_arrow_function bool
 	parsing_insights  FunctionParsingInsights
+	// Set by detach_syntax() when the parse arena is released: what calls of
+	// an already compiled body still read. `parameters` then holds only
+	// identifier skeletons (no defaults or patterns).
+	released                   bool
+	released_simple_parameters bool
+	released_needs_arguments   bool
+	released_field_initializer bool
+	released_bound_names       []Utf16String // complex parameter lists, in order
 }
 
 // =============================================================================
@@ -275,6 +285,12 @@ mut:
 struct FunctionTable {
 mut:
 	entries []?&JsFunctionData
+	// A re-parse for ensure_syntax() keeps its records in the parse arena; its
+	// bodies are attached to the existing records.
+	records_in_arena bool
+	// Class field initializer and static block bodies by start offset: the
+	// bytecode generator synthesizes their function records outside this table.
+	class_element_bodies map[u32]Statement
 }
 
 fn FunctionTable.new() FunctionTable {
@@ -282,9 +298,14 @@ fn FunctionTable.new() FunctionTable {
 }
 
 fn (mut ft FunctionTable) insert(data JsFunctionData) FunctionId {
-	ft.entries << ?&JsFunctionData(&JsFunctionData{
+	// Function objects and executables keep pointers to these records after
+	// release_syntax() frees the parse arena that holds their bodies.
+	persistent := platform.enter_persistent_if(!ft.records_in_arena)
+	record := &JsFunctionData{
 		...data
-	})
+	}
+	platform.leave_persistent(persistent)
+	ft.entries << ?&JsFunctionData(record)
 	return FunctionId{
 		id: u32(ft.entries.len - 1)
 	}

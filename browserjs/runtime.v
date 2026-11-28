@@ -58,7 +58,7 @@ fn prepare_script_with_options(source ScriptSource, options libjs.ParseOptions) 
 		return error('Script starting line must be positive')
 	}
 	owned := ScriptSource{...source, code: source.code.clone(), url: source.url.clone()}
-	parsed := libjs.parse_source_with_options(owned.code, owned.source_type, options)
+	parsed := libjs.parse_source_releasable(owned.code, owned.source_type, options)
 	return finish_script_preparation(owned, parsed)
 }
 
