@@ -6195,3 +6195,125 @@ adoption. The candidate median was **1,080,380,200 B**, 27,099,112 B
 (2.45%) below the `dbae260bc` candidate median. The control arm moved by
 a similar 26,157,104 B, from a 1,117,039,400 B median to 1,090,882,296 B.
 The candidate median remains 580,380,200 B above 500 MB.
+
+### Defer resolving functions of intrinsic promise capabilities
+
+`9391fb70f` creates the promise directly when NewPromiseCapability
+receives the unmodified intrinsic `%Promise%`. It keeps the shared
+`[[AlreadyResolved]]` record without creating the two native resolving
+functions. Engine and host callers settle the capability with
+`settle()` or `settle_value()`, which perform the resolving functions'
+steps, including self-resolution in the functions' realm and thenable
+jobs. `resolve_function()` and `reject_function()` create the functions
+on first use with the same record, as `Promise.race`, `Promise.all` and
+`Promise.withResolvers` require. The fields are private, so every libjs
+and libjsdom reader uses these methods.
+`VOX_LIBJS_EAGER_PROMISE_RESOLVERS=1` restores the executor path in the
+same executable.
+
+A `-prealloc` probe per operation measured `Promise.resolve` at 480 B
+(2,102 B with the control), `then` at 782 B (2,671 B), an async call at
+1,360 B (2,672 B) and an async call with `await` at 4,169 B (7,684 B).
+`Promise.withResolvers` grew from 2,368 to 2,780 B because it creates
+both functions plus the deferred record. The probe loops do not drain
+the job queue. Promise, async, dynamic import and combinator tests
+passed with preallocation and Boehm; the new test checks that `settle()`
+and materialized functions share `[[AlreadyResolved]]` in both orders.
+`promise_job_limits_test:18` failed identically with the control.
+
+#### Archived GitHub with compiled LibJS
+
+Managed receipt `20261128-153801-77c01582` built `9391fb70f`, with
+source-input SHA-256
+`d64c84728e7cf30bfeed76112a0a1cd61ae567f1fe35716d3b9d09c1dac9d28f`
+and executable SHA-256
+`3dab922a2ae07304cd64b5ce889037bac8b53c15e45d1b9c980e2f0a78c7cb2c`.
+The seed produced 1,408 records with the expected remaining children.
+Warm visits used the 128-record library
+`90fd287a92a9b4ecd5f697d6a582e208084864f610da0c6e84f93527032697f6`.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,084,279,520 | 1,332,579,808 | 65.89 | 1,261,338,624 | 2.07 |
+| Candidate 1 | 1,082,526,432 | 1,331,842,480 | 65.85 | 1,260,027,904 | 1.89 |
+| Candidate 2 | 1,076,579,016 | 1,325,747,680 | 65.86 | 1,253,933,056 | 1.49 |
+| Control 2 | 1,084,787,472 | 1,328,942,584 | 65.87 | 1,255,571,456 | 2.09 |
+| Control 3 | 1,078,545,168 | 1,331,777,016 | 65.84 | 1,258,258,432 | 1.96 |
+| Candidate 3 | 1,082,657,528 | 1,333,153,272 | 65.83 | 1,261,256,704 | 1.74 |
+
+All six visits matched the content, PNG and 152 responses, evaluated all
+81 modules and hit 128 native records with JavaScriptCore uninitialized.
+Browser, controller and guard exits were zero with PID adoption. The
+median fell from 1,084,279,520 B to 1,082,526,432 B, only 1,753,088 B
+(0.16%). Control 3 was below two candidates, so the replay does not
+establish a page-level saving: the archived page creates few promises.
+
+### Pack Object flags and move exotic records out of line
+
+`0c6c3f693` places `extensible`, `immutable_prototype` and
+`is_arguments_object` in the value tag's first word. Each had occupied
+an 8-byte slot between pointer fields, so `Object` shrank from 272 to
+248 B.
+
+`683704784` moves `host_properties`, `legacy_platform_object`,
+`promise_record`, `array_buffer` and `typed_array` (88 B of options)
+from every Object into `ObjectExoticSlots`, beside the proxy, arguments,
+generator, string and array-iterator records. Ordinary objects share the
+empty record; writes go through `mut_exotic_slots()`. Readers outside
+libjs use `exotic_object_slots()`. Object shrank from 248 to 160 B and
+`CallableObjectStorage` from 352 to 264 B. A promise, DOM wrapper or
+buffer object now pays a 168 B exotic record. `451cd9aea` (measured
+separately) moves the lookup accelerators into `ObjectSlots` and the
+RegExp payload into the exotic record. Own-property lookup tests a
+`has_indexed_properties` flag in the first word, so Object is 120 B.
+
+The whole browser type-checks with the production defines in 30 s at a
+5.3 GB peak. It runs `v -check` with the production `-d` flags and module
+paths, but without `-prealloc`. Test files and other operating systems'
+files are not covered. A bulk rewrite had changed the module constant
+`webgl.array_buffer` in two browserjs tests; that change was reverted.
+
+#### Archived GitHub with compiled LibJS
+
+Managed receipt `20261128-161053-37b470bf` built `683704784`, with
+source-input SHA-256
+`a3c4791ad927e7245118e0747e5b0f2f1b5bd0cd49d183f2b4b36a174bf75900`
+and executable SHA-256
+`2e38029266ccedf55f46a5cdd2b3392fff539105b39915c5aff2b7ecf158b66f`.
+The seed produced 1,536 records. Warm visits used the 128-record library
+`4e7c5d1566633ad04b74d1fa47fe00756df1c59e624b1cb6736842537c092ed6`.
+Controls restore eager promise resolving functions. The layout changes
+have no runtime control; compare both arms with the `9391fb70f` cohort.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,048,742,672 | 1,302,105,592 | 65.95 | 1,231,732,736 | 8.05 |
+| Candidate 1 | 1,047,857,936 | 1,297,616,352 | 65.95 | 1,227,259,904 | 6.42 |
+| Candidate 2 | 1,048,251,152 | 1,289,604,648 | 66.60 | 1,223,081,984 | 16.84 |
+| Control 2 | 1,049,119,456 | 1,309,462,008 | 66.75 | 1,227,177,984 | 15.10 |
+| Candidate 3 | rejected: content | | | | |
+| Control 3 | 1,054,247,720 | 1,303,203,344 | 65.85 | 1,230,782,464 | 3.47 |
+| Candidate 4 | 1,053,805,280 | 1,304,382,944 | 65.84 | 1,233,010,688 | 2.46 |
+| Candidate 5 | 1,050,430,128 | 1,301,499,288 | 65.89 | 1,231,011,840 | 2.20 |
+| Candidate 6 | 1,052,068,528 | 1,300,827,568 | 65.91 | 1,229,750,272 | 2.70 |
+| Candidate 7 | 1,050,888,928 | 1,301,745,096 | 65.88 | 1,230,438,400 | 2.50 |
+| Candidate 8 | 1,048,496,912 | 1,298,189,840 | 65.90 | 1,227,423,744 | 2.77 |
+| Candidate 9 | 1,046,776,592 | 1,297,010,216 | 65.85 | 1,223,786,496 | 3.43 |
+| Candidate 10 | 1,052,560,096 | 1,303,399,904 | 65.84 | 1,232,240,640 | 2.73 |
+
+Candidate 3 rendered folder row 3 without its relative commit date
+(`Nov 7, 2026`), and the content gate rejected it. All 81 modules still
+evaluated, and no native error was reported. Seven more candidate visits
+on the same executable matched exactly. Twelve deferred-resolver visits
+across two builds produced one such failure; the eager arms produced none
+in about 13. The default `host_make_job_callback` captures no execution
+context, so direct settlement leaves job callbacks unchanged. The
+evidence points to a capture-time race in the element's rendering, not
+an ordering change. The other visits matched content, PNG and 152
+responses with zero exits and PID adoption.
+
+The control median fell from 1,084,279,520 B (`9391fb70f`) to
+1,049,119,456 B, and the candidate median from 1,082,526,432 B to
+**1,050,430,128 B**: about **32-35 MB (3.0-3.2%)** for the two
+Object layout commits, with controls and candidates moving alike. The
+candidate median is 550,430,128 B above 500 MB.
