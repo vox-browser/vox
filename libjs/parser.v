@@ -195,6 +195,8 @@ mut:
 	expression_scratch []Expression
 	property_scratch   []ObjectProperty
 	element_scratch    []?Expression
+	declarator_scratch []VariableDeclarator
+	parameter_scratch  []FunctionParameter
 }
 
 fn Parser.new(source []u16, program_type ProgramType) Parser {

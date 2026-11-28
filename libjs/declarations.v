@@ -150,7 +150,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 
 	p.consume()
 
-	mut declarators := []VariableDeclarator{}
+	mark := p.declarator_scratch.len
 	mut any_init := false
 
 	for {
@@ -215,7 +215,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			}
 
 			VariableDeclaratorTarget(BindingPatternVarTarget{
-				pattern: pat
+				pattern: &pat
 			})
 		} else {
 			p.expected('identifier or a binding pattern')
@@ -239,7 +239,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			init = &expression
 		}
 
-		declarators << VariableDeclarator{
+		p.declarator_scratch << VariableDeclarator{
 			range:  p.range_from(start)
 			target: target
 			init:   init
@@ -255,6 +255,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 		p.consume_or_insert_semicolon()
 	}
 
+	declarators := take_scratch_list(mut p.declarator_scratch, mark)
 	if is_for_loop {
 		p.for_loop_declaration_count = declarators.len
 		p.for_loop_declaration_has_init = any_init
@@ -275,7 +276,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 	declaration_column := p.current_token.line_column
 	p.consume() // consume 'using'
 
-	mut declarators := []VariableDeclarator{}
+	mark := p.declarator_scratch.len
 
 	for {
 		declaration_start := p.position()
@@ -312,7 +313,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 			p.consume_token(.equals)
 		}
 
-		declarators << VariableDeclarator{
+		p.declarator_scratch << VariableDeclarator{
 			range:  p.range_from(start)
 			target: IdentifierVarTarget{
 				identifier: id
@@ -331,6 +332,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 		p.consume_or_insert_semicolon()
 	}
 
+	declarators := take_scratch_list(mut p.declarator_scratch, mark)
 	if is_for_loop {
 		any_init := declarators.any(it.init != none)
 		p.for_loop_declaration_count = declarators.len
@@ -1107,7 +1109,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 		}
 	}
 
-	mut parameters := []FunctionParameter{}
+	mark := p.parameter_scratch.len
 	mut function_length := 0
 	mut has_seen_default := false
 	mut has_seen_rest := false
@@ -1158,7 +1160,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 			p.pattern_bound_names = []BoundName{}
 			binding = BindingPatternBinding{
-				pattern: pat
+				pattern: &pat
 			}
 		} else {
 			p.expected('parameter name')
@@ -1186,7 +1188,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			function_length += 1
 		}
 
-		parameters << FunctionParameter{
+		p.parameter_scratch << FunctionParameter{
 			binding:       binding
 			default_value: default_value
 			is_rest:       rest
@@ -1205,6 +1207,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 	p.flags.in_formal_parameter_context = saved_formal_parameter_ctx
 	p.pattern_bound_names = saved_pattern_bound_names
 
+	parameters := take_scratch_list(mut p.parameter_scratch, mark)
 	has_binding_pattern := parameters.any(fn (fp FunctionParameter) bool {
 		return fp.binding is BindingPatternBinding
 	})

@@ -26,6 +26,8 @@ fn (parser &Parser) release_scratch_pages() {
 		release_parser_buffer_pages(parser.expression_scratch)
 		release_parser_buffer_pages(parser.property_scratch)
 		release_parser_buffer_pages(parser.element_scratch)
+		release_parser_buffer_pages(parser.declarator_scratch)
+		release_parser_buffer_pages(parser.parameter_scratch)
 		release_parser_buffer_pages(parser.names.entries)
 		release_parser_buffer_pages(parser.names.slots)
 	}

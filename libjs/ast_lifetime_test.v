@@ -17,6 +17,30 @@ fn test_syntax_payloads_share_one_value_selected_by_the_node_tag() {
 	assert block.try_data() == none
 }
 
+fn test_binding_patterns_outlive_nested_parser_lists() {
+	assert sizeof(BindingPatternBinding) == sizeof(voidptr)
+	assert sizeof(BindingPatternVarTarget) == sizeof(voidptr)
+	source := '
+		function make(base, {value = (({n} = {n:3}, offset = 2) =>
+			base + n + offset)()} = {}, last = 1) {
+			let first = 1, {answer} = {answer: (() => {
+				let [x, y] = [value, last];
+				return x + y;
+			})()}, final = 0;
+			return () => answer + first + final;
+		}
+		make(35);
+	'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse(source, vm.realm(), 'nested-bindings.js', unsafe { nil })!
+	for _ in 0 .. 10 {
+		assert !parse_source('let [a, b] = [1, 2]; function f({x}, y = 3){return x + y}', .script).has_errors()
+	}
+	function := vm.run(mut script)!
+	assert call(mut vm, function, js_undefined(), [])!.as_i32() == 42
+}
+
 fn test_identifier_names_survive_growth_of_the_parser_name_table() {
 	mut names := ParserNames{}
 	first := names.intern(utf16('shared'))

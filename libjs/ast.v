@@ -238,6 +238,7 @@ mut:
 	is_rest       bool
 }
 
+// Each arm stores one pointer. Only destructuring owns a pattern record.
 type FunctionParameterBinding = IdentifierBinding | BindingPatternBinding
 
 struct IdentifierBinding {
@@ -245,7 +246,7 @@ struct IdentifierBinding {
 }
 
 struct BindingPatternBinding {
-	pattern BindingPattern
+	pattern &BindingPattern
 }
 
 struct FunctionId {
@@ -341,7 +342,7 @@ fn (mut ft FunctionTable) extract_reachable(data &JsFunctionData) FunctionTable 
 		}
 		match param.binding {
 			BindingPatternBinding {
-				ft.collect_from_pattern(&param.binding.pattern, mut subtable)
+				ft.collect_from_pattern(param.binding.pattern, mut subtable)
 			}
 			else {}
 		}
@@ -358,7 +359,7 @@ fn (mut ft FunctionTable) transfer(id FunctionId, mut result FunctionTable) {
 			}
 			match param.binding {
 				BindingPatternBinding {
-					ft.collect_from_pattern(&param.binding.pattern, mut result)
+					ft.collect_from_pattern(param.binding.pattern, mut result)
 				}
 				else {}
 			}
@@ -748,7 +749,7 @@ fn (mut ft FunctionTable) collect_from_pattern(pattern &BindingPattern, mut resu
 fn (mut ft FunctionTable) collect_from_target(target &VariableDeclaratorTarget, mut result FunctionTable) {
 	match target {
 		BindingPatternVarTarget {
-			ft.collect_from_pattern(&target.pattern, mut result)
+			ft.collect_from_pattern(target.pattern, mut result)
 		}
 		else {}
 	}
@@ -893,6 +894,7 @@ mut:
 	init   ?&Expression
 }
 
+// Match the storage of function parameter bindings.
 type VariableDeclaratorTarget = IdentifierVarTarget | BindingPatternVarTarget
 
 struct IdentifierVarTarget {
@@ -900,7 +902,7 @@ struct IdentifierVarTarget {
 }
 
 struct BindingPatternVarTarget {
-	pattern BindingPattern
+	pattern &BindingPattern
 }
 
 // =============================================================================

@@ -1010,7 +1010,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 							!has_default))
 					}
 					BindingPatternBinding {
-						dump_binding_pattern(&param.binding.pattern, child_state(parameter_state,
+						dump_binding_pattern(param.binding.pattern, child_state(parameter_state,
 							!has_default), state)
 					}
 				}
@@ -1021,7 +1021,7 @@ fn dump_function(function_data &JsFunctionData, class_name string, range SourceR
 							i == function_data.parameters.len - 1))
 					}
 					BindingPatternBinding {
-						dump_binding_pattern(&param.binding.pattern, child_state(parameters_state,
+						dump_binding_pattern(param.binding.pattern, child_state(parameters_state,
 							i == function_data.parameters.len - 1), state)
 					}
 				}
@@ -1186,7 +1186,7 @@ fn dump_variable_declarator(declaration &VariableDeclarator, state DumpState, ro
 				!has_init))
 		}
 		BindingPatternVarTarget {
-			dump_binding_pattern(&declaration.target.pattern, child_state(state, !has_init),
+			dump_binding_pattern(declaration.target.pattern, child_state(state, !has_init),
 				root_state)
 		}
 	}
