@@ -134,12 +134,12 @@ fn add_allocation_hook(prealloc string) !string {
 		return error('Unsupported V allocator: the allocation hook cannot be staged')
 	}
 	body := replace_once(prealloc[start..end], '\t\treturn res\n',
-		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\t// Scoped allocations pass a negative size: the sampler counts only\n\t\t\t// the never-reset base arena, where the JavaScript heap lives.\n\t\t\tC.v_prealloc_base_alloc_hook(res, if mb.is_scope { -i64(n) } else { i64(n) })\n\t\t}\n\t\treturn res\n')!
-	return prealloc[..start] + body + prealloc[end..] + '\n\$if prealloc_alloc_hook ? {\n\t#include "@DIR/prealloc_alloc_hook.h"\n}\n\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64)\n'
+		'\t\t\$if prealloc_alloc_hook ? {\n\t\t\t// Scoped allocations pass a negative size and their scope: the sampler\n\t\t\t// counts the never-reset base arena unless asked for one scope.\n\t\t\tC.v_prealloc_base_alloc_hook(res, if mb.is_scope { -i64(n) } else { i64(n) }, if mb.is_scope { voidptr(mb.scope) } else { nil })\n\t\t}\n\t\treturn res\n')!
+	return prealloc[..start] + body + prealloc[end..] + '\n\$if prealloc_alloc_hook ? {\n\t#include "@DIR/prealloc_alloc_hook.h"\n}\n\nfn C.v_prealloc_base_alloc_hook(pointer voidptr, size i64, scope voidptr)\n'
 }
 
 // V declares no C prototype for the hook; the sampler defines it.
-const prealloc_alloc_hook_header = '#include <stdint.h>\nvoid v_prealloc_base_alloc_hook(void *pointer, int64_t size);\n'
+const prealloc_alloc_hook_header = '#include <stdint.h>\nvoid v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope);\n'
 
 // The bounds checks V emits for fixed-array indexes, as V defines them in
 // builtin.c.v. When every one is found unchanged they are replaced by

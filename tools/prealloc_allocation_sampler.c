@@ -9,6 +9,11 @@
 //                                 (required)
 //   VOX_PREALLOC_SAMPLE_INTERVAL  bytes between samples (default 16384)
 //   VOX_PREALLOC_SAMPLE_TRIGGER   only sample while this file exists
+//   VOX_PREALLOC_SAMPLE_SCOPED_OUT  also sample scoped allocations into this
+//                                 report; its third column is the allocation's
+//                                 scope address (decimal), so the samples of one
+//                                 long-lived scope, such as the document arena
+//                                 the capture audit names, can be selected
 //
 // The report uses the tools/gc_allocation_sampler.c format (`bytes samples 0
 // frame...` after `# image BASE PATH` lines); summarize it with
@@ -32,12 +37,15 @@
 
 typedef struct {
     uint64_t hash, bytes, count;
+    uintptr_t scope;
     int depth;
     void *frames[VOX_SAMPLE_DEPTH];
 } VoxSampleSite;
 
 static VoxSampleSite *vox_sample_sites;
+static VoxSampleSite *vox_scoped_sites;
 static _Atomic uint64_t vox_sample_since;
+static _Atomic uint64_t vox_scoped_since;
 static pthread_mutex_t vox_sample_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t vox_sample_interval = 16384;
 static const char *vox_sample_trigger;
@@ -56,21 +64,26 @@ static void vox_sample_print(int fd, const char *format, ...) {
     if (length > 0) write(fd, line, length < (int)sizeof(line) ? (size_t)length : sizeof(line) - 1);
 }
 
-static void vox_sample_write_report(void) {
-    const char *path = getenv("VOX_PREALLOC_SAMPLE_OUT");
-    if (!path || !vox_sample_sites) return;
+static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
+    if (!path || !sites) return;
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
     for (uint32_t i = 0; i < _dyld_image_count(); i++)
         vox_sample_print(fd, "# image %p %s\n", (void *)_dyld_get_image_header(i), _dyld_get_image_name(i));
     for (int i = 0; i < VOX_SAMPLE_SLOTS; i++) {
-        VoxSampleSite *site = &vox_sample_sites[i];
+        VoxSampleSite *site = &sites[i];
         if (!site->count) continue;
-        vox_sample_print(fd, "%llu %llu 0", (unsigned long long)site->bytes, (unsigned long long)site->count);
+        vox_sample_print(fd, "%llu %llu %llu", (unsigned long long)site->bytes, (unsigned long long)site->count,
+                         (unsigned long long)site->scope);
         for (int frame = 0; frame < site->depth; frame++) vox_sample_print(fd, " %p", site->frames[frame]);
         vox_sample_print(fd, "\n");
     }
     close(fd);
+}
+
+static void vox_sample_write_report(void) {
+    vox_sample_write_sites(getenv("VOX_PREALLOC_SAMPLE_OUT"), vox_sample_sites);
+    vox_sample_write_sites(getenv("VOX_PREALLOC_SAMPLE_SCOPED_OUT"), vox_scoped_sites);
 }
 
 static void vox_sample_terminated(int signal_number) {
@@ -89,6 +102,9 @@ static int vox_sample_ready(void) {
             if (getenv("VOX_PREALLOC_SAMPLE_OUT")) {
                 vox_sample_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
             }
+            if (vox_sample_sites && getenv("VOX_PREALLOC_SAMPLE_SCOPED_OUT")) {
+                vox_scoped_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
+            }
             if (vox_sample_sites) {
                 atexit(vox_sample_write_report);
                 signal(SIGTERM, vox_sample_terminated);
@@ -100,10 +116,21 @@ static int vox_sample_ready(void) {
     return vox_sample_state == 1;
 }
 
-void v_prealloc_base_alloc_hook(void *pointer, intptr_t size) {
+void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
     (void)pointer;
-    if (vox_sample_busy || size <= 0 || !vox_sample_ready()) return;
-    uint64_t previous = atomic_fetch_add(&vox_sample_since, (uint64_t)size);
+    if (vox_sample_busy || size == 0 || !vox_sample_ready()) return;
+    // Scoped allocations arrive with a negative size.
+    VoxSampleSite *sites = vox_sample_sites;
+    _Atomic uint64_t *since = &vox_sample_since;
+    uintptr_t owner = 0;
+    if (size < 0) {
+        if (!vox_scoped_sites) return;
+        sites = vox_scoped_sites;
+        since = &vox_scoped_since;
+        owner = (uintptr_t)scope;
+        size = -size;
+    }
+    uint64_t previous = atomic_fetch_add(since, (uint64_t)size);
     uint64_t crossings = (previous + (uint64_t)size) / vox_sample_interval - previous / vox_sample_interval;
     if (!crossings) return;
     if (vox_sample_trigger) {
@@ -116,13 +143,14 @@ void v_prealloc_base_alloc_hook(void *pointer, intptr_t size) {
     void *frames[VOX_SAMPLE_DEPTH + 1];
     int depth = backtrace(frames, VOX_SAMPLE_DEPTH + 1) - 1;
     if (depth > 0) {
-        uint64_t hash = 1469598103934665603ULL;
+        uint64_t hash = (1469598103934665603ULL ^ (uint64_t)owner) * 1099511628211ULL;
         for (int i = 0; i < depth; i++) hash = (hash ^ (uint64_t)frames[i + 1]) * 1099511628211ULL;
         pthread_mutex_lock(&vox_sample_lock);
         for (uint64_t probe = 0; probe < VOX_SAMPLE_SLOTS; probe++) {
-            VoxSampleSite *site = &vox_sample_sites[(hash + probe) % VOX_SAMPLE_SLOTS];
+            VoxSampleSite *site = &sites[(hash + probe) % VOX_SAMPLE_SLOTS];
             if (!site->count) {
                 site->hash = hash;
+                site->scope = owner;
                 site->depth = depth;
                 memcpy(site->frames, frames + 1, sizeof(void *) * (size_t)depth);
             }
