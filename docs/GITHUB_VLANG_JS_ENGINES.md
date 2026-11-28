@@ -4163,3 +4163,126 @@ It included 34 rows, 51 commit links, the latest commit and README.
 The existing `CSSStyleSheet` and `indexOf` errors failed the script
 audit. The browser exited zero with PID adoption and the controller
 and guard exited 1. The guard peaked at 1,520,844,800 B RSS.
+
+### Reuse parked LibJS frames across compatible calls
+
+`3748d3a66` reuses a parked frame for its own executable when the
+allocated capacity can hold the current frame. The current logical
+value count sets the stack charge. Another executable that maps to
+the same slot can reuse the buffer within the existing 25% spare-capacity
+bound. Both paths reset the active layout and preserve the existing
+constant and environment lifetime checks.
+
+The parked frame, context reuse and context initialization test
+files passed with the C backend under preallocation, Boehm and
+`-gc none`. Four additional preallocation files passed for stack
+limits, generator suspension, native frames and escaping call
+environments. The initial experiment searched all parked slots on
+a pool miss. It displaced other hot bodies and reduced same-body
+hits in the rotating-function test. The committed version borrows
+only from the current slot.
+
+A separate allocation profile of the control used verified sealed
+C inputs with clang `-O1` and LTO disabled. It ran with the pinned
+native cache, executed 60,091 native entries and matched the archived
+PNG and content. The allocator sampled 911.2 MiB of cumulative
+base-arena allocation at 8 KiB intervals. Execution context creation
+accounted for 81.92 MiB. Of that, 78.88 MiB came through ordinary
+function frames allocated from the reuse pool. ECMAScript function
+creation accounted for a separate 76.80 MiB at its own allocation
+site. The first profile attempt lacked the packaged Intl data and
+failed the archive audit with controller and guard exits 1. The
+corrected profile referenced the canonical resources and passed all
+checks, including browser exit, guard exit and PID adoption.
+
+The uninstrumented launches used the same archive, fresh private
+profiles and HTTP caches, native replay without a compiler, and a
+1024×768 document at 2× after 64 seconds. The cold seed published
+384 records in three verified libraries. Its browser and controller
+exited zero, while the guard exited 125 after cleaning up a remaining
+compiler. Each warm visit hit the same 381 compiled records.
+
+Control source-input SHA-256 was
+`3563aac7ff91fc85cc329ddc77f67af254b89793139362064f356b052538b20d`.
+Controls 1 and 2 used `d8e106007` with executable SHA-256
+`66c86843ce1da692ab75a400a9ca0ce6432cbe375f1dd7c4d34cfaf9af66faf2`.
+Control 3 used `8bc8d0bdf` with executable SHA-256
+`0c7e561bc8831247b8c49be2dff65c6d7574b3a277a261876bc6ffb0aab907c7`.
+The candidate published as `20261128-032920-181ae6e1`, source-input
+SHA-256 `4830a25fbc518f567c3a2de0cfe5a7d4659d3e907d922bc940dde4f2c93205f6`
+and executable SHA-256
+`1a23da0c8441182b338e4ca339980d99a60e71dbf9b86760063fc5cc6a535bda`.
+The single-unit C `-prod` build and startup checks exited zero.
+Its build guard peaked at 7,686,160,384 B RSS. Generated C differed
+in the frame allocation helpers and in a generated favicon symbol.
+Other pinned runtime files matched.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Control 1 | 1,314,147,280 | 1,563,397,816 | 66.62 | 1,501,249,536 | 6.62 | Pass |
+| Control 2 | 1,314,311,120 | 1,565,396,640 | 66.65 | 1,492,156,416 | 7.61 | Pass |
+| Control 3 | 1,317,161,984 | 1,565,970,152 | 66.48 | 1,499,693,056 | 7.12 | Pass |
+| Candidate 1 | 1,355,500,544 | 1,572,932,608 | 65.90 | 1,498,972,160 | 6.65 | Focus pixel difference |
+| Candidate 2 | 1,321,176,040 | 1,564,430,008 | 66.07 | 1,497,104,384 | 4.95 | Pass |
+| Candidate diagnostic | 1,320,012,776 | 1,565,101,704 | 65.78 | 1,496,694,784 | 3.75 | Pass |
+
+All six completed the same 152 requests and fulfilled 81 modules in
+LibJS. The browser exited zero with PID adoption in every trial.
+Candidate 1 had an extra focus-visible line, differing in 949 pixels.
+Its controller and guard exited 1. All other controllers and guards
+exited zero. The candidate diagnostic recorded 60,445 native entries.
+The pixel-exact candidate was 6,946,840 B above the two-run median on
+the control executable. The experiment provided no verified memory
+saving, and `2d4871b16` reverted the frame changes.
+
+### Keep freshly decoded LibJS strings
+
+`d1ef05cd8` gives a new LibJS string the code-unit buffer from its
+UTF-8 decode. Singleton and short-string caches still share the same
+values. Collecting builds keep the compact copy when multibyte input
+would otherwise leave unused capacity in the decoded buffer.
+
+A guarded, same-executable preallocation probe called a host UTF-8
+decoder 40,000 times from compiled JavaScript. The control used the
+old decode-and-copy path, and the candidate used the production
+string decoder. Each reopened two identical verified cache entries
+with the compiler disabled, returned 20,480,000, and ran 40,001
+native entries, 360,008 fast steps and 560,014 slow steps. Two runs
+per arm reduced arena growth from 100,543,853 to **58,303,856 B**,
+a saving of **42,239,997 B (42.0%)**. All probe guards exited zero.
+
+The short-string cache, UTF-16 conversion and ASCII storage test
+files passed with the C backend in preallocation, Boehm and
+`-gc none`. The new test bounds fresh string storage and checks
+independence from mutable caller bytes. Three additional
+preallocation files passed for malformed UTF-8, byte boundaries
+and generated string handling.
+
+The rollback-only build attempt rejected a source change before C
+compilation. The worker then published both the rollback and string
+change in receipt `20261128-034344-1a262029`, source-input SHA-256
+`69f45aceab454614007069985f8c28a7cd7dd75417e812e2f80d73bd1c4e783f`
+and executable SHA-256
+`fc14e3125c4083886f0f1bb876a46d521911277a5d6d931c81311a0a32e70ec8`.
+The single-unit C `-prod` build and smoke checks exited zero, and
+the build guard reached 7,658,012,672 B RSS. The emitted C showed
+the rollback and string decoder changes, plus a renamed generated
+favicon symbol. The controls and candidate used matching pinned
+native libraries and runtime inputs.
+
+| String build trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Warm 1 | 1,310,723,024 | 1,555,074,696 | 66.27 | 1,484,800,000 | 4.90 |
+| Warm 2 | 1,319,439,336 | 1,568,181,968 | 66.22 | 1,501,216,768 | 8.10 |
+| Native execution diagnostic | 1,317,882,856 | 1,565,445,840 | 66.32 | 1,497,415,680 | 7.01 |
+
+Both warm trials evaluated and fulfilled 81 LibJS modules, served
+the same 152 requests, hit 381 generated-code cache records and
+matched the reference pixels and complete repository content.
+Browser, controller and guard exits were zero with PID adoption.
+The diagnostic passed the same checks and recorded 59,216 native
+entries, 1,058,215 fast steps and 591,162 slow steps.
+The control median was 1,314,229,200 B and the string build median
+was **1,315,081,180 B**. The ranges overlap and the page-level memory
+saving remains unverified. The archived median is 815,081,180 B
+above the 500 MB goal.
