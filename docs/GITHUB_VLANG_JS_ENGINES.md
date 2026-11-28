@@ -4867,7 +4867,10 @@ The restored control remains 776,341,212 B above 500 MB.
 #### Separate cache and cold-run diagnostics
 
 The initial two-batch control seed used executable SHA-256
-`f4161e5ebd8bb5cdd7f02b8c330e8884ac6bac13e774d0c59915b9366b038296`.
+`f1baf4d6833b65b603aaa01593043237b7596e51f1fc5120eaf01ee38522216d`.
+The original control diagnostic used the subsequent publication at the
+same source digest, with executable SHA-256
+`a87ed10a021044a5b24500d236a32cd43d5c1dfe646441f04bdf55abd2b3a836`.
 The failed candidate seed produced PNG SHA-256
 `769fdf1a4200499478d6fcbb14a0c410181466680e2dcaf3f8eb873aa9ac9abc`.
 Three separate warm diagnostics passed all content, script, pixel and
