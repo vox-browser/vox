@@ -6341,3 +6341,88 @@ page-level gain from the 160 to 128 B step. The third candidate was a
 35 MB outlier. Indexed prototypes now pay a 400 B slots record. The
 saving per ordinary object remains, but these replays do not measure
 it.
+
+### Release LibJS syntax trees of idle large sources
+
+`ed5046af8` and `aee631f45` let a large script or module drop its
+syntax trees once compiled code stops asking for function bodies.
+`parse_source_releasable()` parses each source of 16 KB or more into a
+detached thread scratch scope. Module workers parse there too, and the
+main thread discards the scope. Function records and per-parse interned
+names live outside the scope. On release, each record keeps what calls
+of an already compiled body read: identifier parameter skeletons, bound
+names of complex lists, and simple-parameter, arguments and
+field-initializer flags. A first compile afterwards parses the same text
+again and attaches the new bodies by function-table index after checking
+every source range. Class field initializers and static blocks are
+re-attached by start offset. Script and module compilation and every
+module program reader parse again first. Module requests, import
+bindings and namespace export names own their strings. The prealloc idle
+cleanup releases sources that the VM has not compiled from for 3 s after
+the document completes. `VOX_LIBJS_KEEP_SYNTAX=1` parses as before.
+
+All 51 releasable sources among the 87 scripts of the previous GitHub
+fixture parsed again with identical function records (24,427 functions)
+under the production prealloc runtime with released scopes poisoned.
+Their syntax scopes held 202,973,177 B. Unit tests cover compiled code
+after release, functions first compiled afterwards, repeated cycles,
+classes, object literals, regexps, generators, modules linked against
+released dependencies, worker parses and idle timing, with released
+scopes poisoned. All 100 upstream AST fixtures matched. The full libjs
+suite (494 files, preallocation) passed except tests that also fail at
+`d87a3269a` or have stale fixtures: `call_argument_workspace` (threshold
+fixed in `6443e67a1`), `date_locale_string`, `fast_push`,
+`global_value_bindings`, `intl_date_pattern`, `intl_date_time_format`,
+`legacy_named_setters`, `native_binding_read`, `native_compile_workspace`,
+`native_entry_cache`, `number_scientific`, `object_constructor`,
+`promise_job_limits`, `super_property_execution` and `typed_array_find`.
+The first browser build (`ed5046af8`) used single-thread platform arenas
+and panicked in the module parse workers; `aee631f45` fixed this before
+any measurement.
+
+#### Fresh GitHub fixture
+
+The previous archive's manifest, audit reference and request logs were
+removed during disk cleanup, so this comparison uses a new recording. A
+live LibJS visit to `github.com/vlang/v` filled a private HTTP cache at
+20:33. `tools/page_archive.py` sealed it with every cached URL as an
+optional request. The JSON endpoints (`latest-commit`,
+`tree-commit-info`, `overview-files/master`, `_sidebar` and others) and
+nine lazily imported chunks were then fetched with `curl`, sending the
+JSON request headers for the endpoints. The manifest SHA-256 is
+`635c73a790f053b949275a443298b5baf8fd5af2ed28e48719fdc9acfdafd70a`
+(171 responses). A replay visit requests 140 URLs and evaluates 73
+modules; one avatar is absent. Results on this fixture are not
+comparable with the earlier one.
+
+Managed receipt `20261128-202307-20574e4b` built `aee631f45`
+(single-unit C `-prod` preallocation, source-input SHA-256
+`6e038a81153ac1b33be4fcfab1a1ee1c0409c0a35de54efa78653a6d987b9528`,
+executable SHA-256
+`a72dc8e1c5b31760b8bbe1da4c080b59bc1eb0e17bf1ad03afb9862f0416b759`). The
+seed produced 768 native records. Warm visits used the 128-record
+library `cb866e24f1381e5eda5b642ae090b03c7f83ded154edbbd46ffa331a712644b0`.
+Controls set `VOX_LIBJS_KEEP_SYNTAX=1` in the same executable.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,118,931,824 | 1,355,370,072 | 66.92 | 1,285,865,472 | 15.81 |
+| Candidate 1 | 941,247,272 | 1,378,438,648 | 65.97 | 1,306,394,624 | 10.06 |
+| Candidate 2 | 956,861,320 | 1,389,661,856 | 65.97 | 1,320,140,800 | 6.75 |
+| Control 2 | 1,120,930,600 | 1,370,754,600 | 65.97 | 1,299,824,640 | 7.34 |
+| Candidate 3 | 938,797,840 | 1,374,735,936 | 65.93 | 1,310,212,096 | 5.87 |
+| Control 3 | 1,106,512,656 | 1,357,663,760 | 66.01 | 1,288,683,520 | 4.59 |
+
+Every visit matched the seed's 140-request multiset and audited
+content, evaluated all 73 modules with JavaScriptCore uninitialized, and
+exited zero. Candidates 1 and 3 and Control 3 hit 127 of the 128
+native records and failed that strict gate; the miss occurs in both
+arms. PNGs differ from Control 1 by 434 to 888 pixels. In every visit,
+including controls, those pixels lie in one 11-pixel band at y = 331,
+the latest commit's relative time.
+
+The near-capture median fell from 1,118,931,824 B to **941,247,272 B**,
+saving **177,684,552 B (15.9%)**. Every candidate was at least 149 MB
+below every control. The peak through 60 s is unchanged because sources
+are released only after the page settles. The candidate median remains
+441,247,272 B above 500 MB.
