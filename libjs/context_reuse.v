@@ -231,13 +231,14 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 	mut context := if stack.empty_frames.len > 0 {
 		mut frame := stack.empty_frames.last()
 		stack.empty_frames.delete_last()
-		frame.initialize_values(registers, constants, arguments)
-		stack.push_frame(mut frame, size)
 		if report_frame_pool_activity { stack.reused_frame_records++ }
 		frame
 	} else {
-		stack.allocate(registers, constants, arguments) or { return none }
+		&ExecutionContext{}
 	}
+	values := stack.retired_values.take(count)
+	context.initialize_values(registers, constants, arguments, values)
+	stack.push_frame(mut context, size)
 	context.reusable = true
 	$if test {
 		if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
@@ -385,7 +386,9 @@ fn (mut stack InterpreterStack) retire_private_frame(mut context ExecutionContex
 	// call has returned and no public value view can still borrow the buffer.
 	$if prealloc {
 		bytes := uint(context.values.cap) * uint(sizeof(Value))
-		unsafe { prealloc_discard_pages(context.values.data, bytes) }
+		if !stack.retired_values.retain(context.values) {
+			unsafe { prealloc_discard_pages(context.values.data, bytes) }
+		}
 		if report_frame_pool_activity { stack.retired_frame_buffer_bytes += u64(bytes) }
 	}
 	if stack.empty_frames.len >= reusable_context_count_limit { return }

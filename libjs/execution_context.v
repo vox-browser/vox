@@ -156,18 +156,22 @@ fn (mut context ExecutionContext) leave_lexical_scope() ! {
 
 pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value, arguments_count u32) &ExecutionContext {
 	mut context := &ExecutionContext{}
-	context.initialize_values(registers_and_locals_count, constants, arguments_count)
+	context.initialize_values(registers_and_locals_count, constants, arguments_count, [])
 	return context
 }
 
 // A fresh record and an empty record from the pool start with the same
 // defaults. Only the value buffer, argument count and constant span vary.
-fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u32, constants []Value, arguments_count u32) {
+fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u32, constants []Value, arguments_count u32, recycled []Value) {
 	total := u64(registers_and_locals_count) + u64(constants.len) + u64(arguments_count)
 	if total > u64(0xFFFFFFFF) {
 		panic('ExecutionContext.create: value tail overflows u32')
 	}
-	mut values := []Value{len: int(total), cap: context_value_capacity(int(total))}
+	mut values := if recycled.data != unsafe { nil } {
+		recycled
+	} else {
+		[]Value{len: int(total), cap: context_value_capacity(int(total))}
+	}
 	// NB: Enter initializes the remaining registers and locals; the reserved
 	//     registers start out as the special empty value.
 	reserved := if registers_and_locals_count < reserved_register_count {

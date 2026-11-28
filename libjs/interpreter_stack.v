@@ -29,6 +29,7 @@ mut:
 	native_frame_depth int
 	// Cleared frames whose buffers have left the bounded layout pool.
 	empty_frames []&ExecutionContext
+	retired_values FrameValuePool
 	reused_frame_records u64
 	retired_frame_buffer_bytes u64
 }
