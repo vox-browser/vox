@@ -110,7 +110,7 @@ pub fn number_prototype_to_string(mut vm VM) !Value {
 			builder << u16(number_radix_digits[int(digit)])
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(builder)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(builder)))
 }
 
 pub fn number_prototype_value_of(mut vm VM) !Value {

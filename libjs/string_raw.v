@@ -25,5 +25,5 @@ pub fn string_constructor_raw(mut vm VM, prototypes PrimitiveObjectPrototypes) !
 		}
 		index++
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }

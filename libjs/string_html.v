@@ -40,7 +40,7 @@ fn string_create_html(mut vm VM, receiver Value, tag string, attribute string, v
 	units << utf16('</')
 	units << utf16(tag)
 	units << u16(0x003e)
-	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }
 
 pub fn string_prototype_anchor(mut vm VM) !Value {

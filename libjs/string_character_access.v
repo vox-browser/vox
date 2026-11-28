@@ -70,7 +70,7 @@ pub fn string_prototype_at(mut vm VM) !Value {
 	if math.is_inf(relative_index, 0) { return js_undefined() }
 	index := if relative_index >= 0 { relative_index } else { length + relative_index }
 	if index < 0 || index >= length { return js_undefined() }
-	return Value.from_string(vm.create_string(Utf16String.from_units([text.utf16.as_slice()[int(index)]])))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units([text.utf16.as_slice()[int(index)]])))
 }
 
 pub fn string_prototype_char_at(mut vm VM) !Value {
@@ -79,7 +79,7 @@ pub fn string_prototype_char_at(mut vm VM) !Value {
 	if position < 0 || position >= text.length_in_utf16_code_units() {
 		return Value.from_string(vm.empty_string())
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units([text.utf16.as_slice()[int(position)]])))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units([text.utf16.as_slice()[int(position)]])))
 }
 
 pub fn string_prototype_char_code_at(mut vm VM) !Value {

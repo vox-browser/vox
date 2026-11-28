@@ -55,7 +55,7 @@ fn regexp_symbol_split(mut vm VM) !Value {
 			next = regexp_split_advance(text.utf16, next, unicode)
 			continue
 		}
-		prefix := Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..int(next)])))
+		prefix := Value.from_string(vm.adopt_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..int(next)])))
 		array.create_data_property_or_throw(mut vm, array_index_key(count), prefix)!
 		count++
 		if count == u64(limit) { return Value.from_object(array) }
@@ -71,7 +71,7 @@ fn regexp_symbol_split(mut vm VM) !Value {
 		}
 		next = previous
 	}
-	tail := Value.from_string(vm.create_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..])))
+	tail := Value.from_string(vm.adopt_string(Utf16String.from_slice(text.utf16.as_slice()[int(previous)..])))
 	array.create_data_property_or_throw(mut vm, array_index_key(count), tail)!
 	return Value.from_object(array)
 }

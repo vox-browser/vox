@@ -1,5 +1,7 @@
 module libjs
 
+import math
+
 // Translated from LibJS/Runtime/PrimitiveString.{h,cpp}: the string cell and the
 // VM-owned creation caches. Rope and substring representations are not translated;
 // every string stores its UTF-16 code units directly.
@@ -35,7 +37,7 @@ pub fn (primitive &PrimitiveString) get_own_property(mut vm VM, key PropertyName
 		return Value.from_f64(f64(primitive.utf16.len()))
 	}
 	if !key.is_number() || u64(key.number) >= u64(primitive.utf16.len()) { return none }
-	return Value.from_string(vm.create_string(Utf16String.from_units([primitive.utf16.as_slice()[int(key.number)]])))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units([primitive.utf16.as_slice()[int(key.number)]])))
 }
 
 pub const fly_string_cache_size = 1024
@@ -93,17 +95,12 @@ fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString
 	if b.len == 0 && left.utf16.storage_ == unsafe { nil } { return left }
 	if a.len == 0 && right.utf16.storage_ == unsafe { nil } { return right }
 	count := a.len + b.len
-	mut units := []u16{cap: count}
+	units := alloc_utf16_units(count)
 	unsafe {
-		vmemcpy(units.data, a.data, a.len * int(sizeof(u16)))
-		vmemcpy(&u16(units.data) + a.len, b.data, b.len * int(sizeof(u16)))
-		units.len = count
+		vmemcpy(units, a.data, a.len * int(sizeof(u16)))
+		vmemcpy(units + a.len, b.data, b.len * int(sizeof(u16)))
 	}
-	text := Utf16String.from_units(units)
-	if count <= 1 || has_short_ascii_storage(text) { return vm.create_string(text) }
-	return &PrimitiveString{
-		utf16: text
-	}
+	return vm.adopt_string(Utf16String{units: units, count: count})
 }
 
 pub fn (mut vm VM) create_string_from_str(text string) &PrimitiveString {
@@ -134,13 +131,60 @@ pub fn (mut vm VM) create_fly_string(text Utf16String) &PrimitiveString {
 	return new_string
 }
 
+// Decimal digits of an integer, written back to front into exactly sized
+// storage that the string adopts. (V moves a fixed array whose element
+// address is taken to the heap, so a stack buffer would cost more.)
+fn (mut vm VM) create_decimal_integer_string(magnitude u64, negative bool) &PrimitiveString {
+	mut count := if negative { 2 } else { 1 }
+	for rest := magnitude / 10; rest > 0; rest /= 10 { count++ }
+	units := alloc_utf16_units(count)
+	mut position := count
+	mut rest := magnitude
+	for {
+		position--
+		unsafe { units[position] = u16(`0`) + u16(rest % 10) }
+		rest /= 10
+		if rest == 0 { break }
+	}
+	if negative { unsafe { units[0] = u16(`-`) } }
+	return vm.adopt_fly_string(Utf16String{units: units, count: count})
+}
+
+// create_string() and create_fly_string() for code units that the caller
+// allocated for this string alone: a new string keeps them instead of a copy.
+fn (mut vm VM) adopt_string(text Utf16String) &PrimitiveString {
+	if text.is_empty() { return vm.empty_string() }
+	if text.len() == 1 && text.as_slice()[0] < 0x80 { return vm.single_ascii_character_string(u8(text.as_slice()[0])) }
+	if has_short_ascii_storage(text) { return vm.adopt_fly_string(text) }
+	return &PrimitiveString{utf16: text}
+}
+
+fn (mut vm VM) adopt_fly_string(text Utf16String) &PrimitiveString {
+	if text.is_empty() { return vm.empty_string() }
+	if text.len() == 1 && text.as_slice()[0] < 0x80 { return vm.single_ascii_character_string(u8(text.as_slice()[0])) }
+	cache_index := int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1))
+	if cached := vm.fly_string_cache[cache_index] {
+		if cached.utf16 == text { return cached }
+	}
+	new_string := &PrimitiveString{utf16: text}
+	vm.fly_string_cache[cache_index] = new_string
+	return new_string
+}
+
+// Number::toString for integral values below 2^53 in magnitude. -0 is "0".
+fn (mut vm VM) create_integral_number_string(number f64) ?&PrimitiveString {
+	if number != math.trunc(number) || math.abs(number) >= 9007199254740992.0 { return none }
+	if number >= 0 { return vm.create_string_from_unsigned_integer(u64(number)) }
+	return vm.create_decimal_integer_string(u64(-number), true)
+}
+
 // PrimitiveString::create_from_unsigned_integer(VM&, u64)
 pub fn (mut vm VM) create_string_from_unsigned_integer(number u64) &PrimitiveString {
 	if number < u64(numeric_string_cache_size) {
 		if cached := vm.numeric_string_cache[int(number)] {
 			return cached
 		}
-		new_string := vm.create_fly_string(utf16_string(number.str()))
+		new_string := vm.create_decimal_integer_string(number, false)
 		vm.numeric_string_cache[int(number)] = new_string
 		return new_string
 	}
@@ -151,7 +195,7 @@ pub fn (mut vm VM) create_string_from_unsigned_integer(number u64) &PrimitiveStr
 			return cached
 		}
 	}
-	new_string := vm.create_fly_string(utf16_string(number.str()))
+	new_string := vm.create_decimal_integer_string(number, false)
 	vm.large_numeric_string_cache[cache_index] = NumericStringCacheEntry{
 		number: number
 		string: new_string

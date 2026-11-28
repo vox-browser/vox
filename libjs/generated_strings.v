@@ -47,7 +47,7 @@ fn (mut vm VM) generated_string_hit() {
 }
 
 fn (mut vm VM) create_generated_string(units []u16) &PrimitiveString {
-	if !use_generated_strings() { return vm.create_string(Utf16String.from_slice(units)) }
+	if !use_generated_strings() { return vm.adopt_string(Utf16String.from_slice(units)) }
 	if units.len == 0 { return vm.empty_string() }
 	if units.len == 1 && units[0] < 128 { return vm.single_ascii_character_string(u8(units[0])) }
 	mut hash := u32(0)

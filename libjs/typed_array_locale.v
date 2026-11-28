@@ -33,5 +33,5 @@ pub fn typed_array_prototype_to_locale_string(mut vm VM, prototypes PrimitiveObj
 			builder << text.as_slice()
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(builder)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(builder)))
 }

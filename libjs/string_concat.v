@@ -9,7 +9,7 @@ fn concatenate_primitive_strings(mut vm VM, lhs &PrimitiveString, rhs &Primitive
 	if rhs.is_empty() { return lhs }
 	mut units := lhs.utf16.as_slice().clone()
 	units << rhs.utf16.as_slice()
-	return vm.create_string(Utf16String.from_units(units))
+	return vm.adopt_string(Utf16String.from_units(units))
 }
 
 // Runtime/StringPrototype.cpp::concat. Each conversion and concatenation

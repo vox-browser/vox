@@ -135,6 +135,9 @@ pub fn (value Value) to_numeric(mut vm VM) !Value {
 // 7.1.17 ToString's primitive paths. Preserve UTF-16 identity during concatenation.
 pub fn (value Value) to_primitive_string(mut vm VM) !&PrimitiveString {
 	if value.is_string() { return value.as_string() }
+	if value.is_number() {
+		if text := vm.create_integral_number_string(value.as_double()) { return text }
+	}
 	if value.is_object() {
 		primitive := value.to_primitive_with_hint(mut vm, .string)!
 		return primitive.to_primitive_string(mut vm)

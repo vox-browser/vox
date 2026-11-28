@@ -24,7 +24,7 @@ fn global_escape(mut vm VM) !Value {
 			escaped << u16(hex[unit & 15])
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(escaped)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(escaped)))
 }
 
 fn legacy_hex_value(units []u16) ?u16 {
@@ -62,7 +62,7 @@ fn global_unescape(mut vm VM) !Value {
 		unescaped << unit
 		index++
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(unescaped)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(unescaped)))
 }
 
 // SetDefaultGlobalBindings installs these legacy properties after the value

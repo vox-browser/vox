@@ -59,7 +59,7 @@ fn json_stringify(mut vm VM) !Value {
 	wrapper.create_data_property_or_throw(mut vm, key, vm.argument(0))!
 	value := state.prepare_property(mut vm, wrapper, key)!
 	if !state.serialize_value(mut vm, value)! { return js_undefined() }
-	return Value.from_string(vm.create_string(Utf16String.from_slice(state.output)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(state.output)))
 }
 
 fn (mut state JSONStringifyState) prepare_property(mut vm VM, holder &Object, key PropertyName) !Value {

@@ -69,5 +69,5 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(tail.len), .string_size_must_not_overflow)!
 		output << tail
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(output)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(output)))
 }

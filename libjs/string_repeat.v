@@ -25,5 +25,5 @@ pub fn string_prototype_repeat(mut vm VM) !Value {
 	for _ in 0 .. int(count) {
 		units << text.utf16.as_slice()
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }

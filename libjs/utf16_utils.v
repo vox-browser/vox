@@ -24,7 +24,17 @@ fn Utf16String.new() Utf16String {
 }
 
 fn Utf16String.from_slice(s []u16) Utf16String {
-	return Utf16String.from_units(s.clone())
+	if s.len == 0 { return Utf16String{} }
+	units := alloc_utf16_units(s.len)
+	unsafe { vmemcpy(units, s.data, s.len * int(sizeof(u16))) }
+	return Utf16String{units: units, count: s.len}
+}
+
+// Exactly sized code-unit storage without a V array data header (32 B per
+// small array). Strings only expose it through unmanaged as_slice() views.
+@[inline]
+fn alloc_utf16_units(count int) &u16 {
+	return unsafe { &u16(malloc_noscan(count * int(sizeof(u16)))) }
 }
 
 // Retain owned units or an existing view whose backing storage outlives the

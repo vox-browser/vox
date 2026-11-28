@@ -38,5 +38,5 @@ pub fn string_prototype_replace(mut vm VM) !Value {
 	builder << preceding
 	builder << replacement.as_slice()
 	builder << following
-	return Value.from_string(vm.create_string(Utf16String.from_units(builder)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(builder)))
 }

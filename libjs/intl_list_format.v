@@ -151,7 +151,7 @@ fn intl_list_format(mut vm VM) !Value {
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(part.value.len()), .string_size_must_not_overflow)!
 		output << part.value.as_slice()
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(output)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(output)))
 }
 
 fn intl_list_format_to_parts(mut vm VM) !Value {

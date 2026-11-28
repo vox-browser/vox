@@ -14,7 +14,7 @@ fn string_locale_case(mut vm VM, uppercase bool) !Value {
 	for index := 0; index < text.utf16.len(); index += 1024 { vm.consume_execution_budget()! }
 	mapped := vunicode.map_case(text.utf16.as_slice(), locale, if uppercase { .uppercase } else { .lowercase })
 	checked_js_string_length_sum(mut vm, 0, uint(mapped.units.len), .string_size_must_not_overflow)!
-	return Value.from_string(vm.create_string(Utf16String.from_slice(mapped.units)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(mapped.units)))
 }
 
 pub fn string_prototype_to_locale_lowercase(mut vm VM) !Value { return string_locale_case(mut vm, false) }

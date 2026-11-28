@@ -37,7 +37,7 @@ pub fn string_pad(mut vm VM, text &PrimitiveString, max_length Value, fill_strin
 		units << text.utf16.as_slice()
 		units << truncated_filler
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_units(units)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }
 
 pub fn string_prototype_pad_start(mut vm VM) !Value {

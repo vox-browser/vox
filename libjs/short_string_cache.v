@@ -31,6 +31,12 @@ fn (mut vm VM) create_cached_utf8_string(text string) &PrimitiveString {
 }
 
 fn (mut vm VM) decode_primitive_string(text string) &PrimitiveString {
+	if text.len <= 64 && text.is_ascii() {
+		// Widen ASCII text directly into the string's own storage.
+		units := alloc_utf16_units(text.len)
+		for index in 0 .. text.len { unsafe { units[index] = u16(text[index]) } }
+		return vm.adopt_string(Utf16String{units: units, count: text.len})
+	}
 	decoded := utf16_string(text)
 	if decoded.len() <= 1 || decoded.has_short_ascii_storage() {
 		return vm.create_string(decoded)

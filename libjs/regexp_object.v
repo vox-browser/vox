@@ -205,7 +205,7 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 	if slots.len == 0 { return js_null() }
 	mut values := []Value{}
 	for index := 0; index < slots.len; index += 2 {
-		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])]))) }
+		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])]))) }
 	}
 	mut result := ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object
 	result.create_data_property_or_throw(mut vm, PropertyName.from_str('index'), Value.from_i32(slots[0]))!
