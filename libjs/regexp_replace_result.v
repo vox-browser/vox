@@ -91,7 +91,7 @@ fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !Re
 			return ordinary_replace_result(regexp_exec(mut vm, object, text)!)
 		}
 	}
-	exec := object.get(mut vm, PropertyName.from_str('exec'))!
+	exec := object.get(mut vm, regexp_exec_key)!
 	if exec.is_function() {
 		mut function := exec.as_function()
 		if mut function is NativeFunction {

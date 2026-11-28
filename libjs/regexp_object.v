@@ -17,6 +17,10 @@ mut:
 
 const regexp_last_index_key = PropertyName.from_str('lastIndex')
 const regexp_exec_key = PropertyName.from_str('exec')
+const regexp_flags_key = PropertyName.from_str('flags')
+const regexp_index_key = PropertyName.from_str('index')
+const regexp_input_key = PropertyName.from_str('input')
+const regexp_groups_key = PropertyName.from_str('groups')
 
 pub fn (object &Object) regexp_object() ?&RegExpObject {
 	if object.exotic_slots.regexp_data == unsafe { nil } { return none }
@@ -267,8 +271,8 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])]))) }
 	}
 	mut result := ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('index'), Value.from_i32(slots[0]))!
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('input'), Value.from_string(text))!
+	result.create_data_property_or_throw(mut vm, regexp_index_key, Value.from_i32(slots[0]))!
+	result.create_data_property_or_throw(mut vm, regexp_input_key, Value.from_string(text))!
 	mut groups := js_undefined()
 	if regex.engine.program.named_groups.len > 0 {
 		mut named := Object.create(vm.realm(), none)
@@ -280,7 +284,7 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 		}
 		groups = Value.from_object(named)
 	}
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('groups'), groups)!
+	result.create_data_property_or_throw(mut vm, regexp_groups_key, groups)!
 	if regex.flags.has(.has_indices) {
 		mut indices := []Value{}
 		for index := 0; index < slots.len; index += 2 {
@@ -298,7 +302,7 @@ fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Valu
 			}
 			named_indices = Value.from_object(named)
 		}
-		array.create_data_property_or_throw(mut vm, PropertyName.from_str('groups'), named_indices)!
+		array.create_data_property_or_throw(mut vm, regexp_groups_key, named_indices)!
 		result.create_data_property_or_throw(mut vm, PropertyName.from_str('indices'), Value.from_object(array))!
 	}
 	return Value.from_object(result)

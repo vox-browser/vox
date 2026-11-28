@@ -11,7 +11,7 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	replacer := vm.argument(1)
 	functional := replacer.is_function()
 	template := if functional { Utf16String.new() } else { replacer.to_primitive_string(mut vm)!.utf16 }
-	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!.utf16
+	flags := object.get(mut vm, regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
 	global := flags.as_slice().contains(u16(`g`))
 	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
 	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
@@ -35,7 +35,9 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 		$if test { if empty_regexp_replacements_diagnostics { empty_regexp_replacements++ } }
 		return Value.from_string(text)
 	}
-	mut output := []u16{}
+	// Most replacements keep the text's length; growing from empty left every
+	// outgrown buffer in the arena.
+	mut output := []u16{cap: text.utf16.len()}
 	mut next_source := u64(0)
 	for result in results {
 		vm.consume_execution_budget()!
