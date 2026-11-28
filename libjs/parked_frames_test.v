@@ -57,3 +57,44 @@ fn test_parked_frames_are_cleared_and_walked() {
 	mut roots := HeapRoots{}
 	vm.gather_roots(mut roots)
 }
+
+fn test_parked_frame_reuses_larger_storage_for_the_same_body() {
+	mut stack := InterpreterStack.new()
+	body := &Executable{registers_and_locals_count: 5, constants: [Value.from_i32(42)]}
+	mut initial := stack.allocate_body_frame(body, 12)?
+	initial.executable = body
+	initial.set_argument(0, Value.from_i32(91))
+	frame_id := initial.frame_id
+	stack.deallocate(0)
+
+	reused := stack.allocate_body_frame(body, 0)?
+	assert voidptr(reused) == voidptr(initial)
+	assert reused.values.len == 6 && reused.values.cap == 18
+	assert reused.frame_id != frame_id && reused.argument_count == 0
+	assert reused.values[5].number == 42 && reused.argument(0).is_undefined()
+	assert stack.top() == frame_size_in_bytes(6)
+	stack.deallocate(0)
+}
+
+fn test_parked_frame_can_serve_another_body_in_the_same_slot() {
+	mut stack := InterpreterStack.new()
+	first := &Executable{registers_and_locals_count: 5, constants: [Value.from_i32(42)]}
+	second := &Executable{registers_and_locals_count: 6}
+	mut initial := stack.allocate_body_frame(first, 0)?
+	initial.executable = first
+	stack.deallocate(0)
+	assert stack.recycled.len == 0 && stack.parked_contexts().len == 1
+	// Arrange a collision independently of the allocator's addresses.
+	mut parked := stack.parked
+	existing := parked.take(parked_frame_slot(first))
+	slot := parked_frame_slot(second)
+	parked.frames[slot] = voidptr(existing)
+	parked.owners[slot] = voidptr(first)
+
+	reused := stack.allocate_body_frame(second, 0)?
+	assert voidptr(reused) == voidptr(initial)
+	assert reused.values[5].is_undefined()
+	assert stack.parked_contexts().len == 0 && stack.recycled_bytes == 0
+	assert stack.top() == frame_size_in_bytes(6)
+	stack.deallocate(0)
+}

@@ -188,53 +188,71 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 	size := frame_size_in_bytes(count)
 	new_top := stack.top_ + size
 	if new_top > stack.limit { return none }
-	index := stack.find_recycled_context(count)
-	if index >= 0 {
-		// The newest record is the usual match; take it without array.delete().
-		mut context := if index == stack.recycled.len - 1 {
-			pop_last(mut stack.recycled, 'empty context pool')
-		} else {
-			taken := stack.recycled[index]
-			stack.recycled.delete(index)
-			taken
-		}
-		stack.recycled_bytes -= context.recycled_context_bytes()
-		unsafe { context.values.len = int(count) }
-		context.argument_count = arguments
-		if constants.len == 0 { context.release_held_constants() }
-		if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
-			$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
-		} else {
-			context.release_held_constants()
-			for slot in 0 .. int(if registers < reserved_register_count {
-				registers
-			} else {
-				reserved_register_count
-			}) {
-				context.values[slot] = js_special_empty_value()
-			}
-			for slot, value in constants { context.values[int(registers) + slot] = value }
-		}
-		context.frame_id = stack.next_frame_id
-		stack.next_frame_id++
-		context.stack_offset = stack.top_
-		context.stack_allocated = true
-		push_within_capacity(mut stack.contexts, context)
-		stack.top_ = new_top
+	mut context := stack.take_reusable_frame(count) or {
+		mut allocated := stack.allocate(registers, constants, arguments) or { return none }
+		allocated.reusable = true
 		$if test {
-			if context_reuse_diagnostic_for_test { contexts_reused_for_test++ }
+			if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
 		}
-		return context
+		return allocated
 	}
-	mut context := stack.allocate(registers, constants, arguments) or { return none }
-	context.reusable = true
-	$if test {
-		if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
-	}
+	stack.activate_reused_frame(mut context, registers, constants, arguments, count, new_top)
 	return context
 }
 
-// call_body()'s frame: the body's parked frame when it fits, else the pool.
+@[inline]
+fn (mut stack InterpreterStack) activate_reused_frame(mut context ExecutionContext, registers u32, constants []Value, arguments u32, count u64, new_top uint) {
+	unsafe { context.values.len = int(count) }
+	context.argument_count = arguments
+	if constants.len == 0 { context.release_held_constants() }
+	if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
+		$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
+	} else {
+		context.release_held_constants()
+		for slot in 0 .. int(if registers < reserved_register_count {
+			registers
+		} else {
+			reserved_register_count
+		}) {
+			context.values[slot] = js_special_empty_value()
+		}
+		for slot, value in constants { context.values[int(registers) + slot] = value }
+	}
+	context.frame_id = stack.next_frame_id
+	stack.next_frame_id++
+	context.stack_offset = stack.top_
+	context.stack_allocated = true
+	push_within_capacity(mut stack.contexts, context)
+	stack.top_ = new_top
+	$if test {
+		if context_reuse_diagnostic_for_test { contexts_reused_for_test++ }
+	}
+}
+
+fn (mut stack InterpreterStack) take_reusable_frame(count u64) ?&ExecutionContext {
+	index := stack.find_recycled_context(count)
+	if index < 0 { return none }
+	// The newest record is the usual match; take it without array.delete().
+	context := if index == stack.recycled.len - 1 {
+		pop_last(mut stack.recycled, 'empty context pool')
+	} else {
+		taken := stack.recycled[index]
+		stack.recycled.delete(index)
+		taken
+	}
+	stack.recycled_bytes -= context.recycled_context_bytes()
+	return context
+}
+
+@[inline]
+fn (mut parked ParkedFrames) take(slot int) &ExecutionContext {
+	frame := unsafe { &ExecutionContext(parked.frames[slot]) }
+	parked.frames[slot] = unsafe { nil }
+	parked.owners[slot] = unsafe { nil }
+	return frame
+}
+
+// call_body() first checks the frame parked in this body's slot.
 // Calling the same functions again and again is the common case, and a pool
 // holding many layouts made every call scan it for a fit.
 fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, arguments u32) ?&ExecutionContext {
@@ -242,44 +260,21 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 	if use_parked_frames() && stack.parked != unsafe { nil } {
 		mut parked := stack.parked
 		parked_slot := parked_frame_slot(executable)
-		if parked.owners[parked_slot] == voidptr(executable) {
-			mut context := unsafe { &ExecutionContext(parked.frames[parked_slot]) }
+		frame := unsafe { &ExecutionContext(parked.frames[parked_slot]) }
+		if frame != unsafe { nil } {
+			same_body := parked.owners[parked_slot] == voidptr(executable)
 			count := u64(registers) + u64(executable.constants.len) + arguments
-			capacity := u64(context.values.cap)
+			capacity := u64(frame.values.cap)
 			new_top := stack.top_ + frame_size_in_bytes(count)
-			// The pool's best-fit bound: at most a quarter spare.
-			if capacity >= count && capacity < count + count / 4 + 1 && new_top <= stack.limit {
-				parked.frames[parked_slot] = unsafe { nil }
-				parked.owners[parked_slot] = unsafe { nil }
+			// This call will park in the same slot. Reuse a colliding body's
+			// buffer when it meets the pool's best-fit bound. A body can also
+			// reuse its own buffer across larger changes in argument count.
+			if capacity >= count && (same_body || capacity <= count + count / 4)
+				&& new_top <= stack.limit {
+				mut context := parked.take(parked_slot)
 				$if test { parked_frame_hits_for_test++ }
-				// allocate_reusable()'s reuse of a cleared record. The body's
-				// constants are normally still held in place from its last call.
-				constants := executable.constants
-				unsafe { context.values.len = int(count) }
-				context.argument_count = arguments
-				if constants.len == 0 { context.release_held_constants() }
-				if use_direct_context_initialization() && context.initialize_reused_values(registers, constants) {
-					$if test { if context_reuse_diagnostic_for_test { contexts_initialized_directly_for_test++ } }
-				} else {
-					context.release_held_constants()
-					for slot in 0 .. int(if registers < reserved_register_count {
-						registers
-					} else {
-						reserved_register_count
-					}) {
-						context.values[slot] = js_special_empty_value()
-					}
-					for slot, value in constants { context.values[int(registers) + slot] = value }
-				}
-				context.frame_id = stack.next_frame_id
-				stack.next_frame_id++
-				context.stack_offset = stack.top_
-				context.stack_allocated = true
-				push_within_capacity(mut stack.contexts, context)
-				stack.top_ = new_top
-				$if test {
-					if context_reuse_diagnostic_for_test { contexts_reused_for_test++ }
-				}
+				stack.activate_reused_frame(mut context, registers, executable.constants, arguments,
+					count, new_top)
 				return context
 			}
 		}
