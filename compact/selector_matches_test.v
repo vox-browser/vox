@@ -78,3 +78,62 @@ fn test_selector_match_query_restores_storage_and_keeps_realm_owners_separate() 
 	first.close()
 	assert second.evaluate_host('__ladybirdSelectorMatches("second","*")')! == 'true'
 }
+
+// Short keys and selectors are converted into the host call's own frame;
+// longer ones, at and around the buffer sizes, take the workspace. Multi-byte
+// text, lone surrogates and NUL reach the callback exactly as before.
+fn test_selector_match_query_passes_arguments_of_every_length_unchanged() {
+	mut runtime := browserjs.Runtime.create_with_engine(.javascriptcore)
+	defer { runtime.close() }
+	mut seen := &[]string{}
+	runtime.install_selector_match_query(fn [mut seen] (key string, selector string) !browserjs.SelectorMatchReply {
+		// Arguments are borrowed for this call only.
+		seen << '${key.len}:${key.clone()}|${selector.len}:${selector.clone()}'
+		return browserjs.SelectorMatchReply{handled: true, matched: selector.len % 2 == 0}
+	})!
+	lengths := [0, 1, 94, 95, 96, 97, 138, 139, 414, 415, 416, 417, 1000, 5000]
+	for length in lengths {
+		for unit in ['a', 'é', '😀'] {
+			seen.clear()
+			result := runtime.evaluate_host('(()=>{const text=${json_string(unit)}.repeat(${length});return [__ladybirdSelectorMatches("k"+text,"s"+text),__ladybirdSelectorMatches("k","s"+text),__ladybirdSelectorMatches("k"+text,"s")].join(",")})()')!
+			text := unit.repeat(length)
+			expected := ['${1 + text.len}:k${text}|${1 + text.len}:s${text}', '1:k|${1 + text.len}:s${text}',
+				'${1 + text.len}:k${text}|1:s']
+			assert *seen == expected, '${unit} ${length}'
+			assert result == '${(1 + text.len) % 2 == 0},${(1 + text.len) % 2 == 0},false', '${unit} ${length}'
+		}
+	}
+	seen.clear()
+	assert runtime.evaluate_host(r'__ladybirdSelectorMatches("a\u0000b","\ud800x")')! in ['true', 'false']
+	last := *seen
+	assert last.len == 1 && last[0].starts_with('3:a\0b|')
+}
+
+fn json_string(value string) string {
+	return '"' + value + '"'
+}
+
+// One lowercase type selector is answered from the element's record: it
+// matches exactly the element's local name, whatever its namespace.
+fn test_tag_selector_matches_follow_type_selector_case_rules() {
+	mut document := html.parse_document('<!doctype html><div id="plain"></div><svg id="vector"><foreignObject id="foreign"></foreignObject></svg><x-widget id="widget"></x-widget>')
+	mut runtime := browserjs.Runtime.create_with_engine(.javascriptcore)
+	defer { runtime.close(); document.finalize() }
+	mut messages := []string{}
+	run_document_javascript(document, 'about:blank', [r'
+const check=(value,label)=>{if(!value)throw Error(label);};
+const plain=document.getElementById("plain"),widget=document.getElementById("widget"),foreign=document.getElementById("foreign");
+check(plain.matches("div")&&!plain.matches("span")&&plain.matches("DIV"),"div");
+check(widget.matches("x-widget")&&!widget.matches("x-widge")&&!widget.matches("x"),"custom element");
+check(!foreign.matches("foreignobject")&&foreign.matches("foreignObject"),"svg case");
+const upper=document.createElementNS("http://www.w3.org/1999/xhtml","DIV");
+check(!upper.matches("div"),"html element with an uppercase local name");
+const created=document.createElement("include-fragment");
+check(created.matches("include-fragment")&&!created.matches("div"),"created element");
+const prefixed=document.createElementNS("urn:test","p:item");
+check(prefixed.matches("item")&&!prefixed.matches("p"),"prefixed element");
+globalThis.tagMatchesPassed=true;
+'], runtime, mut messages)
+	assert messages == []string{}
+	assert runtime.evaluate_host('tagMatchesPassed')! == 'true'
+}

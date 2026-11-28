@@ -7,20 +7,17 @@ https://vox-browser.org
 <img width="2078" height="1628" alt="image" src="https://github.com/user-attachments/assets/ed3d6776-78dd-4903-b716-a95cd5845cab" />
 
 WebGL uses a shader frontend written in V, with direct Metal generation on
-macOS and native driver compilation on Linux and Windows. **glslang and
-SPIRV-Cross are no longer build or runtime dependencies**; neither package is
-needed for the installation commands below. See
+macOS and native driver compilation on Linux and Windows. See
 [shader validation and backend equivalence tests](docs/SHADER_VALIDATION.md).
 
 ### Building
 
-Python is not required to build Vox. Setup and build helpers run as V `.vsh`
-scripts. Python is used by optional tests, benchmarks, and generators. See
+Setup and build helpers run as V `.vsh` scripts. Python is used by optional
+tests, benchmarks, and generators. See
 [build-tool commands](tools/BUILDING.md).
 
 Install a current [V compiler](https://github.com/vlang/v), put `v` on `PATH`,
 and install the shared V UI with `v install ui2` (or update it with `v up ui2`).
-Vox needs no Ladybird checkout, Skia, vcpkg or Rust toolchain.
 
 Install native dependencies once, then prepare the development environment once
 per terminal from the repository root. Subsequent builds use **`v .`**. The setup
@@ -30,34 +27,45 @@ and `UI2_SOURCE_DIR` can select existing checkouts.
 
 #### macOS
 
-Install Apple's command line tools (`xcode-select --install`) and
-[Homebrew](https://brew.sh/), then:
-
 ```sh
-brew install freetype openssl ffmpeg libavif curl
+brew install freetype openssl ffmpeg libavif
 eval "$(sh tools/run_v_tool.sh dev_build_env)"
 v .
 ./vox2 https://example.com
 ```
 
-The first setup downloads checksum-verified HarfBuzz 15.1.0 sources and builds
-its OpenType/CoreText library directly with Apple's Clang, without the optional
-Graphite2 backend. CMake and pkgconf are not required on macOS.
-The result is cached under `Build/deps/harfbuzz-15.1.0` and reused by development
-and production builds. FreeType and HarfBuzz remain native dependencies;
-HarfBuzz is supplied by setup rather than Homebrew. Graphite2 is not required.
+The first setup installs the [HarfBuzz VPM module](https://github.com/vlang/harfbuzz),
+including a checksum-verified, optimized HarfBuzz 15.1.0 archive for Apple Silicon
+or Intel from its GitHub release. It enables OpenType/AAT/CoreText without
+Graphite2 and reuses the installed archive for development and production builds.
+HarfBuzz is downloaded precompiled; no local C++ build or Homebrew HarfBuzz is
+needed. Use a current VPM with `vpm-binaries.json` support. The dependency is also
+listed in `v.mod`, so `v install` installs it directly.
 
 For an existing macOS checkout, rerun
 `eval "$(sh tools/run_v_tool.sh dev_build_env)"` before the next `v .` build.
 
 Font selection, Unicode processing and glyph-run policy use V code with bundled
-Unicode 17 data; ICU is not required. FFmpeg, libavif and curl
-supply media, AVIF and HTTP support. To produce the signed application bundle:
+Unicode 17 data. FFmpeg and libavif supply media and AVIF support. HTTP uses
+macOS's built-in libcurl; Homebrew curl is not required. OpenSSL remains a
+dependency for WebCrypto. To produce the signed application bundle:
 
 ```sh
 sh build-prod-browser.sh --prod
 open Build/v/Vox.app
 ```
+
+For a low-space macOS build, set `TMPDIR` to a writable scratch volume
+and `VOX_BUILD_INPUT_COMPRESSOR` to an `afsctool` executable.
+
+```sh
+TMPDIR=/path/to/scratch VOX_BUILD_INPUT_COMPRESSOR=/path/to/afsctool \
+    sh tools/run_v_tool.sh rebuild_browser --build --backend c --prod
+```
+
+The single-unit build writes its large compiler inputs on scratch and
+retains filesystem-compressed copies in the production receipt. Clang
+and receipt validation read the same bytes at the canonical receipt paths.
 
 #### Linux (Ubuntu 24.04+ / Debian 13)
 
@@ -144,7 +152,24 @@ Initially we started with an implementation from scratch, but decided to use [La
 ### Existing features
 - Built-in ad blocking (using uBlock Origin lists).
 - Built-in cookie banner blocking
+- Unpacked Chrome Manifest V3 extensions with declarative content scripts.
 
+### Chrome extensions
+
+Open **Settings → Extensions**, choose the unpacked folder containing
+`manifest.json`, and click **Load unpacked**. Vox saves the extension in the
+current profile. Enable or disable it from the list, or remove it. Reload a page
+to apply changes. To pick up edited extension files, load the folder again.
+
+Vox supports declarative CSS and JavaScript content scripts on matching
+top-level HTTP and HTTPS pages. JavaScript must explicitly declare
+`"world": "MAIN"` and uses Vox's page scripting policy. Scripts can run at
+`document_start`, `document_end`, or `document_idle`. See the
+[Chrome content script manifest reference](https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts).
+
+Chrome Web Store and CRX installation, isolated worlds, background service
+workers, extension pages and toolbar actions, packaged assets, and
+`chrome.*` extension APIs are outside the supported subset.
 
 ### Planned features
 
