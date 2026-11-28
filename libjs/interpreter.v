@@ -2,6 +2,7 @@ module libjs
 
 import math.big
 import os
+import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
 
@@ -652,6 +653,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	}
 	vm.running_execution_context_ = &frame
 	vm.run_executable_depth++
+	// Persistent allocations made while JavaScript runs can be collected.
+	js_heap_entered := platform.js_heap_enter()
 	frame.executable = executable
 	frame.program_counter = entry_point
 	// `required` covers the reserved registers of every compiled body; other
@@ -681,6 +684,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		frame.private_environment = previous_private_environment
 		frame.lexical_scope_depth=previous_scope_depth
 		vm.run_executable_depth--
+		platform.js_heap_leave(js_heap_entered)
 		vm.running_execution_context_ = previous_context
 		if own_budget {
 			vm.instruction_budget_error = previous_budget_error

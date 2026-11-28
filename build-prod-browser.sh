@@ -301,6 +301,11 @@ if [ "$gc_mode" = prealloc ] && [ "${VOX_PREALLOC_SAMPLER:-0}" = 1 ]; then
     cc -O2 -c "$repo_dir/tools/prealloc_allocation_sampler.c" -o "$sampler_object"
     extra_ldflags="$extra_ldflags $sampler_object"
 fi
+if [ "$gc_mode" = prealloc ] && [ "${VOX_BUILD_JS_HEAP:-0}" = 1 ]; then
+    # Collect what JavaScript allocates and no longer reaches (platform/js_heap.c);
+    # arena memory stays uncollected and serves as the collector's roots.
+    set -- "$@" -d vox_js_heap
+fi
 if [ "$gc_mode" = prealloc ]; then
     # Thread-local bump arenas without a collector; V's free() is a no-op.
     # -prealloc leaves V's default collector selected, so deselect it too.

@@ -77,6 +77,8 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 				vm.release_idle_syntax(now_ns)
 				app.schedule_idle_syntax_release(voidptr(vm), now_ns)
 			}
+			// Objects JavaScript allocated and no longer reaches.
+			app.collect_js_heap_if_grown()
 			// Scripted documents also leave recycled transport/replay pages
 			// behind. These pages contain no live allocations, independently
 			// of the DOM, JavaScript runtime or retained shaping caches.
@@ -119,5 +121,17 @@ fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
 			platform.release_unused_browser_memory()
 		}
 		app.schedule_idle_syntax_release(voidptr(vm), now_ns)
+	}
+}
+
+// A collection scans every arena as roots, so skip it until the collected
+// heap has grown enough to be worth the pause.
+const js_heap_collection_growth = i64(32) * 1024 * 1024
+
+fn (mut app BrowserApp) collect_js_heap_if_grown() {
+	$if prealloc {
+		if !platform.js_heap_enabled() { return }
+		if platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth { return }
+		app.memory_maintenance.js_heap_after_collection = platform.js_heap_collect()
 	}
 }

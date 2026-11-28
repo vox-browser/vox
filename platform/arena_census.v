@@ -8,6 +8,10 @@ pub:
 	// Released scope blocks the runtime keeps for reuse by any thread.
 	recycled_block_bytes i64
 	recycled_blocks      int
+	// The collected JavaScript heap (`-d vox_js_heap`), excluding free pages.
+	js_heap_bytes       i64
+	js_heap_mapped      i64
+	js_heap_collections i64
 }
 
 pub fn arena_census() ArenaCensus {
@@ -20,6 +24,9 @@ pub fn arena_census() ArenaCensus {
 			thread:               thread_arena_usage()
 			recycled_block_bytes: bytes
 			recycled_blocks:      count
+			js_heap_bytes:        js_heap_bytes()
+			js_heap_mapped:       js_heap_mapped_bytes()
+			js_heap_collections:  js_heap_collections()
 		}
 	}
 	return ArenaCensus{}
