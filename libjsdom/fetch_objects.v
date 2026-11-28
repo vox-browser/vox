@@ -157,9 +157,9 @@ fn (mut host Host) consume_fetch_body(body fetch.BodyMixin, method string, capab
 		host.invoke_fetch_callback(fn [owner, method, capability, content_type, bytes] (mut vm libjs.VM) !libjs.Value {
 			mut host := unsafe { &Host(owner) }
 			value := host.fetch_body_result(mut vm, method, bytes, content_type) or {
-				return libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])
+				return capability.settle_value(mut vm, true, host.fetch_error_value(mut vm, err))
 			}
-			return libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [value])
+			return capability.settle_value(mut vm, false, value)
 		})
 		host.release_completed_fetch_aborts()
 	}, fn [owner, capability] (reason webidl.Value) {

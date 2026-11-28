@@ -65,7 +65,7 @@ fn test_external_libjs_jobs_run_without_a_new_script_entry_and_restore_current_s
 	script := document.create_element('script')!
 	document.set_current_script(script)
 	runtime.prepare_html_script()
-	libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [libjs.Value.from_i32(42)])!
+	capability.settle(mut vm, false, libjs.Value.from_i32(42))!
 	runtime.clean_up_html_script()
 	// Inspect native storage directly: no evaluate() call is allowed to make
 	// this reaction progress, and the enclosing classic-script identity returns.

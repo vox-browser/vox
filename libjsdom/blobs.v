@@ -167,12 +167,12 @@ fn (mut host Host) install_blobs() {
 			defer { platform.leave_persistent(persistent) }
 			capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
 			native := host.blob_receiver(mut vm) or {
-				libjs.call(mut vm, capability.reject, libjs.js_undefined(), [libjs.thrown_value(err)])!
+				capability.settle(mut vm, true, libjs.thrown_value(err))!
 				return capability.promise
 			}
 			mut owner := unsafe { &Host(host) }
 			owner.queue_blob_read(mut vm, native, method, capability) or {
-				libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])!
+				capability.settle(mut vm, true, host.fetch_error_value(mut vm, err))!
 			}
 			return capability.promise
 		}, attributes)

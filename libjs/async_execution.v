@@ -31,7 +31,7 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 	if execution.done { return }
 	execution.done = true
 	execution.context = none
-	call(mut vm, if rejected { execution.capability.reject } else { execution.capability.resolve }, js_undefined(), [value])!
+	execution.capability.settle(mut vm, rejected, value)!
 }
 
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {

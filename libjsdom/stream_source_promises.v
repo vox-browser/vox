@@ -66,7 +66,7 @@ fn (mut host Host) adopt_stream_callback_result(mut vm libjs.VM, value libjs.Val
 	// the observable Get(value, "then"). PromiseResolve's constructor shortcut
 	// would incorrectly skip that getter on an intrinsic Promise.
 	capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
-	libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [value])!
+	capability.settle(mut vm, false, value)!
 	mut actual := capability.promise.as_object().promise_record or { return vm.throw_error(.type_error, 'Missing intrinsic Promise state') }
 	mut native := webidl.create_promise_for(context)
 	if actual.state != .pending {
