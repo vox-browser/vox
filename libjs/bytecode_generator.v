@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Selected paths from Rust/src/bytecode/{generator,codegen}.rs.
 // The V stream uses instruction indices. Complete body statements reuse their
 // temporary range; control-flow liveness allocation and packed ABI remain pending.
@@ -28,6 +30,7 @@ mut:
 	// Register binding position per function-scope local index, or -1.
 	variable_positions []int
 	executable    &Executable
+	output_storage platform.ThreadScratchScope
 	strict        bool
 	starting_line u32 = 1
 	range         SourceRange
@@ -59,8 +62,8 @@ fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
 	index := u32(generator.executable.instructions.len)
 	mut start := generator.range.start
 	if start.line > 0 { start.line += generator.starting_line - 1 }
-	push_compiler_output(mut generator.executable.instructions, instruction)
-	generator.executable.record_source_position(index, start)
+	push_compiler_output(mut generator.executable.instructions, instruction, generator.output_storage)
+	generator.record_source_position(index, start)
 	return index
 }
 
@@ -76,7 +79,7 @@ fn (mut generator BytecodeGenerator) temporary() Operand {
 
 fn (mut generator BytecodeGenerator) constant(value Value) Operand {
 	index := u32(generator.executable.constants.len)
-	push_compiler_output(mut generator.executable.constants, value)
+	push_compiler_output(mut generator.executable.constants, value, generator.output_storage)
 	return Operand.constant(index)
 }
 
@@ -1094,6 +1097,8 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 		starting_line: script.starting_line
 		range:         script.parsed.program.range
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	generator.collect_vars(&script.parsed.program)!
 	generator.lexical_declarations(program.scope.children, true)!
 	generator.clear_completion()
@@ -1101,6 +1106,7 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 	generator.body_statements(mut vm, program.scope.children)!
 	generator.emit(Instruction{ op: .end, lhs: Operand.register(register_accumulator) })
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	script.cached_executable = generator.executable

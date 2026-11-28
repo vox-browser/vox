@@ -130,15 +130,15 @@ pub fn (executable &Executable) exception_handlers_for_offset(offset u32) ?Excep
 }
 
 @[inline; direct_array_access]
-fn (mut executable Executable) record_source_position(offset u32, start Position) {
-	positions := executable.bytecode_source_positions
+fn (mut generator BytecodeGenerator) record_source_position(offset u32, start Position) {
+	positions := generator.executable.bytecode_source_positions
 	if positions.len > 0 && positions[positions.len - 1].start == start {
 		return
 	}
-	push_compiler_output(mut executable.bytecode_source_positions, BytecodeSourcePosition{
+	push_compiler_output(mut generator.executable.bytecode_source_positions, BytecodeSourcePosition{
 		bytecode_offset: offset
 		start:           start
-	})
+	}, generator.output_storage)
 }
 
 fn source_map_index_at[T](entries []T, offset u32) int {

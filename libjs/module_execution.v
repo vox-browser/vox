@@ -72,6 +72,8 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 		starting_line: module_record.module_starting_line
 		range: module_record.parsed.program.range
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	for statement in body { generator.collect_vars(&statement)! }
 	generator.lexical_declarations(body, true)!
 	if default_expression != none {
@@ -98,6 +100,7 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	}
 	generator.emit(Instruction{op:.end,lhs:generator.constant(js_undefined())})
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	module_record.module_executable = generator.executable

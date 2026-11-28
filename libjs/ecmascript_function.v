@@ -190,6 +190,8 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function_body: true
 		generator_function: function.data.kind == .generator
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	function.prepare_register_bindings(mut generator, exclusions)
 	if function.data.body.kind.tag == .class_field_initializer {
 		expression := function.data.body.kind.expression() or { return error('Missing field initializer') }
@@ -213,9 +215,11 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	}
 	if generator.rejected_lexicals.len > 0 {
 		$if test { lexical_register_recompilations_for_test++ }
+		generator.output_storage.finish()
 		return function.compile_with_lexical_registers(mut vm, exclusions.with_rejected(generator.rejected_lexicals))
 	}
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	function.executable = generator.executable

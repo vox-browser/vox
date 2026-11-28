@@ -41,6 +41,16 @@ fn test_compiler_output_survives_repeated_buffer_growth() {
 	assert executable.instructions.len * int(sizeof(Instruction)) > 65536
 	assert executable.constants.len * int(sizeof(Value)) > 65536
 	assert executable.bytecode_source_positions.len * int(sizeof(BytecodeSourcePosition)) > 65536
+	$if prealloc {
+		if !keep_compiler_output_buffers {
+			assert executable.instructions.cap == executable.instructions.len
+			assert executable.constants.cap == executable.constants.len
+			assert executable.bytecode_source_positions.cap == executable.bytecode_source_positions.len
+		}
+	}
+	// A second compilation may reuse the first compilation's scratch blocks.
+	mut second := Script.parse('var value=0; value+=1; value', vm.realm(), 'second.js', unsafe { nil })!
+	second.compile(mut vm)!
 	first := executable.source_range_at(0)?
 	last := executable.source_range_at(u32(executable.instructions.len - 1))?
 	assert first.filename().str() == 'grown-bytecode.js'
