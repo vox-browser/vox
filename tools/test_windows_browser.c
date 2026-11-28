@@ -3,12 +3,56 @@
  */
 #define WIN32_LEAN_AND_MEAN
 #include <stdio.h>
+#include <string.h>
 #include <wchar.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <dbghelp.h>
 
 static DWORD browser_pid;
 static HWND browser_window;
+
+/* Capture from the driver, before failure cleanup kills the hung child.
+ * Load the system provider only when an explicit diagnostic path is set. */
+static void capture_browser_failure(HANDLE process, char const *phase) {
+  wchar_t path[32768];
+  DWORD length = GetEnvironmentVariableW(L"VOX_WINDOWS_FAILURE_DUMP", path, 32768);
+  if (!length && !strcmp(phase, "close"))
+    length = GetEnvironmentVariableW(L"VOX_WINDOWS_CLOSE_DUMP", path, 32768);
+  if (!length) return;
+  if (length >= 32768) {
+    fputs("Browser failure dump path is too long\n", stderr);
+    return;
+  }
+  HMODULE library = LoadLibraryExW(L"dbghelp.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!library) {
+    fprintf(stderr, "Loading system DbgHelp failed: %lu\n", GetLastError());
+    return;
+  }
+  __typeof__(MiniDumpWriteDump) *write_dump =
+      (__typeof__(MiniDumpWriteDump) *)(void *)GetProcAddress(library, "MiniDumpWriteDump");
+  if (!write_dump) {
+    fprintf(stderr, "Resolving MiniDumpWriteDump failed: %lu\n", GetLastError());
+    FreeLibrary(library);
+    return;
+  }
+  HANDLE file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                            CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+  if (file == INVALID_HANDLE_VALUE) {
+    fprintf(stderr, "Creating browser failure dump failed: %lu\n", GetLastError());
+    FreeLibrary(library);
+    return;
+  }
+  BOOL saved = write_dump(process, browser_pid, file, MiniDumpWithThreadInfo,
+                          NULL, NULL, NULL);
+  DWORD error = saved ? ERROR_SUCCESS : GetLastError();
+  CloseHandle(file);
+  FreeLibrary(library);
+  fprintf(stderr, "Browser failure dump: phase=%s saved=%d error=0x%08lx path=%ls\n",
+          phase, saved, (unsigned long)error, path);
+  fflush(stderr);
+}
+
 static BOOL CALLBACK find_browser(HWND window, LPARAM unused) {
   (void)unused;
   DWORD pid = 0;
@@ -63,22 +107,40 @@ static int activate_browser(void) {
   return 0;
 }
 
-static int wait_title(HANDLE process, wchar_t const *expected) {
-  ULONGLONG deadline = GetTickCount64() + 120000;
+static int document_title_matches(wchar_t const *title, wchar_t const *expected,
+                                  int exact_document) {
+  if (!exact_document) return wcsstr(title, expected) != NULL;
+  size_t length = wcslen(expected);
+  return length && !wcsncmp(title, expected, length) &&
+         (!title[length] || !wcsncmp(title + length, L" — vox [", 8));
+}
+
+static int wait_title_matching(HANDLE process, wchar_t const *expected,
+                               int exact_document) {
+  /* Opt-in live pages include network, stylesheet and font loading. Give
+   * software-emulated Windows time to finish; local fixtures stay bounded. */
+  ULONGLONG deadline = GetTickCount64() + (exact_document ? 600000 : 120000);
   while (GetTickCount64() < deadline) {
     if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0)
       return 0;
     EnumWindows(find_browser, 0);
     wchar_t title[512] = {0};
-    if (browser_window && GetWindowTextW(browser_window, title, 512) &&
-        wcsstr(title, expected))
-      return 1;
+    if (browser_window && GetWindowTextW(browser_window, title, 512)) {
+      /* A live load must supply the document title itself. An error page
+       * mentioning the expected title must not satisfy this check. */
+      if (document_title_matches(title, expected, exact_document))
+        return 1;
+    }
     Sleep(100);
   }
   wchar_t title[512] = {0};
   GetWindowTextW(browser_window, title, 512);
   fwprintf(stderr, L"Expected title %ls; got %ls\n", expected, title);
   return 0;
+}
+
+static int wait_title(HANDLE process, wchar_t const *expected) {
+  return wait_title_matching(process, expected, 0);
 }
 
 static int write_fixture(wchar_t const *path, char const *source,
@@ -111,6 +173,36 @@ static int wait_pixel(HANDLE process, int x, int y, COLORREF expected) {
   }
   fprintf(stderr, "Pixel %d,%d expected=%06lx actual=%06lx foreground=%p window=%p\n", x, y,
       (unsigned long)expected, (unsigned long)last, (void*)GetForegroundWindow(), (void*)browser_window);
+  return 0;
+}
+
+static int gradient_text_pixels(void) {
+  POINT origin = {448, 190};
+  if (!ClientToScreen(browser_window, &origin)) return 0;
+  HDC desktop = GetDC(NULL);
+  if (!desktop) return 0;
+  int ink = 0, red = 0, blue = 0;
+  int left = 40, right = -1, top = 36, bottom = -1;
+  for (int y = 0; y < 36; ++y) {
+    for (int x = 0; x < 40; ++x) {
+      COLORREF color = GetPixel(desktop, origin.x + x * 4, origin.y + y * 4);
+      if (color == CLR_INVALID || color == RGB(44, 160, 90)) continue;
+      if (GetRValue(color) > 190 && GetBValue(color) < 90) ++red;
+      if (GetBValue(color) > 190 && GetRValue(color) < 90) ++blue;
+      if (x < left) left = x;
+      if (x > right) right = x;
+      if (y < top) top = y;
+      if (y > bottom) bottom = y;
+      ++ink;
+    }
+  }
+  ReleaseDC(NULL, desktop);
+  // Count bare background inside the ink bounds so a gradient rectangle
+  // cannot pass by leaving bare pixels around its border.
+  int area = (right - left + 1) * (bottom - top + 1);
+  if (red > 8 && blue > 8 && ink * 4 < area * 3) return 1;
+  fprintf(stderr, "Gradient text samples: red=%d blue=%d ink=%d area=%d\n",
+          red, blue, ink, area);
   return 0;
 }
 
@@ -209,9 +301,11 @@ static int browser_uses_mesa(void) {
 }
 
 int wmain(int argc, wchar_t **argv) {
-  if (argc != 3 && argc != 4) {
+  if ((argc != 3 && argc != 4 && argc != 6) ||
+      (argc == 6 && (wcsncmp(argv[4], L"https://", 8) || !argv[5][0]))) {
     fwprintf(stderr,
-             L"usage: test_windows_browser.exe BROWSER PRIVATE_FIXTURE_DIR [WEBGL_FIXTURE]\n");
+             L"usage: test_windows_browser.exe BROWSER PRIVATE_FIXTURE_DIR "
+             L"[WEBGL_FIXTURE [HTTPS_URL EXPECTED_DOCUMENT_TITLE]]\n");
     return 2;
   }
   SetProcessDPIAware();
@@ -222,7 +316,18 @@ int wmain(int argc, wchar_t **argv) {
     return 2;
   char const first[] = "<!doctype html><title>Windows startup passed</title>"
       "<body id=\"click-target\" style=\"margin:0;background:#2ca05a;color:white;height:100vh\" "
-      "onclick=\"this.style.backgroundColor='#ad394c'\"><h1>Windows startup passed</h1></body><script>globalThis.nativeInputReady=true;</script>";
+      "onclick=\"this.style.backgroundColor='#ad394c'\"><h1>Windows startup passed</h1>"
+      "<svg width='240' height='280' style='position:absolute;left:0;top:80px'>"
+      "<defs><linearGradient id='band' gradientUnits='userSpaceOnUse' x1='52' y1='0' x2='130' y2='0'>"
+      "<stop offset='0' stop-color='#ed4626'/><stop offset='1' stop-color='#214ada'/>"
+      "</linearGradient></defs>"
+      "<path d='M16 0H176V200H16Z M72 68H104V180H72Z' fill='url(#band)' fill-rule='evenodd'/>"
+      "<path d='M0 0V280' transform='translate(208) scale(3 1)' fill='none' "
+      "stroke='#edc33b' stroke-width='12' stroke-dasharray='180 100' vector-effect='non-scaling-stroke'/>"
+      "</svg><div style='position:absolute;left:450px;top:112px;font:bold 72px/96px sans-serif'>"
+      "<span style='background:linear-gradient(90deg,#ff3200 30%,#104cff 70%);"
+      "background-clip:text;color:transparent'>0.5</span></div>"
+      "</body><script>globalThis.nativeInputReady=true;</script>";
   char const second[] = "<!doctype html><title>Windows address entry "
                         "passed</title><h1>Navigation passed</h1>";
   if (!write_fixture(initial, first, sizeof first - 1) ||
@@ -255,6 +360,22 @@ int wmain(int argc, wchar_t **argv) {
   if (!wait_pixel(browser.hProcess, 400, 300, RGB(44, 160, 90)))
     goto finished;
   puts("PASS: native startup and rendered pixels");
+  fflush(stdout);
+
+  phase = "svg-pixels";
+  if (!wait_pixel(browser.hProcess, 36, 300, RGB(237, 70, 38)) ||
+      !wait_pixel(browser.hProcess, 88, 300, RGB(44, 160, 90)) ||
+      !wait_pixel(browser.hProcess, 160, 300, RGB(33, 74, 218)) ||
+      !wait_pixel(browser.hProcess, 211, 300, RGB(237, 195, 59)) ||
+      !wait_pixel(browser.hProcess, 217, 300, RGB(44, 160, 90)) ||
+      !wait_pixel(browser.hProcess, 211, 390, RGB(44, 160, 90)))
+    goto finished;
+  puts("PASS: SVG gradient, even-odd hole, and dashed non-scaling stroke pixels");
+  fflush(stdout);
+
+  phase = "gradient-text-pixels";
+  if (!gradient_text_pixels()) goto finished;
+  puts("PASS: CSS gradient paints inside the text mask");
   fflush(stdout);
 
   phase = "click";
@@ -310,7 +431,7 @@ int wmain(int argc, wchar_t **argv) {
        "fragment");
   fflush(stdout);
 
-  if (argc == 4) {
+  if (argc >= 4) {
     phase = "WebGL";
     /* Navigate the unchanged shared fixture only after startup/input checks. */
     wchar_t fixture[32768];
@@ -333,6 +454,14 @@ int wmain(int argc, wchar_t **argv) {
     fflush(stdout);
   }
 
+  if (argc == 6) {
+    phase = "HTTPS";
+    if (!enter_address(argv[4]) ||
+        !wait_title_matching(browser.hProcess, argv[5], 1)) goto finished;
+    puts("PASS: live HTTPS navigation and expected document title");
+    fflush(stdout);
+  }
+
   phase = "close";
   if (!PostMessageW(browser_window, WM_CLOSE, 0, 0) ||
       WaitForSingleObject(browser.hProcess, 120000) != WAIT_OBJECT_0)
@@ -352,6 +481,8 @@ finished:
     fprintf(stderr, "FAIL: phase=%s pid=%lu error=%lu child_exit=%lu window=%p foreground=%p title=%ls\n", phase,
             (unsigned long)browser_pid, (unsigned long)error, (unsigned long)code,
             (void*)browser_window, (void*)GetForegroundWindow(), title);
+    if (code == STILL_ACTIVE)
+      capture_browser_failure(browser.hProcess, phase);
     TerminateProcess(browser.hProcess, 125);
     WaitForSingleObject(browser.hProcess, 10000);
   }

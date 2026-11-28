@@ -29,6 +29,16 @@ mut:
 	workspace               &platform.Arena = unsafe { nil }
 	allow_subtree_reuse      bool
 	nonreusable_flow_roots   map[u64]bool
+	// clean_subtree_reuse.v: ancestors being built whose DOM node is flagged
+	// for a complete rebuild, and elements already found ineligible.
+	flagged_ancestor_depth   int
+	// Flagged ancestors whose flag may cover their whole subtree, whether the
+	// element whose children are being built is flagged, and the root of the
+	// tree this build replaces.
+	covering_flag_depth      int
+	flagged_parent           bool
+	previous_tree_root       voidptr
+	clean_subtree_rejections map[u64]bool
 	quote_nesting_level      u32
 	counter_sets             map[i64]css.CountersSet
 	last_child_by_parent     map[i64]i64
@@ -37,6 +47,11 @@ mut:
 	// Block-level pseudo-element boxes of an InlineNode, waiting to be inserted
 	// into the nearest ancestor that is not an InlineNode.
 	hoisted_pseudo_element_boxes map[u64][]&Node
+	// in_place_tree_update.v: the committed box of the element an in-place
+	// update is building again, whose clean descendants keep their boxes, and
+	// the boxes kept so far.
+	in_place_replaced &Node = unsafe { nil }
+	in_place_kept     []InPlaceKeptBox
 }
 
 // insertion_parent_for_block_node(): in-flow blocks and out-of-flow boxes stay
@@ -257,6 +272,9 @@ fn build_layout_tree_from_computed_styles(document &dom.Document, mut style_comp
 	mut builder_state := new_tree_builder_state()
 	defer { builder_state.finish() }
 	builder_state.allow_subtree_reuse = !document.needs_full_layout_tree_update() && document_layout_result(document) != none
+	if previous_tree := document_layout_result(document) {
+		builder_state.previous_tree_root = voidptr(previous_tree.root)
+	}
 	if root_element_box := build_layout_box_for_element(document, root_element, style_computer, mut builder_state) {
 		propagate_root_styles_to_viewport(root_element_box, mut viewport)
 		viewport.append_child(root_element_box)
@@ -537,6 +555,14 @@ fn propagate_root_styles_to_viewport(root &Node, mut viewport Node) {
 	}
 }
 
+struct PaintBoxIndex {
+mut:
+	// Containing-block lookups include the Viewport's root-box mapping.
+	last map[u64]&BlockBox
+	// Client geometry follows the first transport box in tree order.
+	first map[u64]&BlockBox
+}
+
 // The result of laying out a document: the root layout box and the LayoutState holding every box's geometry.
 pub struct DocumentLayoutResult {
 pub:
@@ -606,14 +632,10 @@ mut:
 	// Scratch for refresh_local_paint_styles, kept for its storage.
 	paint_style_update_ordinary_handles HandleSet
 	paint_style_update_line_handles     HandleSet
-	// Layout handle -> retained paint box, including the Viewport's root-box
-	// mapping. The paint tree is immutable between refreshes, so wheel
-	// coordinates and visual-context rebuilds share one lazily built index.
-	boxes_by_layout_cache       map[u64]&BlockBox
-	boxes_by_layout_cache_valid bool
-	// Client geometry follows the first transport box in tree order. Other
-	// consumers of boxes_by_layout_cache retain their existing last-box rule.
-	visual_boxes_by_layout_cache map[u64]&BlockBox
+	// Wheel coordinates and visual-context rebuilds share a lazily built index
+	// for the current paint tree.
+	box_index &PaintBoxIndex = unsafe { nil }
+	box_index_arena &platform.Arena = unsafe { nil }
 	// Private recording storage plus command vectors returned by the shell.
 	record_scratch CompatibilityRecordScratch
 	paintable_bindings []&dom.Paintable
@@ -659,7 +681,7 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	} else {
 		BlockBox{}
 	}
-	result_ptr := &DocumentLayoutResult{
+	mut result_ptr := &DocumentLayoutResult{
 		root: result.root
 		state: result.state
 		document: document
@@ -678,13 +700,19 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	}
 	// The replaced result no longer publishes commands; the shell keeps any
 	// scene it adopted until it adopts the next one.
-	if previous_result != unsafe { nil } && voidptr(previous_result) != voidptr(result_ptr) {
+	if previous_result != unsafe { nil } {
 		previous_result.retire_display_list_scene()
+		result_ptr.box_index_arena = previous_result.take_box_index_arena()
+		if result_ptr.box_index_arena != unsafe { nil } { result_ptr.box_index_arena.reset() }
 		previous_result.retire_paint_tree_storage()
 	}
 	if build_paint_tree {
 		install_document_painting_bridge(document, result_ptr)
 		result_ptr.remember_native_equal_text_inputs(viewport_width, viewport_height)
+	}
+	if previous_result != unsafe { nil } {
+		mut retired_state := previous_result.state
+		if retired_state != unsafe { nil } { retired_state.retire_native_layout_pass_storage(document) }
 	}
 	return voidptr(result_ptr)
 }
@@ -871,18 +899,26 @@ fn document_has_computed_style_for_viewport(document &dom.Document, width f64, h
 // pipeline directly and never repeats the cascade while building the tree.
 fn run_document_layout_with_current_style(document &dom.Document, viewport_width f64, viewport_height f64, needs_layout_tree_rebuild bool) ?DocumentLayoutResult {
 	mut timing_checkpoint := time.sys_mono_now()
+	mut same_tree := !needs_layout_tree_rebuild
 	root := if !needs_layout_tree_rebuild {
 		previous := document_layout_result(document) or { return none }
 		previous.root
 	} else {
 		mut style_computer := css.css_style_computer_for(document)
-		build_layout_tree_from_computed_styles(document, mut style_computer, timing_checkpoint) or {
-			return none
+		// in_place_tree_update.v: keep the committed tree when every flagged
+		// branch can be updated in place.
+		if kept := update_layout_tree_in_place(document, mut style_computer) {
+			same_tree = true
+			kept
+		} else {
+			build_layout_tree_from_computed_styles(document, mut style_computer, timing_checkpoint) or {
+				return none
+			}
 		}
 	}
 	timing_checkpoint = layout_timing_checkpoint('    build_tree_total', timing_checkpoint)
 	return finish_document_layout_with_reuse(document, root, viewport_width, viewport_height,
-		timing_checkpoint, !needs_layout_tree_rebuild)
+		timing_checkpoint, same_tree)
 }
 
 struct SizeQueryContainerGeometry {
@@ -966,6 +1002,8 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	geometry_started := started
 	mut timing_checkpoint := started
 	mut state := LayoutState.new()
+	state.enable_native_layout_pass_storage(document)
+	state.layout_tree_order_ = voidptr(root.tree_order_)
 	mut previous_backoff := unsafe { &RetainedBlockBackoffTable(nil) }
 	if previous := document_layout_result(document) {
 		unsafe {
@@ -978,6 +1016,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 			state.subtree_reuse_source_ = unsafe { &LayoutState(previous.state) }
 		}
 	}
+	state.pass_serial_ = next_layout_pass_serial()
 	state.begin_retained_block_backoff_pass(previous_backoff)
 	state.enable_measurement_chunk_pool()
 	$if prealloc {
@@ -985,6 +1024,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	}
 	defer { state.release_measurement_chunk_pool() }
 	mut geometry_scratch := begin_document_geometry_scratch(document)
+	mut ascii_shapes := prepare_first_layout_ascii_shapes(document, root)
 	layout_viewport(mut state, viewport, viewport_width * document.layout_coordinate_scale(),
 		viewport_height * document.layout_coordinate_scale())
 	timing_checkpoint = layout_timing_checkpoint('      formatting_contexts', timing_checkpoint)
@@ -1005,6 +1045,7 @@ fn run_document_geometry_with_reuse(document &dom.Document, root &Node, viewport
 	// Decisions are geometry-workspace data; later passes keep the records,
 	// not the traversal map backed by this pass's scratch arena.
 	state.subtree_layout_decisions_ = map[u64]SubtreeLayoutDecision{}
+	ascii_shapes.finish()
 	geometry_scratch.finish()
 	// The new cache retains only contexts present in this committed pass. Drop
 	// the lookup owner for removed or otherwise ineligible previous contexts.
@@ -1072,9 +1113,10 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 		if relaid := relayout_dirty_text_controls(document, root, previous_state, pass) {
 			state = relaid
 			if verify_text_control_relayout {
-				full, _ := run_document_geometry(document, root, viewport, viewport_width,
+				mut full, _ := run_document_geometry(document, root, viewport, viewport_width,
 					viewport_height, timing_checkpoint)
 				verify_text_control_geometry(state, full)
+				full.release_native_layout_pass_storage()
 			}
 		}
 	}
@@ -1082,9 +1124,10 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 		if relaid := relayout_incrementally(document, root, previous_state, pass, replaced_sizes) {
 			state = relaid
 			if verify_incremental_layout {
-				full, _ := run_document_geometry(document, root, viewport, viewport_width,
+				mut full, _ := run_document_geometry(document, root, viewport, viewport_width,
 					viewport_height, timing_checkpoint)
 				verify_incremental_layout_geometry_for(document, pass, state, full)
+				full.release_native_layout_pass_storage()
 			}
 		}
 	}
@@ -1092,11 +1135,14 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 		state, timing_checkpoint = run_document_geometry_with_reuse(document, root, viewport,
 			viewport_width, viewport_height, timing_checkpoint, reuse && !verify_incremental_layout_control)
 		if reuse && verify_incremental_layout {
-			full, _ := run_document_geometry(document, root, viewport, viewport_width,
+			mut full, _ := run_document_geometry(document, root, viewport, viewport_width,
 				viewport_height, timing_checkpoint)
 			verify_incremental_layout_geometry_for(document, pass, state, full)
+			full.release_native_layout_pass_storage()
 		}
 	}
+	report_incremental_layout_pass(same_tree)
+	report_clean_subtree_reuse()
 	state.committed_pass_ = pass
 	state.replaced_sizes_ = replaced_sizes
 	root_placeholder := commit_dom_layout_attachment(root, state, prepared_attachment)
@@ -1104,9 +1150,11 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 		root_node: root_placeholder
 	})
 	invalidate_size_queries_after_geometry_commit(previous_query_container_geometry)
-	root.for_each_in_inclusive_subtree(fn (node &Node) dom.TraversalDecision {
+	committed_root := voidptr(root)
+	root.for_each_in_inclusive_subtree(fn [committed_root] (node &Node) dom.TraversalDecision {
 		mut mutable_node := unsafe { &Node(node) }
 		mutable_node.reset_needs_layout_update()
+		mutable_node.tree_root_ = committed_root
 		return .@continue
 	})
 	layout_timing_checkpoint('    attach_layout', timing_checkpoint)
@@ -1127,9 +1175,18 @@ pub fn document_layout_result(document &dom.Document) ?&DocumentLayoutResult {
 
 fn build_layout_box_for_element(document &dom.Document, element &dom.Element, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) ?&Node {
 	if builder_state.allow_subtree_reuse {
+		if clean := reusable_clean_subtree(element, mut builder_state) {
+			return clean
+		}
 		if retained := reusable_clean_flow_subtree(element, mut builder_state.nonreusable_flow_roots) {
 			resolve_retained_flow_counters(retained, mut builder_state)
 			return retained.root
+		}
+		if clean_subtree_reuse_diagnostics { note_rebuilt_element(element, builder_state) }
+	}
+	if builder_state.in_place_replaced != unsafe { nil } {
+		if kept := in_place_kept_descendant(element, mut builder_state) {
+			return kept
 		}
 	}
 	return build_layout_box_for_element_with_svg_resource_kind(document, element, style_computer, mut builder_state, none)
@@ -1151,6 +1208,19 @@ fn layout_node_is_attached_to_dom_subtree(layout_node &Node, subtree_root &dom.N
 		ancestor = current.parent()
 	}
 	return false
+}
+
+// Nested top-layer elements own viewport subtrees, independent of the DOM
+// subtree being cleared. Preserve their boxes and pending update flags.
+fn clear_stale_layout_and_paint_node_in_subtree(node &dom.Node, subtree_root &dom.Node, content_visibility_hidden_root ?&dom.Node) dom.TraversalDecision {
+	if voidptr(node) != voidptr(subtree_root) {
+		if element := node.as_element() {
+			if element.rendered_in_top_layer() {
+				return .skip_children_and_continue
+			}
+		}
+	}
+	return clear_stale_layout_and_paint_node(node, content_visibility_hidden_root)
 }
 
 fn clear_stale_layout_and_paint_node(node &dom.Node, content_visibility_hidden_root ?&dom.Node) dom.TraversalDecision {
@@ -1207,8 +1277,9 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 
 	// `display: none` produces no box (and neither do its descendants).
 	if computed.display().is_none() {
-		element.as_node().for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {
-			return clear_stale_layout_and_paint_node(node, none)
+		subtree_root := element.as_node()
+		subtree_root.visit_shadow_including_inclusive_descendants(fn [subtree_root] (node &dom.Node) dom.TraversalDecision {
+			return clear_stale_layout_and_paint_node_in_subtree(node, subtree_root, none)
 		})
 		return none
 	}
@@ -1259,21 +1330,34 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	if computed.content_visibility() == .hidden {
 		hidden_root := element.as_node()
 		hidden_root.visit_shadow_including_descendants(fn [hidden_root] (node &dom.Node) dom.TraversalDecision {
-			return clear_stale_layout_and_paint_node(node, hidden_root)
+			return clear_stale_layout_and_paint_node_in_subtree(node, hidden_root, hidden_root)
 		})
 		// Assigned slottables are not DOM descendants of the slot, so the
 		// descendant cleanup above cannot reach their stale layout state.
 		if element.is_html_element() && element.local_name() == 'slot' {
 			slot := unsafe { &dom.HTMLSlotElement(element) }
 			for slottable_root in slot.assigned_nodes_internal() {
-				slottable_root.visit_shadow_including_inclusive_descendants(fn [slottable_root] (node &dom.Node) dom.TraversalDecision {
-					return clear_stale_layout_and_paint_node(node, slottable_root)
+				slottable_root.visit_shadow_including_inclusive_descendants(fn [hidden_root, slottable_root] (node &dom.Node) dom.TraversalDecision {
+					return clear_stale_layout_and_paint_node_in_subtree(node, hidden_root, slottable_root)
 				})
 			}
 		}
 		return box_node
 	}
 
+	// clean_subtree_reuse.v: nothing below a flagged node keeps its boxes on
+	// the strength of the invalidation flags.
+	rebuilds_whole_subtree := element.as_node().needs_layout_tree_update_()
+	covers_descendants := rebuilds_whole_subtree && !element.as_node().layout_tree_update_keeps_descendants()
+	parent_was_flagged := builder_state.flagged_parent
+	builder_state.flagged_parent = rebuilds_whole_subtree
+	if rebuilds_whole_subtree { builder_state.flagged_ancestor_depth++ }
+	if covers_descendants { builder_state.covering_flag_depth++ }
+	defer {
+		builder_state.flagged_parent = parent_was_flagged
+		if rebuilds_whole_subtree { builder_state.flagged_ancestor_depth-- }
+		if covers_descendants { builder_state.covering_flag_depth-- }
+	}
 	// Collect generated ::before content, DOM children, then generated ::after
 	// content in tree order.
 	mut children := []&Node{}
@@ -1369,7 +1453,7 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	}
 	mut list_item_marker := ?&Node(none)
 	if box_node.is_list_item_box() {
-		if marker := build_list_item_marker(document, element, computed, mut builder_state) {
+		if marker := build_list_item_marker(document, element, computed, .marker, mut builder_state) {
 			list_item_marker = marker
 			mut list_item := unsafe { &ListItemBox(box_node) }
 			list_item.set_marker(marker)
@@ -1512,8 +1596,8 @@ fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapsho
 		}
 		// A previous layout may have selected this child. Detach its whole stale
 		// subtree when the selected child changes between tree rebuilds.
-		child.for_each_shadow_including_inclusive_descendant(fn (node &dom.Node) dom.TraversalDecision {
-			return clear_stale_layout_and_paint_node(node, none)
+		child.visit_shadow_including_inclusive_descendants(fn [child] (node &dom.Node) dom.TraversalDecision {
+			return clear_stale_layout_and_paint_node_in_subtree(node, child, none)
 		})
 	}
 	if selected := selected_child {
@@ -1652,12 +1736,12 @@ fn svg_resource_target_in_tree_scope(owner &Node, document &dom.Document, fragme
 	if owner_dom := owner.dom_node() {
 		if shadow_root := owner_dom.containing_shadow_root() {
 			parent_node := unsafe { &dom.ParentNode(shadow_root) }
-			if target := parent_node.get_element_by_id(fragment) {
+			if target := parent_node.rendering_element_by_id(fragment) {
 				return target
 			}
 		}
 	}
-	return document.get_element_by_id(fragment)
+	return document.rendering_element_by_id(fragment)
 }
 
 fn svg_pattern_href(element &dom.Element) string {
@@ -1681,7 +1765,7 @@ fn linked_svg_pattern(element &dom.Element, mut seen map[i64]bool) ?&dom.Element
 	if fragment == '' {
 		return none
 	}
-	linked := element.document().get_element_by_id(fragment) or { return none }
+	linked := element.document().rendering_element_by_id(fragment) or { return none }
 	if !linked.is_svg_element() || linked.local_name() != 'pattern'
 		|| linked.as_node().unique_id() == element.as_node().unique_id() {
 		return none
@@ -1813,12 +1897,12 @@ fn materialize_svg_use_shadow_trees(document &dom.Document) {
 		}
 		mut target := ?&dom.Element(none)
 		if href.starts_with('#') && href.len > 1 {
-			target = document.get_element_by_id(url.percent_decode(href[1..]).bytestr())
+			target = document.rendering_element_by_id(url.percent_decode(href[1..]).bytestr())
 		} else if fragment_offset := href.index('#') {
 			if fragment_offset + 1 < href.len {
 				external_reference := href[..fragment_offset]
 				if external_document := svg_image_document_for_source(document, external_reference) {
-					target = external_document.get_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
+					target = external_document.rendering_element_by_id(url.percent_decode(href[fragment_offset + 1..]).bytestr())
 				}
 			}
 		}
@@ -1998,6 +2082,7 @@ fn static_control_placeholder_style(document &dom.Document, element &dom.Element
 }
 
 fn build_input_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties) []&Node {
+	note_input_tree_signature(element)
 	type_ := element.get_attribute_value('type').trim_space().to_lower()
 	type_state := html.html_input_element_parse_type_attribute(type_)
 	if type_state in [.text, .search, .telephone, .url, .email, .password, .date,
@@ -2690,7 +2775,7 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 			generated_style)
 	}
 	if node.is_list_item_box() {
-		if marker := build_list_item_marker(document, element, computed, mut builder_state) {
+		if marker := build_list_item_marker(document, element, computed, layout_pseudo, mut builder_state) {
 			mut list_item := unsafe { &ListItemBox(node) }
 			list_item.set_marker(marker)
 			attach_list_item_marker(mut node, marker, document, computed)
@@ -2711,10 +2796,13 @@ fn build_backdrop_pseudo_element(document &dom.Document, element &dom.Element, m
 	return node
 }
 
-fn build_list_item_marker(document &dom.Document, element &dom.Element, list_item_computed &css.ComputedProperties, mut builder_state TreeBuilderState) ?&Node {
-	marker_computed := css.computed_properties_for_pseudo_element(element, .marker) or {
+fn build_list_item_marker(document &dom.Document, element &dom.Element, list_item_computed &css.ComputedProperties, originating_pseudo css.PseudoElement, mut builder_state TreeBuilderState) ?&Node {
+	marker_style := css.computed_properties_for_pseudo_element(element, .marker) or {
 		list_item_computed.clone_for_anonymous_block()
 	}
+	// A marker of ::before or ::after belongs to that pseudo-element. Keep
+	// its style separate from the originating element's own ::marker.
+	marker_computed := if originating_pseudo == .marker { marker_style } else { marker_style.clone_for_nested_marker() }
 	if marker_computed.display().is_none() {
 		return none
 	}
@@ -2735,7 +2823,7 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 		mutable_marker_computed.set_content(content)
 		marker_box := ListItemMarkerBox.new(document, list_style_type, list_item_computed.list_style_position(), element, marker_computed)
 		mut marker := unsafe { &Node(marker_box) }
-		marker.set_generated_for(.marker, element)
+		marker.set_generated_for(originating_pseudo, element)
 		if styled := marker.as_node_with_style() {
 			mut mutable_styled := unsafe { &NodeWithStyle(styled) }
 			mutable_styled.set_content(content)
@@ -2747,7 +2835,7 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 			} else {
 				unsafe { &Node(TextNode.new_generated(document, item.value)) }
 			}
-			child.set_generated_for(.marker, element)
+			child.set_generated_for(originating_pseudo, element)
 			marker.append_child(child)
 		}
 		marker.set_children_are_inline(content.items.len > 0)
@@ -2766,19 +2854,19 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 	}
 	marker := ListItemMarkerBox.new(document, list_style_type, list_item_computed.list_style_position(), element, marker_computed)
 	mut marker_node := unsafe { &Node(marker) }
-	marker_node.set_generated_for(.marker, element)
+	marker_node.set_generated_for(originating_pseudo, element)
 	marker_node.set_children_are_inline(true)
 	if has_list_style_image {
 		image_value := list_style_image or { return marker_node }
 		if item := css.content_item_for_abstract_image(image_value, document.device_pixels_per_css_pixel()) {
 			inline_image_style := marker_computed.clone_for_anonymous_with_display(css.Display.from_short(.inline_))
 			mut image := unsafe { &Node(ImageBox.new_generated_for_content_item(document, inline_image_style, item)) }
-			image.set_generated_for(.marker, element)
+			image.set_generated_for(originating_pseudo, element)
 			marker_node.append_child(image)
 		}
 	} else {
 		mut text_node := unsafe { &Node(TextNode.new_generated(document, '')) }
-		text_node.set_generated_for(.marker, element)
+		text_node.set_generated_for(originating_pseudo, element)
 		marker_node.append_child(text_node)
 	}
 	return marker_node
