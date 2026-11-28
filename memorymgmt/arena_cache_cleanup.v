@@ -75,7 +75,7 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			if !keep_idle_libjs_syntax && app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
 				mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
 				vm.release_idle_syntax(now_ns)
-				app.schedule_idle_syntax_release(vm, now_ns)
+				app.schedule_idle_syntax_release(voidptr(vm), now_ns)
 			}
 			// Scripted documents also leave recycled transport/replay pages
 			// behind. These pages contain no live allocations, independently
@@ -88,8 +88,10 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 // A cleanup skips sources compiled from within the idle period, and the next
 // cleanup waits for more document work, which a settled page may never do.
 // Release those sources when they become idle.
-fn (mut app BrowserApp) schedule_idle_syntax_release(vm &libjs.VM, now_ns i64) {
+// `libjs` is imported only by -prealloc builds, so the VM arrives untyped.
+fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns i64) {
 	$if prealloc {
+		vm := unsafe { &libjs.VM(vm_pointer) }
 		due := vm.next_idle_syntax_release_ns() or { return }
 		delay_ms := int(if due > now_ns { (due - now_ns) / 1_000_000 } else { 0 }) + 50
 		if app.memory_maintenance.syntax_release_timer == unsafe { nil } {
@@ -116,6 +118,6 @@ fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
 		if vm.release_idle_syntax(now_ns) > 0 {
 			platform.release_unused_browser_memory()
 		}
-		app.schedule_idle_syntax_release(vm, now_ns)
+		app.schedule_idle_syntax_release(voidptr(vm), now_ns)
 	}
 }
