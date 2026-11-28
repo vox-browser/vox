@@ -4079,3 +4079,87 @@ identifier creation for 20.12 MiB and variable declarations for
 14.84 MiB. Copying unescaped text into literal storage accounted for
 5.09 MiB. These are allocation samples from an instrumented parser
 process. The parser and 3 GiB guard exited zero.
+
+### Reuse receiver environments in LibJS
+
+`d8e106007` lets `this`, `new.target` and synchronous `super` operations
+borrow an active function environment. The public environment-returning
+API still protects the record from recycling while a caller can retain it.
+The six focused C-backend test files passed with preallocation, Boehm
+and `-gc none`, including receiver changes across cached native calls,
+derived constructors, reentrant `super` operations and exposed environments.
+
+A standalone V `-prod` preallocation probe ran 60,000 calls reading
+`this` and 60,000 reading `new.target`. Both builds reopened the same
+three generated-code entries with the compiler disabled. Two runs per
+build returned 2,520,000 and recorded 120,001 native entries, 900,009
+fast steps and 1,140,021 slow steps. The control allocated 120,000
+function environments. The candidate allocated two and reused them
+119,998 times. Arena growth fell from 50,959,928 to 22,160,416 B, a
+saving of **28,799,512 B (56.5%)**. All probe and test guards exited zero.
+
+#### Installed GitHub replay
+
+The same 64-second original-origin archive protocol used fresh profiles
+and HTTP caches, retained OS caches, the 1024×768 viewport at 2× and
+the PNG reference above. The warm launches pinned 384 generated-code
+records and three verified native libraries with the same ABI. They
+resolved 381 native entries from disk, while misses executed in the
+LibJS interpreter. Every visit selected LibJS and left JavaScriptCore
+uninitialized. A separate diagnostic enabled execution counters.
+
+Both control builds had source-input SHA-256 `7d9d7085b63acfff4551cadbb9629cdea2ddad8d6ffd4486a863af4297ddd248`.
+Control 1 used `0c9e2e80b` with executable SHA-256 `b124b56a522242070f8e1f55c48aa607a2d8b92f42d49be748627d3072cf19da`.
+Controls 2 and 3 used `d532afe0a` with executable SHA-256 `f7a8008b3491576bf15fc04bafd683e86c814792553972c5c70b699cc5f0bcff`.
+Candidate receipt `20261128-025839-ed245e7a` used source-input SHA-256 `3563aac7ff91fc85cc329ddc77f67af254b89793139362064f356b052538b20d`
+and executable SHA-256 `66c86843ce1da692ab75a400a9ca0ce6432cbe375f1dd7c4d34cfaf9af66faf2`.
+All used single-unit C and literal V `-prod`. The generated C comparison
+found the intended lookup changes and a renamed compiler-generated
+favicon symbol. The native libraries and other pinned runtime inputs
+matched. Candidate startup smoke and the build guard exited zero.
+The build guard peaked at 7,671,103,488 B RSS.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard RSS peak (B) | One-minute load | Audit |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Control 1 | 1,341,574,144 | 1,594,543,800 | 66.47 | 1,525,661,696 | 6.87 | Pass |
+| Control 2 | 1,341,901,824 | 1,598,426,808 | 66.99 | 1,529,872,384 | 6.86 | Pass |
+| Control 3 | 1,344,572,392 | 1,595,199,136 | 66.70 | 1,530,904,576 | 8.52 | Pass |
+| Control diagnostic | 1,337,691,136 | 1,586,548,480 | 66.29 | 1,518,944,256 | 6.36 | Pass |
+| Candidate 1 | 1,315,621,840 | 1,566,428,856 | 66.97 | 1,504,722,944 | 5.81 | Pass |
+| Candidate 2 | 1,318,357,992 | 1,569,033,888 | 66.30 | 1,502,412,800 | 4.70 | Extra commit link |
+| Candidate diagnostic | 1,325,370,392 | 1,572,867,792 | 66.13 | 1,502,445,568 | 4.29 | Pass |
+| Candidate 3 | 1,312,115,664 | 1,561,104,056 | 66.09 | 1,492,959,232 | 4.46 | Pass |
+
+These archived visits fulfilled 81 modules and replayed the same
+150 archived responses and two unmatched requests. Browser exits and
+PID adoption passed. Candidate 2 added a commit link to `folder-row-5`
+and differed in 1,387 pixels. Its controller and guard exited 1.
+The other listed visits exited zero and matched the exact reference.
+The first seed attempt stopped before browser launch on a reference-file
+identity error. The second seeded the 384 records and held
+1,478,037,488 B near capture. It matched the PNG and the content audit,
+then failed the initial request-count assertion, which counted only
+archived responses against the total. Its guard exited 125 after
+cleaning up a remaining compiler. The seed files were validated
+independently before warm reuse.
+
+The two exact uninstrumented candidate captures had a median of
+**1,313,868,752 B**, 29,368,356 B (2.19%) below the median of controls
+2 and 3 on the same control executable. The warm captures used the
+same 381 cache hits and recorded 3,791 to 3,794 misses. Candidate
+launches had lower host load. The second candidate's content failure
+leaves the full cohort inconclusive. The exact-capture median is still
+813,868,752 B above the 500 MB target.
+
+The control diagnostic recorded 58,896 native entries and 168,217
+function environment allocations. The candidate diagnostic recorded
+60,116 native entries and 61,671 allocations. The two diagnostics
+executed different numbers of callbacks. The allocation counts and the
+standalone probe identify the path that saved memory.
+
+The signed-out live diagnostic used 1,342,884,912 B near capture at
+69.42 seconds, recorded 67,999 native entries, and fulfilled 73 modules.
+It included 34 rows, 51 commit links, the latest commit and README.
+The existing `CSSStyleSheet` and `indexOf` errors failed the script
+audit. The browser exited zero with PID adoption and the controller
+and guard exited 1. The guard peaked at 1,520,844,800 B RSS.
