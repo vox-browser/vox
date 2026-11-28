@@ -31,8 +31,8 @@ fn (mut vm VM) own_global_data_binding(environment Environment, name Utf16String
 		if environment.object_record.with_environment { return none }
 		if environment.declarative_record.bindings.len != 0 && environment.declarative_record.has_binding_named(name) { return none }
 		object := environment.object_record.binding_object
-		if object.proxy_object != none || object.host_properties != none || object.typed_array != none
-			|| object.string_object != none || object.arguments_object != none
+		if object.exotic_slots.proxy_object != none || object.host_properties != none || object.typed_array != none
+			|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none
 			|| object.legacy_platform_object != none || object.array_object != none { return none }
 		value := vm.live_global_data_binding(object, name) or { return none }
 		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.own_global_binding_reads++ } }

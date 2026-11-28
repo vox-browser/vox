@@ -18,6 +18,7 @@ fn test_object_create_matches_struct_literal_defaults() {
 	}
 	assert created.extensible == reference.extensible && created.class_name == reference.class_name
 	assert created.properties.len == 0 && voidptr(created.slots) == voidptr(empty_object_slots)
+	assert voidptr(created.exotic_object_slots()) == voidptr(empty_exotic_object_slots)
 	mut copy := *created
 	// Equal but separately allocated: compare every other byte.
 	copy.properties = reference.properties
@@ -43,6 +44,7 @@ fn test_callable_metadata_is_local_to_functions() {
 		fn (mut vm VM) !Value { return Value.from_i32(42) }, 0, PropertyName.from_str('answer'), none)
 	object := native.object
 	assert uint(voidptr(object.function_slots)) - uint(voidptr(object)) == sizeof(Object)
+	assert voidptr(object.exotic_object_slots()) == voidptr(ordinary.exotic_object_slots())
 	assert object.function_slots.native_callable && object.constructor() == none
 	assert (*object.function_slots.native_initial_name?).str() == 'answer'
 
@@ -57,6 +59,23 @@ fn test_callable_metadata_is_local_to_functions() {
 	assert other.callable() == none && other.constructor() == none
 	assert call(mut vm, Value.from_object(ordinary), js_undefined(), [])!.as_i32() == 42
 	assert call(mut vm, Value.from_object(object), js_undefined(), [])!.as_i32() == 42
+}
+
+fn test_exotic_payloads_belong_to_their_objects() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	prototype := realm.object_prototype_record()
+	target := Object.create(realm, prototype)
+	first := StringObject.create(realm, vm.create_string_from_str('first'), prototype)
+	second := StringObject.create(realm, vm.create_string_from_str('second'), prototype)
+	proxy := ProxyObject.create(realm, target, Object.create(realm, prototype))
+	assert voidptr(target.exotic_object_slots()) == voidptr(empty_exotic_object_slots)
+	assert voidptr(first.object.exotic_object_slots()) != voidptr(second.object.exotic_object_slots())
+	assert voidptr(first.object.exotic_object_slots().string_object?) == voidptr(first)
+	assert voidptr(second.object.exotic_object_slots().string_object?) == voidptr(second)
+	assert voidptr(proxy.object.exotic_object_slots().proxy_object?) == voidptr(proxy)
+	assert proxy.object.exotic_object_slots().string_object == none
 }
 
 fn object_creation_eval(source string) !string {

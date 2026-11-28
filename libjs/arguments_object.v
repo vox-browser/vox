@@ -75,7 +75,7 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 				arguments.parameter_map[u32(index)] = environment.find_binding_index(name)
 			}
 		}
-		object.arguments_object = arguments
+		object.exotic_slots = &ObjectExoticSlots{arguments_object: arguments}
 		object.define_direct_property(PropertyName.from_str('callee'), Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
 	}

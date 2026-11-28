@@ -15,7 +15,7 @@ pub:
 }
 
 pub fn (object &Object) get_own_property_checked(mut vm VM, key PropertyName) !OwnPropertyResult {
-	if proxy := object.proxy_object { return proxy.get_own_property(mut vm, key) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.get_own_property(mut vm, key) }
 	if metadata := object.legacy_platform_object {
 		if metadata.named_properties != none { return object.legacy_get_own_property_checked(mut vm, key) }
 	}
@@ -23,7 +23,7 @@ pub fn (object &Object) get_own_property_checked(mut vm VM, key PropertyName) !O
 }
 
 pub fn (object &Object) own_property_keys_checked(mut vm VM) ![]PropertyName {
-	if proxy := object.proxy_object { return proxy.own_keys(mut vm) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.own_keys(mut vm) }
 	if metadata := object.legacy_platform_object {
 		if metadata.named_properties != none { return object.legacy_named_property_keys(mut vm) }
 	}
@@ -43,12 +43,12 @@ pub fn (object &Object) has_own_property_checked(mut vm VM, key PropertyName) !b
 }
 
 pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool {
-	if proxy := object.proxy_object { return proxy.has(mut vm, key) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
 	mut current := ?&Object(object)
 	for {
 		holder := current or { return false }
 		vm.consume_execution_budget()!
-		if proxy := holder.proxy_object { return proxy.has(mut vm, key) }
+		if proxy := holder.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
 		if array := holder.typed_array {
 			if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
 		}
@@ -59,27 +59,27 @@ pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool 
 }
 
 pub fn (object &Object) get_prototype_of_checked(mut vm VM) !PrototypeResult {
-	if proxy := object.proxy_object { return proxy.get_prototype_of(mut vm) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.get_prototype_of(mut vm) }
 	return PrototypeResult{prototype: object.internal_get_prototype_of()}
 }
 
 pub fn (mut object Object) set_prototype_of_checked(mut vm VM, prototype ?&Object) !bool {
-	if proxy := object.proxy_object { return proxy.set_prototype_of(mut vm, prototype) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.set_prototype_of(mut vm, prototype) }
 	return object.internal_set_prototype_of(prototype)
 }
 
 pub fn (object &Object) is_extensible_checked(mut vm VM) !bool {
-	if proxy := object.proxy_object { return proxy.is_extensible(mut vm) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.is_extensible(mut vm) }
 	return object.internal_is_extensible()
 }
 
 pub fn (mut object Object) prevent_extensions_checked(mut vm VM) !bool {
-	if proxy := object.proxy_object { return proxy.prevent_extensions(mut vm) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.prevent_extensions(mut vm) }
 	return object.internal_prevent_extensions()
 }
 
 pub fn (mut object Object) delete_checked(mut vm VM, key PropertyName) !bool {
-	if proxy := object.proxy_object { return proxy.delete_property(mut vm, key) }
+	if proxy := object.exotic_slots.proxy_object { return proxy.delete_property(mut vm, key) }
 	if metadata := object.legacy_platform_object {
 		if !(key.is_number() && metadata.indexed_properties != none) && metadata.named_properties != none {
 			if object.legacy_named_property_exposed(mut vm, key)! {

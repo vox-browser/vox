@@ -115,7 +115,7 @@ pub fn (mut environment ObjectEnvironment) set_mutable_binding(mut vm VM, name U
 	environment.binding_object.set(mut vm, key, value, if strict { .yes } else { .no }) or {
 		// Nothing like this in the spec; upstream produces a nicer error than the
 		// generic Object::set() failure when the property is read-only.
-		if strict && environment.binding_object.proxy_object == none {
+		if strict && environment.binding_object.exotic_slots.proxy_object == none {
 			if property := environment.binding_object.get_own_property_checked(mut vm, key)!.descriptor {
 				if !(property.writable or { true }) {
 					return vm.throw_error_type(.type_error, .desc_write_non_writable, name.str())

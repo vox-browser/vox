@@ -17,7 +17,7 @@ pub fn StringObject.create(realm &Realm, value &PrimitiveString, prototype &Obje
 		object: object
 		value: value
 	}
-	object.string_object = text
+	object.exotic_slots = &ObjectExoticSlots{string_object: text}
 	object.define_direct_property(PropertyName.from_str('length'),
 		Value.from_f64(f64(value.length_in_utf16_code_units())), 0)
 	return text

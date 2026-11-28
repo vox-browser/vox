@@ -12,7 +12,7 @@ fn string_primitive_from(mut vm VM) !&PrimitiveString {
 fn this_string_value(mut vm VM, value Value) !&PrimitiveString {
 	if value.is_string() { return value.as_string() }
 	if value.is_object() {
-		if wrapper := value.as_object().string_object { return wrapper.value }
+		if wrapper := value.as_object().exotic_slots.string_object { return wrapper.value }
 	}
 	return vm.throw_error_type(.type_error, .not_an_object_of_type, 'String')
 }

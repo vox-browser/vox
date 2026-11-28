@@ -46,8 +46,8 @@ fn use_indexed_prototype_lookups() bool {
 }
 
 fn indexed_prototype_storage(object &Object) ?&IndexedProperties {
-	if object.proxy_object != none || object.host_properties != none || object.array_object != none
-		|| object.typed_array != none || object.string_object != none || object.arguments_object != none
+	if object.exotic_slots.proxy_object != none || object.host_properties != none || object.array_object != none
+		|| object.typed_array != none || object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none
 		|| object.legacy_platform_object != none {
 		return none
 	}

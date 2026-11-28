@@ -45,7 +45,7 @@ fn test_typed_array_iterator_methods_yield_exact_all_kind_values_keys_and_real_e
 			for name in ['entries', 'keys', 'values'] {
 				result := typed_iterator_call(mut vm, name, Value.from_object(array.object),
 					prototype.object)!
-				iterator := result.as_object().array_iterator?
+				iterator := result.as_object().exotic_slots.array_iterator?
 				assert voidptr(result.as_object().prototype?) == voidptr(prototype.object)
 				assert voidptr(iterator.array.as_object()) == voidptr(array.object)
 					&& iterator.index == 0
@@ -131,7 +131,7 @@ fn test_typed_array_iterators_see_live_growth_recover_from_bounds_errors_and_rem
 		initialize_typed_array_from_array_buffer(mut vm, mut array, buffer, Value.from_i32(1),
 			js_undefined())!
 		result := typed_iterator_call(mut vm, name, Value.from_object(array.object), parent)!
-		mut iterator := result.as_object().array_iterator?
+		mut iterator := result.as_object().exotic_slots.array_iterator?
 		first := iterator.next(mut vm, parent)!
 		assert !first.done && iterator.index == 1
 		assert buffer.try_resize(0, true)

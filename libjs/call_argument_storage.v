@@ -17,7 +17,7 @@ fn can_borrow_call_arguments(value Value) bool {
 	$if test { if borrowed_call_arguments_disabled { return false } }
 	if !value.is_object() { return false }
 	object := value.as_object()
-	if object.proxy_object != none { return false }
+	if object.exotic_slots.proxy_object != none { return false }
 	callable := object.callable() or { return false }
 	eligible := if callable is NativeFunction { true }
 		else if callable is ECMAScriptFunction { callable.data.kind == .normal }

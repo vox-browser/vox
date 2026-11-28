@@ -110,7 +110,7 @@ pub fn new_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapabilit
 // synchronously. Custom constructors and prototype hooks use a fresh executor
 // because they can keep the callback supplied to the constructor.
 fn (object &Object) has_intrinsic_promise_constructor() bool {
-	if object.proxy_object != none || object.host_properties != none
+	if object.exotic_slots.proxy_object != none || object.host_properties != none
 		|| object.legacy_platform_object != none {
 		return false
 	}

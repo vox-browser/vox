@@ -25,7 +25,7 @@ fn test_generators_keep_independent_frames_arguments_this_and_lexical_scope() {
 	assert generator_eval(mut vm, 'class A{get value(){return 20}}class B extends A{#value=22;*values(){yield super.value;yield this.#value}}var i=new B().values();i.next().value+i.next().value===42')!.as_bool()
 	assert generator_eval(mut vm, 'function factory(){let value=20;return function*(){yield value;yield ()=>++value}}var i=factory()(),a=i.next(),b=i.next(),closure=b.value;i.next();a.value===20&&closure()===21')!.as_bool()
 	global := vm.realm().global_object_record()
-	completed := global.get(mut vm, PropertyName.from_str('i'))!.as_object().generator_execution?
+	completed := global.get(mut vm, PropertyName.from_str('i'))!.as_object().exotic_slots.generator_execution?
 	assert completed.context == none && completed.function == none
 	assert vm.interpreter_stack().depth() == 0
 }
@@ -67,7 +67,7 @@ fn test_generator_snapshot_keeps_private_records_across_yield() {
 	global := vm.realm().global_object_record()
 	mut seen := []ValueTag{}
 	for name in ['binding', 'property'] {
-		generator := global.get(mut vm, PropertyName.from_str(name))!.as_object().generator_execution?
+		generator := global.get(mut vm, PropertyName.from_str(name))!.as_object().exotic_slots.generator_execution?
 		context := generator.context?
 		mut roots := HeapRoots{}
 		context.visit_roots(mut roots)

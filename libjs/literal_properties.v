@@ -16,9 +16,9 @@ $if test {
 }
 
 fn (object &Object) is_ordinary_for_data_definition() bool {
-	return object.extensible && object.proxy_object == none && object.legacy_platform_object == none
-		&& object.arguments_object == none && object.typed_array == none
-		&& object.array_object == none && object.string_object == none
+	return object.extensible && object.exotic_slots.proxy_object == none && object.legacy_platform_object == none
+		&& object.exotic_slots.arguments_object == none && object.typed_array == none
+		&& object.array_object == none && object.exotic_slots.string_object == none
 }
 
 // `fresh` is the compiler's proof that no earlier definition of this literal

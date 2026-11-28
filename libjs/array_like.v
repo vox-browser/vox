@@ -49,7 +49,7 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 	// Getters may call apply again. The workspace stays owned by this call
 	// until both the getters and the target have finished.
 	mut index := 0
-	if object.array_object != none && object.proxy_object == none
+	if object.array_object != none && object.exotic_slots.proxy_object == none
 		&& object.reads_key_directly(PropertyName.from_number(0)) {
 		// Dense arrays store each element at its index. A missing, reordered,
 		// or accessor property needs the full lookup and can change later entries.

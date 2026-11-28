@@ -259,7 +259,7 @@ fn (mut context PrintContext) print_value(value Value) ! {
 			context.out(' ')
 			return context.print_value(Value.from_f64(wrapper.value))
 		}
-		if wrapper := object.string_object {
+		if wrapper := object.exotic_slots.string_object {
 			context.print_type(utf16_string('String'))
 			context.out(' ')
 			return context.print_value(Value.from_string(wrapper.value))

@@ -163,7 +163,7 @@ pub fn (value Value) is_array(mut vm VM) !bool {
 	for {
 		vm.consume_execution_budget()!
 		if object.array_object != none { return true }
-		proxy := object.proxy_object or { return false }
+		proxy := object.exotic_slots.proxy_object or { return false }
 		object = proxy.operands(mut vm)!.target
 	}
 	return false

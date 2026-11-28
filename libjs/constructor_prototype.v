@@ -5,7 +5,7 @@ module libjs
 pub fn get_function_realm(mut vm VM, function &Object) !&Realm {
 	assert function.callable() != none
 	if realm := Value.from_object(function).as_function().realm() { return realm }
-	if proxy := function.proxy_object {
+	if proxy := function.exotic_slots.proxy_object {
 		vm.enter_proxy_operation()!
 		defer { vm.proxy_operation_depth-- }
 		return get_function_realm(mut vm, proxy.operands(mut vm)!.target)

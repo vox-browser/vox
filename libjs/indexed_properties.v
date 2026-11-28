@@ -48,9 +48,9 @@ fn use_indexed_properties() bool {
 // Native DOM binding owners use this before publishing methods/accessors.
 // Script-visible additions, updates and deletions keep the index coherent.
 pub fn (mut object Object) enable_indexed_properties() bool {
-	if !use_indexed_properties() || object.proxy_object != none || object.array_object != none
-		|| object.typed_array != none || object.arguments_object != none
-		|| object.string_object != none || object.legacy_platform_object != none {
+	if !use_indexed_properties() || object.exotic_slots.proxy_object != none || object.array_object != none
+		|| object.typed_array != none || object.exotic_slots.arguments_object != none
+		|| object.exotic_slots.string_object != none || object.legacy_platform_object != none {
 		return false
 	}
 	if object.indexed_properties != none { return true }

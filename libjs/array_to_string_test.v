@@ -41,7 +41,7 @@ fn test_array_to_string_calls_observable_join_with_boxed_object_and_no_forwarded
 			} else if receiver.is_bigint() {
 				assert voidptr((object.slots.bigint_object or { panic('fixture') }).bigint) == voidptr(receiver.as_bigint())
 			} else {
-				assert (object.string_object or { panic('fixture') }).value.utf16 == receiver.as_string().utf16
+				assert (object.exotic_slots.string_object or { panic('fixture') }).value.utf16 == receiver.as_string().utf16
 			}
 			return Value.from_i32(77)
 		}, 0, PropertyName.from_str('join'), none)

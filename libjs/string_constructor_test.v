@@ -106,7 +106,7 @@ fn test_string_constructor_converts_once_before_new_target_lookup_and_preserves_
 		return Value.from_object(foreign_prototype)
 	}, unsafe { nil }, attribute_configurable, foreign.function_prototype)
 	result := construct(mut vm, constructor, [Value.from_object(argument)], target)!
-	assert voidptr(result.string_object?.value) == voidptr(text)
+	assert voidptr(result.exotic_slots.string_object?.value) == voidptr(text)
 	assert result.get(mut vm, PropertyName.from_str('length'))!.number == 3
 	assert result.get(mut vm, PropertyName.from_number(0))!.as_string().utf16.as_slice() == [
 		u16(0xd800),
@@ -117,10 +117,10 @@ fn test_string_constructor_converts_once_before_new_target_lookup_and_preserves_
 	bound := BoundFunction.create(local, constructor.as_object(), js_null(), [
 		Value.from_string(text),
 	])
-	assert voidptr(construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.string_object?.value) == voidptr(text)
+	assert voidptr(construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.exotic_slots.string_object?.value) == voidptr(text)
 	for arguments in [[]Value{}, [js_undefined()]] {
 		boxed := construct(mut vm, constructor, arguments, none)!
-		assert boxed.string_object?.value.str() == if arguments.len == 0 {
+		assert boxed.exotic_slots.string_object?.value.str() == if arguments.len == 0 {
 			''
 		} else {
 			'undefined'

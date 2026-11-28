@@ -202,7 +202,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			function := execution.function or { return error('Generator start requires its creating function') }
 			prototype := function.object.get(mut vm, PropertyName.from_str('prototype'))!
 			mut object := Object.create(execution.realm, if prototype.is_object() { ?&Object(prototype.as_object()) } else { execution.realm.generator_prototype })
-			object.generator_execution = execution
+			object.exotic_slots = &ObjectExoticSlots{generator_execution: execution}
 			// The saved frame owns the function while suspended. A completed
 			// generator must not retain the creating function's lexical scope.
 			execution.function = none

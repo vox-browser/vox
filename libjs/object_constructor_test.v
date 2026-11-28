@@ -64,7 +64,7 @@ fn test_object_call_and_construction_box_values_and_honor_new_target() {
 				assert called.slots.number_object?.value == 42 && created.slots.number_object?.value == 42
 			}
 			if value.is_string() {
-				assert called.string_object?.value.str() == 'abc'
+				assert called.exotic_slots.string_object?.value.str() == 'abc'
 			}
 			if value.is_boolean() {
 				assert called.slots.boolean_object?.value

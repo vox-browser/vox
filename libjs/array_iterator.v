@@ -26,7 +26,7 @@ pub fn ArrayIterator.create(realm &Realm, array Value, kind PropertyKind, protot
 	mut object := Object.create(realm, prototype)
 	object.class_name = 'ArrayIterator'
 	iterator := &ArrayIterator{object: object, array: array, iteration_kind: kind}
-	object.array_iterator = iterator
+	object.exotic_slots = &ObjectExoticSlots{array_iterator: iterator}
 	return iterator
 }
 
@@ -68,7 +68,7 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 // other exotic provider), whose length and own elements are read directly.
 @[inline]
 fn (object &Object) direct_array_record() ?&ArrayObject {
-	if object.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
+	if object.exotic_slots.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
 	return object.array_object
 }
 
