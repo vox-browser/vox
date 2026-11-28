@@ -357,21 +357,21 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			callee := generator.temporary()
 			generator.emit(Instruction{op: .get_super_constructor, dst: callee})
 			if !data.is_synthetic && data.arguments.any(it.is_spread) {
-				arguments := generator.arguments_array(mut vm, data.arguments)!
+				argument_array := generator.arguments_array(mut vm, data.arguments)!
 				result := generator.temporary()
-				generator.emit(Instruction{op: .super_construct_with_array, dst: result, lhs: callee, rhs: arguments})
+				generator.emit(Instruction{op: .super_construct_with_array, dst: result, lhs: callee, rhs: argument_array})
 				return result
 			}
-			mut arguments := []Operand{}
+			mut argument_values := []Operand{}
 			if !data.is_synthetic {
 				for argument_index in 0 .. data.arguments.len {
-					arguments << generator.expression(mut vm, unsafe { &data.arguments[argument_index].value })!
+					argument_values << generator.expression(mut vm, unsafe { &data.arguments[argument_index].value })!
 				}
 			}
 			result := generator.temporary()
 			// A default derived constructor forwards the actual argument list;
 			// its synthetic spread must not consult Array's iterator.
-			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: InstructionArguments.from_array(arguments), strict: data.is_synthetic})
+			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: InstructionArguments.from_array(argument_values), strict: data.is_synthetic})
 			return result
 		}
 		.await_expr {

@@ -40,8 +40,8 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 	// Keep values visible to the VM's root traversal while getters run.
 	if length > call_argument_workspace_capacity || !use_call_argument_workspaces()
 		|| stack.call_argument_depth >= call_argument_workspace_limit {
-		arguments := list_from_array_like(mut vm, object, length, unsafe { nil })!
-		return call(mut vm, target, receiver, arguments)
+		argument_values := list_from_array_like(mut vm, object, length, unsafe { nil })!
+		return call(mut vm, target, receiver, argument_values)
 	}
 	count := int(length)
 	mut workspace := stack.acquire_call_argument_workspace()
@@ -65,9 +65,9 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 	for ; index < count; index++ {
 		workspace.values[index] = object.get(mut vm, PropertyName.from_number(u32(index)))!
 	}
-	arguments := unsafe { borrow_argument_values(&workspace.values[0], count) }
-	if can_borrow_call_arguments(target) { return call(mut vm, target, receiver, arguments) }
-	return call(mut vm, target, receiver, arguments.clone())
+	argument_values := unsafe { borrow_argument_values(&workspace.values[0], count) }
+	if can_borrow_call_arguments(target) { return call(mut vm, target, receiver, argument_values) }
+	return call(mut vm, target, receiver, argument_values.clone())
 }
 
 fn list_from_array_like(mut vm VM, object &Object, length u64, check_value ArrayLikeValueCheck) ![]Value {

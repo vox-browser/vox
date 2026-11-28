@@ -104,7 +104,7 @@ fn assignment_target_range_at(expression &Expression, point u32) ?SourceRange {
 	if lhs !is AssignmentLhsExpression { return none }
 	target := lhs.expression
 	if !target.range.contains_offset(point) { return none }
-	mut base := target
+	mut base := unsafe { target }
 	for base.kind.tag == .member {
 		base = base.kind.object() or { return none }
 	}

@@ -73,9 +73,9 @@ fn call_engine_function(context voidptr, source string) ?string {
 	} else {
 		return none
 	}
-	arguments := script_string('[' + source[name.len + 1..source.len - 1] + ']')
-	defer { C.JSStringRelease(arguments) }
-	value := C.vox_adblock_call_with_json_arguments(context, &char(name.str), arguments)
+	argument_values := script_string('[' + source[name.len + 1..source.len - 1] + ']')
+	defer { C.JSStringRelease(argument_values) }
+	value := C.vox_adblock_call_with_json_arguments(context, &char(name.str), argument_values)
 	if value == unsafe { nil } { return none }
 	return value_string(context, value) or { return none }
 }

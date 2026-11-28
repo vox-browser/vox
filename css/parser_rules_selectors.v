@@ -4313,14 +4313,14 @@ fn is_valid_optional_declaration_value(values []ComponentValue) bool {
 }
 
 fn parse_declaration_value_then_optional_declaration_value(mut tokens ParserTokenStream, separator TokenType) ?DeclarationValueList {
-	arguments := parse_substitution_argument_spans(mut tokens, separator) or { return none }
-	if second_argument := arguments.second_argument {
+	argument_values := parse_substitution_argument_spans(mut tokens, separator) or { return none }
+	if second_argument := argument_values.second_argument {
 		return DeclarationValueList{
-			values: [arguments.first_argument.clone(), second_argument.clone()]
+			values: [argument_values.first_argument.clone(), second_argument.clone()]
 		}
 	}
 	return DeclarationValueList{
-		values: [arguments.first_argument.clone()]
+		values: [argument_values.first_argument.clone()]
 	}
 }
 
@@ -4349,11 +4349,11 @@ fn parse_substitution_argument_spans(mut tokens ParserTokenStream, separator Tok
 
 fn parse_substitution_name_argument_spans(values []ComponentValue) ?SubstitutionArgumentSpans {
 	mut tokens := ParserTokenStream.from_values(values)
-	arguments := parse_substitution_argument_spans(mut tokens, .comma) or { return none }
+	argument_values := parse_substitution_argument_spans(mut tokens, .comma) or { return none }
 	if tokens.has_next_token() {
 		return none
 	}
-	return arguments
+	return argument_values
 }
 
 fn arbitrary_substitution_arguments_are_valid(function ArbitrarySubstitutionFunction, values []ComponentValue) bool {
@@ -5016,16 +5016,16 @@ fn substitute_arbitrary_substitution_functions_step_2_into(element ?dom.Abstract
 				result := if maybe_function_id == .var_ || maybe_function_id == .inherit {
 					// The arguments are only read during this immediate call. Keep
 					// public grammar results owned, but avoid private span clones.
-					arguments := parse_substitution_name_argument_spans(early_result) or {
+					argument_values := parse_substitution_name_argument_spans(early_result) or {
 						dest << ComponentValue.from_guaranteed_invalid(GuaranteedInvalidValue{})
 						continue
 					}
 					if maybe_function_id == .var_ {
 						replace_a_var_function_from_spans(element, mut guarded_contexts,
-							arguments.first_argument, arguments.second_argument)
+							argument_values.first_argument, argument_values.second_argument)
 					} else {
 						replace_an_inherit_function_from_spans(element, mut guarded_contexts,
-							arguments.first_argument, arguments.second_argument)
+							argument_values.first_argument, argument_values.second_argument)
 					}
 				} else {
 					call_arguments := parse_according_to_argument_grammar(maybe_function_id, early_result) or {

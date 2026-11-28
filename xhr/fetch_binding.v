@@ -120,7 +120,7 @@ fn (mut request XMLHttpRequest) restart_timeout_timer() {
 		request.async_request_ = none
 		if !fetch_request.done {
 			request.timed_out = true
-			mut controller := fetch_controller
+			mut controller := unsafe { fetch_controller }
 			controller.terminate()
 			request.handle_errors() or { panic(err) }
 		}

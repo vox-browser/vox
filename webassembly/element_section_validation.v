@@ -8,11 +8,11 @@ fn (mut validator BinaryInstructionValidator) validate_element_section(mut segme
 		validate_binary_value_type(segment.element_type, validator.context.types)!
 		if segment.mode == .active {
 			index := segment.table_index or { panic('missing parsed active table index') }
-			table := validator.table_for_index(index)!
-			if !matches_binary_value_type(segment.element_type, table.element_type, BinaryTypeContext{ types: validator.context.canonical_types }) {
+			target_table := validator.table_for_index(index)!
+			if !matches_binary_value_type(segment.element_type, target_table.element_type, BinaryTypeContext{ types: validator.context.canonical_types }) {
 				return error('CompileError: invalid active element reference type')
 			}
-			at := binary_address_value_type(table.limits)
+			at := binary_address_value_type(target_table.limits)
 			mut expression := segment.offset or { panic('missing parsed active element offset') }
 			result := validator.validate_expression(mut expression, [at])!
 			segment.offset = expression

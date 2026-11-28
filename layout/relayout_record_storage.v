@@ -30,7 +30,7 @@ mut:
 }
 
 fn enter_layout_pass_allocations(owner &platform.Arena) LayoutPassAllocationScope {
-	mut arena := owner
+	mut arena := unsafe { owner }
 	if arena != unsafe { nil } {
 		entry := arena.enter()
 		return LayoutPassAllocationScope{arena: arena, entry: entry}

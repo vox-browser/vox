@@ -1596,7 +1596,7 @@ fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapsho
 	return LayoutTreeChildSnapshot{storage:storage}
 }
 
-fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
+fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, _host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
 	light_children := element.as_node().children_as_vector()
 	mut summary_node := ?&dom.Node(none)
 	for child in light_children {

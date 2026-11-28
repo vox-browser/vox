@@ -117,11 +117,11 @@ fn (mut binding CompactElementQueryBinding) document_query(root &dom.Node, actio
 		request := json2.decode[map[string]json2.Any](value)!
 		key := json_string_property(request, 'key') or { return error('TypeError: Expected a Node') }
 		source := binding.equality_node(key, request['state'] or { json2.Any(json2.Null{}) })!
-		copy := document.import_node(source, json_bool_property(request, 'deep'))!
-		copy_compact_script_started_state(source, copy)
+		copied := document.import_node(source, json_bool_property(request, 'deep'))!
+		copy_compact_script_started_state(source, copied)
 		// Import reactions must run before callers inspect the detached copy.
 		document.invoke_custom_element_reactions()
-		return binding.encode_node_state(copy)
+		return binding.encode_node_state(copied)
 	}
 	if action == 'createHTMLDocument' {
 		request := json2.decode[map[string]json2.Any](value)!

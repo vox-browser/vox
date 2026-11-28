@@ -99,7 +99,7 @@ fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 		fn (mut vm VM) !Value { return vm.throw_error(.type_error, 'Promise constructor requires new') },
 		promise_constructor_construct, 1, PropertyName.from_str('Promise')).object
 	realm.promise_constructor = constructor
-	mut function := constructor
+	mut function := unsafe { constructor }
 	function.define_direct_property(PropertyName.from_str('prototype'), Value.from_object(prototype), 0)
 	prototype.define_direct_property(PropertyName.from_str('constructor'), Value.from_object(constructor), attribute_writable | attribute_configurable)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), Value.from_string(vm.create_string_from_str('Promise')), attribute_configurable)

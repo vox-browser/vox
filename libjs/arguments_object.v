@@ -78,7 +78,7 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 		expose_function_environment(environment)
 		parameters := function.data.parameters
 		mapped := if values.len < parameters.len { values.len } else { parameters.len }
-		mut arguments := &ArgumentsObject{
+		mut argument_values := &ArgumentsObject{
 			environment:        environment
 			parameter_bindings: []int{len: mapped, init: -1}
 		}
@@ -92,9 +92,9 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 					break
 				}
 			}
-			if !repeated { arguments.parameter_bindings[index] = environment.find_binding_index(name) }
+			if !repeated { argument_values.parameter_bindings[index] = environment.find_binding_index(name) }
 		}
-		object.mut_exotic_slots().arguments_object = arguments
+		object.mut_exotic_slots().arguments_object = argument_values
 		object.define_direct_property(arguments_callee_key, Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
 	}

@@ -91,6 +91,6 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		buffer.values[index] = value
 	}
 	if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.argument_workspace_calls++ } }
-	arguments := unsafe { borrow_argument_values(&buffer.values[0], count) }
-	return call(mut vm, target, receiver, arguments)
+	argument_values := unsafe { borrow_argument_values(&buffer.values[0], count) }
+	return call(mut vm, target, receiver, argument_values)
 }

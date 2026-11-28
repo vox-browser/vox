@@ -9,8 +9,8 @@ import x.json2
 @[heap]
 struct MutationObserverBinding {
 	document &dom.Document
-	resolve  MutationObserverNodeResolver
-	encode   MutationObserverRecordEncoder
+	resolve  MutationObserverNodeResolver @[required]
+	encode   MutationObserverRecordEncoder @[required]
 mut:
 	queue        &dom.MutationObserverDeliveryQueue = unsafe { nil }
 	notify       voidptr

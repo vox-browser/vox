@@ -98,7 +98,7 @@ fn (mut vm VM) indexed_prototype_property(start &Object, key PropertyName) ?Inde
 		return found
 	}
 	mut entry := IndexedPrototypeEntry{}
-	mut current := start
+	mut current := unsafe { start }
 	for entry.count < indexed_prototype_chain_limit {
 		if _ := indexed_prototype_storage(current) {
 		} else {

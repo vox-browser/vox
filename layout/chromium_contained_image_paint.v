@@ -16,7 +16,7 @@ fn chromium_contained_fragment_adjustment(node &Node, state &LayoutState) painti
 	if node.document().font_rendering_policy() != .chromium { return painting.Point{} }
 	mut origins := []painting.Point{}
 	mut seen := map[u64]bool{}
-	mut parent := node
+	mut parent := unsafe { node }
 	for {
 		key := u64(voidptr(parent))
 		if key in seen { return painting.Point{} }

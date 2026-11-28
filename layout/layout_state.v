@@ -97,9 +97,9 @@ fn (rare &UsedValuesRareData) can_share_for_measurement() bool {
 fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut copy := &UsedValuesRareData{...*rare}
+	mut copied := &UsedValuesRareData{...*rare}
 	if grid := rare.grid_geometry_ {
-		copy.grid_geometry_ = &UsedValuesGridGeometry{
+		copied.grid_geometry_ = &UsedValuesGridGeometry{
 			columns: grid.columns.clone()
 			rows: grid.rows.clone()
 			column_line_names: grid.column_line_names.clone()
@@ -107,9 +107,9 @@ fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 		}
 	}
 	if geometry := rare.svg_geometry_ {
-		copy.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
+		copied.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
 	}
-	return copy
+	return copied
 }
 
 @[heap]

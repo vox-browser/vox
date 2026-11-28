@@ -246,12 +246,12 @@ fn (mut data JsFunctionData) detach_syntax() {
 	for parameter in data.parameters {
 		if parameter.binding is IdentifierBinding {
 			identifier := parameter.binding.identifier
-			copy := &Identifier{
+			copied := &Identifier{
 				...*identifier
 				name: &Utf16String{...identifier.name.clone()}
 			}
-			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: copy}, is_rest: parameter.is_rest}
-			if !simple { bound_names << *copy.name }
+			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: copied}, is_rest: parameter.is_rest}
+			if !simple { bound_names << *copied.name }
 		} else {
 			// Calls of complex lists read only their bound names.
 			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: &Identifier{}}, is_rest: parameter.is_rest}

@@ -37,7 +37,7 @@ fn regexp_symbol_match_all(mut vm VM) !Value {
 	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!
 	matcher := construct(mut vm, Value.from_object(constructor), [Value.from_object(object), Value.from_string(flags)], none)!
 	last_index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
-	mut writable := matcher
+	mut writable := unsafe { matcher }
 	writable.set(mut vm, regexp_last_index_key, Value.from_f64(f64(last_index)), .yes)!
 	mut iterator := Object.create(vm.realm(), vm.realm().regexp_string_iterator_prototype)
 	iterator.mut_slots().regexp_string_iterator = &RegExpStringIterator{

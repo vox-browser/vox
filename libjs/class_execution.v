@@ -110,7 +110,7 @@ mut:
 fn (function &BaseClassFunction) realm() ?&Realm { return function.realm_ }
 fn (function &BaseClassFunction) name_for_call_stack() Utf16String { return function.name }
 
-fn (mut function BaseClassFunction) internal_call(mut vm VM, this_value Value, arguments []Value) !Value {
+fn (mut function BaseClassFunction) internal_call(mut vm VM, _this_value Value, _arguments []Value) !Value {
 	return vm.throw_error(.type_error, 'Class constructor cannot be invoked without new')
 }
 

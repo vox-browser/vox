@@ -1442,7 +1442,7 @@ fn viewport_transform_client_rects(target voidptr, node &dom.Node,
 	// SVG geometry is stored in user units, not the HTML layout coordinate
 	// space. Apply its viewport/element CTM before the shared visual contexts
 	// map the result back to CSS pixels (including native display scaling).
-	mut source_rects := rects
+	mut source_rects := unsafe { rects }
  source := unsafe { &Node(layout_handle) }
  if source.is_inline_node() && !source.is_atomic_inline() {
   pieces := inline_client_piece_rects(source,result.state)
@@ -4629,7 +4629,7 @@ struct SVGPatternFilterPlacement {
 pub fn compatibility_lower_svg_mask_operations(source []painting.SVGMaskPaintOperation,
 	transform [6]f64, pattern_tile ?painting.Rect) ?[]PaintMaskOperation {
 	mut operations := []PaintMaskOperation{cap: source.len}
-	mut placement := transform
+	mut placement := unsafe { transform }
 	mut filter_depth := 0
 	mut offsets := []SVGPatternFilterPlacement{}
 	for index := 0; index < source.len; index++ {

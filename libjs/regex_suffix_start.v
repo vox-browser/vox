@@ -177,7 +177,7 @@ fn regex_engine_suffix_start_plan(pattern RegexPatternAst, flags RegexAstFlags) 
 		quantifier := tail.quantifier or { RegexQuantifier{ min: 1, max: u32(1), greedy: true } }
 		if quantifier.min == 0 { return none }
 		matcher := compiler.simple(tail.atom) or { return none }
-		prefix := regex_suffix_width_alternative(RegexAlternative{ terms: terms[..terms.len - 2] }) or { return none }
+		prefix := regex_suffix_width_alternative(RegexAlternative{ terms: unsafe { terms[..terms.len - 2] } }) or { return none }
 		alternatives << RegexSuffixStartAlternative{ tail: regex_resolve_simple(matcher), minimum: quantifier.min, maximum: quantifier.max, prefix: prefix }
 		has_suffix = true
 	}

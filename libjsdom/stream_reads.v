@@ -42,7 +42,7 @@ fn (mut request StreamReadRequestBinding) complete(value streams.Value, done boo
 	host.release_completed_fetch_aborts()
 }
 
-fn (mut host Host) start_stream_read(mut vm libjs.VM, mut reader streams.ReadableStreamDefaultReader, capability &libjs.JSPromiseCapability) {
+fn (mut host Host) start_stream_read(mut _vm libjs.VM, mut reader streams.ReadableStreamDefaultReader, capability &libjs.JSPromiseCapability) {
 	if reader.reader_stream() == none {
 		host.settle_fetch_error(capability, error('TypeError: Reader has no associated stream'))
 		return

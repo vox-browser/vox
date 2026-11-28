@@ -25,12 +25,12 @@ fn (mut generator BytecodeGenerator) tagged_template(mut vm VM, expression &Expr
 	for raw in data.raw_strings { strings << generator.constant(Value.from_string(vm.create_string(raw))) }
 	object := generator.temporary()
 	generator.emit(Instruction{op: .get_template_object, dst: object, target: literal.range.start.offset, arguments: InstructionArguments.from_array(strings)})
-	mut arguments := [object]
+	mut argument_values := [object]
 	for index := 1; index < data.expressions.len; index += 2 {
-		arguments << generator.expression(mut vm, &data.expressions[index])!
+		argument_values << generator.expression(mut vm, &data.expressions[index])!
 	}
 	dst := generator.temporary()
-	generator.emit(Instruction{op: .call, dst: dst, lhs: callee, rhs: receiver, arguments: InstructionArguments.from_array(arguments)})
+	generator.emit(Instruction{op: .call, dst: dst, lhs: callee, rhs: receiver, arguments: InstructionArguments.from_array(argument_values)})
 	return dst
 }
 

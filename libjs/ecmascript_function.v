@@ -96,7 +96,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 	// [[SourceText]] is a view of the immutable SourceCode the callable retains
 	// through its executable; source_text() forms it when it is read.
 	if scope := named {
-		mut binding := scope
+		mut binding := unsafe { scope }
 		binding.initialize_binding(mut vm, data.name or { panic('missing function name') }.name, Value.from_object(object), .normal)!
 	}
 	if has_prototype {

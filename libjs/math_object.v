@@ -246,7 +246,7 @@ fn math_trunc(mut vm VM) !Value {
 	return math_unary(mut vm, fn (n f64) f64 { return if n == 0 || math.is_inf(n, 0) { n } else if n < 0 { math.ceil(n) } else { math.floor(n) } })
 }
 
-fn math_random_method(mut vm VM) !Value {
+fn math_random_method(mut _vm VM) !Value {
 	return math_random()
 }
 

@@ -368,14 +368,14 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.new_class { result = create_base_class(mut vm, executable, instruction.identifier, left, right, source, instruction.strict)! }
 		.define_class_method { define_class_method(mut vm, left, right, source, instruction.identifier, instruction.strict)! }
 		.super_construct_with_array {
-			arguments := create_argument_list_from_array_like(mut vm, right)!
-			result = construct_super(mut vm, left, arguments)!
+			argument_values := create_argument_list_from_array_like(mut vm, right)!
+			result = construct_super(mut vm, left, argument_values)!
 		}
 		.call_with_array, .construct_with_array {
-			arguments := create_argument_list_from_array_like(mut vm, source)!
+			argument_values := create_argument_list_from_array_like(mut vm, source)!
 			result = if instruction.op == .construct_with_array {
-				Value.from_object(construct(mut vm, left, arguments, none)!)
-			} else { call(mut vm, left, right, arguments)! }
+				Value.from_object(construct(mut vm, left, argument_values, none)!)
+			} else { call(mut vm, left, right, argument_values)! }
 		}
 		.delete_property {
 			// ToObject precedes ToPropertyKey for DeleteByValue as well.

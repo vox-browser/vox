@@ -2211,7 +2211,7 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 				current_transform = [f64(1), 0, 0, 1, 0, 0]
 			}
 			transform := canvas_matrix_multiply(current_transform, text_transform)
-			mut paint_color := css.Color{ a: 255 }
+			mut text_paint_color := css.Color{ a: 255 }
 			mut gradient_x0 := f32(0)
 			mut gradient_y0 := f32(0)
 			mut gradient_x1 := f32(0)
@@ -2247,14 +2247,14 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 							}
 						}
 					} else {
-						paint_color = css.parse_color_string(json_string_property(style, 'color') or {
+						text_paint_color = css.parse_color_string(json_string_property(style, 'color') or {
 							'black'
 						}) or { css.Color{ a: 255 } }
 					}
 				}
 			}
 			font_path := native_replay_font_path(font)
-			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), paint_color.r, paint_color.g, paint_color.b, paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
+			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), text_paint_color.r, text_paint_color.g, text_paint_color.b, text_paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
 				1
 			} else {
 				0
@@ -2845,7 +2845,7 @@ fn run_document_script_sources_with_resource_loaders(document &dom.Document, cur
 		image_fetch, image_async_fetch, script_loader, none, mut messages)
 }
 
-fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
+fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, _script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
 	// Bindings are retained by the realm and by agent-wide native lookup maps.
 	// An iframe can initialize while its parent is in a temporary frame arena.
 	binding_storage := platform.enter_persistent()
@@ -8334,7 +8334,7 @@ fn (app &BrowserApp) link_at_point(mouse_x f32, mouse_y f32) ?string {
 	return none
 }
 
-fn (mut app BrowserApp) handle_click(x f32, y f32) {
+fn (mut app BrowserApp) handle_click(_x f32, _y f32) {
 	if app.suppress_next_click_for_chrome {
 		app.suppress_next_click_for_chrome = false
 		return

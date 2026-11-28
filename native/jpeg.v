@@ -46,12 +46,12 @@ fn native_jpeg_paint_image(bytes []u8) ?gg.Image {
 		decoded := C.native_decode_jpeg_rgba_with_owner(bytes.data, uint(bytes.len), &width,
 			&height, &pitch, &cached)
 		if decoded == unsafe { nil } { return none }
-		mut pixels := decoded
+		mut pixels := unsafe { decoded }
 		if cached == 0 {
-			copy := []u8{len: int(pitch) * int(height)}
-			unsafe { vmemcpy(copy.data, decoded, copy.len) }
+			copied := []u8{len: int(pitch) * int(height)}
+			unsafe { vmemcpy(copied.data, decoded, copied.len) }
 			C.native_free_jpeg_pixels(decoded)
-			pixels = copy.data
+			pixels = copied.data
 		}
 		return gg.Image{width: int(width), height: int(height), nr_channels: 6,
 			ok: true, data: pixels}

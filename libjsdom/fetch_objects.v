@@ -67,7 +67,7 @@ fn (mut host Host) install_fetch_objects() ! {
 		host.closures << voidptr(construct)
 		constructor := libjs.NativeFunction.create_constructor(mut vm, host.realm, host.realm.function_prototype,
 			fn (mut vm libjs.VM) !libjs.Value { return vm.throw_error(.type_error, 'Fetch interface constructor requires new') }, construct, if is_request { 1 } else { 0 }, libjs.PropertyName.from_str(name)).object
-		mut function := constructor
+		mut function := unsafe { constructor }
 		function.define_direct_property(libjs.PropertyName.from_str('prototype'), libjs.Value.from_object(prototype), 0)
 		prototype.define_direct_property(libjs.PropertyName.from_str('constructor'), libjs.Value.from_object(constructor), libjs.attribute_writable | libjs.attribute_configurable)
 		prototype.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), libjs.Value.from_string(vm.create_string_from_str(name)), libjs.attribute_configurable)

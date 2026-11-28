@@ -26,10 +26,15 @@ pub:
 }
 
 pub fn ScriptOrModule.from_script(script &Script) ScriptOrModule {
-	return ScriptOrModule{
+	// A union literal must also initialize the interface member. Write the
+	// script reference into the zero payload of the record instead.
+	mut result := ScriptOrModule{
 		kind: .script
-		payload: ScriptOrModulePayload{script: script}
 	}
+	unsafe {
+		*(&voidptr(&result.payload)) = voidptr(script)
+	}
+	return result
 }
 
 pub fn ScriptOrModule.from_module(module_record Module) ScriptOrModule {
@@ -167,10 +172,10 @@ fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u
 	if total > u64(0xFFFFFFFF) {
 		panic('ExecutionContext.create: value tail overflows u32')
 	}
-	mut values := if recycled.data != unsafe { nil } {
-		recycled
-	} else {
-		[]Value{len: int(total), cap: context_value_capacity(int(total))}
+	// A recycled buffer is reused in place.
+	mut values := unsafe { recycled }
+	if recycled.data == unsafe { nil } {
+		values = []Value{len: int(total), cap: context_value_capacity(int(total))}
 	}
 	// NB: Enter initializes the remaining registers and locals; the reserved
 	//     registers start out as the special empty value.
