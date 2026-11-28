@@ -6578,3 +6578,42 @@ The median, **868.5 MB**, is 18 MB below the `1470b8d49` candidates
 two arenas hold about 80% of it. Because the preallocation runtime never
 reclaims the base arena, dead JavaScript objects stay resident; the
 remaining single sites are 1% to 3% each.
+
+### Collecting dead JavaScript objects
+
+`8327efc98` adds an opt-in collected heap for JavaScript-time
+allocations to preallocation builds (`VOX_BUILD_JS_HEAP=1`, which builds
+with `-d vox_js_heap`). While LibJS executes, the staged runtime serves
+main-thread base-arena allocations from V's bundled libgc, and it
+registers every arena block. A collection scans all arena memory, the
+main stack and data segments as conservative roots and runs only at the
+browser's idle cleanup. `VOX_JS_HEAP=0` turns the heap off in the same
+executable.
+
+The whole libjs suite passed with the heap and a collection every 4 MB
+of routed allocation during execution, except the 14 tests that already
+fail. In the unit test, 200,000 churned objects (212 MB) shrink to 3 MB
+after collection, with the retained objects, arrays and closures intact.
+
+A private `-prod` single-unit build of `e61084b80` plus the uncommitted
+change (executable SHA-256
+`d48563444602cd151597d3d36f7abd4e1a7926e0ecaa8e083a2b240825e448b1`)
+ran on the fixture after a fresh seed. Every visit passed the gates.
+
+| Trial | Near capture (B) | Main-thread arena used (B) | Collected heap after collection, live / mapped (B) |
+| --- | ---: | ---: | ---: |
+| Control 1 (`VOX_JS_HEAP=0`) | 892,832,600 | 441,250,434 | — |
+| Collected 1 | 1,003,768,688 | 87,749,340 | 255,197,184 / 369,426,432 |
+| Control 2 | 873,646,912 | 425,444,981 | — |
+| Collected 2 | 1,010,895,752 | 86,571,560 | 254,115,840 / 369,950,720 |
+
+JavaScript-time allocations moved out of the main arena, and the one
+collection before capture freed about 115 MB of the 370 MB heap
+(libgc: 116,651,008 B freed in 109 ms). Only 2.6 MB of it could be
+unmapped: the freed objects are spread across partly used blocks, and
+libgc keeps 24 MB of its own metadata. The page's footprint therefore
+grew by about 120 MB. About two thirds of what JavaScript allocates
+while this page loads is still reachable at capture, so the live object,
+closure and bytecode sizes remain the lever. Letting libgc also collect
+while allocating aborted on this page (`Too many retries in
+GC_allocobj`); that mode was removed. The build default stays off.
