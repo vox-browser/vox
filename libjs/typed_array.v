@@ -55,7 +55,7 @@ pub fn TypedArray.create(realm &Realm, kind BufferElementType, length u32, buffe
 		// for zero requested elements; view initialization replaces it.
 		byte_length: ByteLength.from_u32(u32(buffer.byte_length()))
 	}
-	object.typed_array = array
+	object.mut_exotic_slots().typed_array = array
 	return array
 }
 
@@ -186,7 +186,7 @@ pub fn typed_array_set_element(mut vm VM, mut array TypedArray, index CanonicalI
 }
 
 pub fn validate_typed_array(mut vm VM, object &Object, order BufferOrder) !TypedArrayWithBufferWitness {
-	array := object.typed_array or {
+	array := object.exotic_object_slots().typed_array or {
 		return vm.throw_error_type(.type_error, .not_an_object_of_type, 'TypedArray')
 	}
 	record := make_typed_array_with_buffer_witness_record(array, order)

@@ -104,8 +104,8 @@ fn test_intrinsic_promise_capabilities_reuse_the_executor_and_keep_resolvers_ind
 	assert vm.intrinsic_promise_capability.reject.is_undefined()
 	call(mut vm, second.reject_function(mut vm), js_undefined(), [Value.from_i32(7)])!
 	call(mut vm, first.resolve_function(mut vm), js_undefined(), [Value.from_i32(42)])!
-	first_record := first.promise.as_object().promise_record?
-	second_record := second.promise.as_object().promise_record?
+	first_record := first.promise.as_object().exotic_object_slots().promise_record?
+	second_record := second.promise.as_object().exotic_object_slots().promise_record?
 	assert first_record.state == .fulfilled && first_record.result.as_i32() == 42
 	assert second_record.state == .rejected && second_record.result.as_i32() == 7
 	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
@@ -119,22 +119,22 @@ fn test_deferred_resolving_functions_share_already_resolved_with_settle() {
 	first := new_promise_capability(mut vm, constructor)!
 	first.settle(mut vm, false, Value.from_i32(1))!
 	call(mut vm, first.reject_function(mut vm), js_undefined(), [Value.from_i32(2)])!
-	first_record := first.promise.as_object().promise_record?
+	first_record := first.promise.as_object().exotic_object_slots().promise_record?
 	assert first_record.state == .fulfilled && first_record.result.as_i32() == 1
 	// Functions first: settle() must not win afterwards.
 	second := new_promise_capability(mut vm, constructor)!
 	call(mut vm, second.reject_function(mut vm), js_undefined(), [Value.from_i32(3)])!
 	second.settle(mut vm, false, Value.from_i32(4))!
-	second_record := second.promise.as_object().promise_record?
+	second_record := second.promise.as_object().exotic_object_slots().promise_record?
 	assert second_record.state == .rejected && second_record.result.as_i32() == 3
 	// Self resolution rejects with a TypeError; thenables resolve through a job.
 	third := new_promise_capability(mut vm, constructor)!
 	third.settle(mut vm, false, third.promise)!
-	third_record := third.promise.as_object().promise_record?
+	third_record := third.promise.as_object().exotic_object_slots().promise_record?
 	assert third_record.state == .rejected && third_record.result.as_object().class_name.contains('Error')
 	fourth := new_promise_capability(mut vm, constructor)!
 	fourth.settle(mut vm, false, first.promise)!
-	fourth_record := fourth.promise.as_object().promise_record?
+	fourth_record := fourth.promise.as_object().exotic_object_slots().promise_record?
 	assert fourth_record.state == .pending
 	vm.run_queued_promise_jobs()
 	assert fourth_record.state == .fulfilled && fourth_record.result.as_i32() == 1

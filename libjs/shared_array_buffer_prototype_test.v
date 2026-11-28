@@ -225,7 +225,7 @@ fn test_shared_array_buffer_slice_uses_relative_indices_and_independent_fixed_sh
 	for index, start in starts {
 		mut target := shared_buffer_method(mut vm, source, 'slice', [
 			Value.from_f64(start),
-		])!.as_object().array_buffer?
+		])!.as_object().exotic_object_slots().array_buffer?
 		assert target.is_shared_array_buffer() && target.is_fixed_length()
 		assert !target.shares_storage_with(source)
 			&& target.read_bytes(0, target.byte_length()) == expected[index]
@@ -237,7 +237,7 @@ fn test_shared_array_buffer_slice_uses_relative_indices_and_independent_fixed_sh
 		target := shared_buffer_method(mut vm, source, 'slice', [
 			Value.from_i32(1),
 			Value.from_f64(end),
-		])!.as_object().array_buffer?
+		])!.as_object().exotic_object_slots().array_buffer?
 		assert target.byte_length() == if math.is_inf(end, -1) {
 			uint(0)
 		} else if end == -1 {
@@ -362,7 +362,7 @@ fn test_shared_array_buffer_slice_saves_length_before_start_end_and_species_coer
 		log.events << 'constructor'
 		return Value.from_object(holder)
 	}, unsafe { nil }, 0, realm.function_prototype)
-	target := shared_buffer_method(mut vm, source, 'slice', arguments)!.as_object().array_buffer?
+	target := shared_buffer_method(mut vm, source, 'slice', arguments)!.as_object().exotic_object_slots().array_buffer?
 	assert log.events == ['start', 'end', 'constructor', 'species']
 	assert source.byte_length() == 8 && target.byte_length() == 4
 	assert target.read_bytes(0, 4) == [u8(2), 3, 4, 5]

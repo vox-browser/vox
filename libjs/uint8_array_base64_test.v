@@ -54,7 +54,7 @@ fn test_uint8_array_base64_native_bodies_retain_upstream_vectors_and_ignore_stat
 				Value.from_string(vm.create_string_from_str(input)),
 				Value.from_object(options),
 			], parent)!
-			array := decoded.as_object().typed_array?
+			array := decoded.as_object().exotic_object_slots().typed_array?
 			assert get_uint8_array_bytes(mut vm, array)! == expected.bytes()
 			assert array.viewed_buffer.is_fixed_length()
 				&& array.viewed_buffer.byte_length() == uint(expected.len)

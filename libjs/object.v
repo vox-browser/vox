@@ -215,13 +215,22 @@ const empty_object_slots = &ObjectSlots{}
 
 // Typed payloads installed with their object. Ordinary objects share the
 // empty record, and each factory allocates a record in its object's arena.
+// Kind-specific records of exotic and host objects, out of line so that
+// ordinary objects, arrays and functions do not carry 88 B of empty options.
+// Ordinary objects share the empty record; write through mut_exotic_slots().
 pub struct ObjectExoticSlots {
-pub:
+pub mut:
 	proxy_object        ?&ProxyObject
 	arguments_object    ?&ArgumentsObject
 	generator_execution ?&GeneratorExecution
 	string_object       ?&StringObject
 	array_iterator      ?&ArrayIterator
+	host_properties     ?HostProperties
+	// Pointer options: a by-value LegacyPlatformObject would add 120 bytes.
+	legacy_platform_object ?&LegacyPlatformObject
+	promise_record         ?&Promise
+	array_buffer           ?&ArrayBufferObject
+	typed_array            ?&TypedArray
 }
 
 const empty_exotic_object_slots = &ObjectExoticSlots{}
@@ -292,6 +301,15 @@ pub fn (object &Object) exotic_object_slots() &ObjectExoticSlots {
 	return object.exotic_slots
 }
 
+pub fn (mut object Object) mut_exotic_slots() &ObjectExoticSlots {
+	if voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
+		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
+		object.exotic_slots = &ObjectExoticSlots{}
+		platform.leave_persistent(persistent)
+	}
+	return object.exotic_slots
+}
+
 // Host functions may use their own implementations of [[Call]].
 pub fn (mut object Object) set_callable(callable FunctionObject) {
 	object.mut_function_slots().callable = callable
@@ -313,14 +331,7 @@ pub mut:
 	slots &ObjectSlots = empty_object_slots
 	prototype  ?&Object
 	class_name string = 'Object'
-	host_properties ?HostProperties
-	// Pointer options: a by-value LegacyPlatformObject or Utf16String option
-	// would add 120 or 48 bytes to every object record.
-	legacy_platform_object ?&LegacyPlatformObject
 	array_object         ?&ArrayObject
-	promise_record ?&Promise
-	array_buffer         ?&ArrayBufferObject
-	typed_array          ?&TypedArray
 mut:
 	properties ObjectPropertyStorage
 	property_shape &PropertyShape = unsafe { nil }
@@ -456,8 +467,8 @@ pub fn (object &Object) internal_is_extensible() bool {
 }
 
 pub fn (mut object Object) internal_prevent_extensions() bool {
-	if object.legacy_platform_object != none { return false }
-	if array := object.typed_array { if !is_typed_array_fixed_length(array) { return false } }
+	if object.exotic_object_slots().legacy_platform_object != none { return false }
+	if array := object.exotic_object_slots().typed_array { if !is_typed_array_fixed_length(array) { return false } }
 	object.extensible = false
 	return true
 }
@@ -510,7 +521,7 @@ pub fn (object &Object) is_error_object() bool {
 }
 
 pub fn (object &Object) own_property_keys() []PropertyName {
-	if host := object.host_properties {
+	if host := object.exotic_object_slots().host_properties {
 		mut keys := host.own_property_keys()
 		for index in 0 .. object.properties.len {
 			key := object.own_key_at(index)
@@ -518,7 +529,7 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 		}
 		return keys
 	}
-	if array := object.typed_array { return array.own_property_keys() }
+	if array := object.exotic_object_slots().typed_array { return array.own_property_keys() }
 	// Object.cpp::OrdinaryOwnPropertyKeys: indices in ascending order, followed
 	// by strings and then symbols in their respective creation orders.
 	string_length := if text := object.exotic_slots.string_object { text.value.utf16.len() } else { 0 }
@@ -579,8 +590,8 @@ pub fn (object &Object) own_property_keys() []PropertyName {
 
 // 10.1.5 [[GetOwnProperty]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-getownproperty-p
 pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDescriptor {
-	if host := object.host_properties { if descriptor := host.get_own_property(key) { return object.legacy_indexed_descriptor(key, descriptor) } }
-	if array := object.typed_array {
+	if host := object.exotic_object_slots().host_properties { if descriptor := host.get_own_property(key) { return object.legacy_indexed_descriptor(key, descriptor) } }
+	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) {
 			value := typed_array_get_element(array, index)
 			if value.is_undefined() { return none }
@@ -618,14 +629,14 @@ pub fn (object &Object) internal_get_own_property(key PropertyName) ?PropertyDes
 pub fn (mut object Object) internal_define_own_property(mut vm VM, key PropertyName, descriptor PropertyDescriptor) !bool {
 	if proxy := object.exotic_slots.proxy_object { return proxy.define_own_property(mut vm, key, descriptor) }
 	if key.is_number() {
-		if legacy := object.legacy_platform_object {
+		if legacy := object.exotic_object_slots().legacy_platform_object {
 			if legacy.indexed_properties != none { return object.legacy_define_indexed_property(mut vm, key, descriptor) }
 		}
 	}
 	named := object.legacy_define_named_property(mut vm, key, descriptor)!
 	if named.handled { return named.success }
 	if mut arguments := object.exotic_slots.arguments_object { return arguments.define_own_property(mut object, key, descriptor) }
-	if mut array := object.typed_array { return array.internal_define_own_property(mut vm, key, descriptor) }
+	if mut array := object.exotic_object_slots().typed_array { return array.internal_define_own_property(mut vm, key, descriptor) }
 	if mut array := object.array_object {
 		return array.internal_define_own_property(mut vm, key, descriptor)
 	}
@@ -644,7 +655,7 @@ fn (mut object Object) ordinary_define_own_property(key PropertyName, descriptor
 
 // 10.1.7 [[HasProperty]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-hasproperty-p
 pub fn (object &Object) internal_has_property(key PropertyName) bool {
-	if array := object.typed_array {
+	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
 	}
 	if object.internal_get_own_property(key) != none {
@@ -658,9 +669,9 @@ pub fn (object &Object) internal_has_property(key PropertyName) bool {
 
 @[inline]
 fn (object &Object) reads_directly() bool {
-	return use_direct_property_reads() && object.host_properties == none
-		&& object.typed_array == none && object.exotic_slots.string_object == none
-		&& object.exotic_slots.arguments_object == none && object.legacy_platform_object == none
+	return use_direct_property_reads() && object.exotic_object_slots().host_properties == none
+		&& object.exotic_object_slots().typed_array == none && object.exotic_slots.string_object == none
+		&& object.exotic_slots.arguments_object == none && object.exotic_object_slots().legacy_platform_object == none
 }
 
 // reads_directly() for one key. A String object's virtual characters have
@@ -669,9 +680,9 @@ fn (object &Object) reads_directly() bool {
 @[inline]
 fn (object &Object) reads_key_directly(key PropertyName) bool {
 	if !use_wide_property_hints() { return object.reads_directly() }
-	return use_direct_property_reads() && object.host_properties == none
-		&& object.typed_array == none && object.exotic_slots.arguments_object == none
-		&& object.legacy_platform_object == none
+	return use_direct_property_reads() && object.exotic_object_slots().host_properties == none
+		&& object.exotic_object_slots().typed_array == none && object.exotic_slots.arguments_object == none
+		&& object.exotic_object_slots().legacy_platform_object == none
 		&& (object.exotic_slots.string_object == none || key.kind != .number_key)
 }
 
@@ -698,7 +709,7 @@ fn (object &Object) get_inherited(mut vm VM, key PropertyName, receiver Value) !
 pub fn (object &Object) internal_get(mut vm VM, key PropertyName, receiver Value) !Value {
 	assert !receiver.is_special_empty_value()
 	if proxy := object.exotic_slots.proxy_object { return proxy.get(mut vm, key, receiver) }
-	if array := object.typed_array {
+	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) { return typed_array_get_element(array, index) }
 	}
 	// Ordinary reads need only a value. Avoid constructing a complete optional
@@ -793,7 +804,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 	if proxy := object.exotic_slots.proxy_object { return proxy.set(mut vm, key, value, receiver) }
 	if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
 	if receiver.is_object() && voidptr(receiver.as_object()) == voidptr(&object) {
-		if legacy := object.legacy_platform_object {
+		if legacy := object.exotic_object_slots().legacy_platform_object {
 			if key.is_number() {
 				if setter := legacy.indexed_setter {
 					setter.set_indexed_property(mut vm, key.number, value)!
@@ -808,7 +819,7 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 			}
 		}
 	}
-	if mut array := object.typed_array {
+	if mut array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) {
 			if same_value(Value.from_object(&object), receiver) {
 				typed_array_set_element(mut vm, mut array, index, value)!
@@ -820,8 +831,8 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 	// Ordinary holders cannot run author code while selecting an own cell.
 	// Read the live cell on every write and keep foreign/exotic receivers on
 	// OrdinarySetWithOwnDescriptor's checked define-property path.
-	if use_direct_accessor_dispatch() && object.host_properties == none
-		&& object.legacy_platform_object == none && object.typed_array == none
+	if use_direct_accessor_dispatch() && object.exotic_object_slots().host_properties == none
+		&& object.exotic_object_slots().legacy_platform_object == none && object.exotic_object_slots().typed_array == none
 		&& object.array_object == none && object.exotic_slots.string_object == none
 		&& object.exotic_slots.arguments_object == none {
 		index := object.find_own_property(key)
@@ -885,11 +896,11 @@ pub fn (mut object Object) internal_set(mut vm VM, key PropertyName, value Value
 // 10.1.10 [[Delete]] ( P ), https://tc39.es/ecma262/#sec-ordinary-object-internal-methods-and-internal-slots-delete-p
 pub fn (mut object Object) internal_delete(key PropertyName) bool {
 	if key.is_number() {
-		if legacy := object.legacy_platform_object {
+		if legacy := object.exotic_object_slots().legacy_platform_object {
 			if indexed := legacy.indexed_properties { return !indexed.is_supported_property_index(key.number) }
 		}
 	}
-	if array := object.typed_array {
+	if array := object.exotic_object_slots().typed_array {
 		if index := typed_array_property_index(key) { return !is_valid_integer_index(array, index) }
 	}
 	if descriptor := object.internal_get_own_property(key) {

@@ -16,8 +16,8 @@ $if test {
 }
 
 fn (object &Object) is_ordinary_for_data_definition() bool {
-	return object.extensible && object.exotic_slots.proxy_object == none && object.legacy_platform_object == none
-		&& object.exotic_slots.arguments_object == none && object.typed_array == none
+	return object.extensible && object.exotic_slots.proxy_object == none && object.exotic_object_slots().legacy_platform_object == none
+		&& object.exotic_slots.arguments_object == none && object.exotic_object_slots().typed_array == none
 		&& object.array_object == none && object.exotic_slots.string_object == none
 }
 

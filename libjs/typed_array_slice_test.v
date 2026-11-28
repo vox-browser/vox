@@ -24,7 +24,7 @@ fn typed_slice_call(mut vm VM, source &TypedArray, arguments []Value, parent &Ob
 	}, 2, PropertyName.from_str('slice'), none)
 	result := call(mut vm, Value.from_object(function.object), Value.from_object(source.object),
 		arguments)!
-	return result.as_object().typed_array or { panic('fixture') }
+	return result.as_object().exotic_object_slots().typed_array or { panic('fixture') }
 }
 
 fn typed_slice_species(mut vm VM, source &TypedArray, destination &TypedArray) {

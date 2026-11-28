@@ -90,8 +90,8 @@ fn test_uint8_array_from_hex_ignores_this_and_returns_fresh_fixed_current_realm_
 		second := uint8_hex_test_call(mut vm, 'fromHex', receiver, [
 			Value.from_string(vm.create_string_from_str('2a00FF')),
 		], parent)!
-		array := first.as_object().typed_array?
-		other := second.as_object().typed_array?
+		array := first.as_object().exotic_object_slots().typed_array?
+		other := second.as_object().exotic_object_slots().typed_array?
 		assert array.kind == .uint8 && array.array_length.length() == 3
 		assert array.viewed_buffer.is_fixed_length() && array.byte_offset == 0
 		assert array.viewed_buffer.byte_length() == 3

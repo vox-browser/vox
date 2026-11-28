@@ -32,8 +32,8 @@ fn (fixture &LegacyIndexedFixture) set_indexed_property(mut vm VM, index u32, va
 fn legacy_indexed_fixture(mut vm VM, writable bool) (&Object, &LegacyIndexedFixture) {
 	mut object := Object.create(vm.realm(), vm.realm().object_prototype)
 	owner := &LegacyIndexedFixture{values: [Value.from_i32(10)]}
-	object.host_properties = HostProperties(owner)
-	object.legacy_platform_object = &LegacyPlatformObject{
+	object.mut_exotic_slots().host_properties = HostProperties(owner)
+	object.mut_exotic_slots().legacy_platform_object = &LegacyPlatformObject{
 		indexed_properties: LegacyIndexedProperties(owner)
 		indexed_setter: if writable { ?LegacyIndexedPropertySetter(LegacyIndexedPropertySetter(owner)) } else { none }
 	}
@@ -92,7 +92,7 @@ fn test_legacy_platform_objects_stay_extensible_and_keep_nonindex_expandos_ordin
 		assert object.get(mut vm, key)!.as_double() == 7 && object.internal_delete(key)
 	}
 	mut ordinary := Object.create(vm.realm(), none)
-	ordinary.host_properties = object.host_properties
+	ordinary.mut_exotic_slots().host_properties = object.exotic_object_slots().host_properties
 	assert ordinary.internal_prevent_extensions() && !ordinary.internal_is_extensible()
 	descriptor := ordinary.internal_get_own_property(PropertyName.from_number(0)) or { panic('Missing native property') }
 	assert descriptor.configurable? == false

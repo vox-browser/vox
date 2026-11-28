@@ -18,5 +18,5 @@ pub fn typed_array_create(mut vm VM, constructor &Object, arguments []Value) !&T
 			return vm.throw_error_type(.type_error, .invalid_length, 'typed array')
 		}
 	}
-	return object.typed_array or { panic('validated TypedArray has no slots') }
+	return object.exotic_object_slots().typed_array or { panic('validated TypedArray has no slots') }
 }

@@ -73,7 +73,7 @@ fn test_async_await_loop_shares_budget_and_releases_active_frames_after_host_lim
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('async function spin(){while(true){await 0}}var pending=spin()', vm.realm(), 'async-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 1000})!
-	promise := vm.global_object().get(mut vm, PropertyName.from_str('pending'))!.as_object().promise_record?
+	promise := vm.global_object().get(mut vm, PropertyName.from_str('pending'))!.as_object().exotic_object_slots().promise_record?
 	errors := vm.take_promise_job_errors()
 	if promise.state == .rejected { assert promise.result.as_object().error_message()?.contains('instruction budget') }
 	else { assert errors.len > 0 && errors.any(is_throw_completion(it) && thrown_value(it).as_object().error_message() or { '' }.contains('instruction budget')) }

@@ -11,8 +11,8 @@ $if test {
 // cell. Absence, accessors and exotic providers retain the observable protocol.
 fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	$if test { if array_search_reads_disabled { return none } }
-	if object.exotic_slots.proxy_object != none || object.host_properties != none
-		|| object.legacy_platform_object != none || object.typed_array != none
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none
+		|| object.exotic_object_slots().legacy_platform_object != none || object.exotic_object_slots().typed_array != none
 		|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none { return none }
 	// Dense elements are commonly stored at their numeric position. Verify
 	// the live key so holes, extra properties and writes in a callback

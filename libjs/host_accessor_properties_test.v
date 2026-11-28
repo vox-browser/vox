@@ -38,7 +38,7 @@ fn test_host_accessor_descriptors_call_live_getters_without_an_owned_accessor_ce
 				mut counter := unsafe { &HostAccessorCounter(state) };counter.calls++
 				return Value.from_f64(f64(counter.calls))
 			},0,key,none)
-		object.host_properties=&HostAccessorProperties{getter:getter.object}
+		object.mut_exotic_slots().host_properties=&HostAccessorProperties{getter:getter.object}
 		assert object.get(mut vm,key)!.as_double()==1
 		assert object.get(mut vm,key)!.as_double()==2
 		assert state.calls==2

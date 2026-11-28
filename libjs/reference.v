@@ -245,8 +245,8 @@ pub fn (reference Reference) put_value(mut vm VM, value Value) ! {
 			if reference.this_value == none && value.is_number() && array.length_writable
 				&& value.as_double() >= f64(array.length) && value.as_double() <= f64(0xffffffff)
 				&& reference.name.is_length_property() && base_obj.exotic_slots.proxy_object == none
-				&& base_obj.host_properties == none && base_obj.legacy_platform_object == none
-				&& base_obj.exotic_slots.arguments_object == none && base_obj.typed_array == none
+				&& base_obj.exotic_object_slots().host_properties == none && base_obj.exotic_object_slots().legacy_platform_object == none
+				&& base_obj.exotic_slots.arguments_object == none && base_obj.exotic_object_slots().typed_array == none
 				&& !vm.did_reach_stack_space_limit() {
 				length := u32(value.as_double())
 				if f64(length) == value.as_double() {

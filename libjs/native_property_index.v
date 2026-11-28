@@ -59,8 +59,8 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 	index := u32(number)
 	if f64(index) != number { return 0 }
 	object := left.as_object()
-	if object.exotic_slots.proxy_object != none || object.host_properties != none || object.typed_array != none
-		|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.legacy_platform_object != none { return 0 }
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.exotic_object_slots().typed_array != none
+		|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.exotic_object_slots().legacy_platform_object != none { return 0 }
 	key := PropertyName.from_number(index)
 	position := native_index_position(object, key)
 	if position < 0 { return 0 }

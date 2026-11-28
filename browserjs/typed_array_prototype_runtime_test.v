@@ -266,7 +266,7 @@ fn test_browser_typed_array_join_and_fill_callbacks_keep_upstream_resize_coercio
 	mut vm := runtime.libjs_vm()
 	separator := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		buffer_value := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('buffer'))!
-		mut buffer := buffer_value.as_object().array_buffer or { panic('missing buffer') }
+		mut buffer := buffer_value.as_object().exotic_object_slots().array_buffer or { panic('missing buffer') }
 		assert buffer.try_resize(0, true)
 		return libjs.Value.from_string(vm.create_string_from_str('|'))
 	}, 0, libjs.PropertyName.from_str('toString'), none)
@@ -328,13 +328,13 @@ fn test_browser_typed_array_callbacks_find_and_reduce_execute_bound_native_calls
 	mut log := &BrowserTypedCallbackLog{}
 	predicate := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mut log] (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_null() && vm.argument_count() == 3
-		assert vm.argument(2).as_object().typed_array != none
+		assert vm.argument(2).as_object().exotic_object_slots().typed_array != none
 		log.indices << int(vm.argument(1).as_double())
 		return libjs.Value.from_bool(vm.argument(0).as_double() == 42)
 	}, 3, libjs.PropertyName.from_str('predicate'), none)
 	reducer := libjs.NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_undefined() && vm.argument_count() == 4
-		assert vm.argument(3).as_object().typed_array != none
+		assert vm.argument(3).as_object().exotic_object_slots().typed_array != none
 		return libjs.add(mut vm, vm.argument(0), vm.argument(1))
 	}, 4, libjs.PropertyName.from_str('reducer'), none)
 	mut global := vm.get_global_object()
@@ -376,7 +376,7 @@ fn test_browser_typed_array_callback_resize_and_abrupt_completion_recover_betwee
 		log.indices << index
 		log.values << vm.argument(0)
 		if index == 0 {
-			array := vm.argument(2).as_object().typed_array or { panic('missing typed view') }
+			array := vm.argument(2).as_object().exotic_object_slots().typed_array or { panic('missing typed view') }
 			mut buffer := array.viewed_buffer
 			assert buffer.try_resize(0, true)
 		}

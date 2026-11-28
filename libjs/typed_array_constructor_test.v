@@ -85,7 +85,7 @@ fn test_typed_array_from_collects_iterable_before_construction_mapping_and_conve
 			Value.from_object(callback.object), Value.from_i32(10)])
 		{
 			assert mode == 'normal'
-			result := value.as_object().typed_array?
+			result := value.as_object().exotic_object_slots().typed_array?
 			assert result.viewed_buffer.read_bytes(0, 3) == [u8(11), 12, 13]
 		} else {
 			assert thrown_value(err).as_double() == if mode == 'next throws' {
@@ -131,7 +131,7 @@ fn test_typed_array_from_supports_primitive_string_iterator_and_nullish_iterator
 		result := typed_static_method_call(mut vm, abstract, 'from',
 			Value.from_object(constructor), [
 			Value.from_string(vm.create_string_from_str('123')),
-		])!.as_object().typed_array?
+		])!.as_object().exotic_object_slots().typed_array?
 		assert result.viewed_buffer.read_bytes(0, 3) == [u8(1), 2, 3]
 	}
 	iterator_prototype := StringIteratorPrototype.create(mut vm, vm.realm(), parent, parent)
@@ -144,7 +144,7 @@ fn test_typed_array_from_supports_primitive_string_iterator_and_nullish_iterator
 		Value.from_object(iterator.object), 7)
 	result := typed_static_method_call(mut vm, abstract, 'from', Value.from_object(constructor), [
 		Value.from_string(vm.create_string_from_str('123')),
-	])!.as_object().typed_array?
+	])!.as_object().exotic_object_slots().typed_array?
 	assert result.viewed_buffer.read_bytes(0, 3) == [u8(1), 2, 3]
 }
 
@@ -339,7 +339,7 @@ fn test_typed_array_of_all_kinds_uses_argument_count_and_converts_in_order_witho
 			}
 		}
 		result := typed_static_method_call(mut vm, abstract, 'of', Value.from_object(constructor),
-			arguments)!.as_object().typed_array?
+			arguments)!.as_object().exotic_object_slots().typed_array?
 		assert result.kind == kind && result.array_length.length() == 3
 		assert log.arguments == [Value.from_i32(3)]
 		for index, value in arguments {
@@ -347,7 +347,7 @@ fn test_typed_array_of_all_kinds_uses_argument_count_and_converts_in_order_witho
 				u32(index))), value)
 		}
 		empty := typed_static_method_call(mut vm, abstract, 'of', Value.from_object(constructor),
-			[]Value{})!.as_object().typed_array?
+			[]Value{})!.as_object().exotic_object_slots().typed_array?
 		assert empty.array_length.length() == 0
 	}
 }
@@ -385,7 +385,7 @@ fn test_typed_array_from_array_like_gets_captured_length_then_interleaves_mappin
 		Value.from_object(source),
 		Value.from_object(callback.object),
 		Value.from_i32(10),
-	])!.as_object().typed_array?
+	])!.as_object().exotic_object_slots().typed_array?
 	assert result.viewed_buffer.read_bytes(0, 3) == [u8(11), 12, 13]
 	assert log.events == ['length', 'construct', 'get0', 'map0', 'get1', 'map1', 'get2', 'map2']
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

@@ -94,7 +94,7 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 			}
 			if !repeated { arguments.parameter_bindings[index] = environment.find_binding_index(name) }
 		}
-		object.exotic_slots = &ObjectExoticSlots{arguments_object: arguments}
+		object.mut_exotic_slots().arguments_object = arguments
 		object.define_direct_property(arguments_callee_key, Value.from_object(function.object),
 			attribute_writable | attribute_configurable)
 	}

@@ -36,7 +36,7 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {
 	promise_value := promise_resolve(mut vm, Value.from_object(execution.realm.promise_constructor_record()), value)!
-	mut promise := promise_value.as_object().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+	mut promise := promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
 	frame.frame_initialized = true
 	frame.yield_is_await = true
 	mut saved := frame.copy()

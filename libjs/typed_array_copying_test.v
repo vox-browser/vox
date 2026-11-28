@@ -83,7 +83,7 @@ fn test_typed_array_copying_methods_all_kinds_create_independent_fixed_storage_w
 					[]Value{}
 				}
 				result := typed_copying_call(mut vm, name, Value.from_object(source.object),
-					arguments, getter)!.as_object().typed_array?
+					arguments, getter)!.as_object().exotic_object_slots().typed_array?
 				assert voidptr(result.object) != voidptr(source.object) && result.kind == kind
 				assert result.array_length.length() == 3 && result.byte_offset == 0
 				assert result.viewed_buffer.is_fixed_length()
@@ -125,7 +125,7 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 		return constructor
 	}
 	result := typed_copying_call(mut vm, 'toSorted', Value.from_object(source.object), []Value{},
-		getter)!.as_object().typed_array?
+		getter)!.as_object().exotic_object_slots().typed_array?
 	assert math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 0)).as_double())
 	assert !math.signbit(typed_array_get_element(result, CanonicalIndex.create(.index, 1)).as_double())
 	assert typed_array_get_element(result, CanonicalIndex.create(.index, 2)).as_double() == 20
@@ -142,7 +142,7 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 		return big_constructor
 	}
 	big_result := typed_copying_call(mut vm, 'toSorted', Value.from_object(big.object), []Value{},
-		big_getter)!.as_object().typed_array?
+		big_getter)!.as_object().exotic_object_slots().typed_array?
 	for index, expected in ['-42', '9007199254740992', '9007199254740993'] {
 		assert typed_array_get_element(big_result, CanonicalIndex.create(.index, u32(index))).as_bigint().big_integer.str() == expected
 	}
@@ -151,7 +151,7 @@ fn test_typed_array_to_sorted_numeric_nan_signed_zero_bigint_order_and_stable_ca
 	}, 2, PropertyName.from_str('compare'), none)
 	stable := typed_copying_call(mut vm, 'toSorted', Value.from_object(big.object), [
 		Value.from_object(callback.object),
-	], big_getter)!.as_object().typed_array?
+	], big_getter)!.as_object().exotic_object_slots().typed_array?
 	for index in 0 .. 3 {
 		assert same_value(typed_array_get_element(stable, CanonicalIndex.create(.index, u32(index))), typed_array_get_element(big, CanonicalIndex.create(.index,
 			u32(index))))
@@ -203,7 +203,7 @@ fn test_typed_array_to_sorted_allocates_before_comparisons_snapshots_input_and_r
 		], getter)
 		{
 			assert mode != 'throw'
-			assert result.as_object().typed_array?.viewed_buffer.read_bytes(0, 3) == [
+			assert result.as_object().exotic_object_slots().typed_array?.viewed_buffer.read_bytes(0, 3) == [
 				u8(1),
 				2,
 				3,
@@ -280,7 +280,7 @@ fn test_typed_array_with_coerces_value_before_bounds_rejection_and_checks_live_i
 		], getter)
 		{
 			assert mode !in ['detach', 'invalid', 'value throw']
-			assert result.as_object().typed_array?.viewed_buffer.read_bytes(0, 3) == match mode {
+			assert result.as_object().exotic_object_slots().typed_array?.viewed_buffer.read_bytes(0, 3) == match mode {
 				'negative' { [u8(1), 2, 42] }
 				'shrink' { [u8(42), 0, 0] }
 				else { [u8(1), 2, 3] }

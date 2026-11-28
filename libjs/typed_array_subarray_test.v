@@ -25,7 +25,7 @@ fn typed_subarray_call(mut vm VM, source &TypedArray, arguments []Value, parent 
 	}, 2, PropertyName.from_str('subarray'), none)
 	result := call(mut vm, Value.from_object(function.object), Value.from_object(source.object),
 		arguments)!
-	return result.as_object().typed_array or { panic('fixture') }
+	return result.as_object().exotic_object_slots().typed_array or { panic('fixture') }
 }
 
 fn test_typed_array_subarray_all_kinds_preserve_buffer_identity_offsets_and_tracking_lengths() {

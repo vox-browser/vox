@@ -38,7 +38,7 @@ fn test_typed_array_construction_all_kinds_empty_scalar_lengths_call_errors_and_
 		for input in [js_undefined(), js_null(), Value.from_bool(true),
 			Value.from_f64(2.9), Value.from_f64(math.nan()),
 			Value.from_string(vm.create_string_from_str('3'))] {
-			array := construct(mut vm, value, [input], none)!.typed_array?
+			array := construct(mut vm, value, [input], none)!.exotic_slots.typed_array?
 			length := input.to_index(mut vm)!
 			assert array.kind == kind && array.array_length.length() == u32(length)
 			assert array.byte_length.length() == u32(length) * u32(kind.size())
@@ -46,7 +46,7 @@ fn test_typed_array_construction_all_kinds_empty_scalar_lengths_call_errors_and_
 			assert array.viewed_buffer.is_fixed_length() && !array.viewed_buffer.is_detached()
 			assert voidptr(array.object.prototype?) == voidptr(parent)
 		}
-		assert construct(mut vm, value, []Value{}, none)!.typed_array?.array_length.length() == 0
+		assert construct(mut vm, value, []Value{}, none)!.exotic_slots.typed_array?.array_length.length() == 0
 		if _ := call(mut vm, value, js_undefined(), [Value.from_i32(2)]) {
 			assert false
 		} else {
@@ -104,8 +104,8 @@ fn test_typed_array_construction_uses_new_target_prototype_and_foreign_realm_fal
 			assert mode != 'throw'
 			expected := if mode == 'object' { custom } else { foreign.data_view_prototype_record() }
 			assert voidptr(result.prototype?) == voidptr(expected)
-			assert result.typed_array?.array_length.length() == 2
-			assert voidptr(result.typed_array?.viewed_buffer.object.prototype?) == voidptr(local.array_buffer_prototype_record())
+			assert result.exotic_object_slots().typed_array?.array_length.length() == 2
+			assert voidptr(result.exotic_object_slots().typed_array?.viewed_buffer.object.prototype?) == voidptr(local.array_buffer_prototype_record())
 		} else {
 			assert mode == 'throw' && thrown_value(err).as_double() == 17
 		}
@@ -132,7 +132,7 @@ fn test_typed_array_construction_object_branch_never_uses_to_index_and_gets_prot
 	source.define_direct_property(PropertyName.from_number(0), Value.from_i32(42), 7)
 	array := construct(mut vm, Value.from_object(function.object), [
 		Value.from_object(source),
-	], none)!.typed_array?
+	], none)!.exotic_slots.typed_array?
 	assert array.array_length.length() == 1
 		&& typed_array_get_element(array, CanonicalIndex.create(.index, 0)).as_double() == 42
 	for mode in ['success', 'prototype throws', 'prototype detaches', 'offset throws'] {
@@ -163,8 +163,8 @@ fn test_typed_array_construction_object_branch_never_uses_to_index_and_gets_prot
 			Value.from_object(offset),
 		], target.object)
 		{
-			assert mode == 'success' && result.typed_array?.byte_offset == 2
-				&& result.typed_array?.array_length.length() == 3
+			assert mode == 'success' && result.exotic_object_slots().typed_array?.byte_offset == 2
+				&& result.exotic_object_slots().typed_array?.array_length.length() == 3
 		} else {
 			if mode == 'prototype detaches' {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
@@ -244,7 +244,7 @@ fn test_typed_array_construction_collects_iterators_before_converting_and_does_n
 		], none)
 		{
 			assert mode == 'success'
-				&& result.typed_array?.viewed_buffer.read_bytes(0, 2) == [u8(42), 43]
+				&& result.exotic_object_slots().typed_array?.viewed_buffer.read_bytes(0, 2) == [u8(42), 43]
 		} else {
 			assert mode != 'success' && thrown_value(err).as_double() == if mode == 'next throws' {
 				17
@@ -278,13 +278,13 @@ fn test_typed_array_construction_copies_records_before_iterator_lookup_and_suppo
 	}, unsafe { nil }, 0, realm.function_prototype)
 	copy := construct(mut vm, Value.from_object(function.object), [
 		Value.from_object(object),
-	], none)!.typed_array?
+	], none)!.exotic_slots.typed_array?
 	assert copy.viewed_buffer.read_bytes(0, 4) == [u8(42), 0, 17, 0]
 	assert !copy.viewed_buffer.shares_storage_with(buffer)
 	bound := BoundFunction.create(realm, function.object, js_null(), [
 		Value.from_object(object),
 	])
-	bound_copy := construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.typed_array?
+	bound_copy := construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.exotic_slots.typed_array?
 	assert bound_copy.array_length.length() == 2
 		&& bound_copy.viewed_buffer.read_bytes(0, 4) == [u8(42), 0, 17, 0]
 	assert voidptr(bound_copy.object.prototype?) == voidptr(parent)

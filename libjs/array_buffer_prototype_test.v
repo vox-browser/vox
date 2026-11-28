@@ -168,15 +168,15 @@ fn test_array_buffer_slice_clamps_relative_indices_and_returns_independent_fixed
 		[]u8{}]
 	for i, start in starts {
 		result := buffer_method(mut vm, source, 'slice', [Value.from_f64(start),
-			Value.from_f64(ends[i])])!.as_object().array_buffer?
+			Value.from_f64(ends[i])])!.as_object().exotic_object_slots().array_buffer?
 		assert result.is_fixed_length() && !result.shares_storage_with(source)
 		assert result.read_bytes(0, result.byte_length()) == expected[i]
 	}
-	whole := buffer_method(mut vm, source, 'slice', []Value{})!.as_object().array_buffer?
+	whole := buffer_method(mut vm, source, 'slice', []Value{})!.as_object().exotic_object_slots().array_buffer?
 	assert whole.read_bytes(0, whole.byte_length()) == [u8(1), 2, 3, 4, 5]
 	mut global := realm.global_object_record()
 	global.define_direct_property(PropertyName.from_str('ArrayBuffer'), js_undefined(), 7)
-	defaulted := buffer_method(mut vm, source, 'slice', [Value.from_i32(3)])!.as_object().array_buffer?
+	defaulted := buffer_method(mut vm, source, 'slice', [Value.from_i32(3)])!.as_object().exotic_object_slots().array_buffer?
 	assert defaulted.read_bytes(0, 2) == [u8(4), 5]
 }
 
@@ -224,7 +224,7 @@ fn test_array_buffer_slice_species_validation_precedes_source_detachment_and_cop
 			Value.from_i32(5)])
 		{
 			assert mode in ['normal', 'shrink']
-			buffer := value.as_object().array_buffer?
+			buffer := value.as_object().exotic_object_slots().array_buffer?
 			assert voidptr(buffer) == voidptr(target)
 			assert buffer.read_bytes(0, 3) == if mode == 'normal' {
 				[u8(3), 4, 5]
@@ -275,7 +275,7 @@ fn test_array_buffer_slice_observes_start_end_constructor_and_species_in_order()
 		log.events << 'constructor'
 		return Value.from_object(holder)
 	}, unsafe { nil }, 0, realm.function_prototype)
-	assert buffer_method(mut vm, source, 'slice', arguments)!.as_object().array_buffer?.byte_length() == 2
+	assert buffer_method(mut vm, source, 'slice', arguments)!.as_object().exotic_object_slots().array_buffer?.byte_length() == 2
 	assert log.events == ['start', 'end', 'constructor', 'species']
 }
 
@@ -292,7 +292,7 @@ fn test_array_buffer_transfer_methods_ignore_species_and_observe_coercion_before
 			assert false, 'transfer must use the intrinsic constructor without species lookup'
 			return js_undefined()
 		}, unsafe { nil }, 0, realm.function_prototype)
-		result := buffer_method(mut vm, source, name, []Value{})!.as_object().array_buffer?
+		result := buffer_method(mut vm, source, name, []Value{})!.as_object().exotic_object_slots().array_buffer?
 		assert source.is_detached() && result.read_bytes(0, 2) == [u8(1), 2]
 		assert result.is_fixed_length() == (name == 'transferToFixedLength')
 		mut argument := Object.create(realm, none)

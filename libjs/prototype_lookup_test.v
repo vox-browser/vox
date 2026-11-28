@@ -48,7 +48,7 @@ fn test_indexed_prototype_reads_keep_shadowing_mutation_prototype_and_host_hooks
 		assert receiver.get(mut vm, key)!.is_undefined()
 		upper.define_direct_property(key, Value.from_i32(6), 7)
 		assert receiver.get(mut vm, key)!.as_double() == 6
-		upper.host_properties = HostProperties(&PrototypeLookupHost{})
+		upper.mut_exotic_slots().host_properties = HostProperties(&PrototypeLookupHost{})
 		assert receiver.get(mut vm, key)!.as_double() == 99
 	}
 	set_indexed_prototype_lookups_for_testing(true)

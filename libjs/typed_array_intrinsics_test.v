@@ -86,7 +86,7 @@ fn test_typed_array_constructor_fallback_uses_new_target_realm_and_restores_call
 	target.define_direct_property(PropertyName.from_str('prototype'), Value.from_i32(0), attribute_writable | attribute_configurable)
 	array := construct(mut vm, Value.from_object(constructor), [Value.from_i32(2)], target)!
 	assert voidptr(array.prototype?) == voidptr(realm_typed_array_prototype(foreign, .uint8))
-	assert voidptr(array.typed_array?.viewed_buffer.object.prototype?) == voidptr(first.array_buffer_prototype?)
+	assert voidptr(array.exotic_object_slots().typed_array?.viewed_buffer.object.prototype?) == voidptr(first.array_buffer_prototype?)
 	assert voidptr(vm.running_execution_context()) == voidptr(foreign_context)
 }
 
@@ -97,7 +97,7 @@ fn test_typed_array_native_cells_backing_owner_and_iterator_survive_arena_reset(
 	mut arena := platform.new_arena('native typed-array records')
 	entry := arena.enter()
 	object := construct(mut vm, Value.from_object(constructor), [Value.from_i32(4)], none)!
-	array := object.typed_array?
+	array := object.exotic_object_slots().typed_array?
 	iterator := ArrayIterator.create(realm, Value.from_object(object), .value, realm.array_iterator_prototype?)
 	arena.leave(entry)
 	assert !arena.contains(object) && !arena.contains(array) && !arena.contains(array.viewed_buffer)

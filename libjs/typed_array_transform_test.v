@@ -87,7 +87,7 @@ fn test_typed_array_filter_map_all_kinds_capture_values_and_keep_callback_this_a
 				result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 					Value.from_object(callback.object),
 					Value.from_i32(42),
-				], parent)!.as_object().typed_array?
+				], parent)!.as_object().exotic_object_slots().typed_array?
 				assert result.kind == kind && !result.viewed_buffer.shares_storage_with(buffer)
 				expected := if name == 'filter' { [1, 3] } else { [1, 8, 3] }
 				assert result.array_length.length() == expected.len
@@ -134,7 +134,7 @@ fn test_typed_array_filter_map_fixed_iteration_length_with_live_resizing_and_det
 			}, 3, PropertyName.from_str('callback'), none)
 			result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 				Value.from_object(callback.object),
-			], parent)!.as_object().typed_array?
+			], parent)!.as_object().exotic_object_slots().typed_array?
 			assert result.array_length.length() == 3 && log.values.len == 3
 			assert log.values[0].as_double() == 1
 			if mode == 'grow' {
@@ -191,7 +191,7 @@ fn test_typed_array_filter_map_species_result_can_change_numeric_kind_and_alias_
 			}, 3, PropertyName.from_str('callback'), none)
 			result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 				Value.from_object(callback.object),
-			], parent)!.as_object().typed_array?
+			], parent)!.as_object().exotic_object_slots().typed_array?
 			assert voidptr(result) == voidptr(destination)
 			if name == 'map' && alias {
 				assert log.values.map(it.as_double()) == [f64(1), 11, 21]

@@ -12,7 +12,7 @@ fn test_typed_array_records_read_and_write_every_numeric_kind_through_shared_buf
 		buffer := ArrayBufferObject.create(mut vm, vm.realm(), 2 * kind.size(), prototype)!
 		mut array := TypedArray.create(vm.realm(), kind, 2, buffer, prototype)
 		mut alias := TypedArray.create(vm.realm(), kind, 2, buffer, prototype)
-		assert voidptr(array.object.typed_array?) == voidptr(array)
+		assert voidptr(array.object.exotic_object_slots().typed_array?) == voidptr(array)
 		assert voidptr(array.object.prototype?) == voidptr(prototype)
 		assert array.object.class_name == kind.typed_array_name()
 		assert array.is_bigint_element_type() == kind.is_bigint()

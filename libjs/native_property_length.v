@@ -61,8 +61,8 @@ fn native_length_read(opaque voidptr, opaque_plan voidptr, values voidptr, outpu
 		length = f64(left.as_string().utf16.len())
 	} else if left.is_object() && use_direct_property_reads() {
 		object := left.as_object()
-		if object.exotic_slots.proxy_object != none || object.host_properties != none || object.typed_array != none
-			|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.legacy_platform_object != none { return 0 }
+		if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.exotic_object_slots().typed_array != none
+			|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.exotic_object_slots().legacy_platform_object != none { return 0 }
 		array := object.array_object or { return 0 }
 		length = f64(array.length)
 	} else { return 0 }

@@ -58,7 +58,7 @@ fn test_concrete_typed_array_records_preserve_all_kinds_metadata_property_order_
 		assert Value.from_object(constructor.object).is_constructor()
 		array := construct(mut vm, Value.from_object(constructor.object), [
 			Value.from_i32(2),
-		], none)!.typed_array?
+		], none)!.exotic_slots.typed_array?
 		assert array.kind == kind && array.array_length.length() == 2
 		assert voidptr(array.object.prototype?) == voidptr(prototype.object)
 		if _ := call(mut vm, Value.from_object(constructor.object), js_undefined(), []Value{}) {
@@ -94,7 +94,7 @@ fn test_concrete_typed_array_of_and_species_use_the_real_constructor_receiver_fo
 		} else {
 			Value.from_i32(42)
 		}
-		array := call(mut vm, method, Value.from_object(constructor.object), [value])!.as_object().typed_array?
+		array := call(mut vm, method, Value.from_object(constructor.object), [value])!.as_object().exotic_object_slots().typed_array?
 		assert array.kind == kind && array.array_length.length() == 1
 		assert same_value(array.get_value_from_buffer(mut vm, 0, .unordered, true), value)
 	}

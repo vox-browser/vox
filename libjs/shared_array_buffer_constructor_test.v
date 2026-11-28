@@ -85,7 +85,7 @@ fn test_shared_array_buffer_constructor_coercion_order_precedes_allocation_and_p
 		assert thrown_value(err).as_object().error_message()?.str() == "SharedArrayBuffer constructor must be called with 'new'"
 	}
 	assert log.events.len == 0
-	buffer := construct(mut vm, function, arguments, object)!.array_buffer?
+	buffer := construct(mut vm, function, arguments, object)!.exotic_slots.array_buffer?
 	assert log.events == ['length', 'maximum', 'maximum conversion', 'prototype']
 	assert buffer.is_shared_array_buffer() && buffer.byte_length() == 3
 		&& buffer.max_byte_length() == 8
@@ -109,7 +109,7 @@ fn test_shared_array_buffer_constructor_rewrites_only_initial_length_range_error
 	function := Value.from_object(realm.shared_array_buffer_constructor_record())
 	for value in [js_undefined(), js_null(), Value.from_bool(false),
 		Value.from_f64(0.9), Value.from_string(vm.create_string_from_str('3'))] {
-		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.array_buffer?
+		buffer := construct(mut vm, function, [value, Value.from_i32(8)], none)!.exotic_slots.array_buffer?
 		assert buffer.byte_length() == if value.is_string() {
 			uint(3)
 		} else {

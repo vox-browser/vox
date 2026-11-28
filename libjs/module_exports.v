@@ -154,7 +154,7 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
-	object.host_properties=&ModuleNamespaceProperties{properties:properties}
+	object.mut_exotic_slots().host_properties=&ModuleNamespaceProperties{properties:properties}
 	object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),Value.from_string(vm.create_string_from_str('Module')),0)
 	object.internal_prevent_extensions()
 	return object

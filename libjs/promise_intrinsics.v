@@ -161,8 +161,8 @@ pub fn new_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapabilit
 // synchronously. Custom constructors and prototype hooks use a fresh executor
 // because they can keep the callback supplied to the constructor.
 fn (object &Object) has_intrinsic_promise_constructor() bool {
-	if object.exotic_slots.proxy_object != none || object.host_properties != none
-		|| object.legacy_platform_object != none {
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none
+		|| object.exotic_object_slots().legacy_platform_object != none {
 		return false
 	}
 	index := object.find_own_property(function_prototype_key)
@@ -222,7 +222,7 @@ fn create_builtin_promise(mut vm VM, prototype &Object) (&Object, &Promise) {
 	mut promise := Promise.create(vm.realm())
 	promise.object = object
 	promise.owner_vm = &vm
-	object.promise_record = promise
+	object.mut_exotic_slots().promise_record = promise
 	return object, promise
 }
 
@@ -288,7 +288,7 @@ fn resolve_builtin_promise_in(mut vm VM, realm &Realm, promise &Promise, value V
 pub fn promise_resolve(mut vm VM, constructor Value, value Value) !Value {
 	if !constructor.is_object() { return vm.throw_error(.type_error, 'Promise resolve requires an object constructor') }
 	if value.is_object() {
-		if value.as_object().promise_record != none {
+		if value.as_object().exotic_object_slots().promise_record != none {
 			actual := value.as_object().get(mut vm, PropertyName.from_str('constructor'))!
 			if is_strictly_equal(actual, constructor) { return value }
 		}
@@ -301,7 +301,7 @@ pub fn promise_resolve(mut vm VM, constructor Value, value Value) !Value {
 fn promise_prototype_then(mut vm VM) !Value {
 	value := vm.this_value()
 	if !value.is_object() { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
-	mut promise := value.as_object().promise_record or { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
+	mut promise := value.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
 	constructor := species_constructor(mut vm, value.as_object(), vm.realm().promise_constructor or { panic('Missing Promise constructor') })!
 	capability := new_promise_capability(mut vm, Value.from_object(constructor))!
 	fulfilled, rejected := vm.argument(0), vm.argument(1)
@@ -313,7 +313,7 @@ fn promise_prototype_then(mut vm VM) !Value {
 // consulting author-visible then/constructor/@@species properties.
 pub fn observe_promise_settlement(mut vm VM, value Value, fulfilled Value, rejected Value) ! {
 	if !value.is_object() { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
-	mut promise := value.as_object().promise_record or { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
+	mut promise := value.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	perform_promise_then(mut vm, mut promise, fulfilled, rejected, unsafe { nil })

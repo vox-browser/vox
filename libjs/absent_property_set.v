@@ -24,10 +24,10 @@ $if test {
 
 @[inline]
 fn (object &Object) is_plain_ordinary_storage() bool {
-	return object.exotic_slots.proxy_object == none && object.legacy_platform_object == none
-		&& object.typed_array == none && object.exotic_slots.string_object == none
+	return object.exotic_slots.proxy_object == none && object.exotic_object_slots().legacy_platform_object == none
+		&& object.exotic_object_slots().typed_array == none && object.exotic_slots.string_object == none
 		&& object.array_object == none && object.exotic_slots.arguments_object == none
-		&& object.host_properties == none
+		&& object.exotic_object_slots().host_properties == none
 }
 
 // The caller has checked that `object` is plain ordinary storage, is the
