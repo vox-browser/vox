@@ -16,6 +16,7 @@ const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATIO
 // this port's instruction-index ABI rather than upstream inline frames.
 @[heap]
 struct ECMAScriptFunction {
+mut:
 	object &Object
 	realm_ &Realm
 	data &JsFunctionData
@@ -23,7 +24,6 @@ struct ECMAScriptFunction {
 	environment ?Environment
 	private_environment &PrivateEnvironment = unsafe { nil }
 	script_or_module ScriptOrModule
-mut:
 	// The original name stays live if script replaces or deletes the name property.
 	inferred_name &PrimitiveString = unsafe { nil }
 	executable &Executable = unsafe { nil }
@@ -73,16 +73,15 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 	// using the same functions, native cache and name handling in both arms.
 	bytes := int(sizeof(ECMAScriptFunction)) + if keep_closure_allocation_size { 48 } else { 0 }
 	mut function := unsafe { &ECMAScriptFunction(vcalloc(bytes)) }
-	record := ECMAScriptFunction{
-		object: object
-		realm_: realm
-		data: data
-		source: source
-		environment: environment
-		private_environment: private_environment or { unsafe { nil } }
-		script_or_module: script_or_module
-	}
-	unsafe { *function = record }
+	// Initialize the allocation directly. V materializes even a by-value
+	// literal of this heap-only type as a second allocation.
+	function.object = object
+	function.realm_ = realm
+	function.data = data
+	function.source = source
+	function.environment = environment
+	function.private_environment = private_environment or { unsafe { nil } }
+	function.script_or_module = script_or_module
 	object.set_callable(FunctionObject(function))
 	if ordinary && !data.is_arrow_function && data.kind == .normal { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	object.set_function_length(f64(data.function_length))
