@@ -7,8 +7,8 @@ module libjs
 fn perform_import_call(mut vm VM, specifier Value, options Value) !Value {
 	active := vm.get_active_script_or_module()
 	referrer := match active.kind {
-		.script { ImportedModuleReferrer.from_script(active.script or { return error('Missing import script') }) }
-		.module { ImportedModuleReferrer.from_module(active.module_record or { return error('Missing import module') }) }
+		.script { ImportedModuleReferrer.from_script(active.script() or { return error('Missing import script') }) }
+		.module { ImportedModuleReferrer.from_module(active.module_record() or { return error('Missing import module') }) }
 		.empty { ImportedModuleReferrer.from_realm(vm.realm()) }
 	}
 	constructor := vm.realm().promise_constructor or { return error('Missing intrinsic Promise constructor') }

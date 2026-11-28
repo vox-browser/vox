@@ -10,25 +10,32 @@ pub enum ScriptOrModuleKind {
 	module
 }
 
-// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>
+union ScriptOrModulePayload {
+	// A voidptr permits an all-zero empty payload without an explicit
+	// reference default overwriting the module member during initialization.
+	script voidptr
+	module_record Module
+}
+
+// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>.
+// Frames and closures carry this by value. Only the selected reference is live.
 pub struct ScriptOrModule {
+	payload ScriptOrModulePayload
 pub:
-	kind   ScriptOrModuleKind = .empty
-	script ?&Script
-	module_record ?Module
+	kind ScriptOrModuleKind = .empty
 }
 
 pub fn ScriptOrModule.from_script(script &Script) ScriptOrModule {
 	return ScriptOrModule{
-		kind:   .script
-		script: script
+		kind: .script
+		payload: ScriptOrModulePayload{script: script}
 	}
 }
 
 pub fn ScriptOrModule.from_module(module_record Module) ScriptOrModule {
 	return ScriptOrModule{
-		kind:   .module
-		module_record: module_record
+		kind: .module
+		payload: ScriptOrModulePayload{module_record: module_record}
 	}
 }
 
@@ -36,11 +43,25 @@ pub fn (script_or_module ScriptOrModule) is_empty() bool {
 	return script_or_module.kind == .empty
 }
 
+pub fn (script_or_module ScriptOrModule) script() ?&Script {
+	if script_or_module.kind != .script { return none }
+	script := unsafe { &Script(script_or_module.payload.script) }
+	if script == unsafe { nil } { return none }
+	return script
+}
+
+pub fn (script_or_module ScriptOrModule) module_record() ?Module {
+	if script_or_module.kind != .module { return none }
+	module_record := unsafe { script_or_module.payload.module_record }
+	if module_identity(module_record) == unsafe { nil } { return none }
+	return module_record
+}
+
 pub fn (script_or_module ScriptOrModule) filename() string {
 	return match script_or_module.kind {
 		.empty { '' }
-		.script { (script_or_module.script or { panic('script record missing') }).filename }
-		.module { (script_or_module.module_record or { panic('module record missing') }).filename() }
+		.script { (script_or_module.script() or { panic('script record missing') }).filename }
+		.module { (script_or_module.module_record() or { panic('module record missing') }).filename() }
 	}
 }
 
@@ -288,17 +309,10 @@ pub fn (context &ExecutionContext) visit_roots(mut roots HeapRoots) {
 			roots.add_value(context.argument(index))
 		}
 	}
-	match context.script_or_module.kind {
-		.script {
-			if script := context.script_or_module.script {
-				roots.add(voidptr(script))
-			}
-		}
-		.module {
-			if module_record := context.script_or_module.module_record {
-				roots.add(module_identity(module_record))
-			}
-		}
-		.empty {}
+	if script := context.script_or_module.script() {
+		roots.add(voidptr(script))
+	}
+	if module_record := context.script_or_module.module_record() {
+		roots.add(module_identity(module_record))
 	}
 }

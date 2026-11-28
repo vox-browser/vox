@@ -1129,7 +1129,7 @@ pub fn (mut vm VM) get_import_meta() &Object {
 	// 1. Let module be GetActiveScriptOrModule().
 	script_or_module := vm.get_active_script_or_module()
 	// 2. Assert: module is a Source Text Module Record.
-	mut module_record := script_or_module.module_record or {
+	mut module_record := script_or_module.module_record() or {
 		panic('GetImportMeta: the active script or module is not a module')
 	}
 	// 3. Let importMeta be module.[[ImportMeta]].
