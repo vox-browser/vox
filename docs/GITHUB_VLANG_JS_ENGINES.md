@@ -5750,3 +5750,79 @@ native entries and 641,824 fast steps. The candidate
 executed 11,003 native entries and 643,009
 fast steps. Both passed the same content, resource, module and pixel
 checks, and all exits were zero with PID adoption.
+
+### Compact LibJS parser bindings
+
+`e0cf38a66` stores destructuring patterns through the pattern arm of
+each binding. Identifier bindings use one pointer plus the same type
+tag. The parser reuses scratch lists for variable declarators, using
+declarations and formal parameters. Each published AST list owns an
+exact-size copy.
+
+The preallocated C probe parsed the same 87 verified archived scripts
+(5,250,749 B) with the module parse goal and a depth limit of 256.
+In baseline/candidate/candidate/baseline order, both baseline
+processes used 240,109,034 B of arena allocation and both candidate
+processes used 229,013,625 B. The saving was **11,095,409 B (4.62%)**.
+All four runs had zero parse failures. The probes and guards exited
+zero. The executable SHA-256 digests were
+`caf5c4fe681661a9fe99c209388958636e8302c74adbde7e9c6c1b071a543b7c`
+and `d7a9a7df5420219a73a50337a08e382e07d0876804a2361f3ca71b2f4f55dd1a`.
+
+All 100 upstream AST fixtures matched. The focused lifetime and
+array and object binding checks passed with preallocation and arena
+poisoning, Boehm and `-gc none`. The preallocated checks also covered
+arguments, register bindings and cached native module field templates.
+The broader Boehm run was stopped after four files as the startup
+volume ran out of space. Targeted compiles in both broad suite modes
+reproduced the existing missing `intl_date_eval` helper.
+
+#### Archived GitHub baseline
+
+The preceding installed executable `d38bde55…` produced near-capture
+footprints of 1,157,155,648 B and 1,152,977,728 B in fresh replays.
+The median was **1,155,066,688 B**. Observed peaks through 60 seconds
+were 1,415,155,216 B and 1,429,278,224 B. One-minute host load was
+18.08 and 16.87 on 18 logical CPUs. The runs used the same
+original-origin archive, viewport, scale, exact PNG and 64-second
+delay as the preceding report. Both matched all 152 requests and
+fulfilled all 81 modules. Browser, controller and guard exits were
+zero with PID adoption.
+
+The seed produced 896 compiled records in seven invocations. The
+browser and controller exited zero and the guard exited 125 after
+cleaning up a remaining compiler. Both measured trials hit the
+same 128 native entries with the compiler disabled. The verified
+library SHA-256 was
+`ab596726af5079f2053afba33ba41b7321831468f949c878c2e3420d22e68309`.
+A separate trace loaded it and counted 10,584 native entries and
+771,869 fast steps with JavaScriptCore uninitialized.
+
+The managed candidate build stopped with `ENOSPC` when creating
+receipt `20261128-114657-df7d3c24`. Retry
+`20261128-114923-bc8d4063` stopped with the same error during UI2
+preparation. The startup volume also prevented the retry from writing
+its final receipt. The candidate's whole-page footprint remains
+unmeasured.
+
+#### Parser lifetime diagnostics
+
+Three single visits on the preceding `0b64923b…` build used the same
+compiled library and matched the content, module and PNG checks.
+Default parsing used 86 worker jobs and settled at 1,176,030,112 B.
+Disabling document pre-parsing used 80 and settled at 1,194,183,584 B.
+Disabling all worker parsing used zero and settled at 1,190,267,736 B.
+All browser, controller and guard exits were zero with PID adoption.
+The alternate modes each made four repeated requests. One-minute
+host loads ranged from 27.41 to 56.83. These observations leave
+the existing parser scheduling policy in place.
+
+An isolated preallocated parser handoff held all 87 syntax trees in
+a detached worker scope. The receiver verified the sources and
+traversed an AST before discarding the batch. Two fresh processes
+held 250,430,064 B and 251,216,496 B after the handoff, and
+14,483,936 B and 14,451,144 B after discard and idle trim. Both
+probes and guards exited zero. The executable SHA-256 was
+`276b607b7f421273da0a8777be3447d15fbcf82be4b4627760c336ff2aecb435`.
+The probe controls every syntax reference's lifetime. A live module
+can still need those trees to compile functions on their first call.
