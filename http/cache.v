@@ -31,10 +31,15 @@ fn cache_ascii_lowercase(value string) string {
 // the translated get/decode/split algorithm, which does not split on commas
 // inside quoted strings.
 pub fn extract_cache_control_directive(cache_control string, directive string) ?string {
+	return extract_cache_control_directive_impl(cache_control, directive, true)
+}
+
+fn extract_cache_control_directive_impl(cache_control string, directive string, allow_argument bool) ?string {
 	assert directive.len > 0
 	for raw_part in get_decode_and_split_header_value(cache_control) {
 		part := raw_part.trim('\t ')
 		if equals := part.index('=') {
+			if !allow_argument { continue }
 			name := part[..equals].trim('\t ')
 			if cache_ascii_lowercase(name) == cache_ascii_lowercase(directive) {
 				return part[equals + 1..].trim('\t ')
@@ -118,7 +123,7 @@ pub fn is_cacheable_response(status_code u32, received_headers &HeaderList) bool
 	cache_control := headers.get('Cache-Control')
 	if value := cache_control {
 		if cachepolicy.has_unterminated_quoted_string(value) { return false }
-		if contains_cache_control_directive(value, 'must-understand') {
+		if extract_cache_control_directive_impl(value, 'must-understand', false) != none {
 			if !is_heuristically_cacheable_status(status_code) && status_code != 304 {
 				return false
 			}
@@ -140,7 +145,8 @@ pub fn is_cacheable_response(status_code u32, received_headers &HeaderList) bool
 
 pub fn is_header_exempted_from_cache_storage(name string) bool {
 	return cache_ascii_lowercase(name) in ['connection', 'keep-alive', 'proxy-connection', 'te',
-		'transfer-encoding', 'upgrade', 'x-ladybird-enable-disk-cache', 'x-ladybird-disk-cache-status',
+		'transfer-encoding', 'upgrade', 'set-cookie', 'strict-transport-security',
+		'x-ladybird-enable-disk-cache', 'x-ladybird-disk-cache-status',
 		'x-ladybird-request-time-offset']
 }
 
@@ -264,7 +270,7 @@ pub fn calculate_freshness_lifetime(status_code u32, headers &HeaderList) i64 {
 pub fn calculate_age(headers &HeaderList, request_time i64, response_time i64) i64 {
 	mut age_value := i64(0)
 	if age := headers.get('Age') {
-		if milliseconds := parse_cache_delta_seconds(age) {
+		if milliseconds := cachepolicy.age_milliseconds(age) {
 			age_value = milliseconds
 		}
 	}
@@ -332,11 +338,13 @@ pub fn cache_lifetime_status(request_headers &HeaderList, response_headers &Head
 	response_control := response_cache_control or {
 		return revalidation_status(response_headers, .must_revalidate)
 	}
-	if calculate_stale_while_revalidate_lifetime(response_headers, freshness_lifetime) > current_age {
-		return revalidation_status(response_headers, .stale_while_revalidate)
-	}
+	// A stale response that requires validation cannot be served while a
+	// background revalidation runs, even if it also has stale-while-revalidate.
 	if contains_cache_control_directive(response_control, 'must-revalidate') {
 		return revalidation_status(response_headers, .must_revalidate)
+	}
+	if calculate_stale_while_revalidate_lifetime(response_headers, freshness_lifetime) > current_age {
+		return revalidation_status(response_headers, .stale_while_revalidate)
 	}
 	return .expired
 }

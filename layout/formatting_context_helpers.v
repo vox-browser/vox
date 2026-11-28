@@ -471,6 +471,8 @@ fn layout_independent_child_with_height_mode(mut state LayoutState, child &Node,
 		available_height
 	}
 	inside := layout_inside_independent_formatting_context(mut state, child, mut child_state, AvailableSpace.new(AvailableSize.make_definite(child_state.content_width()), child_available_height))
+	note_automatic_height_answer(mut state, child, child_state, child_available_height,
+		definite_height != none, inside.automatic_content_height)
 	mut height := if use_automatic_height {
 		inside.automatic_content_height
 	} else if resolved := definite_height {
@@ -659,6 +661,11 @@ fn layout_box_baseline_in_context(state &LayoutState, box &Node, requested_basel
 			}
 			else {}
 		}
+	}
+	// A range input sits on its bottom border edge, independently of the
+	// track and thumb geometry in its internal shadow tree.
+	if box.is_range_input_box() {
+		return box_state.margin_box_top().plus(box_state.content_height()).plus(box_state.border_box_bottom())
 	}
 	mut baseline_set := requested_baseline_set
 	display := box.display()

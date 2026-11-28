@@ -234,3 +234,548 @@ No production instruction saving or broad-check optimization checkpoint is
 credited. The installed `5fb3…` bundle still requires
 `VOX_RETAIN_COMPACT_FIRST_QUERY=1` for complete GitHub hydration until a
 corrected production bundle passes startup and is published.
+
+## November 14 continuation
+
+`78d478971` fixes the rejected production startup. Staging an already staged
+compiler inserted closure-allocation hooks twice; the second leave restored
+a null allocator. Staging now recognizes complete existing instrumentation
+and rejects partial or duplicated hooks. The focused startup contract in
+`5636f3c19` uses explicit checks that remain active with literal `-prod`.
+The repaired runtime passes; its broken control fails.
+
+Production receipt `20261113-103410-86416163` subsequently publishes executable
+SHA-256 `07b5873dc78af20df3f730261db0fb44e79b6b7d061aa210bff1dcb4f9a0316c`
+in single-unit C `-prod` mode. A fresh November 14 process passes the complete
+33-row archived React text audit, including latest commit, README and commit
+links, with no script/native errors. Both native selector transports execute.
+The earlier absent-query rollback is no longer required. Browser and memory
+guard exits are zero. The host load is 63–66 on 18 CPUs, and a production
+compile runs concurrently; this check establishes functionality only.
+
+An interrupted prior turn recorded seven full-content pairs on this build,
+with all 14 original PNG comparisons failing and Vox slower than Brave. Its
+first pair also overlapped a diagnostic. The original job directory is now
+absent. A recovered summary preserves the previously recorded counts and
+this limitation; it is not a replacement for raw receipts and supplies no
+acceptance or optimization credit. References and tolerances remain unchanged.
+
+The checkout is now `/Users/alex/code/vox`; historical receipts retain its
+former `/Users/alex/code/vox2` location. `3d60705b4` fixes regeneration of staged
+compiler links after a cache directory moves. The cache key includes the
+absolute output root, so moved entries cannot reuse broken absolute symlinks.
+The regression fails against the old implementation and all six build-tool
+test files pass with the correction. The managed production hook requests
+the normal coalesced rebuild.
+
+The explicit embed-helper import in `f11a8b575` clears the V profiler's earlier
+embedded-asset resolution failure. Both the test and regular entry points then
+hit a separate compiler error: optional tuple returns of two fixed arrays in
+`gg.canvas` produce invalid C initializers. The diagnostic executable repairs
+only those two initializers to nested braces, with before/after hashes and the
+exact compiler command retained. It is **not** a production validation build.
+Its fresh capture passes the full archived text audit, both selector paths
+execute, and browser and guard exit zero. The resulting 1.5 MB V profile is
+retained. It records extensive repeated flow layout and style access, including
+244,664 block-box layout calls and 138,235 uncached independent layouts.
+These counts belong to the instrumented run; recursive inclusive times overlap
+and profiling changes callback scheduling. They establish no production gain.
+
+A separate native sample of the pinned production browser finds repeated
+`CTFontCopyVariationAxes` calls while opening registered faces for missing glyphs.
+Disassembly places the sampled return address at offset 268 in the registered
+descriptor branch, before the collection/file fallbacks. This verifies that
+the proposed cache applies to the workload. Axis enumeration also localizes
+the names on every open. `6b4924d38` stores the immutable
+color/variation flags beside the registry's retained descriptor after its first
+successful open. Lookup and publication use the existing mutex. No additional
+native font object is retained; ordinary file opens keep their prior behavior.
+`VOX_DISABLE_REGISTERED_FACE_FLAGS_CACHE=1` restores the old work in the same
+binary for a future comparison.
+
+The native regression fails before the fix. With it, 17 opens query axes once
+per registered face, versus 17 with the rollback enabled. Variable-font weights
+and color emoji retain identical flags, advances, bounds and glyph pixels;
+uncached file opens and failed opens retain their behavior. The new regression,
+existing glyph raster references and retained-glyph tests pass in all three
+test files with default GC and `-gc none`; the rollback regression passes too.
+An initial test-driver error used an unavailable temporary-directory API; its
+failed check is retained, followed by the corrected passing checks.
+
+The installed `07b5…` bundle predates this font optimization. Its native sample
+identifies the repeated work, and the focused checks validate the correction;
+a completed production bundle and matched unprofiled page cohort are still
+required to measure its benefit. No site instruction saving or broad-check
+optimization checkpoint is credited, and Brave parity remains open.
+
+This continuation's raw profiles, native samples, capture audits, PNGs, exact
+commands, guards and failed checks are local in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r5/evidence.tar.gz`
+(312 files; SHA-256
+`7cca41feabf6bd7dd09154e9db347e328a18f85cac42b6d79ca5359881194007`).
+The ignored structured record is
+`docs/performance/github-react-rendering-20261114-r5.json`. Generated C units,
+executables and the Python environment are excluded from the archive; the
+diagnostic C repair's exact hunks, hashes and compiler command are retained.
+All job guards have final exit receipts, and the job's scratch directory and
+guard files are removed after verification of the archive.
+
+## Production follow-up and checked selector matches
+
+The completed single-unit C `-prod` executable
+`6bf5db1e031eea8a68b6a4752ae3f45f603735510d16c6c7c5b43c27a0cde526`
+contains the font-flag cache. Receipt `20261114-111608-a68550bc` seals the
+expected `glyph_coretext.h` hash. Seven alternating normal/rollback pairs in
+this same binary pass every complete-text audit. The observed instruction
+medians are 31,911,369,766 normally and 36,066,520,908 with the cache disabled;
+the corresponding time medians are 5,967.171 and 7,707.930 ms.
+**These remain diagnostic observations, without qualified optimization credit.**
+Six pairs have different pixels, and every capture differs from the original
+native reference. Both settings produce both observed pixel states: directory
+rows start at x=32 or x=33, with 25,387 differing pixels between those states.
+The cause has not been isolated. Every attempt is retained, including the
+initial controller directory-creation failure before any browser launched.
+
+`60d87b57c` removes another repeated allocation from `Element.matches()`.
+The CSS bridge validates and matches its document-owned parsed selector in
+one callback. It avoids constructing the DOM's temporary opaque selector
+vector and rewalking namespace metadata. Other bridges retain their existing
+validation, namespace and matching callbacks. The existing matcher still reads
+live element state with the element as its scope.
+`VOX_DISABLE_CHECKED_SELECTOR_MATCHES=1` restores the old path.
+
+The preallocation regression retains 49,152 bytes for 768 cached matches before
+the change; afterward the same check retains less than 1 KiB. The five new
+cases cover live relational/group selectors, `:scope`, syntax errors, foreign
+bridge behavior, temporary argument retirement, and SVG/XML case. They pass
+with default GC, production preallocation, and rollback. The seven-file
+selector selection passes under preallocation; default-GC credit combines six
+retained passing files with the corrected storage fixture. `25c94cefc` makes
+that existing fixture independent of a helper in another test file, preserving
+its assertions. Its original compile failure is retained.
+
+A fresh C-O0 browser compiled from the canonical checkout passes mandatory
+startup checks and the complete 33-row React audit without generated-C repairs.
+All nine SVG mutation reftests remain pixel-exact in that executable, including
+same-size image replacement and paint-server ID collisions. The full CPU
+raster package passes all 38 test files in both default and no-GC modes, with
+unchanged pinned inputs. The official LibJS AST driver matches all 100 cases.
+These checks supply no production speed claim.
+
+Production receipt `20261114-123523-3c4097b7` subsequently publishes executable
+`243a18521e40b66394d8b6901294bf718bd8381e2eaf76aade81524ff9b0cb17`.
+Its sealed hashes match all three checked-matcher implementation files,
+although its recorded HEAD precedes the implementation commit. Seven
+alternating normal/rollback pairs pass every content audit. Observed instruction
+medians are 34,132,965,456 normally and 34,243,384,391 with checked matching
+disabled; time medians are 5,209.788 and 5,330.809 ms. Only five pairs have
+identical pixels, and none passes the original native reference. No production
+page saving is credited from this cohort.
+
+Two full seven-pair Vox/Brave cohorts retain the same frozen responses, complete
+React-text requirement, viewport, private-cache policy and original PNG references:
+
+| Pinned Vox executable | Vox median | Brave median | Highest Vox / lowest Brave |
+| --- | ---: | ---: | ---: |
+| `6bf5…` | 5,068.551 ms | 2,341.431 ms | 2.6283 |
+| `243a…` | 3,629.312 ms | 1,932.544 ms | 2.4758 |
+
+All 28 content audits pass; all 28 original PNG comparisons fail. Both cohorts
+fail the requested parity gate. Host contention and other source changes
+prevent attributing the difference between builds to this selector change.
+These are fresh-launch-through-PNG observations with the previously documented
+asymmetric audit/teardown endpoints, not isolated rendering timings. Process-tree
+instruction counts remain lower bounds. References and tolerances are unchanged.
+
+The benchmark validator also now rejects the capture format's current
+`native_reported_error_count` and `native_reported_error_information` fields,
+in addition to the earlier error field. All 44 driver tests pass. Revalidation
+of all 56 retained cohort captures passes the stronger content/error check;
+none contains previously missed reported native errors. Brave parity and
+whole-page pixel conformance remain open.
+
+Raw commands, captures, counter records, failed checks, source identities and
+final guard exits are retained locally in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r6/evidence.tar.gz`
+(931 files; SHA-256
+`17e68bc7150b26f5e40eccb350232b1400f55988c53523dbf261184ebdf57b73`).
+The ignored structured record is
+`docs/performance/github-react-rendering-20261114-r6.json`. The environment,
+private test executable and generated C are excluded. The job directory,
+its guard files and its AST output are removed after archive verification.
+
+## Table coordinate restoration (November 14)
+
+`7cea23bf7` fixes the timing-dependent file-table shift. Bounded diagnostics
+reproduce rows at x=32 and x=33 even though block layout consistently places
+the principal table at x=1 inside its wrapper. Incremental restoration linked
+rows, groups and columns to their CSS containing block, the anonymous wrapper,
+skipping the table's border offset. Both bounded relayout and clean-subtree
+reuse now preserve the resolved principal-table coordinate parent while it
+remains an ancestor in the current tree.
+
+Two browser integration cases pass with compiler-default GC and with production
+preallocation/GC disabled. They check separate and collapsed borders, captions,
+columns, row groups and cells through six unrelated text edits and three clean
+subtree reuses. The unchanged-code executable fails the column-coordinate
+check. Final builds peak below 6.7 GB under the 12 GiB guard; executions retain
+the 3 GiB guard.
+
+Three fresh C-O0 captures pass the complete 33-row React text/error audit and
+are pixel-identical, with rows consistently at x=33. Their decoded RGBA digest
+is `f0324073630dc41b827460d06c3f91e690c2ccbba24a9a9a8736f26bdac81c81`.
+A separate fresh live navigation passes with all 34 current rows carrying
+commit links, latest commit and README, without reported native/script errors.
+Startup and all nine SVG mutation reftests pass on the final candidate.
+
+Earlier failures remain in the evidence: five compiler memory-guard exits,
+temporary V/C signature mismatches during concurrent native-gradient work,
+and an 8/9 SVG attempt whose failing actual PNG matches the unchanged-code
+control while its reference capture varies. A supplementary preallocation
+text-control suite crashes in `Document.cursor_position()` before typing,
+including with incremental layout disabled; no pass is claimed for it.
+
+**Brave parity remains open.** These are functional C-O0 checks, and the original
+native PNG reference still fails. No references or tolerances changed and no
+instruction or latency saving is credited. The latest completed production
+executable, `a7d897a12f0d662693441df9110770289fbacf73ebf98b678ce5993f5601481c`,
+does not contain the fix. The managed post-commit hook requests its single-unit
+literal `-prod` rebuild; production validation and a qualifying matched cohort
+remain pending. No duplicate production build was requested.
+
+Raw commands, identities, captures, failures and guard exits are retained in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r7/evidence.tar.gz`
+(636 files; SHA-256
+`2ebe9d9278093e4519a480ba367b08ef682f04afca32fe28fb904868ebb516e6`).
+The ignored structured record is
+`docs/performance/github-react-rendering-20261114-r7.json`. Generated C, private
+executables and the Python environment are excluded; job scratch is removed
+after archive verification.
+
+## Cached query classifications and production follow-up (November 14)
+
+`1cbb2af9d` keeps each valid selector's independent-compound classification and
+namespace metadata with its document-owned parsed graph. Matches, scope,
+relational contexts and DOM results remain fresh. General descendant walks
+reuse the known classification instead of analyzing the selector at every node.
+Each distinct valid selector retains one additional plan and compound vector.
+`VOX_RECOMPUTE_DOCUMENT_QUERY_PLANS=1` recomputes those projections and uses the
+old general walks for a same-executable diagnostic; the parsed-plan map remains
+present in both modes.
+
+Five new cases pass with compiler-default GC, preallocation/GC disabled, and
+the recompute control. They cover live mutations, scope/relations, invalid
+syntax, namespace metadata, separate documents and first-caller scratch
+retirement. The 512-call warm-classification check allocates **0 bytes**, versus
+**73,728 bytes** when recomputed. Ten existing query files pass in both GC
+configurations; two additional namespace/quirks and general-workspace files pass
+under preallocation. Startup, all nine SVG mutation reftests, and a fresh live
+navigation with all 34 commit-linked rows also pass.
+
+Three alternating C-O0 candidate/control pairs preserve complete archived
+React content and identical paired PNGs. Their time medians are 9,923.914 and
+10,711.615 ms. These development observations supply no production credit.
+
+Production receipt `20261114-143607-0a077e61` publishes executable
+`d94dced5f7643aa17ec662ec0a72400c5bb62a5e1ce87752af0a15ac07c41ce6` with
+single-unit literal `-prod`. Its sealed CSS source hash matches the committed
+query-plan implementation despite its earlier recorded HEAD. The previous
+`314e…` bundle also verifies the table-coordinate fix in a fresh full-content
+capture; its rows remain at x=33.
+
+Seven production candidate/recompute pairs pass every complete-content audit.
+Observed instruction medians are 31,752,569,697 and 32,103,418,111; time medians
+are 6,528.990 and 6,659.184 ms, with overlapping ranges. Six pairs have identical
+PNGs; one candidate differs by 54 header pixels in `(32,195)–(576,293)`. All 14
+captures keep rows at x=33, but all fail the original native reference.
+**No production page saving is credited.**
+
+A separate seven-pair Vox/Brave cohort on `d94d…` passes all 14 complete React
+text/error audits but fails every unchanged original per-engine PNG check.
+Vox's median is **7,146.097 ms**, versus **2,564.486 ms** for Brave; the
+highest-Vox/lowest-Brave ratio is **2.9865**. The requested parity gate fails.
+These retain the launch-through-PNG scope, one-second settle, frozen responses,
+fresh private HTTP caches and retained OS caches documented above, including
+the asymmetric audit/teardown endpoints. Instruction totals remain observed
+process-tree lower bounds. No references or tolerances changed.
+
+`f70d47527` fixes the guard failure uncovered before the corrected cohorts:
+current JSON decoding represents numeric PIDs as floats. The guard now accepts
+finite integral values within signed `pid_t` range while rejecting fractions,
+strings, booleans, out-of-range values and its own PID. A registry error also
+stops newly observed descendants. Four new guard cases and existing tooling
+checks pass, including RSS accounting and cleanup of a separately grouped
+64 MiB process. The failed first attempt and identity-verified cleanup of its
+one surviving owned Vox process are retained. Both corrected production
+cohorts adopt all 14 browser roots without adoption errors and retain the
+12 GiB guard.
+
+A separate production sample confirms continuing layout, script and painting
+costs; it is diagnostic evidence, not timing acceptance. Setup failures from a
+namespace fixture and a mismatched Python/Pillow environment are also retained.
+Raw commands, identities, counters, captures, profiles, failures and guard exits
+are in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r8/evidence.tar.gz`
+(738 files; SHA-256
+`826bcab0d61b89292696e4eefe38ac5dfa994d9ebdd8ae73824d0afd550221fa`).
+The ignored structured record is
+`docs/performance/github-react-rendering-20261114-r8.json`. Generated C,
+private test executables and the Python environment are excluded.
+
+## Absolute generated-box measurements (November 14)
+
+`1c21e2e0a` admits ordinary absolute `::before` and `::after` boxes to the
+existing within-pass grid/flex measurement cache. The shared collector still
+validates generated text, style revisions, fonts, child identities and internal
+containing blocks. Replaced content, specialized generated kinds, anchors,
+calculated insets and shifted/fixed/sticky positions retain their full paths.
+Final absolute layout still runs. `VOX_DISABLE_ABSOLUTE_PSEUDO_MEASUREMENTS=1`
+restores the prior admission policy. A separate diagnostic confirms an actual
+new cache hit on the archived GitHub page.
+
+Three new cases pass with compiler-default GC and preallocation/GC disabled,
+plus the new rollback and existing static-generated rollback controls. They
+compare static records, final geometry and glyph positions with an independent
+uncached layout after producer scratch retirement, check copy-on-write rare
+records, and reject live text/inset/containing-block changes. Test compilation
+uses `V3_STR_CAP=1` to bound the current compiler's generated object formatters;
+assertions remain active. Both builds peak near 4.12 GB under the unchanged
+12 GiB guard, and runtime checks use 3 GiB guards. Initial uncapped attempts hit
+the guard; a separate compiler sample identifies automatic formatter synthesis.
+Temporary assertion changes were reverted. Transient shared LibJS compilation
+failures and the initial missing cross-file test helpers are also retained.
+
+The final C-O0 executable is
+`966123836108a671f654a544c7ed0b39af03f1bfc542ace76a3ee802d6bdef5c`.
+Startup, all nine SVG mutation reftests, and live navigation with all 34
+commit-linked rows pass. Two alternating final candidate/control pairs pass
+all four complete 33-row archived React audits, with identical decoded PNGs
+(`f0324073…`). Their launch-through-native-PNG/audit/teardown time medians are
+**12,140.762 ms candidate and 10,846.641 ms control**; observed instruction
+medians are 117,766,534,061 and 115,170,506,267.5. Both counters remain
+process-tree lower bounds. The 18-CPU host has recorded one-minute loads of
+6.85–7.62, with other builds active. The candidate regresses at these medians.
+An earlier, broader candidate had three exact-pixel pairs at 13,592.446 versus
+14,753.690 ms; its heading extension never reported a heading hit and was
+removed. These development results do not establish a production saving.
+
+The original native PNG reference still fails. No reference or tolerance
+changed, no instruction saving or broad-cadence credit is assigned, and Brave
+parity remains open. The latest completed production executable remains
+`d94d…`, which lacks this change. Its seven-pair Vox/Brave failure above remains
+the last measured production comparison. The managed post-commit hook requests
+a coalesced single-unit literal `-prod` rebuild; no duplicate build is queued.
+
+Raw commands, identities, counters, captures, profiles, failures and guard exits
+are retained in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r9/evidence.tar.gz`
+(552 files; SHA-256
+`5711f7d5d9f5f7f180ae25613e8616b43e886c96c4d98596b84a44757f9df693`).
+The ignored structured record is
+`docs/performance/github-react-rendering-20261114-r9.json`. Generated C, private
+executables and the Python environment are excluded; scratch is removed after
+archive verification.
+
+## Parser-end layout and clean box reuse (November 14)
+
+**Brave parity remains open.** This continuation compares observed
+process-tree retired instructions, which vary less with host load than the
+launch-through-PNG time; both remain lower bounds with the endpoints above.
+Three fresh captures of the `d94d…` bundle retire 31.61–32.24 billion
+instructions, against 19.49–20.91 billion (median 20.68) for Brave in the last
+cohort. The counts still depend on timer-driven scheduling: the number of
+document layout passes in otherwise identical captures ranges from 21 to 24.
+
+A main-thread stage log of `d94d…` attributes about 10.1 billion instructions
+to script execution and module completion, 8.2 billion to 22 document layout
+passes, 4.1 billion to style (about 5,400 element computations and the rule
+cache), 2.5 billion to two full raster replays before capture and 1.2 billion
+to CSS parsing. These are diagnostic process-counter intervals with logging
+enabled, not acceptance measurements.
+
+`f7a56a2c4` removes one whole-document layout per readiness check. The
+parser-end progress check flushed layout so font downloads selected by text
+shaping could delay the load event, and the completion task queued behind it
+flushed again. Rendered documents now leave that layout to the completion
+task, which still returns to the load-delay phase when layout starts a
+download. `VOX_RETAIN_PARSER_END_PROGRESS_LAYOUT=1` restores the old flush.
+Five alternating pairs on production executable `731ef68c901b…` retire a
+median **30.81 billion** instructions, versus **32.98 billion** with the
+control; four pairs improve and one regresses by 1.07 billion. All ten
+complete-content audits pass. Four captures in each arm share decoded digest
+`f0324073…`; one in each arm differs from it by 114 and 60 pixels.
+
+`34ffdf338` keeps the boxes of clean branches across layout tree rebuilds.
+The builder previously constructed new boxes for everything except ordinary
+flow branches, so one changed element rebuilt about two thirds of this page's
+boxes and discarded their retained records. Elements without invalidation
+flags, below ancestors that only carry the descendant mark, now keep their
+boxes as upstream's TreeBuilder does. Counter and quote content, ordinal
+markers, SVG trees other than closed shape trees with current natural
+metrics, images other than available or pending rasters, controls with
+internal boxes, first-letter text and boxes in shadow trees keep the complete
+builder. `VOX_DISABLE_CLEAN_SUBTREE_REUSE=1` restores the previous builder.
+
+An earlier variant without the SVG and image guards retired a median 29.91
+billion instructions versus 31.03 billion with the switch on executable
+`0be493a0a5cc…` (five pairs, four improving, ten identical captures). The
+committed variant on `e19259550bdc…` does **not** establish a whole-page
+saving: seven pairs have medians of 31.53 and 31.25 billion with overlapping
+ranges, and three pairs improve. Thirteen captures share `f0324073…`; one
+control capture differs. Five further pairs with stage logging in both arms
+attribute a median 7.26 billion instructions to the layout stages, versus
+8.12 billion with the switch, again with overlapping ranges. No instruction
+credit is assigned to this change.
+
+`af7bac2ff` lets committed subtree reuse restore subtrees that contain
+bullets, authored-string `::before`/`::after` boxes and other static generated
+content; ordinals, counters, quotes, images and `attr()` content still run
+through layout. `VOX_RETAIN_STATIC_GENERATED_BLOCKING=1` restores the old
+rule. In a C-O0 build the capture stays pixel-identical, the incremental
+layout verifier reports no additional mismatch, and blocked subtree roots
+fall from 3,351 to 1,175 over the load. Its production measurement is
+pending: four managed builds after the commit were rejected by frozen-input
+verification of files other sessions changed, or by a full disk, and six
+private build attempts failed the same verification. The published
+`e192…` bundle predates it.
+
+`34ceadd82` and `dda5abcf5` add the diagnostics used here:
+`VOX_STYLE_SHEET_CHANGE_DIAGNOSTICS`, per-pass reuse counters and the first
+differing input under `VOX_INCREMENTAL_LAYOUT_DIAGNOSTICS`, and
+`VOX_RETAINED_FLOW_REJECTION_DIAGNOSTICS`.
+
+Eight new layout cases in `clean_subtree_reuse_test.v` and
+`static_generated_subtree_reuse_test.v` compare kept and restored branches
+with a complete rebuild's display list. They pass with the default collector
+and `-prealloc -gc none`, together with the retained-tree, relayout and table
+fixup files selected for these changes and the updated parser end-state
+file. Four retained-flow test files suspend clean reuse so they continue to
+exercise the validated salvage. `document_tree_builder_test.v`,
+`retained_simple_svg_test.v` and `parser_script_lifecycle_test.v` fail
+identically with the new paths disabled; they are not fixed here. With
+`VOX_VERIFY_INCREMENTAL_LAYOUT=1` the existing incremental layout already
+reports a 0.75px document-height difference at y≈16,990 on this page in
+several passes, with and without these changes.
+
+All eleven default smoke captures on `e19259550bdc…` are pixel-identical with
+both new paths disabled through their switches. The seven reference-test
+cases are exact against their references. The four upstream-PNG cases were
+not judged against their tolerances, because the comparison tool did not
+compile with the compiler on `PATH`; each capture equals its control. The
+broad regression batch for instruction work was not run, so no broad
+checkpoint is credited for the measured reduction.
+
+Remaining measured costs, largest first: script execution and bindings; the
+column-flex height measurement, which lays out its item in a throwaway state
+that cannot restore committed subtrees and is about 40% of layout samples;
+each element style computation, about 0.7 million instructions; a complete
+viewport raster for a two-element style change 500 ms after the first paint;
+and a rule cache rebuild for every style sheet added during hydration.
+
+The stage logs, samples, captures and guard reports of this continuation are
+retained locally in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r10/evidence.tar.gz`.
+
+## Layout records, height answers and script bridge calls (November 14)
+
+Private builds used for same-binary comparisons must carry production's
+`com.apple.security.cs.allow-jit` entitlement
+(`codesign --force --sign - --entitlements packaging/Vox.entitlements.plist`).
+Without it JavaScriptCore runs interpreter-only: the unsigned optimized
+builds of the previous section's work measured 38–43 billion instructions on
+this workload, of which script execution was about 17 billion. Signed, the
+same kind of build measures 28–30 billion, with script stages near 9.5
+billion. Earlier private-build totals are not comparable with the ones
+below, and private totals run about one billion below the production
+bundle's.
+
+Layout:
+
+- `854e541c5` no longer treats a stale indefinite content height as an input
+  of a recorded inner layout. A box laid out twice in a pass (anything inside
+  a stretched flex item) kept the height of the first call as the recorded
+  input of the second, so the first call of the next pass never matched.
+  Unoptimized build: rejections for changed inputs fall from 2,565 to 635.
+- `592d81368` restores clean committed subtrees inside flex and grid
+  measurements, including from the first of two records of a stretched item
+  while its baselines are unchanged: 3,856 and 394 restores on this page.
+- Production bundle `aa19da698743…`, which contains both, 7 alternating
+  stage-logged pairs against `VOX_RETAIN_INDEFINITE_HEIGHT_INPUT=1
+  VOX_DISABLE_MEASUREMENT_SUBTREE_REUSE=1`: layout stages 5.53 against 5.88
+  billion instructions at the median, totals 30.53 against 30.88 billion,
+  identical pixels and passing content audits.
+- `7741abd5e` answers a block item's max-content height, asked by its column
+  flex container for the flex base size, from the inner layout that just ran
+  at the same width without a height. `VOX_VERIFY_AUTOMATIC_HEIGHT_ANSWERS=1`
+  runs the measurement as well: 251 answers on this page and 527 over 574
+  upstream and WPT column-flex pages agree with it; flex and grid items keep
+  the measurement, because their own formatting context runs differently in
+  intrinsic-sizing mode (a wrapping navigation row measured 88px against
+  40px). The upstream layout corpus prints identical output with the path
+  disabled (1,089 cases). Private signed build, 7 pairs: layout stages 5.21
+  against 5.57 billion; totals within noise.
+- `cabc6812e` skips the plan registered for an attribute's name when no
+  attribute selector changes its answer for the new value. It is neutral on
+  this page: the remaining broad invalidations are attributes of elements
+  that have no style yet.
+
+Script bridge. GitHub's lazy custom-element loader asks, after each DOM
+change, for every pending tag name: `node.matches(tag)`,
+`node.querySelector(tag)` and `customElements.get(tag)`, about 42,000 rounds
+in this load (48,693 `matches`, 42,000 `querySelector`, and 168,626 native
+calls for the registry lookups, the most frequent host function). Per call,
+in optimized test binaries with the entitlement:
+
+| Operation | Before | After |
+| --- | ---: | ---: |
+| `customElements.get(name)` | 21,600 | 1,000 |
+| `element.querySelector(absent tag)`, 2,500-element subtree | 707,900 | 9,500 |
+| `element.matches(tag)` | 16,700 | 9,100 |
+| a forwarded native DOM method, forwarding alone | 6,490 | 2,910 |
+
+- `fece7dbb7` answers `customElements.get()` from a script-side mirror of the
+  definitions whose `define()` has returned; `daeb889e1` extends the
+  document's never-inserted-tag shortcut from document roots to every
+  connected root. Together, 7 pairs: script stages 9.07 against 9.55 billion
+  (every candidate run below every control run), totals 28.54 against 28.94
+  billion.
+- `f669598b0` forwards the native selector methods to their JavaScript
+  implementation through a rest-parameter caller instead of argument and
+  outcome arrays. 7 pairs: script stages 8.65 against 9.06 billion, totals
+  28.39 against 28.64 billion.
+- `8abfe2545` removes scratch workspaces from allocation-free matches and
+  absent-tag queries, converts short arguments in the host call's frame,
+  validates first-match queries through the plan cache and raises the
+  document's parsed-selector cache from 256 to 2,048 entries (the loader's
+  few hundred tag names emptied it on every round). 7 pairs: script stages
+  8.07 against 8.41 billion; totals 28.38 against 28.41 billion, with layout
+  pass counts between 20 and 24 in both arms.
+
+All pairs have identical pixels and passing content audits. The private
+signed build with every change above measures 28.4 billion instructions at
+the median in these stage-logged runs. Stage logging itself costs about 1.2
+billion: three runs of the same build without it measure 26.92, 26.95 and
+27.35 billion. Brave's last measurement of this workload is about 20.5
+billion. Parity is not met.
+
+Other bridge costs measured with the same probe and not changed here:
+`getAttribute` 37,000 instructions (half of it JSON transport),
+`classList.contains` 49,000, `className` 39,000, `closest` 25,000,
+`children.length` on a 300-row table 4 million. The page loads 5.4 MB of
+JavaScript in 87 files and 2.6 MB of CSS in 24. Module completion is 1.56
+billion exclusive for the engine's parse and evaluation of 82 modules, plus
+0.43 billion inclusive for the specifier rewrite of their sources
+(`javascript_module_source_rewrite`, `39e5e1b95`); CSS parsing is 1.25
+billion.
+
+Verification: the new and neighboring test files pass with the default
+collector and with `-prealloc -gc none`. `document_tree_builder_test.v`,
+`retained_simple_svg_test.v`, `chromium_control_intrinsics_test.v` and
+`intrinsic_button_baseline_test.v` fail identically with the new paths
+disabled, and `leaf_query_walk_test.v` does not compile on its own; they are
+not changed here. The broad regression batch for instruction work was not
+run, so no broad checkpoint is credited.
+
+The stage logs, probes, captures and guard reports of this continuation are
+retained locally in
+`~/Library/Caches/Vox/benchmarks/github-react-rendering-20261114-r11/evidence.tar.gz`.

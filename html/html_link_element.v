@@ -34,6 +34,14 @@ pub:
 	origin_clean bool = true
 }
 
+@[params]
+pub struct LinkStylesheetResponseOptions {
+pub:
+	// Immutable response text whose storage outlives the link's loaded sheet.
+	// Byte responses are copied once when the source has no such owner.
+	retained_text ?string
+}
+
 // V counterparts of HTMLLinkElement::LinkProcessingOptions and the Fetch
 // request fields written by create_link_request/setup steps. Fetch itself is
 // kept behind LinkResourceFetchHook, but the observable request construction
@@ -124,6 +132,7 @@ mut:
 	document_load_event_delaying_ bool
 	document_load_event_delayer_  ?dom.DocumentLoadEventDelayer
 	event_counts_                 map[string]int
+	current_fetch_generation_     u64
 }
 
 pub fn HTMLLinkElementModel.create(base_url dom.URL) &HTMLLinkElementModel {
@@ -212,7 +221,7 @@ pub fn html_link_element_model_for_dom_element(element &dom.HTMLLinkElement) &HT
 	model.sizes_ = dom_element.get_attribute_value('sizes')
 	model.disabled_ = dom_element.has_attribute('disabled')
 	model.crossorigin_ = cors_setting_attribute_from_keyword(dom_element.get_attribute('crossorigin'))
-	model.integrity_ = dom_element.get_attribute_value('integrity')
+	model.integrity_ = dom_element.get_attribute_ns(none, 'integrity') or { '' }
 	model.as_ = ascii_lowercase_string(dom_element.get_attribute_value('as'))
 	model.referrer_policy_ = ascii_lowercase_string(dom_element.get_attribute_value('referrerpolicy'))
 	model.fetch_priority_ = ascii_lowercase_string(dom_element.get_attribute_value('fetchpriority'))
@@ -358,6 +367,7 @@ pub fn (link &HTMLLinkElementModel) should_fetch_and_process_resource_type() boo
 }
 
 pub fn (mut link HTMLLinkElementModel) fetch_and_process_linked_resource() {
+	link.current_fetch_generation_++
 	if !link.should_fetch_and_process_resource_type() {
 		return
 	}
@@ -367,7 +377,7 @@ pub fn (mut link HTMLLinkElementModel) fetch_and_process_linked_resource() {
 	if link.has_relation('stylesheet') || link.has_relation('icon') || link.has_relation('alternate') {
 		link.default_fetch_and_process_linked_resource()
 	} else if link.has_relation('modulepreload') {
-		link.fetch_and_process_linked_modulepreload_resource()
+		link.process_linked_modulepreload_resource(link.current_fetch_generation_)
 	} else if link.has_relation('preload') {
 		link.fetch_and_process_linked_preload_resource()
 	} else if link.has_relation('preconnect') {
@@ -516,11 +526,11 @@ pub fn (mut link HTMLLinkElementModel) default_fetch_and_process_linked_resource
 		// Browser adapters with asynchronous stylesheet transport complete the
 		// same model later; absence of a synchronous hook is not a failure.
 		if link.external_stylesheet_fetcher_ && request.kind == .stylesheet { return }
-		link.process_linked_resource(false, request.url, LinkResourceResponse{})
+		link.process_linked_resource(false, request.url, LinkResourceResponse{ origin_clean: false })
 		return
 	}
 	response := fetch_resource(request.url, request.kind, request.crossorigin) or {
-		link.process_linked_resource(false, request.url, LinkResourceResponse{})
+		link.process_linked_resource(false, request.url, LinkResourceResponse{ origin_clean: false })
 		return
 	}
 	success := response.status >= 200 && response.status < 300
@@ -624,10 +634,28 @@ fn (link &HTMLLinkElementModel) resource_document() ?&dom.Document {
 	return link.parser_document_
 }
 
-fn ignore_modulepreload_fetch_complete(_ ?&Script) {}
+fn (mut link HTMLLinkElementModel) queue_modulepreload_event(fetch_generation u64, name string) {
+	model := voidptr(&link)
+	steps := fn [model, fetch_generation, name] () {
+		mut current_link := unsafe { &HTMLLinkElementModel(model) }
+		// A newer linked-resource fetch supersedes both queued errors and
+		// completions, including an attempt with an empty href or false media.
+		if current_link.current_fetch_generation_ != fetch_generation {
+			return
+		}
+		current_link.fire_event(name)
+	}
+	task := Task.create_owned(.networking, link.resource_document(), steps)
+	enqueue_owned_task(main_thread_event_loop(), task)
+}
 
 // https://html.spec.whatwg.org/multipage/links.html#link-type-modulepreload:fetch-and-process-the-linked-resource
 pub fn (mut link HTMLLinkElementModel) fetch_and_process_linked_modulepreload_resource() {
+	link.current_fetch_generation_++
+	link.process_linked_modulepreload_resource(link.current_fetch_generation_)
+}
+
+fn (mut link HTMLLinkElementModel) process_linked_modulepreload_resource(fetch_generation u64) {
 	document := link.resource_document()
 	if actual_document := document {
 		if !actual_document.is_scripting_enabled_by_embedder() { return }
@@ -636,23 +664,23 @@ pub fn (mut link HTMLLinkElementModel) fetch_and_process_linked_modulepreload_re
 		return
 	}
 	destination := module_preload_destination_from_as_attribute(link.as_) or {
-		link.fire_event('error')
+		link.queue_modulepreload_event(fetch_generation, 'error')
 		return
 	}
 	url := dom.dom_url_parse(link.href_, link.base_url_, 'UTF-8') or { return }
 	actual_document := document or {
-		link.fire_event('error')
+		link.queue_modulepreload_event(fetch_generation, 'error')
 		return
 	}
 	settings_pointer := actual_document.relevant_settings_object()
 	if settings_pointer == unsafe { nil } {
-		link.fire_event('error')
+		link.queue_modulepreload_event(fetch_generation, 'error')
 		return
 	}
 	settings := unsafe { &EnvironmentSettingsObject(settings_pointer) }
 	mut integrity_metadata := link.integrity_
 	has_integrity_attribute := if element := link.element_ {
-		link_dom_element(element).has_attribute('integrity')
+		link_dom_element(element).has_attribute_ns(none, 'integrity')
 	} else {
 		link.integrity_ != ''
 	}
@@ -678,9 +706,15 @@ pub fn (mut link HTMLLinkElementModel) fetch_and_process_linked_modulepreload_re
 			fetch.Priority.auto
 		}
 	}
-	success := fetch_modulepreload_module_script_graph(settings.realm(), url, destination,
-		settings, options, ignore_modulepreload_fetch_complete)
-	link.fire_event(if success { 'load' } else { 'error' })
+	model := voidptr(&link)
+	fetch_modulepreload_graph(settings.realm(), url, destination,
+		settings, options, fn [model, fetch_generation] (result ?&Script) {
+			mut current_link := unsafe { &HTMLLinkElementModel(model) }
+			if current_link.current_fetch_generation_ != fetch_generation { return }
+			// The graph completion runs on the networking task source and
+			// fires this event before optional descendant fetching begins.
+			current_link.fire_event(if result != none { 'load' } else { 'error' })
+		}, true)
 }
 
 pub fn (mut link HTMLLinkElementModel) preconnect(options &LinkProcessingOptions) {
@@ -804,13 +838,20 @@ pub fn (mut link HTMLLinkElementModel) process_icon_resource(success bool, url d
 	}
 }
 
-pub fn (mut link HTMLLinkElementModel) process_stylesheet_resource(request_succeeded bool, response LinkResourceResponse) {
+pub fn (mut link HTMLLinkElementModel) process_stylesheet_resource(request_succeeded bool, response LinkResourceResponse, options LinkStylesheetResponseOptions) {
 	if element := link.element_ {
 		if !link_dom_element(element).document().is_fully_active() {
 			return
 		}
 	}
-	mut success := request_succeeded && link.supports_style_sheet_type()
+	// An ineligible link cancels its load; it must not regain an empty sheet
+	// when an older asynchronous request completes after a type change.
+	if !link.supports_style_sheet_type() {
+		link.clear_loaded_style_sheet()
+		link.cancel_pending_stylesheet_load()
+		return
+	}
+	mut success := request_succeeded
 	mut assume_css_in_quirks_mode := false
 	if document := link.resource_document() {
 		if resource_url := response.url {
@@ -826,8 +867,13 @@ pub fn (mut link HTMLLinkElementModel) process_stylesheet_resource(request_succe
 		}
 	}
 	link.clear_loaded_style_sheet()
-	if success {
-		link.loaded_style_sheet_ = response.body.bytestr()
+	// Failed connected links still expose an empty sheet, with the response's
+	// origin-clean state. A removed link must not regain a sheet on completion.
+	if success || (if element := link.element_ {
+		link_dom_element(element).as_node().is_browsing_context_connected()
+	} else { link.connected_ }) {
+		text := if success { options.retained_text or { response.body.bytestr() } } else { '' }
+		link.loaded_style_sheet_ = text
 		if element := link.element_ {
 			location := response.original_url or {
 				response.url or {
@@ -835,7 +881,7 @@ pub fn (mut link HTMLLinkElementModel) process_stylesheet_resource(request_succe
 				}
 			}
 			resource_url := response.url or { location }
-			mut sheet := css.install_link_style_sheet_with_base(element, response.body.bytestr(),
+			mut sheet := css.install_link_style_sheet_with_base(element, text,
 				location.serialize(), link.has_relation('alternate') && !link.explicitly_enabled_,
 				resource_url.serialize())
 			sheet.base.origin_clean = response.origin_clean
@@ -845,6 +891,8 @@ pub fn (mut link HTMLLinkElementModel) process_stylesheet_resource(request_succe
 				sheet.set_disabled(false)
 			}
 		}
+	}
+	if success {
 		link.stylesheet_failed_ = false
 		link.fire_event('load')
 	} else {
@@ -959,7 +1007,7 @@ pub fn html_link_element_attribute_changed(element &dom.HTMLLinkElement, name st
 			model.crossorigin_ = cors_setting_attribute_from_keyword(value)
 		}
 		'integrity' {
-			model.integrity_ = value or { '' }
+			if namespace_ == none { model.integrity_ = value or { '' } }
 		}
 		'as' {
 			model.as_ = ascii_lowercase_string(value or { '' })

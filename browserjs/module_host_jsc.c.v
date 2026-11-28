@@ -5,6 +5,7 @@ import dom
 import fetch
 import html
 import json2
+import libjs
 import os
 import platform
 import processmetrics
@@ -34,6 +35,7 @@ const module_normalization_diagnostics = os.getenv('VOX_MODULE_NORMALIZATION_DIA
 const retain_realm_module_helper = os.getenv('VOX_RETAIN_REALM_MODULE_HELPER') != ''
 
 pub fn (mut host ModuleHost) install(mut runtime Runtime) ! {
+	if runtime.engine == .libjs { host.install_libjs(mut runtime)!; return }
 	$if !darwin {
 		return error('Native module loading is currently available on macOS only')
 	}
@@ -231,6 +233,7 @@ fn (mut host ModuleHost) transform_classic(source ScriptSource) !ScriptSource {
 }
 
 fn (mut host ModuleHost) execute(source ScriptSource, stringify_result bool) !string {
+	if host.runtime.engine == .libjs { return host.execute_libjs(source,stringify_result) }
 	$if darwin {
 		if host.closed { return error('Module loader is closed') }
 		mut key := source.url
@@ -238,11 +241,11 @@ fn (mut host ModuleHost) execute(source ScriptSource, stringify_result bool) !st
 		mut options := html.default_script_fetch_options()
 		mut external := false
 		if element := source.element {
-			external = element.has_attribute('src')
+			external = element.has_attribute_ns(none, 'src')
 			options.cryptographic_nonce = element.cryptographic_nonce()
-			options.integrity_metadata = element.get_attribute_value('integrity')
-			options.referrer_policy = element.get_attribute_value('referrerpolicy')
-			options.credentials_mode = if element.get_attribute_value('crossorigin').to_lower() == 'use-credentials' {
+			options.integrity_metadata = (element.get_attribute_ns(none, 'integrity') or { '' })
+			options.referrer_policy = (element.get_attribute_ns(none, 'referrerpolicy') or { '' })
+			options.credentials_mode = if (element.get_attribute_ns(none, 'crossorigin') or { '' }).to_lower() == 'use-credentials' {
 				.include
 			} else {
 				.same_origin
@@ -364,7 +367,10 @@ fn (mut host ModuleHost) finish_script(mut execution BrowserModuleExecution, mes
 	host.release_execution(mut execution)
 	if message != '' {
 		host.diagnostics << message
-		host.runtime.evaluate_host('console.error(${json2.encode(message)})') or {}
+		if host.runtime.engine == .libjs {
+			mut owner := unsafe { &Runtime(host.runtime) }
+			owner.libjs_messages_ << 'JavaScript (LibJS): '+execution.key+': '+message
+		} else { host.runtime.evaluate_host('console.error(${json2.encode(message)})') or {} }
 	}
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	if !was_finished {
@@ -394,6 +400,7 @@ fn (mut host ModuleHost) finish_script(mut execution BrowserModuleExecution, mes
 fn (mut host ModuleHost) reject(mut operation BrowserModuleOperation, message string) {
 	if operation.finished || host.closed { return }
 	operation.finished = true
+	if host.runtime.engine == .libjs { host.reject_libjs_import(operation,message); return }
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	value := runtime.call_javascript_function(runtime.value_error_intrinsic_,
 		C.vox_jsc_JSValueMakeUndefined(runtime.context), [runtime.binding_string('TypeError'),
@@ -417,10 +424,15 @@ fn (mut host ModuleHost) supply(mut operation BrowserModuleOperation, code strin
 		return
 	}
 	mut runtime := unsafe { &Runtime(host.runtime) }
+	// The specifier rewrite of the module's source, apart from the engine's
+	// own parse and evaluation of the result.
+	rewrite_stage := processmetrics.begin_instruction_stage('javascript_module_source_rewrite')
 	transformed := host.rewrite_value(code, base, operation.key, true) or {
+		rewrite_stage.finish()
 		host.reject(mut operation, js_exception_or_message(runtime.context, err))
 		return
 	}
+	rewrite_stage.finish()
 	defer { runtime.release_javascript_value(transformed) }
 	$if darwin {
 		mut exception := unsafe { nil }
@@ -442,6 +454,13 @@ fn (mut host ModuleHost) supply(mut operation BrowserModuleOperation, code strin
 		}
 		if !retain_utf8_module_source { host.source_value_reported = true }
 	}
+	if runtime.site_native_warmup_ != none && !operation.key.contains('#vox-inline-') {
+		runtime.collect_site_native_source(libjs.NativeWarmupSource{
+			code: code
+			filename: operation.key
+			kind: .module
+		})
+	}
 	operation.finished = true
 	runtime.release_javascript_value(operation.resolve)
 	runtime.release_javascript_value(operation.reject)
@@ -453,6 +472,8 @@ fn js_exception_or_message(context voidptr, err IError) string {
 }
 
 fn (mut host ModuleHost) consume_script(mut operation BrowserModuleOperation, script ?&html.Script) {
+	if host.closed { return }
+	if host.runtime.engine == .libjs { host.consume_libjs_script(operation,script); return }
 	mut waiters := host.in_flight[operation.key] or { [&operation] }
 	host.in_flight.delete(operation.key)
 	if source := script {
@@ -535,6 +556,18 @@ fn (mut host ModuleHost) load(key string, resolve voidptr, reject voidptr) ! {
 	host.fetch_module(mut operation)
 }
 
+// Resume HTML's single-module fetch with the already consumed response.
+fn (mut host ModuleHost) complete_module_fetch(mut operation BrowserModuleOperation, response &fetch.Response, callback html.OnFetchScriptComplete) {
+	provided := fn [response] (_ &fetch.Request, _ html.TopLevelModule) !&fetch.Response {
+		return response
+	}
+	mut runtime := unsafe { &Runtime(host.runtime) }
+	runtime.own_closure(voidptr(provided))
+	entry := operation.source
+	html.fetch_single_module_script(host.settings.realm(), dom.URL{ value: operation.key }, host.settings,
+		.script, entry.options, host.settings.realm(), entry.referrer, none, entry.top_level, provided, callback)
+}
+
 fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 	mut runtime := unsafe { &Runtime(host.runtime) }
 	key := operation.key
@@ -572,14 +605,8 @@ fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 		}
 		mut actual := unsafe { &fetch.Response(response.unsafe_response()) }
 		actual.set_body_bytes(body.bytes)
-		provided := fn [response] (_ &fetch.Request, _ html.TopLevelModule) !&fetch.Response {
-			return response
-		}
-		mut runtime := unsafe { &Runtime(host.runtime) }
-		runtime.own_closure(voidptr(provided))
-		entry := operation.source
-		html.fetch_single_module_script(host.settings.realm(), dom.URL{ value: operation.key }, host.settings,
-			.script, entry.options, host.settings.realm(), entry.referrer, none, entry.top_level, provided, callback)
+		if host.parse_libjs_module_in_background(mut operation, response, body.bytes, callback) { return }
+		host.complete_module_fetch(mut operation, response, callback)
 	}
 	runtime.own_closure(voidptr(consume))
 	operation.controller = fetch.fetch(request, fetch.FetchAlgorithms.create(fetch.FetchAlgorithmsInput{

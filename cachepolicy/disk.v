@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module cachepolicy
 
-import crypto.sha256
+import fastsha256
 import json2
 import os
 import strconv
@@ -39,8 +39,8 @@ fn init() {
 fn disk_integrity(final_url string, status string, encoded_headers string, body string) string {
 	// Fixed-length digests make the field boundaries unambiguous without
 	// constructing another complete copy of a potentially large image body.
-	return sha256.hexhash(final_url) + sha256.hexhash(status) +
-		sha256.hexhash(encoded_headers) + sha256.hexhash(body)
+	return fastsha256.hexhash(final_url) + fastsha256.hexhash(status) +
+		fastsha256.hexhash(encoded_headers) + fastsha256.hexhash(body)
 }
 
 fn read_disk_part(path string, limit int) ?string {
@@ -80,7 +80,7 @@ pub fn store_disk_response(path string, final_url string, body string, received_
 	response := Response{ ...received_response, headers: storage_headers(received_response.headers) }
 	os.rm(path + '.timing.json') or {}
 	os.rm(path + '.status') or {}
-	if forbids_storage(response.headers) {
+	if forbids_storage(response.headers) || has_header(received_response.headers, 'Set-Cookie') {
 		discard_disk_entry(path)
 		return false
 	}
@@ -152,7 +152,10 @@ pub fn read_disk_entry(path string, limit int) ?DiskEntry {
 	}
 	// Validate the original receipt before filtering. Older entries may still
 	// contain connection-specific fields, which must not be replayed either.
-	headers := storage_headers(disk_headers(encoded_headers) or { return none })
+	received_headers := disk_headers(encoded_headers) or { return none }
+	// Preserve the disk cache's refusal of cookie-bearing legacy responses.
+	if has_header(received_headers, 'Set-Cookie') { return none }
+	headers := storage_headers(received_headers)
 	return DiskEntry{
 		final_url: final_url
 		body:      body

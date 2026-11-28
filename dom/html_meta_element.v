@@ -29,7 +29,7 @@ pub fn meta_http_equiv_state(value string) ?MetaHttpEquivState {
 }
 
 pub fn (meta &HTMLMetaElement) http_equiv_state() ?MetaHttpEquivState {
-	return meta_http_equiv_state(unsafe { &Element(meta) }.get_attribute_value('http-equiv'))
+	return meta_http_equiv_state(unsafe { &Element(meta) }.get_attribute_ns(none, 'http-equiv') or { '' })
 }
 
 // The existing HTML metadata body needs HTML's ReferrerPolicy type. The
@@ -110,5 +110,6 @@ pub fn (mut meta HTMLMetaElement) removed_from_with_context(is_subtree_root Node
 pub fn (mut meta HTMLMetaElement) attribute_changed(local_name string, old_value ?string, value ?string, namespace_ ?string) {
 	mut element := unsafe { &Element(&meta) }
 	element.attribute_changed(local_name, old_value, value, namespace_)
+	if namespace_ != none { return }
 	meta.update_metadata(if local_name == 'name' { old_value } else { none })
 }

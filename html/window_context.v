@@ -508,6 +508,7 @@ mut:
 	fully_active_override_     bool = true
 	top_level_traversable_     ?&TraversableNavigable
 	container_                 ?&dom.Element
+	session_storage_bottles_   map[string]&StorageBottle
 }
 
 pub struct BrowsingContextAndDocument {
@@ -519,8 +520,15 @@ pub:
 // https://html.spec.whatwg.org/multipage/document-sequences.html#determining-the-origin
 pub fn determine_the_origin(url ?dom.URL, sandbox_flags SandboxingFlagSet, source_origin ?dom.Origin) dom.Origin {
 	if sandbox_flags.contains(.sandboxed_origin) {
+		if determine_the_origin_ignoring_sandboxing(url, source_origin).is_file_origin() {
+			return dom.origin_create_opaque_sandboxed_file()
+		}
 		return dom.origin_create_opaque()
 	}
+	return determine_the_origin_ignoring_sandboxing(url, source_origin)
+}
+
+fn determine_the_origin_ignoring_sandboxing(url ?dom.URL, source_origin ?dom.Origin) dom.Origin {
 	url_value := url or { return dom.origin_create_opaque() }
 	if url_matches_about_srcdoc(url_value) {
 		return source_origin or {
@@ -992,6 +1000,7 @@ pub fn (mut context BrowsingContextModel) remove() {
 	context.group_ = none
 	context.parent_ = none
 	context.window_proxy_ = none
+	context.session_storage_bottles_.clear()
 	context.discarded_ = true
 }
 
@@ -1334,9 +1343,7 @@ mut:
 	speech_synthesis_                         ?&speech.SpeechSynthesis
 	external_                                 ?&External
 	local_storage_                            ?&Storage
-	session_storage_                          ?&Storage
 	local_storage_bottle_                     ?&StorageBottle
-	session_storage_bottle_                   ?&StorageBottle
 	storage_hub_                              ?&StorageHub
 	cookie_store_                             voidptr = unsafe { nil }
 	cookie_store_created_                     bool
@@ -2060,7 +2067,7 @@ pub fn (mut window WindowModel) delete_named_property(name string) bool {
 }
 
 pub fn (window &WindowModel) named_child(name string) ?&BrowsingContextModel {
-	for child in window.browsing_context_.children() {
+	for child in window.document_tree_child_browsing_contexts() {
 		if child.target_name() == name {
 			return child
 		}
@@ -2130,7 +2137,7 @@ pub fn (window &WindowModel) is_supported_property_name(name string) bool {
 		return true
 	}
 	for element in document.potentially_named_elements() {
-		if element.get_name() or { '' } == name {
+		if is_window_named_element_by_name(element) && (element.get_name() or { '' }) == name {
 			return true
 		}
 	}
@@ -2145,6 +2152,7 @@ pub fn (window &WindowModel) supported_property_names() []string {
 		}
 	}
 	for element in window.associated_document().potentially_named_elements() {
+		if !is_window_named_element_by_name(element) { continue }
 		if element_name := element.get_name() {
 			if element_name != '' && element_name !in names {
 				names << element_name
