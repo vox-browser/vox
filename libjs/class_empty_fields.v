@@ -13,7 +13,10 @@ struct ClassFieldDefinition {
 fn create_class_field_initializer(mut vm VM, source &Executable, index u32, key PropertyName) !&Object {
 	object := create_ecmascript_function_data(mut vm, source, source.class_field_initializers[index], false, make_function_name(key, none), false)!
 	mut function := Value.from_object(object).as_function()
-	if mut function is ECMAScriptFunction { function.field_initializer_name = key }
+	if mut function is ECMAScriptFunction {
+		function.field_initializer_name = key
+		function.has_field_initializer_name = true
+	}
 	return object
 }
 

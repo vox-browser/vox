@@ -9,6 +9,7 @@ const default_export_identifier = utf16_string('*default*')
 const default_export_name = utf16_string('default')
 // Same-build memory comparison for ordinary function creation.
 const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
+const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
@@ -20,15 +21,17 @@ struct ECMAScriptFunction {
 	data &JsFunctionData
 	source &Executable
 	environment ?Environment
-	private_environment ?&PrivateEnvironment
+	private_environment &PrivateEnvironment = unsafe { nil }
 	script_or_module ScriptOrModule
-	inferred_name ?Utf16String
 mut:
-	executable ?&Executable
-	field_initializer_name ?PropertyName
+	// The original name stays live if script replaces or deletes the name property.
+	inferred_name &PrimitiveString = unsafe { nil }
+	executable &Executable = unsafe { nil }
+	field_initializer_name PropertyName
 	// Own properties of the last object this function constructed, reserved
 	// in the next one (internal_construct, BaseClassFunction.internal_construct).
 	constructed_properties u32
+	has_field_initializer_name bool
 }
 
 fn create_ecmascript_function(mut vm VM, source &Executable, index u32, named_expression bool, inferred_name ?Utf16String, ordinary bool) !&Object {
@@ -66,20 +69,30 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		environment = Environment(scope)
 		named = scope
 	}
-	function := &ECMAScriptFunction{
+	// The memory comparison restores the previous 64-bit record size while
+	// using the same functions, native cache and name handling in both arms.
+	bytes := int(sizeof(ECMAScriptFunction)) + if keep_closure_allocation_size { 48 } else { 0 }
+	mut function := unsafe { &ECMAScriptFunction(vcalloc(bytes)) }
+	record := ECMAScriptFunction{
 		object: object
 		realm_: realm
 		data: data
 		source: source
 		environment: environment
-		private_environment: private_environment
+		private_environment: private_environment or { unsafe { nil } }
 		script_or_module: script_or_module
-		inferred_name: inferred_name
 	}
+	unsafe { *function = record }
 	object.set_callable(FunctionObject(function))
 	if ordinary && !data.is_arrow_function && data.kind == .normal { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	object.set_function_length(f64(data.function_length))
-	object.set_function_name_text(mut vm, function.name_for_call_stack())
+	text := if data.name == none { inferred_name or { Utf16String.new() } } else { function.name_for_call_stack() }
+	property_name := object.set_function_name_text(mut vm, text)
+	if data.name == none && inferred_name != none {
+		// Keep special UTF-16 storage metadata if the property reused a
+		// canonical string cell. Ordinary names share the property's cell.
+		function.inferred_name = if text.storage_ == unsafe { nil } { property_name } else { &PrimitiveString{utf16: text} }
+	}
 	validate_function_source_range(source, data)!
 	// [[SourceText]] is a view of the immutable SourceCode the callable retains
 	// through its executable; source_text() forms it when it is read.
@@ -93,6 +106,9 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		value := if eager_function_prototypes { function.create_default_prototype() } else { js_undefined() }
 		object.define_absent_property(function_prototype_key, value, attribute_writable)
 		if !eager_function_prototypes { object.mark_lazy_function_prototype(object.properties.len - 1) }
+	}
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.ecmascript_functions_created++ }
 	}
 	return object
 }
@@ -145,7 +161,7 @@ fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {
 	if name := function.data.name {
 		return if *name.name == default_export_identifier { default_export_name } else { *name.name }
 	}
-	return function.inferred_name or { Utf16String.new() }
+	return if function.inferred_name == unsafe { nil } { Utf16String.new() } else { function.inferred_name.utf16 }
 }
 
 fn (function &ECMAScriptFunction) realm() ?&Realm { return function.realm_ }
@@ -155,7 +171,7 @@ fn (mut function ECMAScriptFunction) compile(mut vm VM) !&Executable {
 }
 
 fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, exclusions LexicalRegisterExclusions) !&Executable {
-	if executable := function.executable { return executable }
+	if function.executable != unsafe { nil } { return function.executable }
 	if cached := function.cached_function_compilation() {
 		function.executable = cached.executable
 		return cached.executable
@@ -181,7 +197,8 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		mut value := Operand{}
 		if expression.kind.tag == .function_expr && generator.executable.parsed_source.function_table.get(expression.kind.function_id).name == none {
 			value = generator.temporary()
-			key := (function.field_initializer_name or { return error('Missing initializer field name') }).to_value(mut vm)
+			if !function.has_field_initializer_name { return error('Missing initializer field name') }
+			key := function.field_initializer_name.to_value(mut vm)
 			generator.emit(Instruction{op: .new_function_with_name, dst: value, lhs: generator.constant(key), identifier: expression.kind.function_id.id})
 		} else { value = generator.expression(mut vm, expression)! }
 		generator.emit(Instruction{op: .end, lhs: value})
@@ -219,7 +236,7 @@ fn (mut function ECMAScriptFunction) call_with_new_target(mut vm VM, this_value 
 fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, arguments []Value, new_target Value, class_constructor ?&BaseClassFunction, async_execution ?&AsyncExecution) !Value {
 	if function.data.kind == .async_generator { return error('LibJS async generator execution is not translated yet') }
 	// compile() returns an existing body before considering a new compilation.
-	executable := function.executable or { function.compile(mut vm)! }
+	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
 	call_plan := function.call_plan(executable)
 	simple_parameters := call_plan.simple_parameters
 	mut stack := vm.interpreter_stack()
@@ -238,7 +255,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	frame.function = FunctionObject(&function)
 	frame.realm = function.realm_
 	frame.script_or_module = function.script_or_module
-	frame.private_environment = function.private_environment
+	frame.private_environment = if function.private_environment == unsafe { nil } { none } else { ?&PrivateEnvironment(function.private_environment) }
 	frame.lexical_environment = Environment(environment)
 	frame.variable_environment = Environment(environment)
 	frame.passed_argument_count = u32(arguments.len)

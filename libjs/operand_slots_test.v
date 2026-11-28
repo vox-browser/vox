@@ -20,7 +20,8 @@ fn test_operand_slots_address_every_operand_kind() {
 		f := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
 		callable := f.as_object().callable() or { panic('Missing function') }
 		if callable is ECMAScriptFunction {
-			executable := callable.executable or { panic('Missing bytecode') }
+			executable := callable.executable
+			assert executable != unsafe { nil }
 			assert executable.operand_slots.len == executable.instructions.len
 			bases := executable.operand_bases()
 			for index, instruction in executable.instructions {
@@ -82,7 +83,8 @@ fn test_operand_slots_follow_layout_changes() {
 	h := global.internal_get(mut vm, PropertyName.from_str('h'), Value.from_object(global))!
 	callable := h.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
-		mut executable := callable.executable or { panic('Missing bytecode') }
+		mut executable := callable.executable
+		assert executable != unsafe { nil }
 		before := executable.operand_bases()
 		executable.constants << Value.from_i32(0)
 		after := executable.operand_bases()

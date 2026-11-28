@@ -64,7 +64,8 @@ fn test_register_bindings_emit_native_eligible_local_moves() {
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
 	mut callable := value.as_object().callable() or { panic('Missing function') }
 	if mut callable is ECMAScriptFunction {
-		executable := callable.executable or { panic('Missing bytecode') }
+		executable := callable.executable
+		assert executable != unsafe { nil }
 		assert executable.function_register_bindings.len == 2
 		assert executable.local_variable_names.len == 2
 		assert !executable.instructions.any(it.op in [.get_binding, .set_binding, .set_variable])
@@ -156,11 +157,13 @@ fn test_register_bindings_cover_arrows_and_functions_with_nested_declarations() 
 		vm.realm(), 'registers.js', unsafe { nil })!
 	assert vm.run(mut script)!.as_double() == 84
 	arrow := global_function_for_test(mut vm, script, 'f')
-	arrow_code := arrow.executable or { panic('Missing bytecode') }
+	arrow_code := arrow.executable
+	assert arrow_code != unsafe { nil }
 	assert arrow_code.function_register_bindings.len == 2
 	assert !arrow_code.instructions.any(it.op in [.get_binding, .set_binding, .set_variable])
 	// The nested declaration h stays in the environment; a and c are registers.
 	outer := global_function_for_test(mut vm, script, 'g')
-	outer_code := outer.executable or { panic('Missing bytecode') }
+	outer_code := outer.executable
+	assert outer_code != unsafe { nil }
 	assert outer_code.function_register_bindings.map(it.name.str()) == ['a', 'c']
 }

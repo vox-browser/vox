@@ -40,6 +40,7 @@ pub mut:
 	generated_string_hits u64
 	argument_workspace_calls u64
 	function_environments_allocated u64
+	ecmascript_functions_created u64
 	forwarded_call_slices u64
 	direct_array_search_reads u64
 	packed_arrays_created u64

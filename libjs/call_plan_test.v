@@ -47,8 +47,10 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 		callable := value.as_object().callable() or { panic('Missing function') }
 		if callable is ECMAScriptFunction { functions << callable } else { assert false }
 	}
-	first := functions[0].executable or { panic('Missing bytecode') }
-	second := functions[1].executable or { panic('Missing bytecode') }
+	first := functions[0].executable
+	assert first != unsafe { nil }
+	second := functions[1].executable
+	assert second != unsafe { nil }
 	assert voidptr(first) == voidptr(second)
 	plan := first.call_plan or { panic('Missing call plan') }
 	assert plan.parameter_slots.len == 1 && plan.parameter_slots[0] >= 0

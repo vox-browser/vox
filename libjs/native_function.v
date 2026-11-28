@@ -68,11 +68,12 @@ pub fn (mut object Object) set_function_name(mut vm VM, name FunctionName, prefi
 	return text
 }
 
-fn (mut object Object) set_function_name_text(mut vm VM, text Utf16String) {
+fn (mut object Object) set_function_name_text(mut vm VM, text Utf16String) &PrimitiveString {
 	assert object.extensible && !object.has_own_property(function_name_key)
 	if object.function_slots.native_callable { object.function_slots.native_initial_name = &Utf16String{...text} }
-	object.define_absent_property(function_name_key,
-		Value.from_string(vm.create_string(text)), attribute_configurable)
+	name := vm.create_string(text)
+	object.define_absent_property(function_name_key, Value.from_string(name), attribute_configurable)
+	return name
 }
 
 // CapturingNativeFunction stores the closure directly. The raw variant uses

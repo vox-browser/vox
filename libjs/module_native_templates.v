@@ -44,7 +44,10 @@ fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache 
 		realm_: vm.realm()
 		data: data
 		source: source
-		field_initializer_name: field_name
+	}
+	if name := field_name {
+		function.field_initializer_name = name
+		function.has_field_initializer_name = true
 	}
 	executable := function.compile(mut vm) or {
 		result.unsupported++

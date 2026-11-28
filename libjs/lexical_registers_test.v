@@ -81,7 +81,8 @@ fn test_lexical_registers_remove_block_environments() {
 			vm.realm(), 'lexical-registers.js', unsafe { nil })!
 		assert vm.run(mut script)!.as_double() == 18
 		function := lexical_function_for_test(mut vm, script, 'f')
-		executable := function.executable or { panic('Missing bytecode') }
+		executable := function.executable
+		assert executable != unsafe { nil }
 		environment_ops := executable.instructions.filter(it.op in [.enter_scope, .leave_scope,
 			.create_mutable_binding, .create_immutable_binding, .initialize_binding, .get_binding,
 			.set_binding]).len
@@ -124,7 +125,8 @@ fn test_async_function_registers_survive_await() {
 	mut script := Script.parse('async function f(a){let b=await a;return a+b}f(21)', vm.realm(), 'async-registers.js', unsafe { nil })!
 	vm.run(mut script)!
 	function := lexical_function_for_test(mut vm, script, 'f')
-	executable := function.executable or { panic('Missing bytecode') }
+	executable := function.executable
+	assert executable != unsafe { nil }
 	assert executable.local_variable_names.len == 2
 	assert !executable.instructions.any(it.op in [.get_binding, .set_binding, .initialize_binding, .create_mutable_binding])
 }
@@ -151,7 +153,8 @@ fn test_lexical_registers_with_environment_parameters() {
 	mut script := Script.parse('function f({a}){let s=a;{const t=1;s+=t}return s}f({a:41})', vm.realm(), 'lexical-registers.js', unsafe { nil })!
 	assert vm.run(mut script)!.as_double() == 42
 	function := lexical_function_for_test(mut vm, script, 'f')
-	executable := function.executable or { panic('Missing bytecode') }
+	executable := function.executable
+	assert executable != unsafe { nil }
 	// The destructured parameter stays in the environment; s and t are slots.
 	assert executable.function_register_bindings.len == 0
 	assert executable.local_variable_names.len == 2
