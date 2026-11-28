@@ -6426,3 +6426,103 @@ saving **177,684,552 B (15.9%)**. Every candidate was at least 149 MB
 below every control. The peak through 60 s is unchanged because sources
 are released only after the page settles. The candidate median remains
 441,247,272 B above 500 MB.
+
+### Regex engines, frame buffers, object shapes and the idle syntax release
+
+These slices continue on the fresh fixture above. A base-arena
+allocation sample (diagnostic build, `-d prealloc_alloc_hook`) of one
+visit attributed 12.6 MB to compiling engines for runtime
+`new RegExp(source, flags)`, 25.4 MB to frame value buffers and 12.4 MB
+to converting objects to dictionary storage.
+
+- `f5857a27e` shares compiled engines between runtime RegExp objects
+  through a bounded, direct-mapped VM table keyed by source and flags.
+  Literal regular expressions already shared one engine per site. A
+  call costs 544 B instead of 4,224 B for a short pattern and 21,808 B
+  for a long one. `VOX_LIBJS_COMPILE_EVERY_REGEXP=1` compiles every time.
+- `8dd96611e` keeps frame value buffers below 64 KiB that leave the
+  64-entry retired list. `prealloc_discard_pages()` releases nothing at
+  that size, so such a buffer was lost and the next frame of its layout
+  allocated a new one. They now go to a per-capacity intrusive free
+  list. `VOX_LIBJS_DROP_SPARE_FRAME_BUFFERS=1` drops them as before.
+- `5b8a1e00c` raises the per-realm shape transition limit from 2,048 to
+  16,384. Without a collector no transition dies, so after 2,048 every
+  new layout used dictionary storage: a 5-property literal grew from
+  208 B to 400 B, a 10-property one from 240 B to 592 B. A chain of
+  added keys now extends its parent's metadata buffer instead of
+  copying the prefix at every step. 1,000 objects with distinct 10-key
+  layouts cost 4.47 MB of shapes and storage against 2.65 MB in
+  dictionary storage, so map-like objects pay more; repeated layouts
+  pay less. `VOX_LIBJS_SMALL_SHAPE_CACHE=1` restores the old limit and
+  copying.
+
+#### The idle syntax release had stopped applying
+
+On the `f5857a27e` bundle (managed receipt `20261128-220847-d42e8bf5`)
+single visits measured 1,076,038,488 B with every change, 1,141,230,424 B
+with `VOX_LIBJS_COMPILE_EVERY_REGEXP=1` and 1,054,690,112 B with
+`VOX_LIBJS_KEEP_SYNTAX=1`. Releasing syntax had become 21 MB *worse*
+than keeping it, and the footprint stayed flat from 15 s to capture. The
+idle cleanup runs once per burst of document work. It skipped every
+source compiled from within the previous 3 s, and nothing scheduled
+another cleanup on a settled page, so whether syntax was released
+depended on when the last function compiled. `b48b3eeeb` reports each
+release with `VOX_LIBJS_SYNTAX_DIAGNOSTICS=1`. `11c119d92` schedules a
+follow-up release for the time the earliest skipped source becomes
+idle. A seed visit with it logged ten releases until all 48 registered
+sources were released.
+
+The released scopes then crashed a capture: the audit's list of pending
+native executables read an executable name that pointed into a freed
+scope. Class names, function names and other identifiers built by
+`make_identifier()`, and the scope collector's local variable names, were
+copied into the parse arena while other identifiers were interned
+outside it. `1470b8d49` interns them too. A unit test compiles each kind
+of name, releases the syntax with the scope poisoned and reads every
+executable's names; all 100 upstream AST fixtures still match.
+
+#### Measurements
+
+Each cohort used a fresh seed and alternating launches on one
+executable. Native-record and content gates are those described above.
+
+Frame buffers and shapes, managed receipt `20261128-223311-e8d4dc5f`
+(`eb70d99b5`). Every visit set `VOX_LIBJS_KEEP_SYNTAX=1` to keep the
+timing-dependent release out of the comparison. Controls set
+`VOX_LIBJS_DROP_SPARE_FRAME_BUFFERS=1` and
+`VOX_LIBJS_SMALL_SHAPE_CACHE=1`. All four visits hit 127 of the 128
+native records; the miss occurs in both arms.
+
+| Trial | Near capture (B) |
+| --- | ---: |
+| Control 1 | 1,084,246,776 |
+| Candidate 1 | 1,056,131,856 |
+| Candidate 2 | 1,055,116,072 |
+| Control 2 | 1,095,224,128 |
+
+The candidates saved about 34 MB (3.1%).
+
+Syntax release with the follow-up timer and interned names, managed
+receipt `20261128-231634-169bc554` (`1470b8d49`, executable SHA-256
+`81d75ac0490baf6d211e65bd92b5538805aa6a67143f5a6db1e9932dbae08b72`).
+Controls set `VOX_LIBJS_KEEP_SYNTAX=1`. Every visit, including the seed,
+set `VOX_LIBJS_SYNTAX_DIAGNOSTICS=1`, passed every gate (128 native hits,
+the seed's request multiset and content) and exited zero. The host's
+one-minute load was 22 to 27 because other sessions were building.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Main-thread arena used (B) | Document arena used (B) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,065,716,520 | 1,313,705,512 | 66.05 | 607,498,525 | 288,519,601 |
+| Candidate 1 | 886,016,832 | 1,325,125,184 | 65.94 | 442,958,831 | 281,745,825 |
+| Candidate 2 | 886,983,488 | 1,323,224,640 | 65.89 | 443,444,777 | 281,714,429 |
+| Control 2 | 1,088,342,824 | 1,334,169,104 | 65.99 | 623,763,704 | 293,613,998 |
+
+The candidates median is **886.5 MB**, 190.5 MB (17.7%) below the
+controls and 54.7 MB below the earlier 941,247,272 B candidate median
+(cross-build). The arena columns come from the capture audit's new
+`arena_census` and `document_arena` fields (`eb70d99b5`, `c5f3293e1`).
+macOS reports more than 99% of the footprint as untagged anonymous
+memory, so a footprint dump cannot split arenas. With the syntax
+released, the main thread's arena chain holds about 443 MB and the
+document arena about 282 MB, about 82% of the footprint between them.
+The page remains about 387 MB above 500 MB.
