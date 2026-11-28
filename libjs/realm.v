@@ -62,6 +62,8 @@ pub mut:
 	async_iterator_prototype ?&Object
 	array_prototype ?&Object
 	array_prototype_values Value // Intrinsic identity, independent of user mutations.
+	// %Function.prototype%[@@hasInstance], for InstanceofOperator's default handler.
+	function_prototype_has_instance voidptr
 	array_constructor ?&Object
 	template_objects map[string]&TemplateObjectEntry
 	map_prototype ?&Object

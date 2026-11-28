@@ -37,6 +37,10 @@ pub fn FunctionPrototype.create(mut vm VM, realm &Realm, object_prototype ?&Obje
 	has_instance := NativeFunction.create_raw(mut vm, realm, object,
 		function_prototype_has_instance, 1, key, none)
 	object.define_direct_property(key, Value.from_object(has_instance.object), 0)
+	unsafe {
+		mut owner := &Realm(realm)
+		owner.function_prototype_has_instance = voidptr(has_instance.object)
+	}
 	object.set_function_length(0)
 	object.set_function_name(mut vm, PropertyName.from_str(''), none)
 	return prototype
