@@ -48,18 +48,24 @@ struct FrameRun {
 mut:
 	frames             []DemuxedCodedFrame
 	presentation_start f64
+	highest_presentation_start f64
 	presentation_end   f64
 }
 
 fn (mut run FrameRun) recalculate_bounds() {
 	if run.frames.len == 0 {
 		run.presentation_start = 0
+		run.highest_presentation_start = 0
 		run.presentation_end = 0
 		return
 	}
 	run.presentation_start = run.frames[0].timestamp
+	run.highest_presentation_start = run.presentation_start
 	run.presentation_end = run.frames[0].timestamp + run.frames[0].duration
 	for frame in run.frames[1..] {
+		if frame.timestamp > run.highest_presentation_start {
+			run.highest_presentation_start = frame.timestamp
+		}
 		if frame.timestamp < run.presentation_start {
 			run.presentation_start = frame.timestamp
 		}
@@ -143,12 +149,29 @@ pub fn (demuxer &TrackBufferDemuxer) duration_of_track(_ WebMTrackInfo) f64 {
 	return 0
 }
 
+pub fn (demuxer &TrackBufferDemuxer) highest_presentation_timestamp() f64 {
+	mut highest := f64(0)
+	for run in demuxer.runs_ {
+		if run.highest_presentation_start > highest { highest = run.highest_presentation_start }
+	}
+	return highest
+}
+
+pub fn (demuxer &TrackBufferDemuxer) highest_end_time() f64 {
+	mut highest := f64(0)
+	for run in demuxer.runs_ {
+		if run.presentation_end > highest { highest = run.presentation_end }
+	}
+	return highest
+}
+
 pub fn (demuxer &TrackBufferDemuxer) total_duration() f64 {
-	return 0
+	return demuxer.highest_end_time()
 }
 
 fn (mut demuxer TrackBufferDemuxer) dispatch_scan_state_change() {
 	demuxer.scan_state_ = TrackBufferScanState{
+		duration: demuxer.highest_end_time()
 		tracks: [TrackBufferTrackScanState{
 			track: demuxer.track
 			buffered_ranges: demuxer.buffered_time_ranges()
@@ -256,6 +279,20 @@ pub fn (mut demuxer TrackBufferDemuxer) remove_coded_frames_and_dependants_in_ra
 		end, none)
 }
 
+fn removed_frames_overlap_group_being_read(run FrameRun, cursor_frame int, first_removed int, removed_count int) bool {
+	assert run.frames.len > 0
+	frame_index := if cursor_frame < run.frames.len { cursor_frame } else { run.frames.len - 1 }
+	mut group_start := frame_index
+	for group_start > 0 && !run.frames[group_start].is_keyframe {
+		group_start--
+	}
+	mut group_end := frame_index + 1
+	for group_end < run.frames.len && !run.frames[group_end].is_keyframe {
+		group_end++
+	}
+	return first_removed < group_end && first_removed + removed_count > group_start
+}
+
 fn (mut demuxer TrackBufferDemuxer) erase_frames_and_dependants(run_index int, first_frame int, minimum_count int) int {
 	total_bytes_before := demuxer.total_bytes_
 	mut run := demuxer.runs_[run_index]
@@ -271,6 +308,12 @@ fn (mut demuxer TrackBufferDemuxer) erase_frames_and_dependants(run_index int, f
 	if first_frame + count < run.frames.len {
 		configuration_before_remaining = codec_configuration_after_frame_prefix(run,
 			first_frame + count)
+	}
+	// A replacement GOP can land in another run. Resolve the next read by
+	// presentation time instead of keeping an index into the surviving frames.
+	if demuxer.current_run_ == run_index
+		&& removed_frames_overlap_group_being_read(run, demuxer.current_frame_, first_frame, count) {
+		demuxer.needs_reanchoring_ = true
 	}
 	demuxer.total_bytes_ -= bytes
 	run.frames.delete_many(first_frame, count)
@@ -616,14 +659,12 @@ pub fn (mut demuxer TrackBufferDemuxer) next_frame() !DemuxedCodedFrame {
 	demuxer.update_read_blocked(.no)
 	mut frame := demuxer.runs_[demuxer.current_run_].frames[demuxer.current_frame_]
 	if demuxer.cursor_jumped_ {
-		configuration := codec_configuration_after_frame_prefix(demuxer.runs_[demuxer.current_run_],
-			demuxer.current_frame_ + 1)
-		mut configuration_is_new := false
-		if value := configuration {
-			if delivered := demuxer.last_delivered_codec_configuration_ {
-				configuration_is_new = value != delivered
+		if value := codec_configuration_after_frame_prefix(demuxer.runs_[demuxer.current_run_],
+			demuxer.current_frame_ + 1) {
+			configuration_is_new := if delivered := demuxer.last_delivered_codec_configuration_ {
+				value != delivered
 			} else {
-				configuration_is_new = true
+				true
 			}
 			if configuration_is_new {
 				frame.new_codec_configuration = value.clone()

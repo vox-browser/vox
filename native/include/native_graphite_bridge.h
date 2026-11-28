@@ -52,6 +52,8 @@ typedef struct {
     // 6 a uniform elliptical ring (center rectangle, border_widths[0]),
     // 7 a uniform ring sharing its outer clip layer with the background,
     // 8 equal opaque solid sides with some zero-width sides (outer rectangle).
+    // 14: unblurred inset shadow: square caster in rect, rounded hole in
+    // underlay_rect, content clip in contour_reference (required).
     int fill, anti_alias;
     // Multisample the render pass, as Chromium does for a raster tile once any
     // draw in it needs MSAA.
@@ -75,6 +77,16 @@ typedef struct {
     // CSS contoured backgrounds, uniform borders and outer shadows (11..13).
     float contour_parameters[4], contour_reference[12];
     int has_contour_reference;
+    // Conservative destination clip in raster pixels, for filter input bounds.
+    // A native input value of 2 supplies the recorded document-space author
+    // clip; the transfer boundary converts it to raster pixels and value 1.
+    // Other paints and legacy filter paths ignore these optional values.
+    int has_filter_clip;
+    float filter_clip[4];
+    // An ordinary ancestor intersection in the shape's local coordinates.
+    // GG must simplify it before rasterization, without a second Quartz clip.
+    int has_intersect_clip;
+    float intersect_clip[4];
 } VoxGraphiteShape;
 
 // An SVG path in the browser's serialized segment format: twelve floats per
@@ -105,6 +117,11 @@ typedef struct {
     // CSS interpolates premultiplied colors; SVG retains straight components.
     int gradient_premul;
 } VoxGraphitePath;
+
+typedef struct {
+    VoxGraphitePath path;
+    float frame[9], bounds[4], shadow[7];
+} VoxGraphiteSvgShadow;
 
 // Retained compositor tiles: each RGBA IOSurface's rectangle maps to the
 // specified canvas rectangle, starting from `previous` (same dimensions).

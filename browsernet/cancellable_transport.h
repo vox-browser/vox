@@ -2,7 +2,34 @@
 #define VOX_BROWSER_CANCELLABLE_TRANSPORT_H
 #include "../platform/curl_api.h"
 #include "request_scope.h"
+#include <stdlib.h>
 #include <string.h>
+
+typedef struct {
+    unsigned char *data;
+    size_t len;
+    size_t capacity;
+} VoxResourceBody;
+
+// Resource workers retain their V arenas for the published response. Grow the
+// temporary body on the native heap so only the completed string stays there.
+static bool vox_resource_body_append(VoxResourceBody *body, const void *bytes,
+        size_t length, size_t limit) {
+    if (!length) return true;
+    if (length > limit - body->len) return false;
+    size_t needed = body->len + length;
+    if (needed > body->capacity) {
+        size_t capacity = body->capacity > limit / 2 ? limit : body->capacity * 2;
+        if (capacity < needed) capacity = needed;
+        unsigned char *data = realloc(body->data, capacity);
+        if (!data) return false;
+        body->data = data;
+        body->capacity = capacity;
+    }
+    memcpy(body->data + body->len, bytes, length);
+    body->len = needed;
+    return true;
+}
 
 typedef struct {
     long request_protocol;
@@ -102,7 +129,8 @@ static int vox_resource_curl_fetch(const char *url, const char *proxy,
     VOX_RESOURCE_OPTION(CURLOPT_FOLLOWLOCATION, 0L);
     VOX_RESOURCE_OPTION(CURLOPT_SSL_VERIFYPEER, 1L);
     VOX_RESOURCE_OPTION(CURLOPT_SSL_VERIFYHOST, 2L);
-    if (ca_bundle[0]) VOX_RESOURCE_OPTION(CURLOPT_CAINFO, ca_bundle);
+    result = vox_curl_server_trust(easy, ca_bundle);
+    if (result != CURLE_OK) goto done;
     VOX_RESOURCE_OPTION(CURLOPT_ACCEPT_ENCODING, "");
     VOX_RESOURCE_OPTION(CURLOPT_HTTP_VERSION, enable_http2
         ? (long)CURL_HTTP_VERSION_2TLS : (long)CURL_HTTP_VERSION_1_1);
