@@ -5193,3 +5193,164 @@ because the diagnostic requires zero cache misses and no compiler
 error. Guard RSS peaked at 1,594,343,424 B.
 This single instrumented live visit supplies a footprint observation.
 The matched saving above applies to the archive.
+
+### Compact ECMAScript function records and initialize them in place
+
+`88e3c0824` stores private-environment and executable references as
+nullable pointers, keeps the field initializer's presence bit beside its
+key, and shares ordinary inferred names with the immutable string used to
+initialize the public name property. The closure retains the original
+name when script changes or deletes the public property. Unchecked UTF-16
+metadata, private environments, and per-instance field names are preserved.
+
+Clang checked the sealed ARM64 C layout at 176 B before and 128 B afterward.
+The focused C tests passed with preallocation and arena poisoning, Boehm
+and `-gc none`. They checked name replacement and deletion, cached bytecode,
+private fields, native module templates and constructor behavior. All 100
+upstream AST fixtures matched.
+
+Two padded and two compact runs of one guarded preallocation executable
+each created 65,537 functions and called the last saved closure. The
+padded runs used 104,892,913 B of additional arena space.
+The compact runs used 101,747,144 B, a reduction of
+**3,145,769 B**. All four exited zero.
+The fixture executable SHA-256 was
+`f8676692cd1588d87b36902d26f1fd2e1f90ebbc4f33e296bff5e116c8b5c0d1`.
+
+#### Initial padded comparison
+
+Both arms used the same managed single-unit C `-prod` preallocation
+executable. Build and startup smoke exited zero, receipt `20261128-082025-5d1ef1f4`.
+The source-input SHA-256 was
+`ba9e2669efcfdd3db22f0903ff5bc485169d6f0c77490e0a6f5aaf4f2e4f2882`
+and the executable SHA-256 was
+`52dff73782c08529024db0a369a6dd79cd76430c0b4d4e2fcebfca64deadadf8`.
+
+The seed compiled 768 functions using clang
+and passed the exact content and pixel checks. Its browser exited zero.
+The controller exited 1 because its request count check assumed that the
+seed's traffic included the same base requests as the preceding experiment.
+The measured warm visits had to match each other's entire request sets.
+The seed guard exited 125 after cleaning up an
+in-flight compiler. Its first 128 verified records and compiled library
+were reopened read-only in the warm visits.
+The generated C SHA-256 was
+`f1fce137f56b33ad0d71b7bb1db48105862a39375747d4d6e1a20f02ee8a0f1a`
+and the library SHA-256 was
+`0dd16959eb7bebf306d04ff38365309e6af00e410abb68123a90fedadae312fa`.
+The generated-code ABI was
+`22c1e294e6e2bd9a5a4f02a925975f00e025c47b8e2262aff25206fed854959f`.
+
+The same-build control set `VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE=1`,
+adding 48 B of allocation space per closure. Both settings used the
+same field and name semantics, fresh processes, private profiles and
+HTTP caches, retained OS caches, and the same 1024×768 page at 2×.
+Both sent fresh compiler attempts to `/usr/bin/false`. Cache misses used
+the LibJS interpreter. The median near-capture physical footprint spans
+four to one seconds before PNG delivery after the 64-second delay.
+The archive and exact PNG hashes match the preceding comparison.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | Requests | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,215,794,056 | 1,466,044,016 | 66.67 | 1,399,619,584 | 128 | 152 | 9.44 |
+| Candidate 1 | 1,213,860,744 | 1,467,534,936 | 66.49 | 1,395,064,832 | 128 | 152 | 7.61 |
+| Control 2 | 1,212,713,888 | 1,462,849,160 | 66.28 | 1,392,508,928 | 128 | 152 | 7.82 |
+| Candidate 2 | 1,208,503,176 | 1,454,001,752 | 66.28 | 1,384,480,768 | 128 | 152 | 8.70 |
+
+All four measured trials served the same 152 responses, fulfilled all
+81 modules in LibJS, and passed exact content, pixels, PID adoption and exit checks.
+
+The near-capture median moved from 1,214,253,972 B to **1,211,181,960 B**.
+The candidate was 3,072,012 B (0.25%) lower.
+The trial ranges overlap, leaving the page-level saving uncertain.
+The measured difference compares padding within this initial executable.
+
+#### Separate compiled execution diagnostics
+
+The control diagnostic loaded the verified library, hit 128 records,
+executed 17,202 native entries and created 72,636 ECMAScript functions.
+The candidate diagnostic loaded the verified library, hit 128 records,
+executed 17,369 native entries and created 72,930 ECMAScript functions.
+
+The instrumented visits are outside the footprint comparison.
+
+#### Allocations in the initial build
+
+A separate diagnostic built the same sealed sources at clang `-O1`
+with LTO disabled and the base-arena allocation sampler. It linked
+against the verified original inputs and referenced the canonical
+resource directory. The diagnostic executable SHA-256 was
+`4f74e805f0753e0f137efdc27dab7bbd2e86eee244c25ddec6319489f31a7355`.
+It matched all 152 requests, the exact content and pixels, and all
+81 module evaluations. It hit 128 native records and executed
+17,391 compiled entries. The build, browser, controller and
+guard exited zero, with PID adoption.
+
+The sampler counted 808.4 MiB of cumulative base-arena allocation
+at 8 KiB intervals. The largest allocation sites included ordinary
+objects (58.33 MiB), execution contexts (44.74 MiB), instruction
+emission (40.30 MiB), secondary parser expressions (34.53 MiB), and
+callable objects (30.96 MiB). These totals count allocations over the
+visit. The sampler does not identify memory still live at capture.
+
+The closure factory accounted for 18.59 MiB. Inspection of the sealed
+C found that V allocated a second 128 B closure record for the typed
+initializer and copied it into the zeroed allocation. Both settings
+in the initial comparison took this path. The original unpadded
+factory allocated 256 B across those two records, versus 176 B for
+the pre-change record. The initial comparison measures the 48 B
+padding difference and cannot establish a gain against the prior
+single-record factory.
+
+#### In-place closure initialization
+
+`6b32f31fc` initializes each field directly in the allocation.
+The corrected sealed C contains one closure allocation per call to
+the factory. The same guarded 65,537-closure fixture used
+96,504,181 B with padding and 93,358,406 B with compact allocation.
+The compact fixture used **8,388,738 B less** than the initial
+compact implementation with the extra copy. Both pairs reproduced the
+same values and byte counts. The corrected fixture executable SHA-256 was
+`8ff92267536378538c3ac34c3bad61d820891cc1fad1a590729f98cf4020ba40`.
+
+The focused preallocation checks used arena poisoning and passed the
+closure, function compilation cache and native module template tests.
+The closure test passed with Boehm and `-gc none`. All 100 AST fixtures
+matched again.
+
+#### Corrected GitHub replay with compiled LibJS
+
+Both arms used the same managed single-unit C `-prod` preallocation
+executable from `20261128-084534-099a3271`. Build and startup smoke passed.
+The sealed source-input SHA-256 was
+`be77db96cba40e0afd7894bb8ae700085f05413127e942f4d580519b53576ac0`
+and the executable SHA-256 was
+`6d2c180e8910789743246229165116f7c4fd3179686e6573e0b206c499530c1a`.
+
+The replay retained the protocol and reopened the same verified 128-record
+library from the initial seed. Both settings used the same generated-code
+ABI, private empty profiles and caches, pins, and capture setup.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | Requests | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,226,542,056 | 1,469,615,848 | 66.04 | 1,401,503,744 | 128 | 152 | 6.32 |
+| Candidate 1 | 1,209,305,992 | 1,455,115,864 | 65.91 | 1,388,019,712 | 128 | 152 | 5.01 |
+| Control 2 | 1,206,668,216 | 1,458,065,032 | 66.00 | 1,387,134,976 | 128 | 152 | 4.55 |
+| Candidate 2 | 1,207,995,320 | 1,452,805,744 | 65.75 | 1,381,957,632 | 128 | 152 | 3.90 |
+
+All four measured trials served the same 152 responses and passed the
+exact content, pixel, 81-module, process identity and exit checks.
+
+The median moved from 1,216,605,136 B to **1,208,650,656 B**.
+The candidate was 7,954,480 B (0.65%) lower.
+The first compact trial was 17,236,064 B lower than its control.
+The second was 1,327,104 B higher. The two controls differed by
+19,873,840 B and started at one-minute loads of 6.32 and 4.55 on
+18 CPUs. The overlap leaves the page-level saving uncertain.
+The candidate remains 708,650,656 B above 500 MB.
+
+The separate control diagnostic loaded the verified library, hit 128 records,
+executed 17,383 native entries and created 73,946 ECMAScript functions.
+
+The separate candidate diagnostic loaded the verified library, hit 128 records,
+executed 17,625 native entries and created 74,366 ECMAScript functions.
