@@ -5536,3 +5536,122 @@ It retired buffers totaling 37,145,368 B of capacity. The counter
 measures retired capacity. Actual page release depends on each
 buffer's size and page alignment. Both diagnostics passed the same
 content, resource, pixel, module and exit checks.
+
+### Reuse retired LibJS frame value buffers
+
+`533fcecc9` retains up to 64 retired value buffers and 512 KiB of
+capacity per preallocated interpreter stack. A frame tries this pool
+after the existing layout and parked-frame lookups miss. The pool
+clears the entire backing array before keeping it and serves the
+smallest fit within the existing 25% spare-capacity rule. Active
+stack charges depend on the logical layout. Exposed and suspended
+frames keep their existing lifetimes.
+
+The guarded recursive-call fixture returned 131,072 in all four
+trials. It allocated 26,290,072 B with the pool disabled and
+14,755,736 B with reuse, a reduction of **11,534,336 B (43.87%)**.
+The fixture executable SHA-256 was
+`be955221d197d56ec541f6c23baea5a29eb5a5e3b8dca308ad8f667ed22ed86a`.
+
+The focused checks passed with preallocation and arena poisoning,
+Boehm and `-gc none`. They tested changed frame layouts, stored
+constants and arguments, the pool's limits, public frame and value
+lifetimes, native calls, call environments, generators and native
+module templates. The disabled control passed the new preallocation
+checks. All 100 upstream AST fixtures matched exactly.
+The broader Boehm and `-gc none` checks each passed 113 files before
+the existing `date_locale_string_test.v` error for `intl_date_eval`.
+
+#### Archived GitHub with compiled LibJS
+
+Both settings used the single-unit C `-prod` preallocation executable
+from production receipt `20261128-102211-740602f1`. The build and
+startup smoke passed. The sealed source-input SHA-256 was
+`39abdb7dec5f91be1912db9ac2e4d4b452dce92051d168e10c369ad572614462`
+and the executable SHA-256 was
+`61b0e25dcadf4374774f3b40104b92f6c37f83ac11cf1c8a17b57889ef1f26dc`.
+
+The 98-second seed compiled 896 records. Its browser and controller
+exited zero with PID adoption. The guard exited 125 after cleaning up
+a remaining compiler. The first verified 128-record library matched
+the previous report's library, generated C and ABI
+`bff3fd6aa0217c95c3645437ce96fc0a3685ae5f2f984af3c9979cb93fd191be`.
+Its SHA-256 was `a34257e227e7b0a02249f9c9e47a2104e216f7750f1c86a2c5c735ecc3d1b384`.
+
+The control set `VOX_LIBJS_DROP_RETIRED_FRAME_BUFFERS=1`. Both settings
+launched fresh browsers with private empty profiles and HTTP caches
+after the broader test runs ended. They reused OS caches and the
+same read-only compiled library. The interpreter handled misses with
+new compilation disabled via `/usr/bin/false`. The archive, PNG,
+1024×768 document at 2× and 64-second delay matched the prior
+comparison. Near capture is the median process-tree physical footprint
+from four to one seconds before PNG delivery.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | Cache hits | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,187,974,024 | 1,438,895,656 | 66.22 | 1,368,096,768 | 128 | 11.15 |
+| Candidate 1 | 1,191,283,640 | 1,443,843,720 | 66.07 | 1,370,587,136 | 128 | 8.50 |
+| Candidate 2 | 1,197,788,064 | 1,444,892,272 | 65.95 | 1,371,684,864 | 128 | 5.76 |
+| Control 2 | 1,201,048,504 | 1,448,791,736 | 66.11 | 1,380,335,616 | 128 | 5.40 |
+
+All four measured visits passed the pinned input, exact 152-response,
+content and PNG checks. Each evaluated and fulfilled all 81 LibJS
+modules. Browsers, controllers and guards exited zero with PID adoption.
+
+The near-capture medians were 1,194,511,264 B for the control
+and **1,194,535,852 B** for buffer reuse, a difference of
+24,588 B. The paired differences had opposite
+signs. The replay supplies no verified page-level saving.
+
+In separate diagnostics the control executed 10,778 native entries and
+the candidate executed 10,713. Both loaded the verified native
+image and kept JavaScriptCore uninitialized. The candidate reused
+952 buffers totaling 620,856 B of capacity. An identity-checked
+`vmmap -summary` sample at 58.01 seconds reported approximately 1.1 GiB
+of dirty untagged regions in the Vox process. The memory map and native
+counters come from the diagnostic runs outside the measured cohort.
+
+#### Private Boehm diagnostic
+
+A private single-unit C `-prod` build used `LADYBIRD_V_GC=boehm`.
+The initial attempt exited 1 because the private wrapper omitted its
+input snapshot. The retry used the managed snapshot, matched the
+repository source inventory and passed sealing, build and startup smoke.
+Its executable SHA-256 was
+`624df2b8d24d8fd24be3929e4adfe487a461590bfaa57c405754290c7702208f`.
+
+Fresh private profiles and HTTP caches used the same original-origin
+archive, viewport, delay and 128-record native library as above.
+The collector ran with `GC_FREE_SPACE_DIVISOR=128` and
+`GC_UNMAP_THRESHOLD=1`. Every visit completed all 81 modules and hit
+128 native records. All four rendered the complete audited repository
+content and exited zero with PID adoption. The table retains the
+two controller failures.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Requests | Controller and guard | Capture |
+| --- | ---: | ---: | ---: | ---: | --- | --- |
+| Boehm 1 | 757,630,728 | 990,022,128 | 87.56 | 157 | 1 / 1 | Exact PNG, repeated request gate |
+| Boehm 2 | 771,557,152 | 1,015,384,560 | 82.05 | 157 | 1 / 1 | 949 pixels differ on one row |
+| Boehm 3 | 750,536,408 | 979,683,800 | 84.43 | 157 | 0 / 0 | Exact PNG |
+| Instrumented Boehm | 776,865,544 | 1,012,124,192 | 81.40 | 157 | 0 / 0 | Exact PNG, native trace and memory map |
+
+The private visits fetched the same distinct responses. Repeated
+sidebar and README image requests changed the response counts from
+the production cohort's 152. The initial strict comparison rejected
+the repeated requests after the exact PNG and script checks. The
+follow-up observations retain the repeated requests as diagnostic
+traffic. The second visit differed by one focus-visible line at row
+167. The reference PNG and pixel comparison stayed exact.
+
+The two uninstrumented pixel-exact observations were **750,536,408 B**
+and **757,630,728 B**, leaving 250,536,408 to 257,630,728 B above
+the 500 MB target in this private configuration. Repeated responses
+and later PNG delivery preclude a matched allocator comparison with
+the production cohort. No production allocator policy changed.
+
+The last diagnostic loaded the exact selected native image, executed
+9,901 native entries and counted 297,183 fast steps,
+with JavaScriptCore uninitialized. Its identity-checked memory map
+at 58.01 seconds reported 740.9 MiB of main-process physical footprint
+and 713.0 MiB of dirty untagged regions. Instrumented footprints
+are recorded separately from the uninstrumented observations.
