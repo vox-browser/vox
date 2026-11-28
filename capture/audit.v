@@ -197,6 +197,7 @@ struct CaptureAudit {
 	configured_javascript_engine string
 	javascript_runtime ?browserjs.RuntimeExecutionAudit
 	arena_census platform.ArenaCensus
+	document_arena platform.ArenaUsage
 	// Native HTML timer/event exceptions bypass the compact bridge log.
 	native_reported_error_count int
 	native_reported_errors      []string
@@ -368,11 +369,18 @@ fn (app &BrowserApp) capture_audit_from_matches(config CaptureAuditConfig, match
 		configured_javascript_engine: app.js_engine.str()
 		javascript_runtime: if app.js_runtime != unsafe { nil } { ?browserjs.RuntimeExecutionAudit(app.js_runtime.execution_audit()) } else { none }
 		arena_census:                platform.arena_census()
+		document_arena:              capture_audit_document_arena(app.document)
 		native_reported_error_count: native_reported_error_count
 		native_reported_errors:      native_reported_errors
 		native_reported_error_information: native_reported_error_information
 		selections:                  selections
 	}
+}
+
+fn capture_audit_document_arena(document &dom.Document) platform.ArenaUsage {
+	storage := document.native_storage()
+	if storage == unsafe { nil } || storage.arena == unsafe { nil } { return platform.ArenaUsage{} }
+	return storage.arena.usage()
 }
 
 fn (app &BrowserApp) write_capture_audit_if_requested() {
