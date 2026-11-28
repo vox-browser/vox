@@ -46,3 +46,21 @@ fn test_frame_value_pool_keeps_a_bounded_set_of_clean_buffers() {
 	assert pool.buffers.len == retired_frame_buffer_limit
 	assert pool.bytes == uint(retired_frame_buffer_limit) * uint(sizeof(Value))
 }
+
+fn test_frame_value_pool_keeps_small_evicted_buffers_by_capacity() {
+	if !use_retired_frame_buffers() || drop_spare_frame_buffers { return }
+	mut pool := FrameValuePool{}
+	first := []Value{len: 3, init: Value.from_i32(9)}
+	first_data := first.data
+	assert pool.retain(first)
+	for _ in 0 .. retired_frame_buffer_limit {
+		assert pool.retain([]Value{len: 2})
+	}
+	// The oldest buffer left the bounded list but stays available.
+	assert pool.buffers.len == retired_frame_buffer_limit
+	assert pool.spare_bytes == 3 * u64(sizeof(Value))
+	buffer := pool.take(3)
+	assert buffer.data == first_data && buffer.len == 3 && buffer.cap == 3
+	assert buffer[0].is_undefined() && buffer[1].is_undefined() && buffer[2].is_undefined()
+	assert pool.spare_bytes == 0 && pool.take(3).len == 0
+}
