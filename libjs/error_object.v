@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Translated from LibJS/Runtime/Error.{h,cpp} and ErrorData.{h,cpp}: Error
 // instances, their [[ErrorData]] traceback, and the V8-style stack string.
 // Error prototypes come from the owning realm's initialized intrinsic graph.
@@ -51,19 +53,27 @@ pub mut:
 	cached_string ?&PrimitiveString
 }
 
-// ErrorData::populate_stack
+// Same-build control for the memory cost of exposing captured frames.
+const expose_error_stack_contexts = os.getenv('VOX_LIBJS_EXPOSE_ERROR_STACK_CONTEXTS') == '1'
+
+// ErrorData::populate_stack. The snapshot owns names and source positions.
+// Unlike the public VM.stack_trace(), it never returns an execution context.
 fn populate_stack(vm &VM) []TracebackFrame {
-	stack_trace := vm.stack_trace()
-	mut traceback := []TracebackFrame{cap: stack_trace.len}
-	for element in stack_trace {
-		function_name := if function := element.execution_context.function {
+	contexts := if expose_error_stack_contexts { vm.execution_contexts_top_to_bottom() } else { vm.context_chain() }
+	mut traceback := []TracebackFrame{cap: contexts.len}
+	for context in contexts {
+		function_name := if function := context.function {
 			function.name_for_call_stack()
 		} else {
 			Utf16String.new()
 		}
+		mut source_range := ?SourceCodeRange(none)
+		if executable := context.executable {
+			source_range = executable.get_source_range(context.program_counter)
+		}
 		traceback << TracebackFrame{
 			function_name:       function_name
-			cached_source_range: element.source_range
+			cached_source_range: source_range
 		}
 	}
 	return traceback
