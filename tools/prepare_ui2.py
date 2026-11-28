@@ -95,10 +95,21 @@ def prepare_gg_gradient(modules, vlib):
         prepare_image(canvas)
 
         document_image = Path(__file__).parent / 'ui2/gg_document_image.v'
-        write_if_changed(canvas / 'vox_document_image.v', document_image.read_text())
+        stage_gg_helper(canvas, 'document_image.v', document_image.read_text())
         document_clip = Path(__file__).parent / 'ui2/gg_document_clip.v'
-        write_if_changed(canvas / 'vox_document_clip.v', document_clip.read_text())
+        stage_gg_helper(canvas, 'document_clip.v', document_clip.read_text())
         stage_document_surface(canvas)
+
+
+def stage_gg_helper(canvas, name, text):
+    """Replace GG's same-named file; drop the vox_ copy of earlier staging."""
+    legacy = canvas / ('vox_' + name)
+    if legacy.is_symlink() or legacy.exists():
+        legacy.unlink()
+    target = canvas / name
+    if target.is_symlink():
+        target.unlink()
+    write_if_changed(target, text)
 
 
 def stage_document_surface(canvas, windows=True):
@@ -122,7 +133,7 @@ def stage_document_surface(canvas, windows=True):
                     path.unlink()
                 write_if_changed(path, replace_once(source, operation['old'], operation['new']))
     for name in names:
-        write_if_changed(canvas / ('vox_' + name), (tools / 'ui2' / ('gg_' + name)).read_text())
+        stage_gg_helper(canvas, name, (tools / 'ui2' / ('gg_' + name)).read_text())
 
 
 def prepare_ui2_source(source, target):

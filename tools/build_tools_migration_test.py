@@ -167,7 +167,7 @@ class VBuildMigrationTest(unittest.TestCase):
                 with self.subTest(group=group, file=name):
                     self.assertIn(operation['new'], (expected / name).read_text())
                     self.assertIn(operation['new'], (canvas / name).read_text())
-        for name in ('vox_d3d11_canvas_windows.v', 'vox_d3d11_canvas_rrect_windows.v'):
+        for name in ('d3d11_canvas_windows.v', 'd3d11_canvas_rrect_windows.v'):
             self.assertEqual((canvas / name).read_bytes(), (expected / name).read_bytes())
         self.assertEqual(modules, Path(self.run_tool('prepare_ui2', self.compiler)))
 

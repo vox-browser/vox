@@ -135,7 +135,7 @@ def stage_module(source, target, package):
     if package == 'gg' and (target / 'canvas/gpu_context.v').is_file():
         from prepare_ui2 import stage_document_surface
         stage_document_surface(target / 'canvas', windows=False)
-        expected.add(Path('canvas/vox_document_surface.v'))
+        expected.add(Path('canvas/document_surface.v'))
     if target.exists():
         for path in sorted(target.rglob("*"), reverse=True):
             if not path.is_symlink() and path.is_dir():

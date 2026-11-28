@@ -13,7 +13,10 @@ def prepare(canvas):
     canvas = Path(canvas)
     # The ABI patch is one-time; the V helper evolves independently.
     helper = Path(__file__).parent / 'ui2/gg_shadow_mask.v'
-    target = canvas / 'vox_shadow_mask.v'
+    legacy = canvas / 'vox_shadow_mask.v'
+    if legacy.is_symlink() or legacy.exists():
+        legacy.unlink()
+    target = canvas / 'shadow_mask.v'
     if target.is_symlink():
         target.unlink()
     write_if_changed(target, helper.read_text())

@@ -11,7 +11,7 @@ class ShadowHelperStagingTest(unittest.TestCase):
             canvas = Path(directory)
             layer = canvas / 'gpu_layer.v'
             layer.write_text('// mask_color: already patched\n')
-            helper = canvas / 'vox_shadow_mask.v'
+            helper = canvas / 'shadow_mask.v'
             helper.write_text('// older implementation\n')
             prepare(canvas)
             canonical = Path(__file__).parent / 'ui2/gg_shadow_mask.v'
@@ -27,7 +27,7 @@ class ShadowHelperStagingTest(unittest.TestCase):
             (canvas / 'gpu_layer.v').write_text('// mask_color\n')
             previous = canvas / 'upstream.v'
             previous.write_text('// do not change upstream\n')
-            helper = canvas / 'vox_shadow_mask.v'
+            helper = canvas / 'shadow_mask.v'
             helper.symlink_to(previous)
             prepare(canvas)
             self.assertFalse(helper.is_symlink())
