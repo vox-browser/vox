@@ -155,6 +155,14 @@ fn (mut context ExecutionContext) leave_lexical_scope() ! {
 }
 
 pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value, arguments_count u32) &ExecutionContext {
+	mut context := &ExecutionContext{}
+	context.initialize_values(registers_and_locals_count, constants, arguments_count)
+	return context
+}
+
+// A fresh record and an empty record from the pool start with the same
+// defaults. Only the value buffer, argument count and constant span vary.
+fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u32, constants []Value, arguments_count u32) {
 	total := u64(registers_and_locals_count) + u64(constants.len) + u64(arguments_count)
 	if total > u64(0xFFFFFFFF) {
 		panic('ExecutionContext.create: value tail overflows u32')
@@ -173,15 +181,13 @@ pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value
 	for index, constant in constants {
 		values[int(registers_and_locals_count) + index] = constant
 	}
-	return &ExecutionContext{
-		values:         values
-		argument_count: arguments_count
-		held:           HeldConstants{
-			constants: constants.data
-			start:     registers_and_locals_count
-			count:     u32(constants.len)
-			storage:   values.data
-		}
+	context.values = values
+	context.argument_count = arguments_count
+	context.held = HeldConstants{
+		constants: constants.data
+		start:     registers_and_locals_count
+		count:     u32(constants.len)
+		storage:   values.data
 	}
 }
 

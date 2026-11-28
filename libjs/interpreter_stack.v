@@ -27,6 +27,10 @@ mut:
 	// native_call_frames.v: one argument-only frame per native nesting depth.
 	native_frames      []&ExecutionContext
 	native_frame_depth int
+	// Cleared frames whose buffers have left the bounded layout pool.
+	empty_frames []&ExecutionContext
+	reused_frame_records u64
+	retired_frame_buffer_bytes u64
 }
 
 pub fn InterpreterStack.new() InterpreterStack {

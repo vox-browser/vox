@@ -132,8 +132,10 @@ fn test_context_pool_bounds_and_stack_exhaustion_remain_enforced() {
 	oversized_values := u32(reusable_context_bytes_limit / uint(sizeof(Value)) + 1)
 	assert frame_size_in_bytes(oversized_values) > reusable_context_bytes_limit
 	assert stack.allocate_reusable(oversized_values, [], 0) != none
+	empty_before := stack.empty_frames.len
 	stack.deallocate(0)
 	assert stack.recycled_bytes == before
+	assert stack.empty_frames.len == empty_before + if drop_evicted_frame_records { 0 } else { 1 }
 	assert stack.allocate_reusable(1 << 20, [], 0) == none
 	assert stack.depth() == 0 && stack.top() == 0
 }
@@ -150,6 +152,39 @@ fn test_context_pool_admits_new_layouts_after_saturation() {
 	assert activity.reused == 1 && activity.allocated == 0
 	stack.deallocate(0)
 	assert stack.recycled.len <= reusable_context_count_limit && stack.recycled_bytes <= reusable_context_bytes_limit
+}
+
+fn test_evicted_frame_record_accepts_a_new_layout_without_reusing_exposed_values() {
+	mut stack := InterpreterStack.new()
+	for _ in 0 .. reusable_context_count_limit {
+		assert stack.allocate_reusable(6, [], 1) != none
+	}
+	mut oldest := stack.allocate_reusable(5, [Value.from_i32(7)], 8192) or { panic('oldest') }
+	oldest.set_argument(0, Value.from_i32(41))
+	oldest.program_counter = 81
+	old_id := oldest.frame_id
+	old_data := oldest.values.data
+
+	mut exposed := stack.allocate_reusable(5, [], 1) or { panic('exposed') }
+	exposed.set_argument(0, Value.from_i32(42))
+	view := exposed.arguments()
+	stack.deallocate(0)
+	assert stack.recycled.len == reusable_context_count_limit
+	assert stack.empty_frames.len == if drop_evicted_frame_records { 0 } else { 1 }
+	assert view[0].as_i32() == 42 && !exposed.stack_allocated
+
+	replacement := stack.allocate_reusable(7, [Value.from_i32(21), Value.from_i32(22)], 2) or {
+		panic('replacement')
+	}
+	assert (voidptr(replacement) == voidptr(oldest)) == !drop_evicted_frame_records
+	assert replacement.values.data != old_data && replacement.frame_id > old_id
+	assert replacement.program_counter == 0 && replacement.yield_continuation == no_yield_continuation
+	assert replacement.values.len == 11 && replacement.values.cap == 11
+	assert replacement.values[4].is_special_empty_value()
+	assert replacement.values[7].as_i32() == 21 && replacement.values[8].as_i32() == 22
+	assert replacement.argument(0).is_undefined() && replacement.argument(1).is_undefined()
+	assert view[0].as_i32() == 42 && stack.top() == frame_size_in_bytes(11)
+	stack.deallocate(0)
 }
 
 fn test_saved_stacks_and_trace_records_keep_contexts_stable() {

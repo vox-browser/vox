@@ -15,6 +15,8 @@ const parked_frame_bytes_limit = uint(64 * 1024)
 
 // Same-binary control: every frame goes through the general pool.
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
+const drop_evicted_frame_records = os.getenv('VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS') != ''
+const report_frame_pool_activity = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 
 @[inline]
 fn use_parked_frames() bool {
@@ -226,7 +228,16 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 		}
 		return context
 	}
-	mut context := stack.allocate(registers, constants, arguments) or { return none }
+	mut context := if stack.empty_frames.len > 0 {
+		mut frame := stack.empty_frames.last()
+		stack.empty_frames.delete_last()
+		frame.initialize_values(registers, constants, arguments)
+		stack.push_frame(mut frame, size)
+		if report_frame_pool_activity { stack.reused_frame_records++ }
+		frame
+	} else {
+		stack.allocate(registers, constants, arguments) or { return none }
+	}
 	context.reusable = true
 	$if test {
 		if context_reuse_diagnostic_for_test { contexts_allocated_for_test++ }
@@ -317,7 +328,10 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 		return
 	}
 	size := frame_size_in_bytes(u64(context.values.cap)) + context.recyclable_environment_bytes()
-	if size > reusable_context_bytes_limit { return }
+	if size > reusable_context_bytes_limit {
+		stack.retire_private_frame(mut context)
+		return
+	}
 	if use_parked_frames() && size <= parked_frame_bytes_limit && stack.parked != unsafe { nil } {
 		if owner := context.executable {
 			// Park it for the body's next call; a different body's frame in
@@ -338,9 +352,7 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	// pool_cleared_context(), kept inline on the pool's path.
 	for stack.recycled.len >= reusable_context_count_limit
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
-		oldest := stack.recycled[0]
-		stack.recycled_bytes -= oldest.recycled_context_bytes()
-		stack.recycled.delete(0)
+		stack.evict_recycled_context()
 	}
 	context.clear_for_reuse()
 	push_within_capacity(mut stack.recycled, &context)
@@ -352,12 +364,33 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 fn (mut stack InterpreterStack) pool_cleared_context(mut context ExecutionContext, size uint) {
 	for stack.recycled.len >= reusable_context_count_limit
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
-		oldest := stack.recycled[0]
-		stack.recycled_bytes -= oldest.recycled_context_bytes()
-		stack.recycled.delete(0)
+		stack.evict_recycled_context()
 	}
 	push_within_capacity(mut stack.recycled, &context)
 	stack.recycled_bytes += size
+}
+
+@[inline]
+fn (mut stack InterpreterStack) evict_recycled_context() {
+	mut oldest := stack.recycled[0]
+	stack.recycled_bytes -= oldest.recycled_context_bytes()
+	stack.recycled.delete(0)
+	stack.retire_private_frame(mut oldest)
+}
+
+fn (mut stack InterpreterStack) retire_private_frame(mut context ExecutionContext) {
+	if drop_evicted_frame_records { return }
+
+	// Only unexposed, synchronous frames reach this path. Every native
+	// call has returned and no public value view can still borrow the buffer.
+	$if prealloc {
+		bytes := uint(context.values.cap) * uint(sizeof(Value))
+		unsafe { prealloc_discard_pages(context.values.data, bytes) }
+		if report_frame_pool_activity { stack.retired_frame_buffer_bytes += u64(bytes) }
+	}
+	if stack.empty_frames.len >= reusable_context_count_limit { return }
+	unsafe { *context = ExecutionContext{ reusable: true } }
+	push_within_capacity(mut stack.empty_frames, &context)
 }
 
 // The parked frames (allocate_body_frame()), for root walks.
