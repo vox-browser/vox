@@ -137,16 +137,16 @@ fn own_property_record(key PropertyName, value Value, attributes u8) OwnProperty
 	}
 }
 
-// The array header is identical in both representations. A shape selects
-// packed values, with explicit metadata or implicit dense array indices.
+// A shape selects packed values, with explicit metadata or implicit dense
+// array indices. Its array view uses the element size for Value.
 @[inline]
 fn (object &Object) shaped_values() []Value {
-	return unsafe { *(&[]Value(&object.properties)) }
+	return object.properties.view[Value]()
 }
 
 @[inline]
 fn (mut object Object) set_shaped_values(values []Value) {
-	object.properties = unsafe { *(&[]OwnProperty(&values)) }
+	object.properties = ObjectPropertyStorage.from_array(values)
 }
 
 @[inline]
@@ -155,19 +155,19 @@ fn (object &Object) own_key_at(index int) PropertyName {
 		if object.property_shape.dense_array { return PropertyName.from_number(u32(index)) }
 		return object.property_shape.metadata[index].key
 	}
-	return object.properties[index].key
+	return object.properties.at[OwnProperty](index).key
 }
 
 @[inline]
 fn (object &Object) stored_own_value(index int) Value {
-	if object.property_shape != unsafe { nil } { return object.shaped_values()[index] }
-	return object.properties[index].value
+	if object.property_shape != unsafe { nil } { return object.properties.at[Value](index) }
+	return object.properties.at[OwnProperty](index).value
 }
 
 @[inline]
 fn (object &Object) own_property_at(index int) OwnProperty {
-	if object.property_shape == unsafe { nil } { return object.properties[index] }
-	value := object.shaped_values()[index]
+	if object.property_shape == unsafe { nil } { return object.properties.at[OwnProperty](index) }
+	value := object.properties.at[Value](index)
 	if object.property_shape.dense_array {
 		return own_property_record(PropertyName.from_number(u32(index)), value, dense_array_attributes)
 	}
@@ -190,9 +190,9 @@ fn lazy_function_prototype_value() Value {
 @[inline]
 fn (object &Object) has_lazy_function_prototype(index int) bool {
 	if object.property_shape != unsafe { nil } {
-		return u64(object.shaped_values()[index].bits) == lazy_function_prototype_bits
+		return u64(object.properties.at[Value](index).bits) == lazy_function_prototype_bits
 	}
-	return object.properties[index].lazy_function_prototype
+	return object.properties.at[OwnProperty](index).lazy_function_prototype
 }
 
 fn (mut object Object) mark_lazy_function_prototype(index int) {
@@ -222,7 +222,7 @@ fn (mut object Object) use_dictionary_properties(minimum_capacity int) {
 	for index in 0 .. object.properties.len {
 		properties << object.own_property_at(index)
 	}
-	object.properties = properties
+	object.set_dictionary_properties(properties)
 	object.property_shape = unsafe { nil }
 }
 
@@ -247,7 +247,9 @@ fn (mut object Object) append_own_property(property OwnProperty) {
 		}
 		object.use_dictionary_properties(object.properties.len + 1)
 	}
-	push_within_capacity(mut object.properties, property)
+	mut properties := object.dictionary_properties()
+	push_within_capacity(mut properties, property)
+	object.set_dictionary_properties(properties)
 	object.index_appended_property()
 	object.count_appended_array_property(property.key)
 }
@@ -273,7 +275,7 @@ fn (mut object Object) replace_own_property(index int, property OwnProperty) {
 		}
 		object.use_dictionary_properties(0)
 	}
-	object.properties[index] = property
+	object.properties.set[OwnProperty](index, property)
 }
 
 fn (mut object Object) delete_own_property_at(index int) {
@@ -282,6 +284,8 @@ fn (mut object Object) delete_own_property_at(index int) {
 		return
 	}
 	object.use_dictionary_properties(0)
-	object.properties.delete(index)
+	mut properties := object.dictionary_properties()
+	properties.delete(index)
+	object.set_dictionary_properties(properties)
 	object.reindex_deleted_property()
 }

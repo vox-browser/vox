@@ -17,11 +17,11 @@ fn test_object_create_matches_struct_literal_defaults() {
 		prototype: prototype
 	}
 	assert created.extensible == reference.extensible && created.class_name == reference.class_name
-	assert created.properties.len == 0 && voidptr(created.slots) == voidptr(empty_object_slots)
+	assert created.properties.len == 0 && created.properties.cap == 0
+	assert created.properties.data == unsafe { nil }
+	assert voidptr(created.slots) == voidptr(empty_object_slots)
 	assert voidptr(created.exotic_object_slots()) == voidptr(empty_exotic_object_slots)
 	mut copy := *created
-	// Equal but separately allocated: compare every other byte.
-	copy.properties = reference.properties
 	copy.property_shape = reference.property_shape
 	copy.class_name = reference.class_name
 	assert unsafe { vmemcmp(&copy, &reference, int(sizeof(Object))) } == 0
@@ -29,6 +29,31 @@ fn test_object_create_matches_struct_literal_defaults() {
 	assert object.prototype == none
 	object.define_direct_property(PropertyName.from_str('a'), Value.from_i32(1), 0)
 	assert object.properties.len == 1 && object.stored_own_value(0).as_double() == 1
+}
+
+fn test_compact_property_header_preserves_growth_and_dictionary_mutations() {
+	assert sizeof(ObjectPropertyStorage) < sizeof([]OwnProperty)
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut object := Object.create(vm.realm(), none)
+	anchor := PropertyName.from_str('anchor')
+	removed := PropertyName.from_str('removed')
+	object.define_direct_property(anchor, Value.from_object(Object.create(vm.realm(), none)), 7)
+	object.define_direct_property(removed, Value.from_i32(-1), 7)
+	assert object.internal_delete(removed)
+	assert object.property_shape == unsafe { nil }
+
+	capacity := object.properties.cap
+	for index in 0 .. capacity + 1 {
+		object.define_direct_property(PropertyName.from_number(u32(index)), Value.from_i32(i32(index)), 7)
+	}
+	assert object.properties.cap > capacity
+	assert object.get(mut vm, PropertyName.from_number(u32(capacity)))!.as_i32() == capacity
+	assert object.internal_delete(PropertyName.from_number(0))
+	assert object.get(mut vm, PropertyName.from_number(0))!.is_undefined()
+	assert object.get(mut vm, removed)!.is_undefined()
+	$if gcboehm ? { C.GC_gcollect() }
+	assert object.get(mut vm, anchor)!.as_object().class_name == 'Object'
 }
 
 fn test_callable_metadata_is_local_to_functions() {

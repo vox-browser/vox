@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 
 // Translated from the parts of LibJS/Runtime/Object.{h,cpp} and PropertyKey.h that
@@ -320,7 +321,7 @@ pub mut:
 	array_buffer         ?&ArrayBufferObject
 	typed_array          ?&TypedArray
 mut:
-	properties []OwnProperty
+	properties ObjectPropertyStorage
 	property_shape &PropertyShape = unsafe { nil }
 	function_slots &ObjectFunctionSlots = empty_function_slots
 	exotic_slots &ObjectExoticSlots = empty_exotic_object_slots
@@ -331,10 +332,21 @@ mut:
 	regexp_data &RegExpObject = unsafe { nil }
 }
 
+// The same-executable memory control restores the old array header's size.
+const keep_object_property_header_size = os.getenv('VOX_LIBJS_KEEP_OBJECT_PROPERTY_HEADER_SIZE') != ''
+
+@[inline]
+fn object_allocation_size(size int) int {
+	if keep_object_property_header_size {
+		return size + int(sizeof([]OwnProperty)) - int(sizeof(ObjectPropertyStorage))
+	}
+	return size
+}
+
 // 10.1.12 OrdinaryObjectCreate ( proto [ , additionalInternalSlotsList ] ), https://tc39.es/ecma262/#sec-ordinaryobjectcreate
 // Allocate the record zeroed and set its non-zero defaults.
 pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
-	mut object := unsafe { &Object(vcalloc(int(sizeof(Object)))) }
+	mut object := unsafe { &Object(vcalloc(object_allocation_size(int(sizeof(Object))))) }
 	object.initialize(realm, prototype)
 	object.function_slots = empty_function_slots
 	return object
@@ -343,7 +355,7 @@ pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
 // Embed function slots next to the object so closures and native functions
 // keep a single allocation and share its lifetime.
 pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable bool) &Object {
-	mut storage := unsafe { &CallableObjectStorage(vcalloc(int(sizeof(CallableObjectStorage)))) }
+	mut storage := unsafe { &CallableObjectStorage(vcalloc(object_allocation_size(int(sizeof(CallableObjectStorage))))) }
 	mut object := &storage.object
 	object.initialize(realm, prototype)
 	object.class_name = 'Function'
@@ -363,9 +375,6 @@ fn (mut object Object) initialize(realm &Realm, prototype ?&Object) {
 	shape := realm.empty_property_shape
 	if shape != unsafe { nil } && shape.uses_current_allocation_owner() {
 		object.property_shape = shape
-		object.set_shaped_values([]Value{})
-	} else {
-		object.properties = []OwnProperty{}
 	}
 }
 
@@ -380,7 +389,7 @@ fn (mut object Object) reserve_properties(count u32) {
 		return
 	}
 	if object.property_shape == unsafe { nil } {
-		object.properties = []OwnProperty{cap: int(count)}
+		object.set_dictionary_properties([]OwnProperty{cap: int(count)})
 	} else {
 		object.set_shaped_values([]Value{cap: int(count)})
 	}

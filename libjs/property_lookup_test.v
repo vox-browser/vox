@@ -37,13 +37,13 @@ fn test_property_hints_validate_collisions_and_live_public_storage() {
 	hints.positions.set(property_lookup_hash(key), 2)
 	assert object.get(mut vm, key)!.as_double() == 30
 	// Same-size external replacement/reordering cannot return stale values.
-	mut properties := unsafe { object.properties }
+	mut properties := object.dictionary_properties()
 	properties.reverse_in_place()
-	object.properties = properties
+	object.set_dictionary_properties(properties)
 	assert object.get(mut vm, key)!.as_double() == 30
 	index := object.find_own_property(key)
 	properties[index].key = PropertyName.from_str('renamed')
-	object.properties = properties
+	object.set_dictionary_properties(properties)
 	assert object.get(mut vm, key)!.is_undefined()
 	assert object.get(mut vm, PropertyName.from_str('renamed'))!.as_double() == 30
 }

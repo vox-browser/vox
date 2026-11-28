@@ -41,9 +41,9 @@ fn test_indexed_storage_keeps_key_identity_and_recovers_from_whole_vector_replac
 	for index, key in keys {
 		assert object.get(mut vm, key)!.as_double() == index
 	}
-	mut replacement := object.properties.clone()
+	mut replacement := object.dictionary_properties().clone()
 	replacement.reverse_in_place()
-	object.properties = replacement
+	object.set_dictionary_properties(replacement)
 	for index, key in keys {
 		assert object.get(mut vm, key)!.as_double() == index
 	}
@@ -78,7 +78,7 @@ fn test_indexed_storage_reuses_columns_when_rebuilding_after_deletion() {
 	assert object.get(mut vm, key)!.as_i32() == 42
 	assert index.positions.keys.data == keys && index.positions.positions.data == positions
 
-	object.properties = [object.properties.last()]
+	object.set_dictionary_properties([object.dictionary_properties().last()])
 	assert object.get(mut vm, last)!.is_undefined()
 	assert object.get(mut vm, key)!.as_i32() == 42
 	assert index.positions.keys.len == position_table_initial_capacity

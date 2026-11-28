@@ -220,8 +220,8 @@ fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 	if object.has_dense_array_properties() {
 		object.truncate_dense_array_properties(last)
 	} else {
-		object.properties[last] = OwnProperty{}
-		unsafe { object.properties.len = last }
+		object.properties.set[OwnProperty](last, OwnProperty{})
+		object.properties.len = last
 	}
 	array.length = u32(last)
 	return property.value

@@ -14,7 +14,7 @@ fn test_ordinary_literals_share_metadata_and_keep_packed_values_separate() {
 	shape := voidptr(first.property_shape)
 	assert shape != unsafe { nil }
 	assert shape == voidptr(second.property_shape) && shape != voidptr(reordered.property_shape)
-	assert first.properties.element_size == 8 && second.properties.element_size == 8
+	assert first.shaped_values().element_size == 8 && second.shaped_values().element_size == 8
 	assert first.properties.data != second.properties.data
 
 	x := PropertyName.from_str('x')

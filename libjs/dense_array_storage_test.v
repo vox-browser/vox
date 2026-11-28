@@ -9,7 +9,7 @@ fn test_dense_arrays_pack_default_indices_and_retain_trailing_holes() {
 	mut array := ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!
 	mut object := array.object
 	assert object.has_dense_array_properties()
-	assert object.properties.element_size == sizeof(Value)
+	assert object.shaped_values().element_size == sizeof(Value)
 	assert object.properties.cap == values.len
 	last := PropertyName.from_number(127)
 	object.set(mut vm, last, Value.from_i32(42), .yes)!
@@ -45,7 +45,7 @@ fn test_dense_arrays_materialize_exact_descriptors_for_interrupted_indices() {
 			else { panic('unexpected test case') }
 		}
 		assert !object.has_dense_array_properties()
-		assert object.properties.element_size == sizeof(OwnProperty)
+		assert object.dictionary_properties().element_size == sizeof(OwnProperty)
 		last := object.internal_get_own_property(PropertyName.from_number(2))?
 		assert last.value?.as_i32() == 3 && last.writable? && last.enumerable? && last.configurable?
 		assert array.length == if change == 'sparse' { u32(7) } else { u32(3) }

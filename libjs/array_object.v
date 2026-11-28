@@ -60,7 +60,7 @@ pub fn ArrayObject.create_from(mut vm VM, realm &Realm, elements []Value, protot
 				properties[index] = own_property_record(PropertyName.from_number(u32(index)), value,
 					dense_array_attributes)
 			}
-			object.properties = properties
+			object.set_dictionary_properties(properties)
 		}
 		record_fresh_array_storage()
 		return array
@@ -95,7 +95,7 @@ fn (mut object Object) truncate_dense_array_properties(length int) {
 	mut values := object.shaped_values()
 	// Unused capacity must keep no references after a shrink.
 	for index in length .. values.len { values[index] = Value{} }
-	unsafe { object.properties.len = length }
+	object.properties.len = length
 }
 
 pub fn (array &ArrayObject) length_descriptor() PropertyDescriptor {
@@ -159,7 +159,7 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 		array.length = new_length
 		return true
 	}
-	mut properties := unsafe { object.properties }
+	mut properties := object.dictionary_properties()
 	mut highest_non_configurable := ?u32(none)
 	mut removable := false
 	for index in 0 .. object.properties.len {
@@ -195,7 +195,7 @@ fn (mut array ArrayObject) set_array_like_size(new_length u32) bool {
 		unsafe {
 			properties.len = write
 		}
-		object.properties = properties
+		object.set_dictionary_properties(properties)
 	}
 	array.length = boundary
 	return highest_non_configurable == none
