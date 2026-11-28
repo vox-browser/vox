@@ -6010,3 +6010,58 @@ The browser, controller and guard exited zero with PID adoption.
 Guard RSS peaked at 1,417,003,008 B. Two earlier controller attempts
 stopped at path-alias checks before browser launch. The direct visit
 is instrumented and has no paired live control.
+
+### Keep complex parameter names with the LibJS call plan
+
+`e1592dfd8` records the bound names of default, rest and destructured
+parameter lists once in the shared call plan instead of rebuilding them
+on every call. `call_body()` reserves the call environment's bindings for
+those names, and the body environment reserves its var bindings.
+`VOX_LIBJS_KEEP_CALL_BINDING_ALLOCATIONS=1` restores the per-call path in
+the same executable.
+
+Focused call-plan, parameter and environment-reuse tests passed. A wider
+set of 51 call, argument, destructuring, generator, async and constructor
+tests passed except `object_constructor_test`. That test panics in
+`ToObject` on a native `Object()` call with a boxed primitive. The call
+never reaches `call_body()`, so the failure predates this change.
+
+#### Archived GitHub with compiled LibJS
+
+Both arms used managed receipt `20261128-132453-c36bb0d1`: single-unit
+C `-prod` preallocation, source-input SHA-256
+`5afcdfc17c19eb084d0978a1b81545da7a02e4cebf9298129da32b3bb73b7b31`,
+executable SHA-256
+`3e4869fd9654fddfc1d08c3bc1ac79d1f7362951a264d02837aca9293f70769e`.
+The build also contained the checkout's uncommitted source-ownership
+edits in both arms. The seed produced 1,536 native records. Warm visits
+used the first 128-record library, SHA-256
+`98062ba108298a0cda72c24f4360525b55ca6569bc5c03301b90d88c5a0d09b8`.
+Archive, reference PNG, viewport, delay and near-capture definition
+match the bytecode buffer comparison above.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | PNG delivery (s) | Guard peak RSS (B) | One-minute load |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control 1 | 1,132,563,240 | 1,381,764,624 | 65.91 | 1,309,851,648 | 18.36 |
+| Candidate 1 | 1,129,761,576 | 1,379,290,664 | 65.91 | 1,309,065,216 | 21.96 |
+| Candidate 2 | 1,122,618,152 | 1,374,440,976 | 65.96 | 1,305,001,984 | 20.90 |
+| Control 2 | 1,133,054,784 | 1,383,255,592 | 65.83 | 1,310,785,536 | 22.25 |
+
+All four visits matched the 152-response multiset, exact content and
+PNG, evaluated and fulfilled all 81 modules, and hit all 128 native
+records with JavaScriptCore uninitialized. Browser, controller and guard
+exits were zero with PID adoption. The near-capture median fell from
+1,132,809,012 B to **1,126,189,864 B**, a saving of **6,619,148 B
+(0.58%)**. Both candidates came in below both controls. The candidate
+median remains 626,189,864 B above 500 MB.
+
+### Map LibJS arguments without per-call V maps
+
+`df5960381` replaces the mapped arguments object's `map[u32]int` with a
+dense binding list and its repeated-name `map[string]bool` with direct
+name comparisons. The `callee` key and `arguments` binding name are shared.
+A `-prealloc -gc none` probe ran 20,000 calls of each function after a
+warm-up. Allocation per call fell from 3,041 to 1,569 B for a sloppy
+three-parameter function, from 1,537 to 1,121 B with no parameters and
+from 753 to 609 B in strict mode. Arguments tests passed with Boehm,
+`-gc none` and preallocation. No page measurement yet.
