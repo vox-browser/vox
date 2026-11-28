@@ -9,6 +9,7 @@ import time
 const native_cache_quiet_ms = 1000
 const native_cache_max_wait_ms = 3000
 const native_cache_batch_delay_ms = 50
+const keep_abandoned_native_work = os.getenv('VOX_LIBJS_KEEP_ABANDONED_NATIVE_WORK') != ''
 
 // Every LibJS document uses its profile's persistent executable cache. Ordinary
 // standalone Runtime.evaluate calls and the JavaScriptCore backend are unaffected.
@@ -72,8 +73,11 @@ fn (runtime &Runtime) write_final_native_cache_audit() {
 
 fn (runtime &Runtime) schedule_document_native_cache() {
 	mut owner := unsafe { &Runtime(runtime) }
-	if !owner.libjs_native_cache_enabled_
-		|| owner.libjs_native_cache_failed_ || owner.closed {
+	if !owner.libjs_native_cache_enabled_ || owner.closed {
+		return
+	}
+	if owner.libjs_native_cache_failed_ {
+		if !keep_abandoned_native_work { owner.agent_vm.discard_pending_native_cache_work() }
 		return
 	}
 	if !owner.agent_vm.native_code_cache_is_idle() || !owner.has_pending_native_cache_work() {
@@ -174,6 +178,7 @@ fn (mut runtime Runtime) fail_document_native_cache(err IError) {
 	// using any entries already loaded from the cache.
 	runtime.libjs_native_cache_failed_ = true
 	runtime.libjs_native_cache_pending_ = false
+	if !keep_abandoned_native_work { runtime.agent_vm.discard_pending_native_cache_work() }
 	eprintln('LibJS native cache compilation failed: ${err.msg()}')
 }
 
