@@ -479,7 +479,7 @@ pub fn get_trusted_type_data_for_attribute(element ElementInterface, attribute s
 	} else {
 		true
 	}
-	if attribute_ns == none
+	if actual_attribute.starts_with('on') && attribute_ns == none
 		&& element.element_ns in [html_namespace, svg_namespace, mathml_namespace]
 		&& actual_attribute in event_handler_attributes {
 		return TrustedTypeData{
@@ -488,6 +488,10 @@ pub fn get_trusted_type_data_for_attribute(element ElementInterface, attribute s
 			trusted_type: .trusted_script
 			sink: .element_event_handler
 		}
+	}
+	// Every remaining fixed sink uses one of these attribute names.
+	if actual_attribute !in ['srcdoc', 'src', 'href'] {
+		return none
 	}
 	mut name := TrustedTypeName.trusted_html
 	mut sink := InjectionSink.html_iframe_element_srcdoc
