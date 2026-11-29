@@ -158,8 +158,39 @@ int vox_js_heap_enabled(void) { return vox_js_heap_state == 1; }
 
 /* Called by the runtime's start-up on the main thread, before other threads
  * exist, so that each later thread can register itself. */
+/* Diagnostic: VOX_ARENA_BLOCKS_AT=MS[,MS or +MS...]:PREFIX writes PREFIX.MS block
+ * dumps (vox_js_heap_dump_blocks()) that many milliseconds after start-up,
+ * from a thread of its own, with the collected heap's sizes appended, so a
+ * load's peak can be attributed like the capture dump. */
+static void *vox_js_heap_timed_dumps(void *argument) {
+    char *spec = argument;
+    char *prefix = strchr(spec, ':');
+    if (!prefix) return NULL;
+    *prefix++ = 0;
+    long elapsed = 0;
+    for (char *item = strtok(spec, ",+"); item; item = strtok(NULL, ",+")) {
+        long at = strtol(item, NULL, 10);
+        if (at > elapsed) usleep((useconds_t)(at - elapsed) * 1000);
+        elapsed = at > elapsed ? at : elapsed;
+        char path[1024];
+        snprintf(path, sizeof(path), "%s.%ld", prefix, at);
+        if (!vox_js_heap_dump_blocks(path)) continue;
+        FILE *out = fopen(path, "a");
+        if (!out) continue;
+        fprintf(out, "gcheap %llu %llu %llu\n", (unsigned long long)GC_get_heap_size(),
+                (unsigned long long)GC_get_free_bytes(), (unsigned long long)GC_get_unmapped_bytes());
+        fclose(out);
+    }
+    return NULL;
+}
+
 void vox_js_heap_start(void) {
     if (vox_js_heap_ready()) GC_allow_register_threads();
+    const char *dumps = getenv("VOX_ARENA_BLOCKS_AT");
+    if (dumps && *dumps) {
+        pthread_t thread;
+        if (pthread_create(&thread, NULL, vox_js_heap_timed_dumps, strdup(dumps)) == 0) pthread_detach(thread);
+    }
 }
 
 static pthread_key_t vox_js_heap_thread_key;
