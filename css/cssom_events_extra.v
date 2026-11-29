@@ -427,7 +427,7 @@ pub fn (rule &CSSRule) keyframes_name() string {
 	if rule.type_ != .keyframes {
 		return ''
 	}
-	return cssom_unquote_css_string_if_wrapped(rule.kind_data().url)
+	return rule.kind_data().url
 }
 
 pub fn (mut rule CSSRule) set_keyframes_name(name string) {
@@ -506,12 +506,14 @@ fn (rule &CSSRule) serialized_keyframe_rule() string {
 
 fn (rule &CSSRule) serialized_keyframes_rule() string {
 	mut builder := strings.new_builder(128)
-	// CSSKeyframesRule::serialized() writes `@keyframes "{}"` with the name
-	// inserted verbatim - it is not run through "serialize a string", so a name
-	// that already carries an escape keeps its single reverse solidus.
-	builder.write_string('@keyframes "')
-	builder.write_string(rule.keyframes_name())
-	builder.write_string('" { ')
+	builder.write_string('@keyframes ')
+	name := rule.keyframes_name()
+	builder.write_string(if is_valid_custom_ident(name, ['none']) {
+		serialize_an_identifier(name)
+	} else {
+		serialize_a_string(name)
+	})
+	builder.write_string(' { ')
 	if rules := rule.rules {
 		for keyframe in rules.rules {
 			builder.write_string(keyframe.css_text())
@@ -522,15 +524,6 @@ fn (rule &CSSRule) serialized_keyframes_rule() string {
 	return builder.str()
 }
 
-fn cssom_unquote_css_string_if_wrapped(value string) string {
-	// Parser conversion currently stores Token::to_string() for keyframe names, so string
-	// names may already include CSS quotes. Full CSS string unescaping belongs in the parser.
-	if value.len >= 2 && ((value[0] == `"` && value[value.len - 1] == `"`)
-		|| (value[0] == `'` && value[value.len - 1] == `'`)) {
-		return value[1..value.len - 1]
-	}
-	return value
-}
 
 // --- CSSFontFaceRule / CSSFontFeatureValuesRule / CSSCounterStyleRule storage ---
 
