@@ -87,6 +87,9 @@ fn (mut pool FrameValuePool) take(count u64) []Value {
 fn (mut pool FrameValuePool) keep_or_release(values []Value) {
 	bytes := uint(values.cap) * uint(sizeof(Value))
 	$if prealloc {
+		// The collected heap reclaims a dropped buffer; a spare list would
+		// only keep it alive.
+		if platform.js_heap_owns(values.data) { return }
 		if bytes >= sizeof(voidptr) && bytes < frame_buffer_page_release_bytes && !drop_spare_frame_buffers {
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }

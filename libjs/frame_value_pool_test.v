@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 fn test_retired_frame_buffer_can_back_a_different_layout() {
 	mut stack := InterpreterStack.new()
 	for _ in 0 .. reusable_context_count_limit {
@@ -62,5 +64,21 @@ fn test_frame_value_pool_keeps_small_evicted_buffers_by_capacity() {
 	buffer := pool.take(3)
 	assert buffer.data == first_data && buffer.len == 3 && buffer.cap == 3
 	assert buffer[0].is_undefined() && buffer[1].is_undefined() && buffer[2].is_undefined()
+	assert pool.spare_bytes == 0 && pool.take(3).len == 0
+}
+
+// A buffer from the collected heap is left to the collector instead.
+fn test_frame_value_pool_drops_evicted_buffers_the_collected_heap_owns() {
+	if !use_retired_frame_buffers() || drop_spare_frame_buffers { return }
+	entered := platform.js_heap_enter()
+	collected := []Value{len: 3}
+	platform.js_heap_leave(entered)
+	if !platform.js_heap_owns(collected.data) { return }
+	mut pool := FrameValuePool{}
+	assert pool.retain(collected)
+	for _ in 0 .. retired_frame_buffer_limit {
+		assert pool.retain([]Value{len: 2})
+	}
+	assert pool.buffers.len == retired_frame_buffer_limit
 	assert pool.spare_bytes == 0 && pool.take(3).len == 0
 }
