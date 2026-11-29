@@ -17,7 +17,15 @@ const keep_parse_syntax = os.getenv('VOX_LIBJS_KEEP_SYNTAX') == '1'
 const report_syntax_release = os.getenv('VOX_LIBJS_SYNTAX_DIAGNOSTICS') == '1'
 // A released source is parsed again on demand, so release only sources that
 // have not been compiled from for a while.
-const syntax_release_idle_ns = i64(3 * time.second)
+// The default idle period; VOX_LIBJS_SYNTAX_IDLE_MS overrides it
+// (milliseconds). An embedder can shorten VM.syntax_idle_ns, for example
+// while a document loads.
+pub const syntax_release_idle_ns = syntax_release_idle_period()
+
+fn syntax_release_idle_period() i64 {
+	value := os.getenv('VOX_LIBJS_SYNTAX_IDLE_MS')
+	return if value.len > 0 && value.i64() > 0 { value.i64() * i64(time.millisecond) } else { i64(3 * time.second) }
+}
 
 struct SyntaxParse {
 	program                 Statement
@@ -205,6 +213,9 @@ fn (mut vm VM) note_syntax_use(source &ParsedSource) {
 	if source == unsafe { nil } || (!source.syntax_attached && !source.syntax_released) { return }
 	mut owner := unsafe { &ParsedSource(source) }
 	owner.syntax_last_use = time.sys_mono_now()
+	if report_syntax_release && vm.syntax_report_realm == none && vm.has_running_execution_context() {
+		vm.syntax_report_realm = vm.current_realm()
+	}
 	if !vm.syntax_release_requested && vm.host_wants_syntax_release != unsafe { nil } {
 		vm.syntax_release_requested = true
 		vm.host_wants_syntax_release()
@@ -217,7 +228,26 @@ fn (mut vm VM) note_syntax_use(source &ParsedSource) {
 	}
 }
 
-// Releases the syntax of sources not compiled from for `syntax_release_idle_ns`.
+// VOX_LIBJS_SYNTAX_DIAGNOSTICS: how much of a source its functions compiled
+// before release (source bytes of nested functions count in each).
+fn (vm &VM) report_compiled_functions(source &ParsedSource) {
+	realm := vm.syntax_report_realm or { return }
+	mut functions, mut compiled := 0, 0
+	mut bytes, mut compiled_bytes := i64(0), i64(0)
+	for entry in source.function_table.entries {
+		data := entry or { continue }
+		size := i64(data.source_text_end) - i64(data.source_text_start)
+		functions++
+		bytes += size
+		if voidptr(data) in realm.function_executable_cache {
+			compiled++
+			compiled_bytes += size
+		}
+	}
+	eprintln('LibJS syntax release source: ${source.source_text.len} B, scope ${source.syntax_scope.capacity()} B, ${compiled}/${functions} functions compiled, ${compiled_bytes}/${bytes} function source bytes')
+}
+
+// Releases the syntax of sources not compiled from for `vm.syntax_idle_ns`.
 // The embedder calls this when the page is idle; returns the number released.
 pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut released := 0
@@ -225,11 +255,14 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut recent := 0
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		if now_ns - source.syntax_last_use < syntax_release_idle_ns {
+		if now_ns - source.syntax_last_use < vm.syntax_idle_ns {
 			recent++
 			continue
 		}
-		if report_syntax_release { released_bytes += source.syntax_scope.capacity() }
+		if report_syntax_release {
+			released_bytes += source.syntax_scope.capacity()
+			vm.report_compiled_functions(source)
+		}
 		source.release_syntax()
 		released++
 	}
@@ -255,7 +288,7 @@ fn (vm &VM) earliest_idle_syntax_release_ns() ?i64 {
 	mut found := false
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		due := source.syntax_last_use + syntax_release_idle_ns
+		due := source.syntax_last_use + vm.syntax_idle_ns
 		if !found || due < next {
 			next = due
 			found = true

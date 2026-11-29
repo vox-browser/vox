@@ -161,6 +161,22 @@ fn test_idle_release_waits_for_the_last_compile() {
 	assert release_probe_eval(mut vm, 'f()') == '7'
 }
 
+// An embedder shortens the idle period while a document loads.
+fn test_shorter_idle_period_releases_sooner() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	parsed := parse_source_releasable('var g = function () { return 8 };' + release_probe_padding(), .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'loading.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	if keep_parse_syntax { return }
+	vm.syntax_idle_ns = syntax_release_idle_ns / 3
+	due := vm.next_idle_syntax_release_ns() or { panic('An attached source must have a release time') }
+	assert due == parsed.syntax_last_use + syntax_release_idle_ns / 3
+	assert vm.release_idle_syntax(due - 1) == 0
+	assert vm.release_idle_syntax(due) == 1
+	assert release_probe_eval(mut vm, 'g()') == '8'
+}
+
 @[heap]
 struct ReleaseGraphFixture {
 mut:

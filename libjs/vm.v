@@ -256,6 +256,9 @@ mut:
 	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
 	syntax_sources []&ParsedSource
 	syntax_release_requested bool
+	// VOX_LIBJS_SYNTAX_DIAGNOSTICS: the realm whose compilations a syntax
+	// release reports; idle releases run without an execution context.
+	syntax_report_realm ?&Realm
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -351,6 +354,9 @@ pub mut:
 	host_unrecognized_date_string                  fn (date_string Utf16String) = unsafe { nil }
 	// Asked once a releasable source is compiled from again after the embedder
 	// last found nothing to release (syntax_release.v).
+	// How long a source's syntax stays attached after its last compile; an
+	// embedder can shorten it while a document loads.
+	syntax_idle_ns i64 = syntax_release_idle_ns
 	host_wants_syntax_release                      fn () = unsafe { nil }
 	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
 	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
