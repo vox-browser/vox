@@ -15215,7 +15215,7 @@ fn html_body_margin_source(element &dom.Element, first_attribute string, second_
 	return container.get_attribute(container_attribute)
 }
 
-fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color string) {
+fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color ?string) {
 	for side in ['top', 'right', 'bottom', 'left'] {
 		style_property := property_id_from_string('border-${side}-style') or { continue }
 		width_property := property_id_from_string('border-${side}-width') or { continue }
@@ -15226,8 +15226,10 @@ fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cas
 		if value := parse_css_value_logic(width_property, width) {
 			set_html_presentational_hint(mut properties, properties_to_cascade, width_property, value)
 		}
-		if value := parse_css_value_logic(color_property, color) {
-			set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+		if border_color := color {
+			if value := parse_css_value_logic(color_property, border_color) {
+				set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+			}
 		}
 	}
 }
@@ -15638,7 +15640,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 		if border := element.get_attribute('border') {
 			if width := legacy_unsigned_integer(border) {
 				if width > 0 {
-					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', 'rgb(128 128 128)')
+					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', none)
 				}
 			}
 		}
