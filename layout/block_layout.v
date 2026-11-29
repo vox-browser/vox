@@ -127,6 +127,17 @@ fn compute_block_used_width_with_override(computed &css.ComputedValues, mut used
 	}
 }
 
+fn node_is_rendered_legend(node &Node) bool {
+	containing := node.containing_block() or { return false }
+	container := unsafe { &Node(containing) }
+	if !container.is_fieldset_box() {
+		return false
+	}
+	fieldset := unsafe { &FieldSetBox(container) }
+	legend := fieldset.rendered_legend() or { return false }
+	return layout_nodes_same(node, unsafe { &Node(legend) })
+}
+
 fn compute_block_used_width_for_node(mut state LayoutState, box &NodeWithStyle, mut used_values UsedValues, available_width AvailableSize) {
 	box_node := unsafe { &Node(box) }
 	box_as_box := box_node.as_box() or {
@@ -140,8 +151,9 @@ fn compute_block_used_width_for_node(mut state LayoutState, box &NodeWithStyle, 
 			stretch_fit_content_size(box_node, used_values, available_width.to_px_or_zero(), true)
 		} else { calculate_max_content_width(mut state, box_as_box) }
 	}
-	// HTML button layout: an auto inline size is fit-content instead of the
-	// normal fill-available size of a block-level box.
+	// HTML buttons and a fieldset's rendered legend use a fit-content auto
+	// inline size. Resolve it before laying out children, so their percentage
+	// sizes and line wrapping use the legend's final width.
  mut orthogonal_inline_size := false
  if containing := box_node.containing_block() {
   orthogonal_inline_size = box.computed_values().writing_mode()==.horizontal_tb && unsafe { &Node(containing) }.computed_values().writing_mode()!=.horizontal_tb
@@ -154,7 +166,8 @@ fn compute_block_used_width_for_node(mut state LayoutState, box &NodeWithStyle, 
 		// A vertical flow's automatic block size is content based. The
 		// horizontal block width equation would stretch it across the viewport.
 		intrinsic_width = calculate_max_content_width(mut state,box_as_box)
-	} else if computed_width.is_auto() && node_uses_button_layout(box_node) {
+	} else if computed_width.is_auto()
+		&& (node_uses_button_layout(box_node) || node_is_rendered_legend(box_node)) {
 		intrinsic_width = calculate_fit_content_width(mut state, box_as_box, available_width)
 	} else if computed_width.is_auto() && box_as_box.has_auto_content_box_size() {
 		if auto_width := box_as_box.auto_content_box_size().width {
