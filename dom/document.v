@@ -2890,7 +2890,7 @@ pub:
 	name           string
 	elapsed_time   f64
 	pseudo_element string
-	// Keep the generating transition alive even after cancellation removes it
+	// Keep the generating animation alive even after cancellation removes it
 	// from the document's relevant-animation list.
 	animation ?&Animation
 }

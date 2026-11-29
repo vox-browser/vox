@@ -11,6 +11,7 @@ pub mut:
 	animation_name string
 	elapsed_time   f64
 	pseudo_element string
+	animation      ?&CSSAnimation
 }
 
 // https://www.w3.org/TR/css-animations-1/#animationevent
@@ -20,6 +21,7 @@ pub mut:
 	animation_name_ string
 	elapsed_time_   f64
 	pseudo_element_ string
+	animation_      ?&CSSAnimation
 }
 
 pub fn AnimationEvent.create(type_ string, event_init AnimationEventInit) &AnimationEvent {
@@ -31,11 +33,20 @@ pub fn AnimationEvent.construct_impl(type_ string, event_init AnimationEventInit
 }
 
 pub fn AnimationEvent.new(type_ string, event_init AnimationEventInit) &AnimationEvent {
+	mut base := dom.Event.new_with_init(type_, event_init.EventInit)
+	base.interface_ = .animation_event
+	base.css_event_members_ = &dom.CSSEventMembers{
+		name: event_init.animation_name
+		elapsed_time: event_init.elapsed_time
+		pseudo_element: event_init.pseudo_element
+		animation: if animation := event_init.animation { &animation.Animation } else { none }
+	}
 	return &AnimationEvent{
-		event:           dom.Event.new_with_init(type_, event_init.EventInit)
+		event:           base
 		animation_name_: event_init.animation_name
 		elapsed_time_:   event_init.elapsed_time
 		pseudo_element_: event_init.pseudo_element
+		animation_:      event_init.animation
 	}
 }
 
@@ -49,6 +60,15 @@ pub fn (e AnimationEvent) elapsed_time() f64 {
 
 pub fn (e AnimationEvent) pseudo_element() string {
 	return e.pseudo_element_
+}
+
+pub fn (e &AnimationEvent) animation() ?&CSSAnimation {
+	return e.animation_
+}
+
+pub fn (mut e AnimationEvent) visit_edges(mut visitor dom.CellVisitor) {
+	e.event.visit_edges(mut visitor)
+	if animation := e.animation_ { visitor.visit(animation) }
 }
 
 pub fn (mut e AnimationEvent) initialize() {
