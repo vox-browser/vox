@@ -9804,7 +9804,9 @@ fn compute_property_invalidation_of_change(property_id PropertyID, old_value ?&d
 		return required_invalidation_after_style_change_full()
 	}
 
-	if property_id in [.container_name, .container_type] {
+	if property_id in [.container_name, .container_type, .direction, .writing_mode] {
+		// Logical properties are mapped during the cascade, so inherited writing
+		// mode or direction changes require descendants to repeat that mapping.
 		invalidation.recompute_descendant_styles = true
 	}
 	// overflow:clip expands the existing visual clip by these margins. Layout
