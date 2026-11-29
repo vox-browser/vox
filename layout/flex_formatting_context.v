@@ -162,7 +162,7 @@ fn flex_formatting_context_cross_gap(container &Node, inner_cross_size CSSPixels
 // minimum-size intrinsic layout when a definite, single-line container cannot
 // need to shrink any of its definite-sized items.
 fn should_skip_automatic_minimum_size_clamp(state &LayoutState, container &Node, container_state &UsedValues, layout_mode LayoutMode, items []&Node, bases []CSSPixels, row_axis bool, available_main_size CSSPixels) bool {
-	if layout_mode == .intrinsic_sizing || container.computed_values().flex_wrap() != .nowrap {
+	if layout_mode == .intrinsic_sizing || flex_used_wrap(container) != .nowrap {
 		return false
 	}
 	if row_axis {
@@ -564,6 +564,10 @@ fn flex_chromium_replaced_min_content_width(mut state LayoutState, item &Node) ?
 
 // https://drafts.csswg.org/css-flexbox-1/#min-size-auto
 fn flex_formatting_context_automatic_minimum_size(mut state LayoutState, item &Node, item_state &UsedValues, row_axis bool, available_main_size ?CSSPixels) CSSPixels {
+	// Legacy webkit boxes do not impose the modern content-based auto minimum.
+	if flex_item_uses_legacy_webkit_box(item) {
+		return CSSPixels.new(0)
+	}
 	if flex_item_has_scrollable_main_overflow(item,row_axis) {
 		return CSSPixels.new(0)
 	}
@@ -646,7 +650,7 @@ fn resolve_flexible_lengths(mut state LayoutState, line FlexLine, container_main
 		factor := if use_grow_factor {
 			f64(item.computed_values().flex_grow())
 		} else {
-			f64(item.computed_values().flex_shrink())
+			f64(flex_used_shrink_factor(item))
 		}
 		if factor == 0 || (use_grow_factor
 			&& line.bases[index].raw_value() > line.hypotheticals[index].raw_value())
@@ -700,7 +704,7 @@ fn resolve_flexible_lengths(mut state LayoutState, line FlexLine, container_main
 				factor_sum += if use_grow_factor {
 					f64(item.computed_values().flex_grow())
 				} else {
-					f64(item.computed_values().flex_shrink())
+					f64(flex_used_shrink_factor(item))
 				}
 			}
 		}
@@ -731,14 +735,14 @@ fn resolve_flexible_lengths(mut state LayoutState, line FlexLine, container_main
 			mut scaled_shrink_sum := 0.0
 			for index, item in line.items {
 				if !frozen[index] {
-					scaled_shrink_sum += f64(item.computed_values().flex_shrink()) * line.bases[index].to_double()
+					scaled_shrink_sum += f64(flex_used_shrink_factor(item)) * line.bases[index].to_double()
 				}
 			}
 			for index, item in line.items {
 				if frozen[index] {
 					continue
 				}
-				scaled_factor := f64(item.computed_values().flex_shrink()) * line.bases[index].to_double()
+				scaled_factor := f64(flex_used_shrink_factor(item)) * line.bases[index].to_double()
 				ratio := if scaled_shrink_sum != 0 {
 					scaled_factor / scaled_shrink_sum
 				} else {
@@ -809,7 +813,7 @@ fn flex_intrinsic_main_size_of_column_container(mut state LayoutState, items []&
 		}
 		computed := item.computed_values()
 		grow := f64(computed.flex_grow())
-		shrink := f64(computed.flex_shrink())
+		shrink := f64(flex_used_shrink_factor(item))
 
 		// 1. Subtract the outer flex base size from the max-content contribution, then
 		//    divide by the flex grow factor if it is >= 1 or multiply by it if it is < 1;
@@ -860,7 +864,7 @@ fn flex_intrinsic_main_size_of_column_container(mut state LayoutState, items []&
 		product := if desired_fractions[index] > 0 {
 			chosen * f64(computed.flex_grow())
 		} else if desired_fractions[index] < 0 {
-			chosen * f64(computed.flex_shrink()) * bases[index].to_double()
+			chosen * f64(flex_used_shrink_factor(item)) * bases[index].to_double()
 		} else {
 			0.0
 		}
@@ -1044,7 +1048,7 @@ fn flex_formatting_cross_axis_is_reversed(container &Node) bool {
 	} else {
 		layout_inline_axis_is_reverse(computed.writing_mode(), computed.direction())
 	}
-	if computed.flex_wrap() == .wrap_reverse {
+	if flex_used_wrap(container) == .wrap_reverse {
 		reverse = !reverse
 	}
 	return reverse
@@ -1184,7 +1188,7 @@ fn cross_alignment_offset(alignment FlexCrossAlignment, cross_size CSSPixels, it
 
 fn flex_cross_alignment_is_at_physical_end(container &Node, item &Node, alignment FlexCrossAlignment) ?bool {
 	flex_reversed := flex_formatting_cross_axis_is_reversed(container)
-	container_reversed := flex_reversed != (container.computed_values().flex_wrap() == .wrap_reverse)
+	container_reversed := flex_reversed != (flex_used_wrap(container) == .wrap_reverse)
 	item_computed := item.computed_values()
 	cross_is_horizontal := flex_physical_direction(container) in [.column, .column_reverse]
 	item_reversed := if layout_inline_axis_is_horizontal(item_computed.writing_mode()) == cross_is_horizontal {
@@ -1457,7 +1461,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		// Definite-size rule: before determining flex bases, a stretched item in
 		// a single-line container with a definite cross size gets the container's
 		// inner cross size, clamped by its own cross-axis constraints.
-		if container.computed_values().flex_wrap() == .nowrap
+		if flex_used_wrap(container) == .nowrap
 			&& container_state.has_definite_height()
 			&& effective_flex_cross_alignment(container, item) in [.stretch, .normal]
 			&& property_is_auto(item.computed_values(), .height)
@@ -1493,7 +1497,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		hypotheticals << flex_hypothetical_main_size(bases[index], minimum, maximum)
 	}
 
-	wraps := container.computed_values().flex_wrap() != .nowrap
+	wraps := flex_used_wrap(container) != .nowrap
 	mut lines := []FlexLine{cap: if wraps { 4 } else { 1 }}
 	mut line := new_flex_line(if wraps { 8 } else { items.len })
 	mut occupied := CSSPixels.new(0)
@@ -1576,7 +1580,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 		// inner cross size." is_single_line() is `flex-wrap: nowrap`, not "only one line came
 		// out of collection" - a wrapping container that happens to fit on one line still
 		// sizes that line to its items, which is what lets align-content move it.
-		if container.computed_values().flex_wrap() == .nowrap {
+		if flex_used_wrap(container) == .nowrap {
 			if container_state.has_definite_height() {
 				cross_size = container_state.content_height()
 			} else if available_space.height.is_definite() {
@@ -1598,7 +1602,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 	}
 	resolved_automatic_cross_size := resolve_flex_auto_block_size_for_alignment(mut state, container,
 		container_state, available_space, total_cross_size)
-	if container.computed_values().flex_wrap() == .nowrap && !container_state.has_definite_height()
+	if flex_used_wrap(container) == .nowrap && !container_state.has_definite_height()
 		&& available_space.height.is_indefinite() && line_cross_sizes.len == 1 {
 		line_cross_sizes[0] = resolved_automatic_cross_size
 		total_cross_size = resolved_automatic_cross_size
@@ -1827,7 +1831,7 @@ fn run_column_flex_formatting_context(mut state LayoutState, container &Node, mu
 	} else {
 		?CSSPixels(none)
 	}
-	if container.computed_values().flex_wrap() != .nowrap {
+	if flex_used_wrap(container) != .nowrap {
 		if container_height == none {
 			// A definite max-height bounds line collection even when height is auto.
 			maximum := container.computed_values().size_value(.max_height)
