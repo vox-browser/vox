@@ -5,6 +5,18 @@ Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb`
 Translation workspace: `~/code/vox2`
 Audited: 2026-09-30
 
+## August 22–31 backfill — 2026-11-29
+
+The [August 22–31 audit](docs/LADYBIRD_2026-08-22_2026-08-31.md)
+screens all 741 upstream commits in the ten UTC days immediately before the
+merged September 1–9 backfill. It translates 16 selected fixes and optimizations
+for scrolling, ranges, computed style, selectors, layout markers, media
+timestamps, cascade order, animation invalidation, font descriptors, cache policy, and site
+compatibility. The complete inventory records existing coverage and deferred
+work. Tests are unchanged and unrun at the user's request; the audit records
+compiler validation and the remaining native and cascade-test maintenance work.
+The historical inventory totals below are unchanged.
+
 ## November 1 upstream correctness ports — 2026-11-10
 
 The [November 1 audit](docs/upstream-sync/2026-11-01.md) reviews all 149
