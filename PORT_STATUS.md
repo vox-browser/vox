@@ -5,6 +5,19 @@ Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb`
 Translation workspace: `~/code/vox2`
 Audited: 2026-09-30
 
+## August 2–11 backfill — 2026-11-29
+
+The [August 2–11 audit](docs/LADYBIRD_2026-08-02_2026-08-11.md) screens all 292 upstream
+commits in the preceding ten UTC days before PR #76. It adapts 14 upstream
+changes in 13 focused production commits across 27 V files: CSS token
+serialization, detached computed maps, generated text, SVG stroke calculations,
+document-specific media policy, table/inline/legend layout, used transform-style,
+transition event identity, scalar-string boundaries and history bookkeeping.
+The complete inventory records actual review depth, existing coverage and
+deferred integrations. This batch is stacked on the open August 12–21 PR.
+Tests and fixtures are unchanged and unrun; compiler and script-syntax checks
+passed. The historical inventory totals below are unchanged.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720
