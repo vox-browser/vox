@@ -188,6 +188,10 @@ pub fn default_site_compatibility_data() SiteCompatibilityData {
 	data.add_rule(SiteCompatibilityRule.create([
 		'https://www.nytimes.com/*',
 	], [.hide_ladybird], []) or { panic('Invalid built-in New York Times compatibility rule: ${err}') })
+	data.add_rule(SiteCompatibilityRule.create([
+		'https://cnn.com/*',
+		'https://*.cnn.com/*',
+	], [.hide_ladybird], []) or { panic('Invalid built-in CNN compatibility rule: ${err}') })
 	return data
 }
 
