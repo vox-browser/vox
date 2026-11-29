@@ -2660,6 +2660,14 @@ pub fn (mut model HTMLInputElementModel) form_associated_element_attribute_chang
 			}
 			model.update_validity()
 		}
+		'size' {
+			if old_value != value {
+				if layout_node := input_element(&model).as_node().unsafe_layout_node() {
+					mut mutable_layout_node := unsafe { &dom.LayoutNode(layout_node) }
+					mutable_layout_node.set_needs_layout_update(.default_preferred_size_attribute_change)
+				}
+			}
+		}
 		else {}
 	}
 }

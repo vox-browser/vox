@@ -44,6 +44,7 @@ pub enum ShouldComputeRole {
 
 pub enum SetNeedsLayoutReason {
 	character_data_replace_data
+	default_preferred_size_attribute_change
 	editable_state_change
 	finalize_a_cross_document_navigation
 	generated_content_image_finished_loading
@@ -67,6 +68,7 @@ pub enum SetNeedsLayoutReason {
 pub fn set_needs_layout_reason_to_string(reason SetNeedsLayoutReason) string {
 	return match reason {
 		.character_data_replace_data { 'CharacterDataReplaceData' }
+		.default_preferred_size_attribute_change { 'DefaultPreferredSizeAttributeChange' }
 		.editable_state_change { 'EditableStateChange' }
 		.finalize_a_cross_document_navigation { 'FinalizeACrossDocumentNavigation' }
 		.generated_content_image_finished_loading { 'GeneratedContentImageFinishedLoading' }
