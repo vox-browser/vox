@@ -2067,17 +2067,6 @@ pub fn (properties &CSSStyleProperties) style_value_for_computed_property(layout
 		.border_top_width {
 			return cssom_resolved_border_width(computed, .border_top_width, .border_top_style)
 		}
-		.contain {
-			containment := computed.contain()
-			if containment.layout_containment && containment.style_containment && containment.paint_containment {
-				if containment.size_containment {
-					return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.strict)))
-				}
-				if !containment.inline_size_containment {
-					return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.content)))
-				}
-			}
-		}
 		.letter_spacing {
 			if computed.letter_spacing().to_double() == 0 {
 				return dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.normal)))

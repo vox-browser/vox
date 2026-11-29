@@ -13093,6 +13093,14 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 					[typed_absolutized_value, typed_absolutized_value], .space, .yes)))
 			}
 		}
+		.contain {
+			collapsed := collapse_computed_containment_list(typed_absolutized_value)
+			if collapsed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(collapsed)
+			}
+		}
 		.corner_bottom_left_shape, .corner_bottom_right_shape, .corner_end_end_shape,
 		.corner_end_start_shape, .corner_start_end_shape, .corner_start_start_shape,
 		.corner_top_left_shape, .corner_top_right_shape {
@@ -13188,6 +13196,31 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 			absolutized_value
 		}
 	}
+}
+
+// https://drafts.csswg.org/css-contain-2/#contain-property
+fn collapse_computed_containment_list(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	mut contains_size := false
+	mut contains_layout := false
+	mut contains_style := false
+	mut contains_paint := false
+	for containment in list.values_ {
+		match containment.to_keyword() {
+			.size { contains_size = true }
+			.layout { contains_layout = true }
+			.style { contains_style = true }
+			.paint { contains_paint = true }
+			else { return value }
+		}
+	}
+	if !contains_layout || !contains_style || !contains_paint {
+		return value
+	}
+	return StyleValue(KeywordStyleValue.create(if contains_size { Keyword.strict } else { Keyword.content }))
 }
 
 // SVG numbers measure user units and compute to absolute CSS pixel lengths.

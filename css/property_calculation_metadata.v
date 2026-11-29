@@ -4451,6 +4451,7 @@ pub fn property_requires_computation_with_initial_value(property_id PropertyID) 
 
 pub fn property_requires_computation_with_cascaded_value(property_id PropertyID) bool {
 	return match property_id {
+		.contain { true }
 		.text_emphasis_style { true }
 		.hyphenate_limit_lines { true }
 		.hyphenate_limit_chars { true }
