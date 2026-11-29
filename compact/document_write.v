@@ -31,8 +31,11 @@ fn (mut binding CompactElementQueryBinding) document_write_query(key string, sou
 		'writeln' { document.writeln_strings(text)! }
 		'close' {
 			opened := document.parser != unsafe { nil } && document.parser.is_script_created()
+				&& !document.parser.is_input_stream_closed()
+			generation := document.html_parser_stream_generation()
 			document.close()!
-			if opened && !document.has_html_parser_creation_hook()
+			if opened && generation == document.html_parser_stream_generation()
+				&& !document.has_html_parser_creation_hook()
 				&& !document.has_pending_parsing_blocking_script() {
 				compact_queue_container_load(document)
 			}
@@ -51,8 +54,9 @@ fn compact_queue_container_load(document &dom.Document) {
 	container := navigable.container() or { return }
 	element := container.as_element() or { return }
 	if !element.is_html_element() || element.local_name() != 'iframe' { return }
-	html.queue_a_task(.dom_manipulation, html.main_thread_event_loop(), element.document(), fn [document, element] () {
-		if document.should_mute_iframe_load() { return }
+	generation := document.html_parser_stream_generation()
+	html.queue_a_task(.dom_manipulation, html.main_thread_event_loop(), element.document(), fn [document, element, generation] () {
+		if document.should_mute_iframe_load() || generation != document.html_parser_stream_generation() { return }
 		mut child_document := unsafe { &dom.Document(document) }
 		child_document.set_iframe_load_in_progress(true)
 		defer { child_document.set_iframe_load_in_progress(false) }
