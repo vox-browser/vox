@@ -2135,7 +2135,7 @@ fn paintable_box_paint_backdrop_filter(mut commands []PaintCommand, box &BlockBo
 }
 
 fn (b &BlockBox) append_table_border_commands(mut commands []PaintCommand, opacity f64) {
-	if !b.table_inside {
+	if !b.table_inside || !b.uses_collapsed_borders {
 		return
 	}
 	mut cells := []painting.TableCellPaintData{}
@@ -2689,7 +2689,7 @@ fn (b &BlockBox) record_paint_commands_for_entries(entries []PaintOrderEntry, se
 		border_start := commands.len
 		// PaintableBox::paint() skips ordinary borders for collapsed cells and
 		// for the collapsed table principal. Their shared edges are painted below.
-		if native_text_control == '' && !box.table_cell && !(box.uses_collapsed_borders && box.table_inside) {
+		if native_text_control == '' && !box.uses_collapsed_borders && !empty_cell_hidden {
 			border_colors := effective_border_colors(box.border_colors, box.border_color)
 			if fieldset := box.media().fieldset_paintable {
 				converter := painting.new_device_pixel_converter(1.0) or { return commands }
