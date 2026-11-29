@@ -24,6 +24,7 @@ import viewtransition
 import webidl
 import trustedtypes
 import webdriver
+import libjs
 
 pub type XPathCreateExpressionCallback = fn (string, ?&XPathNSResolver) !&XPathExpression
 
@@ -10085,7 +10086,7 @@ pub fn (mut d Document) for_each_active_css_style_sheet(callback fn (&CSSStyleSh
 
 // C++: String Document::referrer() const
 pub fn (d &Document) referrer() string {
-	return d.referrer
+	return libjs.utf16_string_from_utf8_without_validation(d.referrer).to_well_formed_utf8()
 }
 
 pub fn (d &Document) get_referrer() string {

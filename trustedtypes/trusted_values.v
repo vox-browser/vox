@@ -5,6 +5,8 @@
 // Translation of TrustedHTML, TrustedScript and TrustedScriptURL.
 module trustedtypes
 
+import libjs
+
 pub struct TrustedHTML {
 pub:
 	data string
@@ -41,7 +43,8 @@ pub fn (value TrustedScriptURL) to_string() string {
 }
 
 pub fn (value TrustedScriptURL) to_json() string {
-	return value.data
+	// toJSON returns a scalar-value string; the stringifier retains DOMString.
+	return libjs.utf16_string_from_utf8_without_validation(value.data).to_well_formed_utf8()
 }
 
 pub type TrustedType = TrustedHTML | TrustedScript | TrustedScriptURL

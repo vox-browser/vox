@@ -1,6 +1,7 @@
 module dom
 
 import math
+import libjs
 
 // Translation of Ladybird's LibWeb/UIEvents/ event subclasses (UIEvent, MouseEvent, KeyboardEvent,
 // PointerEvent). They live in the dom module (not a separate module) because they extend DOM::Event and
@@ -1121,7 +1122,8 @@ pub fn CompositionEvent.construct_impl(event_name string, init CompositionEventI
 }
 
 pub fn (e &CompositionEvent) data() string {
-	return e.data_
+	// The initializer keeps DOMString data; the read-only member is USVString.
+	return libjs.utf16_string_from_utf8_without_validation(e.data_).to_well_formed_utf8()
 }
 
 pub fn (mut e CompositionEvent) init_composition_event(type_ string, bubbles bool, cancelable bool, view voidptr, data string) {

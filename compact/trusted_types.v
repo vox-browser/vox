@@ -43,7 +43,7 @@ const __compactTrustedTypes=(function(){
  delete globalThis.__ladybirdRegisterTrustedTypesFactory;
  const data=new WeakMap(),policies=new WeakMap(),get=WeakMap.prototype.get,set=WeakMap.prototype.set,has=WeakMap.prototype.has;
  const call=request=>__queryElements("","trustedTypes",JSON.stringify(request),true);
- const S=String;
+ const S=String,wellFormed=String.prototype.toWellFormed;
  const string=value=>{if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");return S(value);};
  const nullableString=value=>value===null||value===undefined?null:string(value);
  const types={};
@@ -53,7 +53,7 @@ const __compactTrustedTypes=(function(){
   const constructor=({[name]:function(){throw new TypeError("Illegal constructor");}})[name];
   types[name]=constructor;
   Object.defineProperty(constructor.prototype,"toString",{value:{toString(){return record(this,name).value;}}.toString,writable:true,enumerable:true,configurable:true});
-  Object.defineProperty(constructor.prototype,"toJSON",{value:{toJSON(){return record(this,name).value;}}.toJSON,writable:true,enumerable:true,configurable:true});
+  Object.defineProperty(constructor.prototype,"toJSON",{value:{toJSON(){const value=record(this,name).value;return name==="TrustedScriptURL"?__elementApply(wellFormed,value,[]):value;}}.toJSON,writable:true,enumerable:true,configurable:true});
   Object.defineProperty(constructor,"fromLiteral",{value:{fromLiteral(templateStringsArray){
    if(arguments.length===0)throw new TypeError("fromLiteral requires a template");
    if(!Array.isArray(templateStringsArray)||!Object.isFrozen(templateStringsArray)||!Array.isArray(templateStringsArray.raw)||templateStringsArray.length!==1)throw new TypeError("fromLiteral requires a template literal without substitutions");
