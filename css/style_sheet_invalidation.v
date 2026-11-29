@@ -820,7 +820,7 @@ fn determine_shadow_root_style_sheet_effects_for_style_sheet(style_sheet &CSSSty
 	return effects
 }
 
-fn invalidate_owners_for_inserted_keyframes_rule(mut style_sheet CSSStyleSheet, keyframes_rule &CSSRule) {
+fn invalidate_owners_for_modified_keyframes_rule(mut style_sheet CSSStyleSheet, keyframes_rule &CSSRule) {
 	note_style_sheet_content_mutation(style_sheet, .style_sheet_insert_rule)
 	style_sheet.did_match = none
 	for owner in style_sheet.owning_documents_or_shadow_roots {

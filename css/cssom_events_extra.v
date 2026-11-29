@@ -452,6 +452,53 @@ pub fn (rule &CSSRule) keyframes_length() u32 {
 	return 0
 }
 
+pub fn (rule &CSSRule) keyframes_item(index u32) ?&CSSRule {
+	if rule.type_ != .keyframes { return none }
+	rules := rule.rules or { return none }
+	return rules.item(index)
+}
+
+pub fn (mut rule CSSRule) keyframes_append_rule(text string) {
+	if rule.type_ != .keyframes { return }
+	mut rules := rule.rules or { return }
+	mut storage := rule.enter_kind_data_storage()
+	defer { storage.finish() }
+	params := if sheet := rule.parent_style_sheet { sheet.make_parsing_params() } else { ParsingParams{} }
+	parsed := parse_css_keyframe_rule(params, text) or { return }
+	rules.insert_a_css_rule(parsed, u32(rules.length()), .yes, map[string]bool{}) or { return }
+	if mut sheet := rule.parent_style_sheet {
+		invalidate_owners_for_modified_keyframes_rule(mut sheet, rule)
+	}
+}
+
+pub fn (mut rule CSSRule) keyframes_delete_rule(selector_text string) {
+	if rule.type_ != .keyframes { return }
+	selectors := parse_css_keyframe_selectors(selector_text)
+	if selectors.len == 0 { return }
+	mut rules := rule.rules or { return }
+	mut storage := rule.enter_kind_data_storage()
+	defer { storage.finish() }
+	for index := rules.length() - 1; index >= 0; index-- {
+		if rules.rules[index].keyframe_keys() != selectors { continue }
+		rules.remove_a_css_rule(u32(index)) or { return }
+		if mut sheet := rule.parent_style_sheet {
+			invalidate_owners_for_modified_keyframes_rule(mut sheet, rule)
+		}
+		return
+	}
+}
+
+pub fn (rule &CSSRule) keyframes_find_rule(selector_text string) ?&CSSRule {
+	if rule.type_ != .keyframes { return none }
+	selectors := parse_css_keyframe_selectors(selector_text)
+	if selectors.len == 0 { return none }
+	rules := rule.rules or { return none }
+	for index := rules.length() - 1; index >= 0; index-- {
+		if rules.rules[index].keyframe_keys() == selectors { return rules.rules[index] }
+	}
+	return none
+}
+
 fn (rule &CSSRule) serialized_keyframe_rule() string {
 	style_text := if style := rule.declaration { style.serialized() } else { '' }
 	return '${rule.key_text()} { ${style_text} }'

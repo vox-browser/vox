@@ -443,6 +443,21 @@ pub fn (mut parser RuleSelectorParser) parse_as_css_rule_with_nesting(nested Par
 	return parser.convert_to_rule(rule, nested, .style)
 }
 
+pub fn parse_css_keyframe_rule(params ParsingParams, text string) ?&CSSRule {
+	mut parser := RuleSelectorParser.create(params, text, 'utf-8')
+	parser.rule_context << RuleContext.keyframes
+	mut input := parser.token_stream
+	rule := parser.parse_a_rule(mut input, .no) or { return none }
+	if rule is QualifiedRule { return parser.convert_to_keyframe_rule(rule) }
+	return none
+}
+
+pub fn parse_css_keyframe_selectors(text string) []Percentage {
+	mut parser := RuleSelectorParser.create(ParsingParams{}, text, 'utf-8')
+	values := parser.parse_as_list_of_component_values()
+	return parser.parse_keyframe_selector_list(values)
+}
+
 pub fn (mut parser RuleSelectorParser) parse_as_selector(parsing_mode SelectorParsingMode) ?SelectorList {
 	mut input := parser.token_stream
 	selector_list := parser.parse_a_selector_list(mut input, .standalone, parsing_mode) or {
