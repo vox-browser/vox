@@ -2937,8 +2937,8 @@ fn (b &BlockBox) collect_compatibility_descendant_paint_steps(phase Compatibilit
 				if child.inline_or_replaced {
 					append_compatibility_paint_step(child, .background, mut steps)
 					append_compatibility_paint_step(child, .border, mut steps)
-					append_compatibility_paint_step(child, .table_collapsed_border, mut steps)
 					child.collect_compatibility_descendant_paint_steps(.background_and_borders, mut steps)
+					append_compatibility_paint_step(child, .table_collapsed_border, mut steps)
 				}
 				child.collect_compatibility_descendant_paint_steps(phase, mut steps)
 			}
@@ -2956,6 +2956,7 @@ fn (b &BlockBox) collect_compatibility_node_as_stacking_context_steps(mut steps 
 	append_compatibility_paint_step(b, .background, mut steps)
 	append_compatibility_paint_step(b, .border, mut steps)
 	b.collect_compatibility_descendant_paint_steps(.background_and_borders, mut steps)
+	append_compatibility_paint_step(b, .table_collapsed_border, mut steps)
 	b.collect_compatibility_descendant_paint_steps(.floats, mut steps)
 	b.collect_compatibility_descendant_paint_steps(.background_and_borders_for_inline_and_replaced, mut steps)
 	append_compatibility_paint_step(b, .foreground, mut steps)
@@ -2992,6 +2993,7 @@ fn (b &BlockBox) collect_compatibility_stacking_context_paint_steps(mut steps []
 	}
 
 	b.collect_compatibility_descendant_paint_steps(.background_and_borders, mut steps)
+	append_compatibility_paint_step(b, .table_collapsed_border, mut steps)
 	b.collect_compatibility_descendant_paint_steps(.floats, mut steps)
 	b.collect_compatibility_descendant_paint_steps(.background_and_borders_for_inline_and_replaced, mut steps)
 	append_compatibility_paint_step(b, .foreground, mut steps)
