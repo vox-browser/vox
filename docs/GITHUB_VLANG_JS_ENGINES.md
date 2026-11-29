@@ -6765,3 +6765,50 @@ the rest. Layout retains about 40 MB. The base arena's largest retained
 sites are bytecode (16.5 MB) and the UTF-16 copies of module sources
 (10.4 MB; uncommitted work in `libjs/frontend.v` covers them). The page
 is about 38 MB above 500 MB.
+
+### Mark bits, network work and frame buffers (`79035cf29`, `c49ebbf6d`, `784e18796`)
+
+All results are near-capture footprints of private single-unit `-prod`
+builds on the GitHub fixture, four visits after a seed. Every listed visit
+captured a screenshot pixel-identical to its seed's and made the same 140
+requests; visits that failed only the 127/128 native cache hit gate are
+included.
+
+| Change | Before (MB) | After (MB) |
+| --- | --- | --- |
+| `79035cf29` mark bits instead of mark bytes | 536.6, 534.3, 529.0, 542.4 | 520.3, 526.5, 521.1, 519.6 |
+| `c49ebbf6d` main-thread network work collected | 520.3, 526.5, 521.1, 519.6 | 520.7, 491.1, 513.2, 515.6 |
+| `784e18796` evicted collected frame buffers dropped | 520.7, 491.1, 513.2, 515.6 | 506.2, 512.0, 513.4, 505.2 |
+
+- Parallel marking kept a mark byte per 16-byte granule in each 16 KB
+  block header: 21 MB of collector metadata for a 314 MB heap. Mark bits
+  set atomically need 4.9 MB; collection time per load did not grow
+  (783-925 ms against 887-992 ms).
+- The curl socket action and HTML networking tasks allocated response
+  batches and records in the main thread's base arena, which is never
+  reset. They now use the collected heap; the base arena fell from 88 to
+  77 MB.
+- The frame value pool's spare list, which keeps buffers a prealloc arena
+  cannot reuse, no longer keeps collected buffers alive.
+
+Each change also passed fifteen site archives and the ChatGPT home page
+with collections every 4 MB (1 MB for ChatGPT), pixel-identical to
+collector-off visits, and the network change a live github.com/vlang/v
+visit with forced collections. `curl_transport_test` and
+`curl_scratch_lifetime_test` fail identically on the parent commit.
+
+Three experiments did not reduce the footprint and were reverted:
+
+- Running module parsing and linking in the collected heap moved 26 MB out
+  of the base arena, but the collected heap grew by as much: parse trees
+  and linked modules stay live (520.4, 514.5, 515.6, 510.9 MB).
+- Collecting fetch body-read continuations moved 6 MB the same way
+  (512.2, 516.0, 510.4, 516.5 MB).
+- A single marker thread (`GC_MARKERS=1`) left the metadata unchanged.
+
+The page now measures about 510 MB. The largest live duplicates left are
+the module sources' UTF-16 copies (about 10 MB, made at link time from
+`ParsedSource.executable_source`, which is uncommitted work in
+`libjs/frontend.v` that this report did not change), compiled bytecode
+(15.4 MB; 48-byte instructions and 16-byte source positions), CSS rule and
+selector storage (about 80 MB) and retained layout caches (about 40 MB).
