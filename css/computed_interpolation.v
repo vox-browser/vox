@@ -9670,7 +9670,7 @@ fn is_stacking_context_creating_value_boundary(property_id PropertyID, value ?&d
 
 fn property_rebuilds_accumulated_visual_contexts(property_id PropertyID) bool {
 	return match property_id {
-		.backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
+		.backdrop_filter, .backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
 		.opacity, .overflow_x, .overflow_y, .perspective, .perspective_origin, .rotate, .scale, .transform,
 		.transform_origin, .transform_style, .translate {
 			true

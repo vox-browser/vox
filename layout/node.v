@@ -588,9 +588,20 @@ pub fn (n &Node) is_transformable() bool {
 	return !n.is_inline() || n.is_atomic_inline()
 }
 
+// Grouping properties flatten descendants before their effects are applied.
+// Preserve the computed value for CSSOM and use the flattened value when
+// deciding which boxes share a 3D rendering context.
+pub fn (n &Node) used_transform_style() css.TransformStyle {
+	computed := n.computed_values()
+	if computed.transform_style() == .flat
+		|| computed.has_transform_style_grouping_property() || n.has_paint_containment() {
+		return .flat
+	}
+	return .preserve_3d
+}
+
 pub fn (n &Node) establishes_or_extends_a_3d_rendering_context() bool {
-	// FIXME: Use the used transform-style value after grouping properties flatten it.
-	return n.is_transformable() && n.computed_values().transform_style() == .preserve_3d
+	return n.is_transformable() && n.used_transform_style() == .preserve_3d
 }
 
 // https://drafts.csswg.org/css-transforms-2/#3d-rendering-contexts
