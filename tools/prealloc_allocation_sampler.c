@@ -17,7 +17,11 @@
 //                                 report; its third column is the allocation's
 //                                 scope address (decimal), so the samples of one
 //                                 long-lived scope, such as the document arena
-//                                 the capture audit names, can be selected
+//                                 the capture audit names, can be selected.
+//                                 With VOX_PREALLOC_SAMPLE_RETAINED it samples
+//                                 only the collected document arena and the
+//                                 third column is the sampled bytes since
+//                                 collected, like the base report
 //
 // The report uses the tools/gc_allocation_sampler.c format (`bytes samples 0
 // frame...` after `# image BASE PATH` lines); summarize it with
@@ -56,6 +60,7 @@ typedef struct {
     void *object;
     uint64_t bytes;
     uint32_t site;
+    uint32_t scoped;
 } VoxRetainedSample;
 #define VOX_RETAINED_CHUNK 4096
 static VoxRetainedSample **vox_retained_chunks;
@@ -87,11 +92,12 @@ static void vox_sample_print(int fd, const char *format, ...) {
 static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
     if (!path || !sites) return;
     uint64_t *freed = NULL;
-    if (sites == vox_sample_sites && vox_sample_retained) {
+    if (vox_sample_retained) {
+        int scoped = sites == vox_scoped_sites;
         freed = calloc(VOX_SAMPLE_SLOTS, sizeof(uint64_t));
         for (size_t index = 0; freed && index < vox_retained_count; index++) {
             VoxRetainedSample *sample = &vox_retained_chunks[index / VOX_RETAINED_CHUNK][index % VOX_RETAINED_CHUNK];
-            if (!sample->object) freed[sample->site] += sample->bytes;
+            if (!sample->object && sample->scoped == scoped) freed[sample->site] += sample->bytes;
         }
     }
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
@@ -112,7 +118,7 @@ static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
 
 // Called with vox_sample_lock held, on the main thread (the only thread that
 // allocates from the collected heap).
-static void vox_sample_track_retained(void *pointer, uint64_t bytes, uint32_t site) {
+static void vox_sample_track_retained(void *pointer, uint64_t bytes, uint32_t site, uint32_t scoped) {
     if (!vox_sample_retained || !GC_base || !GC_general_register_disappearing_link) return;
     void *base = GC_base(pointer);
     if (!base) return;
@@ -130,6 +136,7 @@ static void vox_sample_track_retained(void *pointer, uint64_t bytes, uint32_t si
     sample->object = base;
     sample->bytes = bytes;
     sample->site = site;
+    sample->scoped = scoped;
     if (GC_general_register_disappearing_link(&sample->object, base) != 0) {
         sample->object = NULL;
         return;
@@ -185,6 +192,9 @@ void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
         since = &vox_scoped_since;
         owner = (uintptr_t)scope;
         size = -size;
+        // Retained mode follows only the collected document arena: reset
+        // arenas free their samples without telling the sampler.
+        if (vox_sample_retained && (!GC_base || !GC_base(pointer))) return;
     }
     uint64_t previous = atomic_fetch_add(since, (uint64_t)size);
     uint64_t crossings = (previous + (uint64_t)size) / vox_sample_interval - previous / vox_sample_interval;
@@ -213,10 +223,8 @@ void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
             if (site->hash == hash) {
                 site->bytes += vox_sample_interval * crossings;
                 site->count++;
-                if (!owner) {
-                    vox_sample_track_retained(pointer, vox_sample_interval * crossings,
-                                              (uint32_t)((hash + probe) % VOX_SAMPLE_SLOTS));
-                }
+                vox_sample_track_retained(pointer, vox_sample_interval * crossings,
+                                          (uint32_t)((hash + probe) % VOX_SAMPLE_SLOTS), owner != 0);
                 break;
             }
         }
