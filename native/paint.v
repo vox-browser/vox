@@ -33,6 +33,7 @@ fn end_browser_frame(ctx &gg.Context) {
 		}
 	}
 	ctx.end()
+	$if linux { C.sapp_request_present() }
 	$if vox_gg_svg ? {
 		if portable_svg_gpu_enabled {
 			mut state := unsafe { portable_svg_gpu }

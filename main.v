@@ -658,6 +658,11 @@ fn browser_window_size() gg.Size {
 }
 
 fn (mut app BrowserApp) initialize_native_window() {
+	$if linux {
+		// Loading and navigation can skip a draw while still servicing events.
+		// Preserve the last completed frame on X11 until the next submission.
+		C.sapp_set_present_on_demand(true)
+	}
 	$if windows && sokol_d3d11 ? {
 		configure_windows_browser_renderer(app.ctx)
 	}
