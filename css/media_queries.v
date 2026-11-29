@@ -1633,6 +1633,14 @@ fn evaluate_media_feature(feature_name string, kind MediaFeatureEvalKind, value 
 	}
 }
 
+fn media_feature_scripting_enabled(document ?&dom.Document) bool {
+	if doc := document {
+		return unsafe { &dom.Node(doc) }.is_scripting_enabled()
+	}
+	// Preserve the synthetic environment used by document-less media queries.
+	return true
+}
+
 fn query_media_feature_by_name(feature_name string, document ?&dom.Document) ?MediaFeatureValueLocal {
 	viewport_width := if doc := document { doc.viewport_rect().width } else { 800.0 }
 	viewport_height := if doc := document { doc.viewport_rect().height } else { 600.0 }
@@ -1706,7 +1714,7 @@ fn query_media_feature_by_name(feature_name string, document ?&dom.Document) ?Me
 			media_feature_resolution_value(if doc := document { doc.display_device_pixel_ratio() } else { 1.0 })
 		}
 		'scripting' {
-			media_feature_ident_value('enabled')
+			media_feature_ident_value(if media_feature_scripting_enabled(document) { 'enabled' } else { 'none' })
 		}
 		'update' {
 			media_feature_ident_value('fast')

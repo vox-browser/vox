@@ -241,7 +241,7 @@ fn query_media_feature_by_id(feature_id MediaFeatureID, document ?&dom.Document)
 			})
 		}
 		.scripting {
-			media_feature_ident_value('enabled')
+			media_feature_ident_value(if media_feature_scripting_enabled(document) { 'enabled' } else { 'none' })
 		}
 		.update {
 			media_feature_ident_value('fast')
