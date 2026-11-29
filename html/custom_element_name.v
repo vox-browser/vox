@@ -13,6 +13,10 @@ const invalid_custom_element_names = ['annotation-xml', 'color-profile', 'font-f
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
 pub fn is_valid_custom_element_name(name string) bool {
+	// Ordinary built-in names cannot be custom elements.
+	if !name.contains('-') {
+		return false
+	}
 	if !dom.is_valid_element_local_name(name) {
 		return false
 	}
@@ -20,16 +24,12 @@ pub fn is_valid_custom_element_name(name string) bool {
 	if code_points.len == 0 || code_points[0] < `a` || code_points[0] > `z` {
 		return false
 	}
-	mut contains_hyphen := false
 	for code_point in code_points {
 		if code_point >= `A` && code_point <= `Z` {
 			return false
 		}
-		if code_point == `-` {
-			contains_hyphen = true
-		}
 	}
-	if !contains_hyphen || name in invalid_custom_element_names {
+	if name in invalid_custom_element_names {
 		return false
 	}
 	return true

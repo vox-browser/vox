@@ -1550,6 +1550,10 @@ pub fn is_valid_element_local_name(name string) bool {
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
 pub fn is_valid_custom_element_name(name string) bool {
+	// Reject ordinary built-in names before the full local-name validation.
+	if !name.contains('-') {
+		return false
+	}
 	// A string name is a valid custom element name if all of the following are true:
 	// - name is a valid element local name;
 	if !is_valid_element_local_name(name) {
@@ -1564,18 +1568,11 @@ pub fn is_valid_custom_element_name(name string) bool {
 
 	// - name does not contain any ASCII upper alphas;
 	// - name contains a U+002D (-); and
-	mut contains_hyphen := false
 	for ch in runes {
 		code_point := u32(ch)
 		if is_ascii_upper_alpha_code_point(code_point) {
 			return false
 		}
-		if code_point == `-` {
-			contains_hyphen = true
-		}
-	}
-	if !contains_hyphen {
-		return false
 	}
 
 	// - name is not one of the following:
