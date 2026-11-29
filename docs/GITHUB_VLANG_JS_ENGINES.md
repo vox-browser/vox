@@ -6938,3 +6938,29 @@ Node records are already compact (`Expression` 48 B, `Identifier` 32 B,
 the source copy cannot simply move to the released workspace. A
 substantially smaller load peak needs fewer nodes per function, that is,
 parsing function bodies only when they first run.
+
+#### Releasing syntax while the page loads (`c2c831616`, `de877d5ca`)
+
+With `VOX_LIBJS_SYNTAX_DIAGNOSTICS=1`, each released source now reports how
+many of its functions compiled. Of the 28,493 functions in the fixture's 50
+large sources, 4,536 (16%) compiled during the load; four modules (the
+538 KB `85486` chunk, `59839`, and the lazy global-navigation and
+marketing-header chunks, 21 MB of syntax together) compiled none. Sources
+that appear twice in the release log (`core`, `app-runtime`) are one parse
+released, parsed again for a later call and released again, not two parses.
+
+Syntax used to stay attached until the document was idle and 3 s had passed
+since a source's last compile. `de877d5ca` installs the release hook from the
+first frame and releases while the document loads, 1 s after a source's last
+compile (3 s once idle; `VOX_LIBJS_SYNTAX_RELEASE_AFTER_LOAD=1` restores the
+old policy). Same binary, alternating visits:
+
+| Policy | Load peak (MB) | Sources parsed again |
+| --- | --- | --- |
+| Release after load | 967, 948, 963, 965 | 2-3 |
+| Release 1 s after last use while loading | 944, 974, 904, 915 | 2-3 |
+
+An earlier pairing of the same policy measured 994, 968, 943 against 886,
+888, 946 MB. A 500 ms period lowered the peak further (847-875 MB) but
+parsed 11-22 sources again per load, so 1 s was kept. Settled footprints and
+capture times did not change, and screenshots matched the seed's.
