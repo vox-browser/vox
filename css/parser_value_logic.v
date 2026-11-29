@@ -1776,8 +1776,11 @@ fn (mut parser Parser) parse_css_value_for_property_tokens(property_id PropertyI
 		.stroke_miterlimit {
 			return parser.parse_nonnegative_number_value(mut tokens)
 		}
-		.stroke_width, .stroke_dashoffset {
+		.stroke_width {
 			return parser.parse_nonnegative_number_or_length_percentage_value(mut tokens)
+		}
+		.stroke_dashoffset {
+			return parser.parse_number_or_length_percentage_value(mut tokens)
 		}
 		.table_layout {
 			return parser.parse_table_layout_value(mut tokens)
@@ -11900,6 +11903,15 @@ fn (mut parser Parser) parse_auto_or_nonnegative_length_percentage_value(mut tok
 fn (mut parser Parser) parse_auto_or_length_percentage_value(mut tokens ComponentValueStream) ?StyleValue {
 	mut transaction := tokens.clone()
 	if value := parse_property_keyword_value(mut transaction, ['auto']) {
+		tokens = transaction
+		return value
+	}
+	return parser.parse_length_percentage_value(mut tokens)
+}
+
+fn (mut parser Parser) parse_number_or_length_percentage_value(mut tokens ComponentValueStream) ?StyleValue {
+	mut transaction := tokens.clone()
+	if value := parser.parse_number_value(mut transaction) {
 		tokens = transaction
 		return value
 	}
