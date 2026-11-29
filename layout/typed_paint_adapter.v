@@ -2845,9 +2845,16 @@ fn suppress_background_for_node_id(mut box BlockBox, node_id i64) {
 
 fn inline_relative_offset(node &Node, state &LayoutState) css.CSSPixelPoint {
 	mut result := css.CSSPixelPoint.from_values(0, 0)
+	containing_block := node.containing_block()
 	mut ancestor := node.parent()
 	for ancestor != none {
 		current := ancestor or { break }
+		if container := containing_block {
+			// Its own offset is already part of the containing block's origin.
+			if layout_nodes_same(current, unsafe { &Node(container) }) {
+				break
+			}
+		}
 		if !current.display().is_inline_outside() || !current.display().is_flow_inside() {
 			break
 		}
