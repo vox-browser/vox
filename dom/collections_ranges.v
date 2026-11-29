@@ -1894,34 +1894,11 @@ fn selector_engine_matches(selector CSSSelector, element &Element, scoping_root 
 // https://dom.spec.whatwg.org/#scope-match-a-selectors-string
 fn scope_match_a_selectors_string(node &ParentNode, selector_text string, return_matches ReturnMatches) !NodeList {
 	// To scope-match a selectors string selectors against a node, run these steps:
-	document := node.as_node().document()
-	selector_text_string := selector_text
-	mut selectors := SelectorList{}
-
-	// Check the document's parsed selector cache first.
-	if selector_text_string in document.selector_query_cache {
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
-	} else {
-		// 1. Let s be the result of parse a selector selectors.
-		mut maybe_selectors := parse_selector(document, selector_text)
-
-		// "Note: Support for namespaces within selectors is not planned and will not be added."
-		if parsed_selectors := maybe_selectors {
-			if contains_named_namespace(parsed_selectors) {
-				maybe_selectors = none
-			}
-		}
-
-		mut mutable_document := unsafe { &Document(document) }
-		mutable_document.cache_query_selector_result(selector_text_string, maybe_selectors)
-
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = mutable_document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
+	mut document := unsafe { &Document(node.as_node().document()) }
+	// 1. Parse the selector, reusing the document's most recent query or map.
+	// 2. If s is failure, then throw a "SyntaxError" DOMException.
+	selectors := document.selector_query_for(selector_text) or {
+		return error('SyntaxError: Failed to parse selector')
 	}
 
 	// 3. Return the result of match a selector against a tree with s and node's root using scoping root node.
