@@ -6098,7 +6098,8 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	// event handlers, matching the Trusted Types event-handler sink boundary.
 	defer {
 		namespace := e.namespace_uri() or { '' }
-		if namespace_ == none && (((e.is_html_element() || namespace in [namespace_svg_uri,
+		if local_name.starts_with('on') && namespace_ == none
+			&& (((e.is_html_element() || namespace in [namespace_svg_uri,
 			'http://www.w3.org/1998/Math/MathML']) && is_global_event_handler_content_attribute(local_name))
 			|| (e.is_html_element() && e.local_name() in ['body', 'frameset']
 				&& is_window_event_handler_content_attribute(local_name))) {
