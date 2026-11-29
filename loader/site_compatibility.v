@@ -177,14 +177,17 @@ mut:
 	rules_ []SiteCompatibilityRule
 }
 
-// WebCompat/twitch.tv.json: Twitch's desktop routing rejects the Ladybird
-// product token. Restrict this override to its HTTPS origin and subdomains.
+// Built-in WebCompat rules retain their upstream HTTPS URLPattern scopes and
+// remove only the Ladybird product token from the configured User-Agent.
 pub fn default_site_compatibility_data() SiteCompatibilityData {
 	mut data := SiteCompatibilityData{}
 	data.add_rule(SiteCompatibilityRule.create([
 		'https://twitch.tv/*',
 		'https://*.twitch.tv/*',
 	], [.hide_ladybird], []) or { panic('Invalid built-in Twitch compatibility rule: ${err}') })
+	data.add_rule(SiteCompatibilityRule.create([
+		'https://www.nytimes.com/*',
+	], [.hide_ladybird], []) or { panic('Invalid built-in New York Times compatibility rule: ${err}') })
 	return data
 }
 
