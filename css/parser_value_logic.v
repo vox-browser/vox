@@ -2325,8 +2325,7 @@ fn (mut parser Parser) parse_value(type_ ValueType, mut tokens ComponentValueStr
 }
 
 pub fn (mut parser Parser) parse_as_type(type_ ValueType) ?StyleValue {
-	mut tokens := ComponentValueStream.new(parser.component_values)
-	return parser.parse_value(type_, mut tokens)
+	return parser.parse_entirely_as_type(type_)
 }
 
 pub fn (mut parser Parser) parse_entirely_as_type(type_ ValueType) ?StyleValue {
