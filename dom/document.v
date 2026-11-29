@@ -1508,6 +1508,7 @@ pub:
 	assign_accumulated_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	refresh_compositor_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	selection_callback                          ViewportPaintableSelectionCallback = unsafe { nil }
+	reset_selection_states_callback             ViewportPaintableVoidCallback = unsafe { nil }
 	recompute_selection_states_callback         ViewportPaintableRangeCallback = unsafe { nil }
 	text_range_rects_callback                   ViewportPaintableTextRangeRectsCallback = unsafe { nil }
 	transform_client_rects_callback             ViewportPaintableTransformClientRectsCallback = unsafe { nil }
@@ -4323,6 +4324,12 @@ pub fn (mut vp ViewportPaintable) set_paintable_boxes_with_auto_content_visibili
 
 pub fn (vp &ViewportPaintable) paintable_boxes_with_auto_content_visibility() []&PaintableBox {
 	return vp.paintable_boxes_with_auto_content_visibility_.clone()
+}
+
+pub fn (vp &ViewportPaintable) reset_selection_states() {
+	if vp.target != unsafe { nil } && vp.reset_selection_states_callback != unsafe { nil } {
+		vp.reset_selection_states_callback(vp.target)
+	}
 }
 
 pub fn (vp &ViewportPaintable) recompute_selection_states(range &Range) {
