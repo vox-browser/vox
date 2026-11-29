@@ -6964,3 +6964,12 @@ An earlier pairing of the same policy measured 994, 968, 943 against 886,
 888, 946 MB. A 500 ms period lowered the peak further (847-875 MB) but
 parsed 11-22 sources again per load, so 1 s was kept. Settled footprints and
 capture times did not change, and screenshots matched the seed's.
+
+The production bundle of `de877d5ca` (executable SHA-256
+`a3e01ef8cb52782f58f8e9c5a36329b684c4873e0a89c80c2d602cbc3da2c5df`) ran eight default visits after a seed:
+near-capture footprints 477.2, 473.4, 474.8, 470.4, 471.7, 480.1, 479.7 and
+509.9 MB (median 476.0 MB), load peaks 926, 965, 922, 854, 863, 940, 938
+and 941 MB (median 931 MB). Two visits failed only known flakes (a
+repeated replayed request; 127 of 128 native cache hits). Visits 3-8 differ
+from the seed by the same 600 pixels of relative-time text as the cohort
+crossed a minute boundary.
