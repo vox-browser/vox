@@ -7096,24 +7096,48 @@ pub fn (d &Document) normal_link_color() ?Color {
 	return d.normal_link_color_
 }
 
-pub fn (mut d Document) set_normal_link_color(color Color) {
+pub fn (mut d Document) set_normal_link_color(color ?Color) {
+	if d.normal_link_color_ == color {
+		return
+	}
 	d.normal_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) active_link_color() ?Color {
 	return d.active_link_color_
 }
 
-pub fn (mut d Document) set_active_link_color(color Color) {
+pub fn (mut d Document) set_active_link_color(color ?Color) {
+	if d.active_link_color_ == color {
+		return
+	}
 	d.active_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) visited_link_color() ?Color {
 	return d.visited_link_color_
 }
 
-pub fn (mut d Document) set_visited_link_color(color Color) {
+pub fn (mut d Document) set_visited_link_color(color ?Color) {
+	if d.visited_link_color_ == color {
+		return
+	}
 	d.visited_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
+}
+
+fn (mut d Document) invalidate_style_after_legacy_link_color_change() {
+	d.as_node().visit_shadow_including_inclusive_descendants(fn (node &Node) TraversalDecision {
+		if element := node.as_element() {
+			if element.matches_link_pseudo_class() || element.matches_visited_pseudo_class() {
+				mut mutable_element := unsafe { &Element(element) }
+				mutable_element.set_needs_style_update(true)
+			}
+		}
+		return .@continue
+	})
 }
 
 pub fn (d &Document) fg_color() string {
