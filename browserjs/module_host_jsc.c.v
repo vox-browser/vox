@@ -146,6 +146,9 @@ pub fn (mut host ModuleHost) close() {
 	host.in_flight = {}
 	host.executions = []
 	host.sources = {}
+	// Background parses that no module consumed.
+	for _, parsed in host.libjs_preparsed { parsed.release_syntax() }
+	host.libjs_preparsed = map[string]&libjs.ParsedSource{}
 }
 
 fn (mut host ModuleHost) resolve(specifier string, base string, parent string) !string {

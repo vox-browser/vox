@@ -190,16 +190,22 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 	// runtime does not own it, because a worker may still hold it at close.
 	done := fn [owner, op, key, fetched, callback] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
-		if host.closed { return }
+		if host.closed {
+			parsed.release_syntax()
+			return
+		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, fetched, callback] () {
 			mut host := unsafe { &ModuleHost(owner) }
-			if host.closed { return }
+			if host.closed {
+				parsed.release_syntax()
+				return
+			}
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut operation := unsafe { &BrowserModuleOperation(op) }
-			host.libjs_preparsed[key] = parsed
+			host.keep_libjs_preparsed(key, parsed)
 			host.complete_module_fetch(operation, fetched, callback)
 		})
 	}
@@ -300,4 +306,13 @@ fn (mut host ModuleHost) evaluate_libjs_execution(mut execution BrowserModuleExe
 	result := module_record.evaluate_with_limits(mut vm, host.runtime.libjs_execution_limits()) or { host.finish_script(mut execution,libjs_exception_message(err));return }
 	message := if result.promise.state==.rejected { libjs_exception_message(libjs.throw_completion(result.promise.result)) } else { '' }
 	host.finish_script(mut execution,message)
+}
+
+// A replaced or never-consumed background parse is registered with no VM, so
+// idle cleanup cannot release its syntax; release it when it is dropped.
+fn (mut host ModuleHost) keep_libjs_preparsed(key string, parsed &libjs.ParsedSource) {
+	if previous := host.libjs_preparsed[key] {
+		if voidptr(previous) != voidptr(parsed) { previous.release_syntax() }
+	}
+	host.libjs_preparsed[key] = parsed
 }

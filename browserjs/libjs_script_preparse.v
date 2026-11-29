@@ -28,13 +28,20 @@ pub fn (runtime &Runtime) preparse_libjs_document_module(url string, body string
 	done := fn [owner, key] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
 		host.libjs_preparsing.delete(key)
-		if host.closed { return }
+		// An unused parse is registered with no VM; release its syntax here.
+		if host.closed {
+			parsed.release_syntax()
+			return
+		}
 		runtime := unsafe { &Runtime(host.runtime) }
 		// The module already ran and was parsed on this thread.
-		if key in runtime.libjs_modules_ { return }
+		if key in runtime.libjs_modules_ {
+			parsed.release_syntax()
+			return
+		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		host.libjs_preparsed[key] = parsed
+		host.keep_libjs_preparsed(key, parsed)
 	}
 	if !submit_libjs_module_parse(source, libjs_module_parse_options, done) {
 		platform.release_closure(voidptr(done))

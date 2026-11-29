@@ -93,6 +93,7 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &Runtime(runtime) }
 	usable := libjs_preparsed_matches(preparsed, source)
+	if !usable && preparsed != unsafe { nil } { preparsed.release_syntax() }
 	if !runtime.caches_libjs_frontend_source(source) {
 		owner.libjs_frontend_cache_misses_++
 		if usable { return preparsed }
@@ -109,6 +110,9 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 			cache.entries[key] = entry
 			cache.lock.unlock()
 			owner.libjs_frontend_cache_hits_++
+			// A background parse of the same text is not used; no VM will
+			// register it, so idle cleanup would never release its syntax.
+			if usable && voidptr(preparsed) != voidptr(entry.parsed) { preparsed.release_syntax() }
 			return entry.parsed
 		}
 	}
@@ -122,7 +126,11 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 	defer { cache.lock.unlock() }
 	if entry := cache.entries[key] {
 		// Another caller can insert while we parse, including a colliding source.
-		return if entry.parsed.source_text == source { entry.parsed } else { parsed }
+		if entry.parsed.source_text == source {
+			if voidptr(parsed) != voidptr(entry.parsed) { parsed.release_syntax() }
+			return entry.parsed
+		}
+		return parsed
 	}
 	for cache.entries.len >= libjs_frontend_cache_entry_limit
 		|| cache.source_bytes + source.len > libjs_frontend_cache_source_limit {
