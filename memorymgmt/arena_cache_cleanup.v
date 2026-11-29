@@ -64,6 +64,7 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			} else {
 				css.release_unused_stylesheet_syntax()
 			}
+			css.release_document_rule_selector_memo(mut app.document)
 			if app.uses_static_native_memory_policy() {
 				platform.release_unused_text_shaping()
 			}
