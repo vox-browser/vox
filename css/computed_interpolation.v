@@ -4715,6 +4715,9 @@ pub fn (c &ComputedProperties) touch_action() TouchActionData {
 					.pan_down {
 						touch_action_data.allow_down = true
 					}
+					.pinch_zoom {
+						touch_action_data.allow_pinch_zoom = true
+					}
 					else {}
 				}
 			}
@@ -13075,6 +13078,18 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 	}
 
 	return match property_id {
+		.touch_action {
+			// Only the computed value collapses the complete pan/pinch set.
+			if typed_absolutized_value is StyleValueList
+				&& typed_absolutized_value.size() == 3
+				&& typed_absolutized_value.value_at(0, false).to_keyword() == .pan_x
+				&& typed_absolutized_value.value_at(1, false).to_keyword() == .pan_y
+				&& typed_absolutized_value.value_at(2, false).to_keyword() == .pinch_zoom {
+				dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.manipulation)))
+			} else {
+				absolutized_value
+			}
+		}
 		.shape_outside { dom_style_value_from_value_logic(shape_outside_without_default_box(typed_absolutized_value)) }
 		.text_emphasis_style { compute_text_emphasis_style(absolutized_value, property_source.get(.writing_mode)) }
 		.animation_range_start, .animation_range_end { compute_animation_range_endpoint(absolutized_value, property_id == .animation_range_start) }

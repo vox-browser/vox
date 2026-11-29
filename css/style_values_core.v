@@ -2172,6 +2172,7 @@ pub enum Keyword {
 	mixed
 	sideways
 	no_limit
+	pinch_zoom
 	over
 	filled
 	open
@@ -3119,11 +3120,13 @@ pub fn string_from_keyword(keyword Keyword) string {
 		.sesame { 'sesame' }
 		.over { 'over' }
 		.no_limit { 'no-limit' }
+		.pinch_zoom { 'pinch-zoom' }
 	}
 }
 
 pub fn keyword_from_string(input string) ?Keyword {
 	name := to_ascii_lowercase(input)
+	if name == 'pinch-zoom' { return .pinch_zoom }
 	if name == 'mixed' { return .mixed }
 	if name == 'sideways' { return .sideways }
 	if name == 'cap' { return .cap }

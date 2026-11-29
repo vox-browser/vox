@@ -10939,7 +10939,7 @@ fn parse_touch_action_single_keyword_for_value_logic(mut tokens ComponentValueSt
 		return none
 	}
 	ident := to_ascii_lowercase(component_value.token().ident())
-	if ident !in ['pan-x', 'pan-left', 'pan-right', 'pan-y', 'pan-up', 'pan-down'] {
+	if ident !in ['pan-x', 'pan-left', 'pan-right', 'pan-y', 'pan-up', 'pan-down', 'pinch-zoom'] {
 		return none
 	}
 	keyword := keyword_from_string(ident) or { return none }
@@ -10949,60 +10949,48 @@ fn parse_touch_action_single_keyword_for_value_logic(mut tokens ComponentValueSt
 
 fn (mut parser Parser) parse_touch_action_value(mut tokens ComponentValueStream) ?StyleValue {
 	_ = parser
-	// https://www.w3.org/TR/pointerevents/#the-touch-action-css-property
-	// auto | none | [ [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] ] | manipulation
+	// https://compat.spec.whatwg.org/#touch-action
+	// auto | none | [ [ pan-x | pan-left | pan-right ] || [ pan-y | pan-up | pan-down ] || pinch-zoom ] | manipulation
 	if value := parse_property_keyword_value(mut tokens, ['auto', 'none', 'manipulation']) {
 		return value
 	}
 
 	mut transaction := tokens.clone()
-	mut parsed_values := []StyleValue{}
-	mut has_horizontal := false
-	mut has_vertical := false
-	mut swap_order := false
-
+	mut horizontal := ?Keyword(none)
+	mut vertical := ?Keyword(none)
+	mut pinch_zoom := false
 	for {
 		keyword := parse_touch_action_single_keyword_for_value_logic(mut transaction) or { break }
 		match keyword {
 			.pan_x, .pan_left, .pan_right {
-				if has_horizontal {
-					return none
-				}
-				if has_vertical {
-					swap_order = true
-				}
-				has_horizontal = true
+				if horizontal != none { return none }
+				horizontal = keyword
 			}
 			.pan_y, .pan_up, .pan_down {
-				if has_vertical {
-					return none
-				}
-				has_vertical = true
+				if vertical != none { return none }
+				vertical = keyword
 			}
-			else {
-				return none
+			.pinch_zoom {
+				if pinch_zoom { return none }
+				pinch_zoom = true
 			}
+			else { return none }
 		}
-
-		parsed_values << StyleValue(KeywordStyleValue.create(keyword))
 		transaction.consume_whitespace()
-		if !transaction.has_more_tokens() {
-			break
-		}
+		if !transaction.has_more_tokens() { break }
 	}
-
 	transaction.consume_whitespace()
-	if transaction.has_more_tokens() || parsed_values.len == 0 {
+	if transaction.has_more_tokens() || (horizontal == none && vertical == none && !pinch_zoom) {
 		return none
 	}
-	if swap_order && parsed_values.len == 2 {
-		first := parsed_values[0]
-		parsed_values[0] = parsed_values[1]
-		parsed_values[1] = first
-	}
 
+	// Specified values retain their list, in canonical x/y/pinch order.
+	mut values := []StyleValue{}
+	if keyword := horizontal { values << StyleValue(KeywordStyleValue.create(keyword)) }
+	if keyword := vertical { values << StyleValue(KeywordStyleValue.create(keyword)) }
+	if pinch_zoom { values << StyleValue(KeywordStyleValue.create(.pinch_zoom)) }
 	tokens = transaction
-	return StyleValue(StyleValueList.create(parsed_values, .space, .yes))
+	return StyleValue(StyleValueList.create(values, .space, .yes))
 }
 
 // https://drafts.csswg.org/css-borders-4/#typedef-corner-shape-value
