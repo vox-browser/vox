@@ -273,6 +273,8 @@ mut:
 	module_dfs_index int
 	module_dfs_ancestor int
 	module_namespace_ ?&Object
+	// Import and export statements (module_summary.v).
+	summary_ ?&ModuleSummary
 }
 
 // 16.2.1.7.1 ParseModule ( sourceText, realm, hostDefined ), https://tc39.es/ecma262/#sec-parsemodule

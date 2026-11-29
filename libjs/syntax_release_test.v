@@ -226,6 +226,35 @@ export const summary = [later("x"), now(), thing.size(), ns.bump(), Object.keys(
 	assert late.export_value(mut vm, utf16_string('summary'))!.as_string().str() == 'x:2|2|20|3|bump,count,default,later'
 }
 
+// Linking reads import and export entries from the module summary, so
+// resolving exports of released modules does not parse them again.
+fn test_linking_against_released_modules_keeps_them_released() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut fixture := &ReleaseGraphFixture{vm: vm}
+	owner := fixture
+	vm.host_load_imported_module = fn [owner] (referrer ImportedModuleReferrer, request ModuleRequest, _ voidptr, payload ImportedModulePayload) {
+		key := '/' + request.module_specifier.str().all_after_last('/')
+		result := if target := owner.modules[key] { ModuleLoadResult.from_module(Module(target)) } else {
+			ModuleLoadResult.from_error(owner.vm.throw_error(.syntax_error, 'Missing fixture module ${key}'))
+		}
+		finish_loading_imported_module(referrer, request, payload, result)
+	}
+	fixture.add('/a.js', 'export let count = 4; export function unused() { return count; }')!
+	fixture.add('/main.js', 'export { count as total } from "./a.js"; export * from "./a.js"; export const ready = true;')!
+	fixture.evaluate('/main.js')!
+	a := fixture.modules['/a.js'] or { panic('missing a') }
+	main := fixture.modules['/main.js'] or { panic('missing main') }
+	a.parsed.release_syntax()
+	main.parsed.release_syntax()
+	if keep_parse_syntax { return }
+	fixture.add('/late.js', 'import { total, count, ready } from "./main.js"; import * as ns from "./main.js";
+export const summary = [total, count, ready, Object.keys(ns).join(",")].join("|");')!
+	late := fixture.evaluate('/late.js')!
+	assert late.export_value(mut vm, utf16_string('summary'))!.as_string().str() == '4|4|true|count,ready,total,unused'
+	assert a.parsed.syntax_is_released() && main.parsed.syntax_is_released()
+}
+
 fn parse_releasable_on_worker(source string) &ParsedSource {
 	// Parse workers keep their base allocations for the process lifetime.
 	platform.retain_thread_allocations()

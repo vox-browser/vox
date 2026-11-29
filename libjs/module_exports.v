@@ -26,12 +26,10 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
 	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
-	module_record.parsed.ensure_syntax() or { return none }
-	program := module_record.parsed.program.kind.program_data() or { return none }
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data() or { continue }
-		for entry in export.entries {
+	summary := module_record.module_summary() or { return none }
+	for export in summary.statements {
+		if export.is_import { continue }
+		for entry in export.exports {
 			if (entry.export_name or { continue })!=name { continue }
 			if request := export.module_request {
 				target := module_record.find_imported_source_module(request) or { return none }
@@ -39,12 +37,11 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 				return target.resolve_module_export(entry.local_or_import_name or { return none },seen)
 			}
 			local := entry.local_or_import_name or { return none }
-			for imported in program.scope.children {
-				if imported.kind.tag!=.import_stmt { continue }
-				data := imported.kind.import_data() or { continue }
-				for binding in data.entries {
+			for data in summary.statements {
+				if !data.is_import { continue }
+				for binding in data.imports {
 					if binding.local_name!=local { continue }
-					target := module_record.find_imported_source_module(data.module_request) or { return none }
+					target := module_record.find_imported_source_module(data.module_request or { continue }) or { return none }
 					if original := binding.import_name { return target.resolve_module_export(original,seen) }
 					return ResolvedModuleExport{target:target,namespace:true}
 				}
@@ -54,10 +51,9 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	}
 	if name==utf16_string('default') { return none }
 	mut star := ?ResolvedModuleExport(none)
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data() or { continue }
-		if !export.entries.any(it.kind==.module_request_all_but_default) { continue }
+	for export in summary.statements {
+		if export.is_import { continue }
+		if !export.exports.any(it.kind==.module_request_all_but_default) { continue }
 		target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 		resolution := target.resolve_module_export(name,seen) or { continue }
 		if resolution.ambiguous { return resolution }
@@ -75,14 +71,12 @@ fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Ut
 	if visited.contains(voidptr(module_record)) { return [] }
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
-	module_record.parsed.ensure_syntax() or { return names }
-	program := module_record.parsed.program.kind.program_data() or { return names }
-	for statement in program.scope.children {
-		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data() or { continue }
-		for entry in export.entries {
-			// Namespace keys and bindings outlive release_syntax(); own the names.
-			if name := entry.export_name { if !names.contains(name) { names << name.clone() } }
+	summary := module_record.module_summary() or { return names }
+	for export in summary.statements {
+		if export.is_import { continue }
+		for entry in export.exports {
+			// The summary owns these names; namespace keys share them.
+			if name := entry.export_name { if !names.contains(name) { names << name } }
 			if entry.kind!=.module_request_all_but_default { continue }
 			target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 			for name in target.module_export_names(seen) { if name!=utf16_string('default') && !names.contains(name) { names << name } }

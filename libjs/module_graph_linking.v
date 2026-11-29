@@ -25,17 +25,15 @@ fn (mut module_record SourceTextModule) inner_module_link(mut vm VM,mut state Mo
 			module_record.module_dfs_ancestor=target.module_dfs_ancestor
 		}
 	}
-	module_record.parsed.ensure_syntax()!
-	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
+	summary := module_record.module_summary() or { return error('Missing module program') }
 	for name in module_record.module_export_names([]) {
 		resolution := module_record.resolve_module_export(name,[]) or { return vm.throw_error(.syntax_error,'Unresolvable module export ${name.str()}') }
 		// Ambiguous star exports are omitted from namespaces, and only fail if
 		// explicitly imported or re-exported under a name.
 		if resolution.ambiguous {
-			for statement in program.scope.children {
-				if statement.kind.tag!=.export_stmt { continue }
-				data := statement.kind.export_data() or { continue }
-				if data.entries.any((it.export_name or { utf16_string('') })==name) {
+			for data in summary.statements {
+				if data.is_import { continue }
+				if data.exports.any((it.export_name or { utf16_string('') })==name) {
 					return vm.throw_error(.syntax_error,'Ambiguous named module export ${name.str()}')
 				}
 			}

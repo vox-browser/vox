@@ -36,15 +36,13 @@ struct ImportEntryNames {
 }
 
 fn (mut module_record SourceTextModule) initialize_module_imports(mut vm VM,mut environment ModuleEnvironment) ! {
-	module_record.parsed.ensure_syntax()!
-	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
-	for statement in program.scope.children {
-		if statement.kind.tag!=.import_stmt { continue }
-		data := statement.kind.import_data() or { return error('Missing import declaration') }
-		mut target := module_record.imported_source_module(mut vm,data.module_request)!
-		for import_entry in data.entries {
-			// Environment bindings outlive release_syntax(); own their names.
-			entry := ImportEntryNames{local_name: import_entry.local_name.clone(), import_name: if name := import_entry.import_name { ?Utf16String(name.clone()) } else { none }}
+	summary := module_record.module_summary() or { return error('Missing module program') }
+	for data in summary.statements {
+		if !data.is_import { continue }
+		mut target := module_record.imported_source_module(mut vm,data.module_request or { return error('Missing import declaration') })!
+		for import_entry in data.imports {
+			// The summary owns these names, independently of the syntax.
+			entry := ImportEntryNames{local_name: import_entry.local_name, import_name: import_entry.import_name}
 			if name := entry.import_name {
 				resolution := target.resolve_module_export(name,[]) or { return vm.throw_error(.syntax_error,'Module has no export named ${name.str()}') }
 				if resolution.ambiguous { return vm.throw_error(.syntax_error,'Ambiguous module export ${name.str()}') }
