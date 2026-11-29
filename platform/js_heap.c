@@ -308,6 +308,8 @@ uint64_t vox_js_heap_weak_cell_epoch(void) {
     return vox_js_heap_state == 1 ? (uint64_t)GC_get_gc_no() : 0;
 }
 
+static void vox_js_heap_dump_labels(FILE *out);
+
 static uint64_t vox_js_heap_resident_bytes(char *start, char *end) {
     long page = sysconf(_SC_PAGESIZE);
     uintptr_t lo = ((uintptr_t)start + (uintptr_t)page - 1) & ~((uintptr_t)page - 1);
@@ -342,6 +344,69 @@ int vox_js_heap_dump_blocks(const char *path) {
                 (unsigned long long)vox_js_heap_resident_bytes(current, block->stop));
     }
     pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+    vox_js_heap_dump_labels(out);
     fclose(out);
     return 1;
+}
+
+/* Diagnostic scope labels (VOX_CAPTURE_ARENA_BLOCKS_PATH): any thread may label
+ * a scope it begins; the runtime forgets a scope when it frees it. */
+#define VOX_SCOPE_LABEL_SLOTS 16384
+typedef struct {
+    void *scope;
+    char label[56];
+} VoxScopeLabel;
+static VoxScopeLabel *vox_scope_labels;
+static pthread_mutex_t vox_scope_labels_lock = PTHREAD_MUTEX_INITIALIZER;
+static int vox_scope_labels_state; /* 0 unknown, 1 on, 2 off */
+
+static int vox_scope_labels_enabled(void) {
+    if (vox_scope_labels_state == 0) {
+        const char *path = getenv("VOX_CAPTURE_ARENA_BLOCKS_PATH");
+        vox_scope_labels_state = path && *path ? 1 : 2;
+    }
+    return vox_scope_labels_state == 1;
+}
+
+static VoxScopeLabel *vox_scope_label_slot(void *scope, int insert) {
+    size_t mask = VOX_SCOPE_LABEL_SLOTS - 1;
+    size_t index = vox_js_heap_hash(scope, mask);
+    for (size_t probe = 0; probe < VOX_SCOPE_LABEL_SLOTS; probe++) {
+        VoxScopeLabel *slot = &vox_scope_labels[(index + probe) & mask];
+        if (slot->scope == scope) return slot;
+        if (!slot->scope) return insert ? slot : NULL;
+    }
+    return NULL;
+}
+
+void vox_js_heap_label_scope(void *scope, const char *label, int length) {
+    if (!scope || !vox_scope_labels_enabled()) return;
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    if (!vox_scope_labels) vox_scope_labels = calloc(VOX_SCOPE_LABEL_SLOTS, sizeof(VoxScopeLabel));
+    VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 1) : NULL;
+    if (slot) {
+        slot->scope = scope;
+        int copied = length < (int)sizeof(slot->label) - 1 ? length : (int)sizeof(slot->label) - 1;
+        memcpy(slot->label, label, (size_t)copied);
+        slot->label[copied] = 0;
+    }
+    pthread_mutex_unlock(&vox_scope_labels_lock);
+}
+
+/* Freed scopes keep their slot with an empty label (no tombstone handling). */
+void vox_js_heap_forget_scope(void *scope) {
+    if (!scope || vox_scope_labels_state != 1) return;
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 0) : NULL;
+    if (slot) slot->label[0] = 0;
+    pthread_mutex_unlock(&vox_scope_labels_lock);
+}
+
+static void vox_js_heap_dump_labels(FILE *out) {
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    for (size_t index = 0; vox_scope_labels && index < VOX_SCOPE_LABEL_SLOTS; index++) {
+        VoxScopeLabel *slot = &vox_scope_labels[index];
+        if (slot->scope && slot->label[0]) fprintf(out, "label %p %s\n", slot->scope, slot->label);
+    }
+    pthread_mutex_unlock(&vox_scope_labels_lock);
 }

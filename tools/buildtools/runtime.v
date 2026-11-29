@@ -173,7 +173,13 @@ fn add_js_heap_routing(prealloc string) !string {
 	thread_registered := replace_once(result[thread_start..thread_end], '\t\tg_memory_block = mb\n',
 		'\t\tg_memory_block = mb\n\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_register_thread()\n\t\t}\n')!
 	result = result[..thread_start] + thread_registered + result[thread_end..]
-	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
+	finish_start, finish_end := function_span(result, 'fn prealloc_scope_finish_if_ready(scope &VPreallocScope) {') or {
+		return error('Unsupported V allocator: freed scopes cannot be reported')
+	}
+	forgotten := replace_once(result[finish_start..finish_end], '\t\tC.free(scope.ranges)\n',
+		'\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_forget_scope(scope)\n\t\t}\n\t\tC.free(scope.ranges)\n')!
+	result = result[..finish_start] + forgotten + result[finish_end..]
+	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_forget_scope(scope voidptr)\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
 }
 
 // V declares no C prototype for the hook; the sampler defines it.

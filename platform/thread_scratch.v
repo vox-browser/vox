@@ -45,6 +45,7 @@ pub fn begin_thread_scratch(label string) ThreadScratchScope {
 		if lease.poison != 0 { C.vox_install_poison_fault_handler() }
 		remember_current_arena_tail()
 		lease.scope = unsafe { prealloc_scope_begin() }
+		note_arena_scope_label(lease.scope, label)
 		lease.entered = 1
 		return ThreadScratchScope{lease:lease, generation:lease.generation}
 	}
