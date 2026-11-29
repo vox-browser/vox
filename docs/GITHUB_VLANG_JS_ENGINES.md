@@ -6661,3 +6661,54 @@ home page with a 1 MB stress interval and 15 script-free site archives
 captured pixel-identical documents with the heap on and off.
 `0b6af26b2` makes the heap the production default. The candidate median
 is 229 MB above 500 MB.
+
+### Arena census, syntax re-release and the collected document arena
+
+A capture-time dump (`VOX_CAPTURE_ARENA_BLOCKS_PATH`, `8fb28ca69`,
+`28b47b498`, `bf90f1a17`) lists every arena block with its scope, label
+and resident bytes before and after the bump pointer. Joined with a
+`vmmap -interleaved` listing, it attributed 526.5 MB of the 726.6 MB dirty
+footprint to arena blocks and 159.5 MB of untagged memory to the collected
+heap and libgc. Scope labels first came from a main-thread map, and
+reused scope addresses carried stale labels ("Fetch cache body", "LibJS
+parser scope analysis"); the locked C table that also labels thread
+scratch scopes and forgets freed scopes showed:
+
+| Scope | Resident (MB) |
+| --- | ---: |
+| Document arena | 283.8 |
+| Thread base arenas (used / past cursor) | 95.5 / 16.8 |
+| LibJS syntax | 70.1 |
+| Paint tree projections | 9.9 |
+| Retained block snapshots | 9.4 |
+| Reset scratch arenas past their cursors | about 23 |
+
+- `818530871`: two sources first compiled from after the last idle release
+  (113 KB and 441 KB) were parsed again and never released; the VM now
+  asks the embedder to schedule another release
+  (`host_wants_syntax_release`).
+- `9ef33399f`: reset arenas that keep warm pages are listed and trimmed
+  past their cursors at the idle cleanup, together with the main thread's
+  base block.
+- `b0eccf7d4`: the document arena's allocations come from the collected
+  heap, so outgrown layout, style and display-list structures are
+  collected. On a private build, visits with collections forced every
+  4 MB inside layout (up to 394 per load) captured pixel-identical documents
+  on fifteen site archives and the archived ChatGPT home page.
+
+The shared production bundle of `b0eccf7d4` (executable SHA-256
+`8ef4a3d5147589d6cecabd6f3a1c41517d1f386cf704c298c8e87822e49c8660`)
+ran alternating visits after a fresh seed. Controls set
+`VOX_JS_HEAP_DOCUMENT=0`. A newer build of the same commit replaced the
+bundle after four visits, so the last pair was rejected.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | Native hits |
+| --- | ---: | ---: | ---: |
+| Control 1 | 715,836,032 | 1,181,896,064 | 127/128 |
+| Candidate 1 | 633,588,304 | 1,130,007,888 | 128/128 |
+| Candidate 2 | 647,826,072 | 1,110,543,480 | 127/128 |
+| Control 2 | 703,023,792 | 1,182,502,344 | 128/128 |
+
+Three default visits of `9ef33399f` (before the document arena change)
+measured 709.6, 699.4 and 685.0 MB. With the document arena collected the
+page measures about 640 MB, 140 MB above 500 MB.

@@ -65,6 +65,15 @@ Code that keeps a pointer to a JavaScript-time allocation must keep it in
 arena memory, a registered thread's stack or a global; memory from
 `C.malloc`, native libraries or unregistered threads is not scanned.
 
+One document arena at a time is collected too (`VOX_JS_HEAP_DOCUMENT=0`
+turns this off): `Document.enable_native_storage()` registers its arena,
+and the runtime serves allocations into that scope from the collected heap.
+Those bytes do not advance the collection triggers. `Arena.contains()`
+accepts any collected pointer for the registered arena, which is
+unambiguous only because a second document arena stays uncollected; code
+that must find one document's data by address cannot rely on it (live
+ranges of a retiring storage are matched through their document).
+
 ## Ownership classes
 
 | Class | Storage | Lifetime |
