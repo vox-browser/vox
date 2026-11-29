@@ -4585,6 +4585,9 @@ fn replace_an_attr_function(element ?dom.AbstractElement, mut guarded_contexts G
 		dependency_type: .attribute
 		first: attribute_name
 	})
+	if contains_guaranteed_invalid_value(substituted_values) {
+		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)
+	}
 	parsed_value := parse_with_a_syntax(substituted_values, syntax_node)
 	if parsed_value.type_() == .guaranteed_invalid {
 		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)
