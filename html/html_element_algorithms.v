@@ -1219,7 +1219,13 @@ pub fn html_element_computed_heading_offset(element &dom.HTMLElement) u32 {
 				}
 			}
 		}
-		inclusive_ancestor = ancestor.flat_tree_parent()
+		if parent := ancestor.parent() {
+			if shadow_root := parent.as_shadow_root() {
+				inclusive_ancestor = if host := shadow_root.host() { host.as_node() } else { none }
+				continue
+			}
+		}
+		inclusive_ancestor = if parent_element := ancestor.parent_element() { parent_element.as_node() } else { none }
 	}
 	return offset
 }
