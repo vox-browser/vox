@@ -10,6 +10,9 @@
 #define ALL_INTERIOR_POINTERS 1
 #define GC_BUILTIN_ATOMIC 1
 #define HBLKSIZE 16384
+/* Parallel marking otherwise keeps a mark byte per 16-byte granule in each
+ * block header, 1/16 of the heap; bits set atomically need 1/128. */
+#define USE_MARK_BITS 1
 #define GC_NO_THREAD_REDIRECTS 1
 /* The roots include all arena memory, whose stale words would black-list
  * most freed blocks; with every object scanned, allocation then fails
