@@ -437,11 +437,12 @@ pub fn (scrollbar &Scrollbar) contains(position Point, geometry ScrollbarGeometr
 
 pub fn (mut scrollbar Scrollbar) handle_pointer_event(event_type string, button int,
 	visual_viewport_position Point, input ScrollbarInteractionInput) MouseAction {
-	if event_type == 'pointermove' {
+	if event_type == 'pointermove' || event_type == 'pointerup' {
 		if scrollbar.thumb_grab_position == none {
 			return .none
 		}
-	} else if button != 0 {
+	}
+	if event_type != 'pointermove' && button != 0 {
 		return .none
 	}
 
