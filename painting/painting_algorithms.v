@@ -903,6 +903,9 @@ fn paint_border(mut commands []DisplayListCommand, mut segments []ClipPathSegmen
 		return
 	}
 	if border.line_style in [.dotted, .dashed] {
+		// Patterned edges bypass the shared fill path. Emit preceding edges
+		// before returning so the last patterned side cannot discard them.
+		flush_border_path(mut commands, mut segments, border_rect, color)
 		append_border_line_command(mut commands, edge, rect, border, color)
 		return
 	}
@@ -934,6 +937,9 @@ fn paint_border(mut commands []DisplayListCommand, mut segments []ClipPathSegmen
 			return
 		}
 	}
+	// Each half derives its own inset/outset color. Flush the preceding
+	// same-colored edges before either recursive call changes that color.
+	flush_border_path(mut commands, mut segments, border_rect, color)
 	band := proportional_device_border_band(borders, proportion)
 	mut modified_rect := match edge {
 		.top {
