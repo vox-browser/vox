@@ -1950,7 +1950,7 @@ pub fn (mut c ComputedProperties) take_properties_for_table_wrapper() &ComputedP
 	for property_id in [PropertyID.position, .position_anchor, .top, .right, .bottom, .left, .float_,
 		.clear, .grid_column_end, .grid_column_start, .grid_row_end, .grid_row_start,
 		.align_self, .justify_self, .baseline_source, .order, .margin_top, .margin_right, .margin_bottom,
-		.margin_left, .z_index] {
+		.margin_left, .z_index, .vertical_align] {
 		if value := c.property(property_id, .no) {
 			wrapper.set_property_without_modifying_flags(property_id, value)
 		}
