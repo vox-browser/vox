@@ -395,6 +395,8 @@ fn capture_audit_document_arena_scope(document &dom.Document) u64 {
 fn (app &BrowserApp) write_capture_audit_if_requested() {
 	path := os.getenv('VOX_CAPTURE_AUDIT_PATH')
 	if path == '' { return }
+	block_dump := os.getenv('VOX_CAPTURE_ARENA_BLOCKS_PATH')
+	if block_dump != '' { platform.dump_arena_blocks(block_dump) }
 	config_path := os.getenv('VOX_CAPTURE_AUDIT_CONFIG')
 	config := if config_path != '' {
 		encoded := os.read_file(config_path) or {

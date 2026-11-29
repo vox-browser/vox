@@ -30,6 +30,7 @@ int64_t vox_js_heap_bytes(void);
 int64_t vox_js_heap_mapped_bytes(void);
 int64_t vox_js_heap_collections(void);
 int vox_js_heap_owns(void *pointer);
+int vox_js_heap_dump_blocks(const char *path);
 /* Bytes from pointer to the end of its collected object, or -1 outside the heap. */
 int64_t vox_js_heap_available(void *pointer);
 

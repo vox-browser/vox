@@ -6,6 +6,7 @@
 #include <gc/gc.h>
 #include <gc/gc_mark.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "js_heap.h"
@@ -300,4 +301,19 @@ void *vox_js_heap_weak_cell_read(void *slot) {
 
 uint64_t vox_js_heap_weak_cell_epoch(void) {
     return vox_js_heap_state == 1 ? (uint64_t)GC_get_gc_no() : 0;
+}
+
+/* Diagnostic: one "block START STOP CURRENT" line per registered arena block. */
+int vox_js_heap_dump_blocks(const char *path) {
+    FILE *out = fopen(path, "w");
+    if (!out) return 0;
+    pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
+        VoxArenaBlockView *block = vox_js_heap_blocks[index];
+        if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;
+        fprintf(out, "block %p %p %p\n", (void *)block->start, (void *)block->stop, (void *)block->current);
+    }
+    pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+    fclose(out);
+    return 1;
 }
