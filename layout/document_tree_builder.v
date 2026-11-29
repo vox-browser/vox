@@ -3299,9 +3299,10 @@ fn create_layout_node_for_svg_element(document &dom.Document, element &dom.Eleme
 		'linearGradient', 'radialGradient', 'stop', 'filter', 'style', 'script', 'view'] {
 		return none
 	}
-	// Filter primitives and supported SVG elements without a more specific
-	// paintable retain the SVGBox base layout identity.
-	return unsafe { &Node(SVGBox.new(document, element, computed)) }
+	// SVGElement's base implementation creates no layout node. Unknown
+	// elements and filter primitives keep their DOM/computed-style data for
+	// resource painting, but do not render their descendants as SVG boxes.
+	return none
 }
 
 // Whether a layout node is inline-level for the purpose of the block/inline invariant.
