@@ -254,6 +254,7 @@ pub fn (mut effect KeyframeEffect) set_pseudo_element(value ?string) ! {
 }
 
 pub fn (effect &KeyframeEffect) composite_for_bindings() CompositeOperation {
+	effect.update_style_if_needed()
 	return effect.composite_
 }
 
