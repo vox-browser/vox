@@ -123,6 +123,12 @@ fn creates_block_formatting_context(box &NodeWithStyle) bool {
 	if display.is_table_inside() || display.is_flex_inside() || display.is_grid_inside() {
 		return false
 	}
+	// An inline flow box that owns its children's containing block is atomic
+	// on its parent's line and lays out its contents in an independent context.
+	if display.is_inline_outside() && display.is_flow_inside()
+		&& node.forms_containing_block_for_children() {
+		return true
+	}
 	if node.is_root_element() || node.is_floating() || node.is_absolutely_positioned()
 		|| display.is_inline_block() || display.is_table_cell() || display.is_table_caption() {
 		return true

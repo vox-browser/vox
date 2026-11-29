@@ -29,7 +29,7 @@ fn measurement_inline_workspace_is_closed(root &Node) bool {
 	// their full algorithms.
 	if marker_root && (disable_marker_inline_measurement_reuse || root.child_count() != 1
 		|| !(root.first_child() or { return false }).is_text_node()) { return false }
-	if root.is_svg_box() || root.is_replaced_box() || root.is_atomic_inline()
+	if root.is_svg_box() || root.is_replaced_box() || (root.is_atomic_inline() && !marker_root)
 		|| root.is_floating() || root.is_positioned()
 		|| root.computed_values().writing_mode() != .horizontal_tb
 		|| line_clamp_is_active(root.computed_values()) { return false }
