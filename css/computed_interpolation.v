@@ -13157,6 +13157,22 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.position_area {
 			StyleComputer.compute_position_area(absolutized_value)
 		}
+		.stroke_dashoffset, .stroke_width {
+			computed := compute_svg_number_as_length(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.stroke_dasharray {
+			computed := compute_svg_dasharray_numbers_as_lengths(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
 		.scrollbar_color, .tab_size, .transform_origin, .vertical_align {
 			StyleComputer.compute_absolutized_value(property_id, absolutized_value, computation_context)
 		}
@@ -13164,6 +13180,29 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 			absolutized_value
 		}
 	}
+}
+
+// SVG numbers measure user units and compute to absolute CSS pixel lengths.
+fn compute_svg_number_as_length(value StyleValue) StyleValue {
+	if value is NumberStyleValue {
+		return StyleValue(LengthStyleValue.create(Length.make_px(value.number())))
+	}
+	return value
+}
+
+fn compute_svg_dasharray_numbers_as_lengths(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it is NumberStyleValue) {
+		return value
+	}
+	mut dashes := []StyleValue{cap: list.values_.len}
+	for dash in list.values_ {
+		dashes << compute_svg_number_as_length(dash)
+	}
+	return StyleValue(StyleValueList.create(dashes, list.separator_, list.collapsible_))
 }
 
 fn style_computation_inheritance_parent(computation_context ComputationContext) ?dom.AbstractElement {
