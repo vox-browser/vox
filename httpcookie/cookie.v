@@ -10,7 +10,9 @@ import strconv
 import time
 import url
 
-pub enum SameSite as u8 {
+// Match the C int pointer used by V's generic JSON2 struct field decoder.
+// Cookie profiles persist these member names, so the backing type stays off disk.
+pub enum SameSite as i32 {
 	default_
 	none
 	strict
