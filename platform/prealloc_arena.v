@@ -276,7 +276,14 @@ mut:
 	resets         u64
 	label          string
 	previous_arena &Arena = unsafe { nil }
+	// In idle_trim_arenas: a reset kept warm pages to discard at idle.
+	idle_trim_listed bool
 }
+
+// Arenas whose last reset kept dirty pages warm for reuse. An idle cleanup
+// discards their pages past the cursor (trim_idle_arena_pages()). Platform
+// arenas are main-thread-only, and so is this list.
+__global idle_trim_arenas []&Arena
 
 // new_arena creates an empty arena. Its first block is mapped lazily by the
 // system, so an unused arena costs address space rather than memory.
@@ -597,6 +604,29 @@ pub fn (arena &Arena) trim_unused_pages() bool {
 	return false
 }
 
+// Discards the pages that reset arenas kept warm, and the main thread's base
+// arena pages past its cursor. Live data and every cursor stay valid; the
+// next use faults zero pages back in.
+fn trim_idle_arena_pages() {
+	$if prealloc {
+		if !arena_thread_is_current() { return }
+		verify_prealloc_layout()
+		for arena in idle_trim_arenas {
+			mut listed := unsafe { arena }
+			listed.idle_trim_listed = false
+			if listed.scope != unsafe { nil } && !listed.entered { listed.trim_unused_pages() }
+		}
+		idle_trim_arenas.clear()
+		block := &PreallocBlockView(current_block())
+		if block != unsafe { nil } && !block.is_scope && block.mmap_allocated
+			&& uint(block.current) >= uint(block.start) && uint(block.current) <= uint(block.stop) {
+			if C.vox_retire_unused_arena_pages(block.current, uint(block.stop) - uint(block.current)) != 0 {
+				panic('could not trim the base arena')
+			}
+		}
+	}
+}
+
 fn trim_thread_arena_recycle_pages() {
 	$if prealloc {
 		verify_prealloc_layout()
@@ -652,6 +682,11 @@ pub fn (mut arena Arena) reset() {
 				}
 				block = block.next
 			}
+		} else if !arena.idle_trim_listed {
+			arena.idle_trim_listed = true
+			persistent := enter_persistent()
+			idle_trim_arenas << &arena
+			leave_persistent(persistent)
 		}
 	}
 }
@@ -665,6 +700,15 @@ pub fn (mut arena Arena) release() {
 		}
 		if arena.entered {
 			panic('arena ${arena.label} is released while entered')
+		}
+		if arena.idle_trim_listed {
+			arena.idle_trim_listed = false
+			for index, listed in idle_trim_arenas {
+				if voidptr(listed) == voidptr(&arena) {
+					idle_trim_arenas.delete(index)
+					break
+				}
+			}
 		}
 		mut state := arena_state()
 		if state.poison || arena.label in state.no_reuse {
