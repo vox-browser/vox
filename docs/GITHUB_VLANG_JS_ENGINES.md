@@ -6885,3 +6885,33 @@ gate (pixel-identical, 140 requests, 128/128 native cache hits).
 Median 490,515,012 bytes (490.5 MB, 467.8 MiB); every visit is under
 500 MB, the highest 494.1 MB. The compiler also changed between this and
 the previous production cohort, so part of the difference may come from it.
+
+### The load peak (`39d7b5b80`, `0f0a0fbd3`)
+
+The footprint settles under 500 MB about 7.5 s into the GitHub fixture's
+load, but peaks near 950 MB around 3-5.5 s. Timed block dumps
+(`VOX_ARENA_BLOCKS_AT`, `39d7b5b80`) at 5.5 s, with a 912 MB footprint:
+
+| Owner | Resident (MB) |
+| --- | ---: |
+| LibJS syntax trees (`libjs-syntax` scopes) | 206 |
+| Collected heap, mapped | 310 |
+| Main-thread base arena | 69 |
+| Paint tree projections, block snapshots, shaping, layout scratch | about 30 |
+
+The syntax trees are about 40 bytes per byte of the page's roughly 5 MB of
+JavaScript; the scope collector's bookkeeping lives in a separate workspace
+that each parse releases, so this is the published AST. Idle release brings
+them to 5.6 MB by 8 s. Releasing syntax while the page still loads (without
+waiting for an idle document) did not lower the peak: sources are still in
+use, or used within the 3 s idle period, until the peak passes (peaks 924,
+877, 928 MB against 915, 947, 941 MB). Lowering the peak substantially needs
+a smaller AST or lazily parsed function bodies.
+
+Before `0f0a0fbd3` the collected heap grew to about 245 MB before its first
+collection, because document-arena allocations did not advance the
+triggers. Counting them (same binary, alternating visits) moved the settled
+footprint from 483.0/492.9/481.4 to 482.4/472.8/475.5 MB and the peak from
+971/954/963 to 950/960/943 MB. Collecting every 32 MB in allocation and
+8 MB at task end lowered the peak by about 20 MB but added about 1.7 s of
+collection per load, and was not kept.
