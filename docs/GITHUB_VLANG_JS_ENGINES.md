@@ -6712,3 +6712,56 @@ bundle after four visits, so the last pair was rejected.
 Three default visits of `9ef33399f` (before the document arena change)
 measured 709.6, 699.4 and 685.0 MB. With the document arena collected the
 page measures about 640 MB, 140 MB above 500 MB.
+
+### Empty arena blocks in the root scan (`47aca4593`)
+
+Three default visits of `e97eab860` measured 593.6, 566.3 and 585.3 MB.
+Its collected heap held about 320 MB after the last collection, with
+little free space, so smaller collector blocks could not help: a private
+build with `HBLKSIZE` 4096 instead of 16384 measured 604.3, 611.0, 606.1
+and 569.8 MB, and was not kept.
+
+`vmmap` at 60 s split the 589 MB footprint into about 320 MB of collected
+heap, 212.6 MB of arena blocks and under 40 MB of everything else. The
+block dump showed 75 MB resident past the arena cursors: a 16 MB main
+thread base block with nothing allocated in it, two reset paint tree
+spares (10 and 12 MB) and dozens of reset style, font and cascade
+scratch arenas. The capture audit's new `idle_trims`,
+`ms_since_idle_trim` and `idle_trim_pending` fields (`36a8f406a`) showed
+16 idle trims per visit, the last about 32 s before capture, and nothing
+waiting, so the trimmed pages were coming back.
+
+The collector's root scan pushed a whole block whenever its cursor sat at
+its start. Every collection read every page of each reset or fresh block,
+which faults the discarded pages back in on macOS, and scanned stale
+words from before the reset as references. Empty blocks are now skipped.
+The idle trim test now collects after trimming and checks that the
+pages stay discarded; it fails on `e97eab860`.
+
+Private single-unit `-prod` builds of the same tree without and with the
+fix (executable SHA-256 of the fixed build
+`e970481d278adf94ee2fef9b2c77759743bc7c9c9cd2ce4cf32289df07874e3d`):
+
+| Build | Near capture (B) |
+| --- | ---: |
+| Without fix, visit 1 | 592,562,744 |
+| Without fix, visit 2 | 594,659,896 |
+| With fix, visit 1 | 534,596,152 |
+| With fix, visit 2 | 539,363,896 |
+| With fix, visit 3 | 547,375,672 |
+| With fix, visit 4 | 537,053,800 |
+
+The median fell by 55 MB (9.3%) to about 538 MB. All four screenshots
+were pixel-identical to the seed's and every visit made the same 140
+requests. Three visits failed only the native cache gate with 127 of 128
+hits, the flake the production bundle of `e97eab860` also showed. The
+LibJS suite with collections every 4 MB (`VOX_JS_HEAP_STRESS_BYTES`)
+failed only its 15 known tests.
+
+The collected document arena's retained samples (`66dc9faa0`) put CSS
+at about 80 MB of the roughly 150 MB it retains: selector graphs about
+18 MB, computed styles about 18 MB, rule caches and declarations most of
+the rest. Layout retains about 40 MB. The base arena's largest retained
+sites are bytecode (16.5 MB) and the UTF-16 copies of module sources
+(10.4 MB; uncommitted work in `libjs/frontend.v` covers them). The page
+is about 38 MB above 500 MB.
