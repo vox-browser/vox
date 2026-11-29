@@ -10516,8 +10516,12 @@ pub fn (mut d Document) unload_with_replacement(new_document ?&Document) {
 		if d.window != unsafe { nil } {
 			d.window.fire_a_page_transition_event(event_pagehide_, d.salvageable)
 		}
+	}
 
-		// 3. Update the visibility state of document to "hidden".
+	// Match the upstream compatibility behavior for completed initial
+	// about:blank documents, which can be ready without ever showing a page.
+	// Keep visibilitychange between pagehide (when applicable) and unload.
+	if d.ready_for_post_load_tasks {
 		d.update_the_visibility_state(.hidden)
 	}
 
