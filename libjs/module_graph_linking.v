@@ -16,7 +16,8 @@ fn (mut module_record SourceTextModule) inner_module_link(mut vm VM,mut state Mo
 	module_record.module_dfs_index=state.index
 	module_record.module_dfs_ancestor=state.index
 	state.index++;state.stack << &module_record
-	executable := module_record.compile_module(mut vm)!
+	mut executable := module_record.compile_module(mut vm)!
+	executable.release_ascii_source_units()
 	for request in module_record.requested_module_requests() {
 		mut target := module_record.imported_source_module(mut vm,request)!
 		target.inner_module_link(mut vm,mut state)!

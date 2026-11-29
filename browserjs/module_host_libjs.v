@@ -285,6 +285,11 @@ fn (mut host ModuleHost) drain_libjs_modules() {
 
 fn (mut host ModuleHost) evaluate_libjs_execution(mut execution BrowserModuleExecution) {
 	mut module_record := execution.libjs_module or { return }
+	// Linking compiles module bodies, like the JavaScript that evaluation
+	// runs, in the collected heap: the UTF-16 copies that ASCII sources drop
+	// after compilation (SourceCode.release_ascii_units()) are then freed.
+	js_heap := platform.js_heap_enter()
+	defer { platform.js_heap_leave(js_heap) }
 	javascript_stage := processmetrics.begin_javascript_instruction_stage()
 	defer { javascript_stage.finish() }
 	mut vm := unsafe { &libjs.VM(host.runtime.agent_vm) }

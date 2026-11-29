@@ -41,7 +41,7 @@ fn (generator &BytecodeGenerator) labelled_item_is_iteration(item &Statement) bo
 				// at `{`. For-in/of child ranges instead start at `in`/`of`.
 				source := generator.executable.source_code or { return false }
 				offset := int(item.range.start.offset)
-				return child.kind.tag in [.for_stmt, .for_in_of] && offset < source.code.len() && source.code.as_slice()[offset] == u16(`f`)
+				return child.kind.tag in [.for_stmt, .for_in_of] && offset < source.unit_count() && source.unit_at(offset) == u16(`f`)
 			}
 		}
 	}

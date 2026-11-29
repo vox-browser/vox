@@ -144,7 +144,7 @@ fn (function &ECMAScriptFunction) create_default_prototype() Value {
 
 fn validate_function_source_range(source &Executable, data &JsFunctionData) ! {
 	code := source.source_code or { return error('Function executable is missing its source code') }
-	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.code.as_slice().len) {
+	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.unit_count()) {
 		return error('Function source range is out of bounds')
 	}
 }
@@ -152,8 +152,10 @@ fn validate_function_source_range(source &Executable, data &JsFunctionData) ! {
 // [[SourceText]]: a view of the defining SourceCode, checked at creation.
 fn (function &ECMAScriptFunction) source_text() ?Utf16String {
 	code := function.source.source_code or { return none }
+	start, end := int(function.data.source_text_start), int(function.data.source_text_end)
+	if code.ascii_text.len > 0 { return utf16_string(code.ascii_text[start..end]) }
 	units := code.code.as_slice()
-	return Utf16String.from_units(units[int(function.data.source_text_start)..int(function.data.source_text_end)])
+	return Utf16String.from_units(units[start..end])
 }
 
 fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {

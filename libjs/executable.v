@@ -11,7 +11,10 @@ module libjs
 pub struct SourceCode {
 pub:
 	filename Utf16String
-	code     Utf16String
+	// Empty once release_ascii_units() replaced it with `ascii_text`.
+	code Utf16String
+mut:
+	ascii_text string
 }
 
 pub fn SourceCode.create(filename Utf16String, code Utf16String) &SourceCode {
@@ -19,6 +22,51 @@ pub fn SourceCode.create(filename Utf16String, code Utf16String) &SourceCode {
 		filename: filename
 		code:     code
 	}
+}
+
+// Large sources only: a small one's units cost little.
+const ascii_source_units_release_threshold = 16 * 1024
+
+// An all-ASCII source's code units equal the bytes of its UTF-8 text, which
+// its parse keeps anyway. Read units from that text and drop the UTF-16 copy.
+// UTF-8 and UTF-16 lengths are equal only without non-ASCII characters; the
+// comparison below also proves `text` is this source.
+fn (mut source SourceCode) release_ascii_units(text string) {
+	units := source.code.as_slice()
+	if units.len < ascii_source_units_release_threshold || text.len != units.len { return }
+	for index in 0 .. units.len {
+		if units[index] != u16(text[index]) { return }
+	}
+	source.ascii_text = text
+	unsafe {
+		mut code := &Utf16String(&source.code)
+		*code = Utf16String{}
+	}
+}
+
+// Drops the code units of a large all-ASCII source after compilation; see
+// SourceCode.release_ascii_units().
+fn (mut executable Executable) release_ascii_source_units() {
+	parsed := executable.parsed_source
+	if parsed == unsafe { nil } { return }
+	mut source := executable.source_code or { return }
+	source.release_ascii_units(parsed.source_text)
+}
+
+pub fn (source &SourceCode) unit_count() int {
+	return if source.ascii_text.len > 0 { source.ascii_text.len } else { source.code.len() }
+}
+
+fn (source &SourceCode) unit_at(index int) u16 {
+	return if source.ascii_text.len > 0 { u16(source.ascii_text[index]) } else { source.code.as_slice()[index] }
+}
+
+// Units [start, end) as an owned string, like utf16_string_from_code_units().
+fn (source &SourceCode) units_between(start int, end int) Utf16String {
+	if source.ascii_text.len > 0 {
+		return Utf16String{...utf16_string(source.ascii_text[start..end]), storage_: &Utf16Storage{ascii: true}}
+	}
+	return utf16_string_from_code_units(source.code.as_slice()[start..end])
 }
 
 // The parser owns the name SourceRange, so the runtime range is SourceCodeRange.
