@@ -106,8 +106,12 @@ static void vox_js_heap_push_arena_roots(void) {
         if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;
         char *start = block->start;
         char *end = block->current;
-        if (!start || end <= start || end > block->stop) end = block->stop;
-        if (start && end > start) GC_push_all(start, end);
+        /* An empty block (a reset arena, a fresh base block) holds no roots.
+         * Scanning past the cursor would fault its trimmed pages back in and
+         * treat stale words from before a reset as references. */
+        if (!start || end == start) continue;
+        if (end < start || end > block->stop) end = block->stop;
+        GC_push_all(start, end);
     }
 }
 
