@@ -79,6 +79,15 @@ fn libjs_preparsed_matches(parsed &libjs.ParsedSource, source string) bool {
 		&& !parsed.reached_recursion_limit
 }
 
+// Syntax and executables keep their source text beyond the document or
+// resource arena that supplied it: copy it unless the collected heap owns
+// it, which keeps it as long as it is referenced. HTML's module map keeps
+// the decoded text of every module, so a copy would store it twice.
+fn retained_libjs_source(source string) string {
+	if source.len > 0 && platform.js_heap_owns(source.str) { return source }
+	return source.clone()
+}
+
 fn (runtime &Runtime) prepare_libjs_frontend(source string, kind libjs.SourceType, options libjs.ParseOptions) &libjs.ParsedSource {
 	return runtime.prepare_libjs_frontend_with(source, kind, options, unsafe { nil })
 }
@@ -97,7 +106,7 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 	if !runtime.caches_libjs_frontend_source(source) {
 		owner.libjs_frontend_cache_misses_++
 		if usable { return preparsed }
-		return libjs.parse_source_releasable(source.clone(), kind, options)
+		return libjs.parse_source_releasable(retained_libjs_source(source), kind, options)
 	}
 	key := libjs_frontend_key(runtime.libjs_native_cache_partition_, source, kind, options)
 	mut cache := libjs_frontend_cache
@@ -120,7 +129,7 @@ fn (runtime &Runtime) prepare_libjs_frontend_with(source string, kind libjs.Sour
 	owner.libjs_frontend_cache_misses_++
 	// Own the bytes independently of a document/resource arena which can be
 	// retired as soon as the first visit ends.
-	parsed := if usable { preparsed } else { libjs.parse_source_releasable(source.clone(), kind, options) }
+	parsed := if usable { preparsed } else { libjs.parse_source_releasable(retained_libjs_source(source), kind, options) }
 	if parsed.has_errors() || parsed.reached_recursion_limit { return parsed }
 	cache.lock.lock()
 	defer { cache.lock.unlock() }
