@@ -652,15 +652,31 @@ pub fn (mut m CSSFontFeatureValuesMap) set(feature_value_name string, values []u
 	if uint(values.len) > m.max_value_count {
 		return error('InvalidAccessError: CSSFontFeatureValuesMap.set only allows a maximum of ${m.max_value_count} values for the associated feature')
 	}
+	m.map_set(feature_value_name, values)
+}
 
+pub fn (mut m CSSFontFeatureValuesMap) map_set(feature_value_name string, values []u32) {
 	if feature_value_name !in m.entries {
 		m.order << feature_value_name
 	}
 	m.entries[feature_value_name] = values.clone()
+	m.on_map_modified_from_js()
+}
 
-	if mut rule := m.parent_rule {
-		rule.clear_caches()
+pub fn (mut m CSSFontFeatureValuesMap) map_remove(feature_value_name string) bool {
+	if feature_value_name !in m.entries {
+		return false
 	}
+	m.entries.delete(feature_value_name)
+	m.order = m.order.filter(it != feature_value_name)
+	m.on_map_modified_from_js()
+	return true
+}
+
+pub fn (mut m CSSFontFeatureValuesMap) map_clear() {
+	m.entries.clear()
+	m.order.clear()
+	m.on_map_modified_from_js()
 }
 
 pub fn (mut m CSSFontFeatureValuesMap) set_single(feature_value_name string, value u32) ! {
@@ -686,6 +702,7 @@ pub fn (m &CSSFontFeatureValuesMap) to_ordered_hash_map() map[string][]u32 {
 @[heap]
 pub struct CSSFontFeatureValuesRule {
 pub mut:
+	parent_style_sheet ?&CSSStyleSheet
 	font_families_     []string
 	annotation_        &CSSFontFeatureValuesMap = unsafe { nil }
 	ornaments_         &CSSFontFeatureValuesMap = unsafe { nil }
@@ -837,10 +854,13 @@ fn add_font_feature_values_map_to_hash_map(mut target map[string][]u32, source &
 
 pub fn (mut rule CSSFontFeatureValuesRule) clear_caches() {
 	rule.cache_generation++
-	// Boundary: CSSFontFeatureValuesRule::clear_caches calls CSSRule::clear_caches(), then clears computed-font and
-	// @font-feature-values caches through the parent stylesheet's owning document in C++. This standalone rule object
-	// has no owning document link; FontComputer.add/remove_font_feature_values_rule performs the representable cache
-	// invalidation when the rule is managed directly by FontComputer.
+	sheet := rule.parent_style_sheet or { return }
+	document := sheet.owning_document() or { return }
+	mut computer := css_style_computer_for(document).font_computer()
+	for family in rule.font_families_ {
+		computer.clear_computed_font_cache(family)
+		computer.clear_font_feature_values_cache(family)
+	}
 }
 
 // --- CSS @font-face descriptors and rule ---
