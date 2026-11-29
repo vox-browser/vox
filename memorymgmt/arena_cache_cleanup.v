@@ -13,6 +13,7 @@ $if prealloc {
 const keep_scripted_layout_pages = os.getenv('VOX_KEEP_SCRIPTED_LAYOUT_PAGES') != ''
 const keep_idle_stylesheet_tokens = os.getenv('VOX_KEEP_IDLE_STYLESHEET_TOKENS') != ''
 const keep_idle_libjs_syntax = os.getenv('VOX_LIBJS_KEEP_IDLE_SYNTAX') == '1'
+const release_libjs_syntax_after_load = os.getenv('VOX_LIBJS_SYNTAX_RELEASE_AFTER_LOAD') == '1'
 
 fn (mut app BrowserApp) arm_arena_cache_cleanup() {
 	$if prealloc {
@@ -75,6 +76,7 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			// for; a later first call parses the source again.
 			if !keep_idle_libjs_syntax && app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
 				mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+				vm.syntax_idle_ns = app.syntax_release_idle_ns()
 				vm.release_idle_syntax(now_ns)
 				app.schedule_idle_syntax_release(voidptr(vm), now_ns)
 			}
@@ -105,6 +107,7 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 			}
 			platform.leave_persistent(persistent)
 		}
+		vm.syntax_idle_ns = app.syntax_release_idle_ns()
 		due := vm.next_idle_syntax_release_ns() or { return }
 		delay_ms := int(if due > now_ns { (due - now_ns) / 1_000_000 } else { 0 }) + 50
 		app.arm_syntax_release_timer(delay_ms)
@@ -112,6 +115,47 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 }
 
 const syntax_release_retry_ms = 1000
+
+// While a document loads, sources stay parsed until 1 s after their last
+// compile instead of 3 s: on the GitHub fixture only 16% of the parsed
+// functions compile during the load, and the parsed sources made up most of
+// its peak. A source parsed again stays attached until it is idle again.
+// VOX_LIBJS_SYNTAX_RELEASE_AFTER_LOAD=1 releases only once the page is idle.
+const syntax_release_loading_idle_ns = i64(1_000_000_000)
+
+fn (app &BrowserApp) syntax_release_idle_ns() i64 {
+	$if prealloc {
+		if app.idle_memory_release_allowed() { return libjs.syntax_release_idle_ns }
+		return if libjs.syntax_release_idle_ns < syntax_release_loading_idle_ns {
+			libjs.syntax_release_idle_ns
+		} else {
+			syntax_release_loading_idle_ns
+		}
+	}
+	return syntax_release_loading_idle_ns
+}
+
+// Releases also run while the document loads, outside navigation and frame
+// work.
+fn (app &BrowserApp) syntax_release_allowed() bool {
+	if release_libjs_syntax_after_load { return app.idle_memory_release_allowed() }
+	return app.uses_native_arena_memory_policy() && app.pending_navigation == none
+		&& app.frame_preparation_depth == 0 && app.navigation_work_depth == 0
+}
+
+// The VM asks for a release from its first compile on, rather than from the
+// first idle cleanup after the document loaded.
+fn (mut app BrowserApp) install_syntax_release_hook(now_ns i64) {
+	$if prealloc {
+		if release_libjs_syntax_after_load || keep_idle_libjs_syntax || app.js_runtime == unsafe { nil }
+			|| app.js_runtime.engine != .libjs {
+			return
+		}
+		vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+		if vm.host_wants_syntax_release != unsafe { nil } { return }
+		app.schedule_idle_syntax_release(voidptr(vm), now_ns)
+	}
+}
 
 fn (mut app BrowserApp) arm_syntax_release_timer(delay_ms int) {
 	$if prealloc {
@@ -133,12 +177,13 @@ fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
 		if keep_idle_libjs_syntax || app.js_runtime == unsafe { nil } || app.js_runtime.engine != .libjs {
 			return
 		}
-		if !app.idle_memory_release_allowed() {
+		if !app.syntax_release_allowed() {
 			// Navigation or loading: try again shortly.
 			app.arm_syntax_release_timer(syntax_release_retry_ms)
 			return
 		}
 		mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+		vm.syntax_idle_ns = app.syntax_release_idle_ns()
 		if vm.release_idle_syntax(now_ns) > 0 {
 			platform.release_unused_browser_memory()
 		}
