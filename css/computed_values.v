@@ -160,8 +160,10 @@ fn computed_values_length_percentage(style &ComputedProperties, property_id Prop
 	}
 	// SVG presentation attributes permit unitless numbers for these length
 	// properties; ComputedValues stores the resulting user-unit CSS length.
-	if parsed is NumberStyleValue && property_id in [.stroke_width, .stroke_dashoffset] {
-		return LengthPercentage.from_length(Length.make_px(parsed.number()))
+	if property_id in [.stroke_width, .stroke_dashoffset]
+		&& (parsed is NumberStyleValue
+			|| (parsed is CalculatedStyleValue && parsed.resolves_to_number())) {
+		return LengthPercentage.from_length(Length.make_px(number_from_style_value(parsed, none)))
 	}
 	return fallback
 }
