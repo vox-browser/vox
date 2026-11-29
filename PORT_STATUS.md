@@ -13,11 +13,12 @@ slices. They cover table sizing, CSS parsing and UA links, option labels,
 HTML parser state and character references, preserved tabs and editing
 whitespace, EventSource, TextDecoder, DataTransfer, srcdoc/media documents,
 and singleton array sorting. All 24 changed V files passed syntax checks and
-the selected module import graph passed V's semantic checker. Tests were
-left untouched and unrun at the user's request; the draft PR identifies
-three superseded regression contracts that require migration before merge.
-The audit records native build limitations, model/browser integration
-boundaries, already-present behavior, and deferred coordinated ports.
+the selected module import graph passed V's semantic checker. Each port now
+has focused tests, and nine existing test files that encoded the replaced
+behavior were migrated. Pixel and Hacker News instruction comparisons show no
+change. The audit records these results, native build limitations,
+model/browser integration boundaries, already-present behavior, and deferred
+coordinated ports.
 The dated inventory totals below are unchanged.
 
 ## November 1 upstream correctness ports — 2026-11-10
