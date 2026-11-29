@@ -6649,7 +6649,7 @@ ran four alternating pairs after a fresh seed; controls set
 | Candidate 4 | 729,926,272 | 1,180,847,488 | 11 | 1,797 |
 | Control 4 | 863,046,488 | 1,312,050,680 | — | — |
 
-The near-capture median fell from 870,999,896 B to **729,353,368 B
+The near-capture median fell from 871,000,896 B to **729,352,868 B
 (-16.3%)**; the highest candidate is 133 MB below the lowest control.
 The main thread spends 1.3 to 1.8 s in collections per load. Earlier
 single visits of the same mechanism measured 718 MB with collections
