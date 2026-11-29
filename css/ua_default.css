@@ -3,6 +3,8 @@
  *       After that, rules from the HTML spec follow.
  */
 
+@namespace html url(http://www.w3.org/1999/xhtml);
+
 html {
     font-family: serif;
 }
@@ -104,9 +106,9 @@ input[type=range] {
     &::slider-track {
         display: block;
         position: relative;
-        height: 4px;
+        height: 6px;
         width: 100%;
-        margin-top: 6px;
+        box-sizing: border-box;
         background-color: AccentColorText;
         border: 1px solid rgba(0, 0, 0, 0.5);
     }
@@ -115,7 +117,6 @@ input[type=range] {
         display: block;
         position: absolute;
         height: 100%;
-        background-color: AccentColor;
     }
 
     &::slider-thumb {
@@ -362,19 +363,19 @@ rt {
     display: ruby-text;
 }
 
-:link {
+html|*:link {
     color: LinkText;
 }
 
-:visited {
+html|*:visited {
     color: VisitedText;
 }
 
-:link:active, :visited:active {
+html|*:link:active, html|*:visited:active {
     color: ActiveText;
 }
 
-:link, :visited {
+html|*:link, html|*:visited {
     text-decoration: underline;
     cursor: pointer;
 }

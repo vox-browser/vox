@@ -69,6 +69,7 @@ mut:
 	// Time left until the timer is due when its document was frozen; none
 	// while its clock runs.
 	frozen_remaining_ms ?f64
+	firing_queued       bool
 }
 
 pub struct PerformanceEntry {
@@ -472,12 +473,25 @@ fn (mut scope WindowOrWorkerGlobalScopeMixin) run_timer_initialization_steps(han
 			owner.remove_timer(id)
 		}
 	}
-	completion := fn [owner_handle, task_steps, nesting_level] () {
-		owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
+	completion := fn [owner_handle, task_steps, nesting_level, id] () {
+		mut owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
+		mut timer := owner.active_timers_[id] or { return }
+		// The native repeating clock keeps its schedule when the interval is
+		// unchanged. Its next tick can precede the deadline recomputed after
+		// the previous task; only a pending/running firing should suppress it.
+		// Platform timer generations already reject deferred stale registrations.
+		if timer.firing_queued {
+			return
+		}
+		timer.firing_queued = true
+		owner.active_timers_[id] = timer
 		mut document := ?&dom.Document(none)
 		if window := owner.associated_window_ { document = window.associated_document() }
-		mut queued_task := Task.create(.timer_task, document, fn [owner_handle, task_steps] () {
-			owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
+		mut queued_task := Task.create(.timer_task, document, fn [owner_handle, task_steps, id] () {
+			mut owner := unsafe { &WindowOrWorkerGlobalScopeMixin(owner_handle) }
+			if id !in owner.active_timers_ { return }
+			// Keep the firing coalesced across nested event-loop work in the
+			// callback. Completion removes the timer or rearms it with a fresh flag.
 			if mut realm := owner.error_reporting_realm_ {
 				mut context := TemporaryExecutionContext.create(mut realm, .yes)
 				defer { context.close() }
@@ -963,6 +977,9 @@ fn timer_delay_from(milliseconds f64) i32 {
 }
 
 fn (mut scope WindowOrWorkerGlobalScopeMixin) arm_timeout(timeout i32, completion_step fn (), id i32, repeat bool, throttling_class TimerThrottlingClass) {
+	if window := scope.associated_window_ {
+		if window.associated_document().has_been_destroyed() { return }
+	}
 	normalized_timeout := i64(if timeout < 0 { 0 } else { timeout })
 	now_ms := scope.timer_now_ms()
 	deadline_ms := now_ms + f64(normalized_timeout)

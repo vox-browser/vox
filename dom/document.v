@@ -342,6 +342,10 @@ pub fn origin_create_opaque_file() Origin {
 	return origin_from_liburl(liburl.Origin.create_opaque(.file))
 }
 
+pub fn origin_create_opaque_sandboxed_file() Origin {
+	return origin_from_liburl(liburl.Origin.create_opaque(.sandboxed_file))
+}
+
 pub fn origin_from_tuple(scheme string, host string, port ?u16) Origin {
 	return origin_from_liburl(liburl.Origin.tuple(scheme, liburl.Host.from_string(host), port, none))
 }
@@ -354,8 +358,11 @@ pub fn origin_from_liburl(record liburl.Origin) Origin {
 }
 
 pub fn origin_from_ipc(value string) Origin {
-	if value.starts_with('opaque:') || value.starts_with('opaque-file:') {
-		prefix := if value.starts_with('opaque-file:') { 'opaque-file:' } else { 'opaque:' }
+	if value.starts_with('opaque:') || value.starts_with('opaque-file:')
+		|| value.starts_with('opaque-sandboxed-file:') {
+		prefix := if value.starts_with('opaque-sandboxed-file:') {
+			'opaque-sandboxed-file:'
+		} else if value.starts_with('opaque-file:') { 'opaque-file:' } else { 'opaque:' }
 		hex := value[prefix.len..]
 		if hex.len == 32 {
 			mut nonce := [16]u8{}
@@ -372,7 +379,9 @@ pub fn origin_from_ipc(value string) Origin {
 				nonce[index] = (high << 4) | low
 			}
 			if valid {
-				return origin_from_liburl(liburl.Origin.opaque(nonce, if prefix == 'opaque-file:' {
+				return origin_from_liburl(liburl.Origin.opaque(nonce, if prefix == 'opaque-sandboxed-file:' {
+					liburl.OpaqueOriginType.sandboxed_file
+				} else if prefix == 'opaque-file:' {
 					liburl.OpaqueOriginType.file
 				} else {
 					liburl.OpaqueOriginType.standard
@@ -390,7 +399,11 @@ pub fn (o Origin) serialize_for_ipc() string {
 			for byte in opaque.nonce {
 				hex += '${byte:02x}'
 			}
-			prefix := if opaque.type_ == .file { 'opaque-file:' } else { 'opaque:' }
+			prefix := match opaque.type_ {
+				.file { 'opaque-file:' }
+				.sandboxed_file { 'opaque-sandboxed-file:' }
+				.standard { 'opaque:' }
+			}
 			return prefix + hex
 		}
 		return typed.serialize()
@@ -402,7 +415,7 @@ pub fn (o Origin) liburl_origin() ?liburl.Origin {
 	if typed := o.typed {
 		return typed
 	}
-	if o.value in ['', 'opaque', 'opaque-file', 'null'] {
+	if o.value in ['', 'opaque', 'opaque-file', 'opaque-sandboxed-file', 'null'] {
 		return none
 	}
 	parsed := liburl.parse(o.value) or { return none }
@@ -417,7 +430,7 @@ pub fn (o Origin) is_opaque() bool {
 	if typed := o.typed {
 		return typed.is_opaque()
 	}
-	return o.value in ['', 'opaque', 'opaque-file', 'null']
+	return o.value in ['', 'opaque', 'opaque-file', 'opaque-sandboxed-file', 'null']
 }
 
 pub fn (o Origin) is_opaque_file_origin() bool {
@@ -425,6 +438,11 @@ pub fn (o Origin) is_opaque_file_origin() bool {
 		return typed.is_opaque_file_origin()
 	}
 	return o.value == 'opaque-file'
+}
+
+pub fn (o Origin) is_file_origin() bool {
+	if typed := o.liburl_origin() { return typed.is_file_origin() }
+	return o.value in ['opaque-file', 'opaque-sandboxed-file']
 }
 
 pub fn (o Origin) serialize() string {
@@ -5412,6 +5430,7 @@ pub mut:
 	font_rendering_policy_ FontRenderingPolicy
 	layout_coordinate_scale_ f64
 	svg_use_resource_hook_ ?DocumentSVGUseResourceHook
+	defer_initial_svg_use_updates_ bool
 	display_device_pixel_ratio_ f64
 	rendering_device_pixel_ratio_ f64
 	embedder_window_inactive_ bool
@@ -5596,6 +5615,7 @@ pub mut:
 	custom_element_construction_hook_               ?CustomElementConstructionHook
 	processing_custom_element_reaction_backup_queue bool
 	invoking_custom_element_reactions               bool
+	mutation_observer_types_                        u8
 	mutation_observer_microtask_queued              bool
 	pending_mutation_observers                      []&MutationObserver
 	signal_slots                                    []&HTMLSlotElement
@@ -5660,6 +5680,10 @@ pub mut:
 	// Visibility
 	visibility_state VisibilityState = .hidden
 	initial_visibility_state_entry_pending_ bool
+
+	// Title setters replace children in several mutations; publish only the result.
+	title_change_report_batch_depth_ int
+	title_change_report_pending_ bool
 
 	// Last modified
 	last_modified_ ?string
@@ -6536,7 +6560,7 @@ pub fn (mut d Document) update_base_element() {
 fn first_base_element_with_attribute(root &Node, attribute_name string) ?&HTMLBaseElement {
 	for child in root.children_as_vector() {
 		if element := child.as_element() {
-			if element.local_name() == 'base' && (element.namespace_uri() or { namespace_html_ }) == namespace_html_ && element.has_attribute(attribute_name) {
+			if element.local_name() == 'base' && (element.namespace_uri() or { namespace_html_ }) == namespace_html_ && (if attribute_name == 'href' { element.has_attribute_ns(none, attribute_name) } else { element.has_attribute(attribute_name) }) {
 				return unsafe { &HTMLBaseElement(element) }
 			}
 		}
@@ -6634,6 +6658,11 @@ pub fn (mut d Document) update_readiness(readiness_value DocumentReadyState) {
 		else {}
 	}
 
+	// SVG use forward references must exist before DOMContentLoaded, and
+	// resources discovered by their clones must still be able to delay load.
+	if readiness_value == .interactive {
+		d.refresh_svg_use_shadow_trees()
+	}
 	d.notify_each_document_observer_readiness()
 
 	// Fire a readystatechange event at the document.
@@ -6864,6 +6893,29 @@ pub fn (mut d Document) set_body(new_body &HTMLElement) ! {
 	document_element_node.append_child(new_body_node)!
 }
 
+fn (mut d Document) begin_title_change_report_batch() {
+	d.title_change_report_batch_depth_++
+}
+
+fn (mut d Document) end_title_change_report_batch() {
+	assert d.title_change_report_batch_depth_ > 0
+	d.title_change_report_batch_depth_--
+	if d.title_change_report_batch_depth_ != 0 || !d.title_change_report_pending_ { return }
+	d.title_change_report_pending_ = false
+	d.report_title_change_to_page()
+}
+
+fn (mut d Document) report_title_change_to_page() {
+	navigable := d.navigable() or { return }
+	if !navigable.is_traversable() || d.page() == unsafe { nil } { return }
+	if d.title_change_report_batch_depth_ > 0 {
+		d.title_change_report_pending_ = true
+		return
+	}
+	mut page := unsafe { &Page(d.page()) }
+	page.client_page_did_change_title(d.title())
+}
+
 // https://html.spec.whatwg.org/multipage/dom.html#document.title
 pub fn (d &Document) title() string {
 	mut value := ''
@@ -6902,6 +6954,10 @@ pub fn (mut d Document) set_title(value string) ! {
 	// Sets the document title by creating/updating the title element.
 	// Different behavior for HTML vs SVG documents.
 	document_element := d.document_element() or { return }
+	// Include inserting a new title in the batch, so its empty initial value
+	// cannot be reported before the assigned text.
+	d.begin_title_change_report_batch()
+	defer { d.end_title_change_report_batch() }
 	if document_element.namespace_uri() or { '' } == namespace_svg_uri && document_element.local_name() == 'svg' {
 		mut title_target := ?&Element(none)
 		for child in document_element.as_node().children {
@@ -6920,8 +6976,8 @@ pub fn (mut d Document) set_title(value string) ! {
 			document_element_node.pre_insert(new_title.as_node(), document_element.as_node().first_child())!
 			unsafe { &Element(new_title) }
 		}
-		mut target_node := unsafe { &Node(target.as_node()) }
-		target_node.string_replace_all(value)
+		mut title_element := unsafe { &Element(target) }
+		title_element.set_title_text(value)
 		return
 	}
 
@@ -6941,8 +6997,8 @@ pub fn (mut d Document) set_title(value string) ! {
 			head_node.append_child(new_title.as_node())!
 			unsafe { &Element(new_title) }
 		}
-		mut target_node := unsafe { &Node(target.as_node()) }
-		target_node.string_replace_all(value)
+		mut title_element := unsafe { &Element(target) }
+		title_element.set_title_text(value)
 	}
 }
 
@@ -8391,6 +8447,12 @@ pub fn (mut d Document) adopt_node(node &Node) {
 			// 1. Set inclusiveDescendant's node document to document.
 			mut mutable_descendant := unsafe { &Node(inclusive_descendant) }
 			mutable_descendant.set_document(d_ptr)
+			// Adopted registrations, including transient ones, must keep record
+			// delivery enabled in their new document.
+			mut new_document := unsafe { &Document(d_ptr) }
+			for registered in inclusive_descendant.registered_observers() {
+				new_document.add_mutation_observer_types(registered.options())
+			}
 
 			if shadow_root := inclusive_descendant.as_shadow_root() {
 				registry := shadow_root.custom_element_registry()
@@ -9220,6 +9282,7 @@ pub fn (d &Document) get_location() ?&Location {
 
 // --- Loading ---
 pub fn (d &Document) anything_is_delaying_the_load_event() bool {
+	if d.has_been_destroyed { return false }
 	if d.number_of_things_delaying_the_load_event > 0 {
 		return true
 	}
@@ -9246,7 +9309,8 @@ pub fn (d &Document) anything_is_delaying_the_load_event() bool {
 }
 
 pub fn (d &Document) has_pending_style_sheet_requests() bool {
-	return d.number_of_pending_style_sheet_requests > 0 || d.pending_css_import_rules.len > 0
+	return !d.has_been_destroyed
+		&& (d.number_of_pending_style_sheet_requests > 0 || d.pending_css_import_rules.len > 0)
 }
 
 pub fn (mut d Document) increment_number_of_pending_style_sheet_requests() {
@@ -9294,8 +9358,6 @@ pub fn (mut d Document) completely_finish_loading() {
 	// 1. Assert: document's browsing context is non-null.
 	// 2. The completely loaded time was recorded above even when activation was
 	// deferred.
-	d.refresh_svg_use_shadow_trees()
-
 	// NOTE: Start the active refresh timer if set.
 	if d.active_refresh_timer != unsafe { nil } {
 		d.active_refresh_timer.start()
@@ -10721,6 +10783,20 @@ pub fn (mut d Document) set_scheduled_selectionchange_event(value bool) {
 
 // --- Permissions ---
 
+// The default "self" allowlist requires every ancestor navigable to have the
+// document's origin, including a same-origin document below a foreign ancestor.
+fn (d &Document) default_allowlist_enables_feature() bool {
+	navigable := d.navigable() or { return false }
+	mut ancestor := navigable.parent()
+	for ancestor != none {
+		current := ancestor or { break }
+		ancestor_origin := current.active_document_origin() or { return false }
+		if !ancestor_origin.is_same_origin(d.origin()) { return false }
+		ancestor = current.parent()
+	}
+	return true
+}
+
 // https://html.spec.whatwg.org/multipage/iframe-embed-object.html#allowed-to-use
 pub fn (d &Document) is_allowed_to_use_feature(feature PolicyControlledFeature) bool {
 	// 1. If document's browsing context is null, return false.
@@ -10740,7 +10816,9 @@ pub fn (d &Document) is_allowed_to_use_feature(feature PolicyControlledFeature) 
 		// FIXME: Implement allowlist for this.
 		.camera { true }
 		// FIXME: Implement allowlist for this.
-		.focus_without_user_activation, .encrypted_media { true }
+		.focus_without_user_activation { d.default_allowlist_enables_feature() }
+		// FIXME: Implement allowlist for this.
+		.encrypted_media { true }
 		// FIXME: Implement allowlist for this.
 		.fullscreen { true }
 		// FIXME: Implement allowlist for this.

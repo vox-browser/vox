@@ -938,6 +938,13 @@ pub fn (object &Object) has_property(key PropertyName) bool {
 
 // 7.3.13 HasOwnProperty ( O, P ), https://tc39.es/ecma262/#sec-hasownproperty
 pub fn (object &Object) has_own_property(key PropertyName) bool {
+	// Objects that share the empty exotic record and are not arrays answer from
+	// own-property storage. Host descriptors, virtual length/indexed properties
+	// and every other exotic kind require the full lookup.
+	if voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots)
+		&& object.array_object == none {
+		return object.find_own_property(key) >= 0
+	}
 	return object.internal_get_own_property(key) != none
 }
 

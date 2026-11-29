@@ -110,6 +110,7 @@ pub:
 // empty text-shadow suppresses the fragment's ordinary shadows.
 pub struct TextSelectionStyle {
 pub:
+	colors_authored  bool
 	background_color css.Color
 	text_color       css.Color
 	text_color_set   bool
@@ -1231,7 +1232,7 @@ fn paintable_box_paint_box_shadow(mut commands []PaintCommand, shadows []BoxShad
 				height: shadow.shadow_rect.height
 				color: painting_color_string(shadow.color)
 				srgb_color_data: shadows[shadows.len - 1 - index].srgb_color_data
-				force_dark_role: .foreground
+				force_dark_role: .background
 				force_dark_role_set: true
 				opacity: opacity
 				blur: shadow.blur_radius
@@ -1252,7 +1253,7 @@ fn paintable_box_paint_box_shadow(mut commands []PaintCommand, shadows []BoxShad
 				height: shadow.outer_shadow_rect.height
 				color: painting_color_string(shadow.color)
 				srgb_color_data: shadows[shadows.len - 1 - index].srgb_color_data
-				force_dark_role: .foreground
+				force_dark_role: .background
 				force_dark_role_set: true
 				opacity: opacity
 				blur: shadow.blur_radius
@@ -1283,7 +1284,7 @@ fn append_inset_shadow_commands(mut commands []PaintCommand, shadows []BoxShadow
 			width: width
 			height: height
 			color: shadow.color.serialize()
-			force_dark_role: .foreground
+			force_dark_role: .background
 			force_dark_role_set: true
 			opacity: opacity
 			radius: clamp_radius(radius, width, height)
@@ -3755,6 +3756,8 @@ fn paint_text_shadow(mut commands []PaintCommand, fragment TextFragment,
 			height: fragment.height
 			color: layer.color.serialize()
 			srgb_color_data: layer.srgb_color_data
+			force_dark_role: .none_
+			force_dark_role_set: true
 			text: span_text
 			font_size: fragment.font_size
 			bold: fragment.bold
@@ -3764,6 +3767,7 @@ fn paint_text_shadow(mut commands []PaintCommand, fragment TextFragment,
 			rtl: fragment.rtl
 			opacity: opacity
 			blur: layer.blur
+			glyph_orientation: fragment.paintable_fragment.orientation
 		}
 		if retained_run := glyph_run {
 			shadow_command.glyph_run = retained_run

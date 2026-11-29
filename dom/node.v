@@ -111,6 +111,7 @@ pub enum SetNeedsLayoutTreeUpdateReason {
 	none
 	shadow_root_set_inner_html
 	style_change
+	svg_resource_content_change
 	svg_resource_element_removed
 	table_cell_span_attribute
 }
@@ -136,6 +137,7 @@ pub fn set_needs_layout_tree_update_reason_to_string(reason SetNeedsLayoutTreeUp
 		.none { 'None' }
 		.shadow_root_set_inner_html { 'ShadowRootSetInnerHTML' }
 		.style_change { 'StyleChange' }
+		.svg_resource_content_change { 'SVGResourceContentChange' }
 		.svg_resource_element_removed { 'SVGResourceElementRemoved' }
 		.table_cell_span_attribute { 'TableCellSpanAttribute' }
 	}
@@ -1254,7 +1256,7 @@ pub fn (n &Node) enclosing_link_element() ?&HTMLAnchorElement {
 				return unsafe { &HTMLAnchorElement(element) }
 			}
 		}
-		current = node.parent()
+		current = node.flat_tree_parent()
 	}
 	return none
 }
@@ -2447,6 +2449,13 @@ fn collect_nodes_for_post_connection(node &Node, mut nodes []&Node) {
 }
 
 fn run_post_connection_steps(nodes []&Node) {
+	mut has_connected_root := false
+	for node in nodes {
+		if node.is_connected() { has_connected_root = true; break }
+	}
+	if !has_connected_root { return }
+	// Collect every root if any is connected: a callback can connect a root
+	// that was initially detached before its own post-connection step.
 	// Snapshot before invoking any step; callbacks can change the tree. Only
 	// that local pointer vector uses temporary storage, never callback writes.
 	scratch := platform.begin_thread_scratch('post-connection snapshot')
@@ -2950,7 +2959,13 @@ pub fn (mut n Node) move_node(mut new_parent Node, child ?&Node) ! {
 		n.invalidate_style(.node_insert_before)
 	}
 	if n.is_connected() && !new_parent.insertion_cannot_create_boxes() {
+		moved_subtree_already_needs_layout_tree_update := n.needs_layout_tree_update
+			|| n.child_needs_layout_tree_update
+		n.set_needs_layout_tree_update(true, .node_insert_before)
 		new_parent.set_needs_layout_tree_update(true, .node_insert_before)
+		if moved_subtree_already_needs_layout_tree_update {
+			new_parent.set_child_needs_layout_tree_update(true)
+		}
 	}
 	moved_node := &n
 	n.visit_shadow_including_inclusive_descendants(fn [old_parent, moved_node] (inclusive_descendant &Node) TraversalDecision {
@@ -3359,13 +3374,41 @@ pub fn (mut n Node) set_needs_layout_tree_update(value bool, reason SetNeedsLayo
 	if n.needs_layout_tree_update {
 		mut document := unsafe { &Document(n.document()) }
 		document.mark_needs_repaint(.no)
+		has_top_layer_elements := document.top_layer_elements.len > 0
+		mut update_is_inside_top_layer_member := false
+		if has_top_layer_elements {
+			if element := n.as_element() {
+				update_is_inside_top_layer_member = element.rendered_in_top_layer()
+			}
+		}
 		for ancestor := n.flat_tree_parent(); ancestor != none;  {
 			mut current := unsafe { &Node(ancestor or { break }) }
+			if has_top_layer_elements && !update_is_inside_top_layer_member {
+				if element := current.as_element() {
+					update_is_inside_top_layer_member = element.rendered_in_top_layer()
+				}
+			}
 			if current.child_needs_layout_tree_update {
 				break
 			}
 			current.child_needs_layout_tree_update = true
 			ancestor = current.flat_tree_parent()
+		}
+		// Top-layer boxes are viewport children even when their DOM position has
+		// no flat-tree path to the document. Schedule their viewport build too.
+		if update_is_inside_top_layer_member {
+			mut document_node := unsafe { &Node(document) }
+			document_node.set_child_needs_layout_tree_update(true)
+		}
+		// SVG resource boxes live below their referencers, so changes inside a
+		// mask, clipPath or pattern must also rebuild those layout subtrees.
+		mut resource_node := if n.is_svg_element() { ?&Node(&n) } else { n.parent() }
+		for resource_node != none {
+			current := resource_node or { break }
+			if !current.is_svg_element() { break }
+			mut resource := current.as_element() or { break }
+			resource.mark_svg_resource_box_referencing_elements_for_content_change()
+			resource_node = current.parent()
 		}
 		// If this is an element with display: contents, we need to propagate the layout tree update to the parent.
 		if element := n.as_element() {
@@ -4483,6 +4526,9 @@ pub fn (n &Node) unsafe_paintable_box() ?&PaintableBox {
 pub fn (mut n Node) queue_mutation_record(type_ MutationType, attribute_name ?string, attribute_namespace ?string, old_value ?string, added_nodes []&Node, removed_nodes []&Node, previous_sibling &Node, next_sibling &Node) {
 	target := unsafe { &Node(&n) }
 	mut document := unsafe { &Document(target.document()) }
+	if document != unsafe { nil } && !document.has_mutation_observers_of_type(type_) {
+		return
+	}
 
 	// 1. Let interestedObservers be an empty map.
 	// mutationObserver -> mappedOldValue
@@ -4811,7 +4857,7 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 						}
 						continue
 					}
-					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .no, .yes, ownership)!
+					result := referenced_node.name_or_description_with_ownership(target, document, mut visited_nodes, .yes, .yes, ownership)!
 					accumulated_text.write_string(' ')
 					accumulated_text.write_string(result)
 				}
@@ -4897,7 +4943,9 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 		// F. Name From Content: Otherwise, if the current node's role allows name from content, or if the current node
 		//    is referenced by aria-labelledby, aria-describedby, or is a native host language text alternative element
 		//    (e.g. label in HTML), or is a descendant of a native host language text alternative element:
-		if element_allows_accessible_name_from_content(element, should_compute_role) || element_is_referenced_for_accessibility(element) || is_descendant == .yes {
+		// A reference grants name-from-content only during that IDREF traversal,
+		// not when the referenced element computes its own accessible name.
+		if element_allows_accessible_name_from_content(element, should_compute_role) || is_descendant == .yes {
 			// Generated content and counter values must be current before step F,
 			// including the first accessibility query before an initial layout.
 			mut mutable_document := unsafe { &Document(document) }
@@ -4989,7 +5037,8 @@ fn (n &Node) name_or_description_with_ownership(target NameOrDescription, docume
 pub fn (n &Node) accessible_name(document &Document, should_compute_role ShouldComputeRole) !string {
 	mut visited_nodes := map[UniqueNodeID]bool{}
 	// User agents MUST compute an accessible name using the rules outlined below in the section titled Accessible Name and Description Computation.
-	return n.name_or_description(.name, document, mut visited_nodes, .no, should_compute_role)
+	name := n.name_or_description(.name, document, mut visited_nodes, .no, should_compute_role)!
+	return strip_and_collapse_ascii_whitespace(name)
 }
 
 // https://www.w3.org/TR/accname-1.2/#mapping_additional_nd_description
@@ -5003,10 +5052,10 @@ pub fn (n &Node) accessible_description(document &Document) !string {
 	mut builder := strings.new_builder(0)
 	for id in described_by.fields() {
 		description_element := document.get_element_by_id(id) or { continue }
-		description := description_element.as_node().name_or_description(.description, document, mut visited_nodes, .no, .yes)!
+		description := description_element.as_node().name_or_description(.name, document, mut visited_nodes, .yes, .yes)!
 		append_accessible_text(mut builder, description)
 	}
-	return builder.str()
+	return strip_and_collapse_ascii_whitespace(builder.str())
 }
 
 pub fn Node.first_valid_id(value string, document &Document) ?string {
@@ -5023,6 +5072,10 @@ pub fn (mut n Node) add_registered_observer(registered_observer &RegisteredObser
 	state.registered_observers = state.registered_observers.clone()
 	state.registered_observers << registered_observer
 	n.cold_data_ = state
+	mut document := n.document()
+	if document != unsafe { nil } {
+		document.add_mutation_observer_types(registered_observer.options())
+	}
 }
 
 pub fn (n &Node) has_inclusive_ancestor_with_display_none_ignoring_animations() bool {

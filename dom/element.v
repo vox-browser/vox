@@ -4394,6 +4394,11 @@ pub fn (mut e Element) set_rendered_in_top_layer(value bool) {
 fn (mut e Element) exit_fullscreen_on_element_removal() {
 	// 1. Let document be removedNode's node document.
 	mut document := unsafe { &Document(e.document()) }
+	// Every fullscreen element is in the top layer. Without one, no removed
+	// descendant can need fullscreen cleanup.
+	if document.fullscreen_element() == none {
+		return
+	}
 
 	// 2. Let nodes be removedNode's shadow-including inclusive descendants that
 	//    have their fullscreen flag set, in shadow-including tree order.
@@ -6146,7 +6151,7 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	if local_name == 'nonce' && (e.is_html_element() || e.is_svg_element()) {
 		e.set_cryptographic_nonce(value_or_empty)
 	}
-	if local_name in ['autoplay', 'preload'] && e.is_html_element() && e.local_name() in ['audio', 'video'] {
+	if local_name in ['autoplay', 'preload', 'loop'] && e.is_html_element() && e.local_name() in ['audio', 'video'] {
 		if hook := e.document().media_element_resource_attribute_changed_hook_ {
 			hook(&e)
 		}
@@ -6212,14 +6217,16 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	}
 
 	if local_name == 'id' {
+		old_id := e.id_
 		if value_or_empty.len == 0 {
 			e.id_ = none
 		} else {
 			e.id_ = value_or_empty
 		}
-		if e.is_connected() {
+		// Reassigning the same ID moves no document or SVG resource index entry.
+		if e.id_ != old_id && e.is_connected() {
 			mut doc := unsafe { &Document(e.document()) }
-			doc.element_id_changed(&e, old_value)
+			doc.element_id_changed(&e, old_id)
 		}
 	} else if local_name == 'name' {
 		if value_or_empty.len == 0 {
@@ -6624,12 +6631,12 @@ pub fn (e &Element) has_hidden_ancestor() bool {
 }
 
 // Returns true when this element's id is mentioned by another element's
-// aria-labelledby attribute somewhere in the same root subtree.
+// aria-labelledby or aria-describedby attribute in the same root subtree.
 //
 // The C++ implementation consults Web::ARIA::AriaData, which collects every
 // IDREF-list ARIA attribute. The translated ARIA module depends on DOM and
 // therefore cannot be imported here without a cycle, so this DOM-side bridge
-// scans aria-labelledby tokens directly.
+// scans the naming and description IDREF tokens directly.
 pub fn (e &Element) is_referenced() bool {
 	id := e.id() or { return false }
 	root := e.as_node().root()
@@ -6639,10 +6646,12 @@ pub fn (e &Element) is_referenced() bool {
 fn id_referenced_in_subtree(node &Node, id string) bool {
 	if element := node.as_element() {
 		if element.is_html_element() {
-			if labelled_by := element.get_attribute('aria-labelledby') {
-				for token in labelled_by.fields() {
-					if token == id {
-						return true
+			for attribute in ['aria-labelledby', 'aria-describedby'] {
+				if references := element.get_attribute(attribute) {
+					for token in references.fields() {
+						if token == id {
+							return true
+						}
 					}
 				}
 			}
@@ -6760,12 +6769,20 @@ pub fn (mut e Element) set_style_uses_tree_counting_function() {
 
 // --- Lifecycle callbacks ---
 fn (e &Element) report_title_change_to_page() {
-	navigable := e.as_node().navigable() or { return }
-	if !navigable.is_traversable() { return }
-	document := e.document()
-	if document == unsafe { nil } || document.page() == unsafe { nil } { return }
-	mut page := unsafe { &Page(document.page()) }
-	page.client_page_did_change_title(document.title())
+	mut document := e.document()
+	if document == unsafe { nil } { return }
+	document.report_title_change_to_page()
+}
+
+// HTMLTitleElement::set_text and the SVG document.title setter share this
+// operation. Keep the DOM mutations intact while coalescing page reports.
+pub fn (mut e Element) set_title_text(value string) {
+	mut document := e.document()
+	document.begin_title_change_report_batch()
+	defer { document.end_title_change_report_batch() }
+	mut node := e.as_node()
+	node.string_replace_all(value)
+	e.report_title_change_to_page()
 }
 
 fn (e &Element) note_script_element_tree_change() {
@@ -7161,6 +7178,21 @@ pub fn (e &Element) get_an_elements_target(target ?string) string {
 	return ''
 }
 
+// https://html.spec.whatwg.org/multipage/dom.html#advisory-information
+pub fn (e &Element) advisory_information() string {
+	for current := ?&Element(e); current != none; {
+		element := current or { break }
+		if element.is_html_element() {
+			if title := element.get_attribute('title') {
+				// An empty title stops inheritance and means no advisory information.
+				return title.replace('\r\n', '\n').replace('\r', '\n')
+			}
+		}
+		current = element.as_node().flat_tree_parent_element()
+	}
+	return ''
+}
+
 // https://html.spec.whatwg.org/multipage/links.html#get-an-element's-noopener
 pub fn (e &Element) get_an_elements_noopener(url URL, target string) TokenizedFeatureNoOpener {
 	_ = url
@@ -7222,10 +7254,9 @@ pub fn (mut e Element) follow_the_hyperlink(hyperlink_suffix ?string, user_invol
 		url = dom_url_parse(url_string + suffix, url_record, 'UTF-8') or { return }
 	}
 
-	// 11. Let referrerPolicy be the current state of subject's referrerpolicy content attribute.
-	referrer_policy := e.get_attribute_value('referrerpolicy')
-
-	// FIXME: 12. If subject's link types includes the noreferrer keyword, then set referrerPolicy to "no-referrer".
+	// 11-12. The noreferrer link type overrides the referrerpolicy attribute.
+	link_types := split_on_ascii_whitespace(to_ascii_lowercase(e.get_attribute_value('rel')))
+	referrer_policy := if 'noreferrer' in link_types { 'no-referrer' } else { e.get_attribute_value('referrerpolicy') }
 
 	// 13. Navigate targetNavigable to urlString using subject's node document, with referrerPolicy set to referrerPolicy
 	//     and userInvolvement set to userInvolvement.
@@ -7456,7 +7487,7 @@ fn (e &Element) svg_use_reference_url() ?URL {
 fn (e &Element) svg_use_reference_is_same_document(reference URL) bool {
 	mut reference_without_fragment := reference
 	reference_without_fragment.set_fragment(none)
-	mut document_without_fragment := e.document().url
+	mut document_without_fragment := e.document().base_url()
 	document_without_fragment.set_fragment(none)
 	return reference_without_fragment == document_without_fragment
 }
@@ -7573,16 +7604,38 @@ fn (mut e Element) svg_use_clone_element_tree_as_our_shadow_tree(target ?&Elemen
 }
 
 fn (mut e Element) svg_use_process_the_url() {
+	if e.document().defer_initial_svg_use_updates_ {
+		return
+	}
 	target := e.svg_use_referenced_element()
 	e.svg_use_clone_element_tree_as_our_shadow_tree(target)
 }
 
+// An identifier-only fragment survives URL parsing unchanged. Reject unrelated
+// mutations before parsing the URL or looking up the target. Other hrefs can
+// contain escaped IDs or whitespace, so they still go through URL resolution.
+fn svg_use_href_can_reference_changed_element(href string, changed_element &Element) bool {
+	if href.len == 0 { return false }
+	if href[0] != `#` || href.len == 1 { return true }
+	fragment := href.substr_unsafe(1, href.len)
+	if !fragment.is_identifier() { return true }
+	for element := ?&Element(changed_element); element != none; {
+		ancestor := element or { break }
+		if id := ancestor.id() {
+			if id == fragment { return true }
+		}
+		element = ancestor.as_node().parent_element()
+	}
+	return false
+}
+
 pub fn (mut e Element) svg_element_changed(svg_element &Element) {
-	if !e.is_svg_element() || e.local_name() != 'use' {
+	if !e.is_svg_element() || e.local_name() != 'use'
+		|| !svg_use_href_can_reference_changed_element(e.svg_use_href(), svg_element) {
 		return
 	}
 	to_clone := e.svg_use_referenced_element() or { return }
-	if to_clone == svg_element || to_clone.as_node().is_ancestor_of(svg_element.as_node()) {
+	if voidptr(to_clone) == voidptr(svg_element) || to_clone.as_node().is_ancestor_of(svg_element.as_node()) {
 		e.svg_use_clone_element_tree_as_our_shadow_tree(to_clone)
 	}
 }
@@ -7604,8 +7657,10 @@ pub fn (mut e Element) svg_element_removed(svg_element &Element) {
 }
 
 pub fn (mut e Element) update_use_elements_that_reference_this() {
-	if !e.is_svg_element() || e.local_name() == 'use' || e.id() == none || !e.is_connected()
-		|| !e.document().is_completely_loaded() || e.as_node().root().as_shadow_root() != none {
+	if !e.is_svg_element() || e.local_name() == 'use' || !e.is_connected()
+		|| e.document().readiness() == .loading || !e.document().has_seen_element_local_name('use')
+		|| e.document().defer_initial_svg_use_updates_
+		|| e.as_node().root().as_shadow_root() != none {
 		return
 	}
 	document_root := unsafe { &Node(e.document()) }
@@ -7636,6 +7691,26 @@ pub fn (mut e Element) remove_from_use_element_that_reference_this() {
 		}
 		return .@continue
 	})
+}
+
+// Build the instances once after projecting a fresh, inert XML tree. A loading
+// document already batches through its readiness transition, and a document
+// with a window or resource hook may have observable insertion side effects.
+pub fn (mut d Document) begin_initial_xml_svg_use_batch() bool {
+	if d.defer_initial_svg_use_updates_ || d.readiness() != .complete
+		|| d.get_window() != none || d.get_browsing_context() != none
+		|| d.svg_use_resource_hook_ != none || d.as_node().has_children() {
+		return false
+	}
+	d.defer_initial_svg_use_updates_ = true
+	return true
+}
+
+pub fn (mut d Document) finish_initial_xml_svg_use_batch() {
+	d.defer_initial_svg_use_updates_ = false
+	if d.has_seen_element_local_name('use') {
+		d.refresh_svg_use_shadow_trees()
+	}
 }
 
 pub fn (mut d Document) refresh_svg_use_shadow_trees() {
@@ -7675,6 +7750,13 @@ pub fn (mut e Element) mark_svg_resource_box_referencing_elements_for_layout_tre
 		mut state := e.copy_dependency_data()
 		state.svg_boxes = []&Element{}
 		e.dependency_data_ = state
+	}
+}
+
+pub fn (mut e Element) mark_svg_resource_box_referencing_elements_for_content_change() {
+	for referencing_element in e.svg_box_references() {
+		mut node := unsafe { &Node(referencing_element.as_node()) }
+		node.set_needs_layout_tree_update(true, .svg_resource_content_change)
 	}
 }
 
@@ -7752,13 +7834,28 @@ pub fn (mut d Document) note_svg_paint_resources_changed() {
 
 // https://svgwg.org/svg2-draft/types.html#__svg__SVGElement__ownerSVGElement
 //
-// The nearest ancestor `svg` element in the flat tree; none when this element is
+// The nearest ancestor `svg` element through DOM parents and shadow hosts; none when this element is
 // the outermost `svg` element.
 pub fn (e &Element) owner_svg_element() ?&Element {
 	if !e.is_svg_element() {
 		return none
 	}
-	mut ancestor := e.as_node().flat_tree_parent()
+	if e.is_svg_svg_element() {
+		parent := e.as_node().parent() or { return none }
+		if parent.is_svg_foreign_object_element() {
+			return none
+		}
+		// Only a use element's shadow root continues the enclosing SVG tree.
+		if shadow_root := parent.as_shadow_root() {
+			host := shadow_root.host() or { return none }
+			if !host.as_node().is_svg_use_element() {
+				return none
+			}
+		} else if !parent.is_svg_element() {
+			return none
+		}
+	}
+	mut ancestor := e.as_node().parent_or_shadow_host()
 	for {
 		current := ancestor or { return none }
 		if element := current.as_element() {
@@ -7766,7 +7863,7 @@ pub fn (e &Element) owner_svg_element() ?&Element {
 				return element
 			}
 		}
-		ancestor = current.flat_tree_parent()
+		ancestor = current.parent_or_shadow_host()
 	}
 	return none
 }

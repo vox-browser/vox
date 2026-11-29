@@ -696,6 +696,10 @@ pub fn set_sec_fetch_mode_header(mut request Request) {
 }
 
 pub fn set_sec_fetch_site_header(mut request Request) {
+	if request.is_navigation_request() && request.user_agent_initiated {
+		request.header_list.append(http.Header{ name: 'Sec-Fetch-Site', value: 'none' })
+		return
+	}
 	mut value := 'same-origin'
 	for url in request.url_list {
 		origin := request.origin.origin or {
@@ -721,7 +725,7 @@ pub fn set_sec_fetch_user_header(mut request Request) {
 }
 
 pub fn append_fetch_metadata_headers_for_request(mut request Request) {
-	if securecontexts.is_url_potentially_trustworthy(request.url()) != .potentially_trustworthy {
+	if securecontexts.is_url_potentially_trustworthy(request.current_url()) != .potentially_trustworthy {
 		return
 	}
 	set_sec_fetch_dest_header(mut request)
@@ -1031,8 +1035,15 @@ pub fn scheme_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 		origin := request.origin.origin or {
 			return PendingResponse.create(mut request, Response.network_error("Request with 'file:' or 'resource:' URL blocked"))
 		}
-		if (!origin.is_opaque() && !origin.serialize().starts_with('file:') && !origin.serialize().starts_with('resource:'))
-			|| request.destination == none {
+		origin_is_allowed := if scheme == 'file' {
+			origin.is_file_origin()
+		} else {
+			origin.is_opaque() || origin.serialize().starts_with('file:')
+				|| origin.serialize().starts_with('resource:')
+		}
+		browser_initiated_navigation := request.client == none && !request.client_present
+			&& request.mode == .navigate
+		if (!browser_initiated_navigation && !origin_is_allowed) || request.destination == none {
 			return PendingResponse.create(mut request, Response.network_error("Request with 'file:' or 'resource:' URL blocked"))
 		}
 		return nonstandard_resource_loader_file_or_http_network_fetch(params, host)
@@ -1121,7 +1132,7 @@ pub fn main_fetch(params &FetchParams, host &FetchHost) &PendingResponse {
 			}
 			is_file_to_file_font_load := if request_origin := origin {
 				is_font := if destination := request.destination { destination == .font } else { false }
-				request_origin.is_opaque_file_origin() && request.current_url().scheme() == 'file'
+				request_origin.is_file_origin() && request.current_url().scheme() == 'file'
 					&& is_font
 			} else { false }
 			if (is_same_origin && request.response_tainting == .basic) || is_file_to_file_font_load || request.current_url().scheme() == 'data' || request.mode in [

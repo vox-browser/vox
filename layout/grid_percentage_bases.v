@@ -7,11 +7,7 @@ fn initialize_grid_item_percentage_bases(mut state LayoutState, container &Node,
 	vertical := grid_is_vertical(container)
 	mut tracks := unsafe { columns }
 	if vertical {
-		tracks = resolve_grid_axis_tracks_in_state(mut state, container, false, row_basis, row_gap, height_definite, implicit_rows, if required_rows > 0 {
-			required_rows
-		} else {
-			1
-		})
+		tracks = resolve_grid_axis_tracks_in_state(mut state, container, false, row_basis, row_gap, height_definite, implicit_rows, required_rows)
 	}
 	gap := if vertical { row_gap } else { column_gap }
 	container_values := state.get(container.as_node_with_style() or { return })

@@ -886,7 +886,7 @@ pub fn (mut model NavigableModel) choose_a_navigable(name string, no_opener bool
 		chosen = model.parent_ or { &model }
 	} else if lower_name == '_top' {
 		chosen = model.traversable_navigable()
-	} else if lower_name != '_blank' && !no_opener {
+	} else if lower_name != '_blank' {
 		chosen = model.find_a_navigable_by_target_name(name)
 	}
 	if chosen == none {
@@ -1072,9 +1072,10 @@ fn create_navigation_params_from_a_srcdoc_resource(entry &SessionHistoryEntry, n
 	mut response := fetch.Response.create()
 	srcdoc_url := dom.URL{ value: 'about:srcdoc' }
 	response.url_list = [srcdoc_url]
+	// The resource is already UTF-8; do not let encoding sniffing reinterpret it.
 	response.header_list.append(http.Header{
 		name: 'Content-Type'
-		value: 'text/html'
+		value: 'text/html;charset=utf-8'
 	})
 	response.set_body_bytes(resource.bytes())
 	creator := navigable.container_document() or { navigable.active_document() or { return error('Missing srcdoc creator') } }
@@ -1179,6 +1180,7 @@ fn create_navigation_fetch_request(entry &SessionHistoryEntry, navigable &Naviga
 	}
 	if navigable.is_top_level_traversable() {
 		request.top_level_navigation_initiator_origin = state.initiator_origin
+		request.user_agent_initiated = state.user_agent_initiated
 	}
 	if request.client == none {
 		request.origin = fetch.RequestOrigin{
@@ -1186,6 +1188,14 @@ fn create_navigation_fetch_request(entry &SessionHistoryEntry, navigable &Naviga
 			origin: dom.origin_create_opaque()
 		}
 		request.referrer = fetch.Referrer{ sentinel: .no_referrer }
+	}
+	// Re-fetch an entry with the origin that created it, rather than the page
+	// asking to traverse or reload it. This also preserves a resubmitted POST's
+	// Origin header. Opaque initiators retain the ordinary fetch behavior.
+	if initiator_origin := state.initiator_origin {
+		if !initiator_origin.is_opaque() {
+			request.origin = fetch.RequestOrigin{ is_client: false, origin: initiator_origin }
+		}
 	}
 	match state.resource {
 		POSTResource {
@@ -1370,6 +1380,9 @@ pub fn (mut model NavigableModel) populate_session_history_entry_document(entry 
 				}
 			}
 		}
+		// Response-backed documents are loading before the host or parser can
+		// observe them, including when script readiness defers parser start.
+		if state.resource is string { document.update_readiness(.loading) }
 		if hook := model.document_created_hook_ { hook(document) }
 		mut payload := document.enter_native_storage()
 		match state.resource {
@@ -1457,9 +1470,9 @@ fn parse_navigated_text_document(document &dom.Document, source string, type_ mi
 
 fn parse_navigated_xml_document(document &dom.Document, source string) {
 	mut owner := unsafe { &dom.Document(document) }
-	// A malformed document keeps what was built before the error, as no
-	// error document is translated for this path yet.
-	parse_xml_document_source(document, source) or {}
+	parse_xml_document_source(document, source) or {
+		dom.convert_to_xml_error_document(mut owner, 'Failed to parse XML document: ${err}')
+	}
 	// The end steps of the HTML parser, which the XML parser has no state for.
 	owner.update_readiness(.interactive)
 	owner.update_readiness(.complete)
@@ -1560,6 +1573,7 @@ fn (mut model NavigableModel) begin_navigation(params NavigableNavigateParams) {
 	mut state := &DocumentState{
 		origin: params.url.origin()
 		initiator_origin: initiator_origin
+		user_agent_initiated: params.source_document == unsafe { nil }
 		request_referrer_policy: params.referrer_policy
 		resource: params.document_resource
 		ever_populated: false
@@ -1781,7 +1795,7 @@ pub fn perform_url_and_history_update_steps(document &dom.Document, new_url dom.
 	// The navigable's session history outlives the document whose script
 	// pushed or replaced this entry; keep the entry and its payload persistent.
 	persistent := platform.enter_persistent()
-	new_entry := &SessionHistoryEntry{
+	mut new_entry := &SessionHistoryEntry{
 		url: persistent_session_history_url(new_url)
 		classic_history_api_state: persistent_serialization_record(serialized_data or {
 			active_entry.classic_history_api_state
@@ -1795,6 +1809,9 @@ pub fn perform_url_and_history_update_steps(document &dom.Document, new_url dom.
 		HistoryHandlingBehavior.replace
 	} else {
 		history_handling_
+	}
+	if history_handling == .replace {
+		new_entry.navigation_api_key = active_entry.navigation_api_key
 	}
 	mut mutable_document := unsafe { &dom.Document(document) }
 	if history_handling == .push {
@@ -1898,9 +1915,16 @@ fn (mut model NavigableModel) navigate_to_a_javascript_url(url dom.URL, history_
 		model.set_ongoing_navigation(NavigableOngoingNavigation{})
 		return
 	}
+	mut user_agent_initiated := false
+	if old_entry := model.active_session_history_entry_ {
+		if old_state := old_entry.document_state {
+			user_agent_initiated = old_state.user_agent_initiated
+		}
+	}
 	state := &DocumentState{
 		document: document
 		document_id_: document.unique_id()
+		user_agent_initiated: user_agent_initiated
 		origin: initiator_origin
 		ever_populated: true
 		navigable_target_name: model.target_name()
@@ -2132,7 +2156,9 @@ pub fn (mut model NavigableModel) inform_the_navigation_api_about_child_navigabl
 fn (mut model NavigableModel) inform_the_navigation_api_about_aborting_navigation() {
 	if mut window := model.active_window() {
 		mut navigation := unsafe { &Navigation(window.navigation()) }
-		navigation.abort_the_ongoing_navigation(dom.js_string('AbortError: navigation aborted'))
+		for navigation.ongoing_navigate_event() != none {
+			navigation.abort_the_ongoing_navigation(dom.js_string('AbortError: navigation aborted'))
+		}
 	}
 }
 
@@ -2414,6 +2440,7 @@ pub fn (mut model NavigableModel) set_has_been_destroyed() {
 	if model.delaying_load_events_ { model.set_delaying_load_events(false) }
 	mut host := unsafe { &dom.Navigable(model.host_) }
 	host.set_has_been_destroyed()
+	model.clear_navigation_load_event_guard()
 	model.resolve_all_pending_main_thread_scrolls()
 	model.inform_the_navigation_api_about_child_navigable_destruction()
 }
