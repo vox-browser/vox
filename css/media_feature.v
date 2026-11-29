@@ -45,6 +45,7 @@ pub enum MediaFeatureID {
 	video_color_gamut
 	video_dynamic_range
 	width
+	webkit_transform_3d
 }
 
 pub enum MediaFeatureValueKind {

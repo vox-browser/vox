@@ -115,6 +115,7 @@ fn media_feature_id_for_name(name string) ?MediaFeatureID {
 		}
 		20 {
 			match name {
+				'-webkit-transform-3d' { MediaFeatureID.webkit_transform_3d }
 				'environment-blending' { MediaFeatureID.environment_blending }
 				'prefers-color-scheme' { MediaFeatureID.prefers_color_scheme }
 				'prefers-reduced-data' { MediaFeatureID.prefers_reduced_data }
@@ -168,6 +169,7 @@ fn query_media_feature_by_id(feature_id MediaFeatureID, document ?&dom.Document)
 	viewport_width := if doc := document { doc.viewport_rect().width } else { 800.0 }
 	viewport_height := if doc := document { doc.viewport_rect().height } else { 600.0 }
 	return match feature_id {
+		.webkit_transform_3d { media_feature_integer_value(1) }
 		.any_hover, .hover {
 			media_feature_ident_value('hover')
 		}

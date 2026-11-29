@@ -1645,6 +1645,7 @@ fn query_media_feature_by_name(feature_name string, document ?&dom.Document) ?Me
 	viewport_width := if doc := document { doc.viewport_rect().width } else { 800.0 }
 	viewport_height := if doc := document { doc.viewport_rect().height } else { 600.0 }
 	return match feature_name {
+		'-webkit-transform-3d' { media_feature_integer_value(1) }
 		'any-hover', 'hover' {
 			media_feature_ident_value('hover')
 		}
@@ -1904,6 +1905,7 @@ fn media_feature_comparison_to_string(comparison MediaFeatureComparison) string 
 
 fn media_feature_is_known(name string) bool {
 	return name.to_lower() in [
+		'-webkit-transform-3d',
 		'any-hover',
 		'any-pointer',
 		'aspect-ratio',
@@ -1965,7 +1967,7 @@ fn media_feature_accepts_type_name(name string, value_type MediaFeatureValueType
 	lower := name.to_lower()
 	return match value_type {
 		.boolean {
-			lower == 'grid'
+			lower in ['grid', '-webkit-transform-3d']
 		}
 		.integer {
 			lower in [
