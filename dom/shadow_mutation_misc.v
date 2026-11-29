@@ -1128,8 +1128,16 @@ pub fn assign_slottables(slot &HTMLSlotElement) {
 		signal_a_slot_change(slot)
 	}
 
-	// Clear any previously assigned slottables before installing the new assignment list.
+	// Clear departures only while they still belong to this slot. A previous
+	// tree-wide assignment may already have moved them to a different slot.
 	for old_slottable in slot.assigned_nodes_internal() {
+		assigned_slot := old_slottable.assigned_slot_internal() or { continue }
+		if voidptr(assigned_slot) != voidptr(slot) {
+			continue
+		}
+		if slottables.any(voidptr(it) == voidptr(old_slottable)) {
+			continue
+		}
 		mut old_node := unsafe { &Node(old_slottable) }
 		old_node.set_assigned_slot(none)
 		if element := old_slottable.as_element() {
@@ -1141,6 +1149,11 @@ pub fn assign_slottables(slot &HTMLSlotElement) {
 	// 4. For each slottable in slottables, set slottable's assigned slot to slot.
 	for slottable in slottables {
 		mut node := unsafe { &Node(slottable) }
+		if old_slot := node.assigned_slot_internal() {
+			if voidptr(old_slot) == voidptr(slot) {
+				continue
+			}
+		}
 		node.set_assigned_slot(slot)
 		if element := slottable.as_element() {
 			mut mutable_element := unsafe { &Element(element) }
