@@ -2240,8 +2240,19 @@ fn reify_serialized_style_map_value(property PropertyNameAndID, serialized_value
 	}
 }
 
+// Disconnected elements have no computed style, including registered custom
+// properties. Declaration-backed maps remain available independently of a tree.
+fn (property_map &StylePropertyMapReadOnly) computed_style_is_disconnected() bool {
+	if element := property_map.element {
+		return !element.element().is_connected()
+	}
+	return false
+}
+
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-get
 pub fn (mut property_map StylePropertyMapReadOnly) get(property_name string) ?CSSStyleValue {
+	if property_map.computed_style_is_disconnected() { return none }
+
 	// The get(property) method, when called on a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2278,6 +2289,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) get(property_name string) ?CS
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-getall
 pub fn (mut property_map StylePropertyMapReadOnly) get_all(property_name string) []CSSStyleValue {
+	if property_map.computed_style_is_disconnected() { return []CSSStyleValue{} }
+
 	// The getAll(property) method, when called on a StylePropertyMap this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2319,6 +2332,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) get_all(property_name string)
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-has
 pub fn (mut property_map StylePropertyMapReadOnly) has(property_name string) bool {
+	if property_map.computed_style_is_disconnected() { return false }
+
 	// The has(property) method, when called on a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. If property is not a custom property name string, set property to property ASCII lowercased.
@@ -2351,6 +2366,8 @@ pub fn (mut property_map StylePropertyMapReadOnly) has(property_name string) boo
 
 // https://drafts.css-houdini.org/css-typed-om-1/#dom-stylepropertymapreadonly-size
 pub fn (property_map &StylePropertyMapReadOnly) size() u32 {
+	if property_map.computed_style_is_disconnected() { return 0 }
+
 	// The size attribute, on getting from a StylePropertyMapReadOnly this, must perform the following steps:
 
 	// 1. Return the size of the value of this's [[declarations]] internal slot.
@@ -2378,6 +2395,8 @@ pub fn (property_map &StylePropertyMapReadOnly) size() u32 {
 }
 
 pub fn (mut property_map StylePropertyMapReadOnly) get_style_value(property PropertyNameAndID) ?&dom.StyleValue {
+	if property_map.computed_style_is_disconnected() { return none }
+
 	if element := property_map.element {
 		if property.is_custom_property() {
 			value := element.get_custom_property(property.name()) or {
