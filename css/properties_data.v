@@ -404,10 +404,15 @@ pub fn (mut c CascadedProperties) set_property(property_id PropertyID, value &do
 	defer { if entered { c.scratch_arena_.leave(entry) } }
 	c.contained_properties_cache_[cascaded_property_index(property_id)] = 1
 	head := c.entry_heads_.get(property_id)
+	mut previous := -1
 	mut index := head
 	for index >= 0 {
 		mut node := c.entry_node(index)
-		if node.entry.origin == origin && option_string_equal(node.entry.layer_name, layer_name) {
+		same_shadow_context := if existing := node.entry.source_shadow_root {
+			if incoming := source_shadow_root { voidptr(existing) == voidptr(incoming) } else { false }
+		} else { source_shadow_root == none }
+		if node.entry.origin == origin && option_string_equal(node.entry.layer_name, layer_name)
+			&& same_shadow_context {
 			if node.entry.property.important == .yes && important == .no {
 				if !entered { report_cascade_override_without_allocation() }
 				return
@@ -419,9 +424,18 @@ pub fn (mut c CascadedProperties) set_property(property_id PropertyID, value &do
 			}
 			node.entry.source = source
 			node.entry.source_shadow_root = source_shadow_root
+			// A replacement was applied after the current winner. Preserve the
+			// entry's storage, but move it to the front of the winner chain.
+			if previous >= 0 {
+				mut previous_node := c.entry_node(previous)
+				previous_node.previous = node.previous
+				node.previous = head
+				c.entry_heads_.set(property_id, index)
+			}
 			if !entered { report_cascade_override_without_allocation() }
 			return
 		}
+		previous = index
 		index = node.previous
 	}
 	new_entry := CascadedPropertiesEntry{
