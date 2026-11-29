@@ -7,6 +7,8 @@
 #include <gc/gc_mark.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include "js_heap.h"
@@ -18,6 +20,9 @@ typedef struct {
     char *current;
     char *stop;
     char *start;
+    void *previous;
+    void *next;
+    void *scope;
 } VoxArenaBlockView;
 
 static pthread_mutex_t vox_js_heap_blocks_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -303,7 +308,26 @@ uint64_t vox_js_heap_weak_cell_epoch(void) {
     return vox_js_heap_state == 1 ? (uint64_t)GC_get_gc_no() : 0;
 }
 
-/* Diagnostic: one "block START STOP CURRENT" line per registered arena block. */
+static uint64_t vox_js_heap_resident_bytes(char *start, char *end) {
+    long page = sysconf(_SC_PAGESIZE);
+    uintptr_t lo = ((uintptr_t)start + (uintptr_t)page - 1) & ~((uintptr_t)page - 1);
+    uintptr_t hi = (uintptr_t)end & ~((uintptr_t)page - 1);
+    if (hi <= lo) return 0;
+    size_t pages = (hi - lo) / (uintptr_t)page;
+    char *vector = malloc(pages);
+    if (!vector) return 0;
+    uint64_t resident = 0;
+    if (mincore((void *)lo, hi - lo, vector) == 0) {
+        for (size_t index = 0; index < pages; index++) {
+            if (vector[index] & MINCORE_INCORE) resident += (uint64_t)page;
+        }
+    }
+    free(vector);
+    return resident;
+}
+
+/* Diagnostic: "block START STOP CURRENT SCOPE RESIDENT_USED RESIDENT_TAIL" per
+ * registered arena block; the tail is the part past the bump pointer. */
 int vox_js_heap_dump_blocks(const char *path) {
     FILE *out = fopen(path, "w");
     if (!out) return 0;
@@ -311,7 +335,11 @@ int vox_js_heap_dump_blocks(const char *path) {
     for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
         VoxArenaBlockView *block = vox_js_heap_blocks[index];
         if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;
-        fprintf(out, "block %p %p %p\n", (void *)block->start, (void *)block->stop, (void *)block->current);
+        char *current = block->current;
+        if (current < block->start || current > block->stop) current = block->stop;
+        fprintf(out, "block %p %p %p %p %llu %llu\n", (void *)block->start, (void *)block->stop, (void *)block->current,
+                block->scope, (unsigned long long)vox_js_heap_resident_bytes(block->start, current),
+                (unsigned long long)vox_js_heap_resident_bytes(current, block->stop));
     }
     pthread_mutex_unlock(&vox_js_heap_blocks_lock);
     fclose(out);
