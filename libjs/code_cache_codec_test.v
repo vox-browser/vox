@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: BSD-2-Clause
+module libjs
+
+const code_cache_probe_source = '
+var big = 12345678901234567890123n, neg = -big, ratio = 0.125, flag = true, nothing = null;
+function* counter(limit = 3, ...rest) { for (let i = 0; i < limit; i++) yield i + rest.length; }
+async function later(value) { try { return await value; } catch (error) { return error; } finally { flag = !flag; } }
+class Shape { static count = 0; side = 2; #secret = "s"; constructor(name) { this.name = name; Shape.count++; }
+  area() { return this.side * this.side; } get secret() { return this.#secret; } static { Shape.ready = true; } }
+class Square extends Shape { area() { return super.area() + 1; } }
+function tag(strings, ...values) { return strings.raw.join("|") + values.join(","); }
+function shapes({ a, b: [c, d] = [1, 2] }, e = a + 1) {
+  const pattern = /x(\\d+)/gi; label: for (const key in { a, c }) { if (key) continue label; }
+  return [a, c, d, e, pattern.source, tag`one\${a}two\${e}`].join(";");
+}
+var square = new Square("sq");
+[...counter(2, 9)].join(",") + "/" + square.area() + "/" + square.secret + "/" + shapes({ a: 5 }) + "/" + String(big) + String(neg) + ratio + nothing
+'
+
+fn code_cache_round_trip(executable &Executable, context CodeCacheContext, synthesized map[voidptr]int, mut vm VM) {
+	mut writer := CodeWriter{}
+	writer.executable(executable, synthesized) or { panic(err) }
+	mut reader := CodeReader{bytes: writer.bytes}
+	decoded := reader.executable(mut vm, context) or { panic(err) }
+	assert reader.offset == writer.bytes.len
+	decoded.validate(0) or { panic('decoded executable failed validation: ${err}') }
+	mut again := CodeWriter{}
+	again.executable(decoded, synthesized) or { panic(err) }
+	assert again.bytes == writer.bytes
+}
+
+fn test_compiled_code_and_released_records_round_trip() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	// Only releasable (large) sources register synthesized records; the cache
+	// stores only such sources.
+	parsed_probe := parse_source_releasable(code_cache_probe_source + '/*' + 'x'.repeat(20000) + '*/', .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'probe.js', parsed: parsed_probe, is_strict_mode: parsed_probe.is_strict_mode}
+	assert vm.run(mut script)!.as_string().str() == '1,2/5/s/5;1;2;6;x(\\d+);one|two|5,6/12345678901234567890123-123456789012345678901230.125null'
+	parsed := script.parsed
+	mut synthesized := map[voidptr]int{}
+	for index, record in parsed.synthesized_records { synthesized[voidptr(record)] = index }
+	top := script.cached_executable or { panic('the script compiled') }
+	context := CodeCacheContext{parsed_source: parsed, source_code: top.source_code, synthesized: parsed.synthesized_records}
+	code_cache_round_trip(top, context, synthesized, mut vm)
+	mut functions := 0
+	for entry in parsed.function_table.entries {
+		data := entry or { continue }
+		for cached in vm.realm().function_executable_cache[voidptr(data)] or { continue } {
+			code_cache_round_trip(cached.executable, context, synthesized, mut vm)
+			functions++
+		}
+	}
+	assert functions >= 8
+	// Released records round-trip too, including complex parameter lists.
+	parsed.release_syntax()
+	for entry in parsed.function_table.entries {
+		data := entry or { continue }
+		if !data.released { continue }
+		mut writer := CodeWriter{}
+		writer.function_record(data)!
+		mut reader := CodeReader{bytes: writer.bytes}
+		decoded := reader.function_record()!
+		mut again := CodeWriter{}
+		again.function_record(decoded)!
+		assert again.bytes == writer.bytes
+		assert decoded.simple_parameters() == data.simple_parameters()
+	}
+}
+
+fn test_truncated_records_are_rejected() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function f(a) { return a + "x" } f(1)', vm.realm(), 'cut.js', unsafe { nil })!
+	vm.run(mut script)!
+	top := script.cached_executable or { panic('the script compiled') }
+	mut writer := CodeWriter{}
+	writer.executable(top, map[voidptr]int{})!
+	for length in [0, 3, writer.bytes.len / 2, writer.bytes.len - 1] {
+		mut reader := CodeReader{bytes: writer.bytes[..length]}
+		if _ := reader.executable(mut vm, CodeCacheContext{parsed_source: script.parsed}) {
+			assert false, 'a ${length}-byte prefix decoded'
+		}
+	}
+}
