@@ -1,3 +1,4 @@
+@[has_globals]
 module platform
 
 import os
@@ -39,6 +40,19 @@ pub fn (arena &Arena) scope_address() u64 {
 	return u64(voidptr(arena.scope))
 }
 
+const record_arena_scope_labels = os.getenv('VOX_CAPTURE_ARENA_BLOCKS_PATH') != ''
+
+__global arena_scope_labels map[u64]string
+
+// Diagnostic: the label of the platform Arena that last began at a scope
+// address (main thread only, like platform Arenas).
+fn note_arena_scope_label(scope voidptr, label string) {
+	if !record_arena_scope_labels { return }
+	persistent := enter_persistent()
+	defer { leave_persistent(persistent) }
+	arena_scope_labels[u64(scope)] = label.clone()
+}
+
 fn C.vox_js_heap_dump_blocks(path &char) int
 
 // Diagnostic: writes every registered arena block ("block START STOP CURRENT",
@@ -54,6 +68,9 @@ pub fn dump_arena_blocks(path string) {
 			lines << 'pool ${cache.start(index)} ${cache.size(index)}'
 		}
 		release_prealloc_recycle_cache(cache)
+		for scope, label in arena_scope_labels {
+			lines << 'label 0x${scope:x} ${label}'
+		}
 		mut existing := os.read_file(path) or { '' }
 		existing += lines.join('\n') + '\n'
 		os.write_file(path, existing) or {}

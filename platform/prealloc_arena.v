@@ -299,6 +299,7 @@ fn (mut arena Arena) begin_scope() {
 		unsafe { prealloc_scope_leave(scope) }
 		leave_persistent(entry)
 		arena.scope = unsafe { &PreallocScopeView(scope) }
+		note_arena_scope_label(scope, arena.label)
 		arena.tail = arena.scope.first
 		// The detached first block is not chained to the block it was begun
 		// after, so walks of one arena never reach another.
