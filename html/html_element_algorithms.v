@@ -797,7 +797,8 @@ pub fn html_element_did_lose_focus(element &dom.HTMLElement) {
 pub fn html_element_removed_from(element &dom.HTMLElement, old_parent ?&dom.Node, old_root &dom.Node) {
 	mut dom_element := dom_element_from_html_element(element)
 	dom_element.removed_from(old_parent, old_root)
-	if html_element_popover(element) != none {
+	// Hiding an already hidden popover does nothing; avoid parsing its attribute.
+	if element.popover_visibility_state() == .showing {
 		html_element_hide_popover(element, .no, .no, .no, .yes, none) or {}
 	}
 
