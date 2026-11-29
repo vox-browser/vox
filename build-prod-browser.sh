@@ -301,9 +301,10 @@ if [ "$gc_mode" = prealloc ] && [ "${VOX_PREALLOC_SAMPLER:-0}" = 1 ]; then
     cc -O2 -c "$repo_dir/tools/prealloc_allocation_sampler.c" -o "$sampler_object"
     extra_ldflags="$extra_ldflags $sampler_object"
 fi
-if [ "$gc_mode" = prealloc ] && [ "${VOX_BUILD_JS_HEAP:-0}" = 1 ]; then
+if [ "$gc_mode" = prealloc ] && [ "${VOX_BUILD_JS_HEAP:-1}" = 1 ]; then
     # Collect what JavaScript allocates and no longer reaches (platform/js_heap.c);
     # arena memory stays uncollected and serves as the collector's roots.
+    # VOX_BUILD_JS_HEAP=0 builds without it; VOX_JS_HEAP=0 turns it off at run time.
     set -- "$@" -d vox_js_heap
 fi
 if [ "$gc_mode" = prealloc ]; then
