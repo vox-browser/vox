@@ -461,9 +461,18 @@ fn dom_style_value_to_css_text(value &dom.StyleValue) string {
 	return value.css_text
 }
 
+// https://drafts.csswg.org/cssom/#dom-window-getcomputedstyle
+fn element_exposes_computed_style(element &dom.Element) bool {
+	if !element.is_connected() {
+		return false
+	}
+	return element.as_node().shadow_including_root().document().get_browsing_context() != none
+}
+
 fn css_style_properties_length(properties &CSSStyleProperties) int {
 	if properties.is_computed() {
-		if properties.owner_node == none {
+		owner := properties.owner_node or { return 0 }
+		if !element_exposes_computed_style(owner.element()) {
 			return 0
 		}
 		return number_of_longhand_properties + properties.computed_custom_property_names().len
@@ -966,7 +975,7 @@ pub fn (properties &CSSStyleProperties) get_property(property_id PropertyID) ?St
 
 fn computed_custom_property_for_cssom(owner dom.AbstractElement, name string) ?&dom.CSSStyleValue_ {
 	element := owner.element()
-	if element.as_node().is_connected() && owner.document().get_browsing_context() != none {
+	if element_exposes_computed_style(element) {
 		mut document := unsafe { &dom.Document(owner.document()) }
 		mut computer := css_style_computer_for(document)
 		if document.element_needs_style_update(element) { document.update_style() }
@@ -1001,6 +1010,9 @@ pub fn (properties &CSSStyleProperties) custom_property(custom_property_name str
 	properties.ensure_declarations_parsed()
 	if properties.is_computed() {
 		owner := properties.owner_node or { return none }
+		if !element_exposes_computed_style(owner.element()) {
+			return none
+		}
 		value := computed_custom_property_for_cssom(owner, custom_property_name) or {
 			initial_value := computed_registered_initial_value(owner, custom_property_name) or { return none }
 			return StyleProperty{
@@ -1428,13 +1440,10 @@ pub fn (properties &CSSStyleProperties) get_direct_property(property PropertyNam
 	if properties.is_computed() {
 		owner := properties.owner_node or { return none }
 		element := owner.element()
-		if !element.is_connected() {
+		if !element_exposes_computed_style(element) {
 			return none
 		}
 		mut document := unsafe { &dom.Document(owner.document()) }
-		if document.get_browsing_context() == none {
-			return none
-		}
 
 		// Ensure Document::update_style() reaches the translated StyleComputer.
 		mut style_computer := css_style_computer_for(document)
