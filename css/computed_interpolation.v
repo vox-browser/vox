@@ -14938,6 +14938,17 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 	} else if abstract_element.element().is_svg_element() {
 		collect_svg_presentational_hints_with(mut hints, abstract_element.element(), properties_to_cascade, s)
 	}
+	// Element-attached declarations have equal cascade priority. Publish only
+	// the last hint for each property, preserving the surviving source order.
+	mut seen_properties := map[PropertyID]bool{}
+	for i := hints.len - 1; i >= 0; i-- {
+		property_id := hints[i].property_id
+		if property_id in seen_properties {
+			hints.delete(i)
+		} else {
+			seen_properties[property_id] = true
+		}
+	}
 	return hints
 }
 
