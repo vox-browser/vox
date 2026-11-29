@@ -3966,6 +3966,9 @@ pub fn (e &Element) scroll_top() f64 {
 	}
 
 	// 8. If the element does not have any associated box, return zero and terminate these steps.
+	layout_node := e.as_node().layout_node() or { return 0.0 }
+	// Retain a previous offset for restoration, but expose it only while the box scrolls.
+	if !layout_node.is_scroll_container_ { return 0.0 }
 	if pb := e.paintable_box() {
 		// 9. Return the y-coordinate of the scrolling area at the alignment point with the top of the padding edge of the element.
 		// FIXME: Is this correct?
@@ -4008,6 +4011,9 @@ pub fn (e &Element) scroll_left() f64 {
 	}
 
 	// 8. If the element does not have any associated box, return zero and terminate these steps.
+	layout_node := e.as_node().layout_node() or { return 0.0 }
+	// Retain a previous offset for restoration, but expose it only while the box scrolls.
+	if !layout_node.is_scroll_container_ { return 0.0 }
 	if pb := e.paintable_box() {
 		// 9. Return the x-coordinate of the scrolling area at the alignment point with the left of the padding edge of the element.
 		// FIXME: Is this correct?
