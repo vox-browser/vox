@@ -255,34 +255,53 @@ fn component_values_include_substitution(values []ComponentValue) bool {
 	return presence.has_any()
 }
 
-fn collect_custom_function_body(rule &CSSRule) (map[string]FunctionLocalValue, []string) {
-	mut values := map[string]FunctionLocalValue{}
-	mut names := []string{}
-	values_ptr := &values
-	names_ptr := &names
-	rule.for_each_effective_rule(.preorder, fn [values_ptr, names_ptr] (child &CSSRule) {
-		if child.type_ != .function_declarations {
-			return
-		}
-		descriptors := child.kind_data().function_descriptors or { return }
-		unsafe {
-			mut collected_values := *values_ptr
-			mut collected_names := *names_ptr
-			for descriptor in descriptors.base.descriptors {
-				name := descriptor.descriptor_name_and_id.name()
-				tokens := parse_component_values_for_value_logic(descriptor.serialized_value)
-				collected_values[name] = FunctionLocalValue{
-					tokens:                tokens
-					includes_substitution: component_values_include_substitution(tokens)
-				}
-				if name !in collected_names {
-					collected_names << name
+fn collect_effective_custom_function_declarations(rules &CSSRuleList, container_rule ?&CSSRule, element ?dom.AbstractElement, mut values map[string]FunctionLocalValue, mut names []string) {
+	for child in rules.rules {
+		match child.type_ {
+			.container_rule {
+				if children := child.css_rules() {
+					collect_effective_custom_function_declarations(children, child, element, mut values, mut names)
 				}
 			}
-			*values_ptr = collected_values
-			*names_ptr = collected_names
+			.media, .supports {
+				if child.condition_matches() {
+					if children := child.css_rules() {
+						collect_effective_custom_function_declarations(children, container_rule, element, mut values, mut names)
+					}
+				}
+			}
+			.function_declarations {
+				if condition := container_rule {
+					root_element := element or { continue }
+					condition.container_rule_mark_element_style_dependencies(root_element)
+					if !condition.container_rule_matches(root_element) {
+						continue
+					}
+				}
+				descriptors := child.kind_data().function_descriptors or { continue }
+				for descriptor in descriptors.base.descriptors {
+					name := descriptor.descriptor_name_and_id.name()
+					tokens := parse_component_values_for_value_logic(descriptor.serialized_value)
+					values[name] = FunctionLocalValue{
+						tokens:                tokens
+						includes_substitution: component_values_include_substitution(tokens)
+					}
+					if name !in names {
+						names << name
+					}
+				}
+			}
+			else {}
 		}
-	})
+	}
+}
+
+fn collect_custom_function_body(rule &CSSRule, element ?dom.AbstractElement) (map[string]FunctionLocalValue, []string) {
+	mut values := map[string]FunctionLocalValue{}
+	mut names := []string{}
+	if rules := rule.css_rules() {
+		collect_effective_custom_function_declarations(rules, none, element, mut values, mut names)
+	}
 	return values, names
 }
 
@@ -364,7 +383,7 @@ fn evaluate_a_custom_function(element ?dom.AbstractElement, mut guarded_contexts
 			registrations[parameter.name] = registration
 		}
 	}
-	body_declarations, body_declaration_names := collect_custom_function_body(rule)
+	body_declarations, body_declaration_names := collect_custom_function_body(rule, element)
 	for name, value in body_declarations {
 		body_values[name] = value
 	}

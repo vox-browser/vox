@@ -2871,13 +2871,7 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				contains_size_feature := container_rule.container_rule_contains_size_feature()
 				contains_style_feature := container_rule.container_rule_contains_style_feature()
 				if contains_size_feature || contains_style_feature || container_rule.container_rule_contains_scroll_state_feature() {
-					mut subject := unsafe { &dom.Element(abstract_element.element()) }
-					if contains_size_feature {
-						subject.set_style_depends_on_size_container_query()
-					}
-					if contains_style_feature {
-						subject.set_style_depends_on_style_container_query()
-					}
+					container_rule.container_rule_mark_element_style_dependencies(abstract_element)
 					if !container_rule.container_rule_matches(abstract_element) {
 						continue
 					}
