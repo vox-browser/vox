@@ -4639,7 +4639,7 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		}
 	}
 	display := computed.display()
-	uses_collapsed_borders := computed.border_collapse() == .collapse
+	uses_collapsed_borders := used.use_collapsing_borders_model()
 	mut table_cell_borders := used.override_borders_data()
 	if display.is_table_cell() && table_cell_borders == none {
 		table_cell_borders = retained_table_cell_borders(computed, used, border_colors)
