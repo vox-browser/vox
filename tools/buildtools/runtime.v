@@ -151,7 +151,7 @@ fn add_js_heap_routing(prealloc string) !string {
 		return error('Unsupported V allocator: the JavaScript heap cannot be staged')
 	}
 	routed := replace_once(result[malloc_start..malloc_end], '\t\tmut mb := vmemory_block_current_or_new()\n',
-		'\t\tmut mb := vmemory_block_current_or_new()\n\t\t\$if vox_js_heap ? {\n\t\t\tif !mb.is_scope && align <= 16 && C.vox_js_heap_routing() != 0 {\n\t\t\t\trouted := &u8(C.vox_js_heap_malloc(i64(n)))\n\t\t\t\t\$if prealloc_alloc_hook ? {\n\t\t\t\t\tC.v_prealloc_base_alloc_hook(routed, i64(n), nil)\n\t\t\t\t}\n\t\t\t\treturn routed\n\t\t\t}\n\t\t}\n')!
+		'\t\tmut mb := vmemory_block_current_or_new()\n\t\t\$if vox_js_heap ? {\n\t\t\tif !mb.is_scope && align <= 16 && C.vox_js_heap_routing() != 0 {\n\t\t\t\trouted := &u8(C.vox_js_heap_malloc(i64(n)))\n\t\t\t\t\$if prealloc_alloc_hook ? {\n\t\t\t\t\tC.v_prealloc_base_alloc_hook(routed, i64(n), nil)\n\t\t\t\t}\n\t\t\t\treturn routed\n\t\t\t}\n\t\t\tif mb.is_scope && align <= 16 && C.vox_js_heap_routes_scope(voidptr(mb.scope)) != 0 {\n\t\t\t\treturn &u8(C.vox_js_heap_malloc_untracked(i64(n)))\n\t\t\t}\n\t\t}\n')!
 	result = result[..malloc_start] + routed + result[malloc_end..]
 	new_start, new_end := function_span(result, 'fn vmemory_block_new_sized(prev &VMemoryBlock, at_least int, align int, min_block_size int) &VMemoryBlock') or {
 		return error('Unsupported V allocator: arena blocks cannot be registered')
@@ -182,7 +182,7 @@ fn add_js_heap_routing(prealloc string) !string {
 	forgotten := replace_once(result[finish_start..finish_end], '\t\tC.free(scope.ranges)\n',
 		'\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_forget_scope(scope)\n\t\t}\n\t\tC.free(scope.ranges)\n')!
 	result = result[..finish_start] + forgotten + result[finish_end..]
-	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_forget_scope(scope voidptr)\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
+	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_forget_scope(scope voidptr)\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_routes_scope(scope voidptr) int\nfn C.vox_js_heap_malloc_untracked(size i64) voidptr\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
 }
 
 // V declares no C prototype for the hook; the sampler defines it.

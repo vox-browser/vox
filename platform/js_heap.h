@@ -18,6 +18,23 @@ void vox_js_heap_register_thread(void);
 
 static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
 
+/* Arena scopes whose allocations are collected too: one document arena at a
+ * time (VOX_JS_HEAP_DOCUMENT=0 keeps document arenas uncollected).
+ * Arena.contains() accepts any collected pointer for such an arena, so two
+ * collected document arenas could not tell their pages apart. Main thread
+ * only, like platform arenas. */
+#define VOX_JS_HEAP_COLLECTED_SCOPES 1
+extern void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+static inline int vox_js_heap_routes_scope(void *scope) {
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) return 1;
+    }
+    return 0;
+}
+/* Returns 1 when the scope's allocations will be collected. */
+int vox_js_heap_collect_scope(void *scope);
+void *vox_js_heap_malloc_untracked(int64_t size);
+
 /* Enter/leave LibJS execution on the calling thread. enter() returns 1 when it
  * started routing (main thread, heap enabled); pass that to leave(). */
 int vox_js_heap_enter(void);

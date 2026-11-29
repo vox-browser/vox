@@ -18,6 +18,8 @@ fn C.vox_js_heap_bytes() i64
 fn C.vox_js_heap_mapped_bytes() i64
 fn C.vox_js_heap_collections() i64
 fn C.vox_js_heap_owns(pointer voidptr) int
+fn C.vox_js_heap_collect_scope(scope voidptr) int
+fn C.vox_js_heap_routes_scope(scope voidptr) int
 fn C.vox_js_heap_weak_cell_new(target voidptr) voidptr
 fn C.vox_js_heap_weak_cell_read(slot voidptr) voidptr
 fn C.vox_js_heap_weak_cell_epoch() u64
@@ -105,4 +107,27 @@ pub fn js_heap_weak_cell_epoch() u64 {
 		return C.vox_js_heap_weak_cell_epoch()
 	}
 	return 0
+}
+
+// The arena's allocations are collected like JavaScript ones (one arena at a
+// time; VOX_JS_HEAP_DOCUMENT=0 turns this off). contains() then also accepts
+// collected pointers.
+pub fn js_heap_collect_arena(arena &Arena) bool {
+	$if vox_js_heap ? {
+		if arena.scope == unsafe { nil } { return false }
+		return C.vox_js_heap_collect_scope(voidptr(arena.scope)) != 0
+	}
+	return false
+}
+
+// Whether js_heap_collect_arena() made the arena's allocations collected.
+pub fn js_heap_routes(arena &Arena) bool {
+	return js_heap_routes_arena(arena)
+}
+
+fn js_heap_routes_arena(arena &Arena) bool {
+	$if vox_js_heap ? {
+		return C.vox_js_heap_routes_scope(voidptr(arena.scope)) != 0
+	}
+	return false
 }

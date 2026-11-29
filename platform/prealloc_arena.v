@@ -757,7 +757,8 @@ pub fn (arena &Arena) contains(pointer voidptr) bool {
 		return false
 	}
 	$if prealloc {
-		return unsafe { prealloc_scope_owns(voidptr(arena.scope), pointer) }
+		if unsafe { prealloc_scope_owns(voidptr(arena.scope), pointer) } { return true }
+		return js_heap_routes_arena(arena) && js_heap_owns(pointer)
 	}
 	return false
 }

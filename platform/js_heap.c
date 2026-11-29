@@ -14,6 +14,7 @@
 #include "js_heap.h"
 
 __thread int vox_js_heap_depth;
+void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
 typedef struct {
@@ -240,6 +241,45 @@ void *vox_js_heap_malloc(int64_t size) {
     return result;
 }
 
+int vox_js_heap_collect_scope(void *scope) {
+    const char *setting = getenv("VOX_JS_HEAP_DOCUMENT");
+    if (!scope || (setting && strcmp(setting, "0") == 0) || vox_js_heap_state != 1 || !vox_js_heap_is_main_thread()) return 0;
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) return 1;
+    }
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (!vox_js_heap_collected_scopes[index]) {
+            vox_js_heap_collected_scopes[index] = scope;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Collected arena-scope allocations (a document's layout, style and DOM) do
+ * not advance the collection triggers; JavaScript allocation and idle
+ * cleanup decide when to collect. */
+static int64_t vox_js_heap_stress_interval = -1;
+static int64_t vox_js_heap_stress_since;
+
+void *vox_js_heap_malloc_untracked(int64_t size) {
+    /* VOX_JS_HEAP_STRESS_BYTES also collects inside arena work such as layout. */
+    if (vox_js_heap_stress_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
+        vox_js_heap_stress_interval = value && *value ? strtoll(value, NULL, 10) : 0;
+    }
+    if (vox_js_heap_stress_interval > 0) {
+        vox_js_heap_stress_since += size;
+        if (vox_js_heap_stress_since >= vox_js_heap_stress_interval) {
+            vox_js_heap_stress_since = 0;
+            vox_js_heap_collect_locked();
+        }
+    }
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!result) abort();
+    return result;
+}
+
 int64_t vox_js_heap_collect(void) {
     if (vox_js_heap_state != 1 || !vox_js_heap_is_main_thread() || vox_js_heap_depth != 0) return 0;
     /* Blocks are neither mapped nor unmapped by other threads while marking. */
@@ -395,7 +435,11 @@ void vox_js_heap_label_scope(void *scope, const char *label, int length) {
 
 /* Freed scopes keep their slot with an empty label (no tombstone handling). */
 void vox_js_heap_forget_scope(void *scope) {
-    if (!scope || vox_scope_labels_state != 1) return;
+    if (!scope) return;
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) vox_js_heap_collected_scopes[index] = NULL;
+    }
+    if (vox_scope_labels_state != 1) return;
     pthread_mutex_lock(&vox_scope_labels_lock);
     VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 0) : NULL;
     if (slot) slot->label[0] = 0;
