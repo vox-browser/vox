@@ -408,16 +408,6 @@ pub fn paint_table_borders_with_fractional_shares(cells []TableCellPaintData, bo
 			}, converter, fractional)
 		}
 	}
-	mut commands := paint_collected_edges(mut edges)
-	// The collapsed edge collector paints square intersections. Ladybird then
-	// repaints every radiused cell with paint_all_borders() so its rounded
-	// corners cover those intersections.
-	for cell in cells {
-		if !cell.radii.has_any_radius() {
-			continue
-		}
-		borders := remove_element_kind_from_borders_data(cell.borders).to_device_pixels(converter)
-		commands << paint_all_borders(converter.rounded_device_rect(cell.rect), cell.radii.as_corners(converter), borders)
-	}
-	return commands
+	// Border radius does not apply to the collapsing border model.
+	return paint_collected_edges(mut edges)
 }
