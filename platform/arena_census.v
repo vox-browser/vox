@@ -1,6 +1,7 @@
 module platform
 
 import os
+import time
 
 // Arena totals for memory audits. Without -prealloc both report zero.
 pub struct ArenaCensus {
@@ -14,6 +15,11 @@ pub:
 	js_heap_bytes       i64
 	js_heap_mapped      i64
 	js_heap_collections i64
+	// Idle cleanups that discarded the warm pages of reset arenas, the time
+	// since the last one, and the reset arenas waiting for the next one.
+	idle_trims           i64
+	ms_since_idle_trim   i64 = -1
+	idle_trim_pending    int
 }
 
 pub fn arena_census() ArenaCensus {
@@ -29,6 +35,9 @@ pub fn arena_census() ArenaCensus {
 			js_heap_bytes:        js_heap_bytes()
 			js_heap_mapped:       js_heap_mapped_bytes()
 			js_heap_collections:  js_heap_collections()
+			idle_trims:           idle_trim_count
+			ms_since_idle_trim:   if idle_trim_count > 0 { (time.sys_mono_now() - idle_trim_last_ns) / 1_000_000 } else { -1 }
+			idle_trim_pending:    idle_trim_arenas.len
 		}
 	}
 	return ArenaCensus{}

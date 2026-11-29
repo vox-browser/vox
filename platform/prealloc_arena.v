@@ -2,6 +2,7 @@
 module platform
 
 import os
+import time
 
 $if prealloc {
 	$if windows {
@@ -284,6 +285,10 @@ mut:
 // discards their pages past the cursor (trim_idle_arena_pages()). Platform
 // arenas are main-thread-only, and so is this list.
 __global idle_trim_arenas []&Arena
+// Diagnostics for capture audits: completed idle trims, and the monotonic
+// time of the last one.
+__global idle_trim_count i64
+__global idle_trim_last_ns i64
 
 // new_arena creates an empty arena. Its first block is mapped lazily by the
 // system, so an unused arena costs address space rather than memory.
@@ -611,6 +616,8 @@ fn trim_idle_arena_pages() {
 	$if prealloc {
 		if !arena_thread_is_current() { return }
 		verify_prealloc_layout()
+		idle_trim_count++
+		idle_trim_last_ns = time.sys_mono_now()
 		for arena in idle_trim_arenas {
 			mut listed := unsafe { arena }
 			listed.idle_trim_listed = false
