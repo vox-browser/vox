@@ -3954,14 +3954,14 @@ pub fn (e &Element) scroll_top() f64 {
 		return 0.0
 	}
 
+	// NOTE: Ensure that layout is up-to-date before looking at metrics.
+	mut document := unsafe { &Document(doc) }
+	document.update_layout(.element_scroll_top)
+
 	// 6. If the element is the root element return the value of scrollY on window.
 	if e.is_document_element() {
 		return window.scroll_y()
 	}
-
-	// NOTE: Ensure that layout is up-to-date before looking at metrics.
-	mut document := unsafe { &Document(doc) }
-	document.update_layout(.element_scroll_top)
 
 	// 7. If the element is the body element, document is in quirks mode, and the element is not potentially scrollable, return the value of scrollY on window.
 	if e.is_document_body_element(doc) && doc.in_quirks_mode() && !e.is_potentially_scrollable() {
@@ -3996,14 +3996,14 @@ pub fn (e &Element) scroll_left() f64 {
 		return 0.0
 	}
 
+	// NOTE: Ensure that layout is up-to-date before looking at metrics.
+	mut document := unsafe { &Document(doc) }
+	document.update_layout(.element_scroll_left)
+
 	// 6. If the element is the root element return the value of scrollX on window.
 	if e.is_document_element() {
 		return window.scroll_x()
 	}
-
-	// NOTE: Ensure that layout is up-to-date before looking at metrics.
-	mut document := unsafe { &Document(doc) }
-	document.update_layout(.element_scroll_left)
 
 	// 7. If the element is the body element, document is in quirks mode, and the element is not potentially scrollable, return the value of scrollX on window.
 	if e.is_document_body_element(doc) && doc.in_quirks_mode() && !e.is_potentially_scrollable() {
