@@ -64,6 +64,22 @@ pub fn (host Host) is_empty_host() bool {
 	}
 }
 
+// The host portion of Secure Contexts' potentially trustworthy origin check.
+// Parsed IPv4 addresses store the first octet in the most significant byte.
+pub fn (host Host) is_loopback_or_localhost() bool {
+	return match host {
+		Ipv4Host { (host.address & u32(0xff000000)) == u32(0x7f000000) }
+		Ipv6Host { host.pieces.len == 8 && host.pieces[..7].all(it == 0) && host.pieces[7] == 1 }
+		OpaqueHost { host_is_localhost_name(host.value) }
+		string { host_is_localhost_name(host) }
+	}
+}
+
+fn host_is_localhost_name(value string) bool {
+	return value in ['localhost', 'localhost.'] || value.ends_with('.localhost')
+		|| value.ends_with('.localhost.')
+}
+
 // https://url.spec.whatwg.org/#concept-host-serializer
 pub fn (host Host) serialize() string {
 	return match host {
