@@ -3889,7 +3889,7 @@ pub fn property_initial_value_string(property_id PropertyID) string {
 		.border_right_color { 'currentcolor' }
 		.border_right_style { 'none' }
 		.border_right_width { 'medium' }
-		.border_spacing { '0' }
+		.border_spacing { '0px 0px' }
 		.border_start_end_radius { '0' }
 		.border_start_start_radius { '0' }
 		.border_style { 'none' }

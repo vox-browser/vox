@@ -13085,6 +13085,14 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.border_right_width, .border_top_width, .column_rule_width, .outline_width {
 			StyleComputer.compute_border_or_outline_width(absolutized_value, device_pixels_per_css_pixel, computation_context)
 		}
+		.border_spacing {
+			if typed_absolutized_value is StyleValueList {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(StyleValue(StyleValueList.create(
+					[typed_absolutized_value, typed_absolutized_value], .space, .yes)))
+			}
+		}
 		.corner_bottom_left_shape, .corner_bottom_right_shape, .corner_end_end_shape,
 		.corner_end_start_shape, .corner_start_end_shape, .corner_start_start_shape,
 		.corner_top_left_shape, .corner_top_right_shape {
