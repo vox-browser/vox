@@ -13189,13 +13189,47 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 				dom_style_value_from_value_logic(computed)
 			}
 		}
-		.scrollbar_color, .tab_size, .transform_origin, .vertical_align {
+		.transform_origin {
+			computed := compute_transform_origin_keywords(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.scrollbar_color, .tab_size, .vertical_align {
 			StyleComputer.compute_absolutized_value(property_id, absolutized_value, computation_context)
 		}
 		else {
 			absolutized_value
 		}
 	}
+}
+
+// https://drafts.csswg.org/css-transforms/#transform-origin-property
+fn compute_transform_origin_keywords(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it.to_keyword() in [.left, .top, .center, .right, .bottom]) {
+		return value
+	}
+	mut offsets := []StyleValue{cap: list.values_.len}
+	for offset in list.values_ {
+		keyword := offset.to_keyword()
+		if keyword in [.left, .top, .center, .right, .bottom] {
+			percentage := match keyword {
+				.left, .top { 0.0 }
+				.center { 50.0 }
+				else { 100.0 }
+			}
+			offsets << StyleValue(PercentageStyleValue.create(Percentage.new(percentage)))
+		} else {
+			offsets << offset
+		}
+	}
+	return StyleValue(StyleValueList.create(offsets, list.separator_, list.collapsible_))
 }
 
 // https://drafts.csswg.org/css-contain-2/#contain-property
