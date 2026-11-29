@@ -168,6 +168,15 @@ fn table_is_proper_child(node &Node) bool {
 fn remove_irrelevant_table_children(mut node Node) {
 	if node.table_fixup_skip_ { return }
 	if !node.has_children() { return }
+	// SVG display values must not discard SVG descendants either. Continue
+	// visiting descendants so foreignObject still receives ordinary CSS fixup.
+	if node.is_svg_box() || node.is_svg_svg_box() {
+		for child in node.children_ {
+			mut mutable_child := unsafe { &Node(child) }
+			remove_irrelevant_table_children(mut mutable_child)
+		}
+		return
+	}
 	if node.display().is_table_column() {
 		node.replace_children([]&Node{})
 		return
@@ -227,6 +236,9 @@ fn generate_table_child_wrappers(mut node Node, document &dom.Document) {
 		mut mutable_child := unsafe { &Node(child) }
 		generate_table_child_wrappers(mut mutable_child, document)
 	}
+	// SVG derives its box types from elements. Do not introduce anonymous
+	// CSS table boxes inside SVG content; recurse through foreignObject above.
+	if node.is_svg_box() || node.is_svg_svg_box() { return }
 	if node.display().is_table_inside() {
 		wrap_table_child_sequences(mut node, document, table_not_proper_child, css.Display.from_internal(.table_row), .box)
 	}
@@ -241,12 +253,13 @@ fn generate_table_child_wrappers(mut node Node, document &dom.Document) {
 
 fn generate_missing_table_parents(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
-	if !node.display().is_table_row() {
+	node_is_svg_content := node.is_svg_box() || node.is_svg_svg_box()
+	if !node_is_svg_content && !node.display().is_table_row() {
 		wrap_table_child_sequences(mut node, document, table_is_cell, css.Display.from_internal(.table_row), .box)
 	}
-	if !node.display().is_table_inside() && !node.display().is_table_row_group()
-		&& !node.display().is_table_header_group() && !node.display().is_table_footer_group()
-		&& !node.display().is_table_column_group() {
+	if !node_is_svg_content && !node.display().is_table_inside()
+		&& !node.display().is_table_row_group() && !node.display().is_table_header_group()
+		&& !node.display().is_table_footer_group() && !node.display().is_table_column_group() {
 		display := if node.display().is_inline_outside() {
 			css.Display.from_short(.inline_table)
 		} else {
@@ -281,7 +294,8 @@ fn wrap_table_roots(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
 	mut rebuilt := []&Node{}
 	for child in node.children_.clone() {
-		if child.display().is_table_inside() && !node.is_table_wrapper() {
+		if child.display().is_table_inside() && !node.is_table_wrapper()
+			&& !node.is_svg_box() && !node.is_svg_svg_box() {
 			rebuilt << wrap_table_root(child, document)
 		} else {
 			rebuilt << child
@@ -357,7 +371,7 @@ fn append_missing_table_cell(mut row Node, document &dom.Document) {
 
 fn fix_missing_cells_in_tables(mut node Node, document &dom.Document) {
 	if node.table_fixup_skip_ { return }
-	if node.display().is_table_inside() {
+	if !node.is_svg_box() && !node.is_svg_svg_box() && node.display().is_table_inside() {
 		append_missing_table_cells(mut node, document)
 	}
 	for child in node.children_.clone() {
@@ -369,9 +383,10 @@ fn fix_missing_cells_in_tables(mut node Node, document &dom.Document) {
 fn finalize_table_internal_child_classification(mut node Node) {
 	if node.table_fixup_skip_ { return }
 	display := node.display()
-	if display.is_table_inside() || display.is_table_row() || display.is_table_row_group()
-		|| display.is_table_header_group() || display.is_table_footer_group()
-		|| display.is_table_column() || display.is_table_column_group() {
+	if !node.is_svg_box() && !node.is_svg_svg_box()
+		&& (display.is_table_inside() || display.is_table_row() || display.is_table_row_group()
+			|| display.is_table_header_group() || display.is_table_footer_group()
+			|| display.is_table_column() || display.is_table_column_group()) {
 		// CSS table fixup leaves these boxes with table-internal children. The
 		// anonymous rows/tables produced from an original inline run must not
 		// retain the run's pre-fixup inline-child flag; only the generated table
