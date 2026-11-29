@@ -226,7 +226,13 @@ pub fn get_cors_unsafe_header_names(headers &http.HeaderList) []string {
 
 // https://fetch.spec.whatwg.org/#cors-non-wildcard-request-header-name
 pub fn is_cors_non_wildcard_request_header_name(header_name string) bool {
-	return equals_ignoring_ascii_case(header_name, 'Authorization')
+	// AD-HOC: Keep Ladybird's web-compatibility deviation from the specification:
+	// Access-Control-Allow-Headers: * can cover Authorization. Live preflight and
+	// cache matching still restrict wildcard matching to credentials mode != include.
+	// https://github.com/whatwg/fetch/issues/1278
+	// https://github.com/whatwg/fetch/issues/1919
+	_ = header_name
+	return false
 }
 
 // https://fetch.spec.whatwg.org/#privileged-no-cors-request-header-name
