@@ -1379,7 +1379,8 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	// Collect generated ::before content, DOM children, then generated ::after
 	// content in tree order.
 	mut children := []&Node{}
-	generated_content_allowed := control_allows_generated_content(box_node, element)
+	generated_content_allowed := !builder_state.has_svg_root
+		&& control_allows_generated_content(box_node, element)
 	if generated_content_allowed {
 		if before := build_generated_pseudo_element(document, element, .before, .before, mut builder_state) {
 			children << before
