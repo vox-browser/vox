@@ -64,6 +64,7 @@ pub mut:
 	property_name  string
 	elapsed_time   f64
 	pseudo_element string
+	animation      ?&CSSTransition
 }
 
 pub struct TransitionEvent {
@@ -72,6 +73,7 @@ pub mut:
 	property_name_  string
 	elapsed_time_   f64
 	pseudo_element_ string
+	animation_      ?&CSSTransition
 }
 
 pub fn TransitionEvent.create(type_ string, event_init TransitionEventInit) &TransitionEvent {
@@ -85,11 +87,20 @@ pub fn TransitionEvent.construct_impl(type_ string, event_init TransitionEventIn
 }
 
 pub fn TransitionEvent.new(type_ string, event_init TransitionEventInit) &TransitionEvent {
+	mut base := dom.Event.new_with_init(type_, event_init.EventInit)
+	base.interface_ = .transition_event
+	base.css_event_members_ = &dom.CSSEventMembers{
+		name: event_init.property_name
+		elapsed_time: event_init.elapsed_time
+		pseudo_element: event_init.pseudo_element
+		animation: if animation := event_init.animation { &animation.Animation } else { none }
+	}
 	return &TransitionEvent{
-		event:           dom.Event.new_with_init(type_, event_init.EventInit)
+		event:           base
 		property_name_:  event_init.property_name
 		elapsed_time_:   event_init.elapsed_time
 		pseudo_element_: event_init.pseudo_element
+		animation_:      event_init.animation
 	}
 }
 
@@ -103,6 +114,15 @@ pub fn (e TransitionEvent) elapsed_time() f64 {
 
 pub fn (e TransitionEvent) pseudo_element() string {
 	return e.pseudo_element_
+}
+
+pub fn (e &TransitionEvent) animation() ?&CSSTransition {
+	return e.animation_
+}
+
+pub fn (mut e TransitionEvent) visit_edges(mut visitor dom.CellVisitor) {
+	e.event.visit_edges(mut visitor)
+	if animation := e.animation_ { visitor.visit(animation) }
 }
 
 pub fn (mut e TransitionEvent) initialize() {

@@ -2199,19 +2199,19 @@ fn materialize_pending_css_animation_event(pending &dom.PendingAnimationEvent) &
 }
 
 fn materialize_pending_css_transition_event(pending &dom.PendingAnimationEvent) &dom.Event {
+	mut transition := ?&CSSTransition(none)
+	if pending.animation != unsafe { nil } && pending.animation.concrete_kind_ == .css_transition
+		&& pending.animation.concrete_handle_ != unsafe { nil } {
+		transition = unsafe { &CSSTransition(pending.animation.concrete_handle_) }
+	}
 	mut event := TransitionEvent.create(pending.event_type, TransitionEventInit{
 		EventInit: dom.EventInit{bubbles:true}
 		property_name: pending.event_name
 		elapsed_time: pending.event_elapsed_time
 		pseudo_element: pending.event_pseudo_element
+		animation: transition
 	}).base_event()
 	event.set_time_stamp(pending.event_time_stamp)
-	event.interface_ = .transition_event
-	event.css_event_members_ = &dom.CSSEventMembers{
-		name:           pending.event_name
-		elapsed_time:   pending.event_elapsed_time
-		pseudo_element: pending.event_pseudo_element
-	}
 	return event
 }
 

@@ -12,8 +12,9 @@ fn compact_event_interfaces_bootstrap() string {
  const string=value=>{if(typeof value==="symbol")throw new TypeError("Cannot convert a Symbol to a string");return String(value);};
  const float=value=>{const number=Number(value);if(!isFinite(number))throw new TypeError("The value must be a finite number");return Math.fround(number);};
  const nullableElement=value=>{if(value===undefined||value===null)return null;if(!(value instanceof Element))throw new TypeError("The value must be an Element or null");return value;};
+ const nullableTransition=value=>{if(value===undefined||value===null)return null;if(typeof __compactIsCSSTransition!=="function"||!__compactIsCSSTransition(value))throw new TypeError("The value must be a CSSTransition or null");return value;};
  for(const [name,members] of [
-  ["TransitionEvent",[["elapsedTime",float,0],["propertyName",string,""],["pseudoElement",string,""]]],
+  ["TransitionEvent",[["animation",nullableTransition,null],["elapsedTime",float,0],["propertyName",string,""],["pseudoElement",string,""]]],
   ["AnimationEvent",[["animationName",string,""],["elapsedTime",float,0],["pseudoElement",string,""]]],
   ["CommandEvent",[["command",string,""],["source",nullableElement,null]]]
  ]){
@@ -39,8 +40,8 @@ fn compact_event_interfaces_bootstrap() string {
  }
  // Natively dispatched CSS transition and animation events carry their
  // members from the native event.
- Object.defineProperty(globalThis,"__compactAdoptEventMembers",{value:function(event,name,elapsedTime,pseudoElement){
-  const values=event instanceof globalThis.TransitionEvent?{propertyName:name,elapsedTime,pseudoElement}:{animationName:name,elapsedTime,pseudoElement};
+ Object.defineProperty(globalThis,"__compactAdoptEventMembers",{value:function(event,name,elapsedTime,pseudoElement,animation=null){
+  const values=event instanceof globalThis.TransitionEvent?{propertyName:name,elapsedTime,pseudoElement,animation}:{animationName:name,elapsedTime,pseudoElement};
   __elementApply(set,records,[event,values]);
  }});
 })();

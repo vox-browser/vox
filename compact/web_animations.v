@@ -657,20 +657,28 @@ fn compact_web_animations_bootstrap() string {
   Object.defineProperty(constructor.prototype,Symbol.toStringTag,{value:name,configurable:true});
   Object.defineProperty(globalThis,name,{value:constructor,writable:true,configurable:true});
  }
- function cssWrap(item){
+ function cssWrap(item,target){
   let object=cssWrappers.get(item.key),own=object&&cssStates.get(object);
   if(!object){
    object=Object.create((item.transition?CSSTransition:CSSAnimation).prototype);
    const effect=Object.create(KeyframeEffect.prototype);
-   Object.defineProperty(effect,"target",{value:__queryElement(item.target),enumerable:true});
+   Object.defineProperty(effect,"target",{value:target===undefined?__queryElement(item.target):target,enumerable:true});
    Object.defineProperty(effect,"pseudoElement",{value:item.pseudoElement||null,enumerable:true});
-   own={effect,key:item.key};
+   own={effect,key:item.key,transition:!!item.transition};
    __elementApply(set,cssStates,[object,own]);
    cssWrappers.set(item.key,object);
   }
   own.name=item.name;own.playState=item.playState;
   return object;
  }
+ // Events share the same wrapper map as getAnimations(), including events
+ // delivered after a transition stops being relevant to the document list.
+ Object.defineProperty(globalThis,"__compactWrapCSSTransition",{value:function(key,name,playState,target,pseudoElement){
+  return cssWrap({key,name,playState,pseudoElement,transition:true},target);
+ }});
+ Object.defineProperty(globalThis,"__compactIsCSSTransition",{value:function(value){
+  const own=__elementApply(get,cssStates,[value]);return !!(own&&own.transition);
+ }});
  function documentAnimations(){
   return call("",{op:"documentList"}).map(item=>item.css?cssWrap(item):wrappers.get(item.key)).filter(Boolean);
  }

@@ -1,6 +1,7 @@
 module browserjs
 
 import dom
+import css
 
 // CSS TransitionEvent and AnimationEvent are dispatched as base Events that
 // carry their members; script sees them through the realm's TransitionEvent
@@ -27,11 +28,35 @@ pub fn (mut runtime Runtime) install_css_event_wrappers() ! {
 			events := runtime.event_binding()!
 			wrapper := runtime.call_javascript_function(events.factory, C.vox_jsc_JSValueMakeUndefined(runtime.context),
 				[runtime.binding_string('event'), prototype])!
+			mut animation_wrapper := C.vox_jsc_JSValueMakeNull(runtime.context)
+			if animation := members.animation {
+				if event.interface_ == .transition_event && animation.concrete_kind_ == .css_transition
+					&& animation.concrete_handle_ != unsafe { nil } {
+					transition := unsafe { &css.CSSTransition(animation.concrete_handle_) }
+					wrap := runtime.binding_property(global, '__compactWrapCSSTransition')!
+					if C.JSValueIsObject(runtime.context, wrap) {
+						mut target_wrapper := C.vox_jsc_JSValueMakeNull(runtime.context)
+						if effect := transition.effect() {
+							if target := effect.target_ {
+								target_wrapper = runtime.javascript_event_target(unsafe { &dom.EventTarget(target.element().as_node()) }, none)!
+							}
+						}
+						animation_wrapper = runtime.call_javascript_function(wrap, C.vox_jsc_JSValueMakeUndefined(runtime.context), [
+							runtime.binding_string('__css_${u64(animation.concrete_handle_):x}'),
+							runtime.binding_string(transition.transition_property()),
+							runtime.binding_string(transition.play_state_.str()),
+							target_wrapper,
+							runtime.binding_string(members.pseudo_element),
+						])!
+					}
+				}
+			}
 			runtime.call_javascript_function(adopt, C.vox_jsc_JSValueMakeUndefined(runtime.context), [
 				wrapper,
 				runtime.binding_string(members.name),
 				C.vox_jsc_JSValueMakeNumber(runtime.context, members.elapsed_time),
 				runtime.binding_string(members.pseudo_element),
+				animation_wrapper,
 			])!
 			return wrapper
 		}
