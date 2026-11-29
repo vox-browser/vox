@@ -9,6 +9,10 @@
 //                                 (required)
 //   VOX_PREALLOC_SAMPLE_INTERVAL  bytes between samples (default 16384)
 //   VOX_PREALLOC_SAMPLE_TRIGGER   only sample while this file exists
+//   VOX_PREALLOC_SAMPLE_RETAINED  with the collected JavaScript heap
+//                                 (`-d vox_js_heap`), the base report's third
+//                                 column is the sampled bytes since collected,
+//                                 for gc_allocation_report.py --mode retained
 //   VOX_PREALLOC_SAMPLE_SCOPED_OUT  also sample scoped allocations into this
 //                                 report; its third column is the allocation's
 //                                 scope address (decimal), so the samples of one
@@ -42,6 +46,22 @@ typedef struct {
     void *frames[VOX_SAMPLE_DEPTH];
 } VoxSampleSite;
 
+// libgc symbols, present only in builds with the collected JavaScript heap.
+extern void *GC_base(void *) __attribute__((weak));
+extern int GC_general_register_disappearing_link(void **, const void *) __attribute__((weak));
+
+// One per sample in the collected heap; libgc clears `object` when the
+// sampled object is reclaimed. Chunks keep the link addresses stable.
+typedef struct {
+    void *object;
+    uint64_t bytes;
+    uint32_t site;
+} VoxRetainedSample;
+#define VOX_RETAINED_CHUNK 4096
+static VoxRetainedSample **vox_retained_chunks;
+static size_t vox_retained_count, vox_retained_capacity;
+static int vox_sample_retained;
+
 static VoxSampleSite *vox_sample_sites;
 static VoxSampleSite *vox_scoped_sites;
 static _Atomic uint64_t vox_sample_since;
@@ -66,6 +86,14 @@ static void vox_sample_print(int fd, const char *format, ...) {
 
 static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
     if (!path || !sites) return;
+    uint64_t *freed = NULL;
+    if (sites == vox_sample_sites && vox_sample_retained) {
+        freed = calloc(VOX_SAMPLE_SLOTS, sizeof(uint64_t));
+        for (size_t index = 0; freed && index < vox_retained_count; index++) {
+            VoxRetainedSample *sample = &vox_retained_chunks[index / VOX_RETAINED_CHUNK][index % VOX_RETAINED_CHUNK];
+            if (!sample->object) freed[sample->site] += sample->bytes;
+        }
+    }
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd < 0) return;
     for (uint32_t i = 0; i < _dyld_image_count(); i++)
@@ -74,11 +102,39 @@ static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
         VoxSampleSite *site = &sites[i];
         if (!site->count) continue;
         vox_sample_print(fd, "%llu %llu %llu", (unsigned long long)site->bytes, (unsigned long long)site->count,
-                         (unsigned long long)site->scope);
+                         (unsigned long long)(freed ? freed[i] : site->scope));
         for (int frame = 0; frame < site->depth; frame++) vox_sample_print(fd, " %p", site->frames[frame]);
         vox_sample_print(fd, "\n");
     }
     close(fd);
+    free(freed);
+}
+
+// Called with vox_sample_lock held, on the main thread (the only thread that
+// allocates from the collected heap).
+static void vox_sample_track_retained(void *pointer, uint64_t bytes, uint32_t site) {
+    if (!vox_sample_retained || !GC_base || !GC_general_register_disappearing_link) return;
+    void *base = GC_base(pointer);
+    if (!base) return;
+    if (vox_retained_count == vox_retained_capacity) {
+        size_t chunks = vox_retained_capacity / VOX_RETAINED_CHUNK;
+        VoxRetainedSample **grown = realloc(vox_retained_chunks, sizeof(*grown) * (chunks + 1));
+        if (!grown) return;
+        vox_retained_chunks = grown;
+        grown[chunks] = calloc(VOX_RETAINED_CHUNK, sizeof(VoxRetainedSample));
+        if (!grown[chunks]) return;
+        vox_retained_capacity += VOX_RETAINED_CHUNK;
+    }
+    VoxRetainedSample *sample = &vox_retained_chunks[vox_retained_count / VOX_RETAINED_CHUNK][vox_retained_count % VOX_RETAINED_CHUNK];
+    // The chunk is not scanned, so the link does not keep the object alive.
+    sample->object = base;
+    sample->bytes = bytes;
+    sample->site = site;
+    if (GC_general_register_disappearing_link(&sample->object, base) != 0) {
+        sample->object = NULL;
+        return;
+    }
+    vox_retained_count++;
 }
 
 static void vox_sample_write_report(void) {
@@ -102,6 +158,7 @@ static int vox_sample_ready(void) {
             if (getenv("VOX_PREALLOC_SAMPLE_OUT")) {
                 vox_sample_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
             }
+            vox_sample_retained = getenv("VOX_PREALLOC_SAMPLE_RETAINED") != NULL;
             if (vox_sample_sites && getenv("VOX_PREALLOC_SAMPLE_SCOPED_OUT")) {
                 vox_scoped_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
             }
@@ -117,7 +174,6 @@ static int vox_sample_ready(void) {
 }
 
 void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
-    (void)pointer;
     if (vox_sample_busy || size == 0 || !vox_sample_ready()) return;
     // Scoped allocations arrive with a negative size.
     VoxSampleSite *sites = vox_sample_sites;
@@ -157,6 +213,10 @@ void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
             if (site->hash == hash) {
                 site->bytes += vox_sample_interval * crossings;
                 site->count++;
+                if (!owner) {
+                    vox_sample_track_retained(pointer, vox_sample_interval * crossings,
+                                              (uint32_t)((hash + probe) % VOX_SAMPLE_SLOTS));
+                }
                 break;
             }
         }

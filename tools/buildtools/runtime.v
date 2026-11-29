@@ -148,7 +148,7 @@ fn add_js_heap_routing(prealloc string) !string {
 		return error('Unsupported V allocator: the JavaScript heap cannot be staged')
 	}
 	routed := replace_once(result[malloc_start..malloc_end], '\t\tmut mb := vmemory_block_current_or_new()\n',
-		'\t\tmut mb := vmemory_block_current_or_new()\n\t\t\$if vox_js_heap ? {\n\t\t\tif !mb.is_scope && align <= 16 && C.vox_js_heap_routing() != 0 {\n\t\t\t\treturn &u8(C.vox_js_heap_malloc(i64(n)))\n\t\t\t}\n\t\t}\n')!
+		'\t\tmut mb := vmemory_block_current_or_new()\n\t\t\$if vox_js_heap ? {\n\t\t\tif !mb.is_scope && align <= 16 && C.vox_js_heap_routing() != 0 {\n\t\t\t\trouted := &u8(C.vox_js_heap_malloc(i64(n)))\n\t\t\t\t\$if prealloc_alloc_hook ? {\n\t\t\t\t\tC.v_prealloc_base_alloc_hook(routed, i64(n), nil)\n\t\t\t\t}\n\t\t\t\treturn routed\n\t\t\t}\n\t\t}\n')!
 	result = result[..malloc_start] + routed + result[malloc_end..]
 	new_start, new_end := function_span(result, 'fn vmemory_block_new_sized(prev &VMemoryBlock, at_least int, align int, min_block_size int) &VMemoryBlock') or {
 		return error('Unsupported V allocator: arena blocks cannot be registered')
