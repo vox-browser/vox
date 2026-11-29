@@ -6915,3 +6915,26 @@ footprint from 483.0/492.9/481.4 to 482.4/472.8/475.5 MB and the peak from
 971/954/963 to 950/960/943 MB. Collecting every 32 MB in allocation and
 8 MB at task end lowered the peak by about 20 MB but added about 1.7 s of
 collection per load, and was not kept.
+
+#### What the syntax trees are made of
+
+GitHub's 1,004,825-byte code-view module parses into a 50.5 MB syntax scope
+(4,706 functions) plus a 35.2 MB scope-analysis workspace that the parse
+releases. A probe allocation hook (`-d prealloc_alloc_hook` with a
+test-local C hook) attributed the scope's 47.4 MB of allocations:
+
+| Allocation | MB |
+| --- | ---: |
+| `Identifier` records, one per occurrence (`make_interned_identifier`) | 5.3 |
+| Secondary-operator operands (`Expression.retain_secondary_operand`) | 4.7 |
+| Final node lists (object properties, comma expressions, call arguments, statements, declarators, parameters) | 10.4 |
+| `parse_secondary_expression` and `parse_call_expression` records | 5.1 |
+| Binding patterns and variable declarations | 3.4 |
+| The lexer's UTF-16 copy of the source | 2.0 |
+| Published scope data (`resolve_identifiers`, `build_function_scope_data`, `ScopeData`) | 3.6 |
+
+Node records are already compact (`Expression` 48 B, `Identifier` 32 B,
+`Statement` 88 B), and AST strings can be views into the lexer's units, so
+the source copy cannot simply move to the released workspace. A
+substantially smaller load peak needs fewer nodes per function, that is,
+parsing function bodies only when they first run.
