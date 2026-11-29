@@ -132,6 +132,11 @@ fn (mut app BrowserApp) collect_js_heap_if_grown() {
 	$if prealloc {
 		if !platform.js_heap_enabled() { return }
 		if platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth { return }
+		// Only idle collections may clear WeakRefs (VM.release_weak_ref_targets).
+		if app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
+			mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
+			vm.release_weak_ref_targets()
+		}
 		app.memory_maintenance.js_heap_after_collection = platform.js_heap_collect()
 	}
 }

@@ -3,10 +3,9 @@ module platform
 // Collected heap for JavaScript-time allocations (`-d vox_js_heap`, -prealloc
 // only; see js_heap.h). Without the define every function is inert.
 $if vox_js_heap ? {
-	#flag -DGC_THREADS=1 -DTHREAD_LOCAL_ALLOC=1 -DPARALLEL_MARK=1 -DUSE_MMAP=1 -DUSE_MUNMAP=1
-	#flag -DALL_INTERIOR_POINTERS=1 -DGC_BUILTIN_ATOMIC=1 -DHBLKSIZE=16384
 	#flag -I @VEXEROOT/thirdparty/libgc/include
-	#flag @VEXEROOT/thirdparty/libgc/gc.o
+	#flag -I @VEXEROOT/thirdparty/libgc
+	#flag @VMODROOT/platform/js_heap_gc.o
 	#flag @VMODROOT/platform/js_heap.o
 	#include "@VMODROOT/platform/js_heap.h"
 }

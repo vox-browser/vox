@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* See js_heap.h. Linked with V's bundled libgc (thirdparty/libgc/gc.c) by
- * build-prod-browser.sh when VOX_JS_HEAP is enabled. */
+/* See js_heap.h. Linked with V's bundled libgc, built by js_heap_gc.c, in
+ * builds with -d vox_js_heap (VOX_BUILD_JS_HEAP=1). */
+#define GC_THREADS 1
 #define GC_NO_THREAD_REDIRECTS 1
 #include <gc/gc.h>
 #include <gc/gc_mark.h>
@@ -144,22 +145,74 @@ static int vox_js_heap_ready(void) {
 
 int vox_js_heap_enabled(void) { return vox_js_heap_state == 1; }
 
+/* Called by the runtime's start-up on the main thread, before other threads
+ * exist, so that each later thread can register itself. */
+void vox_js_heap_start(void) {
+    if (vox_js_heap_ready()) GC_allow_register_threads();
+}
+
+static pthread_key_t vox_js_heap_thread_key;
+static pthread_once_t vox_js_heap_thread_key_once = PTHREAD_ONCE_INIT;
+
+static void vox_js_heap_thread_exit(void *value) {
+    (void)value;
+    GC_unregister_my_thread();
+}
+
+static void vox_js_heap_create_thread_key(void) {
+    pthread_key_create(&vox_js_heap_thread_key, vox_js_heap_thread_exit);
+}
+
+/* Called when a thread first allocates from the prealloc runtime. A collection
+ * suspends registered threads and scans their stacks: a worker can hold the
+ * only reference to an object the main thread allocated while JavaScript
+ * ran, such as the argument record of a spawned request. */
+void vox_js_heap_register_thread(void) {
+    if (vox_js_heap_state != 1 || vox_js_heap_is_main_thread()) return;
+    struct GC_stack_base base;
+    if (GC_get_stack_base(&base) != GC_SUCCESS) return;
+    if (GC_register_my_thread(&base) != GC_SUCCESS) return;
+    pthread_once(&vox_js_heap_thread_key_once, vox_js_heap_create_thread_key);
+    pthread_setspecific(vox_js_heap_thread_key, (void *)1);
+}
+
 int vox_js_heap_enter(void) {
     if (vox_js_heap_state == 2 || !vox_js_heap_is_main_thread() || !vox_js_heap_ready()) return 0;
     vox_js_heap_depth++;
     return 1;
 }
 
+/* Bytes routed since the last collection, and the growth after which the end
+ * of a top-level JavaScript task collects (VOX_JS_HEAP_TASK_BYTES, default
+ * 16 MB, 0 for idle collections only). Collecting while a page loads lets
+ * later allocations refill the freed slots instead of growing the heap. */
+static int64_t vox_js_heap_since_collection;
+static int64_t vox_js_heap_task_interval = -1;
+
+static void vox_js_heap_collect_locked(void);
+
 void vox_js_heap_leave(int entered) {
-    if (entered && vox_js_heap_depth > 0) vox_js_heap_depth--;
+    if (!entered || vox_js_heap_depth <= 0) return;
+    vox_js_heap_depth--;
+    if (vox_js_heap_depth != 0) return;
+    if (vox_js_heap_task_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_TASK_BYTES");
+        vox_js_heap_task_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)16 * 1024 * 1024;
+    }
+    if (vox_js_heap_task_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_task_interval) {
+        vox_js_heap_collect_locked();
+    }
 }
 
-/* VOX_JS_HEAP_STRESS_BYTES=N collects after every N routed bytes, inside
- * JavaScript execution, to find references the collector cannot see. */
-static int64_t vox_js_heap_stress_interval = -1;
-static int64_t vox_js_heap_stress_since;
+/* Collections inside JavaScript execution, at an allocation, once this many
+ * bytes were routed since the last collection: VOX_JS_HEAP_ALLOC_BYTES
+ * (default 64 MB, for tasks that allocate a lot before they end), or a small
+ * VOX_JS_HEAP_STRESS_BYTES to find references the collector cannot see. */
+static int64_t vox_js_heap_alloc_interval = -1;
 
+/* The collection event callback holds the block lock while marking. */
 static void vox_js_heap_collect_locked(void) {
+    vox_js_heap_since_collection = 0;
     GC_enable();
     GC_gcollect_and_unmap();
     GC_disable();
@@ -167,19 +220,15 @@ static void vox_js_heap_collect_locked(void) {
 }
 
 void *vox_js_heap_malloc(int64_t size) {
-    if (vox_js_heap_stress_interval != 0) {
-        if (vox_js_heap_stress_interval < 0) {
-            const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
-            vox_js_heap_stress_interval = value ? strtoll(value, NULL, 10) : 0;
-        }
-        if (vox_js_heap_stress_interval > 0) {
-            vox_js_heap_stress_since += size;
-            if (vox_js_heap_stress_since >= vox_js_heap_stress_interval) {
-                vox_js_heap_stress_since = 0;
-                vox_js_heap_collect_locked();
-            }
-        }
+    if (vox_js_heap_alloc_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
+        if (!value || !*value) value = getenv("VOX_JS_HEAP_ALLOC_BYTES");
+        vox_js_heap_alloc_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)64 * 1024 * 1024;
     }
+    if (vox_js_heap_alloc_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_interval) {
+        vox_js_heap_collect_locked();
+    }
+    vox_js_heap_since_collection += size;
     void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
     if (!result) abort();
     return result;

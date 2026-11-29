@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import platform
+
 // Runtime/WeakRef{,Constructor,Prototype}.cpp. The existing disappearing-link
 // adapter stores the target weakly; non-collecting builds retain its encoded
 // identity. AddToKeptObjects keeps successful reads stable until job cleanup.
@@ -30,6 +32,7 @@ fn weak_ref_construct(mut vm VM, new_target &Object) !&Object {
 	mut object := Object.create(vm.realm(), prototype)
 	object.mut_slots().weak_ref = &WeakRefObject{target: WeakCellReference.create(value.cell())!}
 	vm.add_to_kept_objects(value)
+	vm.hold_weak_ref_target(value)
 	return object
 }
 
@@ -41,6 +44,7 @@ fn weak_ref_deref(mut vm VM) !Value {
 			if cell == unsafe { nil } { return js_undefined() }
 			target := value_from_cell(cell)
 			vm.add_to_kept_objects(target)
+			vm.hold_weak_ref_target(target)
 			return target
 		}
 	}
@@ -61,4 +65,21 @@ pub fn (mut vm VM) clear_kept_objects() {
 
 pub fn (mut vm VM) set_external_promise_job_queue(external bool) {
 	vm.promise_jobs_external = external
+}
+
+// A collected heap (platform.js_heap_*) can run while a page loads, far more
+// often than browser engines clear WeakRefs. Pages cache fetched data behind
+// WeakRefs and fetch again when a target is gone, so targets stay held until
+// the embedder's next idle collection calls release_weak_ref_targets().
+fn (mut vm VM) hold_weak_ref_target(value Value) {
+	if !platform.js_heap_enabled() { return }
+	if vm.weak_ref_targets_until_idle.any(it.cell() == value.cell()) { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	vm.weak_ref_targets_until_idle << value
+}
+
+pub fn (mut vm VM) release_weak_ref_targets() {
+	for index in 0 .. vm.weak_ref_targets_until_idle.len { vm.weak_ref_targets_until_idle[index] = js_undefined() }
+	vm.weak_ref_targets_until_idle.clear()
 }

@@ -13,6 +13,8 @@ extern __thread int vox_js_heap_depth;
 void *vox_js_heap_malloc(int64_t size);
 void vox_js_heap_add_block(void *block);
 void vox_js_heap_remove_block(void *block);
+void vox_js_heap_start(void);
+void vox_js_heap_register_thread(void);
 
 static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
 

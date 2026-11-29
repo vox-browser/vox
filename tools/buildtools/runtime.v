@@ -161,7 +161,19 @@ fn add_js_heap_routing(prealloc string) !string {
 		return error('Unsupported V allocator: arena blocks cannot be unregistered')
 	}
 	result = result.replace(free_signature, free_signature + '\t\$if vox_js_heap ? {\n\t\tC.vox_js_heap_remove_block(mb)\n\t}\n')
-	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
+	vinit_start, vinit_end := function_span(result, 'fn prealloc_vinit() {') or {
+		return error('Unsupported V allocator: the JavaScript heap cannot start')
+	}
+	started := replace_once(result[vinit_start..vinit_end], '\t\tat_exit(prealloc_vcleanup) or {}\n',
+		'\t\tat_exit(prealloc_vcleanup) or {}\n\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_start()\n\t\t}\n')!
+	result = result[..vinit_start] + started + result[vinit_end..]
+	thread_start, thread_end := function_span(result, 'fn vmemory_block_init_thread() &VMemoryBlock {') or {
+		return error('Unsupported V allocator: threads cannot register with the JavaScript heap')
+	}
+	thread_registered := replace_once(result[thread_start..thread_end], '\t\tg_memory_block = mb\n',
+		'\t\tg_memory_block = mb\n\t\t\$if vox_js_heap ? {\n\t\t\tC.vox_js_heap_register_thread()\n\t\t}\n')!
+	result = result[..thread_start] + thread_registered + result[thread_end..]
+	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
 }
 
 // V declares no C prototype for the hook; the sampler defines it.

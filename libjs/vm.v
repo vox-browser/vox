@@ -282,6 +282,8 @@ mut:
 	intrinsic_promise_capability       PromiseCapabilityExecutor
 	promise_jobs_external bool
 	kept_objects []Value
+	// With the collected heap, WeakRef targets until the next idle collection.
+	weak_ref_targets_until_idle []Value
 	running_promise_jobs bool
 	promise_job_errors []IError
 	finalization_registry_cleanup_jobs []FinalizationRegistry

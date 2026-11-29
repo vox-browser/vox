@@ -1,6 +1,5 @@
 module libjs
 
-import os
 import platform
 
 fn js_heap_eval(mut vm VM, source string) !string {
@@ -31,10 +30,9 @@ fn test_collection_frees_unreachable_objects_and_keeps_live_ones() {
 	after := platform.js_heap_collect()
 	assert platform.js_heap_collections() > 0
 	println('js heap: ${before} -> ${after} bytes')
-	// VOX_JS_HEAP_STRESS_BYTES already collected during the churn.
-	if os.getenv('VOX_JS_HEAP_STRESS_BYTES') == '' {
-		assert after < before / 4, 'collection kept ${after} of ${before} bytes'
-	}
+	// The churn allocated over 200 MB, and the end of its task may already
+	// have collected. Only the 20 kept objects remain reachable.
+	assert after < 32 * 1024 * 1024, 'collection kept ${after} of ${before} bytes'
 	assert js_heap_eval(mut vm, 'kept.length + ":" + kept[3].text + ":" + kept[19].list[2] + ":" + kept[5].f()')! == '20:item 30000:190002:200000'
 	// A conservative scan may still find the dropped WeakRef target; either it
 	// was collected and deref() reports that, or it is intact.
