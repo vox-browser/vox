@@ -6617,3 +6617,47 @@ while this page loads is still reachable at capture, so the live object,
 closure and bytecode sizes remain the lever. Letting libgc also collect
 while allocating aborted on this page (`Too many retries in
 GC_allocobj`); that mode was removed. The build default stays off.
+
+#### Collecting while the page loads
+
+`6a41ad55a` collects at the end of a top-level JavaScript task once 16 MB
+were routed since the last collection, and inside an allocation after
+64 MB. Three changes made frequent collections work. libgc is built with
+`NO_BLACK_LISTING`: stale words in the arena roots had black-listed most
+freed blocks, and allocation aborted with `Too many retries in
+GC_allocobj`. Every V thread registers with libgc. WeakRef targets stay
+held until the next idle collection: GitHub keeps restored query data
+behind WeakRefs, and collecting at every task end made it fetch
+`_sidebar` a second time. A retained-allocation sample (`545d2a570`) had
+shown that only 183 MB of the 400 MB sampled was still reachable, against
+libgc's 254 MB of partly used blocks.
+
+A private `-prod` single-unit build of `545d2a570` with the change
+(executable SHA-256
+`bbb6415284c7a5b198fafa25bd4e039cff3ebc62d84180add54b51e9893da7ce`)
+ran four alternating pairs after a fresh seed; controls set
+`VOX_JS_HEAP=0` in the same executable. Every visit passed the gates.
+
+| Trial | Near capture (B) | Peak through 60 s (B) | Collections | Collection time (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Control 1 | 870,058,792 | 1,302,728,280 | — | — |
+| Candidate 1 | 728,779,464 | 1,176,047,048 | 11 | 1,332 |
+| Candidate 2 | 730,335,968 | 1,187,057,144 | 11 | 1,440 |
+| Control 2 | 871,943,000 | 1,308,626,520 | — | — |
+| Control 3 | 891,407,168 | 1,338,920,488 | — | — |
+| Candidate 3 | 728,156,896 | 1,175,293,408 | 12 | 1,268 |
+| Candidate 4 | 729,926,272 | 1,180,847,488 | 11 | 1,797 |
+| Control 4 | 863,046,488 | 1,312,050,680 | — | — |
+
+The near-capture median fell from 870,999,896 B to **729,353,368 B
+(-16.3%)**; the highest candidate is 133 MB below the lowest control.
+The main thread spends 1.3 to 1.8 s in collections per load. Earlier
+single visits of the same mechanism measured 718 MB with collections
+inside execution every 16 MB and about 757 MB with task-end collections
+every 16 MB; task-end intervals of 2 to 8 MB triggered the WeakRef
+refetch before targets were held. The libjs suite passed with a 4 MB
+stress interval except the 14 tests that already fail; ChatGPT's archived
+home page with a 1 MB stress interval and 15 script-free site archives
+captured pixel-identical documents with the heap on and off.
+`0b6af26b2` makes the heap the production default. The candidate median
+is 229 MB above 500 MB.
