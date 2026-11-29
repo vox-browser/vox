@@ -1057,8 +1057,6 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 		if keyframe_rule.type_ != .keyframe {
 			continue
 		}
-		keyframe_key := keyframe_rule.kind_data().keyframe_key or { continue }
-		key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
 		keyframe_style := keyframe_rule.style() or { continue }
 		mut resolved_keyframe := ResolvedKeyFrame{
 			properties: map[PropertyID]&dom.StyleValue{}
@@ -1124,23 +1122,32 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 			resolved_keyframe.custom_properties[name] = unsafe { property.value }
 		}
 
-		if existing_keyframe := keyframe_set.keyframes_by_key[key] {
-			mut merged_keyframe := existing_keyframe
-			for property_id, value in resolved_keyframe.properties {
-				merged_keyframe.properties[property_id] = unsafe { value }
+		for keyframe_key in keyframe_rule.keyframe_keys() {
+			key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
+			if existing_keyframe := keyframe_set.keyframes_by_key[key] {
+				mut merged_keyframe := existing_keyframe
+				for property_id, value in resolved_keyframe.properties {
+					merged_keyframe.properties[property_id] = unsafe { value }
+				}
+				for name, value in resolved_keyframe.custom_properties {
+					merged_keyframe.custom_properties[name] = unsafe { value }
+				}
+				if easing := resolved_keyframe.easing {
+					merged_keyframe.easing = easing
+				}
+				if composite := resolved_keyframe.composite {
+					merged_keyframe.composite = composite
+				}
+				keyframe_set.keyframes_by_key[key] = merged_keyframe
+			} else {
+				keyframe_set.keyframes_by_key[key] = ResolvedKeyFrame{
+					...resolved_keyframe
+					properties: resolved_keyframe.properties.clone()
+					custom_properties: resolved_keyframe.custom_properties.clone()
+					use_initial_properties: resolved_keyframe.use_initial_properties.clone()
+					use_initial_custom_properties: resolved_keyframe.use_initial_custom_properties.clone()
+				}
 			}
-			for name, value in resolved_keyframe.custom_properties {
-				merged_keyframe.custom_properties[name] = unsafe { value }
-			}
-			if easing := resolved_keyframe.easing {
-				merged_keyframe.easing = easing
-			}
-			if composite := resolved_keyframe.composite {
-				merged_keyframe.composite = composite
-			}
-			keyframe_set.keyframes_by_key[key] = merged_keyframe
-		} else {
-			keyframe_set.keyframes_by_key[key] = resolved_keyframe
 		}
 	}
 

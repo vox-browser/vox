@@ -1750,7 +1750,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 						}))
 					}
 					QualifiedRule {
-						for keyframe_rule in parser.convert_to_keyframe_rules(child.rule) {
+						if keyframe_rule := parser.convert_to_keyframe_rule(child.rule) {
 							keyframes << keyframe_rule
 						}
 					}
@@ -1773,7 +1773,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 	return CSSRule.create_keyframes(name, CSSRuleList.create(keyframes))
 }
 
-fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule QualifiedRule) []&CSSRule {
+fn (mut parser RuleSelectorParser) convert_to_keyframe_rule(qualified_rule QualifiedRule) ?&CSSRule {
 	for child_rule in qualified_rule.child_rules {
 		match child_rule {
 			RuleNode {
@@ -1802,59 +1802,36 @@ fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule Qual
 	}
 
 	selectors := parser.parse_keyframe_selector_list(qualified_rule.prelude)
-	style := parser.convert_to_style_declaration(qualified_rule.declarations)
-	mut rules := []&CSSRule{}
-	for selector in selectors {
-		rules << CSSRule.create_keyframe(selector, style)
-	}
-	return rules
+	if selectors.len == 0 { return none }
+	// Important declarations are invalid in a keyframe declaration list.
+	declarations := qualified_rule.declarations.filter(it.important == .no)
+	style := parser.convert_to_style_declaration(declarations)
+	return CSSRule.create_keyframe_with_keys(selectors, style)
 }
 
 fn (mut parser RuleSelectorParser) parse_keyframe_selector_list(prelude []ComponentValue) []Percentage {
+	_ = parser
 	mut selectors := []Percentage{}
-	mut child_tokens := ParserTokenStream.from_values(prelude)
-	for child_tokens.has_next_token() {
-		child_tokens.discard_whitespace()
-		if !child_tokens.has_next_token() {
-			break
-		}
-
-		tok := child_tokens.consume_a_token()
-		if !tok.is_token() {
-			parser_report_error(ParsingError(InvalidRuleError{
-				rule_name: 'keyframe'
-				prelude: child_tokens.dump_string()
-				description: 'Invalid selector.'
-			}))
-			child_tokens.reconsume_current_input_token()
-			break
-		}
-
-		token := tok.token()
-		mut read_a_selector := false
-		if token.is(.ident) {
-			if equals_ignoring_ascii_case(token.ident(), 'from') {
-				selectors << Percentage.new(0)
-				read_a_selector = true
-			}
-			if equals_ignoring_ascii_case(token.ident(), 'to') {
-				selectors << Percentage.new(100)
-				read_a_selector = true
-			}
-		} else if token.is(.percentage) {
+	mut tokens := ParserTokenStream.from_values(prelude)
+	tokens.discard_whitespace()
+	for tokens.has_next_token() {
+		component := tokens.consume_a_token()
+		if !component.is_token() { return []Percentage{} }
+		token := component.token()
+		if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'from') {
+			selectors << Percentage.new(0)
+		} else if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'to') {
+			selectors << Percentage.new(100)
+		} else if token.is(.percentage) && token.percentage() >= 0 && token.percentage() <= 100 {
 			selectors << Percentage.new(token.percentage())
-			read_a_selector = true
+		} else {
+			return []Percentage{}
 		}
-
-		if read_a_selector {
-			child_tokens.discard_whitespace()
-			if child_tokens.consume_a_token().is(.comma) {
-				continue
-			}
-		}
-
-		child_tokens.reconsume_current_input_token()
-		break
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { break }
+		if !tokens.consume_a_token().is(.comma) { return []Percentage{} }
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { return []Percentage{} }
 	}
 	return selectors
 }

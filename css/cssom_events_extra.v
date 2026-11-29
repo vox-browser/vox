@@ -388,8 +388,12 @@ fn (rule &CSSRule) serialized_layer_statement_rule() string {
 // --- CSSKeyframeRule / CSSKeyframesRule ---
 
 pub fn CSSRule.create_keyframe(key Percentage, declarations &CSSStyleProperties) &CSSRule {
+	return CSSRule.create_keyframe_with_keys([key], declarations)
+}
+
+pub fn CSSRule.create_keyframe_with_keys(keys []Percentage, declarations &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.keyframe)
-	rule.kind_data_ = &CSSRuleKindData{ keyframe_key: key }
+	rule.kind_data_ = &CSSRuleKindData{ keyframe_keys: keys.clone() }
 	rule.declaration = declarations
 	mut mutable_declarations := unsafe { &CSSStyleProperties(declarations) }
 	mutable_declarations.set_parent_rule(rule)
@@ -406,10 +410,12 @@ pub fn (rule &CSSRule) key_text() string {
 	if rule.type_ != .keyframe {
 		return ''
 	}
-	if key := rule.kind_data().keyframe_key {
-		return key.to_string()
-	}
-	return rule.kind_data().url
+	return rule.keyframe_keys().map(it.to_string()).join(', ')
+}
+
+pub fn (rule &CSSRule) keyframe_keys() []Percentage {
+	if rule.type_ != .keyframe { return []Percentage{} }
+	return rule.kind_data().keyframe_keys
 }
 
 pub fn (mut rule CSSRule) set_key_text(key_text string) {
