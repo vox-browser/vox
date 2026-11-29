@@ -244,7 +244,8 @@ fn (vm &VM) report_compiled_functions(source &ParsedSource) {
 			compiled_bytes += size
 		}
 	}
-	eprintln('LibJS syntax release source: ${source.source_text.len} B, scope ${source.syntax_scope.capacity()} B, ${compiled}/${functions} functions compiled, ${compiled_bytes}/${bytes} function source bytes')
+	head := source.source_text[..if source.source_text.len < 72 { source.source_text.len } else { 72 }].replace('\n', ' ')
+	eprintln('LibJS syntax release source: ${source.source_text.len} B, scope ${source.syntax_scope.capacity()} B, ${compiled}/${functions} functions compiled, ${compiled_bytes}/${bytes} function source bytes, ${source.syntax_type} ${voidptr(source)} ${head}')
 }
 
 // Releases the syntax of sources not compiled from for `vm.syntax_idle_ns`.
