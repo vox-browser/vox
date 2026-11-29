@@ -6812,3 +6812,42 @@ the module sources' UTF-16 copies (about 10 MB, made at link time from
 `libjs/frontend.v` that this report did not change), compiled bytecode
 (15.4 MB; 48-byte instructions and 16-byte source positions), CSS rule and
 selector storage (about 80 MB) and retained layout caches (about 40 MB).
+
+### ASCII source units and shared source text (`11bd3d54f`, `57cfe71e4`)
+
+- `11bd3d54f`: an executable's `SourceCode` kept each program as UTF-16
+  next to the UTF-8 text its parse keeps for reparsing. For sources of
+  16 KB or more whose UTF-8 and UTF-16 lengths are equal (all ASCII), the
+  UTF-16 copy is dropped after compilation and function and class source
+  text is read from the UTF-8 text. Module linking runs in the collected
+  heap, so the dropped copies are freed. Private builds: 506.2, 512.0,
+  513.4, 505.2 -> 502.7, 495.7, 517.9, 501.5 MB; main-thread base arena
+  77 -> 68 MB.
+- `57cfe71e4`: the frontend cache parses the collected text HTML's module
+  map already keeps instead of a copy. Private builds: 493.1, 501.6,
+  502.1, 499.1 MB; base arena 68 -> 65 MB.
+
+Collecting syntax release (499.1, 504.6, 504.2, 502.5 MB) and sharing the
+background preparse's text (507.5, 512.2, 502.2, 502.0 MB) did not
+measurably change the footprint and were reverted.
+
+The shared production bundle of `57cfe71e4` (executable SHA-256
+`2e16a3502d68841ee4a48850cdcfd428db4316034193f903579886ff8af23c53`,
+single C unit, `-prod`, collected heap on by default) ran eight default
+visits after a seed. All eight passed every gate: pixel-identical to the
+seed, the same 140 requests and 128/128 native cache hits.
+
+| Visit | Near capture (B) | Peak through 60 s (B) |
+| --- | ---: | ---: |
+| 1 | 508,873,248 | 972,852,224 |
+| 2 | 500,812,320 | 974,457,856 |
+| 3 | 500,107,784 | 972,639,232 |
+| 4 | 495,618,616 | 988,384,568 |
+| 5 | 502,024,760 | 971,705,344 |
+| 6 | 497,879,584 | 977,751,040 |
+| 7 | 500,009,504 | 980,012,032 |
+| 8 | 498,027,016 | 967,101,416 |
+
+The median near-capture footprint is 500,058,644 bytes: 500.1 MB, or
+476.9 MiB. Four visits measured under 500 MB. The load still peaks near
+1 GB before collections and idle cleanup bring it down.
