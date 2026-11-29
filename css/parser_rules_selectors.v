@@ -2346,13 +2346,20 @@ fn (mut parser RuleSelectorParser) parse_function_prelude(mut tokens ParserToken
 					return none
 				}
 
-				mut default_tokens := ComponentValueTokenStream.new(parsed_default)
-				_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+				mut presence := SubstitutionFunctionsPresence{}
+				collect_arbitrary_substitution_function_presence(parsed_default, mut presence) or {
 					return none
 				}
-				default_tokens.discard_whitespace()
-				if default_tokens.has_next_token() {
-					return none
+				// CSS-wide keywords and substitution functions are resolved in
+				// the hypothetical function scope before checking its syntax.
+				if single_css_wide_keyword_from_component_values(parsed_default) == none
+					&& !presence.has_any() {
+					mut default_tokens := ComponentValueTokenStream.new(parsed_default)
+					_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+						return none
+					}
+					default_tokens.discard_whitespace()
+					if default_tokens.has_next_token() { return none }
 				}
 				default_value = parsed_default.clone()
 			}
