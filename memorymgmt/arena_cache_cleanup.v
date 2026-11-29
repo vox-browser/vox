@@ -93,9 +93,27 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 // `libjs` is imported only by -prealloc builds, so the VM arrives untyped.
 fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns i64) {
 	$if prealloc {
-		vm := unsafe { &libjs.VM(vm_pointer) }
+		mut vm := unsafe { &libjs.VM(vm_pointer) }
+		if vm.host_wants_syntax_release == unsafe { nil } {
+			// A source parsed again after the last release asks for another one.
+			persistent := platform.enter_persistent()
+			owner := voidptr(&app)
+			vm.host_wants_syntax_release = fn [owner] () {
+				mut browser := unsafe { &BrowserApp(owner) }
+				browser.arm_syntax_release_timer(int(syntax_release_retry_ms))
+			}
+			platform.leave_persistent(persistent)
+		}
 		due := vm.next_idle_syntax_release_ns() or { return }
 		delay_ms := int(if due > now_ns { (due - now_ns) / 1_000_000 } else { 0 }) + 50
+		app.arm_syntax_release_timer(delay_ms)
+	}
+}
+
+const syntax_release_retry_ms = 1000
+
+fn (mut app BrowserApp) arm_syntax_release_timer(delay_ms int) {
+	$if prealloc {
 		if app.memory_maintenance.syntax_release_timer == unsafe { nil } {
 			persistent := platform.enter_persistent()
 			owner := voidptr(&app)
@@ -111,9 +129,12 @@ fn (mut app BrowserApp) schedule_idle_syntax_release(vm_pointer voidptr, now_ns 
 
 fn (mut app BrowserApp) release_idle_libjs_syntax(now_ns i64) {
 	$if prealloc {
-		// Navigation or loading defers the release to the next idle cleanup.
-		if keep_idle_libjs_syntax || !app.idle_memory_release_allowed() || app.js_runtime == unsafe { nil }
-			|| app.js_runtime.engine != .libjs {
+		if keep_idle_libjs_syntax || app.js_runtime == unsafe { nil } || app.js_runtime.engine != .libjs {
+			return
+		}
+		if !app.idle_memory_release_allowed() {
+			// Navigation or loading: try again shortly.
+			app.arm_syntax_release_timer(syntax_release_retry_ms)
 			return
 		}
 		mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }

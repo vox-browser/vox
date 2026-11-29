@@ -255,6 +255,7 @@ mut:
 	fly_string_cache           []?&PrimitiveString
 	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
 	syntax_sources []&ParsedSource
+	syntax_release_requested bool
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -348,6 +349,9 @@ pub mut:
 	host_resize_array_buffer                       fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_grow_shared_array_buffer                  fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_unrecognized_date_string                  fn (date_string Utf16String) = unsafe { nil }
+	// Asked once a releasable source is compiled from again after the embedder
+	// last found nothing to release (syntax_release.v).
+	host_wants_syntax_release                      fn () = unsafe { nil }
 	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
 	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
 

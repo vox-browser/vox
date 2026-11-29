@@ -205,6 +205,10 @@ fn (mut vm VM) note_syntax_use(source &ParsedSource) {
 	if source == unsafe { nil } || (!source.syntax_attached && !source.syntax_released) { return }
 	mut owner := unsafe { &ParsedSource(source) }
 	owner.syntax_last_use = time.sys_mono_now()
+	if !vm.syntax_release_requested && vm.host_wants_syntax_release != unsafe { nil } {
+		vm.syntax_release_requested = true
+		vm.host_wants_syntax_release()
+	}
 	if !owner.syntax_registered {
 		persistent := platform.enter_persistent()
 		vm.syntax_sources << owner
@@ -236,8 +240,17 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 }
 
 // When the earliest attached source becomes idle, or none when every
-// registered source is released.
-pub fn (vm &VM) next_idle_syntax_release_ns() ?i64 {
+// registered source is released. The next compile from a released source
+// then calls host_wants_syntax_release again.
+pub fn (mut vm VM) next_idle_syntax_release_ns() ?i64 {
+	due := vm.earliest_idle_syntax_release_ns() or {
+		vm.syntax_release_requested = false
+		return none
+	}
+	return due
+}
+
+fn (vm &VM) earliest_idle_syntax_release_ns() ?i64 {
 	mut next := i64(0)
 	mut found := false
 	for source in vm.syntax_sources {

@@ -265,3 +265,32 @@ var all = [o["quoted-key"](), o.plain(), o.computed1(), o.method(), o.getter, o[
 	assert release_probe_eval(mut vm, 'all.join()') == '"1,2,3,4,5,6,7,8,9,10,11,12,13"'
 	assert released_names(vm.realm()) == before
 }
+
+@[heap]
+struct SyntaxReleaseRequests {
+mut:
+	count int
+}
+
+// The embedder schedules releases; a source parsed again after the last one
+// asks for another.
+fn test_parsing_a_released_source_again_asks_for_another_release() {
+	if keep_parse_syntax { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut requests := &SyntaxReleaseRequests{}
+	vm.host_wants_syntax_release = fn [mut requests] () { requests.count++ }
+	parsed := parse_source_releasable('var later = function () { return 7 };' + release_probe_padding(), .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'again.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	vm.run(mut script)!
+	assert requests.count == 1
+	due := vm.next_idle_syntax_release_ns() or { panic('An attached source must have a release time') }
+	assert vm.release_idle_syntax(due) == 1
+	assert vm.next_idle_syntax_release_ns() == none
+	// The first call compiles the function body from parsed syntax again.
+	assert release_probe_eval(mut vm, 'later()') == '7'
+	assert !parsed.syntax_is_released()
+	assert requests.count == 2
+	assert release_probe_eval(mut vm, 'later()') == '7'
+	assert requests.count == 2
+}
