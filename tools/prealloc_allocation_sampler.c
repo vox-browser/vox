@@ -22,6 +22,11 @@
 //                                 only the collected document arena and the
 //                                 third column is the sampled bytes since
 //                                 collected, like the base report
+//   VOX_PREALLOC_SAMPLE_UNCOLLECTED_OUT  with VOX_PREALLOC_SAMPLE_RETAINED,
+//                                 base allocations outside the collected
+//                                 heap (other threads, the main thread
+//                                 outside JavaScript) go to this report
+//                                 instead; prealloc never frees them
 //
 // The report uses the tools/gc_allocation_sampler.c format (`bytes samples 0
 // frame...` after `# image BASE PATH` lines); summarize it with
@@ -69,8 +74,10 @@ static int vox_sample_retained;
 
 static VoxSampleSite *vox_sample_sites;
 static VoxSampleSite *vox_scoped_sites;
+static VoxSampleSite *vox_uncollected_sites;
 static _Atomic uint64_t vox_sample_since;
 static _Atomic uint64_t vox_scoped_since;
+static _Atomic uint64_t vox_uncollected_since;
 static pthread_mutex_t vox_sample_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t vox_sample_interval = 16384;
 static const char *vox_sample_trigger;
@@ -92,7 +99,7 @@ static void vox_sample_print(int fd, const char *format, ...) {
 static void vox_sample_write_sites(const char *path, VoxSampleSite *sites) {
     if (!path || !sites) return;
     uint64_t *freed = NULL;
-    if (vox_sample_retained) {
+    if (vox_sample_retained && sites != vox_uncollected_sites) {
         int scoped = sites == vox_scoped_sites;
         freed = calloc(VOX_SAMPLE_SLOTS, sizeof(uint64_t));
         for (size_t index = 0; freed && index < vox_retained_count; index++) {
@@ -147,6 +154,7 @@ static void vox_sample_track_retained(void *pointer, uint64_t bytes, uint32_t si
 static void vox_sample_write_report(void) {
     vox_sample_write_sites(getenv("VOX_PREALLOC_SAMPLE_OUT"), vox_sample_sites);
     vox_sample_write_sites(getenv("VOX_PREALLOC_SAMPLE_SCOPED_OUT"), vox_scoped_sites);
+    vox_sample_write_sites(getenv("VOX_PREALLOC_SAMPLE_UNCOLLECTED_OUT"), vox_uncollected_sites);
 }
 
 static void vox_sample_terminated(int signal_number) {
@@ -166,6 +174,9 @@ static int vox_sample_ready(void) {
                 vox_sample_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
             }
             vox_sample_retained = getenv("VOX_PREALLOC_SAMPLE_RETAINED") != NULL;
+            if (vox_sample_sites && vox_sample_retained && getenv("VOX_PREALLOC_SAMPLE_UNCOLLECTED_OUT")) {
+                vox_uncollected_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
+            }
             if (vox_sample_sites && getenv("VOX_PREALLOC_SAMPLE_SCOPED_OUT")) {
                 vox_scoped_sites = calloc(VOX_SAMPLE_SLOTS, sizeof(VoxSampleSite));
             }
@@ -195,6 +206,9 @@ void v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope) {
         // Retained mode follows only the collected document arena: reset
         // arenas free their samples without telling the sampler.
         if (vox_sample_retained && (!GC_base || !GC_base(pointer))) return;
+    } else if (vox_uncollected_sites && (!GC_base || !GC_base(pointer))) {
+        sites = vox_uncollected_sites;
+        since = &vox_uncollected_since;
     }
     uint64_t previous = atomic_fetch_add(since, (uint64_t)size);
     uint64_t crossings = (previous + (uint64_t)size) / vox_sample_interval - previous / vox_sample_interval;
