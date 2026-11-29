@@ -6851,3 +6851,37 @@ seed, the same 140 requests and 128/128 native cache hits.
 The median near-capture footprint is 500,058,644 bytes: 500.1 MB, or
 476.9 MiB. Four visits measured under 500 MB. The load still peaks near
 1 GB before collections and idle cleanup bring it down.
+
+### Unpadded collected objects (`0e7f210b1`, `5e70889c3`)
+
+With all interior pointers recognized, libgc padded every object by a byte
+for pointers just past its end; with 16-byte granules that added a granule
+to every object whose size is a multiple of 16. `0e7f210b1` defines
+`DONT_ADD_BYTE_AT_END` (interior pointers still keep objects alive), and
+`5e70889c3` drops the document's selector memo at idle in a collected
+arena. Private builds together: 493.1, 501.6, 502.1, 499.1 -> 485.5,
+487.5, 491.0, 494.7 MB, with the LibJS suite, fifteen site archives and
+ChatGPT under forced collections unchanged.
+
+The shared V was updated to an upstream revision whose `gg.canvas` defines
+the Metal float alpha-mask draw Vox staged, and production builds failed
+with a redefinition; `f99fd2456` stages Vox's copy only when `gg.canvas`
+lacks it. The production bundle of `f99fd2456` (executable SHA-256
+`d5e76098e5c038fea0a24014ea94cf7644b1d61d7805f1f032b2d83ca5a88eaf`, built
+with that newer V) ran eight default visits after a seed; all passed every
+gate (pixel-identical, 140 requests, 128/128 native cache hits).
+
+| Visit | Near capture (B) | Peak through 60 s (B) |
+| --- | ---: | ---: |
+| 1 | 490,769,000 | 948,538,728 |
+| 2 | 490,261,024 | 962,399,232 |
+| 3 | 494,127,648 | 962,317,600 |
+| 4 | 487,328,336 | 957,762,656 |
+| 5 | 488,589,904 | 994,348,296 |
+| 6 | 493,423,136 | 952,995,176 |
+| 7 | 493,537,848 | 953,797,968 |
+| 8 | 483,232,264 | 966,315,344 |
+
+Median 490,515,012 bytes (490.5 MB, 467.8 MiB); every visit is under
+500 MB, the highest 494.1 MB. The compiler also changed between this and
+the previous production cohort, so part of the difference may come from it.
