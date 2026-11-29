@@ -5,6 +5,18 @@ Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb`
 Translation workspace: `~/code/vox2`
 Audited: 2026-09-30
 
+## August 12–21 backfill — 2026-11-29
+
+The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720
+upstream commits in the next ten UTC days before PR #75. It translates 37 selected
+changes across 36 V files for host trust, CSS computation/invalidation, SVG tree
+construction, table-border painting, intrinsic sizing, DOM lifecycle/selection,
+slot assignment, text controls, scrolling and CORS compatibility. The complete
+inventory records actual review depth, existing coverage, scoped ports and
+deferred integrations. This batch is stacked on the open August 22–31 PR.
+Tests and fixtures are unchanged and unrun; compiler-only checks passed.
+The historical inventory totals below are unchanged.
+
 ## August 22–31 backfill — 2026-11-29
 
 The [August 22–31 audit](docs/LADYBIRD_2026-08-22_2026-08-31.md)
