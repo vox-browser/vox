@@ -5480,6 +5480,7 @@ pub mut:
 	layout_stabilization_count_tree_version_        u64
 	query_containers_needing_container_query_evaluation_after_layout []&Element
 	needs_animated_style_update                    bool
+	is_updating_animated_style_                    bool
 	// A CSS animation uses a scroll() timeline, whose progress depends on
 	// committed layout (update_layout()).
 	has_scroll_driven_animations                   bool
@@ -7698,15 +7699,19 @@ pub fn (mut d Document) update_style() {
 }
 
 pub fn (mut d Document) update_animated_style_if_needed() {
-	if !d.needs_animated_style_update {
+	if !d.needs_animated_style_update || d.is_updating_animated_style_ {
 		return
 	}
+	// Consume this pass before rebuilding. Invalidations raised by the
+	// callbacks remain pending for the next pass, including nested reads.
+	d.needs_animated_style_update = false
+	d.is_updating_animated_style_ = true
+	defer { d.is_updating_animated_style_ = false }
 	did_update := d.style_computer != unsafe { nil }
 		&& d.style_computer.update_animated_style_callback != unsafe { nil }
 	if did_update {
 		d.style_computer.update_animated_style_callback(d.style_computer.css_handle)
 	}
-	d.needs_animated_style_update = false
 	if did_update {
 		d.notify_layout_after_style_update()
 	}
