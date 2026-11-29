@@ -69,6 +69,16 @@ fn test_native_preparer_keeps_yuv_uniform_and_shader_together() ! {
 	os.write_file(mask_helper, '// stale helper from an earlier staged module\n')!
 	prepare_gg_canvas(canvas)!
 	assert read(mask_helper)! == read(join(root_dir(), 'tools/ui2/gg_shadow_mask.v'))!
+	// Vox's Metal float-mask draw only fills in for a canvas without one.
+	float_helper := join(canvas, 'float_alpha_mask.v')
+	assert read(float_helper)! == read(join(root_dir(), 'tools/ui2/gg_float_alpha_mask.v'))!
+	upstream_mask := join(canvas, 'shadow_mask_darwin.c.v')
+	os.write_file(upstream_mask, 'pub fn (mut s GpuSurface) draw_float_alpha_mask_texture(texture voidptr) ! {}\n')!
+	prepare_gg_canvas(canvas)!
+	assert !os.exists(float_helper)
+	remove(upstream_mask)!
+	prepare_gg_canvas(canvas)!
+	assert os.exists(float_helper)
 	assert read(layer)! == first_layer
 	assert read(shader)! == first_shader
 	// Repair either new atlas half independently without duplicating the

@@ -31,6 +31,22 @@ fn stage_gg_helper(canvas string, name string, text string) ! {
 	write_changed(join(canvas, name), text)!
 }
 
+// Newer V ships the Metal floating alpha-mask draw in gg.canvas itself
+// (shadow_mask_darwin.c.v). Stage Vox's copy only for a canvas without it.
+fn stage_gg_float_alpha_mask(canvas string) ! {
+	staged := 'float_alpha_mask.v'
+	for entry in listing(canvas)! {
+		name := os.file_name(entry)
+		if name == staged || name == 'vox_' + staged || !name.ends_with('.v') { continue }
+		if read(entry)!.contains(') draw_float_alpha_mask_texture(') {
+			remove(join(canvas, staged))!
+			remove(join(canvas, 'vox_' + staged))!
+			return
+		}
+	}
+	stage_gg_helper(canvas, staged, read(join(root_dir(), 'tools/ui2/gg_float_alpha_mask.v'))!)!
+}
+
 fn gg_patches(canvas string, name string) ! {
 	all := json.parse($embed_file('gg_patches.json').to_string())!.as_map()
 	for operation in (all[name] or { json.Null{} }).as_array() {
@@ -107,6 +123,7 @@ fn prepare_gg_canvas(canvas string) ! {
 	gg_repair_patches(canvas, 'prepare_gg_srgb_gamut')!
 	stage_gg_helper(canvas, 'document_image.v', image_helper)!
 	stage_gg_helper(canvas, 'shadow_mask.v', read(join(root_dir(), 'tools/ui2/gg_shadow_mask.v'))!)!
+	stage_gg_float_alpha_mask(canvas)!
 	stage_gg_helper(canvas, 'document_clip.v', read(join(root_dir(), 'tools/ui2/gg_document_clip.v'))!)!
 	if os.is_file(join(canvas, 'gpu_context.v')) {
 		gg_repair_patches(canvas, 'prepare_gg_windows_canvas')!

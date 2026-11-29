@@ -34,6 +34,20 @@ class ShadowHelperStagingTest(unittest.TestCase):
             self.assertEqual(previous.read_text(), '// do not change upstream\n')
             self.assertIn('draw_linear_premultiplied_layer', helper.read_text())
 
+    def test_stages_the_float_mask_draw_only_without_an_upstream_one(self):
+        with tempfile.TemporaryDirectory() as directory:
+            canvas = Path(directory)
+            (canvas / 'gpu_layer.v').write_text('// mask_color\n')
+            prepare(canvas)
+            staged = canvas / 'float_alpha_mask.v'
+            canonical = Path(__file__).parent / 'ui2/gg_float_alpha_mask.v'
+            self.assertEqual(staged.read_bytes(), canonical.read_bytes())
+            (canvas / 'shadow_mask_darwin.c.v').write_text(
+                'pub fn (mut s GpuSurface) draw_float_alpha_mask_texture(texture voidptr) ! {}\n')
+            prepare(canvas)
+            self.assertFalse(staged.exists())
+            self.assertNotIn('draw_float_alpha_mask_texture', (canvas / 'shadow_mask.v').read_text())
+
 
 if __name__ == '__main__':
     unittest.main()
