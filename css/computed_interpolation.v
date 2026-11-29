@@ -9794,6 +9794,12 @@ fn compute_property_invalidation_of_change(property_id PropertyID, old_value ?&d
 		return RequiredInvalidationAfterStyleChange.rebuild_layout_tree_from(.self)
 	}
 
+	// Marker boxes and their text are generated in the list item's own layout
+	// subtree, so updating their style requires rebuilding that subtree.
+	if property_id in [.list_style_type, .list_style_image, .list_style_position] {
+		return RequiredInvalidationAfterStyleChange.rebuild_layout_tree_from(.self)
+	}
+
 	if property_requires_full_invalidation(property_id) {
 		return required_invalidation_after_style_change_full()
 	}
