@@ -517,7 +517,7 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 		scrollbar_data.thumb_rect.height
 	}
 
-	if gutter_size < thumb_size {
+	if gutter_size <= thumb_size {
 		return
 	}
 
