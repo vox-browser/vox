@@ -291,13 +291,21 @@ int vox_js_heap_collect_scope(void *scope) {
     return 0;
 }
 
-/* Collected arena-scope allocations (a document's layout, style and DOM) do
- * not advance the collection triggers; JavaScript allocation and idle
- * cleanup decide when to collect. */
+/* Collected arena-scope allocations (a document's layout, style and DOM)
+ * never collect where they allocate: arena work runs between JavaScript
+ * tasks. They count toward the next trigger, the end of a JavaScript task or
+ * a JavaScript allocation, so a load's style and layout churn is collected
+ * as it goes (VOX_JS_HEAP_COUNT_DOCUMENT=0 counts only JavaScript). */
 static int64_t vox_js_heap_stress_interval = -1;
 static int64_t vox_js_heap_stress_since;
+static int vox_js_heap_count_document = -1;
 
 void *vox_js_heap_malloc_untracked(int64_t size) {
+    if (vox_js_heap_count_document < 0) {
+        const char *value = getenv("VOX_JS_HEAP_COUNT_DOCUMENT");
+        vox_js_heap_count_document = !(value && strcmp(value, "0") == 0);
+    }
+    if (vox_js_heap_count_document) vox_js_heap_since_collection += size;
     /* VOX_JS_HEAP_STRESS_BYTES also collects inside arena work such as layout. */
     if (vox_js_heap_stress_interval < 0) {
         const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
