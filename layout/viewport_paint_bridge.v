@@ -294,11 +294,7 @@ fn viewport_rederive_scroll_state(mut result DocumentLayoutResult) painting.Scro
 		}
 		constraints := frame.sticky_constraints()
 
-		mut parent_sticky_offset := painting.Point{}
-		parent_index := frame.parent_index()
-		if parent_index > 0 && result.scroll_state.frame_at(parent_index).is_sticky() {
-			parent_sticky_offset = result.scroll_state.cumulative_offset(parent_index)
-		}
+		parent_sticky_offset := result.scroll_state.cumulative_sticky_offset(frame.parent_index())
 		sticky_position := constraints.position_relative_to_scroll_ancestor.add(parent_sticky_offset)
 		mut containing_region := constraints.containing_block_region
 		if constraints.needs_parent_offset_adjustment {
