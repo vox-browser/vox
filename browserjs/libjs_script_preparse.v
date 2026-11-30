@@ -20,6 +20,7 @@ pub fn (runtime &Runtime) preparse_libjs_document_module(url string, body string
 		return
 	}
 	if runtime.has_cached_libjs_frontend(body, .module, libjs_module_parse_options) { return }
+	if runtime.agent_vm.has_code_cache(body, .module, libjs_module_parse_options) { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	key := url.clone()

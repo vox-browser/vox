@@ -180,6 +180,8 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 		if libjs_preparsed_matches(parsed, source) { return false }
 	}
 	if runtime.has_cached_libjs_frontend(source, .module, libjs_module_parse_options) { return false }
+	// The compiled-code cache replaces the parse (libjs_frontend_cache.v).
+	if runtime.agent_vm.has_code_cache(source, .module, libjs_module_parse_options) { return false }
 	scratch.leave()
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }

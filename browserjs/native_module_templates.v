@@ -25,6 +25,9 @@ fn (mut runtime Runtime) queue_native_module_templates(module_record &libjs.Sour
 	if !runtime.libjs_native_cache_enabled_ || runtime.libjs_native_cache_failed_ || runtime.closed {
 		return
 	}
+	// Preparing templates compiles uncalled functions from syntax; a module
+	// loaded from the compiled-code cache has none and would parse again.
+	if module_record.parsed.is_from_code_cache() { return }
 	key := voidptr(module_record)
 	if runtime.libjs_native_template_seen_[key] { return }
 	runtime.libjs_native_template_seen_[key] = true
