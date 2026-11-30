@@ -586,42 +586,17 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 		return false
 	}
 
-	// When "step_size == -1", selector represents first "offset" elements in document tree.
-	if pattern.step_size == -1 {
-		return !(pattern.offset <= 0 || index > pattern.offset)
-	}
-
-	// When "step_size == 1", selector represents last "offset" elements in document tree.
-	if pattern.step_size == 1 {
-		return !(pattern.offset < 0 || index < pattern.offset)
-	}
-
 	// When "step_size == 0", selector picks only the "offset" element.
 	if pattern.step_size == 0 {
 		return index == pattern.offset
 	}
 
-	// If both are negative, nothing can match.
-	if pattern.step_size < 0 && pattern.offset < 0 {
-		return false
-	}
-
-	// Like "a % b", but handles negative integers correctly.
-	canonical_modulo := fn (a int, b int) int {
-		mut c := a % b
-		if (c < 0 && b > 0) || (c > 0 && b < 0) {
-			c += b
-		}
-		return c
-	}
-
-	// When "step_size < 0", we start at "offset" and count backwards.
-	if pattern.step_size < 0 {
-		return index <= pattern.offset && canonical_modulo(index - pattern.offset, -pattern.step_size) == 0
-	}
-
-	// Otherwise, we start at "offset" and count forwards.
-	return index >= pattern.offset && canonical_modulo(index - pattern.offset, pattern.step_size) == 0
+	// Solve index = A*n + B for a non-negative integer n. Widen before
+	// subtraction so extreme 32-bit coefficients cannot overflow; using A
+	// directly also avoids negating its minimum value.
+	delta := i64(index) - i64(pattern.offset)
+	step_size := i64(pattern.step_size)
+	return delta % step_size == 0 && delta / step_size >= 0
 }
 
 // https://drafts.csswg.org/css-syntax-3/#serializing-anb
