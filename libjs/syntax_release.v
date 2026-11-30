@@ -12,7 +12,8 @@ import time
 // the new bodies to the existing records by function-table index; the parse
 // is deterministic, so the indices and source ranges match.
 
-const syntax_arena_minimum_bytes = 16384
+// Smaller sources are parsed for good; a scope per source would cost more.
+const syntax_arena_minimum_bytes = 1024
 const keep_parse_syntax = os.getenv('VOX_LIBJS_KEEP_SYNTAX') == '1'
 const report_syntax_release = os.getenv('VOX_LIBJS_SYNTAX_DIAGNOSTICS') == '1'
 // A released source is parsed again on demand, so release only sources that
