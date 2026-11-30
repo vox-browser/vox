@@ -37,9 +37,9 @@ fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveStr
 		}
 	}
 	mut groups := js_undefined()
-	if regex.engine.program.named_groups.len > 0 {
+	if regex.compiled().program.named_groups.len > 0 {
 		mut named := Object.create(vm.realm(), none)
-		for group in regex.engine.program.named_groups {
+		for group in regex.compiled().program.named_groups {
 			key := PropertyName.from_str(group.name)
 			if !named.has_own_property(key) || named.get(mut vm, key)!.is_undefined() {
 				named.create_data_property_or_throw(mut vm, key, values[int(group.index)])!

@@ -348,7 +348,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.new_regexp {
 			pattern := left.as_string().utf16
 			flags := right.as_string().utf16
-			if template := executable.regexp_literal_engine(instruction.lhs.index()) {
+			if executable.mapped {
+				literal := executable.lazy_regexp_literal(instruction.lhs.index(), pattern, flags)
+				result = Value.from_object(create_regexp_object_from_literal(mut vm, pattern, flags, literal))
+			} else if template := executable.regexp_literal_engine(instruction.lhs.index()) {
 				result = Value.from_object(create_regexp_object_with_engine(mut vm, pattern, flags,
 					template))
 			} else {

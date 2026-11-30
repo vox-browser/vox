@@ -32,7 +32,7 @@ $if test {
 		flags := regex.flags_text.str()
 		key := '${flags.len}:${flags}${pattern}'
 		started := time.sys_mono_now()
-		status := regex.engine.exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
+		status := regex.compiled().exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
 		elapsed := time.sys_mono_now() - started
 		mut sample := regexp_profile_samples[key] or { RegExpProfileSample{pattern: pattern, flags: flags} }
 		sample.calls++
@@ -57,5 +57,5 @@ fn (regex &RegExpObject) execute_engine(mut vm VM, text &PrimitiveString, start 
 	$if test {
 		if regexp_profile_enabled { return regex.profiled_engine_exec(text, start, mut slots, mut scratch) }
 	}
-	return regex.engine.exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
+	return regex.compiled().exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
 }

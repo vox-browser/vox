@@ -531,3 +531,59 @@ fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 		assert vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) == none
 	}
 }
+
+const code_cache_artifacts_source = 'export function match(text) { return /(b+)c/.exec(text)[1]; }
+export function literals() { const list = []; for (let i = 0; i < 3; i++) list.push(/x(y)/g); return list; }
+export function unmatched() { return /never(matched)/; }
+export function add(first, second = 2, ...rest) { return first + second + rest.length; }
+export function argumentsOf(a, b) { arguments[0] = 9; return a + b; }
+export function read(o) { return o.x + o.y; }
+export const word = "naïve — ünïcode";
+/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+
+fn code_cache_artifacts_visit(directory string) (&VM, &SourceTextModule, &ParsedSource) {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory) or { panic(err) }
+	mut fixture := code_cache_fixture(mut vm)
+	parsed := vm.load_code_cache(code_cache_artifacts_source, .module, ParseOptions{}) or {
+		parse_source_releasable(code_cache_artifacts_source, .module, ParseOptions{})
+	}
+	fixture.modules['/main.js'] = &SourceTextModule{module_realm: vm.realm(), module_filename: '/main.js', parsed: parsed}
+	return vm, fixture.run('/main.js') or { panic(err) }, parsed
+}
+
+fn code_cache_artifacts(directory string) (&VM, &SourceTextModule, &ParsedSource) {
+	mut first, _, _ := code_cache_artifacts_visit(directory)
+	first.host_wants_code_cache_completion = fn () {}
+	assert code_cache_release(mut first) >= 1
+	assert complete_next_code_cache_job(directory) or { panic(err) }
+	return code_cache_artifacts_visit(directory)
+}
+
+fn code_cache_call_value(mut vm VM, module_record &SourceTextModule, name string, arguments []Value) Value {
+	function := module_record.export_value(mut vm, utf16_string(name)) or { panic(name) }
+	return call(mut vm, function, js_undefined(), arguments) or { panic(name) }
+}
+
+fn test_cached_regexp_literals_share_one_program_compiled_on_first_match() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-regexp-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut vm, main, parsed := code_cache_artifacts(directory)
+	list := code_cache_call_value(mut vm, main, 'literals', []).as_object()
+	mut regexps := []&RegExpObject{}
+	for index in 0 .. 3 {
+		value := list.get(mut vm, PropertyName.from_str('${index}'))!
+		regexps << value.as_object().regexp_object() or { panic('regexp') }
+	}
+	for regexp in regexps { assert regexp.engine == unsafe { nil } }
+	assert voidptr(regexps[0].literal) == voidptr(regexps[1].literal)
+	program := regexps[1].compiled()
+	for regexp in regexps { assert voidptr(regexp.compiled()) == voidptr(program) }
+	assert program.program.capture_count == 1
+	assert code_cache_call(mut vm, main, 'match', [Value.from_string(vm.create_string_from_str('abbc'))]) == 'bb'
+	unmatched := code_cache_call_value(mut vm, main, 'unmatched', []).as_object().regexp_object() or { panic('regexp') }
+	assert unmatched.literal.engine == unsafe { nil }
+	assert parsed.syntax_is_released()
+}
