@@ -990,6 +990,14 @@ fn (mut iterator InlineLevelIterator) dimension_box_on_line(box &Box) {
 		state.set_content_width(size.width())
 		state.set_content_height(size.height())
 		computed := styled.computed_values()
+		// A ratio-dependent block size is definite when its determining
+		// inline size is definite, including a percentage height treated as
+		// automatic against an indefinite containing block.
+		height_is_automatic := computed.size_value(.height).is_auto()
+			|| should_treat_height_as_auto(iterator.state, box, iterator.available_space)
+		if state.has_definite_width() && box.has_preferred_aspect_ratio() && height_is_automatic {
+			state.set_has_definite_height(true)
+		}
 		if is_native_form_control_box(box_node) {
 			if auto_height := auto_size.height {
 				preferred_height := computed.size_value(.height)
