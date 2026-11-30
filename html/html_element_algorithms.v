@@ -517,6 +517,9 @@ pub fn html_element_offset_top(element &dom.HTMLElement) int {
 	}).y + html_offset_sticky_displacement(document,layout_node).y_
 	offset_parent := html_element_offset_parent(element) or { return int(math.round(top_border_edge / document.layout_coordinate_scale())) }
 	parent_layout := offset_parent.as_node().layout_node() or { return int(math.round(top_border_edge / document.layout_coordinate_scale())) }
+	if !parent_layout.has_geometry_ {
+		return int(math.round(top_border_edge / document.layout_coordinate_scale()))
+	}
 	if html_element_is_body(offset_parent) && !parent_layout.is_positioned_ {
 		return int(math.round(top_border_edge / document.layout_coordinate_scale()))
 	}
@@ -543,6 +546,9 @@ pub fn html_element_offset_left(element &dom.HTMLElement) int {
 	}).x + html_offset_sticky_displacement(document,layout_node).x_
 	offset_parent := html_element_offset_parent(element) or { return int(math.round(left_border_edge / document.layout_coordinate_scale())) }
 	parent_layout := offset_parent.as_node().layout_node() or { return int(math.round(left_border_edge / document.layout_coordinate_scale())) }
+	if !parent_layout.has_geometry_ {
+		return int(math.round(left_border_edge / document.layout_coordinate_scale()))
+	}
 	if html_element_is_body(offset_parent) && !parent_layout.is_positioned_ {
 		return int(math.round(left_border_edge / document.layout_coordinate_scale()))
 	}
