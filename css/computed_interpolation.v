@@ -12011,69 +12011,80 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 	// integer keys. Quantization otherwise changes intermediate CSS values.
 	progress := math.max(-9223372036854775808.0, math.min(9223372036854775807.0,
 		output_progress * 100.0 * animation_key_frame_key_scale_factor))
-	mut start_index := 0
-	if output_progress > 0 {
-		for i, key in keys {
-			if f64(key) <= progress {
-				start_index = i
+	mut frames := []ResolvedKeyFrame{cap: keys.len}
+	mut property_keyframes := map[PropertyID][]int{}
+	mut custom_property_keyframes := map[string][]int{}
+	mapping_context := LogicalAliasMappingContext{
+		writing_mode: computed_properties.writing_mode()
+		direction: computed_properties.direction()
+	}
+	for index, key in keys {
+		frame := key_frame_set.keyframes_by_key[key] or { return }
+		frames << frame
+		for property in keyframe_property_ids(frame) {
+			physical := map_logical_alias_to_physical_property(property, mapping_context)
+			if specifying := property_keyframes[physical] {
+				if specifying.last() != index { property_keyframes[physical] << index }
 			} else {
-				break
+				property_keyframes[physical] = [index]
 			}
 		}
-		if start_index >= keys.len - 1 {
-			start_index = keys.len - 2
+		for name, _ in frame.custom_properties { custom_property_keyframes[name] << index }
+		for name, _ in frame.use_initial_custom_properties {
+			if name !in frame.custom_properties { custom_property_keyframes[name] << index }
 		}
 	}
-	start_key := keys[start_index]
-	end_key := keys[start_index + 1]
-	start_keyframe := key_frame_set.keyframes_by_key[start_key] or { return }
-	end_keyframe := key_frame_set.keyframes_by_key[end_key] or { return }
-	mut interval_progress := (progress - f64(start_key)) / f64(end_key - start_key)
-	mut keyframe_easing := effect.default_easing
-	if easing := start_keyframe.easing {
-		match easing {
-			EasingFunction { keyframe_easing = easing }
-			UnresolvedKeyframeEasing {
-				if resolved_easing := resolve_keyframe_easing(easing.value, abstract_element) {
-					keyframe_easing = resolved_easing
-				}
-			}
-		}
-	}
-	interval_progress = keyframe_easing.evaluate_at(interval_progress, false)
 
-	start_values := s.compute_keyframe_values(abstract_element, start_keyframe, computed_properties)
-	end_values := s.compute_keyframe_values(abstract_element, end_keyframe, computed_properties)
-	mut final_values := map[PropertyID]&dom.StyleValue{}
-	if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-		final_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
-		final_values = s.compute_keyframe_values(abstract_element, final_keyframe, computed_properties)
+	// Compute each needed endpoint once before installing any samples. A
+	// frame that only declares an unrelated property cannot split an interval.
+	mut needed_frames := map[int]bool{}
+	for _, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start, end := animation_property_keyframe_interval(keys, specifying, progress)
+		needed_frames[start] = true
+		needed_frames[end] = true
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			needed_frames[specifying.last()] = true
+		}
+	}
+	mut keyframe_values := map[int]map[PropertyID]&dom.StyleValue{}
+	for index, _ in needed_frames {
+		keyframe_values[index] = s.compute_keyframe_values(abstract_element, frames[index], computed_properties)
 	}
 	s.clear_computation_context_caches()
 	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
-	for property_id, initial_start in start_values {
-		mut start := unsafe { initial_start }
-		mut end := unsafe { initial_start }
-		if end_value := end_values[property_id] {
-			end = unsafe { end_value }
-		}
+	for property_id, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
+		start_values := keyframe_values[start_index] or { continue }
+		end_values := keyframe_values[end_index] or { continue }
+		mut start := start_values[property_id] or { computed_interpolation_property_initial_value(property_id) }
+		mut end := end_values[property_id] or { start }
 		if !effect.is_css_transition && computed_properties.is_property_important(property_id) {
 			continue
 		}
 		// Rust css/animation.rs::apply_animation_batch keeps each sampled result
 		// as the underlying value for the next effect in composite order.
 		underlying := computed_properties.property(property_id, .yes) or { continue }
-		start_operation := if property_id in start_keyframe.use_initial_properties { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
-		end_operation := if property_id in end_keyframe.use_initial_properties { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
+		start_operation := if animation_keyframe_uses_initial_property(start_keyframe, property_id, mapping_context) { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
+		end_operation := if animation_keyframe_uses_initial_property(end_keyframe, property_id, mapping_context) { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
 		if composited := composite_value_with_color_context(property_id, underlying, start, start_operation, color_context) {
 			start = composited
 		}
 		if composited := composite_value_with_color_context(property_id, underlying, end, end_operation, color_context) {
 			end = composited
 		}
-		if final_value := final_values[property_id] {
-			start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
-			end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			if final_values := keyframe_values[specifying.last()] {
+				if final_value := final_values[property_id] {
+					start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
+					end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
+				}
+			}
 		}
 		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
 			installed := samples.adopt(interpolated)
@@ -12092,21 +12103,14 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		}
 	}
 
-	mut custom_property_names := map[string]bool{}
-	for name, _ in start_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in start_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
 	base := custom_property_animation_base(abstract_element)
-	for name, _ in custom_property_names {
+	for name, specifying in custom_property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
 		if !effect.is_css_transition {
 			if base_data := base {
 				if property := base_data.get_property(name) {
@@ -12137,7 +12141,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			end = composited
 		}
 		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-			last_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
+			last_keyframe := frames[specifying.last()]
 			last_specified := last_keyframe.custom_properties[name] or { base_underlying }
 			last := s.compute_animated_custom_property_value(abstract_element, computed_properties, name, last_specified)
 			start = accumulate_custom_property_iterations(start, last, effect.current_iteration)
