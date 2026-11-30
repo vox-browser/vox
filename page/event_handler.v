@@ -648,7 +648,7 @@ pub fn (mut handler EventHandler) handle_keydown(key int, code_point u32, modifi
 		}
 	}
 	// Without an editing target these keys perform viewport scrolling.
-	if key in [35, 36] || (key in [33, 34, 37, 38, 39, 40] && modifiers == 0) {
+	if key in [35, 36] || (key in [33, 34, 37, 38, 39, 40] && modifiers & ~dom.modifier_keypad == 0) {
 		return .handled
 	}
 	return .accepted
