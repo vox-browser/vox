@@ -1681,6 +1681,8 @@ pub mut:
 	raw_cascaded_font_size_                  ?&dom.StyleValue
 	depends_on_viewport_metrics_             bool
 	font_metrics_depend_on_viewport_metrics_ bool
+	// Retained hidden styles are not a before-change style for transitions.
+	in_display_none_subtree_ bool
 	font_input_refresh_safe_ bool
 	font_input_depends_on_font_size_ bool
 	font_input_parent_font_size_ ?&dom.StyleValue
@@ -12525,17 +12527,27 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	}
 	adjust_chromium_input_placeholder_style(mut properties, abstract_element)
 
+	parent_style_in_display_none_subtree := if parent_style := inherited_computed {
+		parent_style.in_display_none_subtree_
+	} else {
+		false
+	}
 	if s.css_transition_storage_ != unsafe { nil } {
 		mut transition_storage := s.css_transition_storage_
 		compute_transitioned_properties(properties, abstract_element, mut transition_storage)
 		if old_dom_style := abstract_element.computed_properties() {
 			if old_style := computed_properties_from_dom(old_dom_style) {
 				initial_fallback := s.position_try_override_ != none && !properties.position_try_was_rendered_
-				if !initial_fallback { s.start_needed_transitions(old_style, mut properties, abstract_element) }
+				if !initial_fallback && !old_style.in_display_none_subtree_
+					&& !parent_style_in_display_none_subtree {
+					s.start_needed_transitions(old_style, mut properties, abstract_element)
+				}
 			}
 		}
 		restore_cancelled_transition_samples(mut properties,abstract_element,transition_storage,underlying_transition_samples)
 	}
+	properties.in_display_none_subtree_ = parent_style_in_display_none_subtree
+		|| properties.display().is_none()
 
 	return properties
 }

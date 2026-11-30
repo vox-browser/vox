@@ -1150,6 +1150,15 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 			return .@continue
 		})
 	}
+	if previous := old_style {
+		if previous.display().is_none() != computed.display().is_none() {
+			if computed.display().is_none() {
+				mark_descendant_styles_in_display_none_subtree(element)
+			} else if !computed.in_display_none_subtree_ {
+				mark_revealed_descendants_for_style_update(element)
+			}
+		}
+	}
 
 	pseudo_elements := [dom.PseudoElement.before, .after, .selection, .first_letter, .first_line,
 		.backdrop, .marker]!
