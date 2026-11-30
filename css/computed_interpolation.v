@@ -12064,11 +12064,26 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			keys[start_index], keys[end_index], progress, abstract_element)
 		start_values := keyframe_values[start_index] or { continue }
 		end_values := keyframe_values[end_index] or { continue }
-		mut start := start_values[property_id] or { computed_interpolation_property_initial_value(property_id) }
-		mut end := end_values[property_id] or { start }
 		if !effect.is_css_transition && computed_properties.is_property_important(property_id) {
 			continue
 		}
+		if property_id !in end_values {
+			// A failed endpoint resolution must not synthesize an initial
+			// value when neither endpoint supplied a computed value.
+			if resolved_start := start_values[property_id] {
+				installed := samples.adopt(resolved_start)
+				persistent := platform.enter_persistent()
+				computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
+					AnimatedPropertyResultOfTransition.yes
+				} else {
+					AnimatedPropertyResultOfTransition.no
+				}, .no)
+				platform.leave_persistent(persistent)
+			}
+			continue
+		}
+		mut start := start_values[property_id] or { computed_interpolation_property_initial_value(property_id) }
+		mut end := end_values[property_id] or { continue }
 		// Rust css/animation.rs::apply_animation_batch keeps each sampled result
 		// as the underlying value for the next effect in composite order.
 		underlying := computed_properties.property(property_id, .yes) or { continue }
