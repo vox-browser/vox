@@ -6131,6 +6131,10 @@ pub fn (c &ComputedProperties) line_height() CSSPixels {
 			return c.font_size().times_float(number)
 		}
 	}
+	return c.normal_line_height()
+}
+
+fn (c &ComputedProperties) normal_line_height() CSSPixels {
 	// Since upstream 0e6db9d9, `normal` is the sum of the selected face's
 	// independently rounded ascent and descent. The font list is materialized
 	// before layout-facing values in resolve_computed_values_for_document().
@@ -12863,8 +12867,13 @@ fn html_input_element_adjust_computed_style(mut properties ComputedProperties, e
 	// For web compatibility, these are the one-line plain-text controls used by
 	// HTMLInputElement::is_single_line(). URL is intentionally not in this set.
 	if type_ in ['text', 'search', 'password', 'email', 'tel', 'number'] {
+		height := properties.property(.height, .yes) or { return }
+		if computed_interpolation_style_value_keyword(height) or { Keyword.invalid } != .auto {
+			return
+		}
+		properties.first_available_computed_font(css_style_computer_for(element.document()).font_computer())
 		current_line_height := properties.line_height().to_double()
-		minimum_line_height := properties.font_size().to_double() * computed_properties_normal_line_height_scale
+		minimum_line_height := properties.normal_line_height().to_double()
 		if current_line_height < minimum_line_height {
 			if parsed := parse_css_value_logic(.line_height, 'normal') {
 				properties.set_property_without_modifying_flags(.line_height, dom_style_value_from_value_logic(parsed))
