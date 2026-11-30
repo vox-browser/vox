@@ -133,6 +133,47 @@ The prepared compiler SHA-256 is
 and the signed parallel executable SHA-256 is
 `ee3f880f31ffc36e9273d5b128308031587dc86e70a3ff55f38cd4f48e90bda9`.
 
+### Literal production builds and Hacker News first render
+
+Measured on 2026-11-30 on the shared 18-core macOS host. Each mode ran the
+full supervised `sh build-prod-browser.sh` recipe in a private staging directory,
+with the C backend, literal `-prod`, preallocation, and a warm compiler cache.
+Build wall time runs through bundle signing. The production input fingerprint
+was `7fbd6e42a0c808f2ee83b1f4640647d2e573b5d809e4ec533d99e3dab537ffb3`
+at `453a7ef2e` plus working-tree changes. Both builds used the same prepared V
+binary, Apple Clang 21.0.0, AVIF library, and ad-block worker.
+
+| Mode | Full production build | HN navigation to first native layer submission, median (range) | HN document install to submission, median (range) |
+| --- | ---: | ---: | ---: |
+| `-prod`, 1 C unit | 1,160.58 s | 919 ms (620–1,074 ms) | 513 ms (378–559 ms) |
+| `-prod -parallel-cc`, 33 C units | 749.28 s | 761 ms (671–1,034 ms) | 477 ms (386–609 ms) |
+
+The parallel build took 35.4% less wall time in this pair. One-minute load
+went from 99.78 to 134.36 for parallel and from 140.85 to 54.09 for single.
+Build guard, signature, and fresh startup smoke checks all exited 0. Build
+peak sampled RSS was 7.36 GiB for parallel and 6.13 GiB for single.
+
+Seven pairs of fresh browser processes alternated which build went first.
+Both modes replayed the archived Hacker News home page over loopback HTTP
+with JavaScriptCore, author scripts enabled, private empty profiles and
+HTTP caches, and a 1024×768 CSS viewport at 2× scale. OS filesystem and shader
+caches were retained. `VOX_MEASURE_NATIVE_SUBMISSION=1` and
+`VOX_PROFILE_INSTRUCTIONS=1` enabled the native submission timer. It stops
+when Cocoa submits the first document image to its layer, before the separate
+screenshot check. That check used the unchanged reference, a 2 s settling
+delay, and an audit of all 30 story IDs. All 14 captures matched the reference
+pixel for pixel and all browser and guard exits were 0.
+
+Navigation timings by pair in milliseconds were 974, 680, 924, 919, 620,
+1,074, and 685 for single, and 925, 671, 1,034, 734, 680, 1,027, and 761
+for parallel. The parallel result was lower in four pairs, with a median
+paired difference of −9 ms. With overlapping ranges and one-minute load
+from 45.40 to 54.00, the trials show no consistent render-time advantage.
+The executable SHA-256 values were
+`bf98340fc15f02c9291c6625f4ce56a303b52bc104612166103e6a2071d1072b`
+for single and `0c210aa7f58ca8ab6c51ab254837f6eb6343d6da9ab7983c7c97685730eb1a8f`
+for parallel.
+
 ### Earlier custom C optimization builds
 
 The same stages timed, alternating on the shared 18-core host (load 93–170):
