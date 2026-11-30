@@ -12970,7 +12970,7 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 			mut hidden := computed_properties.display().is_none()
 			if !hidden {
 				if parent := abstract_element.element_to_inherit_style_from() {
-					hidden = parent.as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
+					hidden = parent.element().as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
 				}
 			}
 			in_display_none_subtree = hidden
