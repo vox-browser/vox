@@ -989,9 +989,18 @@ pub fn (window &WindowModel) document_tree_child_navigable_target_name_property_
 		if name == '' || name in names {
 			continue
 		}
-		document := child.active_document() or { continue }
-		if document.origin().is_same_origin(window.associated_document().origin()) {
-			names[name] = child
+		if document := child.active_document() {
+			if document.origin().is_same_origin(window.associated_document().origin()) {
+				names[name] = child
+				continue
+			}
+		}
+		// The embedder can name a cross-origin child, but that child cannot
+		// expose additional names by changing window.name on its own.
+		if container := child.container() {
+			if container_name := container.get_attribute_ns(none, 'name') {
+				if container_name == name { names[name] = child }
+			}
 		}
 	}
 	return names
