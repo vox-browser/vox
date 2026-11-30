@@ -433,7 +433,7 @@ pub fn (traversable &TraversableNavigable) get_session_history_entries_for_the_n
 	starting_origin := starting_state.origin
 	mut result := [raw_entries[starting_index]]
 	mut index := starting_index - 1
-	for index > 0 {
+	for index >= 0 {
 		state := raw_entries[index].document_state or { break }
 		if history_origins_differ(starting_origin, state.origin) {
 			break
