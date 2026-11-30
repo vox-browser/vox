@@ -83,6 +83,48 @@ parallel). Evidence:
 
 ## Build time
 
+### Literal production builds with the native-header patch
+
+The current V driver keeps programs with quoted application headers in one C unit.
+Vox's cached V build carries the native-header checks from V commits
+`4835527753`, `4032303d32`, and `57cb0da449`, ported to V source revision
+`edda834b92`. The checks preprocess the owner and shared units, reject
+replicated mutable state, and keep functions using owner-only definitions in
+the owner unit. Vox shares timer, tab watcher, and Wasm stack state across the
+units. The staged UI2 audio implementation and path caches stay in the owner.
+
+The timing uses the macOS production recipe in private stages, with
+`VOX_BUILD_SUPERVISED=1`, `VOX_BUILD_BACKEND=c`, `VOX_BUILD_V_PROD=1`, and
+`VOX_BUILD_C_MODE=parallel` or `single`. Both use the same prepared V binary,
+Apple Clang 21.0.0, and the default preallocation runtime. The guard measures
+`sh build-prod-browser.sh` through bundle signing, including dependency and
+ad-block worker preparation. Each build has the usual 12 GiB guard. Each
+startup smoke check launches a fresh process and profile under the 3 GiB guard.
+
+The parallel build starts at 09:08:07 on the 18-core host. It compiles and
+links 33 browser C units in 129.88 s and completes the guarded build in
+388.98 s with a peak of 10.23 GiB. Build, signature verification, and startup
+smoke all exit 0. The cold compiler preparation is outside that timing and
+takes 148.98 s in a separate guarded run.
+
+The first single-unit control exits 1 after generation because the private
+harness omitted its supervisor receipt. The corrected control verifies the
+same source fingerprints and reaches LTO. Its 900 s benchmark timeout stops
+the link, with guard exit 125 and child exit 137. The host's one-minute load
+rises above 150 during that link. The parallel build's one-minute load is
+53.37 at entry and 79.18 at exit. These are observed wall times on a shared
+host with variable contention. The parallel run finishes in less than 44% of
+the time the corrected single-unit run has already spent at its timeout.
+
+The timed checkout's production input hash is
+`1ed4e987674f34d2e6eecf51e891e8040d17dbf8d0e357ef083152888215caa0`.
+The prepared compiler SHA-256 is
+`fa043e9626c5bfa8c98bfdb1e4701719e52b91da9dce3a129db48fd50551fb8a`,
+and the signed parallel executable SHA-256 is
+`ee3f880f31ffc36e9273d5b128308031587dc86e70a3ff55f38cd4f48e90bda9`.
+
+### Earlier custom C optimization builds
+
 The same stages timed, alternating on the shared 18-core host (load 93–170):
 
 | Run | Mode | C generation | C compile + link | Total | CPU | Peak RSS |

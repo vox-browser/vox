@@ -271,6 +271,7 @@ exit 1
         from parallel_browser_compile_test import FAKE_COMPILER
         for mode, supported, expected_mode, expected_code in [
                 ('split', True, 'parallel', 0), ('refuse', True, 'single', 0),
+                ('unsplit', True, 'single', 0),
                 ('split', False, 'single', 0), ('fail', True, 'failed', 1),
                 ('silent', True, 'failed', 1)]:
             with self.subTest(mode=mode, supported=supported):

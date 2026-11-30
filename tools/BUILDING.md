@@ -40,6 +40,13 @@ including native shader fragments, and are ordinary build inputs. Compatibility
 patches still reject unknown upstream source shapes. V sources and native
 libraries in the compiler checkout are not edited.
 
+On macOS, parallel C builds prepare a cached V compiler when the selected V
+driver needs native-header splitting support. The bootstrap uses that V
+checkout's sources and applies the repository patch to a private overlay under
+`$XDG_CACHE_HOME/vox/compilers` or `~/.cache/vox/compilers`. It preserves V's
+check for native state that would be duplicated by a split. A build records
+parallel mode only after V reports multiple C units and links the executable.
+
 The supervisor retains coalesced requests, the default 12 GiB aggregate RSS
 budget, PID/start-time checks for adopted processes, compiler-source manifests,
 sealed C/linker inputs, atomic bundle exchange, reader leases, smoke checks, and
@@ -54,7 +61,7 @@ The command arguments are unchanged from their Python counterparts:
 | --- | --- |
 | `rebuild_browser` | One of `--build`, `--request`, `--worker`, `--install-hook`, `--upgrade-worker`, `--worker-after-current`; build options `--prod`, `--backend c\|fastc`, `--no-parallel-cc` or `--parallel-cc` |
 | `run_memory_bounded` | `--report PATH`, optional `--lock`, `--limit-gib`, `--timeout`, `--interval`, `--adopt-pids-from`; then `-- COMMAND...` |
-| `prepare_ui2`, `prepare_http_compat`, `prepare_font_runtime`, `prepare_linux_modules`, `prepare_v_match_scope` | V compiler path |
+| `prepare_ui2`, `prepare_http_compat`, `prepare_font_runtime`, `prepare_linux_modules`, `prepare_v_match_scope`, `prepare_parallel_v` | V compiler path |
 | `prepare_prealloc_runtime` | V compiler path, optional runtime cache path |
 | `build_harfbuzz` | Ensure the pinned precompiled HarfBuzz VPM package; optional `--check-executable PATH` checks for Graphite2 |
 | `macos_dependency_prefix` | `libavif` or `ffmpeg`; find installed Homebrew headers and libraries without pkg-config |

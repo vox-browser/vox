@@ -62,6 +62,10 @@ fn dispatch(name string, args []string) !int {
 			return 0
 		}
 		'parallel_browser_compile' { return parallel_command(args) }
+		'prepare_parallel_v' {
+			println(prepare_parallel_v(if args.len > 0 { args[0] } else { compiler() })!)
+			return 0
+		}
 		'localize_bundle_rpaths' {
 			if args.len != 2 { return error('Expected executable and build directory') }
 			localize(args[0], args[1])!

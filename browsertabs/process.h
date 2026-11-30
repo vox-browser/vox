@@ -56,6 +56,7 @@ static int vox_tabs_reap(int pid) {
 
 #ifdef __APPLE__
 #include <dispatch/dispatch.h>
+#include "../platform/native_state.h"
 
 // Every state save renames a new state.json into the session directory, which
 // reports a write on the directory itself.
@@ -65,7 +66,7 @@ typedef struct {
     int fd;
 } vox_tabs_watch_state;
 
-static dispatch_source_t vox_tabs_watcher;
+VOX_NATIVE_STATE dispatch_source_t vox_tabs_watcher;
 
 static void vox_tabs_watch_event(void *data) {
     vox_tabs_watch_state *state = data;

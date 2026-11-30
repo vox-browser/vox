@@ -365,6 +365,49 @@ fn prepare_sokol(modules string, vlib string) !string {
 	return root
 }
 
+fn prepare_ui2_native_owners(source string) !string {
+	guard := '#if !defined(V_PARALLEL_CC) || defined(V_PARALLEL_CC_OUT_0)\n'
+	mut overrides := map[string]string{}
+	audio := 'ui/audio_apple.h'
+	if os.is_file(join(source, audio)) {
+		overrides[audio] = guard + read(join(source, audio))! + '\n#endif\n'
+		audio_binding := 'ui/audio_apple.c.v'
+		overrides[audio_binding] = read(join(source, audio_binding))!
+	}
+	geometry := 'appkit/ui_macos_geometry_darwin.h'
+	if os.is_file(join(source, geometry)) {
+		mut header := read(join(source, geometry))!
+		// The function-local dlsym caches belong to a single C unit. Keep the
+		// related types and the stateless message helpers in the shared header.
+		for name in ['ui2_macos_set_shadow_path', 'ui2_macos_set_shape_path'] {
+			start, end := function_span(header, 'static inline void ${name}(')!
+			header = header[..start] + guard + header[start..end] + '\n#endif' + header[end..]
+		}
+		overrides[geometry] = header
+		geometry_binding := 'appkit/ui_macos_darwin.v'
+		overrides[geometry_binding] = read(join(source, geometry_binding))!
+	}
+	if overrides.len == 0 { return source }
+	cache := os.getenv_opt('VOX_BUILD_TOOLS_CACHE_ROOT') or {
+		os.getenv_opt('XDG_CACHE_HOME') or { join(os.home_dir(), '.cache') }
+	}
+	root := join(cache, 'vox/ui2-native', hash(source + json.encode(overrides)))
+	mut held := acquire(root + '.lock', false)!
+	defer { held.release() }
+	if !exists(root) {
+		staged := temporary(os.dir(root), 'ui2-')!
+		defer { remove(staged) or {} }
+		stage_source_overlay(source, staged, overrides.keys())!
+		for name, contents in overrides { write_changed(join(staged, name), contents)! }
+		os.rename(staged, root)!
+	}
+	for name, contents in overrides {
+		if read(join(root, name))! != contents { return error('Modified staged UI2 source: ${name}') }
+	}
+	os.utime(root, time.now().unix(), time.now().unix())!
+	return root
+}
+
 fn prepare_ui(selected string) !string {
 	modules := os.getenv_opt('VMODULES') or { join(os.home_dir(), '.vmodules') }
 	source := real(os.getenv_opt('UI2_SOURCE_DIR') or { join(modules, 'ui2') })
@@ -375,7 +418,11 @@ fn prepare_ui(selected string) !string {
 	}
 	target := build_cache(platform(), 'modules')
 	mkdir(target)!
-	link_to(join(target, 'ui2'), source)!
+	$if macos {
+		link_to(join(target, 'ui2'), prepare_ui2_native_owners(source)!)!
+	} $else {
+		link_to(join(target, 'ui2'), source)!
+	}
 	vlib := real(join(os.dir(real(selected)), 'vlib'))
 	prepare_gg_gradient(target, vlib)!
 	prepare_sokol(target, vlib)!

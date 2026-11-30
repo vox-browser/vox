@@ -218,8 +218,9 @@
   (`V3_PARALLEL_CC_REQUIRE_SPLIT`), or when native code cannot be split, the
   build falls back to one unit. The receipt's `c-compile.json` and
   `Build/production-build/latest.json` (`c_compile`) record the mode used.
-  Use `V_BIN` to select a compiler with native-header splitting support when
-  the shared compiler lacks it.
+  Vox can prepare a cached compiler from the selected V checkout using the
+  native-header patch in `tools/v_parallel_cc/`. `V_BIN` can select a V
+  compiler with built-in support for the same split check.
   Keep mutable native header state in `VOX_NATIVE_STATE` so the split remains
   possible.
 - Performance comparisons (instruction counts, scrolling, timings) must use

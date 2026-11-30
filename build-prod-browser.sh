@@ -118,6 +118,11 @@ if [ ! -x "$v_compiler" ]; then
     echo "V compiler not found. Set V_BIN to an executable V compiler." >&2
     exit 1
 fi
+v_backend=${VOX_BUILD_BACKEND:-$(v_tool browser_backend "$repo_dir")}
+case "$v_backend" in c|fastc) ;; *) echo "Unsupported browser backend: $v_backend" >&2; exit 2 ;; esac
+if [ "$v_backend" = c ] && [ "$c_mode" = parallel ] && [ -z "${LADYBIRD_V_PROFILE:-}" ]; then
+    v_compiler=$(v_tool prepare_parallel_v "$v_compiler")
+fi
 
 # The browser owns temporary and retained allocations through scoped arenas.
 # Keep the default on that ownership path; collector modes are explicit
@@ -265,10 +270,6 @@ fi
 # Anchor package names at the repository; see build-linux-browser.sh. Without
 # it, a checkout under `modules`, `.vmodules`, `vlib` or another v.mod compiles
 # `encoding` as `vox2.encoding` while imports still resolve to vlib's name.
-# Pin the manifest's frontend and Clang for native code and C optimization.
-# V drivers without manifest defaults need the backend passed explicitly.
-v_backend=${VOX_BUILD_BACKEND:-$(v_tool browser_backend "$repo_dir")}
-case "$v_backend" in c|fastc) ;; *) echo "Unsupported browser backend: $v_backend" >&2; exit 2 ;; esac
 if [ -n "$input_compressor" ] && { [ "$v_backend" != c ] || [ "$c_mode" != single ]; }; then
     echo 'Compact compiler inputs require the single-unit C build' >&2
     exit 1

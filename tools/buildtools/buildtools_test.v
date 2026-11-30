@@ -187,6 +187,25 @@ fn test_managed_prod_request_selects_platform_c_mode() ! {
 	assert (request['c_mode'] or { json.Null{} }).str() == expected
 }
 
+fn test_native_header_overlay_copies_changed_files_and_links_the_rest() ! {
+	$if macos {
+		root := temporary(os.temp_dir(), 'vox-native-header-overlay-')!
+		defer { remove(root) or {} }
+		source := join(root, 'source')
+		stage := join(root, 'stage')
+		write_changed(join(source, 'appkit/native.h'), 'original header')!
+		write_changed(join(source, 'appkit/native.v'), 'V binding')!
+		write_changed(join(source, 'ui/files.v'), 'UI module')!
+		stage_source_overlay(source, stage, ['appkit/native.h'])!
+		assert !os.is_link(join(stage, 'appkit/native.h'))
+		assert os.is_link(join(stage, 'appkit/native.v'))
+		assert os.is_link(join(stage, 'ui'))
+		write_changed(join(stage, 'appkit/native.h'), 'patched header')!
+		assert read(join(source, 'appkit/native.h'))! == 'original header'
+		assert read(join(stage, 'ui/files.v'))! == 'UI module'
+	}
+}
+
 fn test_build_tool_sources_are_pinned_before_browser_parsing() ! {
 	root := fixture_repository()!
 	defer { remove(root) or {} }

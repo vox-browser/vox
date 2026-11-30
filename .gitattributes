@@ -3,3 +3,6 @@ Tests/Browser/Brave/sites/*/bodies/* binary
 
 # Preserve official Unicode conformance files, including upstream comment spacing.
 vunicode/testdata/*.txt -text whitespace=-blank-at-eol
+
+# Preserve upstream indentation and blank context lines in the V patch.
+tools/v_parallel_cc/*.patch whitespace=-blank-at-eol,-space-before-tab

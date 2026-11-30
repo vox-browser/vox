@@ -2,6 +2,7 @@ module buildtools
 
 import os
 import json2 as json
+import time
 
 fn parallel_command(args []string) !int {
 	a := arguments(args, []string{})!
@@ -16,7 +17,9 @@ fn parallel_command(args []string) !int {
 		'compiler':  selected
 		'v_prod':    '-prod' in options
 	}
-	if !read(selected)!.contains('V3_PARALLEL_CC_REQUIRE_SPLIT') {
+	compiler_bytes := read(selected)!
+	record['compiler_sha256'] = hash(compiler_bytes)
+	if !compiler_bytes.contains('V3_PARALLEL_CC_REQUIRE_SPLIT') {
 		record['mode'] = 'single'
 		record['fallback'] = '${selected} cannot split programs with native project headers (no V3_PARALLEL_CC_REQUIRE_SPLIT support)'
 		write_json(join(receipt, 'c-compile.json'), json.Any(record))!
@@ -29,6 +32,7 @@ fn parallel_command(args []string) !int {
 	process.set_args([...options, '-parallel-cc', '-o', output, source])
 	process.set_environment(env)
 	process.set_redirect_stdio_merged()
+	start := time.sys_mono_now()
 	process.run()
 	// Drain incrementally so an active compiler cannot fill its stdout pipe.
 	mut text := ''
@@ -48,6 +52,7 @@ fn parallel_command(args []string) !int {
 	process.wait()
 	code := process.code
 	process.close()
+	record['wall_seconds'] = f64(time.sys_mono_now() - start) / f64(time.second)
 	if code == 3 && text.contains('cannot split this program into C units') {
 		remove(output)!
 		reasons := text.split_into_lines().filter(it.starts_with('parallel C:') || it.starts_with('  ')).map(it.trim_space())
@@ -63,12 +68,20 @@ fn parallel_command(args []string) !int {
 		write_json(join(receipt, 'c-compile.json'), json.Any(record))!
 		return if code != 0 { code } else { 1 }
 	}
-	mut units := json.Any(json.Null{})
+	mut units := 0
 	for line in text.split_into_lines() {
 		if line.starts_with('parallel C: ') && line.contains(' units') {
 			units = line.all_after('parallel C: ').all_before(' units').int()
 			break
 		}
+	}
+	if units < 2 {
+		remove(output)!
+		record['mode'] = 'single'
+		record['fallback'] = 'compiler did not report a split C plan'
+		write_json(join(receipt, 'c-compile.json'), json.Any(record))!
+		println('Parallel C: compiler did not report a split C plan; compiling one C unit.')
+		return 0
 	}
 	record['mode'] = 'parallel'
 	record['units'] = units
