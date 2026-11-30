@@ -711,29 +711,22 @@ pub fn (mut model HTMLInputElementModel) set_checked(value bool) {
 	node.invalidate_style(.html_input_element_set_checked)
 	node.set_needs_repaint(.paint_commands)
 	model.update_validity()
-}
-
-pub fn (mut model HTMLInputElementModel) set_checked_within_group() {
-	if model.checked() {
-		return
-	}
-	model.set_checked(true)
-	if input_element(&model).get_attribute_value('name') == '' {
-		return
-	}
-	for mut other in input_models_in_same_tree(&model) {
-		if other.checked() && same_radio_group(&model, other) {
-			other.set_checked(false)
+	if model.type_state_ == .radio_button && value
+		&& input_element(&model).get_attribute_value('name') != '' {
+		for mut other in input_models_in_same_tree(&model) {
+			if other.checked() && same_radio_group(&model, other) {
+				other.set_checked(false)
+			}
 		}
 	}
 }
 
+pub fn (mut model HTMLInputElementModel) set_checked_within_group() {
+	model.set_checked(true)
+}
+
 pub fn (mut model HTMLInputElementModel) set_checked_binding(value bool) {
-	if model.type_state_ == .radio_button && value {
-		model.set_checked_within_group()
-	} else {
-		model.set_checked(value)
-	}
+	model.set_checked(value)
 }
 
 pub fn (mut model HTMLInputElementModel) set_indeterminate(value bool) {
