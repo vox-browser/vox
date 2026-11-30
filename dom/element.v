@@ -571,6 +571,7 @@ pub mut:
 	content_visibility_             CSSContentVisibility_ = .visible
 	opacity_                        f32 = 1.0
 	visibility_                     CSSVisibility_ = .visible
+	user_select_                    CSSUserSelect = .auto_
 	font_weight_                    f64 = 400
 	scroll_behavior_                ScrollBehavior = .auto_
 	scroll_snap_strictness_none_ bool = true

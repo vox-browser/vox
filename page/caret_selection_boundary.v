@@ -163,5 +163,18 @@ pub fn user_select_used_value_for_caret_position(caret_position CaretPosition) c
 	if caret_position.boundary.node.is_editing_host() {
 		return .contain
 	}
+	if caret_position.user_select_used_value == .auto_ {
+		return user_select_from_dom(caret_position.boundary.node.user_select_used_value())
+	}
 	return caret_position.user_select_used_value
+}
+
+fn user_select_from_dom(value dom.CSSUserSelect) css.UserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
 }

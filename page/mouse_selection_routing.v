@@ -37,9 +37,7 @@ fn caret_position_from_document_hit(document &dom.Document, position PixelPoint,
 			offset: offset
 		}
 		layout_node: layout_node
-		user_select_used_value: if layout_node != unsafe { nil } && layout_node.user_select_none_ {
-			.none_
-		} else { .auto_ }
+		user_select_used_value: user_select_from_dom(node.user_select_used_value())
 	}
 }
 
@@ -312,7 +310,7 @@ fn is_url_trailing_punctuation(code_unit u16) bool {
 }
 
 fn set_context_selection(mut handler EventHandler, document &dom.Document, node &dom.Node,
-	start int, end int, _ css.UserSelect) {
+	start int, end int, user_select css.UserSelect) {
 	handler.input_selection_range_ = SelectionRange{
 		start: start
 		end: end
@@ -321,8 +319,8 @@ fn set_context_selection(mut handler EventHandler, document &dom.Document, node 
 		target.set_selection_anchor(node, start, .downstream)
 		target.set_selection_focus(node, end, .downstream)
 	} else if selection := document.get_selection() {
-		mut mutable_selection := unsafe { &dom.Selection(selection) }
-		mutable_selection.set_base_and_extent(node, start, node, end) or { return }
+		if !set_dom_user_selection(selection, dom.BoundaryPoint{ node: node, offset: start },
+			dom.BoundaryPoint{ node: node, offset: end }, user_select) { return }
 		mut mutable_document := unsafe { &dom.Document(document) }
 		mutable_document.set_needs_repaint_with_invalidation(.paint_commands)
 	}
