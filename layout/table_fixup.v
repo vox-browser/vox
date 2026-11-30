@@ -196,8 +196,8 @@ fn remove_irrelevant_table_children(mut node Node) {
 		if removed { node.replace_children(kept) }
 	}
 	// Discard whitespace between two table-internal siblings. Also discard
-	// leading/trailing whitespace of authored tabular containers when its one
-	// immediate sibling is table-internal (CSS Tables fixup step 1).
+	// leading/trailing whitespace of tabular containers when its immediate
+	// sibling, if any, is table-internal (CSS Tables fixup step 1).
 	mut kept := []&Node{}
 	mut removed := false
 	for index, child in node.children_ {
@@ -206,9 +206,10 @@ fn remove_irrelevant_table_children(mut node Node) {
 			next_is_table_non_root := index + 1 < node.children_.len
 				&& table_non_root_box(node.children_[index + 1])
 			between_table_non_roots := previous_is_table_non_root && next_is_table_non_root
-			at_tabular_edge := child.is_box() && tabular_container(node) && !node.is_anonymous()
+			at_tabular_edge := child.is_box() && tabular_container(node)
 				&& (index == 0 || index == node.children_.len - 1)
-				&& (if index > 0 { previous_is_table_non_root } else { next_is_table_non_root })
+				&& (index == 0 || previous_is_table_non_root)
+				&& (index + 1 == node.children_.len || next_is_table_non_root)
 			if between_table_non_roots || at_tabular_edge {
 				if !removed {
 					kept = node.children_[..index].clone()
