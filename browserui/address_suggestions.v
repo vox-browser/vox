@@ -247,8 +247,10 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 	}
 	mut hosts := map[string]AddressHost{}
 	for index, candidate in candidates {
-		if scheme != '' && !address_folded_prefix(candidate.url, 0, candidate.url.len, scheme) { continue }
 		host_start, authority_end := address_authority(candidate.url) or { continue }
+		// An explicit URL must keep the typed authority, including www. Host
+		// aliases are only interchangeable when completing scheme-free text.
+		if scheme != '' && !address_folded_prefix(candidate.url, 0, authority_end, lowered) { continue }
 		if !address_folded_prefix(candidate.url, host_start, authority_end, key) { continue }
 		host := candidate.url[host_start..authority_end].to_lower_ascii()
 		frecency := address_frecency(candidate, now)
