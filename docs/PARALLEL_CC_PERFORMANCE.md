@@ -116,6 +116,16 @@ rises above 150 during that link. The parallel build's one-minute load is
 host with variable contention. The parallel run finishes in less than 44% of
 the time the corrected single-unit run has already spent at its timeout.
 
+The single-unit objects are retained before the timeout and linked again with
+the same linker arguments under the production 2700 s timeout. The restarted
+link takes 605.25 s with one-minute load of 150.85 at entry and 154.83 at exit.
+The link, packaging, signature verification, and fresh startup smoke all exit
+0. The single-unit executable SHA-256 is
+`3be2d3fe3165ff20c29481b849a3b3cff39aadecdf46295e28ea35bbc8555f79`.
+Both bundles contain the same AVIF library (SHA-256
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`).
+The restarted link verifies the control output after the timeout.
+
 The timed checkout's production input hash is
 `1ed4e987674f34d2e6eecf51e891e8040d17dbf8d0e357ef083152888215caa0`.
 The prepared compiler SHA-256 is
