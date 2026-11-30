@@ -57,12 +57,18 @@ fn module_summary_from_program(program ProgramData) &ModuleSummary {
 // release; afterwards it outlives the syntax.
 fn (module_record &SourceTextModule) module_summary() ?&ModuleSummary {
 	if summary := module_record.summary_ { return summary }
+	mut owner := unsafe { &SourceTextModule(module_record) }
+	if cached := code_cache_entry(module_record.parsed) {
+		if summary := cached.summary {
+			owner.summary_ = summary
+			return summary
+		}
+	}
 	module_record.parsed.ensure_syntax() or { return none }
 	program := module_record.parsed.program.kind.program_data() or { return none }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	summary := module_summary_from_program(program)
-	mut owner := unsafe { &SourceTextModule(module_record) }
 	owner.summary_ = summary
 	return summary
 }

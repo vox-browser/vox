@@ -177,8 +177,23 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function.executable = cached.executable
 		return cached.executable
 	}
+	// Shared bodies and class elements are stored by code_cache.v.
+	code_cacheable := function.can_share_function_compilation() || function.is_class_element()
+	if function.data.released && code_cacheable {
+		// Compiled by an earlier process (code_cache.v): no parse needed.
+		if cached := vm.cached_function_executable(function) {
+			function.executable = cached
+			if function.can_share_function_compilation() { function.remember_function_compilation(cached) }
+			return cached
+		}
+	}
 	if parsed := function.parsed_source() {
-		if function.data.released { parsed.ensure_syntax()! }
+		if function.data.released {
+			if report_syntax_release && parsed.is_from_code_cache() {
+				eprintln('LibJS code cache: compiling from syntax at ${function.data.source_text_start} (field initializer: ${function.data.is_field_initializer()}, shareable: ${function.can_share_function_compilation()})')
+			}
+			parsed.ensure_syntax()!
+		}
 		vm.note_syntax_use(parsed)
 	}
 	mut generator := BytecodeGenerator{
@@ -199,11 +214,14 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	generator.begin_compiler_output()
 	defer { generator.output_storage.finish() }
 	function.prepare_register_bindings(mut generator, exclusions)
+	// An anonymous function initializer embeds its field's name.
+	mut field_name_dependent := false
 	if function.data.body.kind.tag == .class_field_initializer {
 		expression := function.data.body.kind.expression() or { return error('Missing field initializer') }
 		mut value := Operand{}
 		if expression.kind.tag == .function_expr && generator.executable.parsed_source.function_table.get(expression.kind.function_id).name == none {
 			value = generator.temporary()
+			field_name_dependent = true
 			if !function.has_field_initializer_name { return error('Missing initializer field name') }
 			key := function.field_initializer_name.to_value(mut vm)
 			generator.emit(Instruction{op: .new_function_with_name, dst: value, lhs: generator.constant(key), identifier: expression.kind.function_id.id})
@@ -230,6 +248,10 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	vm.remember_compiler_validation(generator.executable)
 	function.executable = generator.executable
 	function.remember_function_compilation(generator.executable)
+	if code_cacheable && (!field_name_dependent || !function.field_initializer_name.is_symbol()) {
+		note_code_cache_function(function.source.parsed_source, function.data, generator.executable,
+			if field_name_dependent { ?Utf16String(function.field_initializer_name.as_string()) } else { none })
+	}
 	return generator.executable
 }
 

@@ -259,6 +259,9 @@ mut:
 	// VOX_LIBJS_SYNTAX_DIAGNOSTICS: the realm whose compilations a syntax
 	// release reports; idle releases run without an execution context.
 	syntax_report_realm ?&Realm
+	// Persistent compiled-code cache (code_cache.v); empty when disabled.
+	code_cache_directory string
+	code_cache_abi       string
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 

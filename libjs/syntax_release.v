@@ -265,6 +265,7 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 			vm.report_compiled_functions(source)
 		}
 		source.release_syntax()
+		vm.write_code_cache(source)
 		released++
 	}
 	if report_syntax_release {
