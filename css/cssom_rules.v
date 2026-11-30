@@ -2410,12 +2410,24 @@ fn apply_style_sheet_shadow_root_effects(host &dom.Element, shadow_root &dom.Sha
 
 fn (mut sheet CSSStyleSheet) invalidate_owners_with_previous_effects(reason dom.StyleInvalidationReason, previous_sheet_effects ?ShadowRootStylesheetEffects) {
 	note_style_sheet_content_mutation(sheet, reason)
+	previously_matched := sheet.did_match
 	sheet.did_match = none
 	sheet.invalidate_shared_style_cache()
 	// MediaList mutation changes which rules are effective. Refresh that state before
 	// owner invalidation inspects the new shadow-root effects or rebuilds a rule cache.
 	if document := sheet.owning_document() {
 		sheet.evaluate_media_queries(document)
+		// Clearing did_match forces evaluation after a MediaList mutation, but
+		// hides the sheet-level transition from evaluate_media_queries(). Keep
+		// CSS-connected font faces in sync when the sheet itself becomes active
+		// or inactive; nested media-rule changes synchronize during evaluation.
+		if previous_match := previously_matched {
+			if current_match := sheet.did_match {
+				if previous_match != current_match {
+					sheet.load_fonts_for_document(document)
+				}
+			}
+		}
 	}
 	invalidate_style_for_style_sheet_owners(sheet, reason, .yes, previous_sheet_effects)
 }
