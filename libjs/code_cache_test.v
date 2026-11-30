@@ -70,7 +70,7 @@ fn test_a_released_module_runs_from_the_code_cache_without_parsing() {
 	mut second := VM.create()
 	create_simple_execution_context(mut second)
 	second.enable_code_cache(directory)!
-	parsed := second.load_code_cache(code_cache_module_source, ParseOptions{}) or { panic('no code cache file was loaded') }
+	parsed := second.load_code_cache(code_cache_module_source, .module, ParseOptions{}) or { panic('no code cache file was loaded') }
 	assert parsed.is_from_code_cache() && parsed.syntax_is_released()
 	mut b := code_cache_fixture(mut second)
 	b.modules['/dep.js'] = SourceTextModule.parse('export const base = 10;', second.realm(), '/dep.js', unsafe { nil })!
@@ -94,7 +94,7 @@ fn test_a_changed_source_misses_the_code_cache() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	vm.enable_code_cache(directory)!
-	assert vm.load_code_cache(code_cache_module_source + ' ', ParseOptions{}) == none
+	assert vm.load_code_cache(code_cache_module_source + ' ', .module, ParseOptions{}) == none
 	assert !vm.has_code_cache(code_cache_module_source, .module, ParseOptions{})
 }
 
@@ -111,7 +111,7 @@ fn code_cache_visit(directory string, names []string) (&VM, &SourceTextModule) {
 	create_simple_execution_context(mut vm)
 	vm.enable_code_cache(directory) or { panic(err) }
 	mut fixture := code_cache_fixture(mut vm)
-	parsed := vm.load_code_cache(code_cache_merge_source, ParseOptions{}) or {
+	parsed := vm.load_code_cache(code_cache_merge_source, .module, ParseOptions{}) or {
 		parse_source_releasable(code_cache_merge_source, .module, ParseOptions{})
 	}
 	fixture.modules['/main.js'] = &SourceTextModule{module_realm: vm.realm(), module_filename: '/main.js', parsed: parsed}
@@ -169,4 +169,99 @@ fn test_a_module_without_compiled_functions_is_stored() {
 	assert first.has_code_cache(code_cache_merge_source, .module, ParseOptions{})
 	_, second := code_cache_visit(directory, [])
 	assert second.parsed.is_from_code_cache() && second.parsed.syntax_is_released()
+}
+
+const code_cache_script_source = 'var total = 1; const unit = "u";
+function grow(n) { total += n; return total + unit; }
+function later() { return "later" + total; }
+grow(2);
+/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+
+// Runs the script in a new VM; a repeat visit finds it in the cache.
+fn code_cache_script_visit(directory string, filename string, line u32) (&VM, &ParsedSource, string) {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory) or { panic(err) }
+	parsed := vm.load_code_cache(code_cache_script_source, .script, ParseOptions{}) or {
+		parse_source_releasable(code_cache_script_source, .script, ParseOptions{})
+	}
+	mut script := &Script{realm: vm.realm(), filename: filename, starting_line: line, parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	value := vm.run(mut script) or { panic(err) }
+	if cached := script.cached_executable {
+		assert cached.name.str() == filename && cached.starting_line == line
+	}
+	return vm, parsed, value.as_string().str()
+}
+
+fn code_cache_release(mut vm VM) int {
+	vm.syntax_idle_ns = 0
+	return vm.release_idle_syntax(i64(1) << 62)
+}
+
+fn test_a_classic_script_runs_from_the_code_cache_without_parsing() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-script-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut first, _, value := code_cache_script_visit(directory, '/a.js', 1)
+	assert value == '3u'
+	assert code_cache_release(mut first) >= 1
+	// Another URL serves the same text: the name is the new script's.
+	mut second, parsed, again := code_cache_script_visit(directory, '/b.js', 1)
+	assert again == '3u' && parsed.is_from_code_cache() && parsed.syntax_is_released()
+	mut probe := Script.parse('grow(4) + later()', second.realm(), 'probe.js', unsafe { nil })!
+	assert second.run(mut probe)!.as_string().str() == '7ulater7'
+	// `later` was never compiled, so it parsed the source.
+	assert !parsed.syntax_is_released()
+	// A script is not stored or used when it starts on another line.
+	_, moved, third := code_cache_script_visit(directory, '/a.js', 9)
+	assert third == '3u' && moved.is_from_code_cache() && !moved.syntax_is_released()
+}
+
+fn test_a_written_source_keeps_no_compiled_code_in_memory_and_reuses_its_file() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-memory-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut first, parsed, _ := code_cache_script_visit(directory, '/a.js', 1)
+	entry := code_cache_entry(parsed) or { panic('the script registered') }
+	assert entry.pending_bytes() > 0
+	assert code_cache_release(mut first) >= 1
+	assert entry.pending_bytes() == 0
+	// The same parsed source in another VM decodes what the file holds.
+	mut second := VM.create()
+	create_simple_execution_context(mut second)
+	second.enable_code_cache(directory)!
+	mut script := &Script{realm: second.realm(), filename: '/a.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	assert second.run(mut script)!.as_string().str() == '3u'
+	assert parsed.syntax_is_released() && entry.pending_bytes() == 0
+	// Loading encodes nothing again.
+	mut third, loaded, _ := code_cache_script_visit(directory, '/a.js', 1)
+	again := code_cache_entry(loaded) or { panic('the script registered') }
+	assert again.pending_bytes() == 0 && code_cache_release(mut third) == 0
+}
+
+fn test_the_code_cache_evicts_the_least_recently_used_files() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-prune-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	os.mkdir_all(os.join_path(directory, 'aa'))!
+	foreign := os.join_path(directory, 'aa', 'notes.txt')
+	os.write_file(foreign, 'x'.repeat(4000))!
+	// The oldest file, with the cache's extension but not its naming.
+	similar := os.join_path(directory, 'aa', 'notes.jscc')
+	os.write_file(similar, 'x'.repeat(1000))!
+	os.utime(similar, 1, 1)!
+	mut paths := []string{}
+	for index in 0 .. 4 {
+		path := os.join_path(directory, 'aa', 'aa' + '${index}'.repeat(62) + '.jscc')
+		os.write_file(path, 'x'.repeat(1000))!
+		os.utime(path, 1000 + index, 1000 + index)!
+		paths << path
+	}
+	os.utime(paths[0], 2000, 2000)!
+	assert prune_code_cache(directory, 4000) == 4000
+	assert paths.all(os.exists(it))
+	// Over the limit: down to three quarters, oldest first.
+	assert prune_code_cache(directory, 3999) == 2000
+	assert os.exists(paths[0]) && os.exists(paths[3])
+	assert !os.exists(paths[1]) && !os.exists(paths[2])
+	assert os.exists(foreign) && os.exists(similar)
 }

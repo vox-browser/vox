@@ -17,14 +17,14 @@ fn (mut module_record SourceTextModule) inner_module_link(mut vm VM,mut state Mo
 	module_record.module_dfs_ancestor=state.index
 	state.index++;state.stack << &module_record
 	if module_record.module_executable == none {
-		if cached, body_start := vm.cached_module_top_level(module_record.parsed, module_record.module_filename) {
+		if cached, body_start := vm.cached_top_level(module_record.parsed, module_record.module_filename, module_record.module_starting_line) {
 			module_record.module_executable = cached
 			module_record.module_body_start = body_start
 		}
 	}
 	mut executable := module_record.compile_module(mut vm)!
 	executable.release_ascii_source_units()
-	vm.note_code_cache_module(module_record.parsed, executable, module_record.module_body_start, module_record.module_summary())
+	vm.note_code_cache_top_level(module_record.parsed, executable, module_record.module_body_start, module_record.module_summary())
 	for request in module_record.requested_module_requests() {
 		mut target := module_record.imported_source_module(mut vm,request)!
 		target.inner_module_link(mut vm,mut state)!

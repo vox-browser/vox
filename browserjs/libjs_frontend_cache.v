@@ -88,13 +88,11 @@ fn retained_libjs_source(source string) string {
 	return source.clone()
 }
 
-// A module the compiled-code cache holds loads from it without parsing.
+// A source the compiled-code cache holds loads from it without parsing.
 fn (runtime &Runtime) parse_or_load_libjs(source string, kind libjs.SourceType, options libjs.ParseOptions) &libjs.ParsedSource {
 	owned := retained_libjs_source(source)
-	if kind == .module {
-		mut vm := unsafe { &libjs.VM(runtime.agent_vm) }
-		if loaded := vm.load_code_cache(owned, options) { return loaded }
-	}
+	mut vm := unsafe { &libjs.VM(runtime.agent_vm) }
+	if loaded := vm.load_code_cache(owned, kind, options) { return loaded }
 	return libjs.parse_source_releasable(owned, kind, options)
 }
 

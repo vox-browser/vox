@@ -5,54 +5,77 @@ module libjs
 import crypto.sha256
 import os
 import platform
+import time
 
-// Persistent compiled-code cache. When a large module's syntax is released,
-// its released function records, import/export summary and the executables
-// this process compiled from it are written to a file named by the source
-// text's digest. A later process that receives the same text builds a
-// released ParsedSource from that file instead of parsing: the module links
-// from its summary, its top level and functions decode their cached
-// executables on first use, and only a function the earlier process never
+// Persistent compiled-code cache. When the syntax of a large module or classic
+// script is released, its released function records, a module's import/export
+// summary and the executables this process compiled from it are written to a
+// file named by the source text's digest. A later process that receives the
+// same text builds a released ParsedSource from that file instead of parsing:
+// a module links from its summary, the top level and functions decode their
+// cached executables on first use, and only a function no earlier process
 // compiled parses the source again (ensure_syntax()), as after a release.
 //
-// VOX_LIBJS_CODE_CACHE=0 disables it. Files are bound to this browser
-// executable and to the LibJS settings in its environment.
+// Code is encoded when it compiles, into a buffer that is freed once the file
+// is written: the process-wide registry holds no executables, whose constants
+// belong to a VM that can close first.
+//
+// Classic scripts are stored only when they start on line 1, as external
+// scripts do; inline scripts are often generated anew for every visit.
+//
+// The files are bound to this browser executable and to the LibJS settings in
+// its environment. VOX_LIBJS_CODE_CACHE=0 disables the cache;
+// VOX_LIBJS_CODE_CACHE_LIMIT_MB bounds its directory, oldest use first.
 
-const code_cache_magic = 'VOXJSCC2'
+const code_cache_magic = 'VOXJSCC3'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
+const code_cache_default_limit_mb = 256
+
+struct CodeSpan {
+	offset int
+	len    int
+}
 
 // What the cache knows about one ParsedSource, shared by every VM that
 // uses it. Executables are decoded per VM: their constants are VM strings.
 @[heap]
 struct CodeCacheSource {
+	// Keeps the registry's key address from being reused.
+	parsed &ParsedSource
 mut:
 	key       string
 	from_file bool
-	// A loaded file, and the offsets of the executables in it.
-	bytes             []u8
-	top_level_offset  int = -1
-	module_body_start u32
-	function_offsets  map[int]int
-	summary           ?&ModuleSummary
-	// Encoded when the module links: evaluation releases its bytecode.
-	top_level_bytes []u8
-	top_level_body  u32
-	compiled       map[int]&Executable
-	// Holds entries its file lacks.
-	dirty          bool
+	// The mapped file, and the offsets of the executables in it.
+	bytes               []u8
+	top_level_offset    int = -1
+	function_offsets    map[int]int
+	synthesized_offsets map[int]int
+	module_body_start   u32
+	summary             ?&ModuleSummary
+	// Encoded by this process and not written yet: one malloc buffer.
+	pending             &u8 = unsafe { nil }
+	pending_len         int
+	pending_cap         int
+	top_level_pending   CodeSpan
+	function_pending    map[int]CodeSpan
+	synthesized_pending map[int]CodeSpan
+	// A write failed; this process stores nothing more from the source.
+	failed bool
 	// JsFunctionData -> function table index.
 	index_of map[voidptr]int
-	// Class field initializers and static blocks, by their index among the
+	// Class field initializers and static blocks -> their index among the
 	// source's synthesized records. An initializer whose code embeds its
 	// field's name (an anonymous function) is stored with that name and
 	// reused only for the same name.
-	synthesized_offsets  map[int]int
-	synthesized_compiled map[int]&Executable
-	synthesized_names    map[int]Utf16String
+	synthesized_index map[voidptr]int
+	synthesized_names map[int]Utf16String
 }
 
 // Main thread only: sources are registered, decoded and written there.
 __global code_cache_registry map[voidptr]&CodeCacheSource
+
+// Bytes in each cache directory, counted at this process's first write.
+__global code_cache_directory_bytes map[string]i64
 
 fn code_cache_entry(parsed &ParsedSource) ?&CodeCacheSource {
 	if parsed == unsafe { nil } { return none }
@@ -127,99 +150,226 @@ pub fn (parsed &ParsedSource) is_from_code_cache() bool {
 	return source.from_file
 }
 
-// The compiled top level of a module, its first body instruction and its
-// summary; registers the source for writing.
-fn (mut vm VM) note_code_cache_module(parsed &ParsedSource, executable &Executable, body_start u32, summary ?&ModuleSummary) {
+// Encoded code this process has not written yet.
+fn (source &CodeCacheSource) pending_bytes() int {
+	return source.pending_len
+}
+
+fn (source &CodeCacheSource) is_dirty() bool {
+	return source.pending_len > 0
+}
+
+fn (mut source CodeCacheSource) drop_pending() {
+	unsafe { C.free(source.pending) }
+	source.pending = unsafe { nil }
+	source.pending_len = 0
+	source.pending_cap = 0
+	source.top_level_pending = CodeSpan{}
+	source.function_pending.clear()
+	source.synthesized_pending.clear()
+}
+
+// Encodes an executable into the pending buffer.
+fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan {
+	synthesized := source.synthesized_records()
+	mut scratch := platform.begin_thread_scratch('LibJS code cache entry')
+	defer { scratch.finish() }
+	mut w := CodeWriter{}
+	w.sized_executable(executable, synthesized) or {
+		if report_syntax_release { eprintln('LibJS code cache: not stored: ${err.msg()}') }
+		return none
+	}
+	needed := source.pending_len + w.bytes.len
+	if needed > source.pending_cap {
+		capacity := if needed > 2 * source.pending_cap { needed + 4096 } else { 2 * source.pending_cap }
+		grown := unsafe { &u8(C.realloc(source.pending, uint(capacity))) }
+		if grown == unsafe { nil } { return none }
+		source.pending = grown
+		source.pending_cap = capacity
+	}
+	span := CodeSpan{source.pending_len, w.bytes.len}
+	unsafe { C.memcpy(source.pending + span.offset, w.bytes.data, span.len) }
+	source.pending_len = needed
+	return span
+}
+
+// The compiled top level of a module or script, and for a module its first
+// body instruction and summary; registers the source for writing.
+fn (mut vm VM) note_code_cache_top_level(parsed &ParsedSource, executable &Executable, body_start u32, summary ?&ModuleSummary) {
 	if !vm.code_cache_enabled() || parsed == unsafe { nil } { return }
+	if parsed.syntax_type == .script && executable.starting_line != 1 { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut source := code_cache_entry(parsed) or {
 		if !parsed.syntax_attached { return }
 		created := &CodeCacheSource{
+			parsed: parsed
 			key: code_cache_key(vm.code_cache_abi, parsed.source_text, parsed.syntax_type, parsed.syntax_recursion_depth)
 		}
 		code_cache_registry[voidptr(parsed)] = created
 		created
 	}
-	if source.top_level_bytes.len == 0 {
-		mut synthesized := map[voidptr]int{}
-		for index, record in parsed.synthesized_records { synthesized[voidptr(record)] = index }
-		mut w := CodeWriter{}
-		w.sized_executable(executable, synthesized) or {
-			if report_syntax_release { eprintln('LibJS code cache: module not stored: ${err.msg()}') }
-			return
-		}
-		source.top_level_bytes = w.bytes
-		source.top_level_body = body_start
-		// Saved even if no function of the module ever compiles.
-		if source.top_level_offset < 0 { source.dirty = true }
-	}
 	if source.summary == none { source.summary = summary }
+	if source.failed || source.top_level_offset >= 0 || source.top_level_pending.len > 0 { return }
+	source.top_level_pending = source.encode_pending(executable) or { return }
+	source.module_body_start = body_start
 }
 
-fn synthesized_record_index(parsed &ParsedSource, data &JsFunctionData) ?int {
-	for index, record in parsed.synthesized_records {
-		if voidptr(record) == voidptr(data) { return index }
+fn (mut source CodeCacheSource) synthesized_records() map[voidptr]int {
+	records := source.parsed.synthesized_records
+	if source.synthesized_index.len < records.len {
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		for index in source.synthesized_index.len .. records.len {
+			source.synthesized_index[voidptr(records[index])] = index
+		}
 	}
-	return none
+	return source.synthesized_index
 }
 
 // A class field initializer or static block: a record the class compiler
 // synthesized, outside the function table.
 fn (function &ECMAScriptFunction) is_class_element() bool {
 	parsed := function.parsed_source() or { return false }
-	return synthesized_record_index(parsed, function.data) != none
+	mut source := code_cache_entry(parsed) or { return false }
+	return voidptr(function.data) in source.synthesized_records()
 }
 
 // `field_name` is the field whose name the initializer's code embeds.
 fn note_code_cache_function(parsed &ParsedSource, data &JsFunctionData, executable &Executable, field_name ?Utf16String) {
 	mut source := code_cache_entry(parsed) or { return }
+	if source.failed { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	// A file's entry stays: an initializer stored for one field name must not
+	// A stored entry stays: an initializer stored for one field name must not
 	// be replaced by another name's code.
 	if index := source.function_index(parsed, data) {
-		if index in source.function_offsets || index in source.compiled { return }
-		source.compiled[index] = unsafe { &Executable(executable) }
-	} else if index := synthesized_record_index(parsed, data) {
-		if index in source.synthesized_offsets || index in source.synthesized_compiled { return }
-		source.synthesized_compiled[index] = unsafe { &Executable(executable) }
-		if name := field_name { source.synthesized_names[index] = name.clone() } else { source.synthesized_names.delete(index) }
+		if index in source.function_offsets || index in source.function_pending { return }
+		span := source.encode_pending(executable) or { return }
+		source.function_pending[index] = span
 	} else {
-		return
+		index := source.synthesized_records()[voidptr(data)] or { return }
+		if index in source.synthesized_offsets || index in source.synthesized_pending { return }
+		span := source.encode_pending(executable) or { return }
+		source.synthesized_pending[index] = span
+		if name := field_name { source.synthesized_names[index] = name.clone() } else { source.synthesized_names.delete(index) }
 	}
-	source.dirty = true
 }
 
-// The executables a write stores: the file's and this process's.
 fn (source &CodeCacheSource) stored_count() int {
-	return source.function_offsets.len + source.compiled.len + source.synthesized_offsets.len + source.synthesized_compiled.len
+	return source.function_offsets.len + source.function_pending.len + source.synthesized_offsets.len + source.synthesized_pending.len
+}
+
+// A clean file mapping costs no footprint, and the system can drop its pages.
+// The mapping stays for the process: a rewrite renames a new file over the
+// path and eviction unlinks it, and both leave the mapping intact.
+fn map_code_cache_file(path string) ![]u8 {
+	if mapping := os.mmap_open(path, .read_only) { return unsafe { mapping.bytes() } }
+	return os.read_bytes(path)!
 }
 
 // After `parsed` released its syntax its records are in released form.
-// Writes when this process compiled functions the file lacks.
+// Writes when this process compiled code the file lacks, then uses the file.
 fn (mut vm VM) write_code_cache(parsed &ParsedSource) {
 	if !vm.code_cache_enabled() { return }
 	mut source := code_cache_entry(parsed) or { return }
-	if source.top_level_bytes.len == 0 || !source.dirty { return }
-	scratch := platform.begin_thread_scratch('LibJS code cache record')
-	defer { scratch.finish() }
-	bytes := encode_code_cache(parsed, source) or {
+	if source.failed || !source.is_dirty() || (source.top_level_offset < 0 && source.top_level_pending.len == 0) { return }
+	source.write(vm.code_cache_directory, vm.code_cache_path(source.key)) or {
 		if report_syntax_release { eprintln('LibJS code cache: not written: ${err.msg()}') }
-		return
+		source.failed = true
+		source.drop_pending()
 	}
-	path := vm.code_cache_path(source.key)
-	os.mkdir_all(os.dir(path)) or { return }
+}
+
+fn (mut source CodeCacheSource) write(directory string, path string) ! {
+	mut scratch := platform.begin_thread_scratch('LibJS code cache record')
+	defer { scratch.finish() }
+	encoded := encode_code_cache(source.parsed, source)!
+	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'
-	os.write_file_array(temporary, bytes) or { return }
+	os.write_file_array(temporary, encoded.bytes)!
+	replaced := i64(os.file_size(path))
 	os.rename(temporary, path) or {
 		os.rm(temporary) or {}
-		return
+		return err
 	}
-	source.dirty = false
 	if report_syntax_release {
-		eprintln('LibJS code cache: wrote ${bytes.len} B with ${source.stored_count()} functions for ${parsed.source_text.len} B of source')
+		eprintln('LibJS code cache: wrote ${encoded.bytes.len} B with ${source.stored_count()} functions for ${source.parsed.source_text.len} B of source')
 	}
+	{
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		mapped := map_code_cache_file(path)!
+		if mapped.len != encoded.bytes.len { return error('a written file changed') }
+		source.bytes = mapped
+		source.top_level_offset = encoded.top_level
+		for index, offset in encoded.functions { source.function_offsets[index] = offset }
+		for index, offset in encoded.synthesized { source.synthesized_offsets[index] = offset }
+		source.drop_pending()
+		account_code_cache_write(directory, i64(encoded.bytes.len) - replaced)
+	}
+}
+
+fn code_cache_limit_bytes() i64 {
+	value := os.getenv('VOX_LIBJS_CODE_CACHE_LIMIT_MB')
+	megabytes := if value.len > 0 && value.i64() > 0 { value.i64() } else { i64(code_cache_default_limit_mb) }
+	return megabytes << 20
+}
+
+fn account_code_cache_write(directory string, added i64) {
+	limit := code_cache_limit_bytes()
+	if known := code_cache_directory_bytes[directory] {
+		code_cache_directory_bytes[directory] = known + added
+		if known + added <= limit { return }
+	}
+	mut scratch := platform.begin_thread_scratch('LibJS code cache files')
+	total := prune_code_cache(directory, limit)
+	scratch.finish()
+	code_cache_directory_bytes[directory] = total
+}
+
+struct CodeCacheFile {
+	path string
+	size i64
+	used i64
+}
+
+fn is_code_cache_file_name(name string) bool {
+	digest := name.all_before('.')
+	return digest.len == 64 && digest.bytes().all((it >= `0` && it <= `9`) || (it >= `a` && it <= `f`))
+}
+
+// Deletes the least recently used files when the directory holds more than
+// `limit` bytes, down to three quarters of it, and interrupted writes over an
+// hour old. Only the cache's own file names are touched. Returns what is left.
+fn prune_code_cache(directory string, limit i64) i64 {
+	mut files := []CodeCacheFile{}
+	mut total := i64(0)
+	now := time.now().unix()
+	for part in os.ls(directory) or { return 0 } {
+		if part.len != 2 { continue }
+		for name in os.ls(os.join_path(directory, part)) or { continue } {
+			if !is_code_cache_file_name(name) { continue }
+			path := os.join_path(directory, part, name)
+			info := os.lstat(path) or { continue }
+			if info.get_filetype() != .regular { continue }
+			if name.ends_with('.tmp') {
+				if now - info.mtime > 3600 { os.rm(path) or {} }
+				continue
+			}
+			if !name.ends_with('.jscc') { continue }
+			files << CodeCacheFile{path, i64(info.size), info.mtime}
+			total += i64(info.size)
+		}
+	}
+	if total <= limit { return total }
+	files.sort(a.used < b.used)
+	for file in files {
+		if total <= limit / 4 * 3 { break }
+		os.rm(file.path) or { continue }
+		total -= file.size
+	}
+	return total
 }
 
 fn (mut w CodeWriter) module_request(request ModuleRequest) {
@@ -304,15 +454,16 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 	w.bytes << inner.bytes
 }
 
-// Copies the file's entry, or encodes what this process compiled.
-fn (mut w CodeWriter) stored_or_compiled(source &CodeCacheSource, offsets map[int]int, compiled map[int]&Executable, index int, synthesized map[voidptr]int) ! {
-	if offset := offsets[index] {
+// Copies an entry from the file, or from what this process encoded.
+fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pending CodeSpan) ! {
+	if offset >= 0 {
 		mut r := CodeReader{bytes: source.bytes, offset: offset}
 		length := r.count(1)!
 		w.bytes << source.bytes[offset..r.offset + length]
 		return
 	}
-	w.sized_executable(compiled[index] or { return error('LibJS code cache: missing executable') }, synthesized)!
+	if pending.len == 0 { return error('LibJS code cache: missing executable') }
+	unsafe { w.bytes.push_many(source.pending + pending.offset, pending.len) }
 }
 
 fn (mut r CodeReader) skip_sized() !int {
@@ -322,13 +473,21 @@ fn (mut r CodeReader) skip_sized() !int {
 	return start
 }
 
-fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) ![]u8 {
-	mut synthesized := map[voidptr]int{}
-	for index, record in parsed.synthesized_records { synthesized[voidptr(record)] = index }
+struct EncodedCodeCache {
+mut:
+	bytes       []u8
+	top_level   int
+	functions   map[int]int
+	synthesized map[int]int
+}
+
+fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCodeCache {
+	mut result := EncodedCodeCache{}
 	mut w := CodeWriter{}
 	w.string(code_cache_magic)
 	w.string(sha256.hexhash(parsed.source_text))
 	w.u32(u32(parsed.source_text.len))
+	w.bool(parsed.syntax_type == .module)
 	w.bool(parsed.is_strict_mode)
 	w.bool(parsed.has_top_level_await)
 	w.u32(u32(parsed.function_table.entries.len))
@@ -342,20 +501,24 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) ![]u8 {
 	}
 	w.u32(u32(parsed.synthesized_records.len))
 	for record in parsed.synthesized_records { w.function_record(record)! }
-	summary := source.summary or { return error('LibJS code cache: module without a summary') }
-	w.module_summary(summary)
-	w.u32(source.top_level_body)
-	w.bytes << source.top_level_bytes
+	if parsed.syntax_type == .module {
+		summary := source.summary or { return error('LibJS code cache: module without a summary') }
+		w.module_summary(summary)
+	}
+	w.u32(source.module_body_start)
+	result.top_level = w.bytes.len
+	w.stored_or_pending(source, source.top_level_offset, source.top_level_pending)!
 	mut indices := source.function_offsets.keys()
-	indices << source.compiled.keys()
+	indices << source.function_pending.keys()
 	indices.sort()
 	w.u32(u32(indices.len))
 	for index in indices {
 		w.u32(u32(index))
-		w.stored_or_compiled(source, source.function_offsets, source.compiled, index, synthesized)!
+		result.functions[index] = w.bytes.len
+		w.stored_or_pending(source, source.function_offsets[index] or { -1 }, source.function_pending[index] or { CodeSpan{} })!
 	}
 	mut class_elements := source.synthesized_offsets.keys()
-	class_elements << source.synthesized_compiled.keys()
+	class_elements << source.synthesized_pending.keys()
 	class_elements.sort()
 	w.u32(u32(class_elements.len))
 	for index in class_elements {
@@ -366,44 +529,42 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) ![]u8 {
 		} else {
 			w.bool(false)
 		}
-		w.stored_or_compiled(source, source.synthesized_offsets, source.synthesized_compiled, index, synthesized)!
+		result.synthesized[index] = w.bytes.len
+		w.stored_or_pending(source, source.synthesized_offsets[index] or { -1 }, source.synthesized_pending[index] or { CodeSpan{} })!
 	}
-	return w.bytes
+	result.bytes = w.bytes
+	return result
 }
 
-// A released module source from the cache file for `source`, or none. Its
+// A released source from the cache file for `source`, or none. Its
 // executables decode on use; a missing function parses the source again.
-pub fn (mut vm VM) load_code_cache(source string, options ParseOptions) ?&ParsedSource {
+pub fn (mut vm VM) load_code_cache(source string, kind SourceType, options ParseOptions) ?&ParsedSource {
 	if !vm.code_cache_enabled() || keep_parse_syntax || source.len < syntax_arena_minimum_bytes { return none }
 	depth := options.max_recursion_depth
-	key := code_cache_key(vm.code_cache_abi, source, .module, depth)
-	path := vm.code_cache_path(key)
+	path := vm.code_cache_path(code_cache_key(vm.code_cache_abi, source, kind, depth))
 	if !os.is_file(path) { return none }
-	// A clean file mapping costs no footprint, and the system can drop its
-	// pages. The mapping stays for the process: a rewrite renames a new file
-	// over the path and leaves this one intact.
-	bytes := if mapping := os.mmap_open(path, .read_only) {
-		unsafe { mapping.bytes() }
-	} else {
-		os.read_bytes(path) or { return none }
-	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	parsed, entry := decode_code_cache(bytes, source, depth, key) or {
+	bytes := map_code_cache_file(path) or { return none }
+	parsed, entry := decode_code_cache(bytes, source, kind, depth, code_cache_key(vm.code_cache_abi, source, kind, depth)) or {
 		if report_syntax_release { eprintln('LibJS code cache: rejected: ${err.msg()}') }
 		return none
 	}
 	code_cache_registry[voidptr(parsed)] = entry
+	// Eviction deletes the files used longest ago.
+	now := int(time.now().unix())
+	os.utime(path, now, now) or {}
 	if report_syntax_release {
 		eprintln('LibJS code cache: loaded ${entry.function_offsets.len} functions for ${source.len} B of source')
 	}
 	return parsed
 }
 
-fn decode_code_cache(bytes []u8, source string, depth u32, key string) !(&ParsedSource, &CodeCacheSource) {
+fn decode_code_cache(bytes []u8, source string, kind SourceType, depth u32, key string) !(&ParsedSource, &CodeCacheSource) {
 	mut r := CodeReader{bytes: bytes}
 	if r.string()! != code_cache_magic { return error('format') }
 	if r.string()! != sha256.hexhash(source) || r.u32()! != u32(source.len) { return error('source') }
+	if r.bool()! != (kind == .module) { return error('source type') }
 	strict := r.bool()!
 	top_level_await := r.bool()!
 	mut entries := []?&JsFunctionData{len: r.count(1)!}
@@ -412,7 +573,7 @@ fn decode_code_cache(bytes []u8, source string, depth u32, key string) !(&Parsed
 	}
 	mut synthesized := []&JsFunctionData{cap: r.count(1)!}
 	for _ in 0 .. synthesized.cap { synthesized << r.function_record()! }
-	summary := r.module_summary()!
+	summary := if kind == .module { ?&ModuleSummary(r.module_summary()!) } else { ?&ModuleSummary(none) }
 	body_start := r.u32()!
 	top_offset := r.skip_sized()!
 	mut offsets := map[int]int{}
@@ -436,11 +597,12 @@ fn decode_code_cache(bytes []u8, source string, depth u32, key string) !(&Parsed
 		is_strict_mode: strict
 		has_top_level_await: top_level_await
 		syntax_released: true
-		syntax_type: .module
+		syntax_type: kind
 		syntax_recursion_depth: depth
 		synthesized_records: synthesized
 	}
 	return parsed, &CodeCacheSource{
+		parsed: parsed
 		key: key
 		from_file: true
 		bytes: bytes
@@ -482,26 +644,40 @@ fn (mut vm VM) decode_cached_executable(parsed &ParsedSource, offset int, source
 	return executable
 }
 
-// A loaded module's top level and its first body instruction.
-fn (mut vm VM) cached_module_top_level(parsed &ParsedSource, filename string) ?(&Executable, u32) {
+// A stored top level and, for a module, its first body instruction.
+fn (mut vm VM) cached_top_level(parsed &ParsedSource, filename string, starting_line u32) ?(&Executable, u32) {
 	mut source := code_cache_entry(parsed) or { return none }
-	if !source.from_file || source.top_level_offset < 0 { return none }
-	code := code_cache_source_code(utf16_string(filename), parsed.source_text)
-	executable := vm.decode_cached_executable(parsed, source.top_level_offset, code) or {
+	if source.top_level_offset < 0 { return none }
+	name := utf16_string(filename)
+	mut executable := vm.decode_cached_executable(parsed, source.top_level_offset, code_cache_source_code(name, parsed.source_text)) or {
 		// Unusable: the next write replaces it with what compiles from syntax.
 		source.top_level_offset = -1
 		return none
 	}
+	if executable.starting_line != starting_line { return none }
+	executable.name = name
 	return executable, source.module_body_start
 }
 
-// A loaded function's executable, or none when it compiles from syntax.
+// Compiles a classic script, or takes its top level from the cache.
+fn (mut vm VM) compile_or_load_script(mut script Script) !&Executable {
+	if script.parsed != unsafe { nil } && script.cached_executable == none {
+		if cached, _ := vm.cached_top_level(script.parsed, script.filename, script.starting_line) {
+			script.cached_executable = cached
+		}
+	}
+	executable := script.compile(mut vm)!
+	vm.note_code_cache_top_level(script.parsed, executable, 0, none)
+	return executable
+}
+
+// A stored function's executable, or none when it compiles from syntax.
 fn (mut vm VM) cached_function_executable(function &ECMAScriptFunction) ?&Executable {
 	parsed := function.parsed_source() or { return none }
 	mut source := code_cache_entry(parsed) or { return none }
-	if !source.from_file || !function.data.released { return none }
+	if source.bytes.len == 0 || !function.data.released { return none }
 	table_index := source.function_index(parsed, function.data) or { -1 }
-	class_element := synthesized_record_index(parsed, function.data) or { -1 }
+	class_element := if table_index >= 0 { -1 } else { source.synthesized_records()[voidptr(function.data)] or { return none } }
 	offset := if table_index >= 0 {
 		source.function_offsets[table_index] or { return none }
 	} else {
@@ -519,6 +695,7 @@ fn (mut vm VM) cached_function_executable(function &ECMAScriptFunction) ?&Execut
 		if table_index >= 0 { source.function_offsets.delete(table_index) } else { source.synthesized_offsets.delete(class_element) }
 		return none
 	}
+	if executable.starting_line != function.source.starting_line { return none }
 	executable.name = function.name_for_call_stack()
 	return executable
 }
