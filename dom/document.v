@@ -6739,6 +6739,9 @@ pub fn (mut d Document) set_cookie(cookie_string string) ! {
 	hook := d.cookie_client_hook_ or { return }
 	if hook.set_cookie != unsafe { nil } {
 		hook.set_cookie(hook.target, &record, parsed_cookie, httpcookie.Source.non_http)
+		// Domain cookies can change a parent-domain jar without advancing the
+		// version associated with this document's host.
+		d.reset_cookie_version()
 	}
 }
 
