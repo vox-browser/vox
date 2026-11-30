@@ -7009,7 +7009,7 @@ fn (mut parser Parser) parse_filter_function(name string, function_values []Comp
 			if next.is(.number) {
 				number_token := tokens.consume() or { return none }
 				number := number_token.token().number()
-				if number.is_integer() && number.integer_value() == 0 {
+				if number.value() == 0 {
 					tokens.consume_whitespace()
 					if tokens.has_more_tokens() {
 						return none
