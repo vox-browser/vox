@@ -2949,7 +2949,7 @@ fn rule_requires_broad_add_or_remove_invalidation(rule &CSSRule) bool {
 	// @keyframes only affects elements that reference its animation name; the sheet add/remove paths
 	// apply targeted invalidation for those elements after processing ordinary style rules.
 	return rule.type_ in [.property, .font_feature_values, .counter_style, .layer_block,
-		.layer_statement, .position_try]
+		.layer_statement, .function_rule, .position_try]
 }
 
 fn stylesheet_requires_broad_add_or_remove_invalidation(sheet &CSSStyleSheet) bool {
