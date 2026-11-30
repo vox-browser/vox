@@ -340,6 +340,7 @@ fn run_uncached_inline_formatting_context_for_width(mut state LayoutState, conta
 					if available_space.height.is_definite() {
 						container_height = available_space.height.to_px_or_zero()
 					}
+					line_builder.unbreakable_run_width_interrupted_by_float = iterator.next_non_whitespace_sequence_width()
 					mutable_context.layout_floating_box(mut state, node, containing_styled, available_space.width.to_px_or_zero(), container_height, float_block_offset, line_builder)
 					line_builder.recalculate_available_space()
 					line_builder.last_line_needs_update = true
