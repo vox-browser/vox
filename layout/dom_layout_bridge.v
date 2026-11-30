@@ -460,6 +460,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 	placeholder.is_fixed_position_ = box.is_fixed_position()
 	placeholder.is_scroll_container_ = box.is_scroll_container()
 	placeholder.establishes_fixed_positioning_containing_block_ = box.establishes_a_fixed_positioning_containing_block()
+	placeholder.establishes_absolute_positioning_containing_block_ = box.establishes_an_absolute_positioning_containing_block()
 	placeholder.overflow_x_ = overflow_x
 	placeholder.visibility_ = visibility
 	placeholder.content_visibility_ = content_visibility

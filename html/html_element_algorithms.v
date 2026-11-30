@@ -385,6 +385,7 @@ pub fn html_element_offset_parent(element &dom.HTMLElement) ?&dom.Element {
 	if layout_node.is_fixed_position_ && no_fixed_containing_block {
 		return none
 	}
+	mut in_fixed_containing_block := layout_node.is_fixed_position_
 	mut ancestor := dom_element.as_node().flat_tree_parent_element()
 	for ancestor != none {
 		current := ancestor or { break }
@@ -396,23 +397,24 @@ pub fn html_element_offset_parent(element &dom.HTMLElement) ?&dom.Element {
 					return none
 				}
 			}
+		} else if in_fixed_containing_block {
+			if ancestor_layout := current_layout {
+				if ancestor_layout.establishes_fixed_positioning_containing_block_ { return current }
+			}
 		} else {
 			if ancestor_layout := current_layout {
-				if !no_fixed_containing_block && ancestor_layout.establishes_fixed_positioning_containing_block_ {
-					return current
-				}
-				if no_fixed_containing_block && ancestor_layout.is_positioned_ {
-					return current
-				}
-			}
-			if no_fixed_containing_block {
-				if html_element_is_body(current) {
-					return current
-				}
-				if !layout_node.is_positioned_ && current.local_name() in ['td', 'th', 'table'] {
+				if ancestor_layout.is_positioned_
+					|| ancestor_layout.establishes_absolute_positioning_containing_block_ {
 					return current
 				}
 			}
+			if html_element_is_body(current) { return current }
+			if !layout_node.is_positioned_ && current.local_name() in ['td', 'th', 'table'] {
+				return current
+			}
+		}
+		if ancestor_layout := current_layout {
+			if ancestor_layout.is_fixed_position_ { in_fixed_containing_block = true }
 		}
 		ancestor = current.as_node().flat_tree_parent_element()
 	}
