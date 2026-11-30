@@ -917,6 +917,10 @@ pub fn (mut event_loop EventLoop) update_the_rendering() {
 	mut documents_to_paint := []&dom.Document{cap: if event_loop.rendering_hook_ != none { documents.len } else { 0 }}
 	mut paint_count := 0
 	for document in documents {
+		// Rendering callbacks may detach or replace a document after the
+		// snapshot was collected. Do not hand stale documents to the painter.
+		navigable := document.navigable() or { continue }
+		if !navigable.active_document_is(document) { continue }
 		style_computer := css.css_style_computer_for(document)
 		mut font_computer := unsafe { &css.FontComputer(style_computer.font_computer()) }
 		if font_computer.should_defer_initial_paint() {
