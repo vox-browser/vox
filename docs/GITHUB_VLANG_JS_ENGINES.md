@@ -7113,3 +7113,63 @@ seed and all native entries hit. The cache-on visits fail the harness on its
 request check: the seed and the controls fetched `/_sidebar` twice, the
 cache-on visits once. Over all ten cohorts a second fetch occurred in 6 of 37
 cache-off visits and in none of 37 cache-on visits, most in slow loads.
+
+### Bytecode in the mapped file and a settled collection (`d278c97e8`..`aa1d12d3f`)
+
+A retained-allocation sample of a warm visit put decoded executables first
+among LibJS's live memory (about 25 MB), then records and closures; small
+modules' parse trees and other memory outside the collected heap are never
+freed.
+
+- `519d14664`: instructions held a pointer to their operand list. Lists are
+  now ranges of one pool per executable, so instructions are 40 B instead of
+  48 and the code cache's instructions, operands, operand slots and source
+  positions run from the mapped file. Decoding a function of the 1 MB module
+  allocates 2.1 KB instead of 6.3 KB.
+- `59203349c`: sources from 1 KB (was 16 KB) are released and cached; 66
+  sources of the page load from the cache instead of 48.
+- `d278c97e8`: the native cache identity's 3 MB of intermediate strings are
+  scratch.
+- `aa1d12d3f`: one idle collection runs 5 s after the last idle cleanup.
+- `a2702997d`: block dumps report the collected heap's size classes. A warm
+  visit's 247 MB held 189 MB of marked small objects, 41 MB of holes in
+  partly used blocks and 33 MB of large objects with their rounding.
+  libgc's count of its own memory suggested 21 MB of metadata, but a memory
+  map found 4 MB dirty outside the heap and the arenas.
+
+Production bundle of `aa1d12d3f` (parallel C units, executable SHA-256
+`08750d2fc8ce5ad014c94117abdd519be2c5a9132ca97c378ac7dd4533d86db4`), seed and
+three pairs, syntax diagnostics on in both arms, host load 15-46. Controls set
+`VOX_LIBJS_CODE_CACHE=0`. Every visit passes every gate: 128/128 native hits,
+the same 140 requests, pixel-identical captures.
+
+| Visit | Peak (MB) | Settled (MB) | Main arena (MB) | Heap mapped (MB) | Parsed again |
+| --- | --- | --- | --- | --- | --- |
+| k1 on | 670 | 389.1 | 37.5 | 243 | 0 |
+| c1 off | 848 | 456.3 | 56.6 | 291 | 4 |
+| c2 off | 850 | 457.6 | 56.3 | 287 | 4 |
+| k2 on | 667 | 389.9 | 37.5 | 244 | 0 |
+| k3 on | 661 | 388.9 | 37.6 | 242 | 0 |
+| c3 off | 942 | 455.3 | 56.2 | 290 | 4 |
+
+The production bundle of `91698d3f3`, also with parallel units, settled
+repeat visits at 457.5 MB (median); this one settles at 389.1 MB.
+
+The settled collection alone, both arms with the cache, in a private build:
+394.3 and 396.6 MB against 403.6, 406.4 and 407.4 MB; in a second build 396.3
+and 396.3 MB against 409.9, 398.5 and 414.6 MB. In both, the visit right after
+the seed is excluded from these figures and settled at 444.6 and 441.5 MB
+with the collection on. In those visits the collection had not run; the first
+build counted from the wrong collection, and the second's cause was not
+found. Eight further visits that forced a slow native library load fell into
+two groups: seven at 416-421 MB with about 45,000 reused function
+compilations, one at 393 MB with 53,000. The difference is live data, so the
+page's slow-start path costs about 25 MB. The collection ran or had nothing to
+do in all eight.
+
+Checks: LibJS suite under collection stress (486 passed, the same 15
+failures); fifteen affected files in the default GC, `-gc none`, prealloc, JS
+heap and stress; ChatGPT and eight archives pixel-identical with the cache on
+and off (ChatGPT's warm visits still parse one source); four memory
+management test files; eight browserjs files, and the three that also fail with
+the cache off.
