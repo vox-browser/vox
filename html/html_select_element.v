@@ -254,21 +254,18 @@ pub fn (model &HTMLSelectElementModel) default_role() aria.Role {
 }
 
 pub fn (mut model HTMLSelectElementModel) send_select_update_notifications() {
-	model_pointer := voidptr(&model)
-	document := select_dom_element(model.element).document()
-	queue_a_task(.user_interaction, main_thread_event_loop(), document, fn [model_pointer] () {
-		mut mutable_model := unsafe { &HTMLSelectElementModel(model_pointer) }
-		mutable_model.user_validity_ = true
-		html_select_element_update_selectedcontent(mutable_model.element) or {}
-		mutable_model.clone_selected_option_into_select_button()
-		mut input_event := dom.Event.create('input', dom.EventInit{ bubbles: true })
-		input_event.set_composed(true)
-		unsafe { &dom.EventTarget(select_node(mutable_model.element)) }
-		.dispatch_event(input_event)
-		change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
-		unsafe { &dom.EventTarget(select_node(mutable_model.element)) }
-		.dispatch_event(change_event)
-	})
+	// Controlled form components must observe the new selection before a
+	// later task can restore their previous value.
+	model.user_validity_ = true
+	html_select_element_update_selectedcontent(model.element) or {}
+	model.clone_selected_option_into_select_button()
+	mut input_event := dom.Event.create('input', dom.EventInit{ bubbles: true })
+	input_event.set_composed(true)
+	unsafe { &dom.EventTarget(select_node(model.element)) }
+	.dispatch_event(input_event)
+	change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
+	unsafe { &dom.EventTarget(select_node(model.element)) }
+	.dispatch_event(change_event)
 }
 
 pub fn (mut model HTMLSelectElementModel) set_is_open(open bool) {
