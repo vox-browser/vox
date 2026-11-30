@@ -11714,7 +11714,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					parent_value := parent_computed.property(.text_align, .no) or { return }
+					parent_value := parent_computed.property(.text_align, .yes) or { return }
 					parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 						return
 					}
@@ -11750,7 +11750,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					if parent_value := parent_computed.property(.text_align, .no) {
+					if parent_value := parent_computed.property(.text_align, .yes) {
 						parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 							Keyword.start
 						}
