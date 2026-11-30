@@ -7102,3 +7102,14 @@ other seven captures are identical to one another and differ from the seed by
 The records' part of a file is hashed when it loads and every executable has
 its own hash. Before, a damaged constant could pass validation and run. A
 test flips a byte at 160 positions of a file.
+
+The production bundle of `91698d3f3` (parallel C units, unlike the cohorts
+above; executable SHA-256
+`f72592827b53e5040701ffb2833cb25cccbfa24d96018d096f5f483b8e387d65`), three
+pairs at a host load of 10-78: settled 439.8, 459.1 and 457.5 MB with the cache
+against 475.9, 479.2 and 477.7 MB, peaks 691, 766 and 734 MB against 927, 848
+and 860 MB, no source parsed again against 6, 25 and 8. All captures match the
+seed and all native entries hit. The cache-on visits fail the harness on its
+request check: the seed and the controls fetched `/_sidebar` twice, the
+cache-on visits once. Over all ten cohorts a second fetch occurred in 6 of 37
+cache-off visits and in none of 37 cache-on visits, most in slow loads.
