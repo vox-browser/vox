@@ -319,7 +319,9 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button(target ?InputTarg
 
 pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(target ?InputTarget, position PixelPoint, button u32, modifiers u32, click_count int, enable_autoscroll bool) EventResult {
 	if button == 0 {
-		handler.clear_mousedown_tracking()
+		// Vox dispatches nested documents through this shared handler. A new
+		// primary interaction must also end stale selection and autoscroll.
+		handler.reset_mouse_input_tracking()
 	}
 	handler.platform_mouse_button_ = button
 	handler.platform_mouse_position_ = position

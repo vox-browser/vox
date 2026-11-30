@@ -74,8 +74,8 @@ pub fn (mut p Page) handle_mouseup(target ?InputTarget, position PixelPoint, but
 	modifiers u32) EventResult {
 	defer {
 		if navigable := p.mouse_event_tracking_navigable_ {
-			navigable.reset_mouse_input_tracking()
 			p.mouse_event_tracking_navigable_ = none
+			navigable.reset_mouse_input_tracking()
 		}
 	}
 	p.event_handler.platform_mouse_position_ = position
