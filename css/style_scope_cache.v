@@ -1888,10 +1888,10 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 	features_by_node := scope.pending_has_invalidation_features.clone()
 	scope.clear_pending_has_invalidations()
 
-	// It's ok to call have_has_selectors() instead of may_have_has_selectors()
-	// here and force rule cache build, because it's going to be built soon
-	// anyway, since we could get here only from update_style().
-	if !scope.have_has_selectors() {
+	// A conservative answer avoids building a rule cache just for this
+	// early-out. The ancestor walk still stops immediately outside :has
+	// scopes; an actual per-anchor feature check builds the cache if needed.
+	if !scope.may_have_has_selectors() {
 		return
 	}
 
