@@ -710,6 +710,7 @@ pub struct CSSAnimation {
 	dom.Animation
 pub mut:
 	animation_name_                string
+	animation_name_index_          int
 	default_easing_                EasingFunction = EasingFunction.ease()
 	ignored_css_properties         map[PropertyID]bool
 	owning_element_                ?dom.AbstractElement
@@ -738,6 +739,10 @@ pub fn (animation &CSSAnimation) animation_name() string {
 
 pub fn (mut animation CSSAnimation) set_animation_name(animation_name string) {
 	animation.animation_name_ = animation_name
+}
+
+pub fn (mut animation CSSAnimation) set_animation_name_index(index int) {
+	animation.animation_name_index_ = index
 }
 
 pub fn (animation &CSSAnimation) default_easing() EasingFunction {
@@ -845,8 +850,7 @@ pub fn (animation &CSSAnimation) class_specific_composite_order(other &CSSAnimat
 
 		// 2. Otherwise, sort A and B based on their position in the computed value of the animation-name property of the
 		//    (common) owning element.
-		// FIXME: Do this when animation-name supports multiple values
-		return 0
+		return animation.animation_name_index_ - other.animation_name_index_
 	}
 
 	// The composite order of CSS Animations without an owning element is based on their position in the global animation list.
@@ -1120,6 +1124,63 @@ pub fn (mut storage CSSAnimationStorage) set(abstract_element dom.AbstractElemen
 		pause_callback: dom_css_animation_pause
 		last_play_state_callback: dom_css_animation_last_play_state
 	})
+}
+
+// Publish the ordered occurrences together. Avoid rebuilding the global
+// storage or DOM callback handles when only an animation's properties change.
+fn (mut storage CSSAnimationStorage) set_animations(abstract_element dom.AbstractElement, animations []&CSSAnimation) {
+	existing := storage.animations_for(abstract_element)
+	mut same_order := existing.len == animations.len
+	if same_order {
+		for index, animation in animations {
+			if voidptr(existing[index]) != voidptr(animation) {
+				same_order = false
+				break
+			}
+		}
+	}
+	if same_order { return }
+	mut replacement := []CSSAnimationStorageEntry{cap: animations.len}
+	mut bindings := []dom.CSSDefinedAnimationEntry{cap: animations.len}
+	for animation in animations {
+		replacement << CSSAnimationStorageEntry{
+			abstract_element: abstract_element
+			name: animation.animation_name()
+			animation: animation
+		}
+		bindings << dom.CSSDefinedAnimationEntry{
+			name: animation.animation_name()
+			animation: &dom.CSSAnimation_{
+				target: voidptr(animation)
+				cancel_callback: dom_css_animation_cancel
+				play_callback: dom_css_animation_play
+				pause_callback: dom_css_animation_pause
+				last_play_state_callback: dom_css_animation_last_play_state
+			}
+		}
+	}
+	mut kept := []CSSAnimationStorageEntry{cap: storage.entries.len - existing.len + replacement.len}
+	mut inserted := false
+	for entry in storage.entries {
+		if abstract_elements_equal(entry.abstract_element, abstract_element) {
+			if !inserted {
+				kept << replacement
+				inserted = true
+			}
+		} else {
+			kept << entry
+		}
+	}
+	if !inserted { kept << replacement }
+	storage.entries = kept
+	key := abstract_element_storage_key(abstract_element)
+	if animations.len == 0 {
+		storage.target_entry_counts.delete(key)
+	} else {
+		storage.target_entry_counts[key] = animations.len
+	}
+	mut mutable_abstract_element := abstract_element
+	mutable_abstract_element.set_css_defined_animations(bindings)
 }
 
 pub fn (mut storage CSSAnimationStorage) remove_animations_not_named(abstract_element dom.AbstractElement, defined_names map[string]bool) {

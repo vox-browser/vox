@@ -1327,6 +1327,7 @@ pub mut:
 	fill_mode       AnimationFillMode
 	composition     AnimationComposition
 	name            string
+	name_index      int
 	timeline        ?&AnimationTimeline
 }
 
@@ -5045,6 +5046,7 @@ pub fn (c &ComputedProperties) animations(abstract_element &dom.AbstractElement)
 			fill_mode: computed_interpolation_animation_fill_mode_from_style_value(fill_mode_values[i])
 			composition: computed_interpolation_animation_composition_from_style_value(composition_values[i])
 			name: computed_interpolation_animation_name_from_style_value(name_values[i])
+			name_index: i
 			timeline: computed_interpolation_animation_timeline_from_style_value(timeline_values[i], abstract_element)
 		}
 	}
@@ -12883,19 +12885,33 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 		}
 		return
 	}
-	mut defined_names := map[string]bool{}
-	for animation_properties in animation_definitions {
-		defined_names[animation_properties.name] = true
-		if existing := storage.animation(abstract_element, animation_properties.name) {
-			mut animation := unsafe { existing }
+	mut existing_animations := storage.animations_for(abstract_element)
+	mut new_animations := []&CSSAnimation{cap: animation_definitions.len}
+	// Match from the end, consuming the last matching old occurrence once.
+	// Thus changing "a" to "a, a" keeps the old animation in the second slot.
+	for index := animation_definitions.len - 1; index >= 0; index-- {
+		animation_properties := animation_definitions[index]
+		mut matching_index := -1
+		for old_index := existing_animations.len - 1; old_index >= 0; old_index-- {
+			if existing_animations[old_index].animation_name() == animation_properties.name {
+				matching_index = old_index
+				break
+			}
+		}
+		if matching_index >= 0 {
+			mut animation := existing_animations[matching_index]
+			existing_animations.delete(matching_index)
 			mut effect := unsafe { &KeyframeEffect(animation.effect_) }
 			effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
 			animation.apply_css_properties(animation_properties)
+			animation.set_animation_name_index(animation_properties.name_index)
+			new_animations << animation
 			continue
 		}
 
 		mut animation := CSSAnimation.create()
 		animation.set_animation_name(animation_properties.name)
+		animation.set_animation_name_index(animation_properties.name_index)
 		animation.set_owning_element(abstract_element)
 		animation.start_time_ = s.animation_time_ms_
 		mut effect := KeyframeEffect.create()
@@ -12904,9 +12920,11 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 
 		effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
 		effect.set_target(abstract_element)
-		storage.set(abstract_element, animation_properties.name, animation)
+		new_animations << animation
 	}
-	storage.remove_animations_not_named(abstract_element, defined_names)
+	for mut animation in existing_animations { animation.cancel() }
+	new_animations.reverse_in_place()
+	storage.set_animations(abstract_element, new_animations)
 }
 
 pub fn (s &StyleComputer) should_reject_with_ancestor_filter(selector Selector) bool {
