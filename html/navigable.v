@@ -2305,7 +2305,6 @@ pub fn (mut model NavigableModel) ready_to_paint() {
 }
 
 pub fn (mut model NavigableModel) record_display_list_and_scroll_state(_ dom.PaintConfig) {
-	model.needs_repaint_ = false
 	model.paint_count_++
 	if hook := model.paint_hook_ {
 		hook()
@@ -2316,6 +2315,7 @@ pub fn (mut model NavigableModel) paint_next_frame() {
 	if !model.is_top_level_traversable() || !model.ready_to_paint_ {
 		return
 	}
+	model.needs_repaint_ = false
 	model.record_display_list_and_scroll_state(dom.PaintConfig{})
 }
 
