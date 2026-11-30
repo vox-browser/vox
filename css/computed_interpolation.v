@@ -12903,9 +12903,11 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 		if matching_index >= 0 {
 			mut animation := existing_animations[matching_index]
 			existing_animations.delete(matching_index)
-			mut effect := unsafe { &KeyframeEffect(animation.effect_) }
-			effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
-			animation.apply_css_properties(animation_properties)
+			if animation.effect_ != unsafe { nil } {
+				mut effect := animation.effect_
+				effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
+				animation.apply_css_properties(animation_properties)
+			}
 			animation.set_animation_name_index(animation_properties.name_index)
 			new_animations << animation
 			continue
