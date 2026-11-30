@@ -163,6 +163,10 @@ pub fn (source &ParsedSource) ensure_syntax() ! {
 	parsed, scope := parse_syntax_scope(source.source_text, source.syntax_type,
 		ParseOptions{max_recursion_depth: source.syntax_recursion_depth}, true)
 	mut arena := scope
+	// Bodies attach to every record, also to those nothing used yet.
+	if owner.function_table.stored != unsafe { nil } {
+		for index in 0 .. owner.function_table.entries.len { owner.function_table.record(index) or { continue } }
+	}
 	if parsed.diagnostics.len != 0 || parsed.reached_recursion_limit
 		|| parsed.function_table.entries.len != owner.function_table.entries.len {
 		arena.discard('libjs-syntax')

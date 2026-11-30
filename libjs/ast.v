@@ -276,6 +276,7 @@ mut:
 	released_needs_arguments   bool
 	released_field_initializer bool
 	released_bound_names       []Utf16String // complex parameter lists, in order
+	table_index                i32 = -1 // in the function table; code_cache.v
 }
 
 // =============================================================================
@@ -291,6 +292,9 @@ mut:
 	// Class field initializer and static block bodies by start offset: the
 	// bytecode generator synthesizes their function records outside this table.
 	class_element_bodies map[u32]Statement
+	// A source loaded from the code cache: its records are created when first
+	// used.
+	stored &StoredFunctionRecords = unsafe { nil }
 }
 
 fn FunctionTable.new() FunctionTable {
@@ -303,6 +307,7 @@ fn (mut ft FunctionTable) insert(data JsFunctionData) FunctionId {
 	persistent := platform.enter_persistent_if(!ft.records_in_arena)
 	record := &JsFunctionData{
 		...data
+		table_index: i32(ft.entries.len)
 	}
 	platform.leave_persistent(persistent)
 	ft.entries << ?&JsFunctionData(record)
@@ -311,8 +316,17 @@ fn (mut ft FunctionTable) insert(data JsFunctionData) FunctionId {
 	}
 }
 
+fn (ft &FunctionTable) record(index int) ?&JsFunctionData {
+	if known := ft.entries[index] { return known }
+	if ft.stored == unsafe { nil } { return none }
+	created := ft.stored.create(index) or { return none }
+	mut owner := unsafe { &FunctionTable(ft) }
+	owner.entries[index] = created
+	return created
+}
+
 fn (ft &FunctionTable) get(id FunctionId) &JsFunctionData {
-	if d := ft.entries[int(id.id)] {
+	if d := ft.record(int(id.id)) {
 		return d
 	}
 	panic('FunctionTable.get: slot already taken')

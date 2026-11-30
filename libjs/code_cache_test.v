@@ -406,3 +406,118 @@ fn test_decoded_names_are_views_of_the_mapped_file() {
 	}
 	assert names >= 10
 }
+
+fn code_cache_records(parsed &ParsedSource) int {
+	mut count := 0
+	for entry in parsed.function_table.entries { if entry != none { count++ } }
+	return count
+}
+
+// The only cache file in `directory`.
+fn code_cache_file(directory string) string {
+	for part in os.ls(directory) or { panic(err) } {
+		if part.len != 2 { continue }
+		for name in os.ls(os.join_path(directory, part)) or { panic(err) } {
+			if name.ends_with('.jscc') { return os.join_path(directory, part, name) }
+		}
+	}
+	panic('no cache file')
+}
+
+fn code_cache_completed(directory string) {
+	mut first, _, _ := code_cache_complete_visit(directory)
+	first.host_wants_code_cache_completion = fn () {}
+	assert code_cache_release(mut first) >= 1
+	assert complete_next_code_cache_job(directory) or { panic(err) }
+}
+
+fn test_loading_creates_only_the_records_a_visit_uses() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-lazy-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	code_cache_completed(directory)
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory)!
+	parsed := vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) or { panic('load') }
+	assert parsed.function_table.entries.len > 8 && code_cache_records(parsed) == 0
+	mut fixture := code_cache_fixture(mut vm)
+	fixture.modules['/main.js'] = &SourceTextModule{module_realm: vm.realm(), module_filename: '/main.js', parsed: parsed}
+	main := fixture.run('/main.js')!
+	// Linking creates the module's own functions, not the ones inside them.
+	linked := code_cache_records(parsed)
+	assert linked > 0 && linked < parsed.function_table.entries.len
+	assert code_cache_call(mut vm, main, 'unused', [Value.from_i32(1)]) == '3:n'
+	assert code_cache_records(parsed) > linked
+	// A record is created once: function objects compare by it.
+	assert voidptr(parsed.function_table.get(FunctionId{id: 0})) == voidptr(parsed.function_table.get(FunctionId{id: 0}))
+	// Parsing again attaches a body to every record, used before or not.
+	parsed.ensure_syntax()!
+	assert code_cache_records(parsed) == parsed.function_table.entries.len
+	for entry in parsed.function_table.entries { assert !(entry or { panic('record') }).released }
+}
+
+fn test_a_rewrite_copies_records_that_were_never_created() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-raw-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	code_cache_completed(directory)
+	path := code_cache_file(directory)
+	before := os.read_bytes(path)!
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory)!
+	parsed := vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) or { panic('load') }
+	mut entry := code_cache_entry(parsed) or { panic('entry') }
+	entry.write(directory, path)!
+	assert code_cache_records(parsed) == 0
+	assert os.read_bytes(path)! == before
+}
+
+fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-damage-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	code_cache_completed(directory)
+	path := code_cache_file(directory)
+	good := os.read_bytes(path)!
+	mut rejected, mut parsed_again := 0, 0
+	for step in 0 .. 160 {
+		position := good.len * step / 160
+		mut bad := good.clone()
+		bad[position] ^= 0x41
+		// Another inode: the loads before this one keep their mapping.
+		os.rm(path)!
+		os.write_file_array(path, bad)!
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_code_cache(directory)!
+		parsed := vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) or {
+			rejected++
+			continue
+		}
+		// What loads has intact records; damaged code fails its own checks.
+		for index in 0 .. parsed.function_table.entries.len { parsed.function_table.get(FunctionId{id: u32(index)}) }
+		entry := code_cache_entry(parsed) or { panic('entry') }
+		for index in 0 .. parsed.function_table.entries.len {
+			offset := entry.function_offset(index)
+			if offset < 0 { continue }
+			vm.decode_cached_executable(parsed, offset, none) or {
+				parsed_again++
+				continue
+			}
+			mut r := CodeReader{bytes: entry.bytes, offset: offset}
+			end := int(r.u32()!) + offset + 12
+			assert entry.bytes[offset..end] == good[offset..end]
+		}
+	}
+	assert rejected > 20 && parsed_again > 5
+	for length in [0, 1, 40, good.len / 2, good.len - 1] {
+		os.rm(path)!
+		os.write_file_array(path, good[..length])!
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_code_cache(directory)!
+		assert vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) == none
+	}
+}
