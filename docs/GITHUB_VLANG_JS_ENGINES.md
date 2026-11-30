@@ -7049,7 +7049,10 @@ protocol as above, arms taking turns going first:
 | c4 off | 847 | 469.4 | 4 | 127 | 78 |
 | k4 on | 759 | 476.6 | 0 | 127 | 50 |
 
-Medians: peak 756 against 928 MB, settled 478.7 against 480.0 MB. All captures
+Medians: peak 756 against 928 MB, settled 478.7 against 480.0 MB. The
+production bundle of this version (`a0db16744`, two pairs on a quieter host)
+settled at 494.7 and 495.1 MB against 487.0 and 484.6 MB, so the cache still
+cost about 9 MB there; the next section removes it. All captures
 match the seed. This is not an acceptance cohort: visits with 127 hits fail
 the harness, all six on the same seeded entry in both arms, and other sessions'
 builds loaded the host during the last four. Before decoded names became
@@ -7067,3 +7070,35 @@ files. `module_host`, `native_cache_quiet_load` and `libjs_microtasks` fail
 the same way with the cache off. browserjs tests compile within the 12 GiB
 guard with `V_CHECK_INSTANCES_IN_BUILD=0`: the extra memory is a forked check
 of generic instances, which that leaves to the C compiler.
+
+#### Records created on use
+
+Loading the page's 1 MB `code-view` module allocated 4,822 KB without running
+anything: a record for each of its 4,706 functions, and three copies of the
+text made by `sha256.hexhash()`. Records are now created when first used, from
+offset tables in the mapped file, and the text is hashed once over a view.
+Loading the same module allocates 99 KB.
+
+Private JS-heap build (executable SHA-256
+`089605e9eefb9d9e2deec4c0166f84b49922206616c72a2258386fa834ada69e`), same
+protocol:
+
+| Visit | Peak (MB) | Settled (MB) | Main arena (MB) | Parsed again | Harness | Host load |
+| --- | --- | --- | --- | --- | --- | --- |
+| k1 on | 747 | 460.2 | 51.7 | 0 | valid | 77 |
+| c1 off | 940 | 475.2 | 66.8 | 6 | extra request | 108 |
+| c2 off | 932 | 479.4 | 66.5 | 7 | valid | 72 |
+| k2 on | 692 | 425.4 | 48.6 | 0 | 127 native hits | 31 |
+| k3 on | 732 | 457.6 | 51.8 | 0 | valid | 15 |
+| c3 off | 893 | 476.5 | 65.5 | 3 | valid | 10 |
+| c4 off | 845 | 469.7 | 66.2 | 5 | valid | 8 |
+| k4 on | 745 | 457.6 | 51.7 | 0 | valid | 24 |
+
+Medians: settled 457.6 against 475.9 MB, peak 738 against 913 MB. Host load
+varied within the cohort, so peaks are indicative. k1 matches the seed; the
+other seven captures are identical to one another and differ from the seed by
+1,168 pixels in the latest-commit row, consistent with its relative time.
+
+The records' part of a file is hashed when it loads and every executable has
+its own hash. Before, a damaged constant could pass validation and run. A
+test flips a byte at 160 positions of a file.
