@@ -2491,13 +2491,13 @@ pub fn (c &ComputedProperties) assemble_coordinated_value_list(base_property_id 
 }
 
 pub fn (c &ComputedProperties) color_interpolation() ColorInterpolation {
-	value := c.property(.color_interpolation, .yes) or { return .auto_ }
-	keyword := computed_interpolation_style_value_keyword(value) or { return .auto_ }
+	value := c.property(.color_interpolation, .yes) or { return .srgb }
+	keyword := computed_interpolation_style_value_keyword(value) or { return .srgb }
 	return match keyword {
 		.auto { ColorInterpolation.auto_ }
 		.srgb { ColorInterpolation.srgb }
 		.linearrgb { ColorInterpolation.srgb_linear }
-		else { ColorInterpolation.auto_ }
+		else { ColorInterpolation.srgb }
 	}
 }
 
