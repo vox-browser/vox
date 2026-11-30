@@ -2019,6 +2019,14 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 	mut invalidation := RequiredInvalidationAfterStyleChange{}
 	element_opt := node.as_element()
 	if element := element_opt {
+		// The DOM traversal can reach a slottable before its flat-tree
+		// inheritance parent. Leave it dirty until the slot has computed
+		// style; on-demand style reads use their separate targeted walk.
+		if slot := node.assigned_slot_internal() {
+			if slot.el_computed_properties() == none {
+				return invalidation
+			}
+		}
 		style_computer.push_ancestor(element)
 		note_style_pass(9)
 	}
