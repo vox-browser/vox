@@ -6556,6 +6556,10 @@ pub fn interpolate_discrete(from &dom.StyleValue, to &dom.StyleValue, delta f64,
 }
 
 pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
+	return interpolate_property_with_color_context(element, property_id, a_from, a_to, delta, allow_discrete, none)
+}
+
+fn interpolate_property_with_color_context(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete, color_context ?ColorResolutionContext) ?&dom.StyleValue {
 	from := with_keyword_values_resolved_boundary(element, property_id, a_from)
 	to := with_keyword_values_resolved_boundary(element, property_id, a_to)
 	if property_id == .font_palette {
@@ -6595,7 +6599,8 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 			return value
 		}
 	}
-	calculation_context := InterpolationCalculationContext.for_property(property_id)
+	mut calculation_context := InterpolationCalculationContext.for_property(property_id)
+	calculation_context.color_resolution = color_context
 
 	match animation_type_from_longhand_property(property_id) {
 		.by_computed_value {
@@ -7167,21 +7172,25 @@ fn interpolate_basic_shape_ellipse(calculation_context InterpolationCalculationC
 }
 
 fn interpolate_style_value_impl(calculation_context InterpolationCalculationContext, from StyleValue, to StyleValue, delta f64, allow_discrete AllowDiscrete) ?StyleValue {
-	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
-		// Handle mixed percentages and dimensions by constructing the same weighted
-		// calculation tree represented by the C++ Sum/Product calculation nodes.
-		return interpolate_mixed_style_value(calculation_context, from, to, delta)
-	}
-
-	if from.type_() == .color {
-		// The element-aware entry points install the layout color context used during style interpolation.
+	// currentColor is a keyword, but combines with other colors before the
+	// general mixed-type path. During style computation the caller supplies
+	// the style being sampled, which need not have a layout node yet.
+	if from.has_color() && to.has_color() {
 		color_resolution_context := calculation_context.color_resolution or {
 			ColorResolutionContext{}
 		}
 		if interpolated := interpolate_style_values_color(from, to, delta, none, color_resolution_context) {
 			return interpolated
 		}
-		return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		if from.type_() == .color && to.type_() == .color {
+			return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		}
+	}
+
+	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
+		// Handle mixed percentages and dimensions by constructing the same weighted
+		// calculation tree represented by the C++ Sum/Product calculation nodes.
+		return interpolate_mixed_style_value(calculation_context, from, to, delta)
 	}
 
 	return match from {
@@ -7685,8 +7694,10 @@ pub fn interpolate_repeatable_style_value_list(calculation_context Interpolation
 
 pub fn interpolate_value(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -7702,8 +7713,10 @@ pub fn interpolate_value(element &dom.Element, calculation_context Interpolation
 
 pub fn interpolate_repeatable_list(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -8481,9 +8494,11 @@ fn interpolate_filter_value_list(element &dom.Element, calculation_context Inter
 	for i := to_list.len; i < from_list.len; i++ {
 		to_list << (interpolation_filter_initial_value(from_list[i]) or { return none })
 	}
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	mut result := []FilterStyleValue{cap: from_list.len}
 	for i in 0 .. from_list.len {
@@ -8509,9 +8524,11 @@ pub fn interpolate_box_shadow(element &dom.Element, calculation_context Interpol
 	interpolation_extend_shadow_list(mut from_shadows, to_shadows)
 	interpolation_extend_shadow_list(mut to_shadows, from_shadows)
 
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 
 	mut blur_context := calculation_context
@@ -12004,6 +12021,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		final_values = s.compute_keyframe_values(abstract_element, final_keyframe, computed_properties)
 	}
 	s.clear_computation_context_caches()
+	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
 	for property_id, initial_start in start_values {
 		mut start := unsafe { initial_start }
 		mut end := unsafe { initial_start }
@@ -12028,7 +12046,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			start = accumulate_animation_iterations(property_id, start, final_value, effect.current_iteration)
 			end = accumulate_animation_iterations(property_id, end, final_value, effect.current_iteration)
 		}
-		if interpolated := interpolate_property(abstract_element.element(), property_id, start, end, interval_progress, .yes) {
+		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
 			installed := samples.adopt(interpolated)
 			persistent := platform.enter_persistent()
 			computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
