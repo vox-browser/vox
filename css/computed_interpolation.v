@@ -12007,7 +12007,10 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 	}
 	mut keys := key_frame_set.keyframes_by_key.keys()
 	keys.sort()
-	progress := math.round(output_progress * 100.0 * animation_key_frame_key_scale_factor)
+	// Keep the sampled position fractional even though stored offsets use
+	// integer keys. Quantization otherwise changes intermediate CSS values.
+	progress := math.max(-9223372036854775808.0, math.min(9223372036854775807.0,
+		output_progress * 100.0 * animation_key_frame_key_scale_factor))
 	mut start_index := 0
 	if output_progress > 0 {
 		for i, key in keys {
