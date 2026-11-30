@@ -24,3 +24,60 @@
  * ("Too many retries in GC_allocobj"). */
 #define NO_BLACK_LISTING 1
 #include "gc.c"
+
+/* Diagnostic, for vox_js_heap_dump_blocks(): "gcclass SIZE BLOCKS OBJECTS MARKED"
+ * per small size class and kind of block, and "gclarge OBJECTS MARKED BYTES
+ * BLOCK_BYTES" for objects above half a block, by the last collection's marks.
+ * The collector maps whole blocks, so what a class's blocks hold beyond its
+ * marked objects is memory nothing uses. */
+#include <stdio.h>
+typedef struct {
+    size_t blocks, objects, marked;
+} VoxHeapClass;
+
+typedef struct {
+    VoxHeapClass classes[MAXOBJGRANULES + 1];
+    size_t large_objects, large_marked, large_bytes, large_marked_bytes, large_block_bytes;
+} VoxHeapCensus;
+
+static void GC_CALLBACK vox_js_heap_census_block(struct hblk *block, void *data) {
+    VoxHeapCensus *census = data;
+    hdr *header = HDR(block);
+    size_t size = header->hb_sz;
+    if (size > MAXOBJBYTES) {
+        census->large_objects++;
+        census->large_bytes += size;
+        census->large_block_bytes += HBLKSIZE * OBJ_SZ_TO_BLOCKS(size);
+        if (header->hb_n_marks) {
+            census->large_marked++;
+            census->large_marked_bytes += size;
+        }
+        return;
+    }
+    VoxHeapClass *entry = &census->classes[BYTES_TO_GRANULES(size)];
+    entry->blocks++;
+    entry->objects += HBLKSIZE / size;
+    entry->marked += header->hb_n_marks;
+}
+
+void vox_js_heap_dump_census(FILE *out) {
+    static VoxHeapCensus census;
+    BZERO(&census, sizeof(census));
+    LOCK();
+    GC_apply_to_all_blocks(vox_js_heap_census_block, &census);
+    UNLOCK();
+    for (size_t granules = 1; granules <= MAXOBJGRANULES; granules++) {
+        VoxHeapClass *entry = &census.classes[granules];
+        if (!entry->blocks) continue;
+        fprintf(out, "gcclass %zu %zu %zu %zu\n", (size_t)GRANULES_TO_BYTES(granules), entry->blocks, entry->objects, entry->marked);
+    }
+    fprintf(out, "gclarge %zu %zu %zu %zu %zu\n", census.large_objects, census.large_marked, census.large_bytes,
+            census.large_marked_bytes, census.large_block_bytes);
+    fprintf(out, "gcmeta markstack %zu header %zu markers %d sects %zu\n", GC_mark_stack_size * sizeof(mse), sizeof(hdr),
+            (int)GC_markers_m1 + 1, (size_t)GC_n_heap_sects);
+    for (size_t index = 0; index < GC_n_heap_sects; index++) {
+        fprintf(out, "gcsect %p %zu\n", (void *)GC_heap_sects[index].hs_start, (size_t)GC_heap_sects[index].hs_bytes);
+    }
+    fprintf(out, "gctotals %zu %zu %zu %zu\n", GC_get_heap_size(), GC_get_free_bytes(), GC_get_unmapped_bytes(),
+            (size_t)GC_our_mem_bytes);
+}

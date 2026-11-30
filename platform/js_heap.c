@@ -411,6 +411,8 @@ static uint64_t vox_js_heap_resident_bytes(char *start, char *end) {
     return resident;
 }
 
+void vox_js_heap_dump_census(FILE *out); /* js_heap_gc.c */
+
 /* Diagnostic: "block START STOP CURRENT SCOPE RESIDENT_USED RESIDENT_TAIL" per
  * registered arena block; the tail is the part past the bump pointer. */
 int vox_js_heap_dump_blocks(const char *path) {
@@ -428,6 +430,7 @@ int vox_js_heap_dump_blocks(const char *path) {
     }
     pthread_mutex_unlock(&vox_js_heap_blocks_lock);
     vox_js_heap_dump_labels(out);
+    if (vox_js_heap_state == 1) vox_js_heap_dump_census(out);
     fclose(out);
     return 1;
 }
