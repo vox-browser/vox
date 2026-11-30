@@ -287,6 +287,7 @@ pub struct ImageRequest {
 pub:
 	document &dom.Document
 mut:
+	was_aborted_                            bool
 	state_                                  ImageRequestState
 	current_url_                            string
 	image_data_                             ?SharedResourceImageData
@@ -308,6 +309,10 @@ pub fn (request &ImageRequest) is_available() bool {
 pub fn (request &ImageRequest) is_fetching() bool {
 	resource_request := request.shared_resource_request_ or { return false }
 	return resource_request.is_fetching()
+}
+
+pub fn (request &ImageRequest) was_aborted() bool {
+	return request.was_aborted_
 }
 
 pub fn (request &ImageRequest) state() ImageRequestState {
@@ -385,4 +390,7 @@ pub fn (request &ImageRequest) shared_resource_request() ?&SharedResourceRequest
 pub fn abort_the_image_request(request ?&ImageRequest) {
 	mut image_request := request or { return }
 	image_request.set_image_data(none)
+	// The underlying resource may be shared by other elements. Retire this
+	// request's callbacks without canceling their shared network operation.
+	image_request.was_aborted_ = true
 }
