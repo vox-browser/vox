@@ -34,17 +34,25 @@ pub fn html_element_is_focusable(element &dom.HTMLElement) bool {
 	return dom_element.is_focusable() || dom_element.as_node().is_editing_host()
 }
 
-fn last_text_descendant(node &dom.Node) ?&dom.Text {
-	mut result := ?&dom.Text(none)
+fn first_focus_text_descendant(node &dom.Node) ?&dom.Text {
 	if node.is_text() {
-		result = unsafe { &dom.Text(node) }
+		text := unsafe { &dom.Text(node) }
+		if text.data().trim(' \t\n\r\f') != '' { return text }
 	}
-	for child in node.children_as_vector() {
-		if text := last_text_descendant(child) {
-			result = text
-		}
+	for child in node.children {
+		if text := first_focus_text_descendant(child) { return text }
 	}
-	return result
+	return none
+}
+
+fn first_focus_br_descendant(node &dom.Node) ?&dom.Node {
+	if element := node.as_element() {
+		if element.is_html_element() && element.local_name() == 'br' { return node }
+	}
+	for child in node.children {
+		if br := first_focus_br_descendant(child) { return br }
+	}
+	return none
 }
 
 pub fn html_element_attribute_changed(element &dom.HTMLElement, name string, old_value ?string, value ?string, namespace_ ?string) {
@@ -787,11 +795,17 @@ pub fn html_element_did_receive_focus(element &dom.HTMLElement) {
 			}
 		}
 	}
-	if text := last_text_descendant(dom_element.as_node()) {
-		manager.set_selection_anchor(unsafe { &dom.Node(text) }, text.length())
-	} else {
-		manager.set_selection_anchor(dom_element.as_node(), 0)
+	if text := first_focus_text_descendant(dom_element.as_node()) {
+		manager.set_selection_anchor(unsafe { &dom.Node(text) }, 0)
+		return
 	}
+	if br := first_focus_br_descendant(dom_element.as_node()) {
+		if parent := br.parent() {
+			manager.set_selection_anchor(parent, br.index())
+			return
+		}
+	}
+	manager.set_selection_anchor(dom_element.as_node(), 0)
 }
 
 pub fn html_element_did_lose_focus(element &dom.HTMLElement) {
