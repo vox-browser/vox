@@ -196,6 +196,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		mut best := -1
 		mut best_score := 0.0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			if !address_folded_prefix(candidate.url, 0, candidate.url.len, lowered) { continue }
 			score := address_frecency(candidate, now)
 			if best < 0 || score > best_score {
@@ -221,6 +222,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		mut best_end := 0
 		mut best_start := 0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			start, end := address_display_range(candidate.url)
 			if !address_folded_prefix(candidate.url, start, end, key) { continue }
 			score := address_frecency(candidate, now)
@@ -289,6 +291,15 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		title: chosen
 		fill:  text + chosen[key.len..]
 	}
+}
+
+// History and bookmarks may contain searches or transient URL parameters.
+// Keep those destinations selectable, but never append their queries inline.
+// A question mark inside a fragment is not a URL query delimiter.
+fn address_has_query(address string) bool {
+	query := address.index('?') or { return false }
+	if fragment := address.index('#') { return query < fragment }
+	return true
 }
 
 // address_authority locates an HTTP(S) address's host, skipping a leading
