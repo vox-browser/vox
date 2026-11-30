@@ -528,6 +528,12 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 					width: geometry.border_rect.width.to_double()
 					height: geometry.border_rect.height.to_double()
 				}
+				mut fragment_rects := []dom.Rect{cap: geometry.fragment_border_rects.len}
+				for rect in geometry.fragment_border_rects {
+					fragment_rects << dom.Rect{x: rect.x.to_double(), y: rect.y.to_double(),
+						width: rect.width.to_double(), height: rect.height.to_double()}
+				}
+				if fragment_rects.len > 0 { placeholder.set_inline_fragment_rects(fragment_rects) }
 				placeholder.content_width_ = geometry.content_rect.width.to_double()
 				placeholder.content_height_ = geometry.content_rect.height.to_double()
 				if node_with_style := box.as_node_with_style() {
