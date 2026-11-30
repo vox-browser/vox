@@ -19,7 +19,13 @@ fn table_track_group(display css.Display) bool {
 }
 
 fn proper_table_child(node &Node) bool {
-	display := node.display()
+	// Authored table-internal children can already have been blockified by
+	// absolute positioning. Keep their original table role visible to fixup.
+	display := if node.is_anonymous() {
+		node.display()
+	} else {
+		node.display_before_box_type_transformation()
+	}
 	return table_track_group(display) || display.is_table_row() || display.is_table_column()
 		|| display.is_table_caption()
 }

@@ -3396,6 +3396,15 @@ fn attach_children_maintaining_inline_invariant(mut parent Node, children []&Nod
 	parent.set_children_are_inline(false)
 	mut seen_in_flow_block := false
 	for child_index, child in children {
+		// A blockified table-internal child must remain a direct table child.
+		// Grouping it with inline whitespace creates spurious anonymous cells
+		// that then participate in the table's column and row measurements.
+		if parent.display().is_table_inside() && !child.is_anonymous()
+			&& child.is_out_of_flow()
+			&& child.display_before_box_type_transformation().is_internal_table() {
+			parent.append_child(child)
+			continue
+		}
 		if child_is_inline_level(child) {
 			mut wrapper := edge_anonymous_inline_wrapper_or_new(mut parent, document, parent_computed,
 				force_inline_wrappers, false)
