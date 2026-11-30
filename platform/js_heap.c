@@ -229,6 +229,7 @@ int vox_js_heap_enter(void) {
  * 16 MB, 0 for idle collections only). Collecting while a page loads lets
  * later allocations refill the freed slots instead of growing the heap. */
 static int64_t vox_js_heap_since_collection;
+static int64_t vox_js_heap_collected_total; /* routed before the last collection */
 static int64_t vox_js_heap_task_interval = -1;
 
 static void vox_js_heap_collect_locked(void);
@@ -254,6 +255,7 @@ static int64_t vox_js_heap_alloc_interval = -1;
 
 /* The collection event callback holds the block lock while marking. */
 static void vox_js_heap_collect_locked(void) {
+    vox_js_heap_collected_total += vox_js_heap_since_collection;
     vox_js_heap_since_collection = 0;
     GC_enable();
     GC_gcollect_and_unmap();
@@ -339,6 +341,10 @@ int64_t vox_js_heap_bytes(void) {
 int64_t vox_js_heap_mapped_bytes(void) {
     if (vox_js_heap_state != 1) return 0;
     return (int64_t)(GC_get_heap_size() - GC_get_unmapped_bytes());
+}
+
+int64_t vox_js_heap_allocated_total(void) {
+    return vox_js_heap_collected_total + vox_js_heap_since_collection;
 }
 
 int64_t vox_js_heap_collections(void) { return vox_js_heap_collection_count; }

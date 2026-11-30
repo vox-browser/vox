@@ -17,6 +17,7 @@ fn C.vox_js_heap_enabled() int
 fn C.vox_js_heap_bytes() i64
 fn C.vox_js_heap_mapped_bytes() i64
 fn C.vox_js_heap_collections() i64
+fn C.vox_js_heap_allocated_total() i64
 fn C.vox_js_heap_owns(pointer voidptr) int
 fn C.vox_js_heap_collect_scope(scope voidptr) int
 fn C.vox_js_heap_routes_scope(scope voidptr) int
@@ -53,6 +54,14 @@ pub fn js_heap_enabled() bool {
 pub fn js_heap_collect() i64 {
 	$if vox_js_heap ? {
 		return C.vox_js_heap_collect()
+	}
+	return 0
+}
+
+// Bytes routed to the heap so far.
+pub fn js_heap_allocated_total() i64 {
+	$if vox_js_heap ? {
+		return C.vox_js_heap_allocated_total()
 	}
 	return 0
 }

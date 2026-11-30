@@ -86,6 +86,8 @@ fn (mut app BrowserApp) release_unused_arena_caches_if_idle(now_ns i64) {
 			// behind. These pages contain no live allocations, independently
 			// of the DOM, JavaScript runtime or retained shaping caches.
 			platform.release_unused_browser_memory()
+			if settled_heap_diagnostics { eprintln('Idle cleanup: allocated ${platform.js_heap_allocated_total()}, heap ${platform.js_heap_bytes()} B') }
+			app.arm_settled_heap_collection()
 		}
 	}
 }
@@ -199,11 +201,6 @@ fn (mut app BrowserApp) collect_js_heap_if_grown() {
 	$if prealloc {
 		if !platform.js_heap_enabled() { return }
 		if platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth { return }
-		// Only idle collections may clear WeakRefs (VM.release_weak_ref_targets).
-		if app.js_runtime != unsafe { nil } && app.js_runtime.engine == .libjs {
-			mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
-			vm.release_weak_ref_targets()
-		}
-		app.memory_maintenance.js_heap_after_collection = platform.js_heap_collect()
+		app.collect_js_heap()
 	}
 }
