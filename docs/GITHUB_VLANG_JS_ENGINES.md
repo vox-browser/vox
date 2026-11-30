@@ -7173,3 +7173,46 @@ heap and stress; ChatGPT and eight archives pixel-identical with the cache on
 and off (ChatGPT's warm visits still parse one source); four memory
 management test files; eight browserjs files, and the three that also fail with
 the cache off.
+
+### Stored text, parameters and RegExp literals (`8897d2414`, `1cd24aa2f`)
+
+A second sample of a warm visit (every source loaded from the cache) put
+LibJS at about 78 MB of the collected heap: decoded executables 9.0 MB, script
+text about 6 MB (partly outside the collected heap), function records 5.0 MB,
+RegExp programs 3.4 MB, inline-cache tables 2.2 MB, the per-realm table of
+compiled functions 1.2 MB. Closures, objects and environments, about 45 MB,
+are live program state.
+
+- `8897d2414`: a RegExp literal of mapped code has one program, compiled on
+  its first match. Cached code had none, so each evaluation used the 256-entry
+  table of runtime patterns, where colliding patterns were compiled again.
+- `1cd24aa2f`: files store the source text, and the UTF-16 units of one that
+  is not ASCII. Loading compares the text with the received one and then uses
+  the file's copy, also for HTML's module script. A stored record decodes its
+  parameters when its function is called.
+- Not kept: allocating inline-cache tables only for code that repeats. It
+  saved about 1 MB, and short loops missed their caches.
+
+Production bundle of `1cd24aa2f` (parallel C units, executable SHA-256
+`08a58f4d4c765e095f200a31086a9f26c26c205b392a56f0ca773ad5a4fc8f60`), seed and
+three pairs, host load 5-7, controls `VOX_LIBJS_CODE_CACHE=0`. Every visit
+passes every gate.
+
+| Visit | Peak (MB) | Settled (MB) | Main arena (MB) | Heap mapped (MB) | Parsed again |
+| --- | --- | --- | --- | --- | --- |
+| k1 on | 680 | 380.9 | 36.3 | 229 | 0 |
+| c1 off | 837 | 455.4 | 56.7 | 299 | 4 |
+| c2 off | 950 | 457.1 | 56.9 | 299 | 3 |
+| k2 on | 651 | 384.1 | 36.3 | 238 | 0 |
+| k3 on | 652 | 382.9 | 36.2 | 234 | 0 |
+| c3 off | 879 | 465.0 | 57.0 | 304 | 4 |
+
+The median is 382.9 MB; the production bundle of `aa1d12d3f` settled at
+389.1 MB, so these changes are worth about 6 MB there. Private single-unit
+builds suggested 12 MB: 381.3 and 383.7 MB, and 404.2 MB in a visit that took
+the slow-start path, against 394-397 MB before.
+
+Checks: LibJS suite under collection stress (486 passed, the same 15
+failures); fifteen affected files in five configurations; six html script test
+files; ChatGPT and eight archives pixel-identical with the cache on and off;
+eight browserjs files, and the three that also fail with the cache off.
