@@ -1824,6 +1824,24 @@ fn viewport_invalidate_layout_paint_cache(mut result DocumentLayoutResult, layou
 	if containing_block := source_node.containing_block() {
 		invalid_layout_handles[u64(voidptr(unsafe { &Node(containing_block) }))] = true
 	}
+	// The root records the body's propagated background. A root style change
+	// can also change whether the body paints its own background, so keep both
+	// retained phase caches in step with that relationship.
+	if styled := source_node.as_node_with_style() {
+		if source_node.is_body() && styled.body_background_is_propagated_to_root() {
+			if root := source_node.document().document_element() {
+				if layout_node := root.as_node().unsafe_layout_node() {
+					invalid_layout_handles[u64(layout_node.real_layout_handle())] = true
+				}
+			}
+		} else if source_node.is_root_element() {
+			if body := source_node.document().body() {
+				if layout_node := unsafe { &dom.Element(body) }.as_node().unsafe_layout_node() {
+					invalid_layout_handles[u64(layout_node.real_layout_handle())] = true
+				}
+			}
+		}
+	}
 	for entry in result.paint_order {
 		if u64(entry.box.layout_handle) in invalid_layout_handles {
 			viewport_invalidate_box_paint_cache(mut result, entry.box)
