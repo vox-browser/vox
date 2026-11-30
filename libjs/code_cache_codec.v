@@ -42,10 +42,16 @@ fn (mut w CodeWriter) i64(value i64) {
 fn (mut w CodeWriter) units(text Utf16String) {
 	units := text.as_slice()
 	w.u32(u32(units.len))
+	// Aligned, so that a reader can view the units in a mapped file.
+	if units.len > 0 { w.align() }
 	for unit in units {
 		w.bytes << u8(unit)
 		w.bytes << u8(unit >> 8)
 	}
+}
+
+fn (mut w CodeWriter) align() {
+	if w.bytes.len & 1 == 1 { w.bytes << u8(0) }
 }
 
 fn (mut w CodeWriter) string(text string) {
@@ -61,6 +67,9 @@ fn (mut w CodeWriter) position(position Position) {
 
 struct CodeReader {
 	bytes []u8
+	// `bytes` outlive everything read from them, so names can be views of
+	// them. Otherwise names are copies.
+	views bool
 mut:
 	offset int
 }
@@ -111,12 +120,28 @@ fn (mut r CodeReader) count(minimum int) !int {
 fn (mut r CodeReader) units() !Utf16String {
 	count := r.count(2)!
 	if count == 0 { return Utf16String{} }
+	r.align()!
+	r.need(count * 2)!
+	if r.views && u64(voidptr(r.bytes.data)) & 1 == 0 {
+		$if little_endian {
+			view := Utf16String{units: unsafe { &u16(voidptr(&u8(r.bytes.data) + r.offset)) }, count: count}
+			r.offset += count * 2
+			return view
+		}
+	}
 	mut units := []u16{len: count}
 	for index in 0 .. count {
 		units[index] = u16(r.bytes[r.offset]) | (u16(r.bytes[r.offset + 1]) << 8)
 		r.offset += 2
 	}
 	return Utf16String.from_units(units)
+}
+
+fn (mut r CodeReader) align() ! {
+	if r.offset & 1 == 1 {
+		r.need(1)!
+		r.offset++
+	}
 }
 
 fn (mut r CodeReader) string() !string {

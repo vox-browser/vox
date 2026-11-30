@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: BSD-2-Clause
+module libjs
+
+import os
+import platform
+import time
+
+// Completes code-cache files. A visit stores only the functions it compiled,
+// so a later visit that calls another one parses the whole source again. A
+// page that stored an incomplete file leaves a job beside the cache and asks
+// its host to start a helper process, which compiles every remaining function
+// without running any of the source. None of that work or memory is the
+// page's, and a helper that fails costs only a later parse.
+//
+// Two kinds of functions stay out: async generators, which LibJS does not
+// compile, and class field initializers whose code embeds the field's name.
+
+// Larger sources are stored but not completed.
+const code_cache_completion_source_limit = 8 << 20
+// A job whose helper died leaves its marker; it is not retried before this.
+const code_cache_job_retry_seconds = 24 * 3600
+const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
+
+fn code_cache_jobs_directory(directory string) string {
+	return os.join_path(directory, 'jobs')
+}
+
+// Leaves jobs for the incomplete files this VM wrote or loaded.
+fn (mut vm VM) request_code_cache_completion() {
+	if vm.code_cache_incomplete.len == 0 || vm.host_wants_code_cache_completion == unsafe { nil }
+		|| code_cache_completion_disabled {
+		return
+	}
+	mut added := false
+	{
+		mut scratch := platform.begin_thread_scratch('LibJS code cache jobs')
+		defer { scratch.finish() }
+		for source in vm.code_cache_incomplete {
+			if !source.complete && vm.add_code_cache_job(source) { added = true }
+		}
+	}
+	vm.code_cache_incomplete.clear()
+	if added { vm.host_wants_code_cache_completion() }
+}
+
+fn (vm &VM) add_code_cache_job(source &CodeCacheSource) bool {
+	parsed := source.parsed
+	if parsed.source_text.len > code_cache_completion_source_limit { return false }
+	jobs := code_cache_jobs_directory(vm.code_cache_directory)
+	path := os.join_path(jobs, source.key + '.job')
+	if os.exists(path) || os.exists(os.join_path(jobs, source.key + '.run')) { return false }
+	os.mkdir_all(jobs) or { return false }
+	temporary := path + '.${os.getpid()}.tmp'
+	kind := if parsed.syntax_type == .module { 'module' } else { 'script' }
+	os.write_file(temporary, '${kind}\n${parsed.syntax_recursion_depth}\n${parsed.source_text}') or { return false }
+	os.rename(temporary, path) or {
+		os.rm(temporary) or {}
+		return false
+	}
+	return true
+}
+
+// Takes one job and completes its file; false when there is none. The marker
+// stays if this process dies, so that the job is not tried on every visit.
+pub fn complete_next_code_cache_job(directory string) !bool {
+	jobs := code_cache_jobs_directory(directory)
+	now := time.now().unix()
+	for name in os.ls(jobs) or { return false } {
+		if !is_code_cache_file_name(name) { continue }
+		path := os.join_path(jobs, name)
+		if !name.ends_with('.job') {
+			if now - os.file_last_mod_unix(path) > code_cache_job_retry_seconds { os.rm(path) or {} }
+			continue
+		}
+		key := name.all_before('.')
+		marker := os.join_path(jobs, key + '.run')
+		os.rename(path, marker) or { continue }
+		// The age of a marker counts from here.
+		os.utime(marker, int(now), int(now)) or {}
+		complete_code_cache_job(directory, key, marker) or {
+			if report_syntax_release { eprintln('LibJS code cache: not completed: ${err.msg()}') }
+		}
+		os.rm(marker) or {}
+		return true
+	}
+	return false
+}
+
+fn complete_code_cache_job(directory string, key string, path string) ! {
+	text := os.read_file(path)!
+	kind_end := text.index('\n') or { return error('job') }
+	depth_end := text.index_after('\n', kind_end + 1) or { return error('job') }
+	kind := if text[..kind_end] == 'module' { SourceType.module } else { SourceType.script }
+	depth := u32(text[kind_end + 1..depth_end].int())
+	source := text[depth_end + 1..]
+	mut vm := VM.create()
+	vm.enable_code_cache(directory)!
+	// A browser that was rebuilt since has another key; its files are its own.
+	if code_cache_key(vm.code_cache_abi, source, kind, depth) != key { return error('another browser or source') }
+	parsed := vm.load_code_cache(source, kind, ParseOptions{max_recursion_depth: depth}) or { return error('no file') }
+	vm.complete_code_cache(parsed)!
+}
+
+// Compiles what the file of `parsed` lacks and writes it.
+fn (mut vm VM) complete_code_cache(parsed &ParsedSource) ! {
+	mut entry := code_cache_entry(parsed) or { return error('unregistered source') }
+	if entry.complete { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut realm := Realm.create()
+	global := Object.create(realm, none)
+	realm.global_object = global
+	realm.set_global_environment(GlobalEnvironment.create(global, global))
+	mut context := ExecutionContext.create(0, [], 0)
+	context.realm = realm
+	context.lexical_environment = Environment(realm.global_environment_record())
+	context.variable_environment = context.lexical_environment
+	context.script_or_module = if parsed.syntax_type == .module {
+		ScriptOrModule.from_module(Module(&SourceTextModule{module_realm: realm, parsed: parsed}))
+	} else {
+		ScriptOrModule.from_script(&Script{realm: realm, parsed: parsed})
+	}
+	vm.push_execution_context_checked(mut context)!
+	defer { vm.pop_current_context() }
+	owner, _ := vm.cached_top_level(parsed, '', 1) or { return error('no top level') }
+	parsed.ensure_syntax()!
+	for index in 0 .. parsed.function_table.entries.len {
+		data := parsed.function_table.entries[index] or { continue }
+		if entry.has_function(index) || data.kind == .async_generator { continue }
+		compile_code_cache_function(mut vm, realm, owner, data)
+	}
+	// Compiling a class registers its initializers, whose classes register
+	// more: the list grows here.
+	for index := 0; index < parsed.synthesized_records.len; index++ {
+		data := parsed.synthesized_records[index]
+		if index in entry.synthesized_offsets || index in entry.synthesized_pending
+			|| initializer_embeds_field_name(parsed, data) {
+			continue
+		}
+		compile_code_cache_function(mut vm, realm, owner, data)
+	}
+	parsed.release_syntax()
+	entry.complete = true
+	vm.write_code_cache(parsed)
+	if entry.failed { return error('not written') }
+}
+
+// A function that does not compile keeps failing, or parsing, where it is called.
+fn compile_code_cache_function(mut vm VM, realm &Realm, owner &Executable, data &JsFunctionData) {
+	validate_function_source_range(owner, data) or { return }
+	// No author code runs: compiling needs no function object or environment.
+	mut function := ECMAScriptFunction{
+		object: unsafe { nil }
+		realm_: realm
+		data: data
+		source: owner
+	}
+	function.compile(mut vm) or {
+		if report_syntax_release { eprintln('LibJS code cache: not compiled at ${data.source_text_start}: ${err.msg()}') }
+	}
+}
+
+fn initializer_embeds_field_name(parsed &ParsedSource, data &JsFunctionData) bool {
+	if data.body.kind.tag != .class_field_initializer { return false }
+	expression := data.body.kind.expression() or { return true }
+	return expression.kind.tag == .function_expr && parsed.function_table.get(expression.kind.function_id).name == none
+}

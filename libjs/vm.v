@@ -262,6 +262,8 @@ mut:
 	// Persistent compiled-code cache (code_cache.v); empty when disabled.
 	code_cache_directory string
 	code_cache_abi       string
+	// Sources whose file lacks functions (code_cache_completion.v).
+	code_cache_incomplete []&CodeCacheSource
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -361,6 +363,8 @@ pub mut:
 	// embedder can shorten it while a document loads.
 	syntax_idle_ns i64 = syntax_release_idle_ns
 	host_wants_syntax_release                      fn () = unsafe { nil }
+	// A job waits beside the code cache; the host starts a helper process.
+	host_wants_code_cache_completion               fn () = unsafe { nil }
 	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
 	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
 

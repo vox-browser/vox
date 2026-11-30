@@ -268,6 +268,7 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 		vm.write_code_cache(source)
 		released++
 	}
+	vm.request_code_cache_completion()
 	if report_syntax_release {
 		eprintln('LibJS syntax release: ${released} sources (${released_bytes} B of scope capacity), ${recent} used within the idle period, ${vm.syntax_sources.len} registered')
 	}

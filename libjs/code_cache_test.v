@@ -265,3 +265,144 @@ fn test_the_code_cache_evicts_the_least_recently_used_files() {
 	assert !os.exists(paths[1]) && !os.exists(paths[2])
 	assert os.exists(foreign) && os.exists(similar)
 }
+
+const code_cache_complete_source = 'export function used() { return "used"; }
+export function unused(a, { b } = { b: 2 }) { const inner = () => a + b; return inner() + ":" + nested(); function nested() { return "n"; } }
+export function* items() { yield 1; yield 2; }
+export async function later() { return 3; }
+export class Late { count = 4; #hidden = 5; named = () => 1; static ready = "r"; static { Late.block = 6; } sum() { return this.count + this.#hidden + Late.block; } get label() { return Late.ready; } }
+export function lateUse() { const late = new Late(); return late.sum() + late.label + late.named.name + [...items()].join(""); }
+export function usedAgain(mark) { throw mark; }
+/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+
+fn code_cache_complete_visit(directory string) (&VM, &SourceTextModule, &ParsedSource) {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory) or { panic(err) }
+	mut fixture := code_cache_fixture(mut vm)
+	parsed := vm.load_code_cache(code_cache_complete_source, .module, ParseOptions{}) or {
+		parse_source_releasable(code_cache_complete_source, .module, ParseOptions{})
+	}
+	fixture.modules['/main.js'] = &SourceTextModule{module_realm: vm.realm(), module_filename: '/main.js', parsed: parsed}
+	return vm, fixture.run('/main.js') or { panic(err) }, parsed
+}
+
+fn test_a_completed_source_never_parses_on_a_later_visit() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-complete-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut requested := 0
+	counter := unsafe { &requested }
+	mut first, main, _ := code_cache_complete_visit(directory)
+	first.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
+	assert code_cache_call(mut first, main, 'used', []) == 'used'
+	assert code_cache_release(mut first) >= 1
+	assert requested == 1
+	// The helper process: it runs none of the source.
+	assert complete_next_code_cache_job(directory)!
+	assert !complete_next_code_cache_job(directory)!
+	mut second, again, parsed := code_cache_complete_visit(directory)
+	second.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
+	assert code_cache_call(mut second, again, 'unused', [Value.from_i32(1)]) == '3:n'
+	assert code_cache_call(mut second, again, 'used', []) == 'used'
+	assert parsed.syntax_is_released()
+	// An initializer that embeds its field's name is stored by the visit that
+	// runs it, so this one function parses once.
+	assert code_cache_call(mut second, again, 'lateUse', []) == '15rnamed12'
+	assert code_cache_release(mut second) == 1
+	mut third, last, loaded := code_cache_complete_visit(directory)
+	assert code_cache_call(mut third, last, 'lateUse', []) == '15rnamed12'
+	assert code_cache_call(mut third, last, 'unused', [Value.from_i32(1)]) == '3:n'
+	assert loaded.syntax_is_released()
+	// A complete source asks for nothing more.
+	assert requested == 1
+}
+
+fn test_an_interrupted_completion_is_not_retried_and_is_requested_by_a_later_visit_otherwise() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-retry-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	jobs := os.join_path(directory, 'jobs')
+	mut first, _, _ := code_cache_complete_visit(directory)
+	assert code_cache_release(mut first) >= 1
+	// No host starts helpers: the page leaves no job behind.
+	assert os.ls(jobs) or { [] } == []
+	// The file is incomplete, so a later visit asks again when it is idle.
+	mut requested := 0
+	counter := unsafe { &requested }
+	mut second, _, _ := code_cache_complete_visit(directory)
+	second.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
+	second.release_idle_syntax(i64(1) << 62)
+	assert requested == 1
+	entries := os.ls(jobs)!
+	assert entries.len == 1 && entries[0].ends_with('.job')
+	// A helper that died leaves its marker, and no visit asks again.
+	os.mv(os.join_path(jobs, entries[0]), os.join_path(jobs, entries[0].replace('.job', '.run')))!
+	mut third, _, _ := code_cache_complete_visit(directory)
+	third.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
+	third.release_idle_syntax(i64(1) << 62)
+	assert requested == 1 && !complete_next_code_cache_job(directory)!
+}
+
+fn test_a_job_that_does_not_match_its_name_is_dropped() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-job-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	jobs := os.join_path(directory, 'jobs')
+	os.mkdir_all(jobs)!
+	os.write_file(os.join_path(jobs, 'a'.repeat(64) + '.job'), 'module\n256\n/x.js\nexport const x = 1;')!
+	os.write_file(os.join_path(jobs, 'notes.job'), 'module\n256\n/x.js\n')!
+	assert complete_next_code_cache_job(directory)!
+	assert !complete_next_code_cache_job(directory)!
+	assert os.ls(jobs)! == ['notes.job']
+}
+
+fn test_a_page_does_not_replace_a_file_that_was_completed_meanwhile() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-race-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut first, main, parsed := code_cache_complete_visit(directory)
+	first.host_wants_code_cache_completion = fn () {}
+	assert code_cache_release(mut first) >= 1
+	assert complete_next_code_cache_job(directory)!
+	// The same page compiles more, and would store only what it knows.
+	assert code_cache_call(mut first, main, 'unused', [Value.from_i32(1)]) == '3:n'
+	assert code_cache_release(mut first) == 1
+	entry := code_cache_entry(parsed) or { panic('registered') }
+	assert entry.pending_bytes() == 0 && code_cache_release(mut first) == 0
+	assert os.ls(os.join_path(directory, 'jobs'))! == []
+	mut second, again, loaded := code_cache_complete_visit(directory)
+	assert code_cache_call(mut second, again, 'lateUse', []) == '15rnamed12'
+	assert (code_cache_entry(loaded) or { panic('registered') }).complete
+}
+
+fn test_decoded_names_are_views_of_the_mapped_file() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-views-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut first, main, _ := code_cache_complete_visit(directory)
+	first.host_wants_code_cache_completion = fn () {}
+	assert code_cache_call(mut first, main, 'used', []) == 'used'
+	assert code_cache_release(mut first) >= 1
+	assert complete_next_code_cache_job(directory)!
+	mut second, again, parsed := code_cache_complete_visit(directory)
+	assert code_cache_call(mut second, again, 'lateUse', []) == '15rnamed12'
+	entry := code_cache_entry(parsed) or { panic('registered') }
+	low := u64(voidptr(entry.bytes.data))
+	mut names := 0
+	for index in 0 .. parsed.function_table.entries.len {
+		offset := entry.function_offset(index)
+		if offset < 0 { continue }
+		executable := second.decode_cached_executable(parsed, offset, none) or { panic('decode') }
+		mut texts := executable.identifier_table.clone()
+		texts << executable.local_variable_names
+		for binding in executable.function_register_bindings { texts << binding.name }
+		for text in texts {
+			if text.count == 0 { continue }
+			address := u64(voidptr(text.units))
+			assert address >= low && address + u64(text.count) * 2 <= low + u64(entry.bytes.len)
+			assert address % 2 == 0
+			names++
+		}
+	}
+	assert names >= 10
+}

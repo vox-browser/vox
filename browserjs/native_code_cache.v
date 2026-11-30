@@ -25,7 +25,7 @@ fn (mut runtime Runtime) initialize_document_native_cache() {
 	runtime.libjs_native_cache_enabled_ = true
 	runtime.libjs_native_cache_partition_ = os.real_path(directory)
 	// Compiled modules beside the native code: later visits skip parsing them.
-	runtime.agent_vm.enable_code_cache(os.join_path(directory, 'compiled-js')) or {
+	runtime.enable_document_code_cache(os.join_path(directory, 'compiled-js')) or {
 		eprintln('LibJS code cache unavailable: ${err.msg()}')
 	}
 	if os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1' {

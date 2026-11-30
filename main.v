@@ -8709,6 +8709,7 @@ fn run_browser(arguments []string) {
 	loader.install_fetch_user_agent_provider()
 	// Dispatch the signed self-helper before browser heap/font/GUI setup.
 	if status := browserjs.run_worker_process_role(arguments) { exit(status) }
+	if status := browserjs.run_code_cache_process_role(arguments) { exit(status) }
 	if status := adblock.run_default_worker_role(arguments) { exit(status) }
 	configure_browser_javascript_heap()
 	$if macos {
