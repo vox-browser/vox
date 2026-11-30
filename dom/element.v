@@ -2793,6 +2793,13 @@ pub fn (e &Element) el_inline_style() ?&CSSStyleProperties_ {
 }
 
 pub fn (mut e Element) set_inline_style(style ?&CSSStyleProperties_) {
+	if current := e.inline_style_ {
+		if replacement := style {
+			if voidptr(current) == voidptr(replacement) { return }
+		}
+	} else if style == none {
+		return
+	}
 	e.inline_style_ = style
 	if e.cached_attribute_style_map() != none {
 		mut state := e.copy_binding_data()
