@@ -527,6 +527,7 @@ fn page_editing_key_action_callback(target voidptr, original_key int, code_point
 			}
 		}
 		if !dispatch_editing_beforeinput(document, input_type, none) { return true }
+		if !dispatch_editing_text_input(document, '\n') { return true }
 		if input_target.handle_return_key(input_type) != .handled {
 			input_target.handle_insert(input_type, '\n')
 		}
@@ -534,6 +535,7 @@ fn page_editing_key_action_callback(target voidptr, original_key int, code_point
 	}
 	if !should_ignore_keydown_event(int(code_point), modifiers) {
 		if !dispatch_editing_beforeinput(document, dom.input_type_insert_text, rune(code_point).str()) { return true }
+		if !dispatch_editing_text_input(document, rune(code_point).str()) { return true }
 		input_target.handle_insert(dom.input_type_insert_text, rune(code_point).str())
 		return true
 	}
