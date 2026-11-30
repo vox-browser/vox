@@ -217,10 +217,11 @@ fn svg_natural_attribute_length(element &dom.Element, property_id css.PropertyID
 	if source.trim_space().len == 0 {
 		return none
 	}
-	value := css.parse_css_value(css.ParsingParams{
+	mut parser := css.Parser.with_context(css.ParsingParams{
 		document: element.document()
 		mode: .svg_presentation_attribute
-	}, source, property_id) or { return none }
+	}, source)
+	value := parser.parse_css_value(property_id) or { return none }
 	if value is css.LengthStyleValue {
 		return value.length().to_px(context)
 	}
