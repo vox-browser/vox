@@ -844,9 +844,11 @@ pub fn (navigator &CaretNavigator) move(location CaretLocation, alteration Selec
 	if granularity == .line && location.node.is_text() {
 		text := unsafe { &Text(location.node) }
 		position := if direction == .forward {
-			compute_cursor_position_on_next_line(text, location.offset, location.affinity)
+			compute_cursor_position_on_next_line_with_inline_coordinate(text, location.offset,
+				location.affinity, preferred_inline_coordinate)
 		} else {
-			compute_cursor_position_on_previous_line(text, location.offset, location.affinity)
+			compute_cursor_position_on_previous_line_with_inline_coordinate(text, location.offset,
+				location.affinity, preferred_inline_coordinate)
 		}
 		if destination := position {
 			if destination.offset != location.offset || destination.affinity != location.affinity {
