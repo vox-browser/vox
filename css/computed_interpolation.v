@@ -12052,9 +12052,10 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			needed_frames[specifying.last()] = true
 		}
 	}
-	mut keyframe_values := map[int]map[PropertyID]&dom.StyleValue{}
+	mut keyframe_values := map[int]&map[PropertyID]&dom.StyleValue{}
 	for index, _ in needed_frames {
-		keyframe_values[index] = s.compute_keyframe_values(abstract_element, frames[index], computed_properties)
+		values := s.compute_keyframe_values(abstract_element, frames[index], computed_properties)
+		keyframe_values[index] = &values
 	}
 	s.clear_computation_context_caches()
 	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
