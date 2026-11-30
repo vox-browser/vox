@@ -11161,6 +11161,8 @@ pub struct MatchingRule {
 pub mut:
 	rule                         ?&CSSRule
 	sheet                        ?&CSSStyleSheet
+	// Namespace constraint of the target compound, including explicit prefixes.
+	// Retain the public field name for callers constructing matching rules.
 	default_namespace            ?string
 	selector                     Selector
 	style_sheet_index            uint

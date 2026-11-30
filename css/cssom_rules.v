@@ -2706,7 +2706,7 @@ pub fn (mut sheet CSSStyleSheet) recalculate_rule_caches() {
 				sheet.import_rules << rule
 			}
 			.namespace_rule {
-				if rule.kind_data().namespace_uri.len != 0 && rule.kind_data().prefix.len == 0 {
+				if rule.kind_data().prefix.len == 0 {
 					sheet.default_namespace_rule = rule
 				}
 

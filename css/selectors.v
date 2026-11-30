@@ -3950,7 +3950,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 		}
 		.none {
 			// "elements with name E without a namespace"
-			return element.namespace_uri() == none
+			return (element.namespace_uri() or { '' }).len == 0
 		}
 		.any {
 			// "elements with name E in any namespace, including those without a namespace"
@@ -3968,7 +3968,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 			// In CSS Namespaces a namespace name consisting of the empty string is taken to represent the null namespace
 			// or lack of a namespace.
 			if selector_namespace.len == 0 {
-				return element.namespace_uri() == none
+				return (element.namespace_uri() or { '' }).len == 0
 			}
 
 			return element.namespace_uri() or { '' } == selector_namespace
