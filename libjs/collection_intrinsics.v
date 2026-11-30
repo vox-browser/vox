@@ -10,6 +10,7 @@ fn initialize_collection_intrinsics(mut vm VM, mut realm Realm) ! {
 	realm.array_prototype = array
 	for name, behaviour in {
 		'indexOf': NativeFunctionPointer(array_prototype_index_of)
+		'lastIndexOf': array_prototype_last_index_of
 		'join': array_prototype_join
 		'push': array_prototype_push
 		'pop': array_prototype_pop
