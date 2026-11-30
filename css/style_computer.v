@@ -1911,12 +1911,7 @@ fn style_computer_update_animated_style_callback(target voidptr) {
 			mutable_target_node.set_needs_layout_update(.keyframe_effect)
 		}
 		if invalidation.needs_layout_tree_rebuild() {
-			if parent_element := target_node.parent_or_shadow_host_element() {
-				mut parent_node := unsafe { &dom.Node(parent_element.as_node()) }
-				parent_node.set_needs_layout_tree_update(true, .keyframe_effect)
-			} else {
-				mutable_target_node.set_needs_layout_tree_update(true, .keyframe_effect)
-			}
+			mark_layout_tree_rebuild_for_style_change(target_node, .keyframe_effect)
 		}
 		mut document := unsafe { &dom.Document(target_element.document()) }
 		if invalidation.needs_repaint() {
@@ -2104,12 +2099,7 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 	}
 	if node_invalidation.needs_layout_tree_rebuild()
 		&& !style_change_cannot_change_layout_tree(node, is_display_none) {
-		if parent_element := node.parent_or_shadow_host_element() {
-			mut mutable_parent := unsafe { &dom.Node(parent_element.as_node()) }
-			mutable_parent.set_needs_layout_tree_update(true, .style_change)
-		} else {
-			mutable_node.set_needs_layout_tree_update(true, .style_change)
-		}
+		mark_layout_tree_rebuild_for_style_change(node, .style_change)
 	}
 	mutable_node.set_needs_style_update(false)
 	invalidation = required_invalidation_after_style_change_or(invalidation, node_invalidation)
