@@ -174,6 +174,19 @@ fn test_queue_coalesces_explicit_backend_and_prod_requests() ! {
 	assert (pending['c_mode'] or { json.Null{} }).str() == 'single'
 }
 
+fn test_managed_prod_request_selects_platform_c_mode() ! {
+	root := fixture_repository()!
+	defer { remove(root) or {} }
+	write_changed(join(root, 'tools/run_v_tool.sh'), '#!/bin/sh\nexit 0\n')!
+	enqueue(root, false, 'single', '1', 'c')!
+	assert rebuild_command(root, ['--request', '--backend', 'c', '--prod'])! == 0
+	request := load(join(state_dir(root), 'request.json'))!
+	assert (request['backend'] or { json.Null{} }).str() == 'c'
+	assert (request['v_prod'] or { json.Null{} }).bool()
+	expected := if os.user_os() == 'macos' { 'parallel' } else { 'single' }
+	assert (request['c_mode'] or { json.Null{} }).str() == expected
+}
+
 fn test_build_tool_sources_are_pinned_before_browser_parsing() ! {
 	root := fixture_repository()!
 	defer { remove(root) or {} }

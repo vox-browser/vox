@@ -13,13 +13,12 @@ These prealloc builds optimize C directly; they do not pass V's literal
 `-prod` option. Since November 6, `sh build-prod-browser.sh --prod` requests
 literal V `-prod`, one C unit, and no custom C `-O3` or inlining options.
 The allocator and native rendering backends retain their usual settings.
-Its receipt records `c_compile.v_prod: true`. Automatic commit requests retain
-this explicit selection; `sh build-prod-browser.sh` explicitly restores the
-default build configuration. This additional mode changes V generation as
-well as C compilation, so the historical table below does not measure it.
-`sh build-prod-browser.sh --prod --parallel-cc` selects literal V
-`-prod -parallel-cc`: V's per-unit optimization defaults and no LTO. The
-literal-mode scrolling comparison is recorded at the end of this document.
+Its receipt records `c_compile.v_prod: true`. Automatic commit builds on macOS
+and manual builds with `sh build-prod-browser.sh --prod --parallel-cc` request
+literal V `-prod -parallel-cc`, with V's per-unit optimization defaults and
+no LTO. Vox falls back to one C unit when the compiler cannot split its native
+headers. The historical table below covers the custom C optimization flags,
+and the literal-mode scrolling comparison is at the end of this document.
 
 The main Vox process's own retired instructions at `capture_document_encoded`
 (fresh launch through encoded document PNG), median of 7 alternating pairs:

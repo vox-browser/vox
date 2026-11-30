@@ -57,9 +57,9 @@
   Do not leave implemented work uncommitted unless the user explicitly asks.
 - Every commit must request an automatic production rebuild through the managed
   post-commit hook (`sh tools/run_v_tool.sh rebuild_browser --install-hook`). The hook
-  selects the C backend with literal V `-prod` in one C unit; FastC remains
-  available for explicit builds. Keep requests coalesced under the shared worker
-  and memory guard.
+  requests the C backend with literal V `-prod -parallel-cc` on macOS and
+  `-prod` in one C unit on Linux. FastC remains available for explicit builds.
+  Keep requests coalesced under the shared worker and memory guard.
 - Commit each completed translation feature separately with a focused commit
   message. Do not combine unrelated translation slices in one commit.
 - Include the feature's focused tests in the same commit as its implementation.
@@ -208,7 +208,9 @@
 
 - `build-prod-browser.sh` uses `V_BIN` when set, then `v` from `PATH`, and finally
   `~/code/v/v`. It writes `Build/v/Vox.app` and ad-hoc signs the bundle.
-- Automatic commit builds use the C backend with literal V `-prod` in one C unit.
+- Automatic commit builds on macOS request the C backend with literal V
+  `-prod -parallel-cc` and V's per-unit optimization defaults. Use
+  `sh build-prod-browser.sh --prod` for a manual single-unit `-prod` build.
   Manual builds without `--prod` compile the generated C with V's `-parallel-cc`
   (split units linked with ThinLTO). `sh build-prod-browser.sh --no-parallel-cc`
   compiles one sealed C unit for maximum binary performance; it is several
@@ -216,10 +218,8 @@
   (`V3_PARALLEL_CC_REQUIRE_SPLIT`), or when native code cannot be split, the
   build falls back to one unit. The receipt's `c-compile.json` and
   `Build/production-build/latest.json` (`c_compile`) record the mode used.
-  The shared `~/code/v/v` is built from the `vox-parallel-cc` worktree
-  (`~/code/v-worktrees/vox-parallel-cc`: upstream V plus the split commits),
-  whose vlib it uses. Rebuilding `~/code/v/v` from another V tree drops the
-  split until those commits are upstream.
+  Use `V_BIN` to select a compiler with native-header splitting support when
+  the shared compiler lacks it.
   Keep mutable native header state in `VOX_NATIVE_STATE` so the split remains
   possible.
 - Performance comparisons (instruction counts, scrolling, timings) must use

@@ -347,7 +347,7 @@ fn install_hook(root string) ! {
 	println('Installed canonical master rebuild and staged-file hooks in ${hooks}')
 }
 
-fn rebuild_command(args []string) !int {
+fn rebuild_command(root string, args []string) !int {
 	a := arguments(args, ['--install-hook', '--request', '--worker', '--build', '--upgrade-worker',
 		'--worker-after-current', '--no-parallel-cc', '--parallel-cc', '--prod'])!
 	modes := ['--install-hook', '--request', '--worker', '--build', '--upgrade-worker',
@@ -362,18 +362,19 @@ fn rebuild_command(args []string) !int {
 	if (a.has('--parallel-cc') || a.has('--no-parallel-cc')) && !a.has('--build') {
 		return error('C compilation mode requires --build')
 	}
-	root := root_dir()
 	match modes[0] {
 		'--install-hook' {
 			install_hook(root)!
 			return 0
 		}
 		'--request' {
-			enqueue(root, true, if a.has('--prod') { 'single' } else { '' }, if a.has('--prod') {
-				'1'
+			if a.has('--prod') {
+				// The Linux builder does not split C units.
+				mode := if os.user_os() == 'macos' { 'parallel' } else { 'single' }
+				enqueue(root, true, mode, '1', a.get('--backend', ''))!
 			} else {
-				''
-			}, a.get('--backend', ''))!
+				enqueue(root, true, '', '', a.get('--backend', ''))!
+			}
 			return 0
 		}
 		'--upgrade-worker' {

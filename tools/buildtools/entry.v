@@ -53,7 +53,7 @@ fn dispatch(name string, args []string) !int {
 			println(prepare_http(if args.len > 0 { args[0] } else { compiler() })!)
 			return 0
 		}
-		'rebuild_browser' { return rebuild_command(args) }
+		'rebuild_browser' { return rebuild_command(root_dir(), args) }
 		'pre_commit_check' { return pre_commit(os.getwd()) }
 		'production_source_manifest' { return manifest_command(args) }
 		'freeze_browser_compile' { return freeze_command(args) }
