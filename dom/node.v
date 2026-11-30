@@ -2235,85 +2235,76 @@ pub fn (n &Node) is_browsing_context_connected() bool {
 // https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity
 pub fn (n &Node) ensure_pre_insertion_validity(realm voidptr, node &Node, child ?&Node) ! {
 	_ = realm
-	// 1. If parent is not a Document, DocumentFragment, or Element node, then throw a "HierarchyRequestError" DOMException.
+	n.ensure_pre_insert_validity(node, child, .none_)!
+}
+
+enum ChildrenToExclude {
+	none_
+	child
+	all_children
+}
+
+fn (n &Node) ensure_pre_insert_validity(node &Node, child ?&Node, excluded ChildrenToExclude) ! {
 	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
 		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
 	}
-	// 2. If node is a host-including inclusive ancestor of parent, then throw a "HierarchyRequestError" DOMException.
 	if node.is_host_including_inclusive_ancestor_of(n) {
 		return error('HierarchyRequestError: New node is an ancestor of this node')
 	}
-	// 3. If child is non-null and its parent is not parent, then throw a "NotFoundError" DOMException.
 	if child_node := child {
-		if child_node.parent_ != n {
+		if voidptr(child_node.parent_) != voidptr(n) {
 			return error('NotFoundError: This node is not the parent of the given child')
 		}
 	}
-	// FIXME: All the following "Invalid node type for insertion" messages could be more descriptive.
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
+	if !(node.is_document_fragment() || node.is_document_type() || node.is_element()
+		|| node.is_character_data()) {
 		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
+	if !n.is_document() {
+		if node.is_document_type() {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if node.is_text() {
 		return error('HierarchyRequestError: Invalid node type for insertion')
+	}
+	if node.is_character_data() { return }
+	if node.is_document_fragment() {
+		count := node_child_element_count(node)
+		if count > 1 || node_has_child_text(node) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		if count == 0 { return }
 	}
 
-	// 6. If parent is a document, and any of the statements below, switched on the interface node implements, are true, then throw a "HierarchyRequestError" DOMException.
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_has_child_document_type(n) || node_has_preceding_element(child) || (child == none && node_has_child_element(n)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
+	// Replaced children must not participate in document uniqueness checks.
+	mut has_element := false
+	mut has_doctype := false
+	for existing in n.children {
+		if excluded == .all_children { continue }
+		if excluded == .child {
+			if replaced := child {
+				if voidptr(existing) == voidptr(replaced) { continue }
 			}
 		}
+		has_element = has_element || existing.is_element()
+		has_doctype = has_doctype || existing.is_document_type()
+	}
+	if node.is_document_fragment() || node.is_element() {
+		if has_element || node_has_following_doctype(child)
+			|| (excluded == .none_ && node_child_is_document_type(child)) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if has_doctype || node_has_preceding_element(child) || (child == none && has_element) {
+		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
 }
 
 fn (n &Node) ensure_replacement_validity(node &Node, child &Node) ! {
-	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
-		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
-	}
-	if node.is_host_including_inclusive_ancestor_of(n) {
-		return error('HierarchyRequestError: New node is an ancestor of this node')
-	}
-	if child.parent_ != n {
-		return error('NotFoundError: This node is not the parent of the given child')
-	}
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_first_child_element_is_not(n, child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_first_child_element_is_not(n, child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_first_child_document_type_is_not(n, child) || node_has_preceding_element(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		}
-	}
+	n.ensure_pre_insert_validity(node, child, .child)!
 }
 
 fn node_child_element_count(node &Node) int {

@@ -2082,8 +2082,8 @@ pub fn (mut p ParentNode) replace_children(nodes []NodeOrString) ! {
 	// 1. Let node be the result of converting nodes into a node given nodes and this's node document.
 	mut parent_node := p.as_mut_node()
 	node := convert_nodes_to_single_node(nodes, parent_node.document())!
-	// 2. Ensure pre-insertion validity of node into this before null.
-	parent_node.ensure_pre_insertion_validity(unsafe { nil }, node, none)!
+	// 2. Validate the replacement with this parent's current children excluded.
+	parent_node.ensure_pre_insert_validity(node, none, .all_children)!
 	// 3. Replace all with node within this.
 	parent_node.replace_all(node)
 }
