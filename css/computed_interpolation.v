@@ -12902,6 +12902,7 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 	}
 	mut existing_animations := storage.animations_for(abstract_element)
 	mut new_animations := []&CSSAnimation{cap: animation_definitions.len}
+	mut in_display_none_subtree := ?bool(none)
 	// Match from the end, consuming the last matching old occurrence once.
 	// Thus changing "a" to "a, a" keeps the old animation in the second slot.
 	for index := animation_definitions.len - 1; index >= 0; index-- {
@@ -12923,6 +12924,22 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 			}
 			animation.set_animation_name_index(animation_properties.name_index)
 			new_animations << animation
+			continue
+		}
+
+		// Only new animations need this ancestry walk. Use the style being
+		// computed for the target, since its stored style still belongs to the
+		// previous change event, and follow flat-tree inheritance for parents.
+		if in_display_none_subtree == none {
+			mut hidden := computed_properties.display().is_none()
+			if !hidden {
+				if parent := abstract_element.element_to_inherit_style_from() {
+					hidden = parent.as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
+				}
+			}
+			in_display_none_subtree = hidden
+		}
+		if in_display_none_subtree or { false } {
 			continue
 		}
 
