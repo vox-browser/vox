@@ -11914,8 +11914,7 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 					value = resolve_computed_custom_property_keyword(abstract_element, name, resolved_keyword).materialize()
 				}
 			} else {
-				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(result,
-					SubstitutionFunctionsPresence{}, none)))
+				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(result)))
 			}
 		}
 	}
@@ -13026,8 +13025,7 @@ fn (value ComputedCustomPropertyValue) materialize() &dom.StyleValue {
 	return match value.kind {
 		.existing { value.existing_value }
 		.substituted {
-			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(
-				value.tokens, SubstitutionFunctionsPresence{}, none)))
+			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(value.tokens)))
 			result.base_url = value.base_url
 			result
 		}
