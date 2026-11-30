@@ -746,23 +746,13 @@ pub fn (image &HTMLImageElementModel) current_image_frame() ?&dom.DecodedImageFr
 }
 
 pub fn (image &HTMLImageElementModel) natural_width() u32 {
-	data := image.decoded_data_ or { return 0 }
-	width := data.data.intrinsic_width() or { return 0 }
-	density := image.current_request_.current_pixel_density()
-	if density <= 0 {
-		return 0
-	}
-	return u32(width / f64(density))
+	width := image.intrinsic_width() or { return 0 }
+	return if width > 0 { u32(width) } else { 0 }
 }
 
 pub fn (image &HTMLImageElementModel) natural_height() u32 {
-	data := image.decoded_data_ or { return 0 }
-	height := data.data.intrinsic_height() or { return 0 }
-	density := image.current_request_.current_pixel_density()
-	if density <= 0 {
-		return 0
-	}
-	return u32(height / f64(density))
+	height := image.intrinsic_height() or { return 0 }
+	return if height > 0 { u32(height) } else { 0 }
 }
 
 pub fn (image &HTMLImageElementModel) width() u32 {
@@ -1074,17 +1064,38 @@ pub fn (image &HTMLImageElementModel) is_image_pending() bool {
 	return image.srcset_ != none
 }
 
+fn (image &HTMLImageElementModel) current_pixel_density_or_default() f64 {
+	density := image.current_request_.current_pixel_density()
+	return if density > 0 { f64(density) } else { f64(1) }
+}
+
 pub fn (image &HTMLImageElementModel) intrinsic_width() ?f64 {
+	density := image.current_pixel_density_or_default()
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		return dimensions.width / density
+	}
 	data := image.current_request_.image_data() or { return none }
-	return data.data.intrinsic_width()
+	width := data.data.intrinsic_width() or { return none }
+	return width / density
 }
 
 pub fn (image &HTMLImageElementModel) intrinsic_height() ?f64 {
+	density := image.current_pixel_density_or_default()
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		return dimensions.height / density
+	}
 	data := image.current_request_.image_data() or { return none }
-	return data.data.intrinsic_height()
+	height := data.data.intrinsic_height() or { return none }
+	return height / density
 }
 
 pub fn (image &HTMLImageElementModel) intrinsic_aspect_ratio() ?f64 {
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		if dimensions.width > 0 && dimensions.height > 0 {
+			return dimensions.width / dimensions.height
+		}
+		return none
+	}
 	data := image.current_request_.image_data() or { return none }
 	return data.data.intrinsic_aspect_ratio()
 }
