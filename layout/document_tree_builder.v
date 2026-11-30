@@ -289,6 +289,13 @@ fn build_layout_tree_from_computed_styles(document &dom.Document, mut style_comp
 		if !top_layer_element.rendered_in_top_layer() {
 			continue
 		}
+		if element_has_an_unrendered_flat_tree_ancestor(top_layer_element) {
+			subtree_root := top_layer_element.as_node()
+			subtree_root.visit_shadow_including_inclusive_descendants(fn [subtree_root] (node &dom.Node) dom.TraversalDecision {
+				return clear_stale_layout_and_paint_node_in_subtree(node, subtree_root, none)
+			})
+			continue
+		}
 		if backdrop := build_backdrop_pseudo_element(document, top_layer_element, mut builder_state) {
 			viewport.append_child(backdrop)
 		}
@@ -302,6 +309,23 @@ fn build_layout_tree_from_computed_styles(document &dom.Document, mut style_comp
 	assign_layout_indexes(viewport)
 	layout_timing_checkpoint('    tree_fixups', timing_checkpoint)
 	return viewport
+}
+
+fn element_has_an_unrendered_flat_tree_ancestor(element &dom.Element) bool {
+	mut ancestor := element.as_node().flat_tree_parent()
+	for {
+		parent := ancestor or { return false }
+		if parent_element := parent.as_element() {
+			// A missing style means style computation skipped a display:none
+			// subtree. display:contents still participates in the flat tree.
+			computed := css.computed_properties_for_element(parent_element) or { return true }
+			if computed.display().is_none() {
+				return true
+			}
+		}
+		ancestor = parent.flat_tree_parent()
+	}
+	return false
 }
 
 fn prepare_document_for_layout(document &dom.Document) {
