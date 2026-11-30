@@ -6973,3 +6973,52 @@ and 941 MB (median 931 MB). Two visits failed only known flakes (a
 repeated replayed request; 127 of 128 native cache hits). Visits 3-8 differ
 from the seed by the same 600 pixels of relative-time text as the cohort
 crossed a minute boundary.
+
+#### Cached compiled modules (`1c73b2fbe`, `11b6c0894`)
+
+The native cache is keyed by bytecode, so a hit still needed a parse and a
+compile. The compiled-code cache stores a module's released function records,
+import and export summary, top level and compiled functions in
+`compiled-js` beside the native code, keyed by source text, parse depth,
+executable and LibJS settings. A later visit maps the file, links from the
+summary and decodes functions on first use. `VOX_LIBJS_CODE_CACHE=0` disables
+it. Classic scripts still parse.
+
+Private JS-heap build of the changes (executable SHA-256
+`4fbfdfae0e06442deddacfa14c190eb73e1bead917c9304596ba6a9f3d84e141`), one seed and four
+pairs on the archived page, with syntax diagnostics on in both arms, the
+arms taking turns going first, and the seed's files restored before each visit:
+
+| Visit | Peak (MB) | Settled (MB) | Reparses | Modules loaded | Harness |
+| --- | --- | --- | --- | --- | --- |
+| k1 on | 777 | 488 | 2 | 48 | valid |
+| c1 off | 950 | 471 | 3 | 0 | valid |
+| c2 off | 944 | 472 | 3 | 0 | 127 native hits |
+| k2 on | 748 | 483 | 1 | 48 | valid |
+| k3 on | 759 | 484 | 2 | 48 | valid |
+| c3 off | 962 | 483 | 3 | 0 | 127 native hits |
+| c4 off | 949 | 480 | 3 | 0 | valid |
+| k4 on | 793 | 445 | 7 | 48 | 127 native hits |
+
+All eight captures matched the seed's pixels. The three invalid visits missed
+the same seeded native entry, twice with the cache off; the `de877d5ca` cohort
+above had the same flake. The seed exited 125 (children still running), as in
+the two earlier cohorts. Settled memory is similar, and in the valid visits
+slightly higher with the cache on (488, 483, 484 against 471, 480 MB).
+Other sessions' uncommitted LibJS edits (`executable_source`) were in both
+arms.
+
+Two earlier cohorts are not evidence for this build. The first preceded fixes
+to rewrites that dropped or skipped entries and to an initializer stored for
+one field name that was reused for another. The second had a bug introduced
+by those fixes: modules without compiled functions were not stored (33 loads
+instead of 48, peaks 831-844 MB), and all four of its cache-on visits were
+invalid. A control visit in it differed by one focus-outline row (949 pixels).
+
+Checks: the LibJS suite in prealloc with the JS heap under collection stress
+(486 passed, the same 15 failures as before); the cache tests also in the
+default GC, `-gc none` and prealloc; smoke captures of ChatGPT (cold and
+warm) and eight script-free archives, all pixel-identical to cache-off. Not
+run: the browserjs unit tests, which exceed the 12 GiB guard while compiling.
+Open: `compiled-js` has no size limit and is keyed to the executable, so each
+rebuild leaves about 16 MB of unreachable files for this page.
