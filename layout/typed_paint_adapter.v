@@ -1078,8 +1078,8 @@ struct SVGPatternFilterTarget {
 
 fn resolved_svg_filter(element &dom.Element, reference string,
 	pattern_target ?SVGPatternFilterTarget) ?painting.GfxFilter {
-	// PaintableBox.cpp accepts same-document fragments only; external URL
-	// filter resources are intentionally ignored by the upstream algorithm.
+	// This resolver supports same-document fragments. Unsupported external
+	// references return none so the caller can reject the whole filter list.
 	if reference.len < 2 || reference[0] != `#` {
 		return none
 	}
@@ -1219,12 +1219,15 @@ fn resolve_css_filter(computed_filter css.Filter, computed &css.ComputedValues,
 				}
 			}
 			css.URL {
-				if painted_element := element {
-					if resolved := resolved_svg_filter(painted_element, filter_operation.url(), pattern_target) {
-						svg_filter = resolved
-						svg_filter_bounds = bounds
-					}
+				// An unresolved URL invalidates the entire filter list, including
+				// operations preceding it. Applying only the surviving operations
+				// changes the specified effect.
+				painted_element := element or { return painting.ResolvedCSSFilter{} }
+				resolved := resolved_svg_filter(painted_element, filter_operation.url(), pattern_target) or {
+					return painting.ResolvedCSSFilter{}
 				}
+				svg_filter = resolved
+				svg_filter_bounds = bounds
 			}
 		}
 	}
