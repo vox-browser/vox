@@ -192,7 +192,9 @@ pub fn address_dropdown(token u64, query AddressQuery, candidates []AddressCandi
 fn address_inline_completion(text string, candidates []AddressCandidate, now i64) ?AddressSuggestion {
 	if text == '' || text.contains(' ') || text != text.trim_space() { return none }
 	lowered := text.to_lower_ascii()
-	if lowered.contains('://') {
+	scheme := if lowered.contains('://') { lowered.all_before('://') + '://' } else { '' }
+	host_query := if scheme != '' { lowered[scheme.len..] } else { lowered }
+	if scheme != '' && (host_query.contains('/') || host_query.contains('?') || host_query.contains('#')) {
 		mut best := -1
 		mut best_score := 0.0
 		for index, candidate in candidates {
@@ -214,7 +216,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 			bookmarked: candidate.bookmarked
 		}
 	}
-	key := if lowered.starts_with('www.') { lowered['www.'.len..] } else { lowered }
+	key := if host_query.starts_with('www.') { host_query['www.'.len..] } else { host_query }
 	if key == '' { return none }
 	if key.contains('/') || key.contains('?') || key.contains('#') {
 		mut best := -1
@@ -245,6 +247,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 	}
 	mut hosts := map[string]AddressHost{}
 	for index, candidate in candidates {
+		if scheme != '' && !address_folded_prefix(candidate.url, 0, candidate.url.len, scheme) { continue }
 		host_start, authority_end := address_authority(candidate.url) or { continue }
 		if !address_folded_prefix(candidate.url, host_start, authority_end, key) { continue }
 		host := candidate.url[host_start..authority_end].to_lower_ascii()
