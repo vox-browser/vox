@@ -1,5 +1,13 @@
 # LibWeb V translation inventory
 
+## Ladybird July 13–22, 2026 backward-port batch (2026-11-30)
+
+Reviewed all **633 Ladybird commits** with UTC committer timestamps from July 13 through July 22, 2026. Git and GitHub API inventories match exactly. This batch is stacked on [PR #78](https://github.com/vox-browser/vox/pull/78) and preserves the newer translated windows.
+
+Implemented **31 focused production changes across 41 V files**, drawing on **35 upstream commits**: namespace/An+B matching and serialization, CSS colors/filters/custom functions, duplicate animation identities, SVG viewport bounds, replaced sizing, sticky offsets, unequal table spans, propagated background invalidation, DOM/style-based selection, caret-column preservation, native Array.lastIndexOf, form event ordering, nonce eligibility and detached-document guards. Nine source commits have explicitly partial translations.
+
+The final pinned-V native import-graph check, all changed-file syntax checks and the embedded SVG JavaScript syntax check pass. The additional macOS-target check is blocked by the unavailable HarfBuzz V dependency. **No tests or fixtures were added, modified or run; no full browser build or runtime parity is claimed.** See the [audit](docs/LADYBIRD_2026-07-13_2026-07-22.md) and [complete per-commit inventory](docs/LADYBIRD_2026-07-13_2026-07-22_INVENTORY.md) for source mappings, actual review depths, validation and remaining work. Next older window: **July 3–12, 2026**.
+
 ## Ladybird July 23–August 1, 2026 backward-port batch (2026-11-29)
 
 Reviewed all **552 Ladybird commits** with UTC committer timestamps from July 23 through August 1, 2026. Git and GitHub API inventories match exactly. This batch is stacked on [PR #77](https://github.com/vox-browser/vox/pull/77) and preserves the newer translated windows.
