@@ -2097,6 +2097,17 @@ pub fn (mut n Node) invalidate_style_with_properties(reason StyleInvalidationRea
 	if n.is_character_data() {
 		return
 	}
+	// Detached property changes cannot affect connected selectors. Keep the
+	// detached root dirty so CSSOM reads refresh its cached computed style.
+	if !n.is_connected() {
+		mut root := unsafe { &Node(n) }
+		for parent := root.parent_or_shadow_host(); parent != none; {
+			root = parent or { break }
+			parent = root.parent_or_shadow_host()
+		}
+		root.set_entire_subtree_needs_style_update(true)
+		return
+	}
 	doc := n.document()
 	if doc == unsafe { nil } {
 		return
