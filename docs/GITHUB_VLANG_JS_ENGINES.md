@@ -7018,7 +7018,52 @@ invalid. A control visit in it differed by one focus-outline row (949 pixels).
 Checks: the LibJS suite in prealloc with the JS heap under collection stress
 (486 passed, the same 15 failures as before); the cache tests also in the
 default GC, `-gc none` and prealloc; smoke captures of ChatGPT (cold and
-warm) and eight script-free archives, all pixel-identical to cache-off. Not
-run: the browserjs unit tests, which exceed the 12 GiB guard while compiling.
-Open: `compiled-js` has no size limit and is keyed to the executable, so each
-rebuild leaves about 16 MB of unreachable files for this page.
+warm) and eight script-free archives, all pixel-identical to cache-off. The
+size limit and the browserjs tests followed (next section).
+
+#### Repeat visits (`6e7842425`, `5323d742b`)
+
+Repeat visits are what the cache is for; the first visit may cost more. A
+visit stored only what it compiled, so later visits still parsed one to seven
+sources. A page that stored an incomplete file now starts a short-lived copy
+of the browser at a low priority, which compiles the remaining functions
+without running the source (`libjs/code_cache_completion.v`,
+`browserjs/code_cache_process.v`). All 48 files of this page were complete
+before its first visit ended; they grew from 16 to about 60 MB, in a
+directory bounded to 256 MB. Compiled code is encoded when it compiles, so the
+registry holds no executables, and decoded names are views of the mapped file.
+Classic scripts of 16 KB or more that start on line 1 are stored too.
+
+Private JS-heap build (executable SHA-256
+`4ba5465eddc251220c02b682c50291d21f4100adf3905f6f28663a0a48d37b8a`), same
+protocol as above, arms taking turns going first:
+
+| Visit | Peak (MB) | Settled (MB) | Sources parsed again | Native hits | Host load |
+| --- | --- | --- | --- | --- | --- |
+| k1 on | 780 | 494.7 | 0 | 127 | 4 |
+| c1 off | 976 | 488.3 | 3 | 127 | 4 |
+| c2 off | 948 | 481.2 | 3 | 128 | 6 |
+| k2 on | 721 | 471.0 | 0 | 128 | 7 |
+| k3 on | 753 | 480.7 | 0 | 127 | 56 |
+| c3 off | 908 | 478.8 | 12 | 127 | 84 |
+| c4 off | 847 | 469.4 | 4 | 127 | 78 |
+| k4 on | 759 | 476.6 | 0 | 127 | 50 |
+
+Medians: peak 756 against 928 MB, settled 478.7 against 480.0 MB. All captures
+match the seed. This is not an acceptance cohort: visits with 127 hits fail
+the harness, all six on the same seeded entry in both arms, and other sessions'
+builds loaded the host during the last four. Before decoded names became
+views, the same protocol settled at 492 MB against 479 MB, one visit at
+500.6 MB. Encoding loaded modules only once, tried first, did not change that.
+
+A cohort at a load of 94-135 is not used. One of its cache-on visits ended on
+an error page after following a sidebar link 2 s into the load, before
+anything came from the cache; the cause is not established.
+
+Checks: LibJS suite under collection stress (486 passed, the same 15
+failures); cache tests in the default GC, `-gc none`, prealloc and JS heap;
+ChatGPT and eight archives pixel-identical to cache-off; eight browserjs test
+files. `module_host`, `native_cache_quiet_load` and `libjs_microtasks` fail
+the same way with the cache off. browserjs tests compile within the 12 GiB
+guard with `V_CHECK_INSTANCES_IN_BUILD=0`: the extra memory is a forked check
+of generic instances, which that leaves to the C compiler.
