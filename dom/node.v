@@ -1557,17 +1557,10 @@ fn schedule_has_walk_for_parent(mutated_node &Node, style_scope &StyleScope, par
 		&& style_scope.pending_has_invalidation_covers_all_child_list_mutation_features(parent) {
 		return
 	}
-	if is_child_list_mutation && style_scope.has_featureless_sensitive_has_selectors() {
-		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
-		mutable_style_scope.record_conservative_pending_has_invalidation(parent, true)
-		if has_sibling_combinator_has_selectors {
-			invalidate_children_affected_by_has_sibling_combinators(parent)
-		}
-		return
-	}
-
 	// Sibling-combinator :has() selectors are sensitive to featureless insertions/removals because a plain node can
-	// still change adjacency and following-sibling relationships.
+	// still change adjacency and following-sibling relationships. Featureless
+	// arguments schedule the mutation through the subtree filter, while the
+	// per-selector filter keeps rules with concrete features targeted.
 	may_affect_has_match := mutated_node.is_character_data()
 		|| style_scope.subtree_may_affect_has_selectors(mutated_node)
 		|| has_sibling_combinator_has_selectors
