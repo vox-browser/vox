@@ -8452,9 +8452,9 @@ fn interpolate_filter_function(calculation_context InterpolationCalculationConte
 				from_radius := from.radius or { zero }
 				to_radius := to.radius or { zero }
 				interpolated_radius := interpolate_style_value(calculation_context, from_radius, to_radius, delta, allow_discrete) or { return none }
-				transparent := StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
-				from_color_value := from.color or { transparent }
-				to_color_value := to.color or { transparent }
+				current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+				from_color_value := from.color or { current_color }
+				to_color_value := to.color or { current_color }
 				interpolated_color_value := interpolate_style_values_color(from_color_value, to_color_value, delta, none, color_context) or {
 					StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
 				}
@@ -8941,6 +8941,7 @@ fn filter_style_value_initial_value_for_accumulation(value FilterStyleValue) ?Fi
 				offset_x: filter_style_value_zero_length()
 				offset_y: filter_style_value_zero_length()
 				radius: filter_style_value_zero_length()
+				color: StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
 			})
 		}
 		FilterOperationHueRotate {
@@ -8988,15 +8989,16 @@ fn filter_style_value_add_optional_lengths(a ?StyleValue, b ?StyleValue) ?StyleV
 	return StyleValue(LengthStyleValue.create(Length.make_px(a_value + b_value)))
 }
 
-fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue) ?StyleValue {
-	underlying_value := underlying or { return animated }
-	animated_value := animated or { return underlying }
+fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue, context ColorResolutionContext) ?StyleValue {
+	current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+	underlying_value := underlying or { current_color }
+	animated_value := animated or { current_color }
 	// Keep out-of-gamut endpoints until the sampled color is interpolated.
 	// Adding quantized channels here both clamps too early and ignores alpha.
-	return composite_colors(underlying_value, animated_value, ColorResolutionContext{}) or { return animated }
+	return composite_colors(underlying_value, animated_value, context)
 }
 
-fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue) ?FilterStyleValue {
+fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue, context ColorResolutionContext) ?FilterStyleValue {
 	return match underlying {
 		FilterOperationBlur {
 			if animated is FilterOperationBlur {
@@ -9042,7 +9044,7 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 		}
 		FilterOperationDropShadow {
 			if animated is FilterOperationDropShadow {
-				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color)
+				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color, context)
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_style_value_add_lengths(underlying.offset_x, animated.offset_x)
 					offset_y: filter_style_value_add_lengths(underlying.offset_y, animated.offset_y)
@@ -9060,6 +9062,10 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 }
 
 pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_list []FilterStyleValue) []FilterStyleValue {
+	return accumulate_filter_function_with_color_context(underlying_list, animated_list, ColorResolutionContext{})
+}
+
+fn accumulate_filter_function_with_color_context(underlying_list []FilterStyleValue, animated_list []FilterStyleValue, context ColorResolutionContext) []FilterStyleValue {
 	// https://drafts.csswg.org/filter-effects/#accumulation
 	// Accumulation of <filter-value-list>s follows the same matching and extending rules as interpolation, falling
 	// back to replace behavior if the lists do not match. Instead of interpolating matching <filter-function> pairs,
@@ -9091,18 +9097,28 @@ pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_l
 
 	mut result := []FilterStyleValue{cap: max_size}
 	for i in 0 .. max_size {
-		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i]) or { return []FilterStyleValue{} }
+		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i], context) or { return []FilterStyleValue{} }
 		result << accumulated
 	}
 	return result
 }
 
 pub fn composite_value(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation) ?&dom.StyleValue {
+	return composite_value_with_color_context(property_id, underlying_value, animated_value, composite_operation, ColorResolutionContext{})
+}
+
+fn composite_value_with_color_context(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation, context ColorResolutionContext) ?&dom.StyleValue {
 	if composite_operation == .replace {
 		return none
 	}
 	underlying := style_value_logic_from_dom(property_id, underlying_value) or { return none }
 	animated := style_value_logic_from_dom(property_id, animated_value) or { return none }
+	if property_id in [.filter, .backdrop_filter] && composite_operation == .accumulate
+		&& underlying is FilterValueListStyleValue && animated is FilterValueListStyleValue {
+		filters := accumulate_filter_function_with_color_context(underlying.filter_value_list(), animated.filter_value_list(), context)
+		if filters.len == 0 { return none }
+		return dom_style_value_from_value_logic(StyleValue(FilterValueListStyleValue.create(filters)))
+	}
 	if property_id == .transform {
 		result := composite_transform_lists(underlying, animated, composite_operation) or {
 			return none
@@ -12036,15 +12052,15 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		underlying := computed_properties.property(property_id, .yes) or { continue }
 		start_operation := if property_id in start_keyframe.use_initial_properties { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
 		end_operation := if property_id in end_keyframe.use_initial_properties { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
-		if composited := composite_value(property_id, underlying, start, start_operation) {
+		if composited := composite_value_with_color_context(property_id, underlying, start, start_operation, color_context) {
 			start = composited
 		}
-		if composited := composite_value(property_id, underlying, end, end_operation) {
+		if composited := composite_value_with_color_context(property_id, underlying, end, end_operation, color_context) {
 			end = composited
 		}
 		if final_value := final_values[property_id] {
-			start = accumulate_animation_iterations(property_id, start, final_value, effect.current_iteration)
-			end = accumulate_animation_iterations(property_id, end, final_value, effect.current_iteration)
+			start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
+			end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
 		}
 		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
 			installed := samples.adopt(interpolated)

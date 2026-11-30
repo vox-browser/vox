@@ -1507,6 +1507,10 @@ pub fn (properties &CSSStyleProperties) get_direct_property(property PropertyNam
 				}
 				return StyleProperty{property_id:property_id,value:cssom_resolved_border_width(computed, property_id, style_id)}
 			}
+			if property_id in [.filter, .backdrop_filter] {
+				return StyleProperty{property_id: property_id,
+					value: cssom_resolve_filter_style_value(property_id, value, ColorResolutionContext.for_computed_properties(computed, document))}
+			}
 			if property_id in [.background_color, .border_bottom_color, .border_left_color, .border_right_color,
 				.border_top_color, .caret_color, .color, .column_rule_color, .outline_color,
 				.text_decoration_color, .webkit_text_fill_color] {
@@ -1631,6 +1635,26 @@ fn style_value_logic_for_length_percentage(value LengthPercentage) StyleValue {
 		return StyleValue(LengthStyleValue.create(value.length()))
 	}
 	return StyleValue(value.calculated())
+}
+
+fn cssom_resolve_filter_style_value(property_id PropertyID, style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
+	typed := style_value_logic_from_dom(property_id, style_value) or { return unsafe { style_value } }
+	if typed !is FilterValueListStyleValue { return unsafe { style_value } }
+	mut filters := []FilterStyleValue{cap: typed.size()}
+	for filter_value in typed.filter_value_list() {
+		if filter_value is FilterOperationDropShadow {
+			color := filter_value.color or { StyleValue(KeywordStyleValue.create(.currentcolor)) }
+			resolved := cssom_resolve_color_style_value(dom_style_value_from_value_logic(color), context)
+			filters << FilterStyleValue(FilterOperationDropShadow{
+				...filter_value
+				radius: filter_value.radius or { StyleValue(LengthStyleValue.create(Length.make_px(0))) }
+				color: style_value_logic_from_dom(.color, resolved) or { color }
+			})
+		} else {
+			filters << filter_value
+		}
+	}
+	return dom_style_value_from_value_logic(StyleValue(FilterValueListStyleValue.create(filters)))
 }
 
 fn cssom_resolve_color_style_value(style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
@@ -1892,6 +1916,10 @@ pub fn (properties &CSSStyleProperties) style_value_for_computed_property(layout
 	inset := computed.length_box(.left, .top, .right, .bottom, LengthPercentageOrAuto.make_auto())
 
 	match property_id {
+		.filter, .backdrop_filter {
+			value := computed.property(property_id, .yes) or { return none }
+			return cssom_resolve_filter_style_value(property_id, value, color_resolution_context_for_layout_node(layout_node))
+		}
 		.background_color, .border_bottom_color, .border_left_color, .border_right_color, .border_top_color, .caret_color, .color, .column_rule_color, .outline_color, .text_decoration_color, .webkit_text_fill_color {
 			value := computed.property(property_id, .yes) or { return none }
 			return cssom_resolve_color_style_value(value, color_resolution_context_for_layout_node(layout_node))

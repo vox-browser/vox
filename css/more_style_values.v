@@ -1590,11 +1590,13 @@ pub fn (style_value FilterValueListStyleValue) absolutized(context ComputationCo
 				})
 			}
 			FilterOperationDropShadow {
+				radius := filter_value.radius or { StyleValue(LengthStyleValue.create(Length.make_px(0))) }
+				color := filter_value.color or { StyleValue(KeywordStyleValue.create(.currentcolor)) }
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_value.offset_x.absolutized(context)
 					offset_y: filter_value.offset_y.absolutized(context)
-					radius: absolutized_style_value_option(filter_value.radius, context)
-					color: absolutized_style_value_option(filter_value.color, context)
+					radius: radius.absolutized(context)
+					color: color.absolutized(context)
 				})
 			}
 			FilterOperationHueRotate {
