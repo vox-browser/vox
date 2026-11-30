@@ -6,6 +6,7 @@ import dl
 import json2
 import math
 import os
+import platform
 import time
 
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
@@ -117,6 +118,22 @@ fn native_cache_abi() !string {
 	}
 }
 
+// The identity concatenates several source files, 3 MB of intermediate strings
+// that the arena of an enabling document would keep.
+fn native_cache_abi_in_scratch() !string {
+	mut scratch := platform.begin_thread_scratch('LibJS native cache identity')
+	identity := native_cache_abi() or {
+		scratch.suspend()
+		message := err.msg().clone()
+		scratch.finish()
+		return error(message)
+	}
+	scratch.suspend()
+	result := identity.clone()
+	scratch.finish()
+	return result
+}
+
 fn native_cache_runtime_mode() string {
 	$if test { return 'test' }
 	return 'production'
@@ -141,7 +158,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		return error('Cannot enable the native disk cache during JavaScript execution')
 	}
 	if vm.native_tier != none { return error('Native tier already initialized') }
-	base_abi := native_cache_abi()!
+	base_abi := native_cache_abi_in_scratch()!
 	abi := if options.generated_code_identity {
 		sha256.hexhash('native-generated-code-v1:' + base_abi)
 	} else {

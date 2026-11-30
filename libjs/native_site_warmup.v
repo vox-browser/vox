@@ -22,7 +22,7 @@ fn native_site_cache_path(directory string, identity string) string {
 }
 
 fn native_site_cache_directory(root string, options NativeCodeCacheOptions) !string {
-	base := native_cache_abi()!
+	base := native_cache_abi_in_scratch()!
 	abi := if options.generated_code_identity { sha256.hexhash('native-generated-code-v1:' + base) } else { base }
 	return os.join_path(root, abi)
 }
