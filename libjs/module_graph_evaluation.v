@@ -41,7 +41,7 @@ fn discard_module_buffer_pages[T](buffer []T) {
 // Neither cache key generation nor native compilation uses the interpreter's
 // operand slots or lookup hints. Retire them as soon as the last frame exits.
 fn (mut body Executable) release_module_execution_tables() {
-	discard_module_buffer_pages(body.operand_slots)
+	if !body.mapped { discard_module_buffer_pages(body.operand_slots) }
 	discard_module_buffer_pages(body.property_hints)
 	discard_module_buffer_pages(body.binding_hints)
 	body.operand_slots = []
@@ -67,9 +67,12 @@ fn (mut body Executable) release_module_bytecode() {
 	// record and their values, and a pending native batch keeps the buffers
 	// until it has finished compiling.
 	body.release_module_execution_tables()
-	discard_module_buffer_pages(body.instructions)
+	if !body.mapped {
+		discard_module_buffer_pages(body.instructions)
+		discard_module_buffer_pages(body.bytecode_source_positions)
+		discard_module_buffer_pages(body.argument_operands)
+	}
 	discard_module_buffer_pages(body.constants)
-	discard_module_buffer_pages(body.bytecode_source_positions)
 	unsafe { *body = retained }
 }
 

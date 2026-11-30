@@ -54,6 +54,17 @@ fn (mut w CodeWriter) align() {
 	if w.bytes.len & 1 == 1 { w.bytes << u8(0) }
 }
 
+fn (mut w CodeWriter) align_to(size int) {
+	for w.bytes.len % size != 0 { w.bytes << u8(0) }
+}
+
+// Plain records, aligned so that a reader can use them in a mapped file. The
+// file belongs to this executable, so their layout is the reader's.
+fn (mut w CodeWriter) raw(data voidptr, count int) {
+	w.align_to(8)
+	if count > 0 { unsafe { w.bytes.push_many(&u8(data), count) } }
+}
+
 fn (mut w CodeWriter) string(text string) {
 	w.u32(u32(text.len))
 	unsafe { w.bytes.push_many(text.str, text.len) }
@@ -122,7 +133,7 @@ fn (mut r CodeReader) units() !Utf16String {
 	if count == 0 { return Utf16String{} }
 	r.align()!
 	r.need(count * 2)!
-	if r.views && u64(voidptr(r.bytes.data)) & 1 == 0 {
+	if r.can_view() {
 		$if little_endian {
 			view := Utf16String{units: unsafe { &u16(voidptr(&u8(r.bytes.data) + r.offset)) }, count: count}
 			r.offset += count * 2
@@ -135,6 +146,68 @@ fn (mut r CodeReader) units() !Utf16String {
 		r.offset += 2
 	}
 	return Utf16String.from_units(units)
+}
+
+fn (r &CodeReader) can_view() bool {
+	return r.views && u64(voidptr(r.bytes.data)) & 7 == 0
+}
+
+// Skips `count` records of `size` bytes written by raw(); where they start.
+fn (mut r CodeReader) raw_start(count int, size int) !int {
+	for r.offset % 8 != 0 {
+		r.need(1)!
+		r.offset++
+	}
+	r.need(count * size)!
+	start := r.offset
+	r.offset += count * size
+	return start
+}
+
+// Those bytes: a view of them, or a copy.
+fn (r &CodeReader) raw_data(start int, size int) voidptr {
+	if size == 0 { return unsafe { nil } }
+	data := unsafe { &u8(r.bytes.data) + start }
+	if r.can_view() { return voidptr(data) }
+	copied := []u8{len: size}
+	unsafe { vmemcpy(copied.data, data, size) }
+	return copied.data
+}
+
+fn (r &CodeReader) operands_at(start int, count int) []Operand {
+	return array{
+		data: r.raw_data(start, count * int(sizeof(Operand)))
+		len: count
+		cap: count
+		element_size: int(sizeof(Operand))
+	}
+}
+
+fn (r &CodeReader) instructions_at(start int, count int) []Instruction {
+	return array{
+		data: r.raw_data(start, count * int(sizeof(Instruction)))
+		len: count
+		cap: count
+		element_size: int(sizeof(Instruction))
+	}
+}
+
+fn (r &CodeReader) slots_at(start int, count int) []OperandSlots {
+	return array{
+		data: r.raw_data(start, count * int(sizeof(OperandSlots)))
+		len: count
+		cap: count
+		element_size: int(sizeof(OperandSlots))
+	}
+}
+
+fn (r &CodeReader) positions_at(start int, count int) []BytecodeSourcePosition {
+	return array{
+		data: r.raw_data(start, count * int(sizeof(BytecodeSourcePosition)))
+		len: count
+		cap: count
+		element_size: int(sizeof(BytecodeSourcePosition))
+	}
 }
 
 fn (mut r CodeReader) align() ! {
@@ -164,6 +237,12 @@ const code_value_double = u8(4)
 const code_value_string = u8(5)
 const code_value_bigint = u8(6)
 const code_value_empty = u8(7)
+
+// create_string() without the copy, for text that stays mapped.
+fn (mut vm VM) create_stored_string(text Utf16String, mapped bool) &PrimitiveString {
+	if !mapped || text.len() <= 1 || has_short_ascii_storage(text) { return vm.create_string(text) }
+	return &PrimitiveString{utf16: text}
+}
 
 fn (mut w CodeWriter) value(value Value) ! {
 	if value.is_special_empty_value() {
@@ -204,7 +283,7 @@ fn (mut r CodeReader) value(mut vm VM) !Value {
 		code_value_bool { Value.from_bool(r.bool()!) }
 		code_value_int32 { Value.from_i32(i32(r.u32()!)) }
 		code_value_double { Value.from_f64(math.f64_from_bits(r.u64()!)) }
-		code_value_string { Value.from_string(vm.create_string(r.units()!)) }
+		code_value_string { Value.from_string(vm.create_stored_string(r.units()!, r.can_view())) }
 		code_value_bigint {
 			signum := int(r.u8()!) - 1
 			if signum < -1 || signum > 1 { return error('invalid LibJS code cache BigInt sign') }
@@ -258,21 +337,28 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 		w.position(entry.source_range.start)
 	}
 	w.u32(executable.bytecode_length)
+	w.u32(u32(executable.argument_operands.len))
+	w.raw(executable.argument_operands.data, executable.argument_operands.len * int(sizeof(Operand)))
 	w.u32(u32(executable.instructions.len))
+	w.align_to(8)
 	for instruction in executable.instructions {
-		w.u8(u8(int(instruction.op)))
-		w.u32(instruction.dst.raw)
-		w.u32(instruction.lhs.raw)
-		w.u32(instruction.rhs.raw)
-		w.u32(instruction.src.raw)
-		w.u32(instruction.identifier)
-		w.u32(instruction.target)
-		w.bool(instruction.strict)
-		w.bool(instruction.annex_b)
-		operands := instruction.arguments.as_slice()
-		w.u32(u32(operands.len))
-		for operand in operands { w.u32(operand.raw) }
+		// Field by field into cleared memory: padding has no stable contents.
+		mut stored := Instruction{}
+		unsafe { vmemset(&stored, 0, int(sizeof(Instruction))) }
+		stored.op = instruction.op
+		stored.dst = instruction.dst
+		stored.lhs = instruction.lhs
+		stored.rhs = instruction.rhs
+		stored.src = instruction.src
+		stored.identifier = instruction.identifier
+		stored.target = instruction.target
+		stored.strict = instruction.strict
+		stored.annex_b = instruction.annex_b
+		stored.arguments = instruction.arguments
+		unsafe { w.bytes.push_many(&u8(voidptr(&stored)), int(sizeof(Instruction))) }
 	}
+	slots := executable.compute_operand_slots(executable.operand_bases())
+	w.raw(slots.data, slots.len * int(sizeof(OperandSlots)))
 	w.u32(u32(executable.global_bindings.len))
 	for binding in executable.global_bindings {
 		w.units(binding.name)
@@ -293,10 +379,7 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	w.u32(executable.starting_line)
 	w.string(executable.native_cache_scope)
 	w.u32(u32(executable.bytecode_source_positions.len))
-	for position in executable.bytecode_source_positions {
-		w.u32(position.bytecode_offset)
-		w.position(position.start)
-	}
+	w.raw(executable.bytecode_source_positions.data, executable.bytecode_source_positions.len * int(sizeof(BytecodeSourcePosition)))
 	w.u32(u32(executable.function_register_bindings.len))
 	for binding in executable.function_register_bindings {
 		w.units(binding.name)
@@ -340,24 +423,14 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 		}}
 	}
 	bytecode_length := r.u32()!
-	mut instructions := []Instruction{cap: r.count(31)!}
-	for _ in 0 .. instructions.cap {
-		op := r.u8()!
-		if int(op) >= opcode_count { return error('invalid LibJS code cache opcode') }
-		dst := Operand{raw: r.u32()!}
-		lhs := Operand{raw: r.u32()!}
-		rhs := Operand{raw: r.u32()!}
-		src := Operand{raw: r.u32()!}
-		identifier := r.u32()!
-		target := r.u32()!
-		strict := r.bool()!
-		annex_b := r.bool()!
-		mut operands := []Operand{len: r.count(4)!}
-		for index in 0 .. operands.len { operands[index] = Operand{raw: r.u32()!} }
-		instructions << Instruction{op: unsafe { OpCode(int(op)) }, dst: dst, lhs: lhs, rhs: rhs, src: src,
-			identifier: identifier, target: target, strict: strict, annex_b: annex_b,
-			arguments: InstructionArguments.from_array(operands)}
+	operand_count := r.count(int(sizeof(Operand)))!
+	operands := r.operands_at(r.raw_start(operand_count, int(sizeof(Operand)))!, operand_count)
+	instruction_count := r.count(int(sizeof(Instruction)))!
+	instructions := r.instructions_at(r.raw_start(instruction_count, int(sizeof(Instruction)))!, instruction_count)
+	for instruction in instructions {
+		if int(instruction.op) < 0 || int(instruction.op) >= opcode_count { return error('invalid LibJS code cache opcode') }
 	}
+	slots := r.slots_at(r.raw_start(instruction_count, int(sizeof(OperandSlots)))!, instruction_count)
 	mut globals := []GlobalBinding{cap: r.count(7)!}
 	for _ in 0 .. globals.cap {
 		globals << GlobalBinding{name: r.units()!, is_lexical: r.bool()!, is_constant: r.bool()!, is_annex_b: r.bool()!}
@@ -372,14 +445,14 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 	}
 	starting_line := r.u32()!
 	scope := r.string()!
-	mut positions := []BytecodeSourcePosition{cap: r.count(16)!}
-	for _ in 0 .. positions.cap { positions << BytecodeSourcePosition{bytecode_offset: r.u32()!, start: r.position()!} }
+	position_count := r.count(int(sizeof(BytecodeSourcePosition)))!
+	positions := r.positions_at(r.raw_start(position_count, int(sizeof(BytecodeSourcePosition)))!, position_count)
 	mut bindings := []FunctionRegisterBinding{cap: r.count(30)!}
 	for _ in 0 .. bindings.cap {
 		bindings << FunctionRegisterBinding{name: r.units()!, slot: r.u32()!, local_type: int(r.i64()!),
 			local_index: r.u32()!, parameter_index: int(r.i64()!), lexical: r.bool()!, constant: r.bool()!}
 	}
-	return &Executable{
+	mut executable := &Executable{
 		name: name
 		registers_and_locals_count: registers
 		constants: constants
@@ -399,7 +472,13 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 		native_cache_scope: scope
 		bytecode_source_positions: positions
 		function_register_bindings: bindings
+		argument_operands: operands
+		mapped: r.can_view()
+		operand_slots: slots
 	}
+	executable.operand_slot_instructions = executable.instructions.data
+	executable.operand_slot_bases = executable.operand_bases()
+	return executable
 }
 
 fn (mut w CodeWriter) identifier(identifier &Identifier) {

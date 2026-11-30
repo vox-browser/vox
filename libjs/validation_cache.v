@@ -20,11 +20,6 @@ struct ValidationShape {
 	handlers        int
 }
 
-struct ValidationArguments {
-	instruction int
-	bytes       []u8
-}
-
 @[heap]
 struct ValidationSnapshot {
 	shape        ValidationShape
@@ -32,7 +27,7 @@ struct ValidationSnapshot {
 	validated_arguments u32
 	instructions []u8
 	handlers     []u8
-	arguments    []ValidationArguments
+	operands     []u8
 }
 
 pub struct ValidationActivity {
@@ -86,15 +81,8 @@ fn (executable &Executable) reuse_validation(arguments u32) bool {
 			&& snapshot.shape == executable.validation_shape(arguments)
 			&& validation_bytes_equal(snapshot.instructions, executable.instructions.data, executable.instructions.len * int(sizeof(Instruction)))
 			&& validation_bytes_equal(snapshot.handlers, executable.exception_handlers.data, executable.exception_handlers.len * int(sizeof(ExceptionHandlers))) {
-			mut same := true
-			for entry in snapshot.arguments {
-				current := &executable.instructions[entry.instruction].arguments
-				if !validation_bytes_equal(entry.bytes, current.data, current.len * int(sizeof(Operand))) {
-					same = false
-					break
-				}
-			}
-			if same {
+			// The instructions are equal, so their operand ranges are too.
+			if validation_bytes_equal(snapshot.operands, executable.argument_operands.data, executable.argument_operands.len * int(sizeof(Operand))) {
 				$if test {
 					if validation_arity_diagnostics && use_validation_arity() && arguments != snapshot.validated_arguments { validation_arity_hits++ }
 				}
@@ -119,23 +107,14 @@ fn (executable &Executable) remember_validation(arguments u32) {
 	if owner.validation_successes < 2 { owner.validation_successes++ }
 	if owner.validation_successes < 2 { return }
 	mut size := executable.instructions.len * int(sizeof(Instruction)) + executable.exception_handlers.len * int(sizeof(ExceptionHandlers))
+	size += executable.argument_operands.len * int(sizeof(Operand))
 	if size > validation_snapshot_limit { return }
-	mut entries := []ValidationArguments{}
-	for index, instruction in executable.instructions {
-		if instruction.arguments.len == 0 { continue }
-		size += instruction.arguments.len * int(sizeof(Operand))
-		if size > validation_snapshot_limit { return }
-		entries << ValidationArguments{
-			instruction: index
-			bytes:       validation_copy_bytes(instruction.arguments.data, instruction.arguments.len * int(sizeof(Operand)))
-		}
-	}
 	owner.validation_snapshot = &ValidationSnapshot{
 		shape:        executable.validation_shape(arguments)
 		minimum_arguments: executable.minimum_validation_arguments()
 		validated_arguments: arguments
 		instructions: validation_copy_bytes(executable.instructions.data, executable.instructions.len * int(sizeof(Instruction)))
 		handlers:     validation_copy_bytes(executable.exception_handlers.data, executable.exception_handlers.len * int(sizeof(ExceptionHandlers)))
-		arguments:    entries
+		operands:     validation_copy_bytes(executable.argument_operands.data, executable.argument_operands.len * int(sizeof(Operand)))
 	}
 }

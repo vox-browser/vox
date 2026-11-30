@@ -37,11 +37,12 @@ fn test_validation_argument_bounds_cover_inputs_writes_and_nested_operands() {
 			Instruction{ op: .mov, dst: Operand.register(5), lhs: Operand.argument(2) },
 			Instruction{ op: .mov, dst: Operand.argument(2), lhs: Operand.constant(0) },
 			Instruction{ op: .get_callee_and_this, dst: Operand.register(5), rhs: Operand.argument(2), identifier: 0 },
-			Instruction{ op: .call, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(0), arguments: InstructionArguments.from_array([Operand.argument(2)]) },
+			Instruction{ op: .call, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(0), arguments: InstructionArguments{len: 1} },
 		] {
 			mut executable := arity_validation_fixture()
 			executable.identifier_table = [utf16_string('f')]
 			executable.instructions[0] = instruction
+			executable.argument_operands = [Operand.argument(2)]
 			for count in [u32(3), 4, 3, 8] { executable.validate(count)! }
 			if _ := executable.validate(2) {
 				assert false

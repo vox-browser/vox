@@ -58,6 +58,7 @@ fn (mut generator BytecodeGenerator) publish_compiler_output() {
 			mut executable := generator.executable
 			executable.instructions = executable.instructions[..executable.instructions.len].clone()
 			executable.constants = executable.constants[..executable.constants.len].clone()
+			executable.argument_operands = executable.argument_operands[..executable.argument_operands.len].clone()
 			executable.bytecode_source_positions =
 				executable.bytecode_source_positions[..executable.bytecode_source_positions.len].clone()
 			generator.output_storage.finish()

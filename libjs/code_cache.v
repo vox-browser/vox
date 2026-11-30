@@ -28,7 +28,7 @@ import time
 // its environment. VOX_LIBJS_CODE_CACHE=0 disables the cache;
 // VOX_LIBJS_CODE_CACHE_LIMIT_MB bounds its directory, oldest use first.
 
-const code_cache_magic = 'VOXJSCC6'
+const code_cache_magic = 'VOXJSCC7'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
@@ -168,10 +168,16 @@ pub fn (parsed &ParsedSource) is_from_code_cache() bool {
 	return source.from_file
 }
 
+// A table's entry, 0 if there is none; decoding checked the table's extent.
+fn code_table_entry(bytes []u8, table int, index int) int {
+	position := table + 4 * index
+	if position < 0 || position + 4 > bytes.len { return 0 }
+	return int(unsafe { *(&u32(voidptr(&u8(bytes.data) + position))) })
+}
+
 fn (source &CodeCacheSource) function_offset(index int) int {
 	if source.code_table < 0 || index in source.dropped { return -1 }
-	mut r := CodeReader{bytes: source.bytes, offset: source.code_table + 4 * index}
-	offset := int(r.u32() or { return -1 })
+	offset := code_table_entry(source.bytes, source.code_table, index)
 	return if offset == 0 { -1 } else { offset }
 }
 
@@ -354,7 +360,7 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'
 	os.write_file_array(temporary, encoded.bytes)!
-	replaced := i64(os.file_size(path))
+	replaced := if info := os.stat(path) { i64(info.size) } else { i64(0) }
 	os.rename(temporary, path) or {
 		os.rm(temporary) or {}
 		return err
@@ -518,9 +524,10 @@ fn (mut r CodeReader) module_summary() !&ModuleSummary {
 fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[voidptr]int) ! {
 	mut inner := CodeWriter{}
 	inner.executable(executable, synthesized)!
-	// The entry starts at an even offset, so names aligned in it stay aligned.
-	w.align()
+	// The header's 16 bytes keep what follows aligned like the entry itself.
+	w.align_to(8)
 	w.u32(u32(inner.bytes.len))
+	w.u32(0)
 	w.u64(hash.sum64(inner.bytes, code_cache_hash_seed))
 	w.bytes << inner.bytes
 }
@@ -530,6 +537,7 @@ fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pen
 	if offset >= 0 {
 		mut r := CodeReader{bytes: source.bytes, offset: offset}
 		length := r.count(1)!
+		r.u32()!
 		r.u64()!
 		r.need(length)!
 		w.bytes << source.bytes[offset..r.offset + length]
@@ -565,7 +573,7 @@ fn (mut w CodeWriter) put_u32(offset int, value u32) {
 }
 
 fn (mut w CodeWriter) reserve_table(count int) int {
-	w.align()
+	w.align_to(4)
 	start := w.bytes.len
 	for _ in 0 .. count { w.u32(0) }
 	return start
@@ -652,7 +660,7 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCode
 
 // Appends an executable and records where in the head's table.
 fn (mut w CodeWriter) place(source &CodeCacheSource, offset int, pending CodeSpan, table_position int) !int {
-	w.align()
+	w.align_to(8)
 	position := w.bytes.len
 	w.stored_or_pending(source, offset, pending)!
 	w.put_u32(table_position, u32(position))
@@ -667,8 +675,7 @@ struct StoredFunctionRecords {
 }
 
 fn (stored &StoredFunctionRecords) offset(index int) int {
-	mut r := CodeReader{bytes: stored.bytes, offset: stored.table + 4 * index}
-	return int(r.u32() or { return 0 })
+	return code_table_entry(stored.bytes, stored.table, index)
 }
 
 // The head's hash was checked when the file loaded, so this decodes.
@@ -741,7 +748,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	top_level_await := r.bool()!
 	complete := r.bool()!
 	count := r.count(8)!
-	r.align()!
+	for r.offset % 4 != 0 { r.u8()! }
 	record_table := r.offset
 	code_table := record_table + 4 * count
 	r.need(8 * count)!
@@ -808,6 +815,7 @@ fn (mut vm VM) decode_cached_executable(parsed &ParsedSource, offset int, source
 	source := code_cache_entry(parsed) or { return none }
 	mut r := CodeReader{bytes: source.bytes, offset: offset}
 	length := int(r.u32() or { return none })
+	if r.u32() or { return none } != 0 { return none }
 	expected := r.u64() or { return none }
 	r.need(length) or { return none }
 	if hash.wyhash_c(unsafe { &u8(source.bytes.data) + r.offset }, u64(length), code_cache_hash_seed) != expected {
@@ -820,7 +828,10 @@ fn (mut vm VM) decode_cached_executable(parsed &ParsedSource, offset int, source
 		if report_syntax_release { eprintln('LibJS code cache: executable not decoded: ${err.msg()}') }
 		return none
 	}
-	if inner.offset != length { return none }
+	if inner.offset != length {
+		if report_syntax_release { eprintln('LibJS code cache: executable has trailing data') }
+		return none
+	}
 	executable.validate(0) or {
 		if report_syntax_release { eprintln('LibJS code cache: executable not valid: ${err.msg()}') }
 		return none

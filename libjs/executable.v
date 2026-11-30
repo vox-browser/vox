@@ -153,6 +153,10 @@ mut:
 	// Parameter and var registers used by function entry. All closures using
 	// this body share its layout.
 	function_register_bindings []FunctionRegisterBinding
+	// The operand lists of all instructions (InstructionArguments).
+	argument_operands []Operand
+	// The bytecode buffers are views of a mapped code-cache file.
+	mapped bool
 }
 
 pub fn (executable &Executable) get_identifier(index u32) Utf16String {

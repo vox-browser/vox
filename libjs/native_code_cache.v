@@ -237,7 +237,7 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, exec
 			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
 			native_key_u32(mut bytes, value)
 		}
-		for argument in instruction.arguments.as_slice() { native_key_u32(mut bytes, argument.raw) }
+		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
 	}
 	filename := if source := executable.source_code {
 		source.filename.str().all_before('#vox-libjs-inline-')

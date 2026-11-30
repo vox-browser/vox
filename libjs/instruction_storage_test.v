@@ -6,20 +6,25 @@ $if gcboehm ? {
 	fn C.GC_gcollect()
 }
 
-fn instruction_with_call_operands() Instruction {
+fn executable_with_call_operands() &Executable {
 	operands := []Operand{len: 64, init: Operand.register(u32(index))}
-	return Instruction{op: .call, arguments: InstructionArguments.from_array(operands)}
+	return &Executable{
+		instructions: [Instruction{op: .call, arguments: InstructionArguments{len: 64}}]
+		argument_operands: operands
+	}
 }
 
-fn test_instruction_retains_compact_operand_storage() {
-	assert sizeof(InstructionArguments) <= sizeof(voidptr) + sizeof(int)
-	assert sizeof(Instruction) <= 48
-	assert Instruction{}.arguments.as_slice().len == 0
-	instruction := instruction_with_call_operands()
+fn test_instruction_holds_no_pointers() {
+	// A code-cache file maps instructions into every process that runs them.
+	assert sizeof(InstructionArguments) == 8
+	assert sizeof(Instruction) == 40
+	assert sizeof(BytecodeSourcePosition) == 16 && sizeof(OperandSlots) == 8 && sizeof(Operand) == 4
+	assert Executable{}.arguments_of(InstructionArguments{}).len == 0
+	executable := executable_with_call_operands()
 	$if gcboehm ? { C.GC_gcollect() }
-	view := instruction.arguments.as_slice()
+	view := executable.arguments_of(executable.instructions[0].arguments)
 	assert view.len == 64
-	assert view.data == voidptr(instruction.arguments.data)
+	assert view.data == voidptr(executable.argument_operands.data)
 	for index, operand in view {
 		assert operand.raw == Operand.register(u32(index)).raw
 	}

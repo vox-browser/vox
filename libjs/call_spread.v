@@ -29,5 +29,14 @@ fn (mut generator BytecodeGenerator) emit_call_arguments(mut vm VM, destination 
 			generator.immediate_value(mut vm, value)!
 		}
 	}
-	generator.emit(Instruction{op: if construct { OpCode.construct } else { OpCode.call }, dst: destination, lhs: callee, rhs: receiver, arguments: InstructionArguments.from_array(operands)})
+	generator.emit(Instruction{op: if construct { OpCode.construct } else { OpCode.call }, dst: destination, lhs: callee, rhs: receiver, arguments: generator.argument_list(operands)})
+}
+
+// The operands of an instruction that is emitted next.
+fn (mut generator BytecodeGenerator) argument_list(operands []Operand) InstructionArguments {
+	offset := u32(generator.executable.argument_operands.len)
+	for operand in operands {
+		push_compiler_output(mut generator.executable.argument_operands, operand, generator.output_storage)
+	}
+	return InstructionArguments{offset: offset, len: u32(operands.len)}
 }

@@ -29,21 +29,26 @@ fn operand_slot(operand Operand, bases [4]u32) u32 {
 	return bases[kind] + (operand.raw & 0x1fffffff)
 }
 
+fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
+	mut slots := []OperandSlots{len: executable.instructions.len}
+	for index, instruction in executable.instructions {
+		slots[index] = OperandSlots{
+			dst: u16(operand_slot(instruction.dst, bases))
+			lhs: u16(operand_slot(instruction.lhs, bases))
+			rhs: u16(operand_slot(instruction.rhs, bases))
+			src: u16(operand_slot(instruction.src, bases))
+		}
+	}
+	return slots
+}
+
 fn (executable &Executable) operand_slots_for(bases [4]u32) &OperandSlots {
 	if executable.operand_slots.len != executable.instructions.len
 		|| executable.operand_slot_instructions != executable.instructions.data
 		|| executable.operand_slot_bases[0] != bases[0] || executable.operand_slot_bases[1] != bases[1]
 		|| executable.operand_slot_bases[2] != bases[2] || executable.operand_slot_bases[3] != bases[3] {
 		persistent := platform.enter_persistent()
-		mut slots := []OperandSlots{len: executable.instructions.len}
-		for index, instruction in executable.instructions {
-			slots[index] = OperandSlots{
-				dst: u16(operand_slot(instruction.dst, bases))
-				lhs: u16(operand_slot(instruction.lhs, bases))
-				rhs: u16(operand_slot(instruction.rhs, bases))
-				src: u16(operand_slot(instruction.src, bases))
-			}
-		}
+		slots := executable.compute_operand_slots(bases)
 		platform.leave_persistent(persistent)
 		mut owner := unsafe { &Executable(executable) }
 		owner.operand_slots = slots

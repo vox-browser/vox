@@ -24,13 +24,13 @@ fn (mut generator BytecodeGenerator) tagged_template(mut vm VM, expression &Expr
 	}
 	for raw in data.raw_strings { strings << generator.constant(Value.from_string(vm.create_string(raw))) }
 	object := generator.temporary()
-	generator.emit(Instruction{op: .get_template_object, dst: object, target: literal.range.start.offset, arguments: InstructionArguments.from_array(strings)})
+	generator.emit(Instruction{op: .get_template_object, dst: object, target: literal.range.start.offset, arguments: generator.argument_list(strings)})
 	mut argument_values := [object]
 	for index := 1; index < data.expressions.len; index += 2 {
 		argument_values << generator.expression(mut vm, &data.expressions[index])!
 	}
 	dst := generator.temporary()
-	generator.emit(Instruction{op: .call, dst: dst, lhs: callee, rhs: receiver, arguments: InstructionArguments.from_array(argument_values)})
+	generator.emit(Instruction{op: .call, dst: dst, lhs: callee, rhs: receiver, arguments: generator.argument_list(argument_values)})
 	return dst
 }
 
@@ -43,11 +43,11 @@ fn (mut vm VM) get_template_object(executable &Executable, instruction Instructi
 	key := '${uint(voidptr(source))}:${instruction.target}'
 	if entry := realm.template_objects[key] { return Value.from_object(entry.object) }
 	if instruction.arguments.len % 2 != 0 { return vm.throw_error(.internal_error, 'Unpaired template strings') }
-	count := instruction.arguments.len / 2
+	count := int(instruction.arguments.len) / 2
 	frame := vm.current_context()
 	mut cooked := []Value{cap: count}
 	mut raw := []Value{cap: count}
-	for index, operand in instruction.arguments.as_slice() {
+	for index, operand in executable.arguments_of(instruction.arguments) {
 		vm.consume_execution_budget()!
 		value := frame.values[operand.slot(executable, frame.argument_count, false)!]
 		if index < count { cooked << value } else { raw << value }

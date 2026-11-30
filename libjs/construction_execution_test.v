@@ -87,7 +87,7 @@ fn test_construct_instructions_validate_argument_operands_and_execute_spread() {
 	for mut instruction in executable.instructions {
 		if instruction.op == .construct {
 			found = true
-			unsafe { instruction.arguments.data[0] = Operand.register(executable.registers_and_locals_count) }
+			executable.argument_operands[instruction.arguments.offset] = Operand.register(executable.registers_and_locals_count)
 		}
 	}
 	assert found

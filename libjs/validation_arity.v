@@ -44,7 +44,7 @@ fn (executable &Executable) minimum_validation_arguments() u32 {
 		}
 		if instruction.op in [.call, .construct, .super_construct, .copy_object_excluding_keys,
 			.enter_class_private_environment] {
-			for operand in instruction.arguments.as_slice() {
+			for operand in executable.arguments_of(instruction.arguments) {
 				required := validation_argument_requirement(operand)
 				if required > minimum { minimum = required }
 			}

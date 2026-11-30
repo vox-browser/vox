@@ -65,7 +65,7 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 // layouts use independent scratch buffers that are cleared after the call.
 @[direct_array_access]
 fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target Value, receiver Value) !Value {
-	count := instruction.arguments.len
+	count := int(instruction.arguments.len)
 	if count < 0 || count > call_argument_workspace_capacity {
 		return error('Call argument workspace count out of range')
 	}
@@ -73,14 +73,14 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		return call(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
 	}
 	frame := vm.current_context()
-	if arguments := frame.adjacent_call_registers(executable, instruction.arguments.as_slice()) {
+	if arguments := frame.adjacent_call_registers(executable, executable.arguments_of(instruction.arguments)) {
 		return call(mut vm, target, receiver, arguments)
 	}
 	mut stack := vm.interpreter_stack()
 	mut buffer := stack.acquire_call_argument_workspace()
 	defer { stack.release_call_argument_workspace(mut buffer, count) }
 	// The count check bounds this copy by the fixed workspace capacity.
-	for index, operand in instruction.arguments.as_slice() {
+	for index, operand in executable.arguments_of(instruction.arguments) {
 		value := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {

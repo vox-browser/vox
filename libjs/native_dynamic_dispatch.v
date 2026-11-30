@@ -56,15 +56,15 @@ fn (mut vm VM) execute_call_instruction(instruction &Instruction, executable &Ex
 	mut local_arguments := [8]Value{}
 	borrow := instruction.op == .call && instruction.arguments.len <= 8
 		&& can_borrow_call_arguments(left)
-	mut call_arguments := if borrow { unsafe { borrow_argument_values(&local_arguments[0], instruction.arguments.len) } }
-		else { []Value{len: instruction.arguments.len} }
+	mut call_arguments := if borrow { unsafe { borrow_argument_values(&local_arguments[0], int(instruction.arguments.len)) } }
+		else { []Value{len: int(instruction.arguments.len)} }
 	if instruction.op == .super_construct && instruction.strict {
-		call_arguments = []Value{cap: int(frame.passed_argument_count) + instruction.arguments.len}
+		call_arguments = []Value{cap: int(frame.passed_argument_count) + int(instruction.arguments.len)}
 	}
 	if instruction.op == .super_construct && instruction.strict {
 		for index in 0 .. frame.passed_argument_count { call_arguments << frame.argument(index) }
 	}
-	for argument_index, operand in instruction.arguments.as_slice() {
+	for argument_index, operand in executable.arguments_of(instruction.arguments) {
 		argument := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {

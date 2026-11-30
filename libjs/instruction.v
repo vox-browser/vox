@@ -126,26 +126,22 @@ pub enum OpCode {
 
 const opcode_count = int(OpCode.read_binding_reference) + 1
 
-// Operand lists are fixed once attached to an instruction. Retain only their
-// data pointer and length. Most instructions have no additional operands.
+// An instruction's operand list: a range of its executable's
+// `argument_operands`. Instructions hold no pointers, so compiled code can run
+// straight from a mapped code-cache file. Most have no additional operands.
 pub struct InstructionArguments {
-	data &Operand = unsafe { nil }
-	len int
+	offset u32
+	len    u32
 }
 
-pub fn InstructionArguments.from_array(operands []Operand) InstructionArguments {
-	if operands.len == 0 { return InstructionArguments{} }
-	return InstructionArguments{data: unsafe { &Operand(operands.data) }, len: operands.len}
-}
-
-// Borrow a read-only view for validation, serialization or execution.
-// The view is valid while the instruction retains its operand storage.
+// Borrow a read-only view for validation, serialization or execution; it is
+// valid while the executable retains its operands. validate() checked the range.
 @[inline]
-pub fn (arguments InstructionArguments) as_slice() []Operand {
+pub fn (executable &Executable) arguments_of(arguments InstructionArguments) []Operand {
 	return array{
-		data:         unsafe { arguments.data }
-		len:          arguments.len
-		cap:          arguments.len
+		data:         unsafe { &Operand(executable.argument_operands.data) + arguments.offset }
+		len:          int(arguments.len)
+		cap:          int(arguments.len)
 		element_size: int(sizeof(Operand))
 	}
 }
@@ -277,6 +273,9 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		return error('Executable has an invalid local layout')
 	}
 	for instruction in executable.instructions {
+		if u64(instruction.arguments.offset) + u64(instruction.arguments.len) > u64(executable.argument_operands.len) {
+			return error('Instruction arguments out of range')
+		}
 		if instruction.op == .new_class_field_initializer && instruction.identifier >= u32(executable.class_field_initializers.len) {
 			return error('Class field initializer index out of range')
 		}
@@ -289,7 +288,7 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
 		if instruction.op in [.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment] {
-			for argument in instruction.arguments.as_slice() {
+			for argument in executable.arguments_of(instruction.arguments) {
 				argument.slot(executable, arguments_count, false)!
 			}
 		}

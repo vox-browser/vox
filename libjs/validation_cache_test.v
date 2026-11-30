@@ -44,15 +44,20 @@ fn test_validation_cache_reuses_exact_stream_and_detects_instruction_mutation() 
 
 fn test_validation_cache_checks_nested_operands_handlers_and_argument_count() {
 	mut executable := validation_fixture()
-	executable.instructions[0] = Instruction{ op: .call, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(0), arguments: InstructionArguments.from_array([Operand.constant(0)]) }
+	executable.instructions[0] = Instruction{ op: .call, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(0), arguments: InstructionArguments{len: 1} }
+	executable.argument_operands = [Operand.constant(0)]
 	warm_validation(executable)!
-	unsafe { executable.instructions[0].arguments.data[0] = Operand.constant(1) }
+	executable.argument_operands[0] = Operand.constant(1)
 	if _ := executable.validate(0) {
 		assert false
 	} else {
 		assert err.msg().contains('Constant out of range')
 	}
-	unsafe { executable.instructions[0].arguments.data[0] = Operand.constant(0) }
+	executable.argument_operands[0] = Operand.constant(0)
+	executable.validate(0)!
+	executable.instructions[0].arguments = InstructionArguments{offset: 1, len: 1}
+	if _ := executable.validate(0) { assert false } else { assert err.msg().contains('arguments out of range') }
+	executable.instructions[0].arguments = InstructionArguments{len: 1}
 	executable.validate(0)!
 	executable.exception_handlers = [ExceptionHandlers{ start_offset: 0, end_offset: 1, handler_offset: 1, catches_exception: true }]
 	executable.validate(0)!

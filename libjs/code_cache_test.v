@@ -393,6 +393,16 @@ fn test_decoded_names_are_views_of_the_mapped_file() {
 		offset := entry.function_offset(index)
 		if offset < 0 { continue }
 		executable := second.decode_cached_executable(parsed, offset, none) or { panic('decode') }
+		high := low + u64(entry.bytes.len)
+		assert executable.mapped
+		for data in [voidptr(executable.instructions.data), executable.operand_slots.data, executable.bytecode_source_positions.data] {
+			assert u64(data) >= low && u64(data) < high && u64(data) % 4 == 0
+		}
+		assert executable.operand_slots.len == executable.instructions.len
+		// What the interpreter asks for is what the file holds.
+		assert voidptr(executable.operand_slots_for(executable.operand_bases())) == executable.operand_slots.data
+		expected := executable.compute_operand_slots(executable.operand_bases())
+		for slot, value in expected { assert executable.operand_slots[slot] == value }
 		mut texts := executable.identifier_table.clone()
 		texts << executable.local_variable_names
 		for binding in executable.function_register_bindings { texts << binding.name }
@@ -482,8 +492,8 @@ fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 	path := code_cache_file(directory)
 	good := os.read_bytes(path)!
 	mut rejected, mut parsed_again := 0, 0
-	for step in 0 .. 160 {
-		position := good.len * step / 160
+	for step in 0 .. 800 {
+		position := good.len * step / 800
 		mut bad := good.clone()
 		bad[position] ^= 0x41
 		// Another inode: the loads before this one keep their mapping.
@@ -507,7 +517,7 @@ fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 				continue
 			}
 			mut r := CodeReader{bytes: entry.bytes, offset: offset}
-			end := int(r.u32()!) + offset + 12
+			end := int(r.u32()!) + offset + 16
 			assert entry.bytes[offset..end] == good[offset..end]
 		}
 	}

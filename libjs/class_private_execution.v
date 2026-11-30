@@ -9,7 +9,7 @@ fn enter_class_private_environment(mut vm VM, executable &Executable, instructio
 	if mut lexical is DeclarativeEnvironment {
 		if lexical.restores_private_environment { return error('Class scope already has a private environment') }
 		mut environment := PrivateEnvironment.create(mut vm, frame.private_environment)
-		for operand in instruction.arguments.as_slice() {
+		for operand in executable.arguments_of(instruction.arguments) {
 			value := frame.values[operand.slot(executable, frame.argument_count, false)!]
 			if !value.is_string() { return error('Private name must be a string') }
 			environment.add_private_name(value.as_string().utf16)

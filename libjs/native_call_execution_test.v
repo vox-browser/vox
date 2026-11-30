@@ -114,8 +114,9 @@ fn test_calls_validate_variable_argument_operands_and_secondary_destinations() {
 		dst:       Operand.register(reserved_register_count)
 		lhs:       Operand.constant(0)
 		rhs:       Operand.constant(0)
-		arguments: InstructionArguments.from_array([Operand.register(999)])
+		arguments: InstructionArguments{offset: u32(executable.argument_operands.len), len: 1}
 	}
+	executable.argument_operands << Operand.register(999)
 	if _ := executable.validate(0) {
 		assert false
 	} else {
