@@ -134,9 +134,13 @@ pub fn (list SelectorList) is_empty() bool {
 }
 
 pub fn serialize_a_group_of_selectors(selectors SelectorList) string {
+	return serialize_a_group_of_selectors_with_style_sheet(selectors, none)
+}
+
+fn serialize_a_group_of_selectors_with_style_sheet(selectors SelectorList, style_sheet ?&CSSStyleSheet) string {
 	mut serialized := []string{}
 	for selector in selectors.selectors {
-		selector_text := selector.serialize().trim_space()
+		selector_text := selector.serialize_with_style_sheet(style_sheet).trim_space()
 		if selector_text.len == 0 {
 			continue
 		}
@@ -1582,7 +1586,7 @@ fn (rule &CSSRule) serialized_style_rule() string {
 
 	// 1. Let s initially be the result of performing serialize a group of selectors on the rule's associated selectors,
 	//    followed by the string " {", i.e., a single SPACE (U+0020), followed by LEFT CURLY BRACKET (U+007B).
-	builder.write_string(serialize_a_group_of_selectors(rule.selectors))
+	builder.write_string(serialize_a_group_of_selectors_with_style_sheet(rule.selectors, rule.parent_style_sheet))
 	builder.write_string(' {')
 
 	// 2. Let decls be the result of performing serialize a CSS declaration block on the rule's associated declarations,
@@ -1652,7 +1656,7 @@ fn (rule &CSSRule) serialized_style_rule() string {
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-selectortext
 pub fn (rule &CSSRule) selector_text() string {
 	// The selectorText attribute, on getting, must return the result of serializing the associated group of selectors.
-	return serialize_a_group_of_selectors(rule.selectors)
+	return serialize_a_group_of_selectors_with_style_sheet(rule.selectors, rule.parent_style_sheet)
 }
 
 // https://drafts.csswg.org/cssom-1/#dom-cssstylerule-selectortext
