@@ -1515,7 +1515,7 @@ pub fn (properties &CSSStyleProperties) get_direct_property(property PropertyNam
 				.border_top_color, .caret_color, .color, .column_rule_color, .outline_color,
 				.text_decoration_color, .webkit_text_fill_color] {
 				return StyleProperty{property_id:property_id,
-					value:cssom_resolve_color_style_value(value, ColorResolutionContext.for_computed_properties(computed, document))}
+					value:cssom_resolve_color_property(property_id, value, ColorResolutionContext.for_computed_properties(computed, document))}
 			}
 			if property_id == .column_rule_width {
 				return StyleProperty{property_id:property_id,value:StyleComputer.compute_border_or_outline_width(value,document.device_pixels_per_css_pixel(),ComputationContext{})}
@@ -1635,6 +1635,15 @@ fn style_value_logic_for_length_percentage(value LengthPercentage) StyleValue {
 		return StyleValue(LengthStyleValue.create(value.length()))
 	}
 	return StyleValue(value.calculated())
+}
+
+fn cssom_resolve_color_property(property_id PropertyID, style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
+	// Retain auto in computed property storage so inheritance resolves it
+	// against the child's color; CSSOM exposes the used caret color.
+	if property_id == .caret_color && computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid } == .auto {
+		return dom_style_value_from_value_logic(StyleValue(ColorStyleValue.create_from_color(context.current_color or { Color.black() }, .legacy, none)))
+	}
+	return cssom_resolve_color_style_value(style_value, context)
 }
 
 fn cssom_resolve_filter_style_value(property_id PropertyID, style_value &dom.StyleValue, context ColorResolutionContext) &dom.StyleValue {
@@ -1922,7 +1931,7 @@ pub fn (properties &CSSStyleProperties) style_value_for_computed_property(layout
 		}
 		.background_color, .border_bottom_color, .border_left_color, .border_right_color, .border_top_color, .caret_color, .color, .column_rule_color, .outline_color, .text_decoration_color, .webkit_text_fill_color {
 			value := computed.property(property_id, .yes) or { return none }
-			return cssom_resolve_color_style_value(value, color_resolution_context_for_layout_node(layout_node))
+			return cssom_resolve_color_property(property_id, value, color_resolution_context_for_layout_node(layout_node))
 		}
 		.box_shadow {
 			return cssom_style_value_for_shadow(.normal, computed.box_shadow(layout_node))
