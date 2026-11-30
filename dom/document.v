@@ -9770,6 +9770,14 @@ pub fn (d &Document) schedule_html_parser_end_check() {
 	if d.parser != unsafe { nil } && d.parser.schedule_resume_check_callback != unsafe { nil } {
 		d.parser.schedule_resume_check_callback(d.parser.target)
 	}
+	// A descendant's pending resource can be the last delay of an ancestor.
+	// Parser end states coalesce repeated wakeups through their pending flag.
+	if navigable := d.navigable() {
+		if container := navigable.container() {
+			ancestor := container.document()
+			if voidptr(ancestor) != voidptr(d) { ancestor.schedule_html_parser_end_check() }
+		}
+	}
 }
 
 // C++: void Document::detach_parser(). A parser that ran to completion was
