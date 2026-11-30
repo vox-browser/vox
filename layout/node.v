@@ -699,6 +699,10 @@ pub fn (n &Node) has_layout_containment() bool {
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
+	// Non-atomic inline boxes cannot establish layout containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
+		return false
+	}
 	computed := n.computed_values()
 	return computed.contain().layout_containment || computed.content_visibility() in [.auto_, .hidden]
 }
@@ -713,6 +717,10 @@ pub fn (n &Node) has_style_containment() bool {
 pub fn (n &Node) has_paint_containment() bool {
 	display := n.display()
 	if display.is_internal_table() && !display.is_table_cell() {
+		return false
+	}
+	// Non-atomic inline boxes cannot establish paint containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
 		return false
 	}
 	computed := n.computed_values()
