@@ -8542,12 +8542,6 @@ pub fn (mut d Document) adopt_node_binding(node &Node) !&Node {
 		return error('HierarchyRequestError: Cannot adopt a shadow root into a document')
 	}
 
-	if fragment := node.as_document_fragment() {
-		if fragment.host() != none {
-			return node
-		}
-	}
-
 	d.adopt_node(node)
 	return node
 }
