@@ -6724,6 +6724,9 @@ fn interpolate_property_with_color_context(element &dom.Element, property_id Pro
 				from_is_hidden := from_content_visibility == .hidden
 				to_is_hidden := to_content_visibility == .hidden
 				if from_is_hidden || to_is_hidden {
+					if allow_discrete == .no {
+						return none
+					}
 					non_hidden_value := if from_is_hidden { to } else { from }
 					if delta <= 0 {
 						return unsafe { from }
@@ -6757,6 +6760,9 @@ fn interpolate_property_with_color_context(element &dom.Element, property_id Pro
 					from_is_none := from_display.is_none()
 					to_is_none := to_display.is_none()
 					if from_is_none || to_is_none {
+						if allow_discrete == .no {
+							return none
+						}
 						non_none_value := if from_is_none { to } else { from }
 						if delta <= 0 {
 							return unsafe { from }
