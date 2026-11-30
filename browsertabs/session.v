@@ -257,6 +257,12 @@ fn (mut session Session) poll_state(title string, address string, favicon string
 }
 
 pub fn (mut session Session) open(executable string, arguments []string, background bool, frame Frame) !int {
+	return session.open_after(executable, arguments, background, frame, '')!
+}
+
+// Insert URL-created tabs next to their opener in the same locked update
+// that publishes the child. A missing opener retains the append behavior.
+pub fn (mut session Session) open_after(executable string, arguments []string, background bool, frame Frame, opener_id string) !int {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	fd := session.lock()!
@@ -280,7 +286,13 @@ pub fn (mut session Session) open(executable string, arguments []string, backgro
 	if !background {
 		for mut tab in state.tabs { tab.activate = false }
 	}
-	state.tabs << Tab{ id: id, pid: pid, activate: !background, loading: true }
+	tab := Tab{ id: id, pid: pid, activate: !background, loading: true }
+	opener := tab_index(state.tabs, opener_id)
+	if opener >= 0 {
+		state.tabs.insert(opener + 1, tab)
+	} else {
+		state.tabs << tab
+	}
 	state.frame = frame
 	// Retain ownership even if publishing the new tab fails: the terminated
 	// child still needs to be reaped by the next poll.
