@@ -243,25 +243,36 @@ fn calculate_min_content_width(mut state LayoutState, box &Box) CSSPixels {
 	node := unsafe { &Node(box) }
 	computed := box.computed_values()
 	width := computed.size_value(.width)
+	if node.is_replaced_box() && (width.contains_percentage()
+		|| computed.size_value(.max_width).contains_percentage()) {
+		// Cyclic preferred/max sizes compress replaced min-content
+		// contributions through the minimum, including calc() percentages.
+		// The minimum itself resolves percentages against zero.
+		minimum := computed.size_value(.min_width)
+		if !minimum.is_length_percentage() { return CSSPixels.new(0) }
+		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
+		return calculate_inner_width(mut state, box, state.get(styled),
+			AvailableSize.make_min_content(), minimum)
+	}
 	if node.resolves_cyclic_percentages_like_replaced_box() && width.contains_percentage() {
 		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
 		return resolve_layout_content_size(node, width, CSSPixels.new(0), state.get(styled), true) or {
 			CSSPixels.new(0)
 		}
 	}
-	// A cyclic percentage max-width compresses replaced boxes only. Text
-	// controls retain their normal intrinsic width for max-width:100%.
-	if node.is_replaced_box() {
-		max_width := computed.size_value(.max_width)
-		if max_width.is_percentage() {
-			return max_width.to_px(layout_length_resolution_context(node), CSSPixels.new(0))
-		}
-	}
 	if transferred_width := calculate_transferred_width_for_replaced_element(mut state, box) {
 		return transferred_width
 	}
-	if auto_width := box.auto_content_box_size().width {
+	auto_size := box.auto_content_box_size()
+	if auto_width := auto_size.width {
 		return auto_width
+	}
+	if node.is_replaced_box() && !box.has_preferred_aspect_ratio() {
+		styled := node.as_node_with_style() or { return CSSPixels.new(0) }
+		if fallback_width := max_content_size_for_replaced_element_without_natural_size(box,
+			auto_size, state.get(styled), .width, ReplacedMaxContentSizeConstraints{}) {
+			return fallback_width
+		}
 	}
 	// An outer SVG's descendants do not become its intrinsic contribution when
 	// its own height and viewBox ratio determine the missing natural width.
