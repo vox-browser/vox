@@ -25,7 +25,7 @@ fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCal
 	if plan := executable.call_plan {
 		if plan.bindings == executable.function_register_bindings.data
 			&& plan.count == executable.function_register_bindings.len
-			&& plan.parameter_slots.len == function.data.parameters.len {
+			&& plan.parameter_slots.len == function.data.parameter_list().len {
 			return plan
 		}
 	}
@@ -35,7 +35,7 @@ fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCal
 fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &FunctionCallPlan {
 	persistent := platform.enter_persistent()
 	simple := function.data.simple_parameters()
-	mut slots := []i64{len: function.data.parameters.len, init: -1}
+	mut slots := []i64{len: function.data.parameter_list().len, init: -1}
 	// parameter_register(): the first binding for each parameter index.
 	for binding in executable.function_register_bindings {
 		index := binding.parameter_index
@@ -49,7 +49,7 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	if !simple && function.data.released {
 		parameter_names = function.data.released_bound_names.clone()
 	} else if !simple && !keep_call_binding_allocations {
-		for parameter in function.data.parameters {
+		for parameter in function.data.parameter_list() {
 			if parameter.binding is IdentifierBinding {
 				parameter_names << *parameter.binding.identifier.name
 			} else {

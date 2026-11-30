@@ -28,7 +28,7 @@ import time
 // its environment. VOX_LIBJS_CODE_CACHE=0 disables the cache;
 // VOX_LIBJS_CODE_CACHE_LIMIT_MB bounds its directory, oldest use first.
 
-const code_cache_magic = 'VOXJSCC7'
+const code_cache_magic = 'VOXJSCC8'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
@@ -50,6 +50,9 @@ mut:
 	// The mapped file, and the offsets of the executables in it.
 	bytes               []u8
 	top_level_offset    int = -1
+	// The UTF-16 units of a source that is not ASCII; none otherwise.
+	units_offset        int
+	units_count         int
 	// Offset of the file's table of executable offsets, by function index; 0
 	// where it has none. Entries found unusable are dropped here.
 	code_table          int = -1
@@ -376,6 +379,8 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 		source.bytes = mapped
 		source.top_level_offset = encoded.top_level
 		source.code_table = encoded.code_table
+		source.units_offset = encoded.units_offset
+		source.units_count = encoded.units_count
 		source.dropped.clear()
 		for index, offset in encoded.synthesized { source.synthesized_offsets[index] = offset }
 		source.drop_pending()
@@ -552,6 +557,8 @@ mut:
 	bytes       []u8
 	top_level   int
 	code_table  int
+	units_offset int
+	units_count  int
 	synthesized map[int]int
 }
 
@@ -608,7 +615,7 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCode
 		} else {
 			// Never created: copy it. Its names stay aligned at an even offset.
 			stored := parsed.function_table.stored.span(index) or { continue }
-			w.bytes << source.bytes[stored.offset..stored.offset + stored.len]
+			w.bytes << parsed.function_table.stored.bytes[stored.offset..stored.offset + stored.len]
 		}
 		w.put_u32(record_table + 4 * index, u32(position))
 	}
@@ -621,6 +628,14 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCode
 	w.u32(source.module_body_start)
 	top_level_position := w.bytes.len
 	w.u32(0)
+	text_position := w.bytes.len
+	w.u32(0)
+	is_ascii := code_cache_text_is_ascii(parsed.source_text)
+	units := if is_ascii { []u16{} } else { utf16_string(parsed.source_text).as_slice() }
+	units_position := w.bytes.len
+	w.u32(0)
+	w.u32(u32(units.len))
+	w.u64(hash.wyhash_c(&u8(units.data), u64(units.len) * 2, code_cache_hash_seed))
 	mut class_elements := source.synthesized_offsets.keys()
 	class_elements << source.synthesized_pending.keys()
 	class_elements.sort()
@@ -638,6 +653,16 @@ fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCode
 		w.u32(0)
 	}
 	head := w.bytes.len
+	w.put_u32(text_position, u32(w.bytes.len))
+	unsafe { w.bytes.push_many(parsed.source_text.str, parsed.source_text.len) }
+	w.u8(0)
+	if units.len > 0 {
+		w.align()
+		result.units_offset = w.bytes.len
+		result.units_count = units.len
+		w.put_u32(units_position, u32(w.bytes.len))
+		unsafe { w.bytes.push_many(&u8(units.data), units.len * 2) }
+	}
 	result.top_level = w.place(source, source.top_level_offset, source.top_level_pending, top_level_position)!
 	for index in 0 .. count {
 		if !source.has_function(index) { continue }
@@ -684,7 +709,7 @@ fn (stored &StoredFunctionRecords) create(index int) ?&JsFunctionData {
 	if offset == 0 { return none }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	mut r := CodeReader{bytes: stored.bytes, offset: offset, views: true}
+	mut r := CodeReader{bytes: stored.bytes, offset: offset, views: true, stored: stored}
 	mut record := r.function_record() or { return none }
 	record.table_index = i32(index)
 	return record
@@ -767,6 +792,20 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	summary := if kind == .module { ?&ModuleSummary(r.module_summary()!) } else { ?&ModuleSummary(none) }
 	body_start := r.u32()!
 	top_offset := int(r.u32()!)
+	text_offset := int(r.u32()!)
+	units_offset := int(r.u32()!)
+	units_count := int(r.u32()!)
+	units_hash := r.u64()!
+	// The text must be the one that was received; the file's copy then replaces
+	// it, and costs no memory.
+	if text_offset < head || text_offset + source.len >= total
+		|| unsafe { vmemcmp(&u8(bytes.data) + text_offset, source.str, source.len) } != 0 {
+		return error('text')
+	}
+	if units_count > 0 && (units_offset < head || units_offset % 2 != 0 || units_offset + units_count * 2 > total
+		|| hash.wyhash_c(unsafe { &u8(bytes.data) + units_offset }, u64(units_count) * 2, code_cache_hash_seed) != units_hash) {
+		return error('units')
+	}
 	mut class_element_offsets := map[int]int{}
 	mut class_element_names := map[int]Utf16String{}
 	for _ in 0 .. r.count(9)! {
@@ -777,7 +816,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	}
 	if r.offset != head { return error('trailing data') }
 	parsed := &ParsedSource{
-		source_text: source
+		source_text: unsafe { tos(&u8(bytes.data) + text_offset, source.len) }
 		function_table: FunctionTable{entries: []?&JsFunctionData{len: count, init: ?&JsFunctionData(none)}, stored: stored}
 		is_strict_mode: strict
 		has_top_level_await: top_level_await
@@ -792,6 +831,8 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 		from_file: true
 		bytes: bytes
 		top_level_offset: top_offset
+		units_offset: units_offset
+		units_count: units_count
 		module_body_start: body_start
 		code_table: code_table
 		complete: complete
@@ -802,13 +843,19 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	}
 }
 
-// Shared by every executable of a loaded source, as compiling shares the
-// defining executable's: no UTF-16 copy for an all-ASCII source.
-fn code_cache_source_code(filename Utf16String, text string) &SourceCode {
+fn code_cache_text_is_ascii(text string) bool {
 	for index in 0 .. text.len {
-		if text[index] >= 0x80 { return SourceCode.create(filename, utf16_string(text)) }
+		if text[index] >= 0x80 { return false }
 	}
-	return &SourceCode{filename: filename, ascii_text: text}
+	return true
+}
+
+// Shared by every executable of a loaded source, as compiling shares the
+// defining executable's: an ASCII source's text, or its mapped UTF-16 units.
+fn (source &CodeCacheSource) source_code(filename Utf16String) &SourceCode {
+	if source.units_count == 0 { return &SourceCode{filename: filename, ascii_text: source.parsed.source_text} }
+	units := unsafe { &u16(voidptr(&u8(source.bytes.data) + source.units_offset)) }
+	return SourceCode.create(filename, Utf16String{units: units, count: source.units_count})
 }
 
 fn (mut vm VM) decode_cached_executable(parsed &ParsedSource, offset int, source_code ?&SourceCode) ?&Executable {
@@ -845,7 +892,7 @@ fn (mut vm VM) cached_top_level(parsed &ParsedSource, filename string, starting_
 	mut source := code_cache_entry(parsed) or { return none }
 	if source.top_level_offset < 0 { return none }
 	name := utf16_string(filename)
-	mut executable := vm.decode_cached_executable(parsed, source.top_level_offset, code_cache_source_code(name, parsed.source_text)) or {
+	mut executable := vm.decode_cached_executable(parsed, source.top_level_offset, source.source_code(name)) or {
 		// Unusable: the next write replaces it with what compiles from syntax.
 		source.top_level_offset = -1
 		return none

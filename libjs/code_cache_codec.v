@@ -3,6 +3,7 @@ module libjs
 
 import math
 import math.big
+import platform
 
 // Binary form of compiled LibJS code for the persistent code cache
 // (code_cache.v): executables and the released function records they
@@ -81,6 +82,8 @@ struct CodeReader {
 	// `bytes` outlive everything read from them, so names can be views of
 	// them. Otherwise names are copies.
 	views bool
+	// Set while a record is created from a mapped file: its parameters stay there.
+	stored &StoredFunctionRecords = unsafe { nil }
 mut:
 	offset int
 }
@@ -518,13 +521,18 @@ fn (mut w CodeWriter) function_record(data &JsFunctionData) ! {
 	}
 	w.u32(data.source_text_start)
 	w.u32(data.source_text_end)
-	w.u32(u32(data.parameters.len))
-	for parameter in data.parameters {
+	parameters := data.parameter_list()
+	w.u32(u32(parameters.len))
+	// A reader skips the parameters until the function is called.
+	length := w.bytes.len
+	w.u32(0)
+	for parameter in parameters {
 		binding := parameter.binding
 		if binding !is IdentifierBinding { return error('LibJS code cache: unreleased parameter') }
 		w.identifier((binding as IdentifierBinding).identifier)
 		w.bool(parameter.is_rest)
 	}
+	w.put_u32(length, u32(w.bytes.len - length - 4))
 	w.i64(data.function_length)
 	w.u8(u8(int(data.kind)))
 	w.bool(data.is_strict_mode)
@@ -541,15 +549,54 @@ fn (mut w CodeWriter) function_record(data &JsFunctionData) ! {
 	for name in data.released_bound_names { w.units(name) }
 }
 
-fn (mut r CodeReader) function_record() !&JsFunctionData {
-	name := if r.bool()! { ?&Identifier(r.identifier()!) } else { ?&Identifier(none) }
-	start := r.u32()!
-	end := r.u32()!
+fn (mut r CodeReader) parameters() ![]FunctionParameter {
 	mut parameters := []FunctionParameter{cap: r.count(23)!}
+	length := int(r.u32()!)
+	start := r.offset
 	for _ in 0 .. parameters.cap {
 		identifier := r.identifier()!
 		parameters << FunctionParameter{binding: IdentifierBinding{identifier: identifier}, is_rest: r.bool()!}
 	}
+	if r.offset != start + length { return error('invalid LibJS code cache parameters') }
+	return parameters
+}
+
+fn (mut r CodeReader) skip_parameters() ![]FunctionParameter {
+	r.u32()!
+	r.offset += r.count(1)!
+	return []FunctionParameter{}
+}
+
+// Whether the mapped file still holds this record's parameters.
+@[inline]
+fn (data &JsFunctionData) parameters_stored() bool {
+	return data.stored_parameters != 0
+}
+
+// The parameters; a stored record decodes them when its function is called,
+// and most functions of a page are created but never called.
+@[inline]
+fn (data &JsFunctionData) parameter_list() []FunctionParameter {
+	if data.parameters_stored() { data.decode_parameters() }
+	return data.parameters
+}
+
+fn (data &JsFunctionData) decode_parameters() {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut owner := unsafe { &JsFunctionData(data) }
+	mut r := CodeReader{bytes: data.stored.bytes, offset: int(data.stored_parameters), views: true}
+	// The head's hash was checked when the file loaded, so this decodes.
+	owner.parameters = r.parameters() or { panic('LibJS code cache: stored parameters do not decode') }
+	owner.stored_parameters = 0
+}
+
+fn (mut r CodeReader) function_record() !&JsFunctionData {
+	name := if r.bool()! { ?&Identifier(r.identifier()!) } else { ?&Identifier(none) }
+	start := r.u32()!
+	end := r.u32()!
+	stored_parameters := r.offset
+	parameters := if r.stored == unsafe { nil } { r.parameters()! } else { r.skip_parameters()! }
 	length := int(r.i64()!)
 	kind := r.u8()!
 	if kind > u8(int(FunctionKind.async_generator)) { return error('invalid LibJS code cache function kind') }
@@ -577,5 +624,7 @@ fn (mut r CodeReader) function_record() !&JsFunctionData {
 		released_needs_arguments: needs_arguments
 		released_field_initializer: field_initializer
 		released_bound_names: bound
+		stored_parameters: if r.stored == unsafe { nil } { u32(0) } else { u32(stored_parameters) }
+		stored: r.stored
 	}
 }

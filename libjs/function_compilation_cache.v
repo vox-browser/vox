@@ -57,7 +57,7 @@ fn (function &ECMAScriptFunction) remember_function_compilation(executable &Exec
 	realm.function_compilation_activity.compiled++
 	if !function.can_share_function_compilation() { return }
 	code := function.source.source_code or { return }
-	mut entries := realm.function_executable_cache[voidptr(function.data)] or { []FunctionExecutableCacheEntry{} }
+	mut entries := realm.function_executable_cache[voidptr(function.data)] or { []FunctionExecutableCacheEntry{cap: 1} }
 	entries << FunctionExecutableCacheEntry{
 		source_code:       code
 		starting_line:     function.source.starting_line

@@ -320,7 +320,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 			if !environment.has_binding_named(name) { environment.create_mutable_binding(mut vm, name, false)! }
 		}
 	} else {
-		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameters, arguments)!
+		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameter_list(), arguments)!
 	}
 	if function.needs_arguments_binding() {
 		object := create_arguments_object(mut vm, &function, environment, arguments)!

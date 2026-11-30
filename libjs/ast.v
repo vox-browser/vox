@@ -277,6 +277,10 @@ mut:
 	released_field_initializer bool
 	released_bound_names       []Utf16String // complex parameter lists, in order
 	table_index                i32 = -1 // in the function table; code_cache.v
+	// Where the mapped file holds `parameters` until parameter_list() decodes
+	// them; 0 otherwise.
+	stored_parameters u32
+	stored            &StoredFunctionRecords = unsafe { nil }
 }
 
 // =============================================================================

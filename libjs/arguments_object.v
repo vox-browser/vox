@@ -76,7 +76,7 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 	} else {
 		// Mapped arguments can outlive the frame and refer to its binding slots.
 		expose_function_environment(environment)
-		parameters := function.data.parameters
+		parameters := function.data.parameter_list()
 		mapped := if values.len < parameters.len { values.len } else { parameters.len }
 		mut argument_values := &ArgumentsObject{
 			environment:        environment

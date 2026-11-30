@@ -111,7 +111,7 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 	mut vm := runtime.agent_vm
 	mut result := libjs.ModuleLoadResult{}
 	if source := script {
-		module_script := unsafe { &html.JavaScriptModuleScript(source) }
+		mut module_script := unsafe { &html.JavaScriptModuleScript(source) }
 		if module_script.kind==.javascript {
 			base := (module_script.base_url or { dom.URL{value:operation.key} }).serialize()
 			host.sources[operation.key]=BrowserModuleSource{...operation.source,base:base}
@@ -119,6 +119,7 @@ fn (mut host ModuleHost) consume_libjs_script(operation &BrowserModuleOperation,
 				for mut waiter in waiters { host.reject(mut waiter,'${operation.key}: ${err.msg()}') }
 				return
 			}
+			module_script.share_source(module_record.parsed.source_text)
 			result=libjs.ModuleLoadResult.from_module(libjs.Module(module_record))
 		}
 	}

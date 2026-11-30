@@ -90,10 +90,10 @@ fn retained_libjs_source(source string) string {
 
 // A source the compiled-code cache holds loads from it without parsing.
 fn (runtime &Runtime) parse_or_load_libjs(source string, kind libjs.SourceType, options libjs.ParseOptions) &libjs.ParsedSource {
-	owned := retained_libjs_source(source)
 	mut vm := unsafe { &libjs.VM(runtime.agent_vm) }
-	if loaded := vm.load_code_cache(owned, kind, options) { return loaded }
-	return libjs.parse_source_releasable(owned, kind, options)
+	// It keeps the file's copy of the text, not this one.
+	if loaded := vm.load_code_cache(source, kind, options) { return loaded }
+	return libjs.parse_source_releasable(retained_libjs_source(source), kind, options)
 }
 
 fn (runtime &Runtime) prepare_libjs_frontend(source string, kind libjs.SourceType, options libjs.ParseOptions) &libjs.ParsedSource {

@@ -587,3 +587,80 @@ fn test_cached_regexp_literals_share_one_program_compiled_on_first_match() {
 	assert unmatched.literal.engine == unsafe { nil }
 	assert parsed.syntax_is_released()
 }
+
+fn test_a_loaded_source_uses_the_text_in_the_mapped_file() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-text-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut vm, main, parsed := code_cache_artifacts(directory)
+	entry := code_cache_entry(parsed) or { panic('entry') }
+	low := u64(voidptr(entry.bytes.data))
+	high := low + u64(entry.bytes.len)
+	assert parsed.source_text == code_cache_artifacts_source
+	assert u64(voidptr(parsed.source_text.str)) >= low && u64(voidptr(parsed.source_text.str)) + u64(parsed.source_text.len) < high
+	// The source is not ASCII: its UTF-16 units, which source ranges index, are mapped too.
+	function := main.export_value(mut vm, utf16_string('add'))!.as_function() as ECMAScriptFunction
+	code := function.source.source_code or { panic('source code') }
+	units := code.code.as_slice()
+	assert utf16_string(code_cache_artifacts_source).as_slice() == units
+	assert u64(voidptr(units.data)) >= low && u64(voidptr(units.data)) + u64(units.len) * 2 <= high
+	assert function.source_text()?.str() == 'function add(first, second = 2, ...rest) { return first + second + rest.length; }'
+}
+
+fn test_a_file_with_another_text_is_rejected() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-other-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	_, _, stored := code_cache_artifacts(directory)
+	units_offset := (code_cache_entry(stored) or { panic('entry') }).units_offset
+	path := code_cache_file(directory)
+	good := os.read_bytes(path)!
+	mut bad := good.clone()
+	marker := 'never(matched)'.bytes()
+	mut flipped := 0
+	for index in 0 .. bad.len - marker.len {
+		if bad[index..index + marker.len] == marker {
+			bad[index] = `N`
+			flipped++
+		}
+	}
+	assert flipped >= 1
+	os.rm(path)!
+	os.write_file_array(path, bad)!
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory)!
+	assert vm.load_code_cache(code_cache_artifacts_source, .module, ParseOptions{}) == none
+	// The UTF-16 units are checked by their own hash.
+	mut other := good.clone()
+	other[units_offset + 20] ^= 1
+	os.rm(path)!
+	os.write_file_array(path, other)!
+	assert vm.load_code_cache(code_cache_artifacts_source, .module, ParseOptions{}) == none
+	os.rm(path)!
+	os.write_file_array(path, good)!
+	assert vm.load_code_cache(code_cache_artifacts_source, .module, ParseOptions{}) != none
+}
+
+fn test_stored_records_decode_parameters_when_their_function_is_called() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-parameters-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut vm, main, parsed := code_cache_artifacts(directory)
+	function := main.export_value(mut vm, utf16_string('add'))!.as_function() as ECMAScriptFunction
+	assert function.data.parameters.len == 0 && function.data.parameters_stored()
+	assert code_cache_call_value(mut vm, main, 'add', [Value.from_i32(1)]).as_double() == 3
+	assert function.data.parameter_list().len == 3 && !function.data.parameters_stored()
+	assert code_cache_call_value(mut vm, main, 'add', [Value.from_i32(1), Value.from_i32(5), Value.from_i32(0)]).as_double() == 7
+	assert code_cache_call_value(mut vm, main, 'argumentsOf', [Value.from_i32(1), Value.from_i32(5)]).as_double() == 6
+	assert parsed.syntax_is_released()
+	// A rewrite keeps them, decoded or not, and so does parsing again.
+	mut entry := code_cache_entry(parsed) or { panic('entry') }
+	before := os.read_bytes(code_cache_file(directory))!
+	entry.write(directory, code_cache_file(directory))!
+	assert os.read_bytes(code_cache_file(directory))! == before
+	parsed.ensure_syntax()!
+	assert function.data.parameter_list().len == 3
+	parsed.release_syntax()
+	assert function.data.parameter_list().len == 3
+}

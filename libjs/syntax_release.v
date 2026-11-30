@@ -201,6 +201,7 @@ pub fn (source &ParsedSource) ensure_syntax() ! {
 		mut data := unsafe { &JsFunctionData(record) }
 		data.body = fresh.body
 		data.parameters = fresh.parameters
+		data.stored_parameters = 0
 		data.released = false
 	}
 	unsafe {
