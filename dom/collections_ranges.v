@@ -1493,53 +1493,27 @@ pub fn (mut it NodeIterator) previous_node() ?&Node {
 }
 
 pub fn (mut it NodeIterator) run_pre_removing_steps_with_node_pointer(to_be_removed_node &Node, mut pointer NodePointer) {
-	// NOTE: This function tries to match the behavior of other engines, but not the DOM specification.
-	// Spec bug: https://github.com/whatwg/dom/issues/907
-	if !to_be_removed_node.is_descendant_of(it.root) {
-		return
-	}
-	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node) {
+	// https://dom.spec.whatwg.org/#nodeiterator-adjust
+	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node)
+		|| to_be_removed_node.is_inclusive_ancestor_of(it.root) {
 		return
 	}
 	if pointer.is_before_node {
-		if next := to_be_removed_node.next_in_pre_order(it.root) {
-			mut node := unsafe { &Node(next) }
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.next_in_pre_order(it.root) or { return }
+		mut following := to_be_removed_node.next_in_pre_order(it.root)
+		for following != none {
+			next := following or { break }
+			if !next.is_descendant_of(to_be_removed_node) {
+				pointer.node = next
+				return
 			}
-			pointer.node = node
-			return
+			following = next.next_in_pre_order(it.root)
 		}
-		if previous := to_be_removed_node.previous_in_pre_order() {
-			mut node := unsafe { &Node(previous) }
-			if to_be_removed_node.is_ancestor_of(pointer.node) {
-				for node.is_descendant_of(to_be_removed_node) {
-					node = node.previous_in_pre_order() or { return }
-				}
-			}
-			pointer.node = node
-			pointer.is_before_node = false
-		}
-		return
 	}
+	// The removed node is a proper descendant of the iterator root, so its
+	// predecessor is still inside the root even when no following node exists.
 	if previous := to_be_removed_node.previous_in_pre_order() {
-		mut node := unsafe { &Node(previous) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
-		return
-	}
-	if next := to_be_removed_node.next_in_pre_order(it.root) {
-		mut node := unsafe { &Node(next) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
+		pointer.node = previous
+		pointer.is_before_node = false
 	}
 }
 
