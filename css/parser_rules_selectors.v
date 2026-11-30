@@ -4909,6 +4909,10 @@ fn replace_an_inherit_function_from_spans(element ?dom.AbstractElement, mut guar
 						return inherited_value
 					}
 				}
+			} else if initial_value := el.document().custom_property_initial_value(name) {
+				// With no inheritance parent, registered properties inherit their
+				// initial value before considering inherit()'s explicit fallback.
+				return parse_component_values_for_value_logic(initial_value)
 			}
 		}
 	}
