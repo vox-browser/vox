@@ -122,10 +122,20 @@ fn update_animation_timeline_for_document(target voidptr, timestamp f64) {
 	timeline.update_current_time(timestamp)
 }
 
+fn animation_timeline_needs_frame(target voidptr) bool {
+	timeline := unsafe { &AnimationTimeline(target) }
+	if !timeline.is_monotonically_increasing() { return false }
+	for animation in timeline.associated_animations_ {
+		if animation.play_state() == .running { return true }
+	}
+	return false
+}
+
 fn animation_timeline_handle(timeline &AnimationTimeline) dom.AnimationTimelineHandle {
 	return dom.AnimationTimelineHandle{
 		target: voidptr(timeline)
 		update_current_time: update_animation_timeline_for_document
+		needs_frame: animation_timeline_needs_frame
 	}
 }
 

@@ -2540,10 +2540,13 @@ pub struct DocumentTimeline {}
 // without introducing a dom -> animations module cycle.
 pub type AnimationTimelineUpdateCallback = fn (voidptr, f64)
 
+pub type AnimationTimelineNeedsFrameCallback = fn (voidptr) bool
+
 pub struct AnimationTimelineHandle {
 pub:
 	target              voidptr = unsafe { nil }
 	update_current_time AnimationTimelineUpdateCallback = unsafe { nil }
+	needs_frame AnimationTimelineNeedsFrameCallback = unsafe { nil }
 }
 
 @[heap]
@@ -11361,6 +11364,17 @@ pub fn (mut d Document) append_pending_animation_event(event PendingAnimationEve
 
 // https://www.w3.org/TR/web-animations-1/#update-animations-and-send-events
 pub fn (mut d Document) update_animations_and_send_events(timestamp f64) {
+	defer {
+		// Animated style flags can be set and cleared in this rendering update.
+		// Time-driven animations still need a subsequent frame on a quiet page.
+		for timeline in d.associated_animation_timelines {
+			if timeline.target != unsafe { nil } && timeline.needs_frame != unsafe { nil }
+				&& timeline.needs_frame(timeline.target) {
+				d.request_frame()
+				break
+			}
+		}
+	}
 	d.last_animation_frame_timestamp = timestamp
 	// Snapshot the set because updating a timeline can run animation logic that
 	// changes timeline association. The copy reuses one buffer every frame; a
