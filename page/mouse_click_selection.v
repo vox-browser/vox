@@ -16,6 +16,13 @@ pub fn (mut handler EventHandler) select_mouse_text(document &dom.Document, posi
 	caret := handler.prepare_mouse_selection(document, position) or { return }
 	user_select := user_select_used_value_for_caret_position(caret)
 	if user_select == .none_ { return }
+	$if macos {
+		if click_count == 1 && handler.platform_mouse_modifiers_ & dom.modifier_shift == 0
+			&& selection_contains_position(document, caret) {
+			handler.preserve_selection_for_mousedown(position)
+			return
+		}
+	}
 	node := caret.boundary.node
 	mut start := caret.boundary
 	mut end := start
