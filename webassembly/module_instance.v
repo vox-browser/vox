@@ -668,6 +668,9 @@ pub fn instance_exports_cache_for(instance &Instance) &InstanceExportsCache {
 }
 
 pub fn create_native_function_for_instance_realm(realm string, address u64, instance &Instance) &ExportedWasmFunction {
+	if function := exported_wasm_function_from_store(instance.cache_.abstract_machine_.store(), realm, address) {
+		return function
+	}
 	for export_ in instance.module_instance_.exports_ {
 		if export_.kind == .function_ && export_.address == address {
 			return ExportedWasmFunction.create_for_realm(realm, export_.name, address)

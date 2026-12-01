@@ -92,6 +92,7 @@ pub fn (machine &AbstractMachine) store() &BinaryMachineStore { return machine.s
 pub struct ExportedWasmFunction {
 pub:
 	name  string
+	length uint
 	realm string
 mut:
 	exported_address_ u64
@@ -106,6 +107,20 @@ pub fn ExportedWasmFunction.create_for_realm(realm string, name string, exported
 		name: name
 		realm: realm
 		exported_address_: exported_address
+	}
+}
+
+fn exported_wasm_function_from_store(store &BinaryMachineStore, realm string, address u64) ?&ExportedWasmFunction {
+	function := store.get_function(address) or { return none }
+	type_ := match function {
+		BinaryMachineWasmFunction { function.type_() }
+		BinaryMachineHostFunction { function.type_() }
+	}
+	return &ExportedWasmFunction{
+		name: name_of_webassembly_function(store, address)
+		length: uint(type_.parameters.len)
+		realm: realm
+		exported_address_: address
 	}
 }
 
@@ -304,7 +319,11 @@ fn create_native_function_with_cache(cache &WebAssemblyCache, realm string, addr
 	if function := cache.get_function_instance(address) {
 		return function
 	}
-	function := ExportedWasmFunction.create_for_realm(realm, name, address)
+	// Real Store functions carry their source index and signature. The legacy
+	// typed export adapter can still supply a label for its synthetic handles.
+	function := exported_wasm_function_from_store(cache.abstract_machine_.store(), realm, address) or {
+		ExportedWasmFunction.create_for_realm(realm, name, address)
+	}
 	unsafe {
 		cache.add_function_instance(address, function)
 	}
