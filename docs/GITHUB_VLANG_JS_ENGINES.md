@@ -7341,7 +7341,7 @@ A local page of about 16,000 elements and a small one, loaded in turn through
 the address bar with LibJS. Process footprint (MB) with the back/forward cache
 off, and live data in the collected heap:
 
-| After | Before (`6d44b5ea5`) | Live | `e92292887` (production) | Live |
+| After | Before (private build of `6d44b5ea5` with `72a93bf2f`) | Live | `e92292887` (production) | Live |
 | --- | --- | --- | --- | --- |
 | large page | 348 | 192 | 351 | 193 |
 | small page | 304 | 192 | 95 | 4.5 |
@@ -7382,8 +7382,8 @@ Open:
 
 - Light visits settled at 352 MB on `a7c0598d5`, with 161 MB live and 931 paint
   commands. The page now makes 145 requests instead of 140 and paints
-  differently; fifteen commits to the LibJS DOM bindings and async functions
-  are in between. Their share of the 12 MB more live data was not measured.
+  differently; thirteen commits by others, most to the LibJS DOM bindings and
+  async functions, are in between. Their share of the 12 MB more live data was not measured.
 - LibJS objects of a page left behind stay, about 50-60 MB for GitHub: words in
   permanent memory keep the closed page's objects reachable.
 - Permanent arenas grow by about 19 MB per large page of the first table.
@@ -7391,8 +7391,8 @@ Open:
 
 Checks: `platform/js_heap_scopes_test.v` catches 19 of 21 mutations (the other
 two are equivalent), `js_heap_roots_test.v` and `compiled_stylesheet_test.v`
-fail without their fixes; 58 of 66 test files of documents, navigation, memory
-management and preloads pass, three of them for the first time, and the others
-fail the same way without the change or do not compile alone; eight archived
+fail without their fixes; 57 of 66 test files of documents, navigation, memory
+management and preloads pass, three of which failed before; of the other nine,
+four do not compile alone and five fail the same way without the change; eight archived
 sites render the same pixels with pages in ordinary arenas. A screenshot of
 The Verge was missing once, on a loaded host; it could not be reproduced.
