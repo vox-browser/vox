@@ -136,6 +136,39 @@ var made = makeClass(Base); makeObject("w"); makeRegExp();
 	assert !parsed.syntax_is_released()
 }
 
+fn test_cached_constructor_call_plan_owns_parameter_names_after_syntax_release() {
+	if keep_parse_syntax || keep_call_binding_allocations { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function Fixture(first = 40, {nested: [second]} = {nested: [2]}) {
+		this.total = first + second;
+	}
+	new Fixture().total;
+	' + release_probe_padding()
+	parsed := parse_source_releasable(source, .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'constructor.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	assert vm.run(mut script)!.as_double() == 42
+	global := vm.global_object()
+	value := global.internal_get(mut vm, PropertyName.from_str('Fixture'), Value.from_object(global))!
+	callable := value.as_object().callable() or { panic('Missing constructor') }
+	assert callable is ECMAScriptFunction
+	executable := (callable as ECMAScriptFunction).executable
+	plan := executable.call_plan?
+	parameters := parsed.function_table.get(FunctionId{id: 0}).parameter_list()
+	mut syntax_names := []Utf16String{}
+	syntax_names << *((parameters[0].binding as IdentifierBinding).identifier.name)
+	collect_pattern_names((parameters[1].binding as BindingPatternBinding).pattern, mut syntax_names)
+	assert plan.parameter_names.map(it.str()) == ['first', 'second']
+	for index, name in syntax_names {
+		assert plan.parameter_names[index].as_slice().data != name.as_slice().data
+	}
+	parsed.release_syntax()
+	assert parsed.syntax_is_released()
+	assert release_probe_eval(mut vm, 'new Fixture(21, {nested: [22]}).total') == '43'
+	assert voidptr(executable.call_plan?) == voidptr(plan)
+	assert parsed.syntax_is_released()
+}
+
 fn test_small_and_invalid_sources_keep_their_syntax() {
 	small := parse_source_releasable('function f() { return 1 }', .script, ParseOptions{})
 	assert !small.syntax_attached

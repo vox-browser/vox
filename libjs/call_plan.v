@@ -56,6 +56,10 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 				collect_pattern_names((parameter.binding as BindingPatternBinding).pattern, mut parameter_names)
 			}
 		}
+		// The compiled body can reuse this plan after the syntax arena is released.
+		for mut name in parameter_names {
+			name = name.clone()
+		}
 	}
 	plan := &FunctionCallPlan{
 		bindings:         executable.function_register_bindings.data
