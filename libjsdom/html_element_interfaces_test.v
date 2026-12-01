@@ -32,6 +32,39 @@ fn test_html_lang_reflects_the_elements_own_attribute() {
 	')!.as_bool()
 }
 
+fn test_html_hidden_reveals_native_content_and_handles_nullable_union_values() {
+	document := html.parse_document('<ul><li id="message" hidden>hello</li></ul>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert html_interface_eval(mut vm, '
+		const row = document.getElementById("message");
+		const initial = row.hidden === true && row.hasAttribute("hidden");
+		row.hidden = false;
+		const revealed = row.hidden === false && !row.hasAttribute("hidden");
+		row.hidden = {toString() { return "UNTIL-FOUND"; }};
+		const untilFound = row.hidden === "until-found" && row.getAttribute("hidden") === "until-found";
+		const values = [null, undefined, "", 0, -0, NaN];
+		const removed = values.every(value => {
+			row.hidden = true;
+			row.hidden = value;
+			return row.hidden === false && !row.hasAttribute("hidden");
+		});
+		const strings = ["null", "undefined", "false", "0"];
+		const kept = strings.every(value => {
+			row.hidden = value;
+			return row.hidden === true && row.getAttribute("hidden") === "";
+		});
+		const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "hidden");
+		let errors = 0;
+		try { descriptor.get.call(document.createElementNS("http://www.w3.org/2000/svg", "svg")); }
+		catch (e) { if (e instanceof TypeError) errors++; }
+		try { row.hidden = Symbol(); } catch (e) { if (e instanceof TypeError) errors++; }
+		initial && revealed && untilFound && removed && kept && errors === 2;
+	')!.as_bool()
+}
+
 fn test_meta_element_reflects_native_metadata() {
 	document := html.parse_document('<head><meta name="visitor-payload" content="eyJ2aXNpdCI6dHJ1ZX0="></head>')
 	mut vm := libjs.VM.create()

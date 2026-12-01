@@ -2,7 +2,9 @@
 module libjsdom
 
 import dom
+import html
 import libjs
+import platform
 
 // Public HTML interfaces supported by the native element factory. Tag lookup
 // comes from the native HTMLConstructor table; internal HTMLSummaryElement
@@ -59,6 +61,30 @@ fn (mut host Host) install_html_element_interfaces() ! {
 	}
 	mut html_element := host.html_element_prototype
 	host.install_html_attribute_reflection(mut html_element, '', {'lang': 'lang'}, {})
+	host.accessor(mut html_element, 'hidden', fn [host] (mut vm libjs.VM) !libjs.Value {
+		element := unsafe { &dom.HTMLElement(host.form_control_receiver(mut vm, '')!) }
+		value := html.html_element_hidden(element)
+		return match value {
+			bool { libjs.Value.from_bool(value) }
+			string { libjs.Value.from_string(vm.create_string_from_str(value)) }
+			f64 { libjs.Value.from_f64(value) }
+		}
+	}, fn [host] (mut vm libjs.VM) !libjs.Value {
+		element := unsafe { &dom.HTMLElement(host.form_control_receiver(mut vm, '')!) }
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		// The nullable WebIDL union retains native booleans and numbers. Other
+		// values use DOMString conversion, including objects with toString().
+		value := vm.argument(0)
+		hidden := if value.is_nullish() { html.HiddenValue(false) }
+			else if value.is_boolean() { html.HiddenValue(value.to_boolean()) }
+			else if value.is_number() { html.HiddenValue(value.as_double()) }
+			else { html.HiddenValue(value.to_primitive_string(mut vm)!.str()) }
+		html.html_element_set_hidden(element, hidden)
+		mut owner := unsafe { &Host(host) }
+		owner.finish_form_mutation()
+		return libjs.js_undefined()
+	})
 	mut meta := host.html_element_prototypes['HTMLMetaElement'] or { return error('Missing HTMLMetaElement prototype') }
 	host.install_html_attribute_reflection(mut meta, 'meta', {
 		'name': 'name'

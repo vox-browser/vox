@@ -881,7 +881,7 @@ pub fn html_element_set_hidden(element &dom.HTMLElement, value HiddenValue) {
 				dom_element.set_attribute_value('hidden', 'until-found')
 				return
 			}
-			if value == '' || ascii_lowercase_string(value) in ['null', 'undefined'] {
+			if value == '' {
 				dom_element.remove_attribute('hidden')
 				return
 			}
