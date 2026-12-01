@@ -1427,6 +1427,7 @@ pub fn (mut rule CSSRule) fetch() {
 	// 2. If rule has a <supports-condition>, and that condition is not true, return.
 	if supports := rule.supports {
 		if !supports.matches_condition() {
+			rule.set_loading_state(.loaded)
 			return
 		}
 	}
