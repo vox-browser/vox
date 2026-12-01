@@ -41,6 +41,7 @@ mut:
 	finalizers    []BytecodeFinally
 	function_body bool
 	generator_function bool
+	async_generator_function bool
 	// Function-table ids whose declarations were instantiated (any position).
 	initialized_functions PositionTable
 	// Non-lexical global_bindings names by hash, for the first entries indexed.
@@ -376,10 +377,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 		}
 		.await_expr {
 			value := generator.expression(mut vm, kind.operand() or { return error('Missing await operand') })!
-			generator.emit(Instruction{op: .await_value, lhs: value})
-			result := generator.temporary()
-			generator.emit(Instruction{op: .resume_async, dst: result})
-			return result
+			return generator.emit_await(value)
 		}
 		.regexp_literal {
 			data := kind.regexp_data() or { return error('Missing regular expression') }
@@ -927,7 +925,10 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		}
 		.return_stmt {
 			if !generator.function_body { return generator.unsupported('return outside function') }
-			value := if argument := kind.return_arg() { generator.immediate_value(mut vm, argument)! } else { generator.constant(js_undefined()) }
+			value := if argument := kind.return_arg() {
+				operand := generator.immediate_value(mut vm, argument)!
+				if generator.async_generator_function { generator.emit_await(operand) } else { operand }
+			} else { generator.constant(js_undefined()) }
 			generator.emit_return(value)
 		}
 		.empty, .debugger_stmt {}

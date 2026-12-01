@@ -122,9 +122,12 @@ pub enum OpCode {
 	nop
 	enter_object_scope
 	read_binding_reference
+	get_async_iterator
+	async_delegate_call
+	async_delegate_result
 }
 
-const opcode_count = int(OpCode.read_binding_reference) + 1
+const opcode_count = int(OpCode.async_delegate_result) + 1
 
 // An instruction's operand list: a range of its executable's
 // `argument_operands`. Instructions hold no pointers, so compiled code can run
@@ -176,10 +179,10 @@ fn (instruction Instruction) input_count() int {
 		.in_op, .instance_of, .call, .put_binding_reference, .import_call {
 			2
 		}
-		.get_property, .get_private, .has_private, .delete_property, .get_super_property, .delete_super_property, .record_class_static_block, .new_regexp, .set_object_literal_prototype, .close_sync_iterator_throw, .new_class_method, .copy_data_properties, .super_construct_with_array {
+		.get_property, .get_private, .has_private, .delete_property, .get_super_property, .delete_super_property, .record_class_static_block, .new_regexp, .set_object_literal_prototype, .close_sync_iterator_throw, .new_class_method, .copy_data_properties, .super_construct_with_array, .async_delegate_result {
 			2
 		}
-		.put_property, .put_private, .put_super_property, .record_private_class_method, .define_property, .define_class_method, .new_class, .record_empty_class_field, .call_with_array, .construct_with_array, .generator_delegate_step {
+		.put_property, .put_private, .put_super_property, .record_private_class_method, .define_property, .define_class_method, .new_class, .record_empty_class_field, .call_with_array, .construct_with_array, .generator_delegate_step, .async_delegate_call {
 			3
 		}
 		.mov, .unary_plus, .unary_minus, .bitwise_not, .not_op, .typeof_op, .to_numeric, .to_string,
@@ -189,7 +192,7 @@ fn (instruction Instruction) input_count() int {
 		.new_class_field_initializer,
 		.get_super_this, .resolve_super_reference, .enter_object_scope, .read_binding_reference,
 		.get_object_property_iterator, .property_name_iterator_next,
-		.get_sync_iterator, .sync_iterator_next, .close_sync_iterator,
+		.get_sync_iterator, .get_async_iterator, .sync_iterator_next, .close_sync_iterator,
 		.sync_iterator_step_value, .sync_iterator_elide, .sync_iterator_to_array,
 		.jump_if_false, .jump_if_nullish, .end, .throw_op, .construct, .super_construct, .new_array, .new_function_with_name, .await_value, .yield_value, .yield_iterator_result {
 			1

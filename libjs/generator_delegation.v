@@ -6,20 +6,28 @@ module libjs
 // next/throw/return calls; yielded iterator results retain their own identity.
 fn (mut generator BytecodeGenerator) yield_from_expression(mut vm VM, iterable Operand) !Operand {
 	iterator := generator.temporary()
-	generator.emit(Instruction{op: .get_sync_iterator, dst: iterator, lhs: iterable})
+	asynchronous := generator.async_generator_function
+	generator.emit(Instruction{op: if asynchronous { .get_async_iterator } else { .get_sync_iterator }, dst: iterator, lhs: iterable})
 	received := generator.temporary()
 	kind := generator.temporary()
 	generator.emit(Instruction{op: .mov, dst: received, lhs: generator.constant(js_undefined())})
 	generator.emit(Instruction{op: .mov, dst: kind, lhs: generator.constant(Value.from_i32(i32(GeneratorResumeKind.normal)))})
 	start := u32(generator.executable.instructions.len)
 	packet := generator.temporary()
-	generator.emit(Instruction{op: .generator_delegate_step, dst: packet, lhs: iterator, rhs: received, src: kind})
+	if asynchronous {
+		pending := generator.temporary()
+		generator.emit(Instruction{op: .async_delegate_call, dst: pending, lhs: iterator, rhs: received, src: kind})
+		result := generator.emit_await(pending)
+		generator.emit(Instruction{op: .async_delegate_result, dst: packet, lhs: iterator, rhs: result})
+	} else {
+		generator.emit(Instruction{op: .generator_delegate_step, dst: packet, lhs: iterator, rhs: received, src: kind})
+	}
 	done := generator.temporary()
 	generator.emit(Instruction{op: .get_property, dst: done, lhs: packet, rhs: generator.constant(Value.from_string(vm.create_string_from_str('done')))})
 	finished := generator.emit(Instruction{op: .jump_if_true, lhs: done})
 	inner_result := generator.temporary()
 	generator.emit(Instruction{op: .get_property, dst: inner_result, lhs: packet, rhs: generator.constant(Value.from_string(vm.create_string_from_str('value')))})
-	generator.emit(Instruction{op: .yield_iterator_result, lhs: inner_result})
+	generator.emit(Instruction{op: if asynchronous { .yield_value } else { .yield_iterator_result }, lhs: inner_result})
 	generator.emit(Instruction{op: .get_generator_resume_value, dst: received})
 	generator.emit(Instruction{op: .get_generator_resume_kind, dst: kind})
 	generator.emit(Instruction{op: .jump, target: start})
@@ -44,8 +52,7 @@ fn generator_delegate_packet(mut vm VM, value Value, done bool, returning bool) 
 
 fn generator_delegate_step(mut vm VM, record Value, received Value, kind_value Value) !Value {
 	mut iterator := record.get_iterator_record(mut vm)!
-	if !kind_value.is_number() || kind_value.as_double() !in [f64(0), 1, 2] { return vm.throw_error(.internal_error, 'Invalid generator resume completion') }
-	kind := if kind_value.as_double() == 0 { GeneratorResumeKind.normal } else if kind_value.as_double() == 1 { GeneratorResumeKind.return_ } else { GeneratorResumeKind.throw_ }
+	kind := generator_delegate_kind(mut vm, kind_value)!
 	mut result := js_undefined()
 	if kind == .normal {
 		result = call(mut vm, iterator.next_method, Value.from_object(iterator.iterator), [received])!
@@ -69,4 +76,11 @@ fn generator_delegate_step(mut vm VM, record Value, received Value, kind_value V
 	iterator.done = true
 	value := iterator_value(mut vm, result.as_object())!
 	return generator_delegate_packet(mut vm, value, true, kind == .return_)
+}
+
+fn generator_delegate_kind(mut vm VM, value Value) !GeneratorResumeKind {
+	if !value.is_number() || value.as_double() !in [f64(0), 1, 2] {
+		return vm.throw_error(.internal_error, 'Invalid generator resume completion')
+	}
+	return unsafe { GeneratorResumeKind(int(value.as_double())) }
 }

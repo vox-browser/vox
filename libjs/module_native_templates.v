@@ -105,13 +105,6 @@ fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source 
 	if start == 0 { result.prepare_initializers(mut vm, mut cache, source, filename)! }
 	for index in start .. end {
 		data := table.entries[index] or { continue }
-		if data.kind == .async_generator {
-			result.unsupported++
-			if result.diagnostics.len < 16 {
-				result.diagnostics << '${filename}:${data.source_text_start}: async generator execution is not translated'
-			}
-			continue
-		}
 		result.prepare_function(mut vm, mut cache, source, data, filename, none)!
 	}
 	return NativeModuleTemplateBatch{ next_index: end, done: end >= count, prepared: result.prepared, queued: result.queued, unsupported: result.unsupported, diagnostics: result.diagnostics }

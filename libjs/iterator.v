@@ -17,6 +17,9 @@ pub:
 	next_method Value
 pub mut:
 	done bool
+mut:
+	async_from_sync bool
+	async_delegate_result AsyncDelegateResult
 }
 
 fn (value Value) get_iterator_record(mut vm VM) !&IteratorRecord {

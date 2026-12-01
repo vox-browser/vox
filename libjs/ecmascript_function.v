@@ -209,7 +209,8 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		starting_line: function.source.starting_line
 		range: function.data.body.range
 		function_body: true
-		generator_function: function.data.kind == .generator
+		generator_function: function.data.kind in [.generator, .async_generator]
+		async_generator_function: function.data.kind == .async_generator
 	}
 	generator.begin_compiler_output()
 	defer { generator.output_storage.finish() }
@@ -233,7 +234,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		scope := function.data.body.kind.scope() or { return error('Missing function body') }
 		generator.lexical_declarations(scope.children, false)!
 		generator.initialize_functions(scope.children)
-		if function.data.kind == .generator { generator.emit(Instruction{op: .generator_start}) }
+		if generator.generator_function { generator.emit(Instruction{op: .generator_start}) }
 		generator.body_statements(mut vm, scope.children)!
 		generator.emit(Instruction{op: .end, lhs: generator.constant(js_undefined())})
 	}
@@ -265,7 +266,6 @@ fn (mut function ECMAScriptFunction) call_with_new_target(mut vm VM, this_value 
 }
 
 fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, arguments []Value, new_target Value, class_constructor ?&BaseClassFunction, async_execution ?&AsyncExecution) !Value {
-	if function.data.kind == .async_generator { return error('LibJS async generator execution is not translated yet') }
 	// compile() returns an existing body before considering a new compilation.
 	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
 	call_plan := function.call_plan(executable)
@@ -291,8 +291,15 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	frame.variable_environment = Environment(environment)
 	frame.passed_argument_count = u32(arguments.len)
 	frame.async_execution = async_execution
-	if function.data.kind == .generator {
-		frame.generator_execution = &GeneratorExecution{function: &function, realm: function.realm_, state: .executing}
+	if function.data.kind in [.generator, .async_generator] {
+		frame.generator_execution = &GeneratorExecution{
+			function: &function
+			realm: function.realm_
+			state: .executing
+			async_queue: if function.data.kind == .async_generator {
+				?&AsyncGeneratorQueue(&AsyncGeneratorQueue{})
+			} else { none }
+		}
 	}
 	frame.copy_call_arguments(arguments)
 	vm.push_execution_context_checked(mut frame)!

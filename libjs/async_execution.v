@@ -21,6 +21,13 @@ fn execution_error_value(mut vm VM, realm &Realm, err IError) Value {
 	return Value.from_object(create_error(mut vm, realm, .internal_error, utf16_string(err.msg())))
 }
 
+fn (mut generator BytecodeGenerator) emit_await(value Operand) Operand {
+	generator.emit(Instruction{op: .await_value, lhs: value})
+	result := generator.temporary()
+	generator.emit(Instruction{op: .resume_async, dst: result})
+	return result
+}
+
 fn (mut function ECMAScriptFunction) call_async(mut vm VM, this_value Value, arguments []Value) !Value {
 	capability := new_promise_capability(mut vm, Value.from_object(function.realm_.promise_constructor_record()))!
 	mut execution := &AsyncExecution{capability: capability, realm: function.realm_}

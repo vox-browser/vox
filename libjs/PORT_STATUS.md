@@ -95,6 +95,20 @@ the archive and a fresh signed-out live visit reached the author bootstrap
 marker with LibJS and the native cache disabled. Both exited normally under
 the 3 GiB guard. Async generator execution then blocked the composer.
 
+## Async generator execution — 2026-12-01
+
+LibJS now queues async generator requests and preserves their order across
+suspended frames, yielded promises, and delegated async or synchronous
+iterators. Request rejections preserve the original JS value. The same
+bytecode can resume through the interpreter or native code, and the cache
+completion worker can prepare the generator body without running it.
+
+The generator and delegation regressions passed with V `675daad` in default
+GC and `-gc none`, including a fresh VM with its native compiler disabled.
+Nine selected upstream Test262 cases passed for yielded promises and delegation.
+Async iteration statements and dynamic async generator constructors remain
+separate work.
+
 ## Historical translation and runtime checkpoints
 
 Audited: 2026-10-02.

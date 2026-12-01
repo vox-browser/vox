@@ -12,8 +12,7 @@ import time
 // without running any of the source. None of that work or memory is the
 // page's, and a helper that fails costs only a later parse.
 //
-// Two kinds of functions stay out: async generators, which LibJS does not
-// compile, and class field initializers whose code embeds the field's name.
+// Class field initializers whose code embeds the field's name stay out.
 
 // Larger sources are stored but not completed.
 const code_cache_completion_source_limit = 8 << 20
@@ -126,7 +125,7 @@ fn (mut vm VM) complete_code_cache(parsed &ParsedSource) ! {
 	parsed.ensure_syntax()!
 	for index in 0 .. parsed.function_table.entries.len {
 		data := parsed.function_table.entries[index] or { continue }
-		if entry.has_function(index) || data.kind == .async_generator { continue }
+		if entry.has_function(index) { continue }
 		compile_code_cache_function(mut vm, realm, owner, data)
 	}
 	// Compiling a class registers its initializers, whose classes register

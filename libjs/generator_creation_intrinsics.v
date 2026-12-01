@@ -3,7 +3,7 @@ module libjs
 
 // Runtime/{Generator,AsyncGenerator}FunctionPrototype.cpp and the prototype
 // ancestry in Intrinsics.cpp. Synchronous resume operations share the generator
-// execution record; dynamic constructors and async resume remain separate.
+// execution record. Dynamic constructors are a separate slice.
 fn initialize_generator_creation_intrinsics(mut vm VM, mut realm Realm) {
 	mut async_iterator := Object.create(realm, realm.object_prototype)
 	realm.async_iterator_prototype = async_iterator
@@ -23,6 +23,11 @@ fn initialize_generator_creation_intrinsics(mut vm VM, mut realm Realm) {
 		if asynchronous {
 			realm.async_generator_function_prototype = function
 			realm.async_generator_prototype = generator
+			for name, kind in {'next': GeneratorResumeKind.normal, 'return': .return_, 'throw': .throw_} {
+				install_intrinsic_method(mut vm, realm, mut generator, name, 1, fn [kind] (mut vm VM) !Value {
+					return async_generator_request(mut vm, kind)
+				})
+			}
 		} else {
 			realm.generator_function_prototype = function
 			realm.generator_prototype = generator
@@ -31,7 +36,9 @@ fn initialize_generator_creation_intrinsics(mut vm VM, mut realm Realm) {
 					value := vm.this_value()
 					if value.is_object() {
 						if mut execution := value.as_object().exotic_slots.generator_execution {
-							return execution.resume(mut vm, vm.argument(0), kind)
+							if execution.async_queue == none {
+								return execution.resume(mut vm, vm.argument(0), kind)
+							}
 						}
 					}
 					return vm.throw_error(.type_error, 'Generator method called on incompatible receiver')
