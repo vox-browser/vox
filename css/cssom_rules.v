@@ -843,6 +843,7 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 		}
 		if mut loaded := rule.kind_data().loaded_style_sheet {
 			if parent := parent_style_sheet {
+				loaded.set_owner_node(parent.base.owner_node)
 				for owner in parent.owning_documents_or_shadow_roots {
 					loaded.add_owning_document_or_shadow_root(owner)
 				}
@@ -1454,6 +1455,7 @@ pub fn (mut rule CSSRule) set_style_sheet(style_sheet &CSSStyleSheet) {
 	mutable_style_sheet.set_owner_css_rule(rule)
 
 	if parent_style_sheet := rule.parent_style_sheet {
+		mutable_style_sheet.set_owner_node(parent_style_sheet.base.owner_node)
 		for owner in parent_style_sheet.owning_documents_or_shadow_roots {
 			mutable_style_sheet.add_owning_document_or_shadow_root(owner)
 		}
@@ -2013,6 +2015,14 @@ pub fn (sheet &CSSStyleSheet) href() ?string {
 
 pub fn (mut sheet CSSStyleSheet) set_owner_node(element ?&dom.Element) {
 	sheet.base.set_owner_node(element)
+	// Vox loads imports synchronously before the outer sheet is attached to
+	// its style/link owner. Carry that eventual owner through already loaded
+	// imports as well, so implicit @scope roots use the originating element.
+	for import_rule in sheet.import_rules {
+		if mut imported := import_rule.kind_data().loaded_style_sheet {
+			imported.set_owner_node(element)
+		}
+	}
 }
 
 pub fn (mut sheet CSSStyleSheet) set_parent_css_style_sheet(parent ?&CSSStyleSheet) {
