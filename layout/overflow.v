@@ -125,7 +125,7 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 				}
 			}
 			raw_child_rect := overflow_box_border_rect(child, state) or { continue }
-			child_rect := overflow_transformed_border_rect(child, state, raw_child_rect)
+			child_rect := overflow_transformed_rect(child, state, raw_child_rect)
 			wholly_in_unreachable_horizontal_axis := if overflow_directions.horizontal_axis_is_positive {
 				child_rect.right().raw_value() < padding_box.left().raw_value()
 			} else {
@@ -173,7 +173,8 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			}
 			if child.computed_values().overflow_x() == .visible
 				|| child.computed_values().overflow_y() == .visible {
-				child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				raw_child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				child_overflow := overflow_transformed_rect(child, state, raw_child_overflow)
 				if !overflow_rect_is_empty(child_overflow) {
 					if child.computed_values().overflow_x() == .visible && !wholly_in_unreachable_horizontal_axis {
 						scrollable_overflow_rect = overflow_rect_united_horizontally(scrollable_overflow_rect, child_overflow)
@@ -383,7 +384,7 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 }
 
 // Transform overflow includes both the pre-transform and transformed bounds.
-fn overflow_transformed_border_rect(node &Node, state &LayoutState, rect css.CSSPixelRect) css.CSSPixelRect {
+fn overflow_transformed_rect(node &Node, state &LayoutState, rect css.CSSPixelRect) css.CSSPixelRect {
  computed := node.computed_values()
  if computed_transform_is_none(computed) { return rect }
  styled := node.as_node_with_style() or { return rect }
