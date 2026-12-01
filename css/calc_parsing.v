@@ -982,7 +982,16 @@ fn (node CalcNode) serialize_top() string {
 		}
 	}
 
-	if node is CalcAnchorSize { return node.style_value.serialize(.normal) }
+	// Non-math function roots serialize directly, without an enclosing calc().
+	if node is CalcAnchor {
+		return node.style_value.serialize(.normal)
+	}
+	if node is CalcAnchorSize {
+		return node.style_value.serialize(.normal)
+	}
+	if node is CalcTreeCounting {
+		return node.style_value.serialize(.normal)
+	}
 
 	// AD-HOC: random() is serialized directly because its value-sharing argument is not a
 	//         calculation node and its step is optional.
