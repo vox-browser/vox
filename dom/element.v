@@ -5808,12 +5808,44 @@ pub fn (e &Element) maybe_invalidate_ordinals_for_list_owner(skip_node ?&Element
 	}
 }
 
+// List ordinals retain the upstream i32 range even when V's int is wider.
+// Accumulate the magnitude in i64 so INT_MIN is accepted without negating an
+// overflowing int, and so out-of-range attributes do not wrap into an ordinal.
+fn parse_html_list_ordinal(value string) ?int {
+	mut index := 0
+	for index < value.len && is_ascii_whitespace(value[index]) {
+		index++
+	}
+	if index >= value.len {
+		return none
+	}
+	mut negative := false
+	if value[index] == `-` || value[index] == `+` {
+		negative = value[index] == `-`
+		index++
+	}
+	if index >= value.len || value[index] < `0` || value[index] > `9` {
+		return none
+	}
+	limit := if negative { i64(2147483648) } else { i64(2147483647) }
+	mut magnitude := i64(0)
+	for index < value.len && value[index] >= `0` && value[index] <= `9` {
+		digit := i64(value[index] - `0`)
+		if magnitude > (limit - digit) / 10 {
+			return none
+		}
+		magnitude = magnitude * 10 + digit
+		index++
+	}
+	return int(if negative { -magnitude } else { magnitude })
+}
+
 fn (e &Element) ol_starting_value() int {
 	// 1. If the ol element has a start attribute, then:
 	if start := e.get_attribute('start') {
 		// 1. Let parsed be the result of parsing the value of the attribute as an integer.
 		// 2. If parsed is not an error, then return parsed.
-		if parsed := parse_html_integer(start) {
+		if parsed := parse_html_list_ordinal(start) {
 			return parsed
 		}
 	}
@@ -5827,13 +5859,16 @@ fn (e &Element) ol_starting_value() int {
 		for index, item in items {
 			if item.is_html_li_element() {
 				if value := item.get_attribute('value') {
-					if parsed := parse_html_integer(value) {
+					if parsed := parse_html_list_ordinal(value) {
+						if i64(index) > i64(2147483647) - i64(parsed) {
+							return 2147483647
+						}
 						return parsed + index
 					}
 				}
 			}
 		}
-		return items.len
+		return if i64(items.len) > i64(2147483647) { 2147483647 } else { items.len }
 	}
 
 	// 3. Return 1.
@@ -5866,7 +5901,7 @@ pub fn (mut e Element) ordinal_value() int {
 			if value_attribute := item.get_attribute('value') {
 				// 1. Let parsed be the result of parsing the value of the attribute as an integer.
 				// 2. If parsed is not an error, then set numbering to parsed.
-				if parsed := parse_html_integer(value_attribute) {
+				if parsed := parse_html_list_ordinal(value_attribute) {
 					numbering = parsed
 				}
 			}
@@ -5878,8 +5913,10 @@ pub fn (mut e Element) ordinal_value() int {
 
 		// 7. If owner is an ol element, and owner has a reversed attribute, decrement numbering by 1; otherwise, increment numbering by 1.
 		if reversed {
-			numbering--
-		} else {
+			if numbering > -2147483648 {
+				numbering--
+			}
+		} else if numbering < 2147483647 {
 			numbering++
 		}
 
