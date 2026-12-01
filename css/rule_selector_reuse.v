@@ -108,6 +108,16 @@ fn (mut parser RuleSelectorParser) parse_memoized_rule_selector(text string, mod
 	if disable_rule_selector_reuse || parser.declared_namespaces.len > 0 {
 		return parser.parse_supported_rule_selector(text, mode)
 	}
+	mut compiled := parser.compiled_stylesheet
+	if compiled == unsafe { nil } { return parser.parse_document_rule_selector(text, mode) }
+	slot := parser.rule_selector_memo_slot(mode)
+	if selector := compiled.selector(text, slot) { return selector }
+	selector := parser.parse_document_rule_selector(text, mode) or { return none }
+	compiled.collect_selector(text, slot, selector)
+	return selector
+}
+
+fn (mut parser RuleSelectorParser) parse_document_rule_selector(text string, mode ParserSelectorType) ?Selector {
 	mut shared := parser.document_rule_selector_memo()
 	slot := parser.rule_selector_memo_slot(mode)
 	// Lookups allocate nothing; only a new graph and its memo entry belong to

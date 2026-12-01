@@ -1,0 +1,491 @@
+module css
+
+import dom
+import os
+import platform
+
+const compiled_test_selectors = ['.a', '#x .a > b ~ c', 'a + b + c', '.a::before', ':is(.a, #x)::after', '::slotted(.a)',
+	'::slotted(.a:hover)::before', '::part(p q)', ':nth-child(2n+1 of .a, b)', ':dir(rtl)', ':lang(en, "fr")', ':state(open)',
+	':not(:hover):where(#x, [data-y])', '[data-X="Y" i]', '[lang|=en]', '*', 'DIV.B', '::highlight(name)',
+	'::view-transition-group(*)', '::-webkit-scrollbar', ':heading(1, 2)', '.中文 > .\\31 23', ':is(:not(.q), :where())',
+	'& .nested', ':host(.a) b', 'ul li:first-child a:hover::after', '.cache::before::marker']
+
+fn compiled_test_entries() []CompiledStylesheetEntry {
+	mut entries := []CompiledStylesheetEntry{}
+	for text in compiled_test_selectors {
+		entries << CompiledStylesheetEntry{ text: text, slot: 0, selector: selector_from_text(text) }
+	}
+	return entries
+}
+
+fn compiled_test_sources() [][]DeferredPropertySource {
+	return [
+		[pack_deferred_property_source('color', 'red', .no)],
+		[pack_deferred_property_source('color', 'red', .yes)],
+		[pack_deferred_property_source('--x', '', .no), pack_deferred_property_source('width', '1/**/px', .no),
+			pack_deferred_property_source('content', '"中"', .yes)],
+	]
+}
+
+fn assert_compiled_graph_matches(actual Selector, expected Selector) {
+	assert (actual.data_ == unsafe { nil }) == (expected.data_ == unsafe { nil })
+	if expected.data_ == unsafe { nil } { return }
+	assert actual.text() == expected.text()
+	assert actual.serialize() == expected.serialize()
+	assert actual.specificity() == expected.specificity()
+	assert actual.sibling_invalidation_distance() == expected.sibling_invalidation_distance()
+	a, e := unsafe { actual.data_ }, unsafe { expected.data_ }
+	assert a.repeated_rule_parse == e.repeated_rule_parse && a.can_use_fast_matches == e.can_use_fast_matches
+	assert a.can_use_ancestor_filter == e.can_use_ancestor_filter
+	assert a.contains_the_nesting_selector == e.contains_the_nesting_selector
+	assert a.contains_part_pseudo_element == e.contains_part_pseudo_element
+	assert a.contained_pseudo_classes == e.contained_pseudo_classes
+	assert a.ancestor_hashes == e.ancestor_hashes
+	assert (a.pseudo_element == unsafe { nil }) == (e.pseudo_element == unsafe { nil })
+	if e.pseudo_element != unsafe { nil } { assert_compiled_pseudo_element_matches(*a.pseudo_element, *e.pseudo_element) }
+	assert a.compound_selectors.len == e.compound_selectors.len
+	for index in 0 .. e.compound_selectors.len {
+		left, right := unsafe { &a.compound_selectors[index] }, unsafe { &e.compound_selectors[index] }
+		assert left.combinator == right.combinator
+		assert left.simple_selectors.len == right.simple_selectors.len
+		for i in 0 .. right.simple_selectors.len {
+			l, r := unsafe { &left.simple_selectors[i] }, unsafe { &right.simple_selectors[i] }
+			assert l.type_ == r.type_ && l.payload_kind_ == r.payload_kind_
+			assert l.name() == r.name()
+			assert l.qualified_name() == r.qualified_name()
+			assert l.attribute() == r.attribute()
+			assert l.invalid_text() == r.invalid_text()
+			lc, rc := l.pseudo_class(), r.pseudo_class()
+			assert lc.type_ == rc.type_ && lc.an_plus_b_pattern == rc.an_plus_b_pattern && lc.is_forgiving == rc.is_forgiving
+			assert lc.languages == rc.languages
+			assert lc.has_ident == rc.has_ident && lc.ident == rc.ident
+			assert lc.levels == rc.levels
+			assert lc.argument_selector_list.selectors.len == rc.argument_selector_list.selectors.len
+			for n, child in rc.argument_selector_list.selectors {
+				assert_compiled_graph_matches(lc.argument_selector_list.selectors[n], child)
+			}
+			assert_compiled_pseudo_element_matches(l.pseudo_element(), r.pseudo_element())
+		}
+	}
+}
+
+fn assert_compiled_pseudo_element_matches(actual PseudoElementSelector, expected PseudoElementSelector) {
+	assert actual.type_ == expected.type_ && actual.name == expected.name && actual.value_kind == expected.value_kind
+	assert actual.pt_name_selector == expected.pt_name_selector
+	assert actual.ident_list == expected.ident_list
+	assert_compiled_graph_matches(actual.compound_selector, expected.compound_selector)
+}
+
+fn compiled_test_folder(name string) string {
+	folder := os.join_path(os.temp_dir(), 'vox-compiled-css-${name}-${os.getpid()}')
+	os.rmdir_all(folder) or {}
+	os.mkdir_all(folder) or { panic(err) }
+	return folder
+}
+
+fn compiled_test_map(folder string, name string, bytes []u8, address u64) []u8 {
+	path := os.join_path(folder, name)
+	os.write_file_array(path, bytes) or { panic(err) }
+	return platform.map_file_at(path, address)
+}
+
+fn test_a_mapped_file_provides_equal_graphs_and_sources() {
+	$if windows { return }
+	folder := compiled_test_folder('graphs')
+	defer { os.rmdir_all(folder) or {} }
+	address := compiled_stylesheet_address('graphs')
+	entries := compiled_test_entries()
+	lists := compiled_test_sources()
+	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, lists, 7, address), address)
+	assert bytes.len > 0
+	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
+	assert header.is_valid(bytes, 7)
+	start, end := u64(bytes.data), u64(bytes.data) + u64(bytes.len)
+	for entry in entries {
+		selector := header.selector(entry.text, 0) or { panic('missing ${entry.text}') }
+		assert u64(voidptr(selector.data_)) >= start && u64(voidptr(selector.data_)) < end
+		assert_compiled_graph_matches(selector, entry.selector)
+		assert header.selector(entry.text, 1) == none
+		if entry.selector.data_.pseudo_element != unsafe { nil } {
+			compounds := selector.compound_selectors()
+			simples := compounds[compounds.len - 1].simple_selectors
+			mut payload := unsafe { &PseudoElementSelector(nil) }
+			for index in 0 .. simples.len {
+				simple := unsafe { &simples[index] }
+				if simple.type_ == .pseudo_element { payload = simple.pseudo_element_payload() }
+			}
+			assert voidptr(selector.data_.pseudo_element) == voidptr(payload)
+		}
+	}
+	assert header.selector('.absent', 0) == none
+	for list in lists {
+		known := header.declaration_sources(list) or { panic('missing sources') }
+		assert known.len == list.len
+		for index, source in list {
+			assert known[index].name() == source.name() && known[index].text() == source.text()
+			assert known[index].important == source.important
+			assert u64(voidptr(known[index].spelling)) >= start && u64(voidptr(known[index].spelling)) < end
+		}
+	}
+	assert header.declaration_sources([pack_deferred_property_source('color', 'blue', .no)]) == none
+	assert header.declaration_sources([pack_deferred_property_source('colo', 'rred', .no)]) == none
+	assert header.declaration_sources([]DeferredPropertySource{}) == none
+	// A list handed out cannot grow into the file.
+	mut grown := header.declaration_sources(lists[0]) or { panic('missing sources') }
+	grown << lists[1][0]
+	assert u64(grown.data) < start || u64(grown.data) >= end
+	assert header.is_valid(bytes, 7)
+	// A matching hash is not enough: the stored spelling must match too.
+	unsafe {
+		for index in 0 .. int(header.selector_count) {
+			stored := &header.selectors[index]
+			if stored.text == '.a' { stored.text.str[1] = `z` }
+		}
+		for index in 0 .. int(header.list_count) {
+			stored := &header.lists[index]
+			if stored.count == 1 { stored.sources[0].spelling[0] = `z` }
+		}
+	}
+	assert header.selector('.a', 0) == none
+	assert header.declaration_sources(lists[0]) == none
+	platform.unmap_file(bytes)
+}
+
+fn test_an_expanded_target_points_into_its_stored_payload() {
+	$if windows { return }
+	folder := compiled_test_folder('expanded')
+	defer { os.rmdir_all(folder) or {} }
+	address := compiled_stylesheet_address('expanded')
+	source := create_selector('expanded', [CompoundSelector{
+		simple_selectors: [SimpleSelector.create(SimpleSelectorInit{
+			type_:          .pseudo_element
+			name:           SelectorName.new('Inactive')
+			pseudo_element: PseudoElementSelector{ type_: .slotted, compound_selector: selector_from_text('.child') }
+		})]
+	}])
+	entries := [CompiledStylesheetEntry{ text: 'expanded', slot: 0, selector: source }]
+	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet(entries, [], 7, address), address)
+	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
+	assert header.is_valid(bytes, 7)
+	selector := header.selector('expanded', 0) or { panic('missing') }
+	assert_compiled_graph_matches(selector, source)
+	simples := selector.compound_selectors()[0].simple_selectors
+	simple := unsafe { &simples[0] }
+	assert simple.payload_kind_ == .expanded
+	assert voidptr(selector.data_.pseudo_element) == voidptr(simple.pseudo_element_payload())
+	assert voidptr(selector.data_.pseudo_element) == unsafe { voidptr(&simple.payload_.expanded.pseudo_element) }
+	platform.unmap_file(bytes)
+}
+
+// Two owners of equal graphs make equal files, and nothing in a file points
+// into this process's executable or heap.
+fn test_a_file_has_no_outside_pointers() {
+	mut images := [][]u8{}
+	for _ in 0 .. 2 {
+		mut arena := platform.new_retained_arena('compiled stylesheet input')
+		mut scope := arena.enter_nested()
+		mut entries := compiled_test_entries()
+		child := selector_from_text('.child')
+		entries << CompiledStylesheetEntry{ text: 'expanded', slot: 2, selector: create_selector('expanded', [CompoundSelector{
+			simple_selectors: [SimpleSelector.create(SimpleSelectorInit{
+				type_:          .pseudo_element
+				name:           SelectorName.new('Inactive')
+				attribute:      SelectorAttribute{ value: 'v' }
+				pseudo_class:   PseudoClassSelector{ type_: .is_, argument_selector_list: SelectorList{ selectors: [child, child] }, levels: [i64(2)] }
+				pseudo_element: PseudoElementSelector{ type_: .slotted, compound_selector: child, ident_list: ['one', 'two'] }
+			})]
+		}]) }
+		images << encode_compiled_stylesheet(entries, compiled_test_sources(), 7, 0x2000_0000_0000)
+		scope.finish()
+		images[images.len - 1] = images.last().clone()
+	}
+	assert images[0] == images[1]
+	code := u64(voidptr(selector_from_text))
+	for offset := 0; offset + 8 <= images[0].len; offset += 8 {
+		word := unsafe { *(&u64(&u8(images[0].data) + offset)) }
+		// Two small 32-bit fields can look like an address near 4 GB.
+		if word & 0xffff_ffff < 0x10000 { continue }
+		assert word < code - 0x800_0000 || word > code + 0x800_0000, 'pointer at ${offset}: ${word:x}'
+	}
+	// Only internal pointers depend on the address.
+	moved := encode_compiled_stylesheet(compiled_test_entries(), [], 7, 0x2100_0000_0000)
+	placed := encode_compiled_stylesheet(compiled_test_entries(), [], 7, 0x2000_0000_0000)
+	assert moved.len == placed.len
+	mut pointers := 0
+	for offset := int(sizeof(CompiledStylesheetHeader)); offset + 8 <= moved.len; offset += 8 {
+		a := unsafe { *(&u64(&u8(moved.data) + offset)) }
+		b := unsafe { *(&u64(&u8(placed.data) + offset)) }
+		if a == b { continue }
+		assert a - b == 0x100_0000_0000
+		assert b >= 0x2000_0000_0000 && b < 0x2000_0000_0000 + u64(placed.len)
+		pointers++
+	}
+	assert pointers > 100
+}
+
+fn test_damaged_foreign_and_misplaced_files_are_rejected() {
+	$if windows { return }
+	folder := compiled_test_folder('damaged')
+	defer { os.rmdir_all(folder) or {} }
+	address := compiled_stylesheet_address('damaged')
+	image := encode_compiled_stylesheet(compiled_test_entries(), compiled_test_sources(), 7, address)
+	good := compiled_test_map(folder, 'good', image, address)
+	header := unsafe { &CompiledStylesheetHeader(good.data) }
+	assert header.is_valid(good, 7)
+	assert !header.is_valid(good, 8)
+	assert !header.is_valid(unsafe { good[..good.len - 1] }, 7)
+	assert !header.is_valid(unsafe { good[..8] }, 7)
+	// The address is taken: the other mapping is not replaced.
+	assert platform.map_file_at(os.join_path(folder, 'good'), address).len == 0
+	assert header.is_valid(good, 7)
+	platform.unmap_file(good)
+	elsewhere := compiled_test_map(folder, 'good', image, address + u64(compiled_stylesheet_maximum_bytes))
+	assert elsewhere.len == image.len
+	assert !unsafe { &CompiledStylesheetHeader(elsewhere.data) }.is_valid(elsewhere, 7)
+	platform.unmap_file(elsewhere)
+	for position in [0, 8, 30, int(sizeof(CompiledStylesheetHeader)), image.len / 2, image.len - 1] {
+		mut damaged := image.clone()
+		damaged[position] ^= 1
+		bytes := compiled_test_map(folder, 'bad', damaged, address)
+		assert !unsafe { &CompiledStylesheetHeader(bytes.data) }.is_valid(bytes, 7), 'byte ${position}'
+		platform.unmap_file(bytes)
+	}
+	assert platform.map_file_at(os.join_path(folder, 'absent'), address).len == 0
+	assert compiled_test_map(folder, 'empty', []u8{}, address).len == 0
+}
+
+const compiled_test_sheet = '/*' + 'padding'.repeat(2500) + '*/' + '.a, .b > c { color: red; width: 1/**/px !important; }
+@media screen { .a:hover::before { content: "x"; --y: calc( 1px + 2px ); } }
+.outer { color: green; & .inner, &:hover { color: blue; } }
+.a { color: red; width: 1/**/px !important; }
+.never:unknown-pseudo { color: red }
+@layer base { :is(.x, :unknown-pseudo, .y) { margin: 0 } }'
+
+fn compiled_test_parse(text string) (&dom.Document, &CSSStyleSheet) {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut owner := document.enter_native_storage()
+	sheet := parse_css_stylesheet_in_workspace(ParsingParams{ document: document }, text, 'https://compiled.test/a.css', none, true)
+	owner.finish()
+	return document, sheet
+}
+
+fn compiled_test_close(documents []&dom.Document) {
+	for each in documents {
+		mut document := unsafe { &dom.Document(each) }
+		document.finalize()
+		document.release_native_storage()
+	}
+}
+
+fn compiled_test_rules(rules []&CSSRule, mut output []&CSSRule) {
+	for rule in rules {
+		output << rule
+		if children := rule.css_rules() { compiled_test_rules(children.rules, mut output) }
+	}
+}
+
+fn compiled_test_flat(sheet &CSSStyleSheet) []&CSSRule {
+	mut output := []&CSSRule{}
+	compiled_test_rules(sheet.css_rules().rules, mut output)
+	return output
+}
+
+fn compiled_test_reset(directory string) {
+	persistent := platform.enter_persistent()
+	compiled_stylesheets_.directory = directory.clone()
+	compiled_stylesheets_.abi = 11
+	compiled_stylesheets_.directory_bytes = -1
+	for _, header in compiled_stylesheets_.files {
+		if header != unsafe { nil } { platform.unmap_file(unsafe { (&u8(header)).vbytes(int(header.size)) }) }
+	}
+	compiled_stylesheets_.files.clear()
+	platform.leave_persistent(persistent)
+}
+
+fn compiled_test_files(directory string) []string {
+	return os.walk_ext(directory, compiled_stylesheet_extension)
+}
+
+fn test_a_second_parse_takes_selectors_and_declarations_from_the_file() {
+	$if windows { return }
+	$if !prealloc { return }
+	folder := compiled_test_folder('parse')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	compiled_test_reset('')
+	mut plain_document, plain := compiled_test_parse(compiled_test_sheet)
+	assert compiled_test_files(folder).len == 0
+	compiled_test_reset(folder)
+	mut first_document, first := compiled_test_parse(compiled_test_sheet)
+	files := compiled_test_files(folder)
+	assert files.len == 1
+	assert compiled_stylesheets_.files.len == 0
+	// Neither the syntax cache nor the first document's memo may help.
+	release_unused_stylesheet_rule_syntax()
+	mut second_document, second := compiled_test_parse(compiled_test_sheet)
+	mut third_document, third := compiled_test_parse(compiled_test_sheet)
+	defer {
+		compiled_test_close([plain_document, first_document, second_document, third_document])
+	}
+	assert compiled_stylesheets_.files.len == 1
+	header := compiled_stylesheets_.files.values()[0]
+	assert header != unsafe { nil }
+	start, end := u64(voidptr(header)), u64(voidptr(header)) + header.size
+	expected := compiled_test_flat(plain)
+	mut mapped_selectors, mut mapped_sources, mut style_rules := 0, 0, 0
+	for sheet in [first, second, third] {
+		actual := compiled_test_flat(sheet)
+		assert actual.len == expected.len
+		for index, rule in expected {
+			assert actual[index].type_ == rule.type_
+			assert actual[index].selectors.selectors.len == rule.selectors.selectors.len
+			for n, selector in rule.selectors.selectors {
+				other := actual[index].selectors.selectors[n]
+				assert other.serialize() == selector.serialize() && other.specificity() == selector.specificity()
+				address := u64(voidptr(other.data_))
+				if address >= start && address < end { mapped_selectors++ }
+			}
+			if rule.type_ == .style { style_rules++ }
+			declaration := actual[index].declaration() or { continue }
+			deferred := declaration.deferred_declarations_ or { continue }
+			if deferred.source_declarations.len > 0 {
+				address := u64(deferred.source_declarations.data)
+				if address >= start && address < end { mapped_sources++ }
+			}
+		}
+	}
+	// Two of the three sheets come from the file. Selectors of nested rules are
+	// rebuilt around their parent.
+	assert mapped_selectors >= 2 * 5
+	assert mapped_sources >= 2 * 6
+	for sheet in [first, second, third] {
+		actual := compiled_test_flat(sheet)
+		for index, rule in expected { assert actual[index].css_text() == rule.css_text() }
+	}
+	// Serializing, resolving and editing left the file's pages as they were.
+	mut edited := compiled_test_flat(second)[0].declaration() or { panic('no declaration') }
+	second_owner := second_document.enter_native_storage()
+	edited.set_property('color', 'blue', '') or { panic(err) }
+	mut owner := second_owner
+	owner.finish()
+	assert compiled_test_flat(third)[0].css_text() == compiled_test_flat(plain)[0].css_text()
+	assert header.is_valid(unsafe { (&u8(header)).vbytes(int(header.size)) }, 11)
+}
+
+fn test_repeated_selectors_keep_their_hint_and_the_file_unchanged() {
+	$if windows { return }
+	$if !prealloc { return }
+	folder := compiled_test_folder('repeat')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	compiled_test_reset(folder)
+	text := compiled_test_sheet + '.only-here { color: red }'
+	mut first_document, _ := compiled_test_parse(text)
+	release_unused_stylesheet_rule_syntax()
+	mut second_document, second := compiled_test_parse(text)
+	defer {
+		compiled_test_close([first_document, second_document])
+	}
+	mut found := 0
+	for rule in compiled_test_flat(second) {
+		for selector in rule.selectors.selectors {
+			if selector.text() == '.a' {
+				assert selector.data_.repeated_rule_parse
+				found++
+			}
+			if selector.text() == '.only-here' {
+				assert !selector.data_.repeated_rule_parse
+				found++
+			}
+		}
+	}
+	assert found >= 3
+	header := compiled_stylesheets_.files.values()[0]
+	assert header.is_valid(unsafe { (&u8(header)).vbytes(int(header.size)) }, 11)
+}
+
+fn test_damaged_files_are_replaced_and_unusable_addresses_fall_back() {
+	$if windows { return }
+	$if !prealloc { return }
+	folder := compiled_test_folder('replace')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	compiled_test_reset(folder)
+	mut documents := []&dom.Document{}
+	document, plain := compiled_test_parse(compiled_test_sheet)
+	documents << document
+	file := compiled_test_files(folder)[0]
+	mut bytes := os.read_bytes(file) or { panic(err) }
+	original := bytes.clone()
+	bytes[bytes.len / 2] ^= 1
+	os.write_file_array(file, bytes) or { panic(err) }
+	release_unused_stylesheet_rule_syntax()
+	second, parsed := compiled_test_parse(compiled_test_sheet)
+	documents << second
+	assert parsed.css_rules().rules[0].css_text() == plain.css_rules().rules[0].css_text()
+	assert os.read_bytes(file) or { panic(err) } == original
+	assert compiled_stylesheets_.files.len == 0
+	// Another mapping occupies the file's address.
+	address := unsafe { (&CompiledStylesheetHeader(original.data)).address }
+	other := os.join_path(folder, 'other')
+	os.write_file(other, 'occupied') or { panic(err) }
+	taken := platform.map_file_at(other, address)
+	assert taken.len > 0
+	release_unused_stylesheet_rule_syntax()
+	third, fallback := compiled_test_parse(compiled_test_sheet)
+	documents << third
+	assert fallback.css_rules().rules[0].css_text() == plain.css_rules().rules[0].css_text()
+	assert os.read_bytes(file) or { panic(err) } == original
+	platform.unmap_file(taken)
+	compiled_test_close(documents)
+}
+
+fn test_only_large_author_stylesheets_of_a_document_are_cached() {
+	$if !prealloc { return }
+	folder := compiled_test_folder('eligible')
+	defer {
+		compiled_test_reset('')
+		os.rmdir_all(folder) or {}
+	}
+	compiled_test_reset(folder)
+	document := dom.Document.create(dom.url_about_blank())
+	large := compiled_test_sheet
+	assert compiled_stylesheets_.open(ParsingParams{ document: document }, large) != unsafe { nil }
+	assert compiled_stylesheets_.open(ParsingParams{ document: document }, '.a { color: red }') == unsafe { nil }
+	assert compiled_stylesheets_.open(ParsingParams{ document: document, is_ua_style_sheet: .yes }, large) == unsafe { nil }
+	assert compiled_stylesheets_.open(ParsingParams{}, large) == unsafe { nil }
+	mut namespaces := map[string]bool{}
+	namespaces['svg'] = true
+	assert compiled_stylesheets_.open(ParsingParams{ document: document, declared_namespaces: namespaces }, large) == unsafe { nil }
+	compiled_test_reset('')
+	assert compiled_stylesheets_.open(ParsingParams{ document: document }, large) == unsafe { nil }
+	assert compiled_stylesheet_key(large, 1, 'a') != compiled_stylesheet_key(large, 2, 'a')
+	assert compiled_stylesheet_key(large, 1, 'a') != compiled_stylesheet_key(large, 1, 'b')
+	assert compiled_stylesheet_key(large, 1, 'a') != compiled_stylesheet_key(large + ' ', 1, 'a')
+	assert platform.is_cache_file_name(compiled_stylesheet_key(large, 1, 'a') + '.vcss', compiled_stylesheet_digits)
+}
+
+fn test_the_directory_is_bounded() {
+	folder := compiled_test_folder('prune')
+	defer { os.rmdir_all(folder) or {} }
+	for index in 0 .. 4 {
+		name := index.str().repeat(32)
+		os.mkdir_all(os.join_path(folder, name[..2])) or { panic(err) }
+		path := os.join_path(folder, name[..2], name + '.vcss')
+		os.write_file(path, 'x'.repeat(1000)) or { panic(err) }
+		os.utime(path, 1000 + index, 1000 + index) or { panic(err) }
+	}
+	os.write_file(os.join_path(folder, '00', 'notes.vcss'), 'kept') or { panic(err) }
+	assert platform.prune_cache_files(folder, '.vcss', 32, 10000) == 4000
+	assert platform.prune_cache_files(folder, '.vcss', 32, 3000) == 2000
+	assert !os.exists(os.join_path(folder, '00', '0'.repeat(32) + '.vcss'))
+	assert os.exists(os.join_path(folder, '33', '3'.repeat(32) + '.vcss'))
+	assert os.exists(os.join_path(folder, '00', 'notes.vcss'))
+}

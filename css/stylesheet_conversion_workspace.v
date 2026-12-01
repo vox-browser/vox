@@ -23,12 +23,14 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	if stylesheet_parse_diagnostics {
 		eprintln('VOX_CSS_PARSE location=${location or { '-' }} bytes=${text.len} deferred=${deferred} cached=${cache_rules && stylesheet_rule_cache_.contains(text)} rule_context=${params.rule_context.len}')
 	}
+	mut compiled := compiled_stylesheets_.open(params, text)
+	defer { if compiled != unsafe { nil } { compiled_stylesheets_.finish(compiled) } }
 	if cache_rules {
 		if mut entry := stylesheet_rule_cache_.lookup(text) {
 			defer { entry.release() }
-			shared := if deferred { entry.shared_deferred_sources(params.document) } else { unsafe { nil } }
+			shared := if deferred && compiled == unsafe { nil } { entry.shared_deferred_sources(params.document) } else { unsafe { nil } }
 			return convert_transient_stylesheet_rules(params, entry.rules, location, media_list,
-				deferred: deferred, syntax_id: entry.id, shared_deferred_sources: shared)
+				deferred: deferred, syntax_id: entry.id, shared_deferred_sources: shared, compiled: compiled)
 		}
 	}
 	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no {
@@ -40,7 +42,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 			}
 			id := if cache_rules { stylesheet_rule_cache_.store(text, staged.rules) } else { u64(0) }
 			return convert_transient_stylesheet_rules(params, staged.rules, location, media_list,
-				deferred: deferred, syntax_id: id, prepared_selectors: staged.selectors)
+				deferred: deferred, syntax_id: id, prepared_selectors: staged.selectors, compiled: compiled)
 		}
 	}
 	$if prealloc {
@@ -62,7 +64,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 		defer { scratch.finish() }
 		syntax_id := if cache_rules { stylesheet_rule_cache_.store(text, raw.rules) } else { u64(0) }
 		return convert_transient_stylesheet_rules(params, raw.rules, location, media_list,
-			deferred: deferred, syntax_id: syntax_id)
+			deferred: deferred, syntax_id: syntax_id, compiled: compiled)
 	}
 	mut parser := RuleSelectorParser.create_for_stylesheet(params, text)
 	parser.defer_style_declarations = deferred
@@ -85,6 +87,7 @@ struct TransientStylesheetOptions {
 	syntax_id u64
 	prepared_selectors &PreparedStyleRuleSelectors = unsafe { nil }
 	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
+	compiled &CompiledStylesheet = unsafe { nil }
 }
 
 // Raw syntax can belong to a scratch arena, a retained cache or a worker.
@@ -103,6 +106,7 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		component_input_transient: true
 		prepared_rule_selectors: options.prepared_selectors
 		shared_deferred_sources: options.shared_deferred_sources
+		compiled_stylesheet: options.compiled
 	}
 	parser.share_empty_deferred_style_params()
 	rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw_rules))

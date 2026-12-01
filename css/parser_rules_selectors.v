@@ -85,6 +85,7 @@ mut:
 	shared_deferred_style_params &ParsingParams = unsafe { nil }
 	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
 	reused_deferred_source_lists int
+	compiled_stylesheet &CompiledStylesheet = unsafe { nil }
 }
 
 pub fn RuleSelectorParser.create(params ParsingParams, input string, encoding string) RuleSelectorParser {

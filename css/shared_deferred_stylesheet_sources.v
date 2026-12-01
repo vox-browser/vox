@@ -65,6 +65,8 @@ fn (mut entry StylesheetRuleEntry) shared_deferred_sources(document &dom.Documen
 }
 
 fn (mut parser RuleSelectorParser) source_declarations_for_style_rule(declarations []Declaration) []DeferredPropertySource {
+	mut compiled := parser.compiled_stylesheet
+	if compiled != unsafe { nil } { return compiled.declaration_sources(declarations) }
 	mut shared := parser.shared_deferred_sources
 	if shared == unsafe { nil } { return deferred_property_sources(declarations) }
 	key := declarations.data
