@@ -282,14 +282,18 @@ pub fn (mut c CascadedProperties) visit_edges() {
 }
 
 pub fn (mut c CascadedProperties) revert_property(property_id PropertyID, important Important, cascade_origin CascadeOrigin) {
-	c.revert_entries(property_id, important, cascade_origin, none, false)
+	c.revert_entries(property_id, important, cascade_origin, none, none, false)
 }
 
 pub fn (mut c CascadedProperties) revert_layer_property(property_id PropertyID, important Important, layer_name ?string) {
-	c.revert_entries(property_id, important, .author, layer_name, true)
+	c.revert_layer_property_in_context(property_id, important, .author, layer_name, none)
 }
 
-fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, layer_only bool) {
+pub fn (mut c CascadedProperties) revert_layer_property_in_context(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, source_shadow_root ?&dom.ShadowRoot) {
+	c.revert_entries(property_id, important, origin, layer_name, source_shadow_root, true)
+}
+
+fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important Important, origin CascadeOrigin, layer_name ?string, source_shadow_root ?&dom.ShadowRoot, layer_only bool) {
 	if !c.entry_heads_.contains(property_id) { return }
 	mut index := c.entry_heads_.get(property_id)
 	mut first_kept := -1
@@ -301,9 +305,15 @@ fn (mut c CascadedProperties) revert_entries(property_id PropertyID, important I
 		// Author revert also rolls back presentational hints, as before.
 		origin_matches := origin == entry.origin
 			|| (origin == .author && entry.origin == .author_presentational_hint)
+		same_shadow_context := if existing := entry.source_shadow_root {
+			if incoming := source_shadow_root { voidptr(existing) == voidptr(incoming) } else { false }
+		} else { source_shadow_root == none }
 		remove := entry.property.property_id == property_id
 			&& entry.property.important == important
-			&& if layer_only { option_string_equal(entry.layer_name, layer_name) } else { origin_matches }
+			&& if layer_only {
+				entry.origin == origin && same_shadow_context
+					&& option_string_equal(entry.layer_name, layer_name)
+			} else { origin_matches }
 		if remove {
 			// Clear retained values, sources and layer names before recycling the
 			// slot. Repeated revert/re-add cycles reuse the same bounded storage.
