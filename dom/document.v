@@ -9524,6 +9524,9 @@ pub fn (mut d Document) update_the_visibility_state(state VisibilityState) {
 
 	// 7. Fire an event named visibilitychange at document, with its bubbles attribute initialized to true.
 	d.dispatch_event_simple(event_visibilitychange_, true)
+	// Hidden documents can leave animation callbacks and layout work pending.
+	// Resume the rendering loop once the final observer-visible state is visible.
+	if d.visibility_state == .visible { d.request_frame() }
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#set-the-initial-visibility-state
