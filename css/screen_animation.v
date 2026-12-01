@@ -2222,9 +2222,7 @@ fn dispatch_events_for_css_transition(mut document dom.Document, mut transition 
 }
 
 fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation, name string, elapsed_time_ms f64) {
-	effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	owner := animation.owning_element() or { target }
+	owner := animation.owning_element() or { return }
 	document.append_pending_animation_event(dom.PendingAnimationEvent{
 		event_factory: materialize_pending_css_animation_event
 		event_type: name
@@ -2233,7 +2231,7 @@ fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation
 		event_pseudo_element: css_animation_pseudo_element_string(owner)
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &animation.Animation
-		target: unsafe { &dom.EventTarget(target.element().as_node()) }
+		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
 		scheduled_event_time: css_animation_event_scheduled_time()
 	})
 }
@@ -2278,8 +2276,7 @@ fn materialize_pending_css_transition_event(pending &dom.PendingAnimationEvent) 
 // Document::dispatch_events_for_animation_if_necessary() for CSSAnimation.
 fn dispatch_events_for_css_animation(mut document dom.Document, mut animation CSSAnimation) {
 	mut effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	_ = target
+	if animation.owning_element() == none { return }
 	previous_phase := effect.previous_phase
 	current_phase := effect.current_phase
 	current_iteration := effect.current_iteration
