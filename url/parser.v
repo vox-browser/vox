@@ -539,6 +539,12 @@ fn basic_parse_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?UR
 						state = .fragment
 					}
 				} else {
+					prefix_end := parser_ascii_copyable_prefix_end(code_points, index, false)
+					if prefix_end > index {
+						buffer += code_points[index..prefix_end].string()
+						index = prefix_end
+						continue
+					}
 					buffer = parser_append_percent_encoded(buffer, code_point, .path)
 				}
 			}
@@ -581,6 +587,12 @@ fn basic_parse_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?UR
 						state = .fragment
 					}
 				} else {
+					prefix_end := parser_ascii_copyable_prefix_end(code_points, index, true)
+					if prefix_end > index {
+						buffer += code_points[index..prefix_end].string()
+						index = prefix_end
+						continue
+					}
 					buffer = parser_append_code_point(buffer, code_point)
 				}
 			}
@@ -806,6 +818,12 @@ pub fn (record &URL) with_path(input string) URL {
 			}
 			buffer = ''
 		} else {
+			prefix_end := parser_ascii_copyable_prefix_end(code_points, index, false)
+			if prefix_end > index {
+				buffer += code_points[index..prefix_end].string()
+				index = prefix_end
+				continue
+			}
 			buffer = parser_append_percent_encoded(buffer, code_point, .path)
 		}
 		index++
