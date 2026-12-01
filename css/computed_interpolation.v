@@ -1639,6 +1639,11 @@ fn font_size_value_depends_on_inherited_font_size(value StyleValue) bool {
 		|| value.to_keyword() in [.larger, .smaller, .math]
 }
 
+fn line_height_value_depends_on_computed_font_size(value StyleValue) bool {
+	return value is PercentageStyleValue
+		|| (value is CalculatedStyleValue && value.contains_percentage())
+}
+
 
 // --- ComputedProperties ---
 pub enum ComputedPropertyInheritance as u8 {
@@ -12400,14 +12405,13 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 
 			style_value := value or { continue }
 			mut depends_on_inherited_info := false
-			if property_id == .font_weight || property_id == .font_size {
-				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
-				depends_on_inherited_info = (property_id == .font_weight
-					&& keyword in [.bolder, .lighter])
-					|| (property_id == .font_size && keyword in [.larger, .smaller])
-			}
-			if length := computed_interpolation_length_from_dom_style_value(style_value) {
-				depends_on_inherited_info = depends_on_inherited_info || length.is_font_relative()
+			if typed := style_value_logic_from_dom(property_id, style_value) {
+				// Keep compound relative values before computation erases their
+				// font/container dependencies, so inherited refresh can resolve them again.
+				depends_on_inherited_info = !typed.is_computationally_independent()
+					|| (property_id == .font_weight && typed.to_keyword() in [.bolder, .lighter])
+					|| (property_id == .font_size && font_size_value_depends_on_inherited_font_size(typed))
+					|| (property_id == .line_height && line_height_value_depends_on_computed_font_size(typed))
 			}
 			if depends_on_inherited_info {
 				properties.add_inheritance_dependent_specified_value(property_id, style_value)
