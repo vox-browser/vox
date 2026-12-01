@@ -3794,6 +3794,9 @@ fn compute_client_rects_assuming_layout_clean(e &Element) []CSSPixelRect_ {
 pub fn (e &Element) get_client_rects() []CSSPixelRect_ {
 	mut document := unsafe { &Document(e.document()) }
 	document.update_layout(.element_get_client_rects)
+	// A detached or boxless element has no client rectangles. Do not refresh
+	// retained paint state after layout has already discarded its box.
+	if e.as_node().layout_node() == none { return []CSSPixelRect_{} }
 	document.update_paint_and_hit_testing_properties_if_needed()
 	return compute_client_rects_assuming_layout_clean(e)
 }
