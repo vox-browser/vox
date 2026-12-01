@@ -20,6 +20,12 @@ fn native_svg_filter_parameters_in_user_space(node painting.GfxFilterNode, matri
 			parameters[0] = f32(matrix[0] * dx + matrix[2] * dy)
 			parameters[1] = f32(matrix[1] * dx + matrix[3] * dy)
 		}
+		'turbulence' {
+			scale_x := math.hypot(matrix[0], matrix[1])
+			scale_y := math.hypot(matrix[2], matrix[3])
+			parameters[0] = if scale_x > 0 { f32(f64(parameters[0]) / scale_x) } else { f32(0) }
+			parameters[1] = if scale_y > 0 { f32(f64(parameters[1]) / scale_y) } else { f32(0) }
+		}
 		'displacement-map' {
 			determinant := matrix[0] * matrix[3] - matrix[1] * matrix[2]
 			parameters[0] = f32(f64(parameters[0]) * math.sqrt(math.abs(determinant)))

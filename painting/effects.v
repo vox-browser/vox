@@ -568,6 +568,19 @@ fn svg_filter_node_from_user_space(node GfxFilterNode, transform Affine) GfxFilt
 			parameters['dx'] = transform.a * dx + transform.c * dy
 			parameters['dy'] = transform.b * dx + transform.d * dy
 		}
+		'turbulence' {
+			scale_x := math.hypot(transform.a, transform.b)
+			scale_y := math.hypot(transform.c, transform.d)
+			// Frequencies are inverse lengths; stitch dimensions are lengths.
+			parameters['base_frequency_x'] = if scale_x > 0 {
+				(node.parameters['base_frequency_x'] or { 0.0 }) / scale_x
+			} else { 0.0 }
+			parameters['base_frequency_y'] = if scale_y > 0 {
+				(node.parameters['base_frequency_y'] or { 0.0 }) / scale_y
+			} else { 0.0 }
+			parameters['tile_width'] = math.round((node.parameters['tile_width'] or { 0.0 }) * scale_x)
+			parameters['tile_height'] = math.round((node.parameters['tile_height'] or { 0.0 }) * scale_y)
+		}
 		'displacement-map' {
 			parameters['scale'] = (node.parameters['scale'] or { 0.0 }) * math.sqrt(math.abs(transform.a * transform.d - transform.b * transform.c))
 		}
