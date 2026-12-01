@@ -87,6 +87,8 @@ mut:
 	selection_prototype &libjs.Object = unsafe { nil }
 	selections map[voidptr]&dom.Selection
 	selection_wrappers map[voidptr]&libjs.Object
+	range_prototype &libjs.Object = unsafe { nil }
+	ranges map[voidptr]&dom.Range
 	tree_walker_prototype &libjs.Object = unsafe { nil }
 	tree_walkers map[voidptr]&TreeWalkerBinding
 	dom_rect_prototype &libjs.Object = unsafe { nil }
@@ -263,6 +265,7 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_node_utilities()
 	host.install_document_state()
 	host.install_selections()!
+	host.install_ranges()
 	host.install_element_selectors()
 	host.install_html_element_interfaces()!
 	host.install_datasets()!
@@ -473,6 +476,7 @@ pub fn (mut host Host) close() {
 	host.pop_state_values.clear()
 	host.selections.clear()
 	host.selection_wrappers.clear()
+	host.close_ranges()
 	host.tree_walkers.clear()
 	host.dom_rects.clear()
 	host.computed_styles.clear()
