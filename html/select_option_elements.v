@@ -600,8 +600,7 @@ pub fn html_select_element_reset(select_element &dom.HTMLSelectElement) {
 // https://html.spec.whatwg.org/multipage/form-elements.html#placeholder-label-option
 pub fn html_select_element_placeholder_label_option(select_element &dom.HTMLSelectElement) ?&dom.HTMLOptionElement {
 	element := select_dom_element(select_element)
-	if !element.has_attribute('required') || element.has_attribute('multiple')
-		|| html_select_element_display_size(select_element) != 1 {
+	if !element.has_attribute('required') || html_select_element_display_size(select_element) != 1 {
 		return none
 	}
 	options := html_select_element_list_of_options(select_element)
