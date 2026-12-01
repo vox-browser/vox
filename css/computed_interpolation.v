@@ -13815,13 +13815,15 @@ pub fn StyleComputer.compute_math_depth(absolutized_value &dom.StyleValue, inher
 	// - If the specified value of math-depth is auto-add and the inherited value of math-style is compact
 	//   then the computed value of math-depth of the element is its inherited value plus one.
 	if parsed_value.to_keyword() == .auto_add && inherited_math_style == .compact {
-		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(inherited_math_depth + 1))))
+		depth := clamp_i64_to_i32(i64(inherited_math_depth) + 1)
+		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(depth))))
 	}
 
 	// - If the specified value of math-depth is of the form add(<integer>) then the computed value of
 	//   math-depth of the element is its inherited value plus the specified integer.
 	if parsed_value is FunctionStyleValue {
-		depth := inherited_math_depth + int(int_from_style_value(parsed_value.value()))
+		amount := clamp_i64_to_i32(int_from_style_value(parsed_value.value()))
+		depth := clamp_i64_to_i32(i64(inherited_math_depth) + i64(amount))
 		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(depth))))
 	}
 
