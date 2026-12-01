@@ -1107,10 +1107,12 @@ fn calculate_stretch_fit_width(box &Box, available_width AvailableSize) CSSPixel
 
 fn calculate_fit_content_width(mut state LayoutState, box &Box, available_width AvailableSize) CSSPixels {
 	if available_width.is_definite() {
-		minimum := calculate_min_content_width(mut state, box)
-		maximum := calculate_max_content_width(mut state, box)
 		stretch := calculate_stretch_fit_width(box, available_width)
-		return css_pixels_max(minimum, css_pixels_min(maximum, stretch))
+		maximum := calculate_max_content_width(mut state, box)
+		if maximum.compare(stretch) <= 0 {
+			return maximum
+		}
+		return css_pixels_max(calculate_min_content_width(mut state, box), stretch)
 	}
 	if available_width.is_min_content() {
 		return calculate_min_content_width(mut state, box)
