@@ -2084,6 +2084,14 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 			}
 			if needs_inherited_style_update && !font_inputs_refreshed {
 				note_style_pass(8)
+				// Paused and filled keyframes can depend on root/parent metrics
+				// even when this element's inherited values remain unchanged.
+				// Only this document-style walk schedules another sample; the
+				// animation-driven inherited walk must not schedule itself.
+				if style_computer.element_has_relevant_animations(element) {
+					mut document := unsafe { &dom.Document(element.document()) }
+					document.set_needs_animated_style_update()
+				}
 				mut abstract_element := dom.AbstractElement.new(element, none)
 				node_invalidation = style_computer.recompute_inherited_style_with_invalidation(mut abstract_element)
 			}

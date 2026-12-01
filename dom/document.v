@@ -2578,6 +2578,8 @@ pub type DocumentAnimationEffectTargetsCallback = fn (voidptr) []AbstractElement
 
 pub type DocumentAnimationEffectsForStyleCallback = fn (voidptr, AbstractElement) []voidptr
 
+pub type DocumentHasRelevantAnimationsCallback = fn (voidptr, AbstractElement) bool
+
 pub struct DocumentAnimationsHook {
 pub:
 	target                     voidptr = unsafe { nil }
@@ -2587,6 +2589,7 @@ pub:
 	compare_animations         DocumentCompareAnimationsCallback = unsafe { nil }
 	effect_targets             DocumentAnimationEffectTargetsCallback = unsafe { nil }
 	effects_for_style          DocumentAnimationEffectsForStyleCallback = unsafe { nil }
+	has_relevant_animations    DocumentHasRelevantAnimationsCallback = unsafe { nil }
 }
 
 pub struct PaintConfig {
@@ -7767,6 +7770,7 @@ pub fn (mut d Document) update_style() {
 	}
 	d.needs_full_style_update = false
 	d.notify_layout_after_style_update()
+	d.update_animated_style_if_needed()
 }
 
 pub fn (mut d Document) update_animated_style_if_needed() {
