@@ -1365,7 +1365,11 @@ fn (mut context SVGFormattingContext) layout_container_element(container &Node) 
 			width: child_state.content_width().to_double()
 			height: child_state.content_height().to_double()
 		}
-		if child_element := svg_element_for_layout_node(child) {
+		if child_state.has_computed_svg_transforms() {
+			// Keep the viewport-resolved <use> x/y values from child layout.
+			// Re-parsing attributes here would lose percentage coordinates.
+			child_rect = child_state.svg_local_transform().map_rect(child_rect)
+		} else if child_element := svg_element_for_layout_node(child) {
 			child_rect = svg_element_attribute_transform(child_element).map_rect(child_rect)
 		}
 		bounds = if current := bounds { union_svg_rect(current, child_rect) } else { child_rect }
