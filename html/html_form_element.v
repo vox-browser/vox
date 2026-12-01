@@ -542,7 +542,16 @@ struct FormSupportedName {
 
 fn form_supported_name_less_than(left FormSupportedName, right FormSupportedName) bool {
 	if voidptr(left.element) != voidptr(right.element) {
-		return left.element.as_node().is_preceding(right.element.as_node())
+		// TreeNode::is_before() only needs preorder identity, without the
+		// ancestor arrays and attribute handling of compare_document_position().
+		for node := left.element.as_node().next_in_pre_order(none); node != none; {
+			current := node or { return false }
+			if voidptr(current) == voidptr(right.element.as_node()) {
+				return true
+			}
+			node = current.next_in_pre_order(none)
+		}
+		return false
 	}
 	if left.source != right.source {
 		return int(left.source) < int(right.source)
