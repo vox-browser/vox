@@ -695,7 +695,8 @@ fn harfbuzz_font_is_emoji(font &Font) ?bool {
 		|| (harfbuzz_face_has_table(face, 0x43424454) && harfbuzz_face_has_table(face, 0x43424c43))
 	mut is_emoji := false
 	if font.family.contains('emoji') || has_colr || has_svg || has_bitmap {
-		hb_font := scaled_harfbuzz_font(face, font.point_size, font.shaping_resolution(), font.variations())?
+		hb_font := scaled_harfbuzz_font_with_policy(face, font.point_size, font.shaping_resolution(),
+			font.variations(), false)?
 		mut uppercase_a := u32(0)
 		mut lowercase_a := u32(0)
 		looks_like_text := C.hb_font_get_nominal_glyph(hb_font, u32(`A`), &uppercase_a) != 0
