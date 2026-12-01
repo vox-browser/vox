@@ -802,9 +802,51 @@ fn color_between_stops(position f64, current ColorStop, previous ColorStop) Colo
 	return interpolate_color(previous.color, current.color, percentage)
 }
 
+// A zero-length repeating gradient is the average of equally-spaced stops
+// over an arbitrary nonzero interval. Average premultiplied channels so fully
+// transparent colors do not tint the result.
+fn average_degenerate_repeating_gradient_color(stops []ColorStop) Color {
+	if stops.len == 0 {
+		return transparent
+	}
+	if stops.len == 1 {
+		return stops[0].color
+	}
+	mut red := 0.0
+	mut green := 0.0
+	mut blue := 0.0
+	mut alpha := 0.0
+	endpoint_weight := 0.5 / f64(stops.len - 1)
+	for index, stop in stops {
+		weight := if index == 0 || index == stops.len - 1 {
+			endpoint_weight
+		} else {
+			2.0 * endpoint_weight
+		}
+		color_alpha := f64(stop.color.a) / 255.0
+		alpha += color_alpha * weight
+		red += f64(stop.color.r) / 255.0 * color_alpha * weight
+		green += f64(stop.color.g) / 255.0 * color_alpha * weight
+		blue += f64(stop.color.b) / 255.0 * color_alpha * weight
+	}
+	if alpha == 0 {
+		return transparent
+	}
+	return Color{
+		r: u8(math.max(0.0, math.min(255.0, math.round(red / alpha * 255.0))))
+		g: u8(math.max(0.0, math.min(255.0, math.round(green / alpha * 255.0))))
+		b: u8(math.max(0.0, math.min(255.0, math.round(blue / alpha * 255.0))))
+		a: u8(math.max(0.0, math.min(255.0, math.round(alpha * 255.0))))
+	}
+}
+
 pub fn expand_repeat_length(stops []ColorStop, repeat_length f64) []ColorStop {
-	if stops.len == 0 || repeat_length <= 0 {
+	if stops.len == 0 {
 		return stops.clone()
+	}
+	if repeat_length <= 0 || math.is_nan(repeat_length) || math.is_inf(repeat_length, 0) {
+		average := average_degenerate_repeating_gradient_color(stops)
+		return [ColorStop{color: average, position: 0}, ColorStop{color: average, position: 1}]
 	}
 	first_position := stops[0].position
 	negative_count := int(math.ceil(first_position / repeat_length))
