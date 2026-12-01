@@ -458,8 +458,12 @@ pub fn (mut index IndexData) store_a_record(record IndexRecord) ! {
 			log.note_index_record_stored(index, record)
 		}
 	}
-	index.records << record
-	sort_index_records(mut index.records)
+	if index.records.len == 0 || compare_index_records(index.records.last(), record) <= 0 {
+		index.records << record
+		return
+	}
+	position := first_index_record_at_or_after(index.records, record)
+	index.records.insert(position, record)
 }
 
 pub fn (mut index IndexData) remove_record(record IndexRecord) {
