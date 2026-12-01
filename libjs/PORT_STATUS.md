@@ -109,6 +109,52 @@ Nine selected upstream Test262 cases passed for yielded promises and delegation.
 Async iteration statements and dynamic async generator constructors remain
 separate work.
 
+## ChatGPT guest text conversation — 2026-12-01
+
+Vox loaded the signed-out homepage, accepted a prompt through native keyboard
+input, and displayed the live reply in the conversation. Explicit LibJS ran
+the page with its JavaScriptCore context uninitialized. The stylesheet gate
+opened once `HTMLLinkElement.rel` and `.sheet` exposed the real linked sheet.
+Transform and writable streams, HTML fragment setters, and DOM ranges support
+the streamed document updates. Cached function call plans own the parameter
+names that they use after syntax release.
+
+The verified macOS production executable was
+`d2899d665ecb9fada919e209f930cc98be0ac84e0d86354bdb8874da79db4779`
+from managed receipt `20261201-174613-86ca962c` using C `-prod -parallel-cc`.
+The receipt used head `4ffbcf00d` with the linked stylesheet changes present
+in the sealed inputs before commit `11a9c8482`. The live tests used fresh
+processes, private profiles and HTTP caches, and the configured SOCKS route.
+Both captures contained the submitted prompt and the visible reply `hello`.
+The warm native-cache run recorded 383 hits and 87,140 native entries with
+the compiler disabled. Browser and guard exited zero. The fresh default-cache
+run compiled 256 bodies and recorded 8,186 native entries. The browser exited
+zero and the guard returned 125 for compiler descendants still running during
+teardown. The archive replay with native caching disabled focused the composer
+and reached the author bootstrap marker. Its browser and guard exited zero.
+
+Focused production replays passed for linked CSS load and disabling, DOM
+range mutations, HTML fragment setters, language and hidden-attribute
+reflection, UTF-8 stream transforms, and abort reasons. The LibJS headless
+smoke passed. The standalone binding and HTML algorithm checks exceeded the
+10 GiB V limit or 12 GiB process-tree guard. The production replays exercised
+the new JavaScript bindings directly. Authenticated conversations and other
+ChatGPT surfaces remain unverified.
+
+V `675daad` and the matching managed preallocation compiler ran the following
+focused checks with `-memory-limit 10G` and `-enable-globals`. The first three
+commands passed in both default GC and `-gc none`. The syntax-release suite
+also passed all 12 cases with `-prealloc -gc none`. The AST corpus matched
+99 of 100 cases and reported a class-function metadata difference.
+
+```sh
+v -enable-globals -memory-limit 10G test libjs/syntax_release_test.v
+v -cc clang -enable-globals -memory-limit 10G -stats streams/pipe_tee_transfer_test.v
+v -cc clang -enable-globals -memory-limit 10G -stats dom/range_mutation_order_test.v
+v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all
+Build/v/Vox.app/Contents/MacOS/Vox --headless-smoke --js-engine=libjs
+```
+
 ## Historical translation and runtime checkpoints
 
 Audited: 2026-10-02.
