@@ -194,6 +194,11 @@ fn dom_selector_query_matches_checked(target voidptr, selector_text string, elem
 	plan := state.query_plan(selector_text) or {
 		return error('SyntaxError: Failed to parse selector')
 	}
+	// Match the shared DOM selector cache's namespace rejection without
+	// allocating an opaque DOM selector list on this cached fast path.
+	if plan.named_namespace {
+		return error('SyntaxError: Failed to parse selector')
+	}
 	return element_matches_query_plan(element, plan, scoping_root)
 }
 

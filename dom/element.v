@@ -2441,8 +2441,9 @@ pub fn (e &Element) matches(selectors string) !bool {
 			}
 		}
 	}
-	// 1. Let s be the result of parse a selector from selectors.
-	maybe_selectors := parse_selector(e.document(), selectors)
+	// 1. Parse using the document's cache, including named-namespace rejection.
+	mut document := unsafe { &Document(e.document()) }
+	maybe_selectors := document.selector_query_for(selectors)
 
 	// 2. If s is failure, then throw a "SyntaxError" DOMException.
 	selector_list := maybe_selectors or { return error('SyntaxError: Failed to parse selector') }
@@ -2459,8 +2460,9 @@ pub fn (e &Element) matches(selectors string) !bool {
 
 // https://dom.spec.whatwg.org/#dom-element-closest
 pub fn (e &Element) closest(selectors string) ?&Element {
-	// 1. Let s be the result of parse a selector from selectors.
-	maybe_selectors := parse_selector(e.document(), selectors)
+	// 1. Parse using the same retained cache as querySelector and matches.
+	mut document := unsafe { &Document(e.document()) }
+	maybe_selectors := document.selector_query_for(selectors)
 
 	// 2. If s is failure, then throw a "SyntaxError" DOMException.
 	selector_list := maybe_selectors or { return none }
