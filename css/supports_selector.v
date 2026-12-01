@@ -19,7 +19,7 @@ fn supports_selector_components(context ParsingParams, values []ComponentValue, 
    if nested_has && in_has { return false }
    if logical {
     text := supports_component_values_to_string(value.function().value)
-    mut parser := RuleSelectorParser.create(context,text,'utf-8')
+    mut parser := RuleSelectorParser.create_decoded(context,text)
     parsed := if nested_has { parser.parse_as_relative_selector(.standard) } else { parser.parse_as_selector(.standard) }
     if parsed == none { return false }
    }
@@ -34,7 +34,7 @@ fn supports_selector_components(context ParsingParams, values []ComponentValue, 
 
 fn supports_single_selector(context ParsingParams, values []ComponentValue) bool {
  text := supports_component_values_to_string(values)
- mut parser := RuleSelectorParser.create(context,text,'utf-8')
+ mut parser := RuleSelectorParser.create_decoded(context,text)
  selectors := parser.parse_as_selector(.standard) or { return false }
  return selectors.selectors.len == 1
   && !supports_selector_contains_unknown_webkit_pseudo_element(text)

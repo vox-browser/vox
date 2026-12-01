@@ -473,7 +473,7 @@ fn (stream ComponentValueStream) has_one_token() bool {
 }
 
 fn parse_component_values_for_value_logic(text string) []ComponentValue {
-	tokens := tokenize_css(text, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(text)
 	mut state := ValueLogicTokenIndex{}
 	return consume_component_value_list_for_value_logic(tokens, mut state, .end_of_file)
 }

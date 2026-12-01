@@ -83,10 +83,19 @@ mut:
 }
 
 pub fn RuleSelectorParser.create(params ParsingParams, input string, encoding string) RuleSelectorParser {
+	return RuleSelectorParser.create_with_input(params, input, encoding, .encoded_bytes)
+}
+
+pub fn RuleSelectorParser.create_decoded(params ParsingParams, input string) RuleSelectorParser {
+	return RuleSelectorParser.create_with_input(params, input, 'utf-8', .decoded_text)
+}
+
+fn RuleSelectorParser.create_with_input(params ParsingParams, input string, encoding string,
+	input_kind TokenizerInput) RuleSelectorParser {
 	diagnostic_scope_start := begin_diagnostic_instruction_scope()
 	defer { record_diagnostic_instruction_scope(0, diagnostic_scope_start) }
 
-	tokens := Tokenizer.tokenize(input, encoding)
+	tokens := Tokenizer.tokenize_with_input(input, encoding, input_kind)
 	return RuleSelectorParser{
 		tokens: tokens
 		token_stream: ParserTokenStream.from_tokens(tokens)
@@ -114,7 +123,7 @@ fn RuleSelectorParser.create_for_stylesheet(params ParsingParams, input string) 
 }
 
 pub fn RuleSelectorParser.create_with_namespaces(input string, declared_namespaces map[string]bool) RuleSelectorParser {
-	tokens := Tokenizer.tokenize(input, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(input)
 	return RuleSelectorParser{
 		tokens: tokens
 		token_stream: ParserTokenStream.from_tokens(tokens)
@@ -444,7 +453,7 @@ pub fn (mut parser RuleSelectorParser) parse_as_css_rule_with_nesting(nested Par
 }
 
 pub fn parse_css_keyframe_rule(params ParsingParams, text string) ?&CSSRule {
-	mut parser := RuleSelectorParser.create(params, text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(params, text)
 	parser.rule_context << RuleContext.keyframes
 	mut input := parser.token_stream
 	rule := parser.parse_a_rule(mut input, .no) or { return none }
@@ -453,7 +462,7 @@ pub fn parse_css_keyframe_rule(params ParsingParams, text string) ?&CSSRule {
 }
 
 pub fn parse_css_keyframe_selectors(text string) []Percentage {
-	mut parser := RuleSelectorParser.create(ParsingParams{}, text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(ParsingParams{}, text)
 	values := parser.parse_as_list_of_component_values()
 	return parser.parse_keyframe_selector_list(values)
 }
@@ -5174,7 +5183,7 @@ pub fn parse_css_rule_with_params(params ParsingParams, rule_text string) ?&CSSR
 }
 
 pub fn parse_css_rule_with_params_and_nesting(params ParsingParams, rule_text string, nested ParserNested) ?&CSSRule {
-	mut parser := RuleSelectorParser.create(params, rule_text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(params, rule_text)
 	return parser.parse_as_css_rule_with_nesting(nested)
 }
 
@@ -5196,7 +5205,7 @@ pub fn parse_css_property_declaration_block_with_params(params ParsingParams, bl
 		body = body[1..body.len - 1]
 	}
 
-	mut parser := RuleSelectorParser.create(params, body, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(params, body)
 	mut input := parser.token_stream
 	mut declarations := []Declaration{}
 	for {
