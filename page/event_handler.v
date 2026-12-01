@@ -257,6 +257,9 @@ pub fn (mut handler EventHandler) stop_updating_selection() {
 }
 
 pub fn (mut handler EventHandler) clear_mousedown_tracking() {
+	if pressed := handler.mousedown_node_ {
+		set_node_and_ancestors_being_activated(mut handler, InputTarget.from_node(pressed), false)
+	}
 	handler.mousedown_target_ = ''
 	handler.mousedown_node_ = none
 	handler.mousedown_visual_viewport_position_ = none
@@ -318,7 +321,7 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button(target ?InputTarg
 }
 
 pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(target ?InputTarget, position PixelPoint, button u32, modifiers u32, click_count int, enable_autoscroll bool) EventResult {
-	if button == 0 {
+	if button == 0 && !handler.should_ignore_device_input_event() {
 		// Vox dispatches nested documents through this shared handler. A new
 		// primary interaction must also end stale selection and autoscroll.
 		handler.reset_mouse_input_tracking()
@@ -379,8 +382,11 @@ pub fn (mut handler EventHandler) handle_mouseup_with_button(target ?InputTarget
 	}
 	if handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
 		&& handler.mousedown_target_is_drag_candidate_ {
-		if !handler.active_document || !handler.paint_root_available {
+		if !handler.active_document {
 			return .dropped
+		}
+		if !handler.paint_root_available || target == none {
+			return handler.cancel_drag_and_drop_event()
 		}
 		return handler.drag_and_drop.handle_drag_end(false, false, .none)
 	}
@@ -514,7 +520,7 @@ fn input_target_to_drag_target(target ?InputTarget) ?DragTarget {
 pub fn (mut handler EventHandler) handle_mouseleave() EventResult {
 	if handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
 		&& handler.mousedown_target_is_drag_candidate_ {
-		return handler.drag_and_drop.handle_drag_end(true, false, .none)
+		return handler.cancel_drag_and_drop_event()
 	}
 	if handler.should_ignore_device_input_event() || !handler.paint_root_available {
 		return .dropped
@@ -564,6 +570,10 @@ pub fn (mut handler EventHandler) handle_mousewheel(target ?InputTarget) EventRe
 pub fn (mut handler EventHandler) handle_keydown(key int, code_point u32, modifiers u32, repeat bool, cancelled bool) EventResult {
 	if !handler.active_document {
 		return .dropped
+	}
+	if key == 27 && handler.drag_and_drop.has_ongoing_drag_and_drop_operation()
+		&& handler.mousedown_target_is_drag_candidate_ {
+		return handler.cancel_drag_and_drop_event()
 	}
 	target := handler.focused_target()
 	handler.log('keydown', target)
