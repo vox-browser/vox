@@ -391,7 +391,7 @@ pub fn (mut index IndexData) set_name(name string) {
 }
 
 pub fn (index &IndexData) has_record_with_key(key Key) bool {
-	return index.records.any(keys_equal(it.key, key))
+	return find_record(index.records, key) >= 0
 }
 
 pub fn (index &IndexData) referenced_value(record IndexRecord, store &ObjectStoreData) ?Value {
@@ -467,11 +467,11 @@ pub fn (mut index IndexData) store_a_record(record IndexRecord) ! {
 }
 
 pub fn (mut index IndexData) remove_record(record IndexRecord) {
-	for i, existing in index.records {
-		if keys_equal(existing.key, record.key) && keys_equal(existing.primary_key, record.primary_key) {
-			index.records.delete(i)
-			return
-		}
+	position := first_index_record_at_or_after(index.records, record)
+	if position < index.records.len
+		&& keys_equal(index.records[position].key, record.key)
+		&& keys_equal(index.records[position].primary_key, record.primary_key) {
+		index.records.delete(position)
 	}
 }
 

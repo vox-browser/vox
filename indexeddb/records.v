@@ -177,7 +177,7 @@ fn first_index_record_at_or_after(records []IndexRecord, record IndexRecord) int
 	return low
 }
 
-fn find_record(records []ObjectStoreRecord, key Key) int {
+fn find_record[T](records []T, key Key) int {
 	mut low := 0
 	mut high := records.len
 	for low < high {
