@@ -129,6 +129,12 @@ fn C.hb_face_reference_table(face voidptr, tag u32) voidptr
 
 fn C.hb_blob_get_length(blob voidptr) u32
 
+fn C.hb_ot_color_has_layers(face voidptr) int
+
+fn C.hb_ot_color_has_paint(face voidptr) int
+
+fn C.hb_ot_color_has_svg(face voidptr) int
+
 const harfbuzz_direction_ltr = 4
 const harfbuzz_direction_rtl = 5
 
@@ -673,6 +679,36 @@ fn harfbuzz_face_has_table(face voidptr, tag u32) bool {
 	length := C.hb_blob_get_length(blob)
 	C.hb_blob_destroy(blob)
 	return length > 0
+}
+
+fn harfbuzz_font_is_emoji(font &Font) ?bool {
+	face := document_harfbuzz_face(font)?
+	if cached := font.emoji_font_ {
+		if font.resolved_path_ != '' && font.emoji_font_generation_ == harfbuzz_cache_generation {
+			return cached
+		}
+	}
+	// COLRv1 stores a paint graph instead of the layers queried by COLRv0.
+	has_colr := C.hb_ot_color_has_layers(face) != 0 || C.hb_ot_color_has_paint(face) != 0
+	has_svg := C.hb_ot_color_has_svg(face) != 0
+	has_bitmap := harfbuzz_face_has_table(face, 0x73626978)
+		|| (harfbuzz_face_has_table(face, 0x43424454) && harfbuzz_face_has_table(face, 0x43424c43))
+	mut is_emoji := false
+	if font.family.contains('emoji') || has_colr || has_svg || has_bitmap {
+		hb_font := scaled_harfbuzz_font(face, font.point_size, font.shaping_resolution(), font.variations())?
+		mut uppercase_a := u32(0)
+		mut lowercase_a := u32(0)
+		looks_like_text := C.hb_font_get_nominal_glyph(hb_font, u32(`A`), &uppercase_a) != 0
+			&& C.hb_font_get_nominal_glyph(hb_font, u32(`a`), &lowercase_a) != 0
+		is_emoji = !looks_like_text
+	}
+	// Missing explicit sources can temporarily resolve to a fallback face.
+	if font.resolved_path_ != '' {
+		mut mutable_font := unsafe { &Font(font) }
+		mutable_font.emoji_font_ = is_emoji
+		mutable_font.emoji_font_generation_ = harfbuzz_cache_generation
+	}
+	return is_emoji
 }
 
 fn harfbuzz_face_is_bitmap_face(face voidptr) bool {
