@@ -1,5 +1,13 @@
 # LibWeb V translation inventory
 
+## Ladybird June 23–July 2, 2026 backward-port batch (2026-12-01)
+
+Reviewed all **202 Ladybird commits** with UTC committer timestamps from June 23 through July 2, 2026. Git and the paginated GitHub API agree on the SHA, timestamp and complete message of every commit, including the empty June 28 calendar day. This batch is stacked on [PR #80](https://github.com/vox-browser/vox/pull/80).
+
+Implemented **24 features in 27 focused production commits across 38 V files and 1 native transport header, drawing on 28 upstream commits**. The per-source inventory distinguishes the 4 new partial adaptations from existing incomplete coverage, and preserves later native translations and V/UI2 ownership.
+
+Pinned parsing passed for all 38 changed V files, new-file formatting passed, the worker C header passed syntax checking, and URL plus combined layout/HTML/Page/CSS/animation semantic checks passed. The larger browser-binding graph was terminated without compiler error diagnostics in both attempts, so its semantic validation remains incomplete. Every commit passed the official staged-file gate. **No tests or fixtures were added, modified or run.** No full browser build or runtime parity is claimed. See the [audit](docs/LADYBIRD_2026-06-23_2026-07-02.md) and [complete inventory](docs/LADYBIRD_2026-06-23_2026-07-02_INVENTORY.md) for the source mappings, static validation and deferred work. Next older window: **June 13–22, 2026**.
+
 ## Ladybird July 3–12, 2026 backward-port batch (2026-12-01)
 
 Reviewed all **619 Ladybird commits** with UTC committer timestamps from July 3 through July 12, 2026. Git and the paginated GitHub API inventory match exactly. This batch is stacked on [PR #79](https://github.com/vox-browser/vox/pull/79) and preserves the newer translated windows.
