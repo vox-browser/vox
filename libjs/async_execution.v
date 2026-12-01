@@ -8,11 +8,17 @@ module libjs
 struct AsyncExecution {
 	capability &JSPromiseCapability
 	realm &Realm
+	limits ExecutionLimits
 mut:
 	context ?&ExecutionContext
 	fulfilled Value
 	rejected Value
 	done bool
+}
+
+fn execution_error_value(mut vm VM, realm &Realm, err IError) Value {
+	if is_throw_completion(err) { return thrown_value(err) }
+	return Value.from_object(create_error(mut vm, realm, .internal_error, utf16_string(err.msg())))
 }
 
 fn (mut function ECMAScriptFunction) call_async(mut vm VM, this_value Value, arguments []Value) !Value {
@@ -59,8 +65,7 @@ fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext,
 fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) !Value {
 	if execution.done { return js_undefined() }
 	returned := execution.resume_body(mut vm, value, rejected) or {
-		if !is_throw_completion(err) { return err }
-		execution.complete(mut vm, thrown_value(err), true)!
+		execution.complete(mut vm, execution_error_value(mut vm, execution.realm, err), true)!
 		return js_undefined()
 	}
 	if !returned.is_special_empty_value() { execution.complete(mut vm, returned, false)! }
@@ -83,6 +88,6 @@ fn (mut execution AsyncExecution) resume_body(mut vm VM, value Value, rejected b
 	execution.context = none
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_current_context() }
-	returned := vm.run_executable(mut frame, executable, frame.program_counter, ExecutionLimits{})!
+	returned := vm.run_executable(mut frame, executable, frame.program_counter, execution.limits)!
 	return if frame.yield_is_await { js_special_empty_value() } else { returned }
 }

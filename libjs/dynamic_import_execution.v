@@ -109,9 +109,3 @@ fn continue_dynamic_import(mut vm VM, capability &JSPromiseCapability, result Mo
 	}, 0, PropertyName.from_str(''), none).object
 	observe_module_promise(mut vm, loading.promise, Value.from_object(link_and_evaluate), Value.from_object(reject))
 }
-
-fn observe_module_promise(mut vm VM, promise &Promise, fulfilled Value, rejected Value) {
-	mut record := unsafe { &Promise(promise) }
-	record.owner_vm = &vm
-	perform_promise_then(mut vm, mut record, fulfilled, rejected, unsafe { nil })
-}

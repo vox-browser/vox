@@ -43,6 +43,33 @@ fn test_libjs_inline_modules_execute_in_separate_native_document_environments() 
 	assert app.js_runtime.libjs_vm().interpreter_stack().depth() == 0
 }
 
+fn test_libjs_top_level_await_can_wait_for_document_readiness() {
+	mut app := &BrowserApp{
+		page_model: page.Page.create(1)!
+		js_engine: .libjs
+		script_policy: .enabled
+		layout_tree_only: true
+		viewport_width: 800
+		viewport_height: 600
+	}
+	defer { app.dispose_browser_tab() }
+	app.install_loaded_page(LoadedPage{
+		url: 'https://github.com/vlang/v'
+		content_type: 'text/html'
+		markup: '<!doctype html><p id=result>pending</p><script type=module>await new Promise(resolve=>document.addEventListener("DOMContentLoaded",resolve));document.getElementById("result").textContent="ready";throw 42;</script>'
+	}, false)
+	mut loop := html.main_thread_event_loop()
+	for _ in 0 .. 64 {
+		if !loop.task_queue().has_runnable_tasks() { break }
+		loop.process()
+	}
+	app.poll_javascript_tasks()
+	assert app.document.get_element_by_id('result')?.as_node().text_content()? == 'ready'
+	assert app.js_messages.len == 1
+	assert app.js_messages[0].contains('42')
+	assert !app.js_runtime.native_context_initialized()
+}
+
 fn test_libjs_module_urls_are_evaluated_once_and_errors_leave_classics_runnable() {
 	mut runtime := browserjs.Runtime.create_with_engine(.libjs)
 	defer { runtime.close() }

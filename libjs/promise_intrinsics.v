@@ -319,6 +319,13 @@ pub fn observe_promise_settlement(mut vm VM, value Value, fulfilled Value, rejec
 	perform_promise_then(mut vm, mut promise, fulfilled, rejected, unsafe { nil })
 }
 
+// Observe a module's internal loading or evaluation promise.
+pub fn observe_module_promise(mut vm VM, promise &Promise, fulfilled Value, rejected Value) {
+	mut record := unsafe { &Promise(promise) }
+	record.owner_vm = &vm
+	perform_promise_then(mut vm, mut record, fulfilled, rejected, unsafe { nil })
+}
+
 // PerformPromiseThen permits an absent result capability for await's internal
 // reactions. It never reads user-replaced then or @@species properties.
 fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejected Value, capability &JSPromiseCapability) {

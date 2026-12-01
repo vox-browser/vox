@@ -73,6 +73,19 @@ The entries below retain historical checkpoints and their original verification
 limits. Earlier statements that these implemented subsystems are wholly absent
 are not a current feature inventory; historical pass counts are not new results.
 
+## Top-level await in ECMAScript modules — 2026-12-01
+
+LibJS now suspends and resumes module bodies at `await`, including
+`await import(...)`. Static importers wait for async dependencies and use the
+cycle root's evaluation result. Rejections reach dependent modules and dynamic
+import callers with the original value. Vox releases a document's script
+readiness delay when evaluation starts and reports any later rejection.
+
+The signed-out ChatGPT homepage reproduced the original rejection on its inline
+bootstrap, both on the live site over the configured SOCKS route and with the
+retained public homepage archive. Both probes selected LibJS without a
+JavaScriptCore page context.
+
 ## Historical translation and runtime checkpoints
 
 Audited: 2026-10-02.

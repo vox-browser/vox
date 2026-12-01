@@ -76,46 +76,180 @@ fn (mut body Executable) release_module_bytecode() {
 	unsafe { *body = retained }
 }
 
-// CyclicModule.cpp::InnerModuleEvaluation, synchronous graph path. TLA is
-// rejected by compilation; a component settles only after every body succeeds.
-fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM,mut state ModuleEvaluationState) ! {
-	if module_record.module_status==.evaluated {
-		capability := module_record.module_evaluation or { return error('Evaluated module has no result') }
-		if capability.promise.state==.rejected { return throw_completion(capability.promise.result) }
+// CyclicModule.cpp::InnerModuleEvaluation. Use the cycle root for edges
+// into a completed DFS component and track individual dependencies within it.
+fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM, mut state ModuleEvaluationState, limits ExecutionLimits) ! {
+	if module_record.module_status in [.evaluated, .evaluating_async] {
+		root := module_record.module_cycle_root or { &module_record }
+		capability := root.module_evaluation or { return error('Evaluated module has no result') }
+		if capability.promise.state == .rejected { return throw_completion(capability.promise.result) }
 		return
 	}
-	if module_record.module_status==.evaluating { return }
-	if module_record.module_status!=.linked { return vm.throw_error(.internal_error,'Module must be linked before evaluation') }
-	if vm.stack_info_.size_free()<512*1024 || state.index>=4096 { return vm.throw_error(.internal_error,'LibJS module evaluation graph budget exceeded') }
-	module_record.module_evaluation=PromiseCapability.create(Promise.create(module_record.module_realm),none,none)
-	module_record.module_status=.evaluating
-	module_record.module_dfs_index=state.index
-	module_record.module_dfs_ancestor=state.index
-	state.index++;state.stack << &module_record
+	if module_record.module_status == .evaluating { return }
+	if module_record.module_status != .linked {
+		return vm.throw_error(.internal_error, 'Module must be linked before evaluation')
+	}
+	if vm.stack_info_.size_free() < 512 * 1024 || state.index >= 4096 {
+		return vm.throw_error(.internal_error, 'LibJS module evaluation graph budget exceeded')
+	}
+	module_record.module_evaluation = PromiseCapability.create(Promise.create(module_record.module_realm), none, none)
+	module_record.module_execution_limits = limits
+	module_record.module_status = .evaluating
+	module_record.module_dfs_index = state.index
+	module_record.module_dfs_ancestor = state.index
+	state.index++
+	state.stack << &module_record
 	for request in module_record.requested_module_requests() {
 		vm.consume_execution_budget()!
-		mut target := module_record.imported_source_module(mut vm,request)!
-		target.inner_module_evaluate(mut vm,mut state)!
-		if target.module_status==.evaluating && target.module_dfs_ancestor<module_record.module_dfs_ancestor {
-			module_record.module_dfs_ancestor=target.module_dfs_ancestor
+		mut target := module_record.imported_source_module(mut vm, request)!
+		target.inner_module_evaluate(mut vm, mut state, limits)!
+		if target.module_status == .evaluating {
+			if target.module_dfs_ancestor < module_record.module_dfs_ancestor {
+				module_record.module_dfs_ancestor = target.module_dfs_ancestor
+			}
+		} else {
+			target = target.module_cycle_root or { target }
+		}
+		if target.module_async_order != none {
+			module_record.module_pending_async_dependencies++
+			target.module_async_parents << &module_record
 		}
 	}
+	if module_record.module_pending_async_dependencies > 0 || module_record.has_top_level_await() {
+		module_record.module_async_order = vm.increment_module_async_evaluation_count()
+		if module_record.module_pending_async_dependencies == 0 {
+			module_record.start_async_module(mut vm)!
+		}
+	} else {
+		module_record.execute_module_body(mut vm, none)!
+	}
+	if module_record.module_dfs_ancestor == module_record.module_dfs_index {
+		for state.stack.len > 0 {
+			mut target := state.stack.pop()
+			target.module_cycle_root = &module_record
+			if target.module_async_order == none {
+				target.fulfill_module_evaluation(vm)
+			} else {
+				target.module_status = .evaluating_async
+			}
+			if voidptr(target) == voidptr(&module_record) { break }
+		}
+	}
+}
+
+fn (mut module_record SourceTextModule) execute_module_body(mut vm VM, execution ?&AsyncExecution) !bool {
 	executable := module_record.module_executable or { return error('Module has no executable') }
-	module_record.run_module_frame(mut vm,executable,module_record.module_body_start,ExecutionLimits{})!
-	if module_record.module_dfs_ancestor==module_record.module_dfs_index {
-		for state.stack.len>0 {
-			mut target := state.stack.pop();target.module_status=.evaluated
-			target.release_evaluated_bytecode(vm)
-			capability := target.module_evaluation or { return error('Module has no evaluation promise') }
+	return module_record.run_module_frame(mut vm, executable, module_record.module_body_start,
+		module_record.module_execution_limits, execution)
+}
+
+fn (mut module_record SourceTextModule) fulfill_module_evaluation(vm &VM) {
+	module_record.module_status = .evaluated
+	module_record.module_async_order = none
+	module_record.release_evaluated_bytecode(vm)
+	if capability := module_record.module_evaluation {
+		mut promise := capability.promise
+		promise.fulfill(js_undefined())
+	}
+}
+
+fn (mut module_record SourceTextModule) reject_module_evaluation(mut vm VM, reason Value) {
+	mut pending := [&module_record]
+	for pending.len > 0 {
+		mut target := pending.pop()
+		if target.module_status == .evaluated { continue }
+		target.module_status = .evaluated
+		target.module_async_order = none
+		// A sibling can reject while this body is still suspended. Keep its
+		// bytecode until its own execution has returned.
+		if !target.module_async_body_started { target.release_evaluated_bytecode(vm) }
+		if capability := target.module_evaluation {
 			mut promise := capability.promise
-			promise.fulfill(js_undefined())
-			if voidptr(target)==voidptr(&module_record) { break }
+			promise.reject(mut vm, reason)
+		}
+		pending << target.module_async_parents
+		target.module_async_parents = []
+	}
+}
+
+fn (mut module_record SourceTextModule) start_async_module(mut vm VM) ! {
+	realm := module_record.module_realm
+	capability := new_promise_capability(mut vm, Value.from_object(realm.promise_constructor_record()))!
+	mut execution := &AsyncExecution{capability: capability, realm: realm, limits: module_record.module_execution_limits}
+	owner := &module_record
+	fulfilled := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [owner] (mut vm VM) !Value {
+		mut target := unsafe { &SourceTextModule(owner) }
+		target.module_async_body_started = false
+		if target.module_status == .evaluated {
+			target.release_evaluated_bytecode(vm)
+		} else {
+			target.fulfill_module_evaluation(vm)
+			target.resume_async_module_parents(mut vm)
+		}
+		return js_undefined()
+	}, 0, PropertyName.from_str(''), none).object
+	rejected := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [owner] (mut vm VM) !Value {
+		mut target := unsafe { &SourceTextModule(owner) }
+		target.module_async_body_started = false
+		if target.module_status == .evaluated {
+			target.release_evaluated_bytecode(vm)
+		} else {
+			target.reject_module_evaluation(mut vm, vm.argument(0))
+		}
+		return js_undefined()
+	}, 1, PropertyName.from_str(''), none).object
+	observe_promise_settlement(mut vm, capability.promise, Value.from_object(fulfilled), Value.from_object(rejected))!
+	module_record.module_async_body_started = true
+	suspended := module_record.execute_module_body(mut vm, execution) or {
+		execution.complete(mut vm, execution_error_value(mut vm, realm, err), true)!
+		return
+	}
+	if !suspended { execution.complete(mut vm, js_undefined(), false)! }
+}
+
+struct ReadyAsyncModule {
+	order u64
+	target &SourceTextModule
+}
+
+// CyclicModule.cpp::GatherAvailableAncestors. Synchronous ancestors unblocked
+// by the same completion execute in DFS evaluation order in this job.
+fn (mut module_record SourceTextModule) resume_async_module_parents(mut vm VM) {
+	mut pending := [&module_record]
+	mut ready := []ReadyAsyncModule{}
+	for pending.len > 0 {
+		mut completed := pending.pop()
+		for mut parent in completed.module_async_parents {
+			order := parent.module_async_order or { continue }
+			parent.module_pending_async_dependencies--
+			if parent.module_pending_async_dependencies != 0 { continue }
+			ready << ReadyAsyncModule{order: order, target: parent}
+			if !parent.has_top_level_await() { pending << parent }
+		}
+	}
+	module_record.module_async_parents = []
+	ready.sort(a.order < b.order)
+	for entry in ready {
+		mut target := entry.target
+		if target.module_status == .evaluated { continue }
+		if target.has_top_level_await() {
+			target.start_async_module(mut vm) or {
+				target.reject_module_evaluation(mut vm, execution_error_value(mut vm, target.module_realm, err))
+			}
+		} else {
+			target.execute_module_body(mut vm, none) or {
+				target.reject_module_evaluation(mut vm, execution_error_value(mut vm, target.module_realm, err))
+				continue
+			}
+			target.fulfill_module_evaluation(vm)
+			target.module_async_parents = []
 		}
 	}
 }
 
 fn (mut module_record SourceTextModule) evaluate_module_graph(mut vm VM,limits ExecutionLimits) !&PromiseCapability {
-	if capability := module_record.module_evaluation { return capability }
+	root := module_record.module_cycle_root or { &module_record }
+	if capability := root.module_evaluation { return capability }
 	if module_record.module_status!=.linked { return vm.throw_error(.internal_error,'Module must be linked before evaluation') }
 	outer := vm.run_executable_depth==0 && vm.external_budget_depth==0
 	previous_budget,previous_active := vm.instruction_budget,vm.instruction_budget_active
@@ -127,18 +261,14 @@ fn (mut module_record SourceTextModule) evaluate_module_graph(mut vm VM,limits E
 		if outer { vm.instruction_budget=previous_budget;vm.instruction_budget_active=previous_active;vm.instruction_budget_error=previous_error }
 	}
 	mut state := ModuleEvaluationState{}
-	module_record.inner_module_evaluate(mut vm,mut state) or {
-		reason := if is_throw_completion(err) { thrown_value(err) } else { thrown_value(vm.throw_error(.internal_error,err.msg())) }
+	module_record.inner_module_evaluate(mut vm, mut state, limits) or {
+		reason := execution_error_value(mut vm, module_record.module_realm, err)
 		if module_record.module_evaluation==none {
 			module_record.module_evaluation=PromiseCapability.create(Promise.create(module_record.module_realm),none,none)
 			state.stack << &module_record
 		}
 		for mut target in state.stack {
-			target.module_status=.evaluated
-			target.release_evaluated_bytecode(vm)
-			capability := target.module_evaluation or { continue }
-			mut promise := capability.promise
-			if promise.state==.pending { promise.reject(mut vm,reason) }
+			target.reject_module_evaluation(mut vm, reason)
 		}
 	}
 	return module_record.module_evaluation or { return error('Module evaluation did not produce a result') }

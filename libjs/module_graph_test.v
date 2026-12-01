@@ -54,6 +54,88 @@ fn (mut fixture ModuleGraphFixture) load_and_link(filename string) !&SourceTextM
 	return entry
 }
 
+fn test_top_level_await_keeps_the_frame_and_delays_dependents() {
+	mut fixture := new_module_graph_fixture({
+		'/main.js': 'import {n} from "./dep.js"; export default n+1;'
+		'/dep.js': 'export let n; {let base=40;try{await Promise.reject(1)}catch(e){n=base+e;}}'
+	})!
+	mut entry := fixture.load_and_link('/main.js')!
+	dep := fixture.modules['/dep.js']!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .pending
+	assert dep.execution_snapshot().status == 'evaluating_async'
+	assert dep.module_executable?.instructions.len > 0
+	assert fixture.vm.interpreter_stack().depth() == 0
+	$if gcboehm ? { gc_collect() }
+	fixture.vm.run_queued_promise_jobs()
+	assert evaluation.promise.state == .fulfilled
+	assert entry.export_value(mut fixture.vm, utf16_string('default'))!.as_double() == 42
+	assert dep.module_executable?.instructions.len == 0
+	assert fixture.vm.interpreter_stack().depth() == 0
+	assert fixture.vm.take_promise_job_errors().len == 0
+}
+
+fn test_async_cycle_and_dynamic_import_share_the_cycle_root_result() {
+	mut fixture := new_module_graph_fixture({
+		'/main.js': 'import "./cycle.js"; export const n=await 42;'
+		'/cycle.js': 'import "./main.js"; export const marker=1;'
+		'/bootstrap.js': 'const ns=await import("./cycle.js"); export default ns.marker;'
+	})!
+	mut entry := fixture.load_and_link('/main.js')!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	mut cycle := fixture.modules['/cycle.js']!
+	assert voidptr(cycle.evaluate(mut fixture.vm)!) == voidptr(evaluation)
+	mut bootstrap := fixture.load_and_link('/bootstrap.js')!
+	boot := bootstrap.evaluate(mut fixture.vm)!
+	assert boot.promise.state == .pending
+	fixture.vm.run_queued_promise_jobs()
+	assert evaluation.promise.state == .fulfilled
+	assert boot.promise.state == .fulfilled
+	assert bootstrap.export_value(mut fixture.vm, utf16_string('default'))!.as_double() == 1
+	assert fixture.vm.take_promise_job_errors().len == 0
+}
+
+fn test_unblocked_sync_failure_rejects_transitive_async_dependents() {
+	mut fixture := new_module_graph_fixture({
+		'/main.js': 'import "./mid.js"; throw 99;'
+		'/mid.js': 'import "./dep.js"; throw 42;'
+		'/dep.js': 'await 0;'
+		'/bootstrap.js': 'export default await import("./main.js").catch(reason=>reason);'
+	})!
+	mut entry := fixture.load_and_link('/main.js')!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	assert evaluation.promise.state == .pending
+	mut bootstrap := fixture.load_and_link('/bootstrap.js')!
+	assert evaluation.promise.state == .pending
+	boot := bootstrap.evaluate(mut fixture.vm)!
+	fixture.vm.run_queued_promise_jobs()
+	assert evaluation.promise.state == .rejected
+	assert evaluation.promise.result.as_double() == 42
+	assert boot.promise.state == .fulfilled
+	assert bootstrap.export_value(mut fixture.vm, utf16_string('default'))!.as_double() == 42
+}
+
+fn test_rejected_async_cycle_keeps_its_other_suspended_body_executable() {
+	mut fixture := new_module_graph_fixture({
+		'/main.js': 'import "./a.js"; import "./b.js";'
+		'/a.js': 'import "./main.js"; await 0; throw 42;'
+		'/b.js': 'import "./main.js"; export const witness=await new Promise(r=>globalThis.release=r);'
+	})!
+	mut entry := fixture.load_and_link('/main.js')!
+	evaluation := entry.evaluate(mut fixture.vm)!
+	fixture.vm.run_queued_promise_jobs()
+	assert evaluation.promise.state == .rejected
+	assert evaluation.promise.result.as_double() == 42
+	b := fixture.modules['/b.js']!
+	assert b.module_executable?.instructions.len > 0
+	mut release_script := Script.parse('release(7)', fixture.realm, '/release.js', unsafe { nil })!
+	fixture.vm.run(mut release_script)!
+	fixture.vm.run_queued_promise_jobs()
+	assert b.export_value(mut fixture.vm, utf16_string('witness'))!.as_double() == 7
+	assert b.module_executable?.instructions.len == 0
+	assert fixture.vm.take_promise_job_errors().len == 0
+}
+
 fn test_evaluated_module_releases_bytecode_and_keeps_lazy_exports() {
 	mut fixture := new_module_graph_fixture({
 		'/a.js': 'export class Counter { value=40; } export function current(){return new Counter().value+2}'

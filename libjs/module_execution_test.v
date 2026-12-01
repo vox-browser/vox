@@ -69,7 +69,7 @@ fn test_module_budget_failure_restores_the_vm_and_dependency_support_stays_expli
 	result := module_record.evaluate_with_limits(mut vm,ExecutionLimits{max_instructions:128})!
 	assert result.promise.state == .rejected
 	assert result.promise.result.as_object().error_message()?.contains('instruction budget')
-	for source in ['import "./dependency.js";','export * from "./dependency.js";','await 1;'] {
+	for source in ['import "./dependency.js";','export * from "./dependency.js";'] {
 		mut unsupported := SourceTextModule.parse(source,vm.realm(),'unsupported.js',unsafe { nil })!
 		unsupported.link(mut vm) or {
 			assert thrown_value(err).as_object().error_kind()? == .internal_error
@@ -79,4 +79,19 @@ fn test_module_budget_failure_restores_the_vm_and_dependency_support_stays_expli
 	}
 	mut later := Script.parse('6*7',vm.realm(),'later.js',unsafe { nil })!
 	assert vm.run(mut later)!.as_double() == 42
+}
+
+fn test_module_budget_applies_to_resumed_top_level_await() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut module_record := SourceTextModule.parse('await 0; while(true){}', vm.realm(),
+		'async-loop.js', unsafe { nil })!
+	module_record.link(mut vm)!
+	evaluation := module_record.evaluate_with_limits(mut vm, ExecutionLimits{max_instructions: 128})!
+	assert evaluation.promise.state == .pending
+	vm.run_queued_promise_jobs()
+	assert evaluation.promise.state == .rejected
+	assert evaluation.promise.result.as_object().error_message()?.contains('instruction budget')
+	assert vm.interpreter_stack().depth() == 0
+	assert vm.take_promise_job_errors().len == 0
 }

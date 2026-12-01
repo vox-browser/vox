@@ -312,6 +312,20 @@ fn (mut host ModuleHost) evaluate_libjs_execution(mut execution BrowserModuleExe
 	link_stage.finish()
 	execution.evaluated=true
 	result := module_record.evaluate_with_limits(mut vm, host.runtime.libjs_execution_limits()) or { host.finish_script(mut execution,libjs_exception_message(err));return }
+	if result.promise.state == .pending {
+		owner := &host
+		entry := &execution
+		realm := host.runtime.realm
+		rejected := libjs.NativeFunction.create(mut vm, realm, realm.function_prototype, fn [owner, entry] (mut vm libjs.VM) !libjs.Value {
+			mut host := unsafe { &ModuleHost(owner) }
+			mut execution := unsafe { &BrowserModuleExecution(entry) }
+			host.finish_script(mut execution, libjs_exception_message(libjs.throw_completion(vm.argument(0))))
+			return libjs.js_undefined()
+		}, 1, libjs.PropertyName.from_str(''), none).object
+		libjs.observe_module_promise(mut vm, result.promise, libjs.js_undefined(), libjs.Value.from_object(rejected))
+		// HTML readiness waits for module evaluation to start. A suspended
+		// body can depend on a later document event to finish.
+	}
 	message := if result.promise.state==.rejected { libjs_exception_message(libjs.throw_completion(result.promise.result)) } else { '' }
 	host.finish_script(mut execution,message)
 }

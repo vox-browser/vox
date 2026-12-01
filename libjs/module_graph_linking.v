@@ -61,7 +61,7 @@ fn (mut module_record SourceTextModule) inner_module_link(mut vm VM,mut state Mo
 }
 
 pub fn (mut module_record SourceTextModule) link(mut vm VM) ! {
-	if module_record.module_status in [.linked,.evaluating,.evaluated] { return }
+	if module_record.module_status in [.linked,.evaluating,.evaluating_async,.evaluated] { return }
 	mut state := ModuleLinkState{}
 	module_record.inner_module_link(mut vm,mut state) or {
 		for mut target in state.stack {

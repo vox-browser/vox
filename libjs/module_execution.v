@@ -21,7 +21,7 @@ fn ModuleEnvironment.create(realm &Realm) &ModuleEnvironment {
 pub fn (environment &ModuleEnvironment) has_this_binding() bool { return true }
 pub fn (environment &ModuleEnvironment) get_this_binding(mut vm VM) !Value { return js_undefined() }
 
-enum ModuleExecutionStatus { unlinked linking linked evaluating evaluated }
+enum ModuleExecutionStatus { unlinked linking linked evaluating evaluating_async evaluated }
 
 // Diagnostics inspect lifecycle state without evaluating code or converting
 // an author-controlled exception value.
@@ -32,18 +32,16 @@ pub:
 }
 
 pub fn (module_record &SourceTextModule) execution_snapshot() ModuleExecutionSnapshot {
+	root := module_record.module_cycle_root or { module_record }
 	return ModuleExecutionSnapshot{
 		status: module_record.module_status.str()
-		promise_state: if evaluation := module_record.module_evaluation { evaluation.promise.state.str() } else { '' }
+		promise_state: if evaluation := root.module_evaluation { evaluation.promise.state.str() } else { '' }
 	}
 }
 
 fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	if executable := module_record.module_executable { return executable }
 	if module_record.module_starting_line == 0 { return error('Module starting line must be positive') }
-	if module_record.has_top_level_await() {
-		return vm.throw_error(.internal_error, 'LibJS top-level await execution is not translated yet')
-	}
 	module_record.parsed.ensure_syntax()!
 	vm.note_syntax_use(module_record.parsed)
 	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
@@ -109,7 +107,7 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	return generator.executable
 }
 
-fn (mut module_record SourceTextModule) run_module_frame(mut vm VM, executable &Executable, start u32, limits ExecutionLimits) ! {
+fn (mut module_record SourceTextModule) run_module_frame(mut vm VM, executable &Executable, start u32, limits ExecutionLimits, execution ?&AsyncExecution) !bool {
 	environment := module_record.module_environment or { return error('Module has no environment') }
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
@@ -122,9 +120,16 @@ fn (mut module_record SourceTextModule) run_module_frame(mut vm VM, executable &
 	context.script_or_module = ScriptOrModule.from_module(Module(&module_record))
 	context.lexical_environment = Environment(environment)
 	context.variable_environment = context.lexical_environment
+	context.async_execution = execution
 	vm.push_execution_context_checked(mut context)!
-	defer { vm.pop_current_context(); vm.finish_execution_generation() }
+	vm.enter_module_execution()
+	defer {
+		vm.leave_module_execution()
+		vm.pop_current_context()
+		vm.finish_execution_generation()
+	}
 	vm.run_executable(mut context, executable, start, limits)!
+	return context.yield_is_await
 }
 
 fn (mut module_record SourceTextModule) initialize_module_environment(mut vm VM, executable &Executable) ! {
@@ -136,7 +141,7 @@ fn (mut module_record SourceTextModule) initialize_module_environment(mut vm VM,
 	}
 	module_record.module_environment = environment
 	module_record.initialize_module_imports(mut vm, mut environment)!
-	module_record.run_module_frame(mut vm, executable, 0, ExecutionLimits{max_instructions:1000000}) or {
+	module_record.run_module_frame(mut vm, executable, 0, ExecutionLimits{max_instructions:1000000}, none) or {
 		module_record.module_environment = none
 		return err
 	}

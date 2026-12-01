@@ -252,8 +252,8 @@ pub fn (err ModuleParseError) msg() string {
 }
 
 // 16.2.1.7 Source Text Module Records, https://tc39.es/ecma262/#sec-source-text-module-records
-// Parsing runs through the translated frontend; synchronous dependency graphs
-// retain live bindings and a private ModuleEnvironment for each source module.
+// Dependency graphs retain live bindings and a private ModuleEnvironment for
+// each source module.
 @[heap]
 pub struct SourceTextModule {
 pub mut:
@@ -272,6 +272,12 @@ mut:
 	module_evaluation ?&PromiseCapability
 	module_dfs_index int
 	module_dfs_ancestor int
+	module_cycle_root ?&SourceTextModule
+	module_async_order ?u64
+	module_pending_async_dependencies int
+	module_async_parents []&SourceTextModule
+	module_async_body_started bool
+	module_execution_limits ExecutionLimits
 	module_namespace_ ?&Object
 	// Import and export statements (module_summary.v).
 	summary_ ?&ModuleSummary
