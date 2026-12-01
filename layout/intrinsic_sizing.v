@@ -1081,7 +1081,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		styled := item.as_node_with_style() or { continue }
 		item_state := state.get(styled)
 		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false)
-		maximum := flex_used_main_maximum(mut state, item, item_state, true, none)
+		maximum := flex_intrinsic_main_maximum(mut state, item, item_state, true, constraint)
 		result = css_pixels_max(minimum, css_pixels_min(result, maximum))
 		total = total.plus(result).plus(edges[index])
 	}

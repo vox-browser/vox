@@ -625,6 +625,20 @@ fn flex_used_main_maximum(mut state LayoutState, item &Node, item_state &UsedVal
 	return flex_main_size_for_constraint(mut state, item, max_size, item_state, row_axis, available_main_size) or { CSSPixels.max() }
 }
 
+fn flex_intrinsic_main_maximum(mut state LayoutState, item &Node, item_state &UsedValues, row_axis bool, constraint SizeConstraint) CSSPixels {
+	max_property := if row_axis { css.PropertyID.max_width } else { css.PropertyID.max_height }
+	if item.computed_values().size_value(max_property).contains_percentage() {
+		// A replaced item's cyclic percentage maximum compresses its
+		// min-content contribution, including the final flex-fraction clamp.
+		return if item.is_replaced_box() && constraint == .min_content {
+			CSSPixels.new(0)
+		} else {
+			CSSPixels.max()
+		}
+	}
+	return flex_used_main_maximum(mut state, item, item_state, row_axis, none)
+}
+
 fn flex_hypothetical_main_size(base CSSPixels, minimum CSSPixels, maximum CSSPixels) CSSPixels {
 	return css_pixels_max(CSSPixels.new(0), css_clamp(base, minimum, maximum))
 }
@@ -872,7 +886,7 @@ fn flex_intrinsic_main_size_of_column_container(mut state LayoutState, items []&
 		styled := item.as_node_with_style() or { continue }
 		item_state := state.get(styled)
 		minimum := flex_used_main_minimum(mut state, item, item_state, false, none, false)
-		maximum := flex_used_main_maximum(mut state, item, item_state, false, none)
+		maximum := flex_intrinsic_main_maximum(mut state, item, item_state, false, .max_content)
 		result = css_clamp(result, minimum, maximum)
 		total = total.plus(result).plus(edges[index])
 	}
