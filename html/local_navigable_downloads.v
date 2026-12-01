@@ -180,6 +180,24 @@ fn response_content_length(headers &http.HeaderList) ?u64 {
 	return none
 }
 
+// A rejected or abandoned response has no remaining consumer. Stop its
+// fetch when available; otherwise release the paused body's delivery lease.
+fn stop_or_resume_response_body_delivery(response &fetch.Response, controller ?&fetch.FetchController) {
+	if mut actual_controller := controller {
+		actual_controller.stop_fetch()
+	} else {
+		response.resume_body_delivery()
+	}
+}
+
+fn (mut model NavigableModel) release_navigation_download_controller(controller ?&fetch.FetchController) {
+	owned := model.navigation_fetch_controller_ or { return }
+	transferred := controller or { return }
+	if voidptr(owned) == voidptr(transferred) {
+		model.navigation_fetch_controller_ = none
+	}
+}
+
 fn page_model_for_download(model &NavigableModel) ?&page.Page {
 	dom_page := model.page() or { return none }
 	if dom_page.target == unsafe { nil } {
@@ -193,14 +211,14 @@ fn (mut model NavigableModel) start_download_for_response(response &fetch.Respon
 	mut internal_response := unsafe { &fetch.Response(response.unsafe_response()) }
 	mut body := internal_response.body or { return }
 	window := model.active_window() or {
-		internal_response.release_request_transfer_lease()
+		stop_or_resume_response_body_delivery(internal_response, controller)
 		return
 	}
 	settings := window.environment_settings_.settings
 	owner := settings.responsible_event_loop()
 	document := window.associated_document()
 	page_model := page_model_for_download(&model) or {
-		internal_response.release_request_transfer_lease()
+		stop_or_resume_response_body_delivery(internal_response, controller)
 		return
 	}
 	mut client := page_model.client()
@@ -209,12 +227,15 @@ fn (mut model NavigableModel) start_download_for_response(response &fetch.Respon
 		suggested_filename: suggested_filename
 		total_size:         response_content_length(internal_response.header_list)
 	}) or {
-		if mut actual_controller := controller { actual_controller.stop_fetch() }
+		stop_or_resume_response_body_delivery(internal_response, controller)
 		return
 	}
 	if actual_controller := controller {
 		client.page_did_register_download_controller(download_id, actual_controller)
 	}
+	// Page now owns cancellation. Clearing the navigation must not stop the
+	// response that its download reader is about to consume.
+	model.release_navigation_download_controller(controller)
 	reader := body.incrementally_read(fn [client, download_id, owner, document] (data []u8) {
 		queue_a_task(.networking, owner, document, fn [client, download_id, data] () {
 			if client.page_is_download_canceled(download_id) { return }
@@ -265,11 +286,11 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 
 	target_allows_downloading := !navigation_params.final_sandboxing_flags.contains(.sandboxed_downloads)
 	if !source_allows_downloading || !target_allows_downloading {
-		response.resume_body_delivery()
+		stop_or_resume_response_body_delivery(response, navigation_params.fetch_controller)
 		return true
 	}
 	if model.active_window() == none {
-		response.resume_body_delivery()
+		stop_or_resume_response_body_delivery(response, navigation_params.fetch_controller)
 		return true
 	}
 
@@ -282,7 +303,7 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 	}
 	if request_server_request := response.request_server_request() {
 		page_model := page_model_for_download(&model) or {
-			response.resume_body_delivery()
+			stop_or_resume_response_body_delivery(response, navigation_params.fetch_controller)
 			return true
 		}
 		suggested_filename := suggested_download_filename(download_url, response.header_list,
@@ -304,9 +325,10 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 			request_server_request_id: request_server_request.request_id
 			initial_data: transferred_initial_data
 		}) or {
-			response.resume_body_delivery()
+			stop_or_resume_response_body_delivery(response, navigation_params.fetch_controller)
 			return true
 		}
+		model.release_navigation_download_controller(navigation_params.fetch_controller)
 		return true
 	}
 

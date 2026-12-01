@@ -1646,7 +1646,12 @@ fn (mut model NavigableModel) finish_navigation_fetch(entry &SessionHistoryEntry
 	// A pending response belongs to this navigation alone. Completion must not
 	// commit into a destroyed context or clear a newer navigation's identity.
 	if model.has_been_destroyed() || model.active_browsing_context() == none
-		|| model.ongoing_navigation_.kind != .navigation || model.ongoing_navigation_.id != navigation_id { return }
+		|| model.ongoing_navigation_.kind != .navigation || model.ongoing_navigation_.id != navigation_id {
+		if params := received_navigation_params.navigation_params {
+			stop_or_resume_response_body_delivery(params.response, params.fetch_controller)
+		}
+		return
+	}
 	if received_navigation_params.network_error != none {
 		model.set_ongoing_navigation(NavigableOngoingNavigation{})
 		return
@@ -1662,6 +1667,7 @@ fn (mut model NavigableModel) finish_navigation_fetch(entry &SessionHistoryEntry
 	}
 	if navigation_params := received_navigation_params.navigation_params {
 		if !navigation_response_allows_embedding(navigation_params) {
+			stop_or_resume_response_body_delivery(navigation_params.response, navigation_params.fetch_controller)
 			model.set_ongoing_navigation(NavigableOngoingNavigation{})
 			return
 		}
