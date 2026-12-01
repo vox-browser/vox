@@ -2988,6 +2988,9 @@ pub fn (style_value TransformationStyleValue) reify_a_transform_function() !CSST
 		//    1. Return a new CSSMatrixComponent object, whose matrix internal slot is set to a 4x4 matrix representing the
 		//       same information as func, and whose is2D internal slot is true if func is matrix(), and false otherwise.
 		.matrix, .matrix3d {
+			if !style_value.can_be_converted_to_matrix_without_reference_box() {
+				return error('Transform requires a reference box or computation context')
+			}
 			transform_as_matrix := style_value.to_matrix(none)!
 			mut matrix := DOMMatrix.create()
 			matrix.set_m11(transform_as_matrix.at(0, 0))
