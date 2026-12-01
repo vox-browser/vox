@@ -126,15 +126,16 @@ pub fn (mut timeline AnimationTimeline) update_from_scroll_metrics(axis ScrollAx
 	if timeline.kind_ != .scroll {
 		return
 	}
-	timeline.set_current_time(none)
 	timeline.scroll_axis_ = axis
 	timeline.scroll_metrics_ = metrics
 	offset_data := compute_scroll_offset_data(metrics, axis) or {
 		timeline.last_max_scroll_offset_ = none
+		timeline.set_current_time(none)
 		return
 	}
 	timeline.last_max_scroll_offset_ = offset_data.max_scroll_offset
 	if offset_data.max_scroll_offset == 0 {
+		timeline.set_current_time(none)
 		return
 	}
 	// Upstream computes is_reversed but intentionally leaves reversed-axis
