@@ -608,21 +608,9 @@ fn style_values_extra_image_is_paintable(image CSSImageSourceStyleValue) bool {
 }
 
 pub fn (mut style_value CursorStyleValue) make_image_cursor(node &dom.LayoutNode) ?StyleValueImageCursor {
-	mut image := style_value.image_[0].value
+	image := style_value.image_[0].value
 	if !style_values_extra_image_is_paintable(image) {
-		match mut image {
-			ImageStyleValue {
-				mut document := document_from_layout_node(node) or { return none }
-				image.load_any_resources(mut document)
-				style_value.image_ = [CursorImageValue.create(CSSImageSourceStyleValue(image))]
-			}
-			ImageSetStyleValue {
-				mut document := document_from_layout_node(node) or { return none }
-				image.load_any_resources(mut document, document.device_pixels_per_css_pixel())
-				style_value.image_ = [CursorImageValue.create(CSSImageSourceStyleValue(image))]
-			}
-			else {}
-		}
+		// Style application starts the resource load and registers observers.
 		return none
 	}
 
