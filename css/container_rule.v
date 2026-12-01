@@ -474,14 +474,14 @@ fn style_query_computation_context(element dom.AbstractElement) ComputationConte
 	style_computer := css_style_computer_for(element.document())
 	if dom_computed := element.computed_properties() {
 		if computed := computed_properties_from_dom(dom_computed) {
-			return style_computer.get_computation_context_for_property(.color, computed,
+			return style_computer.make_computation_context_for_property(.color, computed,
 				element)
 		}
 	}
 	if parent := element.element_to_inherit_style_from() {
 		if dom_computed := parent.computed_properties() {
 			if computed := computed_properties_from_dom(dom_computed) {
-				return style_computer.get_computation_context_for_property(.color, computed,
+				return style_computer.make_computation_context_for_property(.color, computed,
 					element)
 			}
 		}
