@@ -486,7 +486,11 @@ pub fn (mut matrix DOMMatrix) rotate_axis_angle_self(x ?f64, y ?f64, z ?f64, ang
 	az := z or { 0.0 }
 	// 1. Post-multiply a rotation about the normalized axis by `angle` degrees.
 	length := math.sqrt(ax * ax + ay * ay + az * az)
-	matrix.apply_rows(mat4_multiply(matrix.to_rows(), rotation_rows(ax / length, ay / length, az / length, to_radians(angle or { 0.0 }))))
+	// A direction that cannot be normalized does not apply a rotation.
+	if length != 0 {
+		matrix.apply_rows(mat4_multiply(matrix.to_rows(), rotation_rows(ax / length, ay / length,
+			az / length, to_radians(angle or { 0.0 }))))
+	}
 	// 2. An x or y axis component makes the matrix 3D.
 	if ax != 0.0 || ay != 0.0 {
 		matrix.is_2d_ = false
