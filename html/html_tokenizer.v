@@ -1,5 +1,7 @@
 module html
 
+import encoding.utf8
+import infra
 import strings
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
@@ -162,9 +164,12 @@ mut:
 }
 
 pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
+	// This constructor receives decoded HTML, including JS strings encoded
+	// as WTF-8. Preserve BOMs, but feed scalar values to the tokenizer.
+	source := if utf8.validate_str(input) { input } else { infra.convert_to_scalar_value_string(input) }
 	mut t := HTMLTokenizer{
-		source:              input
-		decoded_input:       input.runes()
+		source:              source
+		decoded_input:       source.runes()
 		input_stream_closed: true
 	}
 	t.source_positions << Position{0, 0}
