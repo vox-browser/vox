@@ -1454,6 +1454,7 @@ pub fn (mut rule CSSRule) set_style_sheet(style_sheet &CSSStyleSheet) {
 	mutable_style_sheet.set_owner_css_rule(rule)
 
 	if parent_style_sheet := rule.parent_style_sheet {
+		mutable_style_sheet.set_owner_node(parent_style_sheet.base.owner_node)
 		for owner in parent_style_sheet.owning_documents_or_shadow_roots {
 			mutable_style_sheet.add_owning_document_or_shadow_root(owner)
 		}
