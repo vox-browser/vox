@@ -5556,7 +5556,8 @@ fn resolved_computed_transform_with_origin_precision(computed &css.ComputedPrope
 	context := computed.length_resolution_context()
 	origin_x := border_left + resolved_transform_origin_offset(origin.x, context, border_width, precise)
 	origin_y := border_top + resolved_transform_origin_offset(origin.y, context, border_height, precise)
-	return css.translation_matrix_4x4(origin_x, origin_y, 0).multiply(matrix).multiply(css.translation_matrix_4x4(-origin_x, -origin_y, 0))
+	origin_z := origin.z.to_px(context).to_double()
+	return css.translation_matrix_4x4(origin_x, origin_y, origin_z).multiply(matrix).multiply(css.translation_matrix_4x4(-origin_x, -origin_y, -origin_z))
 }
 
 // Find the laid-out box for the element with `node_id` (its `unique_id`) anywhere in this subtree.
