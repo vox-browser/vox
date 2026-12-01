@@ -865,6 +865,8 @@ fn paintable_box_border_radii_data(computed &css.ComputedValues, width CSSPixels
 	mut bottom_right := resolved_paintable_box_corner_radius(computed, computed.border_bottom_right_radius(), width, height)
 	mut bottom_left := resolved_paintable_box_corner_radius(computed, computed.border_bottom_left_radius(), width, height)
 
+	border_width := if width.raw_value() > 0 { width } else { CSSPixels.new(0) }
+	border_height := if height.raw_value() > 0 { height } else { CSSPixels.new(0) }
 	one := CSSPixelFraction.new(CSSPixels.new(1), CSSPixels.new(1))
 	for _ in 0 .. 2 {
 		s_top := top_left.horizontal.plus(top_right.horizontal)
@@ -873,23 +875,23 @@ fn paintable_box_border_radii_data(computed &css.ComputedValues, width CSSPixels
 		s_left := bottom_left.vertical.plus(top_left.vertical)
 
 		mut factor := one
-		if s_top.compare(width) > 0 {
-			factor = width.divided_by(s_top)
+		if s_top.raw_value() > 0 && s_top.compare(border_width) > 0 {
+			factor = border_width.divided_by(s_top)
 		}
-		if s_right.compare(height) > 0 {
-			candidate := height.divided_by(s_right)
+		if s_right.raw_value() > 0 && s_right.compare(border_height) > 0 {
+			candidate := border_height.divided_by(s_right)
 			if candidate.compare(factor) < 0 {
 				factor = candidate
 			}
 		}
-		if s_bottom.compare(width) > 0 {
-			candidate := width.divided_by(s_bottom)
+		if s_bottom.raw_value() > 0 && s_bottom.compare(border_width) > 0 {
+			candidate := border_width.divided_by(s_bottom)
 			if candidate.compare(factor) < 0 {
 				factor = candidate
 			}
 		}
-		if s_left.compare(height) > 0 {
-			candidate := height.divided_by(s_left)
+		if s_left.raw_value() > 0 && s_left.compare(border_height) > 0 {
+			candidate := border_height.divided_by(s_left)
 			if candidate.compare(factor) < 0 {
 				factor = candidate
 			}
