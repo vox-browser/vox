@@ -210,28 +210,28 @@ pub struct AnimatedDecodedImageData {
 pub:
 	session_id i64
 mut:
-	frame_count_               u32
-	loop_count_                u32
-	width_                     int
-	height_                    int
-	color_space_               dom.DecodedImageColorSpace
-	durations_                 []u32
-	buffer_slots               []AnimatedBitmapSlot
-	last_displayed_frame       ?&dom.DecodedImageFrame_
-	write_generation           u64
-	request_in_flight          bool
-	current_frame_index        u32
-	last_requested_start_frame u32
-	highest_requested_frame    u32
-	request_frames             ?AnimationFrameRequestCallback
-	stop_animation_decode      ?AnimationStopCallback
-	animation_timer            &platform.Timer = unsafe { nil }
-	clients                    map[u64]DecodedImageClientUpdateCallback
-	is_cors_cross_origin_      bool
-	loops_completed_           u32
+	frame_count_                    u32
+	loop_count_                     u32
+	width_                          int
+	height_                         int
+	color_space_                    dom.DecodedImageColorSpace
+	durations_                      []u32
+	buffer_slots                    []AnimatedBitmapSlot
+	last_displayed_frame            ?&dom.DecodedImageFrame_
+	write_generation                u64
+	request_in_flight               bool
+	current_frame_index             u32
+	last_requested_start_frame      u32
+	highest_requested_frame         u32
+	request_frames                  ?AnimationFrameRequestCallback
+	stop_animation_decode           ?AnimationStopCallback
+	animation_timer                 &platform.Timer = unsafe { nil }
+	clients                         map[u64]DecodedImageClientUpdateCallback
+	is_cors_cross_origin_           bool
+	loops_completed_                u32
 	animation_paused_by_visibility_ bool
-	document_                  ?&dom.Document
-	document_observer          ?&dom.DocumentObserver
+	document_                       ?&dom.Document
+	document_observer               ?&dom.DocumentObserver
 }
 
 __global (
