@@ -7329,3 +7329,70 @@ process exits; this was not confirmed in the browser.
 Checks: the new test fails without the change; 8 of 12 related test files
 pass, and the others fail the same way without it; eight archived sites render
 the same pixels as the production bundle of `d191f9bea`.
+
+### Leaving a page (`8d91d24f0`, `72a93bf2f`, `6e3e29003`, `e92292887`)
+
+Releasing a page's storage used to free everything allocated in it. Since
+pages moved to the collected heap it freed nothing: the document's record and
+other permanent memory hold stale pointers to its nodes. Every page left
+behind stayed until the process exited.
+
+A local page of about 16,000 elements and a small one, loaded in turn through
+the address bar with LibJS. Process footprint (MB) with the back/forward cache
+off, and live data in the collected heap:
+
+| After | Before (`6d44b5ea5`) | Live | `e92292887` (production) | Live |
+| --- | --- | --- | --- | --- |
+| large page | 348 | 192 | 351 | 193 |
+| small page | 304 | 192 | 95 | 4.5 |
+| large again | 547 | 380 | 370 | 196 |
+| small again | 505 | 380 | 118 | 8 |
+| six navigations | 954 | 752 | 416 | 204 |
+
+With the back/forward cache on, eight navigations end at 913 MB instead of
+1,106: the cache keeps recent pages by design, and more than one page can now
+be in the collected heap (up to eight).
+
+- `6e3e29003`, `e92292887`: the heap knows which page an object belongs to, in
+  a byte beside its block. Releasing a page's storage retires its objects; the
+  next collection clears their marks before sweeping, and a second pass frees
+  what only they referred to. The first version used a kind of object per
+  page, which kept pages and JavaScript in separate, partly empty blocks:
+  385 MB for a light GitHub visit against 370-372 MB in one build.
+- `72a93bf2f`: libgc registered the static data of every system library, about
+  a thousand ranges, and aborts at 2048. Focusing the address bar could end
+  the process ("Too many root sets").
+- `8d91d24f0`: V writes a header before a sliced array's data when the array's
+  flags say there is one. Mapped stylesheet arrays (`4a918aa69`) had those
+  flags and no header, so slicing a selector overwrote the record before it;
+  going back to a page in one process could crash. Earlier checks revisited
+  pages only in new processes.
+- LibJS's source cache relied on the collected heap keeping a document's text
+  alive. `VOX_JS_HEAP_POISON_RETIRED=1`, which overwrites retired pages, found
+  it. 34 navigations among ten archived sites, with both engines, Back and
+  Forward, poisoning and a collection every 8 MB, run without a failure.
+
+Production bundle of `e92292887` (parallel C units, executable SHA-256
+`e3eac03eb86d40abc72e11dca533aef4a4cb92d72b4779b6a90b61b124e69c5f`), host load
+2-5, every visit valid with no different pixels: 367.0, 368.2 and 368.7 MB in
+light visits (924 paint commands, 173.5 MB live, 33 MB empty), and 406.0 MB in
+a heavy one (918).
+
+Open:
+
+- Light visits settled at 352 MB on `a7c0598d5`, with 161 MB live and 931 paint
+  commands. The page now makes 145 requests instead of 140 and paints
+  differently; fifteen commits to the LibJS DOM bindings and async functions
+  are in between. Their share of the 12 MB more live data was not measured.
+- LibJS objects of a page left behind stay, about 50-60 MB for GitHub: words in
+  permanent memory keep the closed page's objects reachable.
+- Permanent arenas grow by about 19 MB per large page of the first table.
+- Heavy visits, as above.
+
+Checks: `platform/js_heap_scopes_test.v` catches 19 of 21 mutations (the other
+two are equivalent), `js_heap_roots_test.v` and `compiled_stylesheet_test.v`
+fail without their fixes; 58 of 66 test files of documents, navigation, memory
+management and preloads pass, three of them for the first time, and the others
+fail the same way without the change or do not compile alone; eight archived
+sites render the same pixels with pages in ordinary arenas. A screenshot of
+The Verge was missing once, on a loaded host; it could not be reproduced.
