@@ -12580,9 +12580,15 @@ pub fn (mut d Document) add_render_blocking_element(element &Element) {
 
 pub fn (mut d Document) remove_render_blocking_element(element &Element) {
 	d.render_blocking_elements = d.render_blocking_elements.filter(it != element)
-	if d.render_blocking_elements.len == 0 {
-		d.request_frame()
+	if d.render_blocking_elements.len != 0 { return }
+	// A parent recorded while the child was blocked has no iframe surface
+	// command. Re-record that container when the child becomes renderable.
+	if navigable := d.navigable() {
+		if mut container := navigable.container() {
+			container.set_needs_repaint(.paint_commands)
+		}
 	}
+	d.request_frame()
 }
 
 // --- CSS import rules ---
