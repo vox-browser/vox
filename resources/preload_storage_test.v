@@ -13,6 +13,7 @@ fn test_preload_styles_follow_the_discovery_document_and_export_owned_urls() {
 	assert document.font_rendering_policy() == .chromium
 	assert document.font_size_keyword_policy() == .chromium
 	owner := document.native_storage()
+	assert !platform.js_heap_routes(owner.arena)
 	base := document.base_url().serialize()
 	urls := document_preload_resource_urls(document, base)
 	foreground := foreground_preload_urls_in_document_storage(document, base,

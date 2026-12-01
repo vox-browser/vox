@@ -64,7 +64,7 @@ fn parse_page_preload_document(loaded LoadedPage, scripting_enabled bool) &dom.D
 	// font caches even though the native page will never use those faces.
 	install_browser_document_font_policies(mut document)
 	document.set_display_device_pixel_ratio(html.display_device_pixel_ratio())
-	document.enable_native_storage()
+	document.enable_transient_native_storage()
 	platform.leave_persistent(persistent)
 	mut allocations := enter_preload_document_storage(document)
 	defer { allocations.finish() }

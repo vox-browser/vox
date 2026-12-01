@@ -6,12 +6,24 @@ import platform
 // storage. Parsing and rendering payloads have this explicitly opted-in owner.
 // General DOM APIs retain their existing allocation and snapshot lifetimes.
 pub fn (mut d Document) enable_native_storage() {
+	d.enable_native_storage_owner(true)
+}
+
+// For a document that lives briefly and that scripts never see. Its storage is
+// an ordinary arena, so releasing it frees everything at once. In the collected
+// heap it would stay for as long as any stale word in permanent memory, such
+// as this record's own, refers to one of its nodes.
+pub fn (mut d Document) enable_transient_native_storage() {
+	d.enable_native_storage_owner(false)
+}
+
+fn (mut d Document) enable_native_storage_owner(collected bool) {
 	$if prealloc {
 		if d.native_storage_ == unsafe { nil } {
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut storage := platform.new_retained_arena('native document')
-			platform.js_heap_collect_arena(storage.arena)
+			if collected { platform.js_heap_collect_arena(storage.arena) }
 			d.native_storage_ = storage
 			storage.add_cleanup(fn [storage] () {
 				retire_ranges_in_native_storage(storage)
