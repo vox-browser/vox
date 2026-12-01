@@ -1197,6 +1197,9 @@ pub fn (mut p Page) invalidate_user_style() {
 	for document in p.attached_documents_ {
 		mut mutable_document := unsafe { &dom.Document(document) }
 		mutable_document.style_scope().invalidate_user_style_sheet()
+		for shadow_root in mutable_document.registered_shadow_roots() {
+			shadow_root.style_scope().invalidate_user_style_sheet()
+		}
 		mutable_document.bump_style_environment_version()
 		mutable_document.set_needs_full_style_update(true)
 	}

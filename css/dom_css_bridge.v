@@ -1173,7 +1173,7 @@ pub fn set_document_user_style_sheet(document &dom.Document, css_text string) {
 	}
 	change := prepare_targeted_user_style_change(document, mut scope, css_text)
 	scope.user_style_source = css_text
-	scope.invalidate_rule_cache()
+	scope.invalidate_user_style_sheet()
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.bump_style_environment_version()
 	if targeted := change {
