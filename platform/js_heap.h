@@ -19,10 +19,10 @@ void vox_js_heap_register_thread(void);
 static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
 
 /* Arena scopes whose allocations are collected too: the arenas of page
- * documents (VOX_JS_HEAP_DOCUMENT=0 keeps them uncollected). Each has an object
- * kind of its own. Releasing the arena retires the kind: the next collection
- * frees all of its objects, whatever still points to them, as releasing an
- * ordinary arena does. Main thread only, like platform arenas. */
+ * documents (VOX_JS_HEAP_DOCUMENT=0 keeps them uncollected). The heap knows
+ * which arena an object belongs to. Releasing the arena retires its objects:
+ * the next collection frees all of them, whatever still points to them, as
+ * releasing an ordinary arena does. Main thread only, like platform arenas. */
 #define VOX_JS_HEAP_COLLECTED_SCOPES 8
 extern void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
 extern int vox_js_heap_scope_limit;  /* slots from here on were never used */

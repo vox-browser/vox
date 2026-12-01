@@ -19,11 +19,12 @@ void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
 int vox_js_heap_scope_limit;
 int vox_js_heap_matched_scope;
 /* A slot is free again once a collection has freed its retired objects. */
-static int vox_js_heap_scope_kinds[VOX_JS_HEAP_COLLECTED_SCOPES]; /* 0 before the first use */
-static unsigned vox_js_heap_retired_scopes;                       /* bit per slot */
+static unsigned vox_js_heap_retired_scopes; /* bit per slot */
 
-int vox_js_heap_object_kind(void *base);                 /* js_heap_gc.c */
-void vox_js_heap_clear_kinds(unsigned kinds, int poison); /* js_heap_gc.c */
+/* js_heap_gc.c */
+void vox_js_heap_set_owner(void *base, int owner);
+int vox_js_heap_owner(void *base);
+void vox_js_heap_clear_owners(unsigned retired, int poison);
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
 typedef struct {
@@ -136,18 +137,14 @@ static void vox_js_heap_clear_retired(void) {
         const char *setting = getenv("VOX_JS_HEAP_POISON_RETIRED");
         poison = setting && strcmp(setting, "1") == 0;
     }
-    unsigned kinds = 0;
-    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
-        if (vox_js_heap_retired_scopes & (1u << index)) kinds |= 1u << vox_js_heap_scope_kinds[index];
-    }
-    vox_js_heap_clear_kinds(kinds, poison);
+    vox_js_heap_clear_owners(vox_js_heap_retired_scopes, poison);
 }
 
 /* Other threads neither map nor unmap arena blocks while a collection marks
  * them. */
 static void vox_js_heap_collection_event(GC_EventType event) {
     if (event == GC_EVENT_START) pthread_mutex_lock(&vox_js_heap_blocks_lock);
-    else if (event == GC_EVENT_MARK_END && vox_js_heap_retired_scopes) vox_js_heap_clear_retired();
+    else if (event == GC_EVENT_MARK_END && vox_js_heap_scope_limit) vox_js_heap_clear_retired();
     else if (event == GC_EVENT_END) pthread_mutex_unlock(&vox_js_heap_blocks_lock);
 }
 
@@ -333,9 +330,6 @@ int vox_js_heap_collect_scope(void *scope) {
     }
     for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
         if (vox_js_heap_collected_scopes[index] || (vox_js_heap_retired_scopes & (1u << index))) continue;
-        if (!vox_js_heap_scope_kinds[index]) {
-            vox_js_heap_scope_kinds[index] = (int)GC_new_kind(GC_new_free_list(), GC_DS_LENGTH, 1, 1);
-        }
         vox_js_heap_collected_scopes[index] = scope;
         if (index >= vox_js_heap_scope_limit) vox_js_heap_scope_limit = index + 1;
         return 1;
@@ -348,7 +342,7 @@ int vox_js_heap_scope_owns(void *scope, void *pointer) {
     for (int index = 0; index < vox_js_heap_scope_limit; index++) {
         if (vox_js_heap_collected_scopes[index] != scope) continue;
         void *base = GC_base(pointer);
-        return base && vox_js_heap_object_kind(base) == vox_js_heap_scope_kinds[index];
+        return base && vox_js_heap_owner(base) == index + 1;
     }
     return 0;
 }
@@ -357,11 +351,7 @@ int vox_js_heap_keeps(void *pointer) {
     if (vox_js_heap_state != 1) return 0;
     void *base = GC_base(pointer);
     if (!base) return 0;
-    int kind = vox_js_heap_object_kind(base);
-    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
-        if (vox_js_heap_scope_kinds[index] == kind) return 0;
-    }
-    return 1;
+    return vox_js_heap_owner(base) == 0;
 }
 
 int vox_js_heap_has_retired(void) { return vox_js_heap_retired_scopes != 0; }
@@ -376,7 +366,7 @@ static int64_t vox_js_heap_stress_since;
 static int vox_js_heap_count_document = -1;
 
 void *vox_js_heap_malloc_untracked(int64_t size) {
-    int kind = vox_js_heap_matched_scope; /* a collection below can match another */
+    int scope = vox_js_heap_matched_scope; /* a collection below can match another */
     if (vox_js_heap_count_document < 0) {
         const char *value = getenv("VOX_JS_HEAP_COUNT_DOCUMENT");
         vox_js_heap_count_document = !(value && strcmp(value, "0") == 0);
@@ -394,8 +384,9 @@ void *vox_js_heap_malloc_untracked(int64_t size) {
             vox_js_heap_collect_locked();
         }
     }
-    void *result = GC_malloc_kind(size > 0 ? (size_t)size : 1, vox_js_heap_scope_kinds[kind]);
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
     if (!result) abort();
+    vox_js_heap_set_owner(result, scope + 1);
     return result;
 }
 

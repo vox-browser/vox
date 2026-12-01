@@ -227,3 +227,110 @@ fn test_documents_opened_in_turn_do_not_accumulate() {
 	}
 	assert js_heap_bytes() - base < 4_000_000
 }
+
+@[noinline]
+fn js_heap_scope_js_fill(count int, value u64) &JsHeapScopeRoots {
+	persistent := enter_persistent()
+	mut roots := &JsHeapScopeRoots{ records: []voidptr{cap: count} }
+	leave_persistent(persistent)
+	for index in 0 .. count {
+		entered := js_heap_enter()
+		unsafe {
+			mut record := &JsHeapScopeRecord(vcalloc(int(sizeof(JsHeapScopeRecord))))
+			record.words[0] = value + u64(index)
+			roots.records << voidptr(record)
+		}
+		js_heap_leave(entered)
+	}
+	return roots
+}
+
+fn js_heap_scope_js_check(roots &JsHeapScopeRoots, value u64, storage &RetainedArena) {
+	for index, pointer in roots.records {
+		assert unsafe { (&JsHeapScopeRecord(pointer)).words[0] } == value + u64(index)
+		assert js_heap_keeps(pointer)
+		assert storage.arena.scope == unsafe { nil } || !storage.arena.contains(pointer)
+	}
+}
+
+// Pages and JavaScript share the heap's blocks.
+fn test_objects_interleaved_in_blocks_keep_their_owners() {
+	if !js_heap_scopes_enabled() { return }
+	mut first := js_heap_scope_open()
+	mut second := js_heap_scope_open()
+	mut objects := []&JsHeapScopeRoots{}
+	mut a := []&JsHeapScopeRoots{}
+	mut b := []&JsHeapScopeRoots{}
+	for round in 0 .. 200 {
+		a << js_heap_scope_fill(first, 5, u64(round) * 10)
+		objects << js_heap_scope_js_fill(5, u64(round) * 100)
+		b << js_heap_scope_fill(second, 5, u64(round) * 1000)
+	}
+	js_heap_collect()
+	for round in 0 .. 200 {
+		for pointer in a[round].records { assert first.arena.contains(pointer) && !second.arena.contains(pointer) }
+		for pointer in b[round].records { assert second.arena.contains(pointer) && !first.arena.contains(pointer) }
+	}
+	first.release()
+	js_heap_collect()
+	for round in 0 .. 200 {
+		js_heap_scope_js_check(objects[round], u64(round) * 100, second)
+		js_heap_scope_check(b[round], u64(round) * 1000)
+		for pointer in b[round].records { assert second.arena.contains(pointer) }
+	}
+	second.release()
+	js_heap_collect()
+	for round in 0 .. 200 { js_heap_scope_js_check(objects[round], u64(round) * 100, second) }
+}
+
+// What a page dropped while it lived is reused for JavaScript and other pages.
+fn test_reused_memory_does_not_keep_its_owner() {
+	if !js_heap_scopes_enabled() { return }
+	mut storage := js_heap_scope_open()
+	for _ in 0 .. 4 {
+		mut garbage := js_heap_scope_fill(storage, 10_000, 3)
+		unsafe { vmemset(garbage.records.data, 0, garbage.records.len * int(sizeof(voidptr))) }
+		assert js_heap_scope_clear_stack(40) > 0
+		js_heap_collect()
+	}
+	objects := js_heap_scope_js_fill(10_000, 70)
+	js_heap_scope_js_check(objects, 70, storage)
+	kept := js_heap_scope_fill(storage, 100, 5)
+	storage.release()
+	js_heap_collect()
+	js_heap_scope_js_check(objects, 70, storage)
+	mut other := js_heap_scope_open()
+	more := js_heap_scope_fill(other, 10_000, 8)
+	for pointer in more.records { assert other.arena.contains(pointer) }
+	js_heap_scope_js_check(objects, 70, other)
+	js_heap_collect()
+	js_heap_scope_check(more, 8)
+	other.release()
+	js_heap_collect()
+	js_heap_scope_js_check(objects, 70, other)
+	assert kept.records.len == 100
+}
+
+// A freed block can come back with objects of another size.
+fn test_blocks_change_their_object_size() {
+	if !js_heap_scopes_enabled() { return }
+	for round in 0 .. 6 {
+		mut storage := js_heap_scope_open()
+		mut scope := storage.enter_nested()
+		mut values := [][]u64{}
+		size := [2, 100, 7, 40, 3, 900][round]
+		for number in 0 .. 5000 {
+			mut value := []u64{len: size}
+			value[size - 1] = u64(number)
+			values << value
+		}
+		scope.finish()
+		js_heap_collect()
+		for number in 0 .. 5000 {
+			assert values[number][size - 1] == u64(number)
+			assert storage.arena.contains(unsafe { voidptr(&values[number][size - 1]) })
+		}
+		storage.release()
+		js_heap_collect()
+	}
+}

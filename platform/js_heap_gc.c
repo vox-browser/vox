@@ -135,32 +135,98 @@ void vox_js_heap_write_objects(FILE *out) {
     }
 }
 
-int vox_js_heap_object_kind(void *base) { return HDR(base)->hb_obj_kind; }
-
+/* Which collected scope an object belongs to: a byte per object of the blocks
+ * that hold any, 0 for none or the scope's slot + 1. Pages and JavaScript
+ * share blocks; with a kind of object per page both leave theirs partly
+ * empty, 14 MB on the GitHub page. A byte is cleared when a collection finds
+ * its object unmarked, so every unallocated object has none. Written on the
+ * main thread and while the world is stopped. */
 typedef struct {
-    unsigned kinds;
-    int poison;
-} VoxHeapClear;
+    struct hblk *block;
+    size_t count;
+    unsigned char *owners;
+} VoxHeapOwners;
+static VoxHeapOwners *vox_heap_owners; /* open addressing, at most half full */
+static size_t vox_heap_owner_slots, vox_heap_owner_used;
 
-static void GC_CALLBACK vox_js_heap_clear_block(struct hblk *block, void *data) {
-    VoxHeapClear *clear = data;
-    hdr *header = HDR(block);
-    if (!(clear->kinds & (1u << header->hb_obj_kind))) return;
-    GC_clear_hdr_marks(header);
-    if (!clear->poison) return;
-    size_t size = header->hb_sz;
-    memset(block, 0xa5, size > MAXOBJBYTES ? size : HBLKSIZE / size * size);
+static VoxHeapOwners *vox_js_heap_owner_entry(struct hblk *block) {
+    size_t mask = vox_heap_owner_slots - 1;
+    uint64_t value = (uint64_t)(uintptr_t)block / HBLKSIZE * 0x9e3779b97f4a7c15ULL;
+    size_t index = (size_t)(value >> 32) & mask;
+    while (vox_heap_owners[index].block && vox_heap_owners[index].block != block) index = (index + 1) & mask;
+    return &vox_heap_owners[index];
 }
 
-/* Within a collection, after marking: forget the marks of these kinds. Their
- * free objects are on the kind's own lists, never on a thread's. */
-void vox_js_heap_clear_kinds(unsigned kinds, int poison) {
-    VoxHeapClear clear = {kinds, poison};
-    for (unsigned kind = 0; kind < GC_n_kinds; kind++) {
-        if (!(kinds & (1u << kind))) continue;
-        for (size_t granules = 0; granules <= MAXOBJGRANULES; granules++) GC_obj_kinds[kind].ok_freelist[granules] = NULL;
+static void vox_js_heap_grow_owners(void) {
+    VoxHeapOwners *previous = vox_heap_owners;
+    size_t slots = vox_heap_owner_slots;
+    vox_heap_owner_slots = slots ? slots * 2 : 4096;
+    vox_heap_owners = calloc(vox_heap_owner_slots, sizeof(VoxHeapOwners));
+    if (!vox_heap_owners) abort();
+    for (size_t index = 0; index < slots; index++) {
+        if (previous[index].block) *vox_js_heap_owner_entry(previous[index].block) = previous[index];
     }
-    GC_apply_to_all_blocks(vox_js_heap_clear_block, &clear);
+    free(previous);
+}
+
+static size_t vox_js_heap_block_objects(size_t size) { return size > MAXOBJBYTES ? 1 : HBLKSIZE / size; }
+
+void vox_js_heap_set_owner(void *base, int owner) {
+    struct hblk *block = HBLKPTR(base);
+    size_t size = HDR(block)->hb_sz, count = vox_js_heap_block_objects(size);
+    if (vox_heap_owner_used * 2 >= vox_heap_owner_slots) vox_js_heap_grow_owners();
+    VoxHeapOwners *entry = vox_js_heap_owner_entry(block);
+    if (entry->count != count) { /* the block's first use, or with this size */
+        if (!entry->block) vox_heap_owner_used++;
+        entry->block = block;
+        entry->count = count;
+        free(entry->owners);
+        entry->owners = calloc(count, 1);
+        if (!entry->owners) abort();
+    }
+    entry->owners[count == 1 ? 0 : (size_t)((char *)base - (char *)block) / size] = (unsigned char)owner;
+}
+
+/* `base` is an object's start. */
+int vox_js_heap_owner(void *base) {
+    struct hblk *block = HBLKPTR(base);
+    if (!vox_heap_owner_slots) return 0;
+    VoxHeapOwners *entry = vox_js_heap_owner_entry(block);
+    size_t size = HDR(block)->hb_sz;
+    if (!entry->block || entry->count != vox_js_heap_block_objects(size)) return 0;
+    return entry->owners[entry->count == 1 ? 0 : (size_t)((char *)base - (char *)block) / size];
+}
+
+/* Within a collection, after marking: forget the owners of objects about to be
+ * swept, and the marks of those whose owner is in `retired` (a bit per slot). */
+void vox_js_heap_clear_owners(unsigned retired, int poison) {
+    for (size_t slot = 0; slot < vox_heap_owner_slots; slot++) {
+        VoxHeapOwners *entry = &vox_heap_owners[slot];
+        if (!entry->block) continue;
+        hdr *header = HDR(entry->block);
+        if (IS_FORWARDING_ADDR_OR_NIL(header) || HBLK_IS_FREE(header)
+            || vox_js_heap_block_objects(header->hb_sz) != entry->count) {
+            memset(entry->owners, 0, entry->count);
+            continue;
+        }
+        size_t size = header->hb_sz, marked = 0;
+        int changed = 0;
+        for (size_t index = 0; index < entry->count; index++) {
+            size_t bit = MARK_BIT_NO(index * size, size);
+            int is_marked = mark_bit_from_hdr(header, bit) != 0;
+            int owner = entry->owners[index];
+            if (owner && is_marked && (retired & (1u << (owner - 1)))) {
+                clear_mark_bit_from_hdr(header, bit);
+                is_marked = 0;
+                changed = 1;
+                if (poison) memset((char *)entry->block + index * size, 0xa5, size);
+            }
+            if (!is_marked) entry->owners[index] = 0;
+            marked += (size_t)is_marked;
+        }
+        /* The mark count is approximate, but zero only for a block to free. */
+        if (changed) header->hb_n_marks = marked;
+    }
 }
 
 /* For tests: the static ranges the collector scans. */
