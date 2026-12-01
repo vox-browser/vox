@@ -1,0 +1,103 @@
+# Hacker News homepage render time against Brave
+
+The December 1 production build completed the archived Hacker News homepage
+capture in a median of **632.577 ms with JavaScriptCore** and **571.746 ms with
+LibJS**, compared with **910.542 ms in Brave 158.1.100.59**. Median elapsed time
+was 30.5% lower with JavaScriptCore and 37.2% lower with LibJS. Both Vox engines
+finished ahead of Brave in all seven rounds. The slowest optimized Vox launches
+were 684.540 ms and 627.262 ms, against Brave's fastest launch of 831.842 ms.
+
+Commit `a7fc0790c` lets the tab favicon reuse an in-flight image request owned
+by the same document. Hacker News declares the same SVG as its favicon and
+header logo. Previously the favicon's response could arrive during the initial
+layout, before the logo's own response had been adopted. Publishing that SVG
+through the background loader triggered another complete layout. Reuse lets
+the document image loader publish the logo bytes and wake the browser. A failed
+image request still leaves the favicon eligible for its ordinary fetch.
+
+## Timing cohort
+
+| Round | JSC control (ms) | JSC (ms) | Brave (ms) | LibJS (ms) | LibJS control (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 636.000 | 593.842 | 831.842 | 553.591 | 595.940 |
+| 2 | 654.118 | 627.086 | 894.337 | 627.262 | 598.753 |
+| 3 | 673.603 | 617.543 | 1020.377 | 595.726 | 607.167 |
+| 4 | 642.524 | 653.910 | 853.511 | 564.162 | 592.147 |
+| 5 | 663.385 | 649.229 | 910.542 | 600.082 | 633.455 |
+| 6 | 639.385 | 684.540 | 1053.578 | 571.746 | 624.145 |
+| 7 | 636.864 | 632.577 | 1072.274 | 563.617 | 587.940 |
+| Median | 642.524 | 632.577 | 910.542 | 571.746 | 598.753 |
+
+The same-executable controls set `VOX_DISABLE_TAB_FAVICON_IMAGE_REQUEST_REUSE=1`.
+Median paired savings were **14.156 ms for JSC** and **27.985 ms for LibJS**,
+with five and six wins respectively. Every attempt is listed above. The
+18-CPU macOS 27.2 host had one-minute loads of 24.79–47.65 during the cohort.
+Timing varied across runs and the control and default ranges overlapped.
+
+The timer started immediately before launching each browser through
+LaunchServices with `open -n -g` and the page URL on its command line. This
+followed the [existing launch-to-capture benchmark](../tools/measure_load_against_brave.py)
+with LaunchServices used for both browsers after direct Brave launches stalled
+before DevTools started. Each trial used a fresh process, profile and HTTP
+cache. The original HTTPS origin was replayed locally from the frozen archive,
+with no added settle time and with OS filesystem and shader caches retained.
+Each browser used a 1024×768 document viewport at 2×. Vox's endpoint was a
+complete document PNG on disk, detected by polling at 1 ms. Brave's endpoint
+was the completed PNG written after its load and font readiness checks and
+the CDP screenshot response. The interval includes startup, window setup,
+resource loading, script execution, layout, rasterization and PNG encoding.
+Brave's DevTools readiness-to-file span was 107.7–126.8 ms. Vox includes its
+native capture audit. The timing is for the capture workflow on the replayed
+homepage.
+
+All 35 browser processes exited zero. Their screenshots matched all 3,145,728
+reference pixels, and the audits matched all 30 ordered story IDs, the original
+URL and every archived resource hash. The 3 GiB memory guard adopted all 36
+fresh browser PIDs including Brave's viewport calibration, peaked at
+686,194,688 bytes and exited zero. JSC initialized its native context. LibJS
+executed the author script without a JSC context. On every cold LibJS capture
+the native cache recorded six misses, six pending executables and zero hits,
+compiler invocations and compiled executables at the capture boundary.
+
+Separate stage diagnostics ran two alternating pairs per Vox engine. Both
+controls performed two viewport layouts inside document installation. Each
+default run performed one. The skipped layout used 264–267 million
+main-thread instructions. The CSS background still refreshed 30 paint boxes
+while retaining geometry. These instrumented runs are separate from the table.
+
+## Build and validation
+
+Receipt `20261201-170502-4ab73ba0` built the canonical bundle with V
+`-prod -parallel-cc`, 33 C units and production preallocation. The same
+binary underlies every Vox control and default. The managed build and its
+fresh headless smoke exited zero. Strict deep signature verification also
+passed. The compiler SHA-256 was
+`1a7a1fa0cf5a6777e8e3b027d127a4c42140ec2499554a6b4cd584a17d5cd873`.
+
+| Pinned input | SHA-256 |
+| --- | --- |
+| Vox executable | `41aefc520d2dab1e1122fe197a9acbafabcd792d0a55bf160ebd8c6056addcb1` |
+| Vox adblock worker | `bda671c05bb0cce97b80f47b6c129dc2dc9bda334be79e7ea9fc4ff2a44ab4fc` |
+| Bundled AVIF library | `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` |
+| Brave executable | `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3` |
+| Brave framework, Chromium 158.0.8127.92 | `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc` |
+| Replay archive manifest | `e1425162ca7c3373275914a5e7373f4a6a240ae4ce05d3160cf7039371c63ce0` |
+| Reference PNG | `e19c2f094456366ca3ddcaac9032f4696c98b17c8705bdf6f875fb6bc95b15fb` |
+
+The focused tab favicon and decoded SVG checks passed with `-enable-globals
+-memory-limit 10G -prealloc -gc none`, including success and failure of the
+shared request and preservation of replaced-image geometry. Each 3 GiB test
+guard exited zero. Fresh live HTTPS captures for both engines completed on
+the same production executable with 30 matching story IDs, byte-identical
+PNGs and no script or native errors. The live launches were functional checks.
+
+The broader screenshot run passed 11 of 14 cases, with 10 exact and
+`canvas-text` within its existing tolerance. The three SVG image refresh
+reftests passed exactly. `inline-node`, `ordered-list` and
+`text-decorations` exceeded their existing reference tolerances by differing
+in 6,106, 2,345 and 9,976 pixels respectively. The same-executable control
+reproduced byte-identical actual PNGs for all three. Both screenshot guards
+reported exit 1 for those reference failures. A standalone layout test
+compilation reached the 12 GiB guard, with child exit 137. The focused
+browser-linked decoded SVG tests completed with a fresh compilation and run
+under their guards.

@@ -361,6 +361,14 @@ See the
 | vlang.io (CLI protocol) | 2026-11-01 | 7 | Mean | 8.630 billion | 10.500 billion | **17.81%** | 709.6 | 668.9 | 52.3–54.5 live | 54.8–55.7 live | 59.49–59.79 frozen | [Audit](docs/OPTIMIZED_SITES_AUDIT.md), [comparison](docs/VLANG_RENDERING_INSTRUCTIONS.md), [2026-11-05 FPS](docs/OPTIMIZED_SITES_SCROLL_FPS.md#current-build-2026-11-05), [GPU canvas](docs/VLANG_GPU_PASS.md) (frozen-fixture Vox 0.8–0.9 FPS on 2026-11-01) |
 | GitHub /vlang/v (frozen, script-free) | 2026-11-08 | 7 | Max Vox / min Brave | 8,516,462,391 | 10,718,007,194 | **20.54%** | — | — | — | — | — | [Comparison](docs/GITHUB_BRAVE_INSTRUCTIONS.md), c35 pinned executable `f30a1422`; launch through document PNG (Vox teardown included), observed process-tree lower bounds; native and deferred regressions pass; c35 optimizations are now in newer shared build `23d3335d`, whose instruction cohort has not been rerun |
 
+**Hacker News render time (2026-12-01).** Seven fresh launches per mode
+completed the archived homepage capture in **632.577 ms with JavaScriptCore**
+and **571.746 ms with LibJS**, compared with **910.542 ms in Brave** by median.
+Both Vox modes finished ahead in every round. Timing includes startup and
+native window setup through completed 2× document PNG capture. Every capture
+matched the reference pixels and all 30 stories. Both engines passed a live
+navigation check. [Timing cohort and validation](docs/HACKER_NEWS_BRAVE_RENDER_TIME.md)
+
 **Hacker News, current-Vox follow-up (2026-11-02):** the archived homepage's
 startup-through-encoded-PNG median is **3,974,847,245**, **17.080% below** the
 original Vox baseline of 4,793,590,625; the conservative historical reduction
