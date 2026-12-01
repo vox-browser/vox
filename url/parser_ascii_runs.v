@@ -11,7 +11,8 @@ fn parser_ascii_copyable_prefix_end(code_points []rune, start int, query bool) i
 	for end < code_points.len {
 		code_point := u32(code_points[end])
 		if parser_is_ascii_alphanumeric(code_point)
-			|| code_point in [`!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `-`, `.`, `:`, `;`, `=`, `@`, `_`, `~`]
+			|| code_point in [`!`, `$`, `&`, `'`, `(`, `)`, `*`, `+`, `,`, `-`, `.`, `:`, `;`,
+				`=`, `@`, `_`, `~`]
 			|| (query && code_point in [`/`, `?`]) {
 			end++
 		} else {
