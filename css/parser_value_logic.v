@@ -660,11 +660,14 @@ fn (mut parser Parser) parse_first_property_accepting_numeric_type(property_ids 
 		parser.pop_temporary_value_parsing_context()
 	}
 
-	// Angle/frequency/length/time percentages share one grammar production in
-	// Ladybird. Probe it first whenever the selected property also accepts a
-	// percentage, then fall back to the plain dimension parser.
-	if property_accepts_type(property_id, .percentage) && value_type in [.angle, .frequency, .length,
-		.time] {
+	// Probe a dimension-percentage grammar only when percentages resolve
+	// against that dimension, then fall back to the plain dimension parser.
+	percentage_dimension_matches := if dimension := property_resolves_percentages_relative_to(property_id) {
+		dimension == value_type
+	} else {
+		false
+	}
+	if percentage_dimension_matches && value_type in [.angle, .frequency, .length, .time] {
 		mut percentage_transaction := tokens.clone()
 		mut percentage_value := ?StyleValue(none)
 		match value_type {
