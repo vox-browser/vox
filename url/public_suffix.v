@@ -2,11 +2,12 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Translation of the generated LibURL/PublicSuffixData.cpp and the public
-// suffix helpers in LibURL/URL.cpp. The embedded input is the identical PSL
-// snapshot used by the upstream checkout.
+// Translation of LibURL's public-suffix matching semantics. The portable
+// lookup retains Vox's committed PSL snapshot in a sorted reversed-label
+// table, including the snapshot's Unicode, wildcard, and exception rules.
 module url
 
+import encoding.punycode
 import platform
 
 const public_suffix_list_reversed = platform.embedded_text($embed_file('public_suffix_list_reversed.dat'))
@@ -49,49 +50,96 @@ fn is_reversed_public_suffix(value string) bool {
 	return false
 }
 
-// PublicSuffixData::get_public_suffix().
-pub fn get_public_suffix(input_string string) ?string {
-	mut input := input_string.split('.')
-	input.reverse_in_place()
-	mut matched_parts := []string{}
-	mut overall_search_string := ''
-	for part in input {
-		search_string := overall_search_string + part
-		if is_reversed_public_suffix(search_string) {
-			matched_parts << part
-			overall_search_string += part + '.'
-			continue
-		}
-		// Preserve the generated Ladybird lookup exactly. This probes the
-		// wildcard entry at the current reversed-label prefix.
-		if is_reversed_public_suffix(overall_search_string + '.') {
-			matched_parts << part
-			overall_search_string += part + '.'
-			continue
-		}
-		break
-	}
-	matched_parts.reverse_in_place()
-	result := matched_parts.join('.')
-	return if result == '' { none } else { result }
+struct NormalizedPublicSuffixDomain {
+	host         string
+	trailing_dot string
 }
 
-// LibURL's generated public API performs membership against its reversed
-// sorted table.
-pub fn is_public_suffix(host string) bool {
-	return is_reversed_public_suffix(host)
-}
-
-// https://github.com/publicsuffix/list/wiki/Format#algorithm
-pub fn get_registrable_domain(host string) ?string {
-	public_suffix := get_public_suffix(host) or { return none }
-	if !host.ends_with(public_suffix) || host == public_suffix {
+// PublicSuffixData accepts canonical URL domains and preserves one root dot
+// in returned values. IP addresses and opaque hosts have no matching PSL rule.
+fn normalize_public_suffix_domain(input string) ?NormalizedPublicSuffixDomain {
+	parsed := parse_host(input, false) or { return none }
+	if !parsed.is_domain() {
 		return none
 	}
-	mut subhost := host[..host.len - public_suffix.len].trim_right('.')
+	mut host := (parsed as string).trim_left('.')
+	if host == '' {
+		return none
+	}
+	trailing_dot := if host.ends_with('.') { '.' } else { '' }
+	if trailing_dot != '' {
+		host = host[..host.len - 1]
+		if host == '' {
+			return none
+		}
+	}
+	return NormalizedPublicSuffixDomain{
+		host: host
+		trailing_dot: trailing_dot
+	}
+}
+
+// The committed reversed table contains lowercase NFC Unicode labels. Decode
+// canonical A-labels only at this lookup boundary; returned domains retain
+// their canonical ASCII form.
+fn public_suffix_lookup_label(label string) string {
+	if label.starts_with('xn--') {
+		return punycode.decode(label[4..]) or { label }
+	}
+	return label
+}
+
+// Match explicit PSL rules, including wildcard and exception entries. Keep
+// scanning when an intermediate prefix is absent: private rules can have more
+// labels than any shorter rule. Unknown TLDs do not acquire an implicit '*';
+// Host.public_suffix() owns the URL Standard's fallback.
+fn matching_public_suffix(host string) ?string {
+	labels := host.split('.')
+	mut reversed_prefix := ''
+	mut matched_labels := 0
+	for index := labels.len - 1; index >= 0; index-- {
+		label := public_suffix_lookup_label(labels[index])
+		if is_reversed_public_suffix(reversed_prefix + '!' + label) {
+			return labels[index + 1..].join('.')
+		}
+		if is_reversed_public_suffix(reversed_prefix + label)
+			|| is_reversed_public_suffix(reversed_prefix + '*') {
+			matched_labels = labels.len - index
+		}
+		reversed_prefix += label + '.'
+	}
+	if matched_labels == 0 {
+		return none
+	}
+	return labels[labels.len - matched_labels..].join('.')
+}
+
+// PublicSuffixData::find_matching_public_suffix().
+pub fn get_public_suffix(input string) ?string {
+	domain := normalize_public_suffix_domain(input) or { return none }
+	suffix := matching_public_suffix(domain.host) or { return none }
+	return suffix + domain.trailing_dot
+}
+
+// PublicSuffixData::is_matching_public_suffix(). Callers supply ordinary host
+// order; the private matcher reverses labels for the embedded table.
+pub fn is_public_suffix(input string) bool {
+	domain := normalize_public_suffix_domain(input) or { return false }
+	suffix := matching_public_suffix(domain.host) or { return false }
+	return suffix == domain.host
+}
+
+// PublicSuffixData::find_matching_registrable_domain().
+pub fn get_registrable_domain(input string) ?string {
+	domain := normalize_public_suffix_domain(input) or { return none }
+	suffix := matching_public_suffix(domain.host) or { return none }
+	if domain.host == suffix {
+		return none
+	}
+	subhost := domain.host[..domain.host.len - suffix.len].trim_right('.')
 	if subhost == '' {
 		return none
 	}
 	start_index := subhost.last_index('.') or { -1 }
-	return host[start_index + 1..]
+	return domain.host[start_index + 1..] + domain.trailing_dot
 }
