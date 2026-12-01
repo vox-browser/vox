@@ -57,8 +57,6 @@ for argument in "$@"; do
 done
 if [ -n "$v_prod_flag" ] && [ "$seen_single_option" = 0 ]; then single_c_unit_flag=--no-parallel-cc; fi
 repo_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-# V owns the build helpers; the shell only bootstraps compiler discovery.
-v_tool() { sh "$repo_dir/tools/run_v_tool.sh" "$@"; }
 if [ "${VOX_BUILD_SUPERVISED:-0}" != 1 ]; then
     exec sh "$repo_dir/tools/run_v_tool.sh" rebuild_browser --build $single_c_unit_flag $parallel_c_unit_flag $v_prod_flag
 fi
@@ -79,10 +77,24 @@ export MACOSX_DEPLOYMENT_TARGET
 # current job, then hand off before starting another compiler. The successor
 # uses the same queued request and guard; no process is interrupted.
 if [ "${VOX_BUILD_COMPILE_PROTOCOL:-}" != bundle-lease-v11-linear-inventory ]; then
-    v_tool rebuild_browser --upgrade-worker
+    sh "$repo_dir/tools/run_v_tool.sh" rebuild_browser --upgrade-worker
     exit 75
 fi
 : "${VOX_BUILD_RECEIPT_DIR:?production build receipt directory is required}"
+# Build one V dispatcher for this job and invoke each helper in a fresh process.
+tool_dir=$(mktemp -d "${TMPDIR:-/tmp}/vox-production-tools.XXXXXX")
+compile_dir=
+cleanup_build() {
+    if [ -n "$compile_dir" ]; then rm -rf "$compile_dir"; fi
+    rm -rf "$tool_dir"
+}
+trap cleanup_build EXIT
+sh "$repo_dir/tools/run_v_tool.sh" --compile-dispatcher "$tool_dir/build_tools"
+v_tool() (
+    # Only the manifest helper sets these variables for the compiler it runs.
+    unset V_MACOS_V3_SOURCE_MANIFEST V_MACOS_V3_C_ERROR_DIR
+    VFLAGS= V_MACOS_V3_NO_FALLBACK=1 "$tool_dir/build_tools" "$@"
+)
 v_tool production_source_manifest begin --root "$repo_dir" \
     --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json"
 
@@ -161,8 +173,6 @@ if [ -n "$input_compressor" ]; then
 fi
 mkdir -p "$compiler_output_root"
 compile_dir=$(mktemp -d "$compiler_output_root/compiler-output.XXXXXX")
-# Failed builds exit through set -e; remove their scratch as well.
-trap 'rm -rf "$compile_dir"' EXIT
 echo "Compiler outputs: $compile_dir"
 cp "$repo_dir/packaging/Info.plist" "$bundle_dir/Contents/Info.plist"
 cp "$repo_dir/packaging/Vox.icns" "$resources_dir/Vox.icns"
@@ -253,7 +263,7 @@ export V_MACOS_V3_NO_FALLBACK
 # graph while leaving pointer-free buffers atomic. Optimized forced-GC tests
 # cover nested token strings, CSSOM values and arena records. boehm_full
 # remains available as an ownership diagnostic.
-ui2_modules=$(sh "$repo_dir/tools/run_v_tool.sh" prepare_ui2 "$v_compiler")
+ui2_modules=$(v_tool prepare_ui2 "$v_compiler")
 http_modules=$(v_tool prepare_http_compat "$v_compiler")
 # Fetch the optimized VPM archive without Homebrew's optional Graphite2 VM.
 harfbuzz_root=$(v_tool build_harfbuzz)
@@ -531,7 +541,5 @@ if [ -n "$input_compressor" ]; then
 elif command -v codesign >/dev/null 2>&1; then
     codesign --force --sign - --entitlements "$entitlements" "$bundle_dir" >/dev/null
 fi
-rm -rf "$compile_dir"
-
 echo "Built production Vox app: $bundle_dir"
 echo "Run: open '$bundle_dir'"

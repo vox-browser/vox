@@ -30,6 +30,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class VToolLauncherTest(unittest.TestCase):
+    def test_compiles_dispatcher_once_for_multiple_invocations(self):
+        with tempfile.TemporaryDirectory(prefix='vox-v-dispatcher-test-') as directory:
+            scratch = Path(directory)
+            driver = scratch / 'v'
+            output = scratch / 'tools with spaces'
+            calls = scratch / 'calls'
+            driver.write_text('''#!/bin/sh
+set -eu
+test "$1 $2 $3 $4 $5" = '-skip-running -b c -memory-limit 10G'
+test "$6" = -o
+test "$#" -eq 8
+test "${8##*/}" = build_tools.vsh
+test -z "${VFLAGS:-}"
+test -z "${V_MACOS_V3_SOURCE_MANIFEST+x}"
+test -z "${V_MACOS_V3_C_ERROR_DIR+x}"
+printf 'compile\\n' >> "$TEST_COMPILER_CALLS"
+printf '#!/bin/sh\\nprintf "%%s\\\\n" "$@"\\n' > "$7"
+chmod +x "$7"
+touch "$7.c"
+''')
+            driver.chmod(0o755)
+            env = dict(os.environ, V_BIN=str(driver), VFLAGS='-b js', TEST_COMPILER_CALLS=str(calls),
+                       V_MACOS_V3_SOURCE_MANIFEST='1', V_MACOS_V3_C_ERROR_DIR=str(scratch/'manifest'))
+            subprocess.run(['sh', str(ROOT/'tools/run_v_tool.sh'), '--compile-dispatcher', str(output)],
+                           env=env, check=True)
+            self.assertFalse(Path(str(output) + '.c').exists())
+            for arguments in (['browser_backend', 'space arg'], ['prepare_ui2']):
+                self.assertEqual(subprocess.check_output([output, *arguments], text=True).splitlines(), arguments)
+            self.assertEqual(calls.read_text().splitlines(), ['compile'])
+
     def test_releases_generated_c_before_starting_tool(self):
         with tempfile.TemporaryDirectory(prefix='vox-v-launcher-test-') as directory:
             scratch = Path(directory)

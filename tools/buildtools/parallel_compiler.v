@@ -94,7 +94,7 @@ fn prepare_parallel_v(selected string) !string {
 	os.cp(resolved, bootstrap)!
 	os.chmod(bootstrap, 0o755)!
 	mut command := [bootstrap, '-b', 'c', '-nocache', '-memory-limit', '10G', '-cc', 'clang',
-		'-prod', '-no-prod-options', '-cflags', '-O1', '-o', join(work, 'v')]
+		'-prod', '-parallel-cc', '-o', join(work, 'v')]
 	for backend in ['fastc', 'x64', 'amd64', 'arm64', 'ssa', 'eval', 'wasm'] {
 		command << ['-d', 'skip_' + backend]
 	}
