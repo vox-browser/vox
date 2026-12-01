@@ -160,7 +160,12 @@ fn resolve_calc_anchor(node CalcAnchor, calculation_context CalculationContext, 
 // A key identifying a type's canonical unit, if it is a single resolvable unit (or a
 // number/percentage). Two values may only be added when their keys match.
 fn calc_canonical_key(numeric_type NumericType) ?string {
-	if numeric_type.matches_number(none) {
+	// Percent hints constrain the parsed calculation's context. Once resolved,
+	// a dimensionless result still uses the number unit, including progress()
+	// results whose arguments required a length percentage basis.
+	mut number_type := numeric_type
+	number_type.percent_hint = none
+	if number_type.matches_number(none) {
 		return 'number'
 	}
 	if numeric_type.matches_percentage() {
@@ -340,7 +345,24 @@ fn resolve_calc_function(node CalcFunction, calculation_context CalculationConte
 	match node.name {
 		'progress' {
 			calc_consistent_results_type(results) or { return none }
-			return CalcResult{value:(results[0].value-results[1].value)/(results[2].value-results[1].value),type_:NumericType.new()}
+			return_type := calc_function_numeric_type(node.name, node.children) or { return none }
+			value := results[0].value
+			start := results[1].value
+			end := results[2].value
+			no_clamp := node.strategy == 'no-clamp'
+			mut progress := 0.0
+			if start != end {
+				progress = (value - start) / (end - start)
+				if !no_clamp {
+					progress = clamp_f64(progress, 0.0, 1.0)
+				}
+			} else if no_clamp && value != start {
+				progress = if value < start { math.inf(-1) } else { math.inf(1) }
+			}
+			return CalcResult{
+				value: progress
+				type_: return_type
+			}
 		}
 		'min' {
 			consistent_type := calc_consistent_results_type(results) or { return none }
