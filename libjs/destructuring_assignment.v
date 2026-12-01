@@ -20,6 +20,18 @@ fn (mut generator BytecodeGenerator) prepare_identifier_assignment(name Utf16Str
 	return PreparedAssignmentTarget{is_binding: true, binding: reference}
 }
 
+// Resolve dynamic assignment bindings before evaluating their right-hand side.
+// Reuse the retained Reference path so eval cannot replace the chosen environment.
+fn (mut generator BytecodeGenerator) prepare_identifier_assignment_if_needed(identifier &Identifier) ?PreparedAssignmentTarget {
+	if identifier.is_inside_with {
+		return generator.prepare_identifier_assignment(identifier.name)
+	}
+	if identifier.is_local() || identifier.is_global {
+		return none
+	}
+	return generator.prepare_identifier_assignment(identifier.name)
+}
+
 fn (mut generator BytecodeGenerator) prepare_expression_assignment(mut vm VM, expression &Expression) !PreparedAssignmentTarget {
 	if expression.kind.tag == .member {
 		base, key := generator.member_reference(mut vm, expression)!
