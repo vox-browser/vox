@@ -1,5 +1,13 @@
 # LibWeb V translation inventory
 
+## Ladybird May 14–23, 2026 backward-port batch (2026-12-01)
+
+Screened all **494 Ladybird messages and complete changed-file inventories** for May 14–23, 2026 UTC, totaling **3,749 changed-file entries**. The five populated API pages contain 100/100/100/100/94 commits; the sixth is empty. The inventory records **115 detailed source/native review records** and **379 message/files-only records**. This batch is stacked on [PR #84](https://github.com/vox-browser/vox/pull/84) at `b609112a606d82a2190ec36b29fad362a0d52c55`.
+
+Implemented **22 focused production commits across 28 V files from 24 upstream sources**: geometry/transform safety and Typed OM fallback, native LibJS binding-reference retention, detached CSS rule insertion, prefixed gradients, animation events, computed font descriptors, document/rendering/fragment lifecycle, XML loading and shared-image controller release. **23 sources are translated and one is explicitly partial**: decoded CSSOM tokenization, with whole-sheet transport/cache input-kind migration deferred. Font context and compact image transport limits are recorded in the audit.
+
+Exact replay of all **37 intermediate production blobs**, independent source/caller review and refetch of all **28 final files** passed. GitHub confirms the production changes are **22 commits ahead, zero behind**, with the pinned base as merge base and only the intended V paths. **No compiler, parser, formatter, build, local pre-commit hook or managed post-commit rebuild ran** because the workspace storage was exhausted; the PR remains a draft pending compiler/build validation. **No tests or fixtures were added, modified or run.** See the [batch audit](docs/LADYBIRD_2026-05-14_2026-05-23.md) and [complete source inventory](docs/LADYBIRD_2026-05-14_2026-05-23_INVENTORY.md). Next older window: **May 4–13, 2026**.
+
 ## Ladybird May 24–June 2, 2026 backward-port batch (2026-12-01)
 
 Screened all **430 Ladybird messages and complete changed-file inventories** with UTC committer timestamps from May 24 through June 2, 2026. The five-page API inventory and filtered Git history match exactly. Selected production diffs and native owners/callers were reviewed at the explicit per-source depth. This batch is stacked on [PR #83](https://github.com/vox-browser/vox/pull/83), preserving the newer translated windows.
