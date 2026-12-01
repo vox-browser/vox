@@ -1197,16 +1197,8 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		}
 	}
 
-	// Sort by name for deterministic output.
-	vars_to_initialize.sort_with_compare(fn (a &VarToInit, b &VarToInit) int {
-		if a.name < b.name {
-			return -1
-		}
-		if b.name < a.name {
-			return 1
-		}
-		return 0
-	})
+	// V maps retain declaration insertion order. Preserve it in both lists,
+	// just as the upstream IndexMap does for variable-initialization metadata.
 	var_names := vars_to_initialize.map(it.name)
 
 	arguments_key := 'arguments'
