@@ -126,12 +126,12 @@ pub fn (mut track AudioTrack) set_enabled(enabled bool) {
 		return
 	}
 	track.enabled = enabled
-	if list := track.audio_track_list {
-		if queue_change := track.queue_change_task_for_list {
-			queue_change(list)
-		} else {
-			track.queue_change_task()
-		}
+	// Detached tracks retain their attribute state without changing playback.
+	list := track.audio_track_list or { return }
+	if queue_change := track.queue_change_task_for_list {
+		queue_change(list)
+	} else {
+		track.queue_change_task()
 	}
 	track.set_playback_manager_enabled(track, enabled)
 }
@@ -270,26 +270,22 @@ pub fn (mut track VideoTrack) set_selected(selected bool) {
 	if track.selected == selected {
 		return
 	}
-	if list := track.video_track_list {
-		for other_track in list.video_tracks {
-			if voidptr(other_track) != voidptr(track) {
-				mut mutable_other_track := unsafe { &VideoTrack(other_track) }
-				mutable_other_track.selected = false
-			}
-		}
-
-		previously_unselected_track_is_selected := !track.selected && selected
-		selected_track_was_unselected_without_another_selection := track.selected && !selected
-		if previously_unselected_track_is_selected || selected_track_was_unselected_without_another_selection {
-			if queue_change := track.queue_change_task_for_list {
-				queue_change(list)
-			} else {
-				track.queue_change_task()
-			}
+	track.selected = selected
+	// A removed track's selected attribute has no effect on its former list
+	// or on the media element that created it.
+	list := track.video_track_list or { return }
+	for other_track in list.video_tracks {
+		if voidptr(other_track) != voidptr(track) {
+			mut mutable_other_track := unsafe { &VideoTrack(other_track) }
+			mutable_other_track.selected = false
 		}
 	}
 
-	track.selected = selected
+	if queue_change := track.queue_change_task_for_list {
+		queue_change(list)
+	} else {
+		track.queue_change_task()
+	}
 	if selected {
 		track.set_selected_playback_track(unsafe { &VideoTrack(track) })
 	} else {
