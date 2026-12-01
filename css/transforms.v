@@ -2494,13 +2494,13 @@ pub fn TransformationStyleValue.identity_transformation(transform_function Trans
 		.perspective {
 			[StyleValue(CustomIdentStyleValue.create('none'))]
 		}
-		.rotate, .rotate_x, .rotate_y, .rotate_z {
+		.rotate, .rotate_x, .rotate_y, .rotate_z, .skew, .skew_x, .skew_y {
 			[zero_angle]
 		}
 		.rotate3d {
 			[number_one, number_one, number_one, zero_angle]
 		}
-		.skew, .skew_x, .skew_y, .translate, .translate_x, .translate_y, .translate_z {
+		.translate, .translate_x, .translate_y, .translate_z {
 			[zero_length]
 		}
 		.translate3d {
