@@ -1201,6 +1201,8 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 				invalidation = required_invalidation_after_style_change_full()
 			}
 			pseudo_abstract.set_computed_properties(none)
+			// Candidate-cache misses bypass pseudo-style creation entirely.
+			pseudo_abstract.set_custom_property_data(none)
 		}
 	}
 	for ancestor in pseudo_filter_ancestors {

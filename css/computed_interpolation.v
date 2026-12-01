@@ -14898,7 +14898,14 @@ pub fn (s &StyleComputer) compute_style_impl(abstract_element dom.AbstractElemen
 	s.begin_computed_property_page_batch()
 	defer { s.end_computed_property_page_batch() }
 	computed := s.compute_style_impl_with_animated_custom_property_recompute(abstract_element, mode,
-		did_change_custom_properties, scope, true) or { return none }
+		did_change_custom_properties, scope, true) or {
+		if mode == .create_pseudo_element_style_if_needed {
+			// No generated pseudo style owns the previous custom-property data.
+			// This also covers native candidate and content preflight shortcuts.
+			abstract_element.set_custom_property_data(none)
+		}
+		return none
+	}
 	s.publish_computed_property_pages(computed)
 	return computed
 }
