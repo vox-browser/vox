@@ -1,5 +1,13 @@
 # LibWeb V translation inventory
 
+## Ladybird May 24–June 2, 2026 backward-port batch (2026-12-01)
+
+Screened all **430 Ladybird messages and complete changed-file inventories** with UTC committer timestamps from May 24 through June 2, 2026. The five-page API inventory and filtered Git history match exactly. Selected production diffs and native owners/callers were reviewed at the explicit per-source depth. This batch is stacked on [PR #83](https://github.com/vox-browser/vox/pull/83), preserving the newer translated windows.
+
+Implemented **26 focused production commits across 32 V files from 25 upstream sources**, plus two formatting follow-ups: style/layout/text-cache invalidation, inherited animation refresh, canvas calculated/font-relative spacing, premultiplied gradient stops and shadow-tree SVG lookup; DOM/media/iframe lifecycle, hidden animated images and drag cancellation; URL/HTML WTF-8 boundaries and ASCII parser runs. **24 sources are ported and one is explicitly partial** (`revert-layer` context matching, with full shadow cascade ordering deferred).
+
+The pinned V compiler passed the combined layout/HTML/Page/URLPattern and animations/CSS import graphs. All 32 changed V files parsed; all three new files are formatted and no existing formatting status regressed. Whitespace/artifact checks and exact GitHub blob/tree publication matched. **No tests or fixtures were added, modified or run; no browser/runtime smoke or full application build/link was performed.** See the [audit](docs/LADYBIRD_2026-05-24_2026-06-02.md) and [complete source inventory](docs/LADYBIRD_2026-05-24_2026-06-02_INVENTORY.md). Next older window: **May 14–23, 2026**.
+
 ## Ladybird June 3–12, 2026 backward-port batch (2026-12-01)
 
 Screened all **414 Ladybird commit messages and changed-file inventories** with UTC committer timestamps from June 3 through June 12, 2026, across five GitHub API pages. Selected production diffs and native owners/callers were inspected at the explicit per-source depth. This batch is stacked on [PR #82](https://github.com/vox-browser/vox/pull/82), preserving the newer translated windows.
