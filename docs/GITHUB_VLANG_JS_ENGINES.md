@@ -7216,3 +7216,58 @@ Checks: LibJS suite under collection stress (486 passed, the same 15
 failures); fifteen affected files in five configurations; six html script test
 files; ChatGPT and eight archives pixel-identical with the cache on and off;
 eight browserjs files, and the three that also fail with the cache off.
+
+### Mapped selectors and declaration texts (`b4f6ab7da`, `4a918aa69`)
+
+The sample of a warm visit has 83 MB of CSS in the document arena. About
+50 MB of it depends only on the stylesheets: parsed stylesheets 32 MB, and
+rule caches, invalidation data and parsed values about 23 MB, some of which
+also depends on the document. Computed styles, about 26 MB, belong to the
+page. The page's 19 stylesheets (2.6 MB of text) have 16,318 style rules with
+17,376 different selectors and 43,075 declarations.
+
+- `b4f6ab7da`: reading a selector graph never writes to it, and it holds no
+  optionals. Records shrank from 312 to at most 176 bytes; alone this made no
+  measurable difference.
+- `4a918aa69`: the first parse of a large author stylesheet stores its selector
+  graphs and declaration texts in a file; a later parse of the same text maps
+  the file at a fixed address and uses them in place. Rules, declarations,
+  rule caches and computed styles are made as before.
+
+Production bundle of `4a918aa69` (parallel C units, executable SHA-256
+`7375d4071d877bd0752d90bb1c31641d5653d880b0464224025979777e0686cd`), two
+cohorts of a seed and three pairs, controls `VOX_CSS_CACHE=0`; the script
+cache is on in both. The seeds wrote 15 files, 14 MB, and every cached visit
+read all 15. Host load was 26-40 in the first cohort and 11-31 in the second,
+so peaks are not comparable; settled memory is not affected by load alone.
+
+| Cohort | Visit | Settled (MB) | Live in the heap (MB) | Pixels different from the seed |
+| --- | --- | --- | --- | --- |
+| 1 | k1 on | 365.0 | 165.6 | 0 |
+| 1 | c1 off | 421.0 | 206.8 | 0 |
+| 1 | c2 off | 384.1 | 183.9 | 0 |
+| 1 | k2 on | 393.5 | 188.5 | 0 |
+| 1 | k3 on | 363.9 | 165.8 | 0 |
+| 1 | c3 off | 383.5 | 183.7 | 0 |
+| 2 | k1 on | 362.1 | 166.0 | 0 |
+| 2 | c1 off | 433.1 | 209.2 | 949 |
+| 2 | c2 off | 381.9 | 183.9 | 0 |
+| 2 | k2 on | 363.8 | 165.9 | 0 |
+| 2 | k3 on | 390.8 | 188.5 | 0 |
+| 2 | c3 off | 379.1 | 183.7 | 0 |
+
+The median of six is 364.5 MB with the files and 383.8 MB without, 19.3 MB
+less; live data fell by 18 MB, as the sizes of the records predicted. A
+private single-unit build measured 361.1 against 397.3 MB, which overstates
+the change: two of its controls were heavy visits.
+
+Open: heavy visits. Four of these twelve settled 27-50 MB higher, with and
+without the files. The settled collection ran in them; 23-25 MB more is live,
+always about the same amount. The cause is not known. One of them
+also shows a one-pixel loading bar (949 pixels, y=167) in its capture.
+
+Checks: the new tests catch all 24 mutations, in three allocator
+configurations; 117 of 127 (first commit) and 79 of 86 (second) related css
+test files pass, and the others fail the same way at `e4fe4bd44`; nine
+archived sites without the cache (twice), cold and warm: 27 comparisons, no
+different pixels; the code cache's fifteen test files in five configurations.
