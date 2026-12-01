@@ -591,12 +591,22 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 		return index == pattern.offset
 	}
 
-	// Solve index = A*n + B for a non-negative integer n. Widen before
-	// subtraction so extreme 32-bit coefficients cannot overflow; using A
-	// directly also avoids negating its minimum value.
-	delta := i64(index) - i64(pattern.offset)
-	step_size := i64(pattern.step_size)
-	return delta % step_size == 0 && delta / step_size >= 0
+	// Solve index = A*n + B for a non-negative integer n. Vox accepts native
+	// 64-bit coefficients, so even a widened signed subtraction can overflow.
+	// After checking the direction, unsigned subtraction gives the exact
+	// non-negative distance over the full signed range. Unsigned negation also
+	// preserves the magnitude of the minimum signed step.
+	if pattern.step_size > 0 {
+		if index < pattern.offset {
+			return false
+		}
+		return (u64(index) - u64(pattern.offset)) % u64(pattern.step_size) == 0
+	}
+	if index > pattern.offset {
+		return false
+	}
+	step_magnitude := u64(0) - u64(pattern.step_size)
+	return (u64(pattern.offset) - u64(index)) % step_magnitude == 0
 }
 
 // https://drafts.csswg.org/css-syntax-3/#serializing-anb
