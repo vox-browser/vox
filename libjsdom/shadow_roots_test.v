@@ -40,6 +40,31 @@ fn test_declarative_shadow_attachment_reuses_the_actual_root_and_clears_its_chil
 	assert shadow_binding_eval(mut vm, 'var element=document.getElementById("host"),before=element.shadowRoot,child=before.firstChild,after=element.attachShadow({mode:"open"});before===after&&after.firstChild===null&&child.parentNode===null&&after.host===element')!.as_bool()
 }
 
+fn test_set_html_unsafe_replaces_template_contents_and_shadow_children() {
+	mut host, mut vm := shadow_binding_fixture('<body><div id="host"></div></body>')!
+	defer { host.close() }
+	assert shadow_binding_eval(mut vm, '
+		var host = document.getElementById("host");
+		var root = host.attachShadow({mode: "open"}), template = document.createElement("template");
+		host.setHTMLUnsafe("<p id=light>light</p>");
+		root.setHTMLUnsafe("<span id=inside>before</span>");
+		var original = root.getElementById("inside");
+		template.setHTMLUnsafe("<!--marker--><em>updated</em>");
+		var parsed = template.content.firstChild.nodeValue === "marker" &&
+			template.content.lastChild.textContent === "updated" && template.firstChild === null;
+		root.setHTMLUnsafe("<strong>replacement</strong>");
+		var errors = 0;
+		for (var operation of [
+			() => host.setHTMLUnsafe(),
+			() => ShadowRoot.prototype.setHTMLUnsafe.call(host, ""),
+			() => template.setHTMLUnsafe(Symbol())
+		]) try { operation(); } catch (error) { if (error instanceof TypeError) errors++; }
+		parsed && root === host.shadowRoot && root.firstChild.textContent === "replacement" &&
+			original.textContent === "before" && root.getElementById("inside") === null &&
+			host.firstChild.id === "light" && errors === 3;
+	')!.as_bool()
+}
+
 fn test_cached_shadow_attachment_uses_current_native_owners_without_a_compiler() {
 	directory := os.join_path(os.temp_dir(), 'vox-shadow-cache-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

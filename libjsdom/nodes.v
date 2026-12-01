@@ -230,6 +230,18 @@ fn (mut host Host) install_nodes() ! {
 			unsafe { nil }
 		})
 	}
+	host.method_attributes(mut element, 'setHTMLUnsafe', 1, fn [host] (mut vm libjs.VM) !libjs.Value {
+		mut native := unsafe { &dom.Element(host.element(mut vm)!) }
+		if vm.argument_count() == 0 { return vm.throw_error(.type_error, 'setHTMLUnsafe requires HTML') }
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		text := vm.argument(0).to_primitive_string(mut vm)!.str()
+		mut owner := unsafe { &Host(host) }
+		native.set_html_unsafe(text) or { return owner.dom_error(mut vm, err) }
+		owner.drain_custom_elements()
+		owner.changed()
+		return libjs.js_undefined()
+	}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 	for name in ['getAttribute', 'setAttribute', 'removeAttribute', 'hasAttribute'] {
 		host.method(mut element, name, if name == 'setAttribute' { 2 } else { 1 }, fn [host, name] (mut vm libjs.VM) !libjs.Value {
 			mut actual := unsafe { &dom.Element(host.element(mut vm)!) }
