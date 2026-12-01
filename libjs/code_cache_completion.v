@@ -66,7 +66,7 @@ pub fn complete_next_code_cache_job(directory string) !bool {
 	jobs := code_cache_jobs_directory(directory)
 	now := time.now().unix()
 	for name in os.ls(jobs) or { return false } {
-		if !is_code_cache_file_name(name) { continue }
+		if !platform.is_cache_file_name(name, 64) { continue }
 		path := os.join_path(jobs, name)
 		if !name.ends_with('.job') {
 			if now - os.file_last_mod_unix(path) > code_cache_job_retry_seconds { os.rm(path) or {} }
