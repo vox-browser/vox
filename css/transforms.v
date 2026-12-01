@@ -2332,21 +2332,23 @@ pub fn (style_value TransformationStyleValue) can_be_converted_to_matrix_without
 		if value is LengthStyleValue && !value.length().is_absolute() {
 			return false
 		}
-		// NB: The only calculated values that cannot be fully simplified contain relative
-		//     lengths or length-percentage mixes, both of which are disallowed.
-		if value is CalculatedStyleValue && (value.node.len != 1 || value.node[0] !is CalcNumeric) {
+		if value is CalculatedStyleValue && !value.is_fully_simplified() {
 			return false
 		}
-		if index < metadata.parameters.len && metadata.parameters[index].type_ == .length_percentage {
+		if index >= metadata.parameters.len {
+			return false
+		}
+		value_type := metadata.parameters[index].type_
+		if value_type == .length_percentage {
 			if value is PercentageStyleValue {
 				return false
 			}
-			if value is CalculatedStyleValue && value.node.len == 1 && value.node[0] is CalcNumeric {
-				leaf := value.node[0] as CalcNumeric
-				if leaf.kind == .percentage {
-					return false
-				}
+			if value is CalculatedStyleValue && value.contains_percentage() {
+				return false
 			}
+		}
+		if value_type in [.number, .number_percentage] && value is TreeCountingFunctionStyleValue {
+			return false
 		}
 	}
 	return true
