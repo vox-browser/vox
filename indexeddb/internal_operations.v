@@ -255,6 +255,10 @@ pub fn (mut store ObjectStoreData) store_a_record(record ObjectStoreRecord) ! {
 	if mut log := store.mutation_log_ {
 		log.note_record_stored(record.key)
 	}
+	if store.records.len == 0 || compare_two_keys(store.records.last().key, record.key)! <= 0 {
+		store.records << record
+		return
+	}
 	position := first_record_index_with_key_at_or_after(store.records, record.key, false)
 	store.records.insert(position, ObjectStoreRecord{
 		key:   record.key
