@@ -387,7 +387,7 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 // Normal-flow alignment bounds are retained separately before transforms.
 fn overflow_transformed_rect(node &Node, state &LayoutState, rect css.CSSPixelRect) css.CSSPixelRect {
 	computed := node.computed_values()
-	if computed_transform_is_none(computed) {
+	if !node.is_transformable() || computed_transform_is_none(computed) {
 		return rect
 	}
 	styled := node.as_node_with_style() or { return rect }

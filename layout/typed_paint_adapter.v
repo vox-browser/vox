@@ -4096,7 +4096,8 @@ fn uncached_block_box_from_typed_layout_shallow(node &Node, state &LayoutState, 
 		// replaces that attribute in the SVG CTM above.
 		has_svg_transform_attribute := node.is_svg_graphics_box()
 			&& styled_element.has_attribute('transform')
-		if !has_svg_transform_attribute && !computed_transform_is_none(computed) {
+		if node.is_transformable() && !has_svg_transform_attribute
+			&& !computed_transform_is_none(computed) {
 			reference_box := paintable_box_transform_reference_box(node, computed, used, position, state)
 			paint_transform_4x4 = resolved_computed_transform_4x4_matrix(computed, reference_box.x, reference_box.y, reference_box.width, reference_box.height)
 			if node.is_svg_svg_box() && node.document().font_rendering_policy() == .chromium {

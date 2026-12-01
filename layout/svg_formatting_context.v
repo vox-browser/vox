@@ -1426,7 +1426,8 @@ fn svg_transform_element_model(graphics_box &Node, element &dom.Element, viewpor
 	// filter styles and the remaining attributes have no role in this query.
 	mut model := svg.Element{tag:element.local_name(), attributes:map[string]string{}}
 	computed := graphics_box.computed_values()
-	if !element.has_attribute('transform') || computed_transform_is_none(computed) {
+	if !graphics_box.is_transformable() || !element.has_attribute('transform')
+		|| computed_transform_is_none(computed) {
 		model.attributes.delete('transform')
 	} else if matrix := css.resolve_computed_transform_2d_matrix(computed, viewport_size.width().to_double(), viewport_size.height().to_double()) {
 		model.attributes['transform'] = 'matrix(${matrix[0]} ${matrix[1]} ${matrix[2]} ${matrix[3]} ${matrix[4]} ${matrix[5]})'

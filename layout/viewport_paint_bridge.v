@@ -736,6 +736,10 @@ fn compatibility_corner_radii(radii BoxRadii) painting.CornerRadii {
 
 fn compatibility_perspective_visual_data(box &BlockBox,
 	computed &css.ComputedValues) ?painting.PerspectiveVisualData {
+	if box.layout_handle != unsafe { nil }
+		&& !unsafe { &Node(box.layout_handle) }.is_transformable() {
+		return none
+	}
 	distance := computed.perspective() or { return none }
 	if distance.to_double() == 0 {
 		return none
