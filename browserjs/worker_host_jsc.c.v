@@ -16,6 +16,7 @@ mut:
 	process ?&WorkerProcess
 	ports &WorkerPortRouter
 	ready bool
+	draining bool
 }
 
 @[heap]
@@ -128,6 +129,12 @@ fn (mut remote RemoteWorker) disconnect() {
 	remote.ports.close()
 }
 
+fn (mut remote RemoteWorker) disconnect_after_incoming() {
+	if mut process := remote.process { process.close() }
+	remote.process = none
+	remote.ports.close_after_incoming()
+}
+
 fn (mut remote RemoteWorker) terminate() {
 	mut worker := unsafe { &html.Worker(remote.worker) }
 	worker.terminate()
@@ -219,6 +226,7 @@ fn (mut host WorkerHost) operate(args []voidptr) !voidptr {
 			}
 			bytes := encode_worker_message(host.transfer.serialize_for_worker(args[2], buffers, remote.ports)!)!
 			if remote.worker.terminated_ { return C.vox_jsc_JSValueMakeUndefined(runtime.context) }
+			if remote.draining { return C.vox_jsc_JSValueMakeUndefined(runtime.context) }
 			if process := remote.process {
 				process.queue(u32(WorkerAgentFrameKind.message), bytes) or {
 					remote.disconnect()
@@ -241,29 +249,33 @@ pub fn (mut host WorkerHost) poll() {
 	mut active := false
 	for _, mut remote in host.workers {
 		mut process := remote.process or { continue }
-		port_frames := remote.ports.take_outgoing() or { remote.disconnect(); host.queue_failure(remote); continue }
-		mut port_failed := false
-		for bytes in port_frames {
-			process.queue(u32(WorkerAgentFrameKind.port_message), bytes) or { port_failed = true; break }
+		if !remote.draining {
+			port_frames := remote.ports.take_outgoing() or { remote.disconnect(); host.queue_failure(remote); continue }
+			mut port_failed := false
+			for bytes in port_frames {
+				process.queue(u32(WorkerAgentFrameKind.port_message), bytes) or { port_failed = true; break }
+			}
+			if port_failed { remote.disconnect(); host.queue_failure(remote); continue }
+			process.flush() or { remote.draining = true }
 		}
-		if port_failed { remote.disconnect(); host.queue_failure(remote); continue }
-		process.flush() or { remote.disconnect(); host.queue_failure(remote); continue }
+		// Even a failed send can leave the peer's last message buffered. Keep
+		// bounded read turns until receive reports EOF or a drained failure.
 		for _ in 0 .. 64 {
-			read := process.receive() or { remote.disconnect(); host.queue_failure(remote); break }
+			read := process.receive() or { remote.disconnect_after_incoming(); host.queue_failure(remote); break }
 			if read.ended {
-				remote.disconnect()
-				if !remote.ready { host.queue_failure(remote) }
+				remote.disconnect_after_incoming()
+				if !remote.ready || remote.draining { host.queue_failure(remote) }
 				break
 			}
 			frame := read.frame or { break }
 			if frame.kind == u32(WorkerAgentFrameKind.ready) && !remote.ready && frame.bytes.len == 0 {
 				remote.ready = true
 			} else if frame.kind == u32(WorkerAgentFrameKind.message) && remote.ready {
-				host.queue_message(remote, frame.bytes) or { remote.disconnect(); host.queue_failure(remote); break }
+				host.queue_message(remote, frame.bytes) or { remote.disconnect_after_incoming(); host.queue_failure(remote); break }
 			} else if frame.kind == u32(WorkerAgentFrameKind.port_message) && remote.ready {
-				remote.ports.queue_incoming(frame.bytes) or { remote.disconnect(); host.queue_failure(remote); break }
+				remote.ports.queue_incoming(frame.bytes) or { remote.disconnect_after_incoming(); host.queue_failure(remote); break }
 			} else {
-				remote.disconnect()
+				remote.disconnect_after_incoming()
 				host.queue_failure(remote)
 				break
 			}

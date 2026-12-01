@@ -32,6 +32,7 @@ mut:
 	owners []&SharedWorkerConnection
 	ready bool
 	closed bool
+	draining bool
 }
 
 @[heap]
@@ -203,6 +204,14 @@ fn (mut host SharedWorkerHost) queue_failure(connection &SharedWorkerConnection)
 }
 
 fn (mut remote RemoteSharedWorker) finish(failed bool) {
+	remote.finish_transport(failed, false)
+}
+
+fn (mut remote RemoteSharedWorker) finish_after_incoming(failed bool) {
+	remote.finish_transport(failed, true)
+}
+
+fn (mut remote RemoteSharedWorker) finish_transport(failed bool, preserve_incoming bool) {
 	if remote.closed { return }
 	remote.closed = true
 	if mut process := remote.process { process.close() }
@@ -212,43 +221,52 @@ fn (mut remote RemoteSharedWorker) finish(failed bool) {
 	}
 	for connection in remote.owners {
 		mut ports := connection.ports
-		ports.close()
+		if preserve_incoming { ports.close_after_incoming() } else { ports.close() }
 		if failed { connection.host.queue_failure(connection) }
 	}
 }
 
 fn (mut remote RemoteSharedWorker) poll() {
 	mut process := remote.process or { return }
-	for connection in remote.owners {
-		if connection.closed { continue }
-		mut ports := connection.ports
-		frames := ports.take_outgoing() or { remote.finish(true); return }
-		for bytes in frames {
-			process.queue(u32(WorkerAgentFrameKind.port_message), bytes) or { remote.finish(true); return }
+	if !remote.draining {
+		for connection in remote.owners {
+			if connection.closed { continue }
+			mut ports := connection.ports
+			frames := ports.take_outgoing() or { remote.finish(true); return }
+			for bytes in frames {
+				process.queue(u32(WorkerAgentFrameKind.port_message), bytes) or { remote.finish(true); return }
+			}
+		}
+		process.flush() or {
+			remote.draining = true
+			// New constructors must not attach to a terminal send side while
+			// existing owners finish receiving its buffered messages.
+			if current := remote_shared_workers_[remote.key] {
+				if voidptr(current) == voidptr(&remote) { remote_shared_workers_.delete(remote.key) }
+			}
 		}
 	}
-	process.flush() or { remote.finish(true); return }
 	for _ in 0 .. 64 {
-		read := process.receive() or { remote.finish(true); return }
-		if read.ended { remote.finish(!remote.ready); return }
+		read := process.receive() or { remote.finish_after_incoming(true); return }
+		if read.ended { remote.finish_after_incoming(!remote.ready || remote.draining); return }
 		frame := read.frame or { break }
 		if frame.kind == u32(WorkerAgentFrameKind.ready) && !remote.ready && frame.bytes.len == 0 {
 			remote.ready = true
 		} else if frame.kind == u32(WorkerAgentFrameKind.port_message) && remote.ready {
 			mut reader := WorkerMessageReader{bytes: frame.bytes}
-			version := reader.take(4) or { remote.finish(true); return }
-			if version != 'VXP1'.bytes() { remote.finish(true); return }
-			token := reader.read_u64() or { remote.finish(true); return }
+			version := reader.take(4) or { remote.finish_after_incoming(true); return }
+			if version != 'VXP1'.bytes() { remote.finish_after_incoming(true); return }
+			token := reader.read_u64() or { remote.finish_after_incoming(true); return }
 			mut found := false
 			for connection in remote.owners {
 				if connection.closed || token !in connection.ports.proxies { continue }
 				mut ports := connection.ports
-				ports.queue_incoming(frame.bytes) or { remote.finish(true); return }
+				ports.queue_incoming(frame.bytes) or { remote.finish_after_incoming(true); return }
 				found = true
 				break
 			}
-			if !found { remote.finish(true); return }
-		} else { remote.finish(true); return }
+			if !found { remote.finish_after_incoming(true); return }
+		} else { remote.finish_after_incoming(true); return }
 	}
 }
 

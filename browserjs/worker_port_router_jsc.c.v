@@ -147,6 +147,17 @@ fn (mut router WorkerPortRouter) close() {
 	router.pending_bytes = 0
 }
 
+// Received Worker messages deserialize transferred ports in posted tasks.
+// Keep their router alive through those tasks before retiring its proxies.
+// Explicit termination and realm teardown still call close() immediately.
+fn (mut router WorkerPortRouter) close_after_incoming() {
+	if router.closed { return }
+	html.queue_a_task(.posted_message, router.settings.responsible_event_loop(),
+		router.settings.responsible_document(), fn [mut router] () {
+			router.close()
+		})
+}
+
 // Convert a buffer-transfer graph to an ordinary self-contained HTML value for
 // the local MessagePort transport. The JS sender has already been detached.
 fn (runtime &Runtime) worker_message_graph(record NativeArrayBufferTransferRecord) !dom.JSValue {

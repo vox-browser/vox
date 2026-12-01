@@ -34,7 +34,7 @@ typedef struct vox_js_worker_output {
 
 typedef struct vox_js_worker_process {
     pid_t pid;
-    int fd, lifetime_fd, failed;
+    int fd, lifetime_fd, failed, write_failed;
     unsigned char header[12];
     size_t header_used, payload_used, payload_length;
     uint32_t kind;
@@ -58,6 +58,15 @@ static void vox_js_worker_put_u32(unsigned char *p, uint32_t n)
 static int vox_js_worker_fail(vox_js_worker_process *p, int code)
 {
     p->failed = code;
+    errno = code;
+    return -1;
+}
+
+// A failed send does not invalidate bytes the peer already wrote. Keep the
+// receive side usable until those complete frames have been drained.
+static int vox_js_worker_write_fail(vox_js_worker_process *p, int code)
+{
+    p->write_failed = code;
     errno = code;
     return -1;
 }
@@ -90,6 +99,7 @@ static int vox_js_worker_queue(vox_js_worker_process *p, uint32_t kind,
     const unsigned char *bytes, size_t length)
 {
     if (p->failed) { errno = p->failed; return -1; }
+    if (p->write_failed) { errno = p->write_failed; return -1; }
     if (!kind || length > VOX_JS_WORKER_MAX_FRAME || (length && !bytes)) {
         errno = EINVAL; return -1;
     }
@@ -117,6 +127,7 @@ static int vox_js_worker_queue(vox_js_worker_process *p, uint32_t kind,
 static int vox_js_worker_flush(vox_js_worker_process *p)
 {
     if (p->failed) { errno = p->failed; return -1; }
+    if (p->write_failed) { errno = p->write_failed; return -1; }
     size_t budget = VOX_JS_WORKER_IO_QUANTUM;
     while (p->first && budget) {
         vox_js_worker_output *out = p->first;
@@ -130,9 +141,9 @@ static int vox_js_worker_flush(vox_js_worker_process *p)
         if (count < 0) {
             if (errno == EINTR) continue;
             if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
-            return vox_js_worker_fail(p, errno);
+            return vox_js_worker_write_fail(p, errno);
         }
-        if (!count) return vox_js_worker_fail(p, EPIPE);
+        if (!count) return vox_js_worker_write_fail(p, EPIPE);
         out->offset += (size_t)count;
         p->queued -= (size_t)count;
         budget -= (size_t)count;
@@ -170,7 +181,13 @@ static int vox_js_worker_receive(vox_js_worker_process *p, uint32_t *kind,
         ssize_t count = recv(p->fd, destination, part, 0);
         if (count < 0) {
             if (errno == EINTR) continue;
-            if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                // Only publish the send-side failure after all currently
+                // buffered input has been consumed. A quantum boundary is
+                // not EOF: the next event-loop turn continues the drain.
+                if (p->write_failed) return vox_js_worker_fail(p, p->write_failed);
+                return 0;
+            }
             return vox_js_worker_fail(p, errno);
         }
         if (!count) {
@@ -201,7 +218,7 @@ static int vox_js_worker_wait(vox_js_worker_process *p, int timeout_ms)
 {
     if (p->failed) { errno = p->failed; return -1; }
     if (timeout_ms < 0) { errno = EINVAL; return -1; }
-    struct pollfd fd = {p->fd, POLLIN | (p->first ? POLLOUT : 0), 0};
+    struct pollfd fd = {p->fd, POLLIN | (p->first && !p->write_failed ? POLLOUT : 0), 0};
     // EINTR returns control to the agent instead of restarting its deadline.
     int result = poll(&fd, 1, timeout_ms);
     if (result < 0 && errno == EINTR) return 0;
