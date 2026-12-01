@@ -36,9 +36,9 @@ pub:
 }
 
 // Translation of ImagePaintable::paint()'s decoded-image branch. In
-// particular, scaling mode is chosen from the image element's content box (not
-// the fitted destination), object-fit is resolved before object-position, and
-// every intermediate fitted size is quantized to CSSPixels.
+// particular, scaling mode uses the fitted destination rather than its clip,
+// object-fit is resolved before object-position, and every intermediate fitted
+// size is quantized to CSSPixels.
 pub fn (paintable ImagePaintable) paint(bitmap_id string, bitmap_rect IntRect,
 	converter DevicePixelConverter) ?ImagePaintResult {
 	image_rect := Rect{paintable.image_rect.x + paintable.paint_offset_adjustment.x,
@@ -50,7 +50,6 @@ pub fn (paintable ImagePaintable) paint(bitmap_id string, bitmap_rect IntRect,
 		return none
 	}
 
-	scaling_mode := to_gfx_scaling_mode(paintable.image_rendering, IntSize{bitmap_rect.width, bitmap_rect.height}, IntSize{image_rect_device_pixels.width, image_rect_device_pixels.height})
 	natural_size := paintable.intrinsic_size or {
 		css.SizeWithAspectRatio{
 			width: css.CSSPixels.new(bitmap_rect.width)
@@ -61,6 +60,8 @@ pub fn (paintable ImagePaintable) paint(bitmap_id string, bitmap_rect IntRect,
 	concrete_size := css.run_default_sizing_algorithm(none, none, natural_size, css.CSSPixelSize.new(css.CSSPixels.nearest_value_for(paintable.image_rect.width), css.CSSPixels.nearest_value_for(paintable.image_rect.height)))
 	content_size := Size{concrete_size.width().to_double(), concrete_size.height().to_double()}
 	draw_rect := get_replaced_box_painting_area(image_rect, content_size, paintable.object_fit, paintable.object_position, paintable.resolution_context, converter) or { return none }
+	scaling_mode := to_gfx_scaling_mode(paintable.image_rendering,
+		IntSize{bitmap_rect.width, bitmap_rect.height}, IntSize{draw_rect.width, draw_rect.height})
 
 	mut clip_radii := paintable.border_radii
 	clip_radii.shrink(paintable.border_widths.top, paintable.border_widths.right, paintable.border_widths.bottom, paintable.border_widths.left)
