@@ -111,7 +111,7 @@ fn parser_shorten_path(mut record URL) {
 }
 
 fn parser_processed_input(raw_input string) []rune {
-	mut input := raw_input.runes()
+	mut input := replace_url_wtf8_surrogates(raw_input).runes()
 	mut start := 0
 	mut end := input.len
 	for start < end && u32(input[start]) <= 0x20 {
@@ -138,14 +138,15 @@ fn parser_processed_input(raw_input string) []rune {
 // URL Standard does not trim leading or trailing C0 controls/spaces. It still
 // removes ASCII tabs and newlines.
 fn parser_processed_override_input(raw_input string) []rune {
+	processed_input := replace_url_wtf8_surrogates(raw_input)
 	if !retain_url_input_copy {
-		mut input := raw_input.runes()
+		mut input := processed_input.runes()
 		length := compact_url_input(mut input, 0, input.len)
 		input.trim(length)
 		return input
 	}
 	mut output := []rune{cap: raw_input.len}
-	for code_point in raw_input.runes() {
+	for code_point in processed_input.runes() {
 		if code_point !in [`\t`, `\n`, `\r`] {
 			output << code_point
 		}

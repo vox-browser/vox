@@ -42,7 +42,8 @@ pub fn parse_opaque_host(input string) ?string {
 }
 
 // https://url.spec.whatwg.org/#concept-host-parser
-pub fn parse_host(input string, is_opaque bool) ?Host {
+pub fn parse_host(raw_input string, is_opaque bool) ?Host {
+	input := replace_url_wtf8_surrogates(raw_input)
 	if input.starts_with('[') {
 		if !input.ends_with(']') {
 			return none
