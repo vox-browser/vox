@@ -1,5 +1,13 @@
 # LibWeb V translation inventory
 
+## Ladybird June 23–July 2, 2026 backward-port batch (2026-12-01)
+
+Reviewed all **202 Ladybird commits** with UTC committer timestamps from June 23 through July 2, 2026. Git and the three-page GitHub API inventory match exactly. This batch is stacked on [PR #80](https://github.com/vox-browser/vox/pull/80), preserving the newer translated windows.
+
+Implemented **24 selected upstream behaviors in 26 focused production commits plus one formatter-only follow-up across 33 V files**: parser/document and fatal XML decoding fixes, canvas WebIDL/dimension bounds, CSS arithmetic and stylesheet ownership, style computation, table/flex/inline sizing, affine overflow and SVG geometry/filter scaling, COLRv1 classification, URL compatibility, selectable-text cursors, download refusal cleanup and Wasm metadata. **17 sources are ported and 7 are explicitly partial adaptations**; existing partial coverage is counted separately in the complete inventory.
+
+CI-pinned V semantic checks passed for URL, CSS, HTML/WebAssembly and the combined layout/HTML/Page import graph. All 33 changed V files passed the pinned parser; both new files pass formatting and no previously formatted file regressed. The broader browserjs check ended with SIGKILL, and native application glue has parser/source review without a full application semantic check or link. **No tests or fixtures were added, modified or run.** See the [audit](docs/LADYBIRD_2026-06-23_2026-07-02.md) and [complete per-commit inventory](docs/LADYBIRD_2026-06-23_2026-07-02_INVENTORY.md) for exact source mappings, review depth, verification limits and deferred work. Next older window: **June 13–22, 2026**.
+
 ## Ladybird July 3–12, 2026 backward-port batch (2026-12-01)
 
 Reviewed all **619 Ladybird commits** with UTC committer timestamps from July 3 through July 12, 2026. Git and the paginated GitHub API inventory match exactly. This batch is stacked on [PR #79](https://github.com/vox-browser/vox/pull/79) and preserves the newer translated windows.
