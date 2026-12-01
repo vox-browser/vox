@@ -2590,6 +2590,11 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 		return error("Property '${property_name}' only accepts a single value")
 	}
 
+	// Empty input must not clear an existing declaration.
+	if values.len == 0 {
+		return error("Property '${property_name}' requires at least one value")
+	}
+
 	// 4. If any of the items in values have a non-null [[associatedProperty]] internal slot, and that slot's value is
 	//    anything other than property, throw a TypeError.
 	if any_have_non_matching_associated_property(property.name(), values) {
