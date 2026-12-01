@@ -81,6 +81,44 @@ fn test_tab_favicon_background_completion_updates_chrome_and_preserves_old_state
 	assert !browser_chrome_requires_update(after, app.browser_chrome_state(800, 600))
 }
 
+fn test_tab_favicon_shares_the_active_document_image_fetch() {
+	page := 'https://site.example/page'
+	for succeeds in [true, false] {
+		address := 'https://site.example/shared.png'
+		mut app := tab_favicon_test_app(page, '<link rel="icon" href="${address}"><img src="${address}">')
+		defer { app.document.finalize() }
+		mut loader := new_browser_image_request_loader(app.document, map[string]PreloadedResource{})
+		key := page + '\n' + address
+		loader.pending[key] = []html.HTMLImageFetchCompletion{}
+		loader.active_fetches = 1
+		app.image_request_loader = loader
+
+		mut jobs := []ResourceFetchJob{}
+		app.enqueue_initial_tab_favicon(mut jobs)
+		assert jobs.len == 0
+		assert app.browser_tab_favicon_id() == -1
+		assert app.background_resource_pending.len == 0
+		assert !app.browser_text_cache().favicon_complete
+
+		loader.results <- PreloadedResource{
+			url: address
+			source_url: page
+			request_type: 'image'
+			body: if succeeds { base64.decode(tab_favicon_test_png).bytestr() } else { '' }
+			error: if succeeds { '' } else { 'image fetch failed' }
+		}
+		app.poll_browser_image_requests()
+		assert key !in loader.pending
+		if succeeds {
+			assert app.browser_tab_favicon_id() >= 0
+			assert app.background_resource_pending.len == 0
+		} else {
+			app.enqueue_initial_tab_favicon(mut jobs)
+			assert jobs.len == 1 && jobs[0].url == address
+		}
+	}
+}
+
 fn test_tab_favicons_follow_page_owners_and_clear_after_navigation() {
 	icon := 'data:image/png;base64,${tab_favicon_test_png}'
 	mut first := tab_favicon_test_app('https://first.example/', '<link id="icon" rel="icon" href="${icon}">')
