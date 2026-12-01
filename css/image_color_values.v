@@ -2414,7 +2414,9 @@ pub fn (style_value LinearGradientStyleValue) angle_degrees(gradient_size CSSPix
 			angle
 		}
 		StyleValue {
-			angle_from_style_value(style_value.direction_[0]).to_degrees()
+			angle := angle_from_style_value(style_value.direction_[0]).to_degrees()
+			// Prefixed gradients measure angles counter-clockwise from the right.
+			if style_value.gradient_type_ == .webkit { 90.0 - angle } else { angle }
 		}
 	}
 }
