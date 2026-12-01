@@ -2,7 +2,6 @@ module css
 
 import dom
 import math
-import time
 import os
 
 // Same-binary control: every animation storage query scans all entries.
@@ -2147,8 +2146,11 @@ fn css_animation_pseudo_element_string(owner dom.AbstractElement) string {
 	return '::${pseudo_element_name(style_scope_pseudo_element_from_dom(pseudo))}'
 }
 
-fn css_animation_event_scheduled_time() f64 {
-	return f64(time.sys_mono_now()) / 1.0e6
+fn css_animation_event_scheduled_time(value ?&AnimationTimeline) ?f64 {
+	timeline := value or { return none }
+	if timeline.kind != .document { return none }
+	current_time := timeline.current_time_ms() or { return none }
+	return current_time + timeline.origin_time_ms_
 }
 
 fn append_transition_event(mut document dom.Document, transition &CSSTransition, name string, interval TransitionEventInterval) {
@@ -2169,7 +2171,7 @@ fn append_transition_event(mut document dom.Document, transition &CSSTransition,
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &transition.Animation
 		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		scheduled_event_time: css_animation_event_scheduled_time(transition.timeline_)
 	})
 }
 
@@ -2232,7 +2234,7 @@ fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &animation.Animation
 		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		scheduled_event_time: css_animation_event_scheduled_time(animation.timeline())
 	})
 }
 
