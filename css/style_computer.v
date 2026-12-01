@@ -1165,6 +1165,7 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 	process_backdrop := element.rendered_in_top_layer()
 	process_marker := had_list_marker || computed.display().is_list_item()
 	mut mutable_computer := unsafe { &StyleComputer(s) }
+	mut pseudo_ancestors := []&dom.Element{}
 	for pseudo_element in pseudo_elements {
 		if (pseudo_element == .backdrop && !process_backdrop)
 			|| (pseudo_element == .marker && !process_marker) { continue }
@@ -1180,9 +1181,18 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 		mut new_pseudo_style := ?&ComputedProperties(none)
 		has_candidate := scope.has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
 		if has_candidate {
-			// Bucket admission does not match selectors. Only a cascade needs
-			// the originating element in the ancestor filter for its pseudo.
-			mutable_computer.push_ancestor(abstract_element.element())
+			// This cascade can run outside the document's top-down style walk.
+			// Populate the full chain once, after bucket admission, so ancestor
+			// selectors do not reject a standalone pseudo-element refresh.
+			if pseudo_ancestors.len == 0 {
+				mut ancestor := ?&dom.Element(abstract_element.element())
+				for {
+					current := ancestor or { break }
+					pseudo_ancestors << current
+					mutable_computer.push_ancestor(current)
+					ancestor = current.as_node().parent_or_shadow_host_element()
+				}
+			}
 			new_pseudo_style = s.compute_pseudo_element_style_if_needed_tracking_custom_property_changes(pseudo_abstract, did_change_custom_properties)
 		}
 		if pseudo_style := new_pseudo_style {
@@ -1198,9 +1208,9 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 			}
 			pseudo_abstract.set_computed_properties(none)
 		}
-		if has_candidate {
-			mutable_computer.pop_ancestor(abstract_element.element())
-		}
+	}
+	for ancestor in pseudo_ancestors {
+		mutable_computer.pop_ancestor(ancestor)
 	}
 
 	if old_style != none && (element_style_changed || element_custom_properties_changed) {
