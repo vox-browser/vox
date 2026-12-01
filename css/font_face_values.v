@@ -1669,7 +1669,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			slope = 0
-		} else if parsed_style := descriptors.descriptor_style_value(.font_style) {
+		} else if parsed_style := descriptors.computed_font_face_descriptor(.font_style) {
 			if font_style := parsed_style.as_font_style() {
 				slope = font_style.to_font_slope()
 			} else {
@@ -2447,8 +2447,12 @@ pub fn (mut face FontFaceObject) set_style(value string) ! {
 }
 
 pub fn (mut face FontFaceObject) set_style_impl(value string) {
-	face.style_ = value
-	face.cached_slope_ = compute_font_style_slope(value)
+	face.style_ = if parsed := parse_font_style_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_slope_ = compute_font_style_slope(face.style_)
 }
 
 pub fn (mut face FontFaceObject) set_weight(value string) ! {
