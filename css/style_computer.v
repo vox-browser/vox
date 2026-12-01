@@ -1542,6 +1542,10 @@ fn animated_changes_are_compositor_only(old_values map[PropertyID]&dom.StyleValu
 fn (s &StyleComputer) recompute_inherited_style_for_animated_descendants(node &dom.Node) RequiredInvalidationAfterStyleChange {
 	mut invalidation := RequiredInvalidationAfterStyleChange{}
 	if element := node.as_element() {
+		// Newly inserted descendants await their initial recursive style update.
+		if element.el_computed_properties() == none {
+			return invalidation
+		}
 		mut abstract_element := dom.AbstractElement.new(element, none)
 		element_invalidation := s.recompute_inherited_style_with_invalidation(mut abstract_element)
 		if element_invalidation.is_none() {
