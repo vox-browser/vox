@@ -588,7 +588,7 @@ pub fn (token &Token) to_debug_string() string {
 				''
 			}
 			number_type := if token.number_value_.is_integer() { 'Integer' } else { 'Number' }
-			return 'Number: ${sign}${token.number_value_.value()} (number_type: ${number_type})'
+			return 'Number: ${sign}${token.number_value()} (number_type: ${number_type})'
 		}
 		.percentage {
 			number_type := if token.number_value_.is_integer() { 'Integer' } else { 'Number' }
