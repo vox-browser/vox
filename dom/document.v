@@ -7748,7 +7748,7 @@ pub fn (mut d Document) update_style() {
 		})
 	}
 	if invalidation.rebuild_accumulated_visual_contexts {
-		d.needs_accumulated_visual_contexts_update = true
+		d.set_needs_accumulated_visual_contexts_update(true)
 	}
 	if invalidation.rebuild_stacking_context_tree {
 		d.invalidate_stacking_context_tree()

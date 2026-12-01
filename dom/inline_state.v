@@ -488,6 +488,9 @@ pub fn (mut d Document) set_needs_invalidation_of_elements_affected_by_has() {
 
 pub fn (mut d Document) set_needs_accumulated_visual_contexts_update(value bool) {
 	d.needs_accumulated_visual_contexts_update = value
+	if value {
+		d.set_needs_repaint_with_invalidation(.no)
+	}
 }
 
 pub fn (d &Document) document_needs_accumulated_visual_contexts_update() bool {
