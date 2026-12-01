@@ -85,6 +85,20 @@ fn subject_compound_bucket(compound CompoundSelector) ?SimplifiedSelectorForBuck
 					attribute = subject_attribute_bucket(simple)
 				}
 			}
+			.pseudo_class {
+				if nested := style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) {
+					match nested.type_ {
+						.id, .class { return nested }
+						.attribute {
+							if attribute == none { attribute = nested }
+						}
+						.tag_name {
+							if tag == none { tag = nested }
+						}
+						else {}
+					}
+				}
+			}
 			else {}
 		}
 	}

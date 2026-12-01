@@ -185,6 +185,12 @@ fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_sel
 			name: inner_simple_selector.qualified_name().name.lowercase_name
 		}
 	}
+	if inner_simple_selector.type_ == .attribute {
+		return subject_attribute_bucket(inner_simple_selector)
+	}
+	if inner_simple_selector.type_ == .pseudo_class {
+		return style_scope_is_roundabout_selector_bucketable_as_something_simpler(inner_simple_selector)
+	}
 	return none
 }
 
