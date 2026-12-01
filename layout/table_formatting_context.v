@@ -1696,7 +1696,9 @@ fn table_cell_intrinsic_width_measures(mut state LayoutState, cell &Node, collap
 	if !fixed_mode || width_is_specified_length_or_percentage {
 		outer_min_width = css_pixels_max(min_width, min_content_width).plus(edges)
 		if column_is_constrained {
-			outer_max_width = css_pixels_max(min_width, css_pixels_max(width, min_content_width)).plus(edges)
+			// Constrained columns still honor max-width before the min-width
+			// floor and the cell's intrinsic offsets are applied.
+			outer_max_width = css_pixels_max(min_width, css_pixels_min(max_width, css_pixels_max(width, min_content_width))).plus(edges)
 		} else {
 			outer_max_width = css_pixels_max(min_width, css_pixels_max(width, css_pixels_max(min_content_width, css_pixels_min(max_width, max_content_width)))).plus(edges)
 		}
