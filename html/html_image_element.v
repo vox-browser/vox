@@ -883,7 +883,7 @@ pub fn (mut image HTMLImageElementModel) restart_the_animation() {
 }
 
 pub fn (mut image HTMLImageElementModel) animate() {
-	if image.animation_stopped_ {
+	if image.animation_stopped_ || image.document_.hidden() {
 		return
 	}
 	data := image.decoded_data_ or { return }
