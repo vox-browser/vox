@@ -1976,7 +1976,8 @@ fn (mut parser RuleSelectorParser) convert_to_property_rule(rule AtRule) ?&CSSRu
 		parsed_initial_value_maybe = parsed_initial_value
 	}
 
-	return CSSRule.create_property_rule_with_parsed_initial_value(name, syntax, inherits, initial_value_maybe, parsed_initial_value_maybe)
+	return CSSRule.create_property_rule_with_parsed_values(name, syntax, maybe_syntax, inherits,
+		initial_value_maybe, parsed_initial_value_maybe)
 }
 
 fn (mut parser RuleSelectorParser) convert_to_counter_style_rule(rule AtRule) ?&CSSRule {

@@ -31,6 +31,7 @@ struct CSSRuleKindData {
 	property_rule_inherits            bool
 	property_rule_initial_value       ?string
 	property_rule_initial_style_value ?StyleValue
+	property_rule_parsed_registration ?&ParsedCustomPropertyRegistration
 	function_name                     string
 	function_parameters               []FunctionParameterInternal
 	function_return_type              SyntaxNode

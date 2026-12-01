@@ -2216,6 +2216,8 @@ pub mut:
 	initial_value ?string
 	syntax        string
 	inherits      bool
+	// Immutable parsed CSS-owned descriptors shared with the registration.
+	parsed_registration_data voidptr = unsafe { nil }
 }
 
 @[heap]

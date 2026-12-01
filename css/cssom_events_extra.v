@@ -799,6 +799,12 @@ pub fn CSSRule.create_property_rule(name string, syntax string, inherits bool, i
 }
 
 pub fn CSSRule.create_property_rule_with_parsed_initial_value(name string, syntax string, inherits bool, initial_value ?string, initial_style_value ?StyleValue) &CSSRule {
+	parsed_syntax := parse_as_syntax_with_ident_limit(parse_component_values_for_value_logic(syntax), .yes)
+	return CSSRule.create_property_rule_with_parsed_values(name, syntax, parsed_syntax, inherits,
+		initial_value, initial_style_value)
+}
+
+fn CSSRule.create_property_rule_with_parsed_values(name string, syntax string, parsed_syntax ?SyntaxNode, inherits bool, initial_value ?string, initial_style_value ?StyleValue) &CSSRule {
 	mut rule := CSSRule.create(.property)
 	rule.kind_data_ = &CSSRuleKindData{
 		property_rule_name: name
@@ -806,6 +812,10 @@ pub fn CSSRule.create_property_rule_with_parsed_initial_value(name string, synta
 		property_rule_inherits: inherits
 		property_rule_initial_value: initial_value
 		property_rule_initial_style_value: initial_style_value
+		property_rule_parsed_registration: if parsed := parsed_syntax {
+			?&ParsedCustomPropertyRegistration(parsed_custom_property_registration(syntax, parsed,
+				initial_value, initial_style_value))
+		} else { none }
 		url: name
 		namespace_uri: syntax
 		prefix: initial_value or { '' }
@@ -863,6 +873,7 @@ pub fn (rule &CSSRule) property_rule_to_registration() CustomPropertyRegistratio
 		syntax:        rule.property_rule_syntax()
 		inherit:       rule.property_rule_inherits()
 		initial_value: rule.property_rule_initial_value()
+		parsed_data:   rule.kind_data().property_rule_parsed_registration
 	}
 }
 

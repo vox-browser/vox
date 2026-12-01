@@ -1100,11 +1100,7 @@ fn build_registered_properties_cache_for_document(document &dom.Document) {
 	scope := css_style_scope_for_document(document)
 	for sheet in scope.stylesheets_for_cascade_origin(.author) {
 		for name, registration in sheet.registered_properties_from_css_property_rules() {
-			registrations[name] = dom.CustomPropertyRegistration{
-				initial_value: registration.initial_value
-				syntax: registration.syntax
-				inherits: registration.inherit
-			}
+			registrations[name] = registration.to_dom_registration()
 		}
 	}
 	mut mutable_document := unsafe { &dom.Document(document) }

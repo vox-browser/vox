@@ -3196,10 +3196,18 @@ pub mut:
 	syntax        string
 	inherit       bool
 	initial_value ?string
+	parsed_data   ?&ParsedCustomPropertyRegistration
 }
 
 pub fn (registration CustomPropertyRegistration) equals(other CustomPropertyRegistration) bool {
-	return registration.property_name == other.property_name && registration.syntax == other.syntax
+	syntax_equal := if left := registration.parsed_data {
+		if right := other.parsed_data {
+			if left.syntax_source == registration.syntax && right.syntax_source == other.syntax {
+				left.syntax.equals(right.syntax)
+			} else { registration.syntax == other.syntax }
+		} else { registration.syntax == other.syntax }
+	} else { registration.syntax == other.syntax }
+	return registration.property_name == other.property_name && syntax_equal
 		&& registration.inherit == other.inherit
 		&& option_string_equal(registration.initial_value, other.initial_value)
 }
@@ -3270,6 +3278,7 @@ pub fn register_property(definition PropertyDefinition) !CustomPropertyRegistrat
 	maybe_syntax := parse_as_syntax_with_ident_limit(syntax_component_values, .yes) or {
 		return error('SyntaxError: Invalid syntax definition')
 	}
+	mut parsed_initial := ?StyleValue(none)
 
 	// 4. If syntax definition is the universal syntax definition, and initialValue is not present,
 	if maybe_syntax.type() == .universal {
@@ -3290,6 +3299,7 @@ pub fn register_property(definition PropertyDefinition) !CustomPropertyRegistrat
 			if parsed_initial_value.type_() == .guaranteed_invalid {
 				return error('SyntaxError: Invalid initial value')
 			}
+			parsed_initial = parsed_initial_value
 		}
 		// Otherwise, if initialValue is not present, throw a SyntaxError and exit this algorithm.
 	} else if definition.initial_value == none {
@@ -3308,6 +3318,7 @@ pub fn register_property(definition PropertyDefinition) !CustomPropertyRegistrat
 		if !parsed_initial_value.is_computationally_independent() {
 			return error('SyntaxError: Initial value must be computationally independent')
 		}
+		parsed_initial = parsed_initial_value
 	}
 
 	// 5. Set inherit flag to the value of inherits.
@@ -3320,6 +3331,8 @@ pub fn register_property(definition PropertyDefinition) !CustomPropertyRegistrat
 		syntax: definition.syntax
 		inherit: definition.inherits
 		initial_value: definition.initial_value
+		parsed_data: parsed_custom_property_registration(definition.syntax, maybe_syntax,
+			definition.initial_value, parsed_initial)
 	}
 }
 
@@ -3337,11 +3350,7 @@ pub fn register_property_for_document(mut document dom.Document, definition Prop
 
 	registration := register_property(definition)!
 
-	document.registered_property_set[registration.property_name] = dom.CustomPropertyRegistration{
-		initial_value: registration.initial_value
-		syntax: registration.syntax
-		inherits: registration.inherit
-	}
+	document.registered_property_set[registration.property_name] = registration.to_dom_registration()
 	document.did_change_custom_property_registrations()
 
 	return registration

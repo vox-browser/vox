@@ -531,6 +531,9 @@ fn style_query_typed_value(value &dom.StyleValue) StyleValue {
 }
 
 fn style_query_registration_syntax(registration dom.CustomPropertyRegistration) ?SyntaxNode {
+	if parsed := parsed_registration_data(registration) {
+		return parsed.syntax
+	}
 	return parse_as_syntax_with_ident_limit(
 		parse_component_values_for_value_logic(registration.syntax), .yes)
 }
