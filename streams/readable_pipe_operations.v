@@ -234,7 +234,7 @@ fn (mut operation ReadableStreamPipeTo) check_for_error_and_close_states() bool 
 		return true
 	}
 	if writable_stream_close_queued_or_in_flight(destination) || destination.state_ == .closed {
-		reason := webidl.string_value('TypeError: Destination stream was closed during piping operation')
+		reason := stream_type_error('Destination stream was closed during piping operation')
 		if options.prevent_cancel { operation.shutdown_with_action(none, reason) }
 		else { operation.shutdown_with_action(fn [mut source, reason] () &VoidPromise { return source.cancel_internal(stream_value_from_webidl(reason)) }, reason) }
 		return true

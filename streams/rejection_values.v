@@ -8,6 +8,14 @@ module streams
 
 import webidl
 
+fn stream_type_error(message string) webidl.Value {
+	return webidl.simple_exception_value(webidl.SimpleException{type_: .type_error, message: message})
+}
+
+fn VoidPromise.rejected_type_error_in(realm StreamRealm, message string) &VoidPromise {
+	return VoidPromise.rejected_value_in(realm, stream_type_error(message))
+}
+
 pub fn VoidPromise.rejected_value_in(realm StreamRealm, reason webidl.Value) &VoidPromise {
 	mut promise := VoidPromise.pending_in(realm)
 	promise.reject_value(reason)

@@ -47,6 +47,9 @@ fn (mut host Host) install_readable_streams() {
 	host.readable_stream_prototype, host.default_reader_prototype = prototype, reader_prototype
 	host.install_stream_controllers()
 	host.install_readable_stream_constructor(mut prototype)
+	host.install_writable_streams()
+	host.install_transform_streams()
+	host.install_readable_stream_piping(mut prototype)
 	for name, object in {'ReadableStream': prototype, 'ReadableStreamDefaultReader': reader_prototype} {
 		mut target := unsafe { object }
 		target.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), libjs.Value.from_string(vm.create_string_from_str(name)), libjs.attribute_configurable)
@@ -149,6 +152,7 @@ fn (mut host Host) close_readable_streams() {
 	for _, mut reader in host.stream_readers { reader.release_lock() or {} }
 	reason := webidl.simple_exception_value(webidl.SimpleException{type_: .type_error, message: 'Document stream runtime is closed'})
 	for _, mut native in host.readable_streams { native.error_value(reason) }
+	host.close_writable_streams(reason)
 	for _, mut request in host.stream_reads { request.capability = none }
 	host.stream_reads.clear()
 	host.stream_promises.clear()

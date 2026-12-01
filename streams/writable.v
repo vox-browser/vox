@@ -348,14 +348,14 @@ fn (mut stream WritableStream) write_internal_in(value Value, promise_realm Stre
 	}
 	if owner := writer {
 		if voidptr(owner.stream_) != voidptr(&stream) {
-			return VoidPromise.rejected_in(promise_realm, "TypeError: Writer's locked stream changed during write")
+			return VoidPromise.rejected_type_error_in(promise_realm, "Writer's locked stream changed during write")
 		}
 	}
 	if stream.state_ == .errored {
 		return VoidPromise.rejected_value_in(promise_realm, stream.stored_error_value())
 	}
 	if stream.state_ == .closed || writable_stream_close_queued_or_in_flight(stream) {
-		return VoidPromise.rejected_in(promise_realm, 'TypeError: WritableStream is closing or closed')
+		return VoidPromise.rejected_type_error_in(promise_realm, 'WritableStream is closing or closed')
 	}
 	if stream.state_ == .erroring {
 		return VoidPromise.rejected_value_in(promise_realm, stream.stored_error_value())
@@ -376,13 +376,13 @@ fn (mut stream WritableStream) close_internal() &VoidPromise {
 
 fn (mut stream WritableStream) close_internal_in(promise_realm StreamRealm) &VoidPromise {
 	if stream.state_ == .closed {
-		return VoidPromise.rejected_in(promise_realm, 'TypeError: WritableStream is already closed')
+		return VoidPromise.rejected_type_error_in(promise_realm, 'WritableStream is already closed')
 	}
 	if stream.state_ == .errored || stream.state_ == .erroring {
 		return VoidPromise.rejected_value_in(promise_realm, stream.stored_error_value())
 	}
 	if writable_stream_close_queued_or_in_flight(stream) {
-		return VoidPromise.rejected_in(promise_realm, 'TypeError: WritableStream is already closing')
+		return VoidPromise.rejected_type_error_in(promise_realm, 'WritableStream is already closing')
 	}
 	request := VoidPromise.pending_in(promise_realm)
 	stream.close_request_ = request
@@ -432,14 +432,14 @@ fn (mut stream WritableStream) abort_internal_in(reason Value, promise_realm Str
 
 pub fn (mut stream WritableStream) close() &VoidPromise {
 	if stream.locked() {
-		return VoidPromise.rejected_in(stream.realm_, 'TypeError: Cannot close a locked WritableStream')
+		return VoidPromise.rejected_type_error_in(stream.realm_, 'Cannot close a locked WritableStream')
 	}
 	return stream.close_internal()
 }
 
 pub fn (mut stream WritableStream) abort(reason Value) &VoidPromise {
 	if stream.locked() {
-		return VoidPromise.rejected_in(stream.realm_, 'TypeError: Cannot abort a locked WritableStream')
+		return VoidPromise.rejected_type_error_in(stream.realm_, 'Cannot abort a locked WritableStream')
 	}
 	return stream.abort_internal(reason)
 }
@@ -547,7 +547,7 @@ pub fn (writer &WritableStreamDefaultWriter) ready_promise_realm() StreamRealm {
 
 pub fn (mut writer WritableStreamDefaultWriter) write(value Value) &VoidPromise {
 	if writer.released_ || isnil(writer.stream_) {
-		return VoidPromise.rejected_in(writer.ready_promise_realm(), 'TypeError: Writer has no associated stream')
+		return VoidPromise.rejected_type_error_in(writer.ready_promise_realm(), 'Writer has no associated stream')
 	}
 	mut stream := writer.stream_
 	return stream.write_internal_in(value, writer.ready_promise_realm(), &writer)
@@ -555,7 +555,7 @@ pub fn (mut writer WritableStreamDefaultWriter) write(value Value) &VoidPromise 
 
 pub fn (mut writer WritableStreamDefaultWriter) close() &VoidPromise {
 	if writer.released_ || isnil(writer.stream_) {
-		return VoidPromise.rejected_in(writer.closed_promise_realm(), 'TypeError: Writer has no associated stream')
+		return VoidPromise.rejected_type_error_in(writer.closed_promise_realm(), 'Writer has no associated stream')
 	}
 	mut stream := writer.stream_
 	return stream.close_internal_in(writer.closed_promise_realm())
@@ -563,7 +563,7 @@ pub fn (mut writer WritableStreamDefaultWriter) close() &VoidPromise {
 
 pub fn (mut writer WritableStreamDefaultWriter) abort(reason Value) &VoidPromise {
 	if writer.released_ || isnil(writer.stream_) {
-		return VoidPromise.rejected_in(writer.closed_promise_realm(), 'TypeError: Writer has no associated stream')
+		return VoidPromise.rejected_type_error_in(writer.closed_promise_realm(), 'Writer has no associated stream')
 	}
 	mut stream := writer.stream_
 	return stream.abort_internal_in(reason, writer.closed_promise_realm())
@@ -579,14 +579,14 @@ pub fn (mut writer WritableStreamDefaultWriter) release_lock() {
 	writer.stream_ = unsafe { nil }
 	if writer.ready_.state() == .pending {
 		mut ready := writer.ready_
-		ready.reject('TypeError: Writer was released')
+		ready.reject_value(stream_type_error('Writer was released'))
 	} else {
-		writer.ready_ = VoidPromise.rejected_in(writer.ready_promise_realm(), 'TypeError: Writer was released')
+		writer.ready_ = VoidPromise.rejected_type_error_in(writer.ready_promise_realm(), 'Writer was released')
 	}
 	if writer.closed_.state() == .pending {
 		mut closed := writer.closed_
-		closed.reject('TypeError: Writer was released')
+		closed.reject_value(stream_type_error('Writer was released'))
 	} else {
-		writer.closed_ = VoidPromise.rejected_in(writer.closed_promise_realm(), 'TypeError: Writer was released')
+		writer.closed_ = VoidPromise.rejected_type_error_in(writer.closed_promise_realm(), 'Writer was released')
 	}
 }

@@ -144,6 +144,16 @@ mut:
 	default_reader_prototype &libjs.Object = unsafe { nil }
 	readable_streams map[voidptr]&streams.ReadableStream
 	readable_stream_wrappers map[voidptr]&libjs.Object
+	writable_stream_prototype &libjs.Object = unsafe { nil }
+	writable_writer_prototype &libjs.Object = unsafe { nil }
+	writable_controller_prototype &libjs.Object = unsafe { nil }
+	transform_controller_prototype &libjs.Object = unsafe { nil }
+	writable_streams map[voidptr]&streams.WritableStream
+	writable_stream_wrappers map[voidptr]&libjs.Object
+	writable_writers map[voidptr]&streams.WritableStreamDefaultWriter
+	writable_controllers map[voidptr]&streams.WritableStreamDefaultController
+	transform_streams map[voidptr]&streams.TransformStream
+	transform_controllers map[voidptr]&streams.TransformStreamDefaultController
 	stream_readers map[voidptr]&streams.ReadableStreamDefaultReader
 	stream_reader_wrappers map[voidptr]&libjs.Object
 	stream_reads map[voidptr]&StreamReadRequestBinding

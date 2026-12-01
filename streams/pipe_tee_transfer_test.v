@@ -92,6 +92,7 @@ fn test_pipe_rejects_and_cancels_when_destination_is_already_closed() {
 	result := source.pipe_to(mut destination, StreamPipeOptions{})
 	assert result.state() == .rejected
 	assert result.reason() == 'TypeError: Destination stream was closed during piping operation'
+	assert result.as_webidl_promise().result.simple_exception_?.type_ == .type_error
 	assert source.state() == .closed
 	assert !source.locked()
 	assert !destination.locked()

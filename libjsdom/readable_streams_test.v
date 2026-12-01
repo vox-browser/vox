@@ -4,9 +4,16 @@ module libjsdom
 import libjs
 import streams
 import platform
+import dom
+import html
 
 fn readable_stream_fixture() !(&Host, &libjs.VM, &streams.ReadableStream) {
-	mut host, mut vm := text_encoding_fixture()!
+	address := dom.URL{value: 'https://libjs-streams.test/'}
+	mut document := html.parse_navigation_document('<body></body>', address, address.origin(), none)!
+	document.set_browsing_context(&dom.BrowsingContext{active_document_: document})
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	native := streams.ReadableStream.construct_impl(streams.UnderlyingSource{type_: .bytes}, streams.QueuingStrategy{})!
@@ -90,6 +97,67 @@ fn test_native_stream_webidl_receiver_and_reader_option_errors() {
 	assert stream_eval(mut vm, 'var errors=0,p=Object.getPrototypeOf(stream),reads=0;for(var f of [()=>p.getReader.call({},{get mode(){reads++;return undefined}}),()=>stream.getReader({mode:"invalid"}),()=>stream.getReader(1),()=>new ReadableStreamDefaultReader({}),()=>ReadableStreamDefaultReader(stream),()=>p.getReader.call(new Proxy(stream,{}))])try{f()}catch(e){if(e instanceof TypeError)errors++}errors===6&&reads===0')!.as_bool()
 	stream_eval(mut vm, 'var r=stream.getReader(),count=0,proto=Object.getPrototypeOf(r);proto.read.call({}).catch(e=>{if(e instanceof TypeError)count++});proto.cancel.call({}).catch(e=>{if(e instanceof TypeError)count++})')!
 	assert stream_eval(mut vm, 'count===2')!.as_bool()
+}
+
+fn test_authored_streams_pipe_async_bytes_through_transforms_into_a_writable_sink() {
+	mut host, mut vm, _ := readable_stream_fixture()!
+	defer { host.close() }
+	stream_eval(mut vm, '
+		var written = "", complete = false, failure, unlock;
+		var encoded = new TextEncoder().encode("A😀Z");
+		var index = 0;
+		var source = new ReadableStream({
+			async pull(controller) {
+				await Promise.resolve();
+				if (index === encoded.length) controller.close();
+				else controller.enqueue(encoded.subarray(index, ++index));
+			}
+		}, {highWaterMark: 0});
+		var decoder = new TextDecoder();
+		var decode = new TransformStream({
+			async transform(chunk, controller) {
+				await Promise.resolve();
+				controller.enqueue(decoder.decode(chunk, {stream: true}));
+			},
+			flush(controller) { controller.enqueue(decoder.decode() + "!"); }
+		});
+		var sink = new WritableStream({
+			async write(text, controller) {
+				if (!(controller.signal instanceof AbortSignal)) throw new Error("missing signal");
+				if (!unlock) await new Promise(resolve => unlock = resolve);
+				written += text;
+			},
+			close() { complete = true; }
+		});
+		var passThrough = new TransformStream();
+		var transformed = source.pipeThrough(decode).pipeThrough(passThrough);
+		var result = transformed.pipeTo(sink);
+		result.catch(e => failure = e);
+	')!
+	assert stream_eval(mut vm, 'typeof unlock === "function" && source.locked && sink.locked && transformed === passThrough.readable && result instanceof Promise && !complete && !failure')!.as_bool()
+	stream_eval(mut vm, 'unlock()')!
+	assert stream_eval(mut vm, 'failure ? String(failure) : written')!.as_string().str() == 'A😀Z!'
+	assert stream_eval(mut vm, 'complete && !source.locked && !sink.locked && !transformed.locked && decode.writable === decode.writable')!.as_bool()
+}
+
+fn test_authored_stream_pipe_preserves_abort_reason_and_writer_lock() {
+	mut host, mut vm, _ := readable_stream_fixture()!
+	defer { host.close() }
+	stream_eval(mut vm, '
+		var reason = {reason: "stop"}, canceled, aborted, failed, bad, ready, closed;
+		var options = new AbortController();
+		var source = new ReadableStream({cancel(value) { canceled = value; }});
+		var sink = new WritableStream({abort(value) { aborted = value; }});
+		source.pipeTo(sink, {signal: options.signal}).catch(e => failed = e);
+		sink.abort().catch(e => bad = e);
+		options.abort(reason);
+		var independent = new WritableStream();
+		var writer = independent.getWriter();
+		writer.ready.then(() => ready = writer.ready === writer.ready);
+		writer.write("value").then(() => writer.close());
+		writer.closed.then(() => { closed = true; writer.releaseLock(); });
+	')!
+	assert stream_eval(mut vm, 'failed === reason && canceled === reason && aborted === reason && bad instanceof TypeError && ready && closed && !independent.locked')!.as_bool()
 }
 
 fn test_native_stream_pending_read_records_survive_arena_reset_and_close_drops_roots() {
