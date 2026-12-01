@@ -283,7 +283,8 @@ fn flex_base_size_for_definite_basis(item &Node, item_state &UsedValues, base CS
 	return flex_base_size_after_cross_constraints(item, item_state, base, row_axis)
 }
 
-fn flex_base_width(mut state LayoutState, item &Node, container_width CSSPixels, item_state &UsedValues) CSSPixels {
+fn flex_base_width(mut state LayoutState, item &Node, container_state &UsedValues, item_state &UsedValues) CSSPixels {
+	container_width := container_state.content_width()
 	computed := item.computed_values()
 	basis := computed.flex_basis()
 	if !basis.is_content && !basis.size.is_auto()
@@ -309,7 +310,8 @@ fn flex_base_width(mut state LayoutState, item &Node, container_width CSSPixels,
 				return flex_base_size_after_cross_constraints(item, item_state, transferred, true)
 			}
 			auto_size := box.auto_content_box_size()
-			if auto_size.aspect_ratio != none && auto_size.width == none && auto_size.height == none {
+			if auto_size.aspect_ratio != none && auto_size.width == none && auto_size.height == none
+				&& !item_state.has_definite_height() && container_state.has_definite_width() {
 				return flex_base_size_after_cross_constraints(item, item_state, calculate_stretch_fit_width(box, AvailableSize.make_definite(container_width)), true)
 			}
 		}
@@ -1487,7 +1489,7 @@ fn run_uncached_flex_formatting_context_with_mode(mut state LayoutState, contain
 			item_state.set_content_height(stretched_cross_size)
 			item_state.set_has_definite_height(true)
 		}
-		base := flex_base_width(mut state, item, container_width, item_state)
+		base := flex_base_width(mut state, item, container_state, item_state)
 		bases << base
 		edges << flex_or_grid_item_outer_inline_edges(item_state)
 	}
