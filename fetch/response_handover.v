@@ -60,8 +60,7 @@ fn response_end_of_body(params &FetchParams, response &Response) {
 	})
 }
 
-fn queue_response_body_consumed(params &FetchParams, response &Response, result BodyBytes) {
-	callback := params.algorithms.input.process_response_consume_body or { return }
+fn queue_response_body_consumed(params &FetchParams, callback ProcessResponseConsumeBody, response &Response, result BodyBytes) {
 	mut controller := params.controller
 	queue_fetch_task_for_controller(mut controller, fn [callback, response, result] () {
 		callback(response, result)
@@ -96,7 +95,9 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 	} else {
 		response_end_of_body(params, response)
 	}
-	if params.algorithms.input.process_response_consume_body == none { return }
+	// Retain the body consumer before asynchronous reads. stop_fetch() may
+	// replace params.algorithms while an in-flight read is still completing.
+	callback := params.algorithms.input.process_response_consume_body or { return }
 	if mut body := internal_response.body {
 		// Fully reading a response is asynchronous: pending read promises retain
 		// these callbacks until the producer supplies bytes, closes, or errors.
@@ -108,7 +109,7 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 			if has_in_memory_body { return }
 			mut result := unsafe { &FetchBodyAccumulator(accumulator) }
 			result.bytes << chunk
-		}, fn [params, response, internal_response, accumulator] () {
+		}, fn [params, callback, response, internal_response, accumulator] () {
 			bytes := if response_body := internal_response.body {
 				if response_body.source_kind == .bytes {
 					response_body.bytes()
@@ -116,12 +117,12 @@ pub fn fetch_response_handover(params &FetchParams, response &Response) {
 					accumulator.bytes.clone()
 				}
 			} else { accumulator.bytes.clone() }
-			queue_response_body_consumed(params, response, BodyBytes{ kind: .bytes, bytes: bytes })
-		}, fn [params, response] (_ string) {
+			queue_response_body_consumed(params, callback, response, BodyBytes{ kind: .bytes, bytes: bytes })
+		}, fn [params, callback, response] (_ string) {
 			setup_response_report_timing(params, response)
-			queue_response_body_consumed(params, response, BodyBytes{ kind: .failure })
+			queue_response_body_consumed(params, callback, response, BodyBytes{ kind: .failure })
 		}, true)
 	} else {
-		queue_response_body_consumed(params, response, BodyBytes{ kind: .empty })
+		queue_response_body_consumed(params, callback, response, BodyBytes{ kind: .empty })
 	}
 }
