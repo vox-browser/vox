@@ -6008,7 +6008,9 @@ pub fn Document.create_for_fragment_parsing() &Document {
 	doc.unique_id_ = allocate_unique_id(unsafe { &Node(doc) })
 	doc.node_type = .document_node
 	doc.document_ = doc
-	doc.is_connected_ = true
+	// Staged nodes must wait for insertion into the real document before
+	// running post-connection work such as script preparation.
+	doc.is_connected_ = false
 	doc.url = url_about_blank()
 	doc.temporary_document_for_fragment_parsing = .yes
 	doc.initialize()
