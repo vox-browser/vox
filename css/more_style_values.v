@@ -1605,9 +1605,13 @@ pub fn (style_value FilterValueListStyleValue) absolutized(context ComputationCo
 				})
 			}
 			FilterOperationColor {
+				mut absolutized_amount := number_from_style_value(filter_value.amount.absolutized(context), 1.0)
+				if filter_value.operation in [ColorFilterType.grayscale, .invert, .opacity, .sepia] {
+					absolutized_amount = clamp_f64(absolutized_amount, 0.0, 1.0)
+				}
 				FilterStyleValue(FilterOperationColor{
 					operation: filter_value.operation
-					amount: StyleValue(NumberStyleValue.create(number_from_style_value(filter_value.amount.absolutized(context), 1.0)))
+					amount: StyleValue(NumberStyleValue.create(absolutized_amount))
 				})
 			}
 			URL {

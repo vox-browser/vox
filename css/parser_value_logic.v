@@ -193,14 +193,6 @@ fn (parser Parser) calculation_context() CalculationContext {
 					'hsla', 'hwb', 'lab', 'lch', 'oklab', 'oklch', 'color'] {
 					return CalculationContext{}
 				}
-				if name in ['grayscale', 'invert', 'opacity', 'sepia'] {
-					return CalculationContext{
-						accepted_type_ranges: {
-							ValueType.number:     accepted_calculation_range(0, 1)
-							ValueType.percentage: accepted_calculation_range(0, 100)
-						}
-					}
-				}
 				if name in ['brightness', 'contrast', 'saturate'] {
 					return CalculationContext{
 						accepted_type_ranges: {
