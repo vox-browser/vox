@@ -1,5 +1,17 @@
 # LibJS V translation status
 
+## Ladybird April 14–23, 2026: packed and holey array shift (2026-12-02)
+
+Translated [Ladybird's packed/holey shift specialization](https://github.com/LadybirdBrowser/ladybird/commit/bfbc3352b52bfc2e509624c8cfd426e9690ca4f7) in [Vox commit 05551672daf9](https://github.com/vox-browser/vox/commit/05551672daf9fa79b360352f0fefb83287fbb8c6).
+
+Eligible native arrays now compact their ordinary property vector and decrement indexed keys directly. Writability and default data descriptors are checked first. Arrays with holes also require extensibility and an ordinary index-free prototype chain; exotic providers and other unsupported storage cases keep the generic operation. Named properties and collector-safe clearing are preserved. Execution-budget charges match the existing loop, and insufficient-budget cases keep that loop's partial mutations and failure behavior. The source's separate memmove change is deferred because native property keys require adjustment.
+
+Independent review covered indexed property ownership, prototype lookup, positive hints, indexed-prototype caches, length changes and exact budget accounting. The separate pinned V LibJS semantic check passed with zero errors; the web import graph also passed using the same compiler revision rebuilt with GC enabled. Exact replay/refetch, the native staged-file artifact gate and whitespace checks passed.
+
+The inventory records existing coverage for globalThis identity, UTF-16 sort storage/order, legacy regex class ranges, cached-binding TDZ checks, typed-array buffer access and constant-time temporary-register allocation. Complete source-map end positions and broader Rust/assembly owner migrations remain explicit follow-up work.
+
+**No tests or fixtures were added, modified or run. No full application build/link, browser smoke, formatter or benchmark ran.** No runtime conformance or measured speedup is claimed. See the [batch audit](../docs/LADYBIRD_2026-04-14_2026-04-23.md) and [352-source inventory](../docs/LADYBIRD_2026-04-14_2026-04-23_INVENTORY.md).
+
 ## Ladybird April 24–May 3, 2026: arguments, array search and declaration ordering (2026-12-01)
 
 Four focused native LibJS commits translate three sources and the bytecode-emission subset of a fourth:

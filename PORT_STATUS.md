@@ -1,5 +1,15 @@
 # LibWeb V translation inventory
 
+## Ladybird April 14–23, 2026 backward-port batch (2026-12-02)
+
+Screened all **352 Ladybird messages and complete changed-file inventories** for April 14–23, 2026 UTC, totaling **2,379 changed-file entries**. The inventory records **123 detailed reviews** (113 full production diffs, seven selected patches and three message/native-owner reviews) and **229 message/files-only records**. This batch is stacked on [PR #88](https://github.com/vox-browser/vox/pull/88) at `663df6b3183f8ba59b846d2309e88f6415ac08b0`.
+
+Implemented **nine focused production commits across ten V files from nine upstream sources**: packed/holey array shift, dimension-percentage parsing, computed filter clamping, unstyled animation-descendant skipping, variable-font capability reporting, form tree ordering, video-track removal, selector-wrapper caching/namespace rejection and numeric-token diagnostics. The diagnostics change is explicitly limited to debug output. Native storage, selector-cache and optional-error interface boundaries are recorded in the audit.
+
+**Pinned V C-backend semantic checks passed with zero errors** for LibJS and the CSS/DOM/HTML/layout graph. Two earlier attempts were externally killed before diagnostics; rebuilding the same pinned compiler with its supported GC mode let the web check finish at **1.35 GiB sampled peak RSS**. Independent source/caller review, exact replay of **11 per-feature file snapshots**, refetch of all **ten final production files**, the native staged-file artifact gate and whitespace checks passed. GitHub confirms nine production commits ahead, zero behind, with the pinned base as merge base.
+
+**No tests or fixtures were added, modified or run; no formatter, full application build/link, browser smoke or benchmark ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-04-14_2026-04-23.md) and [complete source inventory](docs/LADYBIRD_2026-04-14_2026-04-23_INVENTORY.md). Next older window: **April 4–13, 2026**.
+
 ## Ladybird April 24–May 3, 2026 backward-port batch (2026-12-01)
 
 Screened all **349 Ladybird messages and complete changed-file inventories** for April 24–May 3, 2026 UTC, totaling **2,139 changed-file entries**. The inventory records **104 detailed reviews** (93 full production diffs, five selected patches and six message/native-owner reviews) and **245 message/files-only records**. This batch is stacked on [PR #86](https://github.com/vox-browser/vox/pull/86) at `403ea4138feddf1cd8e315fc258c4e2add218679`.
