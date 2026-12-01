@@ -1678,12 +1678,7 @@ fn (p &HTMLParser) which_quirks_mode(token &HTMLToken) dom.QuirksMode {
 
 // ===== adoption agency algorithm =====
 // https://html.spec.whatwg.org/multipage/parsing.html#adoption-agency-algorithm
-enum AdoptionAgencyOutcome {
-	do_nothing
-	run_any_other_end_tag_steps
-}
-
-fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) AdoptionAgencyOutcome {
+fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) {
 	subject := token.tag_name
 
 	// 2. If the current node is an HTML element whose tag name is subject, and is not in the list of
@@ -1691,31 +1686,32 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 	if cn := p.current_node() {
 		if cn.local_name() == subject && !p.list_of_active_formatting_elements.contains(cn) {
 			p.stack_of_open_elements.pop()
-			return .do_nothing
+			return
 		}
 	}
 
 	mut outer_loop_counter := 0
 	for {
 		if outer_loop_counter >= 8 {
-			return .do_nothing
+			return
 		}
 		outer_loop_counter++
 
 		// 3. formattingElement = last element with tag name subject before the last marker.
 		formatting_element := p.list_of_active_formatting_elements.last_element_with_tag_name_before_marker(subject) or {
-			return .run_any_other_end_tag_steps
+			p.in_body_any_other_end_tag(token)
+			return
 		}
 
 		// 4. Not in the stack of open elements -> remove from AFE and return.
 		if !p.stack_of_open_elements.contains(formatting_element) {
 			p.list_of_active_formatting_elements.remove(formatting_element)
-			return .do_nothing
+			return
 		}
 
 		// 5. In the stack but not in scope -> return.
 		if !p.stack_of_open_elements.has_in_scope_element(formatting_element) {
-			return .do_nothing
+			return
 		}
 
 		// 7. furthestBlock = topmost special node below formattingElement.
@@ -1730,12 +1726,12 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 			}
 			p.stack_of_open_elements.pop()
 			p.list_of_active_formatting_elements.remove(formatting_element)
-			return .do_nothing
+			return
 		}
 
 		// 9. commonAncestor = element immediately above formattingElement.
 		common_ancestor := p.stack_of_open_elements.element_immediately_above(formatting_element) or {
-			return .do_nothing
+			return
 		}
 
 		// 10. bookmark.
@@ -1801,7 +1797,7 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 
 		// 14. Find the adjusted insertion location with commonAncestor as the override target.
 		adjusted_location := p.find_appropriate_place_for_inserting_node_with_override(common_ancestor)
-		mut adjusted_parent := adjusted_location.parent or { return .do_nothing }
+		mut adjusted_parent := adjusted_location.parent or { return }
 		mut last_node_to_insert := last_node.as_node()
 		// 15. Remove lastNode from its old parent before checking reinsertion validity.
 		if last_node_to_insert.parent() != none {
@@ -1829,10 +1825,10 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 
 		// 17. Create a new element for formattingElement's token, with furthestBlock as intended parent.
 		formatting_element_index := p.list_of_active_formatting_elements.find_index(formatting_element) or {
-			return .do_nothing
+			return
 		}
 		fe_entry := p.list_of_active_formatting_elements.entries[formatting_element_index]
-		fe_token := fe_entry.token or { return .do_nothing }
+		fe_token := fe_entry.token or { return }
 		token_data := p.list_of_active_formatting_elements.parser_owned_token(fe_token)
 		new_element := p.create_element_for(token_data, ns_html, furthest_block.as_node())
 
@@ -1858,5 +1854,5 @@ fn (mut p HTMLParser) run_the_adoption_agency_algorithm(token &HTMLToken) Adopti
 		p.stack_of_open_elements.remove(formatting_element)
 		p.stack_of_open_elements.insert_immediately_below(new_element, furthest_block)
 	}
-	return .do_nothing
+	return
 }
