@@ -86,6 +86,15 @@ bootstrap, both on the live site over the configured SOCKS route and with the
 retained public homepage archive. Both probes selected LibJS without a
 JavaScriptCore page context.
 
+The homepage's presentation runtime also exceeded Vox's 20 million instruction
+budget during a promise job. The browser now gives documents from the exact
+`https://chatgpt.com` origin a shared 100 million instruction budget. The
+ordinary document budget is 20 million. On the signed production C build
+`d5eda8fb1ba5d2b6e8f7ddc8811eba3a6db19f0ea567176e4ec2cd4ba0abe12e`,
+the archive and a fresh signed-out live visit reached the author bootstrap
+marker with LibJS and the native cache disabled. Both exited normally under
+the 3 GiB guard. Async generator execution then blocked the composer.
+
 ## Historical translation and runtime checkpoints
 
 Audited: 2026-10-02.

@@ -27,6 +27,10 @@ pub:
 	exception        ?fn (string)
 }
 
+pub fn (host &Host) execution_limits() libjs.ExecutionLimits {
+	return host.hooks.execution_limits
+}
+
 @[heap]
 pub struct Host {
 	vm       &libjs.VM

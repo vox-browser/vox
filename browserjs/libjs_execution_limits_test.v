@@ -39,3 +39,20 @@ fn test_native_event_listener_uses_the_document_budget_when_entered_without_a_sc
 	assert runtime.evaluate('initialized')! == '1000000'
 	assert runtime.take_libjs_messages().len==0&&!runtime.agent_vm.has_running_execution_context()
 }
+
+fn test_chatgpt_document_hydration_budget_is_limited_to_its_https_origin() {
+	for address in ['https://chatgpt.com/', 'https://chatgpt.com/c/example',
+		'https://chatgpt.com:443/'] {
+		url := dom.URL{value: address}
+		mut document := html.parse_navigation_document('<body></body>', url, url.origin(), none)!
+		defer { document.finalize() }
+		assert libjs_document_execution_limits(document).max_instructions == 100_000_000
+	}
+	for address in ['http://chatgpt.com/', 'https://chatgpt.com:8443/',
+		'https://chatgpt.com.example/', 'https://example.com/'] {
+		url := dom.URL{value: address}
+		mut document := html.parse_navigation_document('<body></body>', url, url.origin(), none)!
+		defer { document.finalize() }
+		assert libjs_document_execution_limits(document).max_instructions == 20_000_000
+	}
+}
