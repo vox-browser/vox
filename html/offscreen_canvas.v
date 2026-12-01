@@ -315,15 +315,21 @@ pub fn (mut context OffscreenCanvasRenderingContext2D) begin_path() {
 	context.CanvasPath.path_ = CanvasGfxPath{}
 }
 
+// Native dimensions are wider than WebIDL long. Reject values that cannot
+// reach ImageData before negating or narrowing them, including min_int.
+fn canvas_image_data_dimension(value int) !u32 {
+	if value < -int(max_u32) || value > int(max_u32) {
+		return error('IndexSizeError: specified image size could not be created')
+	}
+	return u32(if value < 0 { -value } else { value })
+}
+
 pub fn (context &OffscreenCanvasRenderingContext2D) create_image_data(width int, height int, settings ?ImageDataSettings) !&ImageData {
 	if width == 0 || height == 0 {
 		return error('IndexSizeError: width and height must be non-zero')
 	}
-	return ImageData.create(u32(if width < 0 { -width } else { width }), u32(if height < 0 {
-		-height
-	} else {
-		height
-	}), settings)
+	return ImageData.create(canvas_image_data_dimension(width)!, canvas_image_data_dimension(height)!,
+		settings)
 }
 
 pub fn (context &OffscreenCanvasRenderingContext2D) create_image_data_from(source &ImageData) !&ImageData {
@@ -339,12 +345,21 @@ pub fn (context &OffscreenCanvasRenderingContext2D) get_image_data(x int, y int,
 	if !context.origin_clean() {
 		return error('SecurityError: CanvasRenderingContext2D is not origin-clean')
 	}
-	actual_x := if width < 0 { x + width } else { x }
-	actual_y := if height < 0 { y + height } else { y }
-	actual_width := if width < 0 { -width } else { width }
-	actual_height := if height < 0 { -height } else { height }
+	actual_width := int(canvas_image_data_dimension(width)!)
+	actual_height := int(canvas_image_data_dimension(height)!)
 	mut result := ImageData.create(u32(actual_width), u32(actual_height), settings)!
 	bitmap := context.canvas_.bitmap() or { return result }
+	// A crop extending past the native coordinate range is wholly outside
+	// the canvas; leave its already-transparent pixels untouched.
+	if (width < 0 && x < min_int - width) || (height < 0 && y < min_int - height) {
+		return result
+	}
+	actual_x := if width < 0 { x + width } else { x }
+	actual_y := if height < 0 { y + height } else { y }
+	if actual_x >= bitmap.width || actual_y >= bitmap.height
+		|| actual_x <= -actual_width || actual_y <= -actual_height {
+		return result
+	}
 	mut result_pixels := result.data()
 	// Canvas2DContextBase.cpp: ImageData receives unpremultiplied pixels.
 	if bitmap.alpha_type == 2 {
