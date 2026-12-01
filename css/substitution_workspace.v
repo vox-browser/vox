@@ -5,7 +5,10 @@ import platform
 
 fn resolve_property_in_substitution_workspace(element dom.AbstractElement, property_id PropertyID, unresolved UnresolvedStyleValue, mut guarded_contexts GuardedSubstitutionContexts) &dom.StyleValue {
 	scratch := platform.begin_thread_scratch('CSS property substitution')
-	mut temporary_contexts := GuardedSubstitutionContexts{}
+	mut temporary_contexts := GuardedSubstitutionContexts{
+		computed_style_for_custom_property_resolution: guarded_contexts.computed_style_for_custom_property_resolution
+		computed_style_owner: guarded_contexts.computed_style_owner
+	}
 	if scopes := guarded_contexts.function_definition_scopes {
 		temporary_contexts.function_definition_scopes = scopes.clone()
 	}

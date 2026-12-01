@@ -909,6 +909,10 @@ pub fn (style_value UnresolvedStyleValue) contains_arbitrary_substitution_functi
 	return style_value.substitution_functions_presence().has_any()
 }
 
+pub fn (style_value UnresolvedStyleValue) contains_attr_tainted_values() bool {
+	return contains_attr_tainted_value(style_value.tokens)
+}
+
 pub fn (style_value UnresolvedStyleValue) includes_attr_function() bool {
 	return style_value.substitution_functions_presence().attr
 }

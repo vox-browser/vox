@@ -3978,6 +3978,8 @@ pub mut:
 	contexts              []SubstitutionContext
 	function_local_scopes []&FunctionLocalScope
 	function_definition_scopes ?map[u64]&StyleScope
+	computed_style_for_custom_property_resolution &ComputedProperties = unsafe { nil }
+	computed_style_owner ?dom.AbstractElement
 }
 
 fn (contexts GuardedSubstitutionContexts) definition_scope(identity u64) ?&StyleScope {
@@ -4846,12 +4848,10 @@ fn computed_custom_property_tokens_for_substitution(abstract_element dom.Abstrac
 			return arbitrary_substitution_guaranteed_invalid_value()
 		}
 	}
-	if registered := abstract_element.document().get_registered_custom_property(custom_property_name) {
-		if registered.syntax.contains('<url>') || registered.syntax.contains('<image>') {
-			value := compute_value_of_custom_property_with_guarded_contexts(abstract_element, custom_property_name, mut guarded_contexts)
-			if typed := typed_style_value_logic_from_dom(value) { return typed.tokenize() }
-			return parse_component_values_for_value_logic(value.css_text)
-		}
+	if abstract_element.document().get_registered_custom_property(custom_property_name) != none {
+		value := compute_value_of_custom_property_with_guarded_contexts(abstract_element, custom_property_name, mut guarded_contexts)
+		if typed := typed_style_value_logic_from_dom(value) { return typed.tokenize() }
+		return parse_component_values_for_value_logic(value.css_text)
 	}
 	computed := resolve_computed_custom_property_value(abstract_element, custom_property_name,
 		mut guarded_contexts)

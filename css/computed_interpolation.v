@@ -11343,6 +11343,8 @@ pub mut:
 	cached_font_computation_context                      ?ComputationContext
 	cached_line_height_computation_context               ?ComputationContext
 	cached_generic_computation_context                   ?ComputationContext
+	registered_custom_initial_values_ map[string]RegisteredCustomPropertyInitialValue
+	registered_custom_initial_generation_ u64
 	viewport_rect_                                       CSSPixelRect
 	ancestor_filter_                                     CountingBloomFilter = CountingBloomFilter.new()
 	has_result_cache_                                    &HasResultCache = &HasResultCache{}
@@ -11889,6 +11891,7 @@ fn custom_property_animation_underlying_value(abstract_element dom.AbstractEleme
 
 fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element dom.AbstractElement, computed_properties &ComputedProperties, name string, specified_value &dom.StyleValue) &dom.StyleValue {
 	registration := abstract_element.document().get_registered_custom_property(name)
+	mut guarded_contexts := custom_property_computation_contexts(abstract_element, computed_properties)
 	mut value := unsafe { specified_value }
 	if typed := typed_style_value_logic_from_dom(value) {
 		keyword := typed.to_keyword()
@@ -11905,7 +11908,6 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 				value = custom_property_initial_style_value(abstract_element.document(), name)
 			}
 		} else if typed is UnresolvedStyleValue && typed.substitution_functions_presence.has_any() {
-			mut guarded_contexts := GuardedSubstitutionContexts{}
 			result := substitute_arbitrary_substitution_functions_for_element(abstract_element,
 				mut guarded_contexts, typed.tokens, SubstitutionContext{
 				dependency_type: .property
@@ -11915,7 +11917,7 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 				value = dom_style_value_from_value_logic(StyleValue(GuaranteedInvalidStyleValue.create()))
 			} else if keyword_text := single_css_wide_keyword_from_component_values(result) {
 				if resolved_keyword := keyword_from_string(keyword_text) {
-					value = resolve_computed_custom_property_keyword(abstract_element, name, resolved_keyword).materialize()
+					value = resolve_computed_custom_property_keyword(abstract_element, name, resolved_keyword, mut guarded_contexts).materialize()
 				}
 			} else {
 				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(result)))
@@ -11923,24 +11925,8 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 		}
 	}
 
-	registered := registration or { return value }
-	syntax := style_query_registration_syntax(registered) or { return value }
-	if syntax.type() == .universal {
-		return value
-	}
-	mut typed_value := typed_style_value_logic_from_dom(value) or { return value }
-	if typed_value is UnresolvedStyleValue {
-		typed_value = parse_with_a_syntax(typed_value.tokenize(), syntax)
-	}
-	if typed_value is GuaranteedInvalidStyleValue {
-		return dom_style_value_from_value_logic(typed_value)
-	}
-	computation_context := s.get_computation_context_for_property(.width, computed_properties,
-		abstract_element)
-	colors := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
-	base := value.base_url or { abstract_element.document().base_url().to_string() }
-	with_urls := resolve_registered_property_urls(typed_value, base)
-	return dom_style_value_from_value_logic(compute_registered_typed_value(with_urls, computation_context, colors))
+	return compute_registered_custom_property_resolved_value(abstract_element, name, value,
+		mut guarded_contexts)
 }
 
 fn interpolate_animated_custom_property(document &dom.Document, name string, from &dom.StyleValue, to &dom.StyleValue, delta f64) &dom.StyleValue {
@@ -13046,8 +13032,11 @@ fn (value ComputedCustomPropertyValue) materialize() &dom.StyleValue {
 }
 
 fn initial_computed_custom_property_value(document &dom.Document, name string) ComputedCustomPropertyValue {
-	if initial_value := document.custom_property_initial_value(name) {
-		return ComputedCustomPropertyValue{existing_value: parse_custom_property_value(initial_value)}
+	if registration := document.get_registered_custom_property(name) {
+		computer := css_style_computer_for(document)
+		return ComputedCustomPropertyValue{
+			existing_value: computer.registered_custom_property_initial_value(name, registration)
+		}
 	}
 	return ComputedCustomPropertyValue{kind: .guaranteed_invalid}
 }
@@ -13065,7 +13054,7 @@ fn dom_style_value_from_custom_property_bridge(value &dom.CSSStyleValue_) ?&dom.
 
 // Substitution can produce a CSS-wide keyword even when the written value
 // was var(). Resolve it before another custom property reads the token stream.
-fn resolve_computed_custom_property_keyword(abstract_element dom.AbstractElement, custom_property string, keyword Keyword) ComputedCustomPropertyValue {
+fn resolve_computed_custom_property_keyword(abstract_element dom.AbstractElement, custom_property string, keyword Keyword, mut guarded_contexts GuardedSubstitutionContexts) ComputedCustomPropertyValue {
 	registration := abstract_element.document().get_registered_custom_property(custom_property)
 	inherits := if registered := registration { registered.inherits } else { true }
 	// FIXME: Revert to a lower layer/origin declaration when one exists, as
@@ -13073,16 +13062,10 @@ fn resolve_computed_custom_property_keyword(abstract_element dom.AbstractElement
 	if keyword == .initial || (keyword != .inherit && !inherits) {
 		return initial_computed_custom_property_value(abstract_element.document(), custom_property)
 	}
-	inherit_from := abstract_element.element_to_inherit_style_from() or {
-		return initial_computed_custom_property_value(abstract_element.document(), custom_property)
+	return ComputedCustomPropertyValue{
+		existing_value: inherited_computed_custom_property_value(abstract_element, custom_property,
+			mut guarded_contexts)
 	}
-	inherited := inherit_from.get_custom_property(custom_property) or {
-		return initial_computed_custom_property_value(abstract_element.document(), custom_property)
-	}
-	inherited_value := dom_style_value_from_custom_property_bridge(inherited) or {
-		parse_custom_property_value(inherited.css_text)
-	}
-	return ComputedCustomPropertyValue{existing_value: inherited_value}
 }
 
 fn resolve_computed_custom_property_value(abstract_element dom.AbstractElement, custom_property string, mut guarded_contexts GuardedSubstitutionContexts) ComputedCustomPropertyValue {
@@ -13090,7 +13073,7 @@ fn resolve_computed_custom_property_value(abstract_element dom.AbstractElement, 
 		return initial_computed_custom_property_value(abstract_element.document(), custom_property)
 	}
 	if bridged_value.guaranteed_invalid {
-		return initial_computed_custom_property_value(abstract_element.document(), custom_property)
+		return ComputedCustomPropertyValue{kind: .guaranteed_invalid}
 	}
 	value := dom_style_value_from_custom_property_bridge(bridged_value) or {
 		parse_custom_property_value(bridged_value.css_text)
@@ -13100,7 +13083,7 @@ fn resolve_computed_custom_property_value(abstract_element dom.AbstractElement, 
 	}
 	keyword := typed.to_keyword()
 	if keyword in [.initial, .inherit, .unset, .revert, .revert_layer] {
-		return resolve_computed_custom_property_keyword(abstract_element, custom_property, keyword)
+		return resolve_computed_custom_property_keyword(abstract_element, custom_property, keyword, mut guarded_contexts)
 	}
 	if typed !is UnresolvedStyleValue || !typed.substitution_functions_presence.has_any() {
 		return ComputedCustomPropertyValue{existing_value: value}
@@ -13115,7 +13098,7 @@ fn resolve_computed_custom_property_value(abstract_element dom.AbstractElement, 
 	}
 	if keyword_text := single_css_wide_keyword_from_component_values(result) {
 		if resolved_keyword := keyword_from_string(keyword_text) {
-			return resolve_computed_custom_property_keyword(abstract_element, custom_property, resolved_keyword)
+			return resolve_computed_custom_property_keyword(abstract_element, custom_property, resolved_keyword, mut guarded_contexts)
 		}
 	}
 	return ComputedCustomPropertyValue{kind: .substituted, tokens: result, base_url:value.base_url}
@@ -13124,13 +13107,8 @@ fn resolve_computed_custom_property_value(abstract_element dom.AbstractElement, 
 fn compute_value_of_custom_property_with_guarded_contexts(abstract_element dom.AbstractElement, custom_property string, mut guarded_contexts GuardedSubstitutionContexts) &dom.StyleValue {
 	value := resolve_computed_custom_property_value(abstract_element, custom_property,
 		mut guarded_contexts).materialize()
-	registration := abstract_element.document().get_registered_custom_property(custom_property) or { return value }
-	syntax := style_query_registration_syntax(registration) or { return value }
-	if syntax.type() == .universal { return value }
-	mut typed := typed_style_value_logic_from_dom(value) or { return value }
-	if typed is UnresolvedStyleValue { typed = parse_with_a_syntax(typed.tokenize(), syntax) }
-	base := value.base_url or { abstract_element.document().base_url().to_string() }
-	return dom_style_value_from_value_logic(resolve_registered_property_urls(typed, base))
+	return compute_registered_custom_property_resolved_value(abstract_element, custom_property,
+		value, mut guarded_contexts)
 }
 
 pub fn StyleComputer.compute_value_of_custom_property(abstract_element dom.AbstractElement, custom_property string) &dom.StyleValue {
@@ -16306,15 +16284,16 @@ pub fn (s &StyleComputer) compute_custom_properties(mut computed_properties Comp
 	}
 	mut resolved_own := map[string]dom.CSSCustomProperty_{}
 	for name, property in data.own_values {
-		mut guarded_contexts := GuardedSubstitutionContexts{}
-		mut computed_value := resolve_computed_custom_property_value(abstract_element, name,
-			mut guarded_contexts)
+		mut guarded_contexts := custom_property_computation_contexts(abstract_element, computed_properties)
 		// Registered declarations have computed typed values, just like animated
 		// declarations. Publish them before descendants inherit their data.
-		if abstract_element.document().get_registered_custom_property(name) != none {
-			value := s.compute_animated_custom_property_value(abstract_element, computed_properties,
-				name, computed_value.materialize())
-			computed_value = ComputedCustomPropertyValue{existing_value: value}
+		computed_value := if abstract_element.document().get_registered_custom_property(name) != none {
+			ComputedCustomPropertyValue{
+				existing_value: compute_value_of_custom_property_with_guarded_contexts(abstract_element,
+					name, mut guarded_contexts)
+			}
+		} else {
+			resolve_computed_custom_property_value(abstract_element, name, mut guarded_contexts)
 		}
 		mut serialized_value := ?&dom.CSSStyleValue_(none)
 		if parent := parent_data {

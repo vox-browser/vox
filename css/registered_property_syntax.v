@@ -40,7 +40,11 @@ fn (registration CustomPropertyRegistration) to_dom_registration() dom.CustomPro
 		initial_value:            registration.initial_value
 		syntax:                   registration.syntax
 		inherits:                 registration.inherit
-		parsed_registration_data: if data := registration.parsed_data { voidptr(data) } else { unsafe { nil } }
+		parsed_registration_data: if data := registration.parsed_data {
+			voidptr(data)
+		} else {
+			unsafe { nil }
+		}
 	}
 }
 
