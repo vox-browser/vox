@@ -1,0 +1,229 @@
+module platform
+
+struct JsHeapScopeRecord {
+mut:
+	next  &JsHeapScopeRecord = unsafe { nil }
+	words [60]u64
+}
+
+@[heap]
+struct JsHeapScopeRoots {
+mut:
+	records []voidptr
+}
+
+fn js_heap_scopes_enabled() bool {
+	$if vox_js_heap ? {
+		if js_heap_enter() != 0 { js_heap_leave(1) }
+		return js_heap_enabled()
+	}
+	return false
+}
+
+// A permanent list of every record, as permanent memory often keeps.
+@[noinline]
+fn js_heap_scope_fill(storage &RetainedArena, count int, value u64) &JsHeapScopeRoots {
+	persistent := enter_persistent()
+	mut roots := &JsHeapScopeRoots{}
+	leave_persistent(persistent)
+	mut owner := unsafe { &RetainedArena(storage) }
+	mut scope := owner.enter_nested()
+	mut previous := unsafe { &JsHeapScopeRecord(nil) }
+	mut records := []voidptr{cap: count}
+	for index in 0 .. count {
+		mut record := &JsHeapScopeRecord{ next: previous }
+		record.words[0] = value + u64(index)
+		previous = unsafe { record }
+		records << voidptr(record)
+	}
+	scope.finish()
+	again := enter_persistent()
+	roots.records = records.clone()
+	leave_persistent(again)
+	return roots
+}
+
+fn js_heap_scope_check(roots &JsHeapScopeRoots, value u64) {
+	for index, pointer in roots.records {
+		record := unsafe { &JsHeapScopeRecord(pointer) }
+		assert record.words[0] == value + u64(index)
+		assert (record.next == unsafe { nil }) == (index == 0)
+	}
+}
+
+fn js_heap_scope_open() &RetainedArena {
+	mut storage := new_retained_arena('collected scope test')
+	assert js_heap_collect_arena(storage.arena)
+	return storage
+}
+
+// First: the lists other tests leave behind hold addresses that get reused.
+// Sets a record's next to a JavaScript object that nothing else refers to.
+@[noinline]
+fn js_heap_scope_set_next(pointer voidptr) {
+	entered := js_heap_enter()
+	unsafe {
+		(&JsHeapScopeRecord(pointer)).next = &JsHeapScopeRecord(vcalloc(int(sizeof(JsHeapScopeRecord))))
+	}
+	js_heap_leave(entered)
+}
+
+@[noinline]
+fn js_heap_scope_link(roots &JsHeapScopeRoots) ([]voidptr, []voidptr) {
+	mut objects := []voidptr{}
+	mut nodes := []voidptr{}
+	for index in 0 .. roots.records.len {
+		js_heap_scope_set_next(roots.records[index])
+		objects << js_heap_weak_cell_new(unsafe { voidptr((&JsHeapScopeRecord(roots.records[index])).next) })
+		nodes << js_heap_weak_cell_new(roots.records[index])
+	}
+	return objects, nodes
+}
+
+fn js_heap_scope_live(cells []voidptr) int {
+	mut live := 0
+	for cell in cells {
+		if js_heap_weak_cell_read(cell) != unsafe { nil } { live++ }
+	}
+	return live
+}
+
+@[noinline]
+fn js_heap_scope_clear_stack(depth int) u64 {
+	mut words := [512]u64{}
+	words[depth % 512] = u64(depth)
+	return if depth == 0 { words[0] } else { words[depth % 512] + js_heap_scope_clear_stack(depth - 1) }
+}
+
+fn test_weak_references_and_dependents_go_with_the_scope() {
+	if !js_heap_scopes_enabled() { return }
+	mut storage := js_heap_scope_open()
+	roots := js_heap_scope_fill(storage, 100, 1)
+	objects, nodes := js_heap_scope_link(roots)
+	assert js_heap_scope_clear_stack(40) > 0
+	js_heap_collect()
+	assert js_heap_scope_live(objects) == 100 && js_heap_scope_live(nodes) == 100
+	storage.release()
+	assert js_heap_scope_clear_stack(40) > 0
+	js_heap_collect()
+	assert js_heap_scope_live(nodes) == 0
+	// The stack is scanned conservatively.
+	assert js_heap_scope_live(objects) < 10
+}
+
+fn test_a_released_scope_is_freed_although_permanent_memory_points_into_it() {
+	if !js_heap_scopes_enabled() { return }
+	base := js_heap_collect()
+	mut storage := js_heap_scope_open()
+	roots := js_heap_scope_fill(storage, 20_000, 1000)
+	open := js_heap_collect()
+	assert open - base > 9_000_000
+	js_heap_scope_check(roots, 1000)
+	assert !js_heap_has_retired()
+	storage.release()
+	assert js_heap_has_retired()
+	// Until the collection the objects are intact, whatever is released.
+	js_heap_scope_check(roots, 1000)
+	left := js_heap_collect()
+	assert !js_heap_has_retired()
+	assert left - base < 1_000_000, '${left - base} of ${open - base} bytes stayed'
+	assert roots.records.len == 20_000
+}
+
+fn test_scopes_are_separate() {
+	if !js_heap_scopes_enabled() { return }
+	mut first := js_heap_scope_open()
+	mut second := js_heap_scope_open()
+	a := js_heap_scope_fill(first, 5000, 7)
+	b := js_heap_scope_fill(second, 5000, 900)
+	assert first.arena.contains(a.records[17]) && !first.arena.contains(b.records[17])
+	assert second.arena.contains(b.records[17]) && !second.arena.contains(a.records[17])
+	// Interior pointers count; JavaScript's own objects belong to no scope.
+	assert first.arena.contains(unsafe { voidptr(&u8(a.records[3]) + 100) })
+	entered := js_heap_enter()
+	other := []u64{len: 100}
+	js_heap_leave(entered)
+	assert js_heap_keeps(other.data) && js_heap_owns(a.records[17]) && !js_heap_keeps(a.records[17])
+	assert !js_heap_keeps(unsafe { nil })
+	assert js_heap_owns(other.data) && !first.arena.contains(other.data) && !second.arena.contains(other.data)
+	first.release()
+	js_heap_collect()
+	js_heap_scope_check(b, 900)
+	assert second.arena.contains(b.records[17])
+	// New objects of the surviving scope do not disturb the old ones.
+	c := js_heap_scope_fill(second, 5000, 50_000)
+	js_heap_collect()
+	js_heap_scope_check(b, 900)
+	js_heap_scope_check(c, 50_000)
+	second.release()
+	js_heap_collect()
+}
+
+fn test_slots_are_reused_only_after_a_collection() {
+	if !js_heap_scopes_enabled() { return }
+	mut scopes := []&RetainedArena{}
+	for {
+		mut storage := new_retained_arena('collected scope test')
+		if !js_heap_collect_arena(storage.arena) {
+			storage.release()
+			break
+		}
+		scopes << storage
+		assert scopes.len <= 8
+	}
+	assert scopes.len == 8
+	roots := js_heap_scope_fill(scopes[3], 1000, 1)
+	for index, mut storage in scopes {
+		if index != 3 { storage.release() }
+	}
+	mut early := new_retained_arena('collected scope test')
+	assert !js_heap_collect_arena(early.arena)
+	assert !js_heap_routes(early.arena)
+	early.release()
+	js_heap_collect()
+	js_heap_scope_check(roots, 1)
+	mut late := js_heap_scope_open()
+	more := js_heap_scope_fill(late, 1000, 77)
+	js_heap_collect()
+	js_heap_scope_check(roots, 1)
+	js_heap_scope_check(more, 77)
+	late.release()
+	mut kept := scopes[3]
+	kept.release()
+	js_heap_collect()
+}
+
+fn test_large_objects_of_a_scope_are_freed() {
+	if !js_heap_scopes_enabled() { return }
+	base := js_heap_collect()
+	mut storage := js_heap_scope_open()
+	mut scope := storage.enter_nested()
+	mut large := [][]u64{}
+	for number in 0 .. 20 {
+		mut values := []u64{len: 100_000}
+		values[99_999] = u64(number)
+		large << values
+	}
+	scope.finish()
+	again := enter_persistent()
+	stale := large.map(voidptr(it.data))
+	leave_persistent(again)
+	assert js_heap_collect() - base > 15_000_000
+	for index in 0 .. 20 { assert large[index][99_999] == u64(index) }
+	storage.release()
+	assert js_heap_collect() - base < 1_000_000
+	assert stale.len == 20
+}
+
+fn test_documents_opened_in_turn_do_not_accumulate() {
+	if !js_heap_scopes_enabled() { return }
+	base := js_heap_collect()
+	for round in 0 .. 30 {
+		mut storage := js_heap_scope_open()
+		roots := js_heap_scope_fill(storage, 5000, u64(round))
+		js_heap_scope_check(roots, u64(round))
+		storage.release()
+		js_heap_collect()
+	}
+	assert js_heap_bytes() - base < 4_000_000
+}

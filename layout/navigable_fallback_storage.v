@@ -12,7 +12,7 @@ fn create_navigable_fallback_document(parent &dom.Document, source string) &dom.
 	persistent := platform.enter_persistent()
 	mut document := dom.Document.create(dom.url_about_blank())
 	platform.leave_persistent(persistent)
-	document.enable_native_storage()
+	document.enable_transient_native_storage()
 	enable_native_paint_tree_storage(document)
 	mut owner := document.native_storage()
 	mut allocations := owner.enter_nested()

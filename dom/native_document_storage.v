@@ -9,10 +9,9 @@ pub fn (mut d Document) enable_native_storage() {
 	d.enable_native_storage_owner(true)
 }
 
-// For a document that lives briefly and that scripts never see. Its storage is
-// an ordinary arena, so releasing it frees everything at once. In the collected
-// heap it would stay for as long as any stale word in permanent memory, such
-// as this record's own, refers to one of its nodes.
+// For a document whose storage need not be collected while it lives, because it
+// is short-lived or small. Releasing an ordinary arena frees everything at
+// once, and the collected heap has few arenas, which are for pages.
 pub fn (mut d Document) enable_transient_native_storage() {
 	d.enable_native_storage_owner(false)
 }
@@ -98,7 +97,7 @@ pub fn (mut d Document) share_native_storage_lifetime(storage &platform.Retained
 		return
 	}
 	if d.native_storage_ == unsafe { nil } {
-		d.enable_native_storage()
+		d.enable_transient_native_storage()
 		// General DOM documents have no shell calling release_native_storage.
 		// Finalization owns the matching release unless an embedder later
 		// explicitly enables native storage and takes over that responsibility.

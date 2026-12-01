@@ -4,9 +4,9 @@ import dom
 import platform
 import strings
 
-// The resource-discovery document lives briefly and scripts never see it.
-// Retiring it frees its nodes even while permanent memory, such as its own
-// Document record, still holds pointers to them.
+// Retiring a document frees its nodes even while permanent memory, such as its
+// own Document record, still holds pointers to them. A page's document is in
+// the collected heap; the short-lived resource-discovery document is not.
 
 @[noinline]
 fn retired_document_markup(rows int) string {
@@ -19,10 +19,10 @@ fn retired_document_markup(rows int) string {
 }
 
 @[noinline]
-fn retired_document_open(markup string) &dom.Document {
+fn retired_document_open(markup string, collected bool) &dom.Document {
 	persistent := platform.enter_persistent()
 	mut document := dom.Document.create(dom.url_about_blank())
-	document.enable_transient_native_storage()
+	if collected { document.enable_native_storage() } else { document.enable_transient_native_storage() }
 	platform.leave_persistent(persistent)
 	mut storage := document.native_storage()
 	mut allocations := storage.enter_nested()
@@ -48,7 +48,7 @@ fn retired_document_close(document &dom.Document) {
 // What a document's nodes take in the collected heap, open and retired.
 fn retired_document_cycle(markup string) (i64, i64) {
 	before := platform.js_heap_allocated_total()
-	document := retired_document_open(markup)
+	document := retired_document_open(markup, false)
 	// Permanent memory often keeps such lists.
 	persistent := platform.enter_persistent()
 	stale := &[document.document_element() or { panic('no element') }]
@@ -91,4 +91,37 @@ fn test_a_page_document_uses_the_collected_heap() {
 	assert !platform.js_heap_routes(transient.native_storage().arena)
 	transient.finalize()
 	transient.release_native_storage()
+}
+
+@[noinline]
+fn retired_page_open_and_close(markup string) (i64, voidptr) {
+	document := retired_document_open(markup, true)
+	element := document.document_element() or { panic('no element') }
+	persistent := platform.enter_persistent()
+	stale := [element]
+	platform.leave_persistent(persistent)
+	assert document.native_storage().arena.contains(voidptr(element))
+	cell := platform.js_heap_weak_cell_new(voidptr(element))
+	open := platform.js_heap_bytes()
+	retired_document_close(document)
+	assert platform.js_heap_has_retired()
+	// The document stays readable until the collection.
+	assert unsafe { stale[0] }.local_name() == 'html'
+	return open, cell
+}
+
+fn test_a_retired_page_returns_its_memory() {
+	$if !vox_js_heap ? { return }
+	if platform.js_heap_enter() != 0 { platform.js_heap_leave(1) }
+	if !platform.js_heap_enabled() { return }
+	markup := retired_document_markup(4000)
+	_, _ := retired_page_open_and_close(retired_document_markup(10))
+	base := platform.js_heap_collect()
+	for round in 0 .. 12 {
+		open, cell := retired_page_open_and_close(markup)
+		left := platform.js_heap_collect()
+		assert open - base > 8_000_000
+		assert platform.js_heap_weak_cell_read(cell) == unsafe { nil }
+		assert left - base < (open - base) / 8, 'round ${round}: ${left - base} of ${open - base} bytes stayed'
+	}
 }

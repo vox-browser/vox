@@ -4,6 +4,7 @@
 #define GC_THREADS 1
 #define GC_NO_THREAD_REDIRECTS 1
 #include <gc/gc.h>
+#include <gc/gc_inline.h>
 #include <gc/gc_mark.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -15,6 +16,14 @@
 
 __thread int vox_js_heap_depth;
 void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+int vox_js_heap_scope_limit;
+int vox_js_heap_matched_scope;
+/* A slot is free again once a collection has freed its retired objects. */
+static int vox_js_heap_scope_kinds[VOX_JS_HEAP_COLLECTED_SCOPES]; /* 0 before the first use */
+static unsigned vox_js_heap_retired_scopes;                       /* bit per slot */
+
+int vox_js_heap_object_kind(void *base);                 /* js_heap_gc.c */
+void vox_js_heap_clear_kinds(unsigned kinds, int poison); /* js_heap_gc.c */
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
 typedef struct {
@@ -117,10 +126,28 @@ static void vox_js_heap_push_arena_roots(void) {
 
 static GC_push_other_roots_proc vox_js_heap_previous_push;
 
+/* Marking is complete and the world stopped: without their marks the objects
+ * of retired scopes are swept, and weak references to them cleared.
+ * VOX_JS_HEAP_POISON_RETIRED=1 also overwrites them, to find uses after a
+ * release. */
+static void vox_js_heap_clear_retired(void) {
+    static int poison = -1;
+    if (poison < 0) {
+        const char *setting = getenv("VOX_JS_HEAP_POISON_RETIRED");
+        poison = setting && strcmp(setting, "1") == 0;
+    }
+    unsigned kinds = 0;
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_retired_scopes & (1u << index)) kinds |= 1u << vox_js_heap_scope_kinds[index];
+    }
+    vox_js_heap_clear_kinds(kinds, poison);
+}
+
 /* Other threads neither map nor unmap arena blocks while a collection marks
  * them. */
 static void vox_js_heap_collection_event(GC_EventType event) {
     if (event == GC_EVENT_START) pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    else if (event == GC_EVENT_MARK_END && vox_js_heap_retired_scopes) vox_js_heap_clear_retired();
     else if (event == GC_EVENT_END) pthread_mutex_unlock(&vox_js_heap_blocks_lock);
 }
 
@@ -273,8 +300,12 @@ static int64_t vox_js_heap_alloc_interval = -1;
 static void vox_js_heap_collect_locked(void) {
     vox_js_heap_collected_total += vox_js_heap_since_collection;
     vox_js_heap_since_collection = 0;
+    unsigned retired = vox_js_heap_retired_scopes;
     GC_enable();
     GC_gcollect_and_unmap();
+    vox_js_heap_retired_scopes &= ~retired;
+    /* What only a retired document kept alive was still marked. */
+    if (retired) GC_gcollect_and_unmap();
     GC_disable();
     vox_js_heap_collection_count++;
 }
@@ -301,13 +332,39 @@ int vox_js_heap_collect_scope(void *scope) {
         if (vox_js_heap_collected_scopes[index] == scope) return 1;
     }
     for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
-        if (!vox_js_heap_collected_scopes[index]) {
-            vox_js_heap_collected_scopes[index] = scope;
-            return 1;
+        if (vox_js_heap_collected_scopes[index] || (vox_js_heap_retired_scopes & (1u << index))) continue;
+        if (!vox_js_heap_scope_kinds[index]) {
+            vox_js_heap_scope_kinds[index] = (int)GC_new_kind(GC_new_free_list(), GC_DS_LENGTH, 1, 1);
         }
+        vox_js_heap_collected_scopes[index] = scope;
+        if (index >= vox_js_heap_scope_limit) vox_js_heap_scope_limit = index + 1;
+        return 1;
     }
     return 0;
 }
+
+int vox_js_heap_scope_owns(void *scope, void *pointer) {
+    if (vox_js_heap_state != 1 || !scope) return 0;
+    for (int index = 0; index < vox_js_heap_scope_limit; index++) {
+        if (vox_js_heap_collected_scopes[index] != scope) continue;
+        void *base = GC_base(pointer);
+        return base && vox_js_heap_object_kind(base) == vox_js_heap_scope_kinds[index];
+    }
+    return 0;
+}
+
+int vox_js_heap_keeps(void *pointer) {
+    if (vox_js_heap_state != 1) return 0;
+    void *base = GC_base(pointer);
+    if (!base) return 0;
+    int kind = vox_js_heap_object_kind(base);
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_scope_kinds[index] == kind) return 0;
+    }
+    return 1;
+}
+
+int vox_js_heap_has_retired(void) { return vox_js_heap_retired_scopes != 0; }
 
 /* Collected arena-scope allocations (a document's layout, style and DOM)
  * never collect where they allocate: arena work runs between JavaScript
@@ -319,6 +376,7 @@ static int64_t vox_js_heap_stress_since;
 static int vox_js_heap_count_document = -1;
 
 void *vox_js_heap_malloc_untracked(int64_t size) {
+    int kind = vox_js_heap_matched_scope; /* a collection below can match another */
     if (vox_js_heap_count_document < 0) {
         const char *value = getenv("VOX_JS_HEAP_COUNT_DOCUMENT");
         vox_js_heap_count_document = !(value && strcmp(value, "0") == 0);
@@ -336,7 +394,7 @@ void *vox_js_heap_malloc_untracked(int64_t size) {
             vox_js_heap_collect_locked();
         }
     }
-    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    void *result = GC_malloc_kind(size > 0 ? (size_t)size : 1, vox_js_heap_scope_kinds[kind]);
     if (!result) abort();
     return result;
 }
@@ -526,8 +584,10 @@ void vox_js_heap_label_scope(void *scope, const char *label, int length) {
 /* Freed scopes keep their slot with an empty label (no tombstone handling). */
 void vox_js_heap_forget_scope(void *scope) {
     if (!scope) return;
-    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
-        if (vox_js_heap_collected_scopes[index] == scope) vox_js_heap_collected_scopes[index] = NULL;
+    for (int index = 0; index < vox_js_heap_scope_limit; index++) {
+        if (vox_js_heap_collected_scopes[index] != scope) continue;
+        vox_js_heap_collected_scopes[index] = NULL;
+        vox_js_heap_retired_scopes |= 1u << index;
     }
     if (vox_scope_labels_state != 1) return;
     pthread_mutex_lock(&vox_scope_labels_lock);

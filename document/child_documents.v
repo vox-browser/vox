@@ -164,7 +164,7 @@ fn (host &BrowserChildDocumentHost) prepare_document(child &BrowserChildDocument
 	owner.set_display_device_pixel_ratio(host.root.display_device_pixel_ratio())
 	owner.set_rendering_device_pixel_ratio(host.root.rendering_device_pixel_ratio())
 	owner.set_scripting_enabled_by_embedder(host.scripting)
-	owner.enable_native_storage()
+	owner.enable_transient_native_storage()
 	layout.enable_native_paint_tree_storage(document)
 	layout.enable_native_static_svg_backgrounds(document)
 	// The creation hook runs before response parsing, including the streamed

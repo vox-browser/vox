@@ -135,5 +135,33 @@ void vox_js_heap_write_objects(FILE *out) {
     }
 }
 
+int vox_js_heap_object_kind(void *base) { return HDR(base)->hb_obj_kind; }
+
+typedef struct {
+    unsigned kinds;
+    int poison;
+} VoxHeapClear;
+
+static void GC_CALLBACK vox_js_heap_clear_block(struct hblk *block, void *data) {
+    VoxHeapClear *clear = data;
+    hdr *header = HDR(block);
+    if (!(clear->kinds & (1u << header->hb_obj_kind))) return;
+    GC_clear_hdr_marks(header);
+    if (!clear->poison) return;
+    size_t size = header->hb_sz;
+    memset(block, 0xa5, size > MAXOBJBYTES ? size : HBLKSIZE / size * size);
+}
+
+/* Within a collection, after marking: forget the marks of these kinds. Their
+ * free objects are on the kind's own lists, never on a thread's. */
+void vox_js_heap_clear_kinds(unsigned kinds, int poison) {
+    VoxHeapClear clear = {kinds, poison};
+    for (unsigned kind = 0; kind < GC_n_kinds; kind++) {
+        if (!(kinds & (1u << kind))) continue;
+        for (size_t granules = 0; granules <= MAXOBJGRANULES; granules++) GC_obj_kinds[kind].ok_freelist[granules] = NULL;
+    }
+    GC_apply_to_all_blocks(vox_js_heap_clear_block, &clear);
+}
+
 /* For tests: the static ranges the collector scans. */
 int64_t vox_js_heap_root_ranges(void) { return (int64_t)n_root_sets; }

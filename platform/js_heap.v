@@ -21,6 +21,9 @@ fn C.vox_js_heap_allocated_total() i64
 fn C.vox_js_heap_owns(pointer voidptr) int
 fn C.vox_js_heap_collect_scope(scope voidptr) int
 fn C.vox_js_heap_routes_scope(scope voidptr) int
+fn C.vox_js_heap_scope_owns(scope voidptr, pointer voidptr) int
+fn C.vox_js_heap_has_retired() int
+fn C.vox_js_heap_keeps(pointer voidptr) int
 fn C.vox_js_heap_weak_cell_new(target voidptr) voidptr
 fn C.vox_js_heap_weak_cell_read(slot voidptr) voidptr
 fn C.vox_js_heap_weak_cell_epoch() u64
@@ -96,6 +99,15 @@ pub fn js_heap_owns(pointer voidptr) bool {
 	return false
 }
 
+// Whether a reference keeps the collected object alive. A document's own
+// allocations go with the document.
+pub fn js_heap_keeps(pointer voidptr) bool {
+	$if vox_js_heap ? {
+		return C.vox_js_heap_keeps(pointer) != 0
+	}
+	return false
+}
+
 // Weak slots for collected targets; see js_heap.h.
 pub fn js_heap_weak_cell_new(target voidptr) voidptr {
 	$if vox_js_heap ? {
@@ -118,9 +130,9 @@ pub fn js_heap_weak_cell_epoch() u64 {
 	return 0
 }
 
-// The arena's allocations are collected like JavaScript ones (one arena at a
-// time; VOX_JS_HEAP_DOCUMENT=0 turns this off). contains() then also accepts
-// collected pointers.
+// The arena's allocations are collected like JavaScript ones (up to eight
+// arenas; VOX_JS_HEAP_DOCUMENT=0 turns this off), and contains() recognizes
+// them. The next collection after its release frees all of them.
 pub fn js_heap_collect_arena(arena &Arena) bool {
 	$if vox_js_heap ? {
 		if arena.scope == unsafe { nil } { return false }
@@ -132,6 +144,21 @@ pub fn js_heap_collect_arena(arena &Arena) bool {
 // Whether js_heap_collect_arena() made the arena's allocations collected.
 pub fn js_heap_routes(arena &Arena) bool {
 	return js_heap_routes_arena(arena)
+}
+
+fn js_heap_arena_owns(arena &Arena, pointer voidptr) bool {
+	$if vox_js_heap ? {
+		return C.vox_js_heap_scope_owns(voidptr(arena.scope), pointer) != 0
+	}
+	return false
+}
+
+// Whether released arenas' objects wait for a collection.
+pub fn js_heap_has_retired() bool {
+	$if vox_js_heap ? {
+		return C.vox_js_heap_has_retired() != 0
+	}
+	return false
 }
 
 fn js_heap_routes_arena(arena &Arena) bool {

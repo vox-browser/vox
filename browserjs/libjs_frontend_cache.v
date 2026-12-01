@@ -80,11 +80,11 @@ fn libjs_preparsed_matches(parsed &libjs.ParsedSource, source string) bool {
 }
 
 // Syntax and executables keep their source text beyond the document or
-// resource arena that supplied it: copy it unless the collected heap owns
-// it, which keeps it as long as it is referenced. HTML's module map keeps
+// resource arena that supplied it: copy it unless it is a collected object of
+// no document, which lives as long as it is referenced. HTML's module map keeps
 // the decoded text of every module, so a copy would store it twice.
 fn retained_libjs_source(source string) string {
-	if source.len > 0 && platform.js_heap_owns(source.str) { return source }
+	if source.len > 0 && platform.js_heap_keeps(source.str) { return source }
 	return source.clone()
 }
 

@@ -200,7 +200,10 @@ const js_heap_collection_growth = i64(32) * 1024 * 1024
 fn (mut app BrowserApp) collect_js_heap_if_grown() {
 	$if prealloc {
 		if !platform.js_heap_enabled() { return }
-		if platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth { return }
+		if !platform.js_heap_has_retired()
+			&& platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth {
+			return
+		}
 		app.collect_js_heap()
 	}
 }

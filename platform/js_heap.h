@@ -18,22 +18,34 @@ void vox_js_heap_register_thread(void);
 
 static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
 
-/* Arena scopes whose allocations are collected too: one document arena at a
- * time (VOX_JS_HEAP_DOCUMENT=0 keeps document arenas uncollected).
- * Arena.contains() accepts any collected pointer for such an arena, so two
- * collected document arenas could not tell their pages apart. Main thread
- * only, like platform arenas. */
-#define VOX_JS_HEAP_COLLECTED_SCOPES 1
+/* Arena scopes whose allocations are collected too: the arenas of page
+ * documents (VOX_JS_HEAP_DOCUMENT=0 keeps them uncollected). Each has an object
+ * kind of its own. Releasing the arena retires the kind: the next collection
+ * frees all of its objects, whatever still points to them, as releasing an
+ * ordinary arena does. Main thread only, like platform arenas. */
+#define VOX_JS_HEAP_COLLECTED_SCOPES 8
 extern void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+extern int vox_js_heap_scope_limit;  /* slots from here on were never used */
+extern int vox_js_heap_matched_scope; /* for the allocation that follows a match */
 static inline int vox_js_heap_routes_scope(void *scope) {
-    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
-        if (vox_js_heap_collected_scopes[index] == scope) return 1;
+    for (int index = 0; index < vox_js_heap_scope_limit; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) {
+            vox_js_heap_matched_scope = index;
+            return 1;
+        }
     }
     return 0;
 }
 /* Returns 1 when the scope's allocations will be collected. */
 int vox_js_heap_collect_scope(void *scope);
 void *vox_js_heap_malloc_untracked(int64_t size);
+/* Whether the pointer is into an object of a collected scope. */
+int vox_js_heap_scope_owns(void *scope, void *pointer);
+/* Whether the pointer is into a collected object that lives as long as it is
+ * referenced, unlike one of a document's scope. */
+int vox_js_heap_keeps(void *pointer);
+/* Whether a released scope waits for a collection. */
+int vox_js_heap_has_retired(void);
 
 /* Enter/leave LibJS execution on the calling thread. enter() returns 1 when it
  * started routing (main thread, heap enabled); pass that to leave(). */

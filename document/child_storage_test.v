@@ -4,6 +4,7 @@ import dom
 import html
 import layout
 import page
+import platform
 import time
 
 fn test_closing_a_rendered_hosted_child_reclaims_storage_after_the_parent_reader() {
@@ -38,6 +39,9 @@ fn test_closing_a_rendered_hosted_child_reclaims_storage_after_the_parent_reader
 	assert service.initialized
 	child := service.document
 	root_storage := root.native_storage()
+	// A page's payload is in the collected heap when there is one; a hosted
+	// child's is always in its arena.
+	collected := platform.js_heap_routes(root_storage.arena)
 	child_storage := child.native_storage()
 	assert child_storage != unsafe { nil }
 	_ = layout.run_document_layout(root, 320, 200) or { panic('missing parent layout') }
@@ -56,7 +60,7 @@ fn test_closing_a_rendered_hosted_child_reclaims_storage_after_the_parent_reader
 	root.finalize()
 	root.release_native_storage()
 	assert child.native_storage() == unsafe { nil }
-	assert root_storage.arena.usage().used > 0
+	assert collected || root_storage.arena.usage().used > 0
 	assert child_storage.arena.usage().used > 0
 	assert commands.any(it.kind == 'paint_nested_display_list'
 		&& it.nested_viewport_commands.any(it.text == 'hosted child payload'))
@@ -87,6 +91,7 @@ fn test_hosted_document_retires_before_the_roots_last_payload_reader() {
 	root_payload := 'retained root payload'.clone()
 	root_scope.finish()
 	mut root_storage := root.native_storage()
+	collected := platform.js_heap_routes(root_storage.arena)
 	root_storage.retain()
 	mut child := dom.Document.create(dom.URL{value: 'https://host-storage.example/child'})
 	host.prepare_document(frame, child)
@@ -104,7 +109,7 @@ fn test_hosted_document_retires_before_the_roots_last_payload_reader() {
 	assert host.closed
 	assert child.native_storage() == unsafe { nil }
 	assert child.has_been_destroyed()
-	assert root_storage.arena.usage().used > 0
+	assert collected || root_storage.arena.usage().used > 0
 	assert child_storage.arena.usage().used > 0
 	assert root_payload == 'retained root payload'
 	assert element.get_attribute_value('data-value') == 'retained child payload'
@@ -127,6 +132,7 @@ fn test_adopting_a_child_node_does_not_cycle_with_hosted_document_cleanup() {
 	element.set_attribute_value('data-value', 'adopted child payload'.clone())
 	child_scope.finish()
 	mut root_storage := root.native_storage()
+	collected := platform.js_heap_routes(root_storage.arena)
 	child_storage := child.native_storage()
 	root.adopt_node(element.as_node())
 	root_storage.retain()
