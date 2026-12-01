@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
-import datatypes
-
+@[heap]
 struct AsyncGeneratorRequest {
 	value Value
 	kind GeneratorResumeKind
 	capability &JSPromiseCapability
+mut:
+	next ?&AsyncGeneratorRequest
 }
 
 struct AsyncGeneratorAwaitResult {
@@ -17,11 +18,21 @@ struct AsyncGeneratorAwaitResult {
 @[heap]
 struct AsyncGeneratorQueue {
 mut:
-	requests datatypes.Queue[AsyncGeneratorRequest]
+	head ?&AsyncGeneratorRequest
+	tail ?&AsyncGeneratorRequest
 	promise Value
 	fulfilled Value
 	rejected Value
 	draining bool
+}
+
+fn (mut queue AsyncGeneratorQueue) enqueue(request &AsyncGeneratorRequest) {
+	if mut tail := queue.tail {
+		tail.next = request
+	} else {
+		queue.head = request
+	}
+	queue.tail = request
 }
 
 // Runtime/AsyncGeneratorPrototype.cpp. These methods always return an
@@ -33,7 +44,7 @@ fn async_generator_request(mut vm VM, kind GeneratorResumeKind) !Value {
 	if receiver.is_object() {
 		if mut execution := receiver.as_object().exotic_slots.generator_execution {
 			if mut queue := execution.async_queue {
-				queue.requests.push(AsyncGeneratorRequest{value: vm.argument(0), kind: kind, capability: capability})
+				queue.enqueue(&AsyncGeneratorRequest{value: vm.argument(0), kind: kind, capability: capability})
 				execution.drain_async_generator(mut vm, mut queue)!
 				return capability.promise
 			}
@@ -49,7 +60,7 @@ fn (mut execution GeneratorExecution) drain_async_generator(mut vm VM, mut queue
 	queue.draining = true
 	defer { queue.draining = false }
 	for execution.state !in [.executing, .awaiting_return] {
-		request := queue.requests.peek() or { return }
+		request := queue.head or { return }
 		if execution.state == .suspended_start && request.kind != .normal {
 			execution.state = .completed
 			execution.context = none
@@ -147,7 +158,9 @@ fn (mut execution GeneratorExecution) execute_async_generator_step(mut vm VM, mu
 }
 
 fn complete_async_generator_step(mut vm VM, mut queue AsyncGeneratorQueue, value Value, done bool, rejected bool) ! {
-	request := queue.requests.pop()!
+	request := queue.head or { return error('Async generator has no request to complete') }
+	queue.head = request.next
+	if queue.head == none { queue.tail = none }
 	result := if rejected { value } else {
 		realm := vm.realm()
 		Value.from_object(create_iterator_result_object(realm, value, done, realm.object_prototype))

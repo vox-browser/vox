@@ -2,7 +2,6 @@ module browserjs
 
 import dom
 import html
-import libjs
 import libjsdom
 
 // The opt-in backend binds translated values directly to native DOM owners.
