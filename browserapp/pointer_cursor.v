@@ -21,7 +21,7 @@ fn browser_mouse_cursor_for_hit(hit ?dom.HitTestResult, resize ?painting.ResizeC
 	computed := css.computed_properties_for_element(element) or { return .arrow }
 	auto_cursor := if element.as_node().is_editable_or_editing_host()
 		|| (value.node != unsafe { nil } && value.node.is_text()
-		&& element.as_node().user_select_used_value() != .none_) {
+			&& element.as_node().user_select_used_value() != .none_) {
 		sapp.MouseCursor.ibeam
 	} else {
 		sapp.MouseCursor.arrow
