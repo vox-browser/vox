@@ -39,6 +39,21 @@ fn (function &ECMAScriptFunction) arguments_are_unobservable(scope &ScopeData) b
 		|| scope.contains_direct_call_to_eval || scope.contains_access_to_arguments_object {
 		return false
 	}
+	// Shorthand { arguments } references can create an implicit local without
+	// setting the parser's token-consumption flag. Keep the object and its
+	// parameter bindings observable in both allocation and register planning.
+	has_function_named_arguments := if data := scope.function_scope_data {
+		data.has_function_named_arguments
+	} else {
+		false
+	}
+	if !has_function_named_arguments {
+		for variable in scope.local_variables {
+			if variable.kind == .arguments_object && utf16_equals_ascii(variable.name.data, 'arguments') {
+				return false
+			}
+		}
+	}
 	return true
 }
 
