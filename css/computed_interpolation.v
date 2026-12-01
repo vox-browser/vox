@@ -15570,13 +15570,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'embed' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {
@@ -15704,13 +15701,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if input_accepts_dimensions {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		if border := element.get_attribute('border') {
@@ -15770,13 +15764,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'object' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {
