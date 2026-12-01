@@ -311,6 +311,9 @@ pub fn compile_a_webassembly_module(bytes []u8) !&Module {
 	return module_
 }
 
+// This API accepts a function address in the default realm's Store. Invalid
+// addresses retain the supplied-name fallback for the legacy public contract;
+// synthetic Instance exports are wrapped separately in their instance cache.
 pub fn create_native_function(address u64, name string) &ExportedWasmFunction {
 	return create_native_function_with_cache(get_cache(), 'default', address, name)
 }
@@ -319,8 +322,8 @@ fn create_native_function_with_cache(cache &WebAssemblyCache, realm string, addr
 	if function := cache.get_function_instance(address) {
 		return function
 	}
-	// Real Store functions carry their source index and signature. The legacy
-	// typed export adapter can still supply a label for its synthetic handles.
+	// Real Store functions carry their source index and signature. A missing
+	// Store address retains the caller's compatibility label.
 	function := exported_wasm_function_from_store(cache.abstract_machine_.store(), realm, address) or {
 		ExportedWasmFunction.create_for_realm(realm, name, address)
 	}
