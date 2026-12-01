@@ -416,7 +416,8 @@ pub fn (mut d Document) set_current_script(script ?&Element) {
 }
 
 pub fn (mut d Document) set_needs_media_query_evaluation() {
-	d.needs_media_query_evaluation = true
+	d.needs_media_query_list_evaluation = true
+	d.needs_media_rule_evaluation = true
 }
 
 pub fn (d &Document) for_each_node_iterator(callback fn (&NodeIterator)) {
