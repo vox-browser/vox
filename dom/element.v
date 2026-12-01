@@ -2715,8 +2715,8 @@ pub fn (mut e Element) set_computed_properties(pseudo_element ?int, style ?&CSSC
 	e.computed_properties_ = style
 }
 
-// The native embedder reconstructs history from markup after closing the old
-// script runtime. Its discarded document no longer needs resolved styles.
+// Discard resolved styles without running style-change hooks. Used for
+// removed elements and for native documents retired after closing their runtime.
 pub fn (mut e Element) discard_native_computed_properties() {
 	e.computed_properties_ = none
 	if e.rare_data_ != unsafe { nil } {
@@ -2766,6 +2766,21 @@ pub fn (mut e Element) clear_pseudo_element_nodes() {
 }
 
 pub fn (mut e Element) clear_pseudo_element_layout_nodes() {
+	if e.rare_data_ == unsafe { nil } { return }
+	for _, pseudo in e.rare_data_.pseudo_element_data {
+		styled := pseudo.layout_node() or { continue }
+		root := styled.layout_node_ or { continue }
+		mut pending := [root]
+		for pending.len > 0 {
+			mut layout_node := pending.pop()
+			pending << layout_node.children_
+			layout_node.paintables_ = []&Paintable{}
+			callbacks := layout_node.bridge_callbacks()
+			if callbacks.clear_image_observers_callback != unsafe { nil } {
+				callbacks.clear_image_observers_callback(layout_node.layout_handle)
+			}
+		}
+	}
 	e.clear_pseudo_element_nodes()
 }
 
@@ -6970,8 +6985,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	}
 	mut node := unsafe { &Node(e.as_node()) }
 	node.in_editable_subtree_ = false
-	node.layout_node_ = unsafe { nil }
-	node.paintable_ = unsafe { nil }
+	node.clear_removed_layout_state()
 	e.clear_pseudo_element_layout_nodes()
 
 	if e.id_ != none {
@@ -6996,6 +7010,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 
 	e.play_or_cancel_animations_after_display_property_change()
 	e.exit_fullscreen_on_element_removal()
+	e.discard_native_computed_properties()
 	if e.is_svg_element() {
 		mut old_ancestor_described_paint_resource := false
 		if old_ancestor_node := old_ancestor {

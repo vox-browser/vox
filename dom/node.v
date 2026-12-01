@@ -3325,6 +3325,14 @@ pub fn (mut n Node) clear_layout_node_and_paintable() {
 	n.paintable_ = unsafe { nil }
 }
 
+fn (mut n Node) clear_removed_layout_state() {
+	if mut layout_node := n.unsafe_layout_node() {
+		layout_node.paintables_ = []&Paintable{}
+	}
+	// Also releases the element's styled layout wrapper and image observers.
+	n.clear_layout_node_and_paintable()
+}
+
 pub fn (n &Node) get_parent(event &Event) ?&EventTarget {
 	_ = event
 	// A node's get the parent algorithm, given an event, returns the node's assigned slot, if node is assigned;
@@ -3615,8 +3623,7 @@ pub fn (mut n Node) removed_from_with_context(is_subtree_root NodeIsSubtreeRoot,
 		return
 	}
 	n.in_editable_subtree_ = false
-	n.layout_node_ = unsafe { nil }
-	n.paintable_ = unsafe { nil }
+	n.clear_removed_layout_state()
 	n.run_removed_from_lifecycle_hook(is_subtree_root, old_ancestor, old_root)
 }
 
