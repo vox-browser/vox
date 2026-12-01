@@ -133,6 +133,21 @@ static int vox_js_heap_is_main_thread(void) {
     return pthread_main_np() != 0;
 }
 
+/* Whether a library's static data is scanned. No system library keeps a
+ * collected pointer there, and there are hundreds: AppKit loads more on
+ * demand, such as the writing tools of a focused text field, and libgc aborts
+ * at 2048 ranges. */
+static int GC_CALLBACK vox_js_heap_has_roots(const char *name, void *start, size_t size) {
+    (void)start;
+    (void)size;
+#ifdef __APPLE__
+    if (name && (strncmp(name, "/System/", 8) == 0 || strncmp(name, "/usr/lib/", 9) == 0)) return 0;
+#else
+    (void)name;
+#endif
+    return 1;
+}
+
 /* Initialized on the main thread, the only thread that allocates or collects. */
 static int vox_js_heap_ready(void) {
     if (vox_js_heap_state == 0) {
@@ -143,6 +158,7 @@ static int vox_js_heap_ready(void) {
         }
         GC_set_pages_executable(0);
         GC_set_all_interior_pointers(1);
+        GC_register_has_static_roots_callback(vox_js_heap_has_roots);
         GC_INIT();
         /* Collections run only at idle points (vox_js_heap_collect()). */
         GC_disable();

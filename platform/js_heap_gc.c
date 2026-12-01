@@ -134,3 +134,6 @@ void vox_js_heap_write_objects(FILE *out) {
         vox_js_heap_write_root(out, (const char *)(((uintptr_t)&here) & ~(uintptr_t)7), base.mem_base, "stack");
     }
 }
+
+/* For tests: the static ranges the collector scans. */
+int64_t vox_js_heap_root_ranges(void) { return (int64_t)n_root_sets; }
