@@ -3279,6 +3279,7 @@ pub:
 	prefers_reduced_motion_callback       fn (voidptr) bool = unsafe { nil }
 	user_style_callback                  fn (voidptr) ?string = unsafe { nil }
 	request_frame_callback               fn (voidptr) = unsafe { nil }
+	has_focus_callback                   fn (voidptr) bool = unsafe { nil }
 	has_rendering_opportunity_callback   fn (voidptr) bool = unsafe { nil }
 	will_begin_rendering_update_callback fn (voidptr) = unsafe { nil }
 	did_finish_rendering_update_callback fn (voidptr) = unsafe { nil }
@@ -12080,6 +12081,15 @@ pub fn (d &Document) cursor_position() ?&Position {
 	return none
 }
 
+pub fn (mut d Document) set_cursor_position_needs_repaint() {
+	if position := d.cursor_position() {
+		if node := position.node() {
+			mut mutable_node := unsafe { &Node(node) }
+			mutable_node.set_needs_repaint(.paint_commands)
+		}
+	}
+}
+
 pub fn (mut d Document) reset_cursor_blink_cycle() {
 	d.cursor_blink_state = true
 	// Would restart the cursor blink timer
@@ -14609,6 +14619,14 @@ pub fn (p &Page) client_request_frame() {
 	if p.target != unsafe { nil } && p.request_frame_callback != unsafe { nil } {
 		p.request_frame_callback(p.target)
 	}
+}
+
+pub fn (p &Page) client_has_focus() bool {
+	// PageClient's default is focused when no embedder supplies focus state.
+	if p.target == unsafe { nil } || p.has_focus_callback == unsafe { nil } {
+		return true
+	}
+	return p.has_focus_callback(p.target)
 }
 
 pub fn (p &Page) client_has_rendering_opportunity() bool {

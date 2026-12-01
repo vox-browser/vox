@@ -21,7 +21,14 @@ pub fn (client &PageClient) has_focus() bool {
 }
 
 pub fn (mut client PageClient) set_has_focus(has_focus bool) {
+	if client.has_focus_ == has_focus {
+		return
+	}
 	client.has_focus_ = has_focus
+	if client.focus_change_target_ != unsafe { nil }
+		&& client.focus_changed_callback_ != unsafe { nil } {
+		client.focus_changed_callback_(client.focus_change_target_, has_focus)
+	}
 }
 
 pub fn (client &PageClient) has_active_devtools_client() bool {
