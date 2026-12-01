@@ -902,6 +902,7 @@ fn (iterator &InlineLevelIterator) shape_text_for_layout(text_node &TextNode, in
 }
 
 fn (mut iterator InlineLevelIterator) enter_text_node(text_node &TextNode) {
+	text_node.ensure_text_dependent_cache()
 	refresh_inline_chunk_font_owner(text_node)
 	computed := text_node.Node.computed_values()
 	white_space_collapse := computed.white_space_collapse()

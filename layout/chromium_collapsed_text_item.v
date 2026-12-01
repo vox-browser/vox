@@ -9,6 +9,7 @@ fn chromium_text_item_continues(node &Node, end int, start int) bool {
 	collapse := node.computed_values().white_space_collapse()
 	if collapse !in [.collapse, .preserve_breaks] { return false }
 	text := node.as_text_node() or { return false }
+	text.ensure_text_dependent_cache()
 	units := text.cached_utf16_code_units_ or {
 		utf16_code_units_for_line_box(text.text_for_rendering())
 	}
