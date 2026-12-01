@@ -9238,7 +9238,7 @@ pub fn (style_value StyleValue) tokenize() []ComponentValue {
 	if style_value is UnresolvedStyleValue {
 		return style_value.tokenize()
 	}
-	return parse_component_values_for_value_logic(style_value.to_string())
+	return parse_component_values_for_value_logic(style_value.to_string_with_mode(.resolved_value))
 }
 
 // https://drafts.css-houdini.org/css-typed-om-1/#reify-as-a-cssstylevalue
