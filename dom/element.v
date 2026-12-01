@@ -4536,6 +4536,39 @@ fn (e &Element) is_form_associated_element() bool {
 		'output', 'select', 'textarea']) || e.is_form_associated_custom_element()
 }
 
+// https://html.spec.whatwg.org/multipage/form-elements.html#option-element-nearest-ancestor-select
+pub fn (e &Element) nearest_ancestor_select() ?&HTMLSelectElement {
+	mut ancestor_optgroup := false
+	mut ancestor := e.as_node().parent_node()
+	for ancestor != none {
+		current := ancestor or { break }
+		if element := current.as_element() {
+			if element.is_html_element() {
+				name := element.local_name()
+				if name in ['datalist', 'hr', 'option'] {
+					return none
+				}
+				if name == 'optgroup' {
+					if ancestor_optgroup {
+						return none
+					}
+					ancestor_optgroup = true
+				}
+				if name == 'select' {
+					return unsafe { &HTMLSelectElement(element) }
+				}
+			}
+		}
+		ancestor = current.parent_node()
+	}
+	return none
+}
+
+fn (e &Element) nearest_ancestor_select_is_disabled() bool {
+	select_element := e.nearest_ancestor_select() or { return false }
+	return unsafe { &Element(select_element) }.has_attribute('disabled')
+}
+
 // https://html.spec.whatwg.org/multipage/semantics-other.html#concept-element-disabled
 pub fn (e &Element) is_actually_disabled() bool {
 	// An element is said to be actually disabled if it is one of the following:
@@ -4547,14 +4580,14 @@ pub fn (e &Element) is_actually_disabled() bool {
 		return !e.form_control_enabled()
 	}
 
-	// - an optgroup element that has a disabled attribute
+	// - an optgroup with a disabled attribute or a disabled nearest ancestor select
 	if e.is_html_element_with_local_name('optgroup') {
-		return e.has_attribute('disabled')
+		return e.has_attribute('disabled') || e.nearest_ancestor_select_is_disabled()
 	}
 
-	// - an option element that is disabled
+	// - a disabled option or one whose nearest ancestor select is disabled
 	if e.is_html_element_with_local_name('option') {
-		return e.option_element_disabled()
+		return e.option_element_disabled() || e.nearest_ancestor_select_is_disabled()
 	}
 
 	// - a fieldset element that is a disabled fieldset

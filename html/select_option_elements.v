@@ -198,28 +198,7 @@ pub fn html_option_element_nearest_select(option &dom.HTMLOptionElement) ?&dom.H
 }
 
 pub fn html_option_element_compute_nearest_select_element(option &dom.HTMLOptionElement) ?&dom.HTMLSelectElement {
-	mut ancestor_optgroup := false
-	mut ancestor := option_node(option).parent_node()
-	for ancestor != none {
-		current := ancestor or { break }
-		if element := current.as_element() {
-			name := element.local_name()
-			if name in ['datalist', 'hr', 'option'] {
-				return none
-			}
-			if name == 'optgroup' {
-				if ancestor_optgroup {
-					return none
-				}
-				ancestor_optgroup = true
-			}
-			if name == 'select' {
-				return unsafe { &dom.HTMLSelectElement(element) }
-			}
-		}
-		ancestor = current.parent_node()
-	}
-	return none
+	return option_dom_element(option).nearest_ancestor_select()
 }
 
 pub fn html_option_element_update_nearest_select_element(option &dom.HTMLOptionElement) {
