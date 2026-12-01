@@ -143,8 +143,11 @@ mut:
 	pseudo_elements map[voidptr]u64
 }
 
+// A mapped buffer has none of the header that V's own buffers keep before their
+// data: an array that claims one would write into it when sliced.
 fn point_array_at[T](mut target []T, address u64, count int) {
 	unsafe {
+		target.flags = .nofree
 		target.data = if count == 0 { nil } else { voidptr(address) }
 		target.offset = 0
 		target.len = count

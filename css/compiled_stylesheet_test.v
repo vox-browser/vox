@@ -86,7 +86,7 @@ fn compiled_test_folder(name string) string {
 fn compiled_test_map(folder string, name string, bytes []u8, address u64) []u8 {
 	path := os.join_path(folder, name)
 	os.write_file_array(path, bytes) or { panic(err) }
-	return platform.map_file_at(path, address)
+	return platform.map_file_at(path, address, false)
 }
 
 fn test_a_mapped_file_provides_equal_graphs_and_sources() {
@@ -135,7 +135,10 @@ fn test_a_mapped_file_provides_equal_graphs_and_sources() {
 	grown << lists[1][0]
 	assert u64(grown.data) < start || u64(grown.data) >= end
 	assert header.is_valid(bytes, 7)
+	platform.unmap_file(bytes)
 	// A matching hash is not enough: the stored spelling must match too.
+	changed := platform.map_file_at(os.join_path(folder, 'a'), address, true)
+	assert changed.len == bytes.len
 	unsafe {
 		for index in 0 .. int(header.selector_count) {
 			stored := &header.selectors[index]
@@ -148,7 +151,67 @@ fn test_a_mapped_file_provides_equal_graphs_and_sources() {
 	}
 	assert header.selector('.a', 0) == none
 	assert header.declaration_sources(lists[0]) == none
-	platform.unmap_file(bytes)
+	platform.unmap_file(changed)
+}
+
+// Slicing, cloning and appending are what the engine does with a selector's
+// vectors. V marks a sliced buffer in a header of its own buffers.
+fn compiled_test_use_vectors(selector Selector) {
+	compounds := selector.compound_selectors()
+	if compounds.len > 0 {
+		prefix := compounds[..compounds.len - 1]
+		assert prefix.len == compounds.len - 1
+		mut rest := compounds[1..].clone()
+		rest << compounds[0]
+		assert rest.len == compounds.len
+	}
+	for index in 0 .. compounds.len {
+		compound := unsafe { &compounds[index] }
+		half := compound.simple_selectors[..compound.simple_selectors.len / 2]
+		assert half.clone().len == half.len
+		mut more := unsafe { compound.simple_selectors }
+		more << SimpleSelector{ type_: .universal }
+		assert more.len == compound.simple_selectors.len + 1
+		for i in 0 .. compound.simple_selectors.len {
+			simple := unsafe { &compound.simple_selectors[i] }
+			pseudo := simple.pseudo_class()
+			assert pseudo.languages[..pseudo.languages.len / 2].len == pseudo.languages.len / 2
+			assert pseudo.levels[..pseudo.levels.len / 2].len == pseudo.levels.len / 2
+			children := pseudo.argument_selector_list.selectors
+			assert children[..children.len / 2].clone().len == children.len / 2
+			for child in children { compiled_test_use_vectors(child) }
+			element := simple.pseudo_element()
+			assert element.ident_list[..element.ident_list.len / 2].len == element.ident_list.len / 2
+			if child := element.argument_selector() { compiled_test_use_vectors(child) }
+		}
+	}
+}
+
+fn test_using_mapped_vectors_leaves_the_file_unchanged() {
+	$if windows { return }
+	folder := compiled_test_folder('vectors')
+	defer { os.rmdir_all(folder) or {} }
+	address := compiled_stylesheet_address('vectors')
+	lists := compiled_test_sources()
+	entries := compiled_test_entries()
+	path := os.join_path(folder, 'a')
+	os.write_file_array(path, encode_compiled_stylesheet(entries, lists, 7, address)) or { panic(err) }
+	// Writable, so that a stray write is reported by the hash here.
+	for writable in [true, false] {
+		bytes := platform.map_file_at(path, address, writable)
+		header := unsafe { &CompiledStylesheetHeader(bytes.data) }
+		for entry in entries {
+			selector := header.selector(entry.text, 0) or { panic('missing') }
+			compiled_test_use_vectors(selector)
+		}
+		for list in lists {
+			known := header.declaration_sources(list) or { panic('missing') }
+			assert known[1..].len == known.len - 1
+			assert known[..1].clone()[0].name() == list[0].name()
+		}
+		assert header.is_valid(bytes, 7)
+		platform.unmap_file(bytes)
+	}
 }
 
 fn test_an_expanded_target_points_into_its_stored_payload() {
@@ -236,7 +299,7 @@ fn test_damaged_foreign_and_misplaced_files_are_rejected() {
 	assert !header.is_valid(unsafe { good[..good.len - 1] }, 7)
 	assert !header.is_valid(unsafe { good[..8] }, 7)
 	// The address is taken: the other mapping is not replaced.
-	assert platform.map_file_at(os.join_path(folder, 'good'), address).len == 0
+	assert platform.map_file_at(os.join_path(folder, 'good'), address, false).len == 0
 	assert header.is_valid(good, 7)
 	platform.unmap_file(good)
 	elsewhere := compiled_test_map(folder, 'good', image, address + u64(compiled_stylesheet_maximum_bytes))
@@ -250,7 +313,7 @@ fn test_damaged_foreign_and_misplaced_files_are_rejected() {
 		assert !unsafe { &CompiledStylesheetHeader(bytes.data) }.is_valid(bytes, 7), 'byte ${position}'
 		platform.unmap_file(bytes)
 	}
-	assert platform.map_file_at(os.join_path(folder, 'absent'), address).len == 0
+	assert platform.map_file_at(os.join_path(folder, 'absent'), address, false).len == 0
 	assert compiled_test_map(folder, 'empty', []u8{}, address).len == 0
 }
 
@@ -295,6 +358,7 @@ fn compiled_test_reset(directory string) {
 	persistent := platform.enter_persistent()
 	compiled_stylesheets_.directory = directory.clone()
 	compiled_stylesheets_.abi = 11
+	compiled_stylesheets_.read_only = true
 	compiled_stylesheets_.directory_bytes = -1
 	for _, header in compiled_stylesheets_.files {
 		if header != unsafe { nil } { platform.unmap_file(unsafe { (&u8(header)).vbytes(int(header.size)) }) }
@@ -436,7 +500,7 @@ fn test_damaged_files_are_replaced_and_unusable_addresses_fall_back() {
 	address := unsafe { (&CompiledStylesheetHeader(original.data)).address }
 	other := os.join_path(folder, 'other')
 	os.write_file(other, 'occupied') or { panic(err) }
-	taken := platform.map_file_at(other, address)
+	taken := platform.map_file_at(other, address, false)
 	assert taken.len > 0
 	release_unused_stylesheet_rule_syntax()
 	third, fallback := compiled_test_parse(compiled_test_sheet)

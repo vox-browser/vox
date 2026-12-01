@@ -26,6 +26,8 @@ const compiled_stylesheet_default_limit_mb = 128
 // Each file has a 64 MB range of its own, unless two names share it.
 const compiled_stylesheet_address_base = u64(0x2000_0000_0000)
 const compiled_stylesheet_address_slots = u64(1) << 18
+// Nothing may write to a mapped record; VOX_CSS_CACHE_READ_ONLY=1 makes it fail.
+const compiled_stylesheet_read_only = os.getenv('VOX_CSS_CACHE_READ_ONLY') == '1'
 const compiled_stylesheet_diagnostics = os.getenv('VOX_CSS_CACHE_DIAGNOSTICS') == '1'
 
 @[heap]
@@ -33,6 +35,7 @@ struct CompiledStylesheetCache {
 mut:
 	directory string
 	abi       u64
+	read_only bool // tests
 	// A mapping stays for the process: rules point into it, and replacing or
 	// deleting its file leaves it intact. nil means the file cannot be used.
 	files           map[string]&CompiledStylesheetHeader
@@ -126,7 +129,7 @@ fn (mut cache CompiledStylesheetCache) open(params ParsingParams, text string) &
 // address is taken stays, and this process parses.
 fn (mut cache CompiledStylesheetCache) map_file(path string, key string) &CompiledStylesheetHeader {
 	mut header := unsafe { &CompiledStylesheetHeader(nil) }
-	bytes := platform.map_file_at(path, compiled_stylesheet_address(key))
+	bytes := platform.map_file_at(path, compiled_stylesheet_address(key), !compiled_stylesheet_read_only && !compiled_stylesheets_.read_only)
 	if bytes.len > 0 {
 		candidate := unsafe { &CompiledStylesheetHeader(bytes.data) }
 		if !candidate.is_valid(bytes, cache.abi) {
