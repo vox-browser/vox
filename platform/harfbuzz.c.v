@@ -129,6 +129,10 @@ fn C.hb_face_reference_table(face voidptr, tag u32) voidptr
 
 fn C.hb_blob_get_length(blob voidptr) u32
 
+fn C.hb_ot_color_has_layers(face voidptr) int
+
+fn C.hb_ot_color_has_svg(face voidptr) int
+
 const harfbuzz_direction_ltr = 4
 const harfbuzz_direction_rtl = 5
 
@@ -673,6 +677,59 @@ fn harfbuzz_face_has_table(face voidptr, tag u32) bool {
 	length := C.hb_blob_get_length(blob)
 	C.hb_blob_destroy(blob)
 	return length > 0
+}
+
+// hb_ot_color_has_paint() was added in HarfBuzz 7. Read its COLRv1
+// BaseGlyphList predicate through the existing blob API so Debian 12's
+// HarfBuzz 6 remains supported. No borrowed table pointer escapes the call.
+fn harfbuzz_face_has_colrv1_paint(face voidptr) bool {
+	blob := C.hb_face_reference_table(face, 0x434f4c52)
+	if blob == unsafe { nil } {
+		return false
+	}
+	defer { C.hb_blob_destroy(blob) }
+	mut length := u32(0)
+	data := C.hb_blob_get_data(blob, &length)
+	if data == unsafe { nil } || length < 34 || length > 0x7fffffff {
+		return false
+	}
+	bytes := unsafe { (&u8(data)).vbytes(int(length)) }
+	if font_u16_at(bytes, 0) or { return false } != 1 {
+		return false
+	}
+	list_offset := int(font_u32_at(bytes, 14) or { return false })
+	if list_offset < 34 || list_offset > bytes.len - 4 {
+		return false
+	}
+	count := font_u32_at(bytes, list_offset) or { return false }
+	return count > 0 && u64(count) <= u64(bytes.len - list_offset - 4) / 6
+}
+
+fn harfbuzz_font_is_emoji(font &Font) ?bool {
+	if font.emoji_classification_generation_ == harfbuzz_cache_generation {
+		return font.is_emoji_
+	}
+	face := document_harfbuzz_face(font)?
+	hb_font := scaled_harfbuzz_font_with_policy(face, font.point_size, font.shaping_resolution(),
+		font.variations(), false)?
+	mut uppercase_glyph := u32(0)
+	mut lowercase_glyph := u32(0)
+	looks_like_text := C.hb_font_get_nominal_glyph(hb_font, u32(`A`), &uppercase_glyph) != 0
+		&& C.hb_font_get_nominal_glyph(hb_font, u32(`a`), &lowercase_glyph) != 0
+	// The source heuristic excludes color text fonts with ordinary A/a glyphs.
+	is_emoji := !looks_like_text && (font.family.contains('emoji')
+		|| C.hb_ot_color_has_layers(face) != 0 || harfbuzz_face_has_colrv1_paint(face)
+		|| C.hb_ot_color_has_svg(face) != 0 || harfbuzz_face_has_table(face, 0x73626978)
+		|| (harfbuzz_face_has_table(face, 0x43424454)
+		&& harfbuzz_face_has_table(face, 0x43424c43)))
+	// A missing explicit source may temporarily select a fallback. Memoize
+	// only a settled face, and invalidate it with native face retirement.
+	if font.resolved_path_ != '' && font.harfbuzz_face_generation_ == harfbuzz_cache_generation {
+		mut mutable_font := unsafe { &Font(font) }
+		mutable_font.is_emoji_ = is_emoji
+		mutable_font.emoji_classification_generation_ = harfbuzz_cache_generation
+	}
+	return is_emoji
 }
 
 fn harfbuzz_face_is_bitmap_face(face voidptr) bool {
