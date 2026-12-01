@@ -6,29 +6,22 @@ import encoding.utf8
 
 // https://url.spec.whatwg.org/#concept-domain-to-ascii
 pub fn domain_to_ascii(domain string, be_strict bool) ?string {
-	// Preserve LibURL's ASCII fast path. xn-- labels still take the Unicode path
-	// so invalid Punycode is rejected.
-	if !be_strict && domain.is_ascii() {
-		if domain == '' {
-			return none
-		}
-		mut needs_idna := false
-		for index in 0 .. domain.len {
-			if index != 0 && domain[index - 1] != `.` {
-				continue
-			}
-			if domain.len - index >= 4 && (domain[index] == `x` || domain[index] == `X`)
-				&& (domain[index + 1] == `n` || domain[index + 1] == `N`)
-				&& domain[index + 2] == `-` && domain[index + 3] == `-` {
-				needs_idna = true
-				break
-			}
-		}
-		if !needs_idna {
-			return domain.to_lower()
-		}
+	if be_strict {
+		return idna_to_ascii(domain, true)
 	}
-	return idna_to_ascii(domain, be_strict)
+	// Non-strict ASCII input is lowercased even when an xn-- label would fail
+	// Unicode ToASCII. That failure is only a validation diagnostic, not a URL
+	// parsing failure. Non-ASCII input still requires successful IDNA processing.
+	ascii_domain := if domain.is_ascii() {
+		domain.to_lower()
+	} else {
+		idna_to_ascii(domain, false)?
+	}
+	if ascii_domain == '' { return none }
+	for character in ascii_domain {
+		if is_forbidden_domain_code_point(u32(character)) { return none }
+	}
+	return ascii_domain
 }
 
 fn idna_to_ascii(domain string, strict bool) ?string {
