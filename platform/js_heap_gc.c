@@ -81,3 +81,56 @@ void vox_js_heap_dump_census(FILE *out) {
     fprintf(out, "gctotals %zu %zu %zu %zu\n", GC_get_heap_size(), GC_get_free_bytes(), GC_get_unmapped_bytes(),
             (size_t)GC_our_mem_bytes);
 }
+
+/* Diagnostic: VOX_JS_HEAP_OBJECTS=PATH makes vox_js_heap_dump_blocks() also
+ * write every marked object and root range with its words, for
+ * tools/js_heap_retainers.c. Records are "kind address size" (three 64-bit
+ * words) and the bytes: kind 1 an object, 2 an object without pointers, 3 a
+ * root, whose 56-byte name comes before the bytes. */
+static void vox_js_heap_write_record(FILE *out, uint64_t kind, const char *start, size_t size, const char *name) {
+    uint64_t head[3] = {kind, (uint64_t)(uintptr_t)start, (uint64_t)size};
+    fwrite(head, sizeof(head), 1, out);
+    if (kind == 3) {
+        char label[56] = {0};
+        strncpy(label, name, sizeof(label) - 1);
+        fwrite(label, sizeof(label), 1, out);
+    }
+    fwrite(start, 1, size, out);
+}
+
+static void GC_CALLBACK vox_js_heap_write_block(struct hblk *block, void *data) {
+    hdr *header = HDR(block);
+    size_t size = header->hb_sz;
+    uint64_t kind = header->hb_descr == 0 ? 2 : 1;
+    if (size > MAXOBJBYTES) {
+        if (header->hb_n_marks) vox_js_heap_write_record(data, kind, (const char *)block, size, NULL);
+        return;
+    }
+    for (size_t index = 0; index < HBLKSIZE / size; index++) {
+        if (mark_bit_from_hdr(header, MARK_BIT_NO(index * size, size))) {
+            vox_js_heap_write_record(data, kind, (const char *)block + index * size, size, NULL);
+        }
+    }
+}
+
+void vox_js_heap_write_root(FILE *out, const char *start, const char *end, const char *name) {
+    if (end > start) vox_js_heap_write_record(out, 3, start, (size_t)(end - start), name);
+}
+
+void vox_js_heap_write_objects(FILE *out) {
+    LOCK();
+    GC_apply_to_all_blocks(vox_js_heap_write_block, out);
+    for (size_t index = 0; index < n_root_sets; index++) {
+        /* The collector does not scan its own tables. */
+        const char *start = GC_static_roots[index].r_start, *end = GC_static_roots[index].r_end;
+        const char *own = (const char *)&GC_arrays, *own_end = own + sizeof(GC_arrays);
+        vox_js_heap_write_root(out, start, end < own || start > own_end ? end : start > own ? start : own, "data");
+        if (end >= own && start <= own_end) vox_js_heap_write_root(out, start > own_end ? start : own_end, end, "data");
+    }
+    UNLOCK();
+    struct GC_stack_base base;
+    char here = 0;
+    if (GC_get_stack_base(&base) == GC_SUCCESS) {
+        vox_js_heap_write_root(out, (const char *)(((uintptr_t)&here) & ~(uintptr_t)7), base.mem_base, "stack");
+    }
+}

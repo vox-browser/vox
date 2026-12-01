@@ -419,6 +419,26 @@ static uint64_t vox_js_heap_resident_bytes(char *start, char *end) {
 
 void vox_js_heap_dump_census(FILE *out); /* js_heap_gc.c */
 
+static const char *vox_js_heap_scope_label(void *scope);
+void vox_js_heap_write_root(FILE *out, const char *start, const char *end, const char *name); /* js_heap_gc.c */
+void vox_js_heap_write_objects(FILE *out);                                                     /* js_heap_gc.c */
+
+static void vox_js_heap_dump_objects(const char *path) {
+    FILE *out = fopen(path, "w");
+    if (!out) return;
+    vox_js_heap_write_objects(out);
+    pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
+        VoxArenaBlockView *block = vox_js_heap_blocks[index];
+        if (!block || block == VOX_JS_HEAP_TOMBSTONE || !block->start) continue;
+        char *end = block->current;
+        if (end < block->start || end > block->stop) end = block->stop;
+        vox_js_heap_write_root(out, block->start, end, block->scope ? vox_js_heap_scope_label(block->scope) : "base arena");
+    }
+    pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+    fclose(out);
+}
+
 /* Diagnostic: "block START STOP CURRENT SCOPE RESIDENT_USED RESIDENT_TAIL" per
  * registered arena block; the tail is the part past the bump pointer. */
 int vox_js_heap_dump_blocks(const char *path) {
@@ -438,6 +458,8 @@ int vox_js_heap_dump_blocks(const char *path) {
     vox_js_heap_dump_labels(out);
     if (vox_js_heap_state == 1) vox_js_heap_dump_census(out);
     fclose(out);
+    const char *objects = getenv("VOX_JS_HEAP_OBJECTS");
+    if (objects && *objects && vox_js_heap_state == 1) vox_js_heap_dump_objects(objects);
     return 1;
 }
 
@@ -496,6 +518,11 @@ void vox_js_heap_forget_scope(void *scope) {
     VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 0) : NULL;
     if (slot) slot->label[0] = 0;
     pthread_mutex_unlock(&vox_scope_labels_lock);
+}
+
+static const char *vox_js_heap_scope_label(void *scope) {
+    VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 0) : NULL;
+    return slot && slot->label[0] ? slot->label : "arena";
 }
 
 static void vox_js_heap_dump_labels(FILE *out) {
