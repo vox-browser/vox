@@ -26,7 +26,8 @@ fn (mut generator BytecodeGenerator) prepare_identifier_assignment_if_needed(ide
 	if identifier.is_inside_with {
 		return generator.prepare_identifier_assignment(identifier.name)
 	}
-	if identifier.is_local() || identifier.is_global {
+	// A strict global-looking name can still be unresolvable at this point.
+	if identifier.is_local() || (identifier.is_global && !generator.strict) {
 		return none
 	}
 	return generator.prepare_identifier_assignment(identifier.name)
