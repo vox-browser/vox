@@ -7271,3 +7271,61 @@ configurations; 117 of 127 (first commit) and 79 of 86 (second) related css
 test files pass, and the others fail the same way at `e4fe4bd44`; nine
 archived sites without the cache (twice), cold and warm: 27 comparisons, no
 different pixels; the code cache's fifteen test files in five configurations.
+
+### Heavy visits and the resource-discovery document (`77f92d082`, `a7c0598d5`)
+
+Visits that settle about 30 MB higher end in a different page state. In all 12
+visits of the two cohorts above, heavy ones paint 925 or 926 commands instead
+of 931 and compile a few more functions. The old load-render throttle
+(`VOX_LOAD_RENDER_THROTTLE_RATIO=3`,
+`VOX_LOAD_RENDER_THROTTLE_MAX_GAP_MS=500`) produced one in six of six tries.
+The pattern matches the known hydration race, where React drops the server's
+HTML and renders the page again; its error was not captured here.
+
+`VOX_JS_HEAP_OBJECTS=PATH` (`a7c0598d5`) dumps every live object, and
+`tools/js_heap_retainers.c` shows what keeps it alive. In a heavy visit:
+
+- A removed tree of 1,926 elements (3,328 nodes), which light visits do not
+  have, is alive. All detached nodes are 3,620, against 896 in a light visit.
+- `libjsdom`'s host holds every node a script touched, with listeners, event
+  objects and their closures, in tables that are only cleared when the page
+  closes. Layout's retained snapshots hold 2,387 layout nodes of the removed
+  tree, which point back at its elements. No single reference keeps the tree:
+  releasing it needs both, so nothing was changed yet.
+
+In every visit, the document parsed to discover resources was alive too:
+2,558 elements, 5.8 MB with what they own. Its record and lists in permanent
+memory, and stale words in other arenas, pointed at its nodes, which were in
+the collected heap. It now uses an ordinary arena (`77f92d082`), which frees
+all of it when the document retires.
+
+Production bundle of `a7c0598d5` (parallel C units, executable SHA-256
+`d6ffea4ad5e51f6ac429fc6755c519f6d73a9c9116797c0821e734da5997156a`), host load
+5-14. Every visit passes every gate with no different pixels; `c1` has the old
+throttle.
+
+| Visit | Settled (MB) | Live in the heap (MB) | Paint commands |
+| --- | --- | --- | --- |
+| k1 | 349.2 | 161.0 | 931 |
+| k2 | 353.9 | 161.4 | 931 |
+| k3 | 355.1 | 161.2 | 931 |
+| k4 | 355.7 | 161.2 | 931 |
+| k5 | 349.3 | 161.5 | 931 |
+| k6 | 350.6 | 161.3 | 931 |
+| c1 | 388.2 | 183.8 | 925 |
+
+The six default visits are all light: median 352.3 MB, at most 355.7 MB, and
+a median peak of 620 MB. Light visits of the previous bundle settled at
+362.1-365.0 MB with 165.6-166.0 MB live, so live data fell by 4.6 MB and
+settled memory by about 10 MB. Six light visits in a row are not evidence that
+heavy ones became rarer; nothing here changes what causes them.
+
+Open: a retired document's storage frees nothing that is in the collected
+heap. In a test, 29.4 of the 31.7 MB of a document stayed after it was retired
+and collected, held by its own record in permanent memory. A page's document
+is retired the same way, so leaving a page probably keeps its DOM until the
+process exits; this was not confirmed in the browser.
+
+Checks: the new test fails without the change; 8 of 12 related test files
+pass, and the others fail the same way without it; eight archived sites render
+the same pixels as the production bundle of `d191f9bea`.
