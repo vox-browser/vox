@@ -84,8 +84,10 @@ fn decode_browser_navigation_response(body string, content_type string) (string,
 	} else {
 		none
 	}
+	mut is_xml := false
 	if mime := mimesniff.MimeType.parse(content_type) {
 		if mime.is_xml() {
+			is_xml = true
 			// XML defaults to UTF-8 and has its own declaration. HTML meta
 			// charset sniffing must not reinterpret an XML response.
 			if transport_encoding == none {
@@ -94,10 +96,18 @@ fn decode_browser_navigation_response(body string, content_type string) (string,
 		}
 	}
 	encoding_name := html.run_html_encoding_sniffing_algorithm(body.bytes(), transport_encoding)
-	decoder := encoding.TextDecoder.construct(encoding_name, encoding.TextDecoderOptions{}) or {
-		panic(err)
+	markup := if is_xml {
+		dom.decode_xml_document_bytes(body.bytes(), encoding_name) or {
+			// Both resource discovery and the active XML parser consume this
+			// error document, never a partially replacement-decoded response.
+			'<parsererror xmlns="http://www.mozilla.org/newlayout/xml/parsererror.xml">XML Document contains improperly-encoded characters</parsererror>'
+		}
+	} else {
+		decoder := encoding.TextDecoder.construct(encoding_name, encoding.TextDecoderOptions{}) or {
+			panic(err)
+		}
+		decoder.decode(body.bytes(), encoding.TextDecodeOptions{}) or { panic(err) }
 	}
-	markup := decoder.decode(body.bytes(), encoding.TextDecodeOptions{}) or { panic(err) }
 	workspace.leave()
 	owned_markup := markup.clone()
 	owned_encoding := encoding_name.clone()

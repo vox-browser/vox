@@ -1387,8 +1387,8 @@ pub fn (mut model NavigableModel) populate_session_history_entry_document(entry 
 		match state.resource {
 			string {
 				markup := state.resource as string
-				if xml_type != none {
-					parse_navigated_xml_document(document, markup)
+				if type_ := xml_type {
+					parse_navigated_xml_document(document, markup, type_)
 				} else if type_ := text_type {
 					if document.document_ready_to_run_scripts() {
 						parse_navigated_text_document(document, markup, type_)
@@ -1467,22 +1467,30 @@ fn parse_navigated_text_document(document &dom.Document, source string, type_ mi
 	owner.set_encoding(encoding_name)
 }
 
-fn parse_navigated_xml_document(document &dom.Document, source string) {
+fn parse_navigated_xml_document(document &dom.Document, bytes string, type_ mimesniff.MimeType) {
 	mut owner := unsafe { &dom.Document(document) }
+	defer {
+		// The end steps of the HTML parser, which the XML parser has no state for.
+		owner.update_readiness(.interactive)
+		owner.update_readiness(.complete)
+		owner.set_page_showing(true)
+		owner.completely_finish_loading()
+		owner.set_ready_for_post_load_tasks(true)
+		if host := document.navigable() {
+			if navigable := navigable_model_for_host(host) {
+				mut mutable_navigable := unsafe { &NavigableModel(navigable) }
+				mutable_navigable.clear_navigation_load_event_guard()
+			}
+		}
+	}
+	source := dom.decode_xml_document_bytes(bytes.bytes(), type_.parameters()['charset']) or {
+		dom.convert_to_xml_error_document(mut owner,
+			'XML Document contains improperly-encoded characters')
+		return
+	}
+	owner.set_source(source)
 	parse_xml_document_source(document, source) or {
 		dom.convert_to_xml_error_document(mut owner, 'Failed to parse XML document: ${err}')
-	}
-	// The end steps of the HTML parser, which the XML parser has no state for.
-	owner.update_readiness(.interactive)
-	owner.update_readiness(.complete)
-	owner.set_page_showing(true)
-	owner.completely_finish_loading()
-	owner.set_ready_for_post_load_tasks(true)
-	if host := document.navigable() {
-		if navigable := navigable_model_for_host(host) {
-			mut mutable_navigable := unsafe { &NavigableModel(navigable) }
-			mutable_navigable.clear_navigation_load_event_guard()
-		}
 	}
 }
 

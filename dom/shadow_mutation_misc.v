@@ -3317,19 +3317,21 @@ fn run_encoding_sniffing_algorithm(document &Document, data ByteBuffer, mime mim
 
 // XML requires properly encoded characters. Decode once in fatal mode so
 // malformed input is rejected by the selected decoder, including UTF-16.
-fn xml_decode_to_utf8(data ByteBuffer, content_encoding ?string) !string {
-	label := content_encoding or { 'utf-8' }
+pub fn decode_xml_document_bytes(data ByteBuffer, content_encoding ?string) !string {
+	label := xml_decoder_label(data, content_encoding)
 	decoder := textencoding.TextDecoder.construct(label, textencoding.TextDecoderOptions{
 		fatal: true
 	})!
 	return decoder.decode(data, textencoding.TextDecodeOptions{})!
 }
 
-fn xml_decoder_label(document &Document, data ByteBuffer, mime mimesniff.MimeType, content_encoding ?string) string {
-	if encoding := content_encoding {
-		return encoding
+fn xml_decoder_label(data ByteBuffer, content_encoding ?string) string {
+	if label := content_encoding {
+		if encoding := textencoding.get_an_encoding(label) { return encoding }
 	}
-	return run_encoding_sniffing_algorithm(document, data, mime)
+	// XML defaults to UTF-8. HTML's invalid-UTF8/windows-1252 fallback
+	// would hide the malformed input that fatal decoding must reject.
+	return run_bom_sniff(data) or { 'UTF-8' }
 }
 
 fn mime_type_parameter(mime mimesniff.MimeType, name string) ?string {
@@ -3466,9 +3468,7 @@ pub fn convert_to_xml_error_document(mut document Document, error_string string)
 pub fn build_xml_document(mut document Document, data ByteBuffer, content_encoding ?string) bool {
 	// The actual HTTP headers and other metadata, not the headers as mutated or implied by the algorithms given in this specification,
 	// are the ones that must be used when determining the character encoding according to the rules given in the above specifications.
-	encoding := xml_decoder_label(&document, data, mime_type_from_essence('application/xml'),
-		content_encoding)
-	source := xml_decode_to_utf8(data, encoding) or {
+	source := decode_xml_document_bytes(data, content_encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
 		return false
@@ -3516,9 +3516,7 @@ fn load_xml_document(navigation_params &NavigationParams, type_ mimesniff.MimeTy
 
 	// FIXME: Actually follow the spec! This is just the ad-hoc code we had before, modified somewhat.
 	content_encoding := mime_type_parameter(type_, 'charset')
-	encoding := xml_decoder_label(document, navigation_params.response_body, type_,
-		content_encoding)
-	source := xml_decode_to_utf8(navigation_params.response_body, encoding) or {
+	source := decode_xml_document_bytes(navigation_params.response_body, content_encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
 		// NB: This ensures that the `load` event gets fired for the frame loading this document.
