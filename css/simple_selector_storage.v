@@ -130,6 +130,17 @@ pub fn (selector &SimpleSelector) pseudo_element() PseudoElementSelector {
 	return PseudoElementSelector{}
 }
 
+// The stored payload itself, or nil. Setters replace a payload, never edit it.
+fn (selector &SimpleSelector) pseudo_element_payload() &PseudoElementSelector {
+	if selector.payload_kind_ == .pseudo_element {
+		return unsafe { selector.payload_.pseudo_element }
+	}
+	if selector.payload_kind_ == .expanded {
+		return unsafe { &selector.payload_.expanded.pseudo_element }
+	}
+	return unsafe { nil }
+}
+
 pub fn SimpleSelector.with_invalid_text(type_ SimpleSelectorType, value string) SimpleSelector {
 	mut selector := SimpleSelector{ type_: type_ }
 	selector.clear_payload(.invalid_text)

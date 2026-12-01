@@ -10726,7 +10726,7 @@ fn simple_selector_for_invalidation(simple_selector &SimpleSelector) Invalidatio
 		.pseudo_element {
 			mut nested_selectors := []Selector{}
 			if simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					nested_selectors << argument_selector
 				}
 			}
@@ -11034,7 +11034,7 @@ fn selector_contains_pseudo_class(selector Selector, pseudo_class CSSPseudoClass
 				}
 			} else if simple_selector.type_ == .pseudo_element
 				&& simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					if selector_contains_pseudo_class(argument_selector, pseudo_class) {
 						return true
 					}

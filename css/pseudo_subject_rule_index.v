@@ -20,7 +20,8 @@ fn (mut cache RuleCache) index_pseudo_subject_rule(rule &MatchingRule,
 	// uses MatchingRule's recorded target. Keep both views for chained pseudos.
 	mut terminal := ?PseudoElement(none)
 	if rule.selector.data_ != unsafe { nil } {
-		if target := rule.selector.data_.pseudo_element { terminal = target.type_ }
+		target := rule.selector.data_.pseudo_element
+		if target != unsafe { nil } { terminal = target.type_ }
 	}
 	if target := terminal {
 		cache.index_pseudo_subject_target(rule, pseudo_element, contains_root, target)

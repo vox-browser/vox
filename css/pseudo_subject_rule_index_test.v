@@ -16,7 +16,7 @@ fn test_pseudo_subject_index_preserves_matches_candidate_presence_and_order() {
 		'.active:hover::before', '.absent::marker', '.card::before::marker'] {
 		selector := selector_from_text(text)
 		mut pseudo := ?PseudoElement(none)
-		if terminal := selector.data_.pseudo_element { pseudo = terminal.type_ }
+		if terminal := selector.pseudo_element() { pseudo = terminal.type_ }
 		// Chained pseudo rules record the first target for the coarse existence
 		// query, while selector matching uses the terminal pseudo-element.
 		if text == '.card::before::marker' { pseudo = PseudoElement.before }

@@ -1318,7 +1318,7 @@ fn StyleScope.collect_selector_insights_at(selector Selector, subject bool, mut 
 				}
 			} else if simple_selector.type_ == .pseudo_element
 				&& simple_selector.pseudo_element().type_ == .slotted {
-				if argument_selector := simple_selector.pseudo_element().compound_selector {
+				if argument_selector := simple_selector.pseudo_element().argument_selector() {
 					StyleScope.collect_selector_insights_at(argument_selector, false, mut insights)
 				}
 			}
@@ -2387,10 +2387,8 @@ fn style_scope_selector_targets_pseudo_element(selector Selector, pseudo_element
 	if selector.data_ == unsafe { nil } {
 		return false
 	}
-	if target := selector.data_.pseudo_element {
-		return target.type_ == pseudo_element
-	}
-	return false
+	target := selector.data_.pseudo_element
+	return target != unsafe { nil } && target.type_ == pseudo_element
 }
 
 fn style_scope_add_rules_to_run(style_computer &StyleComputer, abstract_element dom.AbstractElement, rules []&MatchingRule, rule_root ?&dom.ShadowRoot, shadow_root ?&dom.ShadowRoot, element_shadow_root ?&dom.ShadowRoot, mut rules_to_run []ScopedMatchingRule) {

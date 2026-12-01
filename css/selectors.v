@@ -504,8 +504,13 @@ pub mut:
 	name              string
 	value_kind        PseudoElementSelectorValueKind
 	pt_name_selector  PseudoElementPTNameSelector
-	compound_selector ?Selector
+	compound_selector Selector // absent when its data is nil
 	ident_list        []string
+}
+
+pub fn (selector &PseudoElementSelector) argument_selector() ?Selector {
+	if selector.compound_selector.data_ == unsafe { nil } { return none }
+	return selector.compound_selector
 }
 
 pub fn PseudoElementSelector.new(type_ PseudoElement) PseudoElementSelector {
@@ -531,7 +536,7 @@ fn (selector PseudoElementSelector) serialize_with_style_sheet(style_sheet ?&CSS
 	match selector.value_kind {
 		.empty {}
 		.compound_selector {
-			if compound_selector := selector.compound_selector {
+			if compound_selector := selector.argument_selector() {
 				builder.write_u8(`(`)
 				builder.write_string(compound_selector.serialize_with_style_sheet(style_sheet))
 				builder.write_u8(`)`)
@@ -677,7 +682,8 @@ pub mut:
 	languages []string
 
 	// Used by :dir()
-	ident ?PseudoClassIdent
+	has_ident bool
+	ident     PseudoClassIdent
 
 	// Used by :heading()
 	levels []i64
@@ -890,7 +896,8 @@ fn (simple_selector SimpleSelector) serialize_with_style_sheet(style_sheet ?&CSS
 						s.write_string(serialize_a_group_of_selectors_with_style_sheet(pseudo_class.argument_selector_list, style_sheet))
 					}
 					.dir, .state {
-						if ident := pseudo_class.ident {
+						if pseudo_class.has_ident {
+							ident := pseudo_class.ident
 							s.write_string(serialize_an_identifier(ident.string_value))
 						}
 					}
@@ -992,12 +999,13 @@ pub mut:
 // by-value graph makes every Selector copy recursively retain/copy its arrays.
 pub struct SelectorData {
 pub mut:
-	repeated_rule_parse            bool
 	text                          string
 	compound_selectors            []CompoundSelector
-	specificity                   ?u32
-	pseudo_element                ?PseudoElementSelector
-	sibling_invalidation_distance ?int
+	// The payload of the last pseudo-element in the last compound.
+	pseudo_element                &PseudoElementSelector = unsafe { nil }
+	specificity                   u32
+	sibling_invalidation_distance i32
+	repeated_rule_parse           bool
 	can_use_fast_matches          bool
 	can_use_ancestor_filter       bool
 	contains_the_nesting_selector bool
@@ -1045,7 +1053,7 @@ fn create_selector(text string, compound_selectors []CompoundSelector) Selector 
 	// Selector::Selector computes these once in C++. Matching then reads the
 	// cached metadata through the selector's RefPtr rather than traversing the
 	// selector graph again for every candidate element.
-	data.pseudo_element = selector_pseudo_element_uncached(compound_selectors)
+	data.pseudo_element = selector_pseudo_element_payload(compound_selectors)
 	data.contains_part_pseudo_element = selector_contains_part_pseudo_element_uncached(compound_selectors)
 	data.contains_the_nesting_selector = selector_contains_nesting_uncached(compound_selectors)
 	data.contained_pseudo_classes = selector_contained_pseudo_classes_uncached(compound_selectors)
@@ -1053,6 +1061,9 @@ fn create_selector(text string, compound_selectors []CompoundSelector) Selector 
 	ancestor_hashes, can_use_ancestor_filter := selector_ancestor_hashes(selector)
 	data.ancestor_hashes = ancestor_hashes
 	data.can_use_ancestor_filter = can_use_ancestor_filter
+	// Readers never fill in a graph, so its storage can be shared.
+	data.specificity = selector_specificity_uncached(compound_selectors)
+	data.sibling_invalidation_distance = i32(selector_sibling_invalidation_distance_uncached(compound_selectors))
 	return selector
 }
 
@@ -1108,7 +1119,7 @@ fn selector_contains_nesting_uncached(compound_selectors []CompoundSelector) boo
 				}
 			}
 			if simple_selector.type_ == .pseudo_element {
-				if child_selector := simple_selector.pseudo_element().compound_selector {
+				if child_selector := simple_selector.pseudo_element().argument_selector() {
 					if child_selector.contains_the_nesting_selector() {
 						return true
 					}
@@ -1120,10 +1131,8 @@ fn selector_contains_nesting_uncached(compound_selectors []CompoundSelector) boo
 }
 
 pub fn (selector Selector) pseudo_element() ?PseudoElementSelector {
-	if selector.data_ != unsafe { nil } {
-		return selector.data_.pseudo_element
-	}
-	return selector_pseudo_element_uncached(selector.compound_selectors())
+	if selector.data_ == unsafe { nil } || selector.data_.pseudo_element == unsafe { nil } { return none }
+	return *selector.data_.pseudo_element
 }
 
 // The target pseudo-element is the rightmost pseudo-element selected by this
@@ -1133,18 +1142,19 @@ pub fn (selector Selector) target_pseudo_element() ?PseudoElementSelector {
 	return selector.pseudo_element()
 }
 
-fn selector_pseudo_element_uncached(compound_selectors []CompoundSelector) ?PseudoElementSelector {
+fn selector_pseudo_element_payload(compound_selectors []CompoundSelector) &PseudoElementSelector {
+	mut pseudo_element := unsafe { &PseudoElementSelector(nil) }
 	if compound_selectors.len == 0 {
-		return none
+		return pseudo_element
 	}
 	last := unsafe { &compound_selectors[compound_selectors.len - 1] }
-	mut pseudo_element := ?PseudoElementSelector(none)
 	for index in 0 .. last.simple_selectors.len {
 		// Inspect the retained selector in place. A value loop makes the
 		// pointer-receiver call escape a temporary copy on current V.
 		simple_selector := unsafe { &last.simple_selectors[index] }
 		if simple_selector.type_ == .pseudo_element {
-			pseudo_element = simple_selector.pseudo_element()
+			pseudo_element = simple_selector.pseudo_element_payload()
+			if pseudo_element == unsafe { nil } { pseudo_element = &PseudoElementSelector{} }
 		}
 	}
 	return pseudo_element
@@ -1225,11 +1235,11 @@ pub fn (selector Selector) has_part_pseudo_element() bool {
 
 // https://www.w3.org/TR/selectors-4/#specificity-rules
 pub fn (selector Selector) specificity() u32 {
-	if selector.data_ != unsafe { nil } {
-		if specificity := selector.data_.specificity {
-			return specificity
-		}
-	}
+	if selector.data_ == unsafe { nil } { return 0 }
+	return selector.data_.specificity
+}
+
+fn selector_specificity_uncached(compound_selectors []CompoundSelector) u32 {
 	ids_shift := u32(16)
 	classes_shift := u32(8)
 	tag_names_shift := u32(0)
@@ -1252,7 +1262,7 @@ pub fn (selector Selector) specificity() u32 {
 		return max_selector_list_argument_specificity
 	}
 
-	for list in selector.compound_selectors() {
+	for list in compound_selectors {
 		for simple_selector in list.simple_selectors {
 			match simple_selector.type_ {
 				.id {
@@ -1327,12 +1337,7 @@ pub fn (selector Selector) specificity() u32 {
 
 	// Due to storage limitations, implementations may have limitations on the size of A, B, or C.
 	// If so, values higher than the limit must be clamped to that limit, and not overflow.
-	specificity := (selector_min_u32(ids, 0xff) << ids_shift) + (selector_min_u32(classes, 0xff) << classes_shift) + (selector_min_u32(tag_names, 0xff) << tag_names_shift)
-	if selector.data_ != unsafe { nil } {
-		mut data := unsafe { &SelectorData(selector.data_) }
-		data.specificity = specificity
-	}
-	return specificity
+	return (selector_min_u32(ids, 0xff) << ids_shift) + (selector_min_u32(classes, 0xff) << classes_shift) + (selector_min_u32(tag_names, 0xff) << tag_names_shift)
 }
 
 // https://www.w3.org/TR/cssom/#serialize-a-selector
@@ -1431,14 +1436,14 @@ pub fn sibling_invalidation_distance_for_selector(selector Selector) int {
 }
 
 pub fn (selector Selector) sibling_invalidation_distance() int {
-	if selector.data_ != unsafe { nil } {
-		if distance := selector.data_.sibling_invalidation_distance {
-			return distance
-		}
-	}
+	if selector.data_ == unsafe { nil } { return 0 }
+	return int(selector.data_.sibling_invalidation_distance)
+}
+
+fn selector_sibling_invalidation_distance_uncached(compound_selectors []CompoundSelector) int {
 	mut sibling_invalidation_distance := 0
 	mut current_distance := 0
-	for compound_selector in selector.compound_selectors() {
+	for compound_selector in compound_selectors {
 		if compound_selector.combinator == .no_combinator {
 			continue
 		}
@@ -1461,10 +1466,6 @@ pub fn (selector Selector) sibling_invalidation_distance() int {
 	if sibling_invalidation_distance != selector_unbounded_sibling_invalidation_distance
 		&& current_distance > 0 && current_distance > sibling_invalidation_distance {
 		sibling_invalidation_distance = current_distance
-	}
-	if selector.data_ != unsafe { nil } {
-		mut data := unsafe { &SelectorData(selector.data_) }
-		data.sibling_invalidation_distance = sibling_invalidation_distance
 	}
 	return sibling_invalidation_distance
 }
@@ -1802,7 +1803,7 @@ fn matches_simple(component &SimpleSelector, element &dom.Element, shadow_host ?
 			}
 			if component.pseudo_element().type_ == .slotted {
 				slotted_element := context.slotted_element or { return false }
-				compound_selector := component.pseudo_element().compound_selector or { return false }
+				compound_selector := component.pseudo_element().argument_selector() or { return false }
 				return matches(compound_selector, slotted_element, shadow_host, mut context, none, none, .normal, none)
 			}
 			if component.pseudo_element().type_ == .part {
@@ -2138,7 +2139,8 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.dir {
 			// "Values other than ltr and rtl are not invalid, but do not match anything."
 			// - https://www.w3.org/TR/selectors-4/#the-dir-pseudo
-			ident := pseudo_class.ident or { return false }
+			if !pseudo_class.has_ident { return false }
+			ident := pseudo_class.ident
 			if ident.keyword !in [.ltr, .rtl] {
 				return false
 			}
@@ -2198,7 +2200,8 @@ fn matches_pseudo_class(pseudo_class PseudoClassSelector, element &dom.Element, 
 		.state {
 			// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-custom
 			// The :state(identifier) pseudo-class must match all custom elements whose states set's set entries contains identifier.
-			ident := pseudo_class.ident or { return false }
+			if !pseudo_class.has_ident { return false }
+			ident := pseudo_class.ident
 			states := element.custom_state_set() or { return false }
 			return states.has_state(ident.string_value)
 		}
@@ -2911,6 +2914,7 @@ fn parse_pseudo_class_selector(name string, argument string, is_function bool) S
 			if !is_valid_selector_identifier(ident) {
 				return invalid_simple_selector(':${name}(${argument})')
 			}
+			pseudo_class.has_ident = true
 			pseudo_class.ident = PseudoClassIdent{
 				keyword: direction_keyword_from_string(ident)
 				string_value: ident

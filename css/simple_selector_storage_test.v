@@ -20,7 +20,7 @@ fn test_compact_simple_selector_defaults_and_all_single_payload_variants() {
 		SimpleSelectorInit{ type_: .id, name: SelectorName.new('Id') },
 		SimpleSelectorInit{ type_: .tag_name, qualified_name: SelectorQualifiedName{ namespace_type: .named, namespace_: 'ns', name: SelectorName.new('Tag') } },
 		SimpleSelectorInit{ type_: .attribute, attribute: SelectorAttribute{ match_type: .exact_value_match, qualified_name: SelectorQualifiedName{ name: SelectorName.new('data-x') }, value: 'x', case_type: .case_sensitive_match } },
-		SimpleSelectorInit{ type_: .pseudo_class, pseudo_class: PseudoClassSelector{ type_: .nth_child, an_plus_b_pattern: ANPlusBPattern{ step_size: 2, offset: 1 }, is_forgiving: true, languages: ['en'], ident: PseudoClassIdent{ keyword: .ltr, string_value: 'ltr' }, levels: [i64(2)] } },
+		SimpleSelectorInit{ type_: .pseudo_class, pseudo_class: PseudoClassSelector{ type_: .nth_child, an_plus_b_pattern: ANPlusBPattern{ step_size: 2, offset: 1 }, is_forgiving: true, languages: ['en'], has_ident: true, ident: PseudoClassIdent{ keyword: .ltr, string_value: 'ltr' }, levels: [i64(2)] } },
 		SimpleSelectorInit{ type_: .pseudo_element, pseudo_element: PseudoElementSelector{ type_: .part, name: 'part', value_kind: .ident_list, ident_list: [
 			'one',
 			'two',

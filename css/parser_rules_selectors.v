@@ -3519,7 +3519,7 @@ fn parser_simple_selector_uses_undeclared_namespace(simple_selector SimpleSelect
 			}
 		}
 		.pseudo_element {
-			if selector := simple_selector.pseudo_element().compound_selector {
+			if selector := simple_selector.pseudo_element().argument_selector() {
 				return parser_selector_value_uses_undeclared_namespace(selector, declared_namespaces)
 			}
 		}
