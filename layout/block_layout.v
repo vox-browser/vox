@@ -652,7 +652,9 @@ fn layout_uncached_independent_formatting_context(mut state LayoutState, box &No
 			continue
 		}
 		child_styled := child.as_node_with_style() or { continue }
-		child_state := state.get(child_styled)
+		// Unlaid-out children must not create placeholder geometry while
+		// their parent's automatic height is being measured.
+		child_state := state.try_get(child_styled) or { continue }
 		if child_state.is_invisible_for_line_clamp() {
 			continue
 		}
