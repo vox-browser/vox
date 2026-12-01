@@ -2216,8 +2216,7 @@ fn dispatch_events_for_css_transition(mut document dom.Document, mut transition 
 		}
 	}
 	if transition_phase == .idle && previous_phase != .idle && previous_phase != .after {
-		// Preserve the current upstream spelling in this cancellation branch.
-		append_transition_event(mut document, transition, 'animationstart', .active_time)
+		append_transition_event(mut document, transition, 'transitioncancel', .active_time)
 	}
 	transition.set_previous_phase(transition_phase)
 }
