@@ -597,7 +597,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 	}
 	if token.is_start_tag() && token.tag_name == 'a' {
 		if existing := p.list_of_active_formatting_elements.last_element_with_tag_name_before_marker('a') {
-			p.run_the_adoption_agency_algorithm(token)
+			p.run_the_adoption_agency_algorithm(token.tag_name)
 			p.stack_of_open_elements.remove(existing)
 			p.list_of_active_formatting_elements.remove(existing)
 		}
@@ -615,7 +615,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 	if token.is_start_tag() && token.tag_name == 'nobr' {
 		p.reconstruct_the_active_formatting_elements()
 		if p.stack_of_open_elements.has_in_scope('nobr') {
-			p.run_the_adoption_agency_algorithm(token)
+			p.run_the_adoption_agency_algorithm(token.tag_name)
 			p.reconstruct_the_active_formatting_elements()
 		}
 		element := p.insert_html_element(token)
@@ -623,9 +623,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() && token.tag_name in formatting_end_tags {
-		if p.run_the_adoption_agency_algorithm(token) == .run_any_other_end_tag_steps {
-			p.in_body_any_other_end_tag(mut token)
-		}
+		p.run_the_adoption_agency_algorithm(token.tag_name)
 		return
 	}
 	if token.is_start_tag() && token.tag_name in ['applet', 'marquee', 'object'] {
@@ -917,17 +915,17 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() {
-		p.in_body_any_other_end_tag(mut token)
+		p.in_body_any_other_end_tag(token.tag_name)
 		return
 	}
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody (any other end tag)
-fn (mut p HTMLParser) in_body_any_other_end_tag(mut token HTMLToken) {
+fn (mut p HTMLParser) in_body_any_other_end_tag(tag_name string) {
 	for i := p.stack_of_open_elements.elements.len - 1; i >= 0; i-- {
 		node := p.stack_of_open_elements.elements[i]
-		if node.local_name() == token.tag_name {
-			p.generate_implied_end_tags(token.tag_name)
+		if node.local_name() == tag_name {
+			p.generate_implied_end_tags(tag_name)
 			for {
 				cn := p.current_node() or { break }
 				if same_element(cn, node) {
