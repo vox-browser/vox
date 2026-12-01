@@ -9,7 +9,9 @@ import webidl
 
 fn (host &Host) form_control_receiver(mut vm libjs.VM, tag string) !&dom.Element {
 	element := host.element(mut vm)!
-	if !element.is_html_element() || element.local_name() != tag { return vm.throw_error(.type_error, 'Expected an HTML ${tag} element') }
+	if !element.is_html_element() || (tag != '' && element.local_name() != tag) {
+		return vm.throw_error(.type_error, if tag == '' { 'Expected an HTMLElement' } else { 'Expected an HTML ${tag} element' })
+	}
 	return element
 }
 

@@ -10,6 +10,28 @@ fn html_interface_eval(mut vm libjs.VM, source string) !libjs.Value {
 	return vm.run_with_limits(mut script, libjs.ExecutionLimits{max_instructions: 100000}) or { return error(exception_message(err)) }
 }
 
+fn test_html_lang_reflects_the_elements_own_attribute() {
+	document := html.parse_document('<html lang="en-US"><body><div></div></body></html>')
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), document, Hooks{})!
+	defer { host.close() }
+	assert html_interface_eval(mut vm, '
+		const root = document.documentElement, child = document.querySelector("div");
+		const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+		const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "lang");
+		const initial = root.lang === "en-US" && child.lang === "" && svg.lang === undefined;
+		root.lang = "es-MX";
+		child.setAttribute("lang", "fr");
+		const reflected = root.getAttribute("lang") === "es-MX" && child.lang === "fr";
+		child.removeAttribute("lang");
+		let rejected = false;
+		try { descriptor.get.call(svg); } catch (error) { rejected = error instanceof TypeError; }
+		initial && reflected && child.lang === "" && rejected &&
+			descriptor.configurable && descriptor.enumerable;
+	')!.as_bool()
+}
+
 fn test_meta_element_reflects_native_metadata() {
 	document := html.parse_document('<head><meta name="visitor-payload" content="eyJ2aXNpdCI6dHJ1ZX0="></head>')
 	mut vm := libjs.VM.create()
