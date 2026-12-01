@@ -1442,10 +1442,18 @@ fn (mut n NodeWithStyle) rebuild_image_observers() {
 
 fn (mut n NodeWithStyle) add_cursor_image_observer(value css.StyleValue) {
 	if value is css.CursorStyleValue {
-		image := value.image().value
-		match image {
-			css.ImageStyleValue { n.add_image_observer(image) }
-			css.ImageSetStyleValue { n.add_image_observer_for_style_value(css.StyleValue(image)) }
+		mut image := value.image().value
+		mut document := unsafe { &dom.Document(n.document_) }
+		match mut image {
+			css.ImageStyleValue {
+				image.load_any_resources(mut document)
+				n.add_image_observer(image)
+			}
+			css.ImageSetStyleValue {
+				// Loading selects the candidate whose resource the observer tracks.
+				image.load_any_resources(mut document, document.device_pixels_per_css_pixel())
+				n.add_image_observer_for_style_value(css.StyleValue(image))
+			}
 			else {}
 		}
 	}
