@@ -6975,6 +6975,10 @@ pub fn (mut e Element) removed_from(old_parent ?&Node, old_root &Node) {
 }
 
 pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node, old_root &Node) {
+	// A render-blocking element must release its blocker when disconnected.
+	if old_root.is_connected() && e.document().is_render_blocking_element(e) {
+		e.unblock_rendering()
+	}
 	if e.as_node().is_html_title_element() && old_root.is_document() {
 		e.report_title_change_to_page()
 	}
