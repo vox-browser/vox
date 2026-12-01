@@ -3463,6 +3463,13 @@ pub fn convert_to_xml_error_document(mut document Document, error_string string)
 	document.remove_all_children(true)
 	mut document_node := unsafe { &Node(&document) }
 	document_node.append_child(html_element.as_node()) or {}
+	if document.document_ready_for_post_load_tasks() {
+		return
+	}
+	if !document.is_completely_loaded() {
+		document.completely_finish_loading()
+	}
+	document.set_ready_for_post_load_tasks(true)
 }
 
 pub fn build_xml_document(mut document Document, data ByteBuffer, content_encoding ?string) bool {
@@ -3521,8 +3528,6 @@ fn load_xml_document(navigation_params &NavigationParams, type_ mimesniff.MimeTy
 	source := decode_xml_document_bytes(navigation_params.response_body, encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
-		// NB: This ensures that the `load` event gets fired for the frame loading this document.
-		document.completely_finish_loading()
 		return document
 	}
 
