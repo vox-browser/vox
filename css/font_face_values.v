@@ -1688,7 +1688,7 @@ pub fn ParsedFontFace.from_descriptors(descriptors &CSSFontFaceDescriptors) Pars
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			width = 100
-		} else if parsed_width := descriptors.descriptor_style_value(.font_width) {
+		} else if parsed_width := descriptors.computed_font_face_descriptor(.font_width) {
 			width = font_width_from_style_value(parsed_width)
 		} else {
 			width = compute_font_width(value)
@@ -2503,9 +2503,60 @@ pub fn (mut face FontFaceObject) set_stretch(value string) ! {
 	}
 }
 
+// FontFace descriptor calculations use the connected sheet's document, or
+// the object's relevant font-loading environment when it is not connected.
+fn (descriptors &CSSFontFaceDescriptors) font_face_computation_context() ?ComputationContext {
+	rule := descriptors.parent_rule or { return none }
+	sheet := rule.parent_style_sheet or { return none }
+	document := sheet.owning_document() or { return none }
+	return ComputationContext{
+		length_resolution_context: LengthResolutionContext.for_document(document)
+	}
+}
+
+fn (face &FontFaceObject) descriptor_computation_context() ?ComputationContext {
+	if rule := face.css_font_face_rule {
+		if context := rule.descriptors().font_face_computation_context() {
+			return context
+		}
+	}
+	if computer := face.environment_font_computer_ {
+		if document := computer.document_ {
+			return ComputationContext{
+				length_resolution_context: LengthResolutionContext.for_document(document)
+			}
+		}
+	}
+	return none
+}
+
+fn absolutize_font_face_descriptor(value StyleValue, context ?ComputationContext) StyleValue {
+	if resolved_context := context {
+		return value.absolutized(resolved_context)
+	}
+	return value
+}
+
+fn (descriptors &CSSFontFaceDescriptors) computed_font_face_descriptor(id FontFaceDescriptorID) ?StyleValue {
+	parsed := descriptors.descriptor_style_value(id) or {
+		text := descriptors.descriptor_or_initial_value(id) or { return none }
+		match id {
+			.font_style { parse_font_style_descriptor(text) or { return none } }
+			.font_weight { parse_font_weight_descriptor(text) or { return none } }
+			.font_width { parse_font_width_descriptor(text) or { return none } }
+			else { return none }
+		}
+	}
+	return absolutize_font_face_descriptor(parsed, descriptors.font_face_computation_context())
+}
+
 pub fn (mut face FontFaceObject) set_stretch_impl(value string) {
-	face.stretch_ = value
-	face.cached_width_ = compute_font_width(value)
+	face.stretch_ = if parsed := parse_font_width_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_width_ = compute_font_width(face.stretch_)
 }
 
 pub fn (mut face FontFaceObject) set_unicode_range(value string) ! {
