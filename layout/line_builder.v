@@ -913,9 +913,9 @@ pub fn (mut builder LineBuilder) update_last_line() {
 			}
 		}
 		own_alignment_is_line_relative := line_relative_alignment(alignment_style_source) != none
-		if !own_alignment_is_line_relative {
+		containing_block := unsafe { &Node(builder.containing_block) }
+		if !own_alignment_is_line_relative && !layout_nodes_same(alignment_style_source, containing_block) {
 			mut ancestor := alignment_style_source.parent()
-			containing_block := unsafe { &Node(builder.containing_block) }
 			for {
 				current := ancestor or { break }
 				if layout_nodes_same(current, containing_block) || !current.is_inline_node() {
