@@ -831,7 +831,7 @@ pub fn (record &URL) with_query(input ?string) URL {
 pub fn (record &URL) with_fragment(input ?string) URL {
 	mut result := parser_copy_url(record)
 	if value := input {
-		result.fragment = percent_encode(value, .fragment, false)
+		result.fragment = percent_encode(replace_url_wtf8_surrogates(value), .fragment, false)
 	} else {
 		result.fragment = none
 	}
