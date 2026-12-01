@@ -2609,11 +2609,6 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 	// 6. Let props be the value of this's [[declarations]] internal slot.
 	mut props := unsafe { &CSSStyleProperties(property_map.declaration) }
 
-	// 7. If props[property] exists, remove it.
-	// NB: The style attribute is written once, after the new value is set, so
-	//     mutation observers and attributeChangedCallback see a single change.
-	_, _ := props.remove_declarations(property)!
-
 	// 8. Let values to set be an empty list.
 	mut values_to_set := []&dom.StyleValue{}
 
@@ -2627,6 +2622,11 @@ pub fn (mut property_map MutableStylePropertyMap) set(property_name string, valu
 		values_to_set << internal_representation
 		serialized_values << serialized_text_for_internal_representation(value, internal_representation)!
 	}
+
+	// 7. Remove the old value only after all input representations and their
+	// serialized values have been validated. Failed set() calls are atomic.
+	// The style attribute is still written once after the replacement.
+	_, _ := props.remove_declarations(property)!
 
 	// 10. Set props[property] to values to set.
 	// NOTE: The property is deleted then added back so that it gets put at the end of the ordered map, which gives the
