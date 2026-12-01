@@ -7942,7 +7942,8 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			if d.needs_style_update_after_layout() {
 				continue
 			}
-			return
+			if d.layout_is_up_to_date() { return }
+			continue
 		}
 
 		// move(m_svg_roots_needing_relayout)
@@ -8029,7 +8030,9 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 		if d.needs_style_update_after_layout() {
 			continue
 		}
-		return
+		// Container-query callbacks can dirty layout without requiring style.
+		// Keep flushing those invalidations within the same bounded pass loop.
+		if d.layout_is_up_to_date() { return }
 	}
 
 	assert !d.needs_style_update_after_layout() && d.layout_is_up_to_date()
