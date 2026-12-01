@@ -48,6 +48,7 @@ fn parallel_command(args []string) !int {
 			text += remaining
 			break
 		}
+		if line.len == 0 { time.sleep(50 * time.millisecond) }
 	}
 	process.wait()
 	code := process.code
