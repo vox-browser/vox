@@ -1,5 +1,134 @@
 # ChatGPT instruction comparison
 
+## Shared bulk LibJS control flow on December 3, 2026
+
+Commit `3374e449a` shares the generated C for moves, argument reads, jumps
+and no-ops in bulk native compilation. Uninitialized operands and exhausted
+budgets still go through the original VM instruction. Isolated slow
+instructions now share the existing fallback and redispatch by bytecode
+position. Property fallbacks use a table of immutable plans and a single
+callback site per function. A callback that throws or changes control flow
+returns its next position to the VM. The changes apply to bulk emission.
+
+A cold diagnostic on the retained LibJS compiler captured two adjacent
+128-body ChatGPT archive batches. The browser compiled 912 bodies in eight
+invocations, executed 133 native entries, matched the 1× diagnostic PNG and
+exited zero under the guard. The captured C inputs had SHA-256
+`70736339884952fa9d106646754168dc8a30bf5b120b140701f3ff90eb9188f9`
+and `19b729a0fb5af34387b0a20a339244217485356802e435ee6b695821d6114351`.
+The private native compiler wrapper used the production bulk FastISel
+flags and kept these two inputs for component measurements.
+
+Each component observation counted one Apple Clang 21.0.0 `-cc1` process from
+launch through arm64 object emission and read its final instructions before
+reaping it. The trials used `-O0 -std=c11 -fno-strict-aliasing`, the macOS
+SDK, a 15.0 deployment target, and FastISel. Every object exported the
+original 128 entry symbols. A comparison script stopped between batches
+because a local variable shadowed a regular expression. The completed
+first batch was retained and the second ran under a new guard.
+
+| C variant | First batch retired instructions | Second batch retired instructions |
+| --- | ---: | ---: |
+| Switch control for dispatch experiments | 5,795,372,067 and 5,836,396,004 | 6,254,227,749 and 6,280,441,098 |
+| Label-offset table | 6,019,739,918 and 6,040,636,092 | 6,481,698,437 and 6,497,905,451 |
+| Ranged switch | 5,816,539,093 and 5,835,583,759 | 6,243,023,155 and 6,261,009,928 |
+| Switch control for helper experiments | 5,850,151,256 and 5,796,193,229 | 6,230,018,153 and 6,246,770,846 |
+| Shared simple operations | 5,129,143,835 and 5,127,462,168 | 5,448,439,473 and 5,455,960,121 |
+| Shared isolated slow calls | 5,567,493,912 and 5,583,306,040 | 6,015,869,579 and 6,050,005,533 |
+| Both changes | 4,913,631,952 and 4,919,765,508 | 5,235,926,985 and 5,233,747,798 |
+| Both changes rerun for property experiment | 4,910,068,377 and 4,899,934,421 | 5,218,831,196 and 5,224,987,288 |
+| Shared property dispatch added | 4,667,394,388 and 4,665,568,128 | 4,915,015,001 and 4,930,872,466 |
+
+The move, argument, and budget helpers combined with the isolated slow
+fallback saved 15.57% and 16.09% at the median. Sharing the property
+fallback saved another 4.86% and 5.73% against its own control. The combined
+variant used about 20–21% fewer instructions than the earlier switch
+controls. Direct label-offset tables increased the counts, and ranged
+switches were effectively even. Component launch loads ranged from 51.98
+to 120.88 on 18 logical CPUs.
+
+The matched warm diagnostics pinned executable SHA-256
+`073c8e83563af49616ad0a70378614ad344e29cc6de60b877a958138340cb862`.
+Each used a fresh copy of the trained cache with Clang and bytecode-cache
+completion disabled. The only per-cohort replacements were the two
+captured libraries and the digests in their receipts. All eight launches
+executed LibJS with JavaScriptCore uninitialized, reopened 872–873 native
+bodies, and matched PNG SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+The browsers and guards exited zero.
+
+| Matched warm cohort | Variant | Vox main-process instructions through PNG encoding |
+| --- | --- | ---: |
+| Simple operations and isolated slow calls | Control | 33,665,202,800 and 34,400,072,575 |
+| Simple operations and isolated slow calls | Shared | 33,641,277,016 and 33,381,440,914 |
+| Property dispatch | Shared operations and slow calls | 35,135,024,610 and 35,353,562,186 |
+| Property dispatch | Shared operations, slow calls and properties | 33,365,418,579 and 34,983,819,147 |
+
+Both candidate medians were lower. Variation across launches and
+execution generations limits page-level attribution.
+
+A separate instrumented replay confirmed that both substituted libraries
+ran the new paths. Across the two batches, the counters recorded 265,823
+move-helper calls, 17,180 argument-helper calls, 48,496 calls to the jump
+and no-op helper, 161,872 shared slow fallbacks and 66,015 shared property
+callbacks. Diagnostic instrumentation and reporting were outside the
+comparison cohort. A
+separate one-second wall sample of the original cache recorded 197
+main-thread marking samples out of 435. The instrumented replay counted
+42,499,303,324 main-thread instructions through PNG encoding, including
+14,789,142,686 exclusive instructions across 1,045 HTML other-task scopes.
+The thread totals include profiling overhead.
+
+With V `0.5.2 3c6a222` and `-enable-globals -memory-limit 10G -cc clang`,
+the native slow-span, primitive operation, startup batch, disk cache
+batch and property-read suites ran under default GC, `-gc none` and
+`-prealloc -gc none`. All relevant focused guards exited zero. Bulk
+regressions cover missing arguments, one charge per direct step,
+sequential and nonsequential fallbacks, multiple property plans, getter
+exceptions and exact limits. The upstream AST corpus passed 99 of 100
+and retained the existing `classes.js` difference.
+
+The published 33-unit parallel-C executable had SHA-256
+`ab24e26f68aacabc2d5ed4b19fc819c4f7063dc2dedc629ead7caef394b83509`.
+Its LibJS headless smoke passed. The seven alternating cold pairs used
+the existing archive, unchanged 2× reference and unfocused five-second
+settle with fresh profiles and native caches. The comparison counted
+from launch through Vox PNG encoding or Brave CDP PNG delivery.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 72,461,721,913 (ownership rejected) | 16,067,405,111–16,083,054,348 | 35,467,733,205 | 528 |
+| 2 | 76,887,054,181 | 16,420,118,970–16,427,581,422 | 36,793,971,417 | 528 |
+| 3 | 73,382,394,417 (ownership rejected) | 17,112,797,002–17,152,581,693 | 36,351,901,973 | 528 |
+| 4 | 75,380,029,414 | 16,328,563,143–16,328,774,457 | 36,452,573,348 | 528 |
+| 5 | 72,640,415,540 | 16,112,217,266–16,123,765,478 | 36,205,329,795 | 400 |
+| 6 | 71,337,777,107 (ownership rejected) | 16,008,795,408–16,021,738,950 | 34,701,544,154 | 400 |
+| 7 | 68,778,921,363 | 16,159,797,690–16,172,979,148 | 33,745,375,855 | 400 |
+
+The four fully audited pairs had median launch counts of **74,010,222,477**
+for Vox and **16,244,180,416.5** at Brave's lower bound. All browser kernel
+exits were zero. In pairs one, three and six the observer could not match
+a stable task scan to the Vox PNG endpoint. Separate guarded checks
+verified the rejected captures' active LibJS, document content and all
+3,145,728 pixels. The comparison guard adopted 104 PIDs, sampled
+863,879,168 bytes peak RSS and returned exit 1. One-minute launch loads
+ranged from 49.99 to 109.07 on 18 logical CPUs. Vox had compiled 400–528
+bodies by capture. The last fully audited cohort remains at 67.14
+billion versus 16.02 billion. Differences in compiler progress and host
+load limit attribution across the two cohorts.
+
+The separate cold diagnostic compiled 1,552 bodies in 13 invocations and
+made 221 native entries. The fresh process with Clang disabled reopened
+1,452 bodies, learned their index records and made 137,280 native entries,
+5,358,020 direct steps and 1,992,962 helper steps. Both diagnostic PNGs
+matched the 1× reference and both browser and guard exits were zero.
+
+On the same published executable, a fresh live signed-out session
+submitted a prompt through native key events and displayed the completed
+`hello` reply. It reopened 97 native bodies and made 5,199 native
+entries and 901,781 direct steps with JavaScriptCore uninitialized. The
+browser and guard exited zero.
+
 ## LibJS dispatch, cache headers and frame clearing on December 3, 2026
 
 An instrumented warm archive replay on executable
