@@ -7381,9 +7381,13 @@ a heavy one (918).
 Open:
 
 - Light visits settled at 352 MB on `a7c0598d5`, with 161 MB live and 931 paint
-  commands. The page now makes 145 requests instead of 140 and paints
-  differently; thirteen commits by others, most to the LibJS DOM bindings and
-  async functions, are in between. Their share of the 12 MB more live data was not measured.
+  commands; on `4996b7fcf` at 365-370 MB with 173 MB live and 834 paint
+  commands, after commits by others to the LibJS DOM bindings and the merged
+  Ladybird ports. Records grew in between (elements 832 to 960 bytes, LibJS
+  property tables 544 to 608, with 20% more of them), so the page differs. Of
+  the changes above only copying document script texts could add memory; one
+  binary with and without it settled at 370.1/369.0 and 369.2/368.8 MB (173 MB
+  live in both): on repeat visits the texts come from the code-cache files.
 - LibJS objects of a page left behind stay, about 50-60 MB for GitHub: words in
   permanent memory keep the closed page's objects reachable.
 - Permanent arenas grow by about 19 MB per large page of the first table.
