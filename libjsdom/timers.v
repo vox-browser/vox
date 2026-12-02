@@ -50,7 +50,7 @@ fn (mut host Host) timer_argument(mut record TimerBinding, value libjs.Value) do
 		return owner.native_value_string(*boxed)
 	}
 	record.conversions << voidptr(stringify)
-	return dom.js_webidl_value(webidl.runtime_value(webidl.RuntimeValue{context: voidptr(&host), value: voidptr(boxed), is_undefined: value.is_undefined(), number_primitive: if value.is_number() { ?f64(value.number) } else { none }, string_conversion: stringify}))
+	return dom.js_webidl_value(webidl.runtime_value(webidl.RuntimeValue{context: voidptr(&host), value: voidptr(boxed), is_undefined: value.is_undefined(), number_primitive: if value.is_number() { ?f64(value.as_double()) } else { none }, string_conversion: stringify}))
 }
 
 // The native scope owns clocks, tasks, nesting, clamping, cancellation, CSP and
@@ -146,19 +146,19 @@ fn (mut host Host) install_timers() {
 			mut record := &TimerBinding{callback: if callback.is_function() { callback } else { libjs.js_undefined() }}
 			mut installed := false
 			defer { if !installed { owner.release_timer(mut record) } }
-			mut arguments := []dom.JSValue{}
-			for index := u32(2); index < vm.argument_count(); index++ { arguments << owner.timer_argument(mut record, vm.argument(index)) }
+			mut argument_values := []dom.JSValue{}
+			for index := u32(2); index < vm.argument_count(); index++ { argument_values << owner.timer_argument(mut record, vm.argument(index)) }
 			mut handler := html.TimerHandler{}
 			if code := source { handler = html.timer_source_handler(code) }
 			else {
-				call := fn [host, record] (_ webidl.Value, arguments []webidl.Value) !webidl.Value {
+				call := fn [host, record] (_ webidl.Value, argument_values []webidl.Value) !webidl.Value {
 					mut owner := unsafe { &Host(host) }
-					return owner.fire_timer(record, arguments)
+					return owner.fire_timer(record, argument_values)
 				}
 				record.callback_closure = voidptr(call)
 				handler = html.timer_webidl_callback_handler(webidl.CallbackType{callback: call}, webidl.undefined_value())
 			}
-			record.id = if name == 'setInterval' { scope.set_interval(handler, delay, arguments) } else { scope.set_timeout(handler, delay, arguments) }
+			record.id = if name == 'setInterval' { scope.set_interval(handler, delay, argument_values) } else { scope.set_timeout(handler, delay, argument_values) }
 			if record.id != 0 { owner.timers[record.id] = record; installed = true }
 			return libjs.Value.from_f64(f64(record.id))
 		}, attributes)

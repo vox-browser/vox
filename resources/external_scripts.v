@@ -11,6 +11,8 @@ import browsernet
 
 const max_browser_script_fetches = 8
 const defer_script_responses_until_rendering = os.getenv('VOX_DEFER_SCRIPT_RESPONSES_UNTIL_RENDERING') == '1'
+const keep_full_dom_script_discovery = os.getenv('VOX_KEEP_FULL_DOM_SCRIPT_DISCOVERY') == '1'
+const script_discovery_diagnostics = os.getenv('VOX_SCRIPT_DISCOVERY_DIAGNOSTICS') == '1'
 
 type BrowserScriptFetch = fn (string, string, chan PreloadedResource, &browsernet.RequestScope)
 
@@ -171,24 +173,32 @@ fn run_browser_script_fetch(fetch_resource BrowserScriptFetch, address string, s
 
 fn (mut loader BrowserScriptRequestLoader) discover() {
 	if loader.cancelled || !browser_document_can_load_scripts(loader.document) { return }
-	version := loader.document.dom_tree_version()
+	version := if keep_full_dom_script_discovery {
+		loader.document.dom_tree_version()
+	} else {
+		loader.document.script_element_tree_version()
+	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	if !loader.scanned || version != loader.scan_version {
 		loader.scanned = true
 		loader.scan_version = version
 		loader.candidates = css.query_selector_all(loader.document.as_node(), 'script')
+		if script_discovery_diagnostics {
+			eprintln('VOX_SCRIPT_DISCOVERY scan candidates=${loader.candidates.len}')
+		}
 	}
-	mut pending := []&dom.Element{}
+	mut pending_count := 0
 	for element in loader.candidates {
 		if !element.is_html_element() { continue }
 		script := unsafe { &dom.HTMLScriptElement(element) }
 		mut model := html.html_script_element_model_for_dom_element(script)
 		if model.has_already_started() || model.is_parser_inserted() { continue }
-		// Attribute changes do not advance the tree version. Retain unprepared
+		// Attribute changes do not advance the script tree version. Retain unprepared
 		// candidates so a later src/type change can prepare the existing element.
-		if !element.has_attribute('src') {
-			pending << element
+		source := element.get_attribute('src') or {
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		type_ := if value := element.get_attribute('type') {
@@ -200,7 +210,8 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		}
 		// Dynamic module fetching/linking is a separate, still pending path.
 		if type_ != '' && !mimesniff.is_javascript_mime_type_essence_match(type_) {
-			pending << element
+			loader.candidates[pending_count] = element
+			pending_count++
 			continue
 		}
 		model.set_already_started(true)
@@ -208,12 +219,12 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		mut document := unsafe { &dom.Document(loader.document) }
 		mut request := &BrowserScriptRequest{
 			element: element
-			url:     resolve_document_reference(element.get_attribute_value('src'), document.base_url().serialize())
+			url:     resolve_document_reference(source, document.base_url().serialize())
 			ordered: !html.html_script_element_async(script)
 			delayer: dom.DocumentLoadEventDelayer.new(mut document)
 		}
 		loader.requests << request
-		if element.get_attribute_value('src') == '' {
+		if source == '' {
 			request.ready = true
 			request.resource = PreloadedResource{ url: request.url, source_url: document.url.serialize(), request_type: 'script', error: 'Empty external script URL' }
 		} else if request.url !in loader.fetching {
@@ -221,7 +232,9 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 			loader.queued << request.url
 		}
 	}
-	loader.candidates = pending
+	if pending_count < loader.candidates.len {
+		loader.candidates.delete_many(pending_count, loader.candidates.len - pending_count)
+	}
 	loader.start_fetches()
 }
 
@@ -320,7 +333,17 @@ fn (mut loader BrowserScriptRequestLoader) execute_ready(runtime &browserjs.Runt
 		mut mutable_runtime := unsafe { &browserjs.Runtime(runtime) }
 		mutable_runtime.mark_document_state_dirty()
 	}
-	loader.requests = loader.requests.filter(!it.completed)
+	// Callbacks may have appended requests since the loop began. Keep those
+	// entries and compact the current buffer without allocating on idle polls.
+	mut pending_count := 0
+	for index, request in loader.requests {
+		if request.completed { continue }
+		if index != pending_count { loader.requests[pending_count] = request }
+		pending_count++
+	}
+	if pending_count < loader.requests.len {
+		loader.requests.delete_many(pending_count, loader.requests.len - pending_count)
+	}
 }
 
 fn run_compact_document_script(owner &dom.Document, source browserjs.ScriptSource, runtime &browserjs.Runtime) ! {

@@ -10,7 +10,7 @@ fn test_production_array_creation_preserves_sparse_length_and_list_elements() {
 		array := ArrayObject.create(mut vm, vm.realm(), length, prototype)!
 		mut object := array.object
 		actual := object.get(mut vm, PropertyName.from_str('length'))!
-		if array.length != u32(length) || actual.number != f64(length) {
+		if array.length != u32(length) || actual.as_double() != f64(length) {
 			panic('ArrayCreate lost its sparse length in a production build')
 		}
 		if object.properties.len != 0 || voidptr(object.prototype?) != voidptr(prototype) {

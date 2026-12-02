@@ -13,7 +13,7 @@ pub fn ArrayIteratorPrototype.create(mut vm VM, realm &Realm, iterator_prototype
 	step := fn [array_prototype] (mut vm VM) !IteratorStepValue {
 		receiver := vm.this_value()
 		if receiver.is_object() {
-			if mut iterator := receiver.as_object().array_iterator {
+			if mut iterator := receiver.as_object().exotic_slots.array_iterator {
 				return iterator.next(mut vm, array_prototype)
 			}
 		}

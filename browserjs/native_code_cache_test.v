@@ -135,14 +135,14 @@ fn test_reused_module_syntax_keeps_live_bindings_and_globals_in_the_new_realm() 
 		}]).len == 0
 		module_record := runtime.libjs_modules_[url] or { panic('Missing module') }
 		mut vm := runtime.agent_vm
-		assert module_record.local_export_value(mut vm, 'value')!.number == 42
+		assert module_record.local_export_value(mut vm, 'value')!.as_double() == 42
 		if visit == 0 {
 			prior_syntax = voidptr(module_record.parsed)
 		} else {
 			assert voidptr(module_record.parsed) == prior_syntax
 		}
 		add := module_record.local_export_value(mut vm, 'add')!
-		assert libjs.call(mut vm, add, libjs.js_undefined(), [libjs.Value.from_i32(1)])!.number == 43
+		assert libjs.call(mut vm, add, libjs.js_undefined(), [libjs.Value.from_i32(1)])!.as_double() == 43
 		runtime.close()
 	}
 }

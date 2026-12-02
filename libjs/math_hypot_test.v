@@ -15,18 +15,18 @@ fn test_hypot_preserves_large_and_small_magnitudes_and_special_values() {
 	for scale in [1e200, 1e-200] {
 		for sign in [-1.0, 1.0] {
 			result := call_hypot(mut vm, [Value.from_f64(sign * 3 * scale),
-				Value.from_f64(4 * scale)])!.number
+				Value.from_f64(4 * scale)])!.as_double()
 			assert math.abs(result / (5 * scale) - 1) < 1e-15
 		}
 	}
 	for arguments in [ []Value{}, [Value.from_f64(-0.0)], [Value.from_f64(-0.0), Value.from_i32(0)] ] {
-		result := call_hypot(mut vm, arguments)!.number
+		result := call_hypot(mut vm, arguments)!.as_double()
 		assert result == 0 && !math.signbit(result)
 	}
 	assert math.is_nan(call_hypot(mut vm, [Value.from_f64(math.max_f64),
-		Value.from_f64(math.max_f64), Value.from_f64(math.nan())])!.number)
+		Value.from_f64(math.max_f64), Value.from_f64(math.nan())])!.as_double())
 	assert math.is_inf(call_hypot(mut vm, [Value.from_f64(math.nan()),
-		Value.from_f64(math.inf(-1))])!.number, 1)
+		Value.from_f64(math.inf(-1))])!.as_double(), 1)
 }
 
 @[heap]

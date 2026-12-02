@@ -573,7 +573,6 @@ fn (mut app BrowserApp) set_chromium_msaa_tiles() {
 	$if macos {
 		document_geometry_grid = DocumentGeometryGrid{}
 		app.chromium_background_uses_local_origin = false
-		app.begin_chromium_image_decode_frame()
 		scale := C.native_raster_device_pixel_ratio()
 		layout_scale := if app.document != unsafe { nil } { app.document.layout_coordinate_scale() } else { 1.0 }
 		if chromium_paint_layer_diagnostics {

@@ -5,7 +5,7 @@ module libjs
 // body; a matching case falls through without evaluating later tests. Default
 // is entered only after every selection test has failed.
 fn (mut generator BytecodeGenerator) switch_statement(mut vm VM, statement &Statement) ! {
-	data := statement.kind.switch_data or { return error('Missing switch statement') }
+	data := statement.kind.switch_data() or { return error('Missing switch statement') }
 	generator.clear_completion()
 	discriminant := generator.expression(mut vm, &data.discriminant)!
 	mut children := []Statement{}
@@ -34,7 +34,7 @@ fn (mut generator BytecodeGenerator) switch_statement(mut vm VM, statement &Stat
 		for child in clause.scope.children {
 			if declaration := child.function_declaration_for_labelled_item() {
 				if !generator.strict && !declaration.kind.is_hoisted {
-					name := declaration.kind.func_name or { return error('Missing switch function name') }
+					name := declaration.kind.func_name() or { return error('Missing switch function name') }
 					if generator.annex_b_function_names.any(it == name.name) {
 						generator.copy_annex_b_function(declaration)!
 					}

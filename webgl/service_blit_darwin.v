@@ -10,10 +10,10 @@ fn (mut context MetalServiceContext) blit_source_color() !(&metal.Texture2D,Meta
     }
     image:=context.read_color_image()!
     if image.samples>1 { return image.gpu.resolved_copy()!,image.layout }
-    mut copy:=metal.Texture2D.create_storage(context.target,metal.TextureStorageOptions{width:image.width,height:image.height,format:image.layout.format})!
+    mut copied:=metal.Texture2D.create_storage(context.target,metal.TextureStorageOptions{width:image.width,height:image.height,format:image.layout.format})!
     volume:=image.gpu.texture_kind()==.volume_3d
-    copy.copy_from(image.gpu,0,if volume { 0 } else { image.layer },metal.TextureRegion{z:if volume { image.layer } else { 0 },width:image.width,height:image.height},0,0,0,0,0) or { copy.close();unsafe { free(copy) };return err }
-    return copy,image.layout
+    copied.copy_from(image.gpu,0,if volume { 0 } else { image.layer },metal.TextureRegion{z:if volume { image.layer } else { 0 },width:image.width,height:image.height},0,0,0,0,0) or { copied.close();unsafe { free(copied) };return err }
+    return copied,image.layout
 }
 
 fn (mut context MetalServiceContext) blit_color(sx0 int,sy0 int,sx1 int,sy1 int,dx0 int,dy0 int,dx1 int,dy1 int,filter u32,view &MetalServiceFramebufferView) ! {

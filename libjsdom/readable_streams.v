@@ -48,7 +48,7 @@ fn (mut host Host) install_readable_streams() {
 	host.install_stream_controllers()
 	host.install_readable_stream_constructor(mut prototype)
 	for name, object in {'ReadableStream': prototype, 'ReadableStreamDefaultReader': reader_prototype} {
-		mut target := object
+		mut target := unsafe { object }
 		target.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), libjs.Value.from_string(vm.create_string_from_str(name)), libjs.attribute_configurable)
 	}
 	attributes := libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable

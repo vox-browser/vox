@@ -117,7 +117,6 @@ mut:
 	pipe_destination_         &WritableStream       = unsafe { nil }
 	pipe_promise_             &VoidPromise          = unsafe { nil }
 	pipe_operation_           &ReadableStreamPipeTo = unsafe { nil }
-	pipe_read_request_        &ReadPromise          = unsafe { nil }
 	pipe_pumping_             bool
 	pipe_options_             StreamPipeOptions
 	owner_kind_               ReadableOwnerKind

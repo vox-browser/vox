@@ -19,8 +19,8 @@ fn test_phase_recorder_reuses_one_entry_buffer_and_retains_exact_buckets() {
 	}
 	assert recorder.command_count == 300
 	assert commands.cap < recorder.command_count
-	assert recorder.touched_buckets.len == 0
-	assert recorder.bucket_counts.all(it == 0)
+	assert recorder.workspace.touched_buckets.len == 0
+	assert recorder.workspace.bucket_counts.all(it == 0)
 	for entry_index in 0 .. 100 {
 		background := recorder.phase_commands[entry_index * compatibility_paint_phase_count]
 		foreground := recorder.phase_commands[entry_index * compatibility_paint_phase_count + int(CompatibilityPaintPhase.foreground)]
@@ -73,18 +73,28 @@ fn test_phase_refresh_keeps_valid_storage_and_earlier_replayed_commands() {
 			background_color: css.Color{g: 255, a: 255}}]
 	}
 	entries, steps := root.compatibility_paint_plan()
-	mut buckets, count := root.build_paint_phase_command_cache(entries)
+	mut workspace := PaintPhaseCommandWorkspace{}
+	mut buckets, count := root.build_selected_paint_phase_command_cache_with_debug(entries,
+		[][]PaintCommand{}, []bool{}, true, mut workspace)
 	initial := replay_cached_paint_commands(steps, buckets, count, false)
 	assert initial.map(it.color) == ['rgb(255 0 0)', 'rgb(0 255 0)']
 	valid_storage := buckets[0].data
+	staging_storage := workspace.commands.data
+	count_storage := workspace.bucket_counts.data
 	mut valid := []bool{len: entries.len, init: true}
 	valid[1] = false
 	for phase in 0 .. compatibility_paint_phase_count {
 		buckets[compatibility_paint_phase_count + phase].clear()
 	}
 	root.children[0].background_color = css.Color{b: 255, a: 255}
-	added := root.refresh_paint_phase_command_cache(entries, mut buckets, mut valid)
+	added := root.refresh_selected_paint_phase_command_cache_with_debug(entries, []bool{},
+		mut buckets, mut valid, true, mut workspace)
 	assert added == 1
+	assert workspace.commands.data == staging_storage
+	assert workspace.commands.len == 0
+	assert workspace.bucket_counts.data == count_storage
+	assert workspace.bucket_counts.all(it == 0)
+	assert workspace.selected == [false, true]
 	assert valid.all(it)
 	assert buckets[0].data == valid_storage
 	assert buckets[compatibility_paint_phase_count].cap == 1

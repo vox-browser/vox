@@ -35,7 +35,7 @@ fn test_property_read_hints_follow_changing_receivers() {
 
 fn test_property_read_hints_hit_for_one_construction_order() {
 	diagnose_property_hints_for_testing(true)
-	assert property_hint_eval('function P(i){this.a=i;this.b=i+1;this.c=i+2}function g(o){return o.c}var n=0;for(var i=0;i<20;i++){n+=g(new P(i))}n')!.number == 230
+	assert property_hint_eval('function P(i){this.a=i;this.b=i+1;this.c=i+2}function g(o){return o.c}var n=0;for(var i=0;i<20;i++){n+=g(new P(i))}n')!.as_double() == 230
 	hits := diagnose_property_hints_for_testing(false)
 	assert hits >= 19
 }
@@ -63,7 +63,7 @@ fn test_property_write_hints_keep_set_semantics() {
 
 fn test_property_write_hints_hit_for_repeated_stores() {
 	diagnose_property_hints_for_testing(true)
-	assert property_hint_eval('var o={a:0,b:0,c:0};function s(v){o.c=v}for(var i=0;i<20;i++){s(i)}o.c')!.number == 19
+	assert property_hint_eval('var o={a:0,b:0,c:0};function s(v){o.c=v}for(var i=0;i<20;i++){s(i)}o.c')!.as_double() == 19
 	hits := diagnose_property_hints_for_testing(false)
 	assert hits >= 19
 }

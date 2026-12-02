@@ -21,10 +21,10 @@ fn test_bulk_call_arguments_preserve_prefix_partial_tail_and_heap_values() {
 	}
 	mut invalid := ExecutionContext{values: [Value.from_i32(7)], argument_count: 2}
 	assert !invalid.initialize_call_arguments([Value.from_i32(1)])
-	assert invalid.values[0].number == 7
+	assert invalid.values[0].as_double() == 7
 	invalid.argument_count = 1
 	assert !invalid.initialize_call_arguments(values)
-	assert invalid.values[0].number == 7
+	assert invalid.values[0].as_double() == 7
 	mut empty := ExecutionContext{}
 	assert empty.initialize_call_arguments([]Value{})
 }
@@ -54,7 +54,7 @@ fn test_bulk_call_arguments_keep_budget_unwinding_and_native_cache_reopen() {
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('function add(a,b){return a+b}function use(){try{return add.apply(null,[40,2])}finally{}}use()', vm.realm(), 'argument-copy-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		stats := vm.compile_native_code(cache, if mode == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (mode != 0)
 		vm.use_native_code(mode != 0)!

@@ -39,7 +39,7 @@ fn test_object_methods_and_getters_execute_from_persisted_native_code() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert methods_eval(mut vm, 'var o={value:42,get x(){return this.value},read(){return this.x}};o.read()')!.number == 42
+		assert methods_eval(mut vm, 'var o={value:42,get x(){return this.value},read(){return this.x}};o.read()')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 3 && stats.compiler_invocations == 0 && activity.entries >= 3 }

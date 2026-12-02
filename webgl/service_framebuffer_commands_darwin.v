@@ -29,7 +29,7 @@ fn (mut context MetalServiceContext) set_read_buffer(value u32) {
     fbo.read_buffer=value
 }
 
-fn (mut context MetalServiceContext) invalidate_framebuffer(target u32,count int,attachments &u32,x int,y int,width int,height int) {
+fn (mut context MetalServiceContext) invalidate_framebuffer(target u32,count int,attachments &u32,_x int,_y int,width int,height int) {
     if !context.valid_framebuffer_target(target) { metal_service_error(invalid_enum);return }
     if count<0 || width<0 || height<0 { metal_service_error(invalid_value);return }
     if count>0 && attachments==unsafe { nil } { metal_service_error(invalid_value);return }

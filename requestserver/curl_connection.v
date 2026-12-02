@@ -189,6 +189,10 @@ fn curl_socket_activate(owner voidptr, native_socket i32, native_flags i32) {
 fn (mut connection CurlConnection) socket_action(socket int, flags int) {
 	entry := platform.enter_persistent()
 	defer { platform.leave_persistent(entry) }
+	// Received batches, headers and responses become garbage once fetch has
+	// delivered them; on the main thread they come from the collected heap.
+	js_heap := platform.js_heap_enter()
+	defer { platform.js_heap_leave(js_heap) }
 	if connection.closed_ { return }
 	mut running := i32(0)
 	connection.in_curl_call_ = true

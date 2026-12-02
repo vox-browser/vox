@@ -315,7 +315,7 @@ fn (mut b SpriteBlitter) blit_h(x int, y int, width int) {
 	b.blit_rect(x, y, width, 1)
 }
 
-fn (mut b SpriteBlitter) blit_anti_h(x int, y int, mut aa []u8, mut runs []i16) {}
+fn (mut b SpriteBlitter) blit_anti_h(_x int, _y int, mut _aa []u8, mut _runs []i16) {}
 
 fn (mut b SpriteBlitter) blit_v(x int, y int, height int, alpha u8) {
 	if alpha == 255 {
@@ -327,11 +327,11 @@ fn (mut b SpriteBlitter) blit_anti_rect(x int, y int, width int, height int, lef
 	default_blit_anti_rect(mut b, x, y, width, height, left_alpha, right_alpha)
 }
 
-fn (mut b SpriteBlitter) blit_mask(mask &Mask, clip IRect) {}
+fn (mut b SpriteBlitter) blit_mask(_mask &Mask, _clip IRect) {}
 
-fn (mut b SpriteBlitter) blit_anti_h2(x int, y int, a0 u8, a1 u8) {}
+fn (mut b SpriteBlitter) blit_anti_h2(_x int, _y int, _a0 u8, _a1 u8) {}
 
-fn (mut b SpriteBlitter) blit_anti_v2(x int, y int, a0 u8, a1 u8) {}
+fn (mut b SpriteBlitter) blit_anti_v2(_x int, _y int, _a0 u8, _a1 u8) {}
 
 // SkBlitter::ChooseSprite() for source at (left, top): none for an
 // unpremultiplied source; Memcpy for Src at full alpha and Sprite_D32_S32

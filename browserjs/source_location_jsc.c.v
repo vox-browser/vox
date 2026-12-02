@@ -38,7 +38,7 @@ fn (runtime &Runtime) capture_current_source_location() ?html.ScriptSourceLocati
 	// native coordinates. Cache this diagnostic AST separately from execution.
 	settings := runtime.scripting_settings_ or { return location }
 	if settings.policy_container().csp_list.len == 0 { return location }
-	script := runtime.agent_vm.get_active_script_or_module().script or { return location }
+	script := runtime.agent_vm.get_active_script_or_module().script() or { return location }
 	if script.filename != location.url || location.line < script.starting_line { return location }
 	mut owner := unsafe { &Runtime(runtime) }
 	key := voidptr(script)

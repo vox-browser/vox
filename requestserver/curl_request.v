@@ -4,6 +4,7 @@
 // timing and detach/free; Fetching.cpp: ResourceLoader callback projection.
 // This in-process adapter is not the unported RequestServer IPC/cache/DNS state
 // machine. It uses the OS/libcurl resolver and system certificate verification.
+@[has_globals]
 module requestserver
 
 import browsersettings
@@ -158,8 +159,8 @@ fn (mut connection CurlConnection) start_transfer(params &fetch.FetchParams, req
 	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_ACCEPT_ENCODING, c''), C.CURLE_OK)
 	// Fetch authorizes credentials explicitly. curl must not synthesize an
 	// Authorization header from the URL regardless of the credentials mode.
-	transport_url := request.current_url().with_username('').with_password('')
-	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_URL, transport_url.serialize().str), C.CURLE_OK)
+	transport_url := request.current_url().serialize_without_credentials()
+	check_curl_result(C.vox_curl_setopt_pointer(native.easy_, C.CURLOPT_URL, transport_url.str), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_DISALLOW_USERNAME_IN_URL, 1), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_PROTOCOLS, i64(C.CURLPROTO_HTTP | C.CURLPROTO_HTTPS)), C.CURLE_OK)
 	check_curl_result(C.vox_curl_setopt_long(native.easy_, C.CURLOPT_REDIR_PROTOCOLS, i64(C.CURLPROTO_HTTP | C.CURLPROTO_HTTPS)), C.CURLE_OK)
@@ -252,15 +253,16 @@ fn curl_header_received(buffer voidptr, size uint, count uint, owner voidptr) ui
 	defer { platform.leave_persistent(entry) }
 	mut request := unsafe { &CurlRequest(owner) }
 	length := size * count
-	line := unsafe { (&u8(buffer)).vbytes(int(length)).bytestr() }
+	// Libcurl owns the length-delimited line until the callback returns.
+	line := if length == 0 { '' } else { unsafe { tos(&u8(buffer), int(length)) } }
 	if line.starts_with('HTTP/') {
 		// An informational response has its own header block. Its fields must
 		// not become response-header conditions on the final response.
 		request.response_headers_ = http.HeaderList.create()
 		request.reason_phrase_ = none
 		first := line.index(' ') or { return length }
-		if second := line[first + 1..].index(' ') {
-			reason := http.normalize_header_value(line[first + 2 + second..])
+		if second := line.index_after(' ', first + 1) {
+			reason := copy_curl_header_field(line, second + 1, line.len)
 			if reason != '' {
 				// TextCodec's exact ISO-8859-1 decoder maps every byte to that
 				// code point; Encoding's web label would instead select CP1252.
@@ -275,11 +277,18 @@ fn curl_header_received(buffer voidptr, size uint, count uint, owner voidptr) ui
 	}
 	if colon := line.index(':') {
 		request.response_headers_.append(http.Header{
-			name: http.normalize_header_value(line[..colon])
-			value: http.normalize_header_value(line[colon + 1..])
+			name: copy_curl_header_field(line, 0, colon)
+			value: copy_curl_header_field(line, colon + 1, line.len)
 		})
 	}
 	return length
+}
+
+fn copy_curl_header_field(line string, start int, end int) string {
+	field := unsafe { tos(line.str + start, end - start) }
+	left, right := field.trim_indexes('\n\r\t ')
+	if left == right { return '' }
+	return unsafe { tos(field.str + left, right - left) }.clone()
 }
 
 fn curl_data_received(buffer voidptr, size uint, count uint, owner voidptr) uint {

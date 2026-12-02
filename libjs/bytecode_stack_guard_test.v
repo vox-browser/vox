@@ -11,7 +11,7 @@ fn test_bytecode_compiler_rejects_deep_ast_spines_without_exhausting_native_stac
 		assert vm.execution_context_stack().len == 1
 		assert vm.interpreter_stack().depth() == 0
 		mut later := Script.parse('6*7', vm.realm(), 'later.js', unsafe { nil })!
-		assert vm.run(mut later)!.number == 42
+		assert vm.run(mut later)!.as_double() == 42
 		return
 	}
 	assert false, 'The AST compiler must keep its native stack reserve'

@@ -3,12 +3,14 @@ module main
 import browserjs
 import dom
 import os
+import platform
 import x.json2
 
 fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any {
 	if node.is_document() { return binding.document_state(node.document()) }
 	if element := node.as_element() { return binding.element_state(element) }
 	key := '__node_${node.unique_id()}'
+	mut retained := platform.enter_retained_allocations()
 	binding.nodes[key] = node
 	mut parent_key := ''
 	if parent := node.parent() {
@@ -19,6 +21,7 @@ fn (mut binding CompactElementQueryBinding) node_state(node &dom.Node) json2.Any
 			binding.nodes[parent_key] = parent
 		}
 	}
+	retained.finish()
 	mut state := {
 		'bridgeKey': json2.Any(key)
 		'nodeType':  json2.Any(int(node.node_type_value()))
@@ -45,11 +48,20 @@ fn (mut binding CompactElementQueryBinding) node_relation_query(root &dom.Node, 
 // Only connected owners in this realm's document can use its mutation clock.
 // Removing a connected node invalidates that clock before adoption elsewhere.
 fn (mut binding CompactElementQueryBinding) cached_parent_query(root &dom.Node) string {
+	mut reply := binding.begin_node_query_reply()
+	defer { reply.leave() }
 	parent := if found := root.parent() { binding.node_state(found) } else { json2.Any(json2.Null{}) }
 	return json2.encode({
 		'parent': parent
 		'cacheable': json2.Any(root.is_connected() && voidptr(root.document()) == voidptr(binding.document))
 	})
+}
+
+fn (mut binding CompactElementQueryBinding) begin_node_query_reply() platform.ThreadScratchScope {
+	if !binding.temporary_reply_enabled { return platform.ThreadScratchScope{} }
+	reply := platform.begin_thread_scratch('compact node reply')
+	binding.reply_workspace = reply
+	return reply
 }
 
 fn (mut binding CompactElementQueryBinding) node_value_query(root &dom.Node, action string, value string) !string {

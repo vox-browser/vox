@@ -2,7 +2,6 @@
 module libjsdom
 
 import dom
-import libjs
 import platform
 
 fn (mut host Host) release_retired_fetch_aborts() {

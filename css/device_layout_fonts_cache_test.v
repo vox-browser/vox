@@ -1,5 +1,6 @@
 module css
 
+import dom
 import platform
 
 $if gcboehm ? {
@@ -224,4 +225,52 @@ fn test_device_font_cascade_does_not_retain_an_embedded_document_projection() {
 	assert voidptr(device_layout_fonts(source, 2, 25)) == voidptr(source.device_layout_font_projection_)
 	host_scope.finish()
 	host.release()
+}
+
+fn test_published_pending_cascade_reuses_projection_until_font_inputs_expire() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut scope := document.enter_native_storage()
+	defer { scope.finish(); document.finalize(); document.release_native_storage() }
+	mut computer := FontComputer.create_for_document(document)
+	mut face := FontFaceObject.construct_impl_for_font_computer(computer,
+		'Projection Pending', FontFaceSource.from_string('url("pending.woff")'),
+		FontFaceDescriptors{ display: 'block', unicode_range: 'U+41' })
+	mut set := FontFaceSet.create_for_font_computer(computer)
+	set.add(face)!
+	face.status_ = .loading
+	face.set_font_display_time_for_testing(0)
+	list := computer.compute_font_for_style_values(['Projection Pending', 'serif'],
+		CSSPixels.new(16), 0, 400, Percentage{value_: 100}, .auto_, map[string]f64{}, FontFeatureData{})
+	assert list.computed_cache_current_
+	assert list.pending_faces.len == 1
+	projected := device_layout_fonts(list, 2, 32)
+	assert projected.pending_faces.len == 1
+	assert voidptr(projected.pending_faces[0].font_face) == voidptr(face)
+	assert !projected.font_for_code_point(`A`).is_invisible
+	assert !projected.font_for_code_point_for_shaping(`B`).is_invisible
+	if !retain_unshared_pending_layout_fonts {
+		before := platform.thread_arena_usage().used
+		for _ in 0 .. 256 {
+			assert voidptr(device_layout_fonts(list, 2, 32)) == voidptr(projected)
+		}
+		$if prealloc {
+			assert platform.thread_arena_usage().used - before < 4096
+		}
+	} else {
+		assert voidptr(device_layout_fonts(list, 2, 32)) != voidptr(projected)
+	}
+	assert voidptr(device_layout_fonts(list, 3, 48)) != voidptr(projected)
+	work := platform.begin_thread_scratch('pending projection visibility')
+	blocked := projected.font_for_code_point_for_shaping(`A`)
+	work.finish()
+	assert blocked.is_invisible
+	assert voidptr(projected.font_for_code_point_for_shaping(`A`)) == voidptr(blocked)
+	$if prealloc {
+		assert document.native_storage().arena.contains(voidptr(blocked))
+	}
+	face.set_font_display_time_for_testing(3000)
+	assert !projected.font_for_code_point_for_shaping(`A`).is_invisible
+	assert !list.computed_cache_current_
+	assert voidptr(device_layout_fonts(list, 2, 32)) != voidptr(projected)
 }

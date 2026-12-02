@@ -24,8 +24,10 @@ fn test_url_snapshot_serialized_result_outlives_its_source_arena() {
 	value := url_from_record(liburl.parse('https://owned-snapshot.test/path?query#fragment')?)
 	storage.leave(entry)
 	serialized := value.serialize()
+	without_fragment := value.serialize_without_fragment()
 	storage.release()
 	assert serialized == 'https://owned-snapshot.test/path?query#fragment'
+	assert without_fragment == 'https://owned-snapshot.test/path?query'
 }
 
 fn test_url_snapshot_value_edits_cannot_reuse_blob_entry_metadata() {
@@ -49,8 +51,11 @@ fn test_url_snapshot_value_edits_cannot_reuse_blob_entry_metadata() {
 
 fn test_url_snapshot_read_only_components_do_not_copy_the_parsed_path() {
 	value := url_from_record(liburl.parse('https://reader:password@url-read-only.test:8443/' + 'path/'.repeat(40) + '?query')?)
+	compatibility_value := URL{ value: value.value }
+	assert value == compatibility_value
 	before := platform.thread_arena_usage().used
 	for _ in 0 .. 32 {
+		assert value == compatibility_value
 		assert !value.has_an_opaque_path()
 		assert !value.cannot_have_a_username_or_password_or_port()
 		assert value.scheme() == 'https'

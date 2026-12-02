@@ -1,7 +1,6 @@
 module main
 
 import adblock
-import layout
 import os
 
 const disable_github_raster_input_reuse = os.getenv('VOX_DISABLE_GITHUB_RASTER_INPUT_REUSE') != ''

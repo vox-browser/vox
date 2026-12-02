@@ -557,6 +557,19 @@ fn test_nth_child_of_selector_is_not_serialized() {
 	assert selector_text_of(':nth-of-type(2n of .a)') == none
 }
 
+fn test_an_plus_b_matches_only_non_negative_steps() {
+	ascending := ANPlusBPattern{step_size: 2, offset: -1}
+	descending := ANPlusBPattern{step_size: -2, offset: 5}
+	assert ascending.matches(1)
+	assert ascending.matches(5)
+	assert !ascending.matches(2)
+	assert descending.matches(1)
+	assert descending.matches(5)
+	assert !descending.matches(7)
+	assert !ANPlusBPattern{step_size: 1, offset: 4}.matches(3)
+	assert !ANPlusBPattern{step_size: -1, offset: 3}.matches(4)
+}
+
 // Parser::parse_pseudo_element_selector() records the authored spelling of an
 // aliased pseudo-element, so it round-trips instead of collapsing to the
 // canonical name it aliases.
@@ -635,15 +648,31 @@ fn test_style_rules_nest_inside_style_rules() {
 		'a {\n  @media screen {\n  & b { color: red; }\n}\n}'
 }
 
-// Keyframe names retain their logical identifier or string value. The rule
-// serializer then inserts that name verbatim inside quotes.
+// Keyframe names retain their logical value and serialize with CSS escaping.
 fn test_keyframes_name_uses_logical_token_value() {
-	assert css_text_of('@keyframes a { from { opacity: 0 } }')? == '@keyframes "a" { 0% { opacity: 0; } }'
-	assert css_text_of('@keyframes \\31 a { from { opacity: 0 } }')? == '@keyframes "1a" { 0% { opacity: 0; } }'
+	assert css_text_of('@keyframes a { from { opacity: 0 } }')? == '@keyframes a { 0% { opacity: 0; } }'
+	assert css_text_of('@keyframes \\31 a { from { opacity: 0 } }')? == '@keyframes \\31 a { 0% { opacity: 0; } }'
 	quoted := parse_css_stylesheet_with_parser('@keyframes "123fade" { from { opacity: 0 } }', none)
 	quoted_rule := quoted.css_rules().item(0) or { panic('missing quoted keyframes rule') }
 	assert quoted_rule.keyframes_name() == '123fade'
-	assert quoted_rule.css_text() == '@keyframes "123fade" { 0% { opacity: 0; } }'
+	assert quoted_rule.css_text() == '@keyframes \\31 23fade { 0% { opacity: 0; } }'
+	assert css_text_of('@keyframes "none" {}')? == '@keyframes "none" { }'
+	assert css_text_of('@keyframes "" {}')? == '@keyframes "" { }'
+}
+
+fn test_keyframes_cssom_preserves_selector_lists_and_returns_the_last_match() {
+	sheet := parse_css_stylesheet_with_parser('@keyframes pulse { from, 50% { opacity: 0 } }', none)
+	mut keyframes := sheet.css_rules().item(0) or { panic('missing keyframes rule') }
+	first := keyframes.keyframes_item(0) or { panic('missing first keyframe') }
+	assert first.key_text() == '0%, 50%'
+	assert keyframes.keyframes_find_rule('50%, from') == none
+	keyframes.keyframes_append_rule('0%, 50% { opacity: 1 }')
+	keyframes.keyframes_append_rule('to, { opacity: 1 }')
+	assert keyframes.keyframes_length() == 2
+	assert voidptr(keyframes.keyframes_find_rule('from, 50%')?) == voidptr(keyframes.keyframes_item(1)?)
+	keyframes.keyframes_delete_rule('from, 50%')
+	assert keyframes.keyframes_length() == 1
+	assert voidptr(keyframes.keyframes_find_rule('from, 50%')?) == voidptr(first)
 }
 
 fn test_keyframes_reject_css_animations_level_one_properties() {
@@ -662,7 +691,7 @@ fn test_keyframes_reject_css_animations_level_one_properties() {
 			animation-fill-mode: both;
 			animation-timeline: auto;
 		}
-	}')? == '@keyframes "allowed" { 0% { margin-top: 10px; animation-timing-function: ease; animation-composition: add; } }'
+	}')? == '@keyframes allowed { 0% { margin-top: 10px; animation-timing-function: ease; animation-composition: add; } }'
 }
 
 // CSSImportRule::serialized() performs "serialize a URL" on the rule's location,

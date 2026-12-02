@@ -68,7 +68,7 @@ fn (mut tools DevTools) collect_matches(node &dom.Node, needle string, selected 
 	}
 	if !node.is_document() && !is_whitespace_text(node) && ((selected[node_id(node)] or { false })
 		|| search_text(node).to_lower().contains(needle)) {
-		mut target := node
+		mut target := unsafe { node }
 		if node.is_text() {
 			if parent := node.parent() {
 				if text := inline_text(visible_children(parent)) {

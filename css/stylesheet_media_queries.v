@@ -1,0 +1,43 @@
+module css
+
+import os
+import platform
+
+const disable_stylesheet_media_query_reuse = os.getenv('VOX_DISABLE_STYLESHEET_MEDIA_QUERY_REUSE') != ''
+const max_stylesheet_media_query_memo_entries = 128
+const max_stylesheet_media_query_memo_text = 1024
+
+fn (mut parser RuleSelectorParser) media_list_for_rule(prelude []ComponentValue) &MediaList {
+	// Transient whole-sheet conversion publishes all of its rules to one owner.
+	// CSSOM and other single-rule parsers keep the ordinary path.
+	if disable_stylesheet_media_query_reuse || !parser.component_input_transient {
+		mut list := MediaList.create_empty()
+		list.set_media_text(parser_component_values_to_string(prelude))
+		return list
+	}
+
+	scratch := platform.begin_thread_scratch('stylesheet media query text')
+	text := parser_component_values_to_string(prelude)
+	empty := text.trim_space() == ''
+	scratch.leave()
+	defer { scratch.finish() }
+
+	// Each rule still invalidates the sheet's media evaluation candidates.
+	invalidate_media_evaluation_candidates()
+	if empty { return MediaList.create_empty() }
+	if entries := parser.media_rule_query_memo[text] {
+		parser.reused_media_rule_queries++
+		return MediaList.create(entries.clone())
+	}
+
+	owned_text := text.clone()
+	entries := media_query_entries_from_queries(parse_css_media_query_list_value_logic(owned_text))
+	if parser.media_rule_query_memo.len < max_stylesheet_media_query_memo_entries
+		&& text.len <= max_stylesheet_media_query_memo_text {
+		// The parsed condition graph is read-only through MediaList. Entries
+		// carry each rule's match result and can be mutated through CSSOM.
+		parser.media_rule_query_memo[owned_text] = entries
+		return MediaList.create(entries.clone())
+	}
+	return MediaList.create(entries)
+}

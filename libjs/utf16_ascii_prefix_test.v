@@ -60,13 +60,14 @@ fn test_utf16_ascii_prefix_boundaries_nulls_and_unicode_tails() {
 }
 
 fn test_utf16_ascii_prefix_reads_current_units_and_returns_owned_bytes() {
-	mut text := utf16_string_from_code_units([u16(`A`), 0, `Z`])
+	text := utf16_string_from_code_units([u16(`A`), 0, `Z`])
 	first := text.str()
-	text.data[1] = 0xd800
+	mut units := text.as_slice()
+	units[1] = 0xd800
 	assert first.bytes() == [u8(`A`), 0, `Z`]
 	assert text.str().bytes() == [u8(`A`), 0xed, 0xa0, 0x80, `Z`]
-	text.data[1] = 0x80
+	units[1] = 0x80
 	assert text.str().bytes() == [u8(`A`), 0xc2, 0x80, `Z`]
-	text.data[1] = u16(`B`)
+	units[1] = u16(`B`)
 	assert text.str() == 'ABZ'
 }

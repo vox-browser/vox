@@ -54,7 +54,7 @@ fn test_native_binding_reads_preserve_exact_instruction_budgets() {
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('var x=42;function read(){return x}function invoke(){try{return read()}finally{}}invoke()', vm.realm(), 'native-binding-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		vm.use_native_code(mode != 0)!
 		mut samples := []string{}

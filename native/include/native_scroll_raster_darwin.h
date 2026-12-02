@@ -2,6 +2,7 @@
 #define VOX_NATIVE_SCROLL_RASTER_DARWIN_H
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
+#include <malloc/malloc.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,6 +27,7 @@ typedef struct {
     double scale, scroll;
     uint64_t owner, revision;
     int valid, active, reused, independent_content, damage_optimized;
+    BOOL purgeable_pixels, idle_pixels;
     CGContextRef context;
     int tiled, tiles_current, damage_rect_count, gpu_tiled;
     size_t damage_rects[VOX_SCROLL_RASTER_MAX_DAMAGE_RECTS + 1][4];
@@ -79,6 +81,17 @@ static void native_discard_scroll_raster(void) {
     native_scroll_raster = (VoxScrollRaster){0};
     native_scroll_repainted_count = -1;
     native_discard_video_backdrops();
+}
+
+static void native_make_scroll_raster_idle(void) {
+    VoxScrollRaster *cache = &native_scroll_raster;
+    // GPU tile publication can still have readers after the native draw.
+    if (cache->active || cache->tiled || !cache->purgeable_pixels || cache->idle_pixels)
+        return;
+    malloc_make_purgeable(cache->pixels);
+    cache->idle_pixels = YES;
+    if (getenv("VOX_IDLE_SCROLL_RASTER_DIAGNOSTICS"))
+        fprintf(stderr, "VOX_IDLE_SCROLL_RASTER bytes=%zu\n", cache->bytes);
 }
 
 static void native_scroll_raster_independent_content(void) {
@@ -456,14 +469,26 @@ static int native_begin_scroll_raster(uint64_t owner, uint64_t revision,
         && cache->damage_optimized == damage_optimized
         && fabs(delta - round(delta)) < 0.0000001;
     if (cache->bytes != bytes) {
-        uint8_t *replacement = (uint8_t *)realloc(cache->pixels, bytes);
+        // A new viewport size requires a complete replay.
+        free(cache->pixels);
+        cache->pixels = NULL;
+        const char *keep = getenv("VOX_KEEP_IDLE_SCROLL_RASTER_RESIDENT");
+        malloc_zone_t *zone = keep && *keep ? NULL : malloc_default_purgeable_zone();
+        uint8_t *replacement = zone ? malloc_zone_malloc(zone, bytes) : NULL;
+        BOOL purgeable = replacement && malloc_zone_from_ptr(replacement) == zone;
+        if (!replacement) replacement = malloc(bytes);
         if (!replacement) {
             native_discard_scroll_raster();
             return 0;
         }
         cache->pixels = replacement;
         cache->bytes = bytes;
+        cache->purgeable_pixels = purgeable;
+        cache->idle_pixels = NO;
         reuse = 0;
+    } else if (cache->idle_pixels) {
+        if (malloc_make_nonpurgeable(cache->pixels) != 0) reuse = 0;
+        cache->idle_pixels = NO;
     }
     cache->owner = owner;
     cache->revision = revision;

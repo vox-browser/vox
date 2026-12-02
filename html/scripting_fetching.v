@@ -48,6 +48,17 @@ pub type OnFetchScriptComplete = fn (?&Script)
 // performs the same consume-body steps before returning to the caller.
 pub type PerformTheFetchHook = fn (&fetch.Request, TopLevelModule) !&fetch.Response
 
+pub struct FetchedModuleResponse {
+pub:
+	response &fetch.Response
+	body     []u8
+}
+
+struct ModuleScriptFetchInput {
+	hook ?PerformTheFetchHook
+	fetched ?FetchedModuleResponse
+}
+
 struct ModuleScriptFetchResult {
 	module_script ?&ModuleScript
 }
@@ -430,12 +441,12 @@ pub fn resolve_a_module_integrity_metadata(url dom.URL, settings_object &Environ
 	return ''
 }
 
-fn script_response_body(response &fetch.Response) ?[]u8 {
+fn script_response_body(response &fetch.Response) ?&fetch.Body {
 	unsafe_response := response.unsafe_response()
 	if !fetch.is_ok_status(unsafe_response.status) {
 		return none
 	}
-	return unsafe_response.fetch_response_body_bytes()
+	return unsafe_response.fetch_response_body()
 }
 
 fn response_for_script_request(request &fetch.Request, is_top_level TopLevelModule, settings_object &EnvironmentSettingsObject, perform_fetch ?PerformTheFetchHook) !&fetch.Response {
@@ -459,15 +470,10 @@ fn response_for_script_request(request &fetch.Request, is_top_level TopLevelModu
 	return error('NetworkError: no script fetch host is installed')
 }
 
-fn decode_script_body(bytes []u8, encoding_label string) !string {
-	decoder := encoding.TextDecoder.construct(encoding_label, encoding.TextDecoderOptions{})!
-	return decoder.decode(bytes, encoding.TextDecodeOptions{})!
-}
-
 // The source text a module script fetch decodes from its body (always UTF-8),
 // so an embedder can prepare the same text before the fetch completes.
 pub fn decode_module_script_source(bytes []u8) !string {
-	return decode_script_body(bytes, 'utf-8')
+	return encoding.decode_source_utf8_whole_to_utf8(bytes, true, false)
 }
 
 fn script_pointer(script &ClassicScript) &Script {
@@ -505,7 +511,7 @@ pub fn fetch_classic_script(element &HTMLScriptElementModel, url dom.URL, settin
 	}
 	mime_type := fetch.extract_mime_type(unsafe_response.header_list)
 	encoding_label := fetch.legacy_extract_an_encoding(mime_type, character_encoding)
-	source_text := decode_script_body(body, encoding_label) or {
+	source_text := body.decode_source_text(encoding_label) or {
 		on_complete(none)
 		return
 	}
@@ -583,7 +589,7 @@ pub fn fetch_classic_worker_script(url dom.URL, fetch_client fetch.RequestClient
 			}
 		}
 	}
-	source_text := decode_script_body(body, 'utf-8')!
+	source_text := body.decode_source_text('utf-8')!
 	response_url := unsafe_response.url() or { url }
 	script := ClassicScript.create(response_url.serialize(), source_text, settings_object.realm(), response_url, 1, .no)
 	on_complete(script_pointer(script))
@@ -607,7 +613,7 @@ pub fn fetch_a_classic_worker_imported_script(url dom.URL, settings_object &Envi
 	if !mime_type.is_javascript() {
 		return error('NetworkError: worker script has a non-JavaScript MIME type')
 	}
-	source_text := decode_script_body(body, 'utf-8')!
+	source_text := body.decode_source_text('utf-8')!
 	response_url := unsafe_response.url() or { url }
 	return ClassicScript.create(response_url.serialize(), source_text, settings_object.realm(), response_url, 1, if response.is_cors_cross_origin() {
 		.yes
@@ -627,6 +633,19 @@ pub fn fetch_destination_from_module_type(default_destination fetch.Destination,
 }
 
 fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, perform_fetch ?PerformTheFetchHook, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
+	return fetch_single_module_script_with_input(url, fetch_client, destination, options,
+		module_map_realm, referrer, module_request, is_top_level, ModuleScriptFetchInput{hook: perform_fetch}, callbacks)
+}
+
+fn decode_module_fetch_source(input ModuleScriptFetchInput, response &fetch.Response) !string {
+	if fetched := input.fetched {
+		return decode_module_script_source(fetched.body)
+	}
+	body := response.fetch_response_body() or { return error('Missing module response body') }
+	return body.decode_source_text('utf-8')
+}
+
+fn fetch_single_module_script_with_input(url dom.URL, fetch_client &EnvironmentSettingsObject, destination fetch.Destination, options ScriptFetchOptions, module_map_realm &ScriptingRealm, referrer fetch.Referrer, module_request ?ModuleRequest, is_top_level TopLevelModule, input ModuleScriptFetchInput, callbacks []OnFetchScriptComplete) !ModuleScriptFetchResult {
 	module_type := if request := module_request {
 		module_type_from_module_request(request)
 	} else {
@@ -667,20 +686,20 @@ fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSetti
 	}
 	request.initiator_type = .script
 	set_up_module_script_request(mut request, options)
-	response := response_for_script_request(request, is_top_level, fetch_client, perform_fetch) or {
-		module_map.complete_fetch(url, module_type, none)!
-		return ModuleScriptFetchResult{}
+	response := if fetched := input.fetched {
+		fetched.response
+	} else {
+		response_for_script_request(request, is_top_level, fetch_client, input.hook) or {
+			module_map.complete_fetch(url, module_type, none)!
+			return ModuleScriptFetchResult{}
+		}
 	}
 	internal_response := response.unsafe_response()
 	if !fetch.is_ok_status(response.status) {
 		module_map.complete_fetch(url, module_type, none)!
 		return ModuleScriptFetchResult{}
 	}
-	body := internal_response.fetch_response_body_bytes() or {
-		module_map.complete_fetch(url, module_type, none)!
-		return ModuleScriptFetchResult{}
-	}
-	source_text := decode_script_body(body, 'utf-8') or {
+	source_text := decode_module_fetch_source(input, internal_response) or {
 		module_map.complete_fetch(url, module_type, none)!
 		return ModuleScriptFetchResult{}
 	}
@@ -759,6 +778,17 @@ pub fn fetch_single_module_script(realm &ScriptingRealm, url dom.URL, fetch_clie
 	_ = realm
 	_ := fetch_single_module_script_result(url, fetch_client, destination, options,
 		module_map_realm, referrer, module_request, is_top_level, perform_fetch,
+		[on_complete]) or {
+		on_complete(none)
+		return
+	}
+}
+
+// The browser has already consumed the stream. Decode the original bytes
+// alongside the response's URL, headers and cache metadata.
+pub fn complete_fetched_javascript_module(url dom.URL, settings &EnvironmentSettingsObject, options ScriptFetchOptions, referrer fetch.Referrer, is_top_level TopLevelModule, fetched FetchedModuleResponse, on_complete OnFetchScriptComplete) {
+	_ := fetch_single_module_script_with_input(url, settings, .script, options,
+		settings.realm(), referrer, none, is_top_level, ModuleScriptFetchInput{fetched: fetched},
 		[on_complete]) or {
 		on_complete(none)
 		return
@@ -968,14 +998,15 @@ fn quoted_module_specifier(source string, start int) ?QuotedModuleSpecifier {
 }
 
 fn module_type_attribute(source string, start int) []ModuleRequestAttribute {
-	remainder := source[start..]
-	type_index := remainder.index('type') or { return [] }
-	colon_index := remainder.index_after(':', type_index + 4) or { return [] }
+	// A minified module can put the entire program on its import line.
+	// Search within that line and copy only the attribute value we keep.
+	type_index := source.index_after('type', start) or { return [] }
+	colon_index := source.index_after(':', type_index + 4) or { return [] }
 	mut value_start := colon_index + 1
-	for value_start < remainder.len && remainder[value_start].is_space() {
+	for value_start < source.len && source[value_start].is_space() {
 		value_start++
 	}
-	value := quoted_module_specifier(remainder, value_start) or { return [] }
+	value := quoted_module_specifier(source, value_start) or { return [] }
 	return [ModuleRequestAttribute{ key: 'type', value: value.value }]
 }
 
@@ -983,8 +1014,18 @@ fn module_type_attribute(source string, start int) []ModuleRequestAttribute {
 // graph fetching. Full syntax validation stays at the parser host boundary.
 pub fn parse_module_requests(source string) []ModuleRequest {
 	mut requests := []ModuleRequest{}
-	for raw_line in source.split_into_lines() {
-		line := raw_line.trim_space()
+	mut next := 0
+	for next < source.len {
+		mut start := next
+		for next < source.len && source[next] !in [`\r`, `\n`] {
+			next++
+		}
+		mut end := next
+		next++
+		for start < end && source[start] in [` `, `\t`, `\v`, `\f`] { start++ }
+		for end > start && source[end - 1] in [` `, `\t`, `\v`, `\f`] { end-- }
+		// Only the matched specifiers escape this scan, as owned substrings.
+		line := source.substr_unsafe(start, end)
 		if !(line.starts_with('import') || line.starts_with('export')) || line.starts_with('import(') {
 			continue
 		}
