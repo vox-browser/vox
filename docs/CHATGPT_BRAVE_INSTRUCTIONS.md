@@ -1,5 +1,142 @@
 # ChatGPT instruction comparison
 
+## LibJS native compilation on December 2, 2026
+
+The archived ChatGPT homepage still exceeds Brave's launch-through-PNG
+instruction cost. These comparisons used the explicit LibJS runtime and its
+default persistent native cache, starting each browser process with empty
+private caches and profiles. The benchmark kept the archive, author-script
+policy, bootstrap marker, viewport, scale, settle period and PNG reference
+from the preceding comparison. The counter covers the exclusive browser
+coalition from creation through PNG encoding in Vox and through receipt of
+the CDP screenshot response in Brave.
+
+The initial browser compiled 512 bodies over a 60-second observation and
+executed zero native entries. A fresh process with the compiler disabled
+executed 16,940 native entries, 1,416,120 direct native steps and 446,934 VM
+helper steps. Compiling frequently executed bodies first brought the initial
+batch of 16 bodies to 1,491.97 ms. That visit executed 22 native entries
+and a fresh process with the compiler disabled executed 3,924 entries and
+749,355 direct native steps. Later batches still include bodies discovered
+without running author code.
+
+A Clang pass profile of a 2,073,799-byte batch from the archive attributed
+24,906,461,580 instructions to loop-invariant code motion. Generated code
+now keeps sequential steps and direct branches in the native function and
+returns to the VM for a nonsequential helper result. An uninstrumented
+alternating compiler-only diagnostic fed the same batch to Clang with
+`-O2 -std=c11 -fno-strict-aliasing`. The original dispatch graph took
+123,803,365,116 and 124,116,693,844 instructions. The prototype of the new
+graph took 77,181,650,767 and 77,367,674,797 instructions, about 38% fewer.
+All four compiler invocations and the guard exited zero. This measures batch
+compilation in isolation. The captured input hash was
+`e81ae60b5fc25b62c4a4ee2a735f36d812b52284fb581db952d3c4298eb1a6f7`.
+
+The combined build's 105-second training visit compiled 912 more bodies.
+On a fresh visit with `/usr/bin/false` as the compiler, 851 cached bodies
+supplied 103,089 native entries, 4,078,386 direct steps and 1,541,640 VM
+helper steps. The instrumented child recorded 41,272,929,617 main-thread
+instructions, including 19,959,975,477 exclusive instructions across 1,040
+`html_other_task` calls. A separate stack sample of the baseline showed
+LibJS executing promise jobs through both native entries and the interpreter.
+These diagnostics use per-process or per-thread counters because their
+direct launches inherit the caller's coalition. Both training and revisit
+browsers exited zero. The shared guard for the two visits exited 125 with a
+compiler descendant still running.
+
+Compiled reads of object properties now share the interpreter's validated
+position hints. On the baseline native revisit, 291,829 planned property
+reads had an object receiver and a string key. The focused regression checks
+that repeated native reads hit the hint and that a changed receiver or key
+still yields the correct result.
+
+| Build | Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: | ---: |
+| Baseline | 1 | 92,305,801,412 | 16,468,593,112–16,473,909,625 |
+| Baseline | 2 | 94,168,661,356 | 16,045,426,042–16,055,133,311 |
+| First-batch priority | 1 | 86,288,319,243 | 16,342,672,427–16,357,806,315 |
+| First-batch priority | 2 | 83,900,046,476 | 16,063,489,284–16,073,614,927 |
+| First-batch priority with audited teardown | 1 | 74,931,857,632 | 16,195,162,503–16,206,008,221 |
+| First-batch priority with audited teardown | 2 | 77,763,325,232 | 16,686,836,134–16,686,926,720 |
+| Native control-flow change | 1 | 82,120,786,114 | 16,152,558,053–16,167,114,057 |
+| Native control-flow change | 2 | 81,097,223,664 | 16,090,298,845–16,103,924,583 |
+| Native control-flow change | 3 | 76,586,854,966 (ownership rejected) | 16,196,847,422–16,200,698,483 |
+| Compiled property hints | 1 | 85,394,035,732 | 17,720,006,963–17,732,051,204 |
+| Compiled property hints | 2 | 82,992,283,936 | 17,556,014,842–17,562,762,135 |
+| Compiled property hints | 3 | 93,102,293,582 (ownership rejected) | 16,526,190,763–16,529,350,263 |
+
+The first two guards exited 125 because compiler descendants were still
+running after browser teardown. The benchmark now waits for audited
+descendants after the existing PNG endpoint. The repeated priority run and
+both subsequent runs exited 1 with guard reason `completed`. Both browsers
+exited zero on every attempt. Every complete pair passed the unchanged
+content and pixel checks. The control-flow run stopped at pair 3 because
+the live ownership scan could not match the PNG marker's 59 started and
+54 exited tasks. The property-hint run stopped for the same reason with
+74 started and 69 exited tasks. Both rejected captures matched the reference
+in a separate exact pixel check. The property-hint run's two valid pairs
+had medians of 84,193,159,834 Vox instructions and 17,638,010,903 for the
+Brave lower bound. The higher Vox count divided by the lower Brave bound
+was 4.8641. These runs fall short
+of the seven-pair requirement. The two priority runs on the same binary
+varied substantially under changing host load and compiler activity.
+
+Production builds used parallel C on an 18-logical-CPU arm64 Mac. The pinned
+Vox executable hashes in table order were
+`46fcb780bddbfd0da7ae4f4a4862d3a19bf1207c88846512f47db2bbdf66781d`,
+`300df370a574db024c1ef13b3b5f8f6951f7674980f7e33aab548aa2fc766fb2`
+for both priority runs,
+`702b2eeffcf070cbfff937d935c7c3a0c204b476437dbd12a10fceaabc2ed947`, and
+`d91da747db8384ba21d31251a9beae4dc8987bb3fe094f48623d899f529ede3a`.
+The Brave 158.1.100.59, manifest and PNG hashes match the section below.
+The Brave framework hash was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The retained reference audit was
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9a27da1b8289a2170d1dbc2`.
+The runs started between 15:08 and 15:32 MSK. Vox one-minute load at launch
+ranged from 11.79 to 86.23. The final cohort's guard adopted 39 PIDs and
+observed 1,021,181,952 bytes peak sampled RSS. The driver was
+`tools/chatgpt_browser_instructions.py --vox-js-engine
+libjs --unfocused`, launched through the production bundle lease and memory
+guard with a per-job PID registry.
+
+An optimization-level diagnostic used Apple Clang 21.0.0
+(`clang-2100.4.1.1`) and a 2,561,522-byte batch emitted after the control-flow
+change. Two uninstrumented `clang -cc1` trials at `-O2` retired
+89,304,603,748 and 89,661,489,629 instructions. The alternating `-O0` trials
+retired 15,593,108,384 and 15,599,855,150 instructions and produced
+2,453,744-byte objects versus 1,402,248 bytes at `-O2`. The input hash was
+`1810731c60de36be1d3d9da9ce9f76d18f01cb973afda6359017c1f92f669981`.
+All four compiler invocations and the guard exited zero.
+
+An instrumented production replay used `tools/libjs_browser_diagnostic.py
+--native-diagnostics --document-capture --render-device-scale 2
+--observe-ms 5000` and the same readiness selector. The `-O2` and `-O0`
+variants compiled 16 and 272 bodies respectively. Their fresh-process
+revisits with the compiler disabled took 32,679,006,559 and 33,448,648,327
+main-process instructions and ran 372,961 and 1,303,982 direct native steps.
+The `-O2` revisit exercised 33,325 specialized object property reads. All
+four browsers and the guard exited zero, as did the explicit LibJS headless
+smoke. The variants differed in cache coverage, so these are diagnostic
+counts. The production compiler still uses `-O2`.
+
+The live landing page rendered in a private LibJS profile seeded with the
+existing site's connection settings. After 25 seconds it showed the composer
+and sidebar, with 34 compiled entries and 335 direct native steps. The console
+reported `lightweight_web_app_entry_transport_failed initial transport_error`.
+The browser exited zero and the guard exited 125 for a surviving compiler
+descendant. A separate direct connection showed the site's “Unable to load
+site” page, with browser and guard exits zero. Live prompt submission remains
+unverified.
+
+Focused V tests used `edda834`, `-enable-globals -memory-limit 10G`, default
+GC and `-gc none`. Preallocation checks used `-prealloc -gc none` and
+covered first-batch installation, exception handling, async and generator
+resumes, cached dynamic dispatch, and native property reads. The guard
+exited zero for these checks and for the 70 benchmark-tool unit tests.
+The upstream AST comparison reported 99 of 100 fixtures passing and exited
+1 for the previously recorded `classes.js` difference.
+
 ## Explicit LibJS on December 2, 2026
 
 The 5% advantage over Brave remains unmet. The benchmark now selects LibJS
