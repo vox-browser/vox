@@ -18,7 +18,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	source, fast_count := native_source(selected)!
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
-	optimization := if fast_compile { 'O1:no-inline-functions' } else { 'O2' }
+	optimization := if fast_compile { 'O0' } else { 'O2' }
 	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization}:no-strict-aliasing:' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
@@ -61,7 +61,7 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	output := os.join_path(build.job, 'code' + dl.dl_ext)
 	mut args := [build.compiler]
 	if build.fast_compile {
-		args << ['-O1', '-fno-inline-functions']
+		args << '-O0'
 	} else {
 		args << '-O2'
 	}

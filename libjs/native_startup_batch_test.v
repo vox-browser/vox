@@ -10,8 +10,8 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	vm.enable_native_code_cache(directory, '/usr/bin/clang')!
-	mut script := Script.parse('function hot(n){return n+1} function cold(){return 1} var total=cold(); for(var i=0;i<40;i++) total+=hot(i); total',
-		vm.realm(), 'startup-batch.js', unsafe { nil })!
+	source := 'function hot(n){return n+1} function cold(){try{throw {value:1}}catch(error){return error.value}} var total=cold(); for(var i=0;i<40;i++) total+=hot(i); total'
+	mut script := Script.parse(source, vm.realm(), 'startup-batch.js', unsafe { nil })!
 	assert vm.run(mut script)!.as_double() == 821
 	mut tier := vm.native_tier?
 	mut cache := tier.persistent?
@@ -49,4 +49,16 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	assert vm.run(mut script)!.as_double() == 821
 	assert vm.diagnose_native_code(false)!.entries == 42
 	vm.close_native_code()!
+
+	mut revisit := VM.create()
+	create_simple_execution_context(mut revisit)
+	revisit.enable_native_code_cache(directory, '/usr/bin/false')!
+	revisit.diagnose_native_code(true)!
+	mut cached := Script.parse(source, revisit.realm(), 'startup-batch.js', unsafe { nil })!
+	assert revisit.run(mut cached)!.as_double() == 821
+	assert revisit.native_code_cache_stats().cache_hits == 3
+	cached_activity := revisit.diagnose_native_code(false)!
+	assert cached_activity.entries == 42
+	assert cached_activity.fast_steps > 0 && cached_activity.slow_steps > 0
+	revisit.close_native_code()!
 }

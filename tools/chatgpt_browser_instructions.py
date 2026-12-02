@@ -137,7 +137,7 @@ def libjs_compiler_helpers(profile, clang):
     clang = str(clang)
     cache = re.escape(str(profile.resolve() / 'libjs-native-code'))
     driver = re.compile(re.escape(clang) +
-                        r' (?:-O2|-O1 -fno-inline-functions) -std=c11 -fno-strict-aliasing -dynamiclib '
+                        r' (?:-O2|-O1 -fno-inline-functions|-O0) -std=c11 -fno-strict-aliasing -dynamiclib '
                         + rf'({cache}/[0-9a-f]{{64}}/\.compile-[0-9a-f]{{32}})/code\.c -o \1/code\.dylib')
 
     def verify(members, root_pid):
