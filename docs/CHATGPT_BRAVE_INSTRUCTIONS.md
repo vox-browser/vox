@@ -1,6 +1,141 @@
 # ChatGPT instruction comparison
 
-The current target is **20B instructions** for the frozen ChatGPT launch-through-PNG workload. The latest absolute-descendant measurement diagnostic observes a **24.237B** candidate median versus **24.223B** for its full-layout control. Ranges overlap; no page savings are credited. All 20 captures pass content and exact pixels, and 416 final focused test executions pass. The [latest verification](performance/chatgpt-absolute-measurements-verification-20261106.json) retains every observation. Four pairs remain below seven-pair acceptance; historical cohorts below retain their pinned builds.
+## Explicit LibJS on December 2, 2026
+
+The 5% advantage over Brave remains unmet. The benchmark now selects LibJS
+explicitly and requires the runtime audit to show LibJS execution with the
+JavaScriptCore context uninitialized. Both browsers wait for the author
+bootstrap marker before the five-second settle. The original response bytes,
+1024×768 viewport at 2× scale, unfocused capture, and PNG reference from
+`chatgpt-home-20261104-v2` were used throughout. Each launch used a fresh
+private profile and HTTP cache. OS filesystem and shader caches were retained.
+
+LibJS skips lookup-key encoding when its native index is empty and remembers
+resolved cache misses until a native entry replaces them. Declarative binding
+scans compare owned UTF-16 spans. The bytecode cache helper skips launches
+while another worker holds its cache lock. Each process handles up to 16 jobs
+and refreshes its process image when the batch ends or its memory sample reaches
+128 MiB. Queued jobs can still wake a helper on a later visit.
+
+| Default-cache attempt | Vox main-process instructions | Raw Vox coalition instructions | Vox tasks started / exited | Brave coalition interval |
+| --- | ---: | ---: | ---: | ---: |
+| Initial build | 42,207,477,388 | 119,132,790,656 | 225 / 220 | 16,282,838,854–16,294,814,247 |
+| Cache lookup and helper lock changes | 41,601,920,004 | 103,720,720,588 | 186 / 181 | 16,547,964,519–16,557,101,672 |
+| Batched helper | 43,188,821,565 | 88,502,170,733 | 61 / 57 | 16,126,969,041–16,135,001,501 |
+| Batched helper with compiler ownership checks | 41,674,077,941 | 77,802,761,120 | 63 / 59 | 15,817,669,005–15,826,063,174 |
+
+Every row stopped after one attempted pair. The capture audit verified LibJS
+execution on each Vox launch. Both browsers exited zero and their captures
+matched the unchanged PNG reference. The Vox coalition gate rejected every
+row because no stable ownership scan matched the task counts at the PNG
+endpoint. The last attempt verified the running Clang driver and frontend by
+executable, process ancestry and private input paths. Helper task counts still
+changed across the final membership scan. The default-cache attempts grant zero
+optimization credit. The first guard exited 1 after the rejected comparison.
+The remaining guards exited 125 for compiler descendants present at teardown.
+
+The Vox executable hashes were
+`cce190bde3b0c420c6128b759ac7e8234c98f39910cdfc1256f0ecb35beb58bd`,
+`d9230168d6f51694c6a6800a36b805307a281f59df35e2df28b59c69fb653de7`, and
+`ac4fbdf39e055d412c38cdcbd93cc39fecebcfbd5412322d98166e73eaf83f67` for
+both batched rows. All were managed parallel C production builds. Brave was
+158.1.100.59. The host had 18 logical CPUs, with one-minute load at Vox launch
+between 12.28 and 17.31 across these four attempts. Both counters start at
+process or exclusive coalition creation. Vox stops at native PNG encoding.
+Brave stops when the CDP screenshot response arrives.
+
+The first interpreter-only diagnostic used the initial build and explicitly
+set `VOX_LIBJS_NATIVE_CACHE=0`. Both browser processes and the guard exited
+zero. Vox retired 37,408,677,302 and 37,777,486,594 instructions. Brave's
+intervals were 16,016,035,281–16,057,670,787 and
+15,952,443,841–15,968,729,960. This run isolated the foreground cost from
+the optional native and bytecode caches.
+
+The next interpreter-only diagnostic used the batched production executable.
+Six alternating pairs passed content, pixel, ownership and browser exit
+checks. The system volume ran out of space while publishing the seventh
+Brave PID registry. That browser reached PNG capture, then the driver failed
+before it could validate conformance and the kernel exit. The guard exited
+120. This is a partial cohort.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 38,919,405,917 | 15,789,079,936–15,797,460,623 |
+| 2 | 39,009,176,517 | 15,849,096,945–15,862,020,022 |
+| 3 | 37,981,397,376 | 15,600,858,417–15,622,735,265 |
+| 4 | 38,203,498,156 | 16,082,639,901–16,094,743,528 |
+| 5 | 39,106,355,862 | 15,849,114,233–15,860,496,834 |
+| 6 | 38,178,139,511 | 15,970,234,060–15,987,648,126 |
+| 7 | 37,784,859,594 | PID registry write failed |
+
+The follow-up put the job output, PID registry and guard report on a private
+RAM volume. All seven alternating interpreter-only pairs completed. All
+fourteen browsers exited zero and passed the content and unchanged pixel
+checks. The guard recorded 51 adopted PIDs and 842,448,896 bytes peak sampled
+process-tree RSS. It exited 1 because the instruction target failed. Host
+one-minute load at Vox launch ranged from 13.93 to 23.34. The Vox median
+was **37,944,608,664** instructions and the Brave median lower bound was
+**15,838,308,234**. The highest Vox count divided by the lowest Brave lower
+bound was **2.4214**. This was a CPU-cost diagnostic with native caching
+disabled. It grants no optimization credit for the default-cache workload.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 37,664,875,394 | 15,865,324,476–15,908,161,751 |
+| 2 | 37,982,257,981 | 15,761,314,368–15,768,033,419 |
+| 3 | 37,767,896,420 | 15,834,661,454–15,835,191,574 |
+| 4 | 38,101,512,691 | 15,736,208,451–15,737,395,023 |
+| 5 | 38,103,681,528 | 15,838,308,234–15,851,822,791 |
+| 6 | 37,683,182,430 | 15,887,755,874–15,896,303,423 |
+| 7 | 37,944,608,664 | 15,898,516,114–15,901,960,036 |
+
+The benchmark used `tools/chatgpt_browser_instructions.py --vox-js-engine
+libjs --unfocused` with the archived manifest, unchanged document PNG and
+retained Brave audit. Both interpreter cohorts set `VOX_LIBJS_NATIVE_CACHE=0`
+in the private Vox launch environment. The pinned Brave executable hash was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`. The
+archive manifest hash was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and the
+PNG reference hash was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+A separate instrumented replay with native caching disabled recorded
+41,551,313,302 main-thread instructions. `html_other_task` accounted for
+19,844,957,074 exclusive instructions over 1,041 calls. That bucket covers
+several event-loop task sources. The explicit JavaScript entry scopes measured
+717,585,078 exclusive instructions over 100 calls. These scopes leave task
+callbacks and other unclassified work outside the JavaScript total. The
+diagnostic used a direct launch and inherited its caller's coalition, so only
+the main-thread scopes are used here. The browser and guard exited zero.
+
+The batched executable passed the LibJS headless smoke and a helper process
+check that held the cache lock, verified that 20 jobs stayed queued, then
+released the lock and verified that the whole queue drained. A separate
+preallocation check compiled cold code, executed native code in the same VM,
+and reopened the cache in a fresh process with `/usr/bin/false` as compiler.
+The reopening had four native entries and four cache hits. The callback
+result and the caught exception matched in both processes.
+
+V `edda834` ran `native_code_cache_test.v`, `native_entry_cache_test.v`,
+`native_lookup_index_test.v`, `binding_lookup_test.v` and `code_cache_test.v`
+with `-cc clang -enable-globals -memory-limit 10G` in default GC and `-gc none`.
+The native cache and bytecode completion suites also passed with
+`-prealloc -gc none`. All 69 benchmark unit tests passed. The upstream AST
+comparison matched 99 of 100 fixtures. `classes.js` still differs in the
+class constructor's `uses-this-from-environment` metadata. No whole-page
+optimization credit was established, so the broad performance verification
+threshold did not advance.
+
+The live homepage loaded with the configured SOCKS route in a fresh guest
+profile, with 3,008 LibJS execution generations and the JavaScriptCore context
+uninitialized. The browser exited zero and logged a lightweight web app
+transport error. The guard exited 125 for remaining compiler descendants. A
+direct run without the route timed out waiting for the composer. No live
+conversation or live performance comparison was part of this checkpoint.
+
+## Earlier JavaScriptCore measurements
+
+The target was **20B instructions** for the frozen ChatGPT launch-through-PNG workload. The absolute-descendant measurement diagnostic observed a **24.237B** candidate median and **24.223B** for its full-layout control. Ranges overlapped and no page savings were credited. All 20 captures passed content and exact pixels, and 416 final focused test executions passed. The four-pair cohorts fell below seven-pair acceptance. The [verification receipt](performance/chatgpt-absolute-measurements-verification-20261106.json) retains every observation.
 
 The requested 5% advantage over Brave remains **unmet**. The latest complete
 seven-pair cohort uses executable
