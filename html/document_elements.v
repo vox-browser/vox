@@ -402,7 +402,7 @@ pub fn html_body_element_attribute_changed(body &dom.HTMLBodyElement, name strin
 	}
 	mut document := unsafe { &dom.Document(element.document()) }
 	if name in ['link', 'alink', 'vlink'] {
-		parsed := legacy_dom_color(value or { '' }) or { return }
+		parsed := legacy_dom_color(value or { '' })
 		match name {
 			'link' { document.set_normal_link_color(parsed) }
 			'alink' { document.set_active_link_color(parsed) }

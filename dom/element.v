@@ -1553,6 +1553,10 @@ const retain_custom_element_name_runes = os.getenv('VOX_RETAIN_CUSTOM_ELEMENT_NA
 const custom_element_name_diagnostics = os.getenv('VOX_CUSTOM_ELEMENT_NAME_DIAGNOSTICS') != ''
 
 pub fn is_valid_custom_element_name(name string) bool {
+	// Reject ordinary built-in names before the full local-name validation.
+	if !name.contains('-') {
+		return false
+	}
 	// A string name is a valid custom element name if all of the following are true:
 	// - name is a valid element local name;
 	if !is_valid_element_local_name(name) {
@@ -1566,7 +1570,7 @@ pub fn is_valid_custom_element_name(name string) bool {
 
 	// Ordinary HTML names are ASCII. Check their bytes directly while
 	// keeping the existing decoder for names that contain non-ASCII bytes.
-	mut contains_hyphen := false
+	// The hyphen requirement was checked before validating the local name.
 	if !retain_custom_element_name_runes && name.is_ascii() {
 		if custom_element_name_diagnostics {
 			eprintln('VOX_CUSTOM_ELEMENT_NAME_ASCII bytes=${name.len}')
@@ -1575,19 +1579,13 @@ pub fn is_valid_custom_element_name(name string) bool {
 			if is_ascii_upper_alpha_code_point(u32(byte)) {
 				return false
 			}
-			contains_hyphen = contains_hyphen || byte == `-`
 		}
 	} else {
-		runes := name.runes()
-		for ch in runes {
+		for ch in name.runes() {
 			if is_ascii_upper_alpha_code_point(u32(ch)) {
 				return false
 			}
-			contains_hyphen = contains_hyphen || ch == `-`
 		}
-	}
-	if !contains_hyphen {
-		return false
 	}
 
 	// - name is not one of the following:
@@ -6113,7 +6111,8 @@ pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, v
 	// event handlers, matching the Trusted Types event-handler sink boundary.
 	defer {
 		namespace := e.namespace_uri() or { '' }
-		if namespace_ == none && (((e.is_html_element() || namespace in [namespace_svg_uri,
+		if local_name.starts_with('on') && namespace_ == none
+			&& (((e.is_html_element() || namespace in [namespace_svg_uri,
 			'http://www.w3.org/1998/Math/MathML']) && is_global_event_handler_content_attribute(local_name))
 			|| (e.is_html_element() && e.local_name() in ['body', 'frameset']
 				&& is_window_event_handler_content_attribute(local_name))) {

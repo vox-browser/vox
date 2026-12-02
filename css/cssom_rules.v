@@ -824,6 +824,9 @@ pub fn (mut rule CSSRule) set_parent_style_sheet(parent_style_sheet ?&CSSStyleSh
 	if mut font_face_rule := rule.kind_data().font_face_rule {
 		font_face_rule.set_parent_style_sheet(parent_style_sheet)
 	}
+	if mut font_feature_values_rule := rule.kind_data().font_feature_values_rule {
+		font_feature_values_rule.parent_style_sheet = parent_style_sheet
+	}
 	if mut counter_style_rule := rule.kind_data().counter_style_rule {
 		counter_style_rule.set_parent_style_sheet(parent_style_sheet)
 	}

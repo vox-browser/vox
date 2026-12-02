@@ -797,7 +797,8 @@ pub fn html_element_did_lose_focus(element &dom.HTMLElement) {
 pub fn html_element_removed_from(element &dom.HTMLElement, old_parent ?&dom.Node, old_root &dom.Node) {
 	mut dom_element := dom_element_from_html_element(element)
 	dom_element.removed_from(old_parent, old_root)
-	if html_element_popover(element) != none {
+	// Hiding an already hidden popover does nothing; avoid parsing its attribute.
+	if element.popover_visibility_state() == .showing {
 		html_element_hide_popover(element, .no, .no, .no, .yes, none) or {}
 	}
 
@@ -1218,7 +1219,13 @@ pub fn html_element_computed_heading_offset(element &dom.HTMLElement) u32 {
 				}
 			}
 		}
-		inclusive_ancestor = ancestor.flat_tree_parent()
+		if parent := ancestor.parent() {
+			if shadow_root := parent.as_shadow_root() {
+				inclusive_ancestor = if host := shadow_root.host() { host.as_node() } else { none }
+				continue
+			}
+		}
+		inclusive_ancestor = if parent_element := ancestor.parent_element() { parent_element.as_node() } else { none }
 	}
 	return offset
 }

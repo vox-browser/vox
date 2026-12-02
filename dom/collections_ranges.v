@@ -2326,8 +2326,23 @@ pub fn (mut r Range) visit_edges(mut visitor CellVisitor) {
 }
 
 pub fn (mut r Range) set_associated_selection(selection ?&Selection) {
+	had_selection := r.associated_selection_ != unsafe { nil }
 	r.associated_selection_ = selection or { unsafe { nil } }
-	r.update_associated_selection()
+	if r.associated_selection_ != unsafe { nil } {
+		r.update_associated_selection()
+	} else if had_selection && r.start_container_ != unsafe { nil } {
+		// The selection no longer paints through this range; remove its old
+		// highlight without letting unrelated range mutations reset selection.
+		mut document := unsafe { &Document(r.start_container_.document()) }
+		if document == unsafe { nil } {
+			return
+		}
+		if paintable := document.unsafe_paintable() {
+			paintable.reset_selection_states()
+			paintable.set_needs_repaint_with_invalidation(.paint_commands)
+		}
+		document.set_scheduled_selectionchange_event(true)
+	}
 }
 
 pub fn (mut r Range) update_associated_selection() {

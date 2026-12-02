@@ -1516,6 +1516,7 @@ pub:
 	assign_accumulated_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	refresh_compositor_visual_contexts_callback ViewportPaintableVoidCallback = unsafe { nil }
 	selection_callback                          ViewportPaintableSelectionCallback = unsafe { nil }
+	reset_selection_states_callback             ViewportPaintableVoidCallback = unsafe { nil }
 	recompute_selection_states_callback         ViewportPaintableRangeCallback = unsafe { nil }
 	text_range_rects_callback                   ViewportPaintableTextRangeRectsCallback = unsafe { nil }
 	transform_client_rects_callback             ViewportPaintableTransformClientRectsCallback = unsafe { nil }
@@ -4334,6 +4335,12 @@ pub fn (vp &ViewportPaintable) paintable_boxes_with_auto_content_visibility() []
 	return vp.paintable_boxes_with_auto_content_visibility_.clone()
 }
 
+pub fn (vp &ViewportPaintable) reset_selection_states() {
+	if vp.target != unsafe { nil } && vp.reset_selection_states_callback != unsafe { nil } {
+		vp.reset_selection_states_callback(vp.target)
+	}
+}
+
 pub fn (vp &ViewportPaintable) recompute_selection_states(range &Range) {
 	if vp.target != unsafe { nil } && vp.recompute_selection_states_callback != unsafe { nil } {
 		vp.recompute_selection_states_callback(vp.target, range)
@@ -7127,24 +7134,48 @@ pub fn (d &Document) normal_link_color() ?Color {
 	return d.normal_link_color_
 }
 
-pub fn (mut d Document) set_normal_link_color(color Color) {
+pub fn (mut d Document) set_normal_link_color(color ?Color) {
+	if d.normal_link_color_ == color {
+		return
+	}
 	d.normal_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) active_link_color() ?Color {
 	return d.active_link_color_
 }
 
-pub fn (mut d Document) set_active_link_color(color Color) {
+pub fn (mut d Document) set_active_link_color(color ?Color) {
+	if d.active_link_color_ == color {
+		return
+	}
 	d.active_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
 }
 
 pub fn (d &Document) visited_link_color() ?Color {
 	return d.visited_link_color_
 }
 
-pub fn (mut d Document) set_visited_link_color(color Color) {
+pub fn (mut d Document) set_visited_link_color(color ?Color) {
+	if d.visited_link_color_ == color {
+		return
+	}
 	d.visited_link_color_ = color
+	d.invalidate_style_after_legacy_link_color_change()
+}
+
+fn (mut d Document) invalidate_style_after_legacy_link_color_change() {
+	d.as_node().visit_shadow_including_inclusive_descendants(fn (node &Node) TraversalDecision {
+		if element := node.as_element() {
+			if element.matches_link_pseudo_class() || element.matches_visited_pseudo_class() {
+				mut mutable_element := unsafe { &Element(element) }
+				mutable_element.set_needs_style_update(true)
+			}
+		}
+		return .@continue
+	})
 }
 
 pub fn (d &Document) fg_color() string {
@@ -10523,8 +10554,12 @@ pub fn (mut d Document) unload_with_replacement(new_document ?&Document) {
 		if d.window != unsafe { nil } {
 			d.window.fire_a_page_transition_event(event_pagehide_, d.salvageable)
 		}
+	}
 
-		// 3. Update the visibility state of document to "hidden".
+	// Match the upstream compatibility behavior for completed initial
+	// about:blank documents, which can be ready without ever showing a page.
+	// Keep visibilitychange between pagehide (when applicable) and unload.
+	if d.ready_for_post_load_tasks {
 		d.update_the_visibility_state(.hidden)
 	}
 

@@ -28,6 +28,8 @@ struct TreeBuilderState {
 mut:
 	workspace               &platform.Arena = unsafe { nil }
 	allow_subtree_reuse      bool
+	// SVG content uses SVG boxes until foreignObject re-enters CSS layout.
+	has_svg_root             bool
 	nonreusable_flow_roots   map[u64]bool
 	// clean_subtree_reuse.v: ancestors being built whose DOM node is flagged
 	// for a complete rebuild, and elements already found ineligible.
@@ -1178,6 +1180,15 @@ pub fn document_layout_result(document &dom.Document) ?&DocumentLayoutResult {
 }
 
 fn build_layout_box_for_element(document &dom.Document, element &dom.Element, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) ?&Node {
+	// Foreign-namespace elements remain in the DOM but do not render in SVG
+	// content. Check before subtree reuse so a moved CSS box is not retained.
+	if builder_state.has_svg_root && !element.is_svg_element() {
+		subtree_root := element.as_node()
+		subtree_root.visit_shadow_including_inclusive_descendants(fn [subtree_root] (node &dom.Node) dom.TraversalDecision {
+			return clear_stale_layout_and_paint_node_in_subtree(node, subtree_root, none)
+		})
+		return none
+	}
 	if builder_state.allow_subtree_reuse {
 		if clean := reusable_clean_subtree(element, mut builder_state) {
 			return clean
@@ -1327,6 +1338,13 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	if !box_node.can_have_children() {
 		return box_node
 	}
+	previous_svg_root := builder_state.has_svg_root
+	if box_node.is_svg_svg_box() || box_node.is_svg_box() {
+		builder_state.has_svg_root = true
+	} else if box_node.is_svg_foreign_object_box() {
+		builder_state.has_svg_root = false
+	}
+	defer { builder_state.has_svg_root = previous_svg_root }
 	// TreeBuilder does not descend into a content-visibility:hidden element and
 	// does not generate its ::before/::after or marker children. The principal
 	// box itself remains, with its own padding/border and zero automatic content
@@ -1365,7 +1383,8 @@ fn build_layout_box_for_element_with_svg_resource_kind(document &dom.Document, e
 	// Collect generated ::before content, DOM children, then generated ::after
 	// content in tree order.
 	mut children := []&Node{}
-	generated_content_allowed := control_allows_generated_content(box_node, element)
+	generated_content_allowed := !builder_state.has_svg_root
+		&& control_allows_generated_content(box_node, element)
 	if generated_content_allowed {
 		if before := build_generated_pseudo_element(document, element, .before, .before, mut builder_state) {
 			children << before
@@ -3284,9 +3303,10 @@ fn create_layout_node_for_svg_element(document &dom.Document, element &dom.Eleme
 		'linearGradient', 'radialGradient', 'stop', 'filter', 'style', 'script', 'view'] {
 		return none
 	}
-	// Filter primitives and supported SVG elements without a more specific
-	// paintable retain the SVGBox base layout identity.
-	return unsafe { &Node(SVGBox.new(document, element, computed)) }
+	// SVGElement's base implementation creates no layout node. Unknown
+	// elements and filter primitives keep their DOM/computed-style data for
+	// resource painting, but do not render their descendants as SVG boxes.
+	return none
 }
 
 // Whether a layout node is inline-level for the purpose of the block/inline invariant.

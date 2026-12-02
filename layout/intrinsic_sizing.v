@@ -277,7 +277,7 @@ fn calculate_min_content_width(mut state LayoutState, box &Box) CSSPixels {
 	}
 	mut mutable_box := unsafe { &Box(box) }
 	mut cache := mutable_box.cached_intrinsic_sizes()
-	height_basis := intrinsic_width_inline_height_basis(state,box)
+	height_basis := intrinsic_width_inline_height_basis(state, box, mut cache)
 	repeat_adjustment := intrinsic_width_repeat_adjustment(state,box)
 	if cached := cache.min_content_width {
 		if cache.min_content_width_height_ == height_basis && cache.min_content_width_repeat_adjustment_==repeat_adjustment { return cached }
@@ -376,7 +376,7 @@ fn calculate_max_content_width(mut state LayoutState, box &Box) CSSPixels {
 	}
 	mut mutable_box := unsafe { &Box(box) }
 	mut cache := mutable_box.cached_intrinsic_sizes()
-	height_basis := intrinsic_width_inline_height_basis(state,box)
+	height_basis := intrinsic_width_inline_height_basis(state, box, mut cache)
 	repeat_adjustment := intrinsic_width_repeat_adjustment(state,box)
 	if cached := cache.max_content_width {
 		if cache.max_content_width_height_ == height_basis && cache.max_content_width_repeat_adjustment_==repeat_adjustment { return cached }
@@ -1419,14 +1419,58 @@ fn collect_inline_flow_interrupting_blocks(node &Node, mut blocks []&Node) {
 	}
 }
 
-// A vertical flow's intrinsic physical width depends on its available inline
-// height. Reusing the unconstrained width after a grid row resolves is stale.
-fn intrinsic_width_inline_height_basis(state &LayoutState,box &Box) ?CSSPixels {
- node := unsafe { &Node(box) }
- if node.computed_values().writing_mode() == .horizontal_tb { return none }
- values := state.try_get(node.as_node_with_style() or { return none }) or { return none }
- if values.has_definite_height() { return values.content_height() }
- return none
+// Most horizontal subtrees have the same intrinsic width at every assigned
+// height. Keep the height in the key when a cross-axis dependency can transfer
+// it into width, including dependencies below an otherwise horizontal root.
+fn intrinsic_width_inline_height_basis(state &LayoutState, box &Box, mut cache IntrinsicSizes) ?CSSPixels {
+	node := unsafe { &Node(box) }
+	values := state.try_get(node.as_node_with_style() or { return none }) or { return none }
+	if !values.has_definite_height() {
+		return none
+	}
+	if intrinsic_width_depends_on_height(node, mut cache) {
+		return values.content_height()
+	}
+	return none
+}
+
+fn intrinsic_width_depends_on_height(root &Node, mut cache IntrinsicSizes) bool {
+	if dependency := cache.width_depends_on_height_ {
+		return dependency
+	}
+	mut depends_on_height := false
+	mut pending := [root]
+	for pending.len > 0 {
+		node := pending.pop()
+		if !node.is_text_node() {
+			computed := node.computed_values()
+			if computed.writing_mode() != .horizontal_tb
+				|| (node.display().is_flex_inside()
+					&& computed.flex_direction() in [.column, .column_reverse]
+					&& computed.flex_wrap() != .nowrap) {
+				depends_on_height = true
+				break
+			}
+			if box := node.as_box() {
+				if box.has_preferred_aspect_ratio()
+					&& (computed.size_value(.height).contains_percentage()
+						|| computed.size_value(.min_height).contains_percentage()
+						|| computed.size_value(.max_height).contains_percentage()
+						|| (computed.size_value(.height).is_auto()
+							&& (node.is_flex_item() || node.is_grid_item()))) {
+					depends_on_height = true
+					break
+				}
+			}
+		}
+		for child in node.children() {
+			pending << child
+		}
+	}
+	// IntrinsicSizes is replaced by the same ancestor invalidation that clears
+	// its measurements, so the subtree dependency cannot outlive those keys.
+	cache.width_depends_on_height_ = depends_on_height
+	return depends_on_height
 }
 
 fn intrinsic_width_repeat_adjustment(state &LayoutState,box &Box) CSSPixels {

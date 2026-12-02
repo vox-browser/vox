@@ -21,6 +21,19 @@ model/browser integration boundaries, already-present behavior, and deferred
 coordinated ports.
 The dated inventory totals below are unchanged.
 
+## August 12–21 backfill — 2026-11-29
+
+The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720
+upstream commits in the next ten UTC days before PR #75. It translates 37 selected
+changes across 36 V files for host trust, CSS computation/invalidation, SVG tree
+construction, table-border painting, intrinsic sizing, DOM lifecycle/selection,
+slot assignment, text controls, scrolling and CORS compatibility. The complete
+inventory records actual review depth, existing coverage, scoped ports and
+deferred integrations. Four tests that encoded the replaced behavior were
+migrated at merge; the audit records the macOS build, test, pixel and
+instruction checks.
+The historical inventory totals below are unchanged.
+
 ## August 22–31 backfill — 2026-11-29
 
 The [August 22–31 audit](docs/LADYBIRD_2026-08-22_2026-08-31.md)

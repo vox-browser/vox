@@ -9805,7 +9805,9 @@ fn compute_property_invalidation_of_change(property_id PropertyID, old_value ?&d
 		return required_invalidation_after_style_change_full()
 	}
 
-	if property_id in [.container_name, .container_type] {
+	if property_id in [.container_name, .container_type, .direction, .writing_mode] {
+		// Logical properties are mapped during the cascade, so inherited writing
+		// mode or direction changes require descendants to repeat that mapping.
 		invalidation.recompute_descendant_styles = true
 	}
 	// overflow:clip expands the existing visual clip by these margins. Layout
@@ -13084,6 +13086,22 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.border_right_width, .border_top_width, .column_rule_width, .outline_width {
 			StyleComputer.compute_border_or_outline_width(absolutized_value, device_pixels_per_css_pixel, computation_context)
 		}
+		.border_spacing {
+			if typed_absolutized_value is StyleValueList {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(StyleValue(StyleValueList.create(
+					[typed_absolutized_value, typed_absolutized_value], .space, .yes)))
+			}
+		}
+		.contain {
+			collapsed := collapse_computed_containment_list(typed_absolutized_value)
+			if collapsed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(collapsed)
+			}
+		}
 		.corner_bottom_left_shape, .corner_bottom_right_shape, .corner_end_end_shape,
 		.corner_end_start_shape, .corner_start_end_shape, .corner_start_start_shape,
 		.corner_top_left_shape, .corner_top_right_shape {
@@ -13156,13 +13174,111 @@ fn compute_value_of_property_from_source(property_id PropertyID, specified_value
 		.position_area {
 			StyleComputer.compute_position_area(absolutized_value)
 		}
-		.scrollbar_color, .tab_size, .transform_origin, .vertical_align {
+		.stroke_dashoffset, .stroke_width {
+			computed := compute_svg_number_as_length(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.stroke_dasharray {
+			computed := compute_svg_dasharray_numbers_as_lengths(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.transform_origin {
+			computed := compute_transform_origin_keywords(typed_absolutized_value)
+			if computed == typed_absolutized_value {
+				absolutized_value
+			} else {
+				dom_style_value_from_value_logic(computed)
+			}
+		}
+		.scrollbar_color, .tab_size, .vertical_align {
 			StyleComputer.compute_absolutized_value(property_id, absolutized_value, computation_context)
 		}
 		else {
 			absolutized_value
 		}
 	}
+}
+
+// https://drafts.csswg.org/css-transforms/#transform-origin-property
+fn compute_transform_origin_keywords(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it.to_keyword() in [.left, .top, .center, .right, .bottom]) {
+		return value
+	}
+	mut offsets := []StyleValue{cap: list.values_.len}
+	for offset in list.values_ {
+		keyword := offset.to_keyword()
+		if keyword in [.left, .top, .center, .right, .bottom] {
+			percentage := match keyword {
+				.left, .top { 0.0 }
+				.center { 50.0 }
+				else { 100.0 }
+			}
+			offsets << StyleValue(PercentageStyleValue.create(Percentage.new(percentage)))
+		} else {
+			offsets << offset
+		}
+	}
+	return StyleValue(StyleValueList.create(offsets, list.separator_, list.collapsible_))
+}
+
+// https://drafts.csswg.org/css-contain-2/#contain-property
+fn collapse_computed_containment_list(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	mut contains_size := false
+	mut contains_layout := false
+	mut contains_style := false
+	mut contains_paint := false
+	for containment in list.values_ {
+		match containment.to_keyword() {
+			.size { contains_size = true }
+			.layout { contains_layout = true }
+			.style { contains_style = true }
+			.paint { contains_paint = true }
+			else { return value }
+		}
+	}
+	if !contains_layout || !contains_style || !contains_paint {
+		return value
+	}
+	return StyleValue(KeywordStyleValue.create(if contains_size { Keyword.strict } else { Keyword.content }))
+}
+
+// SVG numbers measure user units and compute to absolute CSS pixel lengths.
+fn compute_svg_number_as_length(value StyleValue) StyleValue {
+	if value is NumberStyleValue {
+		return StyleValue(LengthStyleValue.create(Length.make_px(value.number())))
+	}
+	return value
+}
+
+fn compute_svg_dasharray_numbers_as_lengths(value StyleValue) StyleValue {
+	if value !is StyleValueList {
+		return value
+	}
+	list := value as StyleValueList
+	if !list.values_.any(it is NumberStyleValue) {
+		return value
+	}
+	mut dashes := []StyleValue{cap: list.values_.len}
+	for dash in list.values_ {
+		dashes << compute_svg_number_as_length(dash)
+	}
+	return StyleValue(StyleValueList.create(dashes, list.separator_, list.collapsible_))
 }
 
 fn style_computation_inheritance_parent(computation_context ComputationContext) ?dom.AbstractElement {
@@ -14858,6 +14974,17 @@ fn (s &StyleComputer) cascade_presentational_hints(abstract_element dom.Abstract
 	} else if abstract_element.element().is_svg_element() {
 		collect_svg_presentational_hints_with(mut hints, abstract_element.element(), properties_to_cascade, s)
 	}
+	// Element-attached declarations have equal cascade priority. Publish only
+	// the last hint for each property, preserving the surviving source order.
+	mut seen_properties := map[PropertyID]bool{}
+	for i := hints.len - 1; i >= 0; i-- {
+		property_id := hints[i].property_id
+		if property_id in seen_properties {
+			hints.delete(i)
+		} else {
+			seen_properties[property_id] = true
+		}
+	}
 	return hints
 }
 
@@ -15135,7 +15262,7 @@ fn html_body_margin_source(element &dom.Element, first_attribute string, second_
 	return container.get_attribute(container_attribute)
 }
 
-fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color string) {
+fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cascade ComputedInterpolationPropertyIDs, style_keyword string, width string, color ?string) {
 	for side in ['top', 'right', 'bottom', 'left'] {
 		style_property := property_id_from_string('border-${side}-style') or { continue }
 		width_property := property_id_from_string('border-${side}-width') or { continue }
@@ -15146,8 +15273,10 @@ fn set_html_table_border_hints(mut properties []StyleProperty, properties_to_cas
 		if value := parse_css_value_logic(width_property, width) {
 			set_html_presentational_hint(mut properties, properties_to_cascade, width_property, value)
 		}
-		if value := parse_css_value_logic(color_property, color) {
-			set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+		if border_color := color {
+			if value := parse_css_value_logic(color_property, border_color) {
+				set_html_presentational_hint(mut properties, properties_to_cascade, color_property, value)
+			}
 		}
 	}
 }
@@ -15558,7 +15687,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 		if border := element.get_attribute('border') {
 			if width := legacy_unsigned_integer(border) {
 				if width > 0 {
-					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', 'rgb(128 128 128)')
+					set_html_table_border_hints(mut cascaded_properties, properties_to_cascade, 'outset', '${width}px', none)
 				}
 			}
 		}

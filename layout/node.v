@@ -1714,6 +1714,7 @@ pub mut:
 	table_grid_width_measures ?&TableGridIntrinsicWidths
 mut:
 	font_generation_ u64
+	width_depends_on_height_ ?bool
 	min_content_height_ &IntrinsicHeightCache = unsafe { nil }
 	max_content_height_ &IntrinsicHeightCache = unsafe { nil }
 }

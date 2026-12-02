@@ -74,6 +74,10 @@ fn custom_element_definition_lookup(registry_handle voidptr, namespace_ ?string,
 	if namespace_ or { return none } != 'http://www.w3.org/1999/xhtml' {
 		return none
 	}
+	// Without an is value, only an autonomous custom-element name can match.
+	if is_ == none && !is_valid_custom_element_name(local_name) {
+		return none
+	}
 	if definition := registry.get_definition_with_name_and_local_name(local_name, local_name) {
 		return definition
 	}

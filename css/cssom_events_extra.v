@@ -423,12 +423,14 @@ pub fn (rule &CSSRule) keyframes_name() string {
 }
 
 pub fn (mut rule CSSRule) set_keyframes_name(name string) {
-	if rule.type_ == .keyframes {
-		if rule.kind_data().url != name {
-			mut storage := rule.enter_kind_data_storage()
-			defer { storage.finish() }
-			rule.set_kind_data(CSSRuleKindData{ ...rule.kind_data(), url: name.clone() })
-		}
+	if rule.type_ != .keyframes || rule.kind_data().url == name {
+		return
+	}
+	mut storage := rule.enter_kind_data_storage()
+	rule.set_kind_data(CSSRuleKindData{ ...rule.kind_data(), url: name.clone() })
+	storage.finish()
+	if mut sheet := rule.parent_style_sheet {
+		sheet.invalidate_owners(.style_change)
 	}
 }
 

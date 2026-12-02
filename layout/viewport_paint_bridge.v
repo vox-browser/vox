@@ -35,6 +35,7 @@ fn install_document_painting_bridge(document &dom.Document, result &DocumentLayo
 		assign_accumulated_visual_contexts_callback: viewport_assign_accumulated_visual_contexts
 		refresh_compositor_visual_contexts_callback: viewport_refresh_compositor_visual_contexts
 		selection_callback: viewport_selection
+		reset_selection_states_callback: viewport_reset_selection_states
 		recompute_selection_states_callback: viewport_recompute_selection_states
 		text_range_rects_callback: viewport_text_range_rects
 		transform_client_rects_callback: viewport_transform_client_rects
@@ -1254,6 +1255,13 @@ fn reset_layout_selection_states(node &dom.LayoutNode) {
 	for child in node.children_ {
 		reset_layout_selection_states(child)
 	}
+}
+
+fn viewport_reset_selection_states(target voidptr) {
+	result := viewport_layout_result(target)
+	viewport := result.document.layout_node() or { return }
+	root := viewport.root_layout_node() or { return }
+	reset_layout_selection_states(root)
 }
 
 fn set_node_selection_state(node &dom.Node, state dom.SelectionState) {

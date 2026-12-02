@@ -245,7 +245,7 @@ pub fn (mut model HTMLTextAreaElementModel) children_changed(metadata dom.Childr
 	}
 }
 
-pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_changed(name string, _ ?string, value ?string, namespace_ ?string) {
+pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_changed(name string, old_value ?string, value ?string, namespace_ ?string) {
 	if namespace_ != none {
 		return
 	}
@@ -258,6 +258,11 @@ pub fn (mut model HTMLTextAreaElementModel) form_associated_element_attribute_ch
 		model.update_placeholder_visibility()
 	} else if name == 'maxlength' {
 		model.handle_maxlength_attribute()
+	} else if name in ['rows', 'cols'] && old_value != value {
+		if layout_node := textarea_element(&model).as_node().unsafe_layout_node() {
+			mut mutable_layout_node := unsafe { &dom.LayoutNode(layout_node) }
+			mutable_layout_node.set_needs_layout_update(.default_preferred_size_attribute_change)
+		}
 	}
 }
 
