@@ -25,6 +25,44 @@ fn bytecode_frame(mut vm VM, executable &Executable, args []Value) &ExecutionCon
 	return frame
 }
 
+fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_registers() {
+	mut vm := VM.create()
+	base := create_simple_execution_context(mut vm)
+	reg := Operand.register(5)
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(42)]
+		instructions: [
+			Instruction{op: .get_argument, dst: reg}
+			Instruction{op: .jump_if_nullish, lhs: reg, target: 3}
+			Instruction{op: .end, lhs: reg}
+			Instruction{op: .end, lhs: Operand.constant(0)}
+		]
+		bytecode_length: 4
+	}
+	for arguments in [ []Value{}, [js_null()], [Value.from_i32(3)]] {
+		mut frame := bytecode_frame(mut vm, executable, arguments)
+		expected := if arguments.len == 0 || arguments[0].is_null() { 42.0 } else { 3.0 }
+		if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 2}) {
+			assert false, 'return must consume an instruction from the shared budget'
+		} else {
+			assert is_throw_completion(err)
+		}
+		assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!.as_double() == expected
+		assert frame.values[register_return_value].as_double() == expected
+		assert frame.values[register_exception].is_special_empty_value()
+		assert frame.program_counter == executable.bytecode_length
+		assert vm.running_execution_context() == base
+	}
+	mut empty := bytecode_frame(mut vm, executable, [js_special_empty_value()])
+	if _ := run_bytecode(mut vm, mut empty, executable, ExecutionLimits{}) {
+		assert false, 'an uninitialized operand must still fail'
+	} else {
+		assert is_throw_completion(err)
+		assert (thrown_value(err).as_object().error_message() or { '' }) == 'Bytecode read an uninitialized operand'
+	}
+}
+
 fn test_operand_encoding_and_linked_value_layout() {
 	executable := &Executable{
 		registers_and_locals_count: 8

@@ -45,29 +45,37 @@ fn typeof_value(value Value) string {
 fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	mut next := frame.program_counter + 1
-	mut left := js_undefined()
-	mut right := js_undefined()
-	mut source := js_undefined()
-	for index in 0 .. instruction.dispatch_input_count() {
-		operand := instruction.input_operand(index)
-		value := if checked_interpreter_operands {
-			frame.values[operand.slot(executable, frame.argument_count, false)!]
-		} else {
-			// run_executable() checked frame.values.len against the layout.
-			unsafe { (&Value(frame.values.data))[operand.validated_slot(executable)] }
+	mut left := Value{}
+	mut right := Value{}
+	mut source := Value{}
+	input_count := instruction.dispatch_input_count()
+	if checked_interpreter_operands {
+		for index in 0 .. input_count {
+			operand := instruction.input_operand(index)
+			value := frame.values[operand.slot(executable, frame.argument_count, false)!]
+			if value.is_special_empty_value() {
+				return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+			}
+			match index {
+				0 { left = value }
+				1 { right = value }
+				else { source = value }
+			}
 		}
-		if value.is_special_empty_value() {
+	} else if input_count > 0 {
+		// The VM has validated these slots. Load the fixed operand fields
+		// directly, including for a callback from the native tier.
+		unsafe {
+			values := &Value(frame.values.data)
+			left = values[instruction.lhs.validated_slot(executable)]
+			if input_count > 1 { right = values[instruction.rhs.validated_slot(executable)] }
+			if input_count > 2 { source = values[instruction.src.validated_slot(executable)] }
+		}
+		if left.is_special_empty_value() || right.is_special_empty_value() || source.is_special_empty_value() {
 			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 		}
-		if index == 0 {
-			left = value
-		} else if index == 1 {
-			right = value
-		} else {
-			source = value
-		}
 	}
-	mut result := js_undefined()
+	mut result := Value{}
 	// V emits this match as an if-chain in source order; the most frequent
 	// operations that the dispatch loop does not handle inline come first.
 	match instruction.op {
@@ -591,6 +599,9 @@ enum InlineHandler as u8 {
 	callee_read
 	strict_equality
 	logical_not
+	argument
+	nullish_branch
+	return_value
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -614,6 +625,9 @@ fn compute_inline_handlers() []u8 {
 			.mov { InlineHandler.mov }
 			.jump { InlineHandler.jump }
 			.jump_if_false, .jump_if_true { InlineHandler.branch }
+			.jump_if_nullish { InlineHandler.nullish_branch }
+			.get_argument { InlineHandler.argument }
+			.end { InlineHandler.return_value }
 			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals { InlineHandler.number_binary }
 			.strict_equals, .strict_inequals { InlineHandler.strict_equality }
 			.not_op { InlineHandler.logical_not }
@@ -786,6 +800,32 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.jump {
 					frame.program_counter = instruction.target
 					continue
+				}
+				.argument {
+					value := if instruction.identifier < frame.argument_count {
+						unsafe { values[frame.arguments_offset() + int(instruction.identifier)] }
+					} else { Value{} }
+					unsafe { values[slot.dst] = value }
+					frame.program_counter++
+					continue
+				}
+				.nullish_branch {
+					value := unsafe { values[slot.lhs] }
+					if !value.is_special_empty_value() {
+						frame.program_counter = if value.is_nullish() { instruction.target } else { frame.program_counter + 1 }
+						continue
+					}
+				}
+				.return_value {
+					value := unsafe { values[slot.lhs] }
+					if !value.is_special_empty_value() {
+						unsafe {
+							values[register_return_value] = value
+							values[register_exception] = js_special_empty_value()
+						}
+						frame.program_counter = executable.bytecode_length
+						return value
+					}
 				}
 				.branch {
 					value := unsafe { values[slot.lhs] }
