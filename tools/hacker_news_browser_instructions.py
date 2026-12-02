@@ -15,6 +15,7 @@ import base64
 import ctypes
 from contextlib import contextmanager
 from dataclasses import asdict
+import errno
 import gzip
 from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -583,6 +584,21 @@ def await_exit(queue, deadline, while_running=None):
             while_running()
 
 
+def await_coalition_exit(api, cid, deadline):
+    def drained():
+        try:
+            snapshot = api.read(cid)
+        except OSError as error:
+            if error.errno == errno.ESRCH:
+                return True
+            raise
+        return snapshot.tasks_started == snapshot.tasks_exited
+
+    started = time.monotonic()
+    wait_until(drained, deadline, 'Vox compiler and browser helper teardown')
+    return time.monotonic() - started
+
+
 def accepted_coalition_executable(path, app):
     path = Path(path).resolve()
     return path.is_relative_to((app / 'Contents').resolve()) or any(
@@ -872,6 +888,11 @@ def run_browser(engine, app, folder, args):
             require(result['kernel_exit_status'] == 0, 'Vox exited unsuccessfully')
             markers = parse_native_coalitions((folder / 'browser.log').read_text(), cid)
             result['native_coalition_markers'] = markers
+            if owned_helpers:
+                # A compiler can still be finishing the current batch after
+                # Vox exits. Keep it under the guard before the next launch.
+                # The encoded-PNG counters above already fixed the endpoint.
+                result['coalition_teardown_seconds'] = await_coalition_exit(api, cid, deadline)
             if audit_capture_ownership:
                 result['capture_ownership_audit'] = capture_ownership_audit(capture_scans,
                                                                          markers['markers'][-1])

@@ -1,5 +1,7 @@
 from pathlib import Path
 from dataclasses import dataclass
+import errno
+import time
 from unittest.mock import Mock, patch
 import plistlib
 import tempfile
@@ -13,7 +15,7 @@ from hacker_news_browser_instructions import (
     exact_coalition_membership, fixture_server, membership, launch_instruction_interval,
     parse_args, progress_record, finish_capture_readiness,
     prepare_browser_profile,
-    configure_brave_viewport, capture_ownership_audit, await_exit,
+    configure_brave_viewport, capture_ownership_audit, await_exit, await_coalition_exit,
     existing_browser_processes, verified_preexisting_app_pids,
 )
 
@@ -25,6 +27,18 @@ def observation(lower, upper=None, **changes):
 
 
 class HackerNewsInstructionGateTests(unittest.TestCase):
+    def test_coalition_teardown_waits_for_the_compiler_after_browser_exit(self):
+        api = Mock()
+        api.read.side_effect = [Mock(tasks_started=9, tasks_exited=8),
+                                Mock(tasks_started=10, tasks_exited=10)]
+        self.assertGreaterEqual(await_coalition_exit(api, 1, time.monotonic() + 1), 0)
+        self.assertEqual(api.read.call_count, 2)
+        api.read.side_effect = OSError(errno.ESRCH, 'retired coalition')
+        self.assertGreaterEqual(await_coalition_exit(api, 1, time.monotonic() + 1), 0)
+        api.read.side_effect = OSError(errno.EPERM, 'counter unavailable')
+        with self.assertRaises(OSError):
+            await_coalition_exit(api, 1, time.monotonic() + 1)
+
     def capture_scan(self, started=5, exited=2):
         snapshot = dict(coalition_id=10, tasks_started=started, tasks_exited=exited,
                         instructions=900)
