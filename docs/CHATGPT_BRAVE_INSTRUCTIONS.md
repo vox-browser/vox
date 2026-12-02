@@ -1,5 +1,170 @@
 # ChatGPT instruction comparison
 
+## UTF-16 lookup and native property callbacks on December 2, 2026
+
+The warm replay profile used the archived ChatGPT homepage, a fresh
+LibJS browser and HTTP cache for each visit, and production executable
+`83c3110453c071d3b840003246c5cf9ec0f4f57603ed52b1afb6bde6b1b71932`.
+The private training run used a Clang wrapper selecting `-O0`. It
+installed 2,320 native bodies and executed 1,344 native entries in the
+same VM. Two fresh processes with their compiler disabled loaded 1,839
+and 1,837 native bodies. They executed 171,540 and 170,934 native entries,
+4,673,130 and 4,668,135 direct steps, and 1,743,866 and 1,740,043 VM
+helper steps. All three PNGs had SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+All three browsers and the guard exited zero.
+
+The early stack sample found 43 of 207 main-thread samples in the
+collector's mark loop. The later sample had 568 main-thread samples and
+included repeated UTF-16 comparisons through property and declarative
+binding lookups. Native cache entry loading included 107 samples in a
+file read and six in a file open. Index learning included seven file-open
+samples. The changed lookups compare the stored code units
+directly. The tests cover equality across storage owners, lone
+surrogates, empty property keys, and the array-index range and spelling.
+The packed-array argument path copies the contiguous prefix into the
+rooted call workspace and uses ordinary property access for the
+remaining elements. A regression checks that an inherited getter can
+change an earlier array element while the already-read argument retains
+its original value.
+
+The collector experiment ran alternating stock and JavaScript-only
+allocation accounting on four independent copies of the same warmed
+cache. The counts cover the main browser process through native PNG
+encoding. PNGs matched and all processes and the guard exited zero.
+
+| Trial | Allocation accounting | Retired instructions | Collections | Mapped bytes |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Stock | 34,506,432,997 | 22 | 110,641,152 |
+| 2 | JavaScript only | 34,371,513,399 | 19 | 103,497,728 |
+| 3 | JavaScript only | 34,933,842,351 | 20 | 106,676,224 |
+| 4 | Stock | 34,458,523,170 | 22 | 114,229,248 |
+
+The one-minute load was 39.92–49.99 on the 18-logical-CPU host.
+The experiment yielded fewer collections and mixed CPU results. The
+production collector retains its existing allocation policy.
+
+The native emitter now sends a planned property read through a single
+VM callback. The callback owns the generic fallback, budget charging and
+exception handling. A compiler-only experiment applied that change to
+822 property sites in a captured 128-body batch. The control had 1,737,409
+source bytes and SHA-256
+`9bb483786b99ac17d1a73e2136a94ebebc4e789b36da20df0a58188ee65f4c3d`.
+The changed input had 1,679,289 bytes. The alternating
+`-O1 -fno-inline-functions` frontend and backend compilation trials
+retired 36,227,430,977 and 36,293,049,301 instructions on the control,
+and 34,783,281,935 and 34,825,294,130 on the candidate. The object shrank
+from 904,984 to 887,488 bytes. All four Clang processes and the guard
+exited zero. These counters cover `clang -cc1` compiling one translation
+unit to an object, before linking or executing the resulting code.
+
+On the same input, a shared generic callback continuation increased Clang
+instructions from 36,086,563,513 and 36,205,730,983 to 42,597,422,017 and
+42,570,620,329. The object shrank from 904,984 to 816,456 bytes. Splitting
+long generated functions into 128-instruction chunks reduced the two
+compiler counts from 36,206,242,859 and 36,112,319,295 to 33,849,188,010
+and 33,887,476,195 while increasing object size to 919,848 bytes.
+Neither prototype was installed. The completed compiler experiments and
+their 3 GiB guards exited zero.
+
+V `0.5.2 3c6a222` ran the focused tests with `-enable-globals -memory-limit
+10G -cc clang`. The lookup and array-index tests passed with default GC,
+`-gc none` and selected `-prealloc -gc none` runs. The same matrix covered
+native property execution, exceptions, persistent reuse, and the apply
+argument workspace. The 28 focused test-file runs and their 3 GiB guards
+exited zero. The exact upstream AST comparison passed 99 of 100 cases
+and exited 1 for the existing `classes.js` mismatch.
+
+Fresh live direct HTTPS launches on the previous production bundle
+returned ChatGPT's “Unable to load site” page under both LibJS and
+JavaScriptCore. Both browsers and their guards exited zero. The separate
+live Brave check exited 1 before opening a debugging port. The result
+below covers the archived homepage. Live prompt submission remains
+unverified.
+
+The first production candidate used 33 parallel C units and executable
+`fa9517beb1d30c4f8ff9ad1d7ada37c434dec9c54fa09cb9ea4ff43233ccdcb7`.
+The explicit LibJS smoke passed. A cold 23-second replay installed 272
+bodies in three completed compiler invocations and had 4,146 pending
+bodies at shutdown. It executed 72 native
+entries, 989 direct steps, and 650 helper steps. A fresh process using
+`/usr/bin/false` in place of Clang found 271 cached bodies, produced no
+new ones, and executed 22,541 native entries, 1,098,605 direct steps and
+313,951 helper steps. It ran 110,440 specialized object property steps.
+Both browsers selected LibJS with no JavaScriptCore context and rendered
+the diagnostic PNG hash above. Both exited zero. The cold guard exited
+125 for a compiler descendant still running after the browser closed.
+The revisit and smoke guards exited zero.
+
+The first attempted launch-through-PNG pair used that binary and the
+original archived scripts. The Vox endpoint recorded 77,876,553,506
+instructions and 59 started and 53 exited tasks. The last complete
+ownership scan had 57 started and 53 exited tasks. The scan spanning
+the endpoint saw three exits before its final reading and was
+rejected. The Vox PNG matched the unchanged reference on a separate
+exact comparison. Brave passed content and pixels with an interval of
+31,431,164,625–31,445,797,068 instructions. Both browser kernel exits
+were zero. The comparison and its guard exited 1. One-minute load at
+the two launches was 23.33 and 28.58 on the 18-logical-CPU host.
+
+The capture observer now requests a 500 ms hold after both encoded-PNG
+checkpoints and before the file write, audit and teardown. The ownership
+gate still requires a stable, complete same-coalition scan with the exact
+endpoint task totals. The hold gives the observer time to inspect the live
+browser and is outside the Vox instruction endpoint. Native capture tests
+verified checkpoint, hold, write and callback ordering in ARC and non-ARC
+builds, with sRGB and Display P3 output. All 148 observer tests passed
+under Python 3.11 with Pillow in a private environment. The native
+capture and final observer guards exited zero.
+
+The post-checkpoint hold candidate was the 33-unit parallel C executable
+`87eae8d4acc1de74a2a1b461dc6ea414e82d99146418229bccd6858fbaebf290`.
+Both comparison attempts used the managed bundle lease and a private PID
+registry with `tools/chatgpt_browser_instructions.py --vox-js-engine
+libjs --unfocused --repeat 7`. The sealed manifest hash was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The unchanged reference PNG and audit hashes were
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`
+and `613b9899ab3a07d6cb77b5ec6dd0448efde45e9a27da1b8289a2170d1dbc2`.
+Brave 158.1.100.59 used executable
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and framework
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`
+in both attempts. Both used private cold profiles and HTTP caches.
+
+The second attempt ran at 21:05 MSK. Its Vox PNG marker recorded
+78,722,772,229 instructions with 68 started and 63 exited tasks.
+The bytecode-cache completion helper exited during the first scan
+with those totals. The observer subsequently verified 68 started and
+64 exited tasks while Vox was still alive. The native marker and the
+post-checkpoint scan could not be paired. The Vox PNG matched the
+unchanged reference in a separate exact comparison. Brave passed
+the content and pixel gates and recorded
+16,389,007,515–16,410,212,126 instructions. Both browsers returned
+zero kernel exit status. One-minute load at launch was 19.83 for
+Vox and 24.37 for Brave. The first comparison guard adopted 12
+PIDs and observed 1,090,650,112 bytes peak sampled RSS. The second
+adopted 12 PIDs and observed 848,773,120 bytes. Both guards exited 1
+with reason `completed`. Both attempts stopped after one pair.
+The latest complete cohort therefore remains the seven-pair bulk
+compiler comparison below and the performance target remains open.
+
+The hold candidate also loaded the live guest landing page over the user's
+existing SOCKS route in a fresh profile. The document audit found the editor,
+navigation and heading. LibJS kept JavaScriptCore uninitialized, installed
+16 native bodies and executed 4,598 native entries with 54,419 direct steps.
+The page still reported `lightweight_web_app_entry_transport_failed initial
+transport_error`. The browser exited zero and the guard exited 125 for
+remaining compiler work.
+
+Fresh LibJS and JavaScriptCore launches over the same configured route
+both rendered the guest page and reported the same transport error.
+The LibJS control used `/usr/bin/false` for Clang. The Fetch trace
+logged 316 completed LibJS transfers, all HTTP 200, and 517 completed
+JavaScriptCore transfers, with 516 HTTP 200 and one HTTP 204. All had
+libcurl result zero. The trace leaves the cause of the application
+transport error unresolved. Both browsers and the guard exited zero.
+
 ## Compiled callbacks and cache decoding on December 2, 2026
 
 The archive and readiness checks below were reused, with fresh browser
