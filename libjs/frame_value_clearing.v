@@ -22,19 +22,23 @@ fn use_direct_frame_clears() bool {
 	return true
 }
 
+// A zeroed Value represents JavaScript undefined. Callers bound the span
+// against the frame's live length or retained allocation.
+@[inline]
+fn clear_frame_value_span(values []Value, start int, count int) {
+	if count == 0 { return }
+	unsafe { vmemset(&Value(values.data) + start, 0, count * int(sizeof(Value))) }
+}
+
 // clear_reused_values() except the constants the frame keeps.
 fn (mut context ExecutionContext) clear_reused_values_around(held HeldConstants) {
 	if held.count == 0 {
 		context.clear_reused_values()
 		return
 	}
-	values := unsafe { &Value(context.values.data) }
-	for index in 0 .. int(held.start) {
-		unsafe { values[index] = js_undefined() }
-	}
-	for index in int(held.start + held.count) .. context.values.len {
-		unsafe { values[index] = js_undefined() }
-	}
+	clear_frame_value_span(context.values, 0, int(held.start))
+	end := int(held.start) + int(held.count)
+	clear_frame_value_span(context.values, end, context.values.len - end)
 	$if test {
 		if direct_frame_clears_diagnostics { direct_frame_clears++ }
 	}
@@ -44,11 +48,8 @@ fn (mut context ExecutionContext) clear_reused_values() {
 	if context.values.len == 0 { return }
 	// Retain the ordinary first write, including V's storage uniqueness check.
 	// No callback or array mutation occurs before the remaining bounded stores.
-	context.values[0] = js_undefined()
-	values := unsafe { &Value(context.values.data) }
-	for index in 1 .. context.values.len {
-		unsafe { values[index] = js_undefined() }
-	}
+	context.values[0] = Value{}
+	clear_frame_value_span(context.values, 1, context.values.len - 1)
 	$if test {
 		if direct_frame_clears_diagnostics { direct_frame_clears++ }
 	}

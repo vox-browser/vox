@@ -27,3 +27,31 @@ fn test_direct_frame_clearing_preserves_array_alias_and_reset_semantics() {
 		assert aliases[0] == aliases[1]
 	}
 }
+
+fn test_bulk_frame_clearing_preserves_and_releases_held_constant_spans() {
+	for start in [0, 3, 6] {
+		mut context := ExecutionContext{
+			values: []Value{len: 8, init: Value.from_i32(i32(index + 10))}
+		}
+		context.held = HeldConstants{
+			start: u32(start)
+			count: 2
+			storage: context.values.data
+		}
+		context.clear_for_reuse()
+		assert context.held.count == 2
+		for index, value in context.values {
+			if index == start || index == start + 1 {
+				assert value.as_double() == index + 10
+			} else {
+				assert value.is_undefined()
+			}
+		}
+		// The held values can extend past the next frame's logical length.
+		backing := unsafe { &Value(context.values.data) }
+		unsafe { context.values.len = start }
+		context.release_held_constants()
+		assert context.held.count == 0
+		assert unsafe { backing[start].is_undefined() && backing[start + 1].is_undefined() }
+	}
+}

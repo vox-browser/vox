@@ -158,10 +158,7 @@ fn (mut context ExecutionContext) release_held_constants() {
 	held := context.held
 	if held.count != 0 && held.storage == context.values.data
 		&& u64(held.start) + u64(held.count) <= u64(context.values.cap) {
-		values := unsafe { &Value(context.values.data) }
-		for index in held.start .. held.start + held.count {
-			unsafe { values[index] = js_undefined() }
-		}
+		clear_frame_value_span(context.values, int(held.start), int(held.count))
 	}
 	context.held = HeldConstants{}
 }
