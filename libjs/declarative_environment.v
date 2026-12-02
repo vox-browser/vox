@@ -55,13 +55,15 @@ $if test {
 
 @[direct_array_access]
 fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16String) int {
-	if name.len() == 1 {
+	length := name.len()
+	units := name.units
+	if length == 1 {
 		// A single UTF-16 unit identifies the whole name, including lone
 		// surrogate units. Check the live slot before reading its unit.
-		unit := name.as_slice()[0]
+		unit := unsafe { units[0] }
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
-			if !binding.deleted && binding.name.len() == 1 && binding.name.as_slice()[0] == unit {
+			if !binding.deleted && binding.name.len() == 1 && unsafe { binding.name.units[0] } == unit {
 				return index
 			}
 		}
@@ -79,7 +81,6 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 	}
 	// Most bindings differ in length or in their first or last unit; reject them
 	// without a call. Equal candidates compare all code units, as == does.
-	length := name.len()
 	if length == 0 {
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
@@ -87,17 +88,21 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 		}
 		return -1
 	}
-	first := name.as_slice()[0]
-	last := name.as_slice()[length - 1]
+	first := unsafe { units[0] }
+	last := unsafe { units[length - 1] }
 	for index in 0 .. environment.bindings.len {
 		binding := &environment.bindings[index]
-		candidate := binding.name.as_slice()
-		if candidate.len != length || candidate[0] != first || candidate[length - 1] != last
-			|| binding.deleted {
+		if binding.deleted || binding.name.len() != length {
 			continue
 		}
-		if candidate.data == name.as_slice().data
-			|| unsafe { vmemcmp(candidate.data, name.as_slice().data, length * int(sizeof(u16))) } == 0 {
+		candidate := binding.name.units
+		if voidptr(candidate) == voidptr(units) {
+			return index
+		}
+		if unsafe {
+			candidate[0] == first && candidate[length - 1] == last
+				&& vmemcmp(candidate, units, length * int(sizeof(u16))) == 0
+		} {
 			return index
 		}
 	}
