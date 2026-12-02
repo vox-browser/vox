@@ -338,18 +338,38 @@ fn native_source(executables []&Executable) !(string, int) {
 	source.writeln(native_index_helpers())
 	source.writeln(native_binding_helpers())
 	mut fast_count := 0
+	mut dispatch := strings.new_builder(256)
 	for index, executable in executables {
 		mut has_properties := false
+		mut branch_targets := []bool{len: executable.instructions.len}
 		for offset, instruction in executable.instructions {
-			if _ := native_property_plan(instruction, executable, u32(offset)) { has_properties = true; break }
+			if instruction.op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish] {
+				if instruction.target >= u32(branch_targets.len) { return error('Jump target out of range') }
+				branch_targets[instruction.target] = true
+			}
+			if !has_properties {
+				if _ := native_property_plan(instruction, executable, u32(offset)) { has_properties = true }
+			}
 		}
 		property_reader := if has_properties { 'PropertyRead property=property_reader(state);' } else { '' }
 		source.writeln('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${property_reader} goto dispatch;')
+		mut slow_start := -1
 		for offset, instruction in executable.instructions {
 			length_fast := native_length_instruction(instruction, executable, u32(offset))
 			index_fast := native_index_instruction(instruction, executable, u32(offset))
 			binding_fast := native_binding_instruction(instruction, executable, u32(offset))
 			fast := if length_fast != '' { length_fast } else if index_fast != '' { index_fast } else if binding_fast != '' { binding_fast } else { native_fast_instruction(instruction, executable)! }
+			plan := native_property_plan(instruction, executable, u32(offset))
+			generic := fast == '' && plan == none
+			if slow_start >= 0 && (!generic || branch_targets[offset]) {
+				write_native_slow_span(mut source, mut dispatch, slow_start, offset)
+				slow_start = -1
+			}
+			if generic {
+				if slow_start < 0 { slow_start = offset }
+				continue
+			}
+			dispatch.writeln('case ${offset}: goto L${offset};')
 			source.writeln('L${offset}:;')
 			if fast != '' {
 				fast_count++
@@ -369,25 +389,45 @@ fn native_source(executables []&Executable) !(string, int) {
 			source.writeln('S${offset}:;')
 			// The VM callbacks install the throwing PC before they run the
 			// operation. Native code only writes the PC on its own exits.
-			if plan := native_property_plan(instruction, executable, u32(offset)) {
+			if property_plan := plan {
 				// Every invocation binds this callback. It falls back to the
 				// generic step if the plan does not match the live executable.
-				source.writeln('{ static const uint32_t plan[]={${plan}}; next=property(state,(void*)plan); }')
+				source.writeln('{ static const uint32_t plan[]={${property_plan}}; next=property(state,(void*)plan); }')
 			} else {
 				source.writeln('next=slow(state,${offset});')
 			}
 			source.writeln('if(next==${offset + 1}) goto L${offset + 1}; return next;')
 		}
+		if slow_start >= 0 {
+			write_native_slow_span(mut source, mut dispatch, slow_start, executable.instructions.len)
+		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
 		source.writeln('dispatch: switch(next) {')
-		for offset in 0 .. executable.instructions.len {
-			source.writeln('case ${offset}: goto L${offset};')
-		}
+		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
+		dispatch.clear()
 		// The slow callback leaves the throwing PC installed for source maps
 		// and the queued jobs run while unwinding. Its exit marker is not a PC.
 		source.writeln('case UINT32_MAX: return UINT32_MAX; default: *pc=next; return UINT32_MAX; } }')
 	}
 	return source.str(), fast_count
+}
+
+// Consecutive instructions that only invoke the VM helper share one C loop.
+// An explicit native branch enters at L; a resumed bytecode PC enters at R
+// and keeps its own starting index. The callback still owns each instruction's
+// budget, exceptions and suspension, and a nonsequential result returns to V.
+fn write_native_slow_span(mut source strings.Builder, mut dispatch strings.Builder, start int, end int) {
+	if end == start + 1 {
+		source.writeln('L${start}: next=slow(state,${start}); if(next==${end}) goto L${end}; return next;')
+		dispatch.writeln('case ${start}: goto L${start};')
+		return
+	}
+	source.writeln('L${start}: next=${start};')
+	source.writeln('R${start}: do { uint32_t current=next; next=slow(state,current); if(next!=current+1) return next; } while(next<${end}); goto L${end};')
+	for offset in start .. end {
+		dispatch.writeln('case ${offset}:')
+	}
+	dispatch.writeln('goto R${start};')
 }
 
 fn native_fast_instruction(instruction Instruction, executable &Executable) !string {
