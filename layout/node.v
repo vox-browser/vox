@@ -719,25 +719,15 @@ pub fn (n &Node) has_paint_containment() bool {
 	return computed.contain().paint_containment || computed.content_visibility() in [.auto_, .hidden]
 }
 
-fn layout_input_type_allows_readonly(element &dom.Element) bool {
-	return element.get_attribute_value('type').trim_space().to_lower() in ['', 'text', 'search',
-		'tel', 'url', 'email', 'password', 'date', 'month', 'week', 'time', 'datetime-local', 'number']
-}
-
-fn layout_form_text_control_is_mutable(element &dom.Element) bool {
-	local_name := element.local_name()
-	if (local_name != 'input' && local_name != 'textarea') || element.is_actually_disabled() {
-		return false
-	}
-	if local_name == 'textarea' {
-		return !element.has_attribute('readonly')
-	}
-	return !element.has_attribute('readonly') || !layout_input_type_allows_readonly(element)
-}
-
 // https://drafts.csswg.org/css-ui/#propdef-user-select
 // Node::user_select_used_value().
 pub fn (n &Node) user_select_used_value() css.UserSelect {
+	if !n.has_style_or_parent_with_style() { return .none_ }
+	if !n.is_generated_for_pseudo_element() {
+		if node := n.dom_node() {
+			return user_select_from_dom(node.user_select_used_value())
+		}
+	}
 	if value := n.user_select_local_used_value() { return value }
 	if parent := n.parent() {
 		return inherited_user_select_used_value(parent.user_select_used_value())
@@ -747,7 +737,18 @@ pub fn (n &Node) user_select_used_value() css.UserSelect {
 
 // Preorder attachment already resolved the parent's value. Reuse that result
 // rather than rechecking editing hosts and form controls along every ancestor.
-fn (n &Node) user_select_used_value_with_parent(parent_used css.UserSelect) css.UserSelect {
+fn (n &Node) user_select_used_value_with_parent(dom_node ?&dom.Node, parent_element ?&dom.Element,
+	parent_used css.UserSelect) css.UserSelect {
+	if !n.is_generated_for_pseudo_element() {
+		if node := dom_node {
+			if element := parent_element {
+				return user_select_from_dom(node.user_select_used_value_with_parent(
+					element, user_select_to_dom(parent_used)))
+			}
+			return user_select_from_dom(node.user_select_used_value())
+		}
+	}
+	if !n.has_style_or_parent_with_style() { return .none_ }
 	if value := n.user_select_local_used_value() { return value }
 	return inherited_user_select_used_value(parent_used)
 }
@@ -756,18 +757,28 @@ fn inherited_user_select_used_value(parent_used css.UserSelect) css.UserSelect {
 	return if parent_used == .all || parent_used == .none_ { parent_used } else { .text }
 }
 
+fn user_select_from_dom(value dom.CSSUserSelect) css.UserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
+
+fn user_select_to_dom(value css.UserSelect) dom.CSSUserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
+
 fn (n &Node) user_select_local_used_value() ?css.UserSelect {
 	computed_value := n.computed_values().user_select()
-	if dom_node := n.dom_node() {
-		if dom_node.is_editing_host() {
-			return .contain
-		}
-		if element := dom_node.as_element() {
-			if layout_form_text_control_is_mutable(element) {
-				return .contain
-			}
-		}
-	}
 	if computed_value != .auto_ {
 		return computed_value
 	}

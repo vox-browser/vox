@@ -121,14 +121,11 @@ pub fn (mut model HTMLTextAreaElementModel) did_lose_focus() {
 		mut node := placeholder_text_node.as_node()
 		node.set_needs_repaint(.paint_commands)
 	}
-	model_pointer := voidptr(&model)
-	document := textarea_element(&model).document()
-	queue_a_task(.user_interaction, main_thread_event_loop(), document, fn [model_pointer] () {
-		mutable_model := unsafe { &HTMLTextAreaElementModel(model_pointer) }
-		change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
-		unsafe { &dom.EventTarget(textarea_element(mutable_model).as_node()) }
-		.dispatch_event(change_event)
-	})
+	// Notify script in the same stack as the committed focus change, matching
+	// the other engines and the synchronous text-edit input notifications.
+	change_event := dom.Event.create('change', dom.EventInit{ bubbles: true })
+	unsafe { &dom.EventTarget(textarea_element(&model).as_node()) }
+	.dispatch_event(change_event)
 }
 
 pub fn (model &HTMLTextAreaElementModel) default_tab_index_value() i32 {

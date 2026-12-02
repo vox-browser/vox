@@ -4282,6 +4282,14 @@ pub:
 	last_play_state_callback CSSAnimationLastPlayStateCallback = unsafe { nil }
 }
 
+// Keep each CSS animation occurrence: one keyframes name may occur more than
+// once in animation-name. The callback handles retain the concrete identity.
+pub struct CSSDefinedAnimationEntry {
+pub:
+	name string
+	animation &CSSAnimation_ = unsafe { nil }
+}
+
 // Either an Element or a PseudoElement.
 //
 // Its methods take it by value, and read `element_` into a local before
@@ -4510,7 +4518,16 @@ pub fn (abstract_element AbstractElement) set_counters_set(counters_set ?&CSSCou
 	element.set_counters_set(counters_set)
 }
 
+// Compatibility lookup for callers interested in a single name. The ordered
+// list remains authoritative; repeated names map to their last occurrence.
 pub fn (abstract_element AbstractElement) css_defined_animations() ?map[string]&CSSAnimation_ {
+	entries := abstract_element.css_defined_animation_entries() or { return none }
+	mut result := map[string]&CSSAnimation_{}
+	for entry in entries { result[entry.name] = entry.animation }
+	return result
+}
+
+pub fn (abstract_element AbstractElement) css_defined_animation_entries() ?[]CSSDefinedAnimationEntry {
 	element := abstract_element.element_
 	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
 	if element.has_css_defined_animations_flag
@@ -4527,29 +4544,36 @@ pub fn (mut abstract_element AbstractElement) set_has_css_defined_animations() {
 	element.has_css_defined_animations_flag = true
 }
 
-pub fn (mut abstract_element AbstractElement) set_css_defined_animation(name string, animation &CSSAnimation_) {
+pub fn (mut abstract_element AbstractElement) set_css_defined_animations(animations []CSSDefinedAnimationEntry) {
 	mut element := unsafe { &Element(abstract_element.element_) }
-	mut data := element.ensure_rare_style_data()
 	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
-	mut animations := (data.css_defined_animations[key] or { map[string]&CSSAnimation_{} }).clone()
-	animations[name] = animation
-	data.css_defined_animations[key] = animations
+	if animations.len == 0 {
+		if element.rare_data_ != unsafe { nil } && element.rare_data_.style_data_ != unsafe { nil } {
+			element.rare_data_.style_data_.css_defined_animations.delete(key)
+		}
+		return
+	}
+	mut data := element.ensure_rare_style_data()
+	data.css_defined_animations[key] = animations.clone()
 	element.has_css_defined_animations_flag = true
 }
 
-pub fn (mut abstract_element AbstractElement) remove_css_defined_animation(name string) {
-	mut element := unsafe { &Element(abstract_element.element_) }
-	if element.rare_data_ == unsafe { nil }
-		|| element.rare_data_.style_data_ == unsafe { nil } { return }
-	mut data := element.rare_data_.style_data_
-	key := if pseudo := abstract_element.pseudo_element_ { int(pseudo) } else { -1 }
-	mut animations := (data.css_defined_animations[key] or { return }).clone()
-	animations.delete(name)
-	if animations.len == 0 {
-		data.css_defined_animations.delete(key)
-	} else {
-		data.css_defined_animations[key] = animations.clone()
+pub fn (mut abstract_element AbstractElement) set_css_defined_animation(name string, animation &CSSAnimation_) {
+	mut entries := (abstract_element.css_defined_animation_entries() or { []CSSDefinedAnimationEntry{} }).clone()
+	for index, entry in entries {
+		if entry.name == name {
+			entries[index] = CSSDefinedAnimationEntry{name: name, animation: animation}
+			abstract_element.set_css_defined_animations(entries)
+			return
+		}
 	}
+	entries << CSSDefinedAnimationEntry{name: name, animation: animation}
+	abstract_element.set_css_defined_animations(entries)
+}
+
+pub fn (mut abstract_element AbstractElement) remove_css_defined_animation(name string) {
+	entries := abstract_element.css_defined_animation_entries() or { return }
+	abstract_element.set_css_defined_animations(entries.filter(it.name != name))
 }
 
 pub fn (abstract_element AbstractElement) visit(mut visitor CellVisitor) {

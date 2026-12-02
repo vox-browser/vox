@@ -557,6 +557,19 @@ fn test_nth_child_of_selector_is_not_serialized() {
 	assert selector_text_of(':nth-of-type(2n of .a)') == none
 }
 
+fn test_an_plus_b_matches_only_non_negative_steps() {
+	ascending := ANPlusBPattern{step_size: 2, offset: -1}
+	descending := ANPlusBPattern{step_size: -2, offset: 5}
+	assert ascending.matches(1)
+	assert ascending.matches(5)
+	assert !ascending.matches(2)
+	assert descending.matches(1)
+	assert descending.matches(5)
+	assert !descending.matches(7)
+	assert !ANPlusBPattern{step_size: 1, offset: 4}.matches(3)
+	assert !ANPlusBPattern{step_size: -1, offset: 3}.matches(4)
+}
+
 // Parser::parse_pseudo_element_selector() records the authored spelling of an
 // aliased pseudo-element, so it round-trips instead of collapsing to the
 // canonical name it aliases.

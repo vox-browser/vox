@@ -70,14 +70,17 @@ pub fn (p &Page) chrome_metrics() painting.ChromeMetrics {
 	return painting.new_chrome_metrics(p.client_.zoom_level()) or { panic(err) }
 }
 
-pub fn (mut p Page) handle_mouseup(target ?InputTarget, _ PixelPoint, button u32, _ u32,
-	_ u32) EventResult {
+pub fn (mut p Page) handle_mouseup(target ?InputTarget, position PixelPoint, button u32, buttons u32,
+	modifiers u32) EventResult {
 	defer {
 		if navigable := p.mouse_event_tracking_navigable_ {
-			navigable.reset_mouse_input_tracking()
 			p.mouse_event_tracking_navigable_ = none
+			navigable.reset_mouse_input_tracking()
 		}
 	}
+	p.event_handler.platform_mouse_position_ = position
+	p.event_handler.platform_mouse_buttons_ = buttons
+	p.event_handler.platform_mouse_modifiers_ = modifiers
 	return p.event_handler.handle_mouseup_with_button(target, button)
 }
 

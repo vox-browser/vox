@@ -2642,6 +2642,20 @@ fn test_collapsed_table_uses_winning_outer_grid_borders() {
 	assert cell.border_right.to_double() == 5
 }
 
+fn test_collapsed_table_spanning_edge_considers_every_neighbor() {
+	document := html.parse_document('<!doctype html><style>
+		table { border-collapse:collapse }
+		td { width:20px; height:10px; padding:0; border:1px solid }
+		#first { border-left:4px solid }
+		#second { border-left:8px solid }
+	</style><table><tr><td id="span" rowspan="2"></td><td id="first"></td></tr>
+		<tr><td id="second"></td></tr></table>')
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	assert used_for_id(result, 'span').border_right.to_double() == 8
+	assert used_for_id(result, 'first').border_left.to_double() == 4
+	assert used_for_id(result, 'second').border_left.to_double() == 8
+}
+
 fn test_missing_collapsed_table_cells_take_no_border_share() {
 	document := html.parse_document('<!doctype html><style>
 		table { border-collapse:collapse }

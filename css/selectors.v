@@ -515,6 +515,10 @@ pub fn PseudoElementSelector.new(type_ PseudoElement) PseudoElementSelector {
 }
 
 pub fn (selector PseudoElementSelector) serialize() string {
+	return selector.serialize_with_style_sheet(none)
+}
+
+fn (selector PseudoElementSelector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	mut builder := strings.new_builder(16)
 	builder.write_string('::')
 
@@ -529,7 +533,7 @@ pub fn (selector PseudoElementSelector) serialize() string {
 		.compound_selector {
 			if compound_selector := selector.compound_selector {
 				builder.write_u8(`(`)
-				builder.write_string(compound_selector.serialize())
+				builder.write_string(compound_selector.serialize_with_style_sheet(style_sheet))
 				builder.write_u8(`)`)
 			}
 		}
@@ -582,42 +586,22 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 		return false
 	}
 
-	// When "step_size == -1", selector represents first "offset" elements in document tree.
-	if pattern.step_size == -1 {
-		return !(pattern.offset <= 0 || index > pattern.offset)
-	}
-
-	// When "step_size == 1", selector represents last "offset" elements in document tree.
-	if pattern.step_size == 1 {
-		return !(pattern.offset < 0 || index < pattern.offset)
-	}
-
 	// When "step_size == 0", selector picks only the "offset" element.
 	if pattern.step_size == 0 {
 		return index == pattern.offset
 	}
-
-	// If both are negative, nothing can match.
-	if pattern.step_size < 0 && pattern.offset < 0 {
-		return false
+	if pattern.step_size == 1 {
+		return index >= pattern.offset
+	}
+	if pattern.step_size == -1 {
+		return index <= pattern.offset
 	}
 
-	// Like "a % b", but handles negative integers correctly.
-	canonical_modulo := fn (a int, b int) int {
-		mut c := a % b
-		if (c < 0 && b > 0) || (c > 0 && b < 0) {
-			c += b
-		}
-		return c
-	}
-
-	// When "step_size < 0", we start at "offset" and count backwards.
-	if pattern.step_size < 0 {
-		return index <= pattern.offset && canonical_modulo(index - pattern.offset, -pattern.step_size) == 0
-	}
-
-	// Otherwise, we start at "offset" and count forwards.
-	return index >= pattern.offset && canonical_modulo(index - pattern.offset, pattern.step_size) == 0
+	// Solve index = A*n + B for a non-negative integer n. Widen before
+	// subtraction so extreme 32-bit coefficients cannot overflow.
+	delta := i64(index) - i64(pattern.offset)
+	step_size := i64(pattern.step_size)
+	return delta % step_size == 0 && delta / step_size >= 0
 }
 
 // https://drafts.csswg.org/css-syntax-3/#serializing-anb
@@ -758,8 +742,31 @@ mut:
  payload_ SimpleSelectorPayload
 }
 
+fn selector_needs_any_namespace_prefix(style_sheet ?&CSSStyleSheet) bool {
+	sheet := style_sheet or { return false }
+	return sheet.default_namespace() != none
+}
+
+fn selector_named_namespace_is_default(name SelectorQualifiedName, style_sheet ?&CSSStyleSheet) bool {
+	if name.namespace_type != .named { return false }
+	sheet := style_sheet or { return false }
+	namespace_uri := sheet.namespace_uri(name.namespace_) or { return false }
+	default_namespace := sheet.default_namespace() or { return false }
+	return namespace_uri == default_namespace
+}
+
+fn selector_can_skip_universal(name SelectorQualifiedName, style_sheet ?&CSSStyleSheet) bool {
+	if name.namespace_type == .default_ { return true }
+	if name.namespace_type == .any { return !selector_needs_any_namespace_prefix(style_sheet) }
+	return selector_named_namespace_is_default(name, style_sheet)
+}
+
 // https://www.w3.org/TR/cssom/#serialize-a-simple-selector
 pub fn (simple_selector SimpleSelector) serialize() string {
+	return simple_selector.serialize_with_style_sheet(none)
+}
+
+fn (simple_selector SimpleSelector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	mut s := strings.new_builder(16)
 	match simple_selector.type_ {
 		.tag_name, .universal {
@@ -767,15 +774,15 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 			// 1. If the namespace prefix maps to a namespace that is not the default namespace and is not the null
 			//    namespace (not in a namespace) append the serialization of the namespace prefix as an identifier,
 			//    followed by a "|" (U+007C) to s.
-			if qualified_name.namespace_type == .named {
+			if qualified_name.namespace_type == .named && !selector_named_namespace_is_default(qualified_name, style_sheet) {
 				s.write_string(serialize_an_identifier(qualified_name.namespace_))
 				s.write_u8(`|`)
+			} else if qualified_name.namespace_type == .any && selector_needs_any_namespace_prefix(style_sheet) {
+				s.write_string('*|')
 			}
 
 			// 2. If the namespace prefix maps to a namespace that is the null namespace (not in a namespace)
 			//    append "|" (U+007C) to s.
-			// NOTE: Unlike an attribute selector, the any-namespace prefix is not
-			//       serialized here; `*|div` serializes as `div` and `*|*` as `*`.
 			if qualified_name.namespace_type == .none {
 				s.write_u8(`|`)
 			}
@@ -869,7 +876,7 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 						s.write_string(pseudo_class.an_plus_b_pattern.serialize())
 					}
 					.has, .host, .is_, .where, .not_ {
-						s.write_string(serialize_a_group_of_selectors(pseudo_class.argument_selector_list))
+						s.write_string(serialize_a_group_of_selectors_with_style_sheet(pseudo_class.argument_selector_list, style_sheet))
 					}
 					.dir, .state {
 						if ident := pseudo_class.ident {
@@ -894,7 +901,7 @@ pub fn (simple_selector SimpleSelector) serialize() string {
 		}
 		.pseudo_element {
 			// AD-HOC: Spec issue: https://github.com/w3c/csswg-drafts/issues/11997
-			s.write_string(simple_selector.pseudo_element().serialize())
+			s.write_string(simple_selector.pseudo_element().serialize_with_style_sheet(style_sheet))
 		}
 		.nesting {
 			// AD-HOC: Not in spec yet.
@@ -1319,6 +1326,10 @@ pub fn (selector Selector) specificity() u32 {
 
 // https://www.w3.org/TR/cssom/#serialize-a-selector
 pub fn (selector Selector) serialize() string {
+	return selector.serialize_with_style_sheet(none)
+}
+
+fn (selector Selector) serialize_with_style_sheet(style_sheet ?&CSSStyleSheet) string {
 	compound_selectors := selector.compound_selectors()
 	if compound_selectors.len == 0 {
 		return selector.text().trim_space()
@@ -1341,7 +1352,7 @@ pub fn (selector Selector) serialize() string {
 	for i, compound_selector in compound_selectors {
 		// 1. If there is only one simple selector in the compound selectors which is a universal selector, append the result of serializing the universal selector to s.
 		if compound_selector.simple_selectors.len == 1 && compound_selector.simple_selectors[0].type_ == .universal {
-			s.write_string(compound_selector.simple_selectors[0].serialize())
+			s.write_string(compound_selector.simple_selectors[0].serialize_with_style_sheet(style_sheet))
 		} else {
 			// 2. Otherwise, for each simple selector in the compound selectors that is not a universal selector
 			//    of which the namespace prefix maps to a namespace that is not the default namespace
@@ -1349,18 +1360,11 @@ pub fn (selector Selector) serialize() string {
 			for simple_selector in compound_selector.simple_selectors {
 				if simple_selector.type_ == .universal {
 					qualified_name := simple_selector.qualified_name()
-					if qualified_name.namespace_type == .default_ || qualified_name.namespace_type == .any {
+					if selector_can_skip_universal(qualified_name, style_sheet) {
 						continue
 					}
-					// FIXME: I *think* if we have a namespace prefix that happens to equal the same as the default namespace,
-					//        we also should skip it. But we don't have access to that here. eg:
-					// <style>
-					//   @namespace "http://example";
-					//   @namespace foo "http://example";
-					//   foo|*.bar { } /* This would skip the `foo|*` when serializing. */
-					// </style>
 				}
-				s.write_string(simple_selector.serialize())
+				s.write_string(simple_selector.serialize_with_style_sheet(style_sheet))
 			}
 		}
 
@@ -3927,7 +3931,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 		}
 		.none {
 			// "elements with name E without a namespace"
-			return element.namespace_uri() == none
+			return (element.namespace_uri() or { '' }).len == 0
 		}
 		.any {
 			// "elements with name E in any namespace, including those without a namespace"
@@ -3945,7 +3949,7 @@ fn matches_namespace(qualified_name SelectorQualifiedName, element &dom.Element,
 			// In CSS Namespaces a namespace name consisting of the empty string is taken to represent the null namespace
 			// or lack of a namespace.
 			if selector_namespace.len == 0 {
-				return element.namespace_uri() == none
+				return (element.namespace_uri() or { '' }).len == 0
 			}
 
 			return element.namespace_uri() or { '' } == selector_namespace

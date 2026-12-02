@@ -262,6 +262,7 @@ pub fn (mut handler EventHandler) clear_mousedown_tracking() {
 	handler.mousedown_visual_viewport_position_ = none
 	handler.mousedown_click_count = 0
 	handler.mousedown_target_is_drag_candidate_ = false
+	handler.mousedown_preserved_selection_ = false
 }
 
 fn (handler &EventHandler) should_ignore_device_input_event() bool {
@@ -318,7 +319,9 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button(target ?InputTarg
 
 pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(target ?InputTarget, position PixelPoint, button u32, modifiers u32, click_count int, enable_autoscroll bool) EventResult {
 	if button == 0 {
-		handler.clear_mousedown_tracking()
+		// Vox dispatches nested documents through this shared handler. A new
+		// primary interaction must also end stale selection and autoscroll.
+		handler.reset_mouse_input_tracking()
 	}
 	handler.platform_mouse_button_ = button
 	handler.platform_mouse_position_ = position
@@ -410,7 +413,10 @@ pub fn (mut handler EventHandler) handle_mouseup_with_button(target ?InputTarget
 	value := target
 	if !input_target_is_enabled(value) { return .dropped }
 	if value.node != none {
-		_ = handler.dispatch_a_pointer_event_for_a_device_that_supports_hover('pointerup', value)
+		pressed_node := handler.mousedown_node_
+		dispatch_result := handler.dispatch_a_pointer_event_for_a_device_that_supports_hover('pointerup', value)
+		handler.finish_preserved_selection_after_mouseup(pressed_node, value.node, button,
+			dispatch_result)
 		if !middle_button_autoscrolled {
 			if click_target := handler.click_target_for_mouseup(value) {
 				mut click_document := (click_target.node or { return .handled }).document()

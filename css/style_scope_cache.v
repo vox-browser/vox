@@ -793,6 +793,30 @@ fn (build RuleCacheInvalidationBuild) add_selector(mut data StyleInvalidationDat
 	data.build_selector_dependencies(selector, boundary, build.unpublished)
 }
 
+fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet, default_namespace string) ?string {
+	if selector.is_slotted() || selector.has_part_pseudo_element() {
+		return none
+	}
+	compound_selectors := selector.compound_selectors()
+	if compound_selectors.len == 0 {
+		return none
+	}
+	// Pseudo-elements are stored in their originating element's compound in V.
+	for simple_selector in compound_selectors[compound_selectors.len - 1].simple_selectors {
+		if simple_selector.type_ !in [.tag_name, .universal] {
+			continue
+		}
+		qualified_name := simple_selector.qualified_name()
+		return match qualified_name.namespace_type {
+			.default_ { ?string(default_namespace) }
+			.none { ?string('') }
+			.any { none }
+			.named { sheet.namespace_uri(qualified_name.namespace_) }
+		}
+	}
+	return default_namespace
+}
+
 fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 	if rule.type_ !in [.style, .nested_declarations] { return }
 	mut context := unsafe { &RuleCacheBuildContext(raw_context) }
@@ -823,11 +847,19 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		}
 	}
 
+	default_namespace := sheet.default_namespace()
 	for selector in absolutized_selectors.selectors {
+		// Without a default, the selector matcher already enforces any
+		// explicit namespace. Skip building a separate filter for each rule.
+		namespace_filter := if default_uri := default_namespace {
+			style_scope_namespace_filter_for_rule(selector, sheet, default_uri)
+		} else {
+			none
+		}
 		mut matching_rule := &MatchingRule{
 			rule: style_scope_mut_css_rule(rule)
 			sheet: style_scope_mut_css_style_sheet(sheet)
-			default_namespace: sheet.default_namespace()
+			default_namespace: namespace_filter
 			selector: selector
 			style_sheet_index: style_sheet_index
 			rule_index: context.rule_index
@@ -2227,11 +2259,8 @@ fn style_scope_shadow_root_is_none(value ?&dom.ShadowRoot) bool {
 }
 
 fn style_scope_filter_namespace_rule(element_namespace_uri ?string, rule &MatchingRule) bool {
-	if default_namespace := rule.default_namespace {
-		if element_namespace := element_namespace_uri {
-			return element_namespace == default_namespace
-		}
-		return false
+	if namespace_filter := rule.default_namespace {
+		return (element_namespace_uri or { '' }) == namespace_filter
 	}
 	return true
 }

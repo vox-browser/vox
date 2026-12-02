@@ -571,6 +571,7 @@ pub mut:
 	content_visibility_             CSSContentVisibility_ = .visible
 	opacity_                        f32 = 1.0
 	visibility_                     CSSVisibility_ = .visible
+	user_select_                    CSSUserSelect = .auto_
 	font_weight_                    f64 = 400
 	scroll_behavior_                ScrollBehavior = .auto_
 	scroll_snap_strictness_none_ bool = true
@@ -5936,7 +5937,8 @@ pub fn (mut e Element) play_or_cancel_animations_after_display_property_change()
 	// resumes each animation according to its last CSS animation-play-state.
 	has_display_none_inclusive_ancestor := e.as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
 	for _, animations in e.rare_data_.style_data_.css_defined_animations {
-		for _, animation in animations {
+		for entry in animations {
+			animation := entry.animation
 			if has_display_none_inclusive_ancestor {
 				animation.cancel()
 				continue

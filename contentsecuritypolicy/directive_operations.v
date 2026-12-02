@@ -418,7 +418,16 @@ pub fn does_element_match_source_list_for_type_and_source(element ?ElementContex
 	if does_a_source_list_allow_all_inline_behavior_for_type(source_list, type_) {
 		return .matches
 	}
-	if type_ in [.script, .style] && is_element_nonceable(element) {
+	// HTML and SVG style elements use their internal nonce even when the IDL
+	// setter did not create a nonce attribute. Script elements retain the
+	// nonceability checks that reject suspicious or duplicate attributes.
+	is_nonceable := if value := element {
+		(type_ == .style && value.is_html_or_svg && value.is_style)
+			|| (type_ == .script && is_element_nonceable(element))
+	} else {
+		false
+	}
+	if is_nonceable {
 		value := element or { ElementContext{} }
 		for expression in source_list {
 			if parsed := parse_source_expression(.nonce_source, expression) {

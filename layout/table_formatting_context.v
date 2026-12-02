@@ -261,17 +261,99 @@ fn table_row_is_collapsed(row &Node) bool {
 	return false
 }
 
-fn resolved_collapsed_table_cell_border(table &Node, rows []&Node, placements_by_coordinate map[u64]TableCellPlacement, row_groups_by_index map[int]TableRowGroupInfo, column_definitions_by_index map[int]TableColumnDefinition, column_count int, placement TableCellPlacement, side TableBorderSide) TableBorderCandidate {
-	mut winner := table_border_candidate(placement.cell, side, .cell, placement.row, placement.column)
-	neighbor_row, neighbor_column, neighbor_side := match side {
-		.left { placement.row, placement.column - placement.column_span, TableBorderSide.right }
-		.right { placement.row, placement.column + placement.column_span, TableBorderSide.left }
-		.top { placement.row - placement.row_span, placement.column, TableBorderSide.bottom }
-		.bottom { placement.row + placement.row_span, placement.column, TableBorderSide.top }
+struct TableCellBorderSegments {
+	horizontal map[u64]TableBorderCandidate
+	vertical   map[u64]TableBorderCandidate
+}
+
+struct TableCellBorderLookup {
+	unit_cells []TableCellPlacement
+	row_starts []int
+	segments ?TableCellBorderSegments
+}
+
+fn table_cell_border_lookup(placements []TableCellPlacement, row_count int) TableCellBorderLookup {
+	mut row_starts := []int{len: row_count + 1}
+	for index, placement in placements {
+		if placement.row_span != 1 || placement.column_span != 1 {
+			return TableCellBorderLookup{segments: shared_table_cell_border_segments(placements)}
+		}
+		row_starts[placement.row + 1] = index + 1
 	}
-	if neighbor_row >= 0 && neighbor_column >= 0 {
-		if neighbor := placements_by_coordinate[table_placement_key(neighbor_row, neighbor_column)] {
-			winner = winning_table_border(winner, table_border_candidate(neighbor.cell, neighbor_side, .cell, neighbor.row, neighbor.column))
+	// With unit spans, placements in each row start at column zero and
+	// continue in order. Copy the preceding offset across empty rows.
+	for index in 1 .. row_starts.len {
+		if row_starts[index] == 0 {
+			row_starts[index] = row_starts[index - 1]
+		}
+	}
+	return TableCellBorderLookup{unit_cells: placements, row_starts: row_starts}
+}
+
+// Cell borders meet at shared slot boundaries, independent of either cell's
+// span. Looking up a neighbor by subtracting the current cell's span misses
+// neighbors whose origin or span differs, and misses other cells along a
+// spanning edge. Retain the existing row/column/table candidate pipeline while
+// resolving cell contributions once per segment.
+fn shared_table_cell_border_segments(placements []TableCellPlacement) TableCellBorderSegments {
+	mut horizontal := map[u64]TableBorderCandidate{}
+	mut vertical := map[u64]TableBorderCandidate{}
+	for placement in placements {
+		for side in [TableBorderSide.top, .bottom] {
+			row := if side == .top { placement.row } else { placement.row + placement.row_span }
+			candidate := table_border_candidate(placement.cell, side, .cell, placement.row, placement.column)
+			for column in placement.column .. placement.column + placement.column_span {
+				key := table_placement_key(row, column)
+				horizontal[key] = if previous := horizontal[key] {
+					winning_table_border(previous, candidate)
+				} else { candidate }
+			}
+		}
+		for side in [TableBorderSide.left, .right] {
+			column := if side == .left { placement.column } else { placement.column + placement.column_span }
+			candidate := table_border_candidate(placement.cell, side, .cell, placement.row, placement.column)
+			for row in placement.row .. placement.row + placement.row_span {
+				key := table_placement_key(row, column)
+				vertical[key] = if previous := vertical[key] {
+					winning_table_border(previous, candidate)
+				} else { candidate }
+			}
+		}
+	}
+	return TableCellBorderSegments{horizontal: horizontal, vertical: vertical}
+}
+
+fn resolved_collapsed_table_cell_border(table &Node, rows []&Node, cell_borders &TableCellBorderLookup, row_groups_by_index map[int]TableRowGroupInfo, column_definitions_by_index map[int]TableColumnDefinition, column_count int, placement TableCellPlacement, side TableBorderSide) TableBorderCandidate {
+	mut winner := table_border_candidate(placement.cell, side, .cell, placement.row, placement.column)
+	if segments := cell_borders.segments {
+		if side == .top || side == .bottom {
+			row := if side == .top { placement.row } else { placement.row + placement.row_span }
+			for column in placement.column .. placement.column + placement.column_span {
+				if segment := segments.horizontal[table_placement_key(row, column)] {
+					winner = winning_table_border(winner, segment)
+				}
+			}
+		} else {
+			column := if side == .left { placement.column } else { placement.column + placement.column_span }
+			for row in placement.row .. placement.row + placement.row_span {
+				if segment := segments.vertical[table_placement_key(row, column)] {
+					winner = winning_table_border(winner, segment)
+				}
+			}
+		}
+	} else {
+		row, column, neighbor_side := match side {
+			.left { placement.row, placement.column - 1, TableBorderSide.right }
+			.right { placement.row, placement.column + 1, TableBorderSide.left }
+			.top { placement.row - 1, placement.column, TableBorderSide.bottom }
+			.bottom { placement.row + 1, placement.column, TableBorderSide.top }
+		}
+		if row >= 0 && row + 1 < cell_borders.row_starts.len && column >= 0 {
+			index := cell_borders.row_starts[row] + column
+			if index < cell_borders.row_starts[row + 1] {
+				neighbor := cell_borders.unit_cells[index].cell
+				winner = winning_table_border(winner, table_border_candidate(neighbor, neighbor_side, .cell, row, column))
+			}
 		}
 	}
 
@@ -360,13 +442,7 @@ fn resolve_collapsed_table_borders(mut state LayoutState, table &Node, rows []&N
 		table_state.set_use_collapsing_borders_model(collapsed)
 		table_state.set_is_collapsed_borders_table_box(collapsed)
 	}
-	// TableGrid::m_cells_by_coordinate provides constant-time neighboring-cell
-	// lookup upstream. Preserve that complexity instead of rescanning every
-	// placement for all four edges of every cell.
-	mut placements_by_coordinate := map[u64]TableCellPlacement{}
-	for placement in placements {
-		placements_by_coordinate[table_placement_key(placement.row, placement.column)] = placement
-	}
+	cell_borders := if collapsed { table_cell_border_lookup(placements, rows.len) } else { TableCellBorderLookup{} }
 	row_groups_by_index := table_row_groups_by_index(rows)
 	mut column_definitions_by_index := map[int]TableColumnDefinition{}
 	for definition in column_definitions {
@@ -398,10 +474,10 @@ fn resolve_collapsed_table_borders(mut state LayoutState, table &Node, rows []&N
 			cell_state.clear_override_borders_data()
 			continue
 		}
-		left := resolved_collapsed_table_cell_border(table, rows, placements_by_coordinate, row_groups_by_index, column_definitions_by_index, column_count, placement, .left)
-		right := resolved_collapsed_table_cell_border(table, rows, placements_by_coordinate, row_groups_by_index, column_definitions_by_index, column_count, placement, .right)
-		top := resolved_collapsed_table_cell_border(table, rows, placements_by_coordinate, row_groups_by_index, column_definitions_by_index, column_count, placement, .top)
-		bottom := resolved_collapsed_table_cell_border(table, rows, placements_by_coordinate, row_groups_by_index, column_definitions_by_index, column_count, placement, .bottom)
+		left := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .left)
+		right := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .right)
+		top := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .top)
+		bottom := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .bottom)
 		left_width := CSSPixels.nearest_value_for(left.border_data.width)
 		right_width := CSSPixels.nearest_value_for(right.border_data.width)
 		top_width := CSSPixels.nearest_value_for(top.border_data.width)

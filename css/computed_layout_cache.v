@@ -123,7 +123,7 @@ mut:
 	computed_values_resize_                        Resize
 	computed_values_border_spacing_horizontal_     Length
 	computed_values_border_spacing_vertical_       Length
-	computed_values_color_interpolation_           ColorInterpolation
+	computed_values_color_interpolation_           ColorInterpolation = .srgb
 	computed_values_color_interpolation_filters_   ColorInterpolation = .srgb_linear
 	computed_values_clip_                          Clip
 	computed_values_cursor_                        []CursorData

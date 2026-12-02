@@ -68,6 +68,7 @@ fn computed_properties_to_dom(computed &ComputedProperties) &dom.CSSComputedProp
 		content_visibility_: content_visibility_to_dom(computed.content_visibility())
 		opacity_: computed.opacity()
 		visibility_: visibility_to_dom(computed.visibility())
+		user_select_: user_select_to_dom(computed.user_select())
 		font_weight_: computed.font_weight()
 		math_depth_: computed.math_depth()
 		math_style_: math_style_to_dom(computed.math_style())
@@ -114,6 +115,16 @@ fn attempted_pseudo_class_matches_to_dom(computed &ComputedProperties) u8 {
 }
 
 // css -> dom enum translations for the layout-facing computed fields mirrored above.
+
+fn user_select_to_dom(value UserSelect) dom.CSSUserSelect {
+	return match value {
+		.auto_ { .auto_ }
+		.text { .text }
+		.none_ { .none_ }
+		.contain { .contain }
+		.all { .all }
+	}
+}
 
 fn overflow_to_dom(overflow Overflow) dom.CSSOverflow_ {
 	return match overflow {

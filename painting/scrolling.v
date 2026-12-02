@@ -129,6 +129,20 @@ pub fn (state ScrollState) cumulative_offset(index int) Point {
 	return offset
 }
 
+// A nested sticky box needs only its sticky ancestors' visual shifts. The
+// enclosing scroll frame is accounted for by the live scrollport rectangle.
+pub fn (state &ScrollState) cumulative_sticky_offset(index int) Point {
+	mut offset := Point{}
+	mut current := index
+	for current > 0 && current < state.frames.len {
+		frame := state.frame_at(current)
+		if !frame.is_sticky() { break }
+		offset = offset.add(frame.own_offset())
+		current = frame.parent_index()
+	}
+	return offset
+}
+
 pub fn (state ScrollState) nearest_scrolling_ancestor(index int) int {
 	if index <= 0 || index >= state.frames.len {
 		return 0

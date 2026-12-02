@@ -1590,11 +1590,13 @@ pub fn (style_value FilterValueListStyleValue) absolutized(context ComputationCo
 				})
 			}
 			FilterOperationDropShadow {
+				radius := filter_value.radius or { StyleValue(LengthStyleValue.create(Length.make_px(0))) }
+				color := filter_value.color or { StyleValue(KeywordStyleValue.create(.currentcolor)) }
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_value.offset_x.absolutized(context)
 					offset_y: filter_value.offset_y.absolutized(context)
-					radius: absolutized_style_value_option(filter_value.radius, context)
-					color: absolutized_style_value_option(filter_value.color, context)
+					radius: radius.absolutized(context)
+					color: color.absolutized(context)
 				})
 			}
 			FilterOperationHueRotate {
@@ -1952,7 +1954,26 @@ pub fn (style_value RadialSizeStyleValue) to_string() string {
 }
 
 pub fn (style_value RadialSizeStyleValue) properties_equal(other RadialSizeStyleValue) bool {
-	return style_value.components_ == other.components_
+	if style_value.components_.len != other.components_.len {
+		return false
+	}
+	for index, component in style_value.components_ {
+		other_component := other.components_[index]
+		match component {
+			RadialExtentComponent {
+				if other_component !is RadialExtentComponent
+					|| component.extent != other_component.extent {
+					return false
+				}
+			}
+			StyleValue {
+				if other_component !is StyleValue || !component.equals(&other_component) {
+					return false
+				}
+			}
+		}
+	}
+	return true
 }
 
 // --- RandomValueSharingStyleValue ---
@@ -3648,7 +3669,8 @@ pub fn (style_value StyleValueList) to_string() string {
 }
 
 pub fn (style_value StyleValueList) properties_equal(other StyleValueList) bool {
-	if style_value.separator_ != other.separator_ || style_value.values_.len != other.values_.len {
+	if style_value.separator_ != other.separator_ || style_value.collapsible_ != other.collapsible_
+		|| style_value.values_.len != other.values_.len {
 		return false
 	}
 	for index, value in style_value.values_ {

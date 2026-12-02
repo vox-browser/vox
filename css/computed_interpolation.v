@@ -1328,6 +1328,7 @@ pub mut:
 	fill_mode       AnimationFillMode
 	composition     AnimationComposition
 	name            string
+	name_index      int
 	timeline        ?&AnimationTimeline
 }
 
@@ -2491,13 +2492,13 @@ pub fn (c &ComputedProperties) assemble_coordinated_value_list(base_property_id 
 }
 
 pub fn (c &ComputedProperties) color_interpolation() ColorInterpolation {
-	value := c.property(.color_interpolation, .yes) or { return .auto_ }
-	keyword := computed_interpolation_style_value_keyword(value) or { return .auto_ }
+	value := c.property(.color_interpolation, .yes) or { return .srgb }
+	keyword := computed_interpolation_style_value_keyword(value) or { return .srgb }
 	return match keyword {
 		.auto { ColorInterpolation.auto_ }
 		.srgb { ColorInterpolation.srgb }
 		.linearrgb { ColorInterpolation.srgb_linear }
-		else { ColorInterpolation.auto_ }
+		else { ColorInterpolation.srgb }
 	}
 }
 
@@ -5046,6 +5047,7 @@ pub fn (c &ComputedProperties) animations(abstract_element &dom.AbstractElement)
 			fill_mode: computed_interpolation_animation_fill_mode_from_style_value(fill_mode_values[i])
 			composition: computed_interpolation_animation_composition_from_style_value(composition_values[i])
 			name: computed_interpolation_animation_name_from_style_value(name_values[i])
+			name_index: i
 			timeline: computed_interpolation_animation_timeline_from_style_value(timeline_values[i], abstract_element)
 		}
 	}
@@ -6557,6 +6559,10 @@ pub fn interpolate_discrete(from &dom.StyleValue, to &dom.StyleValue, delta f64,
 }
 
 pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
+	return interpolate_property_with_color_context(element, property_id, a_from, a_to, delta, allow_discrete, none)
+}
+
+fn interpolate_property_with_color_context(element &dom.Element, property_id PropertyID, a_from &dom.StyleValue, a_to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete, color_context ?ColorResolutionContext) ?&dom.StyleValue {
 	from := with_keyword_values_resolved_boundary(element, property_id, a_from)
 	to := with_keyword_values_resolved_boundary(element, property_id, a_to)
 	if property_id == .font_palette {
@@ -6596,7 +6602,8 @@ pub fn interpolate_property(element &dom.Element, property_id PropertyID, a_from
 			return value
 		}
 	}
-	calculation_context := InterpolationCalculationContext.for_property(property_id)
+	mut calculation_context := InterpolationCalculationContext.for_property(property_id)
+	calculation_context.color_resolution = color_context
 
 	match animation_type_from_longhand_property(property_id) {
 		.by_computed_value {
@@ -7168,21 +7175,25 @@ fn interpolate_basic_shape_ellipse(calculation_context InterpolationCalculationC
 }
 
 fn interpolate_style_value_impl(calculation_context InterpolationCalculationContext, from StyleValue, to StyleValue, delta f64, allow_discrete AllowDiscrete) ?StyleValue {
-	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
-		// Handle mixed percentages and dimensions by constructing the same weighted
-		// calculation tree represented by the C++ Sum/Product calculation nodes.
-		return interpolate_mixed_style_value(calculation_context, from, to, delta)
-	}
-
-	if from.type_() == .color {
-		// The element-aware entry points install the layout color context used during style interpolation.
+	// currentColor is a keyword, but combines with other colors before the
+	// general mixed-type path. During style computation the caller supplies
+	// the style being sampled, which need not have a layout node yet.
+	if from.has_color() && to.has_color() {
 		color_resolution_context := calculation_context.color_resolution or {
 			ColorResolutionContext{}
 		}
 		if interpolated := interpolate_style_values_color(from, to, delta, none, color_resolution_context) {
 			return interpolated
 		}
-		return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		if from.type_() == .color && to.type_() == .color {
+			return StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
+		}
+	}
+
+	if from.type_() != to.type_() || from.is_calculated() || to.is_calculated() {
+		// Handle mixed percentages and dimensions by constructing the same weighted
+		// calculation tree represented by the C++ Sum/Product calculation nodes.
+		return interpolate_mixed_style_value(calculation_context, from, to, delta)
 	}
 
 	return match from {
@@ -7686,8 +7697,10 @@ pub fn interpolate_repeatable_style_value_list(calculation_context Interpolation
 
 pub fn interpolate_value(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -7703,8 +7716,10 @@ pub fn interpolate_value(element &dom.Element, calculation_context Interpolation
 
 pub fn interpolate_repeatable_list(element &dom.Element, calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	mut context := calculation_context
-	if layout_node := element.as_node().unsafe_layout_node() {
-		context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+	if context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			context.color_resolution = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	from_value := style_value_logic_from_dom(calculation_context.property, from) or {
 		return interpolate_discrete(from, to, delta, allow_discrete)
@@ -8440,9 +8455,9 @@ fn interpolate_filter_function(calculation_context InterpolationCalculationConte
 				from_radius := from.radius or { zero }
 				to_radius := to.radius or { zero }
 				interpolated_radius := interpolate_style_value(calculation_context, from_radius, to_radius, delta, allow_discrete) or { return none }
-				transparent := StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
-				from_color_value := from.color or { transparent }
-				to_color_value := to.color or { transparent }
+				current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+				from_color_value := from.color or { current_color }
+				to_color_value := to.color or { current_color }
 				interpolated_color_value := interpolate_style_values_color(from_color_value, to_color_value, delta, none, color_context) or {
 					StyleValue(ColorStyleValue.create_from_color(Color.black(), .modern, none))
 				}
@@ -8482,9 +8497,11 @@ fn interpolate_filter_value_list(element &dom.Element, calculation_context Inter
 	for i := to_list.len; i < from_list.len; i++ {
 		to_list << (interpolation_filter_initial_value(from_list[i]) or { return none })
 	}
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 	mut result := []FilterStyleValue{cap: from_list.len}
 	for i in 0 .. from_list.len {
@@ -8510,9 +8527,11 @@ pub fn interpolate_box_shadow(element &dom.Element, calculation_context Interpol
 	interpolation_extend_shadow_list(mut from_shadows, to_shadows)
 	interpolation_extend_shadow_list(mut to_shadows, from_shadows)
 
-	mut color_context := ColorResolutionContext{}
-	if layout_node := element.as_node().unsafe_layout_node() {
-		color_context = color_resolution_context_for_layout_node(layout_node)
+	mut color_context := calculation_context.color_resolution or { ColorResolutionContext{} }
+	if calculation_context.color_resolution == none {
+		if layout_node := element.as_node().unsafe_layout_node() {
+			color_context = color_resolution_context_for_layout_node(layout_node)
+		}
 	}
 
 	mut blur_context := calculation_context
@@ -8925,6 +8944,7 @@ fn filter_style_value_initial_value_for_accumulation(value FilterStyleValue) ?Fi
 				offset_x: filter_style_value_zero_length()
 				offset_y: filter_style_value_zero_length()
 				radius: filter_style_value_zero_length()
+				color: StyleValue(ColorStyleValue.create(Color.rgba(0, 0, 0, 0)))
 			})
 		}
 		FilterOperationHueRotate {
@@ -8972,15 +8992,16 @@ fn filter_style_value_add_optional_lengths(a ?StyleValue, b ?StyleValue) ?StyleV
 	return StyleValue(LengthStyleValue.create(Length.make_px(a_value + b_value)))
 }
 
-fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue) ?StyleValue {
-	underlying_value := underlying or { return animated }
-	animated_value := animated or { return underlying }
+fn filter_style_value_accumulate_colors(underlying ?StyleValue, animated ?StyleValue, context ColorResolutionContext) ?StyleValue {
+	current_color := StyleValue(KeywordStyleValue.create(.currentcolor))
+	underlying_value := underlying or { current_color }
+	animated_value := animated or { current_color }
 	// Keep out-of-gamut endpoints until the sampled color is interpolated.
 	// Adding quantized channels here both clamps too early and ignores alpha.
-	return composite_colors(underlying_value, animated_value, ColorResolutionContext{}) or { return animated }
+	return composite_colors(underlying_value, animated_value, context)
 }
 
-fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue) ?FilterStyleValue {
+fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated FilterStyleValue, context ColorResolutionContext) ?FilterStyleValue {
 	return match underlying {
 		FilterOperationBlur {
 			if animated is FilterOperationBlur {
@@ -9026,7 +9047,7 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 		}
 		FilterOperationDropShadow {
 			if animated is FilterOperationDropShadow {
-				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color)
+				accumulated_color := filter_style_value_accumulate_colors(underlying.color, animated.color, context)
 				FilterStyleValue(FilterOperationDropShadow{
 					offset_x: filter_style_value_add_lengths(underlying.offset_x, animated.offset_x)
 					offset_y: filter_style_value_add_lengths(underlying.offset_y, animated.offset_y)
@@ -9044,6 +9065,10 @@ fn filter_style_value_accumulate_filter(underlying FilterStyleValue, animated Fi
 }
 
 pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_list []FilterStyleValue) []FilterStyleValue {
+	return accumulate_filter_function_with_color_context(underlying_list, animated_list, ColorResolutionContext{})
+}
+
+fn accumulate_filter_function_with_color_context(underlying_list []FilterStyleValue, animated_list []FilterStyleValue, context ColorResolutionContext) []FilterStyleValue {
 	// https://drafts.csswg.org/filter-effects/#accumulation
 	// Accumulation of <filter-value-list>s follows the same matching and extending rules as interpolation, falling
 	// back to replace behavior if the lists do not match. Instead of interpolating matching <filter-function> pairs,
@@ -9075,18 +9100,28 @@ pub fn accumulate_filter_function(underlying_list []FilterStyleValue, animated_l
 
 	mut result := []FilterStyleValue{cap: max_size}
 	for i in 0 .. max_size {
-		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i]) or { return []FilterStyleValue{} }
+		accumulated := filter_style_value_accumulate_filter(extended_underlying[i], extended_animated[i], context) or { return []FilterStyleValue{} }
 		result << accumulated
 	}
 	return result
 }
 
 pub fn composite_value(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation) ?&dom.StyleValue {
+	return composite_value_with_color_context(property_id, underlying_value, animated_value, composite_operation, ColorResolutionContext{})
+}
+
+fn composite_value_with_color_context(property_id PropertyID, underlying_value &dom.StyleValue, animated_value &dom.StyleValue, composite_operation CompositeOperation, context ColorResolutionContext) ?&dom.StyleValue {
 	if composite_operation == .replace {
 		return none
 	}
 	underlying := style_value_logic_from_dom(property_id, underlying_value) or { return none }
 	animated := style_value_logic_from_dom(property_id, animated_value) or { return none }
+	if property_id in [.filter, .backdrop_filter] && composite_operation == .accumulate
+		&& underlying is FilterValueListStyleValue && animated is FilterValueListStyleValue {
+		filters := accumulate_filter_function_with_color_context(underlying.filter_value_list(), animated.filter_value_list(), context)
+		if filters.len == 0 { return none }
+		return dom_style_value_from_value_logic(StyleValue(FilterValueListStyleValue.create(filters)))
+	}
 	if property_id == .transform {
 		result := composite_transform_lists(underlying, animated, composite_operation) or {
 			return none
@@ -11127,6 +11162,8 @@ pub struct MatchingRule {
 pub mut:
 	rule                         ?&CSSRule
 	sheet                        ?&CSSStyleSheet
+	// Namespace constraint of the target compound, including explicit prefixes.
+	// Retain the public field name for callers constructing matching rules.
 	default_namespace            ?string
 	selector                     Selector
 	style_sheet_index            uint
@@ -11678,7 +11715,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					parent_value := parent_computed.property(.text_align, .no) or { return }
+					parent_value := parent_computed.property(.text_align, .yes) or { return }
 					parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 						return
 					}
@@ -11714,7 +11751,7 @@ fn compute_text_align(mut properties ComputedProperties, abstract_element dom.Ab
 		if parent := abstract_element.element_to_inherit_style_from() {
 			if dom_computed := parent.computed_properties() {
 				if parent_computed := computed_properties_from_dom(dom_computed) {
-					if parent_value := parent_computed.property(.text_align, .no) {
+					if parent_value := parent_computed.property(.text_align, .yes) {
 						parent_keyword := computed_interpolation_style_value_keyword(parent_value) or {
 							Keyword.start
 						}
@@ -12005,6 +12042,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		final_values = s.compute_keyframe_values(abstract_element, final_keyframe, computed_properties)
 	}
 	s.clear_computation_context_caches()
+	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
 	for property_id, initial_start in start_values {
 		mut start := unsafe { initial_start }
 		mut end := unsafe { initial_start }
@@ -12019,17 +12057,17 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		underlying := computed_properties.property(property_id, .yes) or { continue }
 		start_operation := if property_id in start_keyframe.use_initial_properties { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
 		end_operation := if property_id in end_keyframe.use_initial_properties { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
-		if composited := composite_value(property_id, underlying, start, start_operation) {
+		if composited := composite_value_with_color_context(property_id, underlying, start, start_operation, color_context) {
 			start = composited
 		}
-		if composited := composite_value(property_id, underlying, end, end_operation) {
+		if composited := composite_value_with_color_context(property_id, underlying, end, end_operation, color_context) {
 			end = composited
 		}
 		if final_value := final_values[property_id] {
-			start = accumulate_animation_iterations(property_id, start, final_value, effect.current_iteration)
-			end = accumulate_animation_iterations(property_id, end, final_value, effect.current_iteration)
+			start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
+			end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
 		}
-		if interpolated := interpolate_property(abstract_element.element(), property_id, start, end, interval_progress, .yes) {
+		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
 			installed := samples.adopt(interpolated)
 			persistent := platform.enter_persistent()
 			computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
@@ -12850,19 +12888,35 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 		}
 		return
 	}
-	mut defined_names := map[string]bool{}
-	for animation_properties in animation_definitions {
-		defined_names[animation_properties.name] = true
-		if existing := storage.animation(abstract_element, animation_properties.name) {
-			mut animation := unsafe { existing }
-			mut effect := unsafe { &KeyframeEffect(animation.effect_) }
-			effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
-			animation.apply_css_properties(animation_properties)
+	mut existing_animations := storage.animations_for(abstract_element)
+	mut new_animations := []&CSSAnimation{cap: animation_definitions.len}
+	// Match from the end, consuming the last matching old occurrence once.
+	// Thus changing "a" to "a, a" keeps the old animation in the second slot.
+	for index := animation_definitions.len - 1; index >= 0; index-- {
+		animation_properties := animation_definitions[index]
+		mut matching_index := -1
+		for old_index := existing_animations.len - 1; old_index >= 0; old_index-- {
+			if existing_animations[old_index].animation_name() == animation_properties.name {
+				matching_index = old_index
+				break
+			}
+		}
+		if matching_index >= 0 {
+			mut animation := existing_animations[matching_index]
+			existing_animations.delete(matching_index)
+			if animation.effect_ != unsafe { nil } {
+				mut effect := animation.effect_
+				effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
+				animation.apply_css_properties(animation_properties)
+			}
+			animation.set_animation_name_index(animation_properties.name_index)
+			new_animations << animation
 			continue
 		}
 
 		mut animation := CSSAnimation.create()
 		animation.set_animation_name(animation_properties.name)
+		animation.set_animation_name_index(animation_properties.name_index)
 		animation.set_owning_element(abstract_element)
 		animation.start_time_ = s.animation_time_ms_
 		mut effect := KeyframeEffect.create()
@@ -12871,9 +12925,11 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 
 		effect.set_key_frame_set(s.resolve_animation_keyframes(animation_properties.name, cascaded_properties, abstract_element))
 		effect.set_target(abstract_element)
-		storage.set(abstract_element, animation_properties.name, animation)
+		new_animations << animation
 	}
-	storage.remove_animations_not_named(abstract_element, defined_names)
+	for mut animation in existing_animations { animation.cancel() }
+	new_animations.reverse_in_place()
+	storage.set_animations(abstract_element, new_animations)
 }
 
 pub fn (s &StyleComputer) should_reject_with_ancestor_filter(selector Selector) bool {
