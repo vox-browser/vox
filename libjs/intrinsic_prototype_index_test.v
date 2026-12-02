@@ -13,8 +13,8 @@ fn test_intrinsic_prototypes_use_complete_key_indexes() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	realm := vm.realm()
-	assert realm.object_prototype_record().indexed_properties != none
-	assert realm.function_prototype_record().indexed_properties != none
+	assert realm.object_prototype_record().slots.indexed_properties != none
+	assert realm.function_prototype_record().slots.indexed_properties != none
 }
 
 // Script additions, redefinitions and deletions on the indexed prototypes

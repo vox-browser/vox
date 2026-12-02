@@ -78,10 +78,10 @@ fn (mut runtime Runtime) install_static_range_binding(parent voidptr) ! {
  return prototype;
 })')!
 	defer { runtime.release_javascript_value(factory) }
-	mut arguments := [parent, C.JSContextGetGlobalObject(runtime.context)]
-	arguments << functions
+	mut argument_values := [parent, C.JSContextGetGlobalObject(runtime.context)]
+	argument_values << functions
 	binding.static_range_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory,
-		C.vox_jsc_JSValueMakeUndefined(runtime.context), arguments)!)!
+		C.vox_jsc_JSValueMakeUndefined(runtime.context), argument_values)!)!
 }
 
 fn (mut runtime Runtime) javascript_static_range(range &dom.StaticRange) !voidptr {

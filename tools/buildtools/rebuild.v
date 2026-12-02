@@ -5,7 +5,7 @@ import time
 import rand
 import json2 as json
 
-const build_protocol = 'bundle-lease-v10-vtools'
+const build_protocol = 'bundle-lease-v11-linear-inventory'
 
 fn validate_repository(root string) ! {
 	if !os.is_dir(join(root, '.git')) || !trimmed_eq(git(root, 'branch', '--show-current')!, 'master') {

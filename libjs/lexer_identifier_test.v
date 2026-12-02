@@ -9,7 +9,7 @@ fn test_lexer_ascii_identifier_runs_preserve_unicode_and_source_positions() {
 	assert first.token_type == .identifier
 	assert first.value_len == u32(utf16(first_source).len)
 	assert first.identifier_value != unsafe { nil }
-	assert first.identifier_value.data == utf16('alpha0_$𐐀moreabc')
+	assert first.identifier_value.as_slice() == utf16('alpha0_$𐐀moreabc')
 
 	private_token := lexer.next()
 	assert private_token.token_type == .private_identifier

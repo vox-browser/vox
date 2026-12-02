@@ -48,7 +48,9 @@ fn test_source_nonstreaming_error_resets_before_return_and_matches_real_utf16_br
 	}
 }
 
-fn test_source_streaming_error_retains_owner_until_explicit_nonstreaming_reset() {
+// Encoding spec 7d2e3e08: when a streaming decode() throws, the next call
+// starts with a new decoder, so the consumed BOM state is forgotten.
+fn test_fatal_streaming_error_resets_decoder_and_bom_state() {
 	decoder := TextDecoder.construct('utf-8', TextDecoderOptions{ fatal: true })!
 	assert decoder.decode([u8(0xef), 0xbb, 0xbf, `A`], TextDecodeOptions{ stream: true })! == 'A'
 	if _ := decoder.decode([u8(0xff)], TextDecodeOptions{ stream: true }) {
@@ -56,10 +58,22 @@ fn test_source_streaming_error_retains_owner_until_explicit_nonstreaming_reset()
 	} else {
 		assert err.msg() == 'TypeError: Decoding failed'
 	}
-	assert decoder.utf8_decoder_.life_cycle == .converting
-	// Source streaming errors retain the prior consumed-BOM state.
-	assert decoder.decode([u8(0xef), 0xbb, 0xbf, `B`], TextDecodeOptions{ stream: true })! == '\ufeffB'
+	assert decoder.utf8_decoder_.life_cycle == .at_utf8_start
+	assert decoder.decode([u8(0xef), 0xbb, 0xbf, `B`], TextDecodeOptions{ stream: true })! == 'B'
 	assert decoder.decode(none, TextDecodeOptions{})! == ''
 	assert decoder.utf8_decoder_.life_cycle == .at_utf8_start
 	assert decoder.decode([u8(0xef), 0xbb, 0xbf, `C`], TextDecodeOptions{})! == 'C'
+}
+
+// WPT encoding/textdecoder-mistakes.any.js, "EUC-JP JIS0212 state after a
+// fatal streaming error": the ASCII byte pushed back by the failed call is
+// dropped with the reset, so the next call decodes from a fresh state.
+fn test_fatal_streaming_error_resets_euc_jp_jis0212_state() {
+	decoder := TextDecoder.construct('euc-jp', TextDecoderOptions{ fatal: true })!
+	if _ := decoder.decode([u8(0x8f), 0xa2, 0x20], TextDecodeOptions{ stream: true }) {
+		assert false
+	} else {
+		assert err.msg() == 'TypeError: Decoding failed'
+	}
+	assert decoder.decode([u8(0xa1), 0xa1], TextDecodeOptions{})! == '\u3000'
 }

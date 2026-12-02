@@ -10,12 +10,12 @@ pub fn (mut instance BinaryMachineModuleInstance) compiled_fn_table(store &Binar
 		instance.compiled_fn_table_built_ = true
 		return &instance.compiled_fn_table_
 	}
-	mut table := &instance.compiled_fn_table_
+	mut target_table := &instance.compiled_fn_table_
 	// AK::Vector resize_with_default_value_and_keep_capacity preserves existing
 	// entries. Only new entries receive the source zero/null default.
-	table.entries.ensure_cap(count)
-	table.entries.trim(count)
-	for table.entries.len < count { table.entries << BinaryMachineCompiledFunctionEntry{} }
+	target_table.entries.ensure_cap(count)
+	target_table.entries.trim(count)
+	for target_table.entries.len < count { target_table.entries << BinaryMachineCompiledFunctionEntry{} }
 	mut all_ready := true
 	for index, address in instance.functions() {
 		function := store.unsafe_get_function(address)
@@ -26,7 +26,7 @@ pub fn (mut instance BinaryMachineModuleInstance) compiled_fn_table(store &Binar
 			compiled := &function.code().body.compiled_instructions
 			native := binary_cranelift_entry_acquire(compiled)
 			if native == 0 { continue }
-			table.entries[index] = BinaryMachineCompiledFunctionEntry{
+			target_table.entries[index] = BinaryMachineCompiledFunctionEntry{
 				handler_ptr:          native
 				dispatches_ptr:       uint(compiled.dispatches.data)
 				src_dst_ptr:          uint(compiled.src_dst_mappings.data)
@@ -40,5 +40,5 @@ pub fn (mut instance BinaryMachineModuleInstance) compiled_fn_table(store &Binar
 		}
 	}
 	instance.compiled_fn_table_built_ = all_ready
-	return table
+	return target_table
 }

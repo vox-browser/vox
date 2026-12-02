@@ -213,17 +213,17 @@ fn layout_vertical_table_wrapper(mut state LayoutState, wrapper &Node, mut wrapp
 		// The cell is placed in its row's block axis like vertical-align places
 		// a horizontal table's cells: baseline cells align their first
 		// baselines, the others go to the row's block-start, center or end.
-		free := row_widths[placement.row].minus(used.border_box_width())
+		free_space := row_widths[placement.row].minus(used.border_box_width())
 		before := if table_cell_is_baseline_aligned(cell) {
 			ascents[placement.row].minus(cell_ascents[placement_index])
 		} else {
 			match cell.computed_values().vertical_align() {
-				.middle { CSSPixels.from_raw(free.raw_value() / 2) }
-				.bottom { free }
+				.middle { CSSPixels.from_raw(free_space.raw_value() / 2) }
+				.bottom { free_space }
 				else { CSSPixels.new(0) }
 			}
 		}
-		after := free.minus(before)
+		after := free_space.minus(before)
 		if reverse {
 			used.padding_right = used.padding_right.plus(before)
 			used.padding_left = used.padding_left.plus(after)

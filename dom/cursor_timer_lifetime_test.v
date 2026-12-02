@@ -1,3 +1,4 @@
+@[has_globals]
 module dom
 
 #include "cursor_timer_lifetime_test.h"

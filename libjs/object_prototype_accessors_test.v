@@ -52,7 +52,7 @@ fn test_legacy_accessor_definitions_preserve_the_other_callback_and_replace_data
 		assert same_value(second.getter?, Value.from_object(getter.object))
 		assert same_value(second.setter?, Value.from_object(setter.object))
 		assert second.enumerable? && second.configurable?
-		assert object.get(mut vm, key)!.number == 42
+		assert object.get(mut vm, key)!.as_double() == 42
 	}
 }
 
@@ -98,7 +98,7 @@ fn test_legacy_accessor_definition_observes_receiver_then_callability_then_key_c
 				assert false
 			} else {
 				if mode == 2 {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					message := thrown_value(err).as_object().error_message()?.str()
 					assert message == if mode == 0 {
@@ -223,7 +223,7 @@ fn test_legacy_accessor_lookup_boxes_before_converting_property_key() {
 				if receiver.is_null() {
 					assert thrown_value(err).as_object().error_message()?.str() == 'ToObject on null or undefined'
 				} else {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				}
 			}
 		}

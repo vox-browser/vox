@@ -179,3 +179,32 @@ console.log("half "+getComputedStyle(container).width+" "+getComputedStyle(targe
 	// The descendant follows its parent through the parent's transition.
 	assert messages == ['start 10px container', 'half 15px 15px 0']
 }
+
+fn test_compact_animation_samples_each_property_interval() {
+	$if !darwin {
+		return
+	}
+	mut document := parse_browser_navigation_document('<!doctype html><div id="target" style="width:10px;opacity:1"></div>',
+		dom.URL{ value: 'https://example.test/' }, none)
+	mut runtime := browserjs.Runtime.create()
+	defer {
+		runtime.close()
+		document.finalize()
+	}
+	mut messages := []string{}
+	run_document_javascript(document, document.url.serialize(), [r'
+const element = document.getElementById("target");
+const animation = element.animate([
+    { width: "0px", opacity: 0 },
+    { offset: 0.5, opacity: 1, easing: "steps(1, jump-end)" },
+    { width: "100px", opacity: 0 }
+], 1000);
+animation.pause();
+const style = getComputedStyle(element);
+animation.currentTime = 250;
+console.log(style.width + " " + style.opacity);
+animation.currentTime = 750;
+console.log(style.width + " " + style.opacity);
+'], runtime, mut messages)
+	assert messages == ['25px 0.5', '75px 1']
+}

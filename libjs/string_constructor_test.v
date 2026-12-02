@@ -25,7 +25,7 @@ fn test_string_constructor_initialization_preserves_source_order_descriptors_and
 	assert constructor.own_property_keys().map(it.str()) == ['prototype', 'raw', 'fromCharCode',
 		'fromCodePoint', 'length', 'name']
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'String'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	assert voidptr(constructor.prototype?) == voidptr(realm.function_prototype_record())
 	property := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert voidptr(property.value?.as_object()) == voidptr(prototype)
@@ -38,7 +38,7 @@ fn test_string_constructor_initialization_preserves_source_order_descriptors_and
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 1
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 		assert voidptr(method.prototype?) == voidptr(realm.function_prototype_record())
 	}
 }
@@ -106,9 +106,9 @@ fn test_string_constructor_converts_once_before_new_target_lookup_and_preserves_
 		return Value.from_object(foreign_prototype)
 	}, unsafe { nil }, attribute_configurable, foreign.function_prototype)
 	result := construct(mut vm, constructor, [Value.from_object(argument)], target)!
-	assert voidptr(result.string_object?.value) == voidptr(text)
-	assert result.get(mut vm, PropertyName.from_str('length'))!.number == 3
-	assert result.get(mut vm, PropertyName.from_number(0))!.as_string().utf16.data == [
+	assert voidptr(result.exotic_slots.string_object?.value) == voidptr(text)
+	assert result.get(mut vm, PropertyName.from_str('length'))!.as_double() == 3
+	assert result.get(mut vm, PropertyName.from_number(0))!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 	]
 	assert voidptr(result.prototype?) == voidptr(foreign_prototype)
@@ -117,10 +117,10 @@ fn test_string_constructor_converts_once_before_new_target_lookup_and_preserves_
 	bound := BoundFunction.create(local, constructor.as_object(), js_null(), [
 		Value.from_string(text),
 	])
-	assert voidptr(construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.string_object?.value) == voidptr(text)
+	assert voidptr(construct(mut vm, Value.from_object(bound.object), []Value{}, none)!.exotic_slots.string_object?.value) == voidptr(text)
 	for arguments in [[]Value{}, [js_undefined()]] {
 		boxed := construct(mut vm, constructor, arguments, none)!
-		assert boxed.string_object?.value.str() == if arguments.len == 0 {
+		assert boxed.exotic_slots.string_object?.value.str() == if arguments.len == 0 {
 			''
 		} else {
 			'undefined'

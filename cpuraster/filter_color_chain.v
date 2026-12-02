@@ -54,7 +54,7 @@ pub fn apply_canvas_color_chain_in_place(mut pixels []u8, width int, height int,
 }
 
 fn canvas_color_chain_pixel(input [4]f32, stages []CanvasColorStage, initial_linear_rgb bool) [4]u8 {
-	mut straight := input
+	mut straight := unsafe { input }
 	mut linear_rgb := initial_linear_rgb
 	for index in 0 .. stages.len {
 		stage := &stages[index]

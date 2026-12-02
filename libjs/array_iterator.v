@@ -26,7 +26,7 @@ pub fn ArrayIterator.create(realm &Realm, array Value, kind PropertyKind, protot
 	mut object := Object.create(realm, prototype)
 	object.class_name = 'ArrayIterator'
 	iterator := &ArrayIterator{object: object, array: array, iteration_kind: kind}
-	object.array_iterator = iterator
+	object.mut_exotic_slots().array_iterator = iterator
 	return iterator
 }
 
@@ -37,7 +37,7 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	assert target.is_object()
 	array := target.as_object()
 	index := iterator.index
-	length := if typed_array := array.typed_array {
+	length := if typed_array := array.exotic_object_slots().typed_array {
 		record := make_typed_array_with_buffer_witness_record(typed_array, .seq_cst)
 		if is_typed_array_out_of_bounds(record) {
 			return vm.throw_error_type(.type_error, .buffer_out_of_bounds, 'TypedArray')
@@ -68,7 +68,7 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 // other exotic provider), whose length and own elements are read directly.
 @[inline]
 fn (object &Object) direct_array_record() ?&ArrayObject {
-	if object.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
+	if object.exotic_slots.proxy_object != none || !object.reads_directly() || !use_direct_array_iteration() { return none }
 	return object.array_object
 }
 
@@ -80,7 +80,7 @@ fn (object &Object) direct_array_element(index u64) ?Value {
 	_ := object.direct_array_record() or { return none }
 	position := object.array_index_position(PropertyName.from_number(u32(index)))
 	if position < 0 { return none }
-	value := object.properties[position].value
+	value := object.stored_own_value(position)
 	if value.is_accessor() { return none }
 	return value
 }

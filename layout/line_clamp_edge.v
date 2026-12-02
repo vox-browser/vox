@@ -32,26 +32,29 @@ fn commit_line_clamp_edges_in_subtree(mut state LayoutState, node &Node,
 	ancestor_clip ?css.CSSPixelRect) {
 	mut child_clip := ancestor_clip
 	if styled := node.as_node_with_style() {
-		if original_used := state.try_get(styled) {
-			mut used := state.get_mutable(styled)
-			if original_used.is_invisible_for_line_clamp() {
-				used.set_clip_decided_by_parent(css.CSSPixelRect{})
-				return
-			}
-			used.set_clip_decided_by_parent(none)
-			if node.is_floating() {
+		if used := state.try_get(styled) {
+			invisible := used.is_invisible_for_line_clamp()
+			mut node_clip := ?css.CSSPixelRect(none)
+			if invisible {
+				node_clip = css.CSSPixelRect{}
+			} else if node.is_floating() {
 				if clip := ancestor_clip {
 					position := paint_cumulative_offset(node, state, used)
 					border_x := position.x().minus(used.padding_left).minus(used.border_left)
 					border_y := position.y().minus(used.padding_top).minus(used.border_top)
-					used.set_clip_decided_by_parent(css.CSSPixelRect{
+					node_clip = css.CSSPixelRect{
 						x: clip.x.minus(border_x)
 						y: clip.y.minus(border_y)
 						width: clip.width
 						height: clip.height
-					})
+					}
 				}
 			}
+			if used.clip_decided_by_parent() != node_clip {
+				mut writable := state.mutable_box_values(styled)
+				writable.set_clip_decided_by_parent(node_clip)
+			}
+			if invisible { return }
 			// Each independent formatting context owns its floats. In particular,
 			// a float which clamps its own lines does not clip its own padding.
 			if used.has_line_clamp_point() {

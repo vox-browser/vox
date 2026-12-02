@@ -28,21 +28,21 @@ fn (mut request StreamReadRequestBinding) complete(value streams.Value, done boo
 	if host.closed || host.document.has_been_destroyed() { return }
 	host.stream_entry(fn [mut host, capability, value, done, failure] (mut vm libjs.VM) !libjs.Value {
 		if reason := failure {
-			return libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.stream_error_value(mut vm, reason)!])
+			return capability.settle_value(mut vm, true, host.stream_error_value(mut vm, reason)!)
 		}
 		chunk := host.stream_value_to_js(mut vm, value) or {
-			return libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])
+			return capability.settle_value(mut vm, true, host.fetch_error_value(mut vm, err))
 		}
 		mut result := libjs.Object.create(host.realm, host.realm.object_prototype)
 		attributes := libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable
 		result.define_direct_property(libjs.PropertyName.from_str('value'), chunk, attributes)
 		result.define_direct_property(libjs.PropertyName.from_str('done'), libjs.Value.from_bool(done), attributes)
-		return libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [libjs.Value.from_object(result)])
+		return capability.settle_value(mut vm, false, libjs.Value.from_object(result))
 	}) or { if report := host.hooks.exception { report(exception_message(err)) } }
 	host.release_completed_fetch_aborts()
 }
 
-fn (mut host Host) start_stream_read(mut vm libjs.VM, mut reader streams.ReadableStreamDefaultReader, capability &libjs.JSPromiseCapability) {
+fn (mut host Host) start_stream_read(mut _vm libjs.VM, mut reader streams.ReadableStreamDefaultReader, capability &libjs.JSPromiseCapability) {
 	if reader.reader_stream() == none {
 		host.settle_fetch_error(capability, error('TypeError: Reader has no associated stream'))
 		return

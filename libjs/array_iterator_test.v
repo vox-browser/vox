@@ -56,7 +56,7 @@ fn test_array_iterators_yield_sparse_inherited_values_and_real_entry_arrays() {
 		for index, value in values {
 			element := [Value.from_i32(42), Value.from_i32(17), js_undefined()][index]
 			match kind {
-				.key { assert value.number == f64(index) }
+				.key { assert value.as_double() == f64(index) }
 				.value { assert value == element }
 				.key_and_value {
 					pair := value.as_object()
@@ -85,9 +85,9 @@ fn test_array_iterator_length_is_live_and_exhaustion_releases_target_permanently
 		fn (mut vm VM) !Value { return throw_completion(Value.from_i32(17)) },
 		unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
 	mut iterator := ArrayIterator.create(vm.realm(), Value.from_object(target), .key, parent)
-	assert iterator.next(mut vm, parent)!.value.number == 0
+	assert iterator.next(mut vm, parent)!.value.as_double() == 0
 	state.length = Value.from_i32(3)
-	assert iterator.next(mut vm, parent)!.value.number == 1
+	assert iterator.next(mut vm, parent)!.value.as_double() == 1
 	state.length = Value.from_i32(1)
 	assert iterator.next(mut vm, parent)!.done
 	assert iterator.array.is_undefined() && iterator.index == 2
@@ -121,7 +121,7 @@ fn test_array_iterator_throws_before_or_after_index_increment_at_the_source_boun
 		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
 		mut iterator := ArrayIterator.create(vm.realm(), Value.from_object(target), .value, parent)
 		if _ := iterator.next(mut vm, parent) { assert false } else {
-			assert thrown_value(err).number == match mode {
+			assert thrown_value(err).as_double() == match mode {
 				'length throws' { 17 }
 				'length conversion throws' { 9 }
 				else { 42 }
@@ -145,13 +145,13 @@ fn test_array_iterator_preserves_saved_index_across_reentrant_length_access() {
 		fn [mut state, mut iterator, parent] (mut vm VM) !Value {
 		if !state.nested {
 			state.nested = true
-			assert iterator.next(mut vm, parent)!.value.number == 0
+			assert iterator.next(mut vm, parent)!.value.as_double() == 0
 		}
 		return Value.from_i32(3)
 	}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
-	assert iterator.next(mut vm, parent)!.value.number == 0
+	assert iterator.next(mut vm, parent)!.value.as_double() == 0
 	assert iterator.index == 2
-	assert iterator.next(mut vm, parent)!.value.number == 2
+	assert iterator.next(mut vm, parent)!.value.as_double() == 2
 	assert iterator.next(mut vm, parent)!.done
 }
 
@@ -169,8 +169,8 @@ fn test_array_iterator_keeps_large_numeric_indices_and_decimal_element_keys() {
 			result := iterator.next(mut vm, parent)!
 			assert !result.done && iterator.index == index + 1
 			match kind {
-				.key { assert result.value.number == f64(index) }
-				.value { assert result.value.number == 42 }
+				.key { assert result.value.as_double() == f64(index) }
+				.value { assert result.value.as_double() == 42 }
 				.key_and_value {
 					assert create_list_from_array_like(mut vm, result.value, unsafe { nil })! == [Value.from_f64(f64(index)), Value.from_i32(42)]
 				}
@@ -189,7 +189,7 @@ fn test_array_iterator_prototype_brand_descriptors_and_compiled_next_calls() {
 	assert method_descriptor.writable? && method_descriptor.configurable? && !method_descriptor.enumerable?
 	method := method_descriptor.value?
 	assert method.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'next'
-	assert method.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert method.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	tag := prototype.object.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()))?
 	assert tag.configurable? && !tag.writable? && !tag.enumerable?
 	assert tag.value?.as_string().str() == 'Array Iterator'
@@ -206,7 +206,7 @@ fn test_array_iterator_prototype_brand_descriptors_and_compiled_next_calls() {
 	mut global := vm.realm().global_object_record()
 	global.define_direct_property(PropertyName.from_str('iterator'), Value.from_object(iterator.object), 7)
 	mut script := Script.parse('iterator.next().value;', vm.realm(), 'array-iterator.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	mut done_script := Script.parse('iterator.next().done;', vm.realm(), 'array-iterator-done.js', unsafe { nil })!
 	assert vm.run(mut done_script)!.as_bool()
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

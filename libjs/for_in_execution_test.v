@@ -29,11 +29,12 @@ fn test_for_in_keeps_distinct_names_with_the_same_hash() {
 	prototype.define_direct_property(key, Value.from_i32(1), attribute_enumerable)
 	mut object := Object.create(vm.realm(), prototype)
 	object.define_direct_property(key, Value.from_i32(2), attribute_enumerable)
-	iterator_object := create_property_name_iterator(mut vm, Value.from_object(object))!
-	mut iterator := iterator_object.slots.property_name_iterator or { panic('Missing property iterator') }
-	// Seed a different name in the bucket to exercise both the collision and
-	// the duplicate check when the iterator reaches the prototype.
-	iterator.visited_names[property_lookup_hash(key)] = PropertyName.from_str('distinct')
+	mut iterator := create_property_name_iterator(mut vm, Value.from_object(object))!
+	// Seed a different name in the hashed bucket to exercise both the collision
+	// and the duplicate check when the iterator reaches the prototype.
+	mut maps := &PropertyNameVisitedMaps{}
+	maps.names[property_lookup_hash(key)] = PropertyName.from_str('distinct')
+	iterator.large = maps
 	first := iterator.next(mut vm)!
 	assert !first.done && first.value.as_string().str() == 'shared'
 	assert iterator.next(mut vm)!.done
@@ -43,17 +44,17 @@ fn test_for_in_var_hoisting_primitive_wrapping_nullish_and_assignment_targets() 
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	assert for_in_eval(mut vm, 'function f(){var before=typeof key;for(var key in {a:1,b:2}){};return before+":"+key};f()')!.as_string().str() == 'undefined:b'
-	assert for_in_eval(mut vm, 'var key=42;for(var key in null){};for(var key in undefined){};key')!.number == 42
+	assert for_in_eval(mut vm, 'var key=42;for(var key in null){};for(var key in undefined){};key')!.as_double() == 42
 	assert for_in_eval(mut vm, 'var out="";for(var k in "ab"){out+=k};for(var k in 42){out+="bad"};out')!.as_string().str() == '01'
 	assert for_in_eval(mut vm, 'var holder={};var count=0;for(holder[count++] in {x:1,y:2}){};holder[0]+holder[1]+":"+count')!.as_string().str() == 'xy:2'
-	assert for_in_eval(mut vm, 'var x=1;for(var x=42 in null){};x')!.number == 42
+	assert for_in_eval(mut vm, 'var x=1;for(var x=42 in null){};x')!.as_double() == 42
 }
 
 fn test_for_in_lexical_tdz_constants_and_distinct_closure_environments() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	assert for_in_eval(mut vm, 'var callbacks=[];for(let key in {a:1,b:2,c:3}){callbacks.push(function(){return key})};callbacks[0]()+callbacks[1]()+callbacks[2]()+":"+typeof key')!.as_string().str() == 'abc:undefined'
-	assert for_in_eval(mut vm, 'var lengths=0;for(const {length:n} in {aa:1,bbbb:2}){lengths+=n};lengths')!.number == 6
+	assert for_in_eval(mut vm, 'var lengths=0;for(const {length:n} in {aa:1,bbbb:2}){lengths+=n};lengths')!.as_double() == 6
 	assert for_in_eval(mut vm, 'var outside=42;var caught=false;try{for(let outside in outside){}}catch(e){caught=e instanceof ReferenceError};outside+":"+caught')!.as_string().str() == '42:true'
 	assert for_in_eval(mut vm, 'var immutable=false;try{for(const k in {a:1}){k="b"}}catch(e){immutable=e instanceof TypeError};immutable')!.as_bool()
 }
@@ -88,7 +89,7 @@ fn test_for_in_enumeration_consumes_shared_budget_and_invalid_targets_are_reject
 	mut script := Script.parse('for(var k in many){}', vm.realm(), 'for-in-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 20 }) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert for_in_eval(mut vm, '6*7')!.number == 42
+		assert for_in_eval(mut vm, '6*7')!.as_double() == 42
 		mut executable := script.compile(mut vm)!
 		for mut instruction in executable.instructions {
 			if instruction.op == .property_name_iterator_next {
@@ -104,4 +105,18 @@ fn test_for_in_enumeration_consumes_shared_budget_and_invalid_targets_are_reject
 		return
 	}
 	assert false, 'for-in enumeration must share the caller budget'
+}
+
+fn test_for_in_skips_empty_ordinary_prototypes_and_backfills_shadowed_names() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	// The receiver level defers its names while Object.prototype is empty;
+	// adding prototype properties mid-loop must still respect shadowing.
+	assert for_in_eval(mut vm, 'var p={};var o=Object.create(p);o.a=1;o.b=2;var out=[];for(var k in o){out.push(k);if(k==="a"){p.a=9;p.c=3}};out.join()')!.as_string().str() == 'a,b,c'
+	// A receiver key deleted before it is reached does not shadow the prototype.
+	assert for_in_eval(mut vm, 'var p2={x:5};var o2=Object.create(p2);o2.a=1;o2.x=2;var out2=[];for(var k in o2){out2.push(k+(k==="x"?o2[k]:""));if(k==="a")delete o2.x};out2.join()')!.as_string().str() == 'a,x5'
+	assert for_in_eval(mut vm, 'Object.prototype.inherited=1;var out3=[];for(var k in {own:1})out3.push(k);delete Object.prototype.inherited;out3.join()')!.as_string().str() == 'own,inherited'
+	assert for_in_eval(mut vm, 'var big={};for(var i=0;i<80;i++)big["k"+i]=i;var proto={k3:1,extra:2};Object.setPrototypeOf(big,proto);var n=0,last;for(var k in big){n++;last=k};n+":"+last')!.as_string().str() == '81:extra'
+	assert for_in_eval(mut vm, 'var out4=[];for(var k in "ab")out4.push(k);for(var k in 5)out4.push(k);for(var k in {})out4.push(k);out4.join()')!.as_string().str() == '0,1'
+	assert for_in_eval(mut vm, 'class A{m(){}};class B extends A{constructor(){super();this.f=1}};var out5=[];for(var k in new B())out5.push(k);out5.join()')!.as_string().str() == 'f'
 }

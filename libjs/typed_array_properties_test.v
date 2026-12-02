@@ -17,7 +17,7 @@ fn test_typed_array_integer_indexed_properties_suppress_prototypes_and_keep_ordi
 	buffer.maximum_byte_length = uint(8)
 	array := TypedArray.create(vm.realm(), .uint8, 3, buffer, parent)
 	mut object := array.object
-	assert object.get(mut vm, PropertyName.from_number(0))!.number == 0
+	assert object.get(mut vm, PropertyName.from_number(0))!.as_double() == 0
 	assert object.has_property(PropertyName.from_number(0))
 	assert !object.internal_delete(PropertyName.from_number(0))
 	for name in ['3', '-0', 'NaN', '1.5', '4294967295'] {
@@ -27,8 +27,8 @@ fn test_typed_array_integer_indexed_properties_suppress_prototypes_and_keep_ordi
 		assert object.internal_delete(key)
 		assert !object.create_data_property(mut vm, key, Value.from_i32(42))!
 	}
-	assert object.get(mut vm, PropertyName.from_str('01'))!.number == 99
-	assert object.get(mut vm, PropertyName.from_str('label'))!.number == 99
+	assert object.get(mut vm, PropertyName.from_str('01'))!.as_double() == 99
+	assert object.get(mut vm, PropertyName.from_str('label'))!.as_double() == 99
 	first := PropertyName.from_symbol(Symbol.create(utf16_string('first'), .unique))
 	second := PropertyName.from_symbol(Symbol.create(utf16_string('second'), .unique))
 	private_key := PropertyName.from_symbol(Symbol.create_private())
@@ -196,7 +196,7 @@ fn test_typed_array_set_rechecks_bounds_after_observable_value_conversion() {
 			if mode == 'detach' { assert buffer.is_detached()
 			 }
 		} else {
-			assert mode == 'throw' && thrown_value(err).number == 17
+			assert mode == 'throw' && thrown_value(err).as_double() == 17
 		}
 		assert log.events == ['convert']
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

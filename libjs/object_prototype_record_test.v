@@ -17,7 +17,7 @@ fn test_object_prototype_installs_source_metadata_and_immutable_root() {
 		assert property.writable? && property.configurable? && !property.enumerable?
 		method := property.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().utf16.str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == length
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == length
 		assert method.internal_get_prototype_of()? == realm.function_prototype_record()
 	}
 	to_string := object.get(mut vm, PropertyName.from_str('toString'))!

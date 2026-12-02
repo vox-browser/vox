@@ -78,7 +78,7 @@ export MACOSX_DEPLOYMENT_TARGET
 # A worker already running when the build protocol changes must finish its
 # current job, then hand off before starting another compiler. The successor
 # uses the same queued request and guard; no process is interrupted.
-if [ "${VOX_BUILD_COMPILE_PROTOCOL:-}" != bundle-lease-v10-vtools ]; then
+if [ "${VOX_BUILD_COMPILE_PROTOCOL:-}" != bundle-lease-v11-linear-inventory ]; then
     v_tool rebuild_browser --upgrade-worker
     exit 75
 fi
@@ -178,6 +178,10 @@ for adblock_asset in engine.snapshot.bin engine.snapshot.json.gz engine.js.gz; d
     fi
 done
 
+mkdir -p "$resources_dir/intl"
+cp -c "$repo_dir/libjs/intl_data/locales.dat" "$resources_dir/intl/locales.dat"
+cp -c "$repo_dir/libjs/intl_collation_data/root.dat" "$resources_dir/intl/collation-root.dat"
+
 extra_cflags=""
 if [ "$gc_mode" = boehm ] || [ "$gc_mode" = boehm_full ]; then
     # The compatibility compiler's source-built collector has only 2048
@@ -270,7 +274,7 @@ if [ -n "$input_compressor" ] && { [ "$v_backend" != c ] || [ "$c_mode" != singl
     exit 1
 fi
 set -- -b "$v_backend" -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
-    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets \
+    -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets -d vox_packaged_intl_data \
     -path "$repo_dir|$prealloc_modules|$font_modules|$http_modules|$ui2_modules|@vmodules|@vlib"
 if [ "${VOX_KEEP_C:-0}" = 1 ]; then
     set -- "$@" -keepc
@@ -296,6 +300,12 @@ if [ "$gc_mode" = prealloc ] && [ "${VOX_PREALLOC_SAMPLER:-0}" = 1 ]; then
     sampler_object="$repo_dir/Build/v/prealloc_allocation_sampler.o"
     cc -O2 -c "$repo_dir/tools/prealloc_allocation_sampler.c" -o "$sampler_object"
     extra_ldflags="$extra_ldflags $sampler_object"
+fi
+if [ "$gc_mode" = prealloc ] && [ "${VOX_BUILD_JS_HEAP:-1}" = 1 ]; then
+    # Collect what JavaScript allocates and no longer reaches (platform/js_heap.c);
+    # arena memory stays uncollected and serves as the collector's roots.
+    # VOX_BUILD_JS_HEAP=0 builds without it; VOX_JS_HEAP=0 turns it off at run time.
+    set -- "$@" -d vox_js_heap
 fi
 if [ "$gc_mode" = prealloc ]; then
     # Thread-local bump arenas without a collector; V's free() is a no-op.

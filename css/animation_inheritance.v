@@ -69,6 +69,10 @@ fn (computer &StyleComputer) element_has_relevant_animations(element &dom.Elemen
 		if hook.has_relevant_animations != unsafe { nil }
 			&& hook.has_relevant_animations(hook.target, target) { return true }
 	}
+	if (computer.css_animation_storage_ == unsafe { nil } || computer.css_animation_storage_.entries.len == 0)
+		&& (computer.css_transition_storage_ == unsafe { nil } || computer.css_transition_storage_.associated_transitions.len == 0) {
+		return false
+	}
 	if computer.target_has_relevant_css_animations(target) { return true }
 	if element.pseudo_element_record_count() > 0 {
 		for raw := 0; raw < int(dom.PseudoElement.known_pseudo_element_count); raw++ {

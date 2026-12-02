@@ -67,7 +67,7 @@ pub fn (mut host CanvasWebGLHost) install(mut runtime Runtime) ! {
 		return native_canvas_element_identity_keys(voidptr(host), host.elements, element)
 	}, fn [mut host] (registry &CanvasElementRegistry) {
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: voidptr(host))
 	$if darwin || linux || windows {
 		host.install_xr(mut runtime)!
 	}

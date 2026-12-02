@@ -5,7 +5,9 @@ import html
 import webidl
 import dom
 import highresolutiontime
+import os
 
+const eager_font_face_set_cache = os.getenv('VOX_EAGER_FONT_FACE_SET_CACHE') == '1'
 
 fn C.vox_jsc_JSObjectGetTypedArrayBuffer(context voidptr, object voidptr, exception &voidptr) voidptr
 fn C.vox_jsc_JSObjectGetArrayBufferBytesPtr(context voidptr, object voidptr, exception &voidptr) voidptr
@@ -55,7 +57,7 @@ pub fn (mut host FontFaceHost) install(mut runtime Runtime) ! {
 		did_add:     fn [handle, owner] (face &css.FontFaceObject) {
 			mut host := unsafe { &FontFaceHost(handle) }
 			mut runtime := unsafe { &Runtime(owner) }
-			if host.closed { return }
+			if host.closed || !host.set_cache_initialized { return }
 			wrapper := host.wrap_face(mut runtime, face) or { return }
 			runtime.call_javascript_function(host.set_cache,
 				C.vox_jsc_JSValueMakeUndefined(runtime.context), [runtime.binding_string('add'),
@@ -64,7 +66,7 @@ pub fn (mut host FontFaceHost) install(mut runtime Runtime) ! {
 		did_remove:  fn [handle, owner] (face &css.FontFaceObject) {
 			mut host := unsafe { &FontFaceHost(handle) }
 			runtime := unsafe { &Runtime(owner) }
-			if host.closed { return }
+			if host.closed || !host.set_cache_initialized { return }
 			wrapper := host.wrappers[voidptr(face)] or { return }
 			runtime.call_javascript_function(host.set_cache,
 				C.vox_jsc_JSValueMakeUndefined(runtime.context), [runtime.binding_string('delete'),
@@ -73,25 +75,12 @@ pub fn (mut host FontFaceHost) install(mut runtime Runtime) ! {
 		did_reorder: fn [handle, owner] () {
 			mut host := unsafe { &FontFaceHost(handle) }
 			mut runtime := unsafe { &Runtime(owner) }
-			if host.closed { return }
-			runtime.call_javascript_function(host.set_cache,
-				C.vox_jsc_JSValueMakeUndefined(runtime.context), [runtime.binding_string('clear')]) or {}
-			for face in host.set.set_entries() {
-				wrapper := host.wrap_face(mut runtime, face) or { continue }
-				runtime.call_javascript_function(host.set_cache,
-					C.vox_jsc_JSValueMakeUndefined(runtime.context), [
-					runtime.binding_string('add'),
-					wrapper,
-				]) or {}
-			}
+			if host.closed || !host.set_cache_initialized { return }
+			host.rebuild_set_cache(mut runtime) or {}
 		}
 	})
-	for face in host.set.set_entries() {
-		wrapper := host.wrap_face(mut runtime, face)!
-		runtime.call_javascript_function(host.set_cache, C.vox_jsc_JSValueMakeUndefined(runtime.context), [
-			runtime.binding_string('add'),
-			wrapper,
-		])!
+	if eager_font_face_set_cache {
+		host.rebuild_set_cache(mut runtime)!
 	}
 	runtime.add_close_handler(fn [handle] () {
 		mut host := unsafe { &FontFaceHost(handle) }
@@ -102,6 +91,18 @@ pub fn (mut host FontFaceHost) install(mut runtime Runtime) ! {
 		host.font_events = {}
 		host.font_event_faces = {}
 	})
+}
+
+// Keep a live JavaScript Set once an iterator can observe it. Until then,
+// membership and order are available directly from the native FontFaceSet.
+fn (mut host FontFaceHost) rebuild_set_cache(mut runtime Runtime) ! {
+	undefined := C.vox_jsc_JSValueMakeUndefined(runtime.context)
+	runtime.call_javascript_function(host.set_cache, undefined, [runtime.binding_string('clear')])!
+	for face in host.set.set_entries() {
+		wrapper := host.wrap_face(mut runtime, face)!
+		runtime.call_javascript_function(host.set_cache, undefined, [runtime.binding_string('add'), wrapper])!
+	}
+	host.set_cache_initialized = true
 }
 
 fn (mut host FontFaceHost) cache_font_event(mut runtime Runtime, wrapper voidptr, event &css.FontFaceSetLoadEvent) ! {
@@ -291,6 +292,10 @@ fn (mut host FontFaceHost) call(mut runtime Runtime, method string, receiver voi
 		if operation == 'status' { return runtime.binding_string(set.status().str()) }
 		if operation == 'size' { return C.vox_jsc_JSValueMakeNumber(runtime.context, set.set_entries().len) }
 		if operation == 'brand' { return C.vox_jsc_JSValueMakeUndefined(runtime.context) }
+		if operation == 'enumerate' {
+			if !host.set_cache_initialized { host.rebuild_set_cache(mut runtime)! }
+			return C.vox_jsc_JSValueMakeUndefined(runtime.context)
+		}
 		if operation in ['add', 'delete', 'has'] {
 			face := host.faces[args[0]] or {
 				return runtime.actual_javascript_exception(runtime.binding_exception_value(error('TypeError: Argument is not a FontFace')))

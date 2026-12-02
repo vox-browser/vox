@@ -185,7 +185,9 @@ fn enqueue_upgrade_candidates(node &dom.Node, registry &CustomElementRegistry, r
 			enqueue_upgrade_candidates(unsafe { &dom.Node(shadow_root) }, registry, registration)
 		}
 	}
-	for child in node.children_as_vector() {
+	// Enqueuing only updates the reaction queue. No constructor runs during
+	// this walk, so the existing child list stays stable.
+	for child in node.children {
 		enqueue_upgrade_candidates(child, registry, registration)
 	}
 }

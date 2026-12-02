@@ -83,7 +83,7 @@ fn test_object_membership_converts_keys_before_nullish_receiver_and_preserves_ab
 				assert false
 			} else {
 				if abrupt {
-					assert thrown_value(err).number == 77
+					assert thrown_value(err).as_double() == 77
 				} else {
 					assert thrown_value(err).as_object().error_message()?.str() == 'ToObject on null or undefined'
 				}
@@ -153,7 +153,7 @@ fn test_object_value_of_boxes_all_primitives_with_current_realm_prototypes_and_p
 		} else if value.is_bigint() {
 			assert voidptr(one.slots.bigint_object?.bigint) == voidptr(value.as_bigint())
 		} else if value.is_string() {
-			assert voidptr(one.string_object?.value) == voidptr(value.as_string())
+			assert voidptr(one.exotic_slots.string_object?.value) == voidptr(value.as_string())
 		} else if value.is_boolean() {
 			assert one.slots.boolean_object?.value
 				&& voidptr(one.prototype?) == voidptr(vm.realm().boolean_prototype_record())
@@ -201,7 +201,7 @@ fn test_object_to_locale_string_invokes_live_to_string_with_primitive_receiver_a
 			Value.from_i32(1),
 			Value.from_i32(2),
 		], prototypes)!
-		assert result.number == 77
+		assert result.as_double() == 77
 	}
 	assert log.events == ['get', 'call', 'get', 'call', 'get', 'call', 'get', 'call']
 	parent.define_direct_property(PropertyName.from_str('toString'), Value.from_i32(42), 7)
@@ -218,7 +218,7 @@ fn test_object_to_locale_string_invokes_live_to_string_with_primitive_receiver_a
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

@@ -21,7 +21,7 @@ fn test_register_call_metadata_preserves_parameters_vars_and_argument_aliasing()
 		}
 		diagnose_register_call_metadata_for_testing(true)
 		mut script := Script.parse('function registerCallMetadata(a,b){var c=1,d=2,e=3,f=4,g=5,h=6,i=7,j=8,k=9,l=10;return a+b+c+d+e+f+g+h+i+j+k+l};registerCallMetadata(20,22);registerCallMetadata(20,22)', vm.realm(), 'metadata-counter.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.number == 97
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.as_double() == 97
 		assert (diagnose_register_call_metadata_for_testing(false) > 0) == enabled
 	}
 }

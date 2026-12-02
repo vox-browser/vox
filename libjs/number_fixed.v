@@ -74,7 +74,7 @@ pub fn number_prototype_to_fixed(mut vm VM) !Value {
 	if !number_value.is_finite_number() {
 		return Value.from_string(number_value.to_primitive_string(mut vm)!)
 	}
-	mut number := number_value.number
+	mut number := number_value.as_double()
 	sign := if number < 0 { '-' } else { '' }
 	if number < 0 { number = -number }
 	if number >= 1e21 { return Value.from_string(number_value.to_primitive_string(mut vm)!) }
@@ -101,5 +101,5 @@ pub fn number_prototype_to_fixed(mut vm VM) !Value {
 		output[position] = if index < zero_count { u16(`0`) } else { u16(digits[index - zero_count]) }
 		position++
 	}
-	return Value.from_string(vm.create_string(Utf16String{data: output}))
+	return Value.from_string(vm.create_string(utf16_string_from_code_units(output)))
 }

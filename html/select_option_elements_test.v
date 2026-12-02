@@ -1,7 +1,6 @@
 module html
 
 import dom
-import highresolutiontime
 
 fn select_test_element(node &dom.Node, local_name string) ?&dom.Element {
 	if element := node.as_element() {
@@ -289,9 +288,7 @@ fn test_select_model_options_picker_notifications_and_shadow_tree() {
 		assert err.msg().starts_with('NotAllowedError:')
 	}
 	assert rejected
-	native.set_last_activation_timestamp(highresolutiontime.current_high_resolution_time(highresolutiontime.TimeOriginContext{
-		time_origin: document.load_timing_info.navigation_start_time
-	}))
+	native.set_last_activation_timestamp(dom.current_high_resolution_time(native))
 	model.show_picker()!
 	assert model.is_open_
 	assert model.select_items_.len == 3
@@ -383,4 +380,24 @@ fn test_option_moving_steps_update_old_and_new_select_elements() {
 	moved_node.remove(false)
 	assert html_option_element_nearest_select_element(moved_option) == none
 	assert new_model.inner_text_element_?.as_node().child_text_content() == ''
+}
+
+fn test_required_size_one_select_and_live_ancestor_disabled_state() {
+	document := parse_document('<select required multiple size="1" disabled><option value="">Choose</option><optgroup><option>Choice</option></optgroup></select>')
+	defer { document.finalize() }
+	mut select_element := select_test_element(unsafe { &dom.Node(document) }, 'select')?
+	group := select_test_element(unsafe { &dom.Node(document) }, 'optgroup')?
+	select_control := unsafe { &dom.HTMLSelectElement(select_element) }
+	options := html_select_element_list_of_options(select_control)
+	assert options.len == 2
+	placeholder := html_select_element_placeholder_label_option(select_control)?
+	assert option_node(placeholder).is_same_node(option_node(options[0]))
+	assert group.is_actually_disabled()
+	assert option_dom_element(options[1]).is_actually_disabled()
+
+	select_element.remove_attribute('disabled')
+	assert !group.is_actually_disabled()
+	assert !option_dom_element(options[1]).is_actually_disabled()
+	select_element.set_attribute_value('size', '2')
+	assert html_select_element_placeholder_label_option(select_control) == none
 }

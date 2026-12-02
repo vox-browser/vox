@@ -138,7 +138,7 @@ fn TextNodeChunkIterator.new_with_direction(text_node &TextNode, should_wrap_lin
 		units
 	}
 	mut line_boundaries := if should_wrap_lines {
-		text_line_boundaries_from_segmenter(text_node.line_segmenter(), code_units.len)
+		text_line_boundaries_from_segmenter(text_node.line_segmenter_for_current_text(), code_units.len)
 	} else {
 		[]bool{}
 	}

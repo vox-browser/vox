@@ -8,8 +8,8 @@ import platform
 
 fn scroll_options(mut vm libjs.VM) !html.ScrollToOptions {
 	if vm.argument_count() >= 2 {
-		x := vm.argument(0).to_number(mut vm)!.number
-		y := vm.argument(1).to_number(mut vm)!.number
+		x := vm.argument(0).to_number(mut vm)!.as_double()
+		y := vm.argument(1).to_number(mut vm)!.as_double()
 		return html.ScrollToOptions{ left: x, top: y }
 	}
 	value := vm.argument(0)
@@ -30,9 +30,9 @@ fn scroll_options(mut vm libjs.VM) !html.ScrollToOptions {
 		}
 	}
 	left := object.get(mut vm, libjs.PropertyName.from_str('left'))!
-	x := if left.is_undefined() { ?f64(none) } else { ?f64(left.to_number(mut vm)!.number) }
+	x := if left.is_undefined() { ?f64(none) } else { ?f64(left.to_number(mut vm)!.as_double()) }
 	top := object.get(mut vm, libjs.PropertyName.from_str('top'))!
-	y := if top.is_undefined() { ?f64(none) } else { ?f64(top.to_number(mut vm)!.number) }
+	y := if top.is_undefined() { ?f64(none) } else { ?f64(top.to_number(mut vm)!.as_double()) }
 	return html.ScrollToOptions{ behavior: behavior, left: x, top: y }
 }
 
@@ -58,18 +58,14 @@ fn (mut host Host) wrap_scroll_promise(mut vm libjs.VM, native &dom.Promise) !li
 	} else {
 		libjs.js_undefined()
 	}
-	libjs.call(mut vm, if native.state() == .rejected {
-		capability.reject
-	} else {
-		capability.resolve
-	}, libjs.js_undefined(), [result])!
+	capability.settle(mut vm, native.state() == .rejected, result)!
 	return capability.promise
 }
 
 fn (host &Host) reject_scroll_promise(mut vm libjs.VM, err IError) !libjs.Value {
 	if !libjs.is_throw_completion(err) { return err }
 	capability := libjs.new_promise_capability(mut vm, libjs.Value.from_object(host.realm.promise_constructor_record()))!
-	libjs.call(mut vm, capability.reject, libjs.js_undefined(), [libjs.thrown_value(err)])!
+	capability.settle(mut vm, true, libjs.thrown_value(err))!
 	return capability.promise
 }
 

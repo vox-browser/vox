@@ -12,7 +12,7 @@ fn test_import_meta_execution_retains_per_module_identity_and_the_defining_modul
 	meta := a.export_value(mut vm,utf16_string('meta'))!.as_object()
 	assert meta.internal_get_prototype_of()==none
 	assert meta.get(mut vm,PropertyName.from_str('url'))!.as_string().str()=='https://modules.test/a.js'
-	assert a.export_value(mut vm,utf16_string('answer'))!.number==42
+	assert a.export_value(mut vm,utf16_string('answer'))!.as_double()==42
 	mut b := SourceTextModule.parse('export default import.meta;',vm.realm(),'https://modules.test/b.js',unsafe { nil })!
 	b.link(mut vm)!
 	assert b.evaluate(mut vm)!.promise.state==.fulfilled

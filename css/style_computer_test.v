@@ -69,6 +69,7 @@ fn test_property_computation_contexts_are_cached_per_style_pass() {
 // StyleProperty list the cascade iterates over, mirroring Ladybird's CSSStyleProperties::properties().
 fn test_declaration_style_properties() {
 	mut declaration := CSSStyleProperties.create()
+	assert declaration.typed_properties_cache_ == unsafe { nil }
 	declaration.properties << CSSStyleProperty{
 		name: 'color'
 		value: 'red'
@@ -88,7 +89,7 @@ fn test_declaration_style_properties() {
 	props := declaration_style_properties(declaration)
 	// The unknown property is skipped.
 	assert props.len == 2
-	assert declaration.typed_importance_mask_ == 3
+	assert declaration.typed_properties_cache_.importance_mask == 3
 
 	color_id := property_id_from_string('color') or { panic('no color id') }
 	width_id := property_id_from_string('width') or { panic('no width id') }
@@ -102,9 +103,10 @@ fn test_declaration_style_properties() {
 
 	blue := parse_css_value_logic(.color, 'blue') or { panic('blue') }
 	declaration.set_a_css_declaration(.color, dom_style_value_from_value_logic(blue), .no)
+	assert declaration.typed_properties_cache_ == unsafe { nil }
 	refreshed := declaration_style_properties(declaration)
 	assert refreshed[0].value.css_text == 'blue'
-	assert declaration.typed_importance_mask_ == 1
+	assert declaration.typed_properties_cache_.importance_mask == 1
 }
 
 // cascade_declarations over an element's inline style: direct properties are set and shorthands are

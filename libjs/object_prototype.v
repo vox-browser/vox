@@ -53,12 +53,12 @@ pub fn object_prototype_to_string(mut vm VM, primitives PrimitiveObjectPrototype
 	object := value.to_object_with_prototypes(mut vm, primitives)!
 	builtin_tag := if Value.from_object(object).is_array(mut vm)! { 'Array' }
 		else if object.is_arguments_object { 'Arguments' }
-		else if object.callable != none { 'Function' }
+		else if object.callable() != none { 'Function' }
 		else if object.slots.error_data != none { 'Error' }
 		else if object.slots.date_object != none { 'Date' }
 		else if object.slots.boolean_object != none { 'Boolean' }
 		else if object.slots.number_object != none { 'Number' }
-		else if object.string_object != none { 'String' }
+		else if object.exotic_slots.string_object != none { 'String' }
 		else { 'Object' }
 	tag := object.get(mut vm, PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()))!
 	text := if tag.is_string() { tag.as_string().utf16 } else { utf16_string(builtin_tag) }

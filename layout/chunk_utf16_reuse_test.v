@@ -186,3 +186,18 @@ fn test_fragment_text_refreshes_ascii_classification_after_live_dom_text_changes
 		assert fragment.text() or { panic('missing changed cached text') } == utf16_substring_for_line_box(value, 1, 2)
 	}
 }
+
+fn test_rendered_unit_cache_updates_when_inherited_text_transform_changes() {
+	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	text := reusable_units_test_node(document, 'mixed ß', '')
+	original := TextNodeChunkIterator.new(text, false, true)
+	assert original.view == 'mixed ß'
+	mut values := unsafe { &css.MutableComputedValues(text.Node.computed_values()) }
+	values.set_text_transform(.uppercase)
+	updated := TextNodeChunkIterator.new(text, false, true)
+	assert updated.view == 'MIXED SS'
+	assert updated.code_units == utf16_code_units_for_line_box(updated.view)
+	assert original.view == 'mixed ß'
+	assert original.code_units == utf16_code_units_for_line_box(original.view)
+}

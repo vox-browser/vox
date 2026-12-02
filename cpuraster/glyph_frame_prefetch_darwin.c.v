@@ -397,7 +397,7 @@ $if !cpuraster_freetype ? {
 		before_join := if glyph_frame_prefetch_diagnostics { time.sys_mono_now() } else { u64(0) }
 		batch.front_ready = join_background_raster_range(batch.ticket)
 		batch.ticket = unsafe { nil }
-		jobs := batch.jobs[..batch.front_jobs]
+		jobs := unsafe { batch.jobs[..batch.front_jobs] }
 		batch.front_published = batch.publish_jobs(cache, jobs)
 		if glyph_frame_prefetch_diagnostics {
 			batch.front_finished_ns = time.sys_mono_now()
@@ -428,7 +428,7 @@ $if !cpuraster_freetype ? {
 		if batch.tail_ticket != unsafe { nil } {
 			before_join := if glyph_frame_prefetch_diagnostics { time.sys_mono_now() } else { u64(0) }
 			tail_ready = join_background_raster_range(batch.tail_ticket)
-			jobs := batch.jobs[batch.front_jobs..batch.job_count]
+			jobs := unsafe { batch.jobs[batch.front_jobs..batch.job_count] }
 			tail_published = batch.publish_jobs(cache, jobs)
 			if glyph_frame_prefetch_diagnostics {
 				tail_overlap = jobs.count(it.image.rendered > batch.front_finished_ns && it.image.started < before_join)

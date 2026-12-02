@@ -515,8 +515,7 @@ fn cssom_style_property_as_style_property(property CSSStyleProperty) ?StylePrope
 }
 
 fn (mut properties CSSStyleProperties) clear_typed_properties_cache() {
-	properties.typed_properties_cache_ = none
-	properties.typed_importance_mask_ = 0
+	properties.typed_properties_cache_ = unsafe { nil }
 }
 
 fn cssom_expanded_longhands_for_shorthand(shorthand PropertyID) []PropertyID {
