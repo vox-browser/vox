@@ -24,8 +24,8 @@ fn test_reflect_object_initialization_retains_all_thirteen_method_descriptors_an
 		assert Value.from_object(function).is_function()
 			&& !Value.from_object(function).is_constructor()
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert function.get(mut vm, PropertyName.from_str('length'))!.number == lengths[index]
-		assert (*function.native_initial_name?).str() == name
+		assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == lengths[index]
+		assert (*function.function_slots.native_initial_name?).str() == name
 		for property in ['name', 'length'] {
 			metadata := function.internal_get_own_property(PropertyName.from_str(property))?
 			assert !metadata.writable? && !metadata.enumerable? && metadata.configurable?
@@ -54,12 +54,12 @@ fn test_reflect_descriptor_and_key_arrays_use_native_callee_realm_prototypes_aft
 	result := call(mut vm, get_descriptor, js_null(), [Value.from_object(target),
 		Value.from_string(vm.create_string_from_str('answer'))])!.as_object()
 	assert voidptr(result.prototype?) == voidptr(parent)
-	assert result.get(mut vm, PropertyName.from_str('value'))!.number == 42
+	assert result.get(mut vm, PropertyName.from_str('value'))!.as_double() == 42
 	get_keys := reflect.get(mut vm, PropertyName.from_str('ownKeys'))!
 	keys := call(mut vm, get_keys, Value.from_i32(42), [Value.from_object(target)])!.as_object().array_object?
 	assert voidptr(keys.realm) == voidptr(foreign)
 		&& voidptr(keys.object.prototype?) == voidptr(array_parent)
 	assert keys.object.get(mut vm, PropertyName.from_number(0))!.as_string().str() == 'answer'
-	assert vm.running_execution_context() == base && voidptr(vm.realm()) == voidptr(local)
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && voidptr(vm.realm()) == voidptr(local)
 	assert vm.interpreter_stack().depth() == 0
 }

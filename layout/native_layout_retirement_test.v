@@ -48,6 +48,48 @@ fn test_native_layout_pass_retirement_keeps_copied_lazy_text_geometry() {
 	assert dom.collect_visual_lines(unsafe { &dom.Text(node) }).len > expected.len
 }
 
+fn test_native_block_snapshot_storage_follows_reused_layout() {
+	$if !prealloc { return }
+	mut document := native_retirement_test_document('<!doctype html><div id="changed"></div><section id="stable" style="overflow:hidden;width:180px"><p id="wrapped">Several unchanged words wrap onto lines inside this isolated block.</p></section>')
+	defer { native_retirement_test_close(mut document) }
+	_ = run_document_layout(document, 400, 300) or { panic('missing layout') }
+	initial := document_layout_result(document) or { panic('missing initial layout') }
+	mut stable := document.get_element_by_id('stable') or { panic('missing section') }
+	stable_mirror := stable.as_node().layout_node() or { panic('missing section layout') }
+	key := u64(stable_mirror.real_layout_handle())
+	cache := initial.state.block_layouts_[key] or { panic('missing block snapshot') }
+	storage := cache.snapshot_storage
+	assert storage != unsafe { nil }
+	assert storage.arena.contains(cache.inputs.data)
+	assert storage.arena.contains(cache.values.data)
+	wrapped := document.get_element_by_id('wrapped') or { panic('missing paragraph') }
+	text := wrapped.as_node().first_child() or { panic('missing text') }
+	mirror := text.layout_node() or { panic('missing text layout') }
+	assert mirror.visual_lines_provider_ != unsafe { nil }
+	reused_copy := *mirror
+	retired_copy := *mirror
+	typed := unsafe { &Node(mirror.real_layout_handle()) }
+	expected := collect_uncached_dom_visual_lines(typed, initial.state)
+	assert expected.len > 1
+
+	mut changed := document.get_element_by_id('changed') or { panic('missing preceding element') }
+	changed.set_inner_html('<p>Expanded preceding block</p>') or { panic(err) }
+	document.update_layout(.debugging)
+	updated := document_layout_result(document) or { panic('missing updated layout') }
+	reused := updated.state.block_layouts_[key] or { panic('missing reused snapshot') }
+	assert initial.state.used_values_store.layout_pass_arena == unsafe { nil }
+	assert voidptr(reused) == voidptr(cache)
+	assert storage.arena.usage().used > 0
+	assert reused_copy.visual_lines() == expected
+
+	changed.set_inner_html('') or { panic(err) }
+	stable.set_attribute_value('style', 'overflow:hidden;width:60px')
+	document.update_layout(.debugging)
+	assert storage.arena.usage().capacity == 0
+	assert retired_copy.visual_lines() == expected
+	assert dom.collect_visual_lines(unsafe { &dom.Text(text) }).len > expected.len
+}
+
 fn test_native_child_deactivation_retires_its_publisher_before_losing_the_handle() {
 	$if !prealloc { return }
 	mut parent := native_retirement_test_document('<!doctype html><iframe id="frame" style="width:180px;height:80px"></iframe>')

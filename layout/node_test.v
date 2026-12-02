@@ -465,8 +465,13 @@ fn node_test_computed_user_select(value string) &css.ComputedProperties {
 
 fn test_user_select_used_value_matches_upstream_resolution() {
 	document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
 	mut parent_element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
-	child_element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'span')!
+	mut child_element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'span')!
+	mut parent_dom_node := parent_element.as_node()
+	parent_dom_node.append_child(child_element.as_node())!
+	parent_element.set_computed_properties(none, &dom.CSSComputedProperties_{user_select_: .all})
+	child_element.set_computed_properties(none, &dom.CSSComputedProperties_{user_select_: .auto_})
 	mut parent := NodeWithStyle.new(document, parent_element.as_node(), node_test_computed_user_select('all'))
 	child := NodeWithStyle.new(document, child_element.as_node(), node_test_computed_user_select('auto'))
 	parent.append_child(unsafe { &Node(child) })
@@ -478,10 +483,12 @@ fn test_user_select_used_value_matches_upstream_resolution() {
 
 	mut editing_host := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
 	editing_host.set_attribute_value('contenteditable', 'true')
+	editing_host.set_computed_properties(none, &dom.CSSComputedProperties_{user_select_: .none_})
 	editing_node := NodeWithStyle.new(document, editing_host.as_node(), node_test_computed_user_select('none'))
 	assert unsafe { &Node(editing_node) }.user_select_used_value() == .contain
 
 	mut input := document.create_element_ns('http://www.w3.org/1999/xhtml', 'input')!
+	input.set_computed_properties(none, &dom.CSSComputedProperties_{user_select_: .none_})
 	input_node := NodeWithStyle.new(document, input.as_node(), node_test_computed_user_select('none'))
 	assert unsafe { &Node(input_node) }.user_select_used_value() == .contain
 	input.set_attribute_value('readonly', '')

@@ -21,9 +21,10 @@ and install the shared V UI with `v install ui2` (or update it with `v up ui2`).
 
 Install native dependencies once, then prepare the development environment once
 per terminal from the repository root. Subsequent builds use **`v .`**. The setup
-command prepares native bridges and compiler adapters and selects the checked C
-backend. Re-run setup after updating V, UI2 or the build dependencies. `V_BIN`
-and `UI2_SOURCE_DIR` can select existing checkouts.
+command prepares native bridges and compiler adapters. Vox defaults to the checked
+C backend, which reports V source errors with file, line and column. Re-run setup
+after updating V, UI2 or the build dependencies. `V_BIN` and `UI2_SOURCE_DIR` can
+select existing checkouts.
 
 #### macOS
 

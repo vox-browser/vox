@@ -12,17 +12,17 @@ fn test_pooled_frames_hold_constants_and_clear_everything_else() {
 	stack.deallocate(0)
 	assert stack.recycled.len == 1
 	pooled := stack.recycled[0]
-	assert pooled.values[3].number == 7 && pooled.values[4].number == 8
+	assert pooled.values[3].as_double() == 7 && pooled.values[4].as_double() == 8
 	assert pooled.values[2].is_undefined() && pooled.values[5].is_undefined()
 	again := stack.allocate_reusable(3, first, 1) or { panic('again') }
 	assert voidptr(again) == voidptr(frame)
-	assert again.values[3].number == 7 && again.values[4].number == 8
+	assert again.values[3].as_double() == 7 && again.values[4].as_double() == 8
 	assert again.values[0].is_special_empty_value()
 	stack.deallocate(0)
 	other := [Value.from_i32(1), Value.from_i32(2)]
 	third := stack.allocate_reusable(3, other, 1) or { panic('third') }
 	assert voidptr(third) == voidptr(frame)
-	assert third.values[3].number == 1 && third.values[4].number == 2
+	assert third.values[3].as_double() == 1 && third.values[4].as_double() == 2
 	stack.deallocate(0)
 	// Different storage under the same frame no longer holds them.
 	mut reused := stack.allocate_reusable(3, other, 1) or { panic('reused') }
@@ -56,7 +56,7 @@ fn test_reused_frames_drop_another_bodys_constants() {
 	frame := voidptr(stack.allocate_reusable(6, [Value.from_i32(1)], 3) or { panic('wide') })
 	stack.deallocate(0)
 	short := stack.allocate_reusable(5, [Value.from_i32(2)], 2) or { panic('short') }
-	assert voidptr(short) == frame && short.values[5].number == 2 && short.argument(0).is_undefined()
+	assert voidptr(short) == frame && short.values[5].as_double() == 2 && short.argument(0).is_undefined()
 	stack.deallocate(0)
 	bare := stack.allocate_reusable(6, [], 3) or { panic('bare') }
 	assert voidptr(bare) == frame

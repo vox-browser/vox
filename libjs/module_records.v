@@ -281,7 +281,7 @@ pub fn SourceTextModule.parse(source_text string, realm &Realm, filename string,
 }
 
 pub fn SourceTextModule.parse_with_options(source_text string, realm &Realm, filename string, host_defined voidptr, options ParseOptions) !&SourceTextModule {
-	parsed := parse_source_with_options(source_text, .module, options)
+	parsed := parse_source_releasable(source_text, .module, options)
 	if parsed.has_errors() {
 		return ModuleParseError{
 			diagnostics: parsed.diagnostics

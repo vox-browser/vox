@@ -11,11 +11,17 @@ const iterator_return_key = PropertyName.from_str('return')
 
 @[heap]
 pub struct IteratorRecord {
+	value_tag ValueTag = .iterator_record
 pub:
 	iterator    &Object
 	next_method Value
 pub mut:
 	done bool
+}
+
+fn (value Value) get_iterator_record(mut vm VM) !&IteratorRecord {
+	if value.tag() != .iterator_record { return vm.throw_error(.internal_error, 'Invalid iterator record') }
+	return unsafe { &IteratorRecord(value.cell()) }
 }
 
 // IteratorStep only checks completion. Its value is an undefined sentinel;

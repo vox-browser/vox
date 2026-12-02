@@ -39,11 +39,19 @@ class Reading:
     instructions: int
     cycles: int
     peak_physical_footprint: int = 0
+    physical_footprint: int | None = None
 
     @property
     def identity(self):
         # ri_uuid identifies an executable, not an individual process.
         return self.pid, self.start
+
+
+@dataclass(frozen=True)
+class PhysicalFootprintSample:
+    sampled_at: float
+    total_bytes: int
+    tasks: dict[tuple[int, int], int]
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,8 @@ class CounterSnapshot:
     denied: dict
     root_identity: tuple | None
     peak_footprints: dict
+    live_physical_footprint_bytes: int | None = None
+    peak_tree_footprint: PhysicalFootprintSample | None = None
 
 
 class MacCounters:
@@ -78,7 +88,8 @@ class MacCounters:
             raise OSError(code, os.strerror(code), str(pid))
         return Reading(pid, usage.ri_proc_start_abstime, usage.ri_proc_exit_abstime != 0,
                        usage.ri_instructions, usage.ri_cycles,
-                       max(usage.ri_lifetime_max_phys_footprint, usage.ri_phys_footprint))
+                       max(usage.ri_lifetime_max_phys_footprint, usage.ri_phys_footprint),
+                       usage.ri_phys_footprint)
 
     def children(self, pid):
         capacity = 32
@@ -114,6 +125,7 @@ class ProcessTreeCounter:
         self.paths = {}
         self.missing_final = set()
         self.peak_footprints = {}
+        self.peak_tree_footprint = None
         self.denied = {}
         self.lock = threading.Lock()
         # Retain recent completed passes so a CDP screenshot boundary can use
@@ -125,6 +137,7 @@ class ProcessTreeCounter:
         with self.lock:
             pending = [self.root_pid] + [r.pid for r in self.records.values() if not r.exited]
             visited = set()
+            live_footprints = {}
             while pending:
                 pid = pending.pop()
                 if pid in visited:
@@ -154,11 +167,18 @@ class ProcessTreeCounter:
                 if reading.exited:
                     self.missing_final.discard(reading.identity)
                 else:
+                    if reading.physical_footprint is not None:
+                        live_footprints[reading.identity] = reading.physical_footprint
                     pending.extend(self.api.children(pid))
+            sampled_at = time.monotonic()
+            footprint = sum(live_footprints.values()) if live_footprints else None
+            if footprint is not None and (self.peak_tree_footprint is None
+                                           or footprint > self.peak_tree_footprint.total_bytes):
+                self.peak_tree_footprint = PhysicalFootprintSample(sampled_at, footprint, live_footprints)
             self.snapshots.append(CounterSnapshot(
-                time.monotonic(), dict(self.records), dict(self.paths),
+                sampled_at, dict(self.records), dict(self.paths),
                 frozenset(self.missing_final), dict(self.denied),
-                self.root_identity, dict(self.peak_footprints)))
+                self.root_identity, dict(self.peak_footprints), footprint, self.peak_tree_footprint))
             return dict(self.records)
 
     def snapshot_before(self, endpoint):
@@ -179,6 +199,7 @@ class ProcessTreeCounter:
             with self.lock:
                 snapshot = self.snapshots[-1]
         readings = snapshot.readings
+        from_launch = baseline is None
         baseline = baseline or {}
         paths = snapshot.paths
         missing_final = snapshot.missing_final
@@ -199,7 +220,7 @@ class ProcessTreeCounter:
                               "missing_final_sample": key in missing_final})
         root = readings.get(root_identity)
         root_before = baseline.get(root_identity)
-        return {"instructions": sum(p["instructions"] for p in processes),
+        report = {"instructions": sum(p["instructions"] for p in processes),
                 "root_instructions": (root.instructions - (root_before.instructions if root_before else 0)) if root else None,
                 "root_final_exit_sample": root.exited if root else False,
                 # Per-process peaks occur at different times; do not sum them.
@@ -212,6 +233,17 @@ class ProcessTreeCounter:
                 "counter": "proc_pid_rusage/RUSAGE_INFO_V4/ri_instructions",
                 "includes": "CPU instructions in all observed process threads and their charged kernel execution",
                 "excludes": "GPU execution and external services such as WindowServer"}
+        if from_launch and (peak := snapshot.peak_tree_footprint):
+            report["physical_footprint"] = {
+                "last_sample_bytes": snapshot.live_physical_footprint_bytes,
+                "peak_simultaneous_bytes": peak.total_bytes,
+                "peak_sample_monotonic": peak.sampled_at,
+                "peak_sample_processes": [
+                    {"pid": pid, "start_ticks": start, "physical_footprint_bytes": size}
+                    for (pid, start), size in sorted(peak.tasks.items())],
+                "observed_lower_bound": True,
+            }
+        return report
 
 
 class CounterSampler:

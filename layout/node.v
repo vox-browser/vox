@@ -738,32 +738,31 @@ pub fn (n &Node) user_select_used_value() css.UserSelect {
 	}
 	if value := n.user_select_local_used_value() { return value }
 	if parent := n.parent() {
-		return parent.user_select_used_value()
+		return inherited_user_select_used_value(parent.user_select_used_value())
 	}
 	return .text
 }
 
 // Preorder attachment already resolved the parent's value. Reuse that result
 // rather than rechecking editing hosts and form controls along every ancestor.
-fn (n &Node) user_select_used_value_with_parent(parent_used css.UserSelect) css.UserSelect {
-	if !n.has_style_or_parent_with_style() { return .none_ }
+fn (n &Node) user_select_used_value_with_parent(dom_node ?&dom.Node, parent_element ?&dom.Element,
+	parent_used css.UserSelect) css.UserSelect {
 	if !n.is_generated_for_pseudo_element() {
-		if node := n.dom_node() {
-			if parent := n.parent() {
-				if !parent.is_generated_for_pseudo_element() {
-					if parent_node := parent.dom_node() {
-						if parent_element := parent_node.as_element() {
-							return user_select_from_dom(node.user_select_used_value_with_parent(
-								parent_element, user_select_to_dom(parent_used)))
-						}
-					}
-				}
+		if node := dom_node {
+			if element := parent_element {
+				return user_select_from_dom(node.user_select_used_value_with_parent(
+					element, user_select_to_dom(parent_used)))
 			}
 			return user_select_from_dom(node.user_select_used_value())
 		}
 	}
+	if !n.has_style_or_parent_with_style() { return .none_ }
 	if value := n.user_select_local_used_value() { return value }
-	return parent_used
+	return inherited_user_select_used_value(parent_used)
+}
+
+fn inherited_user_select_used_value(parent_used css.UserSelect) css.UserSelect {
+	return if parent_used == .all || parent_used == .none_ { parent_used } else { .text }
 }
 
 fn user_select_from_dom(value dom.CSSUserSelect) css.UserSelect {

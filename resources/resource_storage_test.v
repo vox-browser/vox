@@ -3,6 +3,7 @@ module main
 import adblock
 import net
 import os
+import platform
 import time
 
 fn test_response_storage_follows_cache_control_no_store() {
@@ -97,4 +98,46 @@ fn test_stored_no_store_entries_are_not_answered_from_disk() {
 		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
 	], 200)
 	assert disk_cached_browser_resource(address, address, 'stylesheet')?.body == 'new response'
+}
+
+fn test_ineligible_cache_body_retires_with_lookup_and_accepted_snapshot_survives() {
+	previous := os.getenv_opt('LADYBIRD_CACHE_DIR')
+	cache := os.join_path(os.temp_dir(), 'vox-cache-body-owner-${os.getpid()}-${time.sys_mono_now()}')
+	os.setenv('LADYBIRD_CACHE_DIR', cache, true)
+	defer {
+		if value := previous { os.setenv('LADYBIRD_CACHE_DIR', value, true) }
+		else { os.unsetenv('LADYBIRD_CACHE_DIR') }
+		os.rmdir_all(cache) or {}
+	}
+	address := 'https://cache.example/bundle.js'
+	body := 'window.cacheOwner = 1;\n'.repeat(32768) + '\x00end'
+	cache_resource_response_headers_with_status(address, address, body, [
+		adblock.ResponseHeader{ name: 'Cache-Control', value: 'public, max-age=60' },
+		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
+	], 200)
+	// A fresh response without immutable is usable by the image path. The
+	// script path must reject it before handing a body to its caller.
+	assert cached_browser_resource_response(address, address, address, 'image')!.body == body
+	before := platform.thread_arena_usage().used
+	for _ in 0 .. 8 {
+		cached_browser_resource_response(address, address, address, 'script') or {
+			assert err.code() == browser_cache_miss_code
+			continue
+		}
+		panic('non-immutable script escaped its lookup')
+	}
+	$if prealloc {
+		growth := platform.thread_arena_usage().used - before
+		if retain_rejected_cache_bodies { assert growth >= i64(8 * body.len) }
+		else { assert growth < i64(body.len) / 2 }
+	}
+	cache_resource_response_headers_with_status(address, address, body, [
+		adblock.ResponseHeader{ name: 'Cache-Control', value: 'public, max-age=60, immutable' },
+		adblock.ResponseHeader{ name: 'Date', value: time.utc().http_header_string() },
+	], 200)
+	response := cached_browser_resource_response(address, address, address, 'script')!
+	discard_browser_cache_resource(browser_cache_entry_path(cache, 'resources', address))
+	assert response.body == body
+	assert response.final_url == address
+	assert response.response_headers.any(it.value == 'public, max-age=60, immutable')
 }

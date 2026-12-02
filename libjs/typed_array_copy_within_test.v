@@ -131,7 +131,7 @@ fn test_typed_array_copy_within_coerces_indices_in_order_and_rechecks_only_a_non
 		} else {
 			assert mode in ['detach', 'fixed shrink', 'throw', 'initially detached']
 			if mode == 'throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_message()?.str().contains('bounds')
 			}

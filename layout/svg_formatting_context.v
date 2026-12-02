@@ -161,9 +161,8 @@ fn (mut context SVGFormattingContext) run(mut svg_box_state UsedValues) {
 	// against the document, independently of possibly dirty element layout.
 	if active_view_box == none && context.context_box.is_svg_svg_box()
 		&& context.context_box.document().is_svg_image_document() {
-		resolution_context := css.LengthResolutionContext.for_document(element.document())
-		if natural_width := svg_natural_attribute_length(element, .width, resolution_context) {
-			if natural_height := svg_natural_attribute_length(element, .height, resolution_context) {
+		if natural_width := svg_natural_attribute_length(element, .width, true) {
+			if natural_height := svg_natural_attribute_length(element, .height, true) {
 				if natural_width.to_double() > 0 && natural_height.to_double() > 0 {
 					active_view_box = svg.ViewBox{
 						width: natural_width.to_double()
@@ -415,7 +414,7 @@ fn (mut context SVGFormattingContext) layout_path_like_element(graphics_box &Nod
 			geometry := cached_svg_path_geometry(graphics_box)
 			stroke_width := visible_svg_stroke_width(graphics_box, context.viewport_size)
 			set_used_values_rect(mut graphics_state, inflate_svg_rect(quantize_svg_rect(geometry.bounds), stroke_width))
-			graphics_state.set_computed_svg_path(geometry.path)
+			graphics_state.set_cached_svg_path(geometry)
 			graphics_state.set_has_definite_width(true)
 			graphics_state.set_has_definite_height(true)
 			return
@@ -474,6 +473,7 @@ fn cached_svg_path_geometry(graphics_box &Node) &CachedSVGPathGeometry {
 		instructions: owned_instructions
 		path: path
 		bounds: svg_path_bounds(path) or { svg.Rect{} }
+		has_stable_storage: !platform.transient_arena_entered()
 	}
 	geometry_box.cached_path_geometry = geometry
 	return geometry

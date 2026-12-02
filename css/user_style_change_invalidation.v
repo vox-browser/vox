@@ -26,7 +26,7 @@ fn prepare_targeted_user_style_change(document &dom.Document, mut scope StyleSco
 	for sheet in sheets {
 		for rule in sheet.rules.rules {
 			if rule.type_ != .style { return none }
-			if children := rule.css_rules() {
+			if children := rule.rules {
 				if children.rules.len > 0 { return none }
 			}
 			extend_style_sheet_invalidation_set_with_style_rule(mut invalidation, rule)

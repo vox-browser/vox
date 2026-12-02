@@ -5,6 +5,7 @@ import browserjs.querywire
 import css
 import dom
 import html
+import platform
 import x.json2
 
 // Detached documents belong to this realm but have their own native tree,
@@ -78,7 +79,9 @@ fn (mut binding CompactElementQueryBinding) encode_document_state(document &dom.
 }
 
 fn (mut binding CompactElementQueryBinding) document_state(document &dom.Document) json2.Any {
+	mut retained := platform.enter_retained_allocations()
 	key := binding.document_key(document)
+	retained.finish()
 	return json2.Any({
 		'bridgeKey': json2.Any(key)
 		'nodeType':  json2.Any(9)
@@ -109,6 +112,16 @@ fn (mut binding CompactElementQueryBinding) document_query(root &dom.Node, actio
 		return if script := document.current_script() {
 			binding.encode_element_state(unsafe { &dom.Element(script) })
 		} else { 'null' }
+	}
+	if action == 'importNode' {
+		request := json2.decode[map[string]json2.Any](value)!
+		key := json_string_property(request, 'key') or { return error('TypeError: Expected a Node') }
+		source := binding.equality_node(key, request['state'] or { json2.Any(json2.Null{}) })!
+		copied := document.import_node(source, json_bool_property(request, 'deep'))!
+		copy_compact_script_started_state(source, copied)
+		// Import reactions must run before callers inspect the detached copy.
+		document.invoke_custom_element_reactions()
+		return binding.encode_node_state(copied)
 	}
 	if action == 'createHTMLDocument' {
 		request := json2.decode[map[string]json2.Any](value)!
@@ -298,6 +311,14 @@ function __compactDocumentRequest(receiver,action,request){
  try{return __queryElements(__compactDocumentState(receiver).bridgeKey,action,typeof request==="string"?request:JSON.stringify(request));}
  catch(error){const match=/^(InvalidCharacterError|NamespaceError|NotSupportedError|HierarchyRequestError):\s*(.*)/.exec(String(error.message));if(match)throw new DOMException(match[2],match[1]);throw error;}
 }
+Object.defineProperty(Document.prototype,"importNode",{value:function importNode(node){
+ "use strict";
+ __compactDocumentState(this);
+ const state=__compactNodeState(node),options=arguments[1];
+ const request={key:state.bridgeKey,deep:!!options};
+ if(state.created)request.state=state;
+ return __compactDocumentRequest(this,"importNode",request);
+},writable:true,enumerable:true,configurable:true});
 Object.defineProperty(DOMImplementation.prototype,"createDocument",{value:function createDocument(namespace,qualifiedName){
  const owner=__elementApply(__compactNodeGet,__compactImplementationOwners,[this]);if(!owner)throw new TypeError("Illegal DOMImplementation receiver");
  if(arguments.length<2)throw new TypeError("createDocument requires a namespace and a qualified name");

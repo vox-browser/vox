@@ -211,19 +211,19 @@ fn shadow_texture_methods(stage Stage, used []string) []string {
   wrapper:=sampler_type(typ) or {continue}
   cube:=typ.contains('Cube');arrayed:=typ.contains('Array')
   coordinate:=if cube || arrayed {'float4'} else {'float3'}
-  arguments:=if cube {'p.xyz,p.w'} else if arrayed {'p.xy,_vox_array_layer(p.z,s.image.get_array_size()),p.w'} else {'p.xy,p.z'}
+  argument_values:=if cube {'p.xyz,p.w'} else if arrayed {'p.xy,_vox_array_layer(p.z,s.image.get_array_size()),p.w'} else {'p.xy,p.z'}
   implicit:=if stage==.vertex {',level(0.0)'} else {''}
-  result << 'float _vox_texture(${wrapper} s,${coordinate} p){return s.image.sample_compare(s.sampling,${arguments}${implicit});}'
+  result << 'float _vox_texture(${wrapper} s,${coordinate} p){return s.image.sample_compare(s.sampling,${argument_values}${implicit});}'
 
   if !cube && !arrayed {
 
    result << 'float _vox_textureProj(${wrapper} s,float4 p){return _vox_texture(s,p.xyz/p.w);}'
 
   }
-  if stage==.fragment && !arrayed {result << 'float _vox_texture(${wrapper} s,${coordinate} p,float b){return s.image.sample_compare(s.sampling,${arguments},bias(b));}'}
+  if stage==.fragment && !arrayed {result << 'float _vox_texture(${wrapper} s,${coordinate} p,float b){return s.image.sample_compare(s.sampling,${argument_values},bias(b));}'}
   derivative:=if cube {'float3'} else {'float2'}
   gradient:=if cube {'gradientcube'} else {'gradient2d'}
-  result << 'float _vox_textureGrad(${wrapper} s,${coordinate} p,${derivative} dx,${derivative} dy){return s.image.sample_compare(s.sampling,${arguments},${gradient}(dx,dy));}'
+  result << 'float _vox_textureGrad(${wrapper} s,${coordinate} p,${derivative} dx,${derivative} dy){return s.image.sample_compare(s.sampling,${argument_values},${gradient}(dx,dy));}'
   if !cube && !arrayed {
    result << 'float _vox_textureLod(${wrapper} s,float3 p,float l){return s.image.sample_compare(s.sampling,p.xy,p.z,level(l));}'
    result << 'float _vox_textureProjLod(${wrapper} s,float4 p,float l){return _vox_textureLod(s,p.xyz/p.w,l);}'

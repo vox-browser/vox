@@ -21,6 +21,7 @@ mut:
 	keys          map[voidptr]string
 	source_hashes map[voidptr]string
 	pending       map[string]&Executable
+	completed_module_bodies map[string][]&Executable
 	entries       map[string]NativeEntry
 	libraries     map[string]NativeCachedLibrary
 	stats         NativeCacheStats
@@ -33,7 +34,7 @@ struct NativeCachedLibrary {
 }
 
 struct NativeLoadedEntry {
-	entry   NativeEntry
+	entry   NativeEntry @[required]
 	handle  voidptr
 	library string
 	digest  string
@@ -46,6 +47,14 @@ struct NativeCacheRecord {
 	library        string
 	library_sha256 string
 	symbol         int
+}
+
+// The generic struct encoder memoizes field names in process-wide storage.
+// Publish from short-lived compiler workspaces using the string encoder.
+fn encode_native_cache_record(record NativeCacheRecord) string {
+	return '{"key":${json2.encode(record.key)},"abi":${json2.encode(record.abi)},'
+		+ '"library":${json2.encode(record.library)},"library_sha256":${json2.encode(record.library_sha256)},'
+		+ '"symbol":${record.symbol}}'
 }
 
 pub struct NativeCacheStats {
@@ -84,8 +93,10 @@ fn native_cache_abi() !string {
 	} $else {
 		// Invalidate machine code when the ABI or generated fast-path semantics
 		// change, without invalidating it for unrelated browser/docs commits.
-		return sha256.hexhash('native-disk-v3:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
+		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +
+			$embed_file('@VMODROOT/libjs/value.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_number_ops.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_dynamic_dispatch.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_property_read.v').to_string() +
@@ -184,6 +195,19 @@ fn (mut cache NativeCodeCache) key(executable &Executable) string {
 		cache.source_hashes[voidptr(parsed)] = hash
 		hash
 	}
+	// The per-source digest is retained; the bytecode encoding is temporary
+	// workspace (about 50 MB over a GitHub visit in the never-reset arena).
+	$if prealloc {
+		scope := unsafe { prealloc_scope_begin() }
+		defer { unsafe { prealloc_scope_free_after(scope) } }
+		key := cache.encoded_key_in_workspace(source_hash, executable)
+		unsafe { prealloc_scope_leave(scope) }
+		return key.clone()
+	}
+	return cache.encoded_key_in_workspace(source_hash, executable)
+}
+
+fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, executable &Executable) string {
 	mut bytes := []u8{cap: executable.instructions.len * 40}
 	for value in [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
@@ -196,7 +220,7 @@ fn (mut cache NativeCodeCache) key(executable &Executable) string {
 			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
 			native_key_u32(mut bytes, value)
 		}
-		for argument in instruction.arguments { native_key_u32(mut bytes, argument.raw) }
+		for argument in instruction.arguments.as_slice() { native_key_u32(mut bytes, argument.raw) }
 	}
 	filename := if source := executable.source_code {
 		source.filename.str().all_before('#vox-libjs-inline-')
@@ -333,7 +357,7 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 		tier.set_native_entry(executable, entry)
 		return
 	}
-	if os.is_file(os.join_path(cache.directory, key + '.json')) {
+	if native_cache_record_exists(cache.directory, key) {
 		started := time.sys_mono_now()
 		if entry := cache.load(key) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
@@ -348,6 +372,19 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 	}
 	cache.stats.cache_misses++
 	cache.pending[key] = executable
+}
+
+// Every executable checks for its record once; the path is temporary (about
+// 1 KB each, 4.6 MB over a GitHub visit in the never-reset arena).
+fn native_cache_record_exists(directory string, key string) bool {
+	$if prealloc {
+		scope := unsafe { prealloc_scope_begin() }
+		defer { unsafe { prealloc_scope_free_after(scope) } }
+		exists := os.is_file(os.join_path(directory, key + '.json'))
+		unsafe { prealloc_scope_leave(scope) }
+		return exists
+	}
+	return os.is_file(os.join_path(directory, key + '.json'))
 }
 
 // Run after the outer script/callback/module entry has finished, or before
@@ -421,6 +458,12 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 	for index, key in keys {
 		cache.entries[key.clone()] = compiled.entries[index]
 		cache.pending.delete(key)
+		if mut bodies := cache.completed_module_bodies[key] {
+			for mut body in bodies {
+				body.release_module_bytecode()
+			}
+			cache.completed_module_bodies.delete(key)
+		}
 	}
 	for executable in cache.checked {
 		if entry := cache.entries[cache.keys[voidptr(executable)]] {
@@ -442,7 +485,7 @@ fn publish_native_cache_batch(directory string, abi string, keys []string, stats
 		}
 		path := os.join_path(directory, key + '.json')
 		temporary := path + '.' + suffix + '.tmp'
-		os.write_file(temporary, json2.encode(record)) or {
+		os.write_file(temporary, encode_native_cache_record(record)) or {
 			os.rm(temporary) or {}
 			return err
 		}

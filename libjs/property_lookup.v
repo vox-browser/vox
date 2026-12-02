@@ -86,7 +86,7 @@ fn property_lookup_hash(key PropertyName) u64 {
 		.symbol_key { return u64(uint(key.as_symbol())) * 1099511628211 + 2 }
 		.string_key {
 			mut hash := u64(14695981039346656037)
-			for unit in if key.string_value == unsafe { nil } { []u16{} } else { key.string_value.data } {
+			for unit in if key.string_value == unsafe { nil } { []u16{} } else { key.string_value.as_slice() } {
 				hash = (hash ^ u64(unit)) * 1099511628211
 			}
 			return hash
@@ -104,13 +104,13 @@ fn (object &Object) find_own_property_with_hints(key PropertyName) int {
 		if position != array_index_position_unknown { return position }
 	}
 	hash := property_lookup_hash(key)
-	if hints := object.property_lookup_hints {
+	if hints := object.property_lookup_hints() {
 		if index := hints.positions.get(hash) {
 			// Deletions, compaction or key replacement can invalidate positions.
 			// Hash collisions also take the ordered fallback; no negative cache
 			// can hide additions or a property on the prototype chain.
 			if index >= 0 && index < object.properties.len
-				&& object.properties[index].key.equals(key) {
+				&& object.own_key_at(index).equals(key) {
 				$if test {
 					if small_property_hints_diagnostics && object.properties.len < 16 { small_property_hint_hits++ }
 					if property_lookup_hints_diagnostic_for_test {
@@ -129,9 +129,9 @@ fn (object &Object) find_own_property_with_hints(key PropertyName) int {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut owner := unsafe { &Object(object) }
-	mut hints := owner.property_lookup_hints or {
+	mut hints := owner.property_lookup_hints() or {
 		created := &PropertyLookupHints{}
-		owner.property_lookup_hints = created
+		owner.lookup_hints = created
 		created
 	}
 	if hints.positions.count >= property_lookup_hint_limit { hints.positions.clear() }

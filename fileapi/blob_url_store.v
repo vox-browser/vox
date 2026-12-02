@@ -3,6 +3,7 @@
 
 // FileAPI/BlobURLStore.{h,cpp}: live objects and actual settings references.
 // HTML implements the settings contract to avoid the FileAPI/HTML import cycle.
+@[has_globals]
 module fileapi
 
 import crypto.rand

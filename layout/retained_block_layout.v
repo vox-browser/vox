@@ -10,8 +10,26 @@ struct RetainedBlockValues {
 	values     UsedValues
 }
 
+fn retained_block_snapshot_owner(document &dom.Document) &platform.RetainedArena {
+	if cache_uses_entered_document_storage(document) && platform.arena_entered()
+		&& !platform.transient_arena_entered() {
+		return document.native_storage()
+	}
+	return unsafe { nil }
+}
+
+fn retained_block_snapshot_lines(values &UsedValues, owner &platform.RetainedArena) []LineBox {
+	// An already borrowed buffer is immutable. Check its owner because
+	// measurement caches can also lend lines within a shorter-lived pass.
+	if values.line_boxes_are_shared_ && owner != unsafe { nil }
+		&& owner.arena.contains(values.line_boxes.data) {
+		return values.line_boxes
+	}
+	return copy_retained_inline_lines(values.line_boxes)
+}
+
 fn append_retained_block_snapshot(mut snapshots []RetainedBlockValues,
-	node &NodeWithStyle, values &UsedValues) {
+	node &NodeWithStyle, values &UsedValues, owner &platform.RetainedArena) {
 	snapshots << RetainedBlockValues{
 		node: node
 		containing: retained_block_containing_node(values)
@@ -19,9 +37,20 @@ fn append_retained_block_snapshot(mut snapshots []RetainedBlockValues,
 	}
 	mut snapshot := unsafe { &snapshots[snapshots.len - 1].values }
 	snapshot.containing_block_used_values_ = none
-	snapshot.line_boxes = copy_retained_inline_lines(snapshot.line_boxes)
+	snapshot.line_boxes = retained_block_snapshot_lines(values, owner)
 	snapshot.line_boxes_are_shared_ = false
-	if rare := snapshot.rare_ { snapshot.rare_ = rare.clone() }
+	snapshot.rare_is_shared_ = false
+	if rare := values.rare_ {
+		if owner != unsafe { nil } && rare.grid_geometry_ == none && rare.svg_geometry_ == none
+			&& owner.arena.contains(voidptr(rare)) {
+			// Geometry setters already detach shared scalar records.
+			mut source := unsafe { &UsedValues(values) }
+			source.rare_is_shared_ = true
+			snapshot.rare_is_shared_ = true
+		} else {
+			snapshot.rare_ = rare.clone()
+		}
+	}
 }
 
 @[heap]
@@ -42,6 +71,7 @@ struct RetainedBlockLayout {
 	inline_end        ?StaticPositionRect
 	grid_container_rare ?&UsedValuesRareData
 	result            FormattingContextResult
+	snapshot_storage  &platform.RetainedArena = unsafe { nil }
 mut:
 	paint_lines_ map[u64]&RetainedBlockPaintLines
 	paint_boxes_ map[u64]&RetainedBlockPaintBox
@@ -331,7 +361,8 @@ fn run_retaining_independent_formatting_context(mut state LayoutState, box &Node
 				if containing := entry.containing {
 					containing_values = state.get(containing)
 				}
-				_ = state.restore_retained_values(entry.node, &entry.values, containing_values)
+				_ = state.restore_layout_values(entry.node, &entry.values, containing_values,
+					entry.values.rare_is_shared_)
 			}
 			mut retained := retain_geometry_allocations()
 			defer { retained.finish() }
@@ -376,16 +407,27 @@ fn run_retaining_independent_formatting_context(mut state LayoutState, box &Node
 	if !retained_inline_text_fonts_are_current(inputs) { return result }
 	mut retained := retain_geometry_allocations()
 	defer { retained.finish() }
-	mut snapshots := []RetainedBlockValues{cap: inputs.len - 1}
+	owner := retained_block_snapshot_owner(box.document())
+	snapshot_storage := state.block_snapshot_storage(owner)
+	mut snapshot_vectors := enter_layout_pass_allocations(if snapshot_storage != unsafe { nil } {
+		snapshot_storage.arena
+	} else {
+		unsafe { &platform.Arena(nil) }
+	})
+	owned_inputs := inputs[..inputs.len].clone()
+	mut snapshots := []RetainedBlockValues{cap: retained_styled_descendant_count(inputs)}
+	snapshot_vectors.finish()
+	// Only these outer vectors have the snapshot lifetime. Replayed line and
+	// rare geometry can survive eviction, so their copies stay in the document.
 	for input in inputs[1..] {
 		child := input.node.as_node_with_style() or { continue }
 		if values := state.try_get(child) {
-			append_retained_block_snapshot(mut snapshots, child, values)
+			append_retained_block_snapshot(mut snapshots, child, values, owner)
 		}
 	}
 	if recorded_key := backoff_key { backoff.note_recorded(recorded_key) }
 	state.block_layouts_[key] = &RetainedBlockLayout{
-		inputs: inputs.clone()
+		inputs: owned_inputs
 		values: snapshots
 		space: space
 		width: width
@@ -397,12 +439,13 @@ fn run_retaining_independent_formatting_context(mut state LayoutState, box &Node
 		font_generation: font_generation
 		font_policy: box.document().font_rendering_policy()
 		style_environment: box.document().style_environment_version()
-		lines: copy_retained_inline_lines(used.line_boxes)
+		lines: retained_block_snapshot_lines(used, owner)
 		inline_end: used.inline_end_static_position_rect()
 		grid_container_rare: if box.display().is_grid_inside() {
 			if rare := used.rare_ { ?&UsedValuesRareData(rare.clone()) } else { none }
 		} else { none }
 		result: result
+		snapshot_storage: snapshot_storage
 	}
 	return result
 }

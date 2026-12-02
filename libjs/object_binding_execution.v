@@ -38,9 +38,9 @@ fn (mut generator BytecodeGenerator) store_declared_binding(identifier &Identifi
 }
 
 fn (mut generator BytecodeGenerator) binding_entry_name(entry BindingEntry) ?Utf16String {
-	if identifier := entry.alias.identifier { return identifier.name }
+	if identifier := entry.alias.identifier { return *identifier.name }
 	if entry.alias.kind == .none_kind {
-		if identifier := entry.name.identifier { return identifier.name }
+		if identifier := entry.name.identifier { return *identifier.name }
 	}
 	return none
 }
@@ -65,14 +65,14 @@ fn (mut generator BytecodeGenerator) object_binding_pattern(mut vm VM, pattern B
 	for entry in pattern.entries {
 		if entry.is_rest {
 			rest := generator.temporary()
-			generator.emit(Instruction{ op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: excluded.clone() })
+			generator.emit(Instruction{ op: .copy_object_excluding_keys, dst: rest, lhs: value, arguments: InstructionArguments.from_array(excluded.clone()) })
 			generator.initialize_binding_entry(mut vm, entry, rest, lexical)!
 			continue
 		}
 		key_value := if identifier := entry.name.identifier {
 			generator.constant(Value.from_string(vm.create_string(identifier.name)))
 		} else if expression := entry.name.expression {
-			generator.expression(mut vm, &expression)!
+			generator.expression(mut vm, expression)!
 		} else {
 			return error('Missing object binding property name')
 		}
@@ -91,7 +91,7 @@ fn (mut generator BytecodeGenerator) object_binding_pattern(mut vm VM, pattern B
 				initial = generator.temporary()
 				generator.emit(Instruction{ op: .new_function_with_name, dst: initial, identifier: initializer.kind.function_id.id, lhs: generator.constant(Value.from_string(vm.create_string(name))) })
 			} else {
-				initial = generator.expression(mut vm, &initializer)!
+				initial = generator.expression(mut vm, initializer)!
 			}
 			generator.emit(Instruction{ op: .mov, dst: property, lhs: initial })
 			generator.patch(skip)

@@ -135,6 +135,56 @@ static void render(sg_attachments attachments, sg_pipeline pipeline, int frame) 
     sg_end_pass();
 }
 
+static void exercise_uniform_growth(id<MTLDevice> device, sg_attachments attachments,
+    sg_pipeline pipeline, sg_image image, int width, int height, int pitch) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (device.hasUnifiedMemory && !getenv("VOX_GG_EAGER_UNIFORMS")) {
+        const unsigned slot = _sg.mtl.cur_frame_rotate_index;
+        const NSUInteger initial = _sg.mtl.uniform_buffers[slot].length;
+        assert(initial == 256 * 1024);
+        const float red[] = {1, 0, 0, 1}, blue[] = {0, 0, 1, 1};
+        const int half = width / 2;
+        sg_begin_pass(&(sg_pass){.attachments = attachments});
+        sg_apply_pipeline(pipeline);
+        sg_apply_bindings(&(sg_bindings){0});
+        sg_apply_scissor_rect(0, 0, half, height, true);
+        sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = red, .size = sizeof(red)});
+        sg_draw(0, 3, 1);
+        for (NSUInteger i = 0; i <= initial / _SG_MTL_UB_ALIGN; ++i) {
+            sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = blue, .size = sizeof(blue)});
+            if (_sg.mtl.uniform_buffers[slot].length > initial) break;
+        }
+        assert(_sg.mtl.uniform_buffers[slot].length > initial);
+        sg_apply_scissor_rect(half, 0, width - half, height, true);
+        sg_draw(0, 3, 1);
+        sg_end_pass();
+        uint8_t pixels[pitch * height];
+        setenv("VOX_GG_SEPARATE_READBACK", "1", 1);
+        assert(sg_v_read_image(image, 0, 0, width, height, pixels, pitch));
+        unsetenv("VOX_GG_SEPARATE_READBACK");
+        const uint8_t red_bgra[] = {0, 0, 255, 255}, blue_bgra[] = {255, 0, 0, 255};
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x)
+            assert(memcmp(pixels + y * pitch + x * 4, x < half ? red_bgra : blue_bgra, 4) == 0);
+        sg_commit();
+        puts("Uniform storage grows through a pass and preserves both drawn colors");
+
+        sg_begin_pass(&(sg_pass){.attachments = attachments});
+        sg_apply_pipeline(pipeline);
+        sg_apply_bindings(&(sg_bindings){0});
+        assert(_sg.next_draw_valid);
+        const unsigned next_slot = _sg.mtl.cur_frame_rotate_index;
+        const NSUInteger capacity = _sg.mtl.uniform_buffers[next_slot].length;
+        _sg.mtl.cur_ub_offset = (int)capacity;
+        vox_test_gg_metal_fail_allocation = true;
+        sg_apply_uniforms(SG_SHADERSTAGE_FS, 0, &(sg_range){.ptr = red, .size = sizeof(red)});
+        vox_test_gg_metal_fail_allocation = false;
+        assert(!_sg.next_draw_valid && _sg.mtl.uniform_buffers[next_slot].length == capacity);
+        sg_end_pass();
+        sg_commit();
+    }
+#endif
+}
+
 static void exercise(id<MTLDevice> device, bool retained) {
     sg_setup(&(sg_desc){
         .mtl_use_command_buffer_with_retained_references = retained,
@@ -260,7 +310,9 @@ static void exercise(id<MTLDevice> device, bool retained) {
     expected_commands = _sg.mtl.cmd_buffer;
     assert(sg_v_read_image(image, 0, 0, width, height, expected, pitch));
     expected_commands = nil;
-    sg_commit(); sg_shutdown();
+    sg_commit();
+    exercise_uniform_growth(device, attachments, pipeline, image, width, height, pitch);
+    sg_shutdown();
 }
 
 static void exercise_large_transfer(id<MTLDevice> device, int padding) {
@@ -320,8 +372,114 @@ static void exercise_readback_buffer(id<MTLDevice> device) {
     sg_shutdown();
 }
 
+#if TARGET_OS_OSX && defined(__arm64__)
+static void clear_host_target(sg_attachments attachments, int color) {
+    sg_begin_pass(&(sg_pass){.attachments = attachments, .action.colors[0] = {
+        .load_action = SG_LOADACTION_CLEAR, .clear_value = { color / 16.f, .25f, .5f, 1.f },
+    }});
+    sg_end_pass();
+}
+#endif
+
+static void exercise_host_transfer(id<MTLDevice> device) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (!device.hasUnifiedMemory) return;
+    sg_setup(&(sg_desc){.environment.metal.device = (__bridge const void*)device});
+    const int width = 37, height = 29, pitch = (width + 5) * 4;
+    sg_image image = sg_make_image(&(sg_image_desc){
+        .render_target = true, .width = width, .height = height,
+        .pixel_format = SG_PIXELFORMAT_BGRA8, .sample_count = 1,
+    });
+    _sg_image_t *resource = _sg_lookup_image(&_sg.pools, image.id);
+    assert(resource && resource->mtl.vox_host_transfer);
+    id<MTLTexture> texture = _sg_mtl_id(resource->mtl.tex[0]);
+    assert(texture.storageMode == MTLStorageModeShared);
+    sg_attachments attachments = sg_make_attachments(&(sg_attachments_desc){.colors[0].image = image});
+    uint8_t expected[pitch * height], actual[pitch * height];
+    for (int i = 0; i < 12; ++i) {
+        memset(expected, 0xa7, sizeof(expected));
+        memset(actual, 0xa7, sizeof(actual));
+        setenv("VOX_GG_SEPARATE_READBACK", "1", 1);
+        clear_host_target(attachments, i);
+        assert(sg_v_read_image(image, 1, 2, width - 3, height - 4, expected, pitch));
+        unsetenv("VOX_GG_SEPARATE_READBACK");
+
+        // Include fully submitted work and work still held by begin_pass.
+        clear_host_target(attachments, i + 1);
+        sg_commit();
+        clear_host_target(attachments, i);
+        if (i % 2 == 0) sg_commit();
+        assert(sg_v_read_image(image, 1, 2, width - 3, height - 4, actual, pitch));
+        assert(memcmp(expected, actual, sizeof(actual)) == 0);
+        assert(_sg.mtl.cmd_buffer == nil && _sg.mtl.cur_ub_offset == 0);
+
+        clear_host_target(attachments, i + 1);
+        sg_commit();
+        assert(sg_v_write_image(image, 1, 2, width - 3, height - 4, expected, pitch));
+        memset(actual, 0xa7, sizeof(actual));
+        assert(sg_v_read_image(image, 1, 2, width - 3, height - 4, actual, pitch));
+        assert(memcmp(expected, actual, sizeof(actual)) == 0);
+    }
+    const unsigned transfers = joined_reads + standalone_reads;
+    assert(sg_v_read_image(image, 0, 0, width, height, actual, pitch - 1));
+    assert(joined_reads + standalone_reads == transfers + 1);
+    sg_begin_pass(&(sg_pass){.attachments = attachments});
+    assert(!sg_v_write_image(image, 0, 0, width, height, actual, pitch));
+    assert(!sg_v_read_image(image, 0, 0, width, height, actual, pitch));
+    sg_end_pass();
+    sg_commit();
+    sg_shutdown();
+#endif
+}
+
+static void exercise_discard_attachments(id<MTLDevice> device) {
+#if TARGET_OS_OSX && defined(__arm64__)
+    if (!device.hasUnifiedMemory) return;
+    sg_setup(&(sg_desc){.environment.metal.device = (__bridge const void*)device});
+    const int side = 19;
+    uint8_t pixels[2][side * side * 4];
+    for (int direct = 0; direct < 2; ++direct) {
+        if (!direct) setenv("VOX_GG_BACKED_ATTACHMENTS", "1", 1);
+        sg_image_desc desc = {
+            .render_target = true, .width = side, .height = side,
+            .pixel_format = SG_PIXELFORMAT_BGRA8, .sample_count = 1,
+        };
+        sg_image resolved = sg_make_image(&desc);
+        desc.sample_count = 4;
+        desc.label = "vox-gg-discard-attachment";
+        sg_image samples = sg_make_image(&desc);
+        desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+        sg_image depth = sg_make_image(&desc);
+        for (int i = 0; i < 2; ++i) {
+            _sg_image_t *image = _sg_lookup_image(&_sg.pools, i ? depth.id : samples.id);
+            assert(image && image->slot.state == SG_RESOURCESTATE_VALID);
+            id<MTLTexture> texture = _sg_mtl_id(image->mtl.tex[0]);
+            assert(texture.storageMode == (direct ? MTLStorageModeMemoryless : MTLStorageModePrivate));
+        }
+        sg_attachments attachments = sg_make_attachments(&(sg_attachments_desc){
+            .colors[0].image = samples, .resolves[0].image = resolved, .depth_stencil.image = depth,
+        });
+        assert(sg_query_attachments_state(attachments) == SG_RESOURCESTATE_VALID);
+        sg_begin_pass(&(sg_pass){.attachments = attachments, .action = {
+            .colors[0] = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE,
+                .clear_value = {.25f, .5f, 1.f, 1.f}},
+            .depth = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE, .clear_value = 1.f},
+            .stencil = {.load_action = SG_LOADACTION_CLEAR, .store_action = SG_STOREACTION_DONTCARE},
+        }});
+        sg_end_pass();
+        assert(sg_v_read_image(resolved, 0, 0, side, side, pixels[direct], side * 4));
+        sg_commit();
+        unsetenv("VOX_GG_BACKED_ATTACHMENTS");
+    }
+    assert(memcmp(pixels[0], pixels[1], sizeof(pixels[0])) == 0);
+    assert(pixels[1][0] == 255 && pixels[1][3] == 255);
+    sg_shutdown();
+#endif
+}
+
 int main(void) { @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice(); assert(device);
+    setenv("VOX_GG_PRIVATE_TRANSFERS", "1", 1);
     exercise(device, false); exercise(device, true);
     assert(joined_reads == 194 && standalone_reads == 162);
     assert(joined_uploads == 32 && standalone_uploads == 66);
@@ -331,4 +489,9 @@ int main(void) { @autoreleasepool {
     puts("Large packed and padded uploads and readbacks match byte for byte");
     exercise_readback_buffer(device);
     puts("Readback buffers grow, reuse capacity, and stay with their command queue");
+    unsetenv("VOX_GG_PRIVATE_TRANSFERS");
+    exercise_host_transfer(device);
+    puts("Shared render targets preserve pixels across pending passes, commits and padded transfers");
+    exercise_discard_attachments(device);
+    puts("Memoryless multisample color and depth/stencil attachments preserve resolved pixels");
 } }

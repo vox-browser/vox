@@ -135,6 +135,7 @@ class VBuildMigrationTest(unittest.TestCase):
         if os.uname().sysname == 'Darwin':
             header = metal.patch_header(header, ROOT / 'native/include/native_gg_metal_transfer.h')
             header = metal.patch_shader_compilation(header, ROOT / 'native/include/native_gg_metal_shaders.h')
+            header = metal.patch_host_transfers(header, ROOT / 'native/include/native_gg_metal_host_transfer.h')
             header = metal.patch_pipeline_compilation(header, ROOT / 'native/include/native_gg_metal_pipelines.h')
         actual_header = (modules / 'sokol/c/declaration.c.v').resolve().with_name('sokol_gfx.h')
         self.assertEqual(actual_header.read_text(), metal.patch_d3d11_transfers(
@@ -152,7 +153,8 @@ class VBuildMigrationTest(unittest.TestCase):
         expected.mkdir()
         patches = json.loads((ROOT / 'tools/buildtools/gg_patches.json').read_text())
         gpu_groups = ('prepare_gg_windows_canvas', 'prepare_gg_d3d11_canvas',
-                      'prepare_gg_gl_msaa_resolve', 'prepare_gg_gl_image')
+                      'prepare_gg_gl_msaa_resolve', 'prepare_gg_gl_image',
+                      'prepare_gg_discard_attachments')
         groups = (*gpu_groups, 'prepare_gg_document_gradient_hole', 'prepare_gg_conical_gradient')
         for name in {operation['file'] for group in groups for operation in patches[group]}:
             target = expected / name
@@ -165,7 +167,7 @@ class VBuildMigrationTest(unittest.TestCase):
                 with self.subTest(group=group, file=name):
                     self.assertIn(operation['new'], (expected / name).read_text())
                     self.assertIn(operation['new'], (canvas / name).read_text())
-        for name in ('vox_d3d11_canvas_windows.v', 'vox_d3d11_canvas_rrect_windows.v'):
+        for name in ('d3d11_canvas_windows.v', 'd3d11_canvas_rrect_windows.v'):
             self.assertEqual((canvas / name).read_bytes(), (expected / name).read_bytes())
         self.assertEqual(modules, Path(self.run_tool('prepare_ui2', self.compiler)))
 

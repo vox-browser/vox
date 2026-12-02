@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import platform
+
 struct IntlDatePatternToken {
 	literal string
 	field u8
@@ -98,7 +100,29 @@ fn intl_date_match_score(wanted map[string]string, actual map[string]string) int
 	return score
 }
 
+// Every DateTimeFormat (and every Date toLocale*String() call) selects its
+// pattern by parsing and scoring all of the locale's candidate patterns. The
+// selection depends only on the locale data, the requested fields and the
+// hour cycle, so a realm keeps each result. Callers extend the returned list.
+const intl_date_pattern_cache_limit = 1024
+
 fn intl_best_date_pattern(mut vm VM, data &IntlDateLocaleData, wanted map[string]string, hour_cycle string) ![]IntlDatePatternToken {
+	if wanted.len == 0 { return []IntlDatePatternToken{} }
+	mut names := wanted.keys()
+	names.sort()
+	mut key := '${u64(voidptr(data))}|${hour_cycle}'
+	for name in names { key += '|${name}=${wanted[name]}' }
+	mut realm := unsafe { &Realm(vm.realm()) }
+	if cached := realm.intl_date_patterns[key] { return cached.clone() }
+	tokens := intl_select_date_pattern(mut vm, data, wanted, hour_cycle)!
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	if realm.intl_date_patterns.len >= intl_date_pattern_cache_limit { realm.intl_date_patterns.clear() }
+	realm.intl_date_patterns[key.clone()] = tokens.map(IntlDatePatternToken{ ...it, literal: it.literal.clone() })
+	return tokens
+}
+
+fn intl_select_date_pattern(mut vm VM, data &IntlDateLocaleData, wanted map[string]string, hour_cycle string) ![]IntlDatePatternToken {
 	if wanted.len == 0 { return []IntlDatePatternToken{} }
 	if wanted.len == 1 && 'dayPeriod' in wanted { return [IntlDatePatternToken{field: `B`, count: intl_date_field_width(wanted['dayPeriod'])}] }
 	if wanted.len == 1 && 'fractionalSecondDigits' in wanted { return [IntlDatePatternToken{field: `S`, count: wanted['fractionalSecondDigits'].int()}] }

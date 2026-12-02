@@ -31,6 +31,15 @@ pub fn full_upper(point u32) []u32 {
 	return mapping(case_upper_data, case_upper_pool_data, point)
 }
 
+// Read a one-code-point full uppercase mapping. Expanding mappings have no
+// scalar result, even when their first code point belongs to the same class.
+pub fn single_full_upper(point u32) ?u32 {
+	i := row(case_upper_data, point, 16)
+	if i < 0 { return point }
+	if word(case_upper_data, i + 12) != 1 { return none }
+	return word(case_upper_pool_data, int(word(case_upper_data, i + 8)) * 4)
+}
+
 fn full_lower(point u32) []u32 {
 	return mapping(case_lower_data, case_lower_pool_data, point)
 }

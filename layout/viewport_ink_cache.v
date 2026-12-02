@@ -7,6 +7,7 @@ import platform
 
 const disable_viewport_ink_cache = os.getenv('VOX_DISABLE_VIEWPORT_INK_CACHE') != ''
 const disable_viewport_ink_bounds = os.getenv('VOX_DISABLE_VIEWPORT_INK_BOUNDS') != ''
+const keep_viewport_ink_cache_in_base = os.getenv('VOX_KEEP_VIEWPORT_INK_CACHE_IN_BASE') != ''
 
 struct ViewportCachedEntryInk {
 	first int
@@ -53,16 +54,33 @@ fn (mut cache ViewportEntryInkCache) invalidate() {
 	cache.blocks_valid = false
 }
 
-fn refresh_viewport_entry_ink_cache(mut result DocumentLayoutResult) {
+fn refresh_viewport_culling_cache(mut result DocumentLayoutResult) {
+	if disable_viewport_ink_cache { return }
 	revision := result.document.paint_content_revision()
-	if result.record_scratch.viewport_ink_cache.valid
-		&& result.record_scratch.viewport_ink_cache.revision == revision
-		&& result.record_scratch.viewport_ink_cache.order == result.paint_order.data
-		&& result.record_scratch.viewport_ink_cache.entries.len == result.paint_order.len { return }
-	// Like the recording plan, this storage outlives the temporary visibility
-	// arena and is transferred to the replacement result on relayout.
-	persistent := platform.enter_persistent()
-	defer { platform.leave_persistent(persistent) }
+	cache := &result.record_scratch.viewport_ink_cache
+	ink_current := cache.valid && cache.revision == revision
+		&& cache.order == result.paint_order.data && cache.entries.len == result.paint_order.len
+	blocks_current := ink_current && cache.blocks_valid && cache.blocks_revision == revision
+		&& cache.blocks_contexts_data == result.visual_context_tree.nodes.data
+		&& cache.blocks_contexts_len == result.visual_context_tree.nodes.len
+	if ink_current && (disable_viewport_entry_blocks || blocks_current) { return }
+
+	// These arrays move to the replacement result on relayout. Allocate in the
+	// document's arena even when a parent scene or temporary scope is entered.
+	mut owner := result.document.native_storage()
+	use_document := owner != unsafe { nil } && !keep_viewport_ink_cache_in_base
+		&& platform.arena_thread_is_current()
+	persistent := platform.enter_persistent_if(!use_document)
+	mut allocations := if use_document { owner.enter_nested() } else { platform.RetainedArenaScope{} }
+	defer {
+		allocations.finish()
+		platform.leave_persistent(persistent)
+	}
+	if !ink_current { rebuild_viewport_entry_ink_cache(mut result, revision) }
+	if !disable_viewport_entry_blocks && !blocks_current { rebuild_viewport_entry_blocks(mut result) }
+}
+
+fn rebuild_viewport_entry_ink_cache(mut result DocumentLayoutResult, revision u64) {
 	mut cache := &result.record_scratch.viewport_ink_cache
 	cache.invalidate()
 	mut seen_urls := map[string]bool{}

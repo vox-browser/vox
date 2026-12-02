@@ -44,11 +44,11 @@ fn test_native_invocation_records_restore_nested_exception_and_return_state() {
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	mut warm := Script.parse('function inner(n){if(n)throw n;return 42}function outer(n){try{return inner(n)}catch(e){return e}}outer(7)', vm.realm(), 'native-nested.js', unsafe { nil })!
-	assert vm.run_with_limits(mut warm, ExecutionLimits{ max_instructions: 100000 })!.number == 7
+	assert vm.run_with_limits(mut warm, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 7
 	vm.compile_native_code(directory, '/usr/bin/clang', 1)!
 	for source in ['outer(7)', 'outer(0)', 'outer(7)'] {
 		mut script := Script.parse(source, vm.realm(), 'native-nested-call.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.number == if source == 'outer(0)' {
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == if source == 'outer(0)' {
 			f64(42)
 		} else {
 			f64(7)

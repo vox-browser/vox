@@ -18,6 +18,7 @@
 // - Libraries/LibWeb/DOM/StaticRange.cpp
 // - Libraries/LibWeb/DOM/Range.cpp
 // - Libraries/LibWeb/DOM/Position.cpp
+@[has_globals]
 module dom
 
 import platform

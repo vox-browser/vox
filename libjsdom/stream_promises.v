@@ -25,7 +25,7 @@ fn (mut binding StreamPromiseBinding) native_promise_settled(state webidl.Promis
 	if host.closed || host.document.has_been_destroyed() { return }
 	host.stream_entry(fn [mut host, capability, state, value] (mut vm libjs.VM) !libjs.Value {
 		result := if state == .rejected { host.stream_error_value(mut vm, value)! } else { libjs.js_undefined() }
-		return libjs.call(mut vm, if state == .rejected { capability.reject } else { capability.resolve }, libjs.js_undefined(), [result])
+		return capability.settle_value(mut vm, state == .rejected, result)
 	}) or { if report := host.hooks.exception { report(exception_message(err)) } }
 }
 

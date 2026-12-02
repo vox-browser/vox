@@ -296,24 +296,25 @@ def check_gradient_browser(binary, artifacts, temporary, run_capture=run_windowe
     print("PASS: clipped gradient text, foreground painting, ramps and rounded clip reuse", flush=True)
 
 
-def check_rounded_image_browser(binary, artifacts, temporary, run_capture=run_windowed):
+def rgba_png_data_url(width, height, scanlines):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
-    def image_url(width, height, scanlines):
-        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
-               + chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
-        return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(scanlines)) + chunk(b"IEND", b""))
+    return "data:image/png;base64," + base64.b64encode(png).decode("ascii")
 
+
+def check_rounded_image_browser(binary, artifacts, temporary, run_capture=run_windowed):
     paper, green, blue = bytes.fromhex("101820"), bytes.fromhex("208040"), bytes.fromhex("2868b0")
     colors = (bytes.fromhex("c83838"), green, blue, bytes.fromhex("c8c038"))
     scanline = b"\0" + b"".join((color + b"\xff") * 12 for color in colors)
-    src = image_url(48, 24, scanline * 24)
+    src = rgba_png_data_url(48, 24, scanline * 24)
     mip_scanlines = b"".join(b"\0" + b"".join(bytes(((x * 11 + y * 7) % 256,
                                                     (x * 9 + y * 23) % 256,
                                                     (x * 21 + y * 13) % 256, 255))
                                                for x in range(128)) for y in range(128))
-    mip_src = image_url(128, 128, mip_scanlines)
+    mip_src = rgba_png_data_url(128, 128, mip_scanlines)
     page = Path(temporary) / "portable-rounded-images.html"
     page.write_text(f'''<!doctype html><title>Portable rounded raster images</title>
 <style>
@@ -3612,6 +3613,87 @@ def close_native_window(window):
         x11.XCloseDisplay(display)
 
 
+def scroll_image_color(index):
+    return bytes((64 + index, 125, 201))
+
+
+def check_scroll_images(binary, artifacts, temporary):
+    page = Path(temporary) / "scroll-images.html"
+    images = []
+    for index in range(84):
+        scanline = b"\0" + (scroll_image_color(index) + b"\xff") * 8
+        source = rgba_png_data_url(8, 8, scanline * 8)
+        images.append(f'<div style="background-image:url({source})"></div>')
+    page.write_text('''<!doctype html><title>Vox image scroll</title>
+<style>
+body { margin: 0; height: 1600px; background: #101820 }
+section { margin: 64px 0 0 20px; display: grid; grid-template-columns: repeat(12, 40px) }
+section div { width: 32px; height: 32px; margin-bottom: 8px; background-size: 32px 32px }
+aside { position: fixed; top: 16px; left: 620px; width: 96px; height: 32px; background: #ea70b5 }
+</style><aside></aside><section>''' + "\n".join(images) + "</section>")
+    env = smoke_environment(Path(temporary) / page.stem)
+    print(run_windowed([sys.executable, __file__, "--scroll-images-window", str(binary),
+                        str(page), str(artifacts)], env=env, timeout=90).strip(), flush=True)
+
+
+def check_scroll_images_window(binary, page, output):
+    output = Path(output)
+    log_path = output / "scroll-images.log"
+    with log_path.open("w") as log:
+        browser = subprocess.Popen([binary, "--window-width=800", "--window-height=600", page],
+                                   stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            window = wait_for("image scroll window", lambda: visible_window("Vox image scroll", browser.pid), browser)
+            run(["xdotool", "windowfocus", "--sync", window], timeout=5)
+            fixed_top = None
+
+            def capture(label, scroll):
+                nonlocal fixed_top
+                screenshot = output / f"scroll-images-{label}.png"
+                run(["scrot", "--focused", "--overwrite", str(screenshot)], timeout=5)
+                width, height, channels, rows = rendered_png_rows(screenshot.read_bytes())
+                assert (width, height) == (800, 600)
+
+                def pixel(x, y):
+                    return rows[y][x * channels:x * channels + 3]
+
+                marker = bytes.fromhex("ea70b5")
+                top = next((y for y in range(180) if pixel(620, y) == marker), None)
+                last_y = (top or 0) + 48 + 6 * 40 - scroll
+                if top is None or pixel(476, last_y) != scroll_image_color(83):
+                    return False
+                # The fixed rectangle and moving grid keep their exact dimensions.
+                if fixed_top is None:
+                    fixed_top = top
+                assert top == fixed_top, (label, top, fixed_top)
+                assert all(pixel(x, y) == marker for x in (620, 715) for y in (top, top + 31))
+                assert all(pixel(x, y) != marker for x, y in ((619, top), (716, top), (620, top + 32)))
+                for index in range(84):
+                    x = 20 + index % 12 * 40
+                    y = top + 48 + index // 12 * 40 - scroll
+                    if y < top - 16:
+                        continue
+                    color = scroll_image_color(index)
+                    assert all(pixel(px, py) == color for px in (x, x + 31) for py in (y, y + 31)), (label, index)
+                    assert pixel(x + 32, y) != color and pixel(x, y + 32) != color, (label, index)
+                return True
+
+            wait_for("all 84 images at their original size", lambda: capture("start", 0), browser)
+            run(["xdotool", "mousemove", "--window", window, "750", "330", "click", "--repeat", "3", "5"], timeout=5)
+            wait_for("downward scroll with stable sizes", lambda: capture("down", 126), browser)
+            run(["xdotool", "click", "--repeat", "3", "4"], timeout=5)
+            wait_for("return scroll with stable sizes", lambda: capture("return", 0), browser)
+            close_native_window(window)
+            assert browser.wait(timeout=10) == 0
+        finally:
+            if process_group_alive(browser.pid):
+                terminate_process_group(browser)
+    log_text = log_path.read_text()
+    for error in ("SAMPLER_POOL_EXHAUSTED", "VALIDATE_ABND_FS_EXPECTED_SAMPLER_BINDING"):
+        assert error not in log_text, f"{error} in {log_path}"
+    print("PASS: X11 wheel scrolling preserved image and fixed rectangle sizes with 84 distinct textures")
+
+
 def check_window_lifecycle(binary, page, address, output):
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -3754,12 +3836,16 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--window":
         check_window_lifecycle(*sys.argv[2:])
         return
+    if len(sys.argv) > 1 and sys.argv[1] == "--scroll-images-window":
+        check_scroll_images_window(*sys.argv[2:])
+        return
     repo = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", nargs="?", type=Path, default=repo / "Build/linux/vox")
     parser.add_argument("--output", type=Path, default=repo / "Build/linux/browser-smoke")
     checks = parser.add_mutually_exclusive_group()
     checks.add_argument("--gg-svg", action="store_true", help="check shared GG SVG replay against the portable renderer")
+    checks.add_argument("--scroll-images", action="store_true", help="check image sizes and samplers during native X11 scrolling")
     checks.add_argument("--media-only", action="store_true", help="check native Linux video playback and GG presentation")
     checks.add_argument("--pattern-images-only", action="store_true", help="check mixed SVG pattern tiles")
     checks.add_argument("--pattern-nested-images-only", action="store_true", help="check nested SVG pattern bitmaps")
@@ -3776,6 +3862,9 @@ def main():
     require_tools()
     artifacts.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="vox-linux-") as temporary:
+        if args.scroll_images:
+            check_scroll_images(binary, artifacts, temporary)
+            return
         if args.gg_svg:
             check_gg_svg_browser(binary, artifacts, temporary)
             return
@@ -3844,6 +3933,7 @@ def main():
         output = run([str(binary), "--headless=layout-tree", str(page)], env=environment)
         assert "Linux JavaScript rendered" in output, output
         print("PASS: local HTML and scripted layout")
+        check_scroll_images(binary, artifacts, temporary)
         check_webgl_browser(binary, artifacts, temporary)
         check_webgl_texture_reuse(binary, artifacts, temporary)
         check_late_canvas_draw(binary, artifacts, temporary)

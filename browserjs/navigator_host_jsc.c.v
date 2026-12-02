@@ -16,23 +16,23 @@ pub fn (mut host NavigatorHost) install(mut runtime Runtime) ! {
 	host.runtime = &runtime
 	handle := voidptr(&host)
 	host.freeze = runtime.evaluate_host_value('Object.freeze')!
-	mut arguments := [C.JSContextGetGlobalObject(runtime.context)]
+	mut argument_values := [C.JSContextGetGlobalObject(runtime.context)]
 	for name in navigator_attribute_names {
-		arguments << runtime.make_native_value_host_accessor(name, false,
+		argument_values << runtime.make_native_value_host_accessor(name, false,
 			fn [owner, name] (receiver voidptr, _ []voidptr) !voidptr {
 				runtime := unsafe { &Runtime(owner) }
 				mut actual := runtime.native_navigator_host(receiver)!
 				return actual.operate(name)
 			})!
 	}
-	arguments << runtime.make_native_value_host_function('javaEnabled', 0,
+	argument_values << runtime.make_native_value_host_function('javaEnabled', 0,
 		fn [owner] (receiver voidptr, _ []voidptr) !voidptr {
 			runtime := unsafe { &Runtime(owner) }
 			mut actual := runtime.native_navigator_host(receiver)!
 			return actual.operate('javaEnabled')
 		})!
 	for name in ['navigator', 'clientInformation'] {
-		arguments << runtime.make_native_value_host_accessor(name, false,
+		argument_values << runtime.make_native_value_host_accessor(name, false,
 			fn [owner] (receiver voidptr, _ []voidptr) !voidptr {
 				runtime := unsafe { &Runtime(owner) }
 				actual := runtime.navigator_host_for_window(receiver)!
@@ -40,7 +40,7 @@ pub fn (mut host NavigatorHost) install(mut runtime Runtime) ! {
 			})!
 	}
 	replace := runtime.evaluate_host_value('(function(global,value){Object.defineProperty(global,"clientInformation",{value,writable:true,enumerable:true,configurable:true})})')!
-	arguments << runtime.make_native_value_host_accessor('clientInformation', true,
+	argument_values << runtime.make_native_value_host_accessor('clientInformation', true,
 		fn [owner, replace] (receiver voidptr, values []voidptr) !voidptr {
 			runtime := unsafe { &Runtime(owner) }
 			_ = runtime.navigator_host_for_window(receiver)!
@@ -57,7 +57,7 @@ pub fn (mut host NavigatorHost) install(mut runtime Runtime) ! {
 	installer := runtime.evaluate_host_value(navigator_host_bootstrap)!
 	defer { runtime.release_javascript_value(installer) }
 	host.wrapper = runtime.retain_javascript_value(runtime.call_javascript_function(installer,
-		C.JSContextGetGlobalObject(runtime.context), arguments)!)!
+		C.JSContextGetGlobalObject(runtime.context), argument_values)!)!
 	register_runtime_binding(mut navigator_host_bindings_, owner, &host)
 	runtime.add_close_handler(fn [handle, owner] () {
 		mut host := unsafe { &NavigatorHost(handle) }

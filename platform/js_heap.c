@@ -1,0 +1,460 @@
+/* SPDX-License-Identifier: BSD-2-Clause */
+/* See js_heap.h. Linked with V's bundled libgc, built by js_heap_gc.c, in
+ * builds with -d vox_js_heap (VOX_BUILD_JS_HEAP=1). */
+#define GC_THREADS 1
+#define GC_NO_THREAD_REDIRECTS 1
+#include <gc/gc.h>
+#include <gc/gc_mark.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <stdlib.h>
+#include <string.h>
+#include "js_heap.h"
+
+__thread int vox_js_heap_depth;
+void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+
+/* Mirrors the first fields of the runtime's VMemoryBlock. */
+typedef struct {
+    char *current;
+    char *stop;
+    char *start;
+    void *previous;
+    void *next;
+    void *scope;
+} VoxArenaBlockView;
+
+static pthread_mutex_t vox_js_heap_blocks_lock = PTHREAD_MUTEX_INITIALIZER;
+static VoxArenaBlockView **vox_js_heap_blocks;
+static size_t vox_js_heap_block_slots;
+static size_t vox_js_heap_block_count;
+static size_t vox_js_heap_block_used; /* live + tombstones */
+#define VOX_JS_HEAP_TOMBSTONE ((VoxArenaBlockView *)1)
+
+static int vox_js_heap_state; /* 0 unset, 1 enabled, 2 disabled */
+static int64_t vox_js_heap_collection_count;
+
+static size_t vox_js_heap_hash(void *block, size_t mask) {
+    uint64_t value = (uint64_t)(uintptr_t)block;
+    value ^= value >> 33;
+    value *= 0xff51afd7ed558ccdULL;
+    value ^= value >> 33;
+    return (size_t)value & mask;
+}
+
+static void vox_js_heap_insert_unlocked(VoxArenaBlockView *block) {
+    size_t mask = vox_js_heap_block_slots - 1;
+    size_t index = vox_js_heap_hash(block, mask);
+    while (vox_js_heap_blocks[index] && vox_js_heap_blocks[index] != VOX_JS_HEAP_TOMBSTONE) {
+        if (vox_js_heap_blocks[index] == block) return;
+        index = (index + 1) & mask;
+    }
+    if (!vox_js_heap_blocks[index]) vox_js_heap_block_used++;
+    vox_js_heap_blocks[index] = block;
+    vox_js_heap_block_count++;
+}
+
+static void vox_js_heap_grow_unlocked(void) {
+    VoxArenaBlockView **previous = vox_js_heap_blocks;
+    size_t previous_slots = vox_js_heap_block_slots;
+    size_t slots = previous_slots ? previous_slots * 2 : 1024;
+    while (vox_js_heap_block_count * 2 >= slots) slots *= 2;
+    vox_js_heap_blocks = calloc(slots, sizeof(*vox_js_heap_blocks));
+    if (!vox_js_heap_blocks) abort();
+    vox_js_heap_block_slots = slots;
+    vox_js_heap_block_count = 0;
+    vox_js_heap_block_used = 0;
+    for (size_t index = 0; index < previous_slots; index++) {
+        VoxArenaBlockView *block = previous[index];
+        if (block && block != VOX_JS_HEAP_TOMBSTONE) vox_js_heap_insert_unlocked(block);
+    }
+    free(previous);
+}
+
+void vox_js_heap_add_block(void *block) {
+    pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    if ((vox_js_heap_block_used + 1) * 2 >= vox_js_heap_block_slots) vox_js_heap_grow_unlocked();
+    vox_js_heap_insert_unlocked((VoxArenaBlockView *)block);
+    pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+}
+
+void vox_js_heap_remove_block(void *block) {
+    pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    if (vox_js_heap_block_slots) {
+        size_t mask = vox_js_heap_block_slots - 1;
+        size_t index = vox_js_heap_hash(block, mask);
+        while (vox_js_heap_blocks[index]) {
+            if (vox_js_heap_blocks[index] == block) {
+                vox_js_heap_blocks[index] = VOX_JS_HEAP_TOMBSTONE;
+                vox_js_heap_block_count--;
+                break;
+            }
+            index = (index + 1) & mask;
+        }
+    }
+    pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+}
+
+/* Called by the collector's mark phase with the block lock held (see
+ * vox_js_heap_collection_event()): every allocated byte of every arena block can point
+ * into the collected heap. */
+static void vox_js_heap_push_arena_roots(void) {
+    for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
+        VoxArenaBlockView *block = vox_js_heap_blocks[index];
+        if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;
+        char *start = block->start;
+        char *end = block->current;
+        /* An empty block (a reset arena, a fresh base block) holds no roots.
+         * Scanning past the cursor would fault its trimmed pages back in and
+         * treat stale words from before a reset as references. */
+        if (!start || end == start) continue;
+        if (end < start || end > block->stop) end = block->stop;
+        GC_push_all(start, end);
+    }
+}
+
+static GC_push_other_roots_proc vox_js_heap_previous_push;
+
+/* Other threads neither map nor unmap arena blocks while a collection marks
+ * them. */
+static void vox_js_heap_collection_event(GC_EventType event) {
+    if (event == GC_EVENT_START) pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    else if (event == GC_EVENT_END) pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+}
+
+static void vox_js_heap_push_roots(void) {
+    vox_js_heap_push_arena_roots();
+    if (vox_js_heap_previous_push) vox_js_heap_previous_push();
+}
+
+static int vox_js_heap_is_main_thread(void) {
+    return pthread_main_np() != 0;
+}
+
+/* Initialized on the main thread, the only thread that allocates or collects. */
+static int vox_js_heap_ready(void) {
+    if (vox_js_heap_state == 0) {
+        const char *setting = getenv("VOX_JS_HEAP");
+        if ((setting && strcmp(setting, "0") == 0) || !vox_js_heap_is_main_thread()) {
+            if (setting && strcmp(setting, "0") == 0) vox_js_heap_state = 2;
+            return 0;
+        }
+        GC_set_pages_executable(0);
+        GC_set_all_interior_pointers(1);
+        GC_INIT();
+        /* Collections run only at idle points (vox_js_heap_collect()). */
+        GC_disable();
+        vox_js_heap_previous_push = GC_get_push_other_roots();
+        GC_set_push_other_roots(vox_js_heap_push_roots);
+        GC_set_on_collection_event(vox_js_heap_collection_event);
+        vox_js_heap_state = 1;
+    }
+    return vox_js_heap_state == 1;
+}
+
+int vox_js_heap_enabled(void) { return vox_js_heap_state == 1; }
+
+/* Called by the runtime's start-up on the main thread, before other threads
+ * exist, so that each later thread can register itself. */
+void vox_js_heap_start(void) {
+    if (vox_js_heap_ready()) GC_allow_register_threads();
+}
+
+static pthread_key_t vox_js_heap_thread_key;
+static pthread_once_t vox_js_heap_thread_key_once = PTHREAD_ONCE_INIT;
+
+static void vox_js_heap_thread_exit(void *value) {
+    (void)value;
+    GC_unregister_my_thread();
+}
+
+static void vox_js_heap_create_thread_key(void) {
+    pthread_key_create(&vox_js_heap_thread_key, vox_js_heap_thread_exit);
+}
+
+/* Called when a thread first allocates from the prealloc runtime. A collection
+ * suspends registered threads and scans their stacks: a worker can hold the
+ * only reference to an object the main thread allocated while JavaScript
+ * ran, such as the argument record of a spawned request. */
+void vox_js_heap_register_thread(void) {
+    if (vox_js_heap_state != 1 || vox_js_heap_is_main_thread()) return;
+    struct GC_stack_base base;
+    if (GC_get_stack_base(&base) != GC_SUCCESS) return;
+    if (GC_register_my_thread(&base) != GC_SUCCESS) return;
+    pthread_once(&vox_js_heap_thread_key_once, vox_js_heap_create_thread_key);
+    pthread_setspecific(vox_js_heap_thread_key, (void *)1);
+}
+
+int vox_js_heap_enter(void) {
+    if (vox_js_heap_state == 2 || !vox_js_heap_is_main_thread() || !vox_js_heap_ready()) return 0;
+    vox_js_heap_depth++;
+    return 1;
+}
+
+/* Bytes routed since the last collection, and the growth after which the end
+ * of a top-level JavaScript task collects (VOX_JS_HEAP_TASK_BYTES, default
+ * 16 MB, 0 for idle collections only). Collecting while a page loads lets
+ * later allocations refill the freed slots instead of growing the heap. */
+static int64_t vox_js_heap_since_collection;
+static int64_t vox_js_heap_task_interval = -1;
+
+static void vox_js_heap_collect_locked(void);
+
+void vox_js_heap_leave(int entered) {
+    if (!entered || vox_js_heap_depth <= 0) return;
+    vox_js_heap_depth--;
+    if (vox_js_heap_depth != 0) return;
+    if (vox_js_heap_task_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_TASK_BYTES");
+        vox_js_heap_task_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)16 * 1024 * 1024;
+    }
+    if (vox_js_heap_task_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_task_interval) {
+        vox_js_heap_collect_locked();
+    }
+}
+
+/* Collections inside JavaScript execution, at an allocation, once this many
+ * bytes were routed since the last collection: VOX_JS_HEAP_ALLOC_BYTES
+ * (default 64 MB, for tasks that allocate a lot before they end), or a small
+ * VOX_JS_HEAP_STRESS_BYTES to find references the collector cannot see. */
+static int64_t vox_js_heap_alloc_interval = -1;
+
+/* The collection event callback holds the block lock while marking. */
+static void vox_js_heap_collect_locked(void) {
+    vox_js_heap_since_collection = 0;
+    GC_enable();
+    GC_gcollect_and_unmap();
+    GC_disable();
+    vox_js_heap_collection_count++;
+}
+
+void *vox_js_heap_malloc(int64_t size) {
+    if (vox_js_heap_alloc_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
+        if (!value || !*value) value = getenv("VOX_JS_HEAP_ALLOC_BYTES");
+        vox_js_heap_alloc_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)64 * 1024 * 1024;
+    }
+    if (vox_js_heap_alloc_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_interval) {
+        vox_js_heap_collect_locked();
+    }
+    vox_js_heap_since_collection += size;
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!result) abort();
+    return result;
+}
+
+int vox_js_heap_collect_scope(void *scope) {
+    const char *setting = getenv("VOX_JS_HEAP_DOCUMENT");
+    if (!scope || (setting && strcmp(setting, "0") == 0) || vox_js_heap_state != 1 || !vox_js_heap_is_main_thread()) return 0;
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) return 1;
+    }
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (!vox_js_heap_collected_scopes[index]) {
+            vox_js_heap_collected_scopes[index] = scope;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Collected arena-scope allocations (a document's layout, style and DOM) do
+ * not advance the collection triggers; JavaScript allocation and idle
+ * cleanup decide when to collect. */
+static int64_t vox_js_heap_stress_interval = -1;
+static int64_t vox_js_heap_stress_since;
+
+void *vox_js_heap_malloc_untracked(int64_t size) {
+    /* VOX_JS_HEAP_STRESS_BYTES also collects inside arena work such as layout. */
+    if (vox_js_heap_stress_interval < 0) {
+        const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
+        vox_js_heap_stress_interval = value && *value ? strtoll(value, NULL, 10) : 0;
+    }
+    if (vox_js_heap_stress_interval > 0) {
+        vox_js_heap_stress_since += size;
+        if (vox_js_heap_stress_since >= vox_js_heap_stress_interval) {
+            vox_js_heap_stress_since = 0;
+            vox_js_heap_collect_locked();
+        }
+    }
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!result) abort();
+    return result;
+}
+
+int64_t vox_js_heap_collect(void) {
+    if (vox_js_heap_state != 1 || !vox_js_heap_is_main_thread() || vox_js_heap_depth != 0) return 0;
+    /* Blocks are neither mapped nor unmapped by other threads while marking. */
+    vox_js_heap_collect_locked();
+    return vox_js_heap_bytes();
+}
+
+int64_t vox_js_heap_bytes(void) {
+    if (vox_js_heap_state != 1) return 0;
+    /* The free count includes unmapped pages. */
+    return (int64_t)(GC_get_heap_size() - GC_get_free_bytes());
+}
+
+int64_t vox_js_heap_mapped_bytes(void) {
+    if (vox_js_heap_state != 1) return 0;
+    return (int64_t)(GC_get_heap_size() - GC_get_unmapped_bytes());
+}
+
+int64_t vox_js_heap_collections(void) { return vox_js_heap_collection_count; }
+
+int64_t vox_js_heap_available(void *pointer) {
+    if (vox_js_heap_state != 1) return -1;
+    void *base = GC_base(pointer);
+    if (!base) return -1;
+    return (int64_t)GC_size(base) - (int64_t)((char *)pointer - (char *)base);
+}
+
+int vox_js_heap_owns(void *pointer) {
+    return vox_js_heap_state == 1 && GC_base(pointer) != NULL;
+}
+
+/* A collected target gets an atomic slot that libgc clears before reclaiming
+ * the target. Any other target keeps a plain slot: it is never freed. */
+void *vox_js_heap_weak_cell_new(void *target) {
+    if (vox_js_heap_state == 1 && vox_js_heap_is_main_thread()) {
+        void *base = GC_base(target);
+        if (base) {
+            void **slot = GC_MALLOC_ATOMIC(sizeof(void *));
+            if (!slot) return NULL;
+            *slot = target;
+            int result = GC_GENERAL_REGISTER_DISAPPEARING_LINK(slot, base);
+            if (result != GC_SUCCESS && result != GC_DUPLICATE) return NULL;
+            return slot;
+        }
+    }
+    /* Hidden from the conservative scan like the non-collecting encoding. */
+    uintptr_t *slot = malloc(sizeof(uintptr_t));
+    if (!slot) return NULL;
+    *slot = ~(uintptr_t)target;
+    return slot;
+}
+
+static void *vox_js_heap_weak_cell_read_locked(void *slot) {
+    return *(void **)slot;
+}
+
+void *vox_js_heap_weak_cell_read(void *slot) {
+    if (!slot) return NULL;
+    if (vox_js_heap_state == 1 && GC_base(slot)) {
+        return GC_call_with_alloc_lock(vox_js_heap_weak_cell_read_locked, slot);
+    }
+    return (void *)~*(uintptr_t *)slot;
+}
+
+uint64_t vox_js_heap_weak_cell_epoch(void) {
+    return vox_js_heap_state == 1 ? (uint64_t)GC_get_gc_no() : 0;
+}
+
+static void vox_js_heap_dump_labels(FILE *out);
+
+static uint64_t vox_js_heap_resident_bytes(char *start, char *end) {
+    long page = sysconf(_SC_PAGESIZE);
+    uintptr_t lo = ((uintptr_t)start + (uintptr_t)page - 1) & ~((uintptr_t)page - 1);
+    uintptr_t hi = (uintptr_t)end & ~((uintptr_t)page - 1);
+    if (hi <= lo) return 0;
+    size_t pages = (hi - lo) / (uintptr_t)page;
+    char *vector = malloc(pages);
+    if (!vector) return 0;
+    uint64_t resident = 0;
+    if (mincore((void *)lo, hi - lo, vector) == 0) {
+        for (size_t index = 0; index < pages; index++) {
+            if (vector[index] & MINCORE_INCORE) resident += (uint64_t)page;
+        }
+    }
+    free(vector);
+    return resident;
+}
+
+/* Diagnostic: "block START STOP CURRENT SCOPE RESIDENT_USED RESIDENT_TAIL" per
+ * registered arena block; the tail is the part past the bump pointer. */
+int vox_js_heap_dump_blocks(const char *path) {
+    FILE *out = fopen(path, "w");
+    if (!out) return 0;
+    pthread_mutex_lock(&vox_js_heap_blocks_lock);
+    for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
+        VoxArenaBlockView *block = vox_js_heap_blocks[index];
+        if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;
+        char *current = block->current;
+        if (current < block->start || current > block->stop) current = block->stop;
+        fprintf(out, "block %p %p %p %p %llu %llu\n", (void *)block->start, (void *)block->stop, (void *)block->current,
+                block->scope, (unsigned long long)vox_js_heap_resident_bytes(block->start, current),
+                (unsigned long long)vox_js_heap_resident_bytes(current, block->stop));
+    }
+    pthread_mutex_unlock(&vox_js_heap_blocks_lock);
+    vox_js_heap_dump_labels(out);
+    fclose(out);
+    return 1;
+}
+
+/* Diagnostic scope labels (VOX_CAPTURE_ARENA_BLOCKS_PATH): any thread may label
+ * a scope it begins; the runtime forgets a scope when it frees it. */
+#define VOX_SCOPE_LABEL_SLOTS 16384
+typedef struct {
+    void *scope;
+    char label[56];
+} VoxScopeLabel;
+static VoxScopeLabel *vox_scope_labels;
+static pthread_mutex_t vox_scope_labels_lock = PTHREAD_MUTEX_INITIALIZER;
+static int vox_scope_labels_state; /* 0 unknown, 1 on, 2 off */
+
+static int vox_scope_labels_enabled(void) {
+    if (vox_scope_labels_state == 0) {
+        const char *path = getenv("VOX_CAPTURE_ARENA_BLOCKS_PATH");
+        vox_scope_labels_state = path && *path ? 1 : 2;
+    }
+    return vox_scope_labels_state == 1;
+}
+
+static VoxScopeLabel *vox_scope_label_slot(void *scope, int insert) {
+    size_t mask = VOX_SCOPE_LABEL_SLOTS - 1;
+    size_t index = vox_js_heap_hash(scope, mask);
+    for (size_t probe = 0; probe < VOX_SCOPE_LABEL_SLOTS; probe++) {
+        VoxScopeLabel *slot = &vox_scope_labels[(index + probe) & mask];
+        if (slot->scope == scope) return slot;
+        if (!slot->scope) return insert ? slot : NULL;
+    }
+    return NULL;
+}
+
+void vox_js_heap_label_scope(void *scope, const char *label, int length) {
+    if (!scope || !vox_scope_labels_enabled()) return;
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    if (!vox_scope_labels) vox_scope_labels = calloc(VOX_SCOPE_LABEL_SLOTS, sizeof(VoxScopeLabel));
+    VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 1) : NULL;
+    if (slot) {
+        slot->scope = scope;
+        int copied = length < (int)sizeof(slot->label) - 1 ? length : (int)sizeof(slot->label) - 1;
+        memcpy(slot->label, label, (size_t)copied);
+        slot->label[copied] = 0;
+    }
+    pthread_mutex_unlock(&vox_scope_labels_lock);
+}
+
+/* Freed scopes keep their slot with an empty label (no tombstone handling). */
+void vox_js_heap_forget_scope(void *scope) {
+    if (!scope) return;
+    for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
+        if (vox_js_heap_collected_scopes[index] == scope) vox_js_heap_collected_scopes[index] = NULL;
+    }
+    if (vox_scope_labels_state != 1) return;
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    VoxScopeLabel *slot = vox_scope_labels ? vox_scope_label_slot(scope, 0) : NULL;
+    if (slot) slot->label[0] = 0;
+    pthread_mutex_unlock(&vox_scope_labels_lock);
+}
+
+static void vox_js_heap_dump_labels(FILE *out) {
+    pthread_mutex_lock(&vox_scope_labels_lock);
+    for (size_t index = 0; vox_scope_labels && index < VOX_SCOPE_LABEL_SLOTS; index++) {
+        VoxScopeLabel *slot = &vox_scope_labels[index];
+        if (slot->scope && slot->label[0]) fprintf(out, "label %p %s\n", slot->scope, slot->label);
+    }
+    pthread_mutex_unlock(&vox_scope_labels_lock);
+}

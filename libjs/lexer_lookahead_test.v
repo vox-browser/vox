@@ -31,7 +31,7 @@ fn test_lookahead_retains_decoded_identifiers_and_invalid_token_messages() {
 	assert lexer.next().value_start == invalid.value_start
 	assert lexer.next().token_type == .eof
 	assert identifier.identifier_value != unsafe { nil }
-	assert utf16_equals_ascii(identifier.identifier_value.data, 'eval')
+	assert utf16_equals_ascii(identifier.identifier_value.as_slice(), 'eval')
 	assert invalid.message != unsafe { nil }
 	assert invalid.message.text == 'Invalid numeric literal'
 }

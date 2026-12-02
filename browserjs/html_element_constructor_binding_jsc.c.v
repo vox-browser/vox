@@ -15,8 +15,8 @@ pub type HTMLElementConstructionReplay = fn () !
 struct HTMLElementConstructorBinding {
 	runtime &Runtime
 	document &dom.Document
-	wrap HTMLElementWrapper
-	replay HTMLElementConstructionReplay
+	wrap HTMLElementWrapper @[required]
+	replay HTMLElementConstructionReplay @[required]
 mut:
 	construct voidptr
 	set_prototype voidptr
@@ -139,21 +139,21 @@ fn invoke_javascript_custom_element_callback(owner voidptr, element &dom.Element
 	callback := registry_binding.lifecycle_callback(element.custom_element_registry(), definition.constructor(), reaction.callback_name) or { return }
 	receiver := runtime.retain_javascript_value(construction.wrap(element)!)!
 	defer { runtime.release_javascript_value(receiver) }
-	mut arguments := []voidptr{}
+	mut argument_values := []voidptr{}
 	if change := reaction.attribute {
 		null := C.vox_jsc_JSValueMakeNull(runtime.context)
-		arguments << runtime.binding_string(change.name)
-		arguments << if value := change.old_value { runtime.binding_string(value) } else { null }
-		arguments << if value := change.new_value { runtime.binding_string(value) } else { null }
-		arguments << if value := change.namespace_ { runtime.binding_string(value) } else { null }
+		argument_values << runtime.binding_string(change.name)
+		argument_values << if value := change.old_value { runtime.binding_string(value) } else { null }
+		argument_values << if value := change.new_value { runtime.binding_string(value) } else { null }
+		argument_values << if value := change.namespace_ { runtime.binding_string(value) } else { null }
 	} else if reaction.old_document != unsafe { nil } && reaction.new_document != unsafe { nil } {
-		arguments << runtime.javascript_event_target(unsafe { &dom.EventTarget(reaction.old_document) }, none)!
-		arguments << runtime.javascript_event_target(unsafe { &dom.EventTarget(reaction.new_document) }, none)!
+		argument_values << runtime.javascript_event_target(unsafe { &dom.EventTarget(reaction.old_document) }, none)!
+		argument_values << runtime.javascript_event_target(unsafe { &dom.EventTarget(reaction.new_document) }, none)!
 	} else {
-		for argument in reaction.arguments { arguments << runtime.binding_string(argument) }
+		for argument in reaction.arguments { argument_values << runtime.binding_string(argument) }
 	}
 	defer { runtime.mark_document_state_dirty() }
-	runtime.call_javascript_function(callback, receiver, arguments)!
+	runtime.call_javascript_function(callback, receiver, argument_values)!
 }
 
 fn (mut runtime Runtime) construct_html_element(mut construction HTMLElementConstructorBinding, args []voidptr) !voidptr {

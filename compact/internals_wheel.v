@@ -6,7 +6,6 @@ import dom
 import html
 import math
 import page
-import x.json2
 
 struct CompactInternalsWheelQuery {
 	x       f64

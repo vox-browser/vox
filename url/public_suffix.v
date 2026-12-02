@@ -36,7 +36,7 @@ fn is_reversed_public_suffix(value string) bool {
 			&& public_suffix_list_reversed[line_end] != `\n` {
 			line_end++
 		}
-		candidate := public_suffix_list_reversed[line_start..line_end]
+		candidate := public_suffix_list_reversed.substr_unsafe(line_start, line_end)
 		if candidate == value {
 			return true
 		}

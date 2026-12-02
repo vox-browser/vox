@@ -116,7 +116,7 @@ fn (mut host Host) install_headers() ! {
 	host.closures << voidptr(construct)
 	constructor := libjs.NativeFunction.create_constructor(mut vm, host.realm, host.realm.function_prototype,
 		fn (mut vm libjs.VM) !libjs.Value { return vm.throw_error(.type_error, 'Headers constructor requires new') }, construct, 0, libjs.PropertyName.from_str('Headers')).object
-	mut function := constructor
+	mut function := unsafe { constructor }
 	function.define_direct_property(libjs.PropertyName.from_str('prototype'), libjs.Value.from_object(prototype), 0)
 	prototype.define_direct_property(libjs.PropertyName.from_str('constructor'), libjs.Value.from_object(constructor), libjs.attribute_writable | libjs.attribute_configurable)
 	mut global := host.realm.global_object_record()

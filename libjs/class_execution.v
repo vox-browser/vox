@@ -9,7 +9,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 	defer { generator.strict = previous_strict }
 	generator.emit(Instruction{ op: .enter_scope })
 	generator.scope_depth++
-	name := if identifier := data.name { identifier.name } else { Utf16String.new() }
+	name := if identifier := data.name { *identifier.name } else { Utf16String.new() }
 	if data.name != none { generator.emit(Instruction{ op: .create_immutable_binding, identifier: generator.identifier(name) }) }
 	parent := if expression := data.super_class { generator.expression(mut vm, &expression)! } else { generator.constant(js_undefined()) }
 	mut private_names := []Operand{}
@@ -21,7 +21,7 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 		}
 		if identifier := key.kind.private_identifier() { private_names << generator.constant(Value.from_string(vm.create_string(identifier.name))) }
 	}
-	if private_names.len > 0 { generator.emit(Instruction{op: .enter_class_private_environment, arguments: private_names}) }
+	if private_names.len > 0 { generator.emit(Instruction{op: .enter_class_private_environment, arguments: InstructionArguments.from_array(private_names)}) }
 	body := if expression := data.constructor { generator.expression(mut vm, &expression)! } else { generator.constant(js_undefined()) }
 	result := generator.temporary()
 	source_index := u32(generator.executable.class_source_spans.len)
@@ -35,12 +35,14 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 		if element.kind is ClassElementStaticInit {
 			static_body := element.kind.body
 			index := u32(generator.executable.class_field_initializers.len)
-			generator.executable.class_field_initializers << &JsFunctionData{
+			record := &JsFunctionData{
 				source_text_start: static_body.range.start.offset
-				source_text_end: static_body.range.end_.offset
+				source_text_end: static_body.range.end_offset
 				body: static_body
 				is_strict_mode: true
 			}
+			generator.executable.class_field_initializers << record
+			generator.executable.parsed_source.register_synthesized_record(record)
 			initializer := generator.temporary()
 			generator.emit(Instruction{op: .new_class_field_initializer, dst: initializer, lhs: generator.constant(Value.from_string(vm.empty_string())), identifier: index})
 			generator.emit(Instruction{op: .record_class_static_block, lhs: result, rhs: initializer})
@@ -56,12 +58,14 @@ fn (mut generator BytecodeGenerator) class_expression(mut vm VM, data &ClassData
 			mut initializer := generator.constant(js_undefined())
 			if expression := element.kind.initializer {
 				index := u32(generator.executable.class_field_initializers.len)
-				generator.executable.class_field_initializers << &JsFunctionData{
+				record := &JsFunctionData{
 					source_text_start: expression.range.start.offset
-					source_text_end: expression.range.end_.offset
-					body: Statement{range: expression.range, kind: StatementKind{tag: .class_field_initializer, expression: &Expression{...expression}}}
+					source_text_end: expression.range.end_offset
+					body: class_field_initializer_body(expression)
 					is_strict_mode: true
 				}
+				generator.executable.class_field_initializers << record
+				generator.executable.parsed_source.register_synthesized_record(record)
 				initializer = generator.temporary()
 				generator.emit(Instruction{op: .new_class_field_initializer, dst: initializer, lhs: key, identifier: index})
 			}
@@ -106,7 +110,7 @@ mut:
 fn (function &BaseClassFunction) realm() ?&Realm { return function.realm_ }
 fn (function &BaseClassFunction) name_for_call_stack() Utf16String { return function.name }
 
-fn (mut function BaseClassFunction) internal_call(mut vm VM, this_value Value, arguments []Value) !Value {
+fn (mut function BaseClassFunction) internal_call(mut vm VM, _this_value Value, _arguments []Value) !Value {
 	return vm.throw_error(.type_error, 'Class constructor cannot be invoked without new')
 }
 
@@ -153,24 +157,22 @@ fn create_base_class(mut vm VM, executable &Executable, index u32, body Value, n
 			prototype_parent = if prototype.is_object() { ?&Object(prototype.as_object()) } else { none }
 		}
 	}
-	mut object := Object.create(vm.realm(), constructor_parent)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(vm.realm(), constructor_parent, false)
 	function := &BaseClassFunction{ object: object, realm_: vm.realm(), body: body, name: name.as_string().utf16, derived: derived }
-	object.callable = FunctionObject(function)
-	object.constructor = ConstructorFunction(function)
-	length := if body.is_function() { body.as_object().get(mut vm, PropertyName.from_str('length'))!.number } else { 0.0 }
+	object.set_callable(FunctionObject(function))
+	object.mut_function_slots().constructor = ConstructorFunction(function)
+	length := if body.is_function() { body.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() } else { 0.0 }
 	object.set_function_length(length)
 	object.set_function_name(mut vm, PropertyName.from_utf16(function.name), none)
 	span := executable.class_source_spans[index]
 	code := executable.source_code or { return error('Class executable has no source') }
-	units := code.code.as_slice()
-	if span.start > span.end || span.end > u32(units.len) { return error('Class source range is out of bounds') }
-	object.function_source_text = &Utf16String{...utf16_string_from_code_units(units[int(span.start)..int(span.end)])}
+	if span.start > span.end || span.end > u32(code.unit_count()) { return error('Class source range is out of bounds') }
+	object.mut_function_slots().source_text = &Utf16String{...code.units_between(int(span.start), int(span.end))}
 	mut prototype := Object.create(vm.realm(), prototype_parent)
 	prototype.define_direct_property(PropertyName.from_str('constructor'), Value.from_object(object), attribute_writable | attribute_configurable)
 	object.define_direct_property(PropertyName.from_str('prototype'), Value.from_object(prototype), 0)
-	object.home_object = prototype
-	if body.is_object() { mut method := body.as_object(); method.home_object = prototype }
+	object.mut_function_slots().home_object = prototype
+	if body.is_object() { mut method := body.as_object(); method.mut_function_slots().home_object = prototype }
 	return Value.from_object(object)
 }
 
@@ -178,7 +180,7 @@ fn define_class_method(mut vm VM, target Value, name Value, function_value Value
 	mut target_object := target.as_object()
 	key := name.to_property_key(mut vm)!
 	mut method := function_value.as_object()
-	method.home_object = target_object
+	method.mut_function_slots().home_object = target_object
 	if kind == 0 {
 		target_object.define_property_or_throw(mut vm, key, PropertyDescriptor{ value: function_value, writable: true, enumerable: enumerable, configurable: true })!
 	} else if kind == 1 {

@@ -40,7 +40,7 @@ fn test_restricted_properties_and_apply_failures_remain_isolated_across_scripts(
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
-	assert run_function_intrinsic_source(mut vm, 'parseInt("42");')!.number == 42
+	assert run_function_intrinsic_source(mut vm, 'parseInt("42");')!.as_double() == 42
 }
 
 fn test_realms_own_distinct_function_prototypes_and_shared_restricted_throwers() {

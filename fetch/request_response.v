@@ -477,9 +477,8 @@ pub fn (object &ResponseObject) type_() ResponseType {
 }
 
 pub fn (object &ResponseObject) url() string {
-	mut url := object.response_.url() or { return '' }
-	url.set_fragment(none)
-	return url.serialize()
+	url := object.response_.url() or { return '' }
+	return url.serialize_without_fragment()
 }
 
 pub fn (object &ResponseObject) redirected() bool {
