@@ -2,51 +2,12 @@ module buildtools
 
 import os
 
-fn write_allocator_staging_fixture(builtin string) ! {
-	write_changed(join(builtin, 'allocation.c.v'), 'module builtin
-pub fn v_realloc(b &u8, n int) &u8 {
- new_ptr = malloc(n)
-\t\t\tC.memcpy(new_ptr, b, n)
- return new_ptr
-}
-pub fn malloc_noscan(n int) &u8 {
- return unsafe { prealloc_malloc(n) }
-}
-fn malloc_string_buffer(n int) &u8 {
- return unsafe { vmemory_block_malloc_aligned(n, 1) }
-}
-pub fn vcalloc_noscan(n int) &u8 {
- return unsafe { prealloc_calloc(n) }
-}
-')!
-	write_changed(join(builtin, 'prealloc.c.v'), 'module builtin
-fn prealloc_realloc() {}
-fn vmemory_block_malloc_aligned(n int, align int) &u8 {
-\t\tmut mb := vmemory_block_current_or_new()
-\t\treturn res
-}
-fn vmemory_block_new_sized(prev &VMemoryBlock, at_least int, align int, min_block_size int) &VMemoryBlock {
-\treturn v
-}
-fn vmemory_block_free(mb &VMemoryBlock) {
-}
-fn prealloc_vinit() {
-\t\tat_exit(prealloc_vcleanup) or {}
-}
-fn vmemory_block_init_thread() &VMemoryBlock {
-\t\tg_memory_block = mb
-}
-fn prealloc_scope_finish_if_ready(scope &VPreallocScope) {
-\t\tC.free(scope.ranges)
-}
-')!
-}
-
 fn test_staging_an_already_staged_compiler_preserves_single_closure_hooks() ! {
 	root := temporary(os.vtmp_dir(), 'vox-nested-runtime-')!
 	defer { remove(root) or {} }
 	vroot := join(root, 'compiler')
-	write_allocator_staging_fixture(join(vroot, 'vlib/builtin'))!
+	write_changed(join(vroot, 'vlib/builtin/allocation.c.v'), 'module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)\n return new_ptr\n}\n')!
+	write_changed(join(vroot, 'vlib/builtin/prealloc.c.v'), 'module builtin\nfn prealloc_realloc() {}\n')!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure.c.v'), 'module closure\nfn closure_init_body() {\n initialize()\n}\n')!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure_nix.c.v'), 'module closure\nfn closure_mtx_lock_platform() {\n lock()\n}\nfn closure_mtx_unlock_platform() {\n unlock()\n}\n')!
 	write_changed(join(vroot, 'vlib/builtin/builtin.c.v'), fixed_index_source())!
@@ -57,9 +18,6 @@ fn test_staging_an_already_staged_compiler_preserves_single_closure_hooks() ! {
 	second := prepare_prealloc(join(first, 'compiler/v'), join(root, 'cache'))!
 	for file in ['closure.c.v', 'closure_nix.c.v', 'closure_prealloc_metadata.c.v'] {
 		assert read(join(first, 'builtin/closure', file))! == read(join(second, 'builtin/closure', file))!
-	}
-	for path in ['allocation.c.v', 'prealloc.c.v'] {
-		assert read(join(first, 'builtin', path))! == read(join(second, 'builtin', path))!
 	}
 	// The bounds checks are replaced once and stay defined once when the
 	// staged compiler is staged again.
@@ -92,7 +50,8 @@ fn test_staged_runtime_can_be_regenerated_after_the_cache_directory_moves() ! {
 	root := temporary(os.vtmp_dir(), 'vox-runtime-move-')!
 	defer { remove(root) or {} }
 	vroot := join(root, 'compiler')
-	write_allocator_staging_fixture(join(vroot, 'vlib/builtin'))!
+	write_changed(join(vroot, 'vlib/builtin/allocation.c.v'), 'module builtin\npub fn v_realloc(b &u8, n int) &u8 {\n new_ptr = malloc(n)\n\t\t\tC.memcpy(new_ptr, b, n)\n return new_ptr\n}\n')!
+	write_changed(join(vroot, 'vlib/builtin/prealloc.c.v'), 'module builtin\nfn prealloc_realloc() {}\n')!
 	write_changed(join(vroot, 'vlib/builtin/closure/closure.c.v'), 'module closure\nfn closure_init_body() {\n initialize()\n}\n')!
 	compiler := join(vroot, 'v')
 	os.write_file(compiler, '#!/bin/sh\ndirname "$0"\n')!

@@ -307,21 +307,7 @@ static void vox_js_heap_collect_locked(void) {
     vox_js_heap_collection_count++;
 }
 
-/* Pointer-free storage is still collected and retains the same arena owner.
- * The diagnostic override compares marking costs with identical VM code. */
-static void *vox_js_heap_allocate(int64_t size, int noscan) {
-    static int scan_buffers = -1;
-    size_t bytes = size > 0 ? (size_t)size : 1;
-    if (noscan && scan_buffers < 0) {
-        const char *value = getenv("VOX_JS_HEAP_SCAN_BUFFERS");
-        scan_buffers = value && strcmp(value, "1") == 0;
-    }
-    void *result = noscan && !scan_buffers ? GC_MALLOC_ATOMIC(bytes) : GC_MALLOC(bytes);
-    if (!result) abort();
-    return result;
-}
-
-void *vox_js_heap_malloc_kind(int64_t size, int noscan) {
+void *vox_js_heap_malloc(int64_t size) {
     if (vox_js_heap_alloc_interval < 0) {
         const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!value || !*value) value = getenv("VOX_JS_HEAP_ALLOC_BYTES");
@@ -331,11 +317,9 @@ void *vox_js_heap_malloc_kind(int64_t size, int noscan) {
         vox_js_heap_collect_locked();
     }
     vox_js_heap_since_collection += size;
-    return vox_js_heap_allocate(size, noscan);
-}
-
-void *vox_js_heap_malloc(int64_t size) {
-    return vox_js_heap_malloc_kind(size, 0);
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!result) abort();
+    return result;
 }
 
 int vox_js_heap_collect_scope(void *scope) {
@@ -381,7 +365,7 @@ static int64_t vox_js_heap_stress_interval = -1;
 static int64_t vox_js_heap_stress_since;
 static int vox_js_heap_count_document = -1;
 
-void *vox_js_heap_malloc_untracked_kind(int64_t size, int noscan) {
+void *vox_js_heap_malloc_untracked(int64_t size) {
     int scope = vox_js_heap_matched_scope; /* a collection below can match another */
     if (vox_js_heap_count_document < 0) {
         const char *value = getenv("VOX_JS_HEAP_COUNT_DOCUMENT");
@@ -400,13 +384,10 @@ void *vox_js_heap_malloc_untracked_kind(int64_t size, int noscan) {
             vox_js_heap_collect_locked();
         }
     }
-    void *result = vox_js_heap_allocate(size, noscan);
+    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
+    if (!result) abort();
     vox_js_heap_set_owner(result, scope + 1);
     return result;
-}
-
-void *vox_js_heap_malloc_untracked(int64_t size) {
-    return vox_js_heap_malloc_untracked_kind(size, 0);
 }
 
 int64_t vox_js_heap_collect(void) {

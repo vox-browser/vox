@@ -11,7 +11,6 @@
 extern __thread int vox_js_heap_depth;
 
 void *vox_js_heap_malloc(int64_t size);
-void *vox_js_heap_malloc_kind(int64_t size, int noscan);
 void vox_js_heap_add_block(void *block);
 void vox_js_heap_remove_block(void *block);
 void vox_js_heap_start(void);
@@ -40,7 +39,6 @@ static inline int vox_js_heap_routes_scope(void *scope) {
 /* Returns 1 when the scope's allocations will be collected. */
 int vox_js_heap_collect_scope(void *scope);
 void *vox_js_heap_malloc_untracked(int64_t size);
-void *vox_js_heap_malloc_untracked_kind(int64_t size, int noscan);
 /* Whether the pointer is into an object of a collected scope. */
 int vox_js_heap_scope_owns(void *scope, void *pointer);
 /* Whether the pointer is into a collected object that lives as long as it is
