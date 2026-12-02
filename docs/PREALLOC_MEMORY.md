@@ -46,8 +46,9 @@ allocation remain, so it does not establish perfectly flat memory indefinitely.
 
 Production prealloc builds also pass `-d vox_js_heap` (`VOX_BUILD_JS_HEAP=0`
 omits it; `VOX_JS_HEAP=0` turns it off at run time). While LibJS executes
-(`run_executable`), the staged runtime serves main-thread allocations from
-the thread's base arena out of V's bundled libgc (`platform/js_heap.c`,
+bytecode or a host-scheduled Promise job, the staged runtime serves
+main-thread allocations from the thread's base arena out of V's bundled
+libgc (`platform/js_heap.c`,
 built through `platform/js_heap_gc.c` with `NO_BLACK_LISTING`). Scoped and
 other-thread allocations stay in their arenas. The runtime registers every
 arena block, and a collection scans all of arena memory, every registered
@@ -55,10 +56,13 @@ thread's stack and the data segments as conservative roots: arena data can
 keep a JavaScript object alive, but the collector never frees arena memory.
 Each V thread registers itself when it first allocates.
 
-Collections run at the end of a top-level JavaScript task once 16 MB were
-routed since the last one (`VOX_JS_HEAP_TASK_BYTES`), at an allocation once
-64 MB were (`VOX_JS_HEAP_ALLOC_BYTES`; `VOX_JS_HEAP_STRESS_BYTES` sets a small
-interval for tests), and at the idle cleanup. Weak cells to collected
+Collections run at task boundaries, during allocation, and at idle cleanup.
+The task and allocation growth thresholds start at 16 and 64 MiB. After a
+collection, the task threshold is twice the live heap, clamped to 16–64 MiB.
+The allocation threshold is twice that automatic task threshold with a
+64 MiB minimum. `VOX_JS_HEAP_TASK_BYTES` and `VOX_JS_HEAP_ALLOC_BYTES` pin
+the respective threshold. `VOX_JS_HEAP_STRESS_BYTES` can set a smaller
+allocation threshold for tests. Weak cells to collected
 objects use libgc disappearing links. WeakRef targets stay held until the
 next idle collection, closer to how often browser engines clear them.
 Code that keeps a pointer to a JavaScript-time allocation must keep it in

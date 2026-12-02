@@ -1,5 +1,227 @@
 # ChatGPT instruction comparison
 
+## Collector allocation and trigger diagnostics on December 2, 2026
+
+Commit `d6ab959d5` tested preserving pointer-free allocations when the staged V
+runtime routes them to the production collector. This covers V's explicit
+`malloc_noscan` and `vcalloc_noscan` entry points and string byte storage.
+Ordinary blocks remain scanned. Pointer-free blocks stay collectible,
+count toward the same triggers, and retain any document arena owner.
+
+The staging and restaging tests passed with V `0.5.2 3c6a222` and
+`-enable-globals -memory-limit 10G -cc clang`. The actual staged V
+runtime passed the allocation-kind, retained-scope, and LibJS collection
+tests with `-prealloc -gc none -d vox_js_heap`. The LibJS collection test
+also passed with a 4 MiB stress trigger. Concatenation and native primitive
+tests passed with default GC and `-gc none`. All focused guards exited
+zero.
+
+Before that change, the published `d3fd90731` executable had SHA-256
+`a1e6dd74cfbd8959a2c44c0240e18ccde3ecfca267920e511faee11e04800c13`.
+It trained 1,168 native bodies across ten compiler invocations. Six
+fresh launches used separate copies of that same cache, empty private
+HTTP caches and `/usr/bin/false` for Clang. Launch-to-PNG main-process
+instructions were collected in a separate instrumented diagnostic.
+All visits hit 1,092–1,093 native bodies and made 126,506–126,531
+native entries with JavaScriptCore uninitialized. The unchanged PNG had
+SHA-256 `4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+All browser and guard exits were zero. One-minute launch loads were
+9.32–11.12 on 18 logical CPUs.
+
+| Visit | Task and allocation thresholds, MiB | Main-process instructions | Collections | Heap bytes at capture | Mapped heap bytes at capture |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 16 and 64 | 32,076,164,310 | 22 | 162,611,200 | 112,443,392 |
+| 2 | 32 and 128 | 31,389,621,844 | 13 | 190,332,928 | 78,675,968 |
+| 3 | 64 and 128 | 30,588,543,860 | 10 | 185,466,880 | 95,698,944 |
+| 4 | 64 and 128 | 30,118,162,626 | 10 | 194,723,840 | 106,053,632 |
+| 5 | 32 and 128 | 30,622,846,592 | 13 | 190,201,856 | 72,302,592 |
+| 6 | 16 and 64 | 33,369,593,631 | 23 | 164,544,512 | 130,482,176 |
+
+The 64/128 MiB override reduced median main-process instructions by
+**7.24%** and the collection count by over half. The collector reported
+about 21–32 MiB more heap bytes at capture in those visits. The
+measurements describe a startup component and include the effects of
+having allocated more bytes since the last collection.
+
+Four cold main-process diagnostics used the same executable, fresh
+caches and a wrapper that compiled at most two native batches per visit.
+No compiled entries ran before capture in these four launches. All
+browsers and the guard exited zero, and their PNGs matched the warm
+diagnostic reference. One-minute launch loads were 15.93–19.24.
+
+| Visit | Task and allocation thresholds, MiB | Main-process instructions | Collections | Compiled bodies | Heap bytes at capture |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 16 and 64 | 39,448,125,610 | 22 | 144 | 189,939,712 |
+| 2 | 64 and 128 | 36,375,681,908 | 12 | 144 | 221,462,528 |
+| 3 | 64 and 128 | 36,809,831,808 | 12 | 141 | 223,019,008 |
+| 4 | 16 and 64 | 38,996,850,593 | 23 | 144 | 188,432,384 |
+
+The median component cost fell by **6.70%**. At capture the higher
+thresholds added 30–33 MiB of reported heap bytes. Mapped heap bytes
+ranged from 155,713,536 to 159,252,480, compared with 167,854,080 to
+173,522,944 under the original thresholds.
+
+The no-scan experiment's production executable at `d6ab959d5` had
+SHA-256 `af7d1d3fe0e2fa9f2ca25fe306f6ed86ec25300a55949dbe5d3e3a37f7990d52`.
+It passed the LibJS smoke. Alternating the collector mode within that
+same executable gave main-process counts of 41,793,209,724 and
+40,574,696,624 with scanning forced and 41,430,911,473 and 42,216,589,998
+with no-scan buffers. All four fresh runs reopened the same training
+cache, executed 126,505–126,530 native entries, and matched the PNG.
+All browser and guard exits were zero. The no-scan mode used **1.55%**
+more median instructions at one-minute loads of 23.16–29.64. The
+experiment was reverted in `dbd2cd901`.
+
+Commit `18ccf9cb7` adjusts the default growth thresholds after each
+collection based on the live heap. The task trigger starts at 16 MiB,
+with a 64 MiB maximum. The allocation trigger starts at 64 MiB, with
+a 128 MiB maximum. Explicit threshold settings still take precedence.
+The staged V tests covered a small heap collecting at 16 MiB, a retained
+48 MiB buffer sustaining a 64 MiB task trigger, preservation of that
+buffer through collection, retained-scope ownership, and LibJS collection
+under both the production policy and a 4 MiB stress override. Their
+guard exited zero. The exact AST corpus passed 99 of 100, with the
+existing `classes.js` mismatch.
+
+The managed 33-unit parallel-C bundle used for the warm comparison had
+SHA-256 `bdf97c186d7fcaa8640a5461f6a5255426d32186a986b88a6cf583b612307841`.
+Although the request was filed at `dbd2cd901`, the source inventory and
+the verified inputs at publication contained `18ccf9cb7`'s collector.
+The explicit LibJS production smoke passed. In the four warm runs,
+environment thresholds forced the old policy on the fixed visits. All
+four reused separate copies of the same trained cache, with 1,093 hits
+and 126,504–126,551 native entries, and matched the diagnostic PNG. The
+browsers and memory guard exited zero. Other compiler jobs contended for
+the 18-CPU host, with one-minute loads of 225.15–232.42 at launch.
+
+| Visit | Policy | Main-process instructions | Collections | Heap bytes at capture | Mapped heap bytes at capture |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Fixed | 39,114,004,868 | 22 | 192,069,632 | 184,418,304 |
+| 2 | Adaptive | 36,385,383,626 | 12 | 225,034,240 | 158,859,264 |
+| 3 | Adaptive | 36,810,674,518 | 12 | 221,855,744 | 156,303,360 |
+| 4 | Fixed | 39,074,735,124 | 23 | 188,104,704 | 180,682,752 |
+
+Median main-process instructions fell by **6.39%**. The adaptive visits
+had 28–35 MiB more reported heap bytes at capture, and mapped heap bytes
+were about 21–27 MiB lower. These are endpoint observations on the archived
+load. The collector growth limits apply between collections.
+
+The initial default-cache comparison retained the original archive,
+five-second settle, viewport, exact reference and 1,409 pinned inputs.
+The capture observer accepted ownership, content and pixels in the first
+five pairs. The run was interrupted during Brave's turn in pair six.
+The guard's final report was empty, so the five observed pairs give an
+incomplete comparison with no verified guard exit or RSS summary.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 75,746,501,204 | 16,135,939,550–16,240,614,465 |
+| 2 | 71,580,359,718 | 15,955,814,411–15,965,429,103 |
+| 3 | 71,269,687,005 | 16,150,641,624–16,160,823,951 |
+| 4 | 73,246,309,511 | 16,139,522,718–16,154,617,265 |
+| 5 | 77,301,894,998 | 16,390,358,478–16,397,761,171 |
+
+The observed medians were 73,246,309,511 for Vox and 16,139,522,718
+for Brave's lower bound. Each accepted Vox capture reported 12
+collections. Vox's main process alone used 36,812,819,203–37,688,370,502
+instructions. The one-minute launch loads ranged from 224.11 to 250.80
+on 18 logical CPUs.
+
+The same executable opened the live signed-out composer in a fresh
+profile over the saved route. It hit 63 native bodies and made 956
+native entries with JavaScriptCore uninitialized. The browser and guard
+exited zero. The existing startup transport warning recurred.
+
+A separate instrumented archive revisit reported 41,032,757,354
+main-thread instructions, including 18,691,706,541 exclusive instructions
+in 1,044 `html_other_task` scopes. It made 126,507 native entries and
+2,423,687 direct steps, matched the diagnostic PNG, and exited normally
+under the guard. The external stack sampler timed out during symbol
+processing. The task-stage breakdown includes profiling overhead and
+does not isolate Promise work from other callbacks.
+
+Commit `b998c741f` extends the collected scope to the full lifetime of a
+host-scheduled LibJS Promise job. Settlement, thenable handling, and
+native-only jobs can allocate before or after any nested bytecode entry.
+The outer job now keeps those allocations in the collected heap.
+
+The Promise job tests passed with default GC, `-gc none`, and the staged
+`-prealloc -gc none -d vox_js_heap` runtime with and without a 4 KiB stress
+override. They check that the original budget is restored, that native
+job results reside in the collected heap, and that returned and thrown
+values remain live after collection. An initial run exposed a stale
+test fixture capturing the address of the VM pointer. The generated C
+showed that the production budget remained active during the callback.
+The fixture now captures the VM pointer directly.
+The exact AST run again passed 99 of 100 with the existing `classes.js`
+mismatch.
+
+The 33-unit parallel-C production executable at `b998c741f` had SHA-256
+`a9ce2a1e9166e6f3105fd12424a77bf5da6d9e06398e12f75bae11670b0ea1d8`.
+It passed the LibJS headless smoke. A fresh archive process with Clang
+disabled reused 1,093 compiled bodies and made 126,527 native entries,
+2,423,145 direct steps and 1,018,328 helper steps. It matched the diagnostic
+PNG with JavaScriptCore uninitialized. The browser and guard exited zero.
+This visit measured 37,909,781,049 main-process instructions and 13
+collections. It had uncached bodies outside the trained subset.
+
+The subsequent seven-pair comparison ran the original archive with
+`tools/chatgpt_browser_instructions.py --vox-js-engine libjs --unfocused
+--repeat 7`, the same pinned references, default cold caches and five
+seconds of settle. All fourteen browsers exited zero and passed
+ownership, content and exact pixel checks. The memory guard adopted 118
+PIDs and reported 861,962,240 bytes peak sampled RSS. It exited 1 because
+the comparison missed its instruction goal.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 86,723,466,438 | 15,900,439,041–15,923,246,048 |
+| 2 | 86,456,592,375 | 15,932,371,932–15,945,115,666 |
+| 3 | 84,708,008,335 | 15,815,888,978–15,852,399,643 |
+| 4 | 90,719,286,038 | 15,894,547,656–15,908,812,804 |
+| 5 | 86,501,989,157 | 16,038,830,056–16,052,092,611 |
+| 6 | 89,759,510,482 | 15,854,230,084–15,890,607,093 |
+| 7 | 80,647,409,955 | 15,900,922,206–15,940,753,564 |
+
+The medians were **86,501,989,157** for Vox and **15,900,439,041** for
+Brave's lower bound. The conservative ratio was **5.7360**. Vox's main
+process alone used 36,182,276,914–37,338,555,647 instructions. Vox collected
+11–12 times per capture and installed 397–528 native bodies. One-minute
+launch loads ranged from 14.46 to 65.69 on 18 logical CPUs. The earlier
+partial cohort ran at higher load and installed 140–272 bodies. The
+whole-page counts do not isolate either the adaptive policy or the
+Promise job scope change. The faster-than-Brave target remains open.
+
+The live signed-out composer loaded in a fresh process over the saved
+route. It reused 63 compiled bodies, made 959 native entries with
+JavaScriptCore uninitialized, and exited zero under the guard. The
+startup transport warning recurred. This check covered page load and
+composer visibility.
+
+A separate one-second warm archive sample began 350 ms after launch. On
+the main thread, `array__get` accounted for 47 leaf samples spread across
+the interpreter and host code, `VM.run_executable` for 43, and
+`GC_mark_from` for 23, out of 642 samples. The profile hit 1,093 compiled
+bodies, made 126,530 native entries, and matched the diagnostic PNG.
+The browser and guard exited zero.
+
+On the same `b998c741f` executable, a second alternating warm comparison
+verified both collector policies with the same cache and PNG reference.
+All four browsers and the guard exited zero. Each visit reopened
+1,092–1,093 compiled bodies and made 124,554–126,531 native entries.
+One-minute launch loads were 8.92–15.81.
+
+| Visit | Policy | Main-process instructions | Collections | Heap bytes at capture | Mapped heap bytes at capture |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Fixed | 33,259,600,679 | 24 | 165,871,616 | 126,173,184 |
+| 2 | Adaptive | 30,113,840,202 | 11 | 176,340,992 | 32,653,312 |
+| 3 | Adaptive | 30,652,545,589 | 11 | 193,576,960 | 84,557,824 |
+| 4 | Fixed | 33,175,955,707 | 24 | 163,643,392 | 112,410,624 |
+
+The adaptive policy reduced median main-process instructions by **8.53%**
+in this cohort. Both comparisons used compiler-disabled warm revisits
+with LibJS native execution counters enabled.
+
 ## Shared LibJS truthiness checks on December 2, 2026
 
 Generated native branches and logical negation now use one truthiness
