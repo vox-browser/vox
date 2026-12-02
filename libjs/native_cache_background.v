@@ -68,7 +68,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(tier &NativeTier, storage &
 			compiler: build.compiler.clone()
 			job: build.job.clone()
 			stats: NativeCodeStats{...build.stats, library: build.stats.library.clone()}
-			fast_compile: build.fast_compile
+			optimization: build.optimization
 		}
 	}
 }

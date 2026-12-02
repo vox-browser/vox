@@ -24,10 +24,19 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	first := cache.prepare_background_batch(tier, storage)!
 	first_scope.finish()
 	defer { first.build.discard() }
-	assert !first.build.fast_compile
+	assert first.build.optimization == .optimized
 	fast_variant := prepare_native_library(selected, cache.directory, cache.compiler, true)!
 	defer { fast_variant.discard() }
 	assert fast_variant.stats.library != first.build.stats.library
+	$if macos && arm64 {
+		assert fast_variant.optimization == .fast_isel
+		plain_variant := prepare_native_library(selected, cache.directory, '/usr/bin/false', true)!
+		defer { plain_variant.discard() }
+		assert plain_variant.optimization == .unoptimized
+		assert plain_variant.stats.library != fast_variant.stats.library
+	} $else {
+		assert fast_variant.optimization == .unoptimized
+	}
 	compiled := first.build.compile_and_publish(first.directory, first.abi, first.keys)!
 	cache.install_batch(mut tier, keys, compiled)!
 	vm.diagnose_native_code(true)!
@@ -41,7 +50,7 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	second := cache.prepare_background_batch(tier, storage)!
 	second_scope.finish()
 	defer { second.build.discard() }
-	assert second.build.fast_compile
+	assert second.build.optimization == fast_variant.optimization
 	finished := second.build.compile_and_publish(second.directory, second.abi, second.keys)!
 	cache.install_batch(mut tier, second.keys, finished)!
 	assert vm.native_code_cache_stats().pending_executables == 0

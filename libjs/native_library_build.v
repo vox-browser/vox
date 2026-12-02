@@ -9,17 +9,40 @@ struct NativeLibraryBuild {
 	compiler     string
 	job          string
 	stats        NativeCodeStats
-	fast_compile bool
+	optimization NativeLibraryOptimization
+}
+
+enum NativeLibraryOptimization {
+	optimized
+	unoptimized
+	fast_isel
 }
 
 // Snapshot the only input the compiler needs while the VM owns the bytecode.
 // The compiler can use this source file without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
 	source, fast_count := native_source(selected, fast_compile)!
+	mut executable_path := compiler
+	mut optimization := if fast_compile { NativeLibraryOptimization.unoptimized } else { .optimized }
+	$if macos && arm64 {
+		if fast_compile {
+			resolved := os.find_abs_path_of_executable(compiler) or { '' }
+			if resolved == '/usr/bin/clang' {
+				// Apple Clang defaults to GlobalISel at -O0 on arm64. FastISel
+				// spends less time selecting instructions for the bulk cache jobs.
+				executable_path = resolved
+				optimization = .fast_isel
+			}
+		}
+	}
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
-	optimization := if fast_compile { 'O0' } else { 'O2' }
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization}:no-strict-aliasing:' + source)
+	optimization_key := match optimization {
+		.optimized { 'O2' }
+		.unoptimized { 'O0' }
+		.fast_isel { 'O0:fast-isel' }
+	}
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -33,7 +56,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		stats.compiled_instructions += executable.instructions.len
 	}
 	if stats.cache_hit {
-		return NativeLibraryBuild{ stats: stats, fast_compile: fast_compile }
+		return NativeLibraryBuild{ stats: stats, optimization: optimization }
 	}
 	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
 	os.mkdir(job)!
@@ -42,10 +65,10 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		return err
 	}
 	return NativeLibraryBuild{
-		compiler: compiler
+		compiler: executable_path
 		job:      job
 		stats:    stats
-		fast_compile: fast_compile
+		optimization: optimization
 	}
 }
 
@@ -60,10 +83,10 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	input := os.join_path(build.job, 'code.c')
 	output := os.join_path(build.job, 'code' + dl.dl_ext)
 	mut args := [build.compiler]
-	if build.fast_compile {
-		args << '-O0'
-	} else {
-		args << '-O2'
+	match build.optimization {
+		.optimized { args << '-O2' }
+		.unoptimized { args << '-O0' }
+		.fast_isel { args << ['-O0', '-mllvm', '-global-isel=0', '-mllvm', '-fast-isel=1'] }
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
 	$if macos {
