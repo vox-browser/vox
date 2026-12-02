@@ -2332,21 +2332,23 @@ pub fn (style_value TransformationStyleValue) can_be_converted_to_matrix_without
 		if value is LengthStyleValue && !value.length().is_absolute() {
 			return false
 		}
-		// NB: The only calculated values that cannot be fully simplified contain relative
-		//     lengths or length-percentage mixes, both of which are disallowed.
-		if value is CalculatedStyleValue && (value.node.len != 1 || value.node[0] !is CalcNumeric) {
+		if value is CalculatedStyleValue && !value.is_fully_simplified() {
 			return false
 		}
-		if index < metadata.parameters.len && metadata.parameters[index].type_ == .length_percentage {
+		if index >= metadata.parameters.len {
+			return false
+		}
+		value_type := metadata.parameters[index].type_
+		if value_type == .length_percentage {
 			if value is PercentageStyleValue {
 				return false
 			}
-			if value is CalculatedStyleValue && value.node.len == 1 && value.node[0] is CalcNumeric {
-				leaf := value.node[0] as CalcNumeric
-				if leaf.kind == .percentage {
-					return false
-				}
+			if value is CalculatedStyleValue && value.contains_percentage() {
+				return false
 			}
+		}
+		if value_type in [.number, .number_percentage] && value is TreeCountingFunctionStyleValue {
+			return false
 		}
 	}
 	return true
@@ -2494,13 +2496,13 @@ pub fn TransformationStyleValue.identity_transformation(transform_function Trans
 		.perspective {
 			[StyleValue(CustomIdentStyleValue.create('none'))]
 		}
-		.rotate, .rotate_x, .rotate_y, .rotate_z {
+		.rotate, .rotate_x, .rotate_y, .rotate_z, .skew, .skew_x, .skew_y {
 			[zero_angle]
 		}
 		.rotate3d {
 			[number_one, number_one, number_one, zero_angle]
 		}
-		.skew, .skew_x, .skew_y, .translate, .translate_x, .translate_y, .translate_z {
+		.translate, .translate_x, .translate_y, .translate_z {
 			[zero_length]
 		}
 		.translate3d {
@@ -2986,6 +2988,9 @@ pub fn (style_value TransformationStyleValue) reify_a_transform_function() !CSST
 		//    1. Return a new CSSMatrixComponent object, whose matrix internal slot is set to a 4x4 matrix representing the
 		//       same information as func, and whose is2D internal slot is true if func is matrix(), and false otherwise.
 		.matrix, .matrix3d {
+			if !style_value.can_be_converted_to_matrix_without_reference_box() {
+				return error('Transform requires a reference box or computation context')
+			}
 			transform_as_matrix := style_value.to_matrix(none)!
 			mut matrix := DOMMatrix.create()
 			matrix.set_m11(transform_as_matrix.at(0, 0))

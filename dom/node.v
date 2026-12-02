@@ -2221,9 +2221,12 @@ pub fn (n &Node) is_closed_shadow_hidden_from(b &Node) bool {
 
 // https://dom.spec.whatwg.org/#connected
 pub fn (n &Node) is_connected() bool {
-	// Documents created through direct V struct literals predate the cached flag,
-	// but a Document is always its own connected shadow-including root.
-	return n.is_connected_ || n.is_document()
+	if document := n.as_document() {
+		// Keep ordinary documents created through direct struct literals
+		// connected, while fragment parser staging documents stay detached.
+		return !document.is_temporary_document_for_fragment_parsing()
+	}
+	return n.is_connected_
 }
 
 pub fn (mut n Node) set_is_connected(is_connected bool) {

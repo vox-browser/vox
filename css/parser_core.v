@@ -817,7 +817,53 @@ fn log_parse_error() {}
 
 // https://www.w3.org/TR/css-syntax-3/#css-filter-code-points
 fn filter_code_points(input string, encoding string) string {
-	decoded_input := decode_css_input(input, encoding)
+	return filter_code_points_with_input(input, encoding, .encoded_bytes)
+}
+
+// Strings passed to decoded CSSOM entry points have already been decoded.
+// Keep their initial U+FEFF and replace each WTF-8 surrogate code point once before
+// V's scalar iterator reads it. Encoded byte input uses the selected decoder.
+enum TokenizerInput {
+	decoded_text
+	encoded_bytes
+}
+
+fn css_has_surrogate_at(input string, index int) bool {
+	return index + 2 < input.len && input[index] == 0xed
+		&& input[index + 1] >= 0xa0 && input[index + 1] <= 0xbf
+		&& input[index + 2] >= 0x80 && input[index + 2] <= 0xbf
+}
+
+fn decoded_css_input(input string) string {
+	mut index := 0
+	for index + 2 < input.len && !css_has_surrogate_at(input, index) {
+		index++
+	}
+	if index + 2 >= input.len {
+		return input.clone()
+	}
+	mut builder := strings.new_builder(input.len)
+	mut segment_start := 0
+	for index + 2 < input.len {
+		if css_has_surrogate_at(input, index) {
+			builder.write_string(input[segment_start..index])
+			append_code_point(mut builder, replacement_character)
+			index += 3
+			segment_start = index
+		} else {
+			index++
+		}
+	}
+	builder.write_string(input[segment_start..])
+	return builder.str()
+}
+
+fn filter_code_points_with_input(input string, encoding string, input_kind TokenizerInput) string {
+	decoded_input := if input_kind == .decoded_text {
+		decoded_css_input(input)
+	} else {
+		decode_css_input(input, encoding)
+	}
 
 	// The decoder produces valid UTF-8: CR, FF and NUL occur only as single
 	// bytes, and surrogate code points cannot occur. Probe bytes before paying
@@ -870,7 +916,15 @@ fn filter_code_points(input string, encoding string) string {
 }
 
 pub fn Tokenizer.tokenize(input string, encoding string) []Token {
-	mut tokenizer := Tokenizer.new(filter_code_points(input, encoding))
+	return Tokenizer.tokenize_with_input(input, encoding, .encoded_bytes)
+}
+
+pub fn Tokenizer.tokenize_decoded(input string) []Token {
+	return Tokenizer.tokenize_with_input(input, 'utf-8', .decoded_text)
+}
+
+fn Tokenizer.tokenize_with_input(input string, encoding string, input_kind TokenizerInput) []Token {
+	mut tokenizer := Tokenizer.new(filter_code_points_with_input(input, encoding, input_kind))
 	defer { tokenizer.input_arena.release() }
 	return tokenizer.tokenize_all()
 }

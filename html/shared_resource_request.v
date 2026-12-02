@@ -172,6 +172,7 @@ pub fn (mut request SharedResourceRequest) add_callbacks(on_finish ?SharedResour
 pub fn (mut request SharedResourceRequest) handle_failed_fetch() {
 	request.state_ = .failed
 	request.load_event_delay = false
+	request.fetch_controller = unsafe { nil }
 	for callbacks in request.callbacks {
 		if callback := callbacks.on_fail { callback() }
 	}
@@ -184,6 +185,7 @@ pub fn (mut request SharedResourceRequest) handle_successful_resource_load(image
 	}
 	request.state_ = .finished
 	request.load_event_delay = false
+	request.fetch_controller = unsafe { nil }
 	for callbacks in request.callbacks {
 		if callback := callbacks.on_finish { callback() }
 	}

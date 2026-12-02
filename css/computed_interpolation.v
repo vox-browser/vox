@@ -8245,6 +8245,10 @@ fn interpolate_transform_matrix_suffix(from []TransformationStyleValue, to []Tra
 	mut from_matrix := FloatMatrix4x4.identity()
 	mut to_matrix := FloatMatrix4x4.identity()
 	for index in start_index .. from.len {
+		if !from[index].can_be_converted_to_matrix_without_reference_box()
+			|| !to[index].can_be_converted_to_matrix_without_reference_box() {
+			return none
+		}
 		from_component := from[index].to_matrix(none) or { return none }
 		to_component := to[index].to_matrix(none) or { return none }
 		from_matrix = cssom_multiply_transform_matrices(from_matrix, from_component)

@@ -1482,7 +1482,9 @@ fn parse_navigated_xml_document(document &dom.Document, source string) {
 	owner.update_readiness(.interactive)
 	owner.update_readiness(.complete)
 	owner.set_page_showing(true)
-	owner.completely_finish_loading()
+	if !owner.is_completely_loaded() {
+		owner.completely_finish_loading()
+	}
 	owner.set_ready_for_post_load_tasks(true)
 	if host := document.navigable() {
 		if navigable := navigable_model_for_host(host) {

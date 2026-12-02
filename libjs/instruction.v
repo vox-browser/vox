@@ -301,7 +301,11 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		if instruction.op == .define_class_method && instruction.identifier > 2 { return error('Invalid class method kind') }
 		if instruction.op == .record_empty_class_field && instruction.identifier > 1 { return error('Invalid class field kind') }
 		if instruction.op == .record_private_class_method && (instruction.identifier > 2 || instruction.target > 1) { return error('Invalid private class method kind') }
-		if instruction.op in [.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding, .set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding]
+		global_reference_write := instruction.op == .put_binding_reference && instruction.target == global_binding_scope
+		if (global_reference_write || (instruction.op == .get_binding_reference && instruction.target == global_binding_scope)) && !instruction.strict {
+			return error('Global binding reference requires strict mode')
+		}
+		if (global_reference_write || instruction.op in [.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding, .set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding])
 			&& instruction.identifier >= u32(executable.identifier_table.len) {
 			return error('Identifier out of range')
 		}

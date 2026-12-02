@@ -1,5 +1,13 @@
 # LibJS V translation status
 
+## Ladybird May 14–23, 2026: retained assignment references (2026-12-01)
+
+Two focused native LibJS commits port [dynamic binding retention](https://github.com/LadybirdBrowser/ladybird/commit/a9e54bd7457f44d91ecc5b6468ff643fd743ce0c) and [strict unresolvable-reference retention](https://github.com/LadybirdBrowser/ladybird/commit/19c1cae030c5593765103106cc96ac2092cad188). Dynamic identifier assignments and var initializers resolve their Reference before RHS evaluation; strict global-looking names retain the original unresolvable state if the RHS creates a global.
+
+The implementation reuses existing get/read/put-binding-reference bytecodes and preserves register-backed lexical locals. Forced dynamic lookup for var initializers inside `with` remains limited to that existing caller. Independent review traced scope collection, register/environment ownership, bytecode generation and interpreter/Reference behavior. Published commits: [8f9963aa8ecd](https://github.com/vox-browser/vox/commit/8f9963aa8ecdedf32ddc936f714cb9dd344b3eb5) and [d4f0346f7580](https://github.com/vox-browser/vox/commit/d4f0346f7580d030bc99ace37873cfa68ee761ee).
+
+Exact edit replay and published blob verification passed. **No tests or fixtures were added, modified or run. No compiler, parser, formatter, build or runtime validation ran; compiler/build checks remain pending and the batch PR is a draft.** This is source-level progress for native LibJS, with no new runtime/conformance or browser-backend claim. See the [batch audit](../docs/LADYBIRD_2026-05-14_2026-05-23.md) and [494-source inventory](../docs/LADYBIRD_2026-05-14_2026-05-23_INVENTORY.md) for the broader window and already-covered/deferred JS sources.
+
 ## Compilation coverage guidance — 2026-11-26
 
 The goal is to compile and correctly execute as much JavaScript as possible.

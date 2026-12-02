@@ -615,9 +615,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				return generator.unsupported('property assignment')
 			}
 			rhs := kind.rhs() or { return error('Missing assignment rhs') }
-			reference := if identifier.is_inside_with {
-				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name))
-			} else { none }
+			reference := generator.prepare_identifier_assignment_if_needed(identifier, kind.assignment_op != .assignment)
 			if kind.assignment_op == .assignment {
 				right := generator.expression(mut vm, rhs)!
 				// The right side's own result register already holds the value.
@@ -644,8 +642,9 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				}
 			}
 			{
-				if prepared := reference {
-					generator.emit(Instruction{op: .read_binding_reference, dst: dst, lhs: prepared.binding})
+				read_target := reference or { PreparedAssignmentTarget{} }
+				if read_target.is_binding && read_target.binding_scope != global_binding_scope {
+					generator.emit(Instruction{op: .read_binding_reference, dst: dst, lhs: read_target.binding})
 				} else {
 					generator.load_identifier(target.expression, dst)!
 				}
@@ -714,7 +713,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			}
 			identifier := operand.kind.identifier() or { return generator.unsupported('property update') }
 			reference := if identifier.is_inside_with {
-				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name))
+				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name, 0))
 			} else { none }
 			old := generator.temporary()
 			if prepared := reference {
@@ -962,15 +961,19 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
         .variable_declaration {
             for declaration in kind.declarations() {
                 if declaration.init==none && kind.decl_kind==.var_kind { continue }
-				if kind.decl_kind == .var_kind && generator.with_depth > 0 && declaration.target is IdentifierVarTarget {
-					// Resolve before the initializer runs, since it can change the
-					// object environment's properties or @@unscopables.
-					name := declaration.target.identifier.name
-					target := generator.prepare_identifier_assignment(name)
-					init := declaration.init or { return error('Missing var initializer') }
-					value := generator.immediate_value(mut vm, init)!
-					generator.store_assignment_target(mut vm, target, value)!
-					continue
+				if kind.decl_kind == .var_kind && declaration.target is IdentifierVarTarget {
+					// A var initializer inside with retains the existing dynamic lookup path.
+					reference := if generator.with_depth > 0 {
+						?PreparedAssignmentTarget(generator.prepare_identifier_assignment(declaration.target.identifier.name, 0))
+					} else {
+						generator.prepare_identifier_assignment_if_needed(declaration.target.identifier, false)
+					}
+					if target := reference {
+						init := declaration.init or { return error('Missing var initializer') }
+						value := generator.immediate_value(mut vm, init)!
+						generator.store_assignment_target(mut vm, target, value)!
+						continue
+					}
 				}
                 value := if init := declaration.init {
                     if declaration.target is IdentifierVarTarget { generator.immediate_value(mut vm, init)! } else { generator.expression(mut vm, init)! }

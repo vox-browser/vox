@@ -71,3 +71,14 @@ fn test_cross_origin_sheet_rejects_cssom_access_but_keeps_its_rules_for_styling(
 	}
 	assert sheet.css_rules().length() == 1
 }
+
+fn test_detached_grouping_rule_can_insert_a_child() {
+	mut group := CSSRule.create_grouping(.media, CSSRuleList.create_empty())
+	assert group.parent_style_sheet == none
+	assert group.insert_rule('p { color: red; }', 0)! == 0
+	rules := group.css_rules() or { panic('missing child rule list') }
+	assert rules.length() == 1
+	child := rules.rules[0]
+	assert voidptr(child.parent_rule or { panic('missing owner rule') }) == voidptr(group)
+	assert child.parent_style_sheet == none
+}

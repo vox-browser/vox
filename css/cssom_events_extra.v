@@ -675,7 +675,7 @@ fn (rule &CSSRule) serialized_page_rule() string {
 }
 
 fn parse_page_selector_list(text string) ?PageSelectorList {
-	mut tokens := ParserTokenStream.from_tokens(Tokenizer.tokenize(text, 'utf-8'))
+	mut tokens := ParserTokenStream.from_tokens(Tokenizer.tokenize_decoded(text))
 	return parse_a_page_selector_list_translated(mut tokens)
 }
 

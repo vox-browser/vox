@@ -2,7 +2,6 @@ module css
 
 import dom
 import math
-import time
 import os
 
 // Same-binary control: every animation storage query scans all entries.
@@ -2147,8 +2146,11 @@ fn css_animation_pseudo_element_string(owner dom.AbstractElement) string {
 	return '::${pseudo_element_name(style_scope_pseudo_element_from_dom(pseudo))}'
 }
 
-fn css_animation_event_scheduled_time() f64 {
-	return f64(time.sys_mono_now()) / 1.0e6
+fn css_animation_event_scheduled_time(value ?&AnimationTimeline) ?f64 {
+	timeline := value or { return none }
+	if timeline.kind != .document { return none }
+	current_time := timeline.current_time_ms() or { return none }
+	return current_time + timeline.origin_time_ms_
 }
 
 fn append_transition_event(mut document dom.Document, transition &CSSTransition, name string, interval TransitionEventInterval) {
@@ -2169,7 +2171,7 @@ fn append_transition_event(mut document dom.Document, transition &CSSTransition,
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &transition.Animation
 		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		scheduled_event_time: css_animation_event_scheduled_time(transition.timeline_)
 	})
 }
 
@@ -2216,16 +2218,13 @@ fn dispatch_events_for_css_transition(mut document dom.Document, mut transition 
 		}
 	}
 	if transition_phase == .idle && previous_phase != .idle && previous_phase != .after {
-		// Preserve the current upstream spelling in this cancellation branch.
-		append_transition_event(mut document, transition, 'animationstart', .active_time)
+		append_transition_event(mut document, transition, 'transitioncancel', .active_time)
 	}
 	transition.set_previous_phase(transition_phase)
 }
 
 fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation, name string, elapsed_time_ms f64) {
-	effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	owner := animation.owning_element() or { target }
+	owner := animation.owning_element() or { return }
 	document.append_pending_animation_event(dom.PendingAnimationEvent{
 		event_factory: materialize_pending_css_animation_event
 		event_type: name
@@ -2234,8 +2233,8 @@ fn append_css_animation_event(mut document dom.Document, animation &CSSAnimation
 		event_pseudo_element: css_animation_pseudo_element_string(owner)
 		event_time_stamp: dom.current_event_timestamp()
 		animation: &animation.Animation
-		target: unsafe { &dom.EventTarget(target.element().as_node()) }
-		scheduled_event_time: css_animation_event_scheduled_time()
+		target: unsafe { &dom.EventTarget(owner.element().as_node()) }
+		scheduled_event_time: css_animation_event_scheduled_time(animation.timeline())
 	})
 }
 
@@ -2279,8 +2278,7 @@ fn materialize_pending_css_transition_event(pending &dom.PendingAnimationEvent) 
 // Document::dispatch_events_for_animation_if_necessary() for CSSAnimation.
 fn dispatch_events_for_css_animation(mut document dom.Document, mut animation CSSAnimation) {
 	mut effect := animation.effect() or { return }
-	target := effect.target_ or { return }
-	_ = target
+	if animation.owning_element() == none { return }
 	previous_phase := effect.previous_phase
 	current_phase := effect.current_phase
 	current_iteration := effect.current_iteration

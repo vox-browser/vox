@@ -8999,7 +8999,7 @@ pub fn (style_value StyleValue) is_computationally_independent() bool {
 		else {}
 	}
 
-	for token in Tokenizer.tokenize(style_value.serialize(.normal), 'UTF-8') {
+	for token in Tokenizer.tokenize_decoded(style_value.serialize(.normal)) {
 		if !token.is(.dimension) {
 			continue
 		}
@@ -11207,7 +11207,7 @@ pub fn CSSNumericValue.parse(css_text string) !CSSNumericValue {
 
 	// 1. Parse a component value from cssText and let result be the result. If result is a syntax error, throw a
 	//    SyntaxError and abort this algorithm.
-	mut parser := RuleSelectorParser.create(ParsingParams{}, css_text, 'utf-8')
+	mut parser := RuleSelectorParser.create_decoded(ParsingParams{}, css_text)
 	result := parser.parse_as_component_value() or {
 		return error('SyntaxError: Unable to parse input as a component value.')
 	}

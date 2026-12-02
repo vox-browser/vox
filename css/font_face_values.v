@@ -1675,7 +1675,7 @@ fn (descriptors &CSSFontFaceDescriptors) matching_font_descriptors() FontMatchin
 				min: 400
 				max: 400
 			}
-		} else if parsed_weight := descriptors.descriptor_style_value(.font_weight) {
+		} else if parsed_weight := descriptors.computed_font_face_descriptor(.font_weight) {
 			weight = font_weight_range_from_style_value(parsed_weight)
 		} else {
 			weight = parse_font_weight_range(value)
@@ -1690,7 +1690,7 @@ fn (descriptors &CSSFontFaceDescriptors) matching_font_descriptors() FontMatchin
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			slope = 0
-		} else if parsed_style := descriptors.descriptor_style_value(.font_style) {
+		} else if parsed_style := descriptors.computed_font_face_descriptor(.font_style) {
 			if font_style := parsed_style.as_font_style() {
 				slope = font_style.to_font_slope()
 			} else {
@@ -1709,7 +1709,7 @@ fn (descriptors &CSSFontFaceDescriptors) matching_font_descriptors() FontMatchin
 		//  - FIXME: For variation axis clamping, clamping does not occur
 		if value.to_lower() == 'auto' {
 			width = 100
-		} else if parsed_width := descriptors.descriptor_style_value(.font_width) {
+		} else if parsed_width := descriptors.computed_font_face_descriptor(.font_width) {
 			width = font_width_from_style_value(parsed_width)
 		} else {
 			width = compute_font_width(value)
@@ -2016,7 +2016,7 @@ fn construct_font_face(computer ?&FontComputer, family string, source FontFaceSo
 		font_face.reject_status_promise('FontFace constructor: Invalid font-family')
 	}
 	font_face.set_style_impl(font_face_try_parse_descriptor(mut font_face, .font_style, descriptors.style))
-	font_face.weight_ = font_face_try_parse_descriptor(mut font_face, .font_weight, descriptors.weight)
+	font_face.set_weight_impl(font_face_try_parse_descriptor(mut font_face, .font_weight, descriptors.weight))
 	stretch := font_face_try_parse_descriptor(mut font_face, .font_width, descriptors.stretch)
 	font_face.set_stretch_impl(stretch)
 	unicode_range := font_face_try_parse_descriptor(mut font_face, .unicode_range, descriptors.unicode_range)
@@ -2155,8 +2155,7 @@ pub fn (face &FontFaceObject) parsed_font_face() ParsedFontFace {
 		// Create a dummy CSSFontFaceRule so that we load relative to the document's base URL.
 		parent_rule: CSSFontFaceRule.create(CSSFontFaceDescriptors.create([]FontFaceDescriptor{}))
 		font_family_: face.family_
-		// FIXME: Actually parse this as we're supposed to.
-		weight_: parse_font_face_object_numeric_weight(face.weight_)
+		weight_: parse_font_weight_range(face.weight_)
 		slope_: face.cached_slope_
 		width_: face.cached_width_
 		sources_: face.urls.clone()
@@ -2470,8 +2469,12 @@ pub fn (mut face FontFaceObject) set_style(value string) ! {
 }
 
 pub fn (mut face FontFaceObject) set_style_impl(value string) {
-	face.style_ = value
-	face.cached_slope_ = compute_font_style_slope(value)
+	face.style_ = if parsed := parse_font_style_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_slope_ = compute_font_style_slope(face.style_)
 }
 
 pub fn (mut face FontFaceObject) set_weight(value string) ! {
@@ -2498,7 +2501,11 @@ pub fn (mut face FontFaceObject) set_weight(value string) ! {
 }
 
 pub fn (mut face FontFaceObject) set_weight_impl(value string) {
-	face.weight_ = value
+	face.weight_ = if parsed := parse_font_weight_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
 }
 
 pub fn (mut face FontFaceObject) set_stretch(value string) ! {
@@ -2525,9 +2532,60 @@ pub fn (mut face FontFaceObject) set_stretch(value string) ! {
 	}
 }
 
+// FontFace descriptor calculations use the connected sheet's document, or
+// the object's relevant font-loading environment when it is not connected.
+fn (descriptors &CSSFontFaceDescriptors) font_face_computation_context() ?ComputationContext {
+	rule := descriptors.parent_rule or { return none }
+	sheet := rule.parent_style_sheet or { return none }
+	document := sheet.owning_document() or { return none }
+	return ComputationContext{
+		length_resolution_context: LengthResolutionContext.for_document(document)
+	}
+}
+
+fn (face &FontFaceObject) descriptor_computation_context() ?ComputationContext {
+	if rule := face.css_font_face_rule {
+		if context := rule.descriptors().font_face_computation_context() {
+			return context
+		}
+	}
+	if computer := face.environment_font_computer_ {
+		if document := computer.document_ {
+			return ComputationContext{
+				length_resolution_context: LengthResolutionContext.for_document(document)
+			}
+		}
+	}
+	return none
+}
+
+fn absolutize_font_face_descriptor(value StyleValue, context ?ComputationContext) StyleValue {
+	if resolved_context := context {
+		return value.absolutized(resolved_context)
+	}
+	return value
+}
+
+fn (descriptors &CSSFontFaceDescriptors) computed_font_face_descriptor(id FontFaceDescriptorID) ?StyleValue {
+	parsed := descriptors.descriptor_style_value(id) or {
+		text := descriptors.descriptor_or_initial_value(id) or { return none }
+		match id {
+			.font_style { parse_font_style_descriptor(text) or { return none } }
+			.font_weight { parse_font_weight_descriptor(text) or { return none } }
+			.font_width { parse_font_width_descriptor(text) or { return none } }
+			else { return none }
+		}
+	}
+	return absolutize_font_face_descriptor(parsed, descriptors.font_face_computation_context())
+}
+
 pub fn (mut face FontFaceObject) set_stretch_impl(value string) {
-	face.stretch_ = value
-	face.cached_width_ = compute_font_width(value)
+	face.stretch_ = if parsed := parse_font_width_descriptor(value) {
+		absolutize_font_face_descriptor(parsed, face.descriptor_computation_context()).serialize(.normal)
+	} else {
+		value
+	}
+	face.cached_width_ = compute_font_width(face.stretch_)
 }
 
 pub fn (mut face FontFaceObject) set_unicode_range(value string) ! {
@@ -4040,7 +4098,7 @@ fn (face &FontFaceObject) matching_key() FontFaceKey {
 	// ParsedFontFace supplies load-time URLs, ranges and a base-URL rule.
 	return FontFaceKey{
 		family_name: face.family_
-		weight: parse_font_face_object_numeric_weight(face.weight_) or { FontWeightRange{} }
+		weight: parse_font_weight_range(face.weight_) or { FontWeightRange{} }
 		slope: face.cached_slope_
 		width: face.cached_width_
 	}
@@ -5728,14 +5786,6 @@ fn font_tech_from_string(value string) ?FontTech {
 fn parse_font_weight_range(value string) ?FontWeightRange {
 	parsed := parse_font_weight_descriptor(value) or { return none }
 	return font_weight_range_from_style_value(parsed)
-}
-
-fn parse_font_face_object_numeric_weight(value string) ?FontWeightRange {
-	weight := strconv.atoi(value.trim_space()) or { return none }
-	return FontWeightRange{
-		min: weight
-		max: weight
-	}
 }
 
 fn compute_font_style_slope(value string) int {

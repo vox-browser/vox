@@ -107,7 +107,7 @@ fn append_text_resource_urls(source string, base_url string, mut candidates []Re
 	// Resource discovery keeps only URL strings. The tokenizer's vectors and
 	// decoded token values have no readers after this scan.
 	scratch := platform.begin_thread_scratch('resource URL tokens')
-	tokens := tokenize_css(source, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(source)
 	scratch.leave()
 	defer { scratch.finish() }
 	for token in tokens {

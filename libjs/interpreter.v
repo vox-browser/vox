@@ -474,19 +474,39 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = bitwise_not(mut vm, left)!
 		}
 		.get_binding_reference {
-			reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
-				instruction.strict, none)!
-			result = value_from_cell(voidptr(&Reference{...reference}))
+			name := executable.get_identifier(instruction.identifier)
+			if instruction.target == global_binding_scope {
+				// A strict reference in a statically global scope can only refer
+				// to the running realm's global environment or be unresolvable.
+				environment := vm.running_global_environment() or { return error('Missing global environment') }
+				resolved, _ := environment.has_binding(mut vm, name)!
+				result = Value.from_bool(resolved)
+			} else {
+				reference := vm.resolve_binding(name, instruction.strict, none)!
+				result = value_from_cell(voidptr(&Reference{...reference}))
+			}
 		}
 		.read_binding_reference, .put_binding_reference {
-			if left.tag() != .binding_reference {
-				return vm.throw_error(.internal_error, 'Invalid binding reference')
-			}
-			reference := unsafe { &Reference(left.cell()) }
-			if instruction.op == .read_binding_reference {
-				result = reference.get_value(mut vm)!
+			if instruction.op == .put_binding_reference && instruction.target == global_binding_scope {
+				if !left.is_boolean() {
+					return vm.throw_error(.internal_error, 'Invalid global binding reference')
+				}
+				name := executable.get_identifier(instruction.identifier)
+				if !left.as_bool() {
+					return vm.throw_error_type(.reference_error, .unknown_identifier, name.str())
+				}
+				mut environment := vm.running_global_environment() or { return error('Missing global environment') }
+				environment.set_mutable_binding(mut vm, name, right, instruction.strict)!
 			} else {
-				reference.put_value(mut vm, right)!
+				if left.tag() != .binding_reference {
+					return vm.throw_error(.internal_error, 'Invalid binding reference')
+				}
+				reference := unsafe { &Reference(left.cell()) }
+				if instruction.op == .read_binding_reference {
+					result = reference.get_value(mut vm)!
+				} else {
+					reference.put_value(mut vm, right)!
+				}
 			}
 		}
 		.create_mutable_binding, .create_immutable_binding {

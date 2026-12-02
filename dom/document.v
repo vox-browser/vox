@@ -5612,7 +5612,7 @@ pub mut:
 
 	// State flags
 	has_been_destroyed                         bool
-	has_fired_document_became_inactive         bool
+	observers_consider_document_fully_active   bool
 	// Set while the embedder's back/forward cache keeps this document: it
 	// keeps its layout tree when it stops being active, so it can be shown
 	// again without laying it out anew.
@@ -6018,7 +6018,9 @@ pub fn Document.create_for_fragment_parsing() &Document {
 	doc.unique_id_ = allocate_unique_id(unsafe { &Node(doc) })
 	doc.node_type = .document_node
 	doc.document_ = doc
-	doc.is_connected_ = true
+	// Staged nodes must wait for insertion into the real document before
+	// running post-connection work such as script preparation.
+	doc.is_connected_ = false
 	doc.url = url_about_blank()
 	doc.temporary_document_for_fragment_parsing = .yes
 	doc.initialize()
@@ -10442,8 +10444,8 @@ pub fn (mut d Document) destroy() {
 	d.abort()
 
 	// Notify document observers that this document became inactive.
-	if !d.has_fired_document_became_inactive {
-		d.has_fired_document_became_inactive = true
+	if d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = false
 		d.notify_each_document_observer_became_inactive()
 	}
 
@@ -10680,7 +10682,10 @@ pub fn (mut d Document) make_active() {
 	// 3. Set window's relevant settings object's execution ready flag.
 	d.set_relevant_settings_object_execution_ready()
 
-	d.notify_each_document_observer_became_active()
+	if !d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = true
+		d.notify_each_document_observer_became_active()
+	}
 }
 
 // https://html.spec.whatwg.org/multipage/browsing-the-web.html#make-document-unsalvageable
@@ -13357,8 +13362,8 @@ pub fn (mut d Document) did_stop_being_active_document_in_navigable() {
 	}
 	d.invalidate_display_list()
 	d.schedule_html_parser_end_check()
-	if !d.has_fired_document_became_inactive {
-		d.has_fired_document_became_inactive = true
+	if d.observers_consider_document_fully_active {
+		d.observers_consider_document_fully_active = false
 		d.notify_each_document_observer_became_inactive()
 	}
 }

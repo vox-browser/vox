@@ -157,7 +157,7 @@ pub fn (highlighter SyntaxHighlighter) rehighlight_text(text string, palette Pal
 		}
 	}
 
-	tokens := Tokenizer.tokenize(text, 'utf-8')
+	tokens := Tokenizer.tokenize_decoded(text)
 	for token in tokens {
 		if token.is(.end_of_file) {
 			break

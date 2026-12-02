@@ -1216,17 +1216,19 @@ fn (rule &CSSRule) serialized_scope_rule() string {
 // https://drafts.csswg.org/cssom/#dom-cssgroupingrule-insertrule
 pub fn (mut rule CSSRule) insert_rule(rule_text string, index u32) !u32 {
 	if mut rules := rule.css_rules() {
-		parent_sheet := rule.parent_style_sheet or {
-			return error('InvalidStateError: Grouping rule has no parent stylesheet')
+		declared_namespaces := if parent_sheet := rule.parent_style_sheet {
+			parent_sheet.declared_namespaces()
+		} else {
+			map[string]bool{}
 		}
 
-		// The insertRule(rule, index) method must return the result of invoking insert a CSS rule rule into the child CSS
-		// rules at index, with the nested flag set.
-		result := rules.insert_a_css_rule_from_text(rule_text, index, .yes, parent_sheet.declared_namespaces())!
+		// Detached grouping rules retain their child list and nesting context.
+		result := rules.insert_a_css_rule_from_text(rule_text, index, .yes, declared_namespaces)!
 
-		mut mutable_parent_sheet := unsafe { &CSSStyleSheet(parent_sheet) }
-		mutable_parent_sheet.invalidate_owners(.style_sheet_insert_rule)
-		mutable_parent_sheet.synchronize_fonts_after_rule_change()
+		if mut parent_sheet := rule.parent_style_sheet {
+			parent_sheet.invalidate_owners(.style_sheet_insert_rule)
+			parent_sheet.synchronize_fonts_after_rule_change()
+		}
 		return result
 	}
 	return error('InvalidStateError: Rule has no child rule list')
