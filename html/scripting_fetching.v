@@ -52,6 +52,9 @@ pub struct FetchedModuleResponse {
 pub:
 	response &fetch.Response
 	body     []u8
+	// The host may supply the same response body already decoded by
+	// decode_module_script_source, with storage that outlives the fetch.
+	decoded_source ?string
 }
 
 struct ModuleScriptFetchInput {
@@ -639,6 +642,7 @@ fn fetch_single_module_script_result(url dom.URL, fetch_client &EnvironmentSetti
 
 fn decode_module_fetch_source(input ModuleScriptFetchInput, response &fetch.Response) !string {
 	if fetched := input.fetched {
+		if source := fetched.decoded_source { return source }
 		return decode_module_script_source(fetched.body)
 	}
 	body := response.fetch_response_body() or { return error('Missing module response body') }
@@ -784,8 +788,7 @@ pub fn fetch_single_module_script(realm &ScriptingRealm, url dom.URL, fetch_clie
 	}
 }
 
-// The browser has already consumed the stream. Decode the original bytes
-// alongside the response's URL, headers and cache metadata.
+// Complete a consumed response with its URL, headers, cache metadata and text.
 pub fn complete_fetched_javascript_module(url dom.URL, settings &EnvironmentSettingsObject, options ScriptFetchOptions, referrer fetch.Referrer, is_top_level TopLevelModule, fetched FetchedModuleResponse, on_complete OnFetchScriptComplete) {
 	_ := fetch_single_module_script_with_input(url, settings, .script, options,
 		settings.realm(), referrer, none, is_top_level, ModuleScriptFetchInput{fetched: fetched},

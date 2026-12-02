@@ -189,9 +189,10 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 	owner := voidptr(host)
 	op := voidptr(operation)
 	key := operation.key.clone()
+	response := fetched.response
 	// Called once on this thread's run loop; it releases itself afterwards. The
 	// runtime does not own it, because a worker may still hold it at close.
-	done := fn [owner, op, key, fetched, callback] (parsed &libjs.ParsedSource) {
+	done := fn [owner, op, key, response, callback] (parsed &libjs.ParsedSource) {
 		mut host := unsafe { &ModuleHost(owner) }
 		if host.closed {
 			parsed.release_syntax()
@@ -199,7 +200,7 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, fetched, callback] () {
+		html.queue_a_task(.networking, host.settings.responsible_event_loop(), host.settings.responsible_document(), fn [owner, op, key, parsed, response, callback] () {
 			mut host := unsafe { &ModuleHost(owner) }
 			if host.closed {
 				parsed.release_syntax()
@@ -209,7 +210,12 @@ fn (mut host ModuleHost) parse_libjs_module_in_background(mut operation BrowserM
 			defer { platform.leave_persistent(persistent) }
 			mut operation := unsafe { &BrowserModuleOperation(op) }
 			host.keep_libjs_preparsed(key, parsed)
-			host.complete_module_fetch(operation, fetched, callback)
+			// The worker keeps the original decoded text, even when its
+			// syntax diagnostics require another parse on this thread.
+			host.complete_module_fetch(operation, html.FetchedModuleResponse{
+				response: response
+				decoded_source: parsed.source_text
+			}, callback)
 		})
 	}
 	// The worker can outlive the temporary decoder and the fetch callback.
