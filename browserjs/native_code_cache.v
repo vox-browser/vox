@@ -4,6 +4,12 @@ import libjs
 import json2
 import os
 import platform
+import time
+
+const native_cache_quiet_ms = 1000
+const native_cache_max_wait_ms = 3000
+const native_cache_batch_delay_ms = 50
+const keep_abandoned_native_work = os.getenv('VOX_LIBJS_KEEP_ABANDONED_NATIVE_WORK') != ''
 
 // Every LibJS document uses its profile's persistent executable cache. Ordinary
 // standalone Runtime.evaluate calls and the JavaScriptCore backend are unaffected.
@@ -67,34 +73,54 @@ fn (runtime &Runtime) write_final_native_cache_audit() {
 
 fn (runtime &Runtime) schedule_document_native_cache() {
 	mut owner := unsafe { &Runtime(runtime) }
-	if !owner.libjs_native_cache_enabled_
-		|| owner.libjs_native_cache_failed_ || owner.closed {
+	if !owner.libjs_native_cache_enabled_ || owner.closed {
 		return
 	}
-	if !owner.agent_vm.native_code_cache_is_idle()
-		|| (owner.native_code_cache_stats().pending_executables == 0 && !owner.has_pending_native_module_templates()) {
+	if owner.libjs_native_cache_failed_ {
+		if !keep_abandoned_native_work { owner.agent_vm.discard_pending_native_cache_work() }
+		return
+	}
+	if !owner.agent_vm.native_code_cache_is_idle() || !owner.has_pending_native_cache_work() {
 		return
 	}
 	if owner.scripting_settings_ != none {
 		if owner.agent_vm.has_background_native_cache_batch() { return }
+		now := time.sys_mono_now()
+		if !owner.libjs_native_cache_pending_ {
+			owner.libjs_native_cache_deadline_ = now + native_cache_max_wait_ms * u64(time.millisecond)
+		}
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		owner.libjs_native_cache_pending_ = true
-		// An idle task can run between asynchronous module/fetch deliveries.
-		// Coalesce until author work is quiet so compilation does not interrupt
-		// initial hydration while the next response is still in flight.
+		// Coalesce initial author work within a fixed window so recurring
+		// callbacks cannot keep moving the compilation deadline.
 		if owner.libjs_native_cache_timer_ == unsafe { nil } {
-			owner.libjs_native_cache_timer_ = platform.Timer.create_single_shot(1000, fn [owner] () {
+			owner.libjs_native_cache_timer_ = platform.Timer.create_single_shot(native_cache_quiet_ms, fn [owner] () {
 				mut runtime := unsafe { &Runtime(owner) }
 				runtime.advance_document_native_cache()
 			})
 		}
-		owner.libjs_native_cache_timer_.restart_with_interval(1000)
+		delay := owner.native_cache_quiet_delay_ms(now)
+		if delay == 0 {
+			owner.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
+		} else {
+			owner.libjs_native_cache_timer_.restart_with_interval(delay)
+		}
 	} else {
 		// Embedders without an HTML event loop still get the same first/second
 		// visit semantics, with compilation after the outer script returns.
 		owner.flush_document_native_cache()
 	}
+}
+
+fn (runtime &Runtime) has_pending_native_cache_work() bool {
+	return runtime.native_code_cache_stats().pending_executables > 0 || runtime.has_pending_native_module_templates()
+}
+
+fn (runtime &Runtime) native_cache_quiet_delay_ms(now u64) int {
+	if now >= runtime.libjs_native_cache_deadline_ { return 0 }
+	remaining := int((runtime.libjs_native_cache_deadline_ - now + u64(time.millisecond) - 1) / u64(time.millisecond))
+	return if remaining < native_cache_quiet_ms { remaining } else { native_cache_quiet_ms }
 }
 
 fn (mut runtime Runtime) advance_document_native_cache() {
@@ -107,7 +133,7 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 		}
 	}
 	if !runtime.agent_vm.native_code_cache_is_idle() {
-		runtime.libjs_native_cache_timer_.start()
+		runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
 		return
 	}
 	if runtime.agent_vm.has_background_native_cache_batch() {
@@ -116,14 +142,17 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 			return
 		}
 		if !finished {
-			runtime.libjs_native_cache_timer_.start_with_interval(50)
+			runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
 			return
 		}
 	} else {
-		if runtime.has_pending_module_scripts() || runtime.has_pending_libjs_fetches() {
-			runtime.libjs_native_cache_timer_.start_with_interval(1000)
+		now := time.sys_mono_now()
+		delay := runtime.native_cache_quiet_delay_ms(now)
+		if delay > 0 && (runtime.has_pending_module_scripts() || runtime.has_pending_libjs_fetches()) {
+			runtime.libjs_native_cache_timer_.start_with_interval(delay)
 			return
 		}
+		runtime.libjs_native_cache_deadline_ = now
 		runtime.prepare_native_module_templates_batch()
 		runtime.agent_vm.start_background_native_cache_batch() or {
 			runtime.fail_document_native_cache(err)
@@ -133,12 +162,15 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 			if runtime.libjs_compilation_base_ == none {
 				runtime.libjs_compilation_base_ = runtime.native_code_cache_stats().compiled_executables
 			}
-			runtime.libjs_native_cache_timer_.start_with_interval(50)
+			runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
 			return
 		}
 	}
-	runtime.libjs_native_cache_pending_ = false
-	runtime.schedule_document_native_cache()
+	if runtime.has_pending_native_cache_work() {
+		runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
+	} else {
+		runtime.libjs_native_cache_pending_ = false
+	}
 }
 
 fn (mut runtime Runtime) fail_document_native_cache(err IError) {
@@ -146,6 +178,7 @@ fn (mut runtime Runtime) fail_document_native_cache(err IError) {
 	// using any entries already loaded from the cache.
 	runtime.libjs_native_cache_failed_ = true
 	runtime.libjs_native_cache_pending_ = false
+	if !keep_abandoned_native_work { runtime.agent_vm.discard_pending_native_cache_work() }
 	eprintln('LibJS native cache compilation failed: ${err.msg()}')
 }
 

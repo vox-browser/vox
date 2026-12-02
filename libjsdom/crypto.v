@@ -36,7 +36,7 @@ fn (mut host Host) crypto_random_values(mut vm libjs.VM, value libjs.Value) !lib
 		native.crypto().get_random_values_for_view(.data_view, false, 0) or { return host.dom_error(mut vm, err) }
 		return vm.throw_error(.internal_error, 'Crypto unexpectedly accepted DataView')
 	}
-	array := object.typed_array or { return vm.throw_error(.type_error, 'Expected an ArrayBufferView') }
+	array := object.exotic_object_slots().typed_array or { return vm.throw_error(.type_error, 'Expected an ArrayBufferView') }
 	crypto_require_fixed_buffer(mut vm, array.viewed_buffer)!
 	witness := libjs.make_typed_array_with_buffer_witness_record(array, .seq_cst)
 	out_of_bounds := libjs.is_typed_array_out_of_bounds(witness)

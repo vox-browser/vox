@@ -184,33 +184,38 @@ fn browser_address_field_width(window_width int) f64 {
 	return if width > 162 { width - 138 } else { 24.0 }
 }
 
-fn browser_chrome_elements(chrome BrowserChromeState) []ui2.Element {
+fn browser_chrome_elements(chrome BrowserChromeState, tab_strip ui2.Element, bookmarks []ui2.Element) []ui2.Element {
 	width := f64(chrome.width)
 	address_width := browser_address_field_width(chrome.width)
 	memory := if chrome.memory != '' { chrome.memory } else { ui2.text('memory') }
+	// The toolbar owns its children from construction, including the tab strip
+	// and optional bookmark bar. UI2 Element records are large to copy.
+	mut children := []ui2.Element{cap: 9}
+	children << browserui.address_info_mark('address-info', ui2.rect(78, tab_strip_height + 6, 18, 20), 0x888888)
+	children << ui2.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: 'Back', accessibility_label: 'Back' }
+	children << ui2.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: 'Forward', accessibility_label: 'Forward' }
+	children << ui2.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: 'Reload', accessibility_label: 'Reload' }
+	children << browserui.address_field(ui2.rect(address_field_left, tab_strip_height + address_field_top,
+		address_width, address_field_height), chrome.address)
+	children << ui2.Element{
+		...chrome_navigation_button('history', '◷', width - 32, true)
+		text_style:          chrome_history_text_style()
+		tooltip:             'History'
+		accessibility_label: 'History'
+	}
+	children << ui2.Element{
+		...ui2.label('load-status', chrome.status, ui2.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui2.TextStyle{ color: 0x555555, size: 12 })
+		hidden: !chrome.debug
+	}
+	children << tab_strip
+	if bookmarks.len > 0 { children << bookmarks[0] }
+	height := tab_strip_height + browser_toolbar_height(chrome.debug) + if chrome.bookmarks_visible {
+		bookmark_bar_height
+	} else {
+		0.0
+	}
 	return [
-		ui2.view('toolbar', ui2.rect(0, 0, width, tab_strip_height + browser_toolbar_height(chrome.debug) + if chrome.bookmarks_visible {
-			bookmark_bar_height
-		} else {
-			0.0
-		}), ui2.BoxStyle{ bg: 0xf7f7f7 }, [
-			browserui.address_info_mark('address-info', ui2.rect(78, tab_strip_height + 6, 18, 20), 0x888888),
-			ui2.Element{ ...chrome_navigation_button('back', '‹', 5, chrome.back), tooltip: 'Back', accessibility_label: 'Back' },
-			ui2.Element{ ...chrome_navigation_button('forward', '›', 27, chrome.forward), tooltip: 'Forward', accessibility_label: 'Forward' },
-			ui2.Element{ ...chrome_navigation_button('reload', '↻', 49, chrome.reload), tooltip: 'Reload', accessibility_label: 'Reload' },
-			browserui.address_field(ui2.rect(address_field_left, tab_strip_height + address_field_top,
-				address_width, address_field_height), chrome.address),
-			ui2.Element{
-				...chrome_navigation_button('history', '◷', width - 32, true)
-				text_style:          chrome_history_text_style()
-				tooltip:             'History'
-				accessibility_label: 'History'
-			},
-			ui2.Element{
-				...ui2.label('load-status', chrome.status, ui2.rect(12, tab_strip_height + toolbar_height, width - 24, debug_status_height), ui2.TextStyle{ color: 0x555555, size: 12 })
-				hidden: !chrome.debug
-			},
-		]),
+		ui2.view('toolbar', ui2.rect(0, 0, width, height), ui2.BoxStyle{ bg: 0xf7f7f7 }, children),
 		browserui.status_bar(ui2.rect(0, f64(chrome.height) - status_bar_height, width,
 			status_bar_height), chrome.footer, memory, javascript_compilation: chrome.javascript_compilation),
 	]

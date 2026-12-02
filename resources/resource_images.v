@@ -6,6 +6,7 @@ import dom
 import html
 import layout
 import loader
+import platform
 
 // Image binding setup runs after this document's resource preload. Consume that
 // pass's completed responses, including failures, instead of refetching rejected
@@ -152,8 +153,26 @@ fn publish_browser_svg_resource(resource PreloadedResource) bool {
 // none of the completed resources participates in that second role.
 fn browser_svg_source_changed(document &dom.Document, source string, changed map[string]bool) bool {
 	if source == '' { return false }
+	work := platform.begin_thread_scratch('SVG resource URL matching')
+	defer { work.finish() }
+	return browser_svg_source_matches(document, source, changed)
+}
+
+// The invalidation walk only needs a match bit. The parsed URL and srcset
+// candidates stay in the caller's workspace until the comparison is done.
+fn browser_svg_source_matches(document &dom.Document, source string, changed map[string]bool) bool {
 	address := document.encoding_parse_and_serialize_url(source) or { return false }
 	return address.all_before('#') in changed
+}
+
+fn browser_svg_srcset_changed(document &dom.Document, source_set string, changed map[string]bool) bool {
+	if source_set == '' { return false }
+	work := platform.begin_thread_scratch('SVG resource URL matching')
+	defer { work.finish() }
+	for candidate in html.parse_a_srcset_attribute(source_set).sources {
+		if browser_svg_source_matches(document, candidate.url, changed) { return true }
+	}
+	return false
 }
 
 // An HTML image request owns its decoded SVG independently of the shell's
@@ -193,9 +212,7 @@ fn browser_svg_dom_resource_needs_layout(node &dom.Node, changed map[string]bool
 			}
 			// Include unselected candidates conservatively, without treating an
 			// unrelated PNG srcset as a dependency on a CSS SVG sprite.
-			for candidate in html.parse_a_srcset_attribute(element.get_attribute_value('srcset')).sources {
-				if browser_svg_source_changed(document, candidate.url, changed) { return true }
-			}
+			return browser_svg_srcset_changed(document, element.get_attribute_value('srcset'), changed)
 		}
 		return name == 'object'
 			&& browser_svg_source_changed(document, element.get_attribute_value('data'), changed)

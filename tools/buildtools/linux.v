@@ -47,7 +47,6 @@ fn patch_linux_module(package string, source string) !string {
 	}
 	if package in ['gg', 'net/openssl'] { text = pointer_casts(text)!.replace('usize(', 'uint(') }
 	if package == 'gg' {
-		text = text.replace('\tdesc := sapp.create_desc()\n', '\tmut desc := sapp.create_desc()\n\tif desc.sampler_pool_size < desc.image_pool_size {\n\t\tdesc.sampler_pool_size = desc.image_pool_size\n\t}\n')
 		text = private_helper(text, 'gg_fail_fn')!
 		text = condition_helpers(text, ['gg_poison_gfx_render_owner'], 'gg_multiwindow ? || test')!
 		recorder := ['screenshot_stdout_payload', 'emit_recorded_frame_to_stdout',
@@ -82,6 +81,16 @@ fn patch_linux_module(package string, source string) !string {
 		text = lines.join('\n')
 	}
 	return text
+}
+
+fn patch_linux_image_uploads(source string) !string {
+	upload := '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+	ready := '\timg.simg_ok = true\n'
+	finish := '\timg.vox_finish_image_upload(&smp_desc)\n'
+	mut text := replace_once(source, upload + '\n' + ready, finish)!
+	text = replace_once(text, upload + ready, finish)!
+	text = replace_once(text, 'gfx.destroy_sampler(image.ssmp)', 'vox_destroy_image_sampler(image.ssmp)')!
+	return replace_once(text, 'if buf == unsafe { nil } {', 'if !img.simg_ok || buf == unsafe { nil } {')
 }
 
 fn patch_fontstash(source string) !string {
@@ -139,9 +148,22 @@ fn stage_linux_module(source string, target string, package string) ! {
 		real_parents(destination, target)!
 		if path.ends_with('.v') {
 			mut text := patch_linux_module(package, read(path)!)!
-			if package == 'gg' && name == 'text_rendering.c.v' {
-				text = patch_fontstash(text)!
-				fontstash = true
+			if package == 'gg' {
+				match name {
+					'text_rendering.c.v' {
+						text = patch_fontstash(text)!
+						fontstash = true
+					}
+					'image.c.v' {
+						text = patch_linux_image_uploads(text)!
+					}
+					'gg.c.v' {
+						if os.is_file(join(source, 'image.c.v')) {
+							text = replace_once(text, '\tgfx.shutdown()\n', '\tgfx.shutdown()\n\tvox_reset_image_samplers()\n')!
+						}
+					}
+					else {}
+				}
 			}
 			write_changed(destination, text)!
 		} else {
@@ -153,17 +175,22 @@ fn stage_linux_module(source string, target string, package string) ! {
 		write_changed(join(target, 'vox_fontstash_callbacks.h'), read(join(root_dir(), 'tools/linux_fontstash_callbacks.h'))!)!
 	}
 	if package == 'gg' {
+		if os.is_file(join(source, 'image.c.v')) {
+			expected << 'vox_linux_image_samplers.v'
+			write_changed(join(target, 'vox_linux_image_samplers.v'),
+				read(join(root_dir(), 'tools/ui2/gg_linux_image_samplers.v'))!)!
+		}
 		// The portable canvas needs clip eligibility without the Metal image
 		// upload implementation that UI2 stages for the macOS GPU backend.
-		expected << 'canvas/vox_document_clip.v'
-		write_changed(join(target, 'canvas/vox_document_clip.v'),
+		expected << 'canvas/document_clip.v'
+		write_changed(join(target, 'canvas/document_clip.v'),
 			read(join(root_dir(), 'tools/ui2/gg_document_clip.v'))!)!
 		if os.is_file(join(target, 'canvas/gpu_context.v')) {
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_gl_msaa_resolve')!
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_document_gradient_hole')!
 			gg_repair_patches(join(target, 'canvas'), 'prepare_gg_conical_gradient')!
-			expected << 'canvas/vox_document_surface.v'
-			write_changed(join(target, 'canvas/vox_document_surface.v'),
+			expected << 'canvas/document_surface.v'
+			write_changed(join(target, 'canvas/document_surface.v'),
 				read(join(root_dir(), 'tools/ui2/gg_document_surface.v'))!)!
 		}
 	}

@@ -22,7 +22,7 @@ pub fn regex_unicode_has_general_category(point u32, id u32, ignore_case bool) b
 	mask := vunicode.category_mask(id)
 	if (u32(1) << vunicode.category(point)) & mask != 0 { return true }
 	if ignore_case {
-		for p in vunicode.case_closure(point) {
+		for p in vunicode.case_closure_iter(point) {
 			if (u32(1) << vunicode.category(p)) & mask != 0 { return true }
 		}
 	}
@@ -36,7 +36,7 @@ pub fn regex_unicode_has_property(point u32, id u32, ignore_case bool) bool {
 	if point >= 0x80000000 && id in [u32(51), 52, 53, 55] { return true }
 	if vunicode.has_property(point, id) { return true }
 	if ignore_case {
-		for p in vunicode.case_closure(point) { if vunicode.has_property(p, id) { return true } }
+		for p in vunicode.case_closure_iter(point) { if vunicode.has_property(p, id) { return true } }
 	}
 	return false
 }

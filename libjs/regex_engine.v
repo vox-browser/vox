@@ -3,6 +3,8 @@
 // LibRegex/Rust/src/regex.rs: compiled ownership and public execution paths.
 module libjs
 
+import platform
+
 @[heap]
 pub struct RegexEngine {
 pub:
@@ -18,7 +20,15 @@ mut:
 }
 
 pub fn RegexEngine.compile(source []rune, flags RegexAstFlags) !&RegexEngine {
-	parsed := parse_regex_ast_chars(source, flags)!
+	// Lower the tree into caller-owned bytecode and hints, then discard the
+	// syntax tree and all the parser's temporary arrays and maps together.
+	syntax := platform.begin_thread_scratch('LibJS RegExp syntax tree')
+	defer { syntax.finish() }
+	parsed := parse_regex_ast_chars(source, flags) or {
+		syntax.leave()
+		return error(err.msg().clone())
+	}
+	syntax.leave()
 	compiled := compile_regex_ast(parsed)
 	mut program := &RegexProgram{ ...compiled }
 	for index, instruction in program.instructions {
@@ -188,8 +198,14 @@ fn (engine &RegexEngine) alternative_search(input RegexInput, start uint, altern
 }
 
 pub fn (mut engine RegexEngine) exec(input RegexInput, start uint, mut output []i32) RegexVmResult {
+	return engine.exec_with_scratch(input, start, mut output, mut engine.scratch)
+}
+
+// The engine's program and search plans are immutable during a match. JS
+// callers supply their VM's workspace because matching never calls author code.
+fn (engine &RegexEngine) exec_with_scratch(input RegexInput, start uint, mut output []i32, mut scratch RegexVmScratch) RegexVmResult {
 	if engine.flags.sticky {
-		return regex_execute_anchored_into_with_scratch(engine.program, input, start, engine.hints, mut output, mut engine.scratch)
+		return regex_execute_anchored_into_with_scratch(engine.program, input, start, engine.hints, mut output, mut scratch)
 	}
 	if literal := engine.literal {
 		return if engine.literal_search(input, start, literal, false, mut output) {
@@ -225,7 +241,7 @@ pub fn (mut engine RegexEngine) exec(input RegexInput, start uint, mut output []
 			}
 		}
 	}
-	return regex_execute_into_with_scratch(engine.program, input, search_start, engine.hints, mut output, mut engine.scratch)
+	return regex_execute_into_with_scratch(engine.program, input, search_start, engine.hints, mut output, mut scratch)
 }
 
 pub fn (mut engine RegexEngine) test(input RegexInput, start uint) RegexVmResult {

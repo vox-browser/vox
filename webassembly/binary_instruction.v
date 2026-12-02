@@ -323,11 +323,11 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		if selector > 0xffffff { return error('CompileError: unknown instruction') }
 		opcode = u32(byte) << 24 | selector
 	}
-	mut arguments := BinaryInstructionArguments(BinaryNoArguments{})
+	mut argument_values := BinaryInstructionArguments(BinaryNoArguments{})
 	mut local_index := u32(0)
 	match opcode {
 		binary_op_block, binary_op_loop, binary_op_if_ {
-			arguments = BinaryStructuredArguments{
+			argument_values = BinaryStructuredArguments{
 				block_type: parse_binary_block_type(mut decoder)!
 			}
 		}
@@ -338,19 +338,19 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 			for _ in 0 .. count {
 				catches << parse_binary_catch(mut decoder)!
 			}
-			arguments = BinaryTryTableArguments{
+			argument_values = BinaryTryTableArguments{
 				block_type: block_type
 				catches:    catches
 			}
 		}
 		binary_op_throw_ {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .tag
 				index: decoder.u32_leb()!
 			}
 		}
 		binary_op_br, binary_op_br_if, binary_op_br_on_null, binary_op_br_on_non_null {
-			arguments = BinaryBranchArguments{
+			argument_values = BinaryBranchArguments{
 				label: decoder.u32_leb()!
 			}
 		}
@@ -360,19 +360,19 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 			for _ in 0 .. count {
 				labels << decoder.u32_leb()!
 			}
-			arguments = BinaryTableBranchArguments{
+			argument_values = BinaryTableBranchArguments{
 				labels:        labels
 				default_label: decoder.u32_leb()!
 			}
 		}
 		binary_op_call, binary_op_return_call, binary_op_ref_func {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .function_
 				index: decoder.u32_leb()!
 			}
 		}
 		binary_op_call_indirect, binary_op_return_call_indirect {
-			arguments = BinaryIndirectCallArguments{
+			argument_values = BinaryIndirectCallArguments{
 				type_index:  decoder.u32_leb()!
 				table_index: decoder.u32_leb()!
 			}
@@ -381,7 +381,7 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		binary_op_struct_new_default, binary_op_array_new, binary_op_array_new_default,
 		binary_op_array_get, binary_op_array_get_s, binary_op_array_get_u, binary_op_array_set,
 		binary_op_array_fill {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .type_
 				index: decoder.u32_leb()!
 			}
@@ -398,7 +398,7 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		binary_op_v128_load8_splat, binary_op_v128_load16_splat, binary_op_v128_load32_splat,
 		binary_op_v128_load64_splat, binary_op_v128_load32_zero, binary_op_v128_load64_zero,
 		binary_op_v128_store {
-			arguments = parse_binary_memory_argument(mut decoder)!
+			argument_values = parse_binary_memory_argument(mut decoder)!
 		}
 		binary_op_local_get, binary_op_local_set, binary_op_local_tee {
 			// Types.h's LocalIndex constructor stores this operand separately
@@ -406,59 +406,59 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 			local_index = decoder.u32_leb()!
 		}
 		binary_op_global_get, binary_op_global_set {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .global
 				index: decoder.u32_leb()!
 			}
 		}
 		binary_op_memory_size, binary_op_memory_grow, binary_op_memory_fill {
-			arguments = BinaryMemoryIndexArgument{
+			argument_values = BinaryMemoryIndexArgument{
 				memory_index: decoder.u32_leb()!
 			}
 		}
 		binary_op_i32_const {
-			arguments = BinaryI32Constant{
+			argument_values = BinaryI32Constant{
 				value: i32(decoder.signed_leb(32)!)
 			}
 		}
 		binary_op_i64_const {
-			arguments = BinaryI64Constant{
+			argument_values = BinaryI64Constant{
 				value: decoder.signed_leb(64)!
 			}
 		}
 		binary_op_f32_const {
-			arguments = BinaryF32Constant{
+			argument_values = BinaryF32Constant{
 				value: math.f32_from_bits(u32(decoder.little_endian(32)!))
 			}
 		}
 		binary_op_f64_const {
-			arguments = BinaryF64Constant{
+			argument_values = BinaryF64Constant{
 				value: math.f64_from_bits(decoder.little_endian(64)!)
 			}
 		}
 		binary_op_table_get, binary_op_table_set, binary_op_table_grow, binary_op_table_size,
 		binary_op_table_fill {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .table
 				index: decoder.u32_leb()!
 			}
 		}
 		binary_op_select_typed {
-			arguments = BinaryValueTypeVector{
+			argument_values = BinaryValueTypeVector{
 				types: parse_binary_value_type_vector(mut decoder)!
 			}
 		}
 		binary_op_ref_null {
-			arguments = parse_heap_type(mut decoder)!
+			argument_values = parse_heap_type(mut decoder)!
 		}
 		binary_op_memory_init {
-			arguments = BinaryMemoryInitArguments{
+			argument_values = BinaryMemoryInitArguments{
 				data_index:   decoder.u32_leb()!
 				memory_index: decoder.u32_leb()!
 			}
 		}
 		binary_op_data_drop {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .data
 				index: decoder.u32_leb()!
 			}
@@ -466,62 +466,62 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		binary_op_memory_copy {
 			destination := decoder.u32_leb()!
 			source := decoder.u32_leb()!
-			arguments = BinaryMemoryCopyArguments{
+			argument_values = BinaryMemoryCopyArguments{
 				src_index: source
 				dst_index: destination
 			}
 		}
 		binary_op_table_init {
-			arguments = BinaryTableElementArguments{
+			argument_values = BinaryTableElementArguments{
 				element_index: decoder.u32_leb()!
 				table_index:   decoder.u32_leb()!
 			}
 		}
 		binary_op_elem_drop {
-			arguments = BinaryIndexArgument{
+			argument_values = BinaryIndexArgument{
 				kind:  .element
 				index: decoder.u32_leb()!
 			}
 		}
 		binary_op_table_copy {
-			arguments = BinaryTableTableArguments{
+			argument_values = BinaryTableTableArguments{
 				lhs: decoder.u32_leb()!
 				rhs: decoder.u32_leb()!
 			}
 		}
 		binary_op_struct_get, binary_op_struct_get_s, binary_op_struct_get_u, binary_op_struct_set {
-			arguments = BinaryStructFieldArguments{
+			argument_values = BinaryStructFieldArguments{
 				type_index:  decoder.u32_leb()!
 				field_index: decoder.u32_leb()!
 			}
 		}
 		binary_op_array_new_fixed {
-			arguments = BinaryArrayFixedArguments{
+			argument_values = BinaryArrayFixedArguments{
 				type_index: decoder.u32_leb()!
 				count:      decoder.u32_leb()!
 			}
 		}
 		binary_op_array_new_data, binary_op_array_init_data {
-			arguments = BinaryArrayDataArguments{
+			argument_values = BinaryArrayDataArguments{
 				type_index: decoder.u32_leb()!
 				data_index: decoder.u32_leb()!
 			}
 		}
 		binary_op_array_new_elem, binary_op_array_init_elem {
-			arguments = BinaryArrayElementArguments{
+			argument_values = BinaryArrayElementArguments{
 				type_index:    decoder.u32_leb()!
 				element_index: decoder.u32_leb()!
 			}
 		}
 		binary_op_array_copy {
-			arguments = BinaryArrayCopyArguments{
+			argument_values = BinaryArrayCopyArguments{
 				destination_type_index: decoder.u32_leb()!
 				source_type_index:      decoder.u32_leb()!
 			}
 		}
 		binary_op_ref_test, binary_op_ref_test_null, binary_op_ref_cast, binary_op_ref_cast_null {
 			type_ := parse_heap_type(mut decoder)!
-			arguments = BinaryValueType{
+			argument_values = BinaryValueType{
 				...type_
 				nullable: opcode in [binary_op_ref_test_null, binary_op_ref_cast_null]
 			}
@@ -532,7 +532,7 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 			label := decoder.u32_leb()!
 			source := parse_heap_type(mut decoder)!
 			target := parse_heap_type(mut decoder)!
-			arguments = BinaryBranchCastArguments{
+			argument_values = BinaryBranchCastArguments{
 				branch:      BinaryBranchArguments{
 					label: label
 				}
@@ -550,18 +550,18 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		binary_op_v128_load64_lane, binary_op_v128_store8_lane, binary_op_v128_store16_lane,
 		binary_op_v128_store32_lane, binary_op_v128_store64_lane {
 			memory := parse_binary_memory_argument(mut decoder)!
-			arguments = BinaryMemoryLaneArgument{
+			argument_values = BinaryMemoryLaneArgument{
 				memory: memory
 				lane:   decoder.byte()!
 			}
 		}
 		binary_op_v128_const {
-			arguments = BinaryVectorConstant{
+			argument_values = BinaryVectorConstant{
 				bytes: decoder.fixed_16_bytes()!
 			}
 		}
 		binary_op_i8x16_shuffle {
-			arguments = BinaryShuffleArgument{
+			argument_values = BinaryShuffleArgument{
 				lanes: decoder.fixed_16_bytes()!
 			}
 		}
@@ -571,7 +571,7 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 		binary_op_i32x4_replace_lane, binary_op_i64x2_extract_lane, binary_op_i64x2_replace_lane,
 		binary_op_f32x4_extract_lane, binary_op_f32x4_replace_lane, binary_op_f64x2_extract_lane,
 		binary_op_f64x2_replace_lane {
-			arguments = BinaryLaneArgument{
+			argument_values = BinaryLaneArgument{
 				lane: decoder.byte()!
 			}
 		}
@@ -585,6 +585,6 @@ fn parse_binary_instruction(mut decoder Decoder) !BinaryInstruction {
 	return BinaryInstruction{
 		opcode:      opcode
 		local_index: local_index
-		arguments:   arguments
+		arguments:   argument_values
 	}
 }

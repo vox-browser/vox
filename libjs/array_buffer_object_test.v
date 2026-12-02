@@ -10,7 +10,7 @@ fn test_array_buffer_records_keep_slots_and_empty_storage_distinct_from_detachme
 	for size in [uint(0), 4] {
 		mut buffer := ArrayBufferObject.create(mut vm, vm.realm(), size, prototype)!
 		assert voidptr(buffer.object.prototype?) == voidptr(prototype)
-		assert voidptr(buffer.object.array_buffer?) == voidptr(buffer)
+		assert voidptr(buffer.object.exotic_object_slots().array_buffer?) == voidptr(buffer)
 		assert buffer.object.class_name == 'ArrayBuffer'
 		assert buffer.object.own_property_keys().len == 0
 		assert buffer.byte_length() == size

@@ -26,7 +26,7 @@ fn test_javascriptcore_document_sources_keep_owned_script_records_without_a_seco
 		assert vm.execution_context_stack().len == 2
 		active := vm.get_active_script_or_module()
 		assert active.kind == .script
-		record := active.script or { return error('Missing document Script Record') }
+		record := active.script() or { return error('Missing document Script Record') }
 		assert record.parsed == unsafe { nil }
 		assert voidptr(record.realm) == voidptr(owner.libjs_realm())
 		assert record.host_defined == owner_handle
@@ -110,7 +110,7 @@ fn test_document_syntax_diagnostic_conversion_keeps_the_actual_script_settings_c
 		vm := owner.libjs_vm()
 		assert settings.realm().script_execution_depth == 1
 		assert vm.execution_context_stack().len == 2
-		record := vm.get_active_script_or_module().script or { return error('Missing syntax diagnostic Script owner') }
+		record := vm.get_active_script_or_module().script() or { return error('Missing syntax diagnostic Script owner') }
 		assert record.filename == 'https://source.test/invalid.js'
 		assert (record.external_source_text or { return error('Missing external source') }) == 'let invalid = ;'
 		return 'SyntaxError: custom diagnostic'

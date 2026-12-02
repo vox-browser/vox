@@ -40,8 +40,11 @@ pub mut:
 	generated_string_hits u64
 	argument_workspace_calls u64
 	function_environments_allocated u64
+	ecmascript_functions_created u64
 	forwarded_call_slices u64
 	direct_array_search_reads u64
+	packed_arrays_created u64
+	packed_array_elements_initialized u64
 	empty_binding_environments_skipped u64
 	direct_accessor_gets u64
 	direct_accessor_sets u64
@@ -75,6 +78,10 @@ pub mut:
 	register_call_metadata_reads u64
 	native_binding_steps u64
 	regexp_replace_results u64
+	reused_frame_records u64
+	// Capacity of retired prealloc buffers. Only eligible full pages
+	// inside these buffers can lose their physical backing.
+	retired_frame_buffer_bytes u64
 }
 
 pub struct NativeCodeStats {
@@ -314,18 +321,11 @@ fn write_native_fast_step(mut output strings.Builder, template string, offset in
 
 fn native_source(executables []&Executable) !(string, int) {
 	mut source := strings.new_builder(16384)
-	sample := Value{}
-	tag_offset := uint(&sample.tag) - uint(&sample)
-	number_offset := uint(&sample.number) - uint(&sample)
-	cell_offset := uint(&sample.cell) - uint(&sample)
-	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>')
-	source.writeln('typedef struct { union { double number; void *cell; }; uint8_t tag; } NV;')
+	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>\n#include <string.h>')
+	source.writeln('typedef struct { void *bits; } NV;')
 	source.writeln('_Static_assert(sizeof(NV)==${sizeof(Value)}, "Value size");')
-	source.writeln('_Static_assert(offsetof(NV,tag)==${tag_offset} && offsetof(NV,number)==${number_offset} && offsetof(NV,cell)==${cell_offset}, "Value offsets");')
 	source.writeln('typedef uint32_t (*Slow)(void*,uint32_t);')
-	source.writeln('static int number(NV v) { return v.tag==${int(ValueTag.int32)} || v.tag==${int(ValueTag.double)}; }')
-	source.writeln('static NV num(double x) { NV v={.number=x,.tag=${int(ValueTag.double)}}; if(x>=-2147483648.0 && x<=2147483647.0 && x==(int32_t)x && !(x==0 && signbit(x))) v.tag=${int(ValueTag.int32)}; return v; }')
-	source.writeln('static NV boolean(int x) { NV v={.number=!!x,.tag=${int(ValueTag.boolean)}}; return v; }')
+	source.writeln(native_value_helpers())
 	source.writeln(native_number_helpers)
 	source.writeln(native_primitive_helpers())
 	source.writeln(native_property_helpers())
@@ -385,7 +385,7 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	if instruction.op == .get_argument {
 		dst := native_slot(instruction.dst, executable)!
 		argument := u64(executable.registers_and_locals_count) + u64(executable.constants.len) + instruction.identifier
-		return 'BUDGET v[${dst}]=argc>${instruction.identifier}u ? v[${argument}] : (NV){.tag=${int(ValueTag.undefined)}};'
+		return 'BUDGET v[${dst}]=argc>${instruction.identifier}u ? v[${argument}] : (NV){0};'
 	}
 	if instruction.op !in [.mov, .end, .jump_if_true, .jump_if_false, .jump_if_nullish, .add, .sub,
 		.mul, .div, .mod_, .exp, .less_than, .less_than_equals, .greater_than, .greater_than_equals, .strict_equals,
@@ -397,37 +397,37 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	if instruction.op == .typeof_op && !use_native_primitive_ops() { return '' }
 	lhs := native_slot(instruction.lhs, executable)!
 	left := 'v[${lhs}]'
-	mut code := 'if(${left}.tag==${int(ValueTag.empty)}) goto SLOW;\n'
+	mut code := 'if(tag(${left})==${int(ValueTag.empty)}) goto SLOW;\n'
 	if instruction.op == .typeof_op {
-		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=(NV){.cell=type_name,.tag=${int(ValueTag.string)}}; }'
+		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=(NV){type_name}; }'
 	}
 	if instruction.op == .end {
-		return code + 'BUDGET v[${register_return_value}]=${left}; v[${register_exception}]=(NV){.tag=${int(ValueTag.empty)}};'
+		return code + 'BUDGET v[${register_return_value}]=${left}; v[${register_exception}]=immediate(${value_empty_bits});'
 	}
 	if instruction.op == .mov {
 		return code + 'BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
 	}
 	if instruction.op in [.jump_if_nullish, .require_object_coercible] {
-		nullish := '(${left}.tag==${int(ValueTag.undefined)} || ${left}.tag==${int(ValueTag.null)})'
+		nullish := '(tag(${left})==${int(ValueTag.undefined)} || tag(${left})==${int(ValueTag.null)})'
 		return if instruction.op == .jump_if_nullish { code + 'BUDGET if${nullish} goto L${instruction.target};' }
 			else { code + 'if${nullish} goto SLOW; BUDGET' }
 	}
 	if instruction.op in [.to_string, .to_property_key, .to_numeric] {
 		guard := match instruction.op {
-			.to_string { '${left}.tag==${int(ValueTag.string)}' }
-			.to_property_key { '${left}.tag==${int(ValueTag.string)} || ${left}.tag==${int(ValueTag.symbol)}' }
-			else { 'number(${left}) || ${left}.tag==${int(ValueTag.bigint)}' }
+			.to_string { 'tag(${left})==${int(ValueTag.string)}' }
+			.to_property_key { 'tag(${left})==${int(ValueTag.string)} || tag(${left})==${int(ValueTag.symbol)}' }
+			else { 'number(${left}) || tag(${left})==${int(ValueTag.bigint)}' }
 		}
 		return code + 'if(!(${guard})) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
 	}
 	if instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
 		if use_native_primitive_ops() {
-			code += 'if(${left}.tag==${int(ValueTag.bigint)}) goto SLOW;\n'
+			code += 'if(tag(${left})==${int(ValueTag.bigint)}) goto SLOW;\n'
 		} else {
-			code += 'if(${left}.tag==${int(ValueTag.string)} || ${left}.tag==${int(ValueTag.bigint)}) goto SLOW;\n'
+			code += 'if(tag(${left})==${int(ValueTag.string)} || tag(${left})==${int(ValueTag.bigint)}) goto SLOW;\n'
 		}
-		string_truth := if use_native_primitive_ops() { '(${left}.tag==${int(ValueTag.string)} && string_length(${left})!=0) || ' } else { '' }
-		truth := '(${string_truth}${left}.tag==${int(ValueTag.object)} || ${left}.tag==${int(ValueTag.symbol)} || ${left}.tag==${int(ValueTag.accessor)} || ((${left}.tag==${int(ValueTag.boolean)} || number(${left})) && ${left}.number!=0 && ${left}.number==${left}.number))'
+		string_truth := if use_native_primitive_ops() { '(tag(${left})==${int(ValueTag.string)} && string_length(${left})!=0) || ' } else { '' }
+		truth := '(${string_truth}tag(${left})==${int(ValueTag.object)} || tag(${left})==${int(ValueTag.symbol)} || tag(${left})==${int(ValueTag.accessor)} || (uintptr_t)${left}.bits==${value_true_bits} || (number(${left}) && decoded_number(${left})!=0 && decoded_number(${left})==decoded_number(${left})))'
 		if instruction.op == .not_op {
 			return code + 'BUDGET v[${native_slot(instruction.dst, executable)!}]=boolean(!${truth});'
 		}
@@ -441,11 +441,11 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	if instruction.op in [.increment, .decrement, .unary_plus, .unary_minus, .bitwise_not] {
 		code += 'if(!number(${left})) goto SLOW;\n'
 		value := match instruction.op {
-			.increment { '${left}.number+1' }
-			.decrement { '${left}.number-1' }
-			.unary_minus { '-${left}.number' }
-			.bitwise_not { 'signed_bits(~uint32_bits(${left}.number))' }
-			else { '${left}.number' }
+			.increment { 'decoded_number(${left})+1' }
+			.decrement { 'decoded_number(${left})-1' }
+			.unary_minus { '-decoded_number(${left})' }
+			.bitwise_not { 'signed_bits(~uint32_bits(decoded_number(${left})))' }
+			else { 'decoded_number(${left})' }
 		}
 		return code + 'BUDGET v[${dst}]=num(${value});'
 	}
@@ -453,10 +453,10 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	right := 'v[${rhs}]'
 	if use_native_primitive_ops() && instruction.op in [.less_than, .less_than_equals, .greater_than, .greater_than_equals] {
 		op := native_number_operator(instruction.op)
-		return code + '{ int strings=${left}.tag==${int(ValueTag.string)} && ${right}.tag==${int(ValueTag.string)}; if(!strings && (!number(${left}) || !number(${right}))) goto SLOW; BUDGET v[${dst}]=boolean(strings ? string_order(${left},${right}) ${op} 0 : ${left}.number ${op} ${right}.number); }'
+		return code + '{ int strings=tag(${left})==${int(ValueTag.string)} && tag(${right})==${int(ValueTag.string)}; if(!strings && (!number(${left}) || !number(${right}))) goto SLOW; BUDGET v[${dst}]=boolean(strings ? string_order(${left},${right}) ${op} 0 : decoded_number(${left}) ${op} decoded_number(${right})); }'
 	}
 	code += 'if(!number(${left}) || !number(${right})) goto SLOW;\n'
-	return code + 'BUDGET v[${dst}]=${native_number_binary(instruction.op, left + '.number', right + '.number')};'
+	return code + 'BUDGET v[${dst}]=${native_number_binary(instruction.op, 'decoded_number(${left})', 'decoded_number(${right})')};'
 }
 
 fn native_number_operator(op OpCode) string {

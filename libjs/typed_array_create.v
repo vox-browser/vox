@@ -4,7 +4,7 @@ module libjs
 // arbitrary construction, then validate both the brand/bounds and minimum size.
 pub fn typed_array_create(mut vm VM, constructor &Object, arguments []Value) !&TypedArray {
 	first := if arguments.len == 1 && arguments[0].is_number() {
-		?f64(arguments[0].number)
+		?f64(arguments[0].as_double())
 	} else {
 		none
 	}
@@ -18,5 +18,5 @@ pub fn typed_array_create(mut vm VM, constructor &Object, arguments []Value) !&T
 			return vm.throw_error_type(.type_error, .invalid_length, 'typed array')
 		}
 	}
-	return object.typed_array or { panic('validated TypedArray has no slots') }
+	return object.exotic_object_slots().typed_array or { panic('validated TypedArray has no slots') }
 }

@@ -17,7 +17,7 @@ pub fn StringObject.create(realm &Realm, value &PrimitiveString, prototype &Obje
 		object: object
 		value: value
 	}
-	object.string_object = text
+	object.mut_exotic_slots().string_object = text
 	object.define_direct_property(PropertyName.from_str('length'),
 		Value.from_f64(f64(value.length_in_utf16_code_units())), 0)
 	return text
@@ -31,7 +31,7 @@ fn (text &StringObject) character_descriptor(key PropertyName) ?PropertyDescript
 // string representation, this copies the code unit instead of making a cached
 // substring cell. Strings compare by contents, including unpaired surrogates.
 	character := &PrimitiveString{
-		utf16: Utf16String.from_slice([text.value.utf16.data[int(key.number)]])
+		utf16: Utf16String.from_slice([text.value.utf16.as_slice()[int(key.number)]])
 	}
 	return PropertyDescriptor{
 		value: Value.from_string(character)

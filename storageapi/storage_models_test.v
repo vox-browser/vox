@@ -1,3 +1,4 @@
+@[has_globals]
 module storageapi
 
 import url as liburl

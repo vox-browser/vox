@@ -146,6 +146,9 @@ pub fn (mut host ModuleHost) close() {
 	host.in_flight = {}
 	host.executions = []
 	host.sources = {}
+	// Background parses that no module consumed.
+	for _, parsed in host.libjs_preparsed { parsed.release_syntax() }
+	host.libjs_preparsed = map[string]&libjs.ParsedSource{}
 }
 
 fn (mut host ModuleHost) resolve(specifier string, base string, parent string) !string {
@@ -557,15 +560,10 @@ fn (mut host ModuleHost) load(key string, resolve voidptr, reject voidptr) ! {
 }
 
 // Resume HTML's single-module fetch with the already consumed response.
-fn (mut host ModuleHost) complete_module_fetch(mut operation BrowserModuleOperation, response &fetch.Response, callback html.OnFetchScriptComplete) {
-	provided := fn [response] (_ &fetch.Request, _ html.TopLevelModule) !&fetch.Response {
-		return response
-	}
-	mut runtime := unsafe { &Runtime(host.runtime) }
-	runtime.own_closure(voidptr(provided))
+fn (mut host ModuleHost) complete_module_fetch(operation &BrowserModuleOperation, fetched html.FetchedModuleResponse, callback html.OnFetchScriptComplete) {
 	entry := operation.source
-	html.fetch_single_module_script(host.settings.realm(), dom.URL{ value: operation.key }, host.settings,
-		.script, entry.options, host.settings.realm(), entry.referrer, none, entry.top_level, provided, callback)
+	html.complete_fetched_javascript_module(dom.URL{ value: operation.key }, host.settings,
+		entry.options, entry.referrer, entry.top_level, fetched, callback)
 }
 
 fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
@@ -603,13 +601,13 @@ fn (mut host ModuleHost) fetch_module(mut operation BrowserModuleOperation) {
 			host.fail_load(operation, '${operation.key}: ${reason}')
 			return
 		}
-		mut actual := unsafe { &fetch.Response(response.unsafe_response()) }
-		actual.set_body_bytes(body.bytes)
-		if host.parse_libjs_module_in_background(mut operation, response, body.bytes, callback) { return }
-		host.complete_module_fetch(mut operation, response, callback)
+		fetched := html.FetchedModuleResponse{response: response, body: body.bytes}
+		if host.parse_libjs_module_in_background(mut operation, fetched, callback) { return }
+		host.complete_module_fetch(operation, fetched, callback)
 	}
 	runtime.own_closure(voidptr(consume))
 	operation.controller = fetch.fetch(request, fetch.FetchAlgorithms.create(fetch.FetchAlgorithmsInput{
 		process_response_consume_body: consume
+		consume_body_directly: true
 	}), host.transport, .no)
 }

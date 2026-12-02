@@ -23,13 +23,13 @@ fn (mut binding CompactElementQueryBinding) node_member_query(key string, source
 	request := json2.decode[map[string]json2.Any](source)!
 	op := json_string_property(request, 'op') or { return error('Invalid Node operation') }
 	mut node := binding.equality_node(key, request['state'] or { json2.Any(json2.Null{}) })!
-	arguments := if values := request['args'] {
+	argument_values := if values := request['args'] {
 		if values is []json2.Any { values as []json2.Any } else { []json2.Any{} }
 	} else {
 		[]json2.Any{}
 	}
-	first := compact_member_string(arguments, 0)
-	second := compact_member_string(arguments, 1)
+	first := compact_member_string(argument_values, 0)
+	second := compact_member_string(argument_values, 1)
 	mut result := map[string]json2.Any{}
 	match op {
 		'baseURI' { result['value'] = json2.Any(node.base_uri()) }
@@ -46,7 +46,7 @@ fn (mut binding CompactElementQueryBinding) node_member_query(key string, source
 			result['value'] = json2.Any(states)
 		}
 		'isSameNode' {
-			other := binding.member_node(arguments[0] or { json2.Any(json2.Null{}) })!
+			other := binding.member_node(argument_values[0] or { json2.Any(json2.Null{}) })!
 			result['value'] = json2.Any(voidptr(other) == voidptr(node))
 		}
 		else {
@@ -57,7 +57,7 @@ fn (mut binding CompactElementQueryBinding) node_member_query(key string, source
 				}
 				'hasAttributeNS' { result['value'] = json2.Any(element.has_attribute_ns(first, second or { '' })) }
 				'setAttributeNS' {
-					element.set_attribute_ns_for_bindings(first, second or { '' }, compact_member_string(arguments, 2) or { '' })!
+					element.set_attribute_ns_for_bindings(first, second or { '' }, compact_member_string(argument_values, 2) or { '' })!
 					result['refresh'] = binding.element_attribute_refresh(element)
 				}
 				'removeAttributeNS' {
@@ -65,7 +65,7 @@ fn (mut binding CompactElementQueryBinding) node_member_query(key string, source
 					result['refresh'] = binding.element_attribute_refresh(element)
 				}
 				'insertAdjacentElement' {
-					other := binding.member_node(arguments[1] or { json2.Any(json2.Null{}) })!
+					other := binding.member_node(argument_values[1] or { json2.Any(json2.Null{}) })!
 					inserted_element := other.as_element() or { return error('TypeError: Expected an Element') }
 					inserted := element.insert_adjacent_element(first or { '' }, inserted_element)!
 					result['value'] = binding.node_state(inserted.as_node())

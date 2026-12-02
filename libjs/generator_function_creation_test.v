@@ -31,7 +31,7 @@ fn test_generator_exports_instantiate_and_are_not_constructors() {
 	assert record.evaluate(mut vm)!.promise.state == .fulfilled
 	assert record.export_value(mut vm, utf16_string('sync'))!.is_function()
 	assert record.export_value(mut vm, utf16_string('later'))!.is_function()
-	assert record.export_value(mut vm, utf16_string('initialized'))!.number == 42
+	assert record.export_value(mut vm, utf16_string('initialized'))!.as_double() == 42
 	assert generator_creation_eval(mut vm, 'var effects=0,n=0;function* g(){effects++;yield 1}async function* a(){effects++;yield 2}for(var f of [g,a])try{new f()}catch(e){if(e instanceof TypeError)n++}n===2&&effects===0')!.as_bool()
 }
 
@@ -44,7 +44,7 @@ fn test_async_generator_execution_remains_explicitly_unsupported_without_running
 			assert err.msg() == 'LibJS async generator execution is not translated yet'
 		}
 	}
-	assert generator_creation_eval(mut vm, 'effects')!.number == 0
+	assert generator_creation_eval(mut vm, 'effects')!.as_double() == 0
 	assert vm.interpreter_stack().depth() == 0
 }
 

@@ -24,7 +24,7 @@ fn perform_promise_race(mut vm VM, mut iterator IteratorRecord, constructor Valu
 		if step.done { return capability.promise }
 		next := call(mut vm, resolve, constructor, [step.value])!
 		then := next.get_with_prototypes(mut vm, PropertyName.from_str('then'), realm_primitive_prototypes())!
-		call(mut vm, then, next, [capability.resolve, capability.reject])!
+		call(mut vm, then, next, [capability.resolve_function(mut vm), capability.reject_function(mut vm)])!
 	}
 	return capability.promise
 }

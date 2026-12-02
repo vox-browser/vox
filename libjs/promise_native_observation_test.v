@@ -38,7 +38,7 @@ fn test_internal_promise_observation_preserves_rejected_value_identity() {
 	observe_promise_settlement(mut vm, p, js_undefined(), handler)!
 	native_observation_eval(mut vm, 'reject(marker)')!
 	assert native_observation_eval(mut vm, 'same')!.as_bool()
-	record := p.as_object().promise_record?
+	record := p.as_object().exotic_object_slots().promise_record?
 	assert record.is_handled
 }
 

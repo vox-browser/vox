@@ -6,7 +6,7 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 	string_length := uint(text.len())
 	assert position <= string_length
 	mut result := []u16{}
-	mut remainder := unsafe { replacement_template.data }
+	mut remainder := unsafe { replacement_template.as_slice() }
 	for remainder.len > 0 {
 		mut ref_length := 1
 		mut replacement := unsafe { remainder[..1] }
@@ -18,11 +18,11 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 				}
 				`\`` {
 					ref_length = 2
-					replacement = unsafe { text.data[..int(position)] }
+					replacement = unsafe { text.as_slice()[..int(position)] }
 				}
 				`&` {
 					ref_length = 2
-					replacement = unsafe { matched.data }
+					replacement = unsafe { matched.as_slice() }
 				}
 				`'` {
 					ref_length = 2
@@ -32,7 +32,7 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 					} else {
 						string_length
 					}
-					replacement = unsafe { text.data[int(tail_start)..] }
+					replacement = unsafe { text.as_slice()[int(tail_start)..] }
 				}
 				`0`...`9` {
 					mut digit_count := 1
@@ -53,14 +53,14 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 						replacement = if capture.is_undefined() {
 							[]u16{}
 						} else {
-							capture.to_primitive_string(mut vm)!.utf16.data
+							capture.to_primitive_string(mut vm)!.utf16.as_slice()
 						}
 					}
 				}
 				`<` {
 					ref_length = 2
 					replacement = unsafe { remainder[..2] }
-					if greater_than := string_index_of(Utf16String{ data: remainder },
+					if greater_than := string_index_of(Utf16String.from_units(remainder),
 						utf16_string('>'), 2)
 					{
 						if !named_captures.is_undefined() {
@@ -72,7 +72,7 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 							replacement = if capture.is_undefined() {
 								[]u16{}
 							} else {
-								capture.to_primitive_string(mut vm)!.utf16.data
+								capture.to_primitive_string(mut vm)!.utf16.as_slice()
 							}
 						}
 					}
@@ -84,7 +84,5 @@ pub fn get_substitution(mut vm VM, matched Utf16String, text Utf16String, positi
 		result << replacement
 		remainder = unsafe { remainder[ref_length..] }
 	}
-	return Utf16String{
-		data: result
-	}
+	return Utf16String.from_units(result)
 }

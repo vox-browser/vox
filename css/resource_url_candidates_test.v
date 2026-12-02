@@ -15,7 +15,7 @@ fn resource_candidate_test_sheet(source string, deferred bool) &CSSStyleSheet {
 fn test_resource_candidates_keep_declarations_deferred_and_walk_nested_escaped_tokens() {
 	sheet := resource_candidate_test_sheet(r'.unused { background-image:url("icon.png"); --images:image-set("retina.png" 2x, url(unquoted.png) 1x); --nested:var(--other, { deep:url(nested.png) }); --escaped:url("esc\61 ped.png"); color:red; }', true)
 	rule := sheet.css_rules().item(0) or { panic('missing rule') }
-	declaration := rule.declaration or { panic('missing declaration') }
+	declaration := rule.declaration() or { panic('missing declaration') }
 	retained := declaration.deferred_declarations_ or { panic('declaration was not deferred') }
 	$if gcboehm ? {
 		C.GC_gcollect()
@@ -32,7 +32,7 @@ fn test_resource_candidates_keep_declarations_deferred_and_walk_nested_escaped_t
 fn test_resource_candidates_include_parsed_custom_pending_and_cssom_changed_values() {
 	sheet := resource_candidate_test_sheet('.paint { background:var(--bg, url(fallback.png)); --bg:image-set("custom.png" 1x); color:red; }', false)
 	rule := sheet.css_rules().item(0) or { panic('missing rule') }
-	mut declaration := rule.declaration or { panic('missing declaration') }
+	mut declaration := rule.declaration() or { panic('missing declaration') }
 	declaration.set_property('border-image-source', r'url("cssom\2e png")', '')!
 	candidates := declaration.resource_url_candidates('https://resource-candidates.test/assets/site.css')
 	assert candidates.any(it.url == 'fallback.png')
@@ -45,13 +45,11 @@ fn test_resource_candidates_include_parsed_custom_pending_and_cssom_changed_valu
 fn test_resource_candidates_scan_deferred_sources_without_materializing_properties() {
 	mut declaration := &CSSStyleProperties{
 		deferred_declarations_: &DeferredStyleDeclaration{
-			source_declarations: [DeferredPropertySource{
-				name: '--images'
-				text: r'var(--other, image-set("esc\61 ped.png" 2x, url(other.png) 1x))'
-			}, DeferredPropertySource{
-				name: 'background-image'
-				text: 'url(fallback.png)'
-			}]
+			source_declarations: [
+				pack_deferred_property_source('--images',
+					r'var(--other, image-set("esc\61 ped.png" 2x, url(other.png) 1x))', .no),
+				pack_deferred_property_source('background-image', 'url(fallback.png)', .no),
+			]
 		}
 	}
 	retained := declaration.deferred_declarations_ or { panic('missing deferred sources') }
@@ -83,7 +81,7 @@ fn test_resource_candidates_scan_workspace_parsed_deferred_rules_after_sheet_det
 	other.base_url = 'https://workspace.test/replacement/theme.css'
 	rule.set_parent_style_sheet(other)
 	rule.set_parent_style_sheet(none)
-	declaration := rule.declaration or { panic('missing declaration') }
+	declaration := rule.declaration() or { panic('missing declaration') }
 	retained := declaration.deferred_declarations_ or { panic('declaration was not deferred') }
 	$if prealloc {
 		assert retained.declarations.len == 0
@@ -104,7 +102,7 @@ fn test_resource_candidates_preserve_last_stylesheet_base_for_deferred_and_parse
 		other.base_url = 'https://resource-candidates.test/replacement/theme.css'
 		rule.set_parent_style_sheet(other)
 		rule.set_parent_style_sheet(none)
-		declaration := rule.declaration or { panic('missing declaration') }
+		declaration := rule.declaration() or { panic('missing declaration') }
 		candidates := declaration.resource_url_candidates('https://wrong-fallback.test/')
 		assert candidates.len == 1
 		assert candidates[0].url == 'icon.png'

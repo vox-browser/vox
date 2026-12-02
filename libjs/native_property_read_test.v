@@ -58,7 +58,7 @@ fn test_native_property_plan_preserves_exact_budget() {
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('function read(o,k){return o[k]}function use(o){try{return read(o,"x")}finally{}}use({get x(){return read({y:42},"y")}})', vm.realm(), 'property-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		vm.use_native_code(mode != 0)!
 		mut results := []string{}
@@ -110,7 +110,7 @@ fn test_native_object_string_reads_respect_conversion_and_reference_controls() {
 			set_primitive_property_keys_for_testing(keys)
 			set_compact_reference_reads_for_testing(references)
 			vm.diagnose_native_code(true)!
-			assert property_native_run(mut vm, 'read({get x(){return 42}},"x")')!.number == 42
+			assert property_native_run(mut vm, 'read({get x(){return 42}},"x")')!.as_double() == 42
 			activity := vm.diagnose_native_code(false)!
 			assert activity.specialized_property_steps > 0
 			assert (activity.specialized_object_property_steps > 0) == (keys && references)
@@ -125,7 +125,7 @@ fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
-		assert property_native_run(mut vm, 'function read(o){return o.x}read({x:42})')!.number == 42
+		assert property_native_run(mut vm, 'function read(o){return o.x}read({x:42})')!.as_double() == 42
 		stats := vm.compile_native_code(cache, if index == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (index == 1)
 		vm.diagnose_native_code(true)!
@@ -159,12 +159,12 @@ fn test_native_property_plan_checks_live_storage_and_post_getter_destination() {
 	mut invocation := NativeInvocation{vm: vm, executable: executable}
 	plan := [u32(0), 4, 5, 6, Operand.register(4).raw, Operand.register(5).raw, Operand.register(6).raw, 8, 0, 0, 0]
 	assert native_property_step(voidptr(&invocation), plan.data) == 1
-	assert frame.values[7].number == 42
+	assert frame.values[7].as_double() == 42
 	assert frame.values[6].is_undefined()
 	// A changed raw destination must use the generic handler before charging.
 	frame.values[7] = Value{}
 	assert native_property_step(voidptr(&invocation), plan.data) == 1
-	assert frame.values[7].number == 42
+	assert frame.values[7].as_double() == 42
 	// Layout-valid operands still require actual backing storage checks.
 	executable.instructions[0] = Instruction{...executable.instructions[0], dst: Operand.register(6)}
 	frame.values = []Value{len: 4, init: Value{}}

@@ -1,3 +1,4 @@
+@[has_globals]
 module dom
 
 #include "element_interactive_data_test.h"

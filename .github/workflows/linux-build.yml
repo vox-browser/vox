@@ -311,7 +311,7 @@ jobs:
         run: |
           # The normal supervisor applies the build memory guard and runs
           # --headless-smoke before publishing Build/linux/vox.
-          sh build-prod-browser.sh
+          sh tools/run_v_tool.sh rebuild_browser --build --backend fastc
           test -x Build/linux/vox
 
       - name: Preserve production build and smoke evidence

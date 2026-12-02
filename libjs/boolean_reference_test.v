@@ -52,7 +52,7 @@ fn test_boolean_inherited_accessors_preserve_primitive_receivers_and_abrupt_comp
 		return js_undefined()
 	}, attribute_configurable, vm.realm().function_prototype)
 	assert execute_boolean_reference(mut vm, 'false.receiver;')! == Value.from_bool(false)
-	assert execute_boolean_reference(mut vm, '"use strict"; true.receiver=42;')!.number == 42
+	assert execute_boolean_reference(mut vm, '"use strict"; true.receiver=42;')!.as_double() == 42
 	assert trace.receivers == [Value.from_bool(false), Value.from_bool(true)]
 	assert trace.values == [Value.from_i32(42)]
 	assert !prototype.has_own_property(PropertyName.from_str('extra'))
@@ -62,6 +62,6 @@ fn test_boolean_inherited_accessors_preserve_primitive_receivers_and_abrupt_comp
 	}, unsafe { nil }, 0, vm.realm().function_prototype)
 	if _ := execute_boolean_reference(mut vm, 'false.abrupt;') {
 		assert false
-	} else { assert thrown_value(err).number == 17 }
+	} else { assert thrown_value(err).as_double() == 17 }
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

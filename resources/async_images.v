@@ -10,6 +10,7 @@ import platform
 import painting
 
 const max_browser_image_fetches = 8
+const refill_image_queue_after_decode = os.getenv('VOX_REFILL_IMAGE_QUEUE_AFTER_DECODE') != ''
 
 // Diagnostic: VOX_TRACE_IMAGE_FAILURES=1 reports image fetches that complete
 // without decoded pixels, with their transport error, so a broken image in a
@@ -272,12 +273,21 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 		platform.leave_persistent(persistent)
 	}
 	mut completed := false
-	// Selecting builds temporary channel lists even when no response is ready.
-	// Producers buffer completions; a later frame polls anything arriving now.
-	for loader.results.len > 0 {
+	// Process the responses already buffered at entry. Overlap decoding with
+	// the next transfers without extending this frame as new responses arrive.
+	ready := loader.results.len
+	mut received := 0
+	for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 		select {
 			resource := <-loader.results {
+				received++
 				loader.active_fetches--
+				// CORS requests start through Fetch and can call back into the
+				// loader. Keep their existing priority at the end of the batch.
+				if !refill_image_queue_after_decode && loader.cors_queued.len == 0
+					&& loader.queued.len > 0 {
+					loader.start_queued_fetches()
+				}
 				key := resource.source_url + '\n' + resource.url
 				callbacks := loader.pending[key] or { continue }
 				loader.pending.delete(key)

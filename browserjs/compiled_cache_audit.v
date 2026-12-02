@@ -16,6 +16,7 @@ pub:
 	pending_native             []libjs.NativePendingExecutableDiagnostic
 	module_preparation         NativeModulePreparationAudit
 	native_execution           ?libjs.NativeCodeActivity
+	frame_value_pool           ?libjs.FrameValuePoolActivity
 	date_clock_epoch_ms        ?f64
 }
 
@@ -33,6 +34,7 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		function_bytecode:          runtime.realm.function_compilation_stats()
 		pending_native:             runtime.agent_vm.pending_native_code_cache_diagnostics(16)
 		native_execution:           runtime.agent_vm.native_code_activity()
+		frame_value_pool:           runtime.agent_vm.frame_value_pool_activity()
 		date_clock_epoch_ms:        runtime.agent_vm.date_clock_epoch_milliseconds()
 		module_preparation:         NativeModulePreparationAudit{
 			...runtime.libjs_native_template_audit_

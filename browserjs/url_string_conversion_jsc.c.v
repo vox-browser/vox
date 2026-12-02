@@ -1,3 +1,4 @@
+@[has_globals]
 module browserjs
 
 import libjs

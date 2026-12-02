@@ -327,7 +327,7 @@ fn chromium_paint_client(box &BlockBox) u64 {
 // SVG belong to its recording too. Out-of-flow accessibility labels and hit
 // targets do not turn that sole principal child into a mixed text/SVG client.
 fn chromium_single_svg_content(node &Node) ?&Node {
-	mut current := node
+	mut current := unsafe { node }
 	for {
 		if current.is_svg_svg_box() { return current }
 		if current.is_text_node() { return none }

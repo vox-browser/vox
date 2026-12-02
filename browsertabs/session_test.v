@@ -151,3 +151,24 @@ fn test_detach_preserves_the_process_and_child_reaping() {
 	assert remaining.tabs.len == 1
 	assert remaining.tabs[0].pid == pid
 }
+
+fn test_url_tab_opens_after_its_opener_without_stealing_background_focus() {
+	mut session := create(Frame{})!
+	defer { session.leave() or {} }
+	existing := session.open('/bin/sleep', ['30'], true, Frame{})!
+	defer {
+		C.vox_tabs_terminate(i32(existing))
+		C.waitpid(i32(existing), unsafe { nil }, 0)
+	}
+	opened := session.open_after('/bin/sleep', ['30'], true, Frame{}, session.id)!
+	defer {
+		C.vox_tabs_terminate(i32(opened))
+		C.waitpid(i32(opened), unsafe { nil }, 0)
+	}
+	assert session.state.tabs.len == 3
+	assert session.state.tabs[0].id == session.id
+	assert session.state.tabs[1].pid == opened
+	assert session.state.tabs[2].pid == existing
+	assert !session.state.tabs[1].activate
+	assert session.state.selected == session.id
+}

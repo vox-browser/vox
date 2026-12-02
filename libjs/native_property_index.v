@@ -54,17 +54,17 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 	left := unsafe { (&Value(values))[plan[1]] }
 	right := unsafe { (&Value(values))[plan[2]] }
 	if !right.is_number() || !left.is_object() { return 0 }
-	number := right.number
+	number := right.as_double()
 	if !(number >= 0 && number < f64(0xffffffff)) { return 0 }
 	index := u32(number)
 	if f64(index) != number { return 0 }
 	object := left.as_object()
-	if object.proxy_object != none || object.host_properties != none || object.typed_array != none
-		|| object.string_object != none || object.arguments_object != none || object.legacy_platform_object != none { return 0 }
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.exotic_object_slots().typed_array != none
+		|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.exotic_object_slots().legacy_platform_object != none { return 0 }
 	key := PropertyName.from_number(index)
 	position := native_index_position(object, key)
 	if position < 0 { return 0 }
-	value := object.properties[position].value
+	value := object.stored_own_value(position)
 	if value.is_accessor() { return 0 }
 	unsafe { *(&Value(output)) = value }
 	if mut tier := vm.native_tier {
@@ -74,13 +74,14 @@ fn native_index_read(opaque voidptr, opaque_plan voidptr, values voidptr, output
 }
 
 fn native_index_position(object &Object, key PropertyName) int {
+	if object.has_dense_array_properties() { return object.dense_array_property_position(key) }
 	if object.properties.len < property_lookup_minimum() { return object.find_own_property_linear(key) }
 	// Reuse an existing hint, validating its live key. A miss falls back instead
 	// of allocating a hint table in this nonthrowing native operation.
 	$if test { if property_lookup_hints_disabled_for_test { return -1 } }
-	if hints := object.property_lookup_hints {
+	if hints := object.property_lookup_hints() {
 		if position := hints.positions.get(property_lookup_hash(key)) {
-			if position >= 0 && position < object.properties.len && object.properties[position].key.equals(key) {
+			if position >= 0 && position < object.properties.len && object.own_key_at(position).equals(key) {
 				$if test { if property_lookup_hints_diagnostic_for_test { property_lookup_hint_hits_for_test++ } }
 				return position
 			}

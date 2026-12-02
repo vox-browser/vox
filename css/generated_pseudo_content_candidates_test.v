@@ -4,7 +4,7 @@ import dom
 
 fn content_candidates_test_declaration(source string) &CSSStyleProperties {
 	sheet := parse_css_stylesheet(ParsingParams{}, 'div::before{${source}}', none, none)
-	return sheet.css_rules().rules[0].declaration or { panic('declaration') }
+	return sheet.css_rules().rules[0].declaration() or { panic('declaration') }
 }
 
 fn test_content_candidate_names_do_not_force_lazy_parsing() {

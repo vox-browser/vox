@@ -1,6 +1,7 @@
 module libjs
 
 import time
+import platform
 
 $if test {
 	__global regexp_profile_enabled bool
@@ -26,12 +27,12 @@ $if test {
 		return result
 	}
 
-	fn (mut regex RegExpObject) profiled_engine_exec(text &PrimitiveString, start uint, mut slots []i32) RegexVmResult {
+	fn (regex &RegExpObject) profiled_engine_exec(text &PrimitiveString, start uint, mut slots []i32, mut scratch RegexVmScratch) RegexVmResult {
 		pattern := regex.pattern.str()
 		flags := regex.flags_text.str()
 		key := '${flags.len}:${flags}${pattern}'
 		started := time.sys_mono_now()
-		status := regex.engine.exec(RegexUtf16Input{units: text.utf16.data}, start, mut slots)
+		status := regex.engine.exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
 		elapsed := time.sys_mono_now() - started
 		mut sample := regexp_profile_samples[key] or { RegExpProfileSample{pattern: pattern, flags: flags} }
 		sample.calls++
@@ -44,9 +45,17 @@ $if test {
 }
 
 @[inline]
-fn (mut regex RegExpObject) execute_engine(text &PrimitiveString, start uint, mut slots []i32) RegexVmResult {
-	$if test {
-		if regexp_profile_enabled { return regex.profiled_engine_exec(text, start, mut slots) }
+fn (regex &RegExpObject) execute_engine(mut vm VM, text &PrimitiveString, start uint, mut slots []i32) RegexVmResult {
+	// Initializing or growing the reusable vectors must survive temporary
+	// scopes entered by the browser or by a caller constructing a match result.
+	persistent := platform.enter_persistent_if(platform.transient_arena_entered())
+	defer { platform.leave_persistent(persistent) }
+	if vm.regexp_match_scratch == unsafe { nil } {
+		vm.regexp_match_scratch = RegexVmScratch.new()
 	}
-	return regex.engine.exec(RegexUtf16Input{units: text.utf16.data}, start, mut slots)
+	mut scratch := vm.regexp_match_scratch
+	$if test {
+		if regexp_profile_enabled { return regex.profiled_engine_exec(text, start, mut slots, mut scratch) }
+	}
+	return regex.engine.exec_with_scratch(RegexUtf16Input{units: text.utf16.as_slice()}, start, mut slots, mut scratch)
 }

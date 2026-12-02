@@ -18,8 +18,8 @@ fn test_default_global_value_bindings_have_standard_descriptors() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	global := vm.global_object()
-	assert math.is_nan(global.get(mut vm, PropertyName.from_str('NaN'))!.number)
-	assert math.is_inf(global.get(mut vm, PropertyName.from_str('Infinity'))!.number, 1)
+	assert math.is_nan(global.get(mut vm, PropertyName.from_str('NaN'))!.as_double())
+	assert math.is_inf(global.get(mut vm, PropertyName.from_str('Infinity'))!.as_double(), 1)
 	assert global.get(mut vm, PropertyName.from_str('undefined'))!.is_undefined()
 	assert global.get(mut vm, PropertyName.from_str('globalThis'))!.as_object() == global
 	for name in ['NaN', 'Infinity', 'undefined'] {
