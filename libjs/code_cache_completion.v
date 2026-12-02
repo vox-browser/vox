@@ -24,30 +24,37 @@ fn code_cache_jobs_directory(directory string) string {
 	return os.join_path(directory, 'jobs')
 }
 
+pub fn code_cache_completion_has_jobs(directory string) bool {
+	entries := os.ls(code_cache_jobs_directory(directory)) or { return false }
+	return entries.any(it.ends_with('.job') && platform.is_cache_file_name(it, 64))
+}
+
 // Leaves jobs for the incomplete files this VM wrote or loaded.
 fn (mut vm VM) request_code_cache_completion() {
 	if vm.code_cache_incomplete.len == 0 || vm.host_wants_code_cache_completion == unsafe { nil }
 		|| code_cache_completion_disabled {
 		return
 	}
-	mut added := false
+	mut pending := false
 	{
 		mut scratch := platform.begin_thread_scratch('LibJS code cache jobs')
 		defer { scratch.finish() }
 		for source in vm.code_cache_incomplete {
-			if !source.complete && vm.add_code_cache_job(source) { added = true }
+			if !source.complete && vm.queue_code_cache_job(source) { pending = true }
 		}
 	}
 	vm.code_cache_incomplete.clear()
-	if added { vm.host_wants_code_cache_completion() }
+	if pending { vm.host_wants_code_cache_completion() }
 }
 
-fn (vm &VM) add_code_cache_job(source &CodeCacheSource) bool {
+// An existing unclaimed job also needs a wakeup after an interrupted helper.
+fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 	parsed := source.parsed
 	if parsed.source_text.len > code_cache_completion_source_limit { return false }
 	jobs := code_cache_jobs_directory(vm.code_cache_directory)
 	path := os.join_path(jobs, source.key + '.job')
-	if os.exists(path) || os.exists(os.join_path(jobs, source.key + '.run')) { return false }
+	if os.exists(os.join_path(jobs, source.key + '.run')) { return false }
+	if os.exists(path) { return true }
 	os.mkdir_all(jobs) or { return false }
 	temporary := path + '.${os.getpid()}.tmp'
 	kind := if parsed.syntax_type == .module { 'module' } else { 'script' }
@@ -73,7 +80,10 @@ pub fn complete_next_code_cache_job(directory string) !bool {
 		}
 		key := name.all_before('.')
 		marker := os.join_path(jobs, key + '.run')
-		os.rename(path, marker) or { continue }
+		os.rename(path, marker) or {
+			if os.exists(path) { return err }
+			continue
+		}
 		// The age of a marker counts from here.
 		os.utime(marker, int(now), int(now)) or {}
 		complete_code_cache_job(directory, key, marker) or {

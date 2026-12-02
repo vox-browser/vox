@@ -299,7 +299,9 @@ fn test_a_completed_source_never_parses_on_a_later_visit() {
 	assert code_cache_release(mut first) >= 1
 	assert requested == 1
 	// The helper process: it runs none of the source.
+	assert code_cache_completion_has_jobs(directory)
 	assert complete_next_code_cache_job(directory)!
+	assert !code_cache_completion_has_jobs(directory)
 	assert !complete_next_code_cache_job(directory)!
 	mut second, again, parsed := code_cache_complete_visit(directory)
 	second.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
@@ -336,12 +338,16 @@ fn test_an_interrupted_completion_is_not_retried_and_is_requested_by_a_later_vis
 	assert requested == 1
 	entries := os.ls(jobs)!
 	assert entries.len == 1 && entries[0].ends_with('.job')
+	mut waiting, _, _ := code_cache_complete_visit(directory)
+	waiting.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
+	waiting.release_idle_syntax(i64(1) << 62)
+	assert requested == 2 && os.ls(jobs)! == entries
 	// A helper that died leaves its marker, and no visit asks again.
 	os.mv(os.join_path(jobs, entries[0]), os.join_path(jobs, entries[0].replace('.job', '.run')))!
 	mut third, _, _ := code_cache_complete_visit(directory)
 	third.host_wants_code_cache_completion = fn [counter] () { unsafe { (*counter)++ } }
 	third.release_idle_syntax(i64(1) << 62)
-	assert requested == 1 && !complete_next_code_cache_job(directory)!
+	assert requested == 2 && !complete_next_code_cache_job(directory)!
 }
 
 fn test_a_job_that_does_not_match_its_name_is_dropped() {
