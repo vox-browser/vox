@@ -77,6 +77,6 @@ fn literal_property_name(property &ObjectProperty) ?Utf16String {
 	} else {
 		return none
 	}
-	if name.data.len > 0 && name.data.all(it >= `0` && it <= `9`) { return none }
+	if name.len() > 0 && name.as_slice().all(it >= `0` && it <= `9`) { return none }
 	return name
 }

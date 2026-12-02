@@ -92,3 +92,17 @@ fn test_canvas_text_drawing_styles_validate_and_store_values() {
 	styles.set_letter_spacing('normal')
 	assert styles.letter_spacing() == '2.5px'
 }
+
+fn test_canvas_letter_spacing_tracks_the_drawing_font() {
+	mut state := &CanvasState{}
+	mut styles := CanvasTextDrawingStyles.create(state)
+	styles.set_font('20px serif')
+	styles.set_letter_spacing('0.5em')
+	assert styles.letter_spacing() == '0.5em'
+	assert resolved_letter_spacing(state) == 10
+	styles.set_font('40px serif')
+	assert resolved_letter_spacing(state) == 20
+	styles.set_letter_spacing('normal')
+	assert styles.letter_spacing() == '0.5em'
+	assert resolved_letter_spacing(state) == 20
+}

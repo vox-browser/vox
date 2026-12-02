@@ -71,8 +71,8 @@ fn test_string_split_empty_separator_and_matches_preserve_individual_utf16_units
 	result := string_split_call(mut vm, text, [Value.from_string(vm.empty_string())], prototype)!
 	units := split_strings(mut vm, result, prototype)!
 	assert units.len == 4
-	for index, unit in text.as_string().utf16.data {
-		assert units[index].data == [unit]
+	for index, unit in text.as_string().utf16.as_slice() {
+		assert units[index].as_slice() == [unit]
 	}
 	truncated := string_split_call(mut vm, text, [
 		Value.from_string(vm.empty_string()),
@@ -87,12 +87,12 @@ fn test_string_split_empty_separator_and_matches_preserve_individual_utf16_units
 			Value.from_string(vm.create_string(Utf16String.from_slice(row))),
 		], prototype)!, prototype)!
 		assert parts.len == 2
-		assert parts[0].data == if row[0] == 0xde00 {
+		assert parts[0].as_slice() == if row[0] == 0xde00 {
 			[u16(0xd83d)]
 		} else {
 			[]u16{}
 		}
-		assert parts[1].data == if row.len == 1 && row[0] == 0xd83d {
+		assert parts[1].as_slice() == if row.len == 1 && row[0] == 0xd83d {
 			[u16(0xde00)]
 		} else {
 			[]u16{}
@@ -131,7 +131,7 @@ fn test_string_split_converts_receiver_limit_separator_before_zero_limit_return(
 		if result := string_split_call(mut vm, values[0], [values[2], values[1]], prototype) {
 			assert failing == -1 && result.as_object().array_object?.length == 0
 		} else {
-			assert failing >= 0 && thrown_value(err).number == 77
+			assert failing >= 0 && thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['receiver:string', 'limit:number', 'separator:string'][..if failing < 0 {
 			3

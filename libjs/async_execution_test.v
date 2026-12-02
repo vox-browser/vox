@@ -73,7 +73,7 @@ fn test_async_await_loop_shares_budget_and_releases_active_frames_after_host_lim
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('async function spin(){while(true){await 0}}var pending=spin()', vm.realm(), 'async-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 1000})!
-	promise := vm.global_object().get(mut vm, PropertyName.from_str('pending'))!.as_object().promise_record?
+	promise := vm.global_object().get(mut vm, PropertyName.from_str('pending'))!.as_object().exotic_object_slots().promise_record?
 	errors := vm.take_promise_job_errors()
 	if promise.state == .rejected { assert promise.result.as_object().error_message()?.contains('instruction budget') }
 	else { assert errors.len > 0 && errors.any(is_throw_completion(it) && thrown_value(it).as_object().error_message() or { '' }.contains('instruction budget')) }
@@ -94,7 +94,7 @@ fn test_async_await_continuations_execute_persisted_native_code_with_compiler_di
 		async_eval(mut vm, 'var answer=0;async function work(value){let first=await Promise.resolve(value);return first+await 22}work(20).then(v=>answer=v)')!
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
-		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		if visit == 0 { expected = stats.compiled_executables; assert expected >= 3 }
 		else { assert stats.cache_hits == expected && stats.compiler_invocations == 0 && activity.entries >= u64(expected+2) }
 		vm.close_native_code()!

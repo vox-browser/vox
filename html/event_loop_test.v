@@ -58,6 +58,19 @@ fn test_task_queue_runs_runnable_tasks_in_order() {
 	assert queue.is_empty()
 }
 
+fn test_idle_tasks_wait_behind_runnable_regular_tasks() {
+	mut event_loop := EventLoop.create(.window)
+	mut queue := event_loop.task_queue()
+	mut calls := &EventLoopTestCalls{}
+	queue.add(Task.create(.idle_task, none, fn [mut calls] () { calls.values << 'idle one' }))
+	queue.add(Task.create(.networking, none, fn [mut calls] () { calls.values << 'network' }))
+	queue.add(Task.create(.idle_task, none, fn [mut calls] () { calls.values << 'idle two' }))
+	queue.add(Task.create(.posted_message, none, fn [mut calls] () { calls.values << 'message' }))
+	for _ in 0 .. 4 { event_loop.process() }
+	assert calls.values == ['network', 'message', 'idle one', 'idle two']
+	assert queue.is_empty()
+}
+
 fn test_rendering_scheduler_counters_track_tasks_requests_and_updates() {
 	mut event_loop := EventLoop.create(.window)
 	event_loop.request_rendering_update()

@@ -7,6 +7,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 //
 // Translated from Libraries/LibWeb/DOM/Node.cpp
+@[has_globals]
 module dom
 
 import platform

@@ -230,7 +230,7 @@ fn native_lookup_key_in_workspace(prefix string, executable &Executable) string 
 			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
 			native_lookup_put_u32(mut bytes, value)
 		}
-		for argument in instruction.arguments { native_lookup_put_u32(mut bytes, argument.raw) }
+		for argument in instruction.arguments.as_slice() { native_lookup_put_u32(mut bytes, argument.raw) }
 	}
 	filename := if code := executable.source_code {
 		code.filename.str().all_before('#vox-libjs-inline-')

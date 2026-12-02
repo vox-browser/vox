@@ -126,6 +126,30 @@ pub enum OpCode {
 
 const opcode_count = int(OpCode.read_binding_reference) + 1
 
+// Operand lists are fixed once attached to an instruction. Retain only their
+// data pointer and length. Most instructions have no additional operands.
+pub struct InstructionArguments {
+	data &Operand = unsafe { nil }
+	len int
+}
+
+pub fn InstructionArguments.from_array(operands []Operand) InstructionArguments {
+	if operands.len == 0 { return InstructionArguments{} }
+	return InstructionArguments{data: unsafe { &Operand(operands.data) }, len: operands.len}
+}
+
+// Borrow a read-only view for validation, serialization or execution.
+// The view is valid while the instruction retains its operand storage.
+@[inline]
+pub fn (arguments InstructionArguments) as_slice() []Operand {
+	return array{
+		data:         unsafe { arguments.data }
+		len:          arguments.len
+		cap:          arguments.len
+		element_size: int(sizeof(Operand))
+	}
+}
+
 pub struct Instruction {
 pub mut:
 	op         OpCode
@@ -137,7 +161,7 @@ pub mut:
 	target     u32
 	strict     bool
 	annex_b    bool
-	arguments  []Operand
+	arguments  InstructionArguments
 }
 
 pub struct GlobalBinding {
@@ -265,7 +289,7 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
 		if instruction.op in [.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment] {
-			for argument in instruction.arguments {
+			for argument in instruction.arguments.as_slice() {
 				argument.slot(executable, arguments_count, false)!
 			}
 		}
@@ -277,7 +301,11 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		if instruction.op == .define_class_method && instruction.identifier > 2 { return error('Invalid class method kind') }
 		if instruction.op == .record_empty_class_field && instruction.identifier > 1 { return error('Invalid class field kind') }
 		if instruction.op == .record_private_class_method && (instruction.identifier > 2 || instruction.target > 1) { return error('Invalid private class method kind') }
-		if instruction.op in [.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding, .set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding]
+		global_reference_write := instruction.op == .put_binding_reference && instruction.target == global_binding_scope
+		if (global_reference_write || (instruction.op == .get_binding_reference && instruction.target == global_binding_scope)) && !instruction.strict {
+			return error('Global binding reference requires strict mode')
+		}
+		if (global_reference_write || instruction.op in [.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding, .set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding])
 			&& instruction.identifier >= u32(executable.identifier_table.len) {
 			return error('Identifier out of range')
 		}

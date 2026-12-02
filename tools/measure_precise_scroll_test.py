@@ -339,6 +339,22 @@ class PreciseScrollTests(unittest.TestCase):
                              {'VOX_ADBLOCK_ENGINE_ASSETS': str(selected)}, checkout)),
                              set(selected.iterdir()))
 
+    def test_runtime_input_selection_pins_both_packaged_intl_tables(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            binary = root / 'Vox.app/Contents/MacOS/Vox'
+            directory = binary.parent.parent / 'Resources/intl'
+            directory.mkdir(parents=True)
+            locales = directory / 'locales.dat'
+            collation = directory / 'collation-root.dat'
+            for path in (locales, collation):
+                path.write_bytes(b'intl data')
+            self.assertEqual(set(measure_precise_scroll.runtime_input_paths(binary, {}, root)),
+                             {locales, collation})
+            collation.unlink()
+            with self.assertRaisesRegex(ValueError, 'Missing packaged Intl'):
+                measure_precise_scroll.runtime_input_paths(binary, {}, root)
+
     def test_runtime_input_selection_pins_the_selected_snapshot_and_checkout_assets(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()

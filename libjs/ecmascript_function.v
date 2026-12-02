@@ -1,30 +1,37 @@
 module libjs
 
+import os
+import platform
+
 const function_prototype_key = PropertyName.from_str('prototype')
 const function_constructor_key = PropertyName.from_str('constructor')
 const default_export_identifier = utf16_string('*default*')
 const default_export_name = utf16_string('default')
+// Same-build memory comparison for ordinary function creation.
+const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
+const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
 // this port's instruction-index ABI rather than upstream inline frames.
 @[heap]
 struct ECMAScriptFunction {
+mut:
 	object &Object
 	realm_ &Realm
 	data &JsFunctionData
 	source &Executable
 	environment ?Environment
-	private_environment ?&PrivateEnvironment
+	private_environment &PrivateEnvironment = unsafe { nil }
 	script_or_module ScriptOrModule
-	inferred_name ?Utf16String
-mut:
-	register_bindings []FunctionRegisterBinding
-	executable ?&Executable
-	field_initializer_name ?PropertyName
+	// The original name stays live if script replaces or deletes the name property.
+	inferred_name &PrimitiveString = unsafe { nil }
+	executable &Executable = unsafe { nil }
+	field_initializer_name PropertyName
 	// Own properties of the last object this function constructed, reserved
 	// in the next one (internal_construct, BaseClassFunction.internal_construct).
 	constructed_properties u32
+	has_field_initializer_name bool
 }
 
 fn create_ecmascript_function(mut vm VM, source &Executable, index u32, named_expression bool, inferred_name ?Utf16String, ordinary bool) !&Object {
@@ -47,8 +54,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		.generator { realm.generator_function_prototype }
 		.async_generator { realm.async_generator_function_prototype }
 	}
-	mut object := Object.create(realm, function_prototype)
-	object.class_name = 'Function'
+	mut object := Object.create_callable(realm, function_prototype, false)
 	// length, name and, for constructors and generators, prototype.
 	has_prototype := (ordinary && !data.is_arrow_function && data.kind == .normal)
 		|| data.kind in [.generator, .async_generator]
@@ -63,55 +69,100 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		environment = Environment(scope)
 		named = scope
 	}
-	function := &ECMAScriptFunction{
-		object: object
-		realm_: realm
-		data: data
-		source: source
-		environment: environment
-		private_environment: private_environment
-		script_or_module: script_or_module
-		inferred_name: inferred_name
-	}
-	object.callable = FunctionObject(function)
-	if ordinary && !data.is_arrow_function && data.kind == .normal { object.constructor = ConstructorFunction(function) }
+	// The memory comparison restores the previous 64-bit record size while
+	// using the same functions, native cache and name handling in both arms.
+	bytes := int(sizeof(ECMAScriptFunction)) + if keep_closure_allocation_size { 48 } else { 0 }
+	mut function := unsafe { &ECMAScriptFunction(vcalloc(bytes)) }
+	// Initialize the allocation directly. V materializes even a by-value
+	// literal of this heap-only type as a second allocation.
+	function.object = object
+	function.realm_ = realm
+	function.data = data
+	function.source = source
+	function.environment = environment
+	function.private_environment = private_environment or { unsafe { nil } }
+	function.script_or_module = script_or_module
+	object.set_callable(FunctionObject(function))
+	if ordinary && !data.is_arrow_function && data.kind == .normal { object.mut_function_slots().constructor = ConstructorFunction(function) }
 	object.set_function_length(f64(data.function_length))
-	object.set_function_name_text(mut vm, function.name_for_call_stack())
-	code := source.source_code or { return error('Function executable is missing its source code') }
-	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.code.as_slice().len) {
-		return error('Function source range is out of bounds')
+	text := if data.name == none { inferred_name or { Utf16String.new() } } else { function.name_for_call_stack() }
+	property_name := object.set_function_name_text(mut vm, text)
+	if data.name == none && inferred_name != none {
+		// Keep special UTF-16 storage metadata if the property reused a
+		// canonical string cell. Ordinary names share the property's cell.
+		function.inferred_name = if text.storage_ == unsafe { nil } { property_name } else { &PrimitiveString{utf16: text} }
 	}
+	validate_function_source_range(source, data)!
 	// [[SourceText]] is a view of the immutable SourceCode the callable retains
 	// through its executable; source_text() forms it when it is read.
 	if scope := named {
-		mut binding := scope
+		mut binding := unsafe { scope }
 		binding.initialize_binding(mut vm, data.name or { panic('missing function name') }.name, Value.from_object(object), .normal)!
 	}
-	if ordinary && !data.is_arrow_function && data.kind == .normal {
-		mut prototype := Object.create(realm, realm.object_prototype)
-		prototype.reserve_properties(1)
-		prototype.define_absent_property(function_constructor_key, Value.from_object(object), attribute_writable | attribute_configurable)
-		object.define_absent_property(function_prototype_key, Value.from_object(prototype), attribute_writable)
-	} else if data.kind in [.generator, .async_generator] {
-		// Generator methods also own a prototype, but have no [[Construct]].
-		parent := if data.kind == .generator { realm.generator_prototype } else { realm.async_generator_prototype }
-		object.define_absent_property(function_prototype_key, Value.from_object(Object.create(realm, parent)), attribute_writable)
+	if has_prototype {
+		// Keep the own entry and its insertion order even before the value
+		// is observed. A direct write may replace it without allocating.
+		value := if eager_function_prototypes { function.create_default_prototype() } else { js_undefined() }
+		object.define_absent_property(function_prototype_key, value, attribute_writable)
+		if !eager_function_prototypes { object.mark_lazy_function_prototype(object.properties.len - 1) }
+	}
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.ecmascript_functions_created++ }
 	}
 	return object
+}
+
+fn (mut object Object) materialize_function_prototype(index int) Value {
+	function := object.callable() or { panic('Missing callable for function prototype') }
+	if function is ECMAScriptFunction {
+		// A read in a disposable arena can publish the value on a longer-lived
+		// function. Store both the prototype and its properties outside it.
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		value := function.create_default_prototype()
+		object.set_own_property_value(index, value)
+		return value
+	}
+	panic('Missing ECMAScript function for prototype')
+}
+
+fn (function &ECMAScriptFunction) create_default_prototype() Value {
+	realm := function.realm_
+	parent := match function.data.kind {
+		.normal { realm.object_prototype }
+		.generator { realm.generator_prototype }
+		.async_generator { realm.async_generator_prototype }
+		.async_kind { panic('Async functions have no default prototype') }
+	}
+	mut prototype := Object.create(realm, parent)
+	if function.data.kind == .normal {
+		prototype.reserve_properties(1)
+		prototype.define_absent_property(function_constructor_key, Value.from_object(function.object), attribute_writable | attribute_configurable)
+	}
+	return Value.from_object(prototype)
+}
+
+fn validate_function_source_range(source &Executable, data &JsFunctionData) ! {
+	code := source.source_code or { return error('Function executable is missing its source code') }
+	if data.source_text_start > data.source_text_end || data.source_text_end > u32(code.unit_count()) {
+		return error('Function source range is out of bounds')
+	}
 }
 
 // [[SourceText]]: a view of the defining SourceCode, checked at creation.
 fn (function &ECMAScriptFunction) source_text() ?Utf16String {
 	code := function.source.source_code or { return none }
+	start, end := int(function.data.source_text_start), int(function.data.source_text_end)
+	if code.ascii_text.len > 0 { return utf16_string(code.ascii_text[start..end]) }
 	units := code.code.as_slice()
-	return Utf16String{data: units[int(function.data.source_text_start)..int(function.data.source_text_end)]}
+	return Utf16String.from_units(units[start..end])
 }
 
 fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {
 	if name := function.data.name {
-		return if name.name == default_export_identifier { default_export_name } else { name.name }
+		return if *name.name == default_export_identifier { default_export_name } else { *name.name }
 	}
-	return function.inferred_name or { Utf16String.new() }
+	return if function.inferred_name == unsafe { nil } { Utf16String.new() } else { function.inferred_name.utf16 }
 }
 
 fn (function &ECMAScriptFunction) realm() ?&Realm { return function.realm_ }
@@ -121,11 +172,14 @@ fn (mut function ECMAScriptFunction) compile(mut vm VM) !&Executable {
 }
 
 fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, exclusions LexicalRegisterExclusions) !&Executable {
-	if executable := function.executable { return executable }
+	if function.executable != unsafe { nil } { return function.executable }
 	if cached := function.cached_function_compilation() {
 		function.executable = cached.executable
-		function.register_bindings = cached.register_bindings
 		return cached.executable
+	}
+	if parsed := function.parsed_source() {
+		if function.data.released { parsed.ensure_syntax()! }
+		vm.note_syntax_use(parsed)
 	}
 	mut generator := BytecodeGenerator{
 		executable: &Executable{
@@ -142,20 +196,23 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function_body: true
 		generator_function: function.data.kind == .generator
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	function.prepare_register_bindings(mut generator, exclusions)
 	if function.data.body.kind.tag == .class_field_initializer {
-		expression := function.data.body.kind.expression or { return error('Missing field initializer') }
+		expression := function.data.body.kind.expression() or { return error('Missing field initializer') }
 		mut value := Operand{}
 		if expression.kind.tag == .function_expr && generator.executable.parsed_source.function_table.get(expression.kind.function_id).name == none {
 			value = generator.temporary()
-			key := (function.field_initializer_name or { return error('Missing initializer field name') }).to_value(mut vm)
+			if !function.has_field_initializer_name { return error('Missing initializer field name') }
+			key := function.field_initializer_name.to_value(mut vm)
 			generator.emit(Instruction{op: .new_function_with_name, dst: value, lhs: generator.constant(key), identifier: expression.kind.function_id.id})
 		} else { value = generator.expression(mut vm, expression)! }
 		generator.emit(Instruction{op: .end, lhs: value})
 	} else {
 		generator.collect_vars(&function.data.body)!
 		if !function.data.simple_parameters() { generator.initialize_function_parameters(mut vm, function.data)! }
-		scope := function.data.body.kind.scope or { return error('Missing function body') }
+		scope := function.data.body.kind.scope() or { return error('Missing function body') }
 		generator.lexical_declarations(scope.children, false)!
 		generator.initialize_functions(scope.children)
 		if function.data.kind == .generator { generator.emit(Instruction{op: .generator_start}) }
@@ -164,9 +221,11 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	}
 	if generator.rejected_lexicals.len > 0 {
 		$if test { lexical_register_recompilations_for_test++ }
+		generator.output_storage.finish()
 		return function.compile_with_lexical_registers(mut vm, exclusions.with_rejected(generator.rejected_lexicals))
 	}
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	function.executable = generator.executable
@@ -186,7 +245,7 @@ fn (mut function ECMAScriptFunction) call_with_new_target(mut vm VM, this_value 
 fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, arguments []Value, new_target Value, class_constructor ?&BaseClassFunction, async_execution ?&AsyncExecution) !Value {
 	if function.data.kind == .async_generator { return error('LibJS async generator execution is not translated yet') }
 	// compile() returns an existing body before considering a new compilation.
-	executable := function.executable or { function.compile(mut vm)! }
+	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
 	call_plan := function.call_plan(executable)
 	simple_parameters := call_plan.simple_parameters
 	mut stack := vm.interpreter_stack()
@@ -201,11 +260,11 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	environment.set_function_object(FunctionObject(&function))
 	environment.set_new_target(new_target)
 	environment.class_constructor = class_constructor
-	environment.home_object = function.object.home_object
+	environment.home_object = function.object.function_slots.home_object
 	frame.function = FunctionObject(&function)
 	frame.realm = function.realm_
 	frame.script_or_module = function.script_or_module
-	frame.private_environment = function.private_environment
+	frame.private_environment = if function.private_environment == unsafe { nil } { none } else { ?&PrivateEnvironment(function.private_environment) }
 	frame.lexical_environment = Environment(environment)
 	frame.variable_environment = Environment(environment)
 	frame.passed_argument_count = u32(arguments.len)
@@ -229,7 +288,52 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 		environment.bind_this_value(mut vm, bound_this)!
 		frame.this_value = bound_this
 	}
-	for index, parameter in function.data.parameters {
+	if !simple_parameters && !keep_call_binding_allocations {
+		// Bytecode evaluates initializers later, after all parameter
+		// bindings are present and uninitialized.
+		if environment.bindings.len == 0 && environment.bindings.cap < call_plan.parameter_names.len {
+			environment.bindings = []DeclarativeBinding{cap: call_plan.parameter_names.len}
+		}
+		for name in call_plan.parameter_names {
+			if !environment.has_binding_named(name) { environment.create_mutable_binding(mut vm, name, false)! }
+		}
+	} else {
+		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameters, arguments)!
+	}
+	if function.needs_arguments_binding() {
+		object := create_arguments_object(mut vm, &function, environment, arguments)!
+		name := arguments_binding_name
+		if function.data.is_strict_mode {
+			environment.create_immutable_binding(mut vm, name, false)!
+		} else { environment.create_mutable_binding(mut vm, name, false)! }
+		environment.initialize_binding(mut vm, name, Value.from_object(object), .normal)!
+	}
+	if simple_parameters {
+		if use_register_call_metadata() {
+			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
+		} else {
+			for binding in executable.global_bindings {
+				if executable.variable_in_register(binding.name) { continue }
+				initialize_function_var(mut vm, mut environment, binding.name)!
+			}
+		}
+	}
+	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
+	if frame.yield_is_await { return js_special_empty_value() }
+	if constructor := class_constructor {
+		if constructor.derived {
+			if returned.is_object() { return returned }
+			if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
+			return environment.get_this_binding(mut vm)
+		}
+	}
+	return returned
+}
+
+fn initialize_call_parameters(mut vm VM, mut frame ExecutionContext, mut environment FunctionEnvironment,
+	executable &Executable, call_plan &FunctionCallPlan, parameters []FunctionParameter, arguments []Value) ! {
+	simple_parameters := call_plan.simple_parameters
+	for index, parameter in parameters {
 		if use_register_call_metadata() {
 			// call_plan() matched parameter_slots.len to this parameter list.
 			slot := unsafe { (&i64(call_plan.parameter_slots.data))[index] }
@@ -247,9 +351,9 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 				}
 				continue
 			}
-		} else if function.parameter_in_register(index) {
+		} else if executable.parameter_in_register(index) {
 			value := if index < arguments.len { arguments[index] } else { js_undefined() }
-			for binding in function.register_bindings {
+			for binding in executable.function_register_bindings {
 				if binding.parameter_index == index { frame.values[executable.local_index_base + binding.slot] = value }
 			}
 			continue
@@ -270,34 +374,6 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 			}
 		}
 	}
-	if function.needs_arguments_binding() {
-		object := create_arguments_object(mut vm, &function, environment, arguments)!
-		name := utf16_string('arguments')
-		if function.data.is_strict_mode {
-			environment.create_immutable_binding(mut vm, name, false)!
-		} else { environment.create_mutable_binding(mut vm, name, false)! }
-		environment.initialize_binding(mut vm, name, Value.from_object(object), .normal)!
-	}
-	if simple_parameters {
-		if use_register_call_metadata() {
-			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
-		} else {
-			for binding in executable.global_bindings {
-				if function.variable_in_register(binding.name) { continue }
-				initialize_function_var(mut vm, mut environment, binding.name)!
-			}
-		}
-	}
-	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
-	if frame.yield_is_await { return js_special_empty_value() }
-	if constructor := class_constructor {
-		if constructor.derived {
-			if returned.is_object() { return returned }
-			if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
-			return environment.get_this_binding(mut vm)
-		}
-	}
-	return returned
 }
 
 fn (mut function ECMAScriptFunction) internal_construct(mut vm VM, arguments []Value, new_target &Object) !&Object {

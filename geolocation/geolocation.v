@@ -4,6 +4,7 @@
 // Translation of Geolocation/Geolocation.{h,cpp,idl}. Document lifecycle,
 // permissions, visibility, the clock and device acquisition enter through the
 // explicit GeolocationHost state/callback boundary below.
+@[has_globals]
 module geolocation
 
 const visibility_state_timeout_ms = EpochTimeStamp(5_000)

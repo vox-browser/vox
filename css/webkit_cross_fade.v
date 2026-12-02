@@ -5,10 +5,10 @@ import math
 // Legacy cross-fade keeps both image branches in its typed graph. Image-set
 // nesting restrictions apply through every wrapper, including light-dark().
 fn (mut parser Parser) parse_webkit_cross_fade_image(component ComponentValue, allow_image_set bool) ?StyleValue {
-	arguments := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
-	if arguments.len != 3 { return none }
+	argument_values := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
+	if argument_values.len != 3 { return none }
 	mut values := []StyleValue{}
-	for argument in arguments[..2] {
+	for argument in argument_values[..2] {
 		mut tokens := ComponentValueStream.new(argument)
 		if none_value := parser.parse_all_as_single_keyword_value(mut tokens,.none_) {
 			values << none_value
@@ -19,7 +19,7 @@ fn (mut parser Parser) parse_webkit_cross_fade_image(component ComponentValue, a
 		tokens.consume_whitespace()
 		if tokens.has_more_tokens() { return none }
 	}
-	mut tokens := ComponentValueStream.new(arguments[2])
+	mut tokens := ComponentValueStream.new(argument_values[2])
 	mut number_tokens := tokens.clone()
 	if number := parser.parse_number_value(mut number_tokens) {
 		values << number

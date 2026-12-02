@@ -6,6 +6,7 @@ module libjs
 // order with all names initially in the TDZ. A separate body environment keeps
 // body var/functions invisible to closures created by parameter expressions.
 fn (data &JsFunctionData) simple_parameters() bool {
+	if data.released { return data.released_simple_parameters }
 	for parameter in data.parameters {
 		if parameter.binding !is IdentifierBinding || parameter.default_value != none || parameter.is_rest { return false }
 	}
@@ -13,7 +14,7 @@ fn (data &JsFunctionData) simple_parameters() bool {
 }
 
 fn parameter_bound_names(parameter FunctionParameter) []Utf16String {
-	if parameter.binding is IdentifierBinding { return [parameter.binding.identifier.name] }
+	if parameter.binding is IdentifierBinding { return [*parameter.binding.identifier.name] }
 	mut names := []Utf16String{}
 	collect_pattern_names((parameter.binding as BindingPatternBinding).pattern, mut names)
 	return names
@@ -33,7 +34,7 @@ fn (mut generator BytecodeGenerator) initialize_function_parameters(mut vm VM, d
 				name := parameter.binding.identifier.name
 				initial = generator.temporary()
 				generator.emit(Instruction{op: .new_function_with_name, dst: initial, identifier: initializer.kind.function_id.id, lhs: generator.constant(Value.from_string(vm.create_string(name)))})
-			} else { initial = generator.expression(mut vm, &initializer)! }
+			} else { initial = generator.expression(mut vm, initializer)! }
 			generator.emit(Instruction{op: .mov, dst: value, lhs: initial})
 			generator.patch(skip)
 		}
@@ -49,6 +50,9 @@ fn (mut generator BytecodeGenerator) initialize_function_parameters(mut vm VM, d
 fn enter_function_body(mut vm VM, mut frame ExecutionContext, executable &Executable) ! {
 	mut parameters := frame.lexical_environment or { return error('Missing parameter environment') }
 	mut body := DeclarativeEnvironment.create(parameters)
+	if !keep_call_binding_allocations && executable.global_bindings.len > 0 {
+		body.bindings = []DeclarativeBinding{cap: executable.global_bindings.len}
+	}
 	for binding in executable.global_bindings {
 		mut value := js_undefined()
 		has, _ := parameters.has_binding(mut vm, binding.name)!

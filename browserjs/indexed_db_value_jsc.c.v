@@ -84,14 +84,14 @@ fn indexed_db_value_from_projection(value dom.JSValue, mut seen map[voidptr]bool
 				}
 				items[index] = indexed_db_value_from_projection(*property.value, mut seen)!
 			}
-			return indexeddb.array_value(items)
+			return indexeddb.Value{kind: .array, items: items}
 		}
 		.object {
 			mut fields := map[string]indexeddb.Value{}
 			for property in object.properties {
 				fields[property.key] = indexed_db_value_from_projection(*property.value, mut seen)!
 			}
-			return indexeddb.object_value(fields)
+			return indexeddb.Value{kind: .object, fields: fields}
 		}
 		else { return error('DataCloneError: IndexedDB cannot yet store this object type') }
 	}

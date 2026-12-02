@@ -10,7 +10,6 @@ struct FunctionExecutableCacheEntry {
 	name              Utf16String
 	registers_enabled bool
 	executable        &Executable
-	register_bindings []FunctionRegisterBinding
 }
 
 pub struct FunctionCompilationActivity {
@@ -34,7 +33,7 @@ fn register_compilation_enabled() bool {
 fn (function &ECMAScriptFunction) can_share_function_compilation() bool {
 	// Field initializers embed their instance-specific property key in the
 	// anonymous function's name operand, including unique Symbols.
-	return function.field_initializer_name == none && function.data.body.kind.tag != .class_field_initializer
+	return !function.has_field_initializer_name && !function.data.is_field_initializer()
 }
 
 fn (function &ECMAScriptFunction) cached_function_compilation() ?FunctionExecutableCacheEntry {
@@ -65,7 +64,6 @@ fn (function &ECMAScriptFunction) remember_function_compilation(executable &Exec
 		name:              function.name_for_call_stack()
 		registers_enabled: register_compilation_enabled()
 		executable:        executable
-		register_bindings: function.register_bindings
 	}
 	realm.function_executable_cache[voidptr(function.data)] = entries
 	realm.function_compilation_activity.entries++

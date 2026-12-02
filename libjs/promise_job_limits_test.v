@@ -11,7 +11,7 @@ fn test_host_scheduled_promise_jobs_share_and_restore_native_execution_budgets()
 	}
 	vm.run_promise_job_with_limits(job, ExecutionLimits{max_instructions: 20}) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert vm.run_promise_job_with_limits(job, ExecutionLimits{max_instructions: 200})!.number == 42
+		assert vm.run_promise_job_with_limits(job, ExecutionLimits{max_instructions: 200})!.as_double() == 42
 		assert vm.external_budget_depth == 0 && !vm.instruction_budget_active
 		return
 	}

@@ -12,11 +12,9 @@ struct IntlDateTimeFormatFunction {
 }
 
 fn create_intl_date_format_function(mut vm VM, formatter &IntlDateTimeFormat) &Object {
-	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
-	object.class_name = 'Function'
-	object.native_callable = true
+	mut object := Object.create_callable(vm.realm(), vm.realm().function_prototype, true)
 	function := &IntlDateTimeFormatFunction{object: object, formatter: formatter, realm_: vm.realm()}
-	object.callable = FunctionObject(function)
+	object.set_callable(FunctionObject(function))
 	object.set_function_length(1)
 	object.set_function_name(mut vm, PropertyName.from_str(''), none)
 	return object

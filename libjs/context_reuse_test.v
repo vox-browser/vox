@@ -30,9 +30,9 @@ fn test_reused_contexts_reset_layout_values_flags_and_assign_fresh_ids() {
 	for index in 0 .. 5 {
 		assert second.values[index].is_special_empty_value()
 	}
-	assert second.values[5].number == 21 && second.values[6].number == 22
+	assert second.values[5].as_double() == 21 && second.values[6].as_double() == 22
 	assert second.argument(0).is_undefined() && second.argument(1).is_undefined()
-	assert snapshot.argument(0).number == 42 && snapshot.values[5].number == 99
+	assert snapshot.argument(0).as_double() == 42 && snapshot.values[5].as_double() == 99
 	stack.deallocate(mark)
 }
 
@@ -41,14 +41,14 @@ fn test_public_allocations_and_argument_views_keep_independent_lifetimes() {
 	mut public_frame := stack.allocate(0, [], 1) or { panic('public') }
 	public_frame.set_argument(0, Value.from_i32(41))
 	stack.deallocate(0)
-	assert public_frame.argument(0).number == 41 && stack.recycled.len == 0
+	assert public_frame.argument(0).as_double() == 41 && stack.recycled.len == 0
 	mut borrowed := stack.allocate_reusable(0, [], 1) or { panic('borrowed') }
 	borrowed.set_argument(0, Value.from_i32(42))
 	values := borrowed.arguments()
 	stack.deallocate(0)
 	replacement := stack.allocate_reusable(0, [], 1) or { panic('replacement') }
-	assert voidptr(replacement) != voidptr(borrowed) && values[0].number == 42
-	assert public_frame.argument(0).number == 41
+	assert voidptr(replacement) != voidptr(borrowed) && values[0].as_double() == 42
+	assert public_frame.argument(0).as_double() == 41
 	stack.deallocate(0)
 }
 
@@ -63,13 +63,13 @@ fn test_reused_contexts_use_larger_backing_with_exact_logical_boundaries() {
 	assert voidptr(short) == frame && short.values.data == backing
 	assert short.values.len == 8 && short.values.cap == 10
 	assert stack.top() == frame_size_in_bytes(8) && stack.recycled_bytes == 0
-	assert short.values[5].number == 2 && short.argument(0).is_undefined()
+	assert short.values[5].as_double() == 2 && short.argument(0).is_undefined()
 	short.set_argument(1, Value.from_i32(99))
 	stack.deallocate(0)
 	assert stack.recycled_bytes == frame_size_in_bytes(10)
 	again := stack.allocate_reusable(6, [Value.from_i32(3)], 3) or { panic('again') }
 	assert voidptr(again) == frame && again.values.data == backing && again.values.len == 10
-	assert again.values[6].number == 3
+	assert again.values[6].as_double() == 3
 	assert again.argument(0).is_undefined() && again.argument(2).is_undefined()
 	stack.deallocate(0)
 }
@@ -84,11 +84,11 @@ fn test_native_callbacks_can_retain_public_contexts_and_value_views() {
 		capture.views << frame.arguments()
 		return vm.argument(0)
 	}, 1, PropertyName.from_str('capture'), none)
-	assert call(mut vm, Value.from_object(function.object), js_undefined(), [Value.from_i32(42)])!.number == 42
-	assert call(mut vm, Value.from_object(function.object), js_undefined(), [Value.from_i32(99)])!.number == 99
+	assert call(mut vm, Value.from_object(function.object), js_undefined(), [Value.from_i32(42)])!.as_double() == 42
+	assert call(mut vm, Value.from_object(function.object), js_undefined(), [Value.from_i32(99)])!.as_double() == 99
 	assert capture.frames.len == 2 && voidptr(capture.frames[0]) != voidptr(capture.frames[1])
 	assert capture.frames[0].frame_id != capture.frames[1].frame_id
-	assert capture.frames[0].argument(0).number == 42 && capture.views[0][0].number == 42
+	assert capture.frames[0].argument(0).as_double() == 42 && capture.views[0][0].as_double() == 42
 	assert !capture.frames[0].stack_allocated && !capture.frames[1].stack_allocated
 }
 
@@ -112,10 +112,10 @@ fn test_public_stack_walk_preserves_parent_locals_after_return() {
 	mut global := vm.get_global_object()
 	global.define_direct_property(PropertyName.from_str('probe'), Value.from_object(function.object), 7)
 	mut script := Script.parse('function f(x){probe();return x}f(42)', vm.realm(), 'reuse-stack.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	mut again := Script.parse('f(99)', vm.realm(), 'reuse-again.js', unsafe { nil })!
-	assert vm.run(mut again)!.number == 99
-	assert capture.views.len > 0 && capture.views[0][0].number == 42
+	assert vm.run(mut again)!.as_double() == 99
+	assert capture.views.len > 0 && capture.views[0][0].as_double() == 42
 	for frame in capture.frames {
 		assert frame.exposed
 	}
@@ -132,8 +132,10 @@ fn test_context_pool_bounds_and_stack_exhaustion_remain_enforced() {
 	oversized_values := u32(reusable_context_bytes_limit / uint(sizeof(Value)) + 1)
 	assert frame_size_in_bytes(oversized_values) > reusable_context_bytes_limit
 	assert stack.allocate_reusable(oversized_values, [], 0) != none
+	empty_before := stack.empty_frames.len
 	stack.deallocate(0)
 	assert stack.recycled_bytes == before
+	assert stack.empty_frames.len == empty_before + if drop_evicted_frame_records { 0 } else { 1 }
 	assert stack.allocate_reusable(1 << 20, [], 0) == none
 	assert stack.depth() == 0 && stack.top() == 0
 }
@@ -152,6 +154,39 @@ fn test_context_pool_admits_new_layouts_after_saturation() {
 	assert stack.recycled.len <= reusable_context_count_limit && stack.recycled_bytes <= reusable_context_bytes_limit
 }
 
+fn test_evicted_frame_record_accepts_a_new_layout_without_reusing_exposed_values() {
+	mut stack := InterpreterStack.new()
+	for _ in 0 .. reusable_context_count_limit {
+		assert stack.allocate_reusable(6, [], 1) != none
+	}
+	mut oldest := stack.allocate_reusable(5, [Value.from_i32(7)], 8192) or { panic('oldest') }
+	oldest.set_argument(0, Value.from_i32(41))
+	oldest.program_counter = 81
+	old_id := oldest.frame_id
+	old_data := oldest.values.data
+
+	mut exposed := stack.allocate_reusable(5, [], 1) or { panic('exposed') }
+	exposed.set_argument(0, Value.from_i32(42))
+	view := exposed.arguments()
+	stack.deallocate(0)
+	assert stack.recycled.len == reusable_context_count_limit
+	assert stack.empty_frames.len == if drop_evicted_frame_records { 0 } else { 1 }
+	assert view[0].as_i32() == 42 && !exposed.stack_allocated
+
+	replacement := stack.allocate_reusable(7, [Value.from_i32(21), Value.from_i32(22)], 2) or {
+		panic('replacement')
+	}
+	assert (voidptr(replacement) == voidptr(oldest)) == !drop_evicted_frame_records
+	assert replacement.values.data != old_data && replacement.frame_id > old_id
+	assert replacement.program_counter == 0 && replacement.yield_continuation == no_yield_continuation
+	assert replacement.values.len == 11 && replacement.values.cap == 11
+	assert replacement.values[4].is_special_empty_value()
+	assert replacement.values[7].as_i32() == 21 && replacement.values[8].as_i32() == 22
+	assert replacement.argument(0).is_undefined() && replacement.argument(1).is_undefined()
+	assert view[0].as_i32() == 42 && stack.top() == frame_size_in_bytes(11)
+	stack.deallocate(0)
+}
+
 fn test_saved_stacks_and_trace_records_keep_contexts_stable() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -165,7 +200,7 @@ fn test_saved_stacks_and_trace_records_keep_contexts_stable() {
 	vm.restore_execution_context_stack()
 	vm.pop_current_context()
 	stack.deallocate(0)
-	assert saved.argument(0).number == 42 && saved.program_counter == 17
+	assert saved.argument(0).as_double() == 42 && saved.program_counter == 17
 	mut traced := stack.allocate_reusable(0, [], 1) or { panic('traced') }
 	traced.set_argument(0, Value.from_i32(99))
 	vm.push_execution_context_checked(mut traced)!
@@ -174,7 +209,7 @@ fn test_saved_stacks_and_trace_records_keep_contexts_stable() {
 	stack.deallocate(0)
 	replacement := stack.allocate_reusable(0, [], 1) or { panic('replacement') }
 	assert voidptr(replacement) != voidptr(traced)
-	assert trace[0].execution_context.argument(0).number == 99
+	assert trace[0].execution_context.argument(0).as_double() == 99
 	stack.deallocate(0)
 }
 
@@ -187,14 +222,14 @@ fn test_public_pop_and_local_views_are_escape_barriers() {
 	vm.push_execution_context_checked(mut frame)!
 	retained := vm.pop_execution_context()
 	stack.deallocate(0)
-	assert retained.values[5].number == 42
+	assert retained.values[5].as_double() == 42
 	mut locals_frame := stack.allocate_reusable(6, [], 0) or { panic('locals') }
 	locals_frame.executable = &Executable{ registers_and_locals_count: 6, local_index_base: 5, local_variable_names: [utf16_string('x')] }
 	locals_frame.values[5] = Value.from_i32(99)
 	locals := locals_frame.local_variables()
 	stack.deallocate(0)
 	replacement := stack.allocate_reusable(6, [], 0) or { panic('replacement') }
-	assert voidptr(replacement) != voidptr(locals_frame) && locals[0].number == 99
-	assert retained.values[5].number == 42
+	assert voidptr(replacement) != voidptr(locals_frame) && locals[0].as_double() == 99
+	assert retained.values[5].as_double() == 42
 	stack.deallocate(0)
 }

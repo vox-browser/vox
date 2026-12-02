@@ -8,6 +8,17 @@ from build_platform import production_state_dir
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def bundled_intl_resources(executable):
+    directory = Path(executable).parent.parent / 'Resources/intl'
+    if not directory.is_dir():
+        return []
+    paths = [directory / name for name in ('locales.dat', 'collation-root.dat')]
+    for path in paths:
+        if not path.is_file():
+            raise ValueError(f'Missing packaged Intl runtime asset: {path}')
+    return paths
+
+
 @contextmanager
 def publication_lease(root, shared=False):
     path = production_state_dir(root) / 'bundle.lock'

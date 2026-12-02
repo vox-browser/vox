@@ -71,6 +71,38 @@ fn test_lazy_layout_indexes_materialize_separately_and_keep_cached_false() {
 	assert second.cached_definite_height_dependency(9) or { false }
 }
 
+fn test_native_height_dependencies_grow_in_their_pass_and_retire_with_it() {
+	$if !prealloc { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	enable_native_paint_tree_storage(document)
+	mut allocations := document.enter_native_storage()
+	mut state := LayoutState.new()
+	state.enable_native_layout_pass_storage(document)
+	arena := state.used_values_store.layout_pass_arena
+	assert arena != unsafe { nil }
+	for batch in 0 .. 4 {
+		mut workspace := begin_document_geometry_scratch(document)
+		for index in batch * 128 .. (batch + 1) * 128 {
+			state.cache_definite_height_dependency(u32(index), index % 2 == 0)
+		}
+		workspace.finish()
+		for index in 0 .. (batch + 1) * 128 {
+			key := u32(index)
+			answer := state.cached_definite_height_dependency(key) or { panic('missing answer') }
+			assert answer == (index % 2 == 0)
+			address := unsafe { &state.height_dependency_storage_.values[key] }
+			assert arena.contains(address) == !retain_document_height_dependencies
+		}
+	}
+	state.release_native_layout_pass_storage()
+	assert arena.usage().capacity == 0
+	assert state.cached_definite_height_dependency(0) == none
+	allocations.finish()
+	document.finalize()
+	document.release_native_storage()
+}
+
 fn test_lazy_layout_subgrid_population_keeps_independent_axis_records_after_gc() {
 	node := lazy_layout_index_test_node(5)
 	mut source := LayoutState.new()

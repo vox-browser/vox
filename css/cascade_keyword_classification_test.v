@@ -132,6 +132,28 @@ fn test_cascade_classification_uses_retained_types_instead_of_spoofed_keyword_te
 		LengthResolutionContext.default(), CSSPixels.new(100)).to_double() == 25
 }
 
+fn test_cascade_retains_compound_font_and_container_dependent_inputs() {
+	computer, child, _ := keyword_cascade_fixture()
+	mut cascaded := CascadedProperties.new()
+	for property_id, text in {
+		PropertyID.font_size: '150%'
+		.line_height: '140%'
+		.width: 'calc(25px + 1em)'
+		.padding_left: 'calc(2px + 1cqw)'
+		.margin_left: 'calc(2px + 1px)'
+		.margin_right: 'calc(3px + 1cqw)'
+	} {
+		value := parse_css_value(ParsingParams{}, text, property_id)?
+		cascaded.set_property(property_id, value, .no, .author, none, unsafe { nil }, none)
+	}
+	computed := computer.compute_properties(child, mut cascaded)
+	dependencies := computed.inheritance_dependent_specified_values()
+	for property_id in [PropertyID.font_size, .line_height, .width, .padding_left, .margin_right] {
+		assert property_id in dependencies, '${property_id}'
+	}
+	assert PropertyID.margin_left !in dependencies
+}
+
 fn test_cascade_classification_refreshes_after_inherited_value_replacement() {
 	computer, child, parent := keyword_cascade_fixture()
 	mut mutable_parent := unsafe { &ComputedProperties(parent) }

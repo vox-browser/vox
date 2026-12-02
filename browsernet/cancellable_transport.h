@@ -93,8 +93,9 @@ static int vox_resource_curl_fetch(const char *url, const char *proxy,
         void *owner, void *scope,
         size_t (*receive_header)(void *, size_t, size_t, void *),
         size_t (*receive_body)(void *, size_t, size_t, void *), char *error_buffer,
-        bool enable_http2, int *protocol) {
+        bool enable_http2, int *protocol, bool *tls_connect_timed_out) {
     *protocol = 0;
+    *tls_connect_timed_out = false;
     if (vox_resource_scope_cancelled(scope)) return CURLE_ABORTED_BY_CALLBACK;
     CURLcode result = vox_curl_global_init(CURL_GLOBAL_ALL);
     if (result != CURLE_OK) return result;
@@ -178,6 +179,12 @@ done:
         long version = 0;
         api->easy_getinfo(easy, CURLINFO_HTTP_VERSION, &version);
         *protocol = (int)(version ? version : transfer.request_protocol);
+        if (result == CURLE_OPERATION_TIMEDOUT && *protocol == 0) {
+            // A connected socket with no completed TLS handshake never sent
+            // the GET. DNS and TCP timeouts have no connect timestamp.
+            *tls_connect_timed_out = vox_curl_time(easy, CURLINFO_CONNECT_TIME_T) > 0
+                && vox_curl_time(easy, CURLINFO_APPCONNECT_TIME_T) == 0;
+        }
     }
     if (attached) api->multi_remove_handle(multi, easy);
     api->easy_cleanup(easy);

@@ -125,7 +125,7 @@ static id<MTLBuffer> vox_gg_metal_acquire_readback_buffer(NSUInteger length) {
     return buffer;
 }
 
-static void vox_gg_metal_readback_diagnostic(bool joined) {
+static void vox_gg_metal_readback_diagnostic(bool joined, bool direct) {
     static unsigned reported;
     if (!getenv("VOX_GG_READBACK_DIAGNOSTICS") || reported >= 128) return;
     typedef double (*Clock)(void);
@@ -138,25 +138,45 @@ static void vox_gg_metal_readback_diagnostic(bool joined) {
     double time = clock ? clock() : -1;
     if (clock && time < 0) return;
     ++reported;
-    fprintf(stderr, "VOX_GG_READBACK joined=%d t_us=%.3f\n", (int)joined, time);
+    fprintf(stderr, "VOX_GG_READBACK joined=%d t_us=%.3f direct=%d\n", (int)joined, time, (int)direct);
+}
+
+static bool vox_gg_metal_host_transfer(id<MTLTexture> texture, int x, int y,
+    int width, int height, void* pixels, int pitch, bool write) {
+    const bool joined = nil != _sg.mtl.cmd_buffer;
+    const bool flushed = _sg_v_mtl_flush();
+    const bool finished = vox_gg_metal_finish_frames();
+    const bool uploaded = vox_gg_metal_complete_upload();
+    const bool ok = flushed && finished && uploaded && !_sg.mtl.vox_frame_failed;
+    _sg.mtl.vox_frame_failed = false;
+    if (!ok) return false;
+    const MTLRegion region = MTLRegionMake2D((NSUInteger)x, (NSUInteger)y,
+        (NSUInteger)width, (NSUInteger)height);
+    if (write) {
+        [texture replaceRegion:region mipmapLevel:0 withBytes:pixels bytesPerRow:(NSUInteger)pitch];
+    } else {
+        [texture getBytes:pixels bytesPerRow:(NSUInteger)pitch fromRegion:region mipmapLevel:0];
+        vox_gg_metal_readback_diagnostic(joined, true);
+    }
+    return true;
 }
 
 _SOKOL_PRIVATE bool _sg_v_mtl_transfer(_sg_image_t* img, int x, int y,
     int width, int height, void* pixels, int pitch, bool write) {
-    // Keep the original transfers available for matched comparisons.
-    bool separate = getenv("VOX_GG_SEPARATE_TRANSFERS") != NULL;
-    if (write) {
-        if (separate || getenv("VOX_GG_SEPARATE_UPLOAD"))
-            return _sg_v_mtl_transfer_separate(img, x, y, width, height, pixels, pitch, true);
-        return vox_gg_metal_upload(img, x, y, width, height, pixels, pitch);
-    }
-    if (separate || getenv("VOX_GG_SEPARATE_READBACK")) {
-        return vox_gg_metal_complete_upload()
-            && _sg_v_mtl_transfer_separate(img, x, y, width, height, pixels, pitch, false);
-    }
     if (nil != _sg.mtl.cmd_encoder) return false;
+    // Keep the original transfers available for matched comparisons.
+    bool separate = getenv("VOX_GG_SEPARATE_TRANSFERS")
+        || getenv(write ? "VOX_GG_SEPARATE_UPLOAD" : "VOX_GG_SEPARATE_READBACK");
+    if (separate) {
+        return (write || vox_gg_metal_complete_upload())
+            && _sg_v_mtl_transfer_separate(img, x, y, width, height, pixels, pitch, write);
+    }
+    id<MTLTexture> texture = _sg_mtl_id(img->mtl.tex[img->cmn.active_slot]);
+    if (img->mtl.vox_host_transfer && pitch % 4 == 0) {
+        return vox_gg_metal_host_transfer(texture, x, y, width, height, pixels, pitch, write);
+    }
+    if (write) return vox_gg_metal_upload(img, x, y, width, height, pixels, pitch);
     @autoreleasepool {
-        id<MTLTexture> texture = _sg_mtl_id(img->mtl.tex[img->cmn.active_slot]);
         const NSUInteger row_bytes = (NSUInteger)(width * _sg_pixelformat_bytesize(img->cmn.pixel_format));
         const NSUInteger total = row_bytes * (NSUInteger)height;
 #ifdef VOX_TEST_GG_METAL_TRANSFER
@@ -193,7 +213,7 @@ _SOKOL_PRIVATE bool _sg_v_mtl_transfer(_sg_image_t* img, int x, int y,
         ok = vox_gg_metal_complete_upload() && ok;
         if (ok) {
             vox_gg_metal_copy_rows(pixels, (size_t)pitch, staging.contents, row_bytes, row_bytes, height);
-            vox_gg_metal_readback_diagnostic(joined);
+            vox_gg_metal_readback_diagnostic(joined, false);
         }
         _SG_OBJC_RELEASE(staging);
         return ok;

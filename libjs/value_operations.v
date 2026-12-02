@@ -16,15 +16,15 @@ fn is_number_whitespace(character u16) bool {
 // 7.1.4.1.1 StringToNumber, including the complete ECMAScript whitespace set.
 pub fn string_to_number(text Utf16String) f64 {
 	mut start := 0
-	mut end := text.data.len
-	for start < end && is_number_whitespace(text.data[start]) {
+	mut end := text.len()
+	for start < end && is_number_whitespace(text.as_slice()[start]) {
 		start++
 	}
-	for end > start && is_number_whitespace(text.data[end - 1]) {
+	for end > start && is_number_whitespace(text.as_slice()[end - 1]) {
 		end--
 	}
 	if start == end { return 0.0 }
-	source := encode_utf16(text.data[start..end], false)
+	source := encode_utf16(text.as_slice()[start..end], false)
 	if source in ['Infinity', '+Infinity'] { return math.inf(1) }
 	if source == '-Infinity' { return math.inf(-1) }
 	mut radix := u32(10)
@@ -94,7 +94,7 @@ fn atof64_rounding_overflow(text string) !f64 {
 
 // 7.1.4 ToNumber.
 pub fn (value Value) to_number(mut vm VM) !Value {
-	return match value.tag {
+	return match value.tag() {
 		.int32, .double {
 			value
 		}
@@ -135,11 +135,14 @@ pub fn (value Value) to_numeric(mut vm VM) !Value {
 // 7.1.17 ToString's primitive paths. Preserve UTF-16 identity during concatenation.
 pub fn (value Value) to_primitive_string(mut vm VM) !&PrimitiveString {
 	if value.is_string() { return value.as_string() }
+	if value.is_number() {
+		if text := vm.create_integral_number_string(value.as_double()) { return text }
+	}
 	if value.is_object() {
 		primitive := value.to_primitive_with_hint(mut vm, .string)!
 		return primitive.to_primitive_string(mut vm)
 	}
-	text := match value.tag {
+	text := match value.tag() {
 		.undefined {
 			'undefined'
 		}
@@ -150,7 +153,7 @@ pub fn (value Value) to_primitive_string(mut vm VM) !&PrimitiveString {
 			if value.as_bool() { 'true' } else { 'false' }
 		}
 		.int32, .double {
-			format_f64_value(value.number)
+			format_f64_value(value.as_double())
 		}
 		.bigint {
 			value.as_bigint().big_integer.str()
@@ -168,7 +171,7 @@ pub fn (value Value) to_primitive_string(mut vm VM) !&PrimitiveString {
 
 // 7.1.6/7.1.7 ToInt32/ToUint32. Conversion happens modulo 2^32, before casting.
 pub fn (value Value) to_u32(mut vm VM) !u32 {
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || math.is_inf(number, 0) || number == 0.0 { return 0 }
 	mut result := math.fmod(math.trunc(number), 4294967296.0)
 	if result < 0 { result += 4294967296.0 }
@@ -181,7 +184,7 @@ pub fn (value Value) to_i32(mut vm VM) !i32 {
 }
 
 pub fn add(mut vm VM, lhs Value, rhs Value) !Value {
-	if lhs.is_number() && rhs.is_number() { return Value.from_f64(lhs.number + rhs.number) }
+	if lhs.is_number() && rhs.is_number() { return Value.from_f64(lhs.as_double() + rhs.as_double()) }
 	left := lhs.to_primitive(mut vm)!
 	right := rhs.to_primitive(mut vm)!
 	if left.is_string() || right.is_string() {
@@ -216,12 +219,12 @@ pub fn exp(mut vm VM, lhs Value, rhs Value) !Value {
 // types only after converting the left and right operands, in that order.
 fn numeric_binary_operation(mut vm VM, lhs Value, rhs Value, op OpCode) !Value {
 	if lhs.is_number() && rhs.is_number() {
-		return Value.from_f64(number_binary_operation(lhs.number, rhs.number, op))
+		return Value.from_f64(number_binary_operation(lhs.as_double(), rhs.as_double(), op))
 	}
 	x := lhs.to_numeric(mut vm)!
 	y := rhs.to_numeric(mut vm)!
 	if x.is_number() && y.is_number() {
-		return Value.from_f64(number_binary_operation(x.number, y.number, op))
+		return Value.from_f64(number_binary_operation(x.as_double(), y.as_double(), op))
 	}
 	if x.is_bigint() && y.is_bigint() {
 		a := x.as_bigint().big_integer
@@ -314,7 +317,7 @@ fn number_exponentiate(base f64, exponent f64) f64 {
 
 pub fn unary_minus(mut vm VM, value Value) !Value {
 	numeric := value.to_numeric(mut vm)!
-	if numeric.is_number() { return Value.from_f64(-numeric.number) }
+	if numeric.is_number() { return Value.from_f64(-numeric.as_double()) }
 	return Value.from_bigint(BigInt.create(numeric.as_bigint().big_integer.neg()))
 }
 
@@ -350,8 +353,8 @@ pub fn bitwise_xor(mut vm VM, lhs Value, rhs Value) !Value {
 
 fn bitwise_binary_operation(mut vm VM, lhs Value, rhs Value, op OpCode) !Value {
 	if lhs.is_number() && rhs.is_number() {
-		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.number),
-			number_to_i32(rhs.number), op))
+		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.as_double()),
+			number_to_i32(rhs.as_double()), op))
 	}
 	x := lhs.to_numeric(mut vm)!
 	y := rhs.to_numeric(mut vm)!
@@ -386,8 +389,8 @@ fn bitwise_binary_operation(mut vm VM, lhs Value, rhs Value, op OpCode) !Value {
 
 pub fn left_shift(mut vm VM, lhs Value, rhs Value) !Value {
 	if lhs.is_number() && rhs.is_number() {
-		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.number),
-			number_to_i32(rhs.number), .left_shift))
+		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.as_double()),
+			number_to_i32(rhs.as_double()), .left_shift))
 	}
 	x := lhs.to_numeric(mut vm)!
 	y := rhs.to_numeric(mut vm)!
@@ -417,8 +420,8 @@ pub fn left_shift(mut vm VM, lhs Value, rhs Value) !Value {
 
 pub fn right_shift(mut vm VM, lhs Value, rhs Value) !Value {
 	if lhs.is_number() && rhs.is_number() {
-		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.number),
-			number_to_i32(rhs.number), .right_shift))
+		return Value.from_i32(number_bitwise_operation(number_to_i32(lhs.as_double()),
+			number_to_i32(rhs.as_double()), .right_shift))
 	}
 	x := lhs.to_numeric(mut vm)!
 	y := rhs.to_numeric(mut vm)!
@@ -433,8 +436,8 @@ pub fn right_shift(mut vm VM, lhs Value, rhs Value) !Value {
 
 pub fn unsigned_right_shift(mut vm VM, lhs Value, rhs Value) !Value {
 	if lhs.is_number() && rhs.is_number() {
-		return Value.from_f64(f64(u32(number_bitwise_operation(number_to_i32(lhs.number),
-			number_to_i32(rhs.number), .unsigned_right_shift))))
+		return Value.from_f64(f64(u32(number_bitwise_operation(number_to_i32(lhs.as_double()),
+			number_to_i32(rhs.as_double()), .unsigned_right_shift))))
 	}
 	x := lhs.to_numeric(mut vm)!
 	y := rhs.to_numeric(mut vm)!
@@ -448,14 +451,14 @@ pub fn unsigned_right_shift(mut vm VM, lhs Value, rhs Value) !Value {
 
 // 7.2.15 IsStrictlyEqual: string content, number equality, and cell identity.
 pub fn is_strictly_equal(lhs Value, rhs Value) bool {
-	if lhs.is_number() && rhs.is_number() { return lhs.number == rhs.number }
-	if lhs.tag != rhs.tag { return false }
-	return match lhs.tag {
+	if lhs.is_number() && rhs.is_number() { return lhs.as_double() == rhs.as_double() }
+	if lhs.tag() != rhs.tag() { return false }
+	return match lhs.tag() {
 		.undefined, .null { true }
-		.boolean { lhs.number == rhs.number }
+		.boolean { lhs.as_bool() == rhs.as_bool() }
 		.string { lhs.as_string().utf16 == rhs.as_string().utf16 }
 		.bigint { lhs.as_bigint().big_integer == rhs.as_bigint().big_integer }
-		.symbol, .object { lhs.cell == rhs.cell }
+		.symbol, .object { lhs.cell() == rhs.cell() }
 		else { false }
 	}
 }
@@ -477,7 +480,7 @@ pub enum ComparisonResult {
 
 // IsLessThan's primitive paths. UTF-16 ordering differs from scalar ordering.
 pub fn compare_primitive_values(mut vm VM, lhs Value, rhs Value) !ComparisonResult {
-	if lhs.is_number() && rhs.is_number() { return compare_numbers(lhs.number, rhs.number) }
+	if lhs.is_number() && rhs.is_number() { return compare_numbers(lhs.as_double(), rhs.as_double()) }
 	left := lhs.to_primitive_with_hint(mut vm, .number)!
 	right := rhs.to_primitive_with_hint(mut vm, .number)!
 	if left.is_string() && right.is_string() {
@@ -503,13 +506,13 @@ pub fn compare_primitive_values(mut vm VM, lhs Value, rhs Value) !ComparisonResu
 		if a == b { return .equal }
 		return if a < b { .less } else { .greater }
 	}
-	if x.is_bigint() { return compare_big_integer_to_double(x.as_bigint().big_integer, y.number) }
+	if x.is_bigint() { return compare_big_integer_to_double(x.as_bigint().big_integer, y.as_double()) }
 	if y.is_bigint() {
-		return reverse_comparison(compare_big_integer_to_double(y.as_bigint().big_integer, x.number))
+		return reverse_comparison(compare_big_integer_to_double(y.as_bigint().big_integer, x.as_double()))
 	}
-	if math.is_nan(x.number) || math.is_nan(y.number) { return .unordered }
-	if x.number == y.number { return .equal }
-	return if x.number < y.number { ComparisonResult.less } else { ComparisonResult.greater }
+	if math.is_nan(x.as_double()) || math.is_nan(y.as_double()) { return .unordered }
+	if x.as_double() == y.as_double() { return .equal }
+	return if x.as_double() < y.as_double() { ComparisonResult.less } else { ComparisonResult.greater }
 }
 
 // Number::lessThan and Number::equal; NaN compares unordered.
@@ -523,7 +526,7 @@ fn compare_numbers(x f64, y f64) ComparisonResult {
 
 // Runtime/Value.cpp::IsLooselyEqual, including object and BigInt coercion.
 pub fn is_loosely_equal(mut vm VM, lhs Value, rhs Value) !bool {
-	if lhs.tag == rhs.tag || (lhs.is_number() && rhs.is_number()) {
+	if lhs.tag() == rhs.tag() || (lhs.is_number() && rhs.is_number()) {
 		return is_strictly_equal(lhs, rhs)
 	}
 	if lhs.is_nullish() || rhs.is_nullish() { return lhs.is_nullish() && rhs.is_nullish() }
@@ -542,7 +545,7 @@ pub fn is_loosely_equal(mut vm VM, lhs Value, rhs Value) !bool {
 		} else {
 			rhs.as_bigint().big_integer
 		}
-		number := if lhs.is_number() { lhs.number } else { rhs.number }
+		number := if lhs.is_number() { lhs.as_double() } else { rhs.as_double() }
 		return compare_big_integer_to_double(integer, number) == .equal
 	}
 	if lhs.is_object() { return is_loosely_equal(mut vm, lhs.to_primitive(mut vm)!, rhs) }

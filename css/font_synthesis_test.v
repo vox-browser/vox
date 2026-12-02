@@ -93,7 +93,7 @@ fn test_font_synthesis_survives_device_coordinate_projection() {
 	mut style := font_synthesis_test_style()
 	style.set_property_without_modifying_flags(.font_synthesis_style, &dom.StyleValue{ css_text: 'none' })
 	source := style.computed_font_list(computer).fonts[0].font
-	projected := device_layout_font(source, 2, 40)
+	projected := device_layout_font(&source, 2, 40)
 	assert projected.font_synthesis_disabled == 2
 	assert device_layout_font_matches_projection(&source, &projected, 2, 40)
 	changed := PlatformFont{ ...projected, font_synthesis_disabled: 0 }

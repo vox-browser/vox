@@ -1,10 +1,10 @@
 module css
 
 fn (mut parser Parser) parse_light_dark_image_function(component ComponentValue, allow_image_set bool) ?StyleValue {
- arguments := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
- if arguments.len != 2 { return none }
+ argument_values := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
+ if argument_values.len != 2 { return none }
  mut branches := []StyleValue{}
- for argument in arguments {
+ for argument in argument_values {
   mut tokens := ComponentValueStream.new(argument)
   mut branch := ?StyleValue(none)
   if value := parser.parse_all_as_single_keyword_value(mut tokens,.none_) { branch = value }

@@ -25,15 +25,15 @@ fn (mut parser Parser) parse_font_palette_value(mut tokens ComponentValueStream)
   return none
  }
  if !component.is_function_named('palette-mix') { return none }
- arguments := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
- if arguments.len != 3 { return none }
- mut method_tokens := ComponentValueStream.new(arguments[0])
+ argument_values := parse_a_comma_separated_list_of_component_values_for_value_logic(component.function().value)
+ if argument_values.len != 3 { return none }
+ mut method_tokens := ComponentValueStream.new(argument_values[0])
  method := parser.parse_color_interpolation_method_value(mut method_tokens) or { return none }
  method_tokens.consume_whitespace()
  if method_tokens.has_more_tokens() { return none }
  mut palettes := []StyleValue{}
  mut weights := []?f64{}
- for argument in arguments[1..] {
+ for argument in argument_values[1..] {
   mut inner := ComponentValueStream.new(argument)
   palette := parser.parse_font_palette_value(mut inner) or { return none }
   inner.consume_whitespace()

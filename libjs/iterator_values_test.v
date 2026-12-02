@@ -34,7 +34,7 @@ fn test_iterator_values_closes_only_for_a_callback_completion() {
 			0, PropertyName.from_str('iterator'), none)
 		iterable.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_iterator()), Value.from_object(method.object), 7)
 		result := get_iterator_values(mut vm, iterable, fn [mut state, mode] (mut vm VM, value Value) ?Completion {
-			state.events << 'value ${int(value.number)}'
+			state.events << 'value ${int(value.as_double())}'
 			if mode == 'callback normal' { return normal_completion(Value.from_i32(42)) }
 			if mode == 'callback throw' { return Completion{type_: .throw_, value: Value.from_i32(9)} }
 			return none
@@ -43,11 +43,11 @@ fn test_iterator_values_closes_only_for_a_callback_completion() {
 			assert !result.is_abrupt() && result.value.is_undefined()
 			assert state.events == ['next 0', 'value 0', 'next 1', 'value 1', 'next 2']
 		} else if mode == 'next throw' {
-			assert result.is_error() && result.value.number == 17
+			assert result.is_error() && result.value.as_double() == 17
 			assert state.events == ['next 0', 'value 0', 'next 1']
 		} else {
 			assert result.type_ == if mode == 'callback throw' { CompletionType.throw_ } else { CompletionType.normal }
-			assert result.value.number == if mode == 'callback throw' { 9 } else { 42 }
+			assert result.value.as_double() == if mode == 'callback throw' { 9 } else { 42 }
 			assert state.events == ['next 0', 'value 0', 'return']
 		}
 	}
@@ -69,17 +69,17 @@ fn test_iterator_setter_ignores_inherited_properties_and_preserves_own_setters()
 		attribute_configurable, vm.realm().function_prototype)
 	mut receiver := Object.create(vm.realm(), home)
 	setter_that_ignores_prototype_properties(mut vm, Value.from_object(receiver), home, key, Value.from_i32(9))!
-	assert receiver.get(mut vm, key)!.number == 9
+	assert receiver.get(mut vm, key)!.as_double() == 9
 	descriptor := receiver.internal_get_own_property(key)?
 	assert descriptor.writable? && descriptor.enumerable? && descriptor.configurable?
 	setter_that_ignores_prototype_properties(mut vm, Value.from_object(receiver), home, key, Value.from_i32(10))!
-	assert receiver.get(mut vm, key)!.number == 10
+	assert receiver.get(mut vm, key)!.as_double() == 10
 	receiver.define_native_accessor(mut vm, vm.realm(), key, unsafe { nil },
 		fn (mut vm VM) !Value { return throw_completion(vm.argument(0)) },
 		attribute_configurable, vm.realm().function_prototype)
 	if _ := setter_that_ignores_prototype_properties(mut vm, Value.from_object(receiver), home, key, Value.from_i32(11)) {
 		assert false
-	} else { assert thrown_value(err).number == 11 }
+	} else { assert thrown_value(err).as_double() == 11 }
 	for value in [js_undefined(), Value.from_i32(0), Value.from_object(home)] {
 		if _ := setter_that_ignores_prototype_properties(mut vm, value, home, key, js_null()) {
 			assert false

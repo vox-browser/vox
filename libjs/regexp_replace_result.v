@@ -28,12 +28,12 @@ struct RegExpReplaceParts {
 }
 
 fn (mut regex RegExpObject) builtin_replace_result(mut vm VM, text &PrimitiveString) !RegExpReplaceResult {
-	slots := regex.builtin_exec_slots(mut vm, text, true)!
+	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return RegExpReplaceResult{} }
 	mut values := []Value{cap: slots.len / 2}
 	for index := 0; index < slots.len; index += 2 {
 		values << if slots[index] < 0 { js_undefined() } else {
-			Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.data[int(slots[index])..int(slots[index + 1])])))
+			Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])])))
 		}
 	}
 	mut groups := js_undefined()
@@ -91,7 +91,7 @@ fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !Re
 			return ordinary_replace_result(regexp_exec(mut vm, object, text)!)
 		}
 	}
-	exec := object.get(mut vm, PropertyName.from_str('exec'))!
+	exec := object.get(mut vm, regexp_exec_key)!
 	if exec.is_function() {
 		mut function := exec.as_function()
 		if mut function is NativeFunction {
@@ -105,7 +105,7 @@ fn regexp_exec_for_replace(mut vm VM, object &Object, text &PrimitiveString) !Re
 		}
 		return ordinary_replace_result(result)
 	}
-	mut regex := object.slots.regexp_object or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
+	mut regex := object.regexp_object() or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
 	return regex.builtin_replace_result(mut vm, text)
 }
 

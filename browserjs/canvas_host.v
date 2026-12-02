@@ -64,7 +64,7 @@ pub fn (mut host CanvasHost) install(mut runtime Runtime) ! {
 		return native_canvas_element_identity_keys(voidptr(host), host.elements, element)
 	}, fn [mut host] (registry &CanvasElementRegistry) {
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: voidptr(host))
 }
 
 pub fn (mut host CanvasHost) set_before_draw(hook ?CanvasBeforeDrawHook) {

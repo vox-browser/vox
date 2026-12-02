@@ -66,7 +66,7 @@ fn draw_document_sampled_image_tiles_with_decoration(pixels &u8, width i32, heig
 				}
 			}
 			dx, dy := f32(x0 - ox), f32(y0 - oy)
-			mut local_clip := clip
+			mut local_clip := unsafe { clip }
 			local_clip[0] += dx
 			local_clip[1] += dy
 			samples := if i32(row * grid.columns + col) in grid.cells { 4 } else { 1 }

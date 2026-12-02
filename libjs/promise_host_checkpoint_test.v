@@ -18,7 +18,7 @@ fn test_host_callback_finishes_native_work_before_getter_queued_jobs_run() {
 		global.set(mut vm, PropertyName.from_str('order'), Value.from_string(vm.create_string_from_str(previous + 'n')), .yes)!
 		return value
 	}, 0, PropertyName.from_str('nativeCheckpoint'), none).object
-	assert vm.call_with_limits(Value.from_object(callback), js_undefined(), [], ExecutionLimits{max_instructions: 1000})!.number == 42
+	assert vm.call_with_limits(Value.from_object(callback), js_undefined(), [], ExecutionLimits{max_instructions: 1000})!.as_double() == 42
 	assert checkpoint_eval(mut vm, 'order')!.as_string().str() == 'gnj'
 	assert vm.promise_job_count() == 0 && vm.take_promise_job_errors().len == 0
 }
@@ -28,7 +28,7 @@ fn test_host_callback_drains_promise_jobs_after_throw_and_preserves_original_exc
 	create_simple_execution_context(mut vm)
 	function := checkpoint_eval(mut vm, 'var ran=false;function callback(){Promise.resolve().then(function(){ran=true});throw 42};callback')!
 	if _ := vm.call_with_limits(function, js_undefined(), [], ExecutionLimits{max_instructions: 1000}) { assert false }
-	else { assert is_throw_completion(err) && thrown_value(err).number == 42 }
+	else { assert is_throw_completion(err) && thrown_value(err).as_double() == 42 }
 	assert checkpoint_eval(mut vm, 'ran')!.as_bool()
 }
 

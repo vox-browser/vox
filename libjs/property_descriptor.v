@@ -1,5 +1,13 @@
 module libjs
 
+const descriptor_enumerable_key = PropertyName.from_str('enumerable')
+const descriptor_configurable_key = PropertyName.from_str('configurable')
+const descriptor_value_key = PropertyName.from_str('value')
+const descriptor_writable_key = PropertyName.from_str('writable')
+const descriptor_get_key = PropertyName.from_str('get')
+const descriptor_set_key = PropertyName.from_str('set')
+const descriptor_empty_key = PropertyName.from_str('')
+
 // Runtime/PropertyDescriptor.{h,cpp}. Optional Value fields distinguish an
 // omitted getter/setter from a present JavaScript undefined value. Present
 // getter/setter fields must contain a callable object or undefined.
@@ -56,30 +64,30 @@ pub fn from_property_descriptor(mut vm VM, descriptor ?PropertyDescriptor, proto
 	current := descriptor or { return js_undefined() }
 	mut object := Object.create(vm.realm(), prototype)
 	if value := current.value {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('value'), value) or {
+		_ = object.create_data_property_or_throw(mut vm, descriptor_value_key, value) or {
 			panic(err)
 		}
 	}
 	if writable := current.writable {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('writable'),
+		_ = object.create_data_property_or_throw(mut vm, descriptor_writable_key,
 			Value.from_bool(writable)) or { panic(err) }
 	}
 	if getter := current.getter {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('get'), getter) or {
+		_ = object.create_data_property_or_throw(mut vm, descriptor_get_key, getter) or {
 			panic(err)
 		}
 	}
 	if setter := current.setter {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('set'), setter) or {
+		_ = object.create_data_property_or_throw(mut vm, descriptor_set_key, setter) or {
 			panic(err)
 		}
 	}
 	if enumerable := current.enumerable {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('enumerable'),
+		_ = object.create_data_property_or_throw(mut vm, descriptor_enumerable_key,
 			Value.from_bool(enumerable)) or { panic(err) }
 	}
 	if configurable := current.configurable {
-		_ = object.create_data_property_or_throw(mut vm, PropertyName.from_str('configurable'),
+		_ = object.create_data_property_or_throw(mut vm, descriptor_configurable_key,
 			Value.from_bool(configurable)) or { panic(err) }
 	}
 	return Value.from_object(object)
@@ -93,29 +101,29 @@ pub fn to_property_descriptor(mut vm VM, argument Value) !PropertyDescriptor {
 	}
 	object := argument.as_object()
 	mut descriptor := PropertyDescriptor{}
-	if object.has_property_checked(mut vm, PropertyName.from_str('enumerable'))! {
+	if object.has_property_checked(mut vm, descriptor_enumerable_key)! {
 		descriptor.enumerable =
-			object.get(mut vm, PropertyName.from_str('enumerable'))!.to_boolean()
+			object.get(mut vm, descriptor_enumerable_key)!.to_boolean()
 	}
-	if object.has_property_checked(mut vm, PropertyName.from_str('configurable'))! {
+	if object.has_property_checked(mut vm, descriptor_configurable_key)! {
 		descriptor.configurable =
-			object.get(mut vm, PropertyName.from_str('configurable'))!.to_boolean()
+			object.get(mut vm, descriptor_configurable_key)!.to_boolean()
 	}
-	if object.has_property_checked(mut vm, PropertyName.from_str('value'))! {
-		descriptor.value = object.get(mut vm, PropertyName.from_str('value'))!
+	if object.has_property_checked(mut vm, descriptor_value_key)! {
+		descriptor.value = object.get(mut vm, descriptor_value_key)!
 	}
-	if object.has_property_checked(mut vm, PropertyName.from_str('writable'))! {
-		descriptor.writable = object.get(mut vm, PropertyName.from_str('writable'))!.to_boolean()
+	if object.has_property_checked(mut vm, descriptor_writable_key)! {
+		descriptor.writable = object.get(mut vm, descriptor_writable_key)!.to_boolean()
 	}
-	if object.has_property_checked(mut vm, PropertyName.from_str('get'))! {
-		getter := object.get(mut vm, PropertyName.from_str('get'))!
+	if object.has_property_checked(mut vm, descriptor_get_key)! {
+		getter := object.get(mut vm, descriptor_get_key)!
 		if !getter.is_function() && !getter.is_undefined() {
 			return vm.throw_error_type(.type_error, .accessor_bad_field, 'get')
 		}
 		descriptor.getter = getter
 	}
-	if object.has_property_checked(mut vm, PropertyName.from_str('set'))! {
-		setter := object.get(mut vm, PropertyName.from_str('set'))!
+	if object.has_property_checked(mut vm, descriptor_set_key)! {
+		setter := object.get(mut vm, descriptor_set_key)!
 		if !setter.is_function() && !setter.is_undefined() {
 			return vm.throw_error_type(.type_error, .accessor_bad_field, 'set')
 		}
@@ -129,7 +137,7 @@ pub fn to_property_descriptor(mut vm VM, argument Value) !PropertyDescriptor {
 
 // AbstractOperations.cpp::IsCompatiblePropertyDescriptor.
 pub fn is_compatible_property_descriptor(extensible bool, descriptor PropertyDescriptor, current ?PropertyDescriptor) bool {
-	return validate_and_apply_property_descriptor(none, PropertyName.from_str(''), extensible,
+	return validate_and_apply_property_descriptor(none, descriptor_empty_key, extensible,
 		descriptor, current)
 }
 

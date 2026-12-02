@@ -1,5 +1,6 @@
 module css
 
+import dom
 import math
 import platform
 
@@ -42,5 +43,23 @@ fn test_scalar_box_fallback_preserves_precision_units_and_negative_zero() {
 		wrapped := dom_style_value_from_value_logic(source)
 		assert wrapped.css_text == source.serialize(.normal)
 		assert typed_style_value_logic_from_dom(wrapped)?.equals(source)
+	}
+}
+
+fn test_warm_scalar_wrapping_allocates_only_the_dom_bridge() {
+	$if prealloc {
+		value := StyleValue(KeywordStyleValue.create(.block))
+		warm := dom_style_value_from_value_logic(value)
+		mut owner := platform.new_arena('scalar bridge allocation test')
+		defer { owner.release() }
+		entry := owner.enter()
+		defer { owner.leave(entry) }
+		before := owner.usage().used
+		for _ in 0 .. 256 {
+			bridge := dom_style_value_from_value_logic(value)
+			assert bridge.css_value_handle == warm.css_value_handle
+			assert voidptr(bridge) != voidptr(warm)
+		}
+		assert owner.usage().used - before <= 256 * (i64(sizeof(dom.StyleValue)) + 16)
 	}
 }
