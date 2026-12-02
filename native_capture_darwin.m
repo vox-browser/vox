@@ -7353,6 +7353,11 @@ static void native_schedule_screenshot(string output_path, BOOL document_only,
 		if (document_only) {
 			vox_coalition_instruction_checkpoint("capture_document_encoded");
 			native_capture_instruction_checkpoint("capture_document_encoded");
+			// A measurement may need to inspect the live coalition at the
+			// encoded PNG checkpoint. Keep the window and browser alive for
+			// several observer scans before writing the file and terminating.
+			const char *hold = getenv("VOX_CAPTURE_OWNERSHIP_HOLD");
+			if (hold != NULL && strcmp(hold, "1") == 0) usleep(500000);
 		}
 		NSError *write_error = nil;
 		BOOL saved = [png writeToFile:path options:NSDataWritingAtomic error:&write_error];

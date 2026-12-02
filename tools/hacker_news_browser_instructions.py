@@ -809,6 +809,8 @@ def run_browser(engine, app, folder, args):
                 VOX_CAPTURE_AUDIT_PATH=str(folder / 'audit.json'),
                 VOX_CAPTURE_DOCUMENT_ONLY='1', LADYBIRD_SCREENSHOT_DELAY_SECONDS=str(args.settle_seconds))
             environment.update(getattr(args, 'vox_environment', {}))
+            if getattr(args, 'audit_vox_capture_ownership', False):
+                environment['VOX_CAPTURE_OWNERSHIP_HOLD'] = '1'
             # An empty value still enables native controls that test getenv().
             ambient = sorted(os.environ.keys() - clean_environment().keys() - environment.keys())
             require(not ambient, 'Remove ambient measurement controls: ' + ', '.join(ambient))

@@ -102,6 +102,7 @@ static void native_request_browser_redraw(void) {}
 static unsigned document_process_checkpoints;
 static unsigned document_coalition_checkpoints;
 static unsigned document_audit_callbacks;
+static unsigned capture_ownership_holds;
 static char document_audit_path[4096];
 static void document_audit(void *owner) {
     assert(owner == &document_audit_callbacks);
@@ -117,9 +118,18 @@ static void vox_coalition_instruction_checkpoint(const char *label) {
     assert(strcmp(label, "capture_document_encoded") == 0);
     ++document_coalition_checkpoints;
 }
+static void inspect_capture_ownership_hold(unsigned microseconds) {
+    assert(microseconds == 500000);
+    assert(document_process_checkpoints == document_audit_callbacks + 1);
+    assert(document_coalition_checkpoints == document_process_checkpoints);
+    assert(![[NSFileManager defaultManager] fileExistsAtPath:[NSString stringWithUTF8String:document_audit_path]]);
+    ++capture_ownership_holds;
+}
 // The runner extracts the real entry points and shared scheduling/scale helpers,
 // preserving their deferred scheduling, encoding, and write behavior.
+#define usleep inspect_capture_ownership_hold
 #include "native_capture_entry_points.inc"
+#undef usleep
 
 static double native_display_device_pixel_ratio(void) {
     if (getenv("LADYBIRD_SCREENSHOT_DELAY_SECONDS")) return native_screenshot_scale();
@@ -137,6 +147,7 @@ int main(int argc, char **argv) {
         // This suite exercises the ordinary subtree-capture scheduling path.
         // native_presented_capture_test.m covers the direct immutable-frame path.
         setenv("VOX_DISABLE_PRESENTED_CAPTURE", "1", 1);
+        unsetenv("VOX_CAPTURE_OWNERSHIP_HOLD");
         [CaptureApplication sharedApplication];
         assert([NSApp isKindOfClass:CaptureApplication.class]);
         assert(NSApp.windows.count == 0);
@@ -208,6 +219,7 @@ int main(int argc, char **argv) {
         [capture_view setBounds:NSMakeRect(7, 11, 32, 16)];
         unsetenv("LADYBIRD_SCREENSHOT_DELAY_SECONDS");
         for (unsigned flipped = 0; flipped < 2; ++flipped) {
+            setenv("VOX_CAPTURE_OWNERSHIP_HOLD", flipped ? "1" : "0", 1);
             NSInteger scale = vox_document_display_p3_enabled() && flipped ? 2 : 1;
             setenv("LADYBIRD_SCREENSHOT_SCALE", scale == 2 ? "2" : "1", 1);
             capture_view.flippedCapture = flipped;
@@ -251,9 +263,11 @@ int main(int argc, char **argv) {
             assert(document_process_checkpoints == flipped + 1);
             assert(document_coalition_checkpoints == flipped + 1);
             assert(document_audit_callbacks == flipped + 1);
+            assert(capture_ownership_holds == flipped);
             printf("document flipped=%u deferred=1 bounds=1 png=%ldx%ld process=1 coalition=1\n",
                 flipped, (long)image.pixelsWide, (long)image.pixelsHigh);
         }
+        unsetenv("VOX_CAPTURE_OWNERSHIP_HOLD");
         setenv("LADYBIRD_SCREENSHOT_SCALE", "1", 1);
         setenv("LADYBIRD_SCREENSHOT_DELAY_SECONDS", "0", 1);
         native_layer_update(capture_view, @selector(updateLayer));
