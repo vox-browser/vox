@@ -1,5 +1,308 @@
 # ChatGPT instruction comparison
 
+## Shared LibJS truthiness checks on December 2, 2026
+
+Generated native branches and logical negation now use one truthiness
+helper. It examines the value representation once and decodes a double
+at most once. BigInt and empty values take the VM path before the fast
+step can consume the instruction budget.
+
+On a 128-body archive batch captured from the `ba24cf574` build,
+the prototype replaced 647 copies of the truthiness expression. Apple
+Clang 21.0.0 compiled both inputs using `-cc1 -O0 -std=c11
+-fno-strict-aliasing` and the macOS 27.2 SDK, emitting all 128 entry
+symbols in each of four runs. Control and candidate input hashes were
+`9ed327be99393d0a277f93f2912a20e6522502ec403ded2ad2e988cc8cf5c440`
+and `9d2ca7c381aa779aaf55ab48623240aa53fb03021fe13f8c44907d0fdf48a3af`.
+One-minute load ranged from 94.33 to 96.27 on 18 logical CPUs. The
+browser, compiler and memory guard exited zero.
+
+| C form | Retired compiler instructions | Source bytes | Object bytes |
+| --- | ---: | ---: | ---: |
+| Repeated expressions | 8,283,508,841 and 8,308,578,729 | 1,564,073 | 1,397,208 |
+| Shared helper | 6,817,701,009 and 6,802,292,302 | 1,448,276 | 1,179,056 |
+
+The median compiler instruction count fell by **17.91%**. Four fresh
+revisits used the same browser binary, cache receipts and startup library,
+alternating the two forms of the bulk library with the compiler disabled.
+Every revisit hit 143 native bodies, made 78,860–78,880 native entries,
+and matched diagnostic PNG SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+All browsers and the 12 GiB guard exited zero. The cached subset did
+not cover every discovered body. The two control visits retired
+30,993,759,368 and 30,764,873,478 main-process instructions through PNG
+encoding. The two prototype visits retired 31,211,406,884 and
+30,502,052,860. The medians differed by **0.07%**, within the observed
+run variation at launch loads of 76.01–87.00.
+
+Commit `d00090d84` passed the primitive-operation, helper-span and
+native-code cache tests with V `0.5.2 3c6a222` and `-enable-globals
+-memory-limit 10G -cc clang` in default GC, `-gc none`, and
+`-prealloc -gc none`. The 3 GiB guard exited zero. The separate exact
+AST check again passed 99 of 100 and exited 1 on `classes.js`.
+
+An instrumented early follow-up used the earlier `ba24cf574` executable
+and the control native cache. It recorded 37,477,521,301 main-thread
+instructions through PNG encoding. Across 1,043 calls, the exclusive
+`html_other_task` bucket accounted for 17,899,301,489 of those instructions.
+Five individual tasks made up 67.1% of that bucket.
+The visit reopened 143 bodies and executed 78,876 native entries and
+887,049 direct steps with JavaScriptCore uninitialized. The PNG matched,
+both the browser and the guard exited zero, and the trace ran during a
+background production build. These counters include profiling overhead.
+The task bucket covers both VM work and host callbacks.
+
+The 33-unit parallel-C build at `d00090d84` had executable SHA-256
+`b505f33dbe6415a05b8f0926abcc675227a76c2bfd2acffe0e502e134cf6b08c`
+and LibJS native ABI
+`2b580697cee6b570570982f840d98b269057bb6433d6235d29ebee10602e03f6`.
+Its explicit LibJS headless smoke passed. The cold diagnostic compiled
+272 bodies before capture and exited zero. The guard exited 125 after
+detecting a remaining descendant at teardown. The fresh process with
+Clang disabled reopened 265 bodies and ran 62,797 native entries,
+1,264,753 direct steps and 540,294 helper steps. That browser and guard
+exited zero. Both visits matched the diagnostic PNG and recorded LibJS
+execution with JavaScriptCore uninitialized.
+
+The production comparison ran `tools/chatgpt_browser_instructions.py
+--vox-js-engine libjs --unfocused --repeat 7` with the same pinned
+archive, default cold caches, five-second settle, exact pixel reference,
+and launch-through-PNG instruction endpoint used below. All fourteen
+browsers exited zero and passed ownership, content and exact pixel
+checks. LibJS executed on every Vox capture with JavaScriptCore
+uninitialized. The guard adopted 96 PIDs and sampled 840,368,128 bytes
+peak RSS. It exited 1 because the comparison missed the instruction goal.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 79,424,200,972 | 15,967,852,773–15,967,872,850 |
+| 2 | 80,122,966,606 | 15,908,954,759–15,917,874,746 |
+| 3 | 79,099,566,001 | 15,970,033,713–15,985,217,162 |
+| 4 | 81,418,237,948 | 16,310,845,147–16,334,572,230 |
+| 5 | 87,125,999,114 | 16,031,760,741–16,035,926,989 |
+| 6 | 85,072,627,789 | 15,911,592,190–15,923,928,506 |
+| 7 | 86,992,821,066 | 15,873,648,336–15,881,567,532 |
+
+The median was **81,418,237,948** for Vox and **15,967,852,773** for
+Brave's lower bound. The conservative ratio was **5.4887**. Vox's
+main process alone used 40,235,355,418–41,450,158,527 instructions.
+The cohort used 1,409 pinned inputs. It ran with one-minute launch
+loads between 36.01 and 153.95 on 18 logical CPUs and installed
+143–272 bodies by capture. Different load and compilation progress
+limit the comparison with earlier cohorts. The production result
+still misses the faster-than-Brave target.
+
+## Shared budget checks and fallbacks in bulk LibJS compilation on December 2, 2026
+
+Commit `ba24cf574` shares the generated budget check, budget accounting,
+and generic fallback blocks in bulk `-O0` batches. Successful fast steps
+fall through to the next operation where possible. Shared fallbacks pass
+their original bytecode position to the VM and redispatch sequential
+returns. Nonsequential results still return to the caller. The startup
+`-O2` batch uses the existing emission path.
+
+The compiler diagnostic used one 128-body ChatGPT archive batch from
+the 33-unit parallel-C production executable at `d4c0fcff3`, SHA-256
+`cf758af7515a26111232f18befc033b269496f959849e2480a08d8f1db5c79bd`.
+Each variant used the same Apple Clang 21.0.0 `-cc1 -O0` command,
+`-std=c11 -fno-strict-aliasing`, and macOS 27.2 SDK. The counter covered
+the compiler through object emission. Runs went in order down the table
+and then in reverse, on 18 logical CPUs at one-minute loads of
+33.18–35.00. All eight compiler exits and the training browser and guard
+exits were zero. Each object exported 128 entry points.
+
+| Generated C | Retired compiler instructions | Source bytes | Object bytes |
+| --- | --- | ---: | ---: |
+| Separate checks and fallbacks | 12,483,404,217 and 12,457,796,764 | 2,083,321 | 1,943,400 |
+| Shared budget checks | 11,068,378,675 and 11,036,649,938 | 2,061,067 | 1,718,904 |
+| Shared fallbacks | 11,053,952,344 and 11,050,997,499 | 1,907,441 | 1,892,520 |
+| Both | 9,568,597,907 and 9,581,400,148 | 1,885,187 | 1,629,280 |
+
+The control and combined C inputs had SHA-256
+`218bfff8042a2c8bff46b41a75f0eb125af7185653d89803920b1b9b59529fa8`
+and `4fe6ad878f1ac3772ac5deec84dc62547e9021b2d5a9acbefd1d398dfb2623ae`.
+The combined prototype used **23.22% fewer** median compiler instructions.
+The implementation also removes fall-through jumps that the prototype kept.
+
+The same production binary trained a cache containing a 16-body startup
+library and the 128-body control library. In four fresh processes, a
+private compiler wrapper supplied the control or combined bulk library
+and the same startup library. Clang was disabled during the revisits.
+Each visit reopened all 144 cached bodies and ran 42,896 native entries
+and 816,167–816,181 direct steps, with JavaScriptCore uninitialized.
+Each visit matched the diagnostic PNG SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+The main-process counter runs from launch to document PNG encoding.
+Browser exits and the 12 GiB guard exit were zero. The cache covered
+only a subset of discovered bodies, so further compile attempts were
+rejected by the disabled compiler. Launch loads were 25.25–31.34.
+
+| Visit | Generated C | Main-process instructions |
+| --- | --- | ---: |
+| 1 | Separate checks and fallbacks | 30,837,829,292 |
+| 2 | Shared checks and fallbacks | 30,844,662,525 |
+| 3 | Shared checks and fallbacks | 30,561,465,617 |
+| 4 | Separate checks and fallbacks | 31,428,420,734 |
+
+The observed median was 1.38% lower with both changes. The component
+diagnostic covers browser instructions only and enables native counters.
+Differences between the two control launches exceed the median difference.
+
+V `0.5.2 3c6a222` ran focused tests with `-enable-globals -memory-limit
+10G -cc clang` in default GC, `-gc none` and `-prealloc -gc none`.
+The 12 final test-file results passed. An initial default-GC test failed
+because its frame contained `undefined` where the test needed the special
+empty value. The corrected test passed in all three modes. The focused
+guards completed below 1 GiB sampled RSS. `v -enable-globals
+-memory-limit 10G run tools/libjs_ast_corpus.v --all` passed 99 of 100 and
+exited 1 on the existing `classes.js` mismatch.
+
+The published 33-unit parallel-C executable had SHA-256
+`5e80b9c76aba7f2a9c3b61d53508467eae646e7fb7124d12a26993a0c0f328e1`.
+The LibJS smoke passed. A guarded cold archive capture installed 1,040
+bodies across nine compiler invocations and recorded 3,681 pending and
+zero compiled entries executed before capture. The browser exited zero.
+The guard exited 125 after detecting a remaining descendant at teardown.
+A fresh process with Clang disabled reopened 974 cached bodies and ran
+148,202 native entries, 3,539,405 direct steps and 1,199,424 helper steps.
+Its browser and guard exited zero. Both captures matched the diagnostic
+PNG and showed LibJS with JavaScriptCore uninitialized. The warm cache
+still missed other discovered bodies and the disabled compiler rejected
+the request for them.
+
+The first comparison preflight stopped before launching either browser
+because the older shared `Build/pixel-tools/pixel_diff` aborted. The run
+with the verified, freshly compiled pixel tool used the same sealed
+archive and exact reference as the previous cohort. With `--vox-js-engine
+libjs --unfocused --repeat 7`, it alternated fresh profiles with default
+Vox native compilation, original author scripts, five seconds of settle,
+and the 1024×768 viewport at 2×. The 1,409 pinned inputs include Brave
+158.1.100.59, the sealed archive, the reference and the native libraries.
+The OS filesystem and shader caches remained warm. The measurement counts
+retired instructions in exclusive resource coalitions from browser launch
+through encoded document PNG availability, including exited helpers.
+It excludes GPU execution and services outside either coalition.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox ownership at capture |
+| --- | ---: | ---: | --- |
+| 1 | 84,342,127,950 | 16,014,040,746–16,022,197,870 | Verified |
+| 2 | 77,337,569,668 | 16,031,996,241–16,039,183,485 | Unverified |
+| 3 | 84,724,292,011 | 16,022,766,831–16,030,109,772 | Unverified |
+| 4 | 78,383,741,195 | 16,186,447,702–16,198,134,662 | Verified |
+| 5 | 78,506,231,241 | 16,015,716,980–16,030,513,065 | Unverified |
+| 6 | 77,361,400,109 | 16,044,286,435–16,044,322,285 | Unverified |
+| 7 | 77,104,217,954 | 16,354,434,705–16,354,434,705 | Verified |
+
+All fourteen browsers exited zero. Independent checks confirmed full
+content, active LibJS without JavaScriptCore, and byte-identical PNGs
+across the seven Vox captures, including those rejected by the observer.
+Brave passed the content and exact pixel gates in every pair. Four Vox
+captures lacked a stable live task scan matching the native endpoint's
+start and exit totals. Their raw counters are retained in the table and
+excluded from the audited statistic. The guard adopted 97 PIDs, sampled
+838,189,056 bytes peak RSS, and exited 1 with the observer's failure.
+Runs were at one-minute launch loads of 46.38–116.73 on 18 logical CPUs.
+
+The three audited pairs had medians of **78,383,741,195** for Vox and
+**16,186,447,702** for Brave's lower bound. Their worst ratio was **5.2668**.
+Vox's main browser process alone used 40,225,337,029–41,953,429,201
+instructions across all seven captures. These comparisons leave the
+performance target open. Host load, differing bulk compiler progress
+and the rejected pairs limit the cross-build comparison.
+
+The same executable independently loaded the live signed-out page over
+the existing SOCKS route. The composer appeared and the document reported
+`complete`. It reopened 65 bodies and recorded 1,314 native entries with
+JavaScriptCore uninitialized. The guard and browser exited zero. The
+startup transport warning recurred. Live submission and reply rendering
+were outside this check.
+
+In a separate one-second warm stack sample started 180 ms after launch,
+219 of 537 main-thread samples were in the allocator's collector call
+under `VM.adopt_string` from concatenation. A second diagnostic instrumented
+616 native `+` sites in five libraries and counted 2,028 nonempty
+string/string additions across a warm archive visit. They copied 73,800
+UTF-16 code units, and the largest left operand held 142 units. None met
+the proposed append-buffer test of at least 256 units on the left and at
+most one eighth as many on the right. This probe covers only two-string
+additions in the compiled bodies. Both diagnostic captures matched the
+PNG, and both browsers and guards exited zero.
+
+## Shared VM helper loops in generated LibJS code on December 2, 2026
+
+Commit `d4c0fcff3` emits one C loop for consecutive bytecodes that all use
+the generic VM callback. Direct native branches still enter at their labeled
+targets. Saved bytecode positions can enter partway through a loop, and a
+nonsequential callback result returns control to the VM. Property plans and
+directly lowered operations retain their own paths. The callback continues to
+own each instruction's budget, exceptions and suspension state.
+
+The compiler diagnostic used the original-archive browser executable
+`606204c764804b28746640b50d300cc22fd3061cbbd1d04edcb6bb509d5e4e25`.
+A wrapper built both forms of the same 128-body input from that browser.
+The prototype grouped 339 spans and reduced the C source from 1,853,024
+to 1,778,962 bytes. The respective input SHA-256 values were
+`f8d57975cc372189d3ba44cc000dede8238bf223826aba7ae0f33096f32b526e`
+and `20913b0c874ec47797a547c6dfb179ca0504c3e25c30e28a8d70b317812caf4c`.
+The guard ran `/usr/bin/time -lp` around each Apple Clang 21.0.0 `-cc1`
+invocation with `-O0 -std=c11 -fno-strict-aliasing` and the pinned macOS
+27.2 SDK. Counts include the compiler through object emission. Both forms
+exported all 128 entry symbols. All four compiler exits and the browser and
+memory guard exits were zero.
+
+| C form | Retired compiler instructions | Object bytes |
+| --- | --- | ---: |
+| Separate blocks | 11,199,820,862 and 11,221,799,005 | 1,726,808 |
+| Shared loops | 10,829,450,173 and 10,827,291,792 | 1,671,040 |
+
+The prototype reduced median compiler instructions by **3.31%** on this
+batch. One-minute load was 25.80–26.92 on 18 logical CPUs.
+
+V `0.5.2 3c6a222` ran the native tier, helper span, source identity and
+native disk cache tests with `-enable-globals -memory-limit 10G -cc clang`.
+Ten test-file runs passed across default GC, `-gc none` and selected
+`-prealloc -gc none` checks. After the emitter switched to reusing its
+dispatch buffer, the helper-span test passed again in all three modes.
+The test invokes a compiled entry, branches to a helper span, redirects
+from the callback and resumes at an interior bytecode position. The exact
+upstream AST comparison passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+The matched warm diagnostic used one executable, SHA-256
+`b65087ffd3008f3044b60dce5849eecadde67b37ff815da78b55115f5e4e1a67`, and
+the same two cached libraries in separate and grouped forms. With Clang
+disabled, all four processes reopened 140 bodies, executed 50,369–50,370
+native entries, and matched diagnostic PNG SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+All four browsers and the guard exited zero. At one-minute loads of
+39.97–50.20, the separate blocks used 31,146,904,752 and 30,892,538,028
+main-process instructions. The grouped loops used 31,336,641,547 and
+30,986,976,492. The grouped median was **0.46% higher**.
+
+The published `d4c0fcff3` bundle passed the explicit LibJS smoke. The
+subsequent archive driver completed all seven alternating pairs with
+exact pixels and content. Its per-capture ownership checks passed. The
+memory guard's PID registry survived the session handoff, but its report
+was empty. Guard adoption, RSS and the guard's final exit are unverified.
+This limits the run to observed counts.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 92,752,811,021 | 15,947,838,157–15,961,778,913 |
+| 2 | 93,725,970,922 | 15,881,211,341–15,893,636,667 |
+| 3 | 93,587,274,353 | 15,918,757,573–15,921,737,364 |
+| 4 | 95,126,770,770 | 15,926,873,817–15,930,992,760 |
+| 5 | 95,236,357,747 | 15,893,867,885–15,924,476,589 |
+| 6 | 88,838,730,584 | 15,853,054,008–15,882,339,597 |
+| 7 | 90,840,240,271 | 15,983,653,334–16,002,598,362 |
+
+The medians were **93,587,274,353** for Vox and **15,918,757,573** for
+the Brave lower bound. The worst ratio was **6.0074**. The run kept the
+five-second settle, original scripts, empty profile and HTTP caches,
+retained OS caches, 1024×768 viewport at 2×, and 1,409 pinned inputs.
+Trials ran at one-minute loads of 24.85–65.07 on 18 logical CPUs.
+Cold Vox captures installed 267–400 native bodies before the PNG endpoint.
+
 ## Immediate-value checks in generated LibJS code on December 2, 2026
 
 With the `6bd2126ff` production executable, an 88-second archive visit
