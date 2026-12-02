@@ -741,7 +741,7 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 			p.pattern_bound_names = []BoundName{}
 			for bn in bound_names {
 				p.check_identifier_name_for_assignment_validity(bn.name.data, false)
-				catch_names << bn.name.clone()
+				catch_names << bn.name
 			}
 			mut bound_name_slices := [][]u16{cap: bound_names.len}
 			for bn in bound_names {
@@ -757,13 +757,12 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 		} else if p.match_identifier() {
 			parameter_start := p.position()
 			param_token := p.consume()
-			value := p.token_value(param_token).clone()
-			p.check_identifier_name_for_assignment_validity(value, false)
-			id := Identifier.new(p.range_from(parameter_start),
-				Utf16String.from_slice(value.clone()))
-			p.scope_collector.register_identifier(id, value.clone(), none)
-			p.scope_collector.add_catch_parameter_identifier(value, id)
-			catch_names << id.name.clone()
+			name := p.names.intern(p.token_value(param_token))
+			p.check_identifier_name_for_assignment_validity(name.text.data, false)
+			id := Identifier.new(p.range_from(parameter_start), name.text)
+			p.scope_collector.register_identifier_key(id, name.key, none)
+			p.scope_collector.add_catch_parameter_identifier(name.text.data, id)
+			catch_names << id.name
 			parameter = CatchBindingIdentifier{
 				identifier: id
 			}

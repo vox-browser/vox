@@ -1321,10 +1321,10 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 						}
 					} else {
 						token := p.consume_property_key_token()
-						value := p.token_value(token).clone()
-						entry_name_value = Utf16String.from_slice(value.clone())
-						mut id := p.make_identifier(entry_start, Utf16String.from_slice(value))
-						p.scope_collector.register_identifier(id, id.name.data, none)
+						name := p.names.intern(p.token_value(token))
+						entry_name_value = name.text
+						mut id := p.make_identifier(entry_start, name.text)
+						p.scope_collector.register_identifier_key(id, name.key, none)
 						entry_name = BindingEntryName{
 							kind:       .identifier_kind
 							identifier: id
@@ -1382,11 +1382,10 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 					} else if p.match_identifier_name() {
 						alias_start := p.position()
 						token := p.consume()
-						value := p.token_value(token).clone()
-						mut id := p.make_identifier(alias_start,
-							Utf16String.from_slice(value.clone()))
+						name := p.names.intern(p.token_value(token))
+						mut id := p.make_identifier(alias_start, name.text)
 						p.pattern_bound_names << BoundName{
-							name:       Utf16String.from_slice(value)
+							name:       name.text
 							identifier: id
 						}
 						entry_alias = BindingEntryAlias{
@@ -1436,7 +1435,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			} else if is_identifier_expression(expression) {
 				mut id := expression_into_identifier(expression)
 				p.pattern_bound_names << BoundName{
-					name:       id.name.clone()
+					name:       id.name
 					identifier: id
 				}
 				entry_alias = BindingEntryAlias{
@@ -1456,10 +1455,10 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 		} else if p.match_identifier_name() {
 			alias_start := p.position()
 			token := p.consume()
-			value := p.token_value(token).clone()
-			mut id := p.make_identifier(alias_start, Utf16String.from_slice(value.clone()))
+			name := p.names.intern(p.token_value(token))
+			mut id := p.make_identifier(alias_start, name.text)
 			p.pattern_bound_names << BoundName{
-				name:       Utf16String.from_slice(value)
+				name:       name.text
 				identifier: id
 			}
 			entry_alias = BindingEntryAlias{
