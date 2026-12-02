@@ -2,6 +2,13 @@ module platform
 
 import os
 
+$if vox_js_heap ? {
+	#include <gc/gc.h>
+}
+
+fn C.GC_get_heap_size() uint
+fn C.GC_get_unmapped_bytes() uint
+
 @[noinline]
 fn allocate_js_heap_task_buffer(size int) {
 	entered := js_heap_enter()
@@ -33,5 +40,15 @@ fn test_collection_growth_tracks_the_live_heap_and_stays_bounded() {
 		allocate_js_heap_task_buffer(16 * mib)
 		assert js_heap_collections() == large_heap + 1
 		assert unsafe { kept[16] } == 71
+	}
+}
+
+fn test_js_heap_mapped_size_includes_allocated_pages_after_unmapping() {
+	$if vox_js_heap ? {
+		allocate_js_heap_task_buffer(64 * 1024 * 1024)
+		js_heap_collect()
+		assert C.GC_get_unmapped_bytes() > 0
+		assert js_heap_mapped_bytes() == i64(C.GC_get_heap_size())
+		assert js_heap_mapped_bytes() >= js_heap_bytes()
 	}
 }

@@ -421,13 +421,13 @@ int64_t vox_js_heap_collect(void) {
 
 int64_t vox_js_heap_bytes(void) {
     if (vox_js_heap_state != 1) return 0;
-    /* The free count includes unmapped pages. */
+    /* Both counters exclude unmapped pages. */
     return (int64_t)(GC_get_heap_size() - GC_get_free_bytes());
 }
 
 int64_t vox_js_heap_mapped_bytes(void) {
     if (vox_js_heap_state != 1) return 0;
-    return (int64_t)(GC_get_heap_size() - GC_get_unmapped_bytes());
+    return (int64_t)GC_get_heap_size();
 }
 
 int64_t vox_js_heap_allocated_total(void) {
