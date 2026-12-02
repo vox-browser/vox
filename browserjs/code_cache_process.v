@@ -57,9 +57,11 @@ $if !windows {
 		}
 		fd := try_code_cache_helper_lock(directory)
 		if fd < 0 { return 0 }
+		C.alarm(code_cache_helper_seconds)
+		mut batch := libjs.new_code_cache_completion_batch(directory)
 		for _ in 0 .. code_cache_helper_batch_size {
 			C.alarm(code_cache_helper_seconds)
-			worked := libjs.complete_next_code_cache_job(directory) or {
+			worked := batch.complete_next() or {
 				C.close(fd)
 				return 1
 			}

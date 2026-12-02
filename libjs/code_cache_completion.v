@@ -66,27 +66,48 @@ fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 	return true
 }
 
-// Takes one job and completes its file; false when there is none. The marker
-// stays if this process dies, so that the job is not tried on every visit.
-pub fn complete_next_code_cache_job(directory string) !bool {
+pub struct CodeCacheCompletionBatch {
+	directory string
+	jobs      string
+	entries   []string
+mut:
+	next_entry int
+}
+
+// Keep a single listing for a bounded helper batch. The helper checks for
+// newly queued jobs after the batch and takes them with a fresh listing.
+pub fn new_code_cache_completion_batch(directory string) CodeCacheCompletionBatch {
 	jobs := code_cache_jobs_directory(directory)
+	return CodeCacheCompletionBatch{directory: directory, jobs: jobs, entries: os.ls(jobs) or { []string{} }}
+}
+
+pub fn complete_next_code_cache_job(directory string) !bool {
+	mut batch := new_code_cache_completion_batch(directory)
+	return batch.complete_next()
+}
+
+// Takes one job and completes its file; false when the listing is exhausted.
+// The marker stays if this process dies so that later visits can skip the job.
+pub fn (mut batch CodeCacheCompletionBatch) complete_next() !bool {
 	now := time.now().unix()
-	for name in os.ls(jobs) or { return false } {
+	for batch.next_entry < batch.entries.len {
+		name := batch.entries[batch.next_entry]
+		batch.next_entry++
 		if !platform.is_cache_file_name(name, 64) { continue }
-		path := os.join_path(jobs, name)
+		path := os.join_path(batch.jobs, name)
 		if !name.ends_with('.job') {
 			if now - os.file_last_mod_unix(path) > code_cache_job_retry_seconds { os.rm(path) or {} }
 			continue
 		}
 		key := name.all_before('.')
-		marker := os.join_path(jobs, key + '.run')
+		marker := os.join_path(batch.jobs, key + '.run')
 		os.rename(path, marker) or {
 			if os.exists(path) { return err }
 			continue
 		}
 		// The age of a marker counts from here.
 		os.utime(marker, int(now), int(now)) or {}
-		complete_code_cache_job(directory, key, marker) or {
+		complete_code_cache_job(batch.directory, key, marker) or {
 			if report_syntax_release { eprintln('LibJS code cache: not completed: ${err.msg()}') }
 		}
 		os.rm(marker) or {}
@@ -104,9 +125,9 @@ fn complete_code_cache_job(directory string, key string, path string) ! {
 	source := text[depth_end + 1..]
 	mut vm := VM.create()
 	vm.enable_code_cache(directory)!
-	// A browser that was rebuilt since has another key; its files are its own.
-	if code_cache_key(vm.code_cache_abi, source, kind, depth) != key { return error('another browser or source') }
-	parsed := vm.load_code_cache(source, kind, ParseOptions{max_recursion_depth: depth}) or { return error('no file') }
+	parsed := vm.load_code_cache_for_key(source, kind, ParseOptions{max_recursion_depth: depth}, key) or {
+		return error('no matching cache file for this completion job')
+	}
 	vm.complete_code_cache(parsed)!
 }
 

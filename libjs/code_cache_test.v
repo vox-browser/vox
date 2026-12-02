@@ -353,13 +353,43 @@ fn test_an_interrupted_completion_is_not_retried_and_is_requested_by_a_later_vis
 fn test_a_job_that_does_not_match_its_name_is_dropped() {
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-job-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
+	if keep_parse_syntax { return }
+	mut vm, _, parsed := code_cache_complete_visit(directory)
+	assert code_cache_release(mut vm) >= 1
+	cache := code_cache_file(directory)
+	original := os.read_bytes(cache)!
 	jobs := os.join_path(directory, 'jobs')
 	os.mkdir_all(jobs)!
-	os.write_file(os.join_path(jobs, 'a'.repeat(64) + '.job'), 'module\n256\n/x.js\nexport const x = 1;')!
+	// This job names a different key but has the exact source of an existing
+	// incomplete cache entry. That entry must remain untouched.
+	os.write_file(os.join_path(jobs, 'a'.repeat(64) + '.job'),
+		'module\n${parsed.syntax_recursion_depth}\n${parsed.source_text}')!
 	os.write_file(os.join_path(jobs, 'notes.job'), 'module\n256\n/x.js\n')!
 	assert complete_next_code_cache_job(directory)!
 	assert !complete_next_code_cache_job(directory)!
 	assert os.ls(jobs)! == ['notes.job']
+	assert os.read_bytes(cache)! == original
+}
+
+fn test_completion_batch_claims_existing_jobs_and_leaves_new_jobs_for_the_next_listing() {
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-batch-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	jobs := os.join_path(directory, 'jobs')
+	os.mkdir_all(jobs)!
+	first := os.join_path(jobs, 'a'.repeat(64) + '.job')
+	disappearing := os.join_path(jobs, 'b'.repeat(64) + '.job')
+	later := os.join_path(jobs, 'c'.repeat(64) + '.job')
+	os.write_file(first, '')!
+	os.write_file(disappearing, '')!
+	mut batch := new_code_cache_completion_batch(directory)
+	os.rm(disappearing)!
+	os.write_file(later, '')!
+	assert batch.complete_next()!
+	assert !batch.complete_next()!
+	assert !os.exists(first) && os.is_file(later)
+	assert code_cache_completion_has_jobs(directory)
+	assert complete_next_code_cache_job(directory)!
+	assert !code_cache_completion_has_jobs(directory)
 }
 
 fn test_a_page_does_not_replace_a_file_that_was_completed_meanwhile() {

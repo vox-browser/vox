@@ -140,7 +140,7 @@ pub fn (vm &VM) code_cache_enabled() bool {
 // keep copies of whole sources.
 fn code_cache_source_digest(source string) string {
 	mut scratch := platform.begin_thread_scratch('LibJS code cache digest')
-	digest := sha256.sum(unsafe { source.str.vbytes(source.len) }).hex()
+	digest := native_cache_digest_bytes(unsafe { source.str.vbytes(source.len) })
 	scratch.suspend()
 	result := digest.clone()
 	scratch.finish()
@@ -694,10 +694,18 @@ fn (stored &StoredFunctionRecords) span(index int) ?CodeSpan {
 // A released source from the cache file for `source`, or none. Its
 // executables decode on use; a missing function parses the source again.
 pub fn (mut vm VM) load_code_cache(source string, kind SourceType, options ParseOptions) ?&ParsedSource {
+	return vm.load_code_cache_for_key(source, kind, options, '')
+}
+
+// Completion jobs also verify that their filename identifies this source and
+// browser before opening a cache file. Derive the lookup and verification key
+// from the same digest.
+fn (mut vm VM) load_code_cache_for_key(source string, kind SourceType, options ParseOptions, job_key string) ?&ParsedSource {
 	if !vm.code_cache_enabled() || keep_parse_syntax || source.len < syntax_arena_minimum_bytes { return none }
 	depth := options.max_recursion_depth
 	digest := code_cache_source_digest(source)
 	key := code_cache_digest_key(vm.code_cache_abi, digest, kind, depth)
+	if job_key != '' && job_key != key { return none }
 	path := vm.code_cache_path(key)
 	if !os.is_file(path) { return none }
 	persistent := platform.enter_persistent()
