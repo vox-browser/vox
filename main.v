@@ -5281,6 +5281,7 @@ fn (mut app BrowserApp) poll_background_resources() {
 		select {
 			resource := <-session.background_resource_results {
 				if app.background_resource_jobs > 0 { app.background_resource_jobs-- }
+				document_resource := app.background_resource_pending[resource.url] or { true }
 				app.background_resource_pending.delete(resource.url)
 				if resource.url in app.nonrendered_image_preloads {
 					app.nonrendered_image_preloads.delete(resource.url)
@@ -5301,7 +5302,7 @@ fn (mut app BrowserApp) poll_background_resources() {
 				// does; dropping it would restart its request on every paint.
 				// Decoded images have their own cache and survive response eviction.
 				app.retain_navigation_resource(resource.url, resource)
-				resource_pixels_changed = true
+				resource_pixels_changed = resource_pixels_changed || document_resource
 				if publish_browser_svg_resource(resource) || failed_previous_svg {
 					changed_svg_resources << resource.url.all_before('#')
 				}
@@ -5378,7 +5379,7 @@ fn url_set(urls []string) map[string]bool {
 	return set
 }
 
-fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
+fn (mut app BrowserApp) background_image(image_url string, use BackgroundImageUse) ?&gg.Image {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	adblock_enabled := adblock.is_enabled()
@@ -5395,12 +5396,12 @@ fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
 			return image
 		}
 	}
-	image := app.background_image_uncached(image_url)?
+	image := app.background_image_uncached(image_url, use)?
 	app.background_image_scope_ids[image_url.clone()] = image.id
 	return image
 }
 
-fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
+fn (mut app BrowserApp) background_image_uncached(image_url string, use BackgroundImageUse) ?&gg.Image {
 	source_url := if app.document != unsafe { nil } { app.document.url.serialize() } else { app.address }
 	cache_key := source_url + '\n' + adblock.is_enabled().str() + '\n' + image_url
 	if image_id := app.background_image_ids[cache_key] {
@@ -5416,7 +5417,9 @@ fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
 				&& (resource.source_url != source_url || resource.request_type != 'image') { app.resource_cache.delete(image_url) }
 		}
 		if image_url !in app.resource_cache {
-			app.request_background_resource(image_url)
+			mut jobs := []ResourceFetchJob{}
+			app.enqueue_background_resource(image_url, mut jobs, use)
+			app.start_background_resource_batch(jobs)
 			return none
 		}
 	}
@@ -7706,7 +7709,8 @@ fn (mut app BrowserApp) draw() {
 		app.poll_blocking_script_responses_on_deferred_frame()
 		return
 	}
-	defer { app.finish_loading_frame(frame_start) }
+	mut painted_document := false
+	defer { app.finish_loading_frame(frame_start, painted_document) }
 	preparation_instructions := processmetrics.begin_instruction_stage('frame_preparation')
 	paint_before_frame := app.paint_generation
 	app.poll_deferred_navigation_input()
@@ -8259,6 +8263,7 @@ fn (mut app BrowserApp) draw() {
 	if submission_claim.installation != 0 {
 		app.stage_native_document_submission(submission_claim)
 	}
+	painted_document = !blank_canvas
 	app.finish_scroll_profile_frame()
 	processmetrics.instruction_checkpoint('frame_complete')
 	css.report_diagnostic_instruction_scopes()
@@ -8297,7 +8302,7 @@ fn (mut app BrowserApp) draw() {
 	// delaying the window.
 	app.start_pending_navigation()
 	if app.screenshot_path != '' && !app.screenshot_scheduled { app.trace_capture_readiness(paint_document) }
-	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && app.background_resource_pending.len == 0 {
+	if app.screenshot_path != '' && !app.scroll_profile.enabled && !app.screenshot_scheduled && app.document != unsafe { nil } && !app.load_status.starts_with('Loading ') && !app.has_capture_blocking_background_resources() {
 		app.note_screenshot_initial_viewport(paint_document)
 		if !paint_document || app.screenshot_initial_viewport_pending()
 			|| !app.document_resources_ready_for_capture() || app.capture_page_wait_reason() != '' {

@@ -1,5 +1,6 @@
 module main
 
+import dom
 import time
 
 fn loading_throttle(cost i64) LoadFrameThrottle {
@@ -32,6 +33,27 @@ fn test_cheap_frames_new_documents_and_late_frames_are_not_throttled() {
 	late.presented_ns = 0
 	late.last_end_ns = 10 * time.second + time.millisecond
 	assert late.deadline(10 * time.second + 2 * time.millisecond, 7) == 0
+}
+
+fn test_loading_placeholder_does_not_throttle_the_first_document_frame() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut app := BrowserApp{
+		document: document
+		navigation_generation: 8
+		document_presented: true
+		load_frames: loading_throttle(100 * time.millisecond)
+	}
+	app.finish_loading_frame(time.sys_mono_now() - 100 * time.millisecond, false)
+	assert app.load_frames.generation == 7
+	assert !app.defer_loading_frame(time.sys_mono_now())
+
+	app.finish_loading_frame(time.sys_mono_now(), true)
+	assert app.load_frames.generation == 8
+	assert app.load_frames.last_end_ns == 0
+	assert app.load_frames.last_cost_ns == 0
+	app.finish_loading_frame(time.sys_mono_now() - 100 * time.millisecond, true)
+	assert app.load_frames.deadline(time.sys_mono_now(), 8) > 0
 }
 
 fn test_recent_input_keeps_the_normal_frame_cadence() {

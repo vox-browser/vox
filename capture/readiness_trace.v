@@ -13,7 +13,7 @@ const trace_capture_readiness = os.getenv('VOX_TRACE_CAPTURE_READINESS') != ''
 fn (app &BrowserApp) capture_readiness_blocker(paint_document bool) string {
 	if app.document == unsafe { nil } { return 'no document' }
 	if app.load_status.starts_with('Loading ') { return 'load status: ${app.load_status}' }
-	if app.background_resource_pending.len > 0 {
+	if app.has_capture_blocking_background_resources() {
 		mut urls := []string{}
 		for url, _ in app.background_resource_pending {
 			urls << url

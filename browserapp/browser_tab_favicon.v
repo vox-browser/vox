@@ -124,7 +124,7 @@ fn (mut app BrowserApp) enqueue_initial_tab_favicon(mut jobs []ResourceFetchJob)
 	discovery.leave()
 	if (address.starts_with('http://') || address.starts_with('https://'))
 		&& !app.favicon_awaits_document_image(address) {
-		app.enqueue_background_resource(address, mut jobs)
+		app.enqueue_background_resource(address, mut jobs, tab_favicon: address == fallback)
 	}
 }
 
@@ -151,7 +151,7 @@ fn (mut app BrowserApp) browser_tab_favicon_id() int {
 	for _ in 0 .. 2 {
 		candidate := if cache.favicon_fallback { fallback } else { address }
 		if app.favicon_awaits_document_image(candidate) { return -1 }
-		if image := app.background_image(candidate) {
+		if image := app.background_image(candidate, tab_favicon: candidate == fallback) {
 			cache.favicon_image_id = image.id
 			cache.favicon_complete = true
 			return image.id

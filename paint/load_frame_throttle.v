@@ -9,6 +9,7 @@ import time
 const disable_load_frame_throttle = os.getenv('VOX_DISABLE_LOAD_RENDER_THROTTLE') != ''
 const load_frame_throttle_diagnostics = os.getenv('VOX_LOAD_RENDER_THROTTLE_DIAGNOSTICS') != ''
 const disable_blocking_script_frame_yield = os.getenv('VOX_DISABLE_BLOCKING_SCRIPT_FRAME_YIELD') == '1'
+const throttle_before_first_document_frame = os.getenv('VOX_THROTTLE_BEFORE_FIRST_DOCUMENT_FRAME') == '1'
 // While a page hydrates, scripts change the DOM between nearly every frame and
 // each frame relays out and repaints it. A frame below this cost is not
 // throttled; one above it waits until the main thread has had several times
@@ -156,15 +157,22 @@ fn (mut state LoadFrameThrottle) defer_frame(delay i64) {
 	state.deferred_frames++
 }
 
-// Records a rendered frame's cost. The first presented frame of a navigation
-// starts its loading window.
-fn (mut app BrowserApp) finish_loading_frame(start i64) {
+// Start the loading window when the navigation paints a document frame.
+// Preparing layout beneath a blank loading frame gives no pixels to preserve
+// while the throttle waits. After the first paint, preparation of later
+// frames still counts toward the throttle.
+fn (mut app BrowserApp) finish_loading_frame(start i64, painted_document bool) {
 	if app.document == unsafe { nil } || !app.document_presented { return }
 	now := time.sys_mono_now()
 	mut state := &app.load_frames
 	if state.generation != app.navigation_generation {
+		if !painted_document && !throttle_before_first_document_frame { return }
 		state.generation = app.navigation_generation
 		state.presented_ns = now
+		state.last_end_ns = 0
+		state.last_cost_ns = 0
+		state.quiet_start_ns = 0
+		state.quiet_cpu_ns = 0
 		state.deferred_frames = 0
 		state.quiet_releases = 0
 	}
