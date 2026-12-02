@@ -63,7 +63,7 @@ fn test_user_agent_lazy_rules_serialize_exactly_as_eager_rules() {
 		for index in 0 .. lazy.rules.length() {
 			rule := lazy.rules.item(index) or { panic('lazy rule') }
 			reference := eager.rules.item(index) or { panic('eager rule') }
-			if declaration := rule.declaration {
+			if declaration := rule.declaration() {
 				if declaration.deferred_declarations_ != none { deferred++ }
 			}
 			assert rule.css_text() == reference.css_text()

@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import processmetrics
@@ -655,6 +656,17 @@ fn pseudo_element_supports_property(pseudo_element dom.PseudoElement, property_i
 	}
 }
 
+struct TypedDeclarationProperties {
+	properties []StyleProperty
+	flow_context_properties []StyleProperty
+	// Bit 0 covers normal declarations. Bit 1 covers !important declarations.
+	importance_mask u8
+	may_have_logical_aliases bool
+	may_set_content bool
+}
+
+__global empty_typed_declaration_properties = TypedDeclarationProperties{}
+
 // The typed declaration properties of `declaration`, mirroring Ladybird's
 // CSSStyleProperties::properties() (Vector<StyleProperty>). The port stores each declaration entry as
 // a serialized CSSStyleProperty{name, value, important, style_value?}; this re-types it into the
@@ -663,8 +675,18 @@ fn pseudo_element_supports_property(pseudo_element dom.PseudoElement, property_i
 // properties (`--*`, kept separately in `custom_properties`) are not included; entries whose name
 // isn't a known property, or whose value fails to parse, are skipped.
 fn declaration_style_properties(declaration &CSSStyleProperties) []StyleProperty {
-	if cached := declaration.typed_properties_cache_ {
-		return unsafe { cached }
+	cache := typed_declaration_properties(declaration)
+	return unsafe { cache.properties }
+}
+
+fn typed_declaration_properties(declaration &CSSStyleProperties) &TypedDeclarationProperties {
+	if declaration.typed_properties_cache_ != unsafe { nil } {
+		return declaration.typed_properties_cache_
+	}
+	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
+	if declaration.properties.len == 0 {
+		mutable_declaration.typed_properties_cache_ = &empty_typed_declaration_properties
+		return &empty_typed_declaration_properties
 	}
 	persistent := platform.enter_persistent_if(declaration.has_process_lifetime_sheet())
 	defer { platform.leave_persistent(persistent) }
@@ -697,13 +719,15 @@ fn declaration_style_properties(declaration &CSSStyleProperties) []StyleProperty
 		may_have_logical_aliases = may_have_logical_aliases
 			|| property_is_logical_alias(property_id) || property_is_shorthand(property_id)
 	}
-	mut mutable_declaration := unsafe { &CSSStyleProperties(declaration) }
-	mutable_declaration.typed_properties_cache_ = result
-	mutable_declaration.typed_importance_mask_ = importance_mask
-	mutable_declaration.typed_may_have_logical_aliases_ = may_have_logical_aliases
-	mutable_declaration.typed_flow_context_properties_ = flow_context_properties
-	mutable_declaration.typed_may_set_content_ = may_set_content
-	return result
+	cache := &TypedDeclarationProperties{
+		properties: result
+		flow_context_properties: flow_context_properties
+		importance_mask: importance_mask
+		may_have_logical_aliases: may_have_logical_aliases
+		may_set_content: may_set_content
+	}
+	mutable_declaration.typed_properties_cache_ = cache
+	return cache
 }
 
 // One expanded longhand from a shorthand expansion: its property id and (opaque) value.
@@ -911,16 +935,17 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 }
 
 fn cascade_one_declaration(mut cascaded_properties CascadedProperties, abstract_element dom.AbstractElement, declaration &CSSStyleProperties, source_shadow_root ?&dom.ShadowRoot, cascade_origin CascadeOrigin, important Important, layer_name ?string, logical_alias_mapping_context ?LogicalAliasMappingContext, properties_to_cascade []PropertyID) {
-	mut properties := declaration_style_properties(declaration)
+	cache := typed_declaration_properties(declaration)
+	mut properties := unsafe { cache.properties }
 	importance_bit := if important == .yes { u8(2) } else { u8(1) }
-	if declaration.typed_importance_mask_ & importance_bit == 0 {
+	if cache.importance_mask & importance_bit == 0 {
 		return
 	}
 	if !disable_flow_context_declaration_index && properties_to_cascade.len == 2
 		&& properties_to_cascade[0] == .writing_mode && properties_to_cascade[1] == .direction {
 		// No other shorthand expands to either requested property. `all` stays
 		// on the normal expansion path, including unresolved substitution.
-		properties = declaration.typed_flow_context_properties_
+		properties = unsafe { cache.flow_context_properties }
 		if properties.len == 0 { return }
 	}
 	apply_property_list_to_cascade(mut cascaded_properties, abstract_element, properties, cascade_origin, important, layer_name, voidptr(declaration), source_shadow_root, logical_alias_mapping_context, properties_to_cascade)
@@ -2302,26 +2327,17 @@ pub fn computed_styles_with_and_without_inline(element &dom.Element) ?ComputedSt
 	saved_properties := element_inline_style.properties.clone()
 	saved_custom_properties := element_inline_style.custom_properties.clone()
 	saved_typed_properties_cache := element_inline_style.typed_properties_cache_
-	saved_typed_importance_mask := element_inline_style.typed_importance_mask_
-	saved_typed_logical_aliases := element_inline_style.typed_may_have_logical_aliases_
-	saved_typed_flow_context := element_inline_style.typed_flow_context_properties_
-	saved_typed_content := element_inline_style.typed_may_set_content_
 	saved_custom_property_data := abstract_element.custom_property_data()
 
 	mut mutable_inline_style := unsafe { &CSSStyleProperties(element_inline_style) }
 	mutable_inline_style.properties = []CSSStyleProperty{}
 	mutable_inline_style.custom_properties = map[string]StyleProperty{}
-	mutable_inline_style.typed_properties_cache_ = none
-	mutable_inline_style.typed_importance_mask_ = 0
+	mutable_inline_style.clear_typed_properties_cache()
 	without_inline := style_computer.compute_style_with_seeded_ancestors(abstract_element)
 
 	mutable_inline_style.properties = saved_properties
 	mutable_inline_style.custom_properties = saved_custom_properties.clone()
 	mutable_inline_style.typed_properties_cache_ = saved_typed_properties_cache
-	mutable_inline_style.typed_importance_mask_ = saved_typed_importance_mask
-	mutable_inline_style.typed_may_have_logical_aliases_ = saved_typed_logical_aliases
-	mutable_inline_style.typed_flow_context_properties_ = saved_typed_flow_context
-	mutable_inline_style.typed_may_set_content_ = saved_typed_content
 	mut mutable_abstract_element := abstract_element
 	mutable_abstract_element.set_custom_property_data(saved_custom_property_data)
 

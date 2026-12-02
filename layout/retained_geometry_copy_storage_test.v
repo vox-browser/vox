@@ -48,7 +48,7 @@ fn test_retained_geometry_snapshots_do_not_allocate_an_extra_boxed_used_values_r
 	mut block_snapshots := []RetainedBlockValues{cap: 256}
 	for _ in 0 .. 256 {
 		append_retained_inline_snapshot(mut inline_snapshots, node, values)
-		append_retained_block_snapshot(mut block_snapshots, node, values)
+		append_retained_block_snapshot(mut block_snapshots, node, values, unsafe { nil })
 	}
 	storage.leave(entry)
 	$if prealloc {
@@ -75,15 +75,15 @@ fn test_retained_block_snapshot_preserves_owned_geometry_after_source_storage_re
 	values.set_containing_block_used_values(state.get_mutable(parent))
 	values.set_content_width(CSSPixels.new(41))
 	values.set_grid_template_columns([CSSPixels.new(43)])
-	values.line_boxes = [LineBox{
+	values.borrow_retained_line_boxes([LineBox{
 		fragments_: [LineBoxFragment{inline_offset_: CSSPixels.new(47)}]
 		static_position_markers_: [StaticPositionMarker{inline_offset: CSSPixels.new(53)}]
-	}]
+	}])
 	source_storage.leave(source_entry)
 	mut storage := platform.new_arena('retained geometry result')
 	entry := storage.enter()
 	mut snapshots := []RetainedBlockValues{cap: 1}
-	append_retained_block_snapshot(mut snapshots, node, values)
+	append_retained_block_snapshot(mut snapshots, node, values, retained_block_snapshot_owner(document))
 	storage.leave(entry)
 	source_storage.release()
 	snapshot := unsafe { &snapshots[0] }
@@ -94,4 +94,44 @@ fn test_retained_block_snapshot_preserves_owned_geometry_after_source_storage_re
 	assert snapshot.values.line_boxes[0].fragments_[0].inline_offset_.to_double() == 47
 	assert snapshot.values.line_boxes[0].static_position_markers_[0].inline_offset.to_double() == 53
 	storage.release()
+}
+
+fn test_retained_block_snapshot_shares_document_geometry_and_detaches_on_mutation() {
+	$if !prealloc { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_native_storage()
+	mut storage := document.enter_native_storage()
+	defer {
+		storage.finish()
+		document.finalize()
+		document.release_native_storage()
+	}
+	mut node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
+	node.set_layout_index(1)
+	mut source := LayoutState.new()
+	mut values := source.get_mutable(node)
+	lines := [LineBox{fragments_: [LineBoxFragment{inline_offset_: CSSPixels.new(47)}]}]
+	values.borrow_retained_line_boxes(lines)
+	values.set_had_clearance(true)
+	owner := retained_block_snapshot_owner(document)
+	mut snapshots := []RetainedBlockValues{cap: 1}
+	append_retained_block_snapshot(mut snapshots, node, values, owner)
+	snapshot := unsafe { &snapshots[0].values }
+	assert snapshot.line_boxes.data == lines.data
+	assert voidptr(snapshot.rare_?) == voidptr(values.rare_?)
+	assert snapshot.rare_is_shared_
+	assert values.rare_is_shared_
+
+	mut replay := LayoutState.new()
+	mut restored := replay.restore_layout_values(node, snapshot, none, snapshot.rare_is_shared_)
+	assert voidptr(restored.rare_?) == voidptr(snapshot.rare_?)
+	assert restored.line_boxes.data == lines.data
+	restored.set_had_clearance(false)
+	assert !restored.had_clearance()
+	assert values.had_clearance()
+	mut writable := source.get_mutable(node)
+	writable.line_boxes[0].fragments_[0].inline_offset_ = CSSPixels.new(53)
+	writable.set_had_clearance(false)
+	assert snapshot.had_clearance()
+	assert snapshot.line_boxes[0].fragments_[0].inline_offset_ == CSSPixels.new(47)
 }

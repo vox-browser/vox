@@ -4,13 +4,15 @@ import platform
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand
-// slots are resolved once per compiled body (closures share them), so the
-// inline handlers index the frame directly. Unused operands keep 0xffffffff.
+// slots are resolved when the inline interpreter first needs them. All
+// inline operands are validated and must fit in the compact frame range.
+const compact_operand_slot_count = u64(1) << 16
+
 struct OperandSlots {
-	dst u32
-	lhs u32
-	rhs u32
-	src u32
+	dst u16
+	lhs u16
+	rhs u16
+	src u16
 }
 
 // Operand.validated_slot()'s per-type bases, indexed by the operand tag.
@@ -36,10 +38,10 @@ fn (executable &Executable) operand_slots_for(bases [4]u32) &OperandSlots {
 		mut slots := []OperandSlots{len: executable.instructions.len}
 		for index, instruction in executable.instructions {
 			slots[index] = OperandSlots{
-				dst: operand_slot(instruction.dst, bases)
-				lhs: operand_slot(instruction.lhs, bases)
-				rhs: operand_slot(instruction.rhs, bases)
-				src: operand_slot(instruction.src, bases)
+				dst: u16(operand_slot(instruction.dst, bases))
+				lhs: u16(operand_slot(instruction.lhs, bases))
+				rhs: u16(operand_slot(instruction.rhs, bases))
+				src: u16(operand_slot(instruction.src, bases))
 			}
 		}
 		platform.leave_persistent(persistent)

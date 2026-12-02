@@ -14,12 +14,23 @@ mut:
 	resource_owner_was_set bool
 }
 
-// Retiring tokenizer input cannot be retained by a lazy rule. Keep the exact
-// spelling, including comments that separate otherwise mergeable tokens.
+// The name and exact value spelling share one immutable allocation, with
+// a NUL terminator after each. Lengths also cover embedded NUL bytes.
 struct DeferredPropertySource {
-	name      string
-	text      string
-	important Important
+	spelling    &u8 = unsafe { nil }
+	name_length int
+	text_length int
+	important   Important
+}
+
+fn (source DeferredPropertySource) name() string {
+	if source.name_length == 0 { return '' }
+	return unsafe { tos(source.spelling, source.name_length) }
+}
+
+fn (source DeferredPropertySource) text() string {
+	if source.text_length == 0 { return '' }
+	return unsafe { tos(source.spelling + source.name_length + 1, source.text_length) }
 }
 
 // A whole-sheet conversion keeps these three fields fixed. Only rules
@@ -42,19 +53,24 @@ fn (parser &RuleSelectorParser) deferred_style_params() &ParsingParams {
 	return &ParsingParams{...parser.parsing_params()}
 }
 
-fn (mut parser RuleSelectorParser) declaration_for_style_rule(declarations []Declaration) &CSSStyleProperties {
+struct RuleDeclarationInput {
+	properties ?&CSSStyleProperties
+	deferred &DeferredStyleDeclaration = unsafe { nil }
+}
+
+fn (mut parser RuleSelectorParser) declaration_for_style_rule(declarations []Declaration) RuleDeclarationInput {
 	if !parser.defer_style_declarations || declarations.len == 0 {
-		return parser.convert_to_style_declaration(declarations)
+		return RuleDeclarationInput{properties: parser.convert_to_style_declaration(declarations)}
 	}
-	return &CSSStyleProperties{
-		deferred_declarations_: &DeferredStyleDeclaration{
+	return RuleDeclarationInput{
+		deferred: &DeferredStyleDeclaration{
 			declarations:        if parser.component_input_transient {
 				[]Declaration{}
 			} else {
 				parser.own_deferred_rule_declarations(declarations)
 			}
 			source_declarations: if parser.component_input_transient {
-				deferred_property_sources(declarations)
+				parser.source_declarations_for_style_rule(declarations)
 			} else {
 				[]DeferredPropertySource{}
 			}
@@ -63,12 +79,63 @@ fn (mut parser RuleSelectorParser) declaration_for_style_rule(declarations []Dec
 	}
 }
 
+fn current_style_rule_storage() &platform.RetainedArena {
+	if platform.arena_entered() && !platform.transient_arena_entered() {
+		return platform.current_retained_arena()
+	}
+	return unsafe { nil }
+}
+
+fn (mut rule CSSRule) set_declaration(properties &CSSStyleProperties) {
+	mut declaration := unsafe { &CSSStyleProperties(properties) }
+	declaration.set_parent_rule(&rule)
+	rule.declaration_ = properties
+}
+
+fn (mut rule CSSRule) set_declaration_input(input RuleDeclarationInput) {
+	if properties := input.properties {
+		rule.set_declaration(properties)
+		return
+	}
+	owner := current_style_rule_storage()
+	if owner == unsafe { nil } {
+		rule.set_declaration(&CSSStyleProperties{deferred_declarations_: input.deferred})
+		return
+	}
+	// Until style matching or CSSOM requests it, the rule only stores its
+	// deferred input. No mutable declaration or custom map exists.
+	rule.storage_owner_ = owner
+	rule.deferred_declaration_ = input.deferred
+}
+
+pub fn (rule &CSSRule) declaration() ?&CSSStyleProperties {
+	if existing := rule.declaration_ { return existing }
+	pending := rule.deferred_declaration_
+	if pending == unsafe { nil } { return none }
+	mut owner := rule.storage_owner_
+	mut allocations := owner.enter_nested()
+	defer { allocations.finish() }
+	mut target := unsafe { &CSSRule(rule) }
+	declaration := &CSSStyleProperties{parent_rule: rule, deferred_declarations_: pending}
+	target.deferred_declaration_ = unsafe { nil }
+	target.declaration_ = declaration
+	return declaration
+}
+
 // Syntax and selectors are parsed eagerly. Only ordinary style-rule property
 // conversion waits for matching or CSSOM access; descriptors stay eager.
 fn (properties &CSSStyleProperties) ensure_declarations_parsed() {
 	deferred := properties.deferred_declarations_ or { return }
-	persistent := platform.enter_persistent_if(properties.has_process_lifetime_sheet())
-	defer { platform.leave_persistent(persistent) }
+	mut owner := unsafe { &platform.RetainedArena(nil) }
+	if rule := properties.parent_rule {
+		owner = rule.storage_owner_
+	}
+	mut allocations := if owner != unsafe { nil } { owner.enter_nested() } else { platform.RetainedArenaScope{} }
+	persistent := platform.enter_persistent_if(owner == unsafe { nil } && properties.has_process_lifetime_sheet())
+	defer {
+		platform.leave_persistent(persistent)
+		allocations.finish()
+	}
 	mut target := unsafe { &CSSStyleProperties(properties) }
 	target.deferred_declarations_ = none
 	params := deferred.params or { &ParsingParams{} }
@@ -80,15 +147,14 @@ fn (properties &CSSStyleProperties) ensure_declarations_parsed() {
 		declared_namespaces: params.declared_namespaces
 		is_ua_style_sheet:   params.is_ua_style_sheet
 	}
-	mut parsed := if deferred.source_declarations.len > 0 {
-		parser.convert_source_declarations(deferred.source_declarations)
+	// The rule already owns the CSSOM declaration. Publish its values into
+	// that object so materialization consumes only one declaration allocation.
+	if deferred.source_declarations.len > 0 {
+		parser.write_source_declarations(deferred.source_declarations, mut target)
 	} else {
-		parser.convert_to_style_declaration(deferred.declarations)
+		parser.write_style_declaration(deferred.declarations, []?StyleValue{}, mut target)
 	}
-	target.properties = parsed.properties
-	target.custom_properties = parsed.custom_properties.move()
-	target.typed_properties_cache_ = none
-	target.typed_importance_mask_ = 0
+	target.clear_typed_properties_cache()
 	target.set_rule_base_url(deferred.base_url)
 	if deferred.resource_owner_was_set {
 		target.set_rule_resource_owner(deferred.resource_owner)

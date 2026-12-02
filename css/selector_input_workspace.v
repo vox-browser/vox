@@ -1,41 +1,46 @@
 module css
 
-$if prealloc {
-	import platform
-}
+import platform
 
-// A selector retains its serialized source and parsed graph, never the
-// component vectors or escaping buffers used to construct that source.
-fn (mut parser RuleSelectorParser) consume_selector_source(mut tokens ParserTokenStream) string {
+// Selector graphs and memo keys own their text. The source used to validate
+// or look up a selector only has to live until that lookup finishes.
+fn (mut parser RuleSelectorParser) parse_selector_list_member(mut tokens ParserTokenStream,
+	mode ParserSelectorType, parsing_mode SelectorParsingMode) ?Selector {
+	mut parts := []ComponentValue{}
 	if !disable_borrowed_selector_spans {
-		// A borrowed span allocates nothing; a direct copy needs no scratch.
-		parts := parser.consume_selector_component_span(mut tokens)
-		if text := direct_selector_prelude_text(parts) { return text }
-		return owned_selector_prelude_text(parts)
+		parts = parser.consume_selector_component_span(mut tokens)
+		mut short_source := [256]u8{}
+		unsafe {
+			// Pass the fixed array as a buffer so V keeps it on the stack.
+			if text := direct_selector_prelude_text(parts, &u8(short_source), short_source.len) {
+				return parser.parse_selector_member_text(text, mode, parsing_mode)
+			}
+		}
 	}
-	$if prealloc {
-		scratch := platform.begin_thread_scratch('selector input')
-		parts := parser.consume_selector_component_span(mut tokens)
-		text := parser_selector_prelude_to_string(parts).trim_space()
-		scratch.leave()
-		owned := text.clone()
-		scratch.finish()
-		return owned
+	scratch := platform.begin_thread_scratch('selector input')
+	defer { scratch.finish() }
+	if disable_borrowed_selector_spans {
+		parts = parser.consume_selector_component_span(mut tokens)
 	}
-	parts := parser.consume_selector_component_span(mut tokens)
-	return parser_selector_prelude_to_string(parts).trim_space()
+	text := parser_selector_prelude_to_string(parts).trim_space()
+	scratch.leave()
+	return parser.parse_selector_member_text(text, mode, parsing_mode)
 }
 
-fn owned_selector_prelude_text(parts []ComponentValue) string {
-	$if prealloc {
-		scratch := platform.begin_thread_scratch('selector input')
-		text := parser_selector_prelude_to_string(parts).trim_space()
-		scratch.leave()
-		owned := text.clone()
-		scratch.finish()
-		return owned
+fn (mut parser RuleSelectorParser) parse_selector_member_text(text string, mode ParserSelectorType,
+	parsing_mode SelectorParsingMode) ?Selector {
+	if text.len == 0 {
+		if parsing_mode == .forgiving { return selector_from_text('') }
+		return none
 	}
-	return parser_selector_prelude_to_string(parts).trim_space()
+	if selector := parser.parse_memoized_rule_selector(text, mode) { return selector }
+	if parsing_mode == .forgiving {
+		owned := text.clone()
+		return create_selector(owned, [CompoundSelector{
+			simple_selectors: [invalid_simple_selector(owned)]
+		}])
+	}
+	return none
 }
 
 fn (mut parser RuleSelectorParser) consume_selector_component_span(mut tokens ParserTokenStream) []ComponentValue {

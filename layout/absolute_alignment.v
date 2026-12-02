@@ -42,7 +42,7 @@ fn absolute_axis_starts_low(node &Node, horizontal bool) bool {
 fn absolute_aligned_axis_offset(alignment AbsoluteSelfAlignment, box &Node, containing &Node,
 	horizontal bool, start CSSPixels, end CSSPixels, extent CSSPixels, outer_size CSSPixels) CSSPixels {
 	available := extent.minus(start).minus(end)
-	free := available.minus(outer_size)
+	free_space := available.minus(outer_size)
 	starts_low := absolute_axis_starts_low(containing, horizontal)
 	mut low := starts_low
 	mut center := false
@@ -55,14 +55,14 @@ fn absolute_aligned_axis_offset(alignment AbsoluteSelfAlignment, box &Node, cont
 		'right' { low = false }
 		else {}
 	}
-	if alignment.overflow == 'safe' && free.raw_value() < 0 {
+	if alignment.overflow == 'safe' && free_space.raw_value() < 0 {
 		low = starts_low
 		center = false
 	}
-	mut offset := start.plus(if center { free.divided_by_float(2) } else if low { CSSPixels.new(0) } else { free })
+	mut offset := start.plus(if center { free_space.divided_by_float(2) } else if low { CSSPixels.new(0) } else { free_space })
 	// Default overflow alignment allows crossing an inset, but shifts back into
 	// the union of the inset-modified and original containing blocks when possible.
-	if alignment.overflow == '' && free.raw_value() < 0 {
+	if alignment.overflow == '' && free_space.raw_value() < 0 {
 		low_edge := css_pixels_min(CSSPixels.new(0), start)
 		high_edge := css_pixels_max(extent, extent.minus(end))
 		if outer_size.raw_value() <= high_edge.minus(low_edge).raw_value() {

@@ -4,6 +4,10 @@ module libjs
 import os
 import rand
 
+$if gcboehm ? {
+	fn C.GC_gcollect()
+}
+
 fn generator_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'generator-execution.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
@@ -21,7 +25,7 @@ fn test_generators_keep_independent_frames_arguments_this_and_lexical_scope() {
 	assert generator_eval(mut vm, 'class A{get value(){return 20}}class B extends A{#value=22;*values(){yield super.value;yield this.#value}}var i=new B().values();i.next().value+i.next().value===42')!.as_bool()
 	assert generator_eval(mut vm, 'function factory(){let value=20;return function*(){yield value;yield ()=>++value}}var i=factory()(),a=i.next(),b=i.next(),closure=b.value;i.next();a.value===20&&closure()===21')!.as_bool()
 	global := vm.realm().global_object_record()
-	completed := global.get(mut vm, PropertyName.from_str('i'))!.as_object().generator_execution?
+	completed := global.get(mut vm, PropertyName.from_str('i'))!.as_object().exotic_slots.generator_execution?
 	assert completed.context == none && completed.function == none
 	assert vm.interpreter_stack().depth() == 0
 }
@@ -44,6 +48,45 @@ fn test_generator_return_closes_nested_for_of_iterators_before_outer_finally() {
 	assert generator_eval(mut vm, 'var cleaned=0;function* g(){try{yield 20;yield 22}finally{cleaned++}}for(var value of g()){break}cleaned===1')!.as_bool()
 }
 
+fn test_generator_snapshot_keeps_private_records_across_yield() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert generator_eval(mut vm, '
+		var target={value:0}, closes=0, iterable={};
+		iterable[Symbol.iterator]=function(){
+			return {next(){return {value:undefined}},return(){closes++;return {}}};
+		};
+		function* assign(){with(target){[value=yield 1]=iterable}}
+		var binding=assign();
+		var original={get value(){return 2},set value(v){this.answer=v}};
+		var replacement={set value(v){this.answer=-v}};
+		var receiver={__proto__:original,*update(){super.value+=yield 2}};
+		var property=receiver.update();
+		binding.next().value===1&&property.next().value===2
+	')!.as_bool()
+	global := vm.realm().global_object_record()
+	mut seen := []ValueTag{}
+	for name in ['binding', 'property'] {
+		generator := global.get(mut vm, PropertyName.from_str(name))!.as_object().exotic_slots.generator_execution?
+		context := generator.context?
+		mut roots := HeapRoots{}
+		context.visit_roots(mut roots)
+		for value in context.values {
+			if value.tag() in [.binding_reference, .iterator_record, .super_reference] {
+				assert roots.contains(value.cell()) && !value.is_object()
+				if value.tag() !in seen { seen << value.tag() }
+			}
+		}
+	}
+	assert seen.len == 3
+	generator_eval(mut vm, 'Object.setPrototypeOf(receiver,replacement);original=null')!
+	$if gcboehm ? { C.GC_gcollect() }
+	assert generator_eval(mut vm, '
+		var assigned=binding.next(42),updated=property.next(40);
+		assigned.done&&updated.done&&target.value===42&&closes===1&&receiver.answer===42
+	')!.as_bool()
+}
+
 fn test_generator_reentrancy_brand_and_uncaught_error_close_the_generator() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	assert generator_eval(mut vm, 'var it,rejected=false;function* g(){try{it.next()}catch(e){rejected=e instanceof TypeError}yield 42}it=g();it.next().value===42&&rejected')!.as_bool()
@@ -56,7 +99,7 @@ fn test_generator_suspension_and_resumption_share_the_callers_instruction_budget
 	mut script := Script.parse('for(var n of endless){}', vm.realm(), 'generator-budget.js', unsafe { nil })!
 	vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) or {
 		assert thrown_value(err).as_object().error_message()?.contains('instruction budget')
-		assert generator_eval(mut vm, '6*7')!.number == 42
+		assert generator_eval(mut vm, '6*7')!.as_double() == 42
 		return
 	}
 	assert false, 'Generator resumes must share the active instruction budget'

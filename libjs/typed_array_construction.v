@@ -26,9 +26,9 @@ pub fn construct_typed_array(mut vm VM, kind BufferElementType, new_target &Obje
 		mut array := create_typed_array_from_constructor(mut vm, kind, 0, new_target,
 			intrinsic_prototype)!
 		object := first.as_object()
-		if source := object.typed_array {
+		if source := object.exotic_object_slots().typed_array {
 			initialize_typed_array_from_typed_array(mut vm, mut array, source)!
-		} else if buffer := object.array_buffer {
+		} else if buffer := object.exotic_object_slots().array_buffer {
 			initialize_typed_array_from_array_buffer(mut vm, mut array, buffer, vm.argument(1),
 				vm.argument(2))!
 		} else {

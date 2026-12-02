@@ -14,11 +14,11 @@ fn test_private_fields_use_name_identity_and_ignore_ordinary_properties_and_exte
 	assert object.internal_prevent_extensions()
 	object.private_field_add(mut vm, name, Value.from_i32(17))!
 	object.private_field_add(mut vm, other, js_undefined())!
-	assert object.private_get(mut vm, name)!.number == 17
+	assert object.private_get(mut vm, name)!.as_double() == 17
 	assert object.private_get(mut vm, other)!.is_undefined()
 	object.private_set(mut vm, name, Value.from_i32(42))!
-	assert object.private_get(mut vm, name)!.number == 42
-	assert object.get(mut vm, PropertyName.from_str('#value'))!.number == 99
+	assert object.private_get(mut vm, name)!.as_double() == 42
+	assert object.get(mut vm, PropertyName.from_str('#value'))!.as_double() == 99
 	assert object.own_property_keys().len == 1
 	if _ := object.private_field_add(mut vm, name, Value.from_i32(0)) {
 		assert false
@@ -93,7 +93,7 @@ fn test_private_accessors_keep_receiver_arguments_missing_handlers_and_abrupt_co
 		kind:  .accessor
 		value: Value.from_accessor(Accessor.create(getter.object, setter.object, none))
 	})!
-	assert object.private_get(mut vm, name)!.number == 42
+	assert object.private_get(mut vm, name)!.as_double() == 42
 	object.private_set(mut vm, name, Value.from_i32(17))!
 	assert trace.receivers == [Value.from_object(object), Value.from_object(object)]
 	assert trace.values == [Value.from_i32(17)]
@@ -125,12 +125,12 @@ fn test_private_accessors_keep_receiver_arguments_missing_handlers_and_abrupt_co
 	if _ := object.private_get(mut vm, abrupt_name) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 123
+		assert thrown_value(err).as_double() == 123
 	}
 	if _ := object.private_set(mut vm, abrupt_name, js_undefined()) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 123
+		assert thrown_value(err).as_double() == 123
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
@@ -147,7 +147,7 @@ fn test_private_element_host_hook_precedes_duplicate_check_and_rejections_do_not
 	if _ := object.private_field_add(mut vm, name, js_undefined()) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	if _ := object.private_method_or_accessor_add(mut vm, PrivateElement{
 		key:   private_test_name(2, '#method')
@@ -156,10 +156,10 @@ fn test_private_element_host_hook_precedes_duplicate_check_and_rejections_do_not
 	}) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert object.slots.private_elements.len == 1
-	assert object.private_get(mut vm, name)!.number == 42
+	assert object.private_get(mut vm, name)!.as_double() == 42
 }
 
 fn test_private_references_resolve_nearest_environment_and_dispatch_private_storage() {
@@ -181,9 +181,9 @@ fn test_private_references_resolve_nearest_environment_and_dispatch_private_stor
 	assert reference.is_private_reference() && reference.is_property_reference() && reference.is_strict()
 	assert !reference.is_super_reference()
 	assert reference.get_this_value() == Value.from_object(object)
-	assert reference.get_value(mut vm)!.number == 42
+	assert reference.get_value(mut vm)!.as_double() == 42
 	reference.put_value(mut vm, Value.from_i32(99))!
-	assert object.private_get(mut vm, inner_name)!.number == 99
-	assert object.private_get(mut vm, outer_name)!.number == 17
+	assert object.private_get(mut vm, inner_name)!.as_double() == 99
+	assert object.private_get(mut vm, outer_name)!.as_double() == 17
 	assert object.own_property_keys().len == 0
 }

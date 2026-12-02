@@ -67,7 +67,7 @@ fn (mut host Host) install_fetch_objects() ! {
 		host.closures << voidptr(construct)
 		constructor := libjs.NativeFunction.create_constructor(mut vm, host.realm, host.realm.function_prototype,
 			fn (mut vm libjs.VM) !libjs.Value { return vm.throw_error(.type_error, 'Fetch interface constructor requires new') }, construct, if is_request { 1 } else { 0 }, libjs.PropertyName.from_str(name)).object
-		mut function := constructor
+		mut function := unsafe { constructor }
 		function.define_direct_property(libjs.PropertyName.from_str('prototype'), libjs.Value.from_object(prototype), 0)
 		prototype.define_direct_property(libjs.PropertyName.from_str('constructor'), libjs.Value.from_object(constructor), libjs.attribute_writable | libjs.attribute_configurable)
 		prototype.define_direct_property(libjs.PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), libjs.Value.from_string(vm.create_string_from_str(name)), libjs.attribute_configurable)
@@ -157,9 +157,9 @@ fn (mut host Host) consume_fetch_body(body fetch.BodyMixin, method string, capab
 		host.invoke_fetch_callback(fn [owner, method, capability, content_type, bytes] (mut vm libjs.VM) !libjs.Value {
 			mut host := unsafe { &Host(owner) }
 			value := host.fetch_body_result(mut vm, method, bytes, content_type) or {
-				return libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])
+				return capability.settle_value(mut vm, true, host.fetch_error_value(mut vm, err))
 			}
-			return libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [value])
+			return capability.settle_value(mut vm, false, value)
 		})
 		host.release_completed_fetch_aborts()
 	}, fn [owner, capability] (reason webidl.Value) {

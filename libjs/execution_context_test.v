@@ -42,6 +42,37 @@ fn test_execution_contexts_lay_out_registers_locals_constants_and_arguments() {
 	assert partial.argument(1).as_i32() == 3
 }
 
+fn test_suspended_frame_rejoins_at_the_exact_stack_limit_with_its_values() {
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(7)]
+	}
+	mut stack := InterpreterStack.new()
+	mut original := stack.allocate(6, executable.constants, 2)?
+	original.executable = executable
+	original.frame_initialized = true
+	original.program_counter = 4
+	original.values[5] = Value.from_i32(11)
+	original.set_argument(1, Value.from_i32(42))
+	mut saved := original.copy()
+	saved_id := saved.frame_id
+	size := stack.top()
+	stack.limit = size
+	assert !stack.attach_suspended_frame(mut saved, executable)
+	assert !saved.stack_allocated && saved.frame_id == saved_id
+	assert stack.depth() == 1 && stack.top() == size
+	stack.deallocate(0)
+
+	assert stack.attach_suspended_frame(mut saved, executable)
+	assert stack.is_exhausted() && stack.depth() == 1
+	assert voidptr(stack.contexts[0]) == voidptr(saved)
+	assert saved.frame_id != saved_id && saved.program_counter == 4
+	assert saved.values[5].as_i32() == 11 && saved.values[6].as_i32() == 7
+	assert saved.argument(1).as_i32() == 42
+	stack.deallocate(0)
+	assert !saved.stack_allocated && stack.depth() == 0 && stack.top() == 0
+}
+
 fn test_execution_context_roots_depend_on_frame_initialization() {
 	mut vm := VM.create()
 	realm := Realm.create()

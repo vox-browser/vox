@@ -36,7 +36,7 @@ fn native_binding_instruction(instruction Instruction, executable &Executable, p
 		instruction.rhs.slot(executable, 0, true) or { return '' }
 	} else { u32(0) }
 	callee := instruction.op == .get_callee_and_this
-	store_receiver := if callee { 'v[${receiver}]=(NV){.tag=${int(ValueTag.undefined)}};' } else { '' }
+	store_receiver := if callee { 'v[${receiver}]=(NV){0};' } else { '' }
 	return '{ static const uint32_t plan[]={${pc},${instruction.identifier},${dst},${receiver},${int(callee)}}; NV result; if(!binding_read(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${dst}]=result; ${store_receiver} }'
 }
 

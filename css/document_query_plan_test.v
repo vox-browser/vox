@@ -63,6 +63,70 @@ fn test_query_plan_metadata_survives_the_first_callers_scratch_scope() {
 	assert query_selector_all(document.as_node(), text).len == 0
 }
 
+fn test_native_query_cache_retires_with_its_document() {
+	$if prealloc {
+		mut document := dom.Document.create(dom.url_about_blank())
+		document.enable_native_storage()
+		defer { document.finalize() }
+		arena := document.native_storage().arena
+		root := plan_element(document, document.as_node(), 'main')
+		mut child := plan_element(document, root.as_node(), 'span')
+		child.set_attribute_value('data-label', 'λ😀')
+		text := 'main > span[data-label="λ😀"]'
+		input := platform.begin_thread_scratch('borrowed native selector query')
+		borrowed := text.clone()
+		plan := document_query_plan(document, borrowed) or { panic('query plan') }
+		assert document_query_plan(document, '['.clone()) == none
+		assert arena.contains(voidptr(plan))
+		assert arena.contains(voidptr(plan.selectors.selectors[0].data_))
+		input.finish()
+
+		// The lazy subject index must use the same owner when its first
+		// reader enters a scratch scope.
+		workspace := platform.begin_thread_scratch('native selector query reader')
+		assert query_selector_all(document.as_node(), text).len == 1
+		assert arena.contains(voidptr(plan.subject_buckets()))
+		workspace.finish()
+		assert child.matches(text)!
+		assert document_query_plan(document, '[') == none
+		hook := document.selector_query_hook() or { panic('query hook') }
+		assert arena.contains(hook.target)
+
+		document.release_native_storage()
+		assert document.selector_query_hook() == none
+		assert arena.usage().used == 0
+	}
+}
+
+fn query_selector_parse_retained_bytes(text string, retire_workspace bool) u64 {
+	mut arena := platform.new_arena('query selector parser budget')
+	entry := arena.enter()
+	parsed := if retire_workspace {
+		parse_owned_query_selector_list(text)
+	} else {
+		parse_query_selector_list(text.clone())
+	}
+	selectors := parsed or { panic(text) }
+	assert selectors.len() == 32
+	arena.leave(entry)
+	used := arena.usage().used
+	arena.release()
+	return used
+}
+
+fn test_query_selector_parser_retires_construction_allocations() {
+	$if prealloc {
+		text := 'main > :is(.card:not([hidden]), [role="article"]) + span[data-label="λ😀"], '.repeat(31)
+			+ 'main > span'
+		ordinary := query_selector_parse_retained_bytes(text, false)
+		retained := query_selector_parse_retained_bytes(text, true)
+		if document_query_plan_diagnostics {
+			eprintln('Vox DOM selector parser retained bytes ${ordinary} -> ${retained}')
+		}
+		assert retained < ordinary, 'retained=${retained} ordinary=${ordinary}'
+	}
+}
+
 fn test_general_query_plans_preserve_scope_relations_and_cached_failures() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }

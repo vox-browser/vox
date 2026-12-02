@@ -7,8 +7,8 @@ module libjs
 fn perform_import_call(mut vm VM, specifier Value, options Value) !Value {
 	active := vm.get_active_script_or_module()
 	referrer := match active.kind {
-		.script { ImportedModuleReferrer.from_script(active.script or { return error('Missing import script') }) }
-		.module { ImportedModuleReferrer.from_module(active.module_record or { return error('Missing import module') }) }
+		.script { ImportedModuleReferrer.from_script(active.script() or { return error('Missing import script') }) }
+		.module { ImportedModuleReferrer.from_module(active.module_record() or { return error('Missing import module') }) }
 		.empty { ImportedModuleReferrer.from_realm(vm.realm()) }
 	}
 	constructor := vm.realm().promise_constructor or { return error('Missing intrinsic Promise constructor') }
@@ -31,7 +31,7 @@ fn reject_dynamic_import_error(mut vm VM, capability &JSPromiseCapability, err I
 	reason := if is_throw_completion(err) { thrown_value(err) } else {
 		Value.from_object(create_error(mut vm, vm.realm(), .internal_error, utf16_string(err.msg())))
 	}
-	call(mut vm, capability.reject, js_undefined(), [reason])!
+	capability.settle(mut vm, true, reason)!
 	return capability.promise
 }
 
@@ -79,7 +79,7 @@ fn dynamic_import_attributes(mut vm VM, options Value) ![]ImportAttribute {
 // No user-replaced .then or @@species participates in these continuations.
 fn continue_dynamic_import(mut vm VM, capability &JSPromiseCapability, result ModuleLoadResult) ! {
 	if reason := result.thrown {
-		call(mut vm, capability.reject, js_undefined(), [reason])!
+		capability.settle(mut vm, true, reason)!
 		return
 	}
 	loaded := result.module_record or { return error('Import loader returned no module') }
@@ -91,7 +91,7 @@ fn continue_dynamic_import(mut vm VM, capability &JSPromiseCapability, result Mo
 	mut module_record := unsafe { &SourceTextModule(target) }
 	loading := module_record.load_requested_modules(mut vm, unsafe { nil })
 	reject := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [capability] (mut vm VM) !Value {
-		call(mut vm, capability.reject, js_undefined(), [vm.argument(0)])!
+		capability.settle(mut vm, true, vm.argument(0))!
 		return js_undefined()
 	}, 1, PropertyName.from_str(''), none).object
 	link_and_evaluate := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [target, capability, reject] (mut vm VM) !Value {
@@ -101,7 +101,7 @@ fn continue_dynamic_import(mut vm VM, capability &JSPromiseCapability, result Mo
 		fulfilled := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [target, capability] (mut vm VM) !Value {
 			mut module_record := unsafe { &SourceTextModule(target) }
 			namespace := module_record.get_module_namespace(mut vm) or { return reject_dynamic_import_error(mut vm, capability, err) }
-			call(mut vm, capability.resolve, js_undefined(), [Value.from_object(namespace)])!
+			capability.settle(mut vm, false, Value.from_object(namespace))!
 			return js_undefined()
 		}, 0, PropertyName.from_str(''), none).object
 		observe_module_promise(mut vm, evaluation.promise, Value.from_object(fulfilled), Value.from_object(reject))

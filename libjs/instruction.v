@@ -126,6 +126,30 @@ pub enum OpCode {
 
 const opcode_count = int(OpCode.read_binding_reference) + 1
 
+// Operand lists are fixed once attached to an instruction. Retain only their
+// data pointer and length. Most instructions have no additional operands.
+pub struct InstructionArguments {
+	data &Operand = unsafe { nil }
+	len int
+}
+
+pub fn InstructionArguments.from_array(operands []Operand) InstructionArguments {
+	if operands.len == 0 { return InstructionArguments{} }
+	return InstructionArguments{data: unsafe { &Operand(operands.data) }, len: operands.len}
+}
+
+// Borrow a read-only view for validation, serialization or execution.
+// The view is valid while the instruction retains its operand storage.
+@[inline]
+pub fn (arguments InstructionArguments) as_slice() []Operand {
+	return array{
+		data:         unsafe { arguments.data }
+		len:          arguments.len
+		cap:          arguments.len
+		element_size: int(sizeof(Operand))
+	}
+}
+
 pub struct Instruction {
 pub mut:
 	op         OpCode
@@ -137,7 +161,7 @@ pub mut:
 	target     u32
 	strict     bool
 	annex_b    bool
-	arguments  []Operand
+	arguments  InstructionArguments
 }
 
 pub struct GlobalBinding {
@@ -265,7 +289,7 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
 		if instruction.op in [.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment] {
-			for argument in instruction.arguments {
+			for argument in instruction.arguments.as_slice() {
 				argument.slot(executable, arguments_count, false)!
 			}
 		}

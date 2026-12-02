@@ -60,17 +60,17 @@ fn test_string_prototype_reads_use_hints() {
 fn test_property_key_equality_compares_all_code_units() {
 	for length in 0 .. 20 {
 		mut units := []u16{len: length, init: u16(0x61 + index % 26)}
-		a := Utf16String{data: units.clone()}
-		b := Utf16String{data: units.clone()}
+		a := Utf16String.from_units(units.clone())
+		b := Utf16String.from_units(units.clone())
 		assert PropertyName{string_value: &a}.equals(PropertyName{string_value: &b})
 		for position in 0 .. length {
 			mut changed := units.clone()
 			changed[position] = 0xd83d
-			c := Utf16String{data: changed}
+			c := Utf16String.from_units(changed)
 			assert !PropertyName{string_value: &a}.equals(PropertyName{string_value: &c}), '${length} ${position}'
 		}
 		units << u16(0x7a)
-		d := Utf16String{data: units}
+		d := Utf16String.from_units(units)
 		assert !PropertyName{string_value: &a}.equals(PropertyName{string_value: &d})
 	}
 	empty := Utf16String{}

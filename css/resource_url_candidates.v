@@ -15,17 +15,10 @@ pub:
 // declarations. Callers can discover resources in unmatched rules while leaving
 // their property conversion deferred until matching actually needs it.
 pub fn (properties &CSSStyleProperties) resource_url_candidates(fallback_base string) []ResourceURLCandidate {
-	mut candidates := []ResourceURLCandidate{}
 	if deferred := properties.deferred_declarations_ {
-		base_url := if deferred.base_url != '' { deferred.base_url } else { fallback_base }
-		for declaration in deferred.declarations {
-			append_component_resource_urls(declaration.value, base_url, mut candidates)
-		}
-		for declaration in deferred.source_declarations {
-			append_text_resource_urls(declaration.text, base_url, mut candidates)
-		}
-		return candidates
+		return deferred.resource_url_candidates(fallback_base)
 	}
+	mut candidates := []ResourceURLCandidate{}
 	for property in properties.properties {
 		if value := property.style_value {
 			append_dom_value_resource_urls(value, fallback_base, mut candidates)
@@ -35,6 +28,26 @@ pub fn (properties &CSSStyleProperties) resource_url_candidates(fallback_base st
 	}
 	for _, property in properties.custom_properties {
 		append_dom_value_resource_urls(property.value, fallback_base, mut candidates)
+	}
+	return candidates
+}
+
+pub fn (rule &CSSRule) declaration_resource_url_candidates(fallback_base string) ?[]ResourceURLCandidate {
+	if rule.deferred_declaration_ != unsafe { nil } {
+		return rule.deferred_declaration_.resource_url_candidates(fallback_base)
+	}
+	declaration := rule.declaration_ or { return none }
+	return declaration.resource_url_candidates(fallback_base)
+}
+
+fn (deferred &DeferredStyleDeclaration) resource_url_candidates(fallback_base string) []ResourceURLCandidate {
+	base_url := if deferred.base_url != '' { deferred.base_url } else { fallback_base }
+	mut candidates := []ResourceURLCandidate{}
+	for declaration in deferred.declarations {
+		append_component_resource_urls(declaration.value, base_url, mut candidates)
+	}
+	for declaration in deferred.source_declarations {
+		append_text_resource_urls(declaration.text(), base_url, mut candidates)
 	}
 	return candidates
 }

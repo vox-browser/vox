@@ -72,13 +72,13 @@ fn test_native_frames_abandon_exposed_records() {
 		return vm.argument(0)
 	}, 1, PropertyName.from_str('capture'), none)
 	callee := Value.from_object(function.object)
-	assert call(mut vm, callee, js_undefined(), [Value.from_i32(42)])!.number == 42
-	assert call(mut vm, callee, js_undefined(), [Value.from_i32(7), Value.from_i32(1)])!.number == 7
-	assert call(mut vm, callee, js_undefined(), [Value.from_i32(8), Value.from_i32(1)])!.number == 8
-	assert call(mut vm, callee, js_undefined(), [Value.from_i32(99)])!.number == 99
-	assert call(mut vm, callee, js_undefined(), [Value.from_i32(5), Value.from_i32(1)])!.number == 5
+	assert call(mut vm, callee, js_undefined(), [Value.from_i32(42)])!.as_double() == 42
+	assert call(mut vm, callee, js_undefined(), [Value.from_i32(7), Value.from_i32(1)])!.as_double() == 7
+	assert call(mut vm, callee, js_undefined(), [Value.from_i32(8), Value.from_i32(1)])!.as_double() == 8
+	assert call(mut vm, callee, js_undefined(), [Value.from_i32(99)])!.as_double() == 99
+	assert call(mut vm, callee, js_undefined(), [Value.from_i32(5), Value.from_i32(1)])!.as_double() == 5
 	assert capture.frames.len == 2 && voidptr(capture.frames[0]) != voidptr(capture.frames[1])
-	assert capture.frames[0].argument(0).number == 42 && capture.frames[1].argument(0).number == 99
+	assert capture.frames[0].argument(0).as_double() == 42 && capture.frames[1].argument(0).as_double() == 99
 	assert !capture.frames[0].stack_allocated && !capture.frames[1].stack_allocated
 	stack := vm.interpreter_stack()
 	assert stack.native_frame_depth == 0 && stack.top() == 0

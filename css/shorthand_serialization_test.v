@@ -134,7 +134,7 @@ fn declaration_block_text(declarations string) ?string {
 	if rules.len < 1 {
 		return none
 	}
-	declaration := rules[0].declaration or { return none }
+	declaration := rules[0].declaration() or { return none }
 	return declaration.serialized()
 }
 

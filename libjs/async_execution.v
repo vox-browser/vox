@@ -2,8 +2,8 @@
 module libjs
 
 // AsyncFunctionStart/Await, using this port's instruction-index execution
-// contexts. Suspended frames live outside the bounded interpreter stack; each
-// resumption acquires a fresh checked stack frame and keeps the saved scopes.
+// contexts. Suspended frames live outside the bounded interpreter stack and
+// rejoin it with the saved scopes after a stack space check.
 @[heap]
 struct AsyncExecution {
 	capability &JSPromiseCapability
@@ -31,12 +31,12 @@ fn (mut execution AsyncExecution) complete(mut vm VM, value Value, rejected bool
 	if execution.done { return }
 	execution.done = true
 	execution.context = none
-	call(mut vm, if rejected { execution.capability.reject } else { execution.capability.resolve }, js_undefined(), [value])!
+	execution.capability.settle(mut vm, rejected, value)!
 }
 
 fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext, value Value) ! {
 	promise_value := promise_resolve(mut vm, Value.from_object(execution.realm.promise_constructor_record()), value)!
-	mut promise := promise_value.as_object().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
+	mut promise := promise_value.as_object().exotic_object_slots().promise_record or { return error('Await PromiseResolve did not produce a Promise') }
 	frame.frame_initialized = true
 	frame.yield_is_await = true
 	mut saved := frame.copy()
@@ -68,19 +68,14 @@ fn (mut execution AsyncExecution) resume(mut vm VM, value Value, rejected bool) 
 }
 
 fn (mut execution AsyncExecution) resume_body(mut vm VM, value Value, rejected bool) !Value {
-	saved := execution.context or { return error('Async continuation has no suspended frame') }
-	executable := saved.executable or { return error('Async continuation has no executable') }
+	mut frame := execution.context or { return error('Async continuation has no suspended frame') }
+	executable := frame.executable or { return error('Async continuation has no executable') }
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
-	mut frame := stack.allocate(executable.registers_and_locals_count, executable.constants, saved.argument_count) or {
+	if !stack.attach_suspended_frame(mut frame, executable) {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
 	defer { stack.deallocate(mark) }
-	offset, id := frame.stack_offset, frame.frame_id
-	unsafe { *frame = *saved }
-	frame.stack_offset = offset
-	frame.frame_id = id
-	frame.stack_allocated = true
 	frame.async_resuming = true
 	frame.yield_is_await = false
 	frame.async_resume_value = value
@@ -88,6 +83,6 @@ fn (mut execution AsyncExecution) resume_body(mut vm VM, value Value, rejected b
 	execution.context = none
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_current_context() }
-	returned := vm.run_executable(mut frame, executable, saved.program_counter, ExecutionLimits{})!
+	returned := vm.run_executable(mut frame, executable, frame.program_counter, ExecutionLimits{})!
 	return if frame.yield_is_await { js_special_empty_value() } else { returned }
 }

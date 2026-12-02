@@ -4,6 +4,9 @@
 
 module libjs
 
+import os
+import platform
+
 // Scope analysis for the parser — translated from scope_collector.rs.
 
 // === Enums ===
@@ -146,7 +149,7 @@ fn (sr &ScopeRecord) has_flag(name []u16, flags u16) bool {
 fn (sr &ScopeRecord) get_parameter_index(name []u16) int {
 	// Iterate backwards to return the last parameter with the same name.
 	for i := sr.parameter_names.len - 1; i >= 0; i-- {
-		if utf16_equals(sr.parameter_names[i].name.data, name) {
+		if utf16_equals(sr.parameter_names[i].name.as_slice(), name) {
 			return i
 		}
 	}
@@ -155,7 +158,7 @@ fn (sr &ScopeRecord) get_parameter_index(name []u16) int {
 
 fn (sr &ScopeRecord) has_rest_parameter_with_name(name []u16) bool {
 	for param in sr.parameter_names {
-		if param.is_rest && utf16_equals(param.name.data, name) {
+		if param.is_rest && utf16_equals(param.name.as_slice(), name) {
 			return true
 		}
 	}
@@ -164,7 +167,7 @@ fn (sr &ScopeRecord) has_rest_parameter_with_name(name []u16) bool {
 
 fn (sr &ScopeRecord) has_hoistable_function_named(name []u16) bool {
 	for f in sr.functions_to_hoist {
-		if utf16_equals(f.name.data, name) {
+		if utf16_equals(f.name.as_slice(), name) {
 			return true
 		}
 	}
@@ -211,6 +214,10 @@ mut:
 	records []ScopeRecord
 	current int // -1 = none
 	errors  []ScopeError
+	workspace &platform.Arena = unsafe { nil }
+	workspace_entry platform.ArenaEntry
+	worker_workspace ?platform.ThreadScratchScope
+	in_workspace bool
 }
 
 fn ScopeCollector.new() ScopeCollector {
@@ -219,11 +226,75 @@ fn ScopeCollector.new() ScopeCollector {
 	}
 }
 
+const retain_scope_analysis_storage = os.getenv('VOX_LIBJS_RETAIN_SCOPE_ANALYSIS') != ''
+const retain_worker_scope_analysis_storage = os.getenv('VOX_LIBJS_RETAIN_WORKER_SCOPE_ANALYSIS') != ''
+
+fn (mut sc ScopeCollector) begin_workspace() {
+	$if prealloc {
+		if retain_scope_analysis_storage { return }
+		if platform.arena_thread_is_current() {
+			sc.workspace = platform.new_arena('LibJS parser scope analysis')
+		} else if !retain_worker_scope_analysis_storage {
+			workspace := platform.begin_thread_scratch('LibJS parser scope analysis')
+			workspace.suspend()
+			sc.worker_workspace = workspace
+		}
+	}
+}
+
+fn (mut sc ScopeCollector) release_workspace() {
+	$if prealloc {
+		if worker := sc.worker_workspace {
+			worker.finish()
+			sc.worker_workspace = none
+		}
+		if sc.workspace == unsafe { nil } { return }
+		// Reset large workspaces before giving their backing blocks to the
+		// recycler so dead parser data does not overlap the first render.
+		if sc.workspace.usage().used >= 1024 * 1024 {
+			sc.workspace.reset()
+		}
+		sc.workspace.release()
+		sc.workspace = unsafe { nil }
+	}
+}
+
+// Scope maps, identifier groups and parser checkpoints can be discarded once
+// the AST has been annotated. Only methods that build this bookkeeping enter
+// the workspace. AST nodes and the published scope data stay with the caller.
+fn (mut sc ScopeCollector) enter_workspace() bool {
+	$if prealloc {
+		if sc.in_workspace { return false }
+		if sc.workspace != unsafe { nil } {
+			sc.workspace_entry = sc.workspace.enter()
+		} else if worker := sc.worker_workspace {
+			worker.resume()
+		} else {
+			return false
+		}
+		sc.in_workspace = true
+		return true
+	}
+	return false
+}
+
+fn (mut sc ScopeCollector) leave_workspace(entered bool) {
+	$if prealloc {
+		if !entered { return }
+		if sc.workspace != unsafe { nil } {
+			sc.workspace.leave(sc.workspace_entry)
+		} else if worker := sc.worker_workspace {
+			worker.suspend()
+		}
+		sc.in_workspace = false
+	}
+}
+
 fn (mut sc ScopeCollector) drain_errors() []ParserError {
 	mut result := []ParserError{}
 	for e in sc.errors {
 		result << ParserError{
-			message: e.message
+			message: if sc.workspace != unsafe { nil } || sc.worker_workspace != none { e.message.clone() } else { e.message }
 			line:    e.line
 			column:  e.column
 		}
@@ -233,6 +304,8 @@ fn (mut sc ScopeCollector) drain_errors() []ParserError {
 }
 
 fn (mut sc ScopeCollector) already_declared_error(name []u16, line u32, column u32) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	sc.errors << ScopeError{
 		message: "Identifier '${string_from_utf16_lossy(name)}' already declared"
 		line:    line
@@ -249,6 +322,8 @@ fn (sc &ScopeCollector) has_current_scope() bool {
 }
 
 fn (mut sc ScopeCollector) save_state() ScopeCollectorState {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	mut saved_flags := []SavedScopeFlags{}
 	if sc.current >= 0 {
 		mut i := sc.current
@@ -302,6 +377,8 @@ fn (mut sc ScopeCollector) load_state(state ScopeCollectorState) {
 // === Open/close scopes ===
 
 fn (mut sc ScopeCollector) open_scope(scope_type ScopeType, scope_data ?&ScopeData, scope_level ScopeLevel) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.records.len
 	mut record := ScopeRecord.new(scope_type, scope_level, scope_data)
 	record.parent = sc.current
@@ -369,11 +446,13 @@ fn (mut sc ScopeCollector) open_program_scope(program_type ProgramType) {
 }
 
 fn (mut sc ScopeCollector) open_function_scope(function_name ?Utf16String) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	sc.open_scope(.function_scope, none, .function_top_level)
 	if fn_name := function_name {
-		if fn_name.data.len > 0 {
+		if fn_name.len() > 0 {
 			index := sc.current
-			sc.records[index].variable(string_from_utf16_lossy(fn_name.data)).flags |= var_flag_bound
+			sc.records[index].variable(string_from_utf16_lossy(fn_name.as_slice())).flags |= var_flag_bound
 		}
 	}
 }
@@ -403,11 +482,13 @@ fn (mut sc ScopeCollector) open_class_field_scope() {
 }
 
 fn (mut sc ScopeCollector) open_class_declaration_scope(class_name ?Utf16String) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	sc.open_scope(.class_declaration, none, .not_top_level)
 	if cn := class_name {
-		if cn.data.len > 0 {
+		if cn.len() > 0 {
 			index := sc.current
-			sc.records[index].variable(string_from_utf16_lossy(cn.data)).flags |= var_flag_bound
+			sc.records[index].variable(string_from_utf16_lossy(cn.as_slice())).flags |= var_flag_bound
 		}
 	}
 }
@@ -415,18 +496,22 @@ fn (mut sc ScopeCollector) open_class_declaration_scope(class_name ?Utf16String)
 // === Declaration registration ===
 
 fn (mut sc ScopeCollector) add_lexical_declaration(name InternedName, declaration_line u32, declaration_column u32) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
 	}
 	mut variable := sc.records[index].variable(name.key)
 	if variable.flags & (var_flag_var | var_flag_forbidden_lexical | var_flag_function | var_flag_lexical | var_flag_import) != 0 {
-		sc.already_declared_error(name.text.data, declaration_line, declaration_column)
+		sc.already_declared_error(name.text.as_slice(), declaration_line, declaration_column)
 	}
 	variable.flags |= var_flag_lexical
 }
 
 fn (mut sc ScopeCollector) add_var_declaration(name InternedName, id &Identifier, declaration_line u32, declaration_column u32) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
@@ -438,7 +523,7 @@ fn (mut sc ScopeCollector) add_var_declaration(name InternedName, id &Identifier
 	for {
 		mut variable := sc.records[scope_index].variable(name.key)
 		if variable.flags & (var_flag_lexical | var_flag_function | var_flag_forbidden_var | var_flag_import) != 0 {
-			sc.already_declared_error(name.text.data, declaration_line, declaration_column)
+			sc.already_declared_error(name.text.as_slice(), declaration_line, declaration_column)
 		}
 		variable.flags |= var_flag_var
 		variable.var_identifier = id
@@ -453,12 +538,14 @@ fn (mut sc ScopeCollector) add_var_declaration(name InternedName, id &Identifier
 }
 
 fn (mut sc ScopeCollector) add_function_declaration(fn_name Utf16String, name_identifier ?&Identifier, function_kind FunctionKind, strict_mode bool, declaration_line u32, declaration_column u32) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
 	}
 	scope_level := sc.records[index].scope_level
-	key := string_from_utf16_lossy(fn_name.data)
+	key := string_from_utf16_lossy(fn_name.as_slice())
 
 	// Register the name identifier so it participates in scope analysis.
 	if name_id := name_identifier {
@@ -473,12 +560,12 @@ fn (mut sc ScopeCollector) add_function_declaration(fn_name Utf16String, name_id
 		existing_flags := variable.flags
 
 		if existing_flags & (var_flag_var | var_flag_lexical | var_flag_import) != 0 {
-			sc.already_declared_error(fn_name.data, declaration_line, declaration_column)
+			sc.already_declared_error(fn_name.as_slice(), declaration_line, declaration_column)
 		}
 
 		if function_kind != .normal || strict_mode {
 			if existing_flags & var_flag_function != 0 {
-				sc.already_declared_error(fn_name.data, declaration_line, declaration_column)
+				sc.already_declared_error(fn_name.as_slice(), declaration_line, declaration_column)
 			}
 			variable.flags |= var_flag_lexical
 			return
@@ -498,6 +585,8 @@ fn (mut sc ScopeCollector) add_function_declaration(fn_name Utf16String, name_id
 
 // Imported names are lexical module bindings, including for redeclaration checks.
 fn (mut sc ScopeCollector) add_import_binding(name []u16, declaration_line u32, declaration_column u32) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 { return }
 	mut variable := sc.records[index].variable(string_from_utf16_lossy(name))
@@ -508,6 +597,8 @@ fn (mut sc ScopeCollector) add_import_binding(name []u16, declaration_line u32, 
 }
 
 fn (mut sc ScopeCollector) add_catch_parameter_pattern(name_slices [][]u16) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
@@ -518,6 +609,8 @@ fn (mut sc ScopeCollector) add_catch_parameter_pattern(name_slices [][]u16) {
 }
 
 fn (mut sc ScopeCollector) add_catch_parameter_identifier(name []u16, id &Identifier) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
@@ -544,6 +637,8 @@ fn (mut sc ScopeCollector) register_identifier(id &Identifier, name []u16, decla
 
 // register_identifier() with the name's UTF-8 key already formed (ParserNames).
 fn (mut sc ScopeCollector) register_identifier_key(id &Identifier, key string, declaration_kind ?int) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 {
 		return
@@ -594,6 +689,8 @@ fn (mut sc ScopeCollector) register_parameter_binding(index int, key string, ide
 }
 
 fn (mut sc ScopeCollector) set_function_parameters(parameters []FunctionParameter, parameter_info []ParamInfo) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
 	index := sc.current
 	if index < 0 { return }
 	sc.records[index].has_function_parameters = true
@@ -610,7 +707,7 @@ fn (mut sc ScopeCollector) set_function_parameters(parameters []FunctionParamete
 					info_index++
 					entry
 				} else {
-					ParamInfo{name: InternedName{text: identifier.name, key: identifier.name.str()},
+					ParamInfo{name: InternedName{text: identifier.name, key: identifier.name_string()},
 						is_rest: parameter.is_rest}
 				}
 				// Parsed names share their read-only identifier text with scope metadata.
@@ -847,7 +944,7 @@ fn (mut sc ScopeCollector) analyze_inner(initiated_by_eval bool, suppress_global
 
 fn (mut sc ScopeCollector) analyze_recursive(index int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
 	// Process children first (bottom-up traversal).
-	children := sc.records[index].children.clone()
+	children := sc.records[index].children
 	for child_index in children {
 		sc.analyze_recursive(child_index, initiated_by_eval, suppress_globals, mut pending)
 	}
@@ -884,6 +981,20 @@ fn (mut sc ScopeCollector) propagate_eval_poisoning(index int) {
 	}
 }
 
+fn (mut sc ScopeCollector) mark_parent_capture(parent int, key string) {
+	workspace := sc.enter_workspace()
+	defer { sc.leave_workspace(workspace) }
+	mut group := unsafe {
+		&sc.records[parent].identifier_groups[key] or {
+			sc.records[parent].identifier_groups[key] = IdentifierGroup{
+				captured_by_nested_function: true
+			}
+			return
+		}
+	}
+	group.captured_by_nested_function = true
+}
+
 fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
 	// V maps retain insertion order, matching upstream's IndexMap. Local
 	// variable indices follow the first registration, including propagated uses.
@@ -895,7 +1006,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 		if group.declaration_kind != 0 {
 			for id in group.identifiers {
 				unsafe {
-					id.declaration_kind = group.declaration_kind
+					id.declaration_kind = u8(group.declaration_kind)
 				}
 			}
 		}
@@ -919,10 +1030,13 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 
 		// Non-arrow functions implicitly declare `arguments` as a local.
 		name_u16 := if group.identifiers.len > 0 {
-			group.identifiers[0].name.data
+			group.identifiers[0].name.as_slice()
 		} else {
 			[]u16{}
 		}
+		// Identifier text is interned outside the parse arena; compiled code
+		// keeps local names after release_syntax() frees that arena.
+		local_name := if group.identifiers.len > 0 { *group.identifiers[0].name } else { Utf16String{} }
 		if sc.records[index].scope_type == .function_scope && !sc.records[index].is_arrow_function
 			&& utf16_equals_ascii(name_u16, 'arguments') {
 			local_var_kind = int(LocalVarKind.arguments_object)
@@ -937,15 +1051,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			&& var_flags & var_flag_var != 0 && var_flags & var_flag_forbidden_lexical == 0 {
 			parent_index := sc.records[index].parent
 			if parent_index >= 0 {
-				unsafe {
-					if key in sc.records[parent_index].identifier_groups {
-						sc.records[parent_index].identifier_groups[key].captured_by_nested_function = true
-					} else {
-						sc.records[parent_index].identifier_groups[key] = IdentifierGroup{
-							captured_by_nested_function: true
-						}
-					}
-				}
+				sc.mark_parent_capture(parent_index, key)
 			}
 			continue
 		}
@@ -1011,15 +1117,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 				&& var_flags & var_flag_var != 0 && var_flags & var_flag_forbidden_lexical == 0 {
 				parent_index := sc.records[index].parent
 				if parent_index >= 0 {
-					unsafe {
-						if key in sc.records[parent_index].identifier_groups {
-							sc.records[parent_index].identifier_groups[key].captured_by_nested_function = true
-						} else {
-							sc.records[parent_index].identifier_groups[key] = IdentifierGroup{
-								captured_by_nested_function: true
-							}
-						}
-					}
+					sc.mark_parent_capture(parent_index, key)
 				}
 			}
 
@@ -1050,7 +1148,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 								} else {
 									lvi := u32(sd.local_variables.len)
 									sd.local_variables << LocalVariable{
-										name: Utf16String.from_slice(name_u16)
+										name: local_name
 										kind: .var_kind
 									}
 									for id in group.identifiers {
@@ -1062,7 +1160,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 								kind := LocalVarKind(local_var_kind)
 								lvi := u32(sd.local_variables.len)
 								sd.local_variables << LocalVariable{
-									name: Utf16String.from_slice(name_u16)
+									name: local_name
 									kind: kind
 								}
 								for id in group.identifiers {
@@ -1096,15 +1194,19 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 				}
 			}
 
+			workspace := if pending.len == pending.cap { sc.enter_workspace() } else { false }
 			pending << PendingIdentifierGroup{key, group}
+			sc.leave_workspace(workspace)
 		}
 	}
 
 	parent_index := sc.records[index].parent
 	if parent_index >= 0 {
+		workspace := sc.enter_workspace()
 		for entry in pending {
 			sc.records[parent_index].merge_identifier_group(entry.key, entry.group)
 		}
+		sc.leave_workspace(workspace)
 	}
 	// Resolution runs after the children have returned, so every scope can
 	// reuse this buffer once its entries have been merged into its parent.
@@ -1122,37 +1224,32 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	}
 
 	mut vars_to_initialize := []VarToInit{}
-	mut has_function_named_arguments := false
 	mut has_lexically_declared_arguments := false
 	mut non_local_var_count := 0
 	mut non_local_var_count_for_parameter_expressions := 0
 
 	// Keep the last declaration of each name, in source order, including
 	// function declarations wrapped in one or more labels.
-	mut functions_to_initialize := []FunctionToInit{}
+	workspace := sc.enter_workspace()
 	mut seen_function_names := map[string]int{}
 	child_items := scope_data.children
 	for i in 0 .. child_items.len {
 		child := unsafe { &child_items[i] }
 		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name {
-				seen_function_names[name.name.str()] = i
+			if name := function.kind.func_name() {
+				seen_function_names[name.name_string()] = i
 			}
 		}
 	}
-	child_items_next := scope_data.children
-	for i in 0 .. child_items_next.len {
-		child := unsafe { &child_items_next[i] }
-		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name {
-				if seen_function_names[name.name.str()] == i {
-					functions_to_initialize << FunctionToInit{
-						child_index: i
-					}
-				}
-			}
-		}
+	mut last_declarations := []int{cap: seen_function_names.len}
+	for _, child_index in seen_function_names {
+		last_declarations << child_index
 	}
+	last_declarations.sort()
+	sc.leave_workspace(workspace)
+	functions_to_initialize := []FunctionToInit{len: last_declarations.len, init: FunctionToInit{
+		child_index: last_declarations[index]
+	}}
 
 	for vname, var_ in sc.records[index].variables {
 		if var_.flags & var_flag_var == 0 {
@@ -1179,7 +1276,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 				}
 			}
 		} else {
-			name = Utf16String{data: string_to_u16(vname)}
+			name = Utf16String.from_units(string_to_u16(vname))
 		}
 
 		if local_info == none {
@@ -1207,27 +1304,17 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		}
 		return 0
 	})
-	var_names := vars_to_initialize.map(it.name)
-
 	arguments_key := 'arguments'
-	for fn_name, _ in seen_function_names {
-		if fn_name == arguments_key {
-			has_function_named_arguments = true
-			break
-		}
-	}
-
 	if v := sc.records[index].variables[arguments_key] {
 		if v.flags & var_flag_lexical != 0 {
 			has_lexically_declared_arguments = true
 		}
 	}
 
-	fsd := FunctionScopeData{
+	fsd := &FunctionScopeData{
 		functions_to_initialize:                       functions_to_initialize
 		vars_to_initialize:                            vars_to_initialize
-		var_names:                                     var_names
-		has_function_named_arguments:                  has_function_named_arguments
+		has_function_named_arguments:                  arguments_key in seen_function_names
 		has_argument_parameter:                        has_argument_parameter
 		has_lexically_declared_arguments:              has_lexically_declared_arguments
 		non_local_var_count:                           non_local_var_count
@@ -1245,23 +1332,23 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 }
 
 fn (mut sc ScopeCollector) hoist_functions(index int) {
-	functions := sc.records[index].functions_to_hoist.clone()
+	functions := sc.records[index].functions_to_hoist
 	sc.records[index].functions_to_hoist = []HoistableFunction{}
 
 	for function in functions {
 		// A let/const or forbidden var with the same name blocks hoisting.
-		if sc.records[index].has_flag(function.name.data, var_flag_lexical | var_flag_forbidden_var) {
+		if sc.records[index].has_flag(function.name.as_slice(), var_flag_lexical | var_flag_forbidden_var) {
 			continue
 		}
 
 		if sc.records[index].is_top_level() {
 			// AnnexB.3.3.1: Skip hoisting if the function name is a parameter name.
-			if sc.records[index].has_flag(function.name.data, var_flag_forbidden_lexical) {
+			if sc.records[index].has_flag(function.name.as_slice(), var_flag_forbidden_lexical) {
 				continue
 			}
 			// AnnexB.3.3.1: Skip hoisting if the function name is "arguments"
 			// and the function needs an arguments object.
-			if utf16_equals_ascii(function.name.data, 'arguments')
+			if utf16_equals_ascii(function.name.as_slice(), 'arguments')
 				&& sc.records[index].contains_access_to_arguments_object_in_non_strict_mode
 				&& sc.records[index].variables['arguments'].flags & var_flag_forbidden_lexical == 0 {
 				continue
@@ -1286,7 +1373,7 @@ fn (mut sc ScopeCollector) hoist_functions(index int) {
 				unsafe {
 					for ci in 0 .. block_sd.children.len {
 						if declaration := block_sd.children[ci].function_declaration_for_labelled_item() {
-							if fn_id := declaration.kind.func_name {
+							if fn_id := declaration.kind.func_name() {
 								if fn_id.name == function.name {
 									declaration.kind.is_hoisted = true
 								}
@@ -1298,9 +1385,11 @@ fn (mut sc ScopeCollector) hoist_functions(index int) {
 		} else {
 			parent_index := sc.records[index].parent
 			if parent_index >= 0 {
-				if !sc.records[parent_index].has_flag(function.name.data,
+				if !sc.records[parent_index].has_flag(function.name.as_slice(),
 					var_flag_lexical | var_flag_function) {
+					workspace := sc.enter_workspace()
 					sc.records[parent_index].functions_to_hoist << function
+					sc.leave_workspace(workspace)
 				}
 			}
 		}

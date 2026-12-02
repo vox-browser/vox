@@ -38,11 +38,11 @@ fn (host &Host) history_platform_object(object &libjs.Object) bool {
 
 fn (mut clone HistoryClone) project(mut vm libjs.VM, value libjs.Value, depth int) !dom.JSValue {
 	vm.consume_execution_budget()!
-	match value.tag {
+	match value.tag() {
 		.undefined { return dom.js_undefined() }
 		.null { return dom.js_null() }
 		.boolean { return dom.js_bool(value.as_bool()) }
-		.int32, .double { return dom.js_number(value.number) }
+		.int32, .double { return dom.js_number(value.as_double()) }
 		.string { return dom.js_utf16_string(value.as_string().utf16) }
 		.bigint { return dom.js_webidl_value(webidl.bigint_value_for_record(value.as_bigint())) }
 		.object {}
@@ -52,15 +52,16 @@ fn (mut clone HistoryClone) project(mut vm libjs.VM, value libjs.Value, depth in
 	identity := voidptr(object)
 	if previous := clone.input[identity] { return *previous }
 	if depth >= 128 { return error('DataCloneError: History state nesting limit exceeded') }
-	if clone.host.history_platform_object(object) || object.callable != none || object.constructor != none
-		|| object.host_properties != none || object.is_arguments_object
-		|| object.slots.regexp_object != none || object.slots.regexp_string_iterator != none || object.slots.keyed_collection != none || object.slots.keyed_iterator != none
-		|| object.slots.intl_collator != none || object.slots.intl_relative_time_format != none || object.slots.intl_number_format != none || object.slots.intl_list_format != none || object.slots.intl_date_time_format != none || object.slots.intl_locale != none || object.proxy_object != none || object.slots.weak_map != none || object.slots.weak_set != none || object.slots.weak_ref != none || object.slots.boolean_object != none
+	exotic := object.exotic_object_slots()
+	if clone.host.history_platform_object(object) || object.callable() != none || object.constructor() != none
+		|| object.exotic_object_slots().host_properties != none || object.is_arguments_object
+		|| object.regexp_object() != none || object.slots.regexp_string_iterator != none || object.slots.keyed_collection != none || object.slots.keyed_iterator != none
+		|| object.slots.intl_collator != none || object.slots.intl_relative_time_format != none || object.slots.intl_number_format != none || object.slots.intl_list_format != none || object.slots.intl_date_time_format != none || object.slots.intl_locale != none || exotic.proxy_object != none || object.slots.weak_map != none || object.slots.weak_set != none || object.slots.weak_ref != none || object.slots.boolean_object != none
 		|| object.slots.date_object != none || object.slots.number_object != none || object.slots.bigint_object != none
-		|| object.slots.symbol_object != none || object.string_object != none || object.slots.string_iterator != none
-		|| object.array_iterator != none || object.slots.property_name_iterator != none || object.iterator_record != none
-		|| object.promise_record != none || object.generator_execution != none || object.array_buffer != none || object.slots.data_view != none
-		|| object.typed_array != none || object.slots.error_data != none
+		|| object.slots.symbol_object != none || exotic.string_object != none || object.slots.string_iterator != none
+		|| exotic.array_iterator != none
+		|| object.exotic_object_slots().promise_record != none || exotic.generator_execution != none || object.exotic_object_slots().array_buffer != none || object.slots.data_view != none
+		|| object.exotic_object_slots().typed_array != none || object.slots.error_data != none
 		|| (object.array_object == none && object.class_name != 'Object') {
 		return error('DataCloneError: unsupported History state object')
 	}

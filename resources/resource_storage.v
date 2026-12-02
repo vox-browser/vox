@@ -1,12 +1,14 @@
 module main
 
 import adblock
+import browsernet
 import cachepolicy
+import os
+import platform
 import time
 
-$if prealloc {
-	import platform
-}
+const retain_rejected_cache_bodies = os.getenv('VOX_RETAIN_REJECTED_CACHE_BODIES') != ''
+const cached_resource_copy_diagnostics = os.getenv('VOX_CACHED_RESOURCE_COPY_DIAGNOSTICS') != ''
 
 struct BrowserResourceCacheEntry {
 	final_url string
@@ -53,6 +55,58 @@ fn adapt_browser_resource_cache_entry(entry cachepolicy.DiskEntry, own bool) Bro
 			...entry.response
 			headers: browser_resource_policy_headers(headers)
 		}
+	}
+}
+
+fn cached_browser_resource_candidate(path string, resolved string, filtered_url string,
+	owner_url string, request_type string, generic_key bool) !PreloadedResource {
+	// Keep the verified body in this lookup until it can satisfy the request.
+	// Leave the arena before invoking filter callbacks or returning an error.
+	lookup := platform.begin_thread_scratch('cached resource response')
+	defer { lookup.finish() }
+	disk := cachepolicy.read_disk_entry(path, max_disk_cache_entry_size) or { return PreloadedResource{} }
+	if retain_rejected_cache_bodies { lookup.leave() }
+	mut entry := adapt_browser_resource_cache_entry(disk, retain_rejected_cache_bodies)
+	lookup.leave()
+	mut accepted := false
+	defer {
+		if cached_resource_copy_diagnostics {
+			eprintln('VOX_CACHED_RESOURCE_CANDIDATE type=${request_type} bytes=${disk.body.len} reused=${accepted}')
+		}
+	}
+	final_request := adblock.Request{url: entry.final_url, source_url: owner_url, request_type: request_type}
+	final_filter := if entry.final_url == resolved && filtered_url == resolved {
+		browsernet.FilteredRequest{url: entry.final_url}
+	} else {
+		browsernet.filter(final_request)!
+	}
+	if replacement := final_filter.replacement {
+		return PreloadedResource{url: resolved, body: replacement.body, source_url: owner_url,
+			final_url: entry.final_url.clone(), request_type: request_type, adblock_replacement: true}
+	}
+	// Redirects require the intermediate responses and their filter provenance.
+	if final_filter.url != entry.final_url || entry.final_url != filtered_url { return PreloadedResource{} }
+	filter_browser_response_headers(final_request, entry.headers)!
+	if generic_key && resource_response_varies_on_accept(entry.headers) { return PreloadedResource{} }
+	decision := cachepolicy.evaluate(cachepolicy.Request{}, entry.metadata,
+		cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
+		time.now().unix_milli())
+	if !decision.can_reuse() { return PreloadedResource{} }
+	timing := entry.metadata.timing or { return PreloadedResource{} }
+	$if prealloc {
+		if !retain_rejected_cache_bodies { entry = adapt_browser_resource_cache_entry(disk, true) }
+	}
+	accepted = true
+	return PreloadedResource{
+		url: resolved
+		body: entry.body
+		source_url: owner_url
+		final_url: entry.final_url
+		request_type: request_type
+		response_headers: entry.headers
+		status_code: int(entry.metadata.status)
+		request_time: timing.request_time
+		response_time: timing.response_time
 	}
 }
 

@@ -34,7 +34,7 @@ fn test_native_functions_define_metadata_with_upstream_property_attributes() {
 			assert !descriptor.writable? && !descriptor.enumerable? && descriptor.configurable?
 		}
 		assert function.object.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == expected
-		assert function.object.get(mut vm, PropertyName.from_str('length'))!.number == 2
+		assert function.object.get(mut vm, PropertyName.from_str('length'))!.as_double() == 2
 	}
 	assert vm.native_function_count() == initial_native_count + 1
 	for description, expected in {
@@ -59,7 +59,7 @@ fn test_native_functions_define_metadata_with_upstream_property_attributes() {
 	}
 	with_prototype := NativeFunction.create_raw(mut vm, vm.realm(), prototype, native_sum, 0,
 		PropertyName.from_str('sum'), none)
-	assert with_prototype.object.get(mut vm, PropertyName.from_str('inherited'))!.number == 42
+	assert with_prototype.object.get(mut vm, PropertyName.from_str('inherited'))!.as_double() == 42
 }
 
 fn test_native_calls_install_arguments_this_realm_and_restore_caller_environment() {
@@ -77,29 +77,29 @@ fn test_native_calls_install_arguments_this_realm_and_restore_caller_environment
 	variable := caller.variable_environment?
 	function := NativeFunction.create(mut vm, foreign_realm, none, fn [foreign_realm, private, lexical, variable] (mut vm VM) !Value {
 		frame := vm.running_execution_context()
-		assert vm.realm() == foreign_realm
+		assert voidptr(vm.realm()) == voidptr(foreign_realm)
 		assert vm.active_function_object() != none
-		assert (frame.private_environment or { panic('missing environment') }) == private
-		assert (frame.lexical_environment or { panic('missing environment') }) == lexical
-		assert (frame.variable_environment or { panic('missing environment') }) == variable
+		assert voidptr(frame.private_environment or { panic('missing environment') }) == voidptr(private)
+		assert same_environment(frame.lexical_environment or { panic('missing environment') }, lexical)
+		assert same_environment(frame.variable_environment or { panic('missing environment') }, variable)
 		assert frame.script_or_module.is_empty()
 		assert vm.argument_count() == 2
 		assert frame.passed_argument_count == 2
-		assert vm.this_value().number == 41
-		assert vm.argument(0).number == 1
-		assert vm.argument(1).number == 2
+		assert vm.this_value().as_double() == 41
+		assert vm.argument(0).as_double() == 1
+		assert vm.argument(1).as_double() == 2
 		assert vm.argument(2).is_undefined()
 		return add(mut vm, vm.this_value(), vm.argument(0))
 	}, 2, PropertyName.from_str('foreign'), none)
 	assert call(mut vm, Value.from_object(function.object), Value.from_i32(41), [
 		Value.from_i32(1),
 		Value.from_i32(2),
-	])!.number == 42
-	assert vm.running_execution_context() == base
+	])!.as_double() == 42
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
-	assert vm.realm() == base.realm?
-	assert vm.running_execution_context().private_environment? == private
+	assert voidptr(vm.realm()) == voidptr(base.realm?)
+	assert voidptr(vm.running_execution_context().private_environment?) == voidptr(private)
 }
 
 fn test_capturing_and_raw_native_functions_share_call_and_job_paths() {
@@ -114,20 +114,20 @@ fn test_capturing_and_raw_native_functions_share_call_and_job_paths() {
 				PropertyName.from_str('sum'), none)
 		}
 		value := Value.from_object(function.object)
-		assert call(mut vm, value, js_undefined(), []Value{})!.number == 0
+		assert call(mut vm, value, js_undefined(), []Value{})!.as_double() == 0
 		assert call(mut vm, value, js_undefined(), [Value.from_i32(20),
-			Value.from_i32(22)])!.number == 42
+			Value.from_i32(22)])!.as_double() == 42
 		mut job := make_job_callback(value.as_function())
 		assert call_job_callback(mut vm, mut job, js_null(), [
 			Value.from_i32(42),
-		])!.number == 42
+		])!.as_double() == 42
 		assert vm.interpreter_stack().depth() == 0
 	}
 	for n in [40, 41] {
 		function := NativeFunction.create(mut vm, vm.realm(), none, fn [n] (mut vm VM) !Value {
 			return Value.from_i32(n + 1)
 		}, 0, PropertyName.from_str('captured'), none)
-		assert call(mut vm, Value.from_object(function.object), js_undefined(), []Value{})!.number ==
+		assert call(mut vm, Value.from_object(function.object), js_undefined(), []Value{})!.as_double() ==
 			n + 1
 	}
 }
@@ -144,7 +144,7 @@ fn test_native_call_errors_restore_frames_and_reject_non_callable_values() {
 		assert object.error_message()? == 'Native failure'
 		assert object.slots.error_data?.stack_string(false).contains('hostThrow')
 	}
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.execution_context_stack().len == 1
 	assert vm.interpreter_stack().depth() == 0
 	for value in [js_null(), js_undefined(), Value.from_i32(42),
@@ -162,6 +162,6 @@ fn test_native_call_errors_restore_frames_and_reject_non_callable_values() {
 	} else {
 		assert thrown_value(err).as_object().error_message()? == ErrorType.call_stack_size_exceeded.message()
 	}
-	assert vm.running_execution_context() == base
+	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.interpreter_stack().depth() == 0
 }

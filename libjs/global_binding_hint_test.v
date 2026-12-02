@@ -33,9 +33,10 @@ fn test_global_binding_hints_validate_borrowed_name_contents_and_live_indices() 
 	mut object := Object.create(vm.realm(), none)
 	object.define_direct_property(PropertyName.from_str('first'), Value.from_i32(1), 7)
 	object.define_direct_property(PropertyName.from_str('later'), Value.from_i32(2), 7)
-	mut name := utf16_string('first')
+	name := utf16_string('first')
 	assert vm.live_global_data_binding(object, name)?.as_i32() == 1
-	for i, unit in utf16('later') { name.data[i] = unit }
+	mut units := name.as_slice()
+	for i, unit in utf16('later') { units[i] = unit }
 	assert vm.live_global_data_binding(object, name)?.as_i32() == 2
 	assert object.internal_delete(PropertyName.from_str('first'))
 	assert vm.live_global_data_binding(object, name)?.as_i32() == 2

@@ -55,9 +55,9 @@ fn test_array_sort_reads_every_index_before_comparing_and_stops_on_first_abrupt_
 		state.comparisons++
 		assert state.reads == [0, 1, 2, 3]
 		if state.comparisons == state.throw_on { return throw_completion(Value.from_i32(42)) }
-		return x.number - y.number
+		return x.as_double() - y.as_double()
 	}
-	assert sort_indexed_properties(mut vm, object, 4, compare, .read_through_holes)!.map(it.number) == [
+	assert sort_indexed_properties(mut vm, object, 4, compare, .read_through_holes)!.map(it.as_double()) == [
 		0.0,
 		1,
 		2,
@@ -70,7 +70,7 @@ fn test_array_sort_reads_every_index_before_comparing_and_stops_on_first_abrupt_
 	if _ := sort_indexed_properties(mut vm, object, 4, compare, .read_through_holes) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert state.reads == [0, 1] && state.comparisons == 0
 	state.throw_on = 0
@@ -83,7 +83,7 @@ fn test_array_sort_reads_every_index_before_comparing_and_stops_on_first_abrupt_
 	if _ := sort_indexed_properties(mut vm, object, 4, compare_error, .skip_holes) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 42
+		assert thrown_value(err).as_double() == 42
 	}
 	assert state.comparisons == 1
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -101,8 +101,8 @@ fn test_array_merge_sort_is_stable_and_preserves_the_upstream_comparison_sequenc
 		items << Value.from_object(object)
 	}
 	array_merge_sort(mut vm, fn (mut vm VM, x Value, y Value) !f64 {
-		return x.as_object().get(mut vm, PropertyName.from_str('rank'))!.number - y.as_object().get(mut vm,
-			PropertyName.from_str('rank'))!.number
+		return x.as_object().get(mut vm, PropertyName.from_str('rank'))!.as_double() - y.as_object().get(mut vm,
+			PropertyName.from_str('rank'))!.as_double()
 	}, mut items)!
 	mut ids := []int{}
 	for item in items {
@@ -114,10 +114,10 @@ fn test_array_merge_sort_is_stable_and_preserves_the_upstream_comparison_sequenc
 		Value.from_i32(1)]
 	array_merge_sort(mut vm, fn [mut trace] (mut vm VM, x Value, y Value) !f64 {
 		trace.pairs << '${x.str()},${y.str()}'
-		return x.number - y.number
+		return x.as_double() - y.as_double()
 	}, mut numbers)!
 	assert trace.pairs == ['4,3', '2,1', '3,1', '3,2']
-	assert numbers.map(it.number) == [1.0, 2, 3, 4]
+	assert numbers.map(it.as_double()) == [1.0, 2, 3, 4]
 	for size in [0, 1] {
 		mut short := []Value{len: size, init: Value.from_i32(42)}
 		array_merge_sort(mut vm, fn (mut vm VM, x Value, y Value) !f64 {
@@ -138,11 +138,11 @@ fn test_array_merge_sort_preserves_the_caller_buffer_at_each_abrupt_exit() {
 		array_merge_sort(mut vm, fn [mut trace, failing_comparison] (mut vm VM, x Value, y Value) !f64 {
 			trace.pairs << '${x.str()},${y.str()}'
 			if trace.pairs.len == failing_comparison { return throw_completion(Value.from_i32(42)) }
-			return x.number - y.number
+			return x.as_double() - y.as_double()
 		}, mut items) or {
-			assert thrown_value(err).number == 42
+			assert thrown_value(err).as_double() == 42
 			assert trace.pairs.len == failing_comparison
-			assert items.map(it.number) == if failing_comparison == 1 { [4.0, 3, 2, 1] } else { [1.0] }
+			assert items.map(it.as_double()) == if failing_comparison == 1 { [4.0, 3, 2, 1] } else { [1.0] }
 			continue
 		}
 		assert false
@@ -162,7 +162,7 @@ fn test_compare_array_elements_orders_utf16_and_undefined_and_normalizes_compara
 	for result in [math.nan(), -0.0, 17.0] {
 		comparator := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [result] (mut vm VM) !Value {
 			assert vm.this_value().is_undefined() && vm.argument_count() == 2
-			assert vm.argument(0).number == 1 && vm.argument(1).number == 2
+			assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2
 			return Value.from_f64(result)
 		}, 2, PropertyName.from_str('compare'), none)
 		actual := compare_array_elements(mut vm, Value.from_i32(1), Value.from_i32(2),
@@ -228,7 +228,7 @@ fn test_array_element_comparison_preserves_coercion_order_and_comparator_result_
 	if _ := compare_array_elements(mut vm, left, right, comparator.object) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert trace.pairs == ['compare', 'throw']
 	trace.pairs.clear()
@@ -239,7 +239,7 @@ fn test_array_element_comparison_preserves_coercion_order_and_comparator_result_
 	if _ := compare_array_elements(mut vm, left, right, none) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert trace.pairs == ['throw']
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

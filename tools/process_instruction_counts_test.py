@@ -92,6 +92,38 @@ class CounterAccountingTests(unittest.TestCase):
         self.assertEqual(report["processes"][1]["lifetime_max_phys_footprint"], 2000)
         self.assertEqual(report["instructions"], 200)
 
+    def test_tree_footprint_uses_current_live_tasks_in_each_pass_before_capture(self):
+        api = FakeCounters()
+        counter = ProcessTreeCounter(api, 1)
+        api.readings[1] = Reading(1, 100, False, 1000, 2000, 200, 200)
+        api.readings[2] = Reading(2, 200, False, 300, 400, 20, 20)
+        with patch("process_instruction_counts.time.monotonic", return_value=10):
+            baseline = counter.sample()
+        api.readings[1] = Reading(1, 100, False, 1000, 2000, 200, 50)
+        api.readings[2] = Reading(2, 200, False, 300, 400, 150, 150)
+        with patch("process_instruction_counts.time.monotonic", return_value=11):
+            counter.sample()
+        # Retain the disappeared helper's instructions without its stale memory.
+        del api.readings[2]
+        with patch("process_instruction_counts.time.monotonic", return_value=12):
+            counter.sample()
+        api.readings[1] = Reading(1, 100, False, 1000, 2000, 500, 500)
+        with patch("process_instruction_counts.time.monotonic", return_value=13):
+            counter.sample()
+        snapshot = counter.snapshot_before(12.5)
+        self.assertNotIn("physical_footprint", counter.report(baseline, snapshot))
+        report = counter.report(snapshot=snapshot)
+        self.assertEqual(report["instructions"], 1300)
+        self.assertEqual(report["physical_footprint"], {
+            "last_sample_bytes": 50,
+            "peak_simultaneous_bytes": 220,
+            "peak_sample_monotonic": 10,
+            "peak_sample_processes": [
+                {"pid": 1, "start_ticks": 100, "physical_footprint_bytes": 200},
+                {"pid": 2, "start_ticks": 200, "physical_footprint_bytes": 20}],
+            "observed_lower_bound": True,
+        })
+
     def test_cache_snapshot_is_fresh_for_each_run_and_does_not_modify_template(self):
         with tempfile.TemporaryDirectory() as directory:
             template = Path(directory) / "template"
@@ -187,6 +219,7 @@ class NativeCounterTests(unittest.TestCase):
         second = api.read(os.getpid())
         self.assertGreater(second.instructions, first.instructions)
         self.assertGreater(first.peak_physical_footprint, 0)
+        self.assertGreater(first.physical_footprint, 0)
         self.assertEqual(first.identity, second.identity)
 
     def test_exit_counters_can_be_read_before_wait_reaps_the_child(self):

@@ -20,7 +20,7 @@ fn test_symbol_prototype_has_no_symbol_data_and_defines_methods_getter_and_symbo
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		function := descriptor.value?.as_object()
 		assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert function.get(mut vm, PropertyName.from_str('length'))!.number == 0
+		assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 		assert function.internal_get_prototype_of()? == realm.function_prototype_record()
 	}
 	description := prototype.internal_get_own_property(PropertyName.from_str('description'))?
@@ -28,12 +28,12 @@ fn test_symbol_prototype_has_no_symbol_data_and_defines_methods_getter_and_symbo
 	assert description.configurable? && !description.enumerable?
 	getter := description.getter?.as_object()
 	assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get description'
-	assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	primitive := prototype.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_to_primitive()))?
 	assert !primitive.writable? && primitive.configurable? && !primitive.enumerable?
 	function := primitive.value?.as_object()
 	assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == '[Symbol.toPrimitive]'
-	assert function.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	tag := prototype.internal_get_own_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()))?
 	assert tag.value?.as_string().str() == 'Symbol'
 	assert !tag.writable? && !tag.enumerable? && tag.configurable?

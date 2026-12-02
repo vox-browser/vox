@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Libraries/LibWeb/Animations/KeyframeEffect.{h,cpp}.
+@[has_globals]
 module animations
 
 import css

@@ -110,7 +110,7 @@ fn array_constructor_call(mut vm VM) !Value {
 fn array_constructor_with_prototype(mut vm VM, prototype &Object) !Value {
 	realm := vm.realm()
 	if vm.argument_count() == 1 && vm.argument(0).is_number() {
-		length := vm.argument(0).number
+		length := vm.argument(0).as_double()
 		if length < 0 || length > 0xffffffff || math.trunc(length) != length || math.is_nan(length) {
 			return vm.throw_error_type(.range_error, .invalid_length, 'array')
 		}
@@ -208,17 +208,19 @@ fn array_prototype_pop(mut vm VM) !Value {
 fn (mut object Object) pop_dense_array_element(length u64) ?Value {
 	mut array := object.array_object or { return none }
 	if length == 0 || length != u64(array.length) || !array.length_writable || array.named_properties != 0
-		|| u64(object.properties.len) != length || object.indexed_properties != none {
+		|| u64(object.properties.len) != length || object.slots.indexed_properties != none {
 		return none
 	}
 	last := object.properties.len - 1
-	property := object.properties[last]
+	property := object.own_property_at(last)
 	if !property.key.is_number() || u64(property.key.number) != length - 1 || !property.configurable
 		|| property.value.is_accessor() {
 		return none
 	}
-	object.properties[last] = OwnProperty{}
-	unsafe {
+	if object.has_dense_array_properties() {
+		object.truncate_dense_array_properties(last)
+	} else {
+		object.properties.set[OwnProperty](last, OwnProperty{})
 		object.properties.len = last
 	}
 	array.length = u32(last)

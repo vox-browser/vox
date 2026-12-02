@@ -26,7 +26,7 @@ fn test_production_uint8_array_decode_reports_read_written_and_updates_its_view(
 		read := result.get(mut vm, PropertyName.from_str('read'))!
 		written := result.get(mut vm, PropertyName.from_str('written'))!
 		expected_read := if name == 'setFromHex' { 6.0 } else { 4.0 }
-		if read.number != expected_read || written.number != 3 || buffer.read_bytes(0, 5) != [u8(9), 102, 111, 111, 9] {
+		if read.as_double() != expected_read || written.as_double() != 3 || buffer.read_bytes(0, 5) != [u8(9), 102, 111, 111, 9] {
 			panic('Uint8Array decoder lost its consumed-input count or view update')
 		}
 		for key in result.own_property_keys() {

@@ -53,6 +53,7 @@ fn test_default_backpressure_holds_write_until_readable_pull() {
 	assert read.state() == .fulfilled
 	assert read.result().value.text == 'held'
 	assert write.state() == .fulfilled
+	assert writable.written_values().len == if keep_completed_stream_writes { 1 } else { 0 }
 	assert transform.backpressure()
 }
 

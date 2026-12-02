@@ -81,7 +81,7 @@ fn test_instruction_loop_uses_locals_constants_arguments_and_restores_vm_state()
 		checkpoint.numbers << 1
 		return js_undefined()
 	}, none)
-	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.number == 42
+	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.as_double() == 42
 	assert vm.running_execution_context() == base
 	assert vm.run_executable_depth() == 0
 	assert vm.execution_generation() == 1

@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -4141,6 +4142,14 @@ fn (mut parser Parser) longhand_initial_first_value(property_id PropertyID) ?Sty
 // Each comma-separated item is a `||` of longhand components. Selection is
 // delegated to the same generated property metadata as standalone values.
 fn (mut parser Parser) parse_coordinating_value_list_shorthand(mut tokens ComponentValueStream, shorthand PropertyID, longhand_ids []PropertyID, reset_only_longhand_ids []PropertyID) ?StyleValue {
+	// A custom identifier claims a keyword only after the other components
+	// have had a chance to consume it (for example, transition: 0.15s ease).
+	custom_ident_longhand := if shorthand == .animation {
+		PropertyID.animation_name
+	} else {
+		PropertyID.transition_property
+	}
+
 	mut longhand_vectors := [][]StyleValue{}
 	for _ in longhand_ids {
 		longhand_vectors << []StyleValue{}
@@ -4161,7 +4170,12 @@ fn (mut parser Parser) parse_coordinating_value_list_shorthand(mut tokens Compon
 			if next.is(.comma) {
 				break
 			}
-			property_and_value := parser.parse_css_value_for_properties(remaining_longhands, mut transaction) or { return none }
+			// The generic component parser tries custom-ident before typed
+			// easings, so probe the other longhands separately first.
+			non_ident_longhands := remaining_longhands.filter(it != custom_ident_longhand)
+			property_and_value := parser.parse_css_value_for_properties(non_ident_longhands, mut transaction) or {
+				parser.parse_css_value_for_properties(remaining_longhands, mut transaction) or { return none }
+			}
 			mut longhand_index := -1
 			for i, longhand_id in longhand_ids {
 				if longhand_id == property_and_value.property {
@@ -8431,7 +8445,8 @@ fn (mut parser Parser) parse_visibility_value(mut tokens ComponentValueStream) ?
 
 fn (mut parser Parser) parse_white_space_collapse_value(mut tokens ComponentValueStream) ?StyleValue {
 	_ = parser
-	return parse_property_keyword_value(mut tokens, ['collapse', 'discard', 'preserve',
+	// The unsupported discard value must not win over an earlier declaration.
+	return parse_property_keyword_value(mut tokens, ['collapse', 'preserve',
 		'preserve-breaks', 'preserve-spaces', 'break-spaces'])
 }
 
@@ -15774,35 +15789,78 @@ fn (mut parser Parser) parse_conic_gradient_function(function_name string, mut t
 __global (
 	css_parsed_value_cache         = map[int]map[string]StyleValue{}
 	css_parsed_value_cache_enabled bool
+	css_parsed_value_cache_storage &platform.Arena = unsafe { nil }
 )
 
 fn begin_parsed_value_cache() {
-	// map.clear() leaves values in its scanned backing storage. Detach the
-	// previous traversal's parsed values, including any retained image owners.
-	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+		if css_parsed_value_cache_enabled { end_parsed_value_cache() }
+		if css_parsed_value_cache_storage == unsafe { nil } {
+			persistent := platform.enter_persistent()
+			css_parsed_value_cache_storage = platform.new_arena('CSS parsed value lookup')
+			platform.leave_persistent(persistent)
+		}
+		mut storage := css_parsed_value_cache_storage
+		entry := storage.enter()
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+		storage.leave(entry)
+	} $else {
+		css_parsed_value_cache = map[int]map[string]StyleValue{}
+	}
 	css_parsed_value_cache_enabled = true
 }
 
 fn end_parsed_value_cache() {
+	$if prealloc {
+		if !platform.arena_thread_is_current() { return }
+	}
+	was_enabled := css_parsed_value_cache_enabled
 	css_parsed_value_cache_enabled = false
+	// map.clear() leaves values in its scanned backing storage. Detach the
+	// previous traversal's parsed values, including any retained image owners.
 	css_parsed_value_cache = map[int]map[string]StyleValue{}
+	$if prealloc {
+		if was_enabled && css_parsed_value_cache_storage != unsafe { nil } {
+			mut storage := css_parsed_value_cache_storage
+			storage.reset()
+		}
+	}
+}
+
+fn parsed_value_cache_available() bool {
+	$if prealloc {
+		return platform.arena_thread_is_current() && css_parsed_value_cache_enabled
+	}
+	return css_parsed_value_cache_enabled
 }
 
 pub fn parse_css_value_logic(property_id PropertyID, text string) ?StyleValue {
-	if css_parsed_value_cache_enabled {
+	if parsed_value_cache_available() {
 		key := int(property_id)
 		if cached := css_parsed_value_cache[key][text] {
 			return cached
 		}
-		// The process-wide cache keeps the parsed value and its text.
+		// Returned parsed values can become part of a live style. Only the
+		// traversal's lookup tables and keys belong to the resettable storage.
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		owned_text := text.clone()
-		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_text)?
+		owned_input := $if prealloc { text } $else { text.clone() }
+		value := parse_css_value_in_workspace(ParsingParams{}, property_id, owned_input)?
+		mut lookup := platform.ArenaEntry{}
+		$if prealloc {
+			// Parsing may service a nested style update through a checkpoint.
+			// An ended cache must stay empty after the outer parse resumes.
+			if !parsed_value_cache_available() { return value }
+			lookup = css_parsed_value_cache_storage.enter()
+		}
 		if key !in css_parsed_value_cache {
 			css_parsed_value_cache[key] = map[string]StyleValue{}
 		}
-		css_parsed_value_cache[key][owned_text] = value
+		css_parsed_value_cache[key][text] = value
+		$if prealloc {
+			css_parsed_value_cache_storage.leave(lookup)
+		}
 		return value
 	}
 	return parse_css_value_in_workspace(ParsingParams{}, property_id, text)
@@ -15851,7 +15909,7 @@ fn set_style_sheet_on_dom_style_value(value &dom.StyleValue, style_sheet ?&CSSSt
 }
 
 fn dom_style_value_from_value_logic(value StyleValue) &dom.StyleValue {
-	if entry := reusable_scalar_dom_box(&value) {
+	if entry := reusable_scalar_dom_box(value) {
 		return &dom.StyleValue{css_text: entry.value.css_text, css_value_handle: entry.value.css_value_handle}
 	}
 	return dom_style_value_from_value_logic_uncached(value)
@@ -15898,7 +15956,8 @@ fn serialize_dom_integer_length(value LengthStyleValue) ?string {
 		start--
 		buffer[start] = `-`
 	}
-	return unsafe { tos(&buffer[start], buffer.len - start).clone() }
+	// Passing the array as a buffer keeps its address local to this call.
+	return unsafe { tos(&u8(buffer) + start, buffer.len - start).clone() }
 }
 
 fn serialize_dom_style_value(value StyleValue) string {

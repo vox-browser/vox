@@ -28,7 +28,7 @@ fn test_string_normalize_all_four_forms_preserve_upstream_reordering_composition
 	}
 	text := Value.from_string(vm.create_string(Utf16String.from_slice([u16(0xd800), 0, 0x41, 0x301,
 		0xdc00])))
-	assert string_normalize_call(mut vm, text, []Value{})!.as_string().utf16.data == [
+	assert string_normalize_call(mut vm, text, []Value{})!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 		0,
 		0xc1,
@@ -36,7 +36,7 @@ fn test_string_normalize_all_four_forms_preserve_upstream_reordering_composition
 	]
 	assert string_normalize_call(mut vm, text, [
 		Value.from_string(vm.create_string_from_str('NFD')),
-	])!.as_string().utf16.data == text.as_string().utf16.data
+	])!.as_string().utf16.as_slice() == text.as_string().utf16.as_slice()
 	for form in forms {
 		assert string_normalize_call(mut vm, Value.from_string(vm.empty_string()), [
 			Value.from_string(vm.create_string_from_str(form)),
@@ -113,7 +113,7 @@ fn test_string_normalize_converts_receiver_then_form_once_and_restores_abrupt_co
 			assert result.as_string().str() == 'ṩ'
 		} else {
 			assert mode != 'normal'
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.steps == if mode == 'receiver throws' {
 			[0]
