@@ -6472,6 +6472,7 @@ pub enum InterpolableValueType as u8 {
 	percentage
 	number
 	integer
+	flex
 }
 
 pub struct InterpolationCalculationContext {
@@ -6495,6 +6496,7 @@ pub fn InterpolationCalculationContext.for_property(property PropertyID) Interpo
 			.percentage { InterpolableValueType.percentage }
 			.number { InterpolableValueType.number }
 			.integer { InterpolableValueType.integer }
+			.flex { InterpolableValueType.flex }
 			else { continue }
 		}
 		accepted_type_ranges[key] = accepted_range
@@ -7388,7 +7390,8 @@ fn interpolate_style_value_impl(calculation_context InterpolationCalculationCont
 		}
 		FlexStyleValue {
 			if to is FlexStyleValue {
-				StyleValue(FlexStyleValue.create(Flex.new(interpolate_raw(from.raw_value(), to.raw_value(), delta, none), from.flex().unit())))
+				range := interpolation_accepted_type_range(calculation_context, .flex)
+				StyleValue(FlexStyleValue.create(Flex.new(interpolate_raw(from.raw_value(), to.raw_value(), delta, range), from.flex().unit())))
 			} else {
 				none
 			}
