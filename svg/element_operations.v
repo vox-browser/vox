@@ -567,14 +567,14 @@ pub fn (element &Element) numeric_filter_region(object_bounds ?Rect, viewport_si
 	mut values := [4]f64{}
 	for index, name in ['x', 'y', 'width', 'height'] {
 		fallback := if index < 2 { '-10%' } else { '120%' }
-		number := parse_number_percentage(element.attributes[name] or { fallback })?
-		if number.is_percentage && !object_units {
+		parsed_number := parse_number_percentage(element.attributes[name] or { fallback })?
+		if parsed_number.is_percentage && !object_units {
 			size := viewport_size?
 			length := if index % 2 == 0 { size.x } else { size.y }
 			if !(length > 0) { return none }
-			values[index] = number.resolve_relative_to(length)
+			values[index] = parsed_number.resolve_relative_to(length)
 		} else {
-			values[index] = number.value
+			values[index] = parsed_number.value
 		}
 	}
 	region := if object_units {
@@ -604,19 +604,19 @@ pub fn (element &Element) numeric_source_filter_subregion(primitive &Element, re
 	mut values := [region.x, region.y, region.width, region.height]!
 	for index, name in ['x', 'y', 'width', 'height'] {
 		value := primitive.attributes[name] or { continue }
-		number := parse_number_percentage(value)?
+		parsed_number := parse_number_percentage(value)?
 		horizontal := index % 2 == 0
 		if object_units {
 			length := if horizontal { target.width } else { target.height }
 			origin := if index < 2 { if horizontal { target.x } else { target.y } } else { 0.0 }
-			values[index] = origin + number.value * length
-		} else if number.is_percentage {
+			values[index] = origin + parsed_number.value * length
+		} else if parsed_number.is_percentage {
 			size := viewport_size?
 			length := if horizontal { size.x } else { size.y }
 			if !(length > 0) { return none }
-			values[index] = number.resolve_relative_to(length)
+			values[index] = parsed_number.resolve_relative_to(length)
 		} else {
-			values[index] = number.value
+			values[index] = parsed_number.value
 		}
 	}
 	if !values.all(math.is_finite(it)) { return none }

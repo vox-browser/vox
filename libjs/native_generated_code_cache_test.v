@@ -19,7 +19,7 @@ fn test_generated_code_cache_reuses_current_constants_after_source_and_url_chang
 		value := if visit == 0 { 41 } else { 99 }
 		mut script := Script.parse('function read(o){return o.x}read({x:${value}})',
 			vm.realm(), 'https://example.com/bundle-${visit}.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.number == value
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.as_double() == value
 		stats := vm.flush_native_code_cache()!
 		assert stats.identity_kind == 'generated-code'
 		if visit == 1 {
@@ -89,7 +89,7 @@ fn test_generated_code_reuse_reads_the_current_closure_bindings_and_error_consta
 			vm.diagnose_native_code(true)!
 			mut script := Script.parse(source, vm.realm(),
 				'https://example.com/context-${visit}.js', unsafe { nil })!
-			assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.number == if visit == 0 {
+			assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.as_double() == if visit == 0 {
 				41
 			} else {
 				99
@@ -115,7 +115,7 @@ fn test_generated_code_cache_leaves_default_source_identity_and_library_validati
 			NativeCodeCacheOptions{ generated_code_identity: true })!
 		mut script := Script.parse('var effects=0;effects++;effects', vm.realm(),
 			'https://example.com/' + visit.str() + '.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.number == 1
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.as_double() == 1
 		if visit == 0 {
 			vm.flush_native_code_cache()!
 		} else {

@@ -1,0 +1,161 @@
+module libjs
+
+import platform
+
+fn test_ordinary_literals_share_metadata_and_keep_packed_values_separate() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function point(x,y){return {x:x,y:y}};[point(2,3),point(4,5),{y:5,x:4}]',
+		vm.realm(), 'shapes.js', unsafe { nil })!
+	points := vm.run(mut script)!.as_object()
+	mut first := points.get(mut vm, PropertyName.from_number(0))!.as_object()
+	second := points.get(mut vm, PropertyName.from_number(1))!.as_object()
+	reordered := points.get(mut vm, PropertyName.from_number(2))!.as_object()
+	shape := voidptr(first.property_shape)
+	assert shape != unsafe { nil }
+	assert shape == voidptr(second.property_shape) && shape != voidptr(reordered.property_shape)
+	assert first.shaped_values().element_size == 8 && second.shaped_values().element_size == 8
+	assert first.properties.data != second.properties.data
+
+	x := PropertyName.from_str('x')
+	first.set(mut vm, x, Value.from_i32(42), .yes)!
+	assert voidptr(first.property_shape) == shape
+	assert first.get(mut vm, x)!.as_i32() == 42 && second.get(mut vm, x)!.as_i32() == 4
+	assert first.internal_delete(x)
+	assert first.property_shape == unsafe { nil } && voidptr(second.property_shape) == shape
+	first.define_direct_property(x, Value.from_i32(7), 7)
+	assert first.own_property_keys().map(it.str()) == ['y', 'x']
+	assert second.own_property_keys().map(it.str()) == ['x', 'y']
+}
+
+fn test_shapes_track_attributes_and_symbols_without_sharing_accessors() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	key := PropertyName.from_symbol(Symbol.create(utf16_string('same description'), .unique))
+	other_key := PropertyName.from_symbol(Symbol.create(utf16_string('same description'), .unique))
+	mut first := Object.create(realm, none)
+	mut second := Object.create(realm, none)
+	mut other := Object.create(realm, none)
+	mut fixed := Object.create(realm, none)
+	first.define_direct_property(key, Value.from_i32(1), 7)
+	second.define_direct_property(key, Value.from_i32(2), 7)
+	other.define_direct_property(other_key, Value.from_i32(3), 7)
+	fixed.define_direct_property(key, Value.from_i32(4), 0)
+	assert voidptr(first.property_shape) == voidptr(second.property_shape)
+	assert voidptr(other.property_shape) != voidptr(first.property_shape)
+	assert voidptr(fixed.property_shape) != voidptr(first.property_shape)
+	assert !fixed.internal_delete(key)
+	assert other.get(mut vm, key)!.is_undefined()
+
+	getter := PropertyName.from_str('answer')
+	first.define_direct_accessor(getter, none, none, attribute_configurable)
+	second.define_direct_accessor(getter, none, none, attribute_configurable)
+	assert first.property_shape != unsafe { nil }
+	assert voidptr(first.property_shape) == voidptr(second.property_shape)
+	assert first.stored_own_value(1).cell() != second.stored_own_value(1).cell()
+	first.define_direct_property(getter, Value.from_i32(42), 7)
+	assert first.get(mut vm, getter)!.as_i32() == 42
+	assert second.get(mut vm, getter)!.is_undefined()
+	assert (second.internal_get_own_property(getter) or { panic('missing getter') }).is_accessor_descriptor()
+	mut direct := Object.create(realm, none)
+	direct.define_direct_property(key, Value.from_i32(5), 7)
+	direct.define_direct_property(getter, Value.from_i32(6), 7)
+	assert voidptr(first.property_shape) == voidptr(direct.property_shape)
+}
+
+fn test_shape_dictionary_fallback_keeps_indexed_and_large_objects_working() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut object := Object.create(vm.realm(), none)
+	for index in 0 .. shape_property_limit + 1 {
+		object.define_direct_property(PropertyName.from_number(u32(index)), Value.from_i32(i32(index)), 7)
+	}
+	assert object.property_shape == unsafe { nil }
+	assert object.enable_indexed_properties()
+	assert object.get(mut vm, PropertyName.from_number(0))!.as_i32() == 0
+	assert object.get(mut vm, PropertyName.from_number(u32(shape_property_limit)))!.as_i32() == shape_property_limit
+	assert object.internal_delete(PropertyName.from_number(0))
+	assert object.own_property_keys().first().number == 1
+
+	mut formerly_shaped := Object.create(vm.realm(), none)
+	named := PropertyName.from_str('named')
+	formerly_shaped.define_direct_property(named, Value.from_i32(17), 7)
+	assert formerly_shaped.property_shape != unsafe { nil }
+	assert formerly_shaped.enable_indexed_properties()
+	assert formerly_shaped.property_shape == unsafe { nil }
+	assert formerly_shaped.get(mut vm, named)!.as_i32() == 17
+}
+
+fn test_scratch_mutation_does_not_move_durable_property_storage_into_scratch() {
+	$if prealloc {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		realm := vm.realm()
+		mut durable := Object.create(realm, none)
+		first := PropertyName.from_str('first')
+		second := PropertyName.from_str('second')
+		durable.define_direct_property(first, Value.from_i32(1), 7)
+		assert durable.property_shape != unsafe { nil }
+		scratch := platform.begin_thread_scratch('shape dictionary conversion')
+		mut temporary := Object.create(realm, none)
+		temporary.define_direct_property(first, Value.from_i32(3), 7)
+		assert temporary.property_shape == unsafe { nil }
+		durable.define_direct_property(second, Value.from_i32(2), 7)
+		scratch.finish()
+		assert durable.property_shape == unsafe { nil }
+		assert durable.get(mut vm, first)!.as_i32() == 1
+		assert durable.get(mut vm, second)!.as_i32() == 2
+	}
+}
+
+fn test_shape_cache_owner_tracks_the_persistent_allocation_target() {
+	$if prealloc {
+		mut retained := platform.new_retained_arena('shape allocation owner')
+		mut scope := retained.enter()
+		persistent := platform.enter_persistent()
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		realm := vm.realm()
+		mut durable := Object.create(realm, none)
+		key := PropertyName.from_str('answer')
+		durable.define_direct_property(key, Value.from_i32(42), 7)
+		assert durable.property_shape != unsafe { nil }
+		platform.leave_persistent(persistent)
+
+		mut local := Object.create(realm, none)
+		local.define_direct_property(key, Value.from_i32(3), 7)
+		assert local.property_shape == unsafe { nil }
+		scope.finish()
+		retained.release()
+		assert durable.get(mut vm, key)!.as_i32() == 42
+	}
+}
+
+fn test_added_keys_share_a_metadata_buffer_until_layouts_branch() {
+	if copy_shape_metadata { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('[{a:1,b:2,c:3},{a:1,b:2,d:4},{a:1,b:2,c:3,e:5}]', vm.realm(), 'branches.js', unsafe { nil })!
+	objects := vm.run(mut script)!.as_object()
+	abc := objects.get(mut vm, PropertyName.from_number(0))!.as_object()
+	abd := objects.get(mut vm, PropertyName.from_number(1))!.as_object()
+	abce := objects.get(mut vm, PropertyName.from_number(2))!.as_object()
+	// {a,b,c} extended {a,b}'s buffer; {a,b,d} branched and copied it.
+	assert abc.property_shape.metadata.data != abd.property_shape.metadata.data
+	assert abce.property_shape.metadata.data == abc.property_shape.metadata.data
+	assert abc.own_property_keys().map(it.str()) == ['a', 'b', 'c']
+	assert abd.own_property_keys().map(it.str()) == ['a', 'b', 'd']
+	assert abce.own_property_keys().map(it.str()) == ['a', 'b', 'c', 'e']
+	assert abd.get(mut vm, PropertyName.from_str('d'))!.as_i32() == 4
+	assert abd.get(mut vm, PropertyName.from_str('c'))!.is_undefined()
+	assert abce.get(mut vm, PropertyName.from_str('e'))!.as_i32() == 5
+}
+
+fn test_many_distinct_layouts_keep_shapes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('for(var k=0;k<1500;k++){var o={};o["p"+k]=1;o.q=2}({x:1,y:2})', vm.realm(), 'layouts.js', unsafe { nil })!
+	object := vm.run(mut script)!.as_object()
+	assert (object.property_shape != unsafe { nil }) == (shape_transition_limit > 3002)
+}

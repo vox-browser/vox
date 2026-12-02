@@ -3,7 +3,7 @@ module libjs
 // Runtime/AbstractOperations.cpp::SpeciesConstructor. Native and bound
 // constructors already share IsConstructor through their translated slots.
 pub fn species_constructor(mut vm VM, object &Object, default_constructor &Object) !&Object {
-	assert default_constructor.callable != none
+	assert default_constructor.callable() != none
 	constructor := object.get(mut vm, PropertyName.from_str('constructor'))!
 	if constructor.is_undefined() { return default_constructor }
 	if !constructor.is_object() {

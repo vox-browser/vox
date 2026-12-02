@@ -70,13 +70,13 @@ fn test_cssom_mutation_refreshes_alias_metadata_and_preserves_importance_mask() 
 	mut declaration := CSSStyleProperties.create()
 	declaration.set_property('color', 'red', 'important')!
 	assert !declaration_may_have_logical_aliases(declaration)
-	assert declaration.typed_importance_mask_ == 2
+	assert declaration.typed_properties_cache_.importance_mask == 2
 	declaration.set_property('margin-inline-start', '7px', '')!
 	assert declaration_may_have_logical_aliases(declaration)
-	assert declaration.typed_importance_mask_ == 3
+	assert declaration.typed_properties_cache_.importance_mask == 3
 	declaration.remove_property('margin-inline-start')!
 	assert !declaration_may_have_logical_aliases(declaration)
-	assert declaration.typed_importance_mask_ == 2
+	assert declaration.typed_properties_cache_.importance_mask == 2
 }
 
 fn test_unexpanded_variable_shorthand_and_pseudo_rules_stay_conservative() {

@@ -16,14 +16,14 @@ pub fn string_constructor_raw(mut vm VM, prototypes PrimitiveObjectPrototypes) !
 		// PropertyKey(size_t) keeps indices above the array-index range as strings.
 		literal_value := literals.get(mut vm, PropertyName.from_str(index.str()))!
 		literal := literal_value.to_primitive_string(mut vm)!
-		units << literal.utf16.data
+		units << literal.utf16.as_slice()
 		if index + 1 == literal_count { break
 		 }
 		if index < u64(substitution_count) {
 			substitution := vm.argument(u32(index + 1)).to_primitive_string(mut vm)!
-			units << substitution.utf16.data
+			units << substitution.utf16.as_slice()
 		}
 		index++
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }

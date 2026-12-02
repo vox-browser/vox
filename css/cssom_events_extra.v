@@ -390,9 +390,7 @@ fn (rule &CSSRule) serialized_layer_statement_rule() string {
 pub fn CSSRule.create_keyframe(key Percentage, declarations &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.keyframe)
 	rule.kind_data_ = &CSSRuleKindData{ keyframe_key: key }
-	rule.declaration = declarations
-	mut mutable_declarations := unsafe { &CSSStyleProperties(declarations) }
-	mutable_declarations.set_parent_rule(rule)
+	rule.set_declaration(declarations)
 	return rule
 }
 
@@ -445,7 +443,7 @@ pub fn (rule &CSSRule) keyframes_length() u32 {
 }
 
 fn (rule &CSSRule) serialized_keyframe_rule() string {
-	style_text := if style := rule.declaration { style.serialized() } else { '' }
+	style_text := if style := rule.declaration_ { style.serialized() } else { '' }
 	return '${rule.key_text()} { ${style_text} }'
 }
 
@@ -692,9 +690,7 @@ fn parse_a_page_selector_list_translated(mut tokens ParserTokenStream) ?PageSele
 pub fn CSSRule.create_margin(name string, style &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.margin)
 	rule.kind_data_ = &CSSRuleKindData{ margin_name: name.to_lower() }
-	rule.declaration = style
-	mut mutable_style := unsafe { &CSSStyleProperties(style) }
-	mutable_style.set_parent_rule(rule)
+	rule.set_declaration(style)
 	return rule
 }
 
@@ -711,7 +707,7 @@ pub fn (rule &CSSRule) margin_rule_name() string {
 fn (rule &CSSRule) serialized_margin_rule() string {
 	mut builder := strings.new_builder(64)
 	builder.write_string('@${rule.margin_rule_name()} { ')
-	if style := rule.declaration {
+	if style := rule.declaration_ {
 		if style.length() > 0 {
 			builder.write_string(style.serialized())
 			builder.write_u8(` `)

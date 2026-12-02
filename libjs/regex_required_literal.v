@@ -3,6 +3,8 @@
 // LibRegex/Rust/src/regex.rs: bounded AST required-literal analysis.
 module libjs
 
+import platform
+
 struct RegexRequiredAnalysis {
 	exact ?[]u16
 	runs  [][]u16
@@ -186,12 +188,17 @@ fn regex_required_atom(atom RegexAtom, flags RegexAstFlags) RegexRequiredAnalysi
 }
 
 fn regex_ast_required_hint(pattern RegexPatternAst, flags RegexAstFlags) ?RegexRequiredLiteralHint {
+	scratch := platform.begin_thread_scratch('LibJS RegExp required literal')
+	defer { scratch.finish() }
 	analysis := regex_required_disjunction(pattern.disjunction, flags)
 	mut literal := []u16{}
-	for run in analysis.runs { if run.len >= literal.len { literal = run.clone() } }
+	for run in analysis.runs {
+		if run.len >= literal.len { unsafe { literal = run } }
+	}
 	if literal.len == 0 { return none }
 	if flags.ignore_case && (flags.unicode || flags.unicode_sets || literal.any(it > 0x7f)) {
 		return none
 	}
-	return RegexRequiredLiteralHint{ literal: literal, ascii_case_insensitive: flags.ignore_case }
+	scratch.leave()
+	return RegexRequiredLiteralHint{ literal: literal.clone(), ascii_case_insensitive: flags.ignore_case }
 }

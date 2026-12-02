@@ -14,7 +14,7 @@ fn test_bigint_wrapper_retains_the_exact_primitive_cell_and_ordinary_prototype()
 		assert wrapper.object.class_name == 'BigIntObject' && wrapper.object.properties.len == 0
 		assert Value.from_object(wrapper.object).str() == '[object BigIntObject]'
 		assert voidptr(wrapper.object.prototype?) == voidptr(parent)
-		assert wrapper.object.get(mut vm, PropertyName.from_str('inherited'))!.number == 42
+		assert wrapper.object.get(mut vm, PropertyName.from_str('inherited'))!.as_double() == 42
 		assert wrapper.object.slots.number_object == none && wrapper.object.slots.symbol_object == none
 	}
 }

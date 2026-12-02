@@ -63,7 +63,7 @@ fn test_typed_array_filter_map_all_kinds_capture_values_and_keep_callback_this_a
 					return js_undefined()
 				}, unsafe { nil }, attribute_configurable, realm.function_prototype)
 				callback := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [source, kind, name, mut log] (mut vm VM) !Value {
-					assert vm.this_value().number == 42 && vm.argument_count() == 3
+					assert vm.this_value().as_double() == 42 && vm.argument_count() == 3
 					assert voidptr(vm.argument(2).as_object()) == voidptr(source.object)
 					index := vm.argument(1).as_i32()
 					log.events << 'callback${index}'
@@ -87,7 +87,7 @@ fn test_typed_array_filter_map_all_kinds_capture_values_and_keep_callback_this_a
 				result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 					Value.from_object(callback.object),
 					Value.from_i32(42),
-				], parent)!.as_object().typed_array?
+				], parent)!.as_object().exotic_object_slots().typed_array?
 				assert result.kind == kind && !result.viewed_buffer.shares_storage_with(buffer)
 				expected := if name == 'filter' { [1, 3] } else { [1, 8, 3] }
 				assert result.array_length.length() == expected.len
@@ -122,7 +122,7 @@ fn test_typed_array_filter_map_fixed_iteration_length_with_live_resizing_and_det
 			mut log := &TypedTransformLog{}
 			callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [name, mode, mut buffer, mut log] (mut vm VM) !Value {
 				log.values << vm.argument(0)
-				if vm.argument(1).number == 0 {
+				if vm.argument(1).as_double() == 0 {
 					if mode == 'detach' { detach_array_buffer(mut vm, mut buffer, none)! } else { assert buffer.try_resize(if mode == 'shrink' {
 							uint(1)
 						} else {
@@ -134,9 +134,9 @@ fn test_typed_array_filter_map_fixed_iteration_length_with_live_resizing_and_det
 			}, 3, PropertyName.from_str('callback'), none)
 			result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 				Value.from_object(callback.object),
-			], parent)!.as_object().typed_array?
+			], parent)!.as_object().exotic_object_slots().typed_array?
 			assert result.array_length.length() == 3 && log.values.len == 3
-			assert log.values[0].number == 1
+			assert log.values[0].as_double() == 1
 			if mode == 'grow' {
 				assert result.viewed_buffer.read_bytes(0, 3) == [u8(1), 2, 3]
 			} else {
@@ -172,7 +172,7 @@ fn test_typed_array_filter_map_species_result_can_change_numeric_kind_and_alias_
 				return js_undefined()
 			}, fn [destination, mut log] (mut vm VM, target &Object) !&Object {
 				log.events << 'construct'
-				assert vm.argument_count() == 1 && vm.argument(0).number == 3
+				assert vm.argument_count() == 1 && vm.argument(0).as_double() == 3
 				return destination.object
 			}, 1, PropertyName.from_str('Species'))
 			mut holder := Object.create(vm.realm(), none)
@@ -186,17 +186,17 @@ fn test_typed_array_filter_map_species_result_can_change_numeric_kind_and_alias_
 				return if name == 'filter' {
 					Value.from_bool(true)
 				} else {
-					Value.from_f64(vm.argument(0).number + 10)
+					Value.from_f64(vm.argument(0).as_double() + 10)
 				}
 			}, 3, PropertyName.from_str('callback'), none)
 			result := typed_transform_call(mut vm, name, Value.from_object(source.object), [
 				Value.from_object(callback.object),
-			], parent)!.as_object().typed_array?
+			], parent)!.as_object().exotic_object_slots().typed_array?
 			assert voidptr(result) == voidptr(destination)
 			if name == 'map' && alias {
-				assert log.values.map(it.number) == [f64(1), 11, 21]
+				assert log.values.map(it.as_double()) == [f64(1), 11, 21]
 			} else {
-				assert log.values.map(it.number) == [f64(1), 2, 3]
+				assert log.values.map(it.as_double()) == [f64(1), 2, 3]
 			}
 			for index in 0 .. 3 {
 				expected := if name == 'filter' {
@@ -206,7 +206,7 @@ fn test_typed_array_filter_map_species_result_can_change_numeric_kind_and_alias_
 				} else {
 					f64(index + 11)
 				}
-				assert typed_array_get_element(result, CanonicalIndex.create(.index, u32(index))).number == expected
+				assert typed_array_get_element(result, CanonicalIndex.create(.index, u32(index))).as_double() == expected
 			}
 		}
 	}
@@ -243,7 +243,7 @@ fn test_typed_array_filter_map_callback_errors_and_map_partial_coercion_writes()
 		{
 			assert false
 		} else {
-			assert thrown_value(err).number == 99
+			assert thrown_value(err).as_double() == 99
 		}
 		assert log.events == if name == 'filter' {
 			['callback']
@@ -276,7 +276,7 @@ fn test_typed_array_filter_map_callback_errors_and_map_partial_coercion_writes()
 	mut log := &TypedTransformLog{}
 	callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mapped, mut log] (mut vm VM) !Value {
 		log.values << vm.argument(0)
-		return if vm.argument(1).number == 0 {
+		return if vm.argument(1).as_double() == 0 {
 			Value.from_i32(42)
 		} else {
 			Value.from_object(mapped)
@@ -288,7 +288,7 @@ fn test_typed_array_filter_map_callback_errors_and_map_partial_coercion_writes()
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert destination.viewed_buffer.read_bytes(0, 3) == [u8(42), 0, 0]
 	assert log.values.len == 2

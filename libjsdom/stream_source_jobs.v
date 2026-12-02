@@ -66,7 +66,7 @@ fn (mut host Host) authored_stream_realm() streams.StreamRealm {
 		host.require_open(mut host.vm)!
 		actual := host.abort_reason_value(mut host.vm, value)!
 		if !actual.is_object() { return streams.ReadLoopChunkBytes{} }
-		array := actual.as_object().typed_array or { return streams.ReadLoopChunkBytes{} }
+		array := actual.as_object().exotic_object_slots().typed_array or { return streams.ReadLoopChunkBytes{} }
 		if array.kind != .uint8 { return streams.ReadLoopChunkBytes{} }
 		return streams.ReadLoopChunkBytes{bytes: copy_native_buffer_source(mut host.vm, actual.as_object())!}
 	}

@@ -21,15 +21,15 @@ fn test_escape_and_unescape_follow_upstream_code_unit_fixtures() {
 		assert execute_legacy_source(mut vm, 'escape("${text}");')!.as_string().str() == expected
 		actual := execute_legacy_source(mut vm, 'unescape("${expected}");')!
 		original := execute_legacy_source(mut vm, '"${text}";')!
-		assert actual.as_string().utf16.data == original.as_string().utf16.data
+		assert actual.as_string().utf16.as_slice() == original.as_string().utf16.as_slice()
 	}
 	assert execute_legacy_source(mut vm, 'unescape("äöü");')!.as_string().str() == 'äöü'
 	assert execute_legacy_source(mut vm,
 		'escape("\\u0000\\u001f\\u007f\\u0080\\u00ff\\u0100\\ud800\\udfff\\uffff");')!.as_string().str() == '%00%1F%7F%80%FF%u0100%uD800%uDFFF%uFFFF'
-	assert execute_legacy_source(mut vm, 'unescape("%uD800");')!.as_string().utf16.data == [
+	assert execute_legacy_source(mut vm, 'unescape("%uD800");')!.as_string().utf16.as_slice() == [
 		u16(0xd800),
 	]
-	assert execute_legacy_source(mut vm, 'unescape("%C3%A9");')!.as_string().utf16.data == [
+	assert execute_legacy_source(mut vm, 'unescape("%C3%A9");')!.as_string().utf16.as_slice() == [
 		u16(0xc3),
 		u16(0xa9),
 	]
@@ -63,7 +63,7 @@ fn test_legacy_functions_round_trip_every_utf16_code_unit() {
 	unescape := vm.get_global_object().get(mut vm, PropertyName.from_str('unescape'))!
 	escaped := call(mut vm, escape, js_undefined(), [value])!
 	decoded := call(mut vm, unescape, js_undefined(), [escaped])!
-	assert decoded.as_string().utf16.data == units
+	assert decoded.as_string().utf16.as_slice() == units
 }
 
 @[heap]
@@ -96,7 +96,7 @@ fn test_legacy_function_metadata_coercion_and_abrupt_completion() {
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		assert descriptor.value?.as_object().internal_get_prototype_of()? == vm.realm().function_prototype_record()
 		assert execute_legacy_source(mut vm, '${name}.name;')!.as_string().str() == name
-		assert execute_legacy_source(mut vm, '${name}.length;')!.number == 1
+		assert execute_legacy_source(mut vm, '${name}.length;')!.as_double() == 1
 		for expression, expected in {
 			'':     'undefined'
 			'null': 'null'
@@ -122,7 +122,7 @@ fn test_legacy_function_metadata_coercion_and_abrupt_completion() {
 		if _ := execute_legacy_source(mut vm, '${name}(object);') {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}

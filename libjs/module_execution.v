@@ -44,13 +44,15 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	if module_record.has_top_level_await() {
 		return vm.throw_error(.internal_error, 'LibJS top-level await execution is not translated yet')
 	}
-	program := module_record.parsed.program.kind.program_data or { return error('Missing module program') }
+	module_record.parsed.ensure_syntax()!
+	vm.note_syntax_use(module_record.parsed)
+	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	mut body := []Statement{}
 	mut default_expression := ?&Statement(none)
 	for statement in program.scope.children {
 		if statement.kind.tag == .import_stmt { continue }
 		if statement.kind.tag != .export_stmt { body << statement; continue }
-		export := statement.kind.export_data or { return error('Missing export declaration') }
+		export := statement.kind.export_data() or { return error('Missing export declaration') }
 		if child := export.statement {
 			if export.is_default_export && child.kind.tag == .expression_stmt {
 				default_expression = child
@@ -72,6 +74,8 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 		starting_line: module_record.module_starting_line
 		range: module_record.parsed.program.range
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	for statement in body { generator.collect_vars(&statement)! }
 	generator.lexical_declarations(body, true)!
 	if default_expression != none {
@@ -87,7 +91,7 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 		if statement.kind.tag == .export_stmt {
 			child := default_expression or { return error('Missing default export expression') }
 			generator.range = child.range
-			expression := child.kind.expression or { return error('Missing default expression') }
+			expression := child.kind.expression() or { return error('Missing default expression') }
 			value := if expression.kind.tag == .function_expr && module_record.parsed.function_table.get(expression.kind.function_id).name == none {
 				dst := generator.temporary()
 				generator.emit(Instruction{op:.new_function_with_name,dst:dst,identifier:expression.kind.function_id.id,lhs:generator.constant(Value.from_string(vm.create_string_from_str('default')))})
@@ -98,6 +102,7 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 	}
 	generator.emit(Instruction{op:.end,lhs:generator.constant(js_undefined())})
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	module_record.module_executable = generator.executable
@@ -149,10 +154,11 @@ pub fn (mut module_record SourceTextModule) evaluate_with_limits(mut vm VM, limi
 // re-exports and namespace exports without materializing binding snapshots.
 pub fn (module_record &SourceTextModule) local_export_value(mut vm VM, name string) !Value {
 	mut environment := module_record.module_environment or { return vm.throw_error(.reference_error, 'Module has no environment') }
-	program := module_record.parsed.program.kind.program_data or { return error('Missing module program') }
+	module_record.parsed.ensure_syntax()!
+	program := module_record.parsed.program.kind.program_data() or { return error('Missing module program') }
 	for statement in program.scope.children {
 		if statement.kind.tag != .export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		if export.module_request != none { continue }
 		for entry in export.entries {
 			if (entry.export_name or { continue }).str() == name {

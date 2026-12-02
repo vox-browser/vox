@@ -44,7 +44,7 @@ pub fn ArrayBufferObject.create_with_data_block(realm &Realm, block DataBlock, p
 	mut object := Object.create(realm, prototype)
 	object.class_name = 'ArrayBuffer'
 	buffer := &ArrayBufferObject{object: object, block: block}
-	object.array_buffer = buffer
+	object.mut_exotic_slots().array_buffer = buffer
 	return buffer
 }
 

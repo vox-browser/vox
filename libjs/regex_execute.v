@@ -28,7 +28,7 @@ pub fn regex_execute_into_with_scratch(program &RegexProgram, input RegexInput, 
 			.no_match
 		}
 	}
-	mut vm := RegexVm.new(program, input, start, mut scratch)
+	mut vm := regex_vm_state(program, input, start, mut scratch)
 	if hints.starts_with_anchor && !hints.anchor_multiline {
 		result := vm.run()
 		if result == .match {
@@ -56,7 +56,7 @@ pub fn regex_execute_anchored_into_with_scratch(program &RegexProgram, input Reg
 	if regex_fails_trailing_literal_hint(input, hints) || regex_fails_required_literal_hint(input, start, hints) {
 		return .no_match
 	}
-	mut vm := RegexVm.new(program, input, start, mut scratch)
+	mut vm := regex_vm_state(program, input, start, mut scratch)
 	result := vm.run()
 	if result == .match {
 		regex_copy_captures_to_out(scratch.registers, program.capture_count, mut output)
@@ -71,7 +71,7 @@ pub fn regex_find_all_with_scratch(program &RegexProgram, input RegexInput, star
 	if scan := hints.simple_scan {
 		return regex_find_all_simple_scan(program, input, start, scan, mut output)
 	}
-	mut vm := RegexVm.new(program, input, start, mut scratch)
+	mut vm := regex_vm_state(program, input, start, mut scratch)
 	mut count := i32(0)
 	mut position := start
 	// The source bulk path considers a literal-start hint before the anchor gate.

@@ -79,7 +79,7 @@ fn date_prototype_set(mut vm VM, name string) !Value {
 	mut date := this_date_object(mut vm)!
 	// Read the time before argument conversions, which can re-enter setTime.
 	mut value := date.date_value
-	first := vm.argument(0).to_number(mut vm)!.number
+	first := vm.argument(0).to_number(mut vm)!.as_double()
 	if name == 'setTime' {
 		date.date_value = date_time_clip(first)
 		return Value.from_f64(date.date_value)
@@ -113,7 +113,7 @@ fn date_prototype_set(mut vm VM, name string) !Value {
 	}
 	fields[start] = first
 	for i in 1 .. count {
-		if vm.argument_count() > i { fields[start + i] = vm.argument(i).to_number(mut vm)!.number }
+		if vm.argument_count() > i { fields[start + i] = vm.argument(i).to_number(mut vm)!.as_double() }
 	}
 	if suffix == 'Year' && math.trunc(first) >= 0 && math.trunc(first) <= 99 {
 		fields[0] = math.trunc(first) + 1900

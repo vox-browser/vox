@@ -12,6 +12,8 @@
 /tools/layout_corpus
 /tools/check_translation_corpora
 /tools/jpegxl_group_probe.c
+/tools/libjs_ast_corpus.c
+/tools/pixel_diff.c
 
 # Compiled V test binaries dropped next to their _test.v source
 *_test
@@ -26,6 +28,7 @@
 # Local metadata, compiled binaries, captured pages and build snapshots
 .DS_Store
 /1.tmp
+/vox
 /vox2
 /tools/pixel_diff
 /march-build.app/

@@ -109,12 +109,12 @@ fn test_deferred_workspace_declarations_keep_source_without_token_trees() {
 	source := '.probe { width: 1/**/px; height: 2px !important; --word: "hello\\20 world"; --empty: ; background: url("../image.png"); padding: var(--size, calc(2px + 3%)); }'
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{}, source, 'https://workspace.test/css/theme.css', none, true)
 	rule := sheet.css_rules().item(0) or { panic('missing rule') }
-	style := rule.declaration or { panic('missing declaration') }
+	style := rule.declaration() or { panic('missing declaration') }
 	deferred := style.deferred_declarations_ or { panic('expected lazy declaration') }
 	$if prealloc {
 		assert deferred.declarations.len == 0
 		assert deferred.source_declarations.len == 6
-		assert deferred.source_declarations[0].text == '1/**/px'
+		assert deferred.source_declarations[0].text() == '1/**/px'
 	}
 	$if gcboehm ? {
 		C.GC_gcollect()
@@ -130,11 +130,53 @@ fn test_deferred_workspace_declarations_keep_source_without_token_trees() {
 	assert style.deferred_declarations_ == none
 }
 
+fn test_packed_deferred_source_owns_name_and_value_after_input_retires() {
+	input := platform.begin_thread_scratch('packed deferred source fixture')
+	declarations := [
+		Declaration{
+			name: '--Accent'.clone()
+			value: [ComponentValue{value: RawComponentValue{text: 'ab\x00cd'.clone()}}]
+			important: .yes
+		},
+		Declaration{name: '--empty'.clone()},
+	]
+	input.leave()
+	retained := deferred_property_sources(declarations)
+	input.finish()
+	$if gcboehm ? {
+		C.GC_gcollect()
+	}
+	assert sizeof(DeferredPropertySource) < sizeof(string) * 2 + sizeof(Important)
+	assert retained[0].name() == '--Accent'
+	assert retained[0].text() == 'ab\x00cd'
+	assert retained[0].important == .yes
+	assert retained[1].name() == '--empty'
+	assert retained[1].text() == ''
+	assert unsafe { retained[0].spelling[retained[0].name_length] == 0 }
+}
+
+fn test_deferred_source_fallback_retains_one_buffer() {
+	name := '--accent'
+	text := 'rgb(10 20 30) '.repeat(64)
+	mut arena := platform.new_arena('packed deferred source result')
+	entry := arena.enter()
+	source := pack_deferred_property_source(name, text, .no)
+	arena.leave(entry)
+	defer { arena.release() }
+	assert source.name() == name
+	assert source.text() == text
+	assert unsafe { source.spelling[name.len + text.len + 1] == 0 }
+	$if prealloc {
+		// Allow allocator alignment and block bookkeeping for one byte array.
+		assert arena.usage().used <= name.len + text.len + 2 + 64
+	}
+}
+
 fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	sheet := parse_css_stylesheet_in_workspace(ParsingParams{},
 		'a { width: 1px; } b { width: 2px; }', none, none, true)
-	first := sheet.css_rules().rules[0].declaration?
-	second := sheet.css_rules().rules[1].declaration?
+	first := sheet.css_rules().rules[0].declaration()?
+	second := sheet.css_rules().rules[1].declaration()?
 	first_params := first.deferred_declarations_?.params?
 	second_params := second.deferred_declarations_?.params?
 	assert voidptr(first_params) == voidptr(second_params)
@@ -144,8 +186,8 @@ fn test_deferred_styles_reuse_only_the_empty_grammar_context() {
 	namespaced := parse_css_stylesheet_in_workspace(ParsingParams{},
 		'@namespace s "http://www.w3.org/2000/svg"; s|a { width: 3px; } s|b { width: 4px; }',
 		none, none, true)
-	namespaced_first := namespaced.css_rules().rules[1].declaration?
-	namespaced_second := namespaced.css_rules().rules[2].declaration?
+	namespaced_first := namespaced.css_rules().rules[1].declaration()?
+	namespaced_second := namespaced.css_rules().rules[2].declaration()?
 	namespaced_first_params := namespaced_first.deferred_declarations_?.params?
 	namespaced_second_params := namespaced_second.deferred_declarations_?.params?
 	assert voidptr(namespaced_first_params) != voidptr(namespaced_second_params)

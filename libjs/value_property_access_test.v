@@ -35,7 +35,7 @@ fn test_get_method_uses_primitive_receivers_and_distinguishes_nullish_and_noncal
 					same_value(actual, result)
 				}
 			} else {
-				assert result.number == 7
+				assert result.as_double() == 7
 				assert thrown_value(err).as_object().error_message()?.str() == '7 is not a function'
 			}
 		}
@@ -48,7 +48,7 @@ fn test_get_method_uses_primitive_receivers_and_distinguishes_nullish_and_noncal
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	for nullish in [js_null(), js_undefined()] {
 		if _ := nullish.get_method_with_prototypes(mut vm, PropertyName.from_str('method'),
@@ -88,8 +88,8 @@ fn test_get_v_and_invoke_preserve_primitive_receiver_for_prototype_accessors_and
 		}
 		function := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [value] (mut vm VM) !Value {
 			assert same_value(vm.this_value(), value)
-			assert vm.argument_count() == 2 && vm.argument(0).number == 1
-				&& vm.argument(1).number == 2
+			assert vm.argument_count() == 2 && vm.argument(0).as_double() == 1
+				&& vm.argument(1).as_double() == 2
 			return Value.from_i32(99)
 		}, 2, PropertyName.from_str('test'), none)
 		prototype.define_native_accessor(mut vm, realm, PropertyName.from_str('test'), fn [value, function] (mut vm VM) !Value {
@@ -102,10 +102,10 @@ fn test_get_v_and_invoke_preserve_primitive_receiver_for_prototype_accessors_and
 			Value.from_i32(1),
 			Value.from_i32(2),
 		], prototypes)!
-		assert result.number == 99
+		assert result.as_double() == 99
 	}
 	length := values[2].get_with_prototypes(mut vm, PropertyName.from_str('length'), prototypes)!
-	assert length.number == 3
+	assert length.as_double() == 3
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
 
@@ -122,7 +122,7 @@ fn test_get_v_and_invoke_object_identity_nullish_lookup_and_call_errors() {
 	value := Value.from_object(object)
 	result :=
 		value.invoke_with_prototypes(mut vm, PropertyName.from_str('test'), []Value{}, PrimitiveObjectPrototypes{})!
-	assert result.number == 42
+	assert result.as_double() == 42
 	for nullish in [js_null(), js_undefined()] {
 		if _ := nullish.get_with_prototypes(mut vm, PropertyName.from_str('x'), PrimitiveObjectPrototypes{}) {
 			assert false
@@ -144,7 +144,7 @@ fn test_get_v_and_invoke_object_identity_nullish_lookup_and_call_errors() {
 	if _ := value.invoke_with_prototypes(mut vm, PropertyName.from_str('throw'), []Value{}, PrimitiveObjectPrototypes{}) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

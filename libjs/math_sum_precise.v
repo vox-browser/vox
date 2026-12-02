@@ -40,7 +40,7 @@ pub fn math_sum_precise(mut vm VM) !Value {
 			closed := iterator_close(mut vm, record, completion_from_error(vm.throw_error_type(.type_error, .is_not_a, value.str(), 'number')))
 			return closed.release_error()
 		}
-		n := value.number
+		n := value.as_double()
 		if state != .not_a_number {
 			if math.is_nan(n) { state = .not_a_number }
 			else if math.is_inf(n, 1) { state = if state == .minus_infinity { .not_a_number } else { .plus_infinity } }

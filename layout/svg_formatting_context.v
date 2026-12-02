@@ -414,7 +414,7 @@ fn (mut context SVGFormattingContext) layout_path_like_element(graphics_box &Nod
 			geometry := cached_svg_path_geometry(graphics_box)
 			stroke_width := visible_svg_stroke_width(graphics_box, context.viewport_size)
 			set_used_values_rect(mut graphics_state, inflate_svg_rect(quantize_svg_rect(geometry.bounds), stroke_width))
-			graphics_state.set_computed_svg_path(geometry.path)
+			graphics_state.set_cached_svg_path(geometry)
 			graphics_state.set_has_definite_width(true)
 			graphics_state.set_has_definite_height(true)
 			return
@@ -473,6 +473,7 @@ fn cached_svg_path_geometry(graphics_box &Node) &CachedSVGPathGeometry {
 		instructions: owned_instructions
 		path: path
 		bounds: svg_path_bounds(path) or { svg.Rect{} }
+		has_stable_storage: !platform.transient_arena_entered()
 	}
 	geometry_box.cached_path_geometry = geometry
 	return geometry

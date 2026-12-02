@@ -70,7 +70,7 @@ fn test_non_simple_parameters_reuse_native_code_in_a_fresh_vm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert parameters_eval(mut vm, 'function f({a=1}={},...rest){return a+rest[0]};f(undefined,41)')!.number == 42
+		assert parameters_eval(mut vm, 'function f({a=1}={},...rest){return a+rest[0]};f(undefined,41)')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

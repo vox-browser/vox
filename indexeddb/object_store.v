@@ -108,10 +108,12 @@ pub fn (mut store IDBObjectStore) put(value Value, key ?Key) !&IDBRequest {
 }
 
 fn (mut store IDBObjectStore) store_record(input Value, supplied_key ?Key, no_overwrite bool) !&IDBRequest {
-	if store.operation_request_ == none { store.transaction.require_writable()! }
+	queued := store.operation_request_ != none
+	if !queued { store.transaction.require_writable()! }
 	mut data := store.load()!
 	mutation_position := data.mutation_log_position()
-	mut value := input.clone()
+	// The queued operation already owns its structured clone.
+	mut value := if queued { input } else { input.clone() }
 	mut key := invalid_key()
 	if path := data.key_path {
 		if supplied_key != none {
@@ -130,10 +132,11 @@ fn (mut store IDBObjectStore) store_record(input Value, supplied_key ?Key, no_ov
 			match path {
 				string {
 					key = number_key(f64(data.generate_a_key()!))
-					value = inject_key(value, path, key) or {
+					components := key_injection_components(value, path) or {
 						data.revert_mutations_from(mutation_position)
 						return completed_error_request(mut store, err.msg())
 					}
+					value.inject_key_components(components, number_value(key.number))
 				}
 				[]string {
 					return error('DataError: generated key cannot populate a sequence key path')

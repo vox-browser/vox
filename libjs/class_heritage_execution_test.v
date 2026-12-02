@@ -64,7 +64,7 @@ fn test_derived_classes_execute_from_native_cache_with_compiler_disabled() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert heritage_eval(mut vm, 'class B{constructor(v){this.value=v}read(){return this.value}}class C extends B{constructor(v=40){super(v+2)}};new C().read()')!.number == 42
+		assert heritage_eval(mut vm, 'class B{constructor(v){this.value=v}read(){return this.value}}class C extends B{constructor(v=40){super(v+2)}};new C().read()')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 4 && stats.compiler_invocations == 0 && activity.entries >= 4 }

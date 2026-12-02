@@ -96,7 +96,7 @@ fn set_form_control_state(mut vm libjs.VM, mut element dom.Element, tag string, 
 		html.html_option_element_set_selected(prepare_libjs_option(&element), value.to_boolean()); return
 	}
 	if member == 'selectedIndex' {
-		number := value.to_number(mut vm)!.number
+		number := value.to_number(mut vm)!.as_double()
 		index := i32(webidl.convert_to_int(webidl.number_value(number), 32, true, .no, .no)!)
 		_ := prepare_libjs_select(&element)
 		html.set_html_select_element_selected_index(unsafe { &dom.HTMLSelectElement(&element) }, index); return

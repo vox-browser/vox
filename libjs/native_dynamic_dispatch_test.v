@@ -53,7 +53,7 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	mut script := dynamic_test_script(mut vm, 'function read(o){return o.x} function use(f,o){try{return f(o)}finally{}} use(read,{x:42})')!
-	assert vm.run(mut script)!.number == 42
+	assert vm.run(mut script)!.as_double() == 42
 	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 	for budget in 1 .. 100 {
 		mut results := []string{}
@@ -75,9 +75,9 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 
 fn test_dynamic_dispatch_checks_actual_frame_storage_after_operand_layout_validation() {
 	mut frame := ExecutionContext{values: [Value.from_i32(1)]}
-	assert frame.checked_dispatch_value(0)!.number == 1
+	assert frame.checked_dispatch_value(0)!.as_double() == 1
 	frame.store_dispatch_value(0, Value.from_i32(42))!
-	assert frame.values[0].number == 42
+	assert frame.values[0].as_double() == 42
 	for index in [u32(1), 0xffffffff] {
 		if _ := frame.checked_dispatch_value(index) { assert false }
 		if _ := frame.store_dispatch_value(index, js_undefined()) { assert false }
@@ -101,7 +101,7 @@ fn test_compact_binding_reads_preserve_with_proxy_receiver_and_tdz() {
 		baseline_log := global.get(mut vm, PropertyName.from_str('readLog'))!.as_string().str()
 		global.set(mut vm, PropertyName.from_str('readLog'), Value.from_string(vm.empty_string()), .yes)!
 		value, receiver := vm.resolve_compact_read(utf16_string('f'), false, true, false)!
-		assert value.cell == baseline.cell
+		assert value.cell() == baseline.cell()
 		assert global.get(mut vm, PropertyName.from_str('readLog'))!.as_string().str() == baseline_log
 		assert receiver.is_object() == with_environment
 		if with_environment { assert voidptr(receiver.as_object()) == voidptr(proxy) }

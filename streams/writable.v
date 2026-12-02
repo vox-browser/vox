@@ -6,7 +6,10 @@
 // WritableStreamDefaultWriter, UnderlyingSink, and writable abstract ops.
 module streams
 
+import os
 import webidl
+
+const keep_completed_stream_writes = os.getenv('VOX_KEEP_COMPLETED_STREAM_WRITES') == '1'
 
 pub enum WritableStreamState {
 	writable
@@ -68,6 +71,8 @@ mut:
 	message_port_            &MessagePort = unsafe { nil }
 	message_backpressure_    bool
 	pipe_source_             &ReadableStream = unsafe { nil }
+	// Standalone V consumers can inspect completed writes for in-memory sinks.
+	record_written_values_   bool = true
 	written_values_          []Value
 	close_request_           &VoidPromise = unsafe { nil }
 	in_flight_write_request_ &VoidPromise = unsafe { nil }
@@ -90,7 +95,9 @@ pub fn WritableStream.create_for_constructor(realm StreamRealm, sink UnderlyingS
 	if sink.type_ != none || sink.type_value != none {
 		return error("RangeError: Invalid use of reserved key 'type'")
 	}
-	return WritableStream.create(realm, sink, strategy)
+	mut stream := WritableStream.create(realm, sink, strategy)!
+	stream.record_written_values_ = keep_completed_stream_writes
+	return stream
 }
 
 pub fn WritableStream.create(realm StreamRealm, sink UnderlyingSink, strategy QueuingStrategy) !&WritableStream {

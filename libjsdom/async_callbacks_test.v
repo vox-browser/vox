@@ -31,7 +31,7 @@ fn test_cached_async_callback_awaits_real_native_animation_frame_then_mutates_te
 		parent := document.get_element_by_id('loaded')?.as_node().parent()?
 		assert voidptr(parent) == voidptr(document.body()?.as_node())
 		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('finished'))!.as_bool()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('time'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('time'))!.as_double() == 42
 		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('text'))!.as_string().str() == 'ready'
 		assert vm.take_promise_job_errors().len == 0
 		activity := vm.diagnose_native_code(false)!

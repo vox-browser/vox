@@ -5,6 +5,22 @@ Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb`
 Translation workspace: `~/code/vox2`
 Audited: 2026-09-30
 
+## November 16–26 upstream correctness ports — 2026-11-26
+
+The [November 26 audit](docs/upstream-sync/2026-11-26.md) screens 1,515 Ladybird
+commits and translates 28 upstream changes into 22 focused implementation
+slices. They cover table sizing, CSS parsing and UA links, option labels,
+HTML parser state and character references, preserved tabs and editing
+whitespace, EventSource, TextDecoder, DataTransfer, srcdoc/media documents,
+and singleton array sorting. All 24 changed V files passed syntax checks and
+the selected module import graph passed V's semantic checker. Each port now
+has focused tests, and nine existing test files that encoded the replaced
+behavior were migrated. Pixel and Hacker News instruction comparisons show no
+change. The audit records these results, native build limitations,
+model/browser integration boundaries, already-present behavior, and deferred
+coordinated ports.
+The dated inventory totals below are unchanged.
+
 ## August 22–31 backfill — 2026-11-29
 
 The [August 22–31 audit](docs/LADYBIRD_2026-08-22_2026-08-31.md)
@@ -13,8 +29,8 @@ merged September 1–9 backfill. It translates 16 selected fixes and optimizatio
 for scrolling, ranges, computed style, selectors, layout markers, media
 timestamps, cascade order, animation invalidation, font descriptors, cache policy, and site
 compatibility. The complete inventory records existing coverage and deferred
-work. Tests are unchanged and unrun at the user's request; the audit records
-compiler validation and the remaining native and cascade-test maintenance work.
+work. Two cascade tests were migrated at merge; the audit records the macOS
+build, test, pixel and instruction checks.
 The historical inventory totals below are unchanged.
 
 ## November 1 upstream correctness ports — 2026-11-10

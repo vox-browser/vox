@@ -57,7 +57,9 @@ fn test_font_size_longhands_reuse_exact_values_and_dependency_flags_for_both_fon
 		actual_key := key or { panic('relative key') }
 		mut probe := computed_properties_with_initial_values()
 		assert computer.restore_computed_longhands(actual_key, cascade, mut probe)
-		font_size_unit_assert_matches_uncached(probe, computer, element, mut cascade)
+		// Compare after element-specific adjustments such as legacy justify-items.
+		actual := computer.compute_properties(dom.AbstractElement.new(element, none), mut cascade)
+		font_size_unit_assert_matches_uncached(actual, computer, element, mut cascade)
 		assert (probe.property(.width, .no) or { panic('width') }).css_text == '78.75px'
 		assert probe.depends_on_viewport_metrics_
 	}
@@ -118,14 +120,15 @@ fn test_font_size_longhand_hits_keep_current_specified_owners_after_batch_retire
 	_ = computer.compute_properties(dom.AbstractElement.new(element, none), mut original)
 	_ = computer.compute_properties(dom.AbstractElement.new(element, none), mut original)
 	key := computer.computed_longhand_reuse_key(dom.AbstractElement.new(element, none), current, parent_style, false) or { panic('key') }
-	mut actual := computed_properties_with_initial_values()
-	assert computer.restore_computed_longhands(key, current, mut actual)
+	mut probe := computed_properties_with_initial_values()
+	assert computer.restore_computed_longhands(key, current, mut probe)
 	font_source := current.style_property(.font_size) or { panic('current font') }
-	assert voidptr(actual.raw_cascaded_font_size() or { panic('font source') }) == voidptr(font_source.value)
-	for id, source in actual.inheritance_specified_storage_.values {
+	assert voidptr(probe.raw_cascaded_font_size() or { panic('font source') }) == voidptr(font_source.value)
+	for id, source in probe.inheritance_specified_storage_.values {
 		property := current.style_property(id) or { panic('current relative input') }
 		assert voidptr(source) == voidptr(property.value)
 	}
+	actual := computer.compute_properties(dom.AbstractElement.new(element, none), mut current)
 	computer.end_computed_property_page_batch()
 	gc_collect()
 	// Mutate the old declaration graph after the cache has retired. Neither

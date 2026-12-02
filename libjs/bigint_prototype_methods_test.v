@@ -138,7 +138,7 @@ fn test_bigint_to_string_radix_conversion_range_checks_and_abrupt_completion_ord
 	if _ := bigint_method_call(mut vm, true, value, [Value.from_object(radix)]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }

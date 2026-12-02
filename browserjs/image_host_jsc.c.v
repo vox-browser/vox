@@ -55,7 +55,7 @@ pub fn (mut host ImageHost) install(mut runtime Runtime) ! {
 	}, fn [host_handle] (registry &CanvasElementRegistry) {
 		host := unsafe { &ImageHost(host_handle) }
 		for key, element in host.elements { registry.set(key, element) }
-	})
+	}, index_owner: host_handle)
 	runtime.add_close_handler(fn [host_handle] () {
 		mut host := unsafe { &ImageHost(host_handle) }
 		host.closed = true

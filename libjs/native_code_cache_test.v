@@ -44,7 +44,7 @@ fn test_cached_async_body_leaves_native_code_until_its_pending_await_resumes() {
 		revisit_script(mut vm, 'var events=[],release,observed=0;var gate=new Promise(resolve=>{release=resolve});async function work(){events.push("before");var value=await gate;events.push(value);return value+1}var promise=work();var paused=events.join()==="before";release(41);promise.then(value=>{observed=value})')!
 		global := vm.realm().global_object_record()
 		assert global.get(mut vm, PropertyName.from_str('paused'))!.as_bool()
-		assert global.get(mut vm, PropertyName.from_str('observed'))!.number == 42
+		assert global.get(mut vm, PropertyName.from_str('observed'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 {
@@ -67,7 +67,7 @@ fn test_second_vm_uses_native_code_on_its_first_execution_without_a_compiler_or_
 			'/usr/bin/false'
 		})!
 		vm.diagnose_native_code(true)!
-		assert revisit_script(mut vm, revisit_source)!.number == 42
+		assert revisit_script(mut vm, revisit_source)!.as_double() == 42
 		before := vm.native_code_cache_stats()
 		activity := vm.diagnose_native_code(false)!
 		if visit == 0 {
@@ -92,13 +92,13 @@ fn test_persistent_native_cache_rejects_changed_source_and_corrupt_records_witho
 	mut first := VM.create()
 	create_simple_execution_context(mut first)
 	first.enable_native_code_cache(directory, '/usr/bin/clang')!
-	assert revisit_script(mut first, 'var count=0;count++;count')!.number == 1
+	assert revisit_script(mut first, 'var count=0;count++;count')!.as_double() == 1
 	first.flush_native_code_cache()!
 	first.close_native_code()!
 	mut changed := VM.create()
 	create_simple_execution_context(mut changed)
 	changed.enable_native_code_cache(directory, '/usr/bin/false')!
-	assert revisit_script(mut changed, 'var count=0;count+=2;count')!.number == 2
+	assert revisit_script(mut changed, 'var count=0;count+=2;count')!.as_double() == 2
 	assert changed.native_code_cache_stats().cache_hits == 0
 	assert changed.native_code_cache_stats().cache_misses == 1
 	if _ := changed.flush_native_code_cache() {
@@ -109,11 +109,11 @@ fn test_persistent_native_cache_rejects_changed_source_and_corrupt_records_witho
 	mut corrupt := VM.create()
 	create_simple_execution_context(mut corrupt)
 	corrupt.enable_native_code_cache(directory, '/usr/bin/false')!
-	assert revisit_script(mut corrupt, 'var count=0;count++;count')!.number == 1
+	assert revisit_script(mut corrupt, 'var count=0;count++;count')!.as_double() == 1
 	assert corrupt.native_code_cache_stats().invalid_entries == 1
 	// The intact library can repair a damaged manifest without a compiler.
 	assert corrupt.flush_native_code_cache()!.compiler_invocations == 0
-	assert revisit_script(mut corrupt, 'count')!.number == 1
+	assert revisit_script(mut corrupt, 'count')!.as_double() == 1
 	corrupt.close_native_code()!
 }
 
@@ -134,7 +134,7 @@ fn test_module_linking_and_body_reuse_native_code_in_a_fresh_module_environment(
 		module_record.link(mut vm)!
 		result := module_record.evaluate(mut vm)!
 		assert result.promise.state == .fulfilled
-		assert module_record.local_export_value(mut vm, 'value')!.number == 42
+		assert module_record.local_export_value(mut vm, 'value')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		if visit == 1 {
 			assert vm.native_code_cache_stats().cache_hits == 2

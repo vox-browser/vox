@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import os
@@ -137,4 +138,17 @@ fn (mut parser RuleSelectorParser) parse_memoized_rule_selector(text string, mod
 		parser.parsed_rule_selector_bytes += memoize_rule_selector(mut parser.parsed_rule_selectors, text, slot, selector)
 	}
 	return selector
+}
+
+// Idle cleanup: the document's selector memo only serves stylesheet parsing.
+// Every parsed rule keeps its own selector graph, so in a collected document
+// arena dropping the memo frees its table; a later stylesheet starts a new one.
+pub fn release_document_rule_selector_memo(mut document dom.Document) {
+	if document.rule_selector_memo_handle_ == unsafe { nil } { return }
+	storage := document.native_storage()
+	if storage == unsafe { nil } || storage.arena == unsafe { nil }
+		|| !platform.js_heap_routes(storage.arena) {
+		return
+	}
+	document.rule_selector_memo_handle_ = unsafe { nil }
 }

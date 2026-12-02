@@ -3,7 +3,9 @@
 module fetch
 
 import contentsecuritypolicy as csp
+import dom
 import mixedcontentcore
+import platform
 import url
 
 // EnvironmentSettingsObject implements this independently of the general
@@ -12,6 +14,12 @@ import url
 pub interface RequestSecurityClient {
 	fetch_request_client_mixed_security_context() mixedcontentcore.EnvironmentSettings
 	fetch_request_client_csp_global() &csp.GlobalContext
+}
+
+// Ordinary Fetch uses its resolved policy snapshot for checks. Its reporting
+// context only needs to retain the source location and dispatch target.
+interface RequestCSPReportingClient {
+	fetch_request_client_csp_reporting_context(&csp.PolicyList) &csp.GlobalContext
 }
 
 fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettings {
@@ -23,12 +31,19 @@ fn request_security_context(request &Request) mixedcontentcore.EnvironmentSettin
 	return mixedcontentcore.EnvironmentSettings{}
 }
 
+fn csp_url_record(address dom.URL) url.URL {
+	// HTTP(S) records already have the precise serialized URL components.
+	// Keep parser-only projections for other schemes, including Blob URLs.
+	if address.scheme() in ['http', 'https'] {
+		return address.parsed() or { panic('invalid Fetch request URL') }
+	}
+	return url.parse(address.serialize()) or { panic('invalid Fetch request URL') }
+}
+
 fn csp_request(request &Request) csp.Request {
 	container := request.resolved_policy_container or { RequestPolicyContainer{} }
-	initial := url.parse(request.url().serialize()) or { panic('invalid Fetch request URL') }
-	current := url.parse(request.current_url().serialize()) or {
-		panic('invalid Fetch request URL')
-	}
+	initial := csp_url_record(request.url())
+	current := csp_url_record(request.current_url())
 	mut destination := ?csp.RequestDestination(none)
 	if value := request.destination {
 		destination = match value {
@@ -102,21 +117,49 @@ pub fn csp_response(response &Response) csp.Response {
 
 fn request_csp_global(mut request Request) &csp.GlobalContext {
 	if global := request.csp_global { return global }
+	policies := (request.resolved_policy_container or { RequestPolicyContainer{} }).csp_list
 	if client := request.client {
 		if client is RequestSecurityClient {
-			global := client.fetch_request_client_csp_global()
+			global := if client is RequestCSPReportingClient {
+				client.fetch_request_client_csp_reporting_context(policies)
+			} else {
+				client.fetch_request_client_csp_global()
+			}
 			request.csp_global = global
 			return global
 		}
 	}
 	global := &csp.GlobalContext{
-		url:         url.parse((request.client_creation_url or { request.url() }).serialize()) or {
-			panic('invalid global URL')
-		}
-		policy_list: (request.resolved_policy_container or { RequestPolicyContainer{} }).csp_list
+		url:         csp_url_record(request.client_creation_url or { request.url() })
+		policy_list: policies
 	}
 	request.csp_global = global
 	return global
+}
+
+fn report_request_csp(mut global csp.GlobalContext, request &Request) {
+	$if prealloc {
+		work := platform.begin_thread_scratch('Fetch request CSP check')
+		projected := csp_request(request)
+		violates := projected.has_request_policy_violation(.report)
+		work.finish()
+		if !violates { return }
+	}
+	csp.report_content_security_policy_violations_for_request(mut global, csp_request(request))
+}
+
+fn request_blocked_by_enforced_csp_or_integrity(mut global csp.GlobalContext, request &Request) bool {
+	$if prealloc {
+		work := platform.begin_thread_scratch('Fetch request CSP check')
+		projected := csp_request(request)
+		violates := projected.has_request_policy_violation(.enforce)
+		integrity_blocked := !violates && csp.should_request_be_blocked_by_integrity_policy(projected) == .blocked
+		work.finish()
+		if !violates { return integrity_blocked }
+	}
+	projected := csp_request(request)
+	return csp.should_request_be_blocked_by_content_security_policy(mut global, projected) == .blocked
+		|| csp.should_request_be_blocked_by_integrity_policy(projected) == .blocked
 }
 
 // Fetching.cpp main-fetch steps 4, 6 and 7, retaining the required order:
@@ -129,8 +172,7 @@ fn apply_request_security_policies(mut request Request) bool {
 		return true
 	}
 	mut global := request_csp_global(mut request)
-	before_upgrade := csp_request(request)
-	csp.report_content_security_policy_violations_for_request(mut global, before_upgrade)
+	report_request_csp(mut global, request)
 	context := request_security_context(request)
 	destination := if value := request.destination {
 		?string(request_destination_to_string(value))
@@ -140,11 +182,9 @@ fn apply_request_security_policies(mut request Request) bool {
 	request.url_list[request.url_list.len - 1] = mixedcontentcore.upgraded_request_url(request.current_url(), destination, (request.initiator or {
 		Initiator.download
 	}) == .image_set, context)
-	policy_request := csp_request(request)
 	return block_bad_port(request) == .blocked
 		|| mixedcontentcore.should_request_be_blocked(request.current_url(), destination, context)
-		|| csp.should_request_be_blocked_by_content_security_policy(mut global, policy_request) == .blocked
-		|| csp.should_request_be_blocked_by_integrity_policy(policy_request) == .blocked
+		|| request_blocked_by_enforced_csp_or_integrity(mut global, request)
 }
 
 // Fetching.cpp main-fetch step 20. This uses the internal response URL and
@@ -158,6 +198,15 @@ fn response_blocked_by_security_policy(mut request Request, response &Response) 
 	}
 	if mixedcontentcore.should_response_be_blocked(response.url(), destination, context) {
 		return true
+	}
+	$if prealloc {
+		// Only a violation can publish reports or tasks. Successful checks
+		// release their temporary URL projections and source matching storage.
+		work := platform.begin_thread_scratch('Fetch response CSP check')
+		projected := csp_request(request)
+		violates := projected.has_response_policy_violation(csp_response(response))
+		work.finish()
+		if !violates { return false }
 	}
 	mut global := request_csp_global(mut request)
 	return csp.should_response_to_request_be_blocked_by_content_security_policy(mut global,

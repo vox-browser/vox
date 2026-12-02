@@ -25,7 +25,7 @@ fn test_string_iterators_preserve_code_points_lone_surrogates_and_brand_errors()
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	assert iterator_intrinsics_eval(mut vm, 'var iterator="A😀\\ud800"[Symbol.iterator]();iterator.next().value==="A"&&iterator.next().value==="😀"&&iterator.next().value==="\\ud800"&&iterator.next().done&&iterator.next().done&&Object.prototype.toString.call(iterator)==="[object String Iterator]"')!.as_bool()
-	assert iterator_intrinsics_eval(mut vm, 'var next=Object.getPrototypeOf(""[Symbol.iterator]()).next;var caught=0;try{next.call({})}catch(e){if(e instanceof TypeError)caught++};try{String.prototype[Symbol.iterator].call(null)}catch(e){if(e instanceof TypeError)caught++};caught')!.number == 2
+	assert iterator_intrinsics_eval(mut vm, 'var next=Object.getPrototypeOf(""[Symbol.iterator]()).next;var caught=0;try{next.call({})}catch(e){if(e instanceof TypeError)caught++};try{String.prototype[Symbol.iterator].call(null)}catch(e){if(e instanceof TypeError)caught++};caught')!.as_double() == 2
 }
 
 fn test_sync_iterator_value_lookup_and_call_keep_the_original_primitive_receiver() {

@@ -33,14 +33,14 @@ fn test_typed_array_join_formats_numbers_bigints_and_preserves_utf16_separator_c
 		Value.from_bigint(string_to_bigint(utf16_string('9007199254740993')) or { panic('invalid BigInt literal') }),
 		Value.from_bigint(string_to_bigint(utf16_string('-42')) or { panic('invalid BigInt literal') }),
 	])!
-	separator := vm.create_string(Utf16String{ data: [u16(0xd800), 0x007c, 0xdc00] })
+	separator := vm.create_string(Utf16String.from_units([u16(0xd800), 0x007c, 0xdc00]))
 	result := typed_join_call(mut vm, Value.from_object(big.object), [
 		Value.from_string(separator),
 	])!
 	mut expected := utf16('9007199254740993')
 	expected << [u16(0xd800), 0x007c, 0xdc00]
 	expected << utf16('-42')
-	assert result.as_string().utf16.data == expected
+	assert result.as_string().utf16.as_slice() == expected
 }
 
 fn test_typed_array_join_captures_length_before_separator_conversion_but_reads_live_elements() {
@@ -84,7 +84,7 @@ fn test_typed_array_join_captures_length_before_separator_conversion_but_reads_l
 		} else {
 			assert mode in ['throw', 'initially detached']
 			if mode == 'throw' {
-				assert thrown_value(err).number == 99
+				assert thrown_value(err).as_double() == 99
 			} else {
 				assert thrown_value(err).as_object().error_message()?.str().contains('bounds')
 			}
