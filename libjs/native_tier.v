@@ -299,9 +299,14 @@ fn native_slot(operand Operand, executable &Executable) !u32 {
 
 const native_fast_budget_check = 'if(limited) --*budget; if(fast_steps) ++*fast_steps;'
 
+// In unoptimized batches, share the budget checks and accounting performed
+// by every directly lowered operation.
+const native_bulk_budget_helpers = 'static int budget_empty(uint64_t *budget,uint8_t limited) { return limited && !*budget; }
+static void budget_step(uint64_t *budget,uint8_t limited,uint64_t *fast_steps) { ${native_fast_budget_check} }'
+
 // Copy template spans directly into the translation unit. Both substitutions
 // used to allocate intermediate copies of the entire instruction.
-fn write_native_fast_step(mut output strings.Builder, template string, offset int) {
+fn write_native_fast_step(mut output strings.Builder, template string, offset int, budget_step string) {
 	mut cursor := 0
 	mut slow := template.index_('SLOW')
 	mut budget := template.index_('BUDGET')
@@ -315,7 +320,7 @@ fn write_native_fast_step(mut output strings.Builder, template string, offset in
 			cursor = slow + 'SLOW'.len
 			slow = template.index_after_('SLOW', cursor)
 		} else {
-			output.write_string(native_fast_budget_check)
+			output.write_string(budget_step)
 			cursor = budget + 'BUDGET'.len
 			budget = template.index_after_('BUDGET', cursor)
 		}
@@ -324,7 +329,7 @@ fn write_native_fast_step(mut output strings.Builder, template string, offset in
 	output.write_byte(`\n`)
 }
 
-fn native_source(executables []&Executable) !(string, int) {
+fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	mut source := strings.new_builder(16384)
 	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>\n#include <string.h>')
 	source.writeln('typedef struct { void *bits; } NV;')
@@ -337,8 +342,12 @@ fn native_source(executables []&Executable) !(string, int) {
 	source.writeln(native_length_helpers())
 	source.writeln(native_index_helpers())
 	source.writeln(native_binding_helpers())
+	if fast_compile { source.writeln(native_bulk_budget_helpers) }
+	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
+	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
 	mut fast_count := 0
 	mut dispatch := strings.new_builder(256)
+	mut fallbacks := strings.new_builder(256)
 	for index, executable in executables {
 		mut has_properties := false
 		mut branch_targets := []bool{len: executable.instructions.len}
@@ -375,15 +384,19 @@ fn native_source(executables []&Executable) !(string, int) {
 				fast_count++
 				// Budget is shared with all nested calls. An exhausted budget is
 				// reported by the ordinary VM path at precisely this instruction.
-				source.writeln('if(limited && !*budget) goto S${offset};')
+				source.writeln('if(${budget_empty}) goto S${offset};')
 				// Guards precede decrement so a slow exit consumes exactly once.
-				write_native_fast_step(mut source, fast, offset)
+				write_native_fast_step(mut source, fast, offset, budget_step)
 				if instruction.op == .jump {
 					source.writeln('goto L${instruction.target};')
 				} else if instruction.op == .end {
 					source.writeln('*pc=0xfffffffe; return UINT32_MAX;')
-				} else {
+				} else if !fast_compile || plan != none {
 					source.writeln('goto L${offset + 1};')
+				}
+				if fast_compile && plan == none {
+					fallbacks.writeln('S${offset}: next=${offset}; goto fallback;')
+					continue
 				}
 			}
 			source.writeln('S${offset}:;')
@@ -402,6 +415,13 @@ fn native_source(executables []&Executable) !(string, int) {
 			write_native_slow_span(mut source, mut dispatch, slow_start, executable.instructions.len)
 		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
+		if fallbacks.len != 0 {
+			// Only the bulk -O0 variant shares this backward dispatch edge.
+			// A nonsequential fallback still returns to the VM for reentry.
+			unsafe { source.write_ptr(fallbacks.data, fallbacks.len) }
+			fallbacks.clear()
+			source.writeln('fallback: { uint32_t current=next; next=slow(state,current); if(next==current+1) goto dispatch; return next; }')
+		}
 		source.writeln('dispatch: switch(next) {')
 		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
 		dispatch.clear()

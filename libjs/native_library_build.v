@@ -15,7 +15,7 @@ struct NativeLibraryBuild {
 // Snapshot the only input the compiler needs while the VM owns the bytecode.
 // The compiler can use this source file without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
-	source, fast_count := native_source(selected)!
+	source, fast_count := native_source(selected, fast_compile)!
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
 	optimization := if fast_compile { 'O0' } else { 'O2' }

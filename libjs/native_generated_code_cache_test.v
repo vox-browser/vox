@@ -62,7 +62,7 @@ fn test_generated_code_identity_matches_portable_sha256_of_the_emitted_source() 
 		instructions:               [Instruction{op: .end, lhs: Operand.constant(0)}]
 		bytecode_length:            1
 	}
-	source, _ := native_source([executable])!
+	source, _ := native_source([executable], false)!
 	expected := sha256.hexhash('native-generated-function-v1:' + source)
 	defer { set_native_cache_digests_for_testing(true) }
 	for enabled in [false, true] {
