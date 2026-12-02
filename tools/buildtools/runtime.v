@@ -185,6 +185,30 @@ fn add_js_heap_routing(prealloc string) !string {
 	return result + '\n\$if vox_js_heap ? {\n\t#include "@DIR/vox_js_heap.h"\n}\n\nfn C.vox_js_heap_start()\nfn C.vox_js_heap_forget_scope(scope voidptr)\nfn C.vox_js_heap_register_thread()\nfn C.vox_js_heap_routing() int\nfn C.vox_js_heap_routes_scope(scope voidptr) int\nfn C.vox_js_heap_malloc_untracked(size i64) voidptr\nfn C.vox_js_heap_malloc(size i64) voidptr\nfn C.vox_js_heap_add_block(block voidptr)\nfn C.vox_js_heap_remove_block(block voidptr)\nfn C.vox_js_heap_available(pointer voidptr) i64\n'
 }
 
+// Keep V's pointer-free allocation entry points distinct only where the
+// production preallocation runtime routes them to the collector.
+fn add_js_heap_buffer_routing(allocation string, prealloc string) !(string, string) {
+	if prealloc.contains('fn vmemory_block_malloc_kind(') { return allocation, prealloc }
+	signature := 'fn vmemory_block_malloc_aligned(n int, align int) &u8'
+	start, end := function_span(prealloc, signature)!
+	mut body := replace_once(prealloc[start..end], signature,
+		'fn vmemory_block_malloc_kind(n int, align int, noscan bool) &u8')!
+	for name in ['vox_js_heap_malloc', 'vox_js_heap_malloc_untracked'] {
+		body = replace_once(body, 'C.${name}(i64(n))', 'C.${name}_kind(i64(n), i32(noscan))')!
+	}
+	entry := signature + ' {\n\treturn unsafe { vmemory_block_malloc_kind(n, align, false) }\n}\n\n@[inline; unsafe]\n'
+	mut routed := allocation
+	for patch in [
+		['pub fn malloc_noscan(n int) &u8', 'prealloc_malloc(n)', 'vmemory_block_malloc_kind(n, vmemory_effective_align(0), true)'],
+		['fn malloc_string_buffer(n int) &u8', 'vmemory_block_malloc_aligned(n, 1)', 'vmemory_block_malloc_kind(n, 1, true)'],
+		['pub fn vcalloc_noscan(n int) &u8', 'return unsafe { prealloc_calloc(n) }', 'res := unsafe { vmemory_block_malloc_kind(n, vmemory_effective_align(0), true) }\n\t\tunsafe { C.memset(res, 0, n) }\n\t\treturn res'],
+	] {
+		first, last := function_span(routed, patch[0])!
+		routed = routed[..first] + replace_once(routed[first..last], patch[1], patch[2])! + routed[last..]
+	}
+	return routed, prealloc[..start] + entry + body + prealloc[end..] + '\nfn C.vox_js_heap_malloc_kind(size i64, noscan i32) voidptr\nfn C.vox_js_heap_malloc_untracked_kind(size i64, noscan i32) voidptr\n'
+}
+
 // V declares no C prototype for the hook; the sampler defines it.
 const prealloc_alloc_hook_header = '#include <stdint.h>\nvoid v_prealloc_base_alloc_hook(void *pointer, int64_t size, void *scope);\n'
 
@@ -228,8 +252,9 @@ fn prepare_prealloc(selected string, output_root string) !string {
 	defer { remove(tmp) or {} }
 	vlib := compiler_vlib(resolved, tmp)!
 	builtin := join(vlib, 'builtin')
-	allocation, bounded_prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
-	prealloc := add_js_heap_routing(add_allocation_hook(bounded_prealloc)!)!
+	bounded_allocation, bounded_prealloc := patch_allocator(read(join(builtin, 'allocation.c.v'))!, read(join(builtin, 'prealloc.c.v'))!)!
+	heap_routing := add_js_heap_routing(add_allocation_hook(bounded_prealloc)!)!
+	allocation, prealloc := add_js_heap_buffer_routing(bounded_allocation, heap_routing)!
 	mut inputs := map[string]string{}
 	mut owned := map[string]string{}
 	for path in listing(builtin)! {
