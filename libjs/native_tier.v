@@ -367,10 +367,12 @@ fn native_source(executables []&Executable) !(string, int) {
 				}
 			}
 			source.writeln('S${offset}:;')
+			// The VM callbacks install the throwing PC before they run the
+			// operation. Native code only writes the PC on its own exits.
 			if plan := native_property_plan(instruction, executable, u32(offset)) {
-				source.writeln('if(property) { static const uint32_t plan[]={${plan}}; *pc=${offset}; next=property(state,(void*)plan); if(next==${offset + 1}) goto L${offset + 1}; return next; }')
+				source.writeln('if(property) { static const uint32_t plan[]={${plan}}; next=property(state,(void*)plan); if(next==${offset + 1}) goto L${offset + 1}; return next; }')
 			}
-			source.writeln('*pc=${offset}; next=slow(state,${offset});')
+			source.writeln('next=slow(state,${offset});')
 			source.writeln('if(next==${offset + 1}) goto L${offset + 1}; return next;')
 		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
