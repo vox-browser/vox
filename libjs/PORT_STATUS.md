@@ -1,5 +1,17 @@
 # LibJS V translation status
 
+## Ladybird April 4–13, 2026: host exception data and parser name sharing (2026-12-02)
+
+Two focused features translate [native DOMException ErrorData](https://github.com/LadybirdBrowser/ladybird/commit/57130908b35d3a1d18fdbb1f7152d6d9bf46c568) and [shared binding/catch names](https://github.com/LadybirdBrowser/ladybird/commit/c7969858d3197b67b03327d41a24d0e1f1aa9117). Published Vox commits: [98d5cac3cbd4](https://github.com/vox-browser/vox/commit/98d5cac3cbd4d1a1beb0be64eca81dd22172bd8a) and [cea9f8901e06](https://github.com/vox-browser/vox/commit/cea9f8901e0663367d681f5b69301ef4c10b9886).
+
+Native LibJS DOMException wrappers retain shared ErrorData and a traceback while preserving their native identity, prototype accessors and `newTarget` handling. Existing slot-based Error.isError and stack access can use the error data. Side-effect-free reports read cloned native name/message snapshots. Concrete JS Error classification remains separate for Error-only native consumers and printing. **This source is partially translated**: JavaScriptCore-backed wrappers, the broader WebContent console protocol and ErrorInformation owner migration remain outside the native slice.
+
+Binding-pattern keys, aliases, bound-name records and catch parameters now share immutable UTF-16 names from the existing ParserNames interner. Scope keys, reserved-word/duplicate validation, source ranges and declaration flags remain unchanged. Ordinary variable/using declarations already intern names. Independent review traced interner growth, retained name storage, AST/scope readers and catch validation. No benchmark or runtime result is claimed.
+
+The final pinned V LibJS semantic check passed with zero errors, 12 warnings and 24 notices, taking **6.72 seconds** with **362,536,960 bytes** sampled peak process-tree RSS. The core web graph also passed. Together they cover **18/21 changed batch files**. Normal binding-graph checks remain blocked for `libjsdom/dom_exceptions.v`, `libjsdom/host.v` and `browserjs/runtime.v`, despite passed independent static review; the batch is prepared as a **draft PR**. Combined and binding-only attempts were killed or failed during compiler allocation, as recorded in the audit. No full application compilation/link or complete binding-graph pass is claimed. Exact production-blob refetch and the native staged-file artifact/whitespace gates passed. The audit, complete inventory and both status updates form a separate documentation commit.
+
+**No tests or fixtures were added, modified or run. No formatter, full application build/link, browser smoke or benchmark ran.** This does not change the browser's JavaScript backend selection or establish new runtime conformance. See the [batch audit](../docs/LADYBIRD_2026-04-04_2026-04-13.md) and [207-source inventory](../docs/LADYBIRD_2026-04-04_2026-04-13_INVENTORY.md). Next older window: **March 25–April 3, 2026**.
+
 ## Ladybird April 14–23, 2026: packed and holey array shift (2026-12-02)
 
 Translated [Ladybird's packed/holey shift specialization](https://github.com/LadybirdBrowser/ladybird/commit/bfbc3352b52bfc2e509624c8cfd426e9690ca4f7) in [Vox commit 05551672daf9](https://github.com/vox-browser/vox/commit/05551672daf9fa79b360352f0fefb83287fbb8c6).
