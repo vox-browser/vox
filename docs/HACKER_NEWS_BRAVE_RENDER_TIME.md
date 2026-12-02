@@ -1,5 +1,8 @@
 # Hacker News homepage render time against Brave
 
+The [December 2 follow-up](#december-2-first-complete-frame) measures further
+work on both Vox engines against same-executable controls.
+
 The December 1 production build completed the archived Hacker News homepage
 capture in a median of **632.577 ms with JavaScriptCore** and **571.746 ms with
 LibJS**, compared with **910.542 ms in Brave 158.1.100.59**. Median elapsed time
@@ -101,3 +104,92 @@ reported exit 1 for those reference failures. A standalone layout test
 compilation reached the 12 GiB guard, with child exit 137. The focused
 browser-linked decoded SVG tests completed with a fresh compilation and run
 under their guards.
+
+## December 2 first complete frame
+
+The combined changes lowered the archived homepage's median
+LaunchServices-to-PNG time by **7.52% in JavaScriptCore** and **5.04% in LibJS**.
+The additional 10% target remains open. All seven JavaScriptCore pairs and
+five of seven LibJS pairs improved. Median paired savings were 53.784 ms and
+16.696 ms respectively.
+
+Commit `f82ed7ca1` starts load-frame throttling after the first frame with
+document pixels. Document-only captures can proceed while an independent
+fallback favicon request runs. Whole-window captures and document requests
+for the same URL retain the ordinary readiness gate. Commit `02e1fe48c`
+gives the first parser-blocking script up to 16 ms before building initial
+capture geometry. In the stage diagnostics, the initial viewport layout
+ran after document installation in both default runs. The controls with
+the short wait disabled laid out inside document installation. The archived
+script ran through the selected engine and all six diagnostic captures
+exited zero.
+
+| Round | JSC control (ms) | JSC default (ms) | LibJS control (ms) | LibJS default (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 835.953 | 576.922 | 578.463 | 608.322 |
+| 2 | 710.706 | 655.335 | 653.972 | 590.470 |
+| 3 | 612.866 | 577.777 | 617.810 | 601.114 |
+| 4 | 673.548 | 605.811 | 567.624 | 592.650 |
+| 5 | 691.632 | 650.404 | 668.817 | 626.218 |
+| 6 | 696.450 | 695.514 | 673.028 | 621.747 |
+| 7 | 697.851 | 644.067 | 640.577 | 636.593 |
+| Median | 696.450 | 644.067 | 640.577 | 608.322 |
+
+The controls set `VOX_THROTTLE_BEFORE_FIRST_DOCUMENT_FRAME=1`,
+`VOX_BLOCK_DOCUMENT_CAPTURE_ON_FAVICONS=1` and
+`VOX_DISABLE_INITIAL_SCRIPT_LAYOUT_WAIT=1` on the same executable. Trials
+used fresh processes opened through LaunchServices, fresh profiles and HTTP
+caches, original-origin replay, a 1024×768 viewport at 2×, and zero added
+settle. The endpoint was the complete audited document PNG with 1 ms polling.
+Capture files were on the same RAM-backed scratch volume for both arms,
+after SSD space exhaustion ended the preceding cohort in round seven. The
+18-CPU host's one-minute load was 13.75–29.34 in the complete cohort.
+
+Seven further matched pairs per engine launched the executable directly.
+Their medians were 578.846 → 536.627 ms for JavaScriptCore (7.29% lower) and
+532.943 → 494.924 ms for LibJS (7.13% lower). The direct cohort's one-minute
+load was 25.07–27.51. Its JavaScriptCore and LibJS paired median savings were
+30.935 and 43.886 ms, with seven and six paired wins. All 56 timed runs
+matched the previously pixel-verified PNG byte for byte, verified all
+30 story IDs, the viewport and archived response hashes, and exited zero.
+Both 3 GiB guards exited zero. The LaunchServices guard adopted all 28
+browser PIDs and peaked at 318,390,272 bytes. The direct guard peaked at
+266,780,672 bytes.
+
+The earlier complete same-executable cohort on `d9230168…`, before the
+initial script wait, measured LaunchServices medians of 492.312 → 447.365 ms
+for JSC and 464.002 → 462.472 ms for LibJS. Its direct launch medians were
+556.103 → 543.074 ms and 534.895 → 508.674 ms. Those runs used SSD scratch
+and ran at different host loads. The cohorts cannot isolate the effect of
+the script wait from timing changes across build and host conditions. A
+five-pair JSC pilot on the earlier `c3d34900…` executable measured 608.917 →
+584.422 ms by medians. Initial LibJS diagnostics on that executable exited
+with SIGBUS during shutdown in both arms. Commit `d3114fe43` fixes the
+indirect map storage used by the heap cleanup code. The focused map test
+checks that clearing a map also clears an old deleted value slot.
+
+Receipt `20261202-090249-d673ee28` supplies the final executable
+`ac4fbdf39e055d412c38cdcbd93cc39fecebcfbd5412322d98166e73eaf83f67`.
+The identical build-input hashes before and after commit `02e1fe48c`,
+the executable's script-wait symbol and the stage diagnostics verify that
+the candidate contains the change. The managed build used 33 parallel C
+units with V `-prod -parallel-cc` and production preallocation. Its compiler
+SHA-256 was `eb075871640a403b03d1ef6f53c6e8063bbf3673bb5cd7a76578aff78cc7ba99`.
+The build passed headless smoke and the bundle passed strict signature
+verification. The earlier production attempts that exhausted disk space
+and the diagnostic batch rejected after a harness file changed supplied
+no acceptance credit.
+
+The guarded focused tests passed for placeholder throttling, favicon
+sharing and escalation to document readiness, font and script readiness,
+and the map cleanup regression. The 13 Python benchmark harness checks
+also passed. Both engines loaded the live HTTPS homepage at the expected
+viewport with 30 stories, zero reported script errors and normal process
+exits.
+
+The broader screenshot run passed 11 of 14 cases, including the three
+SVG refresh cases exactly and `canvas-text` within its existing tolerance.
+The three December 1 reference failures recurred with the same differing
+pixel counts. Disabling all three December 2 changes reproduced the actual
+PNGs byte for byte. Both screenshot guards reported exit 1 for those
+reference failures.

@@ -369,6 +369,13 @@ native window setup through completed 2× document PNG capture. Every capture
 matched the reference pixels and all 30 stories. Both engines passed a live
 navigation check. [Timing cohort and validation](docs/HACKER_NEWS_BRAVE_RENDER_TIME.md)
 
+**Hacker News first complete frame (2026-12-02).** Against same-executable
+controls, median LaunchServices-to-PNG time on the archived homepage fell
+from **696.450 to 644.067 ms** with JavaScriptCore and **640.577 to 608.322 ms**
+with LibJS. All seven JavaScriptCore pairs and five LibJS pairs improved.
+Every capture matched the reference. The additional 10% target remains open.
+[Matched timings and validation](docs/HACKER_NEWS_BRAVE_RENDER_TIME.md#december-2-first-complete-frame)
+
 **Hacker News, current-Vox follow-up (2026-11-02):** the archived homepage's
 startup-through-encoded-PNG median is **3,974,847,245**, **17.080% below** the
 original Vox baseline of 4,793,590,625; the conservative historical reduction
