@@ -408,10 +408,10 @@ fn libjs_exception_message(err IError) string {
 	value := libjs.thrown_value(err)
 	if value.is_object() {
 		object := value.as_object()
-		if kind := object.error_kind() {
+		if name := object.error_name() {
 			message := object.error_message() or { '' }
 			trace := if data := object.slots.error_data { data.stack_string(false) } else { '' }
-			return '${kind.name()}: ${message}' + if trace == '' {
+			return '${name}: ${message}' + if trace == '' {
 				''
 			} else {
 				'\n' + trace.trim_right('\n')

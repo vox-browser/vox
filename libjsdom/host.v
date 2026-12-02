@@ -491,8 +491,8 @@ pub fn exception_message(err IError) string {
 		value := libjs.thrown_value(err)
 		if value.is_object() {
 			object := value.as_object()
-			if kind := object.error_kind() {
-				return kind.name() + ': ' + (object.error_message() or { '' })
+			if name := object.error_name() {
+				return name + ': ' + (object.error_message() or { '' })
 			}
 		}
 		return value.str()
