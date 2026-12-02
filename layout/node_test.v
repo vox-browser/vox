@@ -218,7 +218,12 @@ fn test_body_image_update_repaints_propagated_root_background() {
 
 fn test_node_has_css_transform_includes_individual_transform_properties() {
 	document := dom.Document.create(dom.url_about_blank())
-	mut node := NodeWithStyle.new(document, none, css.ComputedProperties.new())
+	defer { document.finalize() }
+	element := document.create_element_ns('http://www.w3.org/1999/xhtml', 'div')!
+	mut style := css.ComputedProperties.new()
+	style.set_property_without_modifying_flags(.display, &dom.StyleValue{css_text: 'block'})
+	mut node := Box.new(document, element.as_node(), style)
+	assert node.is_transformable()
 	assert !node.has_css_transform()
 
 	mut values := unsafe { &css.MutableComputedValues(node.computed_values()) }
@@ -226,6 +231,12 @@ fn test_node_has_css_transform_includes_individual_transform_properties() {
 		property_id: .translate
 	})
 	assert node.has_css_transform()
+	assert node.establishes_stacking_context()
+	assert node.establishes_a_fixed_positioning_containing_block()
+	inline := InlineNode.new(document, element.as_node(), node.computed_values())
+	assert !inline.has_css_transform()
+	assert !inline.establishes_stacking_context()
+	assert !inline.computed_values_establish_absolute_positioning_containing_block()
 }
 
 fn test_first_available_font_uses_computed_font_cascade() {

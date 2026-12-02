@@ -236,7 +236,9 @@ fn process_attribute(record &url.URL, mut parsed ParsedCookie, attribute_name st
 			if attribute_value.bytes().any(it > 0x7f) {
 				return error('Domain must be a string of ASCII characters')
 			}
-			domain := if attribute_value.starts_with('.') {
+			// Keep a lone dot invalid instead of treating Domain=. as an
+			// absent domain and storing a host-only cookie.
+			domain := if attribute_value.len > 1 && attribute_value.starts_with('.') {
 				attribute_value[1..]
 			} else {
 				attribute_value

@@ -4738,8 +4738,10 @@ pub fn (mut d Document) notify_each_document_observer_page_showing() {
 }
 
 pub fn (mut d Document) evaluate_media_rules() {
+	d.needs_media_rule_evaluation = false
 	hook := d.style_update_hook_ or { return }
 	if hook.evaluate_media_rules != unsafe { nil } {
+		d.style_invalidation_counters_.media_rule_evaluations++
 		hook.evaluate_media_rules(hook.target)
 	}
 }
@@ -5631,7 +5633,8 @@ pub mut:
 	show_view_transition_tree                  bool
 	has_scheduled_selectionchange_event        bool
 	intersection_observer_task_queued          bool
-	needs_media_query_evaluation               bool
+	needs_media_query_list_evaluation          bool
+	needs_media_rule_evaluation                bool
 
 	// Scripts
 	pending_parsing_blocking_script                 &HTMLScriptElement = unsafe { nil }
@@ -7420,6 +7423,10 @@ pub fn (mut d Document) set_update_style_for_element_hook(hook DocumentUpdateSty
 
 // Document::update_style_for_element() with StyleUpdateMode::StopAtDisplayNone when stop_at_display_none is set.
 pub fn (d &Document) update_style_for_element(element &Element, stop_at_display_none bool) bool {
+	if d.needs_media_rule_evaluation {
+		mut mutable_document := unsafe { &Document(d) }
+		mutable_document.evaluate_media_rules()
+	}
 	hook := d.update_style_for_element_hook_ or {
 		// NB: Without the CSS module there is no style to compute, so treat a connected element as styled.
 		return element.as_node().is_connected()
@@ -7752,6 +7759,15 @@ pub fn (mut d Document) update_style() {
 	d.update_animated_style_if_needed()
 	d.transition_generation++
 
+	// matchMedia() registration only dirties its listeners. A changed media
+	// environment must evaluate stylesheet rules before the style fast path.
+	if d.created_for_appropriate_template_contents {
+		return
+	}
+	if d.needs_media_rule_evaluation {
+		d.evaluate_media_rules()
+	}
+
 	mut document_node := unsafe { &Node(&d) }
 	has_pending_invalidations := d.style_invalidator_ != unsafe { nil } && d.style_invalidator_.has_pending_invalidations()
 	if !has_pending_invalidations && !d.needs_full_style_update && !d.needs_invalidation_of_elements_affected_by_has && !document_node.needs_style_update() && !document_node.child_needs_style_update() {
@@ -7768,11 +7784,6 @@ pub fn (mut d Document) update_style() {
 		invalidator.invalidate(mut document_node)
 	}
 
-	// Documents which only host <template> contents do not participate in style.
-	if d.created_for_appropriate_template_contents {
-		return
-	}
-
 	hook := d.style_update_hook_ or { return }
 	if hook.callback == unsafe { nil } {
 		return
@@ -7786,7 +7797,7 @@ pub fn (mut d Document) update_style() {
 		})
 	}
 	if invalidation.rebuild_accumulated_visual_contexts {
-		d.needs_accumulated_visual_contexts_update = true
+		d.set_needs_accumulated_visual_contexts_update(true)
 	}
 	if invalidation.rebuild_stacking_context_tree {
 		d.invalidate_stacking_context_tree()
@@ -7870,6 +7881,7 @@ fn (mut d Document) cached_layout_stabilization_element_count() int {
 
 pub fn (d &Document) needs_style_update_after_layout() bool {
 	if d.needs_full_style_update
+		|| d.needs_media_rule_evaluation
 		|| d.query_containers_needing_container_query_evaluation_after_layout.len > 0
 		|| d.needs_animated_style_update {
 		return true
@@ -9594,33 +9606,36 @@ pub fn (mut d Document) flush_initial_visibility_state_entry() {
 
 // https://drafts.csswg.org/cssom-view/#evaluate-media-queries-and-report-changes
 pub fn (mut d Document) evaluate_media_queries_and_report_changes() {
-	if !d.needs_media_query_evaluation {
+	if !d.needs_media_query_list_evaluation && !d.needs_media_rule_evaluation {
 		return
 	}
-	d.needs_media_query_evaluation = false
+	evaluate_lists := d.needs_media_query_list_evaluation
+	d.needs_media_query_list_evaluation = false
 
-	// 1. For each MediaQueryList object target that has doc as its document,
-	//    in the order they were created, oldest first, run these substeps:
-	for mql in d.media_query_lists {
-		if mql == unsafe { nil } {
-			continue
-		}
-		did_match := mql.matches()
-		now_matches := mql.evaluate()
-		did_change_internally := mql.has_changed_state()
-		mql.set_has_changed_state(false)
-		if did_change_internally || did_match != now_matches {
-			// Fire a change event at the MediaQueryList
-			mql.dispatch_change_event(now_matches)
+	// Visit MediaQueryList objects in creation order. Clear the pending flag
+	// before callbacks so changes made during notification remain pending.
+	if evaluate_lists {
+		for mql in d.media_query_lists {
+			if mql == unsafe { nil } {
+				continue
+			}
+			did_match := mql.matches()
+			now_matches := mql.evaluate()
+			did_change_internally := mql.has_changed_state()
+			mql.set_has_changed_state(false)
+			if did_change_internally || did_match != now_matches {
+				mql.dispatch_change_event(now_matches)
+			}
 		}
 	}
-	// Also evaluate @media rules
-	d.evaluate_media_rules()
+	if d.needs_media_rule_evaluation {
+		d.evaluate_media_rules()
+	}
 }
 
 pub fn (mut d Document) add_media_query_list(mql &MediaQueryList) {
-	d.needs_media_query_evaluation = true
 	d.media_query_lists << mql
+	d.needs_media_query_list_evaluation = true
 }
 
 // --- Resize / Scroll ---
@@ -13729,7 +13744,7 @@ pub fn (mut d Document) update_style_if_needed_for_element(element &Element) {
 // C++: bool Document::element_needs_style_update(AbstractElement const& abstract_element) const
 pub fn (d &Document) element_needs_style_update(element &Element) bool {
 	// If there are document-level reasons to update style, we can't skip.
-	if d.needs_full_style_update {
+	if d.needs_full_style_update || d.needs_media_rule_evaluation {
 		return true
 	}
 	if d.needs_animated_style_update {

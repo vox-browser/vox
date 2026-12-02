@@ -59,11 +59,12 @@ fn (mut filter CountingBloomFilter) update_ancestor_class_hashes(element &dom.El
 		}
 		if position == begin { break }
 		name := unsafe { classes.substr_unsafe(begin, position) }
-		filter.update_element_hash(if quirks {
+		hash := if quirks {
 			selector_ascii_lowercase_hash(name)
 		} else {
 			selector_string_hash(name)
-		}, adding)
+		}
+		filter.update_element_hash(ancestor_filter_hash_for_class(hash), adding)
 	}
 	if cacheable { filter.remember_ancestor_class_hashes(element, classes, quirks, start) }
 }

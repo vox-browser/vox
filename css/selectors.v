@@ -3344,19 +3344,25 @@ fn append_hashes_from_compound(compound_selector CompoundSelector, ancestor_hash
 	for simple_selector in compound_selector.simple_selectors {
 		match simple_selector.type_ {
 			.id, .class {
-				result = append_unique_hash(selector_string_hash(if fold_id_and_class_name_case { to_ascii_lowercase(simple_selector.name().name) } else { simple_selector.name().name }), result.ancestor_hashes, result.next_hash_index)
+				name_hash := selector_string_hash(if fold_id_and_class_name_case { to_ascii_lowercase(simple_selector.name().name) } else { simple_selector.name().name })
+				hash := if simple_selector.type_ == .id {
+					ancestor_filter_hash_for_id(name_hash)
+				} else {
+					ancestor_filter_hash_for_class(name_hash)
+				}
+				result = append_unique_hash(hash, result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}
 			}
 			.tag_name {
-				result = append_unique_hash(selector_string_hash(simple_selector.qualified_name().name.lowercase_name), result.ancestor_hashes, result.next_hash_index)
+				result = append_unique_hash(ancestor_filter_hash_for_tag_name(selector_string_hash(simple_selector.qualified_name().name.lowercase_name)), result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}
 			}
 			.attribute {
-				result = append_unique_hash(selector_string_hash(simple_selector.attribute().qualified_name.name.lowercase_name), result.ancestor_hashes, result.next_hash_index)
+				result = append_unique_hash(ancestor_filter_hash_for_attribute(selector_string_hash(simple_selector.attribute().qualified_name.name.lowercase_name)), result.ancestor_hashes, result.next_hash_index)
 				if result.is_full {
 					return result
 				}

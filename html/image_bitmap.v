@@ -110,6 +110,7 @@ fn image_bitmap_serialize_bitmap(bitmap ?&dom.Bitmap_) []u8 {
 		image_bitmap_append_u32(mut output, 0)
 		return output
 	}
+	value.ensure_pixels()
 
 	image_bitmap_append_u32(mut output, u32(value.width))
 	image_bitmap_append_u32(mut output, u32(value.height))
@@ -135,7 +136,7 @@ fn (mut decoder ImageBitmapDecoder) read_u8() !u8 {
 }
 
 fn (mut decoder ImageBitmapDecoder) read_u32() !u32 {
-	if decoder.offset + 4 > decoder.data.len { return error('truncated ImageBitmap data') }
+	if decoder.data.len - decoder.offset < 4 { return error('truncated ImageBitmap data') }
 	value := u32(decoder.data[decoder.offset]) | (u32(decoder.data[decoder.offset + 1]) << 8) | (u32(decoder.data[
 		decoder.offset + 2]) << 16) | (u32(decoder.data[decoder.offset + 3]) << 24)
 	decoder.offset += 4
@@ -153,12 +154,20 @@ fn (mut decoder ImageBitmapDecoder) read_bitmap() !DecodedImageBitmapData {
 	pitch := decoder.read_u32()!
 	format := decoder.read_u8()!
 	alpha_type := decoder.read_u8()!
-	length := int(decoder.read_u32()!)
-	if length < 0 || decoder.offset + length > decoder.data.len {
+	length := decoder.read_u32()!
+	if u64(length) > u64(decoder.data.len - decoder.offset) {
 		return error('truncated ImageBitmap pixel data')
 	}
-	data := decoder.data[decoder.offset..decoder.offset + length].clone()
-	decoder.offset += length
+	// The metadata and backing length are independently supplied. Validate the
+	// native four-byte pixel layout before constructing a bitmap or narrowing
+	// any dimensions; products of two u32 values fit in u64.
+	if height == 0 || u64(width) > u64(max_int) || u64(height) > u64(max_int)
+		|| u64(pitch) > u64(max_int) || u64(pitch) < u64(width) * 4
+		|| u64(length) < u64(pitch) * u64(height) {
+		return error('ImageBitmap pixel data is too small for its dimensions')
+	}
+	data := decoder.data[decoder.offset..decoder.offset + int(length)].clone()
+	decoder.offset += int(length)
 	return DecodedImageBitmapData{
 		bitmap: &dom.Bitmap_{
 			width:      int(width)

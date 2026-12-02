@@ -68,6 +68,14 @@ Implemented **24 selected upstream behaviors in 26 focused production commits pl
 
 CI-pinned V semantic checks passed for URL, CSS, HTML/WebAssembly and the combined layout/HTML/Page import graph. All 33 changed V files passed the pinned parser; both new files pass formatting and no previously formatted file regressed. The broader browserjs check ended with SIGKILL, and native application glue has parser/source review without a full application semantic check or link. **No tests or fixtures were added, modified or run.** See the [audit](docs/LADYBIRD_2026-06-23_2026-07-02.md) and [complete per-commit inventory](docs/LADYBIRD_2026-06-23_2026-07-02_INVENTORY.md) for exact source mappings, review depth, verification limits and deferred work. Next older window: **June 13–22, 2026**.
 
+## Ladybird June 13–22, 2026 backward-port batch (2026-12-01)
+
+Reviewed all **302 Ladybird commit messages** with UTC committer timestamps from June 13 through June 22, 2026, using a four-page GitHub API inventory. Selected production diffs and native callers were inspected at the depth recorded per source. This batch is stacked on [PR #81](https://github.com/vox-browser/vox/pull/81), preserving the newer translated windows.
+
+Implemented **17 focused production changes across 28 V files from 20 upstream sources**: CSS calculations, pseudo-element properties, selector hashing/bucketing and user-sheet caching; transform eligibility, list ordinals and image sampling; media-query and rendering scheduling; cookie and URLPattern behavior; and ImageBitmap transfer storage bounds. **19 sources are ported and one is explicitly partial**. The complete ledger also records existing coverage, architecture-specific exclusions and deferred work.
+
+The CI-pinned V compiler passed the combined layout/HTML/Page/browsercookies/URLPattern import graph. All 28 changed V files passed parsing, with no new whole-file formatting failures. The earlier available-compiler XML API mismatch was resolved by using the pinned toolchain. **No tests or fixtures were added, modified or run locally; no browser execution or full application build/link is claimed.** See the [audit](docs/LADYBIRD_2026-06-13_2026-06-22.md) and [complete source inventory](docs/LADYBIRD_2026-06-13_2026-06-22_INVENTORY.md). Next older window: **June 3–12, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

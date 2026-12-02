@@ -10494,20 +10494,14 @@ fn (mut parser Parser) parse_anchor_size(mut tokens ComponentValueStream) ?Style
 	if !component_value.is_function_named('anchor-size') {
 		return none
 	}
-	mut valid_property_context := false
+	mut property_context := ?PropertyID(none)
 	for value_context in parser.value_context {
-		match value_context {
-			PropertyID {
-				if !anchor_size_allowed_for_property(value_context) {
-					valid_property_context = false
-					break
-				}
-				valid_property_context = true
-			}
-			else {}
+		if value_context is PropertyID {
+			property_context = value_context
 		}
 	}
-	if !valid_property_context {
+	property_id := property_context or { return none }
+	if !anchor_size_allowed_for_property(property_id) {
 		return none
 	}
 	parser.push_temporary_value_parsing_context(ValueParsingContext(FunctionContext{

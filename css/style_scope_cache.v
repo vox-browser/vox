@@ -173,7 +173,12 @@ fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_sel
 		return subject_compound_bucket(compound_selector)
 	}
 
-	return subject_bucket_name(&compound_selector.simple_selectors[0])
+	inner := &compound_selector.simple_selectors[0]
+	return match inner.type_ {
+		.attribute { subject_attribute_bucket(inner) }
+		.pseudo_class { style_scope_is_roundabout_selector_bucketable_as_something_simpler(inner) }
+		else { subject_bucket_name(inner) }
+	}
 }
 
 fn (cache &RuleCache) selector_name_bucket_key(name string) string {
@@ -638,11 +643,9 @@ pub fn (mut scope StyleScope) invalidate_rule_cache() {
 	scope.rule_cache = none
 	scope.author_rule_cache = none
 
-	// NOTE: We could be smarter about keeping the user rule cache, and style sheet.
-	//       Currently we are re-parsing the user style sheet every time we build the caches,
-	//       as it may have changed.
+	// Rule changes do not change the user CSS source. Its parsed sheet is kept
+	// until invalidate_user_style_sheet() explicitly replaces that source.
 	scope.user_rule_cache = none
-	scope.user_style_sheet = none
 
 	// NOTE: It might not be necessary to throw away the UA rule cache.
 	//       If we are sure that it's safe, we could keep it as an optimization.

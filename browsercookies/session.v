@@ -93,6 +93,13 @@ fn domain_matches(host string, domain string) bool {
 	return parsed.is_domain()
 }
 
+fn cookie_domain_is_public_suffix(domain string) bool {
+	if domain == '' { return false }
+	// The PSL's prevailing star rule also makes an unknown TLD a suffix.
+	suffix := url.get_public_suffix(domain) or { domain.all_after_last('.') }
+	return suffix == domain
+}
+
 fn path_matches(path string, cookie_path string) bool {
 	return path == cookie_path || (path.starts_with(cookie_path)
 		&& (cookie_path.ends_with('/') || (path.len > cookie_path.len && path[cookie_path.len] == `/`)))
@@ -115,13 +122,9 @@ fn (mut jar Jar) set_cookie_at(record &url.URL, parsed httpcookie.ParsedCookie, 
 	mut domain := parsed.domain or { '' }
 	if domain.bytes().any(it > 127) { return }
 	if domain.len > 1024 { domain = '' }
-	if domain != '' {
-		// The PSL's prevailing star rule also makes an unknown TLD a suffix.
-		suffix := url.get_public_suffix(domain) or { domain.all_after_last('.') }
-		if suffix == domain {
-			if domain != host { return }
-			domain = ''
-		}
+	if cookie_domain_is_public_suffix(domain) {
+		if domain != host { return }
+		domain = ''
 	}
 	host_only := domain == ''
 	if !host_only && !domain_matches(host, domain) { return }
@@ -200,6 +203,9 @@ fn (mut jar Jar) cookie_string_at(record &url.URL, source httpcookie.Source, con
 	mut matches := []StoredCookie{}
 	for cookie in jar.cookies {
 		if (cookie.host_only && host != cookie.domain) || (!cookie.host_only && !domain_matches(host, cookie.domain)) { continue }
+		// Persisted cookies must satisfy the same public-suffix restriction
+		// as newly stored domain cookies, including the implicit star rule.
+		if !cookie.host_only && cookie_domain_is_public_suffix(cookie.domain) { continue }
 		if !path_matches(path, cookie.path) || (cookie.secure && record.scheme != 'https')
 			|| (source == .non_http && cookie.http_only) { continue }
 		if source == .http && !context.same_site && cookie.same_site != .none {

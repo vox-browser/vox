@@ -120,3 +120,20 @@ fn test_common_subject_bucketing_keeps_is_and_where_specificity() {
 	assert style.property(.color, .no)?.css_text == 'rgb(255, 0, 0)'
 	assert style.property(.padding_top, .no)?.css_text == '3px'
 }
+
+fn test_single_is_where_bucket_can_reuse_nested_required_attributes() {
+	for text in [':is([title])', ':where(:is([title]))'] {
+		selector := common_subject_test_selector(text)
+		simples := selector.compound_selectors()[0].simple_selectors
+		simple := &simples[0]
+		bucket := style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) or {
+			panic('missing required attribute bucket')
+		}
+		assert bucket.type_ == .attribute
+		assert bucket.name == 'title'
+	}
+	selector := common_subject_test_selector(':is(:not([title]))')
+	simples := selector.compound_selectors()[0].simple_selectors
+	simple := &simples[0]
+	assert style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple) == none
+}

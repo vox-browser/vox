@@ -6637,7 +6637,7 @@ fn interpolate_property_with_color_context(element &dom.Element, property_id Pro
 				return interpolate_discrete(from, to, delta, allow_discrete)
 			}
 			if property_id == .scale {
-				return interpolate_scale_property(calculation_context, from, to, delta, allow_discrete)
+				return interpolate_scale_property(from, to, delta, allow_discrete)
 			}
 			if property_id == .translate {
 				return interpolate_translate_property(calculation_context, from, to, delta, allow_discrete)
@@ -7783,7 +7783,12 @@ fn interpolation_transform_or_identity(property_id PropertyID, value &dom.StyleV
 	return none
 }
 
-fn interpolate_scale_property(calculation_context InterpolationCalculationContext, from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
+fn interpolate_scale_component(from StyleValue, to StyleValue, delta f64) StyleValue {
+	return StyleValue(NumberStyleValue.create(interpolate_raw(number_from_style_value(from, 1.0),
+		number_from_style_value(to, 1.0), delta, none)))
+}
+
+fn interpolate_scale_property(from &dom.StyleValue, to &dom.StyleValue, delta f64, allow_discrete AllowDiscrete) ?&dom.StyleValue {
 	if from.css_text.trim_space().to_lower() == 'none' && to.css_text.trim_space().to_lower() == 'none' {
 		return unsafe { from }
 	}
@@ -7801,19 +7806,13 @@ fn interpolate_scale_property(calculation_context InterpolationCalculationContex
 	to_x := to_values[0]
 	from_y := if from_values.len > 1 { from_values[1] } else { from_x }
 	to_y := if to_values.len > 1 { to_values[1] } else { to_x }
-	x := interpolate_style_value(calculation_context, from_x, to_x, delta, allow_discrete) or {
-		return none
-	}
-	y := interpolate_style_value(calculation_context, from_y, to_y, delta, allow_discrete) or {
-		return none
-	}
+	x := interpolate_scale_component(from_x, to_x, delta)
+	y := interpolate_scale_component(from_y, to_y, delta)
 	mut values := [x, y]
 	if from_values.len == 3 || to_values.len == 3 {
 		from_z := if from_values.len == 3 { from_values[2] } else { one }
 		to_z := if to_values.len == 3 { to_values[2] } else { one }
-		z := interpolate_style_value(calculation_context, from_z, to_z, delta, allow_discrete) or {
-			return none
-		}
+		z := interpolate_scale_component(from_z, to_z, delta)
 		values << z
 	}
 	result := TransformationStyleValue.create(.scale, if values.len == 3 {

@@ -565,20 +565,50 @@ pub fn (n &Node) is_sticky_position() bool {
 // the transform-list shorthand itself is empty.
 pub fn (n &Node) has_css_transform() bool {
 	computed := n.computed_values()
-	return computed.transformations().len > 0 || computed.rotate() != none
-		|| computed.translate() != none || computed.scale() != none
+	return (computed.transformations().len > 0 || computed.rotate() != none
+		|| computed.translate() != none || computed.scale() != none) && n.is_transformable()
 }
 
 // https://drafts.csswg.org/css-transforms-1/#transformable-element
 pub fn (n &Node) is_transformable() bool {
-	if n.is_svg_box() || n.is_svg_svg_box() || n.is_svg_foreign_object_box() {
-		return (n.is_svg_graphics_box() && !n.is_svg_mask_box()) || n.is_svg_svg_box()
-			|| n.is_svg_foreign_object_box()
+	mut is_element := false
+	if dom_node := n.dom_node() {
+		if element := dom_node.as_element() {
+			is_element = true
+			if element.is_svg_element() {
+				// Paint servers and clipPath are transformable even though their
+				// resource boxes are not ordinary rendered graphics boxes.
+				if element.local_name() in ['linearGradient', 'radialGradient', 'pattern', 'clipPath'] {
+					return true
+				}
+				if !((n.is_svg_graphics_box() && !n.is_svg_mask_box())
+					|| n.is_svg_svg_box() || n.is_svg_foreign_object_box()) {
+					return false
+				}
+				mut ancestor := n.parent()
+				for ancestor != none {
+					current := ancestor or { break }
+					// Referenced resource trees are attached to their consuming box.
+					// Its text ancestry does not belong to the resource's contents.
+					if current.is_svg_mask_box() || current.is_svg_clip_box()
+						|| current.is_svg_pattern_box() {
+						break
+					}
+					if ancestor_dom_node := current.dom_node() {
+						if ancestor_element := ancestor_dom_node.as_element() {
+							if ancestor_element.is_svg_element()
+								&& ancestor_element.local_name() in ['text', 'textPath', 'tspan'] {
+								return false
+							}
+						}
+					}
+					ancestor = current.parent()
+				}
+				return true
+			}
+		}
 	}
-	dom_node := n.dom_node() or {
-		return n.is_generated_for_pseudo_element() && n.is_box()
-	}
-	if dom_node.as_element() == none || !n.is_box() {
+	if (!is_element && !n.is_generated_for_pseudo_element()) || !n.is_box() {
 		return false
 	}
 	display := n.display()
@@ -832,10 +862,11 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if position == .fixed || position == .sticky || will_change.has_property(.position) {
 		return true
 	}
-	if computed.transformations().len > 0 || will_change.has_property(.transform)
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
 		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale) {
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
 	if parent := n.parent() {
@@ -867,10 +898,12 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if computed.view_transition_name() != none || will_change.has_property(.view_transition_name) {
 		return true
 	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -888,19 +921,15 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 	if computed.position() != .static_ || will_change.has_property(.position) {
 		return true
 	}
-	if computed.transformations().len > 0 || will_change.has_property(.transform) {
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
+		|| computed.translate() != none || will_change.has_property(.translate)
+		|| computed.rotate() != none || will_change.has_property(.rotate)
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if computed.translate() != none || will_change.has_property(.translate) {
-		return true
-	}
-	if computed.rotate() != none || will_change.has_property(.rotate) {
-		return true
-	}
-	if computed.scale() != none || will_change.has_property(.scale) {
-		return true
-	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -915,8 +944,8 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -951,19 +980,15 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 	}
 	computed := n.computed_values()
 	will_change := computed.will_change()
-	if computed.transformations().len > 0 || will_change.has_property(.transform) {
+	if (computed.transformations().len > 0
+		|| will_change.has_property(.transform)
+		|| computed.translate() != none || will_change.has_property(.translate)
+		|| computed.rotate() != none || will_change.has_property(.rotate)
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if computed.translate() != none || will_change.has_property(.translate) {
-		return true
-	}
-	if computed.rotate() != none || will_change.has_property(.rotate) {
-		return true
-	}
-	if computed.scale() != none || will_change.has_property(.scale) {
-		return true
-	}
-	if computed.perspective() != none || will_change.has_property(.perspective) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -978,8 +1003,8 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden

@@ -392,7 +392,7 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 
 fn overflow_rect_transform(node &Node, state &LayoutState) ?[6]f64 {
 	computed := node.computed_values()
-	if computed_transform_is_none(computed) {
+	if computed_transform_is_none(computed) || !node.is_transformable() {
 		return none
 	}
 	styled := node.as_node_with_style() or { return none }

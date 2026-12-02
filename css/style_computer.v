@@ -572,7 +572,7 @@ fn map_logical_alias_to_physical_property(property_id PropertyID, context Logica
 }
 
 fn is_pseudo_font_property(name string) bool {
-	return name in ['font', 'font-family', 'font-feature-settings', 'font-language-override', 'font-kerning',
+	return name in ['font', 'font-family', 'font-feature-settings', 'font-language-override', 'font-kerning', 'font-optical-sizing',
 		'font-size', 'font-size-adjust', 'font-style', 'font-variant', 'font-variant-alternates', 'font-variant-caps',
 		'font-variant-east-asian', 'font-variant-emoji', 'font-variant-ligatures',
 		'font-variant-numeric', 'font-variant-position', 'font-variation-settings', 'font-weight',
@@ -586,14 +586,13 @@ fn is_pseudo_background_property(name string) bool {
 }
 
 fn is_pseudo_inline_typesetting_property(name string) bool {
-	return name in ['letter-spacing', 'overflow-wrap', 'tab-size', 'text-align', 'text-indent',
-		'text-justify', 'text-transform', 'text-wrap', 'text-wrap-mode', 'text-wrap-style',
-		'white-space', 'white-space-collapse', 'white-space-trim', 'word-break', 'word-spacing']
+	return name in ['letter-spacing', 'text-justify', 'text-transform', 'word-spacing']
 }
 
 fn is_pseudo_text_decoration_property(name string) bool {
 	return name in ['text-decoration', 'text-decoration-color', 'text-decoration-line',
-		'text-decoration-skip-ink', 'text-decoration-style', 'text-decoration-thickness']
+		'text-decoration-skip-ink', 'text-decoration-style', 'text-decoration-thickness',
+		'text-shadow', 'text-underline-offset', 'text-underline-position']
 }
 
 fn is_pseudo_inline_layout_property(name string) bool {
