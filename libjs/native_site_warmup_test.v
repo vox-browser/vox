@@ -15,32 +15,48 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	address := 'https://example.test/list/'
 	options := NativeCodeCacheOptions{}
 	mut classic := 'if (!globalThis.loaded) throw 1; function answer() { return 42 }; answer();'
-	for i in 0 .. 127 {
+	for i in 0 .. 256 {
 		classic += 'function staged${i}() { return ${i}; }'
 	}
+	classic += 'function lateClass() { class Held { field = 40; static { globalThis.staticRuns++; } } return new Held().field + staticRuns; }'
 	module_source := 'import { x } from "./dependency.js"; export const value = x;'
 	assert !native_site_cache_ready(directory, address, options)
 	mut batches := &SiteCompileBatches{}
-	compile_native_site_cache(directory, address, 'clang', options, [
+	mut sources := [
 		NativeWarmupSource{code: classic, filename: address, line: 4},
 		NativeWarmupSource{code: module_source, filename: address + 'entry.js', kind: .module},
-	], on_progress: fn [mut batches] (completed int, total int) {
-		assert total == 130
+	]
+	for i in 0 .. 16 {
+		sources << NativeWarmupSource{ code: 'const value = ${i};', filename: address + '${i}.js' }
+	}
+	compile_native_site_cache(directory, address, 'clang', options, sources, on_progress: fn [mut batches] (completed int, total int) {
+		assert total == 18
 		batches.completed << completed
 	})!
-	assert batches.completed == [128, 130]
+	assert batches.completed == [16, 18]
 	assert native_site_cache_ready(directory, address, options)
 	assert !native_site_cache_ready(directory, address + 'other/', options)
 
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	mut setup := Script.parse('globalThis.loaded = true;', vm.realm(), '<setup>', unsafe { nil })!
+	mut setup := Script.parse('globalThis.loaded = true; globalThis.staticRuns = 0;', vm.realm(), '<setup>', unsafe { nil })!
 	vm.run_with_limits(mut setup, ExecutionLimits{})!
-	vm.enable_native_code_cache(directory, 'clang')!
+	vm.enable_native_code_cache(directory, '/usr/bin/false')!
+	vm.diagnose_native_code(true)!
 	mut script := Script.parse(classic, vm.realm(), address, unsafe { nil })!
 	script.starting_line = 4
-	assert vm.run_with_limits(mut script, ExecutionLimits{})!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == 42
 	assert vm.native_code_cache_stats().cache_hits == 2
+	assert vm.global_object().get(mut vm, PropertyName.from_str('staticRuns'))!.as_double() == 0
+	for i in [127, 254, 255] {
+		body := vm.global_object().get(mut vm, PropertyName.from_str('staged${i}'))!
+		assert call(mut vm, body, js_undefined(), [])!.as_double() == i
+	}
+	late_class := vm.global_object().get(mut vm, PropertyName.from_str('lateClass'))!
+	assert call(mut vm, late_class, js_undefined(), [])!.as_double() == 41
+	stats := vm.flush_native_code_cache()!
+	assert stats.cache_hits == 9 && stats.cache_misses == 0 && stats.compiler_invocations == 0
+	assert vm.diagnose_native_code(false)!.entries == 9
 	vm.close_native_code()!
 
 	cache := native_site_cache_directory(directory, options)!
@@ -50,14 +66,41 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	assert !native_site_cache_ready(directory, address, options)
 }
 
+fn test_native_site_groups_bound_source_bytes_and_keep_large_records_whole() {
+	half := ' '.repeat(native_site_source_group_bytes / 2)
+	sources := [
+		NativeSiteSourceRecord{bytes: half.len},
+		NativeSiteSourceRecord{bytes: half.len},
+		NativeSiteSourceRecord{bytes: half.len * 3},
+		NativeSiteSourceRecord{bytes: 1},
+	]
+	assert native_site_source_group_end(sources, 0) == 2
+	assert native_site_source_group_end(sources, 2) == 3
+	assert native_site_source_group_end(sources, 3) == 4
+}
+
 fn test_untranslatable_script_leaves_site_cold() {
 	directory := os.join_path(os.temp_dir(), 'vox-site-cold-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	address := 'https://example.test/'
+	supported := 'function answer() { return 42 } answer();'
 	if _ := compile_native_site_cache(directory, address, 'clang', NativeCodeCacheOptions{}, [
 		NativeWarmupSource{code: 'export const x = await Promise.resolve(1);', filename: address, kind: .module},
+		NativeWarmupSource{code: 'async function* unsupported() { yield 1 }', filename: address + 'generator.js'},
+		NativeWarmupSource{code: supported, filename: address},
 	]) {
 		assert false
+	} else {
+		assert err.msg().contains('1 unavailable programs, 1 unsupported templates')
+		assert err.msg().contains('generator.js:')
 	}
 	assert !native_site_cache_ready(directory, address, NativeCodeCacheOptions{})
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache(directory, '/usr/bin/false')!
+	mut script := Script.parse(supported, vm.realm(), address, unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{})!.as_double() == 42
+	stats := vm.flush_native_code_cache()!
+	assert stats.cache_hits == 2 && stats.cache_misses == 0 && stats.compiler_invocations == 0
+	vm.close_native_code()!
 }

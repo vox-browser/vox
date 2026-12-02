@@ -23,7 +23,7 @@ fn test_normalize_non_finite_scroll_values() {
 }
 
 fn test_canvas_rendering_context_static_helpers() {
-	state := DrawingState{ letter_spacing_px: 2.5 }
+	state := &CanvasState{drawing_state: DrawingState{letter_spacing_px: 2.5}}
 	assert resolved_letter_spacing(state) == 2.5
 	assert to_gfx_cap(.round) == .round
 	assert to_gfx_join(.bevel) == .bevel

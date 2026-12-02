@@ -85,7 +85,7 @@ fn test_named_collection_records_survive_transient_arena_reset() {
 	stream_eval(mut vm, 'var f=document.createElement("form"),a=document.createElement("input");a.name="field";f.appendChild(a);document.body.appendChild(f);var c=f.elements;f.field===a&&c.field===a')!
 	arena.leave(entry)
 	for _, object in host.wrappers {
-		if metadata := object.legacy_platform_object {
+		if metadata := object.exotic_object_slots().legacy_platform_object {
 			if native := metadata.named_properties { if native is FormElementProperties { assert !arena.contains(native) } }
 		}
 	}

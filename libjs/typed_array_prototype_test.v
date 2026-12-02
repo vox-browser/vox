@@ -56,7 +56,7 @@ fn test_typed_array_prototype_initialization_preserves_source_property_order_met
 			assert property.is_accessor_descriptor() && property.setter?.is_undefined()
 			getter := property.getter?.as_object()
 			assert getter.get_without_side_effects(PropertyName.from_str('name')).as_string().str() == 'get ${name}'
-			assert getter.get_without_side_effects(PropertyName.from_str('length')).number == 0
+			assert getter.get_without_side_effects(PropertyName.from_str('length')).as_double() == 0
 		} else {
 			assert property.writable? && property.is_data_descriptor()
 			function := property.value?.as_object()
@@ -69,7 +69,7 @@ fn test_typed_array_prototype_initialization_preserves_source_property_order_met
 			}
 
 			assert function.get_without_side_effects(PropertyName.from_str('name')).as_string().str() == name
-			assert function.get_without_side_effects(PropertyName.from_str('length')).number == length
+			assert function.get_without_side_effects(PropertyName.from_str('length')).as_double() == length
 		}
 	}
 	to_string := prototype.object.get_without_side_effects(PropertyName.from_str('toString'))
@@ -114,7 +114,7 @@ fn test_typed_array_prototype_shared_to_string_is_generic_while_values_alias_rem
 	iterator := call(mut vm, alias, Value.from_object(array.object), []Value{})!.as_object()
 	mut record := get_iterator_direct(mut vm, iterator)!
 	values := iterator_to_list(mut vm, mut record)!
-	assert values.map(it.number) == [f64(1), 2, 42]
+	assert values.map(it.as_double()) == [f64(1), 2, 42]
 	mut generic := Object.create(vm.realm(), prototype.object)
 	join := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [generic] (mut vm VM) !Value {
 		assert voidptr(vm.this_value().as_object()) == voidptr(generic) && vm.argument_count() == 0
@@ -123,7 +123,7 @@ fn test_typed_array_prototype_shared_to_string_is_generic_while_values_alias_rem
 	generic.define_direct_property(PropertyName.from_str('join'), Value.from_object(join.object), 7)
 	result := call(mut vm, Value.from_object(shared_string.object), Value.from_object(generic),
 		[]Value{})!
-	assert result.number == 99
+	assert result.as_double() == 99
 	if _ := call(mut vm, alias, Value.from_object(generic), []Value{}) {
 		assert false
 	} else {

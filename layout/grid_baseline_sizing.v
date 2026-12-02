@@ -1,6 +1,5 @@
 module layout
 
-import css
 
 struct GridBaselineSizeSubject {
  item &Node

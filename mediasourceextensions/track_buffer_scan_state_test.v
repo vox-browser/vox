@@ -1,3 +1,4 @@
+@[has_globals]
 module mediasourceextensions
 
 __global track_buffer_scan_state_change_count = 0

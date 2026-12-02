@@ -8,6 +8,7 @@ import encoding
 import fetch
 import fileapi
 import libjs
+import platform
 import streams
 import webidl
 
@@ -575,8 +576,14 @@ fn (mut host FetchHost) body_result(method string, bytes []u8, mime string) !voi
 		}
 		'blob' { return host.runtime.javascript_blob(fileapi.Blob.create(bytes, mime)) }
 		'text', 'json' {
-			decoder := encoding.TextDecoder.create()
-			text := host.runtime.binding_string(decoder.decode(bytes, encoding.TextDecodeOptions{})!)
+			work := platform.begin_thread_scratch('Fetch UTF-8 body result')
+			defer { work.finish() }
+			decoded := encoding.decode_source_utf8_whole_to_utf8(bytes, true, false) or {
+				work.leave()
+				return error(err.msg().clone())
+			}
+			text := host.runtime.binding_string(decoded)
+			work.finish()
 			if method == 'text' { return text }
 			return host.runtime.call_javascript_function(host.json_parse, C.vox_jsc_JSValueMakeUndefined(host.runtime.context), [text])
 		}
@@ -600,7 +607,8 @@ fn (mut host FetchHost) consume_body(method string, mixin fetch.BodyMixin) !void
 	}
 	mime := if type_ := mixin.mime_type { type_.serialized() } else { '' }
 	handle := voidptr(&host)
-	reader.read_all_bytes_with_steps(fn [handle, capability, method, mime] (bytes []u8) {
+	// Each result copies into its own ArrayBuffer, Blob or engine string.
+	reader.read_all_bytes_with_borrowed_steps(fn [handle, capability, method, mime] (bytes []u8) {
 		mut host := unsafe { &FetchHost(handle) }
 		if host.closed { return }
 		defer {

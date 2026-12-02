@@ -83,7 +83,7 @@ fn install_string_test_host(mut runtime Runtime) {
 	// while ECMAScript functions and object-literal generation remain pending.
 	replacement := libjs.NativeFunction.create(mut vm, realm, realm.function_prototype, fn (mut vm libjs.VM) !libjs.Value {
 		assert vm.this_value().is_undefined() && vm.argument_count() == 3
-		assert vm.argument(0).as_string().str() == 'b' && vm.argument(1).number == 2
+		assert vm.argument(0).as_string().str() == 'b' && vm.argument(1).as_double() == 2
 		assert vm.argument(2).as_string().str() == '😀b-tail'
 		return libjs.Value.from_string(vm.create_string_from_str('$&'))
 	}, 3, libjs.PropertyName.from_str('replacement'), none)

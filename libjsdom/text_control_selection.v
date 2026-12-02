@@ -15,7 +15,7 @@ fn native_text_control(element &dom.Element) &html.FormAssociatedTextControlElem
 }
 
 fn selection_unsigned_long(mut vm libjs.VM, value libjs.Value) !u32 {
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	return u32(webidl.convert_to_int(webidl.number_value(number), 32, false, .no, .no)!)
 }
 

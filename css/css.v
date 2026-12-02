@@ -2207,6 +2207,7 @@ pub struct LengthQueryContainerCache {
 pub mut:
 	width_was_computed  bool
 	height_was_computed bool
+	length_resolutions  u32
 	width_container     ?&dom.Element
 	height_container    ?&dom.Element
 }
@@ -2240,6 +2241,11 @@ pub fn (mut context LengthResolutionContext) set_did_resolve_font_relative_lengt
 
 pub fn (mut context LengthResolutionContext) set_did_resolve_font_face_relative_length(flag &bool) {
 	unsafe { context.did_resolve_font_face_relative_length = flag }
+}
+
+fn (context &LengthResolutionContext) container_length_resolution_count() u32 {
+	if cache := context.query_container_cache { return cache.length_resolutions }
+	return 0
 }
 
 pub fn (context LengthResolutionContext) viewport_metric_dependency_flag() ?&bool {
@@ -2598,6 +2604,10 @@ fn container_relative_basis_length(context LengthResolutionContext, physical_axi
 }
 
 pub fn (l Length) container_relative_length_to_px_without_rounding(context LengthResolutionContext) f64 {
+	if cache := context.query_container_cache {
+		mut mutable_cache := unsafe { &LengthQueryContainerCache(cache) }
+		mutable_cache.length_resolutions++
+	}
 	physical_width := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .width)
 	physical_height := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .height)
 	return match l.unit_ {
@@ -2831,21 +2841,22 @@ pub fn (c CalculatedStyleValue) serialize(mode SerializationMode) string {
 }
 
 pub fn (c CalculatedStyleValue) absolutized(computation_context ComputationContext) StyleValue {
-	mut calculation_nodes := c.node.clone()
-	if calculation_nodes.len != 1 {
+	root := if c.node.len == 1 {
+		c.node[0]
+	} else {
 		mut parser := Parser.from_css_text(c.serialization)
 		mut tokens := ComponentValueStream.new(parser.component_values)
-		if parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) {
-			if parsed is CalculatedStyleValue {
-				calculation_nodes = parsed.node.clone()
-			}
+		parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) or {
+			return StyleValue(c)
+		}
+		if parsed is CalculatedStyleValue && parsed.node.len == 1 {
+			parsed.node[0]
+		} else {
+			return StyleValue(c)
 		}
 	}
-	if calculation_nodes.len != 1 {
-		return StyleValue(c)
-	}
 
-	simplified := simplify_calc_with_resolution(calculation_nodes[0], c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
+	simplified := simplify_calc_with_resolution(root, c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
 
 	// CSS Values 4 combine-mixed: a percentage/dimension sum whose canonical
 	// dimension component is zero computes to the percentage alone.

@@ -40,7 +40,7 @@ fn (list &TokenListCollection) own_property_keys() []libjs.PropertyName {
 fn (host &Host) token_list_receiver(mut vm libjs.VM) !&dom.DOMTokenList {
 	host.require_open(mut vm)!
 	if vm.this_value().is_object() {
-		if provider := vm.this_value().as_object().host_properties {
+		if provider := vm.this_value().as_object().exotic_object_slots().host_properties {
 			if provider is TokenListCollection {
 				if voidptr(provider.host) == voidptr(host) { return provider.native }
 			}
@@ -56,8 +56,8 @@ fn (mut host Host) wrap_token_list(native &dom.DOMTokenList) libjs.Value {
 	mut object := libjs.Object.create(host.realm, host.token_list_prototype)
 	object.class_name = 'DOMTokenList'
 	provider := &TokenListCollection{host: &host, native: native}
-	object.host_properties = libjs.HostProperties(provider)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider)}
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(provider)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider)}
 	host.token_list_wrappers[voidptr(native)] = object
 	return libjs.Value.from_object(object)
 }

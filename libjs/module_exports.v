@@ -26,10 +26,11 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	if visited.len>=4096 || StackInfo.new().size_free()<512*1024 { return none }
 	if visited.any(voidptr(it.target)==voidptr(module_record) && it.name==name) { return none }
 	mut seen := visited.clone();seen << ModuleExportResolve{module_record,name}
-	program := module_record.parsed.program.kind.program_data or { return none }
+	module_record.parsed.ensure_syntax() or { return none }
+	program := module_record.parsed.program.kind.program_data() or { return none }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		for entry in export.entries {
 			if (entry.export_name or { continue })!=name { continue }
 			if request := export.module_request {
@@ -40,7 +41,7 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 			local := entry.local_or_import_name or { return none }
 			for imported in program.scope.children {
 				if imported.kind.tag!=.import_stmt { continue }
-				data := imported.kind.import_data or { continue }
+				data := imported.kind.import_data() or { continue }
 				for binding in data.entries {
 					if binding.local_name!=local { continue }
 					target := module_record.find_imported_source_module(data.module_request) or { return none }
@@ -55,7 +56,7 @@ fn (module_record &SourceTextModule) resolve_module_export(name Utf16String,visi
 	mut star := ?ResolvedModuleExport(none)
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		if !export.entries.any(it.kind==.module_request_all_but_default) { continue }
 		target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 		resolution := target.resolve_module_export(name,seen) or { continue }
@@ -74,12 +75,14 @@ fn (module_record &SourceTextModule) module_export_names(visited []voidptr) []Ut
 	if visited.contains(voidptr(module_record)) { return [] }
 	mut seen := visited.clone();seen << voidptr(module_record)
 	mut names := []Utf16String{}
-	program := module_record.parsed.program.kind.program_data or { return names }
+	module_record.parsed.ensure_syntax() or { return names }
+	program := module_record.parsed.program.kind.program_data() or { return names }
 	for statement in program.scope.children {
 		if statement.kind.tag!=.export_stmt { continue }
-		export := statement.kind.export_data or { continue }
+		export := statement.kind.export_data() or { continue }
 		for entry in export.entries {
-			if name := entry.export_name { if !names.contains(name) { names << name } }
+			// Namespace keys and bindings outlive release_syntax(); own the names.
+			if name := entry.export_name { if !names.contains(name) { names << name.clone() } }
 			if entry.kind!=.module_request_all_but_default { continue }
 			target := module_record.find_imported_source_module(export.module_request or { continue }) or { continue }
 			for name in target.module_export_names(seen) { if name!=utf16_string('default') && !names.contains(name) { names << name } }
@@ -125,9 +128,9 @@ fn (properties &ModuleNamespaceProperties) get_own_property(key PropertyName) ?P
 }
 
 fn module_name_less(a Utf16String,b Utf16String) bool {
-	bound := if a.data.len<b.data.len { a.data.len } else { b.data.len }
-	for index in 0 .. bound { if a.data[index]!=b.data[index] { return a.data[index]<b.data[index] } }
-	return a.data.len<b.data.len
+	bound := if a.len()<b.len() { a.len() } else { b.len() }
+	for index in 0 .. bound { if a.as_slice()[index]!=b.as_slice()[index] { return a.as_slice()[index]<b.as_slice()[index] } }
+	return a.len()<b.len()
 }
 
 pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Object {
@@ -145,7 +148,9 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 	module_record.module_namespace_=object
 	mut properties := []ModuleNamespaceProperty{}
 	for name in names {
-		resolved := module_record.resolve_module_export(name,[]) or { continue }
+		found := module_record.resolve_module_export(name,[]) or { continue }
+		// The getter outlives release_syntax(); own the binding name.
+		resolved := ResolvedModuleExport{...found, name: found.name.clone()}
 		if resolved.ambiguous { continue }
 		key := PropertyName.from_utf16(name)
 		// Namespace creation fixes the target binding. Read its current value
@@ -154,7 +159,7 @@ pub fn (mut module_record SourceTextModule) get_module_namespace(mut vm VM) !&Ob
 			fn [resolved] (mut vm VM) !Value { return resolved.binding_value(mut vm) },0,key,'get')
 		properties << ModuleNamespaceProperty{key,Value.from_object(getter.object)}
 	}
-	object.host_properties=&ModuleNamespaceProperties{properties:properties}
+	object.mut_exotic_slots().host_properties=&ModuleNamespaceProperties{properties:properties}
 	object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),Value.from_string(vm.create_string_from_str('Module')),0)
 	object.internal_prevent_extensions()
 	return object

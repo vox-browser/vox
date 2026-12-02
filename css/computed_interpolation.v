@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import processmetrics
@@ -1642,6 +1643,26 @@ fn font_size_value_depends_on_inherited_font_size(value StyleValue) bool {
 fn line_height_value_depends_on_computed_font_size(value StyleValue) bool {
 	return value is PercentageStyleValue
 		|| (value is CalculatedStyleValue && value.contains_percentage())
+}
+
+fn specified_scalar_depends_on_inherited_info(property_id PropertyID, value StyleValue) bool {
+	return match property_id {
+		.font_weight { value.to_keyword() in [.bolder, .lighter] }
+		.font_size { font_size_value_depends_on_inherited_font_size(value) }
+		.line_height { line_height_value_depends_on_computed_font_size(value) }
+		else { false }
+	}
+}
+
+fn specified_value_depends_on_inherited_info(property_id PropertyID, value &dom.StyleValue, requires_computation bool) bool {
+	if !requires_computation {
+		if length := computed_interpolation_length_from_dom_style_value(value) {
+			return length.is_font_relative() || length.is_container_relative()
+		}
+	}
+	if property_id !in [.font_weight, .font_size, .line_height] { return false }
+	typed := style_value_logic_from_dom(property_id, value) or { return false }
+	return specified_scalar_depends_on_inherited_info(property_id, typed)
 }
 
 
@@ -6136,10 +6157,6 @@ pub fn (c &ComputedProperties) line_height() CSSPixels {
 			return c.font_size().times_float(number)
 		}
 	}
-	return c.normal_line_height()
-}
-
-fn (c &ComputedProperties) normal_line_height() CSSPixels {
 	// Since upstream 0e6db9d9, `normal` is the sum of the selected face's
 	// independently rounded ascent and descent. The font list is materialized
 	// before layout-facing values in resolve_computed_values_for_document().
@@ -12021,12 +12038,26 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		samples.leave()
 		s.clear_computation_context_caches()
 	}
-	mut keys := key_frame_set.keyframes_by_key.keys()
-	keys.sort()
 	// Keep the sampled position fractional even though stored offsets use
 	// integer keys. Quantization otherwise changes intermediate CSS values.
 	progress := math.max(-9223372036854775808.0, math.min(9223372036854775807.0,
 		output_progress * 100.0 * animation_key_frame_key_scale_factor))
+	if key_frame_set.keyframes_by_key.len == 2 {
+		mut first_key := max_int
+		mut last_key := min_int
+		for key, _ in key_frame_set.keyframes_by_key {
+			if key < first_key { first_key = key }
+			if key > last_key { last_key = key }
+		}
+		first := key_frame_set.keyframes_by_key[first_key] or { return }
+		last := key_frame_set.keyframes_by_key[last_key] or { return }
+		if s.sample_two_animation_keyframes(abstract_element, effect, first, last,
+			first_key, last_key, progress, mut computed_properties, mut samples) {
+			return
+		}
+	}
+	mut keys := key_frame_set.keyframes_by_key.keys()
+	keys.sort()
 	mut frames := []ResolvedKeyFrame{cap: keys.len}
 	mut property_keyframes := map[PropertyID][]int{}
 	mut custom_property_keyframes := map[string][]int{}
@@ -12079,60 +12110,17 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			keys[start_index], keys[end_index], progress, abstract_element)
 		start_values := keyframe_values[start_index] or { continue }
 		end_values := keyframe_values[end_index] or { continue }
-		if !effect.is_css_transition && computed_properties.is_property_important(property_id) {
-			continue
-		}
-		if property_id !in (*end_values) {
-			// A failed endpoint resolution must not synthesize an initial
-			// value when neither endpoint supplied a computed value.
-			if resolved_start := (*start_values)[property_id] {
-				installed := samples.adopt(resolved_start)
-				persistent := platform.enter_persistent()
-				computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
-					AnimatedPropertyResultOfTransition.yes
-				} else {
-					AnimatedPropertyResultOfTransition.no
-				}, .no)
-				platform.leave_persistent(persistent)
-			}
-			continue
-		}
-		mut start := (*start_values)[property_id] or { computed_interpolation_property_initial_value(property_id) }
-		mut end := (*end_values)[property_id] or { continue }
-		// Rust css/animation.rs::apply_animation_batch keeps each sampled result
-		// as the underlying value for the next effect in composite order.
-		underlying := computed_properties.property(property_id, .yes) or { continue }
-		start_operation := if animation_keyframe_uses_initial_property(start_keyframe, property_id, mapping_context) { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
-		end_operation := if animation_keyframe_uses_initial_property(end_keyframe, property_id, mapping_context) { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
-		if composited := composite_value_with_color_context(property_id, underlying, start, start_operation, color_context) {
-			start = composited
-		}
-		if composited := composite_value_with_color_context(property_id, underlying, end, end_operation, color_context) {
-			end = composited
-		}
+		start_value := if value := (*start_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		end_value := if value := (*end_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		mut final_value := ?&dom.StyleValue(none)
 		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
 			if final_values := keyframe_values[specifying.last()] {
-				if final_value := (*final_values)[property_id] {
-					start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
-					end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
-				}
+				if value := (*final_values)[property_id] { final_value = value }
 			}
 		}
-		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
-			installed := samples.adopt(interpolated)
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
-				AnimatedPropertyResultOfTransition.yes
-			} else {
-				AnimatedPropertyResultOfTransition.no
-			}, .no)
-			platform.leave_persistent(persistent)
-		} else {
-			hidden := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.hidden)))
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(.visibility, hidden, .no, .no)
-			platform.leave_persistent(persistent)
-		}
+		apply_animation_property_interval(abstract_element, effect, property_id, &start_keyframe,
+			&end_keyframe, start_value, end_value, final_value, interval_progress, mapping_context,
+			color_context, mut computed_properties, mut samples)
 	}
 
 	base := custom_property_animation_base(abstract_element)
@@ -12398,29 +12386,26 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				}
 			}
 
+			mut uses_specified_value := has_cascaded_property && !should_inherit
 			if style_value := value {
 				// Inheritance may have replaced the value; classify that result afresh.
 				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
 				if keyword == .initial || keyword == .unset || (should_inherit && !inherited_source_available) {
 					value = computed_interpolation_property_initial_value(property_id)
 					requires_computation = property_requires_computation_with_initial_value(property_id)
+					uses_specified_value = false
 				}
 			} else {
 				value = computed_interpolation_property_initial_value(property_id)
 				requires_computation = property_requires_computation_with_initial_value(property_id)
+				uses_specified_value = false
 			}
 
 			style_value := value or { continue }
-			mut depends_on_inherited_info := false
-			if typed := style_value_logic_from_dom(property_id, style_value) {
-				// Keep compound relative values before computation erases their
-				// font/container dependencies, so inherited refresh can resolve them again.
-				depends_on_inherited_info = !typed.is_computationally_independent()
-					|| (property_id == .font_weight && typed.to_keyword() in [.bolder, .lighter])
-					|| (property_id == .font_size && font_size_value_depends_on_inherited_font_size(typed))
-					|| (property_id == .line_height && line_height_value_depends_on_computed_font_size(typed))
-			}
-			if depends_on_inherited_info {
+			// Scalar font dependencies may take a fast path outside length
+			// resolution. Initial and inherited values have separate paths.
+			retained_dependency := uses_specified_value && specified_value_depends_on_inherited_info(property_id, style_value, requires_computation)
+			if retained_dependency {
 				properties.add_inheritance_dependent_specified_value(property_id, style_value)
 			}
 			mut computed_value := unsafe { style_value }
@@ -12448,6 +12433,10 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				context_scope_start := begin_diagnostic_instruction_scope()
 				mut computation_context := s.get_computation_context_for_property(property_id, properties, abstract_element)
 				computation_context.reset_viewport_metric_dependency_tracking()
+				track_relative_lengths := uses_specified_value && !retained_dependency
+				container_length_resolutions := if track_relative_lengths {
+					computation_context.length_resolution_context.container_length_resolution_count()
+				} else { u32(0) }
 				record_diagnostic_instruction_scope(16, context_scope_start)
 				value_scope_start := begin_diagnostic_instruction_scope()
 				if can_reuse_default_computed_value {
@@ -12462,6 +12451,13 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 						computation_context, 1.0)
 				}
 				record_diagnostic_instruction_scope(17, value_scope_start)
+				// Length resolution records the dependencies of compound values
+				// while computing them, including relative terms inside calc().
+				if track_relative_lengths
+					&& (computation_context.did_resolve_font_relative_length
+						|| computation_context.length_resolution_context.container_length_resolution_count() != container_length_resolutions) {
+					properties.add_inheritance_dependent_specified_value(property_id, style_value)
+				}
 				if computation_context.did_resolve_font_relative_length {
 					properties.font_input_depends_on_font_size_ = true
 				}
@@ -12882,9 +12878,10 @@ fn html_input_element_adjust_computed_style(mut properties ComputedProperties, e
 		if computed_interpolation_style_value_keyword(height) or { Keyword.invalid } != .auto {
 			return
 		}
-		properties.first_available_computed_font(css_style_computer_for(element.document()).font_computer())
 		current_line_height := properties.line_height().to_double()
-		minimum_line_height := properties.normal_line_height().to_double()
+		// Keep the existing compatibility threshold for auto-height controls.
+		// The normal keyword still resolves to the selected face's metrics.
+		minimum_line_height := properties.font_size().to_double() * computed_properties_normal_line_height_scale
 		if current_line_height < minimum_line_height {
 			if parsed := parse_css_value_logic(.line_height, 'normal') {
 				properties.set_property_without_modifying_flags(.line_height, dom_style_value_from_value_logic(parsed))
@@ -14455,8 +14452,7 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 // may map logical longhands. The complete cascade still computes both properties.
 // HTML presentational hints use physical longhands; other namespaces stay conservative.
 fn declaration_may_have_logical_aliases(declaration &CSSStyleProperties) bool {
-	_ = declaration_style_properties(declaration)
-	return declaration.typed_may_have_logical_aliases_
+	return typed_declaration_properties(declaration).may_have_logical_aliases
 }
 
 fn matching_rules_may_have_logical_aliases(rules []ScopedMatchingRule) bool {
@@ -14559,16 +14555,16 @@ fn custom_property_from_style_property(property StyleProperty) dom.CSSCustomProp
 	}
 }
 
-fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]dom.CSSCustomProperty_, mut important_values map[string]dom.CSSCustomProperty_) {
-	for name, style_property in declaration.custom_properties {
-		typed := typed_style_value_logic_from_dom(style_property.value)
+fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]StyleProperty,
+	mut important_values map[string]StyleProperty) {
+	for name, property in declaration.custom_properties {
+		typed := typed_style_value_logic_from_dom(property.value)
 		if value := typed {
 			if value.to_keyword() == .revert_layer {
 				continue
 			}
 		}
-		property := custom_property_from_style_property(style_property)
-		if property.important {
+		if property.important == .yes {
 			important_values[name] = property
 		}
 		values[name] = property
@@ -14680,8 +14676,9 @@ fn custom_cascade_inline_declaration(element dom.AbstractElement) ?&CSSStyleProp
 	return inline_style_for_abstract_element(element)
 }
 
-fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule, mut values map[string]dom.CSSCustomProperty_) {
-	mut important_values := map[string]dom.CSSCustomProperty_{}
+fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule,
+	mut values map[string]StyleProperty) {
+	mut important_values := map[string]StyleProperty{}
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := custom_cascade_rule_declaration(rule) or { continue }
@@ -14857,23 +14854,24 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 			animated_values = existing.own_values
 		}
 	}
-	mut cascaded_all := map[string]dom.CSSCustomProperty_{}
+	mut cascaded_all := map[string]StyleProperty{}
 	for layer in matching_rule_set.author_rules {
 		cascade_custom_properties(abstract_element, layer.rules, mut cascaded_all)
 	}
 
-	// Build own_values with only declarations whose retained StyleValue differs
-	// from the parent's, matching the pointer-identity check in C++.
+	// Create DOM bridges only for cascade winners with their own retained value.
+	// The temporary maps hold declaration values directly while resolving order.
 	mut cascaded_own := map[string]dom.CSSCustomProperty_{}
 	for name, property in cascaded_all {
 		if parent := parent_data {
 			if parent_property := parent.get_property(name) {
-				if custom_property_bridge_values_identical(parent_property.value, property.value) {
+				parent_value := parent_property.value.css_value_handle
+				if parent_value != unsafe { nil } && parent_value == voidptr(property.value) {
 					continue
 				}
 			}
 		}
-		cascaded_own[name] = property
+		cascaded_own[name] = custom_property_from_style_property(property)
 	}
 
 	// create() copies the winning map, including keys, into the element owner.
@@ -15882,7 +15880,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.nowrap)))
 		}
 	}
-	if tag_name in ['td', 'th', 'tr'] {
+	if tag_name in ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'] {
 		if valign := element.get_attribute('valign') {
 			if value := parse_css_value_logic(.vertical_align, valign) {
 				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, value)
@@ -16021,7 +16019,7 @@ pub fn html_table_row_element_apply_presentational_hints(element &dom.HTMLTableR
 }
 
 pub fn html_table_section_element_is_presentational_hint(_ &dom.HTMLTableSectionElement, name string) bool {
-	return name in ['align', 'background', 'bgcolor', 'height']
+	return name in ['align', 'background', 'bgcolor', 'height', 'valign']
 }
 
 pub fn html_table_section_element_apply_presentational_hints(element &dom.HTMLTableSectionElement, mut properties CascadedProperties) {

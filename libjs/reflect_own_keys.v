@@ -3,7 +3,8 @@ module libjs
 // Runtime/PropertyKey.h::to_value. Numeric keys become cached decimal strings;
 // symbol identity and every string's UTF-16 code units are retained.
 pub fn (key PropertyName) to_value(mut vm VM) Value {
-	if key.is_string() { return Value.from_string(vm.create_string(key.as_string())) }
+	// A property name's code units are immutable; the string shares them.
+	if key.is_string() { return Value.from_string(vm.adopt_string(key.as_string())) }
 	if key.is_symbol() {
 		assert !key.as_symbol().is_private()
 		return Value.from_symbol(key.as_symbol())

@@ -80,3 +80,20 @@ fn test_computed_font_cache_empty_axes_hit_survives_collection_and_owning_key_ed
 	assert variations.len == 0
 	assert computer.computed_font_cache.len == 1
 }
+
+fn test_computed_font_cache_keeps_variant_caps_in_font_identity() {
+	mut computer := FontComputer.create()
+	families := ['serif']
+	variations := map[string]f64{}
+	width := Percentage{value_: 100}
+	normal := FontFeatureData{}
+	small_caps := FontFeatureData{font_variant_caps: .small_caps}
+	plain := computer.compute_font_for_style_values(families, CSSPixels.new(16), 0, 400,
+		width, .auto_, variations, normal)
+	styled := computer.compute_font_for_style_values(families, CSSPixels.new(16), 0, 400,
+		width, .auto_, variations, small_caps)
+	assert voidptr(plain) != voidptr(styled)
+	repeated := computer.compute_font_for_style_values(families, CSSPixels.new(16), 0, 400,
+		width, .auto_, variations, small_caps)
+	assert voidptr(repeated) == voidptr(styled)
+}

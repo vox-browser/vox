@@ -69,7 +69,7 @@ pub fn (mut roots HeapRoots) add(cell voidptr) {
 
 pub fn (mut roots HeapRoots) add_value(value Value) {
 	if value.is_cell() {
-		roots.add(value.cell)
+		roots.add(value.cell())
 	}
 }
 
@@ -245,12 +245,17 @@ pub fn (mut scope TypeErrorRealmScope) restore() {
 @[heap]
 pub struct VM {
 mut:
+	regexp_match_scratch &RegexVmScratch = unsafe { nil }
+	regexp_engine_cache []RegexEngineCacheEntry
 	short_utf8_strings map[string]&PrimitiveString
 	generated_string_cache []?&PrimitiveString
 	native_type_names []&PrimitiveString
 	global_binding_hints []GlobalBindingHint
 	string_to_atom_cache       []StringToAtomCacheEntry
 	fly_string_cache           []?&PrimitiveString
+	// Sources whose syntax release_idle_syntax() may release (syntax_release.v).
+	syntax_sources []&ParsedSource
+	syntax_release_requested bool
 	numeric_string_cache       []?&PrimitiveString
 	large_numeric_string_cache []NumericStringCacheEntry
 
@@ -275,8 +280,11 @@ mut:
 	global_symbol_registry_ map[string]GlobalSymbolRegistryEntry
 
 	promise_jobs                       []PromiseJob
+	intrinsic_promise_capability       PromiseCapabilityExecutor
 	promise_jobs_external bool
 	kept_objects []Value
+	// With the collected heap, WeakRef targets until the next idle collection.
+	weak_ref_targets_until_idle []Value
 	running_promise_jobs bool
 	promise_job_errors []IError
 	finalization_registry_cleanup_jobs []FinalizationRegistry
@@ -341,6 +349,9 @@ pub mut:
 	host_resize_array_buffer                       fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_grow_shared_array_buffer                  fn (mut buffer ArrayBuffer, new_byte_length uint) !HandledByHost = unsafe { nil }
 	host_unrecognized_date_string                  fn (date_string Utf16String) = unsafe { nil }
+	// Asked once a releasable source is compiled from again after the embedder
+	// last found nothing to release (syntax_release.v).
+	host_wants_syntax_release                      fn () = unsafe { nil }
 	host_system_utc_epoch_nanoseconds              fn (global &Object) big.Integer = unsafe { nil }
 	host_promise_job_queue_is_empty                fn () bool = unsafe { nil }
 
@@ -1050,6 +1061,10 @@ pub fn (mut vm VM) throw_error_type(kind ErrorKind, error_type ErrorType, args .
 // 9.1.2.1 GetIdentifierReference ( env, name, strict ), https://tc39.es/ecma262/#sec-getidentifierreference
 pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	vm.expose_current_call_environment()
+	return vm.identifier_reference(environment, name, strict, hops)
+}
+
+fn (mut vm VM) identifier_reference(environment ?Environment, name Utf16String, strict bool, hops u32) !Reference {
 	// 1. If env is the value null, then
 	env := environment or {
 		// a. Return the Reference Record { [[Base]]: unresolvable, [[ReferencedName]]: name, [[Strict]]: strict, [[ThisValue]]: empty }.
@@ -1073,11 +1088,18 @@ pub fn (mut vm VM) get_identifier_reference(environment ?Environment, name Utf16
 	// 4. Else,
 	// a. Let outer be env.[[OuterEnv]].
 	// b. Return ? GetIdentifierReference(outer, name, strict).
-	return vm.get_identifier_reference(env.outer_environment(), name, strict, hops + 1)
+	return vm.identifier_reference(env.outer_environment(), name, strict, hops + 1)
 }
 
 // 9.4.2 ResolveBinding ( name [ , env ] ), https://tc39.es/ecma262/#sec-resolvebinding
 pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?Environment) !Reference {
+	vm.expose_current_call_environment()
+	return vm.resolve_binding_in_frame(name, strict, environment)
+}
+
+// Immediate bytecode operations borrow the reference until they return.
+// Public callers and bytecode holding a reference in a register expose it.
+fn (mut vm VM) resolve_binding_in_frame(name Utf16String, strict bool, environment ?Environment) !Reference {
 	// 1. If env is not present or if env is undefined, then
 	env := environment or {
 		// a. Set env to the running execution context's LexicalEnvironment.
@@ -1089,21 +1111,43 @@ pub fn (mut vm VM) resolve_binding(name Utf16String, strict bool, environment ?E
 	// 3. If the source text matched by the syntactic production that is being evaluated is contained in strict mode code, let strict be true; else let strict be false.
 	// NOTE: We take this as a parameter.
 	// 4. Return ? GetIdentifierReference(env, name, strict).
-	return vm.get_identifier_reference(env, name, strict, 0)
+	return vm.identifier_reference(env, name, strict, 0)
 }
 
 // 9.4.4 ResolveThisBinding ( ), https://tc39.es/ecma262/#sec-resolvethisbinding
 pub fn (mut vm VM) resolve_this_binding() !Value {
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Return ? envRec.GetThisBinding().
 	return environment.get_this_binding(mut vm)
+}
+
+// set_binding/initialize_binding: ResolveBinding followed by PutValue or
+// InitializeReferencedBinding, walking the same HasBinding chain without a
+// Reference. An environment Reference heap-copies its [[ReferencedName]].
+fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, initialize bool) ! {
+	mut current := ?Environment(vm.current_context().lexical_environment or {
+		panic('ResolveBinding: the running execution context has no lexical environment')
+	})
+	for {
+		mut env := current or { break }
+		exists, _ := env.has_binding(mut vm, name)!
+		if exists {
+			if initialize { return env.initialize_binding(mut vm, name, value, .normal) }
+			return env.set_mutable_binding(mut vm, name, value, strict)
+		}
+		current = env.outer_environment()
+	}
+	if initialize { panic('InitializeReferencedBinding on an unresolvable reference') }
+	if strict { return vm.throw_error_type(.reference_error, .unknown_identifier, name.str()) }
+	mut global_object := vm.get_global_object()
+	global_object.set(mut vm, PropertyName.from_utf16(name), value, .no)!
 }
 
 // 9.4.5 GetNewTarget ( ), https://tc39.es/ecma262/#sec-getnewtarget
 pub fn (vm &VM) get_new_target() Value {
 	// 1. Let envRec be GetThisEnvironment().
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	// 2. Assert: envRec has a [[NewTarget]] field.
 	// 3. Return envRec.[[NewTarget]].
 	if environment is FunctionEnvironment {
@@ -1118,7 +1162,7 @@ pub fn (mut vm VM) get_import_meta() &Object {
 	// 1. Let module be GetActiveScriptOrModule().
 	script_or_module := vm.get_active_script_or_module()
 	// 2. Assert: module is a Source Text Module Record.
-	mut module_record := script_or_module.module_record or {
+	mut module_record := script_or_module.module_record() or {
 		panic('GetImportMeta: the active script or module is not a module')
 	}
 	// 3. Let importMeta be module.[[ImportMeta]].

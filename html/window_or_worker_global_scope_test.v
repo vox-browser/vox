@@ -2,6 +2,7 @@
 module html
 
 import dom
+import indexeddb
 import math
 import page
 
@@ -423,4 +424,22 @@ fn test_global_scope_closes_registered_event_sources_and_reports_errors() {
 	scope.report_error(dom.js_string('boom'))
 	assert scope.reported_errors().len == 1
 	assert 'resource' in scope.supported_entry_types()
+}
+
+fn test_global_scope_closes_only_its_indexeddb_connections() {
+	origin := dom.Origin{value: 'https://idb-cleanup.test'}
+	mut scope := WindowOrWorkerGlobalScopeMixin.create(origin, true, false)
+	mut other_scope := WindowOrWorkerGlobalScopeMixin.create(origin, true, false)
+	data := indexeddb.DatabaseData.create_for_key_and_name('global-scope-cleanup', 'owned')
+	defer { indexeddb.DatabaseData.delete_for_key_and_name('global-scope-cleanup', 'owned') }
+	mut owned := indexeddb.IDBDatabase.create(data)
+	owned.global_scope = scope.indexed_db().relevant_global_scope()
+	mut other := indexeddb.IDBDatabase.create(data)
+	other.global_scope = other_scope.indexed_db().relevant_global_scope()
+	defer { other.close() }
+
+	scope.close_all_idb_connections()
+	assert owned.idb_database_state() == .closed
+	assert other.idb_database_state() == .open
+	assert data.associated_connections_as_root_vector().len == 1
 }

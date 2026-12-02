@@ -266,6 +266,30 @@ struct TableCellBorderSegments {
 	vertical   map[u64]TableBorderCandidate
 }
 
+struct TableCellBorderLookup {
+	unit_cells []TableCellPlacement
+	row_starts []int
+	segments ?TableCellBorderSegments
+}
+
+fn table_cell_border_lookup(placements []TableCellPlacement, row_count int) TableCellBorderLookup {
+	mut row_starts := []int{len: row_count + 1}
+	for index, placement in placements {
+		if placement.row_span != 1 || placement.column_span != 1 {
+			return TableCellBorderLookup{segments: shared_table_cell_border_segments(placements)}
+		}
+		row_starts[placement.row + 1] = index + 1
+	}
+	// With unit spans, placements in each row start at column zero and
+	// continue in order. Copy the preceding offset across empty rows.
+	for index in 1 .. row_starts.len {
+		if row_starts[index] == 0 {
+			row_starts[index] = row_starts[index - 1]
+		}
+	}
+	return TableCellBorderLookup{unit_cells: placements, row_starts: row_starts}
+}
+
 // Cell borders meet at shared slot boundaries, independent of either cell's
 // span. Looking up a neighbor by subtracting the current cell's span misses
 // neighbors whose origin or span differs, and misses other cells along a
@@ -299,20 +323,36 @@ fn shared_table_cell_border_segments(placements []TableCellPlacement) TableCellB
 	return TableCellBorderSegments{horizontal: horizontal, vertical: vertical}
 }
 
-fn resolved_collapsed_table_cell_border(table &Node, rows []&Node, cell_segments &TableCellBorderSegments, row_groups_by_index map[int]TableRowGroupInfo, column_definitions_by_index map[int]TableColumnDefinition, column_count int, placement TableCellPlacement, side TableBorderSide) TableBorderCandidate {
+fn resolved_collapsed_table_cell_border(table &Node, rows []&Node, cell_borders &TableCellBorderLookup, row_groups_by_index map[int]TableRowGroupInfo, column_definitions_by_index map[int]TableColumnDefinition, column_count int, placement TableCellPlacement, side TableBorderSide) TableBorderCandidate {
 	mut winner := table_border_candidate(placement.cell, side, .cell, placement.row, placement.column)
-	if side == .top || side == .bottom {
-		row := if side == .top { placement.row } else { placement.row + placement.row_span }
-		for column in placement.column .. placement.column + placement.column_span {
-			if segment := cell_segments.horizontal[table_placement_key(row, column)] {
-				winner = winning_table_border(winner, segment)
+	if segments := cell_borders.segments {
+		if side == .top || side == .bottom {
+			row := if side == .top { placement.row } else { placement.row + placement.row_span }
+			for column in placement.column .. placement.column + placement.column_span {
+				if segment := segments.horizontal[table_placement_key(row, column)] {
+					winner = winning_table_border(winner, segment)
+				}
+			}
+		} else {
+			column := if side == .left { placement.column } else { placement.column + placement.column_span }
+			for row in placement.row .. placement.row + placement.row_span {
+				if segment := segments.vertical[table_placement_key(row, column)] {
+					winner = winning_table_border(winner, segment)
+				}
 			}
 		}
 	} else {
-		column := if side == .left { placement.column } else { placement.column + placement.column_span }
-		for row in placement.row .. placement.row + placement.row_span {
-			if segment := cell_segments.vertical[table_placement_key(row, column)] {
-				winner = winning_table_border(winner, segment)
+		row, column, neighbor_side := match side {
+			.left { placement.row, placement.column - 1, TableBorderSide.right }
+			.right { placement.row, placement.column + 1, TableBorderSide.left }
+			.top { placement.row - 1, placement.column, TableBorderSide.bottom }
+			.bottom { placement.row + 1, placement.column, TableBorderSide.top }
+		}
+		if row >= 0 && row + 1 < cell_borders.row_starts.len && column >= 0 {
+			index := cell_borders.row_starts[row] + column
+			if index < cell_borders.row_starts[row + 1] {
+				neighbor := cell_borders.unit_cells[index].cell
+				winner = winning_table_border(winner, table_border_candidate(neighbor, neighbor_side, .cell, row, column))
 			}
 		}
 	}
@@ -402,7 +442,7 @@ fn resolve_collapsed_table_borders(mut state LayoutState, table &Node, rows []&N
 		table_state.set_use_collapsing_borders_model(collapsed)
 		table_state.set_is_collapsed_borders_table_box(collapsed)
 	}
-	cell_segments := if collapsed { shared_table_cell_border_segments(placements) } else { TableCellBorderSegments{} }
+	cell_borders := if collapsed { table_cell_border_lookup(placements, rows.len) } else { TableCellBorderLookup{} }
 	row_groups_by_index := table_row_groups_by_index(rows)
 	mut column_definitions_by_index := map[int]TableColumnDefinition{}
 	for definition in column_definitions {
@@ -434,10 +474,10 @@ fn resolve_collapsed_table_borders(mut state LayoutState, table &Node, rows []&N
 			cell_state.clear_override_borders_data()
 			continue
 		}
-		left := resolved_collapsed_table_cell_border(table, rows, cell_segments, row_groups_by_index, column_definitions_by_index, column_count, placement, .left)
-		right := resolved_collapsed_table_cell_border(table, rows, cell_segments, row_groups_by_index, column_definitions_by_index, column_count, placement, .right)
-		top := resolved_collapsed_table_cell_border(table, rows, cell_segments, row_groups_by_index, column_definitions_by_index, column_count, placement, .top)
-		bottom := resolved_collapsed_table_cell_border(table, rows, cell_segments, row_groups_by_index, column_definitions_by_index, column_count, placement, .bottom)
+		left := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .left)
+		right := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .right)
+		top := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .top)
+		bottom := resolved_collapsed_table_cell_border(table, rows, cell_borders, row_groups_by_index, column_definitions_by_index, column_count, placement, .bottom)
 		left_width := CSSPixels.nearest_value_for(left.border_data.width)
 		right_width := CSSPixels.nearest_value_for(right.border_data.width)
 		top_width := CSSPixels.nearest_value_for(top.border_data.width)
@@ -1103,6 +1143,18 @@ fn compute_table_column_intrinsic_percentages(column_count int, column_definitio
 		}
 		intrinsic_percentages = next_percentages.clone()
 	}
+	// In fixed layout, percentages above 100% share the assignable width
+	// proportionally. Automatic layout keeps its ordered clamping below.
+	if fixed_mode {
+		mut sum := 0.0
+		for percentage in intrinsic_percentages { sum += percentage }
+		if sum > 100.0 {
+			for index in 0 .. intrinsic_percentages.len {
+				intrinsic_percentages[index] = intrinsic_percentages[index] * 100.0 / sum
+			}
+		}
+		return intrinsic_percentages, has_intrinsic_percentage, percentage_offsets, has_originating_cells
+	}
 	mut total_intrinsic_percentage := 0.0
 	for index in 0 .. intrinsic_percentages.len {
 		intrinsic_percentages[index] = math.max(math.min(100.0 - total_intrinsic_percentage, intrinsic_percentages[index]), 0.0)
@@ -1643,7 +1695,12 @@ fn table_cell_intrinsic_width_measures(mut state LayoutState, cell &Node, collap
 	}
 	computed := cell.computed_values()
 	edges := table_cell_measurement_inline_edges(values, collapsed)
-	mut min_width := computed.size_value(.min_width).to_px(layout_length_resolution_context(cell), percentage_basis)
+	// CSS Tables excludes percentage min-width from a cell's contribution.
+	mut min_width := if computed.size_value(.min_width).is_length() {
+		computed.size_value(.min_width).to_px(layout_length_resolution_context(cell), percentage_basis)
+	} else {
+		CSSPixels.new(0)
+	}
 	mut width := if computed.size_value(.width).is_length() {
 		computed.size_value(.width).to_px(layout_length_resolution_context(cell), percentage_basis)
 	} else {
@@ -2038,12 +2095,17 @@ fn calculate_table_grid_intrinsic_widths(mut state LayoutState, table &Node, per
 			}
 		}
 	}
+	fixed_mode := table_uses_fixed_mode_layout(table)
 	for placement in placements {
+		// Only a measured, non-spanning cell can constrain its column. In
+		// fixed layout the cells of later rows do not measure the columns.
+		if placement.column_span != 1 || (fixed_mode && placement.row != 0) {
+			continue
+		}
 		if placement.column < constrained_columns.len && placement.cell.computed_values().size_value(.width).is_length() {
 			constrained_columns[placement.column] = true
 		}
 	}
-	fixed_mode := table_uses_fixed_mode_layout(table)
 	mut cell_measures := []TableCellIntrinsicWidthMeasures{cap: placements.len}
 	for placement in placements {
 		cell_measures << table_cell_intrinsic_width_measures(mut state, placement.cell, computed.border_collapse() == .collapse, constrained_columns[placement.column], fixed_mode, percentage_basis)

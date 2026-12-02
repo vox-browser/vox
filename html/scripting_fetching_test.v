@@ -158,6 +158,29 @@ fn scripting_fetching_complete(script ?&Script) {
 	}
 }
 
+fn test_fetched_javascript_module_uses_the_consumed_body() {
+	fixture := scripting_fetching_fixture()!
+	url := dom.URL{value: 'https://example.test/app/consumed.js'}
+	redirect := dom.URL{value: 'https://example.test/assets/actual.js'}
+	mut response := fetch.Response.create()
+	response.url_list = [url, redirect]
+	response.header_list.append(http.Header{name: 'Content-Type', value: 'text/javascript'})
+	mut bytes := [u8(0xef), 0xbb, 0xbf]
+	bytes << "\timport './one.js'\r\n\r export {two} from './two.js'\r// ".bytes()
+	bytes << u8(0xff)
+	scripting_fetching_request_urls = []
+	complete_fetched_javascript_module(url, fixture.settings, default_script_fetch_options(),
+		fetch.Referrer{}, .yes, FetchedModuleResponse{response: response, body: bytes}, scripting_fetching_complete)
+	assert scripting_fetching_request_urls.len == 0
+	assert response.fetch_response_body() == none
+	assert scripting_fetching_completed_script != unsafe { nil }
+	script := unsafe { &JavaScriptModuleScript(scripting_fetching_completed_script) }
+	assert script.base_url?.serialize() == redirect.serialize()
+	assert script.source == "\timport './one.js'\r\n\r export {two} from './two.js'\r// �"
+	assert script.requested_modules.map(it.specifier) == ['./one.js', './two.js']
+	scripting_fetching_completed_script = unsafe { nil }
+}
+
 fn modulepreload_fetching_complete(script ?&Script) {
 	scripting_fetching_completed_script = script or { unsafe { &Script(nil) } }
 	scripting_fetching_completion_request_count = scripting_fetching_request_urls.len

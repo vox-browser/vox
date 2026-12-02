@@ -35,7 +35,7 @@ fn test_short_concatenations_share_cached_strings() {
 	second := vm.concatenate_strings(a, b)
 	assert first.utf16.str() == 'abcd' && voidptr(first) == voidptr(second)
 	long := vm.concatenate_strings(vm.create_string(utf16_string('abcdef')), b)
-	assert long.utf16.str() == 'abcdefcd' && long.utf16.data.cap == long.utf16.data.len
+	assert long.utf16.str() == 'abcdefcd' && long.utf16.as_slice().cap == long.utf16.len()
 	empty := vm.create_string(Utf16String.new())
 	assert voidptr(vm.concatenate_strings(long, empty)) == voidptr(long)
 	assert voidptr(vm.concatenate_strings(empty, long)) == voidptr(long)

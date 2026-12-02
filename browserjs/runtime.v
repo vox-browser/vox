@@ -58,7 +58,7 @@ fn prepare_script_with_options(source ScriptSource, options libjs.ParseOptions) 
 		return error('Script starting line must be positive')
 	}
 	owned := ScriptSource{...source, code: source.code.clone(), url: source.url.clone()}
-	parsed := libjs.parse_source_with_options(owned.code, owned.source_type, options)
+	parsed := libjs.parse_source_releasable(owned.code, owned.source_type, options)
 	return finish_script_preparation(owned, parsed)
 }
 
@@ -134,6 +134,7 @@ mut:
 	next_libjs_inline_module_ u64
 	libjs_native_cache_enabled_ bool
 	libjs_native_cache_pending_ bool
+	libjs_native_cache_deadline_ u64
 	libjs_native_cache_timer_ &platform.Timer = unsafe { nil }
 	libjs_native_template_jobs_ []&NativeModulePreparationJob
 	libjs_native_template_seen_ map[voidptr]bool
@@ -524,6 +525,7 @@ pub fn (mut runtime Runtime) close() {
 	}
 	for owned in runtime.owned_closures_ { platform.release_closure(owned) }
 	for provider in runtime.canvas_element_providers_ {
+		release_element_key_index(provider.index_owner)
 		platform.release_closure(voidptr(provider.snapshot))
 		platform.release_closure(voidptr(provider.lookup))
 		platform.release_closure(voidptr(provider.identity))

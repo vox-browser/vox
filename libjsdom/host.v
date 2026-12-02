@@ -67,6 +67,7 @@ mut:
 	token_list_wrappers map[voidptr]&libjs.Object
 	event_prototype      &libjs.Object = unsafe { nil }
 	custom_event_prototype &libjs.Object = unsafe { nil }
+	error_event_prototype &libjs.Object = unsafe { nil }
 	pop_state_event_prototype &libjs.Object = unsafe { nil }
 	pop_state_values map[voidptr]libjs.Value
 	message_event_prototype &libjs.Object = unsafe { nil }
@@ -258,6 +259,7 @@ pub fn Host.create(vm &libjs.VM, realm &libjs.Realm, document &dom.Document, hoo
 	host.install_dom_exceptions()!
 	host.install_tree_walkers()!
 	host.install_custom_events()!
+	host.install_error_reporting()!
 	host.install_pop_state_events()!
 	host.install_message_channels()!
 	host.install_ui_events()!

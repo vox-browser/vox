@@ -1,5 +1,18 @@
 module libjs
 
+fn test_regex_engine_bytecode_owns_syntax_payloads() {
+	mut engine := RegexEngine.compile(r'^(?<greek>\p{Script=Greek}+)\k<greek>\d+$'.runes(), RegexAstFlags{ unicode: true })!
+	assert engine.program.named_groups[0].name == 'greek'
+	mut output := []i32{len: 4, init: -1}
+	assert engine.exec(RegexUtf16Input{units: utf16('αβαβ12')}, 0, mut output) == .match
+	assert output == [i32(0), 6, 0, 2]
+	if _ := RegexEngine.compile(r'(?<greek>x)\k<missing>'.runes(), RegexAstFlags{ unicode: true }) {
+		assert false, 'expected an invalid named backreference'
+	} else {
+		assert err.msg().contains('missing')
+	}
+}
+
 fn regex_compile_test_execute(pattern string, text string, flags RegexAstFlags) (RegexVmResult, []i32) {
 	tree := parse_regex_ast(pattern, flags) or { panic(err) }
 	program := compile_regex_ast(tree)

@@ -122,7 +122,7 @@ fn test_libjs_native_event_identity_once_removal_and_default_cancellation() {
 	third := dom.Event.create('click', dom.EventInit{ bubbles: true, cancelable: true })
 	target.dispatch_event(third)
 	assert third.default_prevented()
-	assert run_host_source(mut vm, 'calls')!.number == 2
+	assert run_host_source(mut vm, 'calls')!.as_double() == 2
 	host.close()
 	fourth := dom.Event.create('click', dom.EventInit{ bubbles: true, cancelable: true })
 	target.dispatch_event(fourth)

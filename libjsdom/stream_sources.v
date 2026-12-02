@@ -66,7 +66,7 @@ fn (mut source StreamSourceBinding) invoke_size_algorithm(chunk streams.Value) !
 		value := libjs.call(mut vm, source.size, libjs.js_undefined(), [argument])!
 		return value.to_number(mut vm)!
 	}) or { return webidl.throw_value(host.stream_webidl_value(host.fetch_error_value(mut host.vm, err))) }
-	return webidl.number_value(result.number)
+	return webidl.number_value(result.as_double())
 }
 
 fn stream_callback_member(mut vm libjs.VM, dictionary libjs.Value, name string) !libjs.Value {
@@ -86,13 +86,13 @@ fn (mut host Host) construct_readable_stream(mut vm libjs.VM, new_target &libjs.
 	if !strategy.is_nullish() && !strategy.is_object() { return vm.throw_error(.type_error, 'ReadableStream strategy must be an object') }
 	// WebIDL converts argument dictionaries before OrdinaryCreateFromConstructor.
 	high_water_mark := text_encoding_member(mut vm, strategy, 'highWaterMark')!
-	hwm := if high_water_mark.is_undefined() { ?f64(none) } else { ?f64(high_water_mark.to_number(mut vm)!.number) }
+	hwm := if high_water_mark.is_undefined() { ?f64(none) } else { ?f64(high_water_mark.to_number(mut vm)!.as_double()) }
 	size := stream_callback_member(mut vm, strategy, 'size')!
 	parent := new_target.get(mut vm, libjs.PropertyName.from_str('prototype'))!
 	// The native constructor then converts the source dictionary in IDL order.
 	auto_value := text_encoding_member(mut vm, underlying, 'autoAllocateChunkSize')!
 	auto_size := if auto_value.is_undefined() { ?u64(none) } else {
-		number := auto_value.to_number(mut vm)!.number
+		number := auto_value.to_number(mut vm)!.as_double()
 		converted := webidl.convert_to_int(webidl.number_value(number), 64, false, .yes, .no) or { return libjs.throw_completion(host.fetch_error_value(mut vm, err)) }
 		?u64(u64(converted))
 	}

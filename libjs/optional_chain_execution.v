@@ -17,7 +17,7 @@ fn (mut generator BytecodeGenerator) call_reference_retained(mut vm VM, expressi
 		base, key := generator.member_reference_retained(mut vm, expression, retained)!
 		value := generator.temporary()
 		generator.emit(Instruction{ op: member_property_opcode(expression, .get_property), dst: value, lhs: base, rhs: key, strict: generator.strict })
-		if object := expression.kind.object {
+		if object := expression.kind.object() {
 			if object.kind.tag == .super_expr {
 				receiver := generator.temporary()
 				generator.emit(Instruction{op: .get_super_this, dst: receiver, lhs: base})

@@ -46,6 +46,7 @@ mut:
 struct UsedValuesSvgGeometry {
 mut:
 	path               ?svg.Path
+	path_is_document_owned bool
 	text_paint_origin  ?SVGTextPaintOrigin
 	has_transforms     bool
 	viewbox_transform  svg.AffineTransform
@@ -96,9 +97,9 @@ fn (rare &UsedValuesRareData) can_share_for_measurement() bool {
 fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut copy := &UsedValuesRareData{...*rare}
+	mut copied := &UsedValuesRareData{...*rare}
 	if grid := rare.grid_geometry_ {
-		copy.grid_geometry_ = &UsedValuesGridGeometry{
+		copied.grid_geometry_ = &UsedValuesGridGeometry{
 			columns: grid.columns.clone()
 			rows: grid.rows.clone()
 			column_line_names: grid.column_line_names.clone()
@@ -106,9 +107,9 @@ fn (rare &UsedValuesRareData) clone() &UsedValuesRareData {
 		}
 	}
 	if geometry := rare.svg_geometry_ {
-		copy.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
+		copied.svg_geometry_ = &UsedValuesSvgGeometry{...*geometry}
 	}
-	return copy
+	return copied
 }
 
 @[heap]
@@ -840,6 +841,13 @@ fn (mut u UsedValues) ensure_svg_geometry() &UsedValuesSvgGeometry {
 pub fn (mut u UsedValues) set_computed_svg_path(path svg.Path) {
 	mut geometry := u.ensure_svg_geometry()
 	geometry.path = path
+	geometry.path_is_document_owned = false
+}
+
+fn (mut u UsedValues) set_cached_svg_path(cached &CachedSVGPathGeometry) {
+	mut geometry := u.ensure_svg_geometry()
+	geometry.path = cached.path
+	geometry.path_is_document_owned = cached.has_stable_storage
 }
 
 pub fn (u &UsedValues) computed_svg_path() ?svg.Path {
@@ -1434,6 +1442,8 @@ mut:
 	measurement_chunk_pool_ &MeasurementUsedValuesChunkPool = unsafe { nil }
 	block_layouts_ map[u64]&RetainedBlockLayout
 	previous_block_layouts_ map[u64]&RetainedBlockLayout
+	block_snapshot_storage_ &platform.RetainedArena = unsafe { nil }
+	block_snapshot_dependencies_ []&platform.RetainedArena
 	block_layout_rejections_ map[u64]bool
 	block_layout_backoff_ &RetainedBlockBackoffTable = unsafe { nil }
 	// The committed state of the previous document pass, while this pass runs
@@ -1582,19 +1592,14 @@ fn (mut state LayoutState) restore_retained_values(node &NodeWithStyle,
 }
 
 fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
-	snapshot &UsedValues, containing ?&UsedValues, previous_layout bool) &UsedValues {
+	snapshot &UsedValues, containing ?&UsedValues, share_document_geometry bool) &UsedValues {
 	mut retained_scope := retain_geometry_allocations()
 	defer { retained_scope.finish() }
-	mut values := state.used_values_store.get(node.layout_index()) or {
-		state.used_values_store.allocate(node.layout_index())
-	}
-	unsafe { *values = *snapshot }
-	values.containing_block_used_values_ = containing
-	values.borrow_retained_line_boxes(snapshot.line_boxes)
+	mut values := state.restore_layout_record(node, snapshot, containing)
 	if rare := snapshot.rare_ {
-		if previous_layout && rare.can_share_for_measurement() && snapshot.computed_svg_path() == none {
-			// Both committed nodes belong to the document. Each detaches
-			// before mutating the common scalar geometry.
+		if share_document_geometry && rare.can_share_for_measurement() && !rare.has_transient_svg_path() {
+			// Both records belong to the document. Geometry setters detach
+			// their record, and an immutable cached path is safe to share.
 			mut source := unsafe { &UsedValues(snapshot) }
 			source.rare_is_shared_ = true
 			values.rare_is_shared_ = true
@@ -1605,6 +1610,19 @@ fn (mut state LayoutState) restore_layout_values(node &NodeWithStyle,
 		values.rare_ = restored
 		values.rare_is_shared_ = false
 	}
+	return values
+}
+
+// Restore the slot and its line-buffer alias. The caller finishes ownership of
+// the rare geometry before publishing the record.
+fn (mut state LayoutState) restore_layout_record(node &NodeWithStyle,
+	snapshot &UsedValues, containing ?&UsedValues) &UsedValues {
+	mut values := state.used_values_store.get(node.layout_index()) or {
+		state.used_values_store.allocate(node.layout_index())
+	}
+	unsafe { *values = *snapshot }
+	values.containing_block_used_values_ = containing
+	values.borrow_retained_line_boxes(snapshot.line_boxes)
 	return values
 }
 
@@ -1627,8 +1645,15 @@ fn (state &LayoutState) cached_definite_height_dependency(index u32) ?bool {
 }
 
 fn (mut state LayoutState) cache_definite_height_dependency(index u32, depends bool) {
-	mut retained_scope := retain_geometry_allocations()
-	defer { retained_scope.finish() }
+	// This memo contains only pass-local answers. Probes without a pass
+	// arena still use their own measurement workspace.
+	owner := if retain_document_height_dependencies {
+		unsafe { &platform.Arena(nil) }
+	} else {
+		state.used_values_store.layout_pass_arena
+	}
+	mut allocations := enter_layout_pass_allocations(owner)
+	defer { allocations.finish() }
 	if state.height_dependency_storage_ == unsafe { nil } {
 		state.height_dependency_storage_ = &LayoutStateHeightDependencyStorage{}
 	}

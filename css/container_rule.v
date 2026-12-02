@@ -281,12 +281,12 @@ pub fn (rule &CSSRule) container_rule_contains_style_feature() bool {
 	return false
 }
 
-pub fn (rule &CSSRule) container_rule_mark_element_style_dependencies(element dom.AbstractElement) {
+fn mark_element_container_query_dependencies(element dom.AbstractElement, has_size_feature bool, has_style_feature bool) {
 	mut subject := unsafe { &dom.Element(element.element()) }
-	if rule.container_rule_contains_size_feature() {
+	if has_size_feature {
 		subject.set_style_depends_on_size_container_query()
 	}
-	if rule.container_rule_contains_style_feature() {
+	if has_style_feature {
 		subject.set_style_depends_on_style_container_query()
 	}
 }

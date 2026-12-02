@@ -126,7 +126,7 @@ fn (mut p Parser) parse_block_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		scope_payload: scope
 	})
 }
 
@@ -149,7 +149,7 @@ fn (mut p Parser) parse_expression_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .expression_stmt
-		expression: &expression
+		expression_: &expression
 	})
 }
 
@@ -178,7 +178,7 @@ fn (mut p Parser) parse_return_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .return_stmt
-		return_arg: &argument
+		expression_: &argument
 	})
 }
 
@@ -195,7 +195,7 @@ fn (mut p Parser) parse_throw_statement() Statement {
 	p.consume_or_insert_semicolon()
 	return p.statement(start, StatementKind{
 		tag:        .throw_stmt
-		throw_expr: &argument
+		expression_: &argument
 	})
 }
 
@@ -213,8 +213,8 @@ fn (mut p Parser) parse_break_statement() Statement {
 		label_value := Utf16String.from_slice(p.token_value(lbl_token))
 
 		label_key := label_value.str()
-		if label_key !in p.labels_in_scope {
-			label_str := string_from_utf16_lossy(label_value.data)
+		if p.labels_in_scope == unsafe { nil } || label_key !in p.labels_in_scope.names {
+			label_str := string_from_utf16_lossy(label_value.as_slice())
 			p.syntax_error("Label '${label_str}' not found")
 		}
 
@@ -230,7 +230,7 @@ fn (mut p Parser) parse_break_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .break_stmt
-		target_label: if text := label { ast_text(text) } else { none }
+		label: if text := label { ast_text(text) } else { unsafe { nil } }
 	})
 }
 
@@ -253,14 +253,14 @@ fn (mut p Parser) parse_continue_statement() Statement {
 		label_value := Utf16String.from_slice(p.token_value(lbl_token))
 
 		label_key := label_value.str()
-		if label_key in p.labels_in_scope {
-			p.labels_in_scope[label_key] = LabelValue{
+		if p.labels_in_scope != unsafe { nil } && label_key in p.labels_in_scope.names {
+			p.labels_in_scope.names[label_key] = LabelValue{
 				has_continue: true
 				line:         label_line
 				col:          label_col
 			}
 		} else {
-			label_str := string_from_utf16_lossy(label_value.data)
+			label_str := string_from_utf16_lossy(label_value.as_slice())
 			p.syntax_error("Label '${label_str}' not found or invalid")
 		}
 
@@ -271,7 +271,7 @@ fn (mut p Parser) parse_continue_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .continue_stmt
-		target_label: if text := label { ast_text(text) } else { none }
+		label: if text := label { ast_text(text) } else { unsafe { nil } }
 	})
 }
 
@@ -311,9 +311,9 @@ fn (mut p Parser) parse_if_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:        .if_stmt
-		test:       &predicate
-		consequent: &consequent
-		alternate:  alternate
+		expression_: &predicate
+		body_: &consequent
+		alternate_: alternate or { unsafe { nil } }
 	})
 }
 
@@ -327,7 +327,7 @@ fn (mut p Parser) parse_function_declaration_as_block_statement(if_start Positio
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		scope_payload: scope
 	})
 }
 
@@ -354,8 +354,8 @@ fn (mut p Parser) parse_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .while_stmt
-		test: &test
-		body: &body
+		expression_: &test
+		body_: &body
 	})
 }
 
@@ -375,8 +375,8 @@ fn (mut p Parser) parse_do_while_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:  .do_while
-		test: &test
-		body: &body
+		expression_: &test
+		body_: &body
 	})
 }
 
@@ -457,9 +457,9 @@ fn (mut p Parser) parse_for_statement() Statement {
 		result := p.statement(forin_start, StatementKind{
 			tag:            .for_in_of
 			for_in_of_kind: .for_in
-			for_in_of_lhs:  lhs
-			rhs:            &rhs
-			body:           &body
+			for_in_of_payload: &StatementForInOfLhs{value: lhs}
+			expression_: &rhs
+			body_: &body
 		})
 		return p.close_for_loop_scope(start, result)
 	}
@@ -481,8 +481,8 @@ fn (mut p Parser) parse_for_statement() Statement {
 				p.validate_for_in_of_lhs(init)
 				if !is_await && init_starts_with_async_keyword {
 					if init is LocalForInitExpression {
-						if id := init.expression.kind.identifier {
-							if utf16_equals(id.name.data, utf16('async')) {
+						if id := init.expression.kind.identifier() {
+							if utf16_equals(id.name.as_slice(), utf16('async')) {
 								p.syntax_error('For-of statement may not use async as its assignment target')
 							}
 						}
@@ -492,10 +492,10 @@ fn (mut p Parser) parse_for_statement() Statement {
 				match init {
 					LocalForInitExpression {
 						if init.expression.kind.tag == .member {
-							if obj := init.expression.kind.object {
+							if obj := init.expression.kind.object() {
 								if obj.kind.tag == .identifier_expr {
-									if id := obj.kind.identifier {
-										if utf16_equals(id.name.data, utf16('let')) {
+									if id := obj.kind.identifier() {
+										if utf16_equals(id.name.as_slice(), utf16('let')) {
 											p.syntax_error('For of statement may not start with let.')
 										}
 									}
@@ -517,9 +517,9 @@ fn (mut p Parser) parse_for_statement() Statement {
 			result := p.statement(forof_start, StatementKind{
 				tag:            .for_in_of
 				for_in_of_kind: for_of_kind
-				for_in_of_lhs:  lhs
-				rhs:            &rhs
-				body:           &body
+				for_in_of_payload: &StatementForInOfLhs{value: lhs}
+				expression_: &rhs
+				body_: &body
 			})
 			return p.close_for_loop_scope(start, result)
 		}
@@ -533,7 +533,7 @@ fn (mut p Parser) parse_for_statement() Statement {
 		LocalForInitDeclaration {
 			if init.statement.kind.tag == .variable_declaration
 				&& init.statement.kind.decl_kind == .const_kind {
-				for d in init.statement.kind.declarations {
+				for d in init.statement.kind.declarations() {
 					if d.init == none {
 						p.syntax_error('Missing initializer in const declaration')
 					}
@@ -568,7 +568,7 @@ fn (mut p Parser) close_for_loop_scope(start Position, inner Statement) Statemen
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:   .block
-		scope: scope
+		scope_payload: scope
 	})
 }
 
@@ -591,10 +591,10 @@ fn (mut p Parser) parse_standard_for_loop(start Position, init ?ForInit) Stateme
 
 	return p.statement(start, StatementKind{
 		tag:      .for_stmt
-		for_init: init
-		test:     test
-		update:   update
-		body:     &body
+		for_init_payload: if init_data := init { &StatementForInit{value: init_data} } else { unsafe { nil } }
+		expression_: test or { unsafe { nil } }
+		update_: update or { unsafe { nil } }
+		body_: &body
 	})
 }
 
@@ -610,8 +610,8 @@ fn (mut p Parser) parse_with_statement() Statement {
 	p.scope_collector.close_scope()
 	return p.statement(start, StatementKind{
 		tag:    .with_stmt
-		object: &object
-		body:   &body
+		expression_: &object
+		body_: &body
 	})
 }
 
@@ -653,7 +653,7 @@ fn (mut p Parser) parse_switch_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .switch_stmt
-		switch_data: &SwitchStatementData{
+		switch_payload: &SwitchStatementData{
 			scope:        scope
 			discriminant: discriminant
 			cases:        cases
@@ -716,7 +716,7 @@ fn (mut p Parser) parse_try_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:      .try_stmt
-		try_data: &TryStatementData{
+		try_payload: &TryStatementData{
 			block:     block
 			handler:   handler
 			finalizer: finalizer
@@ -740,16 +740,16 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 			bound_names := p.pattern_bound_names.clone()
 			p.pattern_bound_names = []BoundName{}
 			for bn in bound_names {
-				p.check_identifier_name_for_assignment_validity(bn.name.data, false)
+				p.check_identifier_name_for_assignment_validity(bn.name.as_slice(), false)
 				catch_names << bn.name
 			}
 			mut bound_name_slices := [][]u16{cap: bound_names.len}
 			for bn in bound_names {
-				bound_name_slices << bn.name.data
+				bound_name_slices << bn.name.as_slice()
 			}
 			p.scope_collector.add_catch_parameter_pattern(bound_name_slices)
 			for bn in bound_names {
-				p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+				p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 			}
 			parameter = CatchBindingPattern{
 				pattern: pattern
@@ -758,10 +758,10 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 			parameter_start := p.position()
 			param_token := p.consume()
 			name := p.names.intern(p.token_value(param_token))
-			p.check_identifier_name_for_assignment_validity(name.text.data, false)
+			p.check_identifier_name_for_assignment_validity(name.text.as_slice(), false)
 			id := Identifier.new(p.range_from(parameter_start), name.text)
 			p.scope_collector.register_identifier_key(id, name.key, none)
-			p.scope_collector.add_catch_parameter_identifier(name.text.data, id)
+			p.scope_collector.add_catch_parameter_identifier(name.text.as_slice(), id)
 			catch_names << id.name
 			parameter = CatchBindingIdentifier{
 				identifier: id
@@ -774,23 +774,23 @@ fn (mut p Parser) parse_catch_clause() CatchClause {
 
 	body := p.parse_block_statement()
 	if catch_names.len > 0 {
-		if scope := body.kind.scope {
+		if scope := body.kind.scope() {
 			mut lexical_names := map[string]bool{}
 			for child in scope.children {
 				match child.kind.tag {
 					.variable_declaration, .using_declaration {
 						if child.kind.tag == .using_declaration || child.kind.decl_kind != .var_kind {
-							for declaration in child.kind.declarations {
+							for declaration in child.kind.declarations() {
 								collect_binding_names_from_target(declaration.target, mut lexical_names)
 							}
 						}
 					}
 					.function_declaration {
-						if name := child.kind.func_name { lexical_names[name.name.str()] = true }
+						if name := child.kind.func_name() { lexical_names[name.name_string()] = true }
 					}
 					.class_declaration {
-						if data := child.kind.class_data {
-							if name := data.name { lexical_names[name.name.str()] = true }
+						if data := child.kind.class_data() {
+							if name := data.name { lexical_names[name.name_string()] = true }
 						}
 					}
 					else {}
@@ -825,24 +825,27 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 	label := Utf16String.from_slice(p.token_value(lbl_token))
 	p.consume() // consume :
 
-	if is_unconditional_reserved_word(label.data) {
+	if is_unconditional_reserved_word(label.as_slice()) {
 		p.syntax_error('Reserved word cannot be used as a label')
 	}
 
-	if p.flags.strict_mode && (utf16_equals(label.data, utf16('let'))
-		|| is_strict_reserved_word(label.data)) {
+	if p.flags.strict_mode && (utf16_equals(label.as_slice(), utf16('let'))
+		|| is_strict_reserved_word(label.as_slice())) {
 		p.syntax_error('Strict mode reserved word is not allowed in label')
 	}
-	if p.flags.in_generator_function_context && utf16_equals(label.data, utf16('yield')) {
+	if p.flags.in_generator_function_context && utf16_equals(label.as_slice(), utf16('yield')) {
 		p.syntax_error("'yield' label is not allowed in generator function context")
 	}
-	if p.flags.await_expression_is_valid && utf16_equals(label.data, utf16('await')) {
+	if p.flags.await_expression_is_valid && utf16_equals(label.as_slice(), utf16('await')) {
 		p.syntax_error("'await' label is not allowed in async function context")
 	}
 
 	label_key := label.str()
-	if label_key in p.labels_in_scope {
-		label_str := string_from_utf16_lossy(label.data)
+	if p.labels_in_scope == unsafe { nil } {
+		p.labels_in_scope = &ScopeLabels{}
+	}
+	if label_key in p.labels_in_scope.names {
+		label_str := string_from_utf16_lossy(label.as_slice())
 		p.syntax_error("Label '${label_str}' has already been declared")
 	}
 
@@ -856,7 +859,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		}
 	}
 
-	p.labels_in_scope[label_key] = LabelValue{}
+	p.labels_in_scope.names[label_key] = LabelValue{}
 
 	break_before := p.flags.in_break_context
 	p.flags.in_break_context = true
@@ -867,8 +870,8 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		function_start := p.position()
 		fn_decl := p.parse_function_declaration()
 		if fn_decl.kind.tag == .function_declaration {
-			if name := fn_decl.kind.func_name {
-				p.scope_collector.check_labelled_function_declaration(name.name.data,
+			if name := fn_decl.kind.func_name() {
+				p.scope_collector.check_labelled_function_declaration(name.name.as_slice(),
 					function_start.line, function_start.column)
 			}
 			match fn_decl.kind.func_kind {
@@ -888,8 +891,7 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 
 	is_iteration := body_starts_iteration || p.last_inner_label_is_iteration
 	if !is_iteration {
-		if label_key in p.labels_in_scope {
-			lv := p.labels_in_scope[label_key]
+		if lv := p.labels_in_scope.names[label_key] {
 			if lv.has_continue {
 				p.syntax_error_at('labelled continue statement cannot use non iterating statement',
 					lv.line, lv.col)
@@ -897,14 +899,14 @@ fn (mut p Parser) try_parse_labelled_statement(allow_labelled_function bool) ?St
 		}
 	}
 
-	p.labels_in_scope.delete(label_key)
+	p.labels_in_scope.names.delete(label_key)
 	p.flags.in_break_context = break_before
 	p.last_inner_label_is_iteration = is_iteration
 
 	return p.statement(start, StatementKind{
 		tag:           .labelled
 		label:         ast_text(label)
-		labelled_item: &body
+		body_: &body
 	})
 }
 
@@ -956,7 +958,7 @@ fn (mut p Parser) synthesize_for_in_of_lhs(init LocalForInit, init_start Positio
 			if is_array_expression(expression) || is_object_expression(expression) {
 				if pattern := p.synthesize_binding_pattern(init_start) {
 					for bn in p.pattern_bound_names {
-						p.scope_collector.register_identifier(bn.identifier, bn.name.data, none)
+						p.scope_collector.register_identifier(bn.identifier, bn.name.as_slice(), none)
 					}
 					p.pattern_bound_names = []BoundName{}
 					return ForInOfLhsPattern{

@@ -18,7 +18,7 @@ fn test_native_constructor_reuse_preserves_retained_frame_arguments() {
 	constructor := NativeFunction.create_constructor(mut vm, realm, realm.function_prototype,
 		construction_test_call, fn [mut retained] (mut vm VM, target &Object) !&Object {
 			assert vm.argument_count() == 1
-			if vm.argument(0).number == 11 {
+			if vm.argument(0).as_double() == 11 {
 				retained.context = vm.running_execution_context()
 			}
 			return Object.create(vm.realm(), none)
@@ -31,7 +31,7 @@ fn test_native_constructor_reuse_preserves_retained_frame_arguments() {
 	activity := diagnose_context_reuse_for_testing(false)
 	previous := retained.context or { panic('Missing exposed constructor frame') }
 	assert activity.exposed == 1 && activity.reused >= 1
-	assert previous.argument(0).number == 11
+	assert previous.argument(0).as_double() == 11
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
 
@@ -54,7 +54,7 @@ fn test_native_construction_uses_callee_realm_arguments_and_uninitialized_this()
 			assert (context.lexical_environment or { panic('missing lexical environment') }) == environment
 			assert (context.variable_environment or { panic('missing variable environment') }) == environment
 			assert vm.argument_count() == 2
-			assert vm.argument(0).number == 20 && vm.argument(1).number == 22
+			assert vm.argument(0).as_double() == 20 && vm.argument(1).as_double() == 22
 			assert vm.argument(2).is_undefined()
 			assert Value.from_object(new_target).is_constructor()
 			mut result := Object.create(foreign, none)
@@ -64,10 +64,10 @@ fn test_native_construction_uses_callee_realm_arguments_and_uninitialized_this()
 		}, 2, PropertyName.from_str('Build'))
 	value := Value.from_object(function.object)
 	assert value.is_constructor() && function.has_constructor()
-	assert call(mut vm, value, js_null(), [Value.from_i32(42)])!.number == 42
+	assert call(mut vm, value, js_null(), [Value.from_i32(42)])!.as_double() == 42
 	result := construct(mut vm, value, [Value.from_i32(20), Value.from_i32(22)], none)!
 	assert result.get(mut vm, PropertyName.from_str('newTarget'))!.as_object() == function.object
-	assert result.get(mut vm, PropertyName.from_str('sum'))!.number == 42
+	assert result.get(mut vm, PropertyName.from_str('sum'))!.as_double() == 42
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
 
@@ -88,7 +88,7 @@ fn test_construction_preserves_explicit_new_target_and_propagates_errors_after_r
 	if _ := construct(mut vm, Value.from_object(function.object), []Value{}, new_target.object) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	mut stack := vm.interpreter_stack()

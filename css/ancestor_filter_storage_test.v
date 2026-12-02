@@ -4,22 +4,22 @@ import dom
 import platform
 
 fn (mut filter CountingBloomFilter) update_element_hashes_legacy(element &dom.Element, adding bool) {
-	filter.update_element_hash(selector_string_hash(to_ascii_lowercase(element.local_name())), adding)
+	filter.update_element_hash(selector_string_hash(to_ascii_lowercase(element.local_name())) * u32(13), adding)
 	quirks := element.document() != unsafe { nil } && element.document().in_quirks_mode()
 	if id := element.id() {
 		name := if quirks { to_ascii_lowercase(id) } else { id }
-		filter.update_element_hash(selector_string_hash(name), adding)
+		filter.update_element_hash(selector_string_hash(name) * u32(17), adding)
 	}
 	if class_attribute := element.get_attribute('class') {
 		for class_name in class_attribute.fields() {
 			name := if quirks { to_ascii_lowercase(class_name) } else { class_name }
-			filter.update_element_hash(selector_string_hash(name), adding)
+			filter.update_element_hash(selector_string_hash(name) * u32(19), adding)
 		}
 	}
 	if attributes := element.attribute_list() {
 		for index in 0 .. attributes.length() {
 			if attribute := attributes.item(index) {
-				filter.update_element_hash(selector_string_hash(to_ascii_lowercase(attribute.name())), adding)
+				filter.update_element_hash(selector_string_hash(to_ascii_lowercase(attribute.name())) * u32(23), adding)
 			}
 		}
 	}
@@ -49,10 +49,10 @@ fn test_borrowed_ancestor_class_spans_preserve_legacy_whitespace_names_and_count
 			mut expected := CountingBloomFilter.new()
 			actual.update_element_hashes(element, true)
 			expected.update_element_hashes_legacy(element, true)
-			assert actual.buckets == expected.buckets
+			assert actual.buckets == expected.buckets, 'element hashes differ after adding'
 			actual.update_element_hashes(element, false)
 			expected.update_element_hashes_legacy(element, false)
-			assert actual.buckets == expected.buckets
+			assert actual.buckets == expected.buckets, 'element hashes differ after removing'
 			assert actual.buckets.all(it == 0)
 			before := platform.thread_arena_usage().used
 			for _ in 0 .. 128 {

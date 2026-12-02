@@ -73,14 +73,14 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		return call(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
 	}
 	frame := vm.current_context()
-	if arguments := frame.adjacent_call_registers(executable, instruction.arguments) {
+	if arguments := frame.adjacent_call_registers(executable, instruction.arguments.as_slice()) {
 		return call(mut vm, target, receiver, arguments)
 	}
 	mut stack := vm.interpreter_stack()
 	mut buffer := stack.acquire_call_argument_workspace()
 	defer { stack.release_call_argument_workspace(mut buffer, count) }
 	// The count check bounds this copy by the fixed workspace capacity.
-	for index, operand in instruction.arguments {
+	for index, operand in instruction.arguments.as_slice() {
 		value := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {
@@ -91,6 +91,6 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		buffer.values[index] = value
 	}
 	if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.argument_workspace_calls++ } }
-	arguments := unsafe { borrow_argument_values(&buffer.values[0], count) }
-	return call(mut vm, target, receiver, arguments)
+	argument_values := unsafe { borrow_argument_values(&buffer.values[0], count) }
+	return call(mut vm, target, receiver, argument_values)
 }

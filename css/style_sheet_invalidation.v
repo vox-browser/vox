@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of CSS/StyleSheetInvalidation.{h,cpp}.
+@[has_globals]
 module css
 
 import dom

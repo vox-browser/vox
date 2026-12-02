@@ -10,25 +10,37 @@ pub enum ScriptOrModuleKind {
 	module
 }
 
-// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>
+union ScriptOrModulePayload {
+	// A voidptr permits an all-zero empty payload without an explicit
+	// reference default overwriting the module member during initialization.
+	script voidptr
+	module_record Module
+}
+
+// ScriptOrModule = Variant<Empty, GC::Ref<Script>, GC::Ref<Module>>.
+// Frames and closures carry this by value. Only the selected reference is live.
 pub struct ScriptOrModule {
+	payload ScriptOrModulePayload
 pub:
-	kind   ScriptOrModuleKind = .empty
-	script ?&Script
-	module_record ?Module
+	kind ScriptOrModuleKind = .empty
 }
 
 pub fn ScriptOrModule.from_script(script &Script) ScriptOrModule {
-	return ScriptOrModule{
-		kind:   .script
-		script: script
+	// A union literal must also initialize the interface member. Write the
+	// script reference into the zero payload of the record instead.
+	mut result := ScriptOrModule{
+		kind: .script
 	}
+	unsafe {
+		*(&voidptr(&result.payload)) = voidptr(script)
+	}
+	return result
 }
 
 pub fn ScriptOrModule.from_module(module_record Module) ScriptOrModule {
 	return ScriptOrModule{
-		kind:   .module
-		module_record: module_record
+		kind: .module
+		payload: ScriptOrModulePayload{module_record: module_record}
 	}
 }
 
@@ -36,11 +48,25 @@ pub fn (script_or_module ScriptOrModule) is_empty() bool {
 	return script_or_module.kind == .empty
 }
 
+pub fn (script_or_module ScriptOrModule) script() ?&Script {
+	if script_or_module.kind != .script { return none }
+	script := unsafe { &Script(script_or_module.payload.script) }
+	if script == unsafe { nil } { return none }
+	return script
+}
+
+pub fn (script_or_module ScriptOrModule) module_record() ?Module {
+	if script_or_module.kind != .module { return none }
+	module_record := unsafe { script_or_module.payload.module_record }
+	if module_identity(module_record) == unsafe { nil } { return none }
+	return module_record
+}
+
 pub fn (script_or_module ScriptOrModule) filename() string {
 	return match script_or_module.kind {
 		.empty { '' }
-		.script { (script_or_module.script or { panic('script record missing') }).filename }
-		.module { (script_or_module.module_record or { panic('module record missing') }).filename() }
+		.script { (script_or_module.script() or { panic('script record missing') }).filename }
+		.module { (script_or_module.module_record() or { panic('module record missing') }).filename() }
 	}
 }
 
@@ -134,11 +160,23 @@ fn (mut context ExecutionContext) leave_lexical_scope() ! {
 }
 
 pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value, arguments_count u32) &ExecutionContext {
+	mut context := &ExecutionContext{}
+	context.initialize_values(registers_and_locals_count, constants, arguments_count, [])
+	return context
+}
+
+// A fresh record and an empty record from the pool start with the same
+// defaults. Only the value buffer, argument count and constant span vary.
+fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u32, constants []Value, arguments_count u32, recycled []Value) {
 	total := u64(registers_and_locals_count) + u64(constants.len) + u64(arguments_count)
 	if total > u64(0xFFFFFFFF) {
 		panic('ExecutionContext.create: value tail overflows u32')
 	}
-	mut values := []Value{len: int(total), cap: context_value_capacity(int(total))}
+	// A recycled buffer is reused in place.
+	mut values := unsafe { recycled }
+	if recycled.data == unsafe { nil } {
+		values = []Value{len: int(total), cap: context_value_capacity(int(total))}
+	}
 	// NB: Enter initializes the remaining registers and locals; the reserved
 	//     registers start out as the special empty value.
 	reserved := if registers_and_locals_count < reserved_register_count {
@@ -152,15 +190,13 @@ pub fn ExecutionContext.create(registers_and_locals_count u32, constants []Value
 	for index, constant in constants {
 		values[int(registers_and_locals_count) + index] = constant
 	}
-	return &ExecutionContext{
-		values:         values
-		argument_count: arguments_count
-		held:           HeldConstants{
-			constants: constants.data
-			start:     registers_and_locals_count
-			count:     u32(constants.len)
-			storage:   values.data
-		}
+	context.values = values
+	context.argument_count = arguments_count
+	context.held = HeldConstants{
+		constants: constants.data
+		start:     registers_and_locals_count
+		count:     u32(constants.len)
+		storage:   values.data
 	}
 }
 
@@ -288,17 +324,10 @@ pub fn (context &ExecutionContext) visit_roots(mut roots HeapRoots) {
 			roots.add_value(context.argument(index))
 		}
 	}
-	match context.script_or_module.kind {
-		.script {
-			if script := context.script_or_module.script {
-				roots.add(voidptr(script))
-			}
-		}
-		.module {
-			if module_record := context.script_or_module.module_record {
-				roots.add(module_identity(module_record))
-			}
-		}
-		.empty {}
+	if script := context.script_or_module.script() {
+		roots.add(voidptr(script))
+	}
+	if module_record := context.script_or_module.module_record() {
+		roots.add(module_identity(module_record))
 	}
 }

@@ -5,7 +5,7 @@ module libjs
 // Translated from declarations.rs.
 
 fn expression_into_identifier(expression Expression) &Identifier {
-	if id := expression.kind.identifier {
+	if id := expression.kind.identifier() {
 		return id
 	}
 	panic('expected Identifier expression')
@@ -16,14 +16,14 @@ fn get_declaration_export_names(stmt &Statement) []Utf16String {
 	match stmt.kind.tag {
 		.variable_declaration {
 			mut names := []Utf16String{}
-			for declaration in stmt.kind.declarations {
+			for declaration in stmt.kind.declarations() {
 				collect_declarator_names(declaration.target, mut names)
 			}
 			return names
 		}
 		.using_declaration {
 			mut names := []Utf16String{}
-			for declaration in stmt.kind.declarations {
+			for declaration in stmt.kind.declarations() {
 				match declaration.target {
 					IdentifierVarTarget {
 						names << declaration.target.identifier.name.clone()
@@ -34,13 +34,13 @@ fn get_declaration_export_names(stmt &Statement) []Utf16String {
 			return names
 		}
 		.function_declaration {
-			if name := stmt.kind.func_name {
+			if name := stmt.kind.func_name() {
 				return [name.name.clone()]
 			}
 			return []Utf16String{}
 		}
 		.class_declaration {
-			if cd := stmt.kind.class_data {
+			if cd := stmt.kind.class_data() {
 				if name := cd.name {
 					return [name.name.clone()]
 				}
@@ -150,7 +150,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 
 	p.consume()
 
-	mut declarators := []VariableDeclarator{}
+	mark := p.declarator_scratch.len
 	mut any_init := false
 
 	for {
@@ -159,12 +159,12 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 		target := if p.match_identifier() {
 			token := p.consume()
 			name := p.names.intern(p.token_value(token))
-			value := name.text.data
+			value := name.text.as_slice()
 			p.check_identifier_name_for_assignment_validity(value, false)
 			if kind != .var_kind && utf16_equals_ascii(value, 'let') {
 				p.syntax_error("Lexical binding may not be called 'let'")
 			}
-			id := p.make_identifier(declaration_start, name.text)
+			id := p.make_interned_identifier(declaration_start, name)
 
 			if kind == .var_kind {
 				p.scope_collector.add_var_declaration(name, id, declaration_line, declaration_column)
@@ -182,8 +182,8 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			p.pattern_bound_names = []BoundName{}
 
 			for bn in bound_names {
-				p.check_identifier_name_for_assignment_validity(bn.name.data, false)
-				if kind != .var_kind && utf16_equals_ascii(bn.name.data, 'let') {
+				p.check_identifier_name_for_assignment_validity(bn.name.as_slice(), false)
+				if kind != .var_kind && utf16_equals_ascii(bn.name.as_slice(), 'let') {
 					p.syntax_error("Lexical binding may not be called 'let'")
 				}
 			}
@@ -202,20 +202,20 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			// Register bound names with scope collector.
 			if kind == .var_kind {
 				for bn in bound_names {
-					name := p.names.intern(bn.name.data)
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_var_declaration(name, bn.identifier, declaration_line,
 						declaration_column)
 				}
 			} else {
 				for bn in bound_names {
-					name := p.names.intern(bn.name.data)
+					name := p.names.intern(bn.name.as_slice())
 					p.scope_collector.add_lexical_declaration(name, declaration_line, declaration_column)
 					p.scope_collector.register_identifier_key(bn.identifier, name.key, int(kind))
 				}
 			}
 
 			VariableDeclaratorTarget(BindingPatternVarTarget{
-				pattern: pat
+				pattern: &pat
 			})
 		} else {
 			p.expected('identifier or a binding pattern')
@@ -226,7 +226,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			})
 		}
 
-		mut init := ?Expression(none)
+		mut init := ?&Expression(none)
 		if p.match_token(.equals) {
 			p.consume()
 			any_init = true
@@ -235,10 +235,11 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 			} else {
 				ForbiddenTokens{}
 			}
-			init = p.parse_expression(precedence_assignment, .right, forbidden)
+			mut expression := p.parse_expression(precedence_assignment, .right, forbidden)
+			init = &expression
 		}
 
-		declarators << VariableDeclarator{
+		p.declarator_scratch << VariableDeclarator{
 			range:  p.range_from(start)
 			target: target
 			init:   init
@@ -254,6 +255,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 		p.consume_or_insert_semicolon()
 	}
 
+	declarators := take_scratch_list(mut p.declarator_scratch, mark)
 	if is_for_loop {
 		p.for_loop_declaration_count = declarators.len
 		p.for_loop_declaration_has_init = any_init
@@ -263,7 +265,7 @@ fn (mut p Parser) parse_variable_declaration(is_for_loop bool) Statement {
 	return p.statement(start, StatementKind{
 		tag:          .variable_declaration
 		decl_kind:    kind
-		declarations: declarators
+		declarations_payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -274,7 +276,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 	declaration_column := p.current_token.line_column
 	p.consume() // consume 'using'
 
-	mut declarators := []VariableDeclarator{}
+	mark := p.declarator_scratch.len
 
 	for {
 		declaration_start := p.position()
@@ -285,31 +287,33 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 		}
 		token := p.consume()
 		binding_name := p.names.intern(p.token_value(token))
-		name := binding_name.text.data
+		name := binding_name.text.as_slice()
 
 		p.check_identifier_name_for_assignment_validity(name, false)
 		if utf16_equals_ascii(name, 'let') {
 			p.syntax_error("Lexical binding may not be called 'let'")
 		}
 
-		id := p.make_identifier(declaration_start, binding_name.text)
+	id := p.make_interned_identifier(declaration_start, binding_name)
 
 		p.scope_collector.add_lexical_declaration(binding_name, declaration_line, declaration_column)
 		p.scope_collector.register_identifier_key(id, binding_name.key, none)
 
-		mut init := ?Expression(none)
+		mut init := ?&Expression(none)
 		if p.match_token(.equals) {
 			p.consume()
 			if is_for_loop {
-				init = p.parse_expression(precedence_assignment, .right, forbidden_in)
+				mut expression := p.parse_expression(precedence_assignment, .right, forbidden_in)
+				init = &expression
 			} else {
-				init = p.parse_assignment_expression()
+				mut expression := p.parse_assignment_expression()
+				init = &expression
 			}
 		} else if !is_for_loop {
 			p.consume_token(.equals)
 		}
 
-		declarators << VariableDeclarator{
+		p.declarator_scratch << VariableDeclarator{
 			range:  p.range_from(start)
 			target: IdentifierVarTarget{
 				identifier: id
@@ -328,6 +332,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 		p.consume_or_insert_semicolon()
 	}
 
+	declarators := take_scratch_list(mut p.declarator_scratch, mark)
 	if is_for_loop {
 		any_init := declarators.any(it.init != none)
 		p.for_loop_declaration_count = declarators.len
@@ -336,7 +341,7 @@ fn (mut p Parser) parse_using_declaration(is_for_loop bool) Statement {
 
 	return p.statement(start, StatementKind{
 		tag:          .using_declaration
-		declarations: declarators
+		declarations_payload: &StatementDeclarations{values: declarators}
 	})
 }
 
@@ -377,7 +382,7 @@ fn (mut p Parser) parse_function_declaration() Statement {
 	p.scope_collector.add_function_declaration(fn_name, name, kind, p.flags.strict_mode,
 		declaration_line, declaration_column)
 
-	fn_name_for_scope := if fn_name.data.len > 0 {
+	fn_name_for_scope := if fn_name.len() > 0 {
 		?Utf16String(fn_name)
 	} else {
 		?Utf16String(none)
@@ -393,7 +398,7 @@ fn (mut p Parser) parse_function_declaration() Statement {
 	return p.statement(start, StatementKind{
 		tag:         .function_declaration
 		function_id: function_id
-		func_name:   decl_name
+		function_name_payload: decl_name or { unsafe { nil } }
 		func_kind:   decl_kind
 		is_hoisted:  false
 	})
@@ -424,16 +429,16 @@ fn (mut p Parser) parse_function_expression() Expression {
 	}
 
 	// Register the function expression name in the outer scope.
-	if kind == .generator && utf16_equals_ascii(fn_name_value.data, 'yield') {
+	if kind == .generator && utf16_equals_ascii(fn_name_value.as_slice(), 'yield') {
 		p.syntax_error("'yield' is not allowed as a generator function expression name")
 	}
 
 	if n := name {
-		p.scope_collector.register_identifier(n, fn_name_value.data, none)
+		p.scope_collector.register_identifier(n, fn_name_value.as_slice(), none)
 	}
 
 	// Open function scope.
-	fn_name_for_scope := if fn_name_value.data.len > 0 {
+	fn_name_for_scope := if fn_name_value.len() > 0 {
 		?Utf16String(fn_name_value)
 	} else {
 		?Utf16String(none)
@@ -453,13 +458,13 @@ fn (mut p Parser) parse_function_expression() Expression {
 fn (mut p Parser) parse_function_common(name ?&Identifier, fn_name Utf16String, kind FunctionKind, is_async bool, is_generator bool, start Position, saved_might_need_arguments bool) JsFunctionData {
 	// Validate name against async generator and class static init restrictions.
 	if name != none {
-		if kind == .async_generator && (utf16_equals_ascii(fn_name.data, 'await')
-			|| utf16_equals_ascii(fn_name.data, 'yield')) {
-			name_str := string_from_utf16_lossy(fn_name.data)
+		if kind == .async_generator && (utf16_equals_ascii(fn_name.as_slice(), 'await')
+			|| utf16_equals_ascii(fn_name.as_slice(), 'yield')) {
+			name_str := string_from_utf16_lossy(fn_name.as_slice())
 			p.syntax_error("async generator function is not allowed to be called '${name_str}'")
 		}
 		if p.flags.in_class_static_init_block && is_async
-			&& utf16_equals_ascii(fn_name.data, 'await') {
+			&& utf16_equals_ascii(fn_name.as_slice(), 'await') {
 			p.syntax_error("'await' is a reserved word")
 		}
 	}
@@ -497,7 +502,7 @@ fn (mut p Parser) parse_function_common(name ?&Identifier, fn_name Utf16String, 
 	p.pattern_bound_names = saved_pattern_bound_names
 
 	if name != none {
-		p.check_identifier_name_for_assignment_validity(fn_name.data, has_use_strict)
+		p.check_identifier_name_for_assignment_validity(fn_name.as_slice(), has_use_strict)
 	}
 	parameters_are_strict := p.flags.strict_mode || has_use_strict
 	if parameters_are_strict || kind != .normal {
@@ -554,7 +559,7 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 
 	saved_class_name := p.last_class_name.clone()
 
-	class_name_for_scope := if name_value.data.len > 0 {
+	class_name_for_scope := if name_value.len() > 0 {
 		?Utf16String(name_value)
 	} else {
 		?Utf16String(none)
@@ -562,8 +567,8 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 	p.scope_collector.open_class_declaration_scope(class_name_for_scope)
 
 	if name_id != none {
-		p.check_identifier_name_for_assignment_validity(name_value.data, true)
-		if p.flags.in_class_static_init_block && utf16_equals_ascii(name_value.data, 'await') {
+		p.check_identifier_name_for_assignment_validity(name_value.as_slice(), true)
+		if p.flags.in_class_static_init_block && utf16_equals_ascii(name_value.as_slice(), 'await') {
 			p.syntax_error("Identifier must not be a reserved word in modules ('await')")
 		}
 	}
@@ -640,15 +645,13 @@ fn (mut p Parser) parse_class_expression(expect_name bool) Expression {
 
 	return p.expression(start, ExpressionKind{
 		tag:        .class_expr
-		lists: &ExpressionLists{
-			class_data: &ClassData{
-				name:              name_id
-				source_text_start: start.offset
-				source_text_end:   p.source_text_end_offset()
-				constructor:       constructor
-				super_class:       super_class
-				elements:          elements
-			}
+		class_payload: &ClassData{
+			name:              name_id
+			source_text_start: start.offset
+			source_text_end:   p.source_text_end_offset()
+			constructor:       constructor
+			super_class:       super_class
+			elements:          elements
 		}
 	})
 }
@@ -660,13 +663,13 @@ fn (mut p Parser) parse_class_declaration() Statement {
 	if class_expression.kind.tag == .class_expr {
 		if cd := class_expression.kind.class_data() {
 			if name_ident := cd.name {
-				name := p.names.intern(name_ident.name.data)
+				name := p.names.intern(name_ident.name.as_slice())
 				p.scope_collector.add_lexical_declaration(name, start.line, start.column)
 				p.scope_collector.register_identifier_key(name_ident, name.key, none)
 			}
 			return p.statement(start, StatementKind{
 				tag:        .class_declaration
-				class_data: cd
+				class_payload: cd
 			})
 		}
 	}
@@ -675,7 +678,7 @@ fn (mut p Parser) parse_class_declaration() Statement {
 
 fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf16String, has_super bool) Expression {
 	mut ctor_name := ?&Identifier(none)
-	if class_name.data.len > 0 {
+	if class_name.len() > 0 {
 		ctor_name = p.make_identifier(start, class_name)
 	}
 
@@ -687,25 +690,23 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 
 		super_call := p.expression(start, ExpressionKind{
 			tag:             .super_call
-			lists: &ExpressionLists{
-				super_call_data: &SuperCallData{
-					arguments:    [
-						CallArgument{
-							value:     arguments_expression
-							is_spread: true
-						},
-					]
-					is_synthetic: true
-				}
+			super_call_payload: &SuperCallData{
+				arguments:    [
+					CallArgument{
+						value:     arguments_expression
+						is_spread: true
+					},
+				]
+				is_synthetic: true
 			}
 		})
 		mut return_stmt := p.statement(start, StatementKind{
 			tag:        .return_stmt
-			return_arg: &super_call
+			expression_: &super_call
 		})
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			scope: ScopeData.shared_with_children([return_stmt])
+			scope_payload: ScopeData.shared_with_children([return_stmt])
 		})
 
 		arguments_binding := Identifier.new(p.range_from(start), arguments_name)
@@ -740,7 +741,7 @@ fn (mut p Parser) synthesize_default_constructor(start Position, class_name Utf1
 	} else {
 		body := p.statement(start, StatementKind{
 			tag:   .block
-			scope: ScopeData.shared_with_children([]Statement{})
+			scope_payload: ScopeData.shared_with_children([]Statement{})
 		})
 
 		function_id := p.function_table.insert(JsFunctionData{
@@ -805,9 +806,10 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 			p.scope_collector.close_scope()
 			body := p.statement(class_start, StatementKind{
 				tag:            .function_body
-				scope:          scope
+				scope_payload:          scope
 				in_strict_mode: p.flags.strict_mode
 			})
+			p.function_table.class_element_bodies[body.range.start.offset] = body
 			return ClassElementNode{
 				range: p.range_from(static_start)
 				kind:  ClassElementStaticInit{
@@ -873,7 +875,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 		}
 		key_expression := p.expression(class_start, ExpressionKind{
 			tag:          .string_literal
-			string_value: ast_text(Utf16String.from_slice(modifier_name))
+			string_payload: ast_text(Utf16String.from_slice(modifier_name))
 		})
 		key = PropertyKey{
 			expression:    key_expression
@@ -889,14 +891,14 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 	// Static prototype check.
 	if is_static {
 		if kn := key.name {
-			if utf16_equals_ascii(kn.data, 'prototype') {
+			if utf16_equals_ascii(kn.as_slice(), 'prototype') {
 				p.syntax_error("Classes may not have a static property named 'prototype'")
 			}
 		}
 	}
 
 	// Private name duplicate check.
-	is_private := if kn := key.name { kn.data.len > 0 && kn.data[0] == ch(`#`) } else { false }
+	is_private := if kn := key.name { kn.len() > 0 && kn.as_slice()[0] == ch(`#`) } else { false }
 	if is_private {
 		name_key := if kn := key.name { kn.str() } else { '' }
 		mut current_kind := ?ClassMethodKind(none)
@@ -943,7 +945,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 	if p.match_token(.paren_open) {
 		ctor_name := utf16('constructor')
 		is_constructor := !is_static && !is_getter && !is_setter
-			&& if kn := key.name { utf16_equals(kn.data, ctor_name) } else { false }
+			&& if kn := key.name { utf16_equals(kn.as_slice(), ctor_name) } else { false }
 
 		if is_constructor {
 			if is_getter || is_setter {
@@ -992,7 +994,7 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 
 	// Field definition: constructor name check.
 	if kn := key.name {
-		if utf16_equals_ascii(kn.data, 'constructor') {
+		if utf16_equals_ascii(kn.as_slice(), 'constructor') {
 			p.syntax_error("Class cannot have field named 'constructor'")
 		}
 	}
@@ -1012,6 +1014,9 @@ fn (mut p Parser) parse_class_element(class_start Position, mut found_private_na
 		p.flags.await_expression_is_valid = saved_await
 		p.flags.in_class_field_initializer = saved_field_init
 		p.flags.allow_super_property_lookup = saved_super_lookup
+		if expression := init {
+			p.function_table.class_element_bodies[expression.range.start.offset] = class_field_initializer_body(expression)
+		}
 	}
 
 	p.consume_or_insert_semicolon()
@@ -1034,8 +1039,8 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 	in_generator_before := p.flags.in_generator_function_context
 	await_before := p.flags.await_expression_is_valid
 	formal_parameter_before := p.flags.in_formal_parameter_context
-	mut old_labels := p.labels_in_scope.move()
-	p.labels_in_scope = map[string]LabelValue{}
+	old_labels := p.labels_in_scope
+	p.labels_in_scope = unsafe { nil }
 	p.flags.in_function_context = true
 	p.flags.in_generator_function_context = is_generator
 	p.flags.await_expression_is_valid = is_async
@@ -1059,7 +1064,7 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 	p.flags.in_generator_function_context = in_generator_before
 	p.flags.await_expression_is_valid = await_before
 	p.flags.in_formal_parameter_context = formal_parameter_before
-	p.labels_in_scope = old_labels.move()
+	p.labels_in_scope = old_labels
 
 	// Read scope analysis flags before the function scope is closed.
 	insights := FunctionParsingInsights{
@@ -1075,7 +1080,7 @@ fn (mut p Parser) parse_function_body(is_async bool, is_generator bool, is_simpl
 
 	body := p.statement(start, StatementKind{
 		tag:            .function_body
-		scope:          scope
+		scope_payload:          scope
 		in_strict_mode: body_is_strict
 	})
 
@@ -1108,7 +1113,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 		}
 	}
 
-	mut parameters := []FunctionParameter{}
+	mark := p.parameter_scratch.len
 	mut function_length := 0
 	mut has_seen_default := false
 	mut has_seen_rest := false
@@ -1135,9 +1140,9 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 			token := p.consume()
 			name := p.names.intern(p.token_value(token))
-			p.check_identifier_name_for_assignment_validity(name.text.data, false)
+			p.check_identifier_name_for_assignment_validity(name.text.as_slice(), false)
 
-			id := Identifier.new(p.range_from(formal_parameters_start), name.text)
+			id := p.make_interned_identifier(formal_parameters_start, name)
 			parameter_info << ParamInfo{
 				name:            name
 				is_rest:         rest
@@ -1151,7 +1156,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			pat := p.parse_binding_pattern()
 			for bn in p.pattern_bound_names {
 				parameter_info << ParamInfo{
-					name:            p.names.intern(bn.name.data)
+					name:            p.names.intern(bn.name.as_slice())
 					is_rest:         rest
 					is_from_pattern: true
 					identifier:      bn.identifier
@@ -1159,7 +1164,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 			p.pattern_bound_names = []BoundName{}
 			binding = BindingPatternBinding{
-				pattern: pat
+				pattern: &pat
 			}
 		} else {
 			p.expected('parameter name')
@@ -1170,7 +1175,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			}
 		}
 
-		mut default_value := ?Expression(none)
+		mut default_value := ?&Expression(none)
 		if !rest && p.match_token(.equals) {
 			p.consume()
 			has_seen_default = true
@@ -1178,7 +1183,8 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			p.flags.in_function_context = true
 			// Parameter initializers always use the +In grammar, including when
 			// the function itself occurs in a for-loop initializer.
-			default_value = p.parse_assignment_expression()
+			mut expression := p.parse_assignment_expression()
+			default_value = &expression
 			p.flags.in_function_context = saved_in_function
 		}
 
@@ -1186,7 +1192,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 			function_length += 1
 		}
 
-		parameters << FunctionParameter{
+		p.parameter_scratch << FunctionParameter{
 			binding:       binding
 			default_value: default_value
 			is_rest:       rest
@@ -1205,6 +1211,7 @@ fn (mut p Parser) parse_formal_parameters_impl(is_arrow bool) ParsedParameters {
 	p.flags.in_formal_parameter_context = saved_formal_parameter_ctx
 	p.pattern_bound_names = saved_pattern_bound_names
 
+	parameters := take_scratch_list(mut p.parameter_scratch, mark)
 	has_binding_pattern := parameters.any(fn (fp FunctionParameter) bool {
 		return fp.binding is BindingPatternBinding
 	})
@@ -1262,11 +1269,11 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 
 		if is_object {
 			if p.allow_member_expressions && is_rest {
-				expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+				mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 				if is_member_expression(expression) {
 					entry_alias = BindingEntryAlias{
 						kind:       .member_expression_kind
-						expression: expression
+						expression: &expression
 					}
 				} else if is_identifier_expression(expression) {
 					mut id := expression_into_identifier(expression)
@@ -1314,7 +1321,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 							else { panic('Expected a literal property key') }
 						}
 						mut id := p.make_identifier(entry_start, name_value)
-						p.scope_collector.register_identifier(id, id.name.data, none)
+						p.scope_collector.register_identifier(id, id.name.as_slice(), none)
 						entry_name = BindingEntryName{
 							kind:       .identifier_kind
 							identifier: id
@@ -1332,10 +1339,10 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 					}
 				} else if p.match_token(.bracket_open) {
 					p.consume()
-					expression := p.parse_expression_any()
+					mut expression := p.parse_expression_any()
 					entry_name = BindingEntryName{
 						kind:       .expression_kind
-						expression: expression
+						expression: &expression
 					}
 					p.consume_token(.bracket_close)
 				} else {
@@ -1347,7 +1354,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 					p.consume()
 					if p.allow_member_expressions {
 						expression_start := p.position()
-						expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+						mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 						if is_parenthesized_object_or_array_expression(expression, expression_start) {
 							p.syntax_error('Invalid destructuring assignment target')
 							break
@@ -1362,7 +1369,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 						} else if is_member_expression(expression) {
 							entry_alias = BindingEntryAlias{
 								kind:       .member_expression_kind
-								expression: expression
+								expression: &expression
 							}
 						} else if is_identifier_expression(expression) {
 							entry_alias = BindingEntryAlias{
@@ -1399,7 +1406,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 				} else if needs_alias {
 					p.expected('alias for string or numeric literal name')
 					break
-				} else if entry_name_value.data.len > 0 {
+				} else if entry_name_value.len() > 0 {
 					// Shorthand: name is the bound identifier.
 					if entry_is_keyword {
 						p.syntax_error('Binding pattern target may not be a reserved word')
@@ -1416,7 +1423,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			}
 		} else if p.allow_member_expressions {
 			expression_start := p.position()
-			expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
+			mut expression := p.parse_expression(precedence_assignment, .right, forbidden_equals)
 			if is_parenthesized_object_or_array_expression(expression, expression_start) {
 				p.syntax_error('Invalid destructuring assignment target')
 				break
@@ -1430,7 +1437,7 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			} else if is_member_expression(expression) {
 				entry_alias = BindingEntryAlias{
 					kind:       .member_expression_kind
-					expression: expression
+					expression: &expression
 				}
 			} else if is_identifier_expression(expression) {
 				mut id := expression_into_identifier(expression)
@@ -1470,14 +1477,15 @@ fn (mut p Parser) parse_binding_pattern() BindingPattern {
 			break
 		}
 
-		mut initializer := ?Expression(none)
+		mut initializer := ?&Expression(none)
 		mut has_initializer := false
 		if p.match_token(.equals) {
 			if is_rest {
 				p.syntax_error('Unexpected initializer after rest element')
 			}
 			p.consume()
-			initializer = p.parse_assignment_expression()
+			mut default_expression := p.parse_assignment_expression()
+			initializer = &default_expression
 			has_initializer = true
 		}
 
@@ -1535,7 +1543,7 @@ fn (mut p Parser) parse_import_statement() Statement {
 		p.consume_or_insert_semicolon()
 		return p.statement(start, StatementKind{
 			tag:         .import_stmt
-			import_data: &ImportStatementData{
+			import_payload: &ImportStatementData{
 				module_request: ModuleRequest{
 					module_specifier: module_specifier
 					attributes:       attributes
@@ -1613,8 +1621,8 @@ fn (mut p Parser) parse_import_statement() Statement {
 				} else if p.match_token(.string_literal) {
 					token := p.consume()
 					name, _ := p.parse_string_value(token)
-					if name.data.len > 0 {
-						last := name.data[name.data.len - 1]
+					if name.len() > 0 {
+						last := name.as_slice()[name.len() - 1]
 						if last >= 0xD800 && last <= 0xDBFF {
 							p.syntax_error('StringValue ending with unpaired high surrogate')
 						}
@@ -1657,12 +1665,12 @@ fn (mut p Parser) parse_import_statement() Statement {
 	attributes := p.parse_with_clause()
 	p.consume_or_insert_semicolon()
 	for entry in entries {
-		p.scope_collector.add_import_binding(entry.local_name.data, start.line, start.column)
+		p.scope_collector.add_import_binding(entry.local_name.as_slice(), start.line, start.column)
 	}
 
 	return p.statement(start, StatementKind{
 		tag:         .import_stmt
-		import_data: &ImportStatementData{
+		import_payload: &ImportStatementData{
 			module_request: ModuleRequest{
 				module_specifier: module_specifier
 				attributes:       attributes
@@ -1699,7 +1707,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			mut declaration := p.parse_function_declaration_for_export(has_default_name)
 			if !has_default_name {
 				if declaration.kind.tag == .function_declaration {
-					if fn_name := declaration.kind.func_name {
+					if fn_name := declaration.kind.func_name() {
 						local_name = fn_name.name.clone()
 					}
 				}
@@ -1710,7 +1718,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			if next.token_type != .curly_open && next.token_type != .extends_kw {
 				mut declaration := p.parse_class_declaration()
 				if declaration.kind.tag == .class_declaration {
-					if cd := declaration.kind.class_data {
+					if cd := declaration.kind.class_data() {
 						if name_id := cd.name {
 							local_name = name_id.name.clone()
 						}
@@ -1722,7 +1730,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 				expression_range := expression.range
 				mut expr_stmt := Statement.new(expression_range, StatementKind{
 					tag:        .expression_stmt
-					expression: &expression
+					expression_: &expression
 				})
 				export_statement = &expr_stmt
 			}
@@ -1741,7 +1749,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 			expression_range := expression.range
 			mut expr_stmt := Statement.new(expression_range, StatementKind{
 				tag:        .expression_stmt
-				expression: &expression
+				expression_: &expression
 			})
 			export_statement = &expr_stmt
 		} else {
@@ -1868,7 +1876,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 		if en := entry.export_name {
 			en_key := en.str()
 			if en_key in p.exported_names {
-				name_str := string_from_utf16_lossy(en.data)
+				name_str := string_from_utf16_lossy(en.as_slice())
 				p.syntax_error_at_position("Duplicate export with name: '${name_str}'", start)
 			}
 			p.exported_names[en_key] = true
@@ -1877,7 +1885,7 @@ fn (mut p Parser) parse_export_statement() Statement {
 
 	return p.statement(start, StatementKind{
 		tag:         .export_stmt
-		export_data: &ExportStatementData{
+		export_payload: &ExportStatementData{
 			statement:         export_statement
 			entries:           entries
 			is_default_export: is_default
@@ -1917,8 +1925,8 @@ fn (mut p Parser) parse_module_export_name() (Utf16String, bool) {
 	} else if p.match_token(.string_literal) {
 		token := p.consume()
 		value, _ := p.parse_string_value(token)
-		if value.data.len > 0 {
-			last := value.data[value.data.len - 1]
+		if value.len() > 0 {
+			last := value.as_slice()[value.len() - 1]
 			if last >= 0xD800 && last <= 0xDBFF {
 				p.syntax_error('StringValue ending with unpaired high surrogate')
 			}

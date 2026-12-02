@@ -3,6 +3,7 @@ module fetch
 import adblock
 import dom
 import http
+import platform
 
 // Filtering uses the owning document, not the Referer header, which may have
 // been reduced or removed by referrer policy before a redirect is followed.
@@ -78,7 +79,7 @@ pub fn (request &Request) adblock_context() adblock.Request {
 pub fn (mut request Request) apply_adblock() ?&Response {
 	if request.current_url().scheme() !in ['http', 'https', 'ws', 'wss'] { return none }
 	for _ in 0 .. 8 {
-		decision := adblock.check(request.adblock_context())
+		decision := request.check_adblock_request()
 		if decision.error != '' {
 			return Response.network_error('Adblock unavailable: ${decision.error}')
 		}
@@ -112,17 +113,37 @@ pub fn (mut request Request) apply_adblock() ?&Response {
 	return Response.network_error('Adblock request rewrite limit exceeded')
 }
 
+fn (request &Request) check_adblock_request() adblock.Decision {
+	work := platform.begin_thread_scratch('adblock request check')
+	defer { work.finish() }
+	decision := adblock.check(request.adblock_context())
+	// The request may retain a rewritten URL or publish an error response.
+	// The check's context and transport encoding can retire immediately.
+	work.leave()
+	return adblock.Decision{
+		blocked: decision.blocked
+		exception: decision.exception
+		rule: decision.rule.clone()
+		redirect_url: decision.redirect_url.clone()
+		error: decision.error.clone()
+	}
+}
+
 // Use raw internal headers, including repeated fields, before filtering the
 // response for CORS/opaque exposure or inserting its bytes into a cache.
 pub fn (request &Request) apply_adblock_response(response &Response) &Response {
 	if response.is_network_error() { return response }
 	internal := response.unsafe_response()
+	work := platform.begin_thread_scratch('adblock response check')
+	defer { work.finish() }
 	mut headers := []adblock.ResponseHeader{}
 	for header in internal.header_list.headers() {
 		headers << adblock.ResponseHeader{name: header.name, value: header.value}
 	}
 	decision := adblock.check_response(request.adblock_context(), headers)
 	if decision.error == '' && !decision.blocked { return response }
+	// Stop/error callbacks and the returned response belong to the caller.
+	work.leave()
 	if handle := internal.request_server_request() {
 		if stop := handle.stop { stop() }
 	}

@@ -19,8 +19,8 @@ struct TrustedTypesPolicyBinding {
 	runtime &Runtime
 	document &dom.Document
 	convert voidptr
-	replay TrustedTypesReplay
-	set_attribute TrustedTypesAttributeSetter
+	replay TrustedTypesReplay @[required]
+	set_attribute TrustedTypesAttributeSetter @[required]
 mut:
 	closed bool
 	factory voidptr
@@ -91,7 +91,7 @@ pub fn (mut runtime Runtime) install_trusted_types_policy_binding(document &dom.
 }
 
 fn (mut runtime Runtime) trusted_types_factory_for_receiver(receiver voidptr) !voidptr {
-	mut actual := receiver
+	mut actual := unsafe { receiver }
 	// A Window global attribute converts a null or undefined receiver to its
 	// own global. Same-agent iframe globals are actual JSC objects, not JSON.
 	if C.JSValueIsNull(runtime.context, actual) || C.JSValueIsUndefined(runtime.context, actual) {

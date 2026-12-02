@@ -615,7 +615,6 @@ mut:
 	paint_order         []PaintOrderEntry
 	paint_steps         []CompatibilityPaintStep
 	hit_test_steps      []CompatibilityPaintStep
-	hit_test_order      []&BlockBox
 	// Conservative per-step and per-block bounds for exact hit queries.
 	hit_test_culling HitTestCullingCache
 	// Rare boxes that per-frame passes act on (viewport_entry_candidates.v).
@@ -720,6 +719,7 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 		equal_text_cache: if build_paint_tree { take_document_equal_text_cache(document) } else { unsafe { nil } }
 		resize_handle_states: resize_handle_states
 		record_scratch: take_document_recording_scratch(document)
+		hit_test_steps: take_document_hit_test_plan_storage(document)
 		paint_phase_commands: take_document_phase_command_storage(document)
 		paintable_bindings: take_document_paintable_bindings(document)
 		scene_pool: if previous_result != unsafe { nil } { previous_result.scene_pool } else { unsafe { &DisplayListScenePool(nil) } }
@@ -728,6 +728,9 @@ fn document_layout_update_callback_with_paint_tree(document &dom.Document, viewp
 	// scene it adopted until it adopts the next one.
 	if previous_result != unsafe { nil } {
 		previous_result.retire_display_list_scene()
+		order, steps := previous_result.take_stacking_plan_storage()
+		result_ptr.paint_order = order
+		result_ptr.paint_steps = steps
 		result_ptr.box_index_arena = previous_result.take_box_index_arena()
 		if result_ptr.box_index_arena != unsafe { nil } { result_ptr.box_index_arena.reset() }
 		previous_result.retire_paint_tree_storage()
@@ -1171,6 +1174,7 @@ fn finish_document_layout_with_reuse(document &dom.Document, root &Node, viewpor
 	report_clean_subtree_reuse()
 	state.committed_pass_ = pass
 	state.replaced_sizes_ = replaced_sizes
+	state.retain_reused_block_snapshot_storage()
 	root_placeholder := commit_dom_layout_attachment(root, state, prepared_attachment)
 	mutable_document.set_layout_viewport(&dom.LayoutViewport{
 		root_node: root_placeholder
@@ -1650,7 +1654,7 @@ fn layout_tree_children_for_element(element &dom.Element) LayoutTreeChildSnapsho
 	return LayoutTreeChildSnapshot{storage:storage}
 }
 
-fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
+fn build_details_internal_layout_children(document &dom.Document, element &dom.Element, _host_computed &css.ComputedProperties, style_computer &css.StyleComputer, mut builder_state TreeBuilderState) []&Node {
 	light_children := element.as_node().children_as_vector()
 	mut summary_node := ?&dom.Node(none)
 	for child in light_children {
@@ -2478,7 +2482,7 @@ fn build_select_internal_layout_children(document &dom.Document, element &dom.El
 	mut selected_text := ''
 	for option in options {
 		if html.html_option_element_selected(unsafe { &dom.HTMLOptionElement(option) }) {
-			selected_text = html.html_option_element_label(unsafe {
+			selected_text = html.html_option_element_display_label(unsafe {
 				&dom.HTMLOptionElement(option)
 			})
 			break

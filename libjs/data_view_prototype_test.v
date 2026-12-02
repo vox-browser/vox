@@ -28,7 +28,7 @@ fn test_data_view_prototype_installs_all_methods_getters_and_upstream_metadata()
 			assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 			function := descriptor.value?.as_object()
 			assert function.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-			assert function.get(mut vm, PropertyName.from_str('length'))!.number == if prefix == 'get' {
+			assert function.get(mut vm, PropertyName.from_str('length'))!.as_double() == if prefix == 'get' {
 				1
 			} else {
 				2
@@ -51,7 +51,7 @@ fn test_data_view_prototype_installs_all_methods_getters_and_upstream_metadata()
 			&& descriptor.setter?.is_undefined()
 		getter := descriptor.getter?.as_object()
 		assert getter.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'get ' + name
-		assert getter.get(mut vm, PropertyName.from_str('length'))!.number == 0
+		assert getter.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 		if _ := call(mut vm, Value.from_object(getter), js_null(), []Value{}) {
 			assert false
 		} else {
@@ -94,9 +94,9 @@ fn test_data_view_all_numeric_pairs_write_at_the_offset_and_handle_byte_order() 
 	assert view_method(mut vm, view, 'setUint16', [Value.from_i32(0),
 		Value.from_i32(0x1234)])!.is_undefined()
 	assert buffer.read_bytes(2, 2) == [u8(0x12), 0x34]
-	assert view_method(mut vm, view, 'getUint16', [Value.from_i32(0)])!.number == 0x1234
+	assert view_method(mut vm, view, 'getUint16', [Value.from_i32(0)])!.as_double() == 0x1234
 	assert view_method(mut vm, view, 'getUint16', [Value.from_i32(0),
-		Value.from_bool(true)])!.number == 0x3412
+		Value.from_bool(true)])!.as_double() == 0x3412
 	for signed in [false, true] {
 		name := if signed { 'BigInt64' } else { 'BigUint64' }
 		value := Value.from_bigint(string_to_bigint(utf16_string('-18446744073709551617')) or { panic('invalid BigInt literal') })
@@ -122,15 +122,15 @@ fn test_data_view_getters_and_numeric_methods_recompute_fixed_and_tracking_bound
 		realm.data_view_prototype_record())
 	for view in [fixed, tracking] {
 		assert voidptr(view.object.get(mut vm, PropertyName.from_str('buffer'))!.as_object()) == voidptr(buffer.object)
-		assert view.object.get(mut vm, PropertyName.from_str('byteOffset'))!.number == 2
+		assert view.object.get(mut vm, PropertyName.from_str('byteOffset'))!.as_double() == 2
 	}
 	assert buffer.try_resize(4, true)
-	assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 2
+	assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 2
 	assert view_method(mut vm, tracking, 'setUint8', [Value.from_i32(1),
 		Value.from_i32(42)])!.is_undefined()
-	assert view_method(mut vm, tracking, 'getUint8', [Value.from_i32(1)])!.number == 42
+	assert view_method(mut vm, tracking, 'getUint8', [Value.from_i32(1)])!.as_double() == 42
 	for name in ['byteOffset', 'byteLength'] {
-		assert fixed.object.get(mut vm, PropertyName.from_str(name))!.number == 0
+		assert fixed.object.get(mut vm, PropertyName.from_str(name))!.as_double() == 0
 	}
 	if _ := view_method(mut vm, tracking, 'getUint16', [Value.from_i32(1)]) {
 		assert false
@@ -143,16 +143,16 @@ fn test_data_view_getters_and_numeric_methods_recompute_fixed_and_tracking_bound
 		assert thrown_value(err).as_object().error_kind()? == .type_error
 	}
 	assert buffer.try_resize(8, true)
-	assert fixed.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 4
-	assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.number == 6
-	assert view_method(mut vm, fixed, 'getUint8', [Value.from_i32(2)])!.number == 0
+	assert fixed.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 4
+	assert tracking.object.get(mut vm, PropertyName.from_str('byteLength'))!.as_double() == 6
+	assert view_method(mut vm, fixed, 'getUint8', [Value.from_i32(2)])!.as_double() == 0
 	buffer.detach_buffer()
 	for view in [fixed, tracking] {
 		assert voidptr(view.object.get(mut vm, PropertyName.from_str('buffer'))!.as_object()) == voidptr(buffer.object)
 		for name in ['byteOffset', 'byteLength'] {
 			value := view.object.get(mut vm, PropertyName.from_str(name))!
-			assert value.is_number() && value.number == 0
-			assert 1.0 / value.number > 0 // Require positive zero.
+			assert value.is_number() && value.as_double() == 0
+			assert 1.0 / value.as_double() > 0 // Require positive zero.
 		}
 		if _ := view_method(mut vm, view, 'getUint8', []Value{}) {
 			assert false
@@ -196,7 +196,7 @@ fn test_data_view_setters_convert_index_and_value_before_bounds_and_never_coerce
 			assert mode == 'normal' && buffer.read_bytes(2, 2) == [u8(42), 0]
 		} else {
 			if mode in ['index throws', 'value throws'] {
-				assert thrown_value(err).number == 42
+				assert thrown_value(err).as_double() == 42
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == if mode == 'out of range' {
 					ErrorKind.range_error
@@ -259,5 +259,5 @@ fn test_data_view_float_special_values_bigint_type_errors_and_large_indices() {
 		realm.data_view_prototype_record())
 	assert view_method(mut vm, shared_view, 'setUint16', [Value.from_i32(0),
 		Value.from_i32(42)])!.is_undefined()
-	assert view_method(mut vm, shared_view, 'getUint16', [Value.from_i32(0)])!.number == 42
+	assert view_method(mut vm, shared_view, 'getUint16', [Value.from_i32(0)])!.as_double() == 42
 }

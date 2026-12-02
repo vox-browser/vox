@@ -31,5 +31,5 @@ fn test_source_random_native_entropy_constructor() {
 		value := rng.advance() & ((u64(1) << 53) - 1)
 		assert f64(value) * (1.0 / f64(u64(1) << 53)) < 1
 	}
-	assert math_random().number >= 0
+	assert math_random().as_double() >= 0
 }

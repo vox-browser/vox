@@ -14,7 +14,7 @@ pub fn create_throw_type_error_function(mut vm VM, realm &Realm, function_protot
 }
 
 pub fn (mut object Object) add_restricted_function_properties(thrower &Object) {
-	assert thrower.callable != none
+	assert thrower.callable() != none
 	for name in ['caller', 'arguments'] {
 		object.define_direct_accessor(PropertyName.from_str(name), thrower, thrower,
 			attribute_configurable)

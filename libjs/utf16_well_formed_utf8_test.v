@@ -1,7 +1,7 @@
 module libjs
 
 fn assert_direct_usv_matches_repair(units []u16) {
-	text := Utf16String{data: units}
+	text := Utf16String.from_units(units)
 	assert text.to_well_formed_utf8() == text.to_well_formed().str()
 }
 
@@ -45,19 +45,21 @@ fn test_direct_usv_encoding_retains_raw_ascii_contract_and_rejects_stale_bytes()
 	bytes := []u8{len: 256, init: u8(index)}
 	mut text := utf16_string_from_ascii_without_validation(bytes)
 	assert text.to_well_formed_utf8().bytes() == bytes
-	text.data[0] = 0xd800
+	mut units := text.as_slice()
+	units[0] = 0xd800
 	assert text.to_well_formed_utf8() == text.to_well_formed().str()
-	text.data = [u16(65)]
+	text = Utf16String{...Utf16String.from_units([u16(65)]), storage_: text.storage_}
 	assert text.to_well_formed_utf8() == 'A'
 	for ascii in [false, true] {
 		stored := utf16_string_from_code_units_with_storage([u16(65), 0], ascii)!
 		assert stored.to_well_formed_utf8() == 'A\x00'
 	}
-	mut owned := utf16_string_from_code_units([u16(65), 0xd800, 0, 0xd83d, 0xde00])
+	owned := utf16_string_from_code_units([u16(65), 0xd800, 0, 0xd83d, 0xde00])
 	before := owned.code_units()
 	result := owned.to_well_formed_utf8()
 	assert owned.code_units() == before
-	owned.data[0] = 66
+	mut owned_units := owned.as_slice()
+	owned_units[0] = 66
 	assert result == 'A\uFFFD\x00😀'
 	assert utf16_string_from_code_units([]).to_well_formed_utf8() == ''
 }

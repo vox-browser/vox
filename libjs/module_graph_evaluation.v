@@ -1,10 +1,76 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const keep_evaluated_module_pages = os.getenv('VOX_LIBJS_KEEP_EVALUATED_MODULE_PAGES') != ''
+
 struct ModuleEvaluationState {
 mut:
 	index int
 	stack []&SourceTextModule
+}
+
+fn (mut module_record SourceTextModule) release_evaluated_bytecode(vm &VM) {
+	mut body := module_record.module_executable or { return }
+	if mut tier := vm.native_tier {
+		// A manual native tier can compile observed bodies on demand.
+		mut cache := tier.persistent or { return }
+		if key := cache.keys[voidptr(body)] {
+			if key in cache.pending {
+				body.release_module_execution_tables()
+				mut completed := cache.completed_module_bodies[key] or { []&Executable{} }
+				completed << body
+				cache.completed_module_bodies[key] = completed
+				return
+			}
+		}
+	}
+	body.release_module_bytecode()
+}
+
+@[inline]
+fn discard_module_buffer_pages[T](buffer []T) {
+	$if prealloc {
+		if !keep_evaluated_module_pages {
+			unsafe { prealloc_discard_pages(buffer.data, uint(buffer.cap) * uint(sizeof(T))) }
+		}
+	}
+}
+
+// Neither cache key generation nor native compilation uses the interpreter's
+// operand slots or lookup hints. Retire them as soon as the last frame exits.
+fn (mut body Executable) release_module_execution_tables() {
+	discard_module_buffer_pages(body.operand_slots)
+	discard_module_buffer_pages(body.property_hints)
+	discard_module_buffer_pages(body.binding_hints)
+	body.operand_slots = []
+	body.operand_slot_instructions = unsafe { nil }
+	body.property_hints = []
+	body.binding_hints = []
+}
+
+fn (mut body Executable) release_module_bytecode() {
+	// Exported functions still use this record as their defining source.
+	// Later links use the declared bindings, and native template preparation
+	// still reads the field initializer syntax.
+	retained := Executable{
+		name: body.name
+		source_code: body.source_code
+		parsed_source: body.parsed_source
+		starting_line: body.starting_line
+		native_cache_scope: body.native_cache_scope
+		global_bindings: body.global_bindings
+		class_field_initializers: body.class_field_initializers
+	}
+	// The module's compiler owns these buffers. Exports retain the source
+	// record and their values, and a pending native batch keeps the buffers
+	// until it has finished compiling.
+	body.release_module_execution_tables()
+	discard_module_buffer_pages(body.instructions)
+	discard_module_buffer_pages(body.constants)
+	discard_module_buffer_pages(body.bytecode_source_positions)
+	unsafe { *body = retained }
 }
 
 // CyclicModule.cpp::InnerModuleEvaluation, synchronous graph path. TLA is
@@ -36,6 +102,7 @@ fn (mut module_record SourceTextModule) inner_module_evaluate(mut vm VM,mut stat
 	if module_record.module_dfs_ancestor==module_record.module_dfs_index {
 		for state.stack.len>0 {
 			mut target := state.stack.pop();target.module_status=.evaluated
+			target.release_evaluated_bytecode(vm)
 			capability := target.module_evaluation or { return error('Module has no evaluation promise') }
 			mut promise := capability.promise
 			promise.fulfill(js_undefined())
@@ -65,6 +132,7 @@ fn (mut module_record SourceTextModule) evaluate_module_graph(mut vm VM,limits E
 		}
 		for mut target in state.stack {
 			target.module_status=.evaluated
+			target.release_evaluated_bytecode(vm)
 			capability := target.module_evaluation or { continue }
 			mut promise := capability.promise
 			if promise.state==.pending { promise.reject(mut vm,reason) }

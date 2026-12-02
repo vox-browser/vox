@@ -180,3 +180,21 @@ fn test_transferring_both_ends_keeps_the_received_endpoints_entangled() {
 	drain_port_owner_loop(settings.responsible_event_loop())
 	assert recorder.values == ['before', 'after']
 }
+
+fn test_port_start_delivers_messages_buffered_before_its_peer_closed() {
+	settings := message_port_owner_fixture('closed-peer')
+	channel := MessageChannel.create_for_settings(settings)
+	mut sender := channel.port1()
+	mut target := channel.port2()
+	mut recorder := &PortOwnerRecorder{}
+	target.add_event_listener_without_options('message', dom.IDLEventListener.create(port_owner_callback(mut recorder)))
+	sender.post_message_without_transfer(dom.js_string('buffered'))!
+	sender.close()
+	assert !target.is_entangled()
+	assert target.pending_incoming_message_count() == 1
+	target.start()
+	target.start()
+	drain_port_owner_loop(settings.responsible_event_loop())
+	assert recorder.values == ['buffered']
+	assert target.pending_incoming_message_count() == 0
+}
