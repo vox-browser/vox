@@ -109,6 +109,51 @@ fn test_native_property_plan_rejects_argument_and_invalid_write_slots() {
 	}
 }
 
+fn test_bulk_property_plans_share_dispatch_and_keep_throw_and_budget_targets() {
+	set_native_indices_for_testing(false)
+	defer { set_native_indices_for_testing(true) }
+	directory := os.join_path(os.temp_dir(), 'vox-bulk-property-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('function readPair(left,right) { try {return left.x+right.y} catch(e) {return e} }
+		readPair({x:40},{y:2})===42 &&
+		readPair({x:40},{get y(){throw 7}})===7 &&
+		readPair({get x(){throw 9}},{y:2})===9', vm.realm(), 'bulk-property.js', unsafe { nil })!
+	assert vm.run(mut script)!.to_boolean()
+	mut tier := vm.native_tier or { panic('missing native tier') }
+	selected := tier.observed
+	source, _ := native_source(selected, true)!
+	assert source.contains('selected_plan=plans[1]; goto property_dispatch;')
+	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	tier.handle = compiled.handle
+	tier.profiling = false
+	for index, executable in selected { tier.set_native_entry(executable, compiled.entries[index]) }
+
+	mut modes := [][]string{}
+	for enabled in [false, true] {
+		vm.use_native_code(enabled)!
+		vm.diagnose_native_code(true)!
+		assert vm.run(mut script)!.to_boolean()
+		mut results := []string{}
+		for budget in 1 .. 120 {
+			if value := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: u64(budget)}) {
+				results << value.str()
+			} else {
+				assert is_throw_completion(err)
+				results << thrown_value(err).as_object().error_message() or { '' }
+			}
+			assert vm.interpreter_stack().native_depth == 0 && !vm.instruction_budget_active
+		}
+		assert (vm.diagnose_native_code(false)!.specialized_property_steps >= 5) == enabled
+		modes << results
+	}
+	assert modes[0] == modes[1]
+}
+
 fn test_native_object_string_reads_respect_conversion_and_reference_controls() {
 	defer {
 		set_primitive_property_keys_for_testing(true)

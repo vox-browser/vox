@@ -2,6 +2,7 @@ module libjs
 
 // The generated library supplies only instruction/layout integers. Runtime
 // values and callbacks always come from the current invocation, never disk.
+const native_property_plan_words = 11
 
 $if test {
 	__global native_property_reads_disabled bool

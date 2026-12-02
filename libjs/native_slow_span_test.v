@@ -93,3 +93,52 @@ fn test_bulk_native_fallback_resumes_after_guard_failure_and_returns_nonsequenti
 	assert trace.positions == [u32(0), 2]
 	assert pc == 2 && steps == 2 && budget == 0
 }
+
+fn test_bulk_native_steps_count_once_and_share_the_isolated_slow_fallback() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-steps-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	executable := &Executable{
+		registers_and_locals_count: 7
+		instructions: [
+			Instruction{op: .get_argument, dst: Operand.register(5)},
+			Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(6)},
+			Instruction{op: .nop},
+			Instruction{op: .new_object, dst: Operand.register(5)},
+			Instruction{op: .jump, target: 5},
+			Instruction{op: .end, lhs: Operand.register(6)},
+		]
+		bytecode_length: 6
+	}
+	executable.validate(0)!
+	source, fast_count := native_source([executable], true)!
+	assert fast_count == 5
+	assert source.contains('if(!read_arg(v,5,7u,argc,0u,budget,limited,fast_steps)) goto S0;')
+	assert source.contains('if(!move_value(v,6,5,budget,limited,fast_steps)) goto S1;')
+	assert source.contains('L3: next=3; goto fallback;')
+
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	for argc in [u32(0), 1] {
+		mut frame := ExecutionContext.create(7, [], argc)
+		if argc != 0 { frame.set_argument(0, Value.from_i32(42)) }
+		mut trace := &SlowSpanTrace{}
+		mut budget := u64(5)
+		mut steps := u64(0)
+		mut pc := u32(0)
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span,
+			&steps, argc) == 0xffffffff
+		assert trace.positions == [u32(3)]
+		assert pc == 0xfffffffe && steps == 5 && budget == 0
+		value := frame.values[register_return_value]
+		if argc == 0 { assert value.is_undefined() } else { assert value.as_double() == 42 }
+
+		pc = 2
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span,
+			&steps, argc) == 5
+		assert trace.positions == [u32(3), 2]
+		assert pc == 2 && steps == 5 && budget == 0
+	}
+}
