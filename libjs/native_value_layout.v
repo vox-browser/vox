@@ -8,6 +8,8 @@ fn native_value_helpers() string {
 #define NV_DOUBLE_BIAS UINT64_C(${value_double_bias})
 #define NV_I32_TAG UINT64_C(${value_i32_tag})
 #define NV_NAN_BITS UINT64_C(${value_nan_bits})
+#define NV_IS_EMPTY(v) ((uintptr_t)(v).bits==UINT64_C(${value_empty_bits}))
+#define NV_IS_NULLISH(v) (((uintptr_t)(v).bits & ~UINT64_C(${value_null_bits}))==0)
 static inline NV immediate(uint64_t bits) { return (NV){ (void*)(uintptr_t)bits }; }
 static inline int number(NV v) { return (uintptr_t)v.bits>=NV_DOUBLE_BIAS; }
 static inline uint8_t tag(NV v) {

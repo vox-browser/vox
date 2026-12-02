@@ -80,9 +80,9 @@ static int primitive_equal(NV a,NV b) {
 fn native_primitive_equality(instruction Instruction, executable &Executable, left string) !string {
 	right := 'v[${native_slot(instruction.rhs, executable)!}]'
 	dst := native_slot(instruction.dst, executable)!
-	mut code := 'if(tag(${right})==${int(ValueTag.empty)} || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n'
+	mut code := 'if(NV_IS_EMPTY(${right}) || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n'
 	loose := instruction.op in [.loose_equals, .loose_inequals]
-	nullish := '((tag(${left})==${int(ValueTag.null)} || tag(${left})==${int(ValueTag.undefined)}) && (tag(${right})==${int(ValueTag.null)} || tag(${right})==${int(ValueTag.undefined)}))'
+	nullish := '(NV_IS_NULLISH(${left}) && NV_IS_NULLISH(${right}))'
 	if loose {
 		// Cross-type coercion (including author hooks) remains in the VM.
 		code += 'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n'

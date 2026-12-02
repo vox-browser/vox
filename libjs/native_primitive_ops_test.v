@@ -13,7 +13,7 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
-		mut setup := Script.parse('function eq(a,b){return a==b}function ne(a,b){return a!=b}function same(a,b){return a===b}function diff(a,b){return a!==b}function type(a){return typeof a}function truth(a){if(a)return !a;return !a}type(1);eq(1,1);ne(1,1);same(1,1);diff(1,1);truth(1)', vm.realm(), 'native-primitives.js', unsafe { nil })!
+		mut setup := Script.parse('function eq(a,b){return a==b}function ne(a,b){return a!=b}function same(a,b){return a===b}function diff(a,b){return a!==b}function type(a){return typeof a}function truth(a){if(a)return !a;return !a}function coalesce(a,b){return a??b}type(1);eq(1,1);ne(1,1);same(1,1);diff(1,1);truth(1);coalesce(1,2)', vm.realm(), 'native-primitives.js', unsafe { nil })!
 		vm.run(mut setup)!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		assert vm.native_type_names.len == 7
@@ -29,6 +29,7 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 			'same("\\ud800","\\ud800") && diff("\\ud800","\\ud801") && same("😀","😀")',
 			'!same(NaN,NaN) && same(0,-0) && !diff(42,42.0)',
 			'eq(null,undefined) && !same(null,undefined) && diff(null,undefined)',
+			'var cell={};coalesce(null,7)===7 && coalesce(undefined,7)===7 && coalesce(false,7)===false && coalesce(0,7)===0 && coalesce(cell,7)===cell',
 			'var o={};same(o,o) && !same(o,{}) && eq(o,o) && ne(o,{})',
 			'var s=Symbol();same(s,s) && ne(s,Symbol()) && !same(s,"x")',
 			'eq(true,1) && eq(false,"0") && eq("42",42) && !same("42",42)',

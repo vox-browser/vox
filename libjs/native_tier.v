@@ -407,7 +407,7 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	if instruction.op == .typeof_op && !use_native_primitive_ops() { return '' }
 	lhs := native_slot(instruction.lhs, executable)!
 	left := 'v[${lhs}]'
-	mut code := 'if(tag(${left})==${int(ValueTag.empty)}) goto SLOW;\n'
+	mut code := 'if(NV_IS_EMPTY(${left})) goto SLOW;\n'
 	if instruction.op == .typeof_op {
 		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=(NV){type_name}; }'
 	}
@@ -418,7 +418,7 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 		return code + 'BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
 	}
 	if instruction.op in [.jump_if_nullish, .require_object_coercible] {
-		nullish := '(tag(${left})==${int(ValueTag.undefined)} || tag(${left})==${int(ValueTag.null)})'
+		nullish := '(NV_IS_NULLISH(${left}))'
 		return if instruction.op == .jump_if_nullish { code + 'BUDGET if${nullish} goto L${instruction.target};' }
 			else { code + 'if${nullish} goto SLOW; BUDGET' }
 	}
