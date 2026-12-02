@@ -2970,13 +2970,13 @@ pub fn font_tech_is_supported(font_tech FontTech) bool {
 	// https://drafts.csswg.org/css-fonts-5/#font-tech-definitions
 	return match font_tech {
 		.features_opentype, .features_aat, .color_colrv0, .color_colrv1, .color_svg, .color_sbix,
-		.color_cbdt, .palettes, .avar2 {
+		.color_cbdt, .palettes, .avar2, .variations {
 			true
 		}
 
 		// The C++ implementation makes Graphite support depend on the HarfBuzz build flag. This standalone V port has
 		// no such capability check, so keep the boundary conservative.
-		.features_graphite, .variations, .incremental {
+		.features_graphite, .incremental {
 			false
 		}
 	}

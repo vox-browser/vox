@@ -385,8 +385,10 @@ pub fn (mut list VideoTrackList) add_track(track &VideoTrack) {
 pub fn (mut list VideoTrackList) remove_all_tracks() {
 	for track in list.video_tracks {
 		mut mutable_track := unsafe { &VideoTrack(track) }
-		mutable_track.set_selected(false)
+		// Detach first so clearing selectedness cannot notify the old list
+		// or change its media element's playback selection.
 		mutable_track.set_video_track_list(none)
+		mutable_track.set_selected(false)
 	}
 	list.video_tracks.clear()
 	list.update_natural_dimensions()

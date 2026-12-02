@@ -116,6 +116,16 @@ Implemented **eight focused production commits across 12 V files from eight upst
 
 The pinned V C-backend semantic check passed for the combined encoding/HTML/layout/LibJS import graph with zero errors. Independent source/caller review, exact replay and refetch of all **12 production blobs**, the native staged-file artifact gate and whitespace checks passed. GitHub confirms the production changes are **eight commits ahead, zero behind**, with the pinned base as merge base. **No tests or fixtures were added, modified or run; no formatter, full application build/link, browser smoke or performance check ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-04-24_2026-05-03.md) and [complete source inventory](docs/LADYBIRD_2026-04-24_2026-05-03_INVENTORY.md). Next older window: **April 14–23, 2026**.
 
+## Ladybird April 14–23, 2026 backward-port batch (2026-12-02)
+
+Screened all **352 Ladybird messages and complete changed-file inventories** for April 14–23, 2026 UTC, totaling **2,379 changed-file entries**. The inventory records **123 detailed reviews** (113 full production diffs, seven selected patches and three message/native-owner reviews) and **229 message/files-only records**. This batch is stacked on [PR #88](https://github.com/vox-browser/vox/pull/88) at `663df6b3183f8ba59b846d2309e88f6415ac08b0`.
+
+Implemented **nine focused production commits across ten V files from nine upstream sources**: packed/holey array shift, dimension-percentage parsing, computed filter clamping, unstyled animation-descendant skipping, variable-font capability reporting, form tree ordering, video-track removal, selector-wrapper caching/namespace rejection and numeric-token diagnostics. The diagnostics change is explicitly limited to debug output. Native storage, selector-cache and optional-error interface boundaries are recorded in the audit.
+
+**Pinned V C-backend semantic checks passed with zero errors** for LibJS and the CSS/DOM/HTML/layout graph. Two earlier attempts were externally killed before diagnostics; rebuilding the same pinned compiler with its supported GC mode let the web check finish at **1.35 GiB sampled peak RSS**. Independent source/caller review, exact replay of **11 per-feature file snapshots**, refetch of all **ten final production files**, the native staged-file artifact gate and whitespace checks passed. GitHub confirms nine production commits ahead, zero behind, with the pinned base as merge base.
+
+**No tests or fixtures were added, modified or run; no formatter, full application build/link, browser smoke or benchmark ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-04-14_2026-04-23.md) and [complete source inventory](docs/LADYBIRD_2026-04-14_2026-04-23_INVENTORY.md). Next older window: **April 4–13, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

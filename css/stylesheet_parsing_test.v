@@ -137,14 +137,18 @@ fn test_font_face_sources_use_the_component_value_parser() {
 	assert fallback_face.descriptors().src() == 'url("good.woff") format(woff)'
 	assert fallback_face.font_face().sources().len == 1
 
-	// Legacy variation format strings imply tech(variations); unlike an explicit unsupported
-	// tech(), this mapping is retained by Ladybird's parser.
+	// Legacy variation format strings and explicit tech(variations) both retain
+	// the variable-font requirement.
 	legacy_rules := parse_rules('@font-face { font-family: Test; src: url(font.woff2) format("woff2-variations"); }')
 	legacy_face := legacy_rules[0].font_face_rule_ref() or { panic('missing legacy font-face rule') }
 	assert legacy_face.descriptors().src() == 'url("font.woff2") format(woff2) tech(variations)'
 	assert legacy_face.font_face().sources()[0].tech == [FontTech.variations]
 
-	unsupported_rules := parse_rules('@font-face { font-family: Test; src: url(font.woff2) tech(variations); }')
+	variation_rules := parse_rules('@font-face { font-family: Test; src: url(font.woff2) tech(variations); }')
+	variation_face := variation_rules[0].font_face_rule_ref() or { panic('missing variation font-face rule') }
+	assert variation_face.font_face().sources()[0].tech == [FontTech.variations]
+
+	unsupported_rules := parse_rules('@font-face { font-family: Test; src: url(font.woff2) tech(incremental); }')
 	unsupported_face := unsupported_rules[0].font_face_rule_ref() or {
 		panic('missing unsupported font-face rule')
 	}
