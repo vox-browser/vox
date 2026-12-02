@@ -21,6 +21,20 @@ int vox_js_heap_matched_scope;
 /* A slot is free again once a collection has freed its retired objects. */
 static unsigned vox_js_heap_retired_scopes; /* bit per slot */
 
+enum {
+    VOX_JS_HEAP_MIN_TASK_BYTES = 16 * 1024 * 1024,
+    VOX_JS_HEAP_MAX_TASK_BYTES = 64 * 1024 * 1024,
+    VOX_JS_HEAP_MIN_ALLOC_BYTES = 64 * 1024 * 1024,
+};
+
+typedef struct {
+    int64_t bytes;
+    int overridden;
+} VoxHeapCollectionTrigger;
+
+static VoxHeapCollectionTrigger vox_js_heap_task_trigger = {VOX_JS_HEAP_MIN_TASK_BYTES, 0};
+static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALLOC_BYTES, 0};
+
 /* js_heap_gc.c */
 void vox_js_heap_set_owner(void *base, int owner);
 int vox_js_heap_owner(void *base);
@@ -172,6 +186,13 @@ static int GC_CALLBACK vox_js_heap_has_roots(const char *name, void *start, size
     return 1;
 }
 
+static void vox_js_heap_override_trigger(VoxHeapCollectionTrigger *trigger, const char *setting) {
+    if (setting && *setting) {
+        trigger->bytes = strtoll(setting, NULL, 10);
+        trigger->overridden = 1;
+    }
+}
+
 /* Initialized on the main thread, the only thread that allocates or collects. */
 static int vox_js_heap_ready(void) {
     if (vox_js_heap_state == 0) {
@@ -184,11 +205,15 @@ static int vox_js_heap_ready(void) {
         GC_set_all_interior_pointers(1);
         GC_register_has_static_roots_callback(vox_js_heap_has_roots);
         GC_INIT();
-        /* Collections run only at idle points (vox_js_heap_collect()). */
+        /* Use the growth and idle triggers for manual collections. */
         GC_disable();
         vox_js_heap_previous_push = GC_get_push_other_roots();
         GC_set_push_other_roots(vox_js_heap_push_roots);
         GC_set_on_collection_event(vox_js_heap_collection_event);
+        vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
+        const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
+        if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");
+        vox_js_heap_override_trigger(&vox_js_heap_alloc_trigger, alloc);
         vox_js_heap_state = 1;
     }
     return vox_js_heap_state == 1;
@@ -264,13 +289,10 @@ int vox_js_heap_enter(void) {
     return 1;
 }
 
-/* Bytes routed since the last collection, and the growth after which the end
- * of a top-level JavaScript task collects (VOX_JS_HEAP_TASK_BYTES, default
- * 16 MB, 0 for idle collections only). Collecting while a page loads lets
- * later allocations refill the freed slots instead of growing the heap. */
+/* Bytes routed since the last collection. At the end of a top-level
+ * JavaScript task, collect once the task's growth threshold is reached. */
 static int64_t vox_js_heap_since_collection;
 static int64_t vox_js_heap_collected_total; /* routed before the last collection */
-static int64_t vox_js_heap_task_interval = -1;
 
 static void vox_js_heap_collect_locked(void);
 
@@ -278,20 +300,24 @@ void vox_js_heap_leave(int entered) {
     if (!entered || vox_js_heap_depth <= 0) return;
     vox_js_heap_depth--;
     if (vox_js_heap_depth != 0) return;
-    if (vox_js_heap_task_interval < 0) {
-        const char *value = getenv("VOX_JS_HEAP_TASK_BYTES");
-        vox_js_heap_task_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)16 * 1024 * 1024;
-    }
-    if (vox_js_heap_task_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_task_interval) {
+    if (vox_js_heap_task_trigger.bytes > 0 && vox_js_heap_since_collection >= vox_js_heap_task_trigger.bytes) {
         vox_js_heap_collect_locked();
     }
 }
 
-/* Collections inside JavaScript execution, at an allocation, once this many
- * bytes were routed since the last collection: VOX_JS_HEAP_ALLOC_BYTES
- * (default 64 MB, for tasks that allocate a lot before they end), or a small
- * VOX_JS_HEAP_STRESS_BYTES to find references the collector cannot see. */
-static int64_t vox_js_heap_alloc_interval = -1;
+/* Small working sets collect at the original thresholds. A larger live set
+ * costs more to scan, so give it room for more allocations between scans. */
+static void vox_js_heap_adjust_triggers(void) {
+    if (vox_js_heap_task_trigger.overridden && vox_js_heap_alloc_trigger.overridden) return;
+    int64_t live = vox_js_heap_bytes();
+    int64_t task = live >= VOX_JS_HEAP_MAX_TASK_BYTES / 2 ? VOX_JS_HEAP_MAX_TASK_BYTES : 2 * live;
+    if (task < VOX_JS_HEAP_MIN_TASK_BYTES) task = VOX_JS_HEAP_MIN_TASK_BYTES;
+    if (!vox_js_heap_task_trigger.overridden) vox_js_heap_task_trigger.bytes = task;
+    if (!vox_js_heap_alloc_trigger.overridden) {
+        int64_t alloc = 2 * task;
+        vox_js_heap_alloc_trigger.bytes = alloc > VOX_JS_HEAP_MIN_ALLOC_BYTES ? alloc : VOX_JS_HEAP_MIN_ALLOC_BYTES;
+    }
+}
 
 /* The collection event callback holds the block lock while marking. */
 static void vox_js_heap_collect_locked(void) {
@@ -304,16 +330,12 @@ static void vox_js_heap_collect_locked(void) {
     /* What only a retired document kept alive was still marked. */
     if (retired) GC_gcollect_and_unmap();
     GC_disable();
+    vox_js_heap_adjust_triggers();
     vox_js_heap_collection_count++;
 }
 
 void *vox_js_heap_malloc(int64_t size) {
-    if (vox_js_heap_alloc_interval < 0) {
-        const char *value = getenv("VOX_JS_HEAP_STRESS_BYTES");
-        if (!value || !*value) value = getenv("VOX_JS_HEAP_ALLOC_BYTES");
-        vox_js_heap_alloc_interval = value && *value ? strtoll(value, NULL, 10) : (int64_t)64 * 1024 * 1024;
-    }
-    if (vox_js_heap_alloc_interval > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_interval) {
+    if (vox_js_heap_alloc_trigger.bytes > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_trigger.bytes) {
         vox_js_heap_collect_locked();
     }
     vox_js_heap_since_collection += size;
