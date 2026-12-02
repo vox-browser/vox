@@ -1124,7 +1124,7 @@ fn (mut model HTMLInputElementModel) handle_range_mouse_event(event &dom.Event) 
 	if minimum > maximum {
 		return
 	}
-	position := math.round(((client_x - rect.x) / rect.width) * (maximum - minimum) + minimum)
+	position := ((client_x - rect.x) / rect.width) * (maximum - minimum) + minimum
 	value := math.max(minimum, math.min(position, maximum))
 	model.set_value_as_number(value) or { return }
 	model.user_interaction_did_change_input_value('', none)

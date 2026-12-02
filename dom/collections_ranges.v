@@ -2114,6 +2114,13 @@ pub fn (p &ParentNode) get_element_by_id(id string) ?&Element {
 		if shadow_root := node.as_shadow_root() {
 			return shadow_root.element_by_id().get(id, node)
 		}
+		// The document element's inclusive subtree contains every document element.
+		document := node.document()
+		if document_element := document.document_element() {
+			if document_element.as_node().is_same_node(node) {
+				return document.element_by_id_map().get(id, unsafe { &Node(document) })
+			}
+		}
 	}
 	return get_element_by_id_in_subtree(node, id)
 }

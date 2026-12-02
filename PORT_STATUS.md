@@ -76,6 +76,14 @@ Implemented **17 focused production changes across 28 V files from 20 upstream s
 
 The CI-pinned V compiler passed the combined layout/HTML/Page/browsercookies/URLPattern import graph. All 28 changed V files passed parsing, with no new whole-file formatting failures. The earlier available-compiler XML API mismatch was resolved by using the pinned toolchain. **No tests or fixtures were added, modified or run locally; no browser execution or full application build/link is claimed.** See the [audit](docs/LADYBIRD_2026-06-13_2026-06-22.md) and [complete source inventory](docs/LADYBIRD_2026-06-13_2026-06-22_INVENTORY.md). Next older window: **June 3–12, 2026**.
 
+## Ladybird June 3–12, 2026 backward-port batch (2026-12-01)
+
+Screened all **414 Ladybird commit messages and changed-file inventories** with UTC committer timestamps from June 3 through June 12, 2026, across five GitHub API pages. Selected production diffs and native owners/callers were inspected at the explicit per-source depth. This batch is stacked on [PR #82](https://github.com/vox-browser/vox/pull/82), preserving the newer translated windows.
+
+Implemented **17 focused production changes across 22 V files from 20 upstream sources**: atomic CSS typed-map updates, border-radius and gradient edge cases, fit-content shortcuts and 3D transform origins; selection/root identity, select/range behavior, structured-clone stack bounds and document ID caching; canonical public-suffix matching; conditional import completion; and page-client focus/caret integration. **19 sources are ported and one is explicitly partial** (native PSL semantics without adopting libpsl or its data-update parity). Existing coverage, partial coverage, exclusions and deferred work are recorded separately.
+
+Static source/caller review and exact GitHub blob replay passed. The assembled production diff is 17 commits across the intended 22 V files, with no unexpected paths. **No local compiler, parser, formatter, build or pre-commit-hook result is available:** a disk-full sandbox startup failure blocked command execution and the cleanup request was rejected. The PR remains a draft. **No tests or fixtures were added, modified or run; no browser or runtime smoke execution was performed.** See the [audit](docs/LADYBIRD_2026-06-03_2026-06-12.md) and [complete source inventory](docs/LADYBIRD_2026-06-03_2026-06-12_INVENTORY.md). Next older window: **May 24–June 2, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

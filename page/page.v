@@ -356,6 +356,22 @@ fn page_request_frame_callback(target voidptr) {
 	model.client_.request_frame()
 }
 
+fn page_has_focus_callback(target voidptr) bool {
+	model := unsafe { &Page(target) }
+	return model.client_.has_focus()
+}
+
+fn page_focus_changed_callback(target voidptr, has_focus bool) {
+	model := unsafe { &Page(target) }
+	root := model.local_root_navigable_ or { return }
+	document := root.active_document() or { return }
+	mut mutable_document := unsafe { &dom.Document(document) }
+	if has_focus {
+		mutable_document.reset_cursor_blink_cycle()
+	}
+	mutable_document.set_cursor_position_needs_repaint()
+}
+
 fn page_has_rendering_opportunity_callback(target voidptr) bool {
 	model := unsafe { &Page(target) }
 	return model.client_.has_rendering_opportunity()
@@ -550,6 +566,8 @@ pub fn Page.create(device_scale f64) !&Page {
 		device_scale: device_scale
 	}
 	model.client_.history_executor_ = model.history_executor_
+	model.client_.focus_change_target_ = voidptr(model)
+	model.client_.focus_changed_callback_ = page_focus_changed_callback
 	model.event_handler.client_ = model.client_
 	model.event_handler.set_history_action_callback(voidptr(model), page_history_action_callback)
 	model.event_handler.set_select_all_callback(voidptr(model), page_select_all_callback)
@@ -569,6 +587,7 @@ pub fn Page.create(device_scale f64) !&Page {
 		prefers_reduced_motion_callback: page_prefers_reduced_motion_callback
 		user_style_callback: page_user_style_callback
 		request_frame_callback: page_request_frame_callback
+		has_focus_callback: page_has_focus_callback
 		has_rendering_opportunity_callback: page_has_rendering_opportunity_callback
 		will_begin_rendering_update_callback: page_will_begin_rendering_update_callback
 		did_finish_rendering_update_callback: page_did_finish_rendering_update_callback

@@ -823,6 +823,11 @@ pub fn (model &NavigableModel) container_document() ?&dom.Document {
 }
 
 pub fn (model &NavigableModel) is_focused() bool {
+	if page_ := model.page() {
+		if !page_.client_has_focus() {
+			return false
+		}
+	}
 	return model.focused_
 }
 

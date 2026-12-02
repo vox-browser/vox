@@ -35,6 +35,8 @@ pub mut:
 	id_                                 u64 = 1
 	connection_open_                    bool = true
 	has_focus_                          bool = true
+	focus_change_target_                voidptr = unsafe { nil }
+	focus_changed_callback_             fn (voidptr, bool) = unsafe { nil }
 	active_devtools_client_             bool
 	preferred_color_scheme_             string = 'auto'
 	preferred_contrast_                 string = 'auto'
