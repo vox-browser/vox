@@ -74,6 +74,13 @@ fn test_environment_reference_names_remain_strings_when_they_resemble_indices() 
 	assert reference.get_value(mut vm)!.as_double() == 43
 }
 
+fn test_lookup_hashes_use_utf16_code_units_including_unpaired_surrogates() {
+	text := utf16_string_from_code_units([u16(0x0061), 0x0000, 0xd83d, 0xde00, 0xd800, 0xffff])
+	assert binding_lookup_hash(text) == u64(0x85a553aee9dff864)
+	assert property_lookup_hash(PropertyName.from_utf16(text)) == binding_lookup_hash(text)
+	assert binding_lookup_hash(Utf16String{}) == u64(14695981039346656037)
+}
+
 fn test_compact_property_keys_retain_owned_or_immutable_string_headers_and_empty_identity() {
 	assert sizeof(PropertyName) == 16
 	assert PropertyName{}.is_string()
