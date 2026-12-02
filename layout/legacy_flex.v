@@ -8,10 +8,11 @@ import css
 // Legacy -webkit-box containers are always single-line. Keep the computed
 // flex-wrap value available to CSSOM and override only its layout use.
 fn flex_used_wrap(computed &css.ComputedValues) css.FlexWrap {
-	if computed.display().is_webkit_box_inside() {
+	wrap := computed.flex_wrap()
+	if wrap != .nowrap && computed.display().is_webkit_box_inside() {
 		return .nowrap
 	}
-	return computed.flex_wrap()
+	return wrap
 }
 
 fn flex_item_uses_legacy_webkit_box(item &Node) bool {

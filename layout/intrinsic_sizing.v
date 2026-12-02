@@ -1448,7 +1448,7 @@ fn intrinsic_width_depends_on_height(root &Node, mut cache IntrinsicSizes) bool 
 			if computed.writing_mode() != .horizontal_tb
 				|| (node.display().is_flex_inside()
 					&& computed.flex_direction() in [.column, .column_reverse]
-					&& flex_used_wrap(node.computed_values()) != .nowrap) {
+					&& flex_used_wrap(computed) != .nowrap) {
 				depends_on_height = true
 				break
 			}
