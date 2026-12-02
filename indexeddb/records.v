@@ -163,7 +163,21 @@ pub fn compare_index_records(a IndexRecord, b IndexRecord) int {
 	return compare_two_keys(a.primary_key, b.primary_key) or { 0 }
 }
 
-fn find_record(records []ObjectStoreRecord, key Key) int {
+fn first_index_record_at_or_after(records []IndexRecord, record IndexRecord) int {
+	mut low := 0
+	mut high := records.len
+	for low < high {
+		middle := low + (high - low) / 2
+		if compare_index_records(records[middle], record) < 0 {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+fn find_record[T](records []T, key Key) int {
 	mut low := 0
 	mut high := records.len
 	for low < high {

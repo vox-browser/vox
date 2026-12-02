@@ -100,6 +100,14 @@ Implemented **22 focused production commits across 28 V files from 24 upstream s
 
 Exact replay of all **37 intermediate production blobs**, independent source/caller review and refetch of all **28 final files** passed. GitHub confirms the production changes are **22 commits ahead, zero behind**, with the pinned base as merge base and only the intended V paths. **No compiler, parser, formatter, build, local pre-commit hook or managed post-commit rebuild ran** because the workspace storage was exhausted; the PR remains a draft pending compiler/build validation. **No tests or fixtures were added, modified or run.** See the [batch audit](docs/LADYBIRD_2026-05-14_2026-05-23.md) and [complete source inventory](docs/LADYBIRD_2026-05-14_2026-05-23_INVENTORY.md). Next older window: **May 4–13, 2026**.
 
+## Ladybird May 4–13, 2026 backward-port batch (2026-12-01)
+
+Screened all **360 Ladybird messages and complete changed-file inventories** for May 4–13, 2026 UTC, totaling **2,633 changed-file entries**. The inventory records **73 detailed source/native review records** and **287 message/files-only records**. This batch is stacked on [PR #85](https://github.com/vox-browser/vox/pull/85) at `4719c1c92a316946288e878ed6e8fe687518150a`.
+
+Implemented **10 focused production commits across 11 V files from 10 upstream sources**: three IndexedDB ordering/search improvements, min-content grid rows, scroll-timeline sampling, inline-block/table float painting, idle-task priority, queued reload preservation, SVG event keys and retained fetch callbacks/stale reentrant link results. **Eight sources are translated, one is a corrected native SVG adaptation, and one is explicitly partial** because the asynchronous external link-transport migration remains deferred.
+
+The pinned V C-backend semantic check passed for the combined animations/HTML/IndexedDB/layout import graph. Exact replay of all **14 intermediate production blobs**, the native staged-file artifact gate, whitespace checks and refetch of all **11 final production files** passed. GitHub confirms the production changes are **10 commits ahead, zero behind**, with the pinned base as merge base. **No tests or fixtures were added, modified or run; no full application build, link, browser smoke or performance check ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-05-04_2026-05-13.md) and [complete source inventory](docs/LADYBIRD_2026-05-04_2026-05-13_INVENTORY.md). Next older window: **April 24–May 3, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

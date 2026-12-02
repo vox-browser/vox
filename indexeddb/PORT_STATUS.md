@@ -1,5 +1,15 @@
 # IndexedDB module V translation — parity audit
 
+## May 4–13, 2026 backward-port update (2026-12-01)
+
+The [batch audit](../docs/LADYBIRD_2026-05-04_2026-05-13.md) records three focused IndexedDB changes:
+
+- [a2f4f6dcbf34](https://github.com/LadybirdBrowser/ladybird/commit/a2f4f6dcbf349b94759f9cc32da95361885c1e81): append ordered index records or insert at a binary-search lower bound instead of sorting the full array on each write.
+- [41c398943301](https://github.com/LadybirdBrowser/ladybird/commit/41c3989433011ad7ead75a3aab6b7edcf1e2c314): use binary lookup for index keys and lower-bound lookup for exact key/primary-key removal. Explicit final key equality preserves invalid-key no-op behavior.
+- [2fda5ffc9ba4](https://github.com/LadybirdBrowser/ladybird/commit/2fda5ffc9ba4b98046371178794c610ee20d43d8): append already ordered object-store records directly. Existing range-seeking helpers remain in place.
+
+Native key validation, mutation logging, index reconstruction and rollback ordering are preserved. The combined pinned-V semantic import-graph check passed, along with exact source replay and publication checks. **No tests or fixtures were added, modified or run; no runtime or performance improvement was measured.** The historical inventory below is preserved.
+
 Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb/IndexedDB`
 
 Translation workspace: `~/code/vox2/indexeddb`

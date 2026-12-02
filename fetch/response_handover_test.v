@@ -392,3 +392,30 @@ fn test_consumed_response_survives_reuse_of_the_network_callback_buffer() {
 	assert state.results[0].kind == .bytes
 	assert state.results[0].bytes == 'abcdbc'.bytes()
 }
+
+fn test_pending_body_completion_keeps_consumer_after_fetch_stops() {
+	for direct in [false, true] {
+		state := &ResponseHandoverObservation{}
+		mut params := handover_test_params(state)
+		params.algorithms = FetchAlgorithms.create(FetchAlgorithmsInput{
+			consume_body_directly: direct
+			process_response_consume_body: fn [state] (_ &Response, result BodyBytes) {
+				mut observation := unsafe { &ResponseHandoverObservation(state) }
+				observation.results << result
+			}
+		})
+		mut response := Response.create()
+		body := Body.streaming()
+		mut producer := body.stream()
+		response.body = body
+		fetch_response_handover(params, response)
+		assert state.results.len == 0
+
+		mut controller := params.controller
+		controller.stop_fetch()
+		assert params.algorithms.input.process_response_consume_body == none
+		producer.error('transport stopped')
+		assert state.results.len == 1
+		assert state.results[0].kind == .failure
+	}
+}

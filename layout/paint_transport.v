@@ -279,6 +279,7 @@ pub mut:
 	floating              bool
 	absolutely_positioned bool
 	inline_or_replaced    bool
+	inline_painting_context bool
 	atomic_in_flow        bool
 	stacking_context      bool
 	paintable_with_lines  bool
@@ -2932,7 +2933,11 @@ fn (b &BlockBox) collect_compatibility_descendant_paint_steps(phase Compatibilit
 				}
 			}
 			.floats {
-				child.collect_compatibility_descendant_paint_steps(phase, mut steps)
+				// Inline-block and inline-table descendants paint their internal
+				// floats in the inline-level step, after preceding float content.
+				if !child.inline_painting_context {
+					child.collect_compatibility_descendant_paint_steps(phase, mut steps)
+				}
 			}
 			.background_and_borders_for_inline_and_replaced {
 				if child.inline_or_replaced {
@@ -2940,6 +2945,9 @@ fn (b &BlockBox) collect_compatibility_descendant_paint_steps(phase Compatibilit
 					append_compatibility_paint_step(child, .border, mut steps)
 					child.collect_compatibility_descendant_paint_steps(.background_and_borders, mut steps)
 					append_compatibility_paint_step(child, .table_collapsed_border, mut steps)
+					if child.inline_painting_context {
+						child.collect_compatibility_descendant_paint_steps(.floats, mut steps)
+					}
 				}
 				child.collect_compatibility_descendant_paint_steps(phase, mut steps)
 			}

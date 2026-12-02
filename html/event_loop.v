@@ -265,12 +265,14 @@ pub:
 @[heap]
 pub struct TaskQueue {
 mut:
-	event_loop &EventLoop = unsafe { nil }
-	tasks      []&Task
+	event_loop       &EventLoop = unsafe { nil }
+	tasks            []&Task
+	idle_tasks       []&Task
+	last_added_task_ ?&Task
 }
 
 pub fn (queue &TaskQueue) is_empty() bool {
-	return queue.tasks.len == 0
+	return queue.tasks.len == 0 && queue.idle_tasks.len == 0
 }
 
 pub fn (mut queue TaskQueue) add(task &Task) {
@@ -282,8 +284,21 @@ pub fn (mut queue TaskQueue) add(task &Task) {
 			return
 		}
 	}
-	queue.tasks << task
+	queue.last_added_task_ = task
+	if task.source == .idle_task {
+		queue.idle_tasks << task
+	} else {
+		queue.tasks << task
+	}
 	queue.event_loop.schedule()
+}
+
+fn (mut queue TaskQueue) forget_last_added_task(task &Task) {
+	if last_added := queue.last_added_task_ {
+		if voidptr(last_added) == voidptr(task) {
+			queue.last_added_task_ = none
+		}
+	}
 }
 
 pub fn (queue &TaskQueue) has_runnable_tasks() bool {
@@ -294,6 +309,11 @@ pub fn (queue &TaskQueue) has_runnable_tasks() bool {
 		if queue.event_loop.running_rendering_task && task.source == .rendering {
 			continue
 		}
+		if task.is_runnable() {
+			return true
+		}
+	}
+	for task in queue.idle_tasks {
 		if task.is_runnable() {
 			return true
 		}
@@ -322,11 +342,29 @@ pub fn (mut queue TaskQueue) take_first_runnable() ?&Task {
 			continue
 		}
 		if task.is_runnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
 			return task
 		}
 		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
+			task.cancel()
+			continue
+		}
+		index++
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if task.is_runnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
+			return task
+		}
+		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
 			task.cancel()
 			continue
 		}
@@ -340,20 +378,40 @@ pub fn (mut queue TaskQueue) enqueue(task &Task) {
 }
 
 pub fn (mut queue TaskQueue) dequeue() ?&Task {
-	if queue.tasks.len == 0 {
-		return none
+	if queue.tasks.len > 0 {
+		task := queue.tasks[0]
+		queue.forget_last_added_task(task)
+		queue.tasks.delete(0)
+		return task
 	}
-	task := queue.tasks[0]
-	queue.tasks.delete(0)
-	return task
+	if queue.idle_tasks.len > 0 {
+		task := queue.idle_tasks[0]
+		queue.forget_last_added_task(task)
+		queue.idle_tasks.delete(0)
+		return task
+	}
+	return none
 }
 
 pub fn (mut queue TaskQueue) remove_tasks_matching(predicate fn(&Task) bool) {
 	mut index := 0
 	for index < queue.tasks.len {
-		if predicate(queue.tasks[index]) {
-			queue.tasks[index].cancel()
+		task := queue.tasks[index]
+		if predicate(task) {
+			queue.forget_last_added_task(task)
+			task.cancel()
 			queue.tasks.delete(index)
+		} else {
+			index++
+		}
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if predicate(task) {
+			queue.forget_last_added_task(task)
+			task.cancel()
+			queue.idle_tasks.delete(index)
 		} else {
 			index++
 		}
@@ -372,11 +430,29 @@ pub fn (mut queue TaskQueue) take_first_runnable_matching(predicate fn(&Task) bo
 			continue
 		}
 		if task.is_runnable() && predicate(task) {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
 			return task
 		}
 		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
 			queue.tasks.delete(index)
+			task.cancel()
+			continue
+		}
+		index++
+	}
+	index = 0
+	for index < queue.idle_tasks.len {
+		task := queue.idle_tasks[index]
+		if task.is_runnable() && predicate(task) {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
+			return task
+		}
+		if task.is_permanently_unrunnable() {
+			queue.forget_last_added_task(task)
+			queue.idle_tasks.delete(index)
 			task.cancel()
 			continue
 		}
@@ -386,10 +462,7 @@ pub fn (mut queue TaskQueue) take_first_runnable_matching(predicate fn(&Task) bo
 }
 
 pub fn (queue &TaskQueue) last_added_task() ?&Task {
-	if queue.tasks.len == 0 {
-		return none
-	}
-	return queue.tasks.last()
+	return queue.last_added_task_
 }
 
 @[heap]

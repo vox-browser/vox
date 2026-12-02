@@ -810,6 +810,8 @@ mut:
 	user_involvement       UserNavigationInvolvement
 	navigation_type        ?dom.NavigationType
 	synchronous_navigation SynchronousNavigation
+	update_only            bool
+	update_only_document   ?&dom.Document
 	on_complete            ?TraversableHistoryStepCompletion
 	continuation_ready     bool
 	change_job_scheduled   bool
@@ -895,6 +897,22 @@ fn (mut state ApplyHistoryStepState) document_population_completed() {
 
 fn (mut state ApplyHistoryStepState) populate_target_document_if_needed() {
 	document_state := state.target.document_state or {
+		state.document_population_completed()
+		return
+	}
+	displayed_entry := state.traversable.active_session_history_entry()
+	is_active_entry := if displayed := displayed_entry {
+		voidptr(displayed) == voidptr(state.target)
+	} else { false }
+	mut is_update_only := is_active_entry && !document_state.reload_pending
+	if state.synchronous_navigation == .yes {
+		// A later queued reload can mark an already-active same-document
+		// entry pending. Leave its population and reload state to that reload.
+		is_update_only = !document_state.reload_pending || is_active_entry
+	}
+	if is_update_only {
+		state.update_only = true
+		state.update_only_document = state.traversable.active_document()
 		state.document_population_completed()
 		return
 	}
@@ -988,6 +1006,10 @@ fn (mut state ApplyHistoryStepState) commit_change_job() {
 	if state.phase != .waiting_for_change_job_completion {
 		return
 	}
+	if state.update_only {
+		state.commit_change_job_after_potential_unloads()
+		return
+	}
 	if displayed_document := state.traversable.active_document_ {
 		if target_document := state.target.document() {
 			if voidptr(displayed_document) != voidptr(target_document) {
@@ -1007,23 +1029,33 @@ fn (mut state ApplyHistoryStepState) commit_change_job_after_potential_unloads()
 		return
 	}
 	mut traversable := unsafe { &TraversableNavigable(state.traversable) }
-	resolved_document := state.target.document()
-	traversable.active_session_history_entry_ = state.target
-	traversable.active_document_ = resolved_document
+	resolved_document := if state.update_only {
+		state.update_only_document
+	} else {
+		state.target.document()
+	}
+	if !state.update_only {
+		traversable.active_session_history_entry_ = state.target
+		traversable.active_document_ = resolved_document
+	}
 	if mut host := traversable.host_navigable_ {
 		if model := navigable_model_for_host(host) {
 			mut mutable_model := unsafe { &NavigableModel(model) }
 			mutable_model.set_ongoing_navigation(NavigableOngoingNavigation{})
-			if document := resolved_document {
-				mutable_model.activate_history_entry(state.target, document)
+			if !state.update_only {
+				if document := resolved_document {
+					mutable_model.activate_history_entry(state.target, document)
+				}
 			}
-		} else {
+		} else if !state.update_only {
 			host.set_active_document(resolved_document)
 		}
 	}
-	if document_state := state.target.document_state {
-		mut mutable_document_state := unsafe { &DocumentState(document_state) }
-		mutable_document_state.reload_pending = false
+	if !state.update_only {
+		if document_state := state.target.document_state {
+			mut mutable_document_state := unsafe { &DocumentState(document_state) }
+			mutable_document_state.reload_pending = false
+		}
 	}
 	if document := resolved_document {
 		position := traversable.get_the_history_object_length_and_index(state.used_step) or {
@@ -1036,7 +1068,7 @@ fn (mut state ApplyHistoryStepState) commit_change_job_after_potential_unloads()
 			}
 		}
 		mut mutable_document := unsafe { &dom.Document(document) }
-		mutable_document.update_for_history_step_application(dom_entry, state.synchronous_navigation == .yes,
+		mutable_document.update_for_history_step_application(dom_entry, state.update_only,
 			int(position.script_history_length), int(position.script_history_index), state.navigation_type or { dom.NavigationType.traverse })
 	}
 	state.phase = .waiting_for_non_changing_jobs

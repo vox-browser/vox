@@ -514,6 +514,7 @@ pub fn (mut link HTMLLinkElementModel) adopted_from(_ &dom.Document) {
 }
 
 pub fn (mut link HTMLLinkElementModel) default_fetch_and_process_linked_resource() {
+	fetch_generation := link.current_fetch_generation_
 	if link.href_ == '' {
 		return
 	}
@@ -531,9 +532,12 @@ pub fn (mut link HTMLLinkElementModel) default_fetch_and_process_linked_resource
 		return
 	}
 	response := fetch_resource(request.url, request.kind, request.crossorigin) or {
+		if fetch_generation != link.current_fetch_generation_ { return }
 		link.process_linked_resource(false, request.url, LinkResourceResponse{ origin_clean: false })
 		return
 	}
+	// A reentrant host fetch can start a newer linked-resource request.
+	if fetch_generation != link.current_fetch_generation_ { return }
 	success := response.status >= 200 && response.status < 300
 	link.process_linked_resource(success, request.url, response)
 }

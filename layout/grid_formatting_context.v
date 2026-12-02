@@ -53,10 +53,14 @@ enum GridFlexibleMinimumPhase {
 	max_content
 }
 
-fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMinimumPhase, _columns bool, available_size AvailableSize) bool {
+fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMinimumPhase, columns bool, available_size AvailableSize) bool {
 	return match phase {
 		.intrinsic {
-			available_size.is_max_content() || track.minimum_intrinsic
+			// Min-content columns keep fixed-min flexible tracks at their minimum,
+			// while min-content rows still need to account for item heights.
+			available_size.is_max_content()
+				|| (!columns && available_size.is_min_content())
+				|| track.minimum_intrinsic
 		}
 		.min_content { track.min_content_min || track.max_content_min }
 		.limited_max_content { track.auto_min || track.max_content_min }
