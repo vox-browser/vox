@@ -88,13 +88,16 @@ mut:
 	offset int
 }
 
-fn (mut r CodeReader) need(count int) ! {
-	if count < 0 || r.offset + count > r.bytes.len { return error('truncated LibJS code cache record') }
+@[inline]
+fn (r &CodeReader) need(count int) ! {
+	if count < 0 || r.offset < 0 || count > r.bytes.len - r.offset {
+		return error('truncated LibJS code cache record')
+	}
 }
 
 fn (mut r CodeReader) u8() !u8 {
 	r.need(1)!
-	value := r.bytes[r.offset]
+	value := unsafe { (&u8(r.bytes.data))[r.offset] }
 	r.offset++
 	return value
 }
@@ -107,16 +110,30 @@ fn (mut r CodeReader) bool() !bool {
 
 fn (mut r CodeReader) u32() !u32 {
 	r.need(4)!
-	b := r.bytes
-	o := r.offset
+	data := unsafe { &u8(r.bytes.data) + r.offset }
 	r.offset += 4
-	return u32(b[o]) | (u32(b[o + 1]) << 8) | (u32(b[o + 2]) << 16) | (u32(b[o + 3]) << 24)
+	$if little_endian {
+		// Scalar fields may be unaligned in the on-disk format.
+		mut value := u32(0)
+		unsafe { C.memcpy(&value, data, sizeof(value)) }
+		return value
+	} $else {
+		return unsafe { u32(data[0]) | (u32(data[1]) << 8) | (u32(data[2]) << 16) | (u32(data[3]) << 24) }
+	}
 }
 
 fn (mut r CodeReader) u64() !u64 {
-	low := r.u32()!
-	high := r.u32()!
-	return u64(low) | (u64(high) << 32)
+	$if little_endian {
+		r.need(8)!
+		mut value := u64(0)
+		unsafe { C.memcpy(&value, &u8(r.bytes.data) + r.offset, sizeof(value)) }
+		r.offset += 8
+		return value
+	} $else {
+		low := r.u32()!
+		high := r.u32()!
+		return u64(low) | (u64(high) << 32)
+	}
 }
 
 fn (mut r CodeReader) i64() !i64 {

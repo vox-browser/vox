@@ -83,3 +83,32 @@ fn test_truncated_records_are_rejected() {
 		}
 	}
 }
+
+fn test_code_cache_scalar_reads_check_unaligned_and_truncated_fields() {
+	mut writer := CodeWriter{}
+	writer.u8(7)
+	writer.u32(0xfedcba98)
+	writer.u64(0xe1d2c3b4a5968778)
+	mut reader := CodeReader{bytes: writer.bytes}
+	assert reader.u8()! == 7
+	assert reader.u32()! == 0xfedcba98
+	assert reader.u64()! == 0xe1d2c3b4a5968778
+	assert reader.offset == writer.bytes.len
+
+	for length in 1 .. 5 {
+		mut short := CodeReader{bytes: writer.bytes[..length], offset: 1}
+		if _ := short.u32() {
+			assert false, 'truncated u32 decoded'
+		}
+	}
+	for length in 5 .. writer.bytes.len {
+		mut short := CodeReader{bytes: writer.bytes[..length], offset: 5}
+		if _ := short.u64() {
+			assert false, 'truncated u64 decoded'
+		}
+	}
+	mut misplaced := CodeReader{bytes: writer.bytes, offset: -1}
+	if _ := misplaced.u8() {
+		assert false, 'negative offset decoded'
+	}
+}
