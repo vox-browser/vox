@@ -56,20 +56,11 @@ fn (app &BrowserApp) browser_ui_icon_path(image_id int, bytes []u8) string {
 }
 
 fn (app &BrowserApp) browser_chrome_ui_elements(chrome BrowserChromeState) []ui2.Element {
-	mut elements := browser_chrome_elements(chrome)
-	mut toolbar := elements[0]
-	mut toolbar_children := toolbar.children.clone()
-	toolbar_children << app.browser_tab_strip(chrome)
-	elements[0] = ui2.Element{ ...toolbar, children: toolbar_children }
-	// The bar belongs to the toolbar; the overflow floats over the document.
+	tab_strip := app.browser_tab_strip(chrome)
 	bookmarks := bookmarkui.elements(app.browser_bookmark_ui_state(chrome))
-	if bookmarks.len > 0 {
-		bar_toolbar := elements[0]
-		mut children := bar_toolbar.children.clone()
-		children << bookmarks[0]
-		elements[0] = ui2.Element{ ...bar_toolbar, children: children }
-		if bookmarks.len > 1 { elements << bookmarks[1..] }
-	}
+	mut elements := browser_chrome_elements(chrome, tab_strip, bookmarks)
+	// The bar belongs to the toolbar. Overflow floats over the document.
+	if bookmarks.len > 1 { elements << bookmarks[1..] }
 	elements << app.devtools_elements(chrome.width, chrome.height)
 	elements << app.browser_settings_overlay(chrome.width, chrome.height)
 	elements << app.address_suggestion_elements(chrome)

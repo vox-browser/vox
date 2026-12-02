@@ -45,7 +45,5 @@ pub fn escape_regexp_pattern(pattern Utf16String) Utf16String {
 			else { append_utf16_code_point(mut output, code_point) }
 		}
 	}
-	return Utf16String{
-		data: output
-	}
+	return Utf16String.from_units(output)
 }

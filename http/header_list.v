@@ -23,7 +23,15 @@ fn ascii_lowercase(input string) string {
 }
 
 fn equals_ignoring_ascii_case(a string, b string) bool {
-	return ascii_lowercase(a) == ascii_lowercase(b)
+	if a.len != b.len { return false }
+	for index in 0 .. a.len {
+		mut left := a[index]
+		mut right := b[index]
+		if left >= `A` && left <= `Z` { left += 0x20 }
+		if right >= `A` && right <= `Z` { right += 0x20 }
+		if left != right { return false }
+	}
+	return true
 }
 
 // https://fetch.spec.whatwg.org/#concept-header

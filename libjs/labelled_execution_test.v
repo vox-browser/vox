@@ -16,7 +16,7 @@ fn labelled_iterables(mut vm VM) ! {
 fn test_labelled_blocks_preserve_completion_unwind_scopes_and_hoist_var_bindings() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
-	assert labelled_eval(mut vm, 'exit:{let hidden=7;42;break exit;99}')!.number == 42
+	assert labelled_eval(mut vm, 'exit:{let hidden=7;42;break exit;99}')!.as_double() == 42
 	assert labelled_eval(mut vm, 'typeof hidden==="undefined"')!.as_bool()
 	assert labelled_eval(mut vm, 'var value=0;outer:{inner:{value=42;break outer}value=1}outer:{value++}value===43')!.as_bool()
 	assert labelled_eval(mut vm, 'var before="hoisted" in globalThis;stop:{if(false){var hoisted=1}break stop}before&&hoisted===undefined')!.as_bool()
@@ -66,7 +66,7 @@ fn test_labelled_control_retains_async_suspension_scopes_and_native_cache_reuse(
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		labelled_eval(mut vm, 'var answer=0;async function work(){var sum=0;outer:for(let a of [20,22]){for(let b of [1,2]){sum+=await a;continue outer}}return sum}work().then(v=>answer=v)')!
-		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 0 { expected = stats.compiled_executables; assert expected >= 3 }

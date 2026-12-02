@@ -18,6 +18,7 @@ import platform
 // inline style or a position-try override, and cascades that substitute
 // attr(), if(), inherit() or custom functions, are cascaded every time.
 const disable_cascade_reuse = os.getenv('VOX_DISABLE_CASCADE_REUSE') != ''
+const allocate_cascade_reuse_keys = os.getenv('VOX_ALLOCATE_CASCADE_REUSE_KEYS') != ''
 const cascade_reuse_limit = 4096
 
 struct CascadeReuseChain {
@@ -58,14 +59,25 @@ fn cascade_reuse_hash(key []u64) u64 {
 	return hash
 }
 
-fn (s &StyleComputer) cascade_reuse_key(abstract_element dom.AbstractElement, did_match_any_pseudo_element_rules bool, mode ComputeStyleMode, matching_rule_set MatchingRuleSet, logical_alias_mapping_context ?LogicalAliasMappingContext, hints []StyleProperty) ?[]u64 {
+fn (s &StyleComputer) cascade_reuse_key(mut cascaded CascadedProperties, abstract_element dom.AbstractElement, did_match_any_pseudo_element_rules bool, mode ComputeStyleMode, matching_rule_set MatchingRuleSet, logical_alias_mapping_context ?LogicalAliasMappingContext, hints []StyleProperty) ?[]u64 {
 	if disable_cascade_reuse || s.computed_property_page_batch_depth_ == 0 { return none }
 	pseudo := abstract_element.pseudo_element()
 	if pseudo == none && inline_style_for_abstract_element(abstract_element) != none { return none }
 	if override := s.position_try_override_ {
 		if voidptr(override.target.element()) == voidptr(abstract_element.element()) { return none }
 	}
-	mut key := []u64{cap: 64}
+	mut arena := cascaded.scratch_arena_
+	reuse_storage := !allocate_cascade_reuse_keys && arena != unsafe { nil }
+	entry := if reuse_storage { arena.enter() } else { platform.ArenaEntry{} }
+	defer { if reuse_storage { arena.leave(entry) } }
+	// The active cascade lease owns the lookup buffer. Cache entries copy it
+	// into batch storage before any later element can refill this lease.
+	mut key := if reuse_storage && cascaded.reuse_key_workspace_.cap != 0 {
+		cascaded.reuse_key_workspace_
+	} else {
+		[]u64{cap: 64}
+	}
+	key.clear()
 	key << u64(mode)
 	key << if did_match_any_pseudo_element_rules { u64(1) } else { u64(0) }
 	key << if p := pseudo { u64(p) + 1 } else { u64(0) }
@@ -89,6 +101,7 @@ fn (s &StyleComputer) cascade_reuse_key(abstract_element dom.AbstractElement, di
 		key << u64(voidptr(hint.value))
 		key << u64(hint.important)
 	}
+	if reuse_storage { cascaded.reuse_key_workspace_ = key }
 	return key
 }
 
@@ -100,7 +113,7 @@ fn (s &StyleComputer) compute_cascaded_values_reusing(mut cascaded_properties Ca
 	} else {
 		[]StyleProperty{}
 	}
-	key := s.cascade_reuse_key(abstract_element, did_match_any_pseudo_element_rules, mode,
+	key := s.cascade_reuse_key(mut cascaded_properties, abstract_element, did_match_any_pseudo_element_rules, mode,
 		matching_rule_set, logical_alias_mapping_context, hints) or {
 		s.compute_cascaded_values_with_hints(mut cascaded_properties, abstract_element, did_match_any_pseudo_element_rules, mode, matching_rule_set, logical_alias_mapping_context, []PropertyID{}, hints)
 		return

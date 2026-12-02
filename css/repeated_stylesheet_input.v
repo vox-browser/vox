@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import os
@@ -17,15 +18,15 @@ struct StylesheetConversionSeen {
 // admits identical bytes to the existing bounded syntax cache. Only immutable,
 // context-free components are reused; every CSSOM sheet and declaration owner
 // is still converted independently with its own URL and document context.
-fn stylesheet_conversion_input(text string) ParserTokenStream {
+fn stylesheet_conversion_input(text string) StylesheetSyntaxBorrow {
 	if !disable_repeated_stylesheet_input && stylesheet_syntax_cache_.admit_conversion_input(text) {
 		if repeated_stylesheet_input_diagnostics && !repeated_stylesheet_input_reported {
 			repeated_stylesheet_input_reported = true
 			eprintln('Vox stylesheet input: repeated source admitted to bounded syntax cache')
 		}
-		return stylesheet_parser_input(text)
+		return stylesheet_syntax_cache_.borrow(text)
 	}
-	return ParserTokenStream.from_transient_source(text, 'utf-8')
+	return StylesheetSyntaxBorrow{values: ParserTokenStream.from_transient_source(text, 'utf-8').values}
 }
 
 fn (mut cache StylesheetSyntaxCache) admit_conversion_input(text string) bool {

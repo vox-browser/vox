@@ -42,8 +42,8 @@ fn test_reflect_apply_validates_callable_before_list_reads_and_forwards_original
 		function := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [receiver, mut log] (mut vm VM) !Value {
 			log.events << 'call'
 			assert same_value(vm.this_value(), receiver)
-			assert vm.argument_count() == 2 && vm.argument(0).number == 20
-				&& vm.argument(1).number == 21
+			assert vm.argument_count() == 2 && vm.argument(0).as_double() == 20
+				&& vm.argument(1).as_double() == 21
 			return Value.from_i32(77)
 		}, 2, PropertyName.from_str('callback'), none)
 		result := reflect_call_body(mut vm, false, [
@@ -51,7 +51,7 @@ fn test_reflect_apply_validates_callable_before_list_reads_and_forwards_original
 			receiver,
 			Value.from_object(list),
 		])!
-		assert result.number == 77
+		assert result.as_double() == 77
 		assert log.events == ['length', '0', '1', 'call']
 		log.events.clear()
 	}
@@ -62,8 +62,8 @@ fn test_reflect_apply_propagates_list_and_call_errors_and_supports_bound_targets
 	mut vm := VM.create()
 	base := create_simple_execution_context(mut vm)
 	function := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn (mut vm VM) !Value {
-		assert vm.this_value().number == 42 && vm.argument_count() == 2
-		assert vm.argument(0).number == 1 && vm.argument(1).number == 2
+		assert vm.this_value().as_double() == 42 && vm.argument_count() == 2
+		assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2
 		return throw_completion(Value.from_i32(77))
 	}, 2, PropertyName.from_str('callback'), none)
 	bound := BoundFunction.create(vm.realm(), function.object, Value.from_i32(42), [
@@ -77,7 +77,7 @@ fn test_reflect_apply_propagates_list_and_call_errors_and_supports_bound_targets
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	list.define_native_accessor(mut vm, vm.realm(), PropertyName.from_number(0), fn (mut vm VM) !Value {
 		return throw_completion(Value.from_i32(99))
@@ -87,7 +87,7 @@ fn test_reflect_apply_propagates_list_and_call_errors_and_supports_bound_targets
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	for value in [js_null(), js_undefined(), Value.from_string(vm.create_string_from_str('12'))] {
 		if _ := reflect_call_body(mut vm, false, [Value.from_object(function.object),
@@ -155,8 +155,8 @@ fn test_reflect_construct_preserves_explicit_new_target_and_nested_bound_constru
 		log.events << 'construct'
 		assert voidptr(vm.realm()) == voidptr(foreign) && voidptr(new_target) == voidptr(new_object)
 		assert vm.argument_count() == 3
-		assert vm.argument(0).number == 1 && vm.argument(1).number == 2
-			&& vm.argument(2).number == 3
+		assert vm.argument(0).as_double() == 1 && vm.argument(1).as_double() == 2
+			&& vm.argument(2).as_double() == 3
 		return BooleanObject.create_with_prototype(foreign, true, new_target.get(mut vm,
 			PropertyName.from_str('prototype'))!.as_object()).object
 	}, 3, PropertyName.from_str('Target'))

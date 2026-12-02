@@ -8,7 +8,7 @@ fn global_escape(mut vm VM) !Value {
 	unescaped_set := 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789@*_+-./'.bytes()
 	hex := '0123456789ABCDEF'.bytes()
 	mut escaped := []u16{}
-	for unit in input.utf16.data {
+	for unit in input.utf16.as_slice() {
 		if unit < 0x80 && unescaped_set.contains(u8(unit)) {
 			escaped << unit
 		} else if unit < 256 {
@@ -24,7 +24,7 @@ fn global_escape(mut vm VM) !Value {
 			escaped << u16(hex[unit & 15])
 		}
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(escaped)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(escaped)))
 }
 
 fn legacy_hex_value(units []u16) ?u16 {
@@ -38,7 +38,7 @@ fn legacy_hex_value(units []u16) ?u16 {
 
 fn global_unescape(mut vm VM) !Value {
 	input := vm.argument(0).to_primitive_string(mut vm)!
-	units := input.utf16.data
+	units := input.utf16.as_slice()
 	mut unescaped := []u16{cap: units.len}
 	mut index := 0
 	for index < units.len {
@@ -62,7 +62,7 @@ fn global_unescape(mut vm VM) !Value {
 		unescaped << unit
 		index++
 	}
-	return Value.from_string(vm.create_string(Utf16String.from_slice(unescaped)))
+	return Value.from_string(vm.adopt_string(Utf16String.from_slice(unescaped)))
 }
 
 // SetDefaultGlobalBindings installs these legacy properties after the value

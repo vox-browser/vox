@@ -30,7 +30,7 @@ fn initialize_generator_creation_intrinsics(mut vm VM, mut realm Realm) {
 				install_intrinsic_method(mut vm, realm, mut generator, name, 1, fn [kind] (mut vm VM) !Value {
 					value := vm.this_value()
 					if value.is_object() {
-						if mut execution := value.as_object().generator_execution {
+						if mut execution := value.as_object().exotic_slots.generator_execution {
 							return execution.resume(mut vm, vm.argument(0), kind)
 						}
 					}

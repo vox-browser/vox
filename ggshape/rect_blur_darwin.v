@@ -10,7 +10,9 @@ fn C.sg_mtl_device() voidptr
 fn C.vox_rect_blur_texture(voidptr, &u8, i32, i32, i32, &f32, f32, i32, &f32) voidptr
 fn C.vox_rect_blur_release_texture(voidptr)
 
-fn rectangular_shadow_supported(shape &C.VoxGraphiteShape) bool {
+// The analytic blur builds coverage independently of the backdrop. Its paint
+// pass can upload and read only the rectangle the caller will publish.
+pub fn rectangular_shadow_supported(shape &C.VoxGraphiteShape) bool {
 	return shape.fill == 10 && affine_shadow_supported(shape)
 		&& shape.rect[2] > 0 && shape.rect[3] > 0 && shape.rect[4..12].all(it == 0)
 }

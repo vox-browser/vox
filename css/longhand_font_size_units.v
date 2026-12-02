@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -54,7 +55,7 @@ fn (s &StyleComputer) font_size_longhand_question_is_repeated(parent &ComputedPr
 // Root/policy changes inside one synchronous batch are uncommon. Once seen,
 // leave relative declarations on the full computation path for this batch;
 // absolute-value reuse remains available. The next outer batch starts fresh.
-fn (s &StyleComputer) font_size_longhand_environment_is_stable(key &ComputedLonghandReuseKey) bool {
+fn (s &StyleComputer) font_size_longhand_environment_is_stable(key ComputedLonghandReuseKey) bool {
 	mut arena := s.computed_property_page_index_arena()
 	allocation := arena.enter()
 	defer { arena.leave(allocation) }

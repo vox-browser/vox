@@ -16,7 +16,7 @@ fn test_idle_callbacks_use_native_window_handles_deadlines_and_ignore_returned_t
 	for _, record in host.idle_callbacks { assert !arena.contains(record) && !arena.contains(record.callback.as_object()) }
 	arena.reset(); arena.release()
 	assert host.idle_callbacks.len == 1 && window.has_idle_callbacks()
-	handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('handle'))!.number)
+	handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('handle'))!.as_double())
 	window.invoke_idle_callback_timeout(handle)
 	assert frame_eval(mut vm, 'calls===1&&strictReceiver&&thenReads===0&&deadline instanceof IdleDeadline&&deadline.didTimeout&&deadline.timeRemaining()===0&&Object.prototype.toString.call(deadline)==="[object IdleDeadline]"')!.as_bool()
 	assert host.idle_callbacks.len == 0 && !window.has_idle_callbacks() && errors.values.len == 0
@@ -36,7 +36,7 @@ fn test_idle_callback_errors_cancellation_during_delivery_and_shutdown_clear_roo
 	mut host, mut vm, mut window, errors := frame_fixture()!
 	frame_eval(mut vm, 'var calls=0,cancelled;var first=requestIdleCallback(()=>{cancelIdleCallback(cancelled);calls++;requestIdleCallback(()=>calls++)});cancelled=requestIdleCallback(()=>calls+=100);var failed=requestIdleCallback(()=>{throw Error("idle failure")}),infinite=requestIdleCallback(()=>{while(true){}})')!
 	for name in ['first','failed','infinite'] {
-		handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str(name))!.number)
+		handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str(name))!.as_double())
 		window.invoke_idle_callback_timeout(handle)
 	}
 	assert frame_eval(mut vm, 'calls===1')!.as_bool()
@@ -54,9 +54,9 @@ fn test_cached_idle_callback_uses_reused_native_code_without_compiler() {
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		frame_eval(mut vm, 'var answer=0,handle=requestIdleCallback(d=>{answer=d.didTimeout?42:0},{timeout:1000})')!
-		handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('handle'))!.number)
+		handle := u32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('handle'))!.as_double())
 		window.invoke_idle_callback_timeout(handle)
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!; stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits >= 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
 		assert errors.values.len == 0

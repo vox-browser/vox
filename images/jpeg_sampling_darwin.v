@@ -47,7 +47,7 @@ fn (mut app BrowserApp) draw_sampled_jpeg(command &layout.PaintCommand, image &g
 		app.background_image_ids[key.clone()] = uploaded.id
 		decoded = app.ctx.get_cached_image_by_idx(uploaded.id)
 	}
-	mut clipping := clip
+	mut clipping := unsafe { clip }
 	clipping[0] += f32(matrix[4])
 	clipping[1] += f32(matrix[5])
 	drawn := C.native_draw_sampled_png(decoded.data, i32(dw), i32(dh), i32(image.width), i32(image.height), 6,

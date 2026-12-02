@@ -1,3 +1,4 @@
+@[has_globals]
 module layout
 
 import dom
@@ -37,9 +38,10 @@ fn layout_text_first_letter_owner(handle voidptr) ?&dom.Element {
 // Lazy read-only caret providers bind that exact committed LayoutState, so a
 // copied projection cannot silently switch to a later geometry pass.
 
-fn attachment_parent_user_select(root &Node) css.UserSelect {
- if parent := root.parent() { return parent.user_select_used_value() }
- return .text
+fn attachment_dom_element(box &Node, dom_node ?&dom.Node) ?&dom.Element {
+	if box.is_generated_for_pseudo_element() { return none }
+	node := dom_node or { return none }
+	return node.as_element()
 }
 
 // Attach populated LayoutNode placeholders onto the DOM for the laid-out tree rooted at `root_box`.
@@ -55,7 +57,13 @@ fn attach_dom_layout_tree(root &Node, state ?&LayoutState, collect_text_chunks b
 	retain_live_nodes bool, provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
 	mut workspace := DOMLayoutAttachmentWorkspace.new(root)
 	defer { workspace.finish() }
-	return attach_layout_node_recursive(root, none, state, attachment_parent_user_select(root),
+	mut parent_element := ?&dom.Element(none)
+	mut parent_select := css.UserSelect.text
+	if parent := root.parent() {
+		parent_element = attachment_dom_element(parent, parent.dom_node())
+		parent_select = parent.user_select_used_value()
+	}
+	return attach_layout_node_recursive(root, none, state, parent_element, parent_select,
 		collect_text_chunks, mut workspace, retain_live_nodes, provider)
 }
 
@@ -408,12 +416,13 @@ fn collect_uncached_dom_visual_lines(box &Node, state &LayoutState) []dom.Visual
 }
 
 fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, state ?&LayoutState,
-	parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
+	parent_element ?&dom.Element, parent_user_select css.UserSelect, collect_text_chunks bool, mut workspace DOMLayoutAttachmentWorkspace,
 	retain_live_nodes bool, visual_lines_provider &dom.LayoutVisualLinesProvider) &dom.LayoutNode {
 	mut visibility := dom.CSSVisibility_.visible
 	mut content_visibility := dom.CSSContentVisibility_.visible
 	mut overflow_x := dom.CSSOverflow_.visible
-	user_select := box.user_select_used_value_with_parent(parent_user_select)
+	box_dom_node := box.dom_node()
+	user_select := box.user_select_used_value_with_parent(box_dom_node, parent_element, parent_user_select)
 	if styled := box.as_node_with_style() {
 		visibility = visibility_to_dom_for_layout(styled.computed_values().visibility())
 		content_visibility = content_visibility_to_dom_for_layout(styled.computed_values().content_visibility())
@@ -442,7 +451,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			paintables_: retained_paintables
 		}
 	}
-	placeholder.dom_node_ = box.dom_node()
+	placeholder.dom_node_ = box_dom_node
 	placeholder.parent_ = parent_placeholder
 	placeholder.is_anonymous_ = box.is_anonymous()
 	placeholder.is_text_node_ = box.is_text_node()
@@ -557,7 +566,7 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			parent.children_ << placeholder
 		}
 	}
-	if dom_node := box.dom_node() {
+	if dom_node := box_dom_node {
 		// A DOM element has one primary layout node. Inline continuations carry
 		// the same DOM node but point back to that primary node.
 		is_continuation := if metrics := box.as_node_with_style_and_box_model_metrics() {
@@ -590,9 +599,13 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 			}
 		}
 	}
-	for child in box.children() {
-		attach_layout_node_recursive(child, placeholder, state, user_select, collect_text_chunks,
-			mut workspace, retain_live_nodes, visual_lines_provider)
+	children := box.children()
+	if children.len != 0 {
+		element := attachment_dom_element(box, box_dom_node)
+		for child in children {
+			attach_layout_node_recursive(child, placeholder, state, element, user_select, collect_text_chunks,
+				mut workspace, retain_live_nodes, visual_lines_provider)
+		}
 	}
 	return placeholder
 }

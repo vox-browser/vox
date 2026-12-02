@@ -1,25 +1,25 @@
 # LibWeb V translation inventory
 
-## Ladybird July 13–22, 2026 backward-port batch (2026-11-30)
-
-Reviewed all **633 Ladybird commits** with UTC committer timestamps from July 13 through July 22, 2026. Git and GitHub API inventories match exactly. This batch is stacked on [PR #78](https://github.com/vox-browser/vox/pull/78) and preserves the newer translated windows.
-
-Implemented **31 focused production changes across 41 V files**, drawing on **35 upstream commits**: namespace/An+B matching and serialization, CSS colors/filters/custom functions, duplicate animation identities, SVG viewport bounds, replaced sizing, sticky offsets, unequal table spans, propagated background invalidation, DOM/style-based selection, caret-column preservation, native Array.lastIndexOf, form event ordering, nonce eligibility and detached-document guards. Nine source commits have explicitly partial translations.
-
-The final pinned-V native import-graph check, all changed-file syntax checks and the embedded SVG JavaScript syntax check pass. The additional macOS-target check is blocked by the unavailable HarfBuzz V dependency. **No tests or fixtures were added, modified or run; no full browser build or runtime parity is claimed.** See the [audit](docs/LADYBIRD_2026-07-13_2026-07-22.md) and [complete per-commit inventory](docs/LADYBIRD_2026-07-13_2026-07-22_INVENTORY.md) for source mappings, actual review depths, validation and remaining work. Next older window: **July 3–12, 2026**.
-
-## Ladybird July 23–August 1, 2026 backward-port batch (2026-11-29)
-
-Reviewed all **552 Ladybird commits** with UTC committer timestamps from July 23 through August 1, 2026. Git and GitHub API inventories match exactly. This batch is stacked on [PR #77](https://github.com/vox-browser/vox/pull/77) and preserves the newer translated windows.
-
-Implemented **22 focused production changes across 40 V files**, drawing on **33 upstream commits**: CSS keyframe parsing and live APIs, animation event identity/style-dependent reads, custom-function/container-query handling, touch-action and prefixed compatibility values, legacy flex sizing, generated-content resolution, border geometry/queue ordering, caret-independent whitespace, scroll offset visibility, parser/history guards, and Web Audio getter/error fixes. Broad partially translated commits retain explicit deferred status.
-
-Final V syntax/import-graph checks and four embedded-JavaScript syntax checks pass. **No tests or fixtures were added, modified or run; no full browser build or runtime parity is claimed.** See the [audit](docs/LADYBIRD_2026-07-23_2026-08-01.md) and [complete per-commit inventory](docs/LADYBIRD_2026-07-23_2026-08-01_INVENTORY.md) for source mappings, actual review depths, validation and remaining integration work. Next older window: **July 13–22, 2026**.
-
 Upstream reference: `~/code/3rd/ladybird/Libraries/LibWeb`
 
 Translation workspace: `~/code/vox2`
 Audited: 2026-09-30
+
+## November 16–26 upstream correctness ports — 2026-11-26
+
+The [November 26 audit](docs/upstream-sync/2026-11-26.md) screens 1,515 Ladybird
+commits and translates 28 upstream changes into 22 focused implementation
+slices. They cover table sizing, CSS parsing and UA links, option labels,
+HTML parser state and character references, preserved tabs and editing
+whitespace, EventSource, TextDecoder, DataTransfer, srcdoc/media documents,
+and singleton array sorting. All 24 changed V files passed syntax checks and
+the selected module import graph passed V's semantic checker. Each port now
+has focused tests, and nine existing test files that encoded the replaced
+behavior were migrated. Pixel and Hacker News instruction comparisons show no
+change. The audit records these results, native build limitations,
+model/browser integration boundaries, already-present behavior, and deferred
+coordinated ports.
+The dated inventory totals below are unchanged.
 
 ## August 2–11 backfill — 2026-11-29
 
@@ -30,9 +30,27 @@ serialization, detached computed maps, generated text, SVG stroke calculations,
 document-specific media policy, table/inline/legend layout, used transform-style,
 transition event identity, scalar-string boundaries and history bookkeeping.
 The complete inventory records actual review depth, existing coverage and
-deferred integrations. This batch is stacked on the open August 12–21 PR.
-Tests and fixtures are unchanged and unrun; compiler and script-syntax checks
-passed. The historical inventory totals below are unchanged.
+deferred integrations. The audit records the macOS build, test, pixel and
+instruction checks made at merge. The historical inventory totals below are
+unchanged.
+
+## July 23–August 1 backfill — 2026-11-29
+
+The [July 23–August 1 audit](docs/LADYBIRD_2026-07-23_2026-08-01.md) reviews
+552 upstream commits in the ten UTC days preceding PR #77. This batch draws
+on 33 upstream commits for CSS keyframe lists and live APIs, animation event
+identity, custom functions, compatibility values, legacy flex sizing, generated
+content, border painting, parser and history guards, and Web Audio. The
+[complete inventory](docs/LADYBIRD_2026-07-23_2026-08-01_INVENTORY.md) records
+the translated subsets and deferred work.
+
+## July 13–22 backfill — 2026-11-30
+
+Reviewed all **633 Ladybird commits** with UTC committer timestamps from July 13 through July 22, 2026. Git and GitHub API inventories match exactly. This batch follows [PR #78](https://github.com/vox-browser/vox/pull/78).
+
+Implemented **31 focused production changes across 41 V files**, drawing on **35 upstream commits**: namespace/An+B matching and serialization, CSS colors/filters/custom functions, duplicate animation identities, SVG viewport bounds, replaced sizing, sticky offsets, unequal table spans, propagated background invalidation, DOM/style-based selection, caret-column preservation, native Array.lastIndexOf, form event ordering, nonce eligibility and detached-document guards. Nine source commits have explicitly partial translations.
+
+The final pinned-V native import-graph check, all changed-file syntax checks and the embedded SVG JavaScript syntax check pass. The additional macOS-target check is blocked by the unavailable HarfBuzz V dependency. **No tests or fixtures were added, modified or run; no full browser build or runtime parity is claimed.** See the [audit](docs/LADYBIRD_2026-07-13_2026-07-22.md) and [complete per-commit inventory](docs/LADYBIRD_2026-07-13_2026-07-22_INVENTORY.md) for source mappings, actual review depths, validation and remaining work. Next older window: **July 3–12, 2026**.
 
 ## August 12–21 backfill — 2026-11-29
 
@@ -42,8 +60,9 @@ changes across 36 V files for host trust, CSS computation/invalidation, SVG tree
 construction, table-border painting, intrinsic sizing, DOM lifecycle/selection,
 slot assignment, text controls, scrolling and CORS compatibility. The complete
 inventory records actual review depth, existing coverage, scoped ports and
-deferred integrations. This batch is stacked on the open August 22–31 PR.
-Tests and fixtures are unchanged and unrun; compiler-only checks passed.
+deferred integrations. Four tests that encoded the replaced behavior were
+migrated at merge; the audit records the macOS build, test, pixel and
+instruction checks.
 The historical inventory totals below are unchanged.
 
 ## August 22–31 backfill — 2026-11-29
@@ -54,8 +73,8 @@ merged September 1–9 backfill. It translates 16 selected fixes and optimizatio
 for scrolling, ranges, computed style, selectors, layout markers, media
 timestamps, cascade order, animation invalidation, font descriptors, cache policy, and site
 compatibility. The complete inventory records existing coverage and deferred
-work. Tests are unchanged and unrun at the user's request; the audit records
-compiler validation and the remaining native and cascade-test maintenance work.
+work. Two cascade tests were migrated at merge; the audit records the macOS
+build, test, pixel and instruction checks.
 The historical inventory totals below are unchanged.
 
 ## November 1 upstream correctness ports — 2026-11-10

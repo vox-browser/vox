@@ -54,6 +54,26 @@ fn (mut fixture ModuleGraphFixture) load_and_link(filename string) !&SourceTextM
 	return entry
 }
 
+fn test_evaluated_module_releases_bytecode_and_keeps_lazy_exports() {
+	mut fixture := new_module_graph_fixture({
+		'/a.js': 'export class Counter { value=40; } export function current(){return new Counter().value+2}'
+		'/b.js': 'export {current as read} from "./a.js";'
+	})!
+	mut original := fixture.load_and_link('/a.js')!
+	assert original.module_executable?.instructions.len > 0
+	first := original.evaluate(mut fixture.vm)!
+	assert first.promise.state == .fulfilled
+	assert original.module_executable?.instructions.cap == 0
+	assert original.module_executable?.operand_slots.cap == 0
+	assert voidptr(original.evaluate(mut fixture.vm)!) == voidptr(first)
+	$if gcboehm ? { gc_collect() }
+	mut reexport := fixture.load_and_link('/b.js')!
+	assert reexport.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	function := reexport.export_value(mut fixture.vm, utf16_string('read'))!
+	assert function.as_object().source_text()?.str() == 'function current(){return new Counter().value+2}'
+	assert call(mut fixture.vm, function, js_undefined(), [])!.as_double() == 42
+}
+
 fn test_module_graph_imports_and_reexports_retain_live_binding_identity() {
 	mut fixture := new_module_graph_fixture({
 		'/a.js':'export let n=1;export function inc(){n++}'
@@ -62,13 +82,13 @@ fn test_module_graph_imports_and_reexports_retain_live_binding_identity() {
 	})!
 	mut entry := fixture.load_and_link('/main.js')!
 	assert entry.evaluate(mut fixture.vm)!.promise.state==.fulfilled
-	assert entry.export_value(mut fixture.vm,utf16_string('default'))!.number==2
+	assert entry.export_value(mut fixture.vm,utf16_string('default'))!.as_double()==2
 	function := entry.export_value(mut fixture.vm,utf16_string('current'))!
-	assert call(mut fixture.vm,function,js_undefined(),[])!.number==2
+	assert call(mut fixture.vm,function,js_undefined(),[])!.as_double()==2
 	a := fixture.modules['/a.js']!
 	call(mut fixture.vm,a.export_value(mut fixture.vm,utf16_string('inc'))!,js_undefined(),[])!
-	assert call(mut fixture.vm,function,js_undefined(),[])!.number==3
-	assert entry.export_value(mut fixture.vm,utf16_string('default'))!.number==2
+	assert call(mut fixture.vm,function,js_undefined(),[])!.as_double()==3
+	assert entry.export_value(mut fixture.vm,utf16_string('default'))!.as_double()==2
 	assert fixture.requests['/a.js']==1
 	assert fixture.vm.execution_context_stack().len==1
 	assert fixture.vm.interpreter_stack().depth()==0
@@ -81,7 +101,7 @@ fn test_module_graph_cycles_hoist_functions_and_preserve_lexical_tdz() {
 	})!
 	mut entry := fixture.load_and_link('/a.js')!
 	assert entry.evaluate(mut fixture.vm)!.promise.state==.fulfilled
-	assert entry.export_value(mut fixture.vm,utf16_string('total'))!.number==2
+	assert entry.export_value(mut fixture.vm,utf16_string('total'))!.as_double()==2
 	b := fixture.modules['/b.js']!
 	assert b.export_value(mut fixture.vm,utf16_string('seen'))!.as_string().str()=='function'
 	mut failure := new_module_graph_fixture({
@@ -96,7 +116,7 @@ fn test_module_graph_cycles_hoist_functions_and_preserve_lexical_tdz() {
 	mut failed_child := failure.modules['/b.js']!
 	assert failed_child.evaluate(mut failure.vm)!.promise.state==.rejected
 	mut global := failure.realm.global_object_record()
-	assert global.get(mut failure.vm,PropertyName.from_str('attempts'))!.number==1
+	assert global.get(mut failure.vm,PropertyName.from_str('attempts'))!.as_double()==1
 }
 
 fn test_module_graph_namespace_reads_are_live_readonly_and_have_stable_identity() {
@@ -125,14 +145,14 @@ fn test_module_graph_namespace_reads_are_live_readonly_and_have_stable_identity(
 	keys := namespace.own_property_keys()
 	assert keys[0].equals(PropertyName.from_str('10'))
 	assert keys[1].equals(PropertyName.from_str('2'))
-	assert namespace.get(mut fixture.vm,PropertyName.from_str('n'))!.number==1
-	assert bridge_namespace.get(mut fixture.vm,PropertyName.from_str('alias'))!.number==1
+	assert namespace.get(mut fixture.vm,PropertyName.from_str('n'))!.as_double()==1
+	assert bridge_namespace.get(mut fixture.vm,PropertyName.from_str('alias'))!.as_double()==1
 	assert voidptr(bridge_namespace.get(mut fixture.vm,PropertyName.from_str('bag'))!.as_object())==voidptr(namespace)
 	assert !namespace.internal_set(mut fixture.vm,PropertyName.from_str('n'),Value.from_i32(9),Value.from_object(namespace))!
 	call(mut fixture.vm,a.export_value(mut fixture.vm,utf16_string('inc'))!,js_undefined(),[])!
-	assert namespace.get(mut fixture.vm,PropertyName.from_str('n'))!.number==2
-	assert bridge_namespace.get(mut fixture.vm,PropertyName.from_str('alias'))!.number==2
-	assert call(mut fixture.vm,entry.export_value(mut fixture.vm,utf16_string('current'))!,js_undefined(),[])!.number==4
+	assert namespace.get(mut fixture.vm,PropertyName.from_str('n'))!.as_double()==2
+	assert bridge_namespace.get(mut fixture.vm,PropertyName.from_str('alias'))!.as_double()==2
+	assert call(mut fixture.vm,entry.export_value(mut fixture.vm,utf16_string('current'))!,js_undefined(),[])!.as_double()==4
 	assert voidptr(entry.export_value(mut fixture.vm,utf16_string('ns'))!.as_object())==voidptr(namespace)
 	assert call(mut fixture.vm, entry.export_value(mut fixture.vm, utf16_string('ownsExports'))!, js_undefined(), [])!.as_bool()
 }
@@ -179,7 +199,7 @@ fn test_module_graph_loading_can_complete_asynchronously_and_rejects_once() {
 	root.link(mut fixture.vm)!
 	assert root.evaluate(mut fixture.vm)!.promise.state==.fulfilled
 	mut globals := fixture.realm.global_object_record()
-	assert globals.get(mut fixture.vm,PropertyName.from_str('sharedRuns'))!.number==1
+	assert globals.get(mut fixture.vm,PropertyName.from_str('sharedRuns'))!.as_double()==1
 	mut failed := new_module_graph_fixture({'/main.js':'import "./missing.js";import "./late.js";','/late.js':'export const x=1;'})!
 	failed.deferred=true
 	mut entry := failed.modules['/main.js']!
@@ -199,7 +219,7 @@ fn test_module_graph_uses_one_execution_budget_for_all_dependency_bodies() {
 	assert result.promise.state==.rejected
 	assert result.promise.result.as_object().error_message()?.contains('instruction budget')
 	mut later := Script.parse('6*7',fixture.realm,'later.js',unsafe { nil })!
-	assert fixture.vm.run(mut later)!.number==42
+	assert fixture.vm.run(mut later)!.as_double()==42
 }
 
 fn test_import_bindings_reject_assignment_without_changing_the_exporter() {
@@ -211,7 +231,7 @@ fn test_import_bindings_reject_assignment_without_changing_the_exporter() {
     result := root.evaluate(mut fixture.vm)!
     assert result.promise.state==.rejected
     assert result.promise.result.as_object().error_kind()?==.type_error
-    assert fixture.modules['/a.js']!.export_value(mut fixture.vm,utf16_string('n'))!.number==1
+    assert fixture.modules['/a.js']!.export_value(mut fixture.vm,utf16_string('n'))!.as_double()==1
 }
 
 fn test_module_requests_deduplicate_attribute_sets_without_requiring_key_order() {

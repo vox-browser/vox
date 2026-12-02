@@ -906,7 +906,7 @@ fn calculate_intrinsic_column_flex_width(mut state LayoutState, container &Node,
 	// A wrapped column's max-content cross size is the sum of the cross sizes
 	// of the lines produced under the definite main size. Use the largest item
 	// contribution as the available cross space while laying those lines out.
-	if constraint == .max_content && flex_used_wrap(container) != .nowrap {
+	if constraint == .max_content && flex_used_wrap(container.computed_values()) != .nowrap {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			largest = css_pixels_max(largest, flex_formatting_context_calculate_cross_max_content_contribution(mut state, item, false, initial_basis, available_main_size))
@@ -955,7 +955,10 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 	if flex_physical_direction(container) in [.column, .column_reverse] {
 		return calculate_intrinsic_column_flex_width(mut state, container, items, constraint)
 	}
-	if constraint == .min_content && flex_used_wrap(container) != .nowrap {
+	container_style := container.computed_values()
+	legacy_webkit_box := container_style.display().is_webkit_box_inside()
+	wraps := !legacy_webkit_box && container_style.flex_wrap() != .nowrap
+	if constraint == .min_content && wraps {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			box := item.as_box() or { continue }
@@ -982,7 +985,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		// items that definite cross size before their flex base is determined.
 		// This lets a content flex basis transfer the size through an intrinsic
 		// aspect ratio, exactly as the full FlexFormattingContext does in step 2.
-		if flex_used_wrap(container) == .nowrap
+		if !wraps
 			&& container_state.has_definite_height()
 			&& effective_flex_cross_alignment(container, item) in [.stretch, .normal]
 			&& property_is_auto(item.computed_values(), .height)
@@ -1011,7 +1014,8 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 			if transferred := flex_formatting_context_transferred_size_suggestion(item, item_state, true) {
 				base = transferred
 			} else {
-				base = if constraint == .min_content && flex_used_shrink_factor(item) != 0 {
+				base = if constraint == .min_content
+					&& flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box) != 0 {
 					calculate_min_content_width(mut state, box)
 				} else {
 					calculate_max_content_width(mut state, box)
@@ -1031,7 +1035,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		outer_base := base.plus(edge)
 		mut difference := contribution.minus(outer_base)
 		grow := f64(styled.computed_values().flex_grow())
-		shrink := f64(flex_used_shrink_factor(item))
+		shrink := f64(flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box))
 		scaled_shrink := shrink * base.to_double()
 		if difference.raw_value() > 0 {
 			difference = if grow >= 1 {
@@ -1073,14 +1077,14 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		product := if chosen > 0 {
 			chosen * f64(computed.flex_grow())
 		} else if chosen < 0 {
-			chosen * f64(flex_used_shrink_factor(item)) * bases[index].to_double()
+			chosen * f64(flex_used_shrink_factor(computed, legacy_webkit_box)) * bases[index].to_double()
 		} else {
 			0.0
 		}
 		mut result := bases[index].plus(CSSPixels.nearest_value_for(product))
 		styled := item.as_node_with_style() or { continue }
 		item_state := state.get(styled)
-		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false)
+		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false, legacy_webkit_box)
 		maximum := flex_used_main_maximum(mut state, item, item_state, true, none)
 		result = css_pixels_max(minimum, css_pixels_min(result, maximum))
 		total = total.plus(result).plus(edges[index])
@@ -1458,7 +1462,7 @@ fn intrinsic_width_depends_on_height(root &Node, mut cache IntrinsicSizes) bool 
 			if computed.writing_mode() != .horizontal_tb
 				|| (node.display().is_flex_inside()
 					&& computed.flex_direction() in [.column, .column_reverse]
-					&& flex_used_wrap(node) != .nowrap) {
+					&& flex_used_wrap(computed) != .nowrap) {
 				depends_on_height = true
 				break
 			}

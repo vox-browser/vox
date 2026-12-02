@@ -25,7 +25,7 @@ fn test_string_prototype_iterator_coerces_once_then_allocates_in_native_callee_r
 		[u16(0)]] {
 		step := call(mut vm, next, Value.from_object(first), []Value{})!.as_object()
 		assert !step.get(mut vm, PropertyName.from_str('done'))!.as_bool()
-		assert step.get(mut vm, PropertyName.from_str('value'))!.as_string().utf16.data == units
+		assert step.get(mut vm, PropertyName.from_str('value'))!.as_string().utf16.as_slice() == units
 	}
 	for _ in 0 .. 2 {
 		step := call(mut vm, next, Value.from_object(first), []Value{})!.as_object()

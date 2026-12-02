@@ -39,13 +39,13 @@ fn test_typed_array_find_short_circuits_large_views_without_collecting_indices()
 		expected_value := if descending { 42 } else { 17 }
 		callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
 			fn [expected_index, expected_value] (mut vm VM) !Value {
-			assert vm.argument(0).number == expected_value
-			assert vm.argument(1).number == f64(expected_index)
+			assert vm.argument(0).as_double() == expected_value
+			assert vm.argument(1).as_double() == f64(expected_index)
 			return Value.from_bool(true)
 		}, 3, PropertyName.from_str('predicate'), none)
 		result := typed_find_call(mut vm, name, Value.from_object(array.object),
 			[Value.from_object(callback.object)])!
-		assert result.number == if name.ends_with('Index') {
+		assert result.as_double() == if name.ends_with('Index') {
 			f64(expected_index)
 		} else {
 			f64(expected_value)
@@ -66,7 +66,7 @@ fn test_typed_array_find_direction_early_exit_and_value_captured_before_predicat
 			assert vm.argument_count() == 3
 				&& voidptr(vm.this_value().as_object()) == voidptr(parent)
 			assert voidptr(vm.argument(2).as_object()) == voidptr(array.object)
-			index := int(vm.argument(1).number)
+			index := int(vm.argument(1).as_double())
 			log.indices << index
 			if index == 1 {
 				typed_array_set_element(mut vm, mut array, CanonicalIndex.create(.index, 1),
@@ -80,7 +80,7 @@ fn test_typed_array_find_direction_early_exit_and_value_captured_before_predicat
 			Value.from_object(callback.object),
 			Value.from_object(parent),
 		])!
-		assert result.number == if name.ends_with('Index') {
+		assert result.as_double() == if name.ends_with('Index') {
 			1
 		} else {
 			42
@@ -109,7 +109,7 @@ fn test_typed_array_find_uses_snapshot_indices_with_live_values_after_resize_or_
 			mut log := &TypedFindLog{}
 			callback := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [mode, mut buffer, mut log] (mut vm VM) !Value {
 				assert vm.this_value().is_undefined()
-				log.indices << int(vm.argument(1).number)
+				log.indices << int(vm.argument(1).as_double())
 				log.values << vm.argument(0)
 				if log.indices.len == 1 {
 					if mode == 'grow' { assert buffer.try_resize(6, true)
@@ -135,27 +135,27 @@ fn test_typed_array_find_uses_snapshot_indices_with_live_values_after_resize_or_
 					} else {
 						[0, 1, 2]
 					}
-					assert result.number == -1 || result.is_undefined()
+					assert result.as_double() == -1 || result.is_undefined()
 				} else {
 					assert log.indices == if descending {
 						[2, 1]
 					} else {
 						[0, 1]
 					}
-					assert log.values[0].number == if descending {
+					assert log.values[0].as_double() == if descending {
 						43
 					} else {
 						17
 					}
 					assert log.values[1].is_undefined()
 					assert if name.ends_with('Index') {
-						result.number == 1
+						result.as_double() == 1
 					} else {
 						result.is_undefined()
 					}
 				}
 			} else {
-				assert mode == 'throw' && thrown_value(err).number == 99 && log.indices.len == 2
+				assert mode == 'throw' && thrown_value(err).as_double() == 99 && log.indices.len == 2
 			}
 			assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 		}
@@ -181,7 +181,7 @@ fn test_typed_array_find_empty_nonmatching_bigint_and_callback_validation() {
 			Value.from_object(predicate.object),
 		])!
 		assert if name.ends_with('Index') {
-			result.number == 0
+			result.as_double() == 0
 		} else {
 			result.as_bigint().big_integer.str() == '9007199254740993'
 		}
@@ -189,7 +189,7 @@ fn test_typed_array_find_empty_nonmatching_bigint_and_callback_validation() {
 			Value.from_object(predicate.object),
 		])!
 		assert if name.ends_with('Index') {
-			empty_result.number == -1
+			empty_result.as_double() == -1
 		} else {
 			empty_result.is_undefined()
 		}

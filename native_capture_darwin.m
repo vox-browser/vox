@@ -1212,6 +1212,7 @@ static int native_finish_owned_document_shape_raster(uint8_t *pixels, int left, 
 // The native boundary supplies the destination pixels; geometry and GPU
 // rasterization belong to V's gg.canvas adapter.
 #include "native/include/native_graphite_bridge.h"
+#include "native/include/native_rect_shadow_clip.h"
 extern int vox_draw_document_shape_pixels(uint8_t*, int, int, int, int, int, int, VoxGraphiteShape*);
 extern int vox_draw_document_shape_region_pixels(uint8_t*, int, int, int, int, int,
     int, int, int, int, VoxGraphiteShape*);
@@ -1318,6 +1319,26 @@ static int native_try_v_document_shape(VoxGraphiteShape shape, const float* matr
     float cropped[9]={matrix[0]*sx,matrix[2]*sx,(matrix[4]-geometry[0])*sx,
         matrix[1]*sy,matrix[3]*sy,(matrix[5]-geometry[1])*sy,0,0,1};
     memcpy(shape.matrix,cropped,sizeof(cropped));
+    if (fill == 10 && sx == scale && sy == scale && scale == truncf(scale)
+        && !getenv("VOX_DISABLE_RECT_SHADOW_CLIP_CULL")) {
+        CGAffineTransform ctm = CGContextGetCTM(context);
+        if (ctm.a == scale && ctm.d == scale && ctm.b == 0 && ctm.c == 0
+            && ctm.tx == trunc(ctm.tx) && ctm.ty == trunc(ctm.ty)
+            && canvas_height * scale == truncf(canvas_height * scale)) {
+            CGRect clip = CGContextGetClipBoundingBox(context);
+            const double raster_clip[4] = {
+                (CGRectGetMinX(clip) - geometry[0]) * sx,
+                (canvas_height - CGRectGetMaxY(clip) - geometry[1]) * sy,
+                (CGRectGetMaxX(clip) - geometry[0]) * sx,
+                (canvas_height - CGRectGetMinY(clip) - geometry[1]) * sy,
+            };
+            if (vox_rect_shadow_clip_is_interior(&shape, raster_clip, w, h)) {
+                if (getenv("VOX_RECT_SHADOW_CLIP_DIAGNOSTICS"))
+                    fprintf(stderr, "VOX_RECT_SHADOW_CLIP_CULLED width=%d height=%d\n", w, h);
+                return 1;
+            }
+        }
+    }
     native_v_shape_filter_clip(&shape,geometry,canvas_height,sx,sy,page_x,page_y,scroll_y);
     int first_x = (int)lround((geometry[0]-page_x)*scale);
     int first_y = (int)lround((geometry[1]-page_y+scroll_y)*scale);
@@ -2697,6 +2718,8 @@ typedef struct {
 	BOOL locked;
 	int references;
 	int callback_fired;
+	uint64_t reuse_frame;
+	BOOL reusable_empty;
 } NativeCSSFilterSurface;
 
 typedef struct {
@@ -2741,6 +2764,18 @@ static int native_css_filter_overflow_depth;
 static CIContext *native_css_filter_ci_context;
 VOX_NATIVE_STATE CIContext *native_css_filter_software_context;
 static CGColorSpaceRef native_css_filter_color_space;
+
+// One empty spatial-filter surface can serve later layers in the same paint.
+VOX_NATIVE_STATE IOSurfaceRef native_empty_css_filter_surface;
+VOX_NATIVE_STATE uint64_t native_empty_css_filter_surface_frame;
+
+static void native_initialize_css_filter_color_space(void) {
+	static dispatch_once_t once_token;
+	dispatch_once(&once_token, ^{
+		native_css_filter_color_space =
+			CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	});
+}
 
 static CIFormat native_css_filter_bitmap_format(size_t bits_per_component,
 	size_t bits_per_pixel, CGBitmapInfo info) {
@@ -2788,16 +2823,33 @@ void native_dispatch_browser_memory_cleanup(void *owner, void (*callback)(void *
 
 static uint64_t native_graphics_cleanup_generation;
 static BOOL native_idle_graphics_cleanup_scheduled;
+VOX_NATIVE_STATE uint64_t native_idle_graphics_last_frame_ns;
 
-void native_schedule_idle_graphics_cleanup(void) {
-	if (native_idle_graphics_cleanup_scheduled) return;
+static void native_arm_idle_graphics_cleanup(uint64_t delay_ns) {
 	native_idle_graphics_cleanup_scheduled = YES;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay_ns), dispatch_get_main_queue(), ^{
 		native_when_document_work_idle(^{
+			const uint64_t elapsed_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+				- native_idle_graphics_last_frame_ns;
+			if (elapsed_ns < NSEC_PER_SEC) {
+				native_arm_idle_graphics_cleanup(NSEC_PER_SEC - elapsed_ns);
+				return;
+			}
 			native_idle_graphics_cleanup_scheduled = NO;
 			native_discard_opacity_canvas_pool();
+			native_make_scroll_raster_idle();
+			const char *keep_frames = getenv("VOX_KEEP_IDLE_FRAME_BUFFERS");
+			if (!keep_frames || !*keep_frames) native_layer_discard_idle_frame_buffers();
+			native_make_paint_jpegs_idle();
 		});
 	});
+}
+
+void native_schedule_idle_graphics_cleanup(void) {
+	// Reclaim scratch after frames stop arriving. During animation or scroll
+	// the next draw can reuse the pool without recreating its surfaces.
+	native_idle_graphics_last_frame_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	if (!native_idle_graphics_cleanup_scheduled) native_arm_idle_graphics_cleanup(NSEC_PER_SEC);
 }
 
 static void native_release_unused_graphics_memory(void) {
@@ -2834,10 +2886,9 @@ void native_schedule_static_graphics_cleanup(void) {
 }
 
 static void native_initialize_css_filter_renderer(void) {
+	native_initialize_css_filter_color_space();
 	static dispatch_once_t once_token;
 	dispatch_once(&once_token, ^{
-		native_css_filter_color_space =
-			CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 		native_css_filter_ci_context = [CIContext contextWithOptions:@{
 			kCIContextWorkingColorSpace : (__bridge id)native_css_filter_color_space,
 			kCIContextOutputColorSpace : (__bridge id)native_css_filter_color_space,
@@ -2858,10 +2909,27 @@ void native_prepare_css_filter_renderer(void) {
 		native_css_filter_ci_context != nil, (CACurrentMediaTime() - started) * 1e6);
 }
 
+static void native_discard_empty_css_filter_surface(void) {
+	if (native_empty_css_filter_surface) CFRelease(native_empty_css_filter_surface);
+	native_empty_css_filter_surface = NULL;
+	native_empty_css_filter_surface_frame = 0;
+}
+
 static void native_release_css_filter_surface(NativeCSSFilterSurface *source) {
 	if (__atomic_sub_fetch(&source->references, 1, __ATOMIC_ACQ_REL) != 0) return;
-	if (source->locked) IOSurfaceUnlock(source->surface, 0, NULL);
-	CFRelease(source->surface);
+	IOSurfaceRef surface = source->surface;
+	BOOL unlocked = !source->locked || IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess;
+	// Empty inputs exit before creating a CIImage. Quartz's data-release
+	// callback establishes that a new CGContext may take over the bytes.
+	if (unlocked && source->reuse_frame && [NSThread isMainThread] && source->reusable_empty
+		&& native_font_compositing_context && native_document_submission_current
+		&& source->reuse_frame == native_document_submission_current->token
+		&& !native_empty_css_filter_surface && !IOSurfaceIsInUse(surface)) {
+		native_empty_css_filter_surface = surface;
+		native_empty_css_filter_surface_frame = source->reuse_frame;
+	} else {
+		CFRelease(surface);
+	}
 	free(source);
 }
 
@@ -2875,11 +2943,30 @@ static void native_css_filter_context_released(void *info, void *pixels) {
 static CGContextRef native_create_css_filter_surface_context(size_t width, size_t height,
 	CGColorSpaceRef color_space, NativeCSSFilterSurface **source_surface) {
 	if (!width || !height || width > SIZE_MAX / 4 / height || !color_space) return NULL;
-	IOSurfaceRef surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
-		(__bridge id)kIOSurfaceWidth: @(width), (__bridge id)kIOSurfaceHeight: @(height),
-		(__bridge id)kIOSurfaceBytesPerElement: @4,
-		(__bridge id)kIOSurfacePixelFormat: @((uint32_t)'RGBA'),
-	});
+	uint64_t reuse_frame = [NSThread isMainThread] && native_font_compositing_context
+		&& native_document_submission_current && !getenv("VOX_DISABLE_EMPTY_CSS_FILTER_SURFACE_REUSE")
+		? native_document_submission_current->token : 0;
+	IOSurfaceRef surface = NULL;
+	if (reuse_frame && native_empty_css_filter_surface) {
+		if (native_empty_css_filter_surface_frame == reuse_frame
+			&& IOSurfaceGetWidth(native_empty_css_filter_surface) == width
+			&& IOSurfaceGetHeight(native_empty_css_filter_surface) == height) {
+			surface = native_empty_css_filter_surface;
+			native_empty_css_filter_surface = NULL;
+			native_empty_css_filter_surface_frame = 0;
+			if (getenv("VOX_EMPTY_CSS_FILTER_SURFACE_REUSE_DIAGNOSTICS"))
+				fprintf(stderr, "VOX_EMPTY_CSS_FILTER_SURFACE_REUSED size=%zux%zu\n", width, height);
+		} else {
+			native_discard_empty_css_filter_surface();
+		}
+	}
+	if (!surface) {
+		surface = IOSurfaceCreate((__bridge CFDictionaryRef)@{
+			(__bridge id)kIOSurfaceWidth: @(width), (__bridge id)kIOSurfaceHeight: @(height),
+			(__bridge id)kIOSurfaceBytesPerElement: @4,
+			(__bridge id)kIOSurfacePixelFormat: @((uint32_t)'RGBA'),
+		});
+	}
 	if (!surface) return NULL;
 	NativeCSSFilterSurface *source = (NativeCSSFilterSurface *)malloc(sizeof(*source));
 	if (!source) {
@@ -2888,6 +2975,8 @@ static CGContextRef native_create_css_filter_surface_context(size_t width, size_
 	}
 	*source = (NativeCSSFilterSurface){.surface = surface,
 		.locked = IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess, .references = 2};
+	if (reuse_frame && IOSurfaceGetAllocSize(surface) <= 16 * 1024 * 1024)
+		source->reuse_frame = reuse_frame;
 	void *pixels = source->locked ? IOSurfaceGetBaseAddress(surface) : NULL;
 	size_t pitch = IOSurfaceGetBytesPerRow(surface);
 	CGContextRef context = pixels && pitch >= width * 4 && pitch <= SIZE_MAX / height
@@ -2935,8 +3024,15 @@ static void native_begin_css_filter_layer_in_space(float canvas_width, float can
 			CGContextSetShouldAntialias(layer.context, true);
 			CGContextSetInterpolationQuality(layer.context, kCGInterpolationHigh);
 			[NSGraphicsContext saveGraphicsState];
-			[NSGraphicsContext setCurrentContext:
-				[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			// The current-context slot owns the wrapper. Drain the temporary
+			// reference here so restoring the parent can release the bitmap.
+			if (layer.source_surface && layer.source_surface->reuse_frame) @autoreleasepool {
+				[NSGraphicsContext setCurrentContext:
+					[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			} else {
+				[NSGraphicsContext setCurrentContext:
+					[NSGraphicsContext graphicsContextWithCGContext:layer.context flipped:NO]];
+			}
 			layer.active = 1;
 		}
 	}
@@ -3203,6 +3299,7 @@ uint64_t native_small_svg_path_cache_hits(void) {
 void native_end_font_compositing_layer(void) {
 	native_font_compositing_context = NULL;
 	native_font_compositing_transparency_depth = 0;
+	native_discard_empty_css_filter_surface();
 	native_end_css_filter_layer();
 }
 
@@ -3581,26 +3678,33 @@ static CIImage *native_apply_css_blur(CIImage *input, CGFloat radius) {
 #include "native/include/native_css_drop_shadow_darwin.h"
 
 static CIImage *native_apply_css_drop_shadow(CIImage *input,
-	NativeCSSFilterOperation operation, CGFloat scale) {
-	CGFloat alpha_matrix[20] = {
-		0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0,
-		0, 0, 0, 0, 0,
-		0, 0, 0, 1, 0,
-	};
-	CIImage *shadow = native_css_filter_color_matrix(input, alpha_matrix);
+	NativeCSSFilterOperation operation, CGFloat scale, BOOL simple) {
+	CIImage *shadow = input;
+	if (!simple) {
+		CGFloat alpha_matrix[20] = {
+			0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0,
+			0, 0, 0, 1, 0,
+		};
+		shadow = native_css_filter_color_matrix(input, alpha_matrix);
+	}
+	// The blur filters each channel independently. The tint below uses only
+	// blurred alpha, so the isolated shadow can blur its original input.
 	shadow = native_apply_css_blur(shadow, operation.third * scale);
 	CGFloat color_matrix[20];
 	native_css_drop_shadow_color_matrix(color_matrix, operation.red,
 		operation.green, operation.blue, operation.alpha);
 	shadow = native_css_filter_color_matrix(shadow, color_matrix);
-	CIFilter *offset = [CIFilter filterWithName:@"CIAffineTransform"];
-	[offset setValue:shadow forKey:kCIInputImageKey];
 	CGAffineTransform transform = CGAffineTransformMakeTranslation(
 		operation.first * scale, -operation.second * scale);
-	[offset setValue:[NSValue value:&transform withObjCType:@encode(CGAffineTransform)]
-		forKey:kCIInputTransformKey];
-	shadow = [offset valueForKey:kCIOutputImageKey];
+	if (!simple || transform.tx != 0 || transform.ty != 0) {
+		CIFilter *offset = [CIFilter filterWithName:@"CIAffineTransform"];
+		[offset setValue:shadow forKey:kCIInputImageKey];
+		[offset setValue:[NSValue value:&transform withObjCType:@encode(CGAffineTransform)]
+			forKey:kCIInputTransformKey];
+		shadow = [offset valueForKey:kCIOutputImageKey];
+	}
 	CIFilter *compose = [CIFilter filterWithName:@"CISourceOverCompositing"];
 	[compose setValue:input forKey:kCIInputImageKey];
 	[compose setValue:shadow forKey:kCIInputBackgroundImageKey];
@@ -4224,9 +4328,16 @@ static CIImage *native_apply_css_filter_operations(NativeCSSFilterLayer const *l
 		case 0:
 			output = native_apply_css_blur(output, operation.first * layer->scale);
 			break;
-		case 1:
-			output = native_apply_css_drop_shadow(output, operation, layer->scale);
+		case 1: {
+			BOOL isolated = layer->operation_count == 1 && !layer->graph_node_count
+				&& !layer->backdrop_clip;
+			BOOL simple = isolated && !getenv("VOX_USE_LEGACY_CSS_DROP_SHADOW_GRAPH");
+			if (isolated && getenv("VOX_CSS_DROP_SHADOW_GRAPH_DIAGNOSTICS"))
+				fprintf(stderr, "VOX_CSS_DROP_SHADOW_GRAPH simple=%d offset=%g,%g radius=%g\n",
+					simple, operation.first, operation.second, operation.third);
+			output = native_apply_css_drop_shadow(output, operation, layer->scale, simple);
 			break;
+		}
 		case 2:
 			output = native_apply_css_color_filter(output, (int)operation.second,
 				operation.first);
@@ -4390,6 +4501,50 @@ static unsigned native_test_empty_pointwise_filters;
 static unsigned native_test_empty_spatial_filters;
 #endif
 
+static BOOL native_css_filter_input_has_ink(const uint8_t *pixels, size_t pitch,
+    int left, int top, int right, int bottom, BOOL spatial) {
+    const int width = right - left, height = bottom - top;
+    BOOL ink = NO;
+    const char *scan = "rows";
+    if (spatial && !getenv("VOX_SCAN_SPATIAL_FILTER_INPUT_BY_ROW")) {
+        // A single painted pixel proves the filter has input. Try the middle
+        // of large layers first, where artwork often follows blank margins.
+        if (width >= 64 && height >= 64) {
+            const int fractions[] = {2, 1, 3};
+            for (int y = 0; y < 3; ++y) {
+                const size_t offset = (size_t)(top + height * fractions[y] / 4) * pitch;
+                const uint32_t *row = (const uint32_t *)(pixels + offset);
+                for (int x = 0; x < 3; ++x) {
+                    if (row[left + width * fractions[x] / 4]) {
+                        ink = YES;
+                        scan = "sample";
+                        goto finished;
+                    }
+                }
+            }
+        }
+        if (left == 0 && pitch == (size_t)width * sizeof(uint32_t)) {
+            // The caller bounds bitmap storage to 64 MiB. A packed span fits
+            // in the row scanner's indices and needs one loop for all rows.
+            ink = native_opacity_row_has_ink((const uint32_t *)(pixels + (size_t)top * pitch),
+                0, width * height);
+            scan = "packed";
+            goto finished;
+        }
+    }
+    for (int y = top; y < bottom; ++y) {
+        const uint32_t *row = (const uint32_t *)(pixels + (size_t)y * pitch);
+        if (native_opacity_row_has_ink(row, left, right)) {
+            ink = YES;
+            break;
+        }
+    }
+finished:
+    if (spatial && getenv("VOX_SPATIAL_FILTER_INK_DIAGNOSTICS"))
+        fprintf(stderr, "VOX_SPATIAL_FILTER_INK scan=%s ink=%d size=%dx%d\n", scan, ink, width, height);
+    return ink;
+}
+
 // Pointwise filters preserve zero alpha. If every source pixel that can reach
 // the destination clip is transparent, filtering and source-over publication
 // cannot change that destination. Blur and drop shadows can spread ink, so
@@ -4425,13 +4580,12 @@ static BOOL native_css_filter_visible_input_is_empty(NativeCSSFilterLayer const 
     const uint8_t *pixels = CGBitmapContextGetData(context);
     if (!pixels || (uintptr_t)pixels % sizeof(uint32_t) != 0) return NO;
     CGRect rect = spatial ? whole : native_css_filter_output_rect(layer, whole);
-    size_t left = rect.origin.x, right = CGRectGetMaxX(rect);
-    size_t top = height - CGRectGetMaxY(rect), bottom = height - rect.origin.y;
-    for (size_t y = top; y < bottom; ++y) {
-        const uint32_t *row = (const uint32_t *)(pixels + y * pitch);
-        if (native_opacity_row_has_ink(row, (int)left, (int)right)) return NO;
-    }
+    if (native_css_filter_input_has_ink(pixels, pitch, (int)CGRectGetMinX(rect),
+        (int)(height - CGRectGetMaxY(rect)), (int)CGRectGetMaxX(rect),
+        (int)(height - CGRectGetMinY(rect)), spatial)) return NO;
     if (spatial) {
+        if (layer->source_surface && layer->source_surface->reuse_frame)
+            layer->source_surface->reusable_empty = YES;
 #ifdef VOX_TEST_EMPTY_SPATIAL_FILTERS
         ++native_test_empty_spatial_filters;
 #endif
@@ -4787,6 +4941,67 @@ static CIImage *native_css_filter_spatial_bitmap(NativeCSSFilterLayer const *lay
 	return native_css_filter_completed_bitmap(layer->context);
 }
 
+#ifdef VOX_TEST_CSS_DROP_SHADOW_DRAW_CLIP
+static unsigned native_test_css_drop_shadow_draw_clips;
+#endif
+
+// Keep the Core Image render and Quartz image coordinates intact. On the
+// document bitmap, a whole-pixel clip can omit transparent source-over work.
+static BOOL native_draw_sparse_css_drop_shadow(NativeCSSFilterLayer const *layer,
+	CGImageRef image, CGRect target) {
+	CGContextRef context = layer->destination;
+	if (getenv("VOX_DRAW_FULL_CSS_DROP_SHADOW_OUTPUT") || layer->operations[0].kind != 1
+		|| context != native_layer_document_bitmap || context != native_font_compositing_context
+		|| native_font_compositing_transparency_depth != 0 || layer->copies_to_fresh_frame
+		|| layer->borrows_fresh_frame) return NO;
+	size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+	size_t pitch = CGImageGetBytesPerRow(image);
+	CGImageAlphaInfo alpha = CGImageGetAlphaInfo(image);
+	if (!width || !height || width > INT_MAX || height > INT_MAX
+		|| width > SIZE_MAX / 4 || pitch < width * 4 || pitch > 16 * 1024 * 1024 / height
+		|| pitch % sizeof(uint32_t) != 0 || width * height < 512 * 512
+		|| CGImageGetBitsPerComponent(image) != 8 || CGImageGetBitsPerPixel(image) != 32
+		|| (alpha != kCGImageAlphaPremultipliedFirst && alpha != kCGImageAlphaPremultipliedLast)
+		|| CGImageGetDecode(image) != NULL) return NO;
+	CGFloat scale = layer->scale;
+	CGAffineTransform ctm = CGContextGetCTM(context);
+	if (!(scale >= 1) || scale != floor(scale) || target.origin.x != 0 || target.origin.y != 0
+		|| target.size.width * scale != width || target.size.height * scale != height
+		|| ctm.a != scale || ctm.d != scale || ctm.b != 0 || ctm.c != 0
+		|| ctm.tx != floor(ctm.tx) || ctm.ty != floor(ctm.ty)) return NO;
+
+	CGDataProviderRef provider = CGImageGetDataProvider(image);
+	CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
+	if (!data) return NO;
+	const uint8_t *pixels = CFDataGetBytePtr(data);
+	BOOL valid = pixels && (uintptr_t)pixels % sizeof(uint32_t) == 0
+		&& CFDataGetLength(data) >= (CFIndex)(pitch * height);
+	int left, top, right, bottom;
+	BOOL ink = valid && native_opacity_layer_ink_bounds(pixels, pitch, 0, 0,
+		(int)width, (int)height, &left, &top, &right, &bottom);
+	CFRelease(data);
+	if (!valid) return NO;
+	if (!ink) return YES;
+
+	// Keep a clear fringe around the ink for Quartz's interpolation. The
+	// original image and transform stay intact under the destination clip.
+	CGRect clip = CGRectInset(CGRectMake(left, height - bottom, right - left, bottom - top), -4, -4);
+	if (clip.size.width * clip.size.height >= (double)width * height / 2) return NO;
+	CGRect points = CGRectMake(clip.origin.x / scale, clip.origin.y / scale,
+		clip.size.width / scale, clip.size.height / scale);
+	CGContextSaveGState(context);
+	CGContextClipToRect(context, points);
+	native_layer_draw_document_image(context, target, image, 0);
+	CGContextRestoreGState(context);
+#ifdef VOX_TEST_CSS_DROP_SHADOW_DRAW_CLIP
+	++native_test_css_drop_shadow_draw_clips;
+#endif
+	if (getenv("VOX_CSS_DROP_SHADOW_DRAW_CLIP_DIAGNOSTICS"))
+		fprintf(stderr, "VOX_CSS_DROP_SHADOW_DRAW_CLIP source=%zux%zu clip=%.0fx%.0f\n",
+			width, height, clip.size.width, clip.size.height);
+	return YES;
+}
+
 void native_end_css_filter_layer(void) {
 	BOOL timing = getenv("VOX_CSS_FILTER_STAGE_TIMES") != NULL;
 	double timing_start = timing ? CACurrentMediaTime() : 0;
@@ -4808,8 +5023,13 @@ void native_end_css_filter_layer(void) {
 	}
 	double timing_access = timing ? CACurrentMediaTime() : 0;
     if (native_css_filter_visible_input_is_empty(&layer)) {
-        [NSGraphicsContext restoreGraphicsState];
-        CGContextRelease(layer.context);
+        if (layer.source_surface && layer.source_surface->reusable_empty) @autoreleasepool {
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(layer.context);
+        } else {
+            [NSGraphicsContext restoreGraphicsState];
+            CGContextRelease(layer.context);
+        }
         free(layer.operations);
         native_free_svg_filter_graph(&layer);
         return;
@@ -4924,7 +5144,8 @@ void native_end_css_filter_layer(void) {
 					filtered_rect.size.height / layer.scale);
             int gpu_result = deferred_color_filter
                 ? native_try_gpu_css_filter_image(layer.destination, filtered_image, target, layer.canvas_height) : 0;
-            if (gpu_result != 1) {
+            if (gpu_result != 1
+                && !(bitmap_source && native_draw_sparse_css_drop_shadow(&layer, filtered_image, target))) {
                 native_layer_draw_document_image(layer.destination, target,
                     filtered_image, layer.copies_to_fresh_frame);
             }
@@ -4945,6 +5166,56 @@ void native_end_css_filter_layer(void) {
         (CACurrentMediaTime() - timing_draw) * 1e6, (CACurrentMediaTime() - timing_start) * 1e6);
 }
 
+#ifdef VOX_TEST_EMPTY_BACKDROP_BLUR
+static unsigned native_test_empty_backdrop_blurs;
+#endif
+
+// Gaussian blur cannot introduce ink when every pixel it samples is zero.
+// Ask the built filter for its input bounds, including its sampling halo.
+static BOOL native_backdrop_blur_source_is_empty(const NativeCSSFilterLayer *layer,
+	CIImage *input, CIImage *output, CGRect render_rect) {
+	NativeCSSBackdropBitmap bitmap = layer->backdrop_bitmap;
+	if (!bitmap.bytes || !input || !output || !layer->operation_count || layer->graph_node_count
+		|| bitmap.width > INT_MAX || bitmap.pitch % sizeof(uint32_t) != 0
+		|| CGRectIsEmpty(render_rect) || CGRectIsInfinite(render_rect)
+		|| getenv("VOX_DISABLE_EMPTY_BACKDROP_BLUR")) return NO;
+	for (size_t i = 0; i < layer->operation_count; ++i) {
+		NativeCSSFilterOperation operation = layer->operations[i];
+		if (operation.kind != 0 || !isfinite(operation.first * layer->scale)) return NO;
+	}
+	CGRect required = [output regionOfInterestForImage:input inRect:CGRectIntegral(render_rect)];
+	if (CGRectIsEmpty(required) || !isfinite(CGRectGetMinX(required))
+		|| !isfinite(CGRectGetMinY(required)) || !isfinite(CGRectGetMaxX(required))
+		|| !isfinite(CGRectGetMaxY(required))) return NO;
+	CGRect area = CGRectIntersection(CGRectIntegral(required),
+		CGRectMake(0, 0, bitmap.width, bitmap.height));
+	if (CGRectIsEmpty(area)) return NO;
+	const uint8_t *pixels = CFDataGetBytePtr(bitmap.bytes);
+	if ((uintptr_t)pixels % sizeof(uint32_t) != 0) return NO;
+	int left = (int)CGRectGetMinX(area), right = (int)CGRectGetMaxX(area);
+	// The snapshot stores its first row at the top of the Core Image extent.
+	size_t first_row = bitmap.height - (size_t)CGRectGetMaxY(area);
+	size_t past_last_row = bitmap.height - (size_t)CGRectGetMinY(area);
+	for (size_t y = first_row; y < past_last_row; ++y) {
+		const uint32_t *row = (const uint32_t *)(pixels + y * bitmap.pitch);
+		if (native_opacity_row_has_ink(row, left, right)) return NO;
+	}
+	return YES;
+}
+
+static CGImageRef native_create_empty_backdrop_blur_image(void) {
+	// Keep Quartz's clipping and blending for transparent results, including
+	// blend modes that can change the destination even with a zero source.
+	static const uint8_t clear[4] = {0};
+	CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, clear, sizeof(clear), NULL);
+	if (!provider) return NULL;
+	CGImageRef image = CGImageCreate(1, 1, 8, 32, 4, native_css_filter_color_space,
+		kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big,
+		provider, NULL, false, kCGRenderingIntentDefault);
+	CGDataProviderRelease(provider);
+	return image;
+}
+
 void native_end_backdrop_filter_layer(float opacity) {
 	if (native_css_filter_overflow_depth > 0) {
 		native_css_filter_overflow_depth--;
@@ -4957,7 +5228,6 @@ void native_end_backdrop_filter_layer(float opacity) {
 		native_css_filter_stack[--native_css_filter_stack_depth];
 	if (layer.active) {
 		@autoreleasepool {
-			native_initialize_css_filter_renderer();
 			NativeCSSBackdropBitmap bitmap = layer.backdrop_bitmap;
 			CIImage *input;
 			if (bitmap.bytes) {
@@ -4980,9 +5250,23 @@ void native_end_backdrop_filter_layer(float opacity) {
 				layer.backdrop_bounds.size.height * layer.scale);
 			source_rect = CGRectIntersection(source_rect, CGRectMake(0, 0,
 				bitmap.width, bitmap.height));
-			CGImageRef filtered_image = [native_css_filter_ci_context
-				createCGImage:output fromRect:source_rect format:kCIFormatRGBA8
-				colorSpace:native_css_filter_color_space];
+			native_initialize_css_filter_color_space();
+			CGImageRef filtered_image = NULL;
+			if (native_backdrop_blur_source_is_empty(&layer, input, output, source_rect)) {
+				filtered_image = native_create_empty_backdrop_blur_image();
+#ifdef VOX_TEST_EMPTY_BACKDROP_BLUR
+				if (filtered_image) ++native_test_empty_backdrop_blurs;
+#endif
+				if (filtered_image && getenv("VOX_EMPTY_BACKDROP_BLUR_DIAGNOSTICS"))
+					fprintf(stderr, "VOX_EMPTY_BACKDROP_BLUR width=%.0f height=%.0f\n",
+						source_rect.size.width, source_rect.size.height);
+			}
+			if (!filtered_image) {
+				native_initialize_css_filter_renderer();
+				filtered_image = [native_css_filter_ci_context
+					createCGImage:output fromRect:source_rect format:kCIFormatRGBA8
+					colorSpace:native_css_filter_color_space];
+			}
 			// Core Image keeps any input it still needs. Drop the layer's reference
 			// before writing to the context that supplied the backdrop.
 			if (layer.backdrop_source) CGImageRelease(layer.backdrop_source);
@@ -6222,8 +6506,8 @@ static CGImageRef native_copy_cg_image(gg__Image *image) {
 	VoxImageColorProfile icc_color_profile = { 0 };
 	CGDataProviderRef provider = icc_pixels
 	    ? CGDataProviderCreateWithCFData((__bridge CFDataRef)icc_pixels)
-	    : CGDataProviderCreateWithData(NULL, image->data,
-	        bytes_per_row * (size_t)image->height, NULL);
+	    : native_paint_pixel_provider(image->data, bytes_per_row * (size_t)image->height);
+	if (!provider) return NULL;
 	CGColorSpaceRef color_space = icc_profile && (!icc_pixels || icc_color_profile.values[0] == -1)
 	    ? CGColorSpaceCreateWithICCData((__bridge CFDataRef)icc_profile) : NULL;
 	if (!color_space) color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -6262,7 +6546,7 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 	float clip_height, float transform_a, float transform_b, float transform_c,
 	float transform_d, float transform_e, float transform_f, float page_x,
 	float page_y, float scroll_y, float canvas_width, float canvas_height, float opacity,
-	int nearest_neighbor, float const *clip_radii, int image_flags) {
+	int nearest_neighbor, float const *clip_radii, int image_flags, CGImageRef *shared_source) {
 	if (context == NULL || image == NULL || image->data == NULL
 		|| destination_width <= 0 || destination_height <= 0
 		|| source_width <= 0 || source_height <= 0
@@ -6273,7 +6557,11 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 		destination_width, destination_height, source_x, source_y, source_width, source_height,
 		clip_x, clip_y, clip_width, clip_height, transform_a, transform_b, transform_c, transform_d,
 		transform_e, transform_f, page_x, page_y, scroll_y, canvas_width, canvas_height, opacity, clip_radii, image_flags)) return;
-	CGImageRef image_copy = native_copy_cg_image(image);
+	CGImageRef image_copy = shared_source ? *shared_source : NULL;
+	if (!image_copy) {
+		image_copy = native_copy_cg_image(image);
+		if (shared_source) *shared_source = image_copy;
+	}
 	if (image_copy == NULL) {
 		return;
 	}
@@ -6283,7 +6571,7 @@ static void native_draw_image_part_in_context(CGContextRef context, gg__Image *i
 		source_y * pixel_scale_y, source_width * pixel_scale_x,
 		source_height * pixel_scale_y);
 	CGImageRef source_image = CGImageCreateWithImageInRect(image_copy, source_rect);
-	CGImageRelease(image_copy);
+	if (!shared_source) CGImageRelease(image_copy);
 	if (source_image == NULL) {
 		return;
 	}
@@ -6333,7 +6621,7 @@ void native_draw_image_part(gg__Image *image, float destination_x, float destina
 			source_height, destination_x, destination_y, destination_width,
 			destination_height, 1, 0, 0, 1, 0, 0, 0, 0, 0,
 			destination_x + destination_width, canvas_height,
-			opacity, 1, NULL, 0);
+			opacity, 1, NULL, 0, NULL);
 		return;
 	}
 	NSImage *native_image = (__bridge NSImage *)image->data;
@@ -6352,19 +6640,6 @@ void native_draw_image_part(gg__Image *image, float destination_x, float destina
 	                 hints:@{ NSImageHintInterpolation: @(NSImageInterpolationNone) }];
 }
 
-void native_set_image_resource_identity(const char *value, int length) {
-}
-
-void native_add_image_decoding_hint(const char *value, int length, int async) {
-}
-
-void native_begin_image_decode_frame(const void *document, uint64_t paint_generation,
-    uint64_t navigation) {
-}
-
-void native_set_image_decode_scope(uint64_t scope) {
-}
-
 void native_draw_image_part_transformed(gg__Image *image, float destination_x,
 	float destination_y, float destination_width, float destination_height,
 	float source_x, float source_y, float source_width, float source_height,
@@ -6377,7 +6652,7 @@ void native_draw_image_part_transformed(gg__Image *image, float destination_x,
 		destination_width, destination_height, source_x, source_y, source_width,
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
-		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, 0);
+		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, 0, NULL);
 }
 
 void native_draw_image_part_transformed_background(gg__Image *image, float destination_x,
@@ -6394,7 +6669,7 @@ void native_draw_image_part_transformed_background(gg__Image *image, float desti
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
 		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor,
-		clip_radii, unclamped_source ? VOX_GRAPHITE_IMAGE_UNCLAMPED_SOURCE : 0);
+		clip_radii, unclamped_source ? VOX_GRAPHITE_IMAGE_UNCLAMPED_SOURCE : 0, NULL);
 }
 
 void native_draw_image_part_transformed_clipped(gg__Image *image, float destination_x,
@@ -6409,7 +6684,7 @@ void native_draw_image_part_transformed_clipped(gg__Image *image, float destinat
 		destination_width, destination_height, source_x, source_y, source_width,
 		source_height, clip_x, clip_y, clip_width, clip_height, transform_a,
 		transform_b, transform_c, transform_d, transform_e, transform_f, page_x,
-		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, explicit_rectangle_clip ? VOX_GRAPHITE_IMAGE_EXPLICIT_RECT_CLIP : 0);
+		page_y, scroll_y, canvas_width, canvas_height, opacity, nearest_neighbor, clip_radii, explicit_rectangle_clip ? VOX_GRAPHITE_IMAGE_EXPLICIT_RECT_CLIP : 0, NULL);
 }
 
 // Replay a validated background/image/opaque rounded CSS-mask scope atomically.
@@ -6439,8 +6714,7 @@ int native_draw_image_pattern_transformed(gg__Image *image,
 }
 
 // A background's tiles, eight floats each: the destination and source
-// rectangles native_draw_image_part_transformed() would receive. The GPU
-// painter draws them in one pass; otherwise each tile is drawn on its own.
+// rectangles native_draw_image_part_transformed() would receive.
 void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 	int tile_count, float clip_x, float clip_y, float clip_width, float clip_height,
 	float transform_a, float transform_b, float transform_c, float transform_d,
@@ -6452,14 +6726,53 @@ void native_draw_image_tiles_transformed(gg__Image *image, float const *tiles,
 		|| tile_count <= 0) {
 		return;
 	}
+	// Decoded pixels stay fixed during the batch. An NSImage can resolve a
+	// new animation frame each time it draws.
+	bool decoded_batch = image->path.len == 0 && tile_count > 1;
+	CGImageRef shared_source = NULL;
+	CGImageRef *source_slot = decoded_batch
+		&& !getenv("VOX_DISABLE_QUARTZ_SOURCE_REUSE") ? &shared_source : NULL;
+	CGRect device_clip = CGRectInfinite;
+	CGFloat origin_x = page_x + transform_e;
+	CGFloat origin_y = canvas_height - page_y + scroll_y - transform_f;
+	CGAffineTransform to_canvas = CGAffineTransformMake(transform_a, 0, 0,
+		-transform_d, origin_x, origin_y);
+	// Small images can use the V rounded-image rasterizer and its own clip test.
+	if (decoded_batch && (image->width > 32 || image->height > 32)
+		&& transform_b == 0 && transform_c == 0
+		&& isfinite(transform_a) && transform_a != 0 && isfinite(transform_d) && transform_d != 0
+		&& isfinite(origin_x) && isfinite(origin_y)
+		&& !getenv("VOX_DISABLE_QUARTZ_TILE_CLIP_CULL")) {
+		CGRect clip = CGContextConvertRectToDeviceSpace(context, CGContextGetClipBoundingBox(context));
+		if (!CGRectIsEmpty(clip) && !CGRectIsInfinite(clip)
+			&& isfinite(CGRectGetMinX(clip)) && isfinite(CGRectGetMaxX(clip))
+			&& isfinite(CGRectGetMinY(clip)) && isfinite(CGRectGetMaxY(clip))) {
+			// Keep a device-pixel fringe for antialiasing and coordinate rounding.
+			device_clip = CGRectInset(clip, -2, -2);
+		}
+	}
 	for (int index = 0; index < tile_count; ++index) {
 		float const *tile = tiles + (size_t)index * 8;
+		if (!CGRectIsInfinite(device_clip) && tile[2] > 0 && tile[3] > 0) {
+			// Use the same y flip and float addition as the drawing path.
+			CGRect destination = CGRectMake(tile[0], (CGFloat)(tile[1] + tile[3]) - tile[3],
+				tile[2], tile[3]);
+			CGRect bounds = CGContextConvertRectToDeviceSpace(context,
+				CGRectApplyAffineTransform(destination, to_canvas));
+			if (!CGRectIsEmpty(bounds) && !CGRectIsInfinite(bounds)
+				&& isfinite(CGRectGetMinX(bounds)) && isfinite(CGRectGetMaxX(bounds))
+				&& isfinite(CGRectGetMinY(bounds)) && isfinite(CGRectGetMaxY(bounds))
+				&& !CGRectIntersectsRect(device_clip, bounds)) {
+				continue;
+			}
+		}
 		native_draw_image_part_in_context(context, image, tile[0], tile[1], tile[2],
 			tile[3], tile[4], tile[5], tile[6], tile[7], clip_x, clip_y, clip_width,
 			clip_height, transform_a, transform_b, transform_c, transform_d,
 			transform_e, transform_f, page_x, page_y, scroll_y, canvas_width,
-			canvas_height, opacity, nearest_neighbor, clip_radii, 0);
+			canvas_height, opacity, nearest_neighbor, clip_radii, 0, source_slot);
 	}
+	if (shared_source) CGImageRelease(shared_source);
 }
 
 void native_draw_repeated_image_transformed(gg__Image *image,
@@ -6523,7 +6836,7 @@ void native_add_svg_content_mask_image(gg__Image *image, float destination_x,
 		clip_width, clip_height, transform_a, transform_b, transform_c,
 		transform_d, transform_e, transform_f, page_x, page_y, scroll_y,
 		(float)CGBitmapContextGetWidth(native_svg_clip_build_context),
-		canvas_height, 1.0f, nearest_neighbor ? 1 : 2, NULL, 0);
+		canvas_height, 1.0f, nearest_neighbor ? 1 : 2, NULL, 0, NULL);
 }
 
 #define NATIVE_SVG_PATTERN_CACHE_SIZE 8
@@ -6835,7 +7148,7 @@ void native_add_svg_pattern_image(gg__Image *image, float destination_x,
 		clip_height, transform_a, transform_b, transform_c, transform_d,
 		transform_e, transform_f, 0, 0, 0,
 		(float)CGBitmapContextGetWidth(native_svg_pattern_context()), canvas_height, opacity,
-		nearest_neighbor, NULL, 0);
+		nearest_neighbor, NULL, 0, NULL);
 }
 
 static void native_cache_svg_pattern_image(uint64_t key, CGImageRef image) {

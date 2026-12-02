@@ -50,10 +50,10 @@ const inherited_property_hint = u32(0x80000000)
 @[inline]
 fn (object &Object) reads_key_hinted(key PropertyName) bool {
 	if !use_wide_property_hints() {
-		return object.proxy_object == none && object.array_object == none
-			&& object.indexed_properties == none && object.reads_directly()
+		return object.exotic_slots.proxy_object == none && object.array_object == none
+			&& object.slots.indexed_properties == none && object.reads_directly()
 	}
-	if object.proxy_object != none || !object.reads_key_directly(key) { return false }
+	if object.exotic_slots.proxy_object != none || !object.reads_key_directly(key) { return false }
 	if object.array_object != none { return key.kind != .number_key && !key.is_length_property() }
 	return true
 }
@@ -64,7 +64,7 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 	}
 	position := unsafe { *hint }
 	mut index := int(position)
-	if position < u32(object.properties.len) && object.properties[position].key.equals(key) {
+	if position < u32(object.properties.len) && object.own_key_at(int(position)).equals(key) {
 		$if test { if property_hint_diagnostics { property_hint_hits++ } }
 	} else {
 		// reads_key_hinted(): no virtual own properties, so none at all here.
@@ -74,7 +74,7 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 			*hint = u32(index)
 		}
 	}
-	value := object.properties[index].value
+	value := object.own_property_value(index)
 	if !value.is_accessor() {
 		record_direct_property_read()
 		return value
@@ -94,8 +94,8 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 	}
 	if position & inherited_property_hint != 0 {
 		held := position & ~inherited_property_hint
-		if held < u32(parent.properties.len) && parent.properties[held].key.equals(key) {
-			value := parent.properties[held].value
+		if held < u32(parent.properties.len) && parent.own_key_at(int(held)).equals(key) {
+			value := parent.own_property_value(int(held))
 			if !value.is_accessor() {
 				$if test { if property_hint_diagnostics { inherited_property_hint_hits++ } }
 				record_direct_property_read()
@@ -114,7 +114,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 			*hint = inherited_property_hint | u32(found)
 		}
 	}
-	value := parent.properties[found].value
+	value := parent.own_property_value(found)
 	if !value.is_accessor() {
 		record_direct_property_read()
 		return value
@@ -128,7 +128,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 fn (object &Object) hinted_set(key PropertyName, value Value, hint &u32) bool {
 	position := unsafe { *hint }
 	mut index := int(position)
-	if position >= u32(object.properties.len) || !object.properties[position].key.equals(key) {
+	if position >= u32(object.properties.len) || !object.own_key_at(int(position)).equals(key) {
 		if position == property_hint_adding || !object.writes_directly() { return false }
 		index = object.find_own_property(key)
 		if index < 0 {
@@ -143,11 +143,11 @@ fn (object &Object) hinted_set(key PropertyName, value Value, hint &u32) bool {
 	} else if !object.writes_directly() {
 		return false
 	}
-	property := object.properties[index]
+	property := object.own_property_at(index)
 	if property.value.is_accessor() || !property.writable { return false }
 	$if test { if property_hint_diagnostics { property_hint_hits++ } }
 	mut owner := unsafe { &Object(object) }
-	owner.properties[index].value = value
+	owner.set_own_property_value(index, value)
 	return true
 }
 
@@ -186,10 +186,10 @@ fn use_hinted_adds() bool {
 }
 
 fn (object &Object) writes_directly() bool {
-	return object.proxy_object == none && object.array_object == none
-		&& object.indexed_properties == none && object.typed_array == none
-		&& object.host_properties == none && object.legacy_platform_object == none
-		&& object.string_object == none && object.arguments_object == none
+	return object.exotic_slots.proxy_object == none && object.array_object == none
+		&& object.slots.indexed_properties == none && object.exotic_object_slots().typed_array == none
+		&& object.exotic_object_slots().host_properties == none && object.exotic_object_slots().legacy_platform_object == none
+		&& object.exotic_slots.string_object == none && object.exotic_slots.arguments_object == none
 		&& use_direct_accessor_dispatch()
 }
 

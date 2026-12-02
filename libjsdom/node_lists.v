@@ -44,7 +44,7 @@ fn (list &NodeListCollection) own_property_keys() []libjs.PropertyName {
 fn (host &Host) node_list_receiver(mut vm libjs.VM) !&dom.NodeList {
 	host.require_open(mut vm)!
 	if vm.this_value().is_object() {
-		if provider := vm.this_value().as_object().host_properties {
+		if provider := vm.this_value().as_object().exotic_object_slots().host_properties {
 			if provider is NodeListCollection {
 				if voidptr(provider.host) == voidptr(host) { return provider.owner_list() }
 			}
@@ -68,8 +68,8 @@ fn (mut host Host) wrap_node_list_with_radio(native &dom.NodeList, prototype &li
 	mut object := libjs.Object.create(host.realm, prototype)
 	object.class_name = class_name
 	provider := &NodeListCollection{host: &host, native: native, radio: radio}
-	object.host_properties = libjs.HostProperties(provider)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider)}
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(provider)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider)}
 	host.node_list_wrappers[voidptr(native)] = object
 	return libjs.Value.from_object(object)
 }

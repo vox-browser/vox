@@ -31,6 +31,8 @@ fn test_cached_scripts_require_public_fresh_immutable_response_and_actual_proven
 	cache_resource_response_headers_with_status(address,address,'export const value=42;',headers,200)
 	response := browser_cached_script_response(request) or { panic('cached public module') }
 	assert response.body?.bytes().bytestr() == 'export const value=42;'
+	assert response.header_list.get('Content-Type')? == 'text/javascript'
+	assert response.header_list.get('Cache-Control')? == headers[1].value
 	assert response.url_list == request.url_list
 	for mode in [fetch.CacheMode.no_store,.no_cache,.reload,.force_cache,.only_if_cached] {
 		request.cache_mode = mode

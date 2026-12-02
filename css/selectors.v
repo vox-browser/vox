@@ -590,10 +590,15 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 	if pattern.step_size == 0 {
 		return index == pattern.offset
 	}
+	if pattern.step_size == 1 {
+		return index >= pattern.offset
+	}
+	if pattern.step_size == -1 {
+		return index <= pattern.offset
+	}
 
 	// Solve index = A*n + B for a non-negative integer n. Widen before
-	// subtraction so extreme 32-bit coefficients cannot overflow; using A
-	// directly also avoids negating its minimum value.
+	// subtraction so extreme 32-bit coefficients cannot overflow.
 	delta := i64(index) - i64(pattern.offset)
 	step_size := i64(pattern.step_size)
 	return delta % step_size == 0 && delta / step_size >= 0
@@ -2824,7 +2829,8 @@ fn parse_pseudo_class_selector(name string, argument string, is_function bool) S
 		})
 	}
 	if is_function {
-		if !pseudo_class_valid_as_function(pseudo_class_type) || argument.trim_space().len == 0 {
+		if !pseudo_class_valid_as_function(pseudo_class_type)
+			|| (argument.trim_space().len == 0 && pseudo_class_type !in [.is_, .where]) {
 			return invalid_simple_selector(':${name}(${argument})')
 		}
 	} else if !pseudo_class_valid_as_identifier(pseudo_class_type) {

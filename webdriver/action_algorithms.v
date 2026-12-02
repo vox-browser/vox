@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of Actions.cpp algorithms and its timer/task ActionExecutor.
+@[has_globals]
 module webdriver
 
 import x.json2

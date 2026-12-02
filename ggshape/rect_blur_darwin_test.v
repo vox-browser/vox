@@ -1,7 +1,12 @@
 // vtest build: macos
 module ggshape
 
+import os
 import stbi
+
+#include "@VMODROOT/native/include/native_rect_shadow_clip.h"
+
+fn C.vox_rect_shadow_clip_is_interior(&C.VoxGraphiteShape, &f64, i32, i32) bool
 
 fn test_analytic_rectangular_card_shadow_matches_brave() {
 	bytes := $embed_file('@VMODROOT/Tests/Browser/Brave/expected/rectangular-card-shadow.png').to_bytes()
@@ -106,5 +111,106 @@ fn test_rectangular_shadow_coverage_modulates_all_premultiplied_channels() {
 		assert pixels[edge + 1] < pixels[edge + 2] && pixels[edge + 2] < 204
 		assert pixels[edge + 2] == pixels[edge + 3]
 		assert pixels[0..4] == [u8(0), 0, 0, 0]
+	}
+}
+
+fn test_rectangular_shadow_prepasses_preserve_group_pixels() {
+	previous := os.getenv_opt('VOX_GG_WAIT_FOR_RECT_BLUR')
+	defer {
+		if value := previous {
+			os.setenv('VOX_GG_WAIT_FOR_RECT_BLUR', value, true)
+		} else {
+			os.unsetenv('VOX_GG_WAIT_FOR_RECT_BLUR')
+		}
+	}
+	width, height := 96, 72
+	shadows := [
+		C.VoxGraphiteShape{
+			matrix:          [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+			rect:            [f32(12), 12, 56, 36, 0, 0, 0, 0, 0, 0, 0, 0]!
+			fill:            10
+			thickness:       10
+			anti_alias:      1
+			has_float_color: 1
+			float_color:     [f32(1), .5, .25, .7]!
+		},
+		C.VoxGraphiteShape{
+			matrix:          [f32(1), 0, 0, 0, 1, 0, 0, 0, 1]!
+			rect:            [f32(31), 24, 42, 20, 0, 0, 0, 0, 0, 0, 0, 0]!
+			fill:            10
+			thickness:       16
+			anti_alias:      1
+			force_msaa:      1
+			has_float_color: 1
+			float_color:     [f32(.12), .7, .2, .8]!
+		},
+	]
+	mut reference := []u8{len: width * height * 4, init: 255}
+	mut joined := reference.clone()
+	os.setenv('VOX_GG_WAIT_FOR_RECT_BLUR', '1', true)
+	assert draw_shapes(reference.data, i32(width), i32(height), i32(width * 4), 1,
+		shadows.data, i32(shadows.len)) == 1
+	os.unsetenv('VOX_GG_WAIT_FOR_RECT_BLUR')
+	assert draw_shapes(joined.data, i32(width), i32(height), i32(width * 4), 1,
+		shadows.data, i32(shadows.len)) == 1
+	assert joined == reference
+	assert joined.any(it < 255)
+}
+
+fn test_rectangular_shadow_interior_clip_requires_integral_unrounded_cutout_edges() {
+	mut shape := C.VoxGraphiteShape{
+		matrix: [f32(1), 0, 0, 0, 1, -30, 0, 0, 1]!
+		underlay_rect: [f32(0), 40, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0]!
+		fill: 10
+	}
+	interior := [f64(0), 14.5, 128, 64]!
+	assert C.vox_rect_shadow_clip_is_interior(&shape, &interior[0], 128, 80)
+	fringe := [f64(0), 9.75, 128, 64]!
+	assert !C.vox_rect_shadow_clip_is_interior(&shape, &fringe[0], 128, 80)
+	shape.underlay_rect[2] = 127
+	assert !C.vox_rect_shadow_clip_is_interior(&shape, &interior[0], 128, 80)
+	shape.underlay_rect[2] = 128
+	shape.underlay_rect[4] = 1
+	assert !C.vox_rect_shadow_clip_is_interior(&shape, &interior[0], 128, 80)
+	shape.underlay_rect[4] = 0
+	shape.matrix[5] = -30.5
+	assert !C.vox_rect_shadow_clip_is_interior(&shape, &interior[0], 128, 80)
+	shape.matrix[5] = -30
+	shape.matrix[3] = 0.25
+	assert !C.vox_rect_shadow_clip_is_interior(&shape, &interior[0], 128, 80)
+}
+
+fn test_rectangular_shadow_draw_leaves_every_interior_clip_pixel_unchanged() {
+	width, height, pitch := 128, 80, 512
+	region := [f64(0), 14, 128, 64]!
+	for samples in [i32(0), 1]! {
+		shape := C.VoxGraphiteShape{
+			matrix: [f32(1), 0, 0, 0, 1, -30, 0, 0, 1]!
+			rect: [f32(0), 40, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0]!
+			underlay_rect: [f32(0), 40, 128, 128, 0, 0, 0, 0, 0, 0, 0, 0]!
+			fill: 10
+			thickness: 18
+			anti_alias: 1
+			force_msaa: samples
+			has_float_color: 1
+			float_color: [f32(0.25), 0.1, 0.7, 0.85]!
+		}
+		assert C.vox_rect_shadow_clip_is_interior(&shape, &region[0], i32(width), i32(height))
+		for backdrop in [i32(0), 1]! {
+			mut pixels := []u8{len: pitch * height}
+			if backdrop != 0 {
+				for index in 0 .. width * height {
+					offset := index * 4
+					pixels[offset] = u8(index % 71)
+					pixels[offset + 1] = u8(index % 97)
+					pixels[offset + 2] = u8(index % 101)
+					pixels[offset + 3] = u8(141 + index % 115)
+				}
+			}
+			expected := pixels.clone()
+			assert draw(pixels.data, i32(width), i32(height), i32(pitch), backdrop, &shape) == 1
+			assert pixels[14 * pitch..64 * pitch] == expected[14 * pitch..64 * pitch]
+			assert pixels[..10 * pitch] != expected[..10 * pitch]
+		}
 	}
 }

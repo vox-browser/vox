@@ -1,9 +1,12 @@
 module fetch
 
+import contentsecuritypolicy as csp
 import dom
+import mixedcontentcore
 
 struct PolicyContainerTestClient {
 	referrer_policy string
+	policies &csp.PolicyList = unsafe { nil }
 }
 
 fn (_ &PolicyContainerTestClient) fetch_request_client_api_base_url() dom.URL {
@@ -13,7 +16,20 @@ fn (_ &PolicyContainerTestClient) fetch_request_client_api_base_url() dom.URL {
 fn (client &PolicyContainerTestClient) fetch_request_client_policy_container() RequestPolicyContainer {
 	return RequestPolicyContainer{
 		referrer_policy: client.referrer_policy
+		csp_list: client.policies
 	}
+}
+
+fn (_ &PolicyContainerTestClient) fetch_request_client_mixed_security_context() mixedcontentcore.EnvironmentSettings {
+	return mixedcontentcore.EnvironmentSettings{}
+}
+
+fn (_ &PolicyContainerTestClient) fetch_request_client_csp_global() &csp.GlobalContext {
+	panic('The request already has a policy snapshot')
+}
+
+fn (_ &PolicyContainerTestClient) fetch_request_client_csp_reporting_context(policies &csp.PolicyList) &csp.GlobalContext {
+	return &csp.GlobalContext{ policy_list: policies }
 }
 
 fn (_ &PolicyContainerTestClient) fetch_request_client_is_window() bool {
@@ -88,4 +104,15 @@ fn test_a_request_without_a_client_gets_a_new_policy_container() {
 	populate_request_from_client(mut request)
 	resolved := request.resolved_policy_container or { panic('policy container was not resolved') }
 	assert resolved.referrer_policy == 'strict-origin-when-cross-origin'
+}
+
+fn test_request_reporting_context_shares_its_resolved_policy_snapshot() {
+	policies := csp.PolicyList.create([csp.parse_a_serialized_csp("default-src 'none'", .header, .enforce)])
+	mut request := Request.create()
+	request.set_client(&PolicyContainerTestClient{ policies: policies })
+	request.set_url(dom.URL{value: 'https://client.test/resource'})
+	populate_request_from_client(mut request)
+	global := request_csp_global(mut request)
+	assert voidptr(global.policy_list) == voidptr(policies)
+	assert voidptr(request_csp_global(mut request)) == voidptr(global)
 }

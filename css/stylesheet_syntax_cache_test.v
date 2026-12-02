@@ -22,16 +22,14 @@ fn test_shared_stylesheet_syntax_keeps_cssom_and_document_contexts_independent()
 	mut first_document := dom.Document.create(dom.URL{value:'https://syntax-one.test/base/'})
 	mut second_document := dom.Document.create(dom.URL{value:'https://syntax-two.test/base/'})
 	defer { first_document.finalize(); second_document.finalize() }
-	text := syntax_cache_source('@import "relative.css"; .probe{color:red!important;--x:calc(1px + var(--base));background:url(../image.png)}') + '/*' + 'extra'.repeat(2600) + '*/'
-	mut first_parser := RuleSelectorParser.create_for_stylesheet(ParsingParams{document:first_document}, text)
-	first_parser.defer_style_declarations = true
-	mut second_parser := RuleSelectorParser.create_for_stylesheet(ParsingParams{document:second_document}, text)
-	second_parser.defer_style_declarations = true
-	mut first := first_parser.parse_as_css_stylesheet('https://syntax-one.test/a.css', none)
-	second := second_parser.parse_as_css_stylesheet('https://syntax-two.test/b.css', none)
+	text := syntax_cache_source('@import "relative.css"; .probe{color:red!important;--x:calc(1px + var(--base));background:url(../image.png)}')
+	mut first := parse_css_stylesheet_in_workspace(ParsingParams{document:first_document}, text,
+		'https://syntax-one.test/a.css', none, true)
+	second := parse_css_stylesheet_in_workspace(ParsingParams{document:second_document}, text,
+		'https://syntax-two.test/b.css', none, true)
 	assert first.rules.length() == 2 && second.rules.length() == 2
-	assert voidptr(first.rules.rules[1].declaration?.deferred_declarations_?.params.document) == voidptr(first_document)
-	assert voidptr(second.rules.rules[1].declaration?.deferred_declarations_?.params.document) == voidptr(second_document)
+	assert voidptr(first.rules.rules[1].declaration()?.deferred_declarations_?.params?.document) == voidptr(first_document)
+	assert voidptr(second.rules.rules[1].declaration()?.deferred_declarations_?.params?.document) == voidptr(second_document)
 	assert voidptr(first.rules.rules[1].parent_style_sheet?) == voidptr(first)
 	assert voidptr(second.rules.rules[1].parent_style_sheet?) == voidptr(second)
 	assert voidptr(first.rules.rules[1]) != voidptr(second.rules.rules[1])
@@ -48,33 +46,47 @@ fn test_shared_stylesheet_syntax_keeps_cssom_and_document_contexts_independent()
 	assert third.rules.rules[1].style()?.get_property_priority('color') == 'important'
 }
 
-fn test_syntax_cache_keys_exact_bytes_and_bounds_all_three_resources() {
+fn test_syntax_cache_keys_exact_bytes_and_bounds_retained_resources() {
 	mut cache := &StylesheetSyntaxCache{max_entries:2, max_source_bytes:10_000, max_nodes:64}
+	defer { cache.release_unused() }
 	a := syntax_cache_source('a{color:red}')
 	b := syntax_cache_source('a{color:tan}')
-	first := cache.parse(a)
-	assert cache.parse(a).data == first.data
-	assert ParserTokenStream.from_values(cache.parse(b)).dump_string().contains('color:tan')
-	assert cache.parse(b).data != first.data
+	first := cache.borrow(a)
+	defer { cache.release(first) }
+	second := cache.borrow(b)
+	defer { cache.release(second) }
+	assert ParserTokenStream.from_values(second.values).dump_string().contains('color:tan')
+	assert second.values.data != first.values.data
 	// Refresh A, so C evicts B. A's original input remains reusable.
-	assert cache.parse(a).data == first.data
-	cache.parse(syntax_cache_source('c{color:blue}'))
+	recent := cache.borrow(a)
+	assert recent.values.data == first.values.data
+	cache.release(recent)
+	cache.release(cache.borrow(syntax_cache_source('c{color:blue}')))
 	assert cache.entries.len == 2
-	assert cache.parse(a).data == first.data
-	cache.parse(syntax_cache_source('x{}'.repeat(100)))
+	assert cache.entries.all(it.input != b)
+	cache.release(cache.borrow(syntax_cache_source('x{}'.repeat(100))))
 	assert cache.entries.len <= cache.max_entries
 	assert cache.source_bytes <= cache.max_source_bytes
 	assert cache.nodes <= cache.max_nodes
 	// A tree larger than the node budget is parsed without entering the cache.
 	assert cache.entries.all(it.input != syntax_cache_source('x{}'.repeat(100)))
-	cache.parse('/*' + 'oversize'.repeat(2000) + '*/z{}')
+	cache.release(cache.borrow('/*' + 'oversize'.repeat(2000) + '*/z{}'))
 	assert cache.source_bytes <= cache.max_source_bytes
+	$if prealloc {
+		mut tiny := &StylesheetSyntaxCache{max_retained_bytes: 1}
+		input := tiny.borrow(a)
+		assert tiny.entries.len == 0
+		assert ParserTokenStream.from_values(input.values).dump_string().contains('color:red')
+		tiny.release(input)
+	}
 }
 
 fn syntax_cache_parse_worker(mut cache StylesheetSyntaxCache, text string, expected string) bool {
 	for _ in 0 .. 8 {
-		values := cache.parse(text)
-		if ParserTokenStream.from_values(values).dump_string() != expected { return false }
+		input := cache.borrow(text)
+		matches := ParserTokenStream.from_values(input.values).dump_string() == expected
+		cache.release(input)
+		if !matches { return false }
 	}
 	return true
 }
@@ -89,18 +101,21 @@ fn test_concurrent_syntax_cache_misses_and_hits_keep_complete_immutable_input() 
 	assert cache.entries.len == 1
 	// Published input must survive the exit of the worker that won the miss.
 	assert cache.entries[0].input == text
-	assert ParserTokenStream.from_values(cache.parse(text)).dump_string() == expected
+	result := cache.borrow(text)
+	assert ParserTokenStream.from_values(result.values).dump_string() == expected
+	cache.release(result)
+	cache.release_unused()
 }
 
 @[noinline]
 fn syntax_cache_prepare_eviction() {
 	$if gcboehm ? {
 		mut cache := &StylesheetSyntaxCache{max_entries:2}
-		values := cache.parse(syntax_cache_source('first{color:red}'))
+		values := cache.borrow(syntax_cache_source('first{color:red}')).values
 		syntax_retained_values_ = unsafe { values }
 		C.vox_property_store_watch(0, C.GC_base(values.data))
-		cache.parse(syntax_cache_source('second{color:blue}'))
-		cache.parse(syntax_cache_source('third{color:green}'))
+		cache.release(cache.borrow(syntax_cache_source('second{color:blue}')))
+		cache.release(cache.borrow(syntax_cache_source('third{color:green}')))
 		assert cache.entries.len == 2
 		syntax_retained_cache_ = cache
 	}
@@ -125,8 +140,10 @@ fn test_eviction_releases_storage_after_the_last_parser_borrower_finishes() {
 		assert syntax_retained_cache_.entries.len == 2
 	} $else {
 		mut cache := &StylesheetSyntaxCache{max_entries:1}
-		values := cache.parse(syntax_cache_source('first{}'))
-		cache.parse(syntax_cache_source('second{}'))
-		assert ParserTokenStream.from_values(values).dump_string().contains('first{}')
+		input := cache.borrow(syntax_cache_source('first{}'))
+		cache.release(cache.borrow(syntax_cache_source('second{}')))
+		assert ParserTokenStream.from_values(input.values).dump_string().contains('first{}')
+		cache.release(input)
+		cache.release_unused()
 	}
 }

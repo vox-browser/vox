@@ -88,6 +88,8 @@ fn (mut host XMLHttpRequestHost) native_callback(runtime &Runtime, key int, uplo
 		if host.closed { return dom.js_undefined() }
 		event_key := '${uint(voidptr(event))}'
 		host.events[event_key] = event
+		workspace := platform.begin_thread_scratch('XHR event dispatch source')
+		defer { workspace.finish() }
 		mut payload := {
 			'key': json2.Any(event_key)
 			'type': json2.Any(event.type_)
@@ -103,7 +105,11 @@ fn (mut host XMLHttpRequestHost) native_callback(runtime &Runtime, key int, uplo
 			payload['loaded'] = json2.Any(progress.loaded())
 			payload['total'] = json2.Any(progress.total())
 		}
-		result := runtime.evaluate_host('__ladybirdXHRInvoke(${key}, ${upload}, ${token}, ${json2.encode(payload)})') or {
+		source := '__ladybirdXHRInvoke(${key}, ${upload}, ${token}, ${json2.encode(payload)})'
+		// Author callbacks can keep native state or synchronously dispatch another
+		// event. Only serialization belongs to this workspace.
+		workspace.leave()
+		result := runtime.evaluate_host(source) or {
 			host.settings.report_an_exception(dom.js_string(err.msg()), false)
 			'false'
 		}

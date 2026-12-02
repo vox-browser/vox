@@ -328,11 +328,11 @@ fn (mut runtime Runtime) performance_observer_operation(mut binding PerformanceO
 			return runtime.event_binding_type_error(if expected == 'mark' { 'Illegal PerformanceMark receiver' } else { 'Illegal PerformanceMeasure receiver' })
 		}
 		detail := binding.mark_details[voidptr(entry)] or { return C.vox_jsc_JSValueMakeNull(runtime.context) }
-		copy := binding.clone.clone(detail)!
+		copied := binding.clone.clone(detail)!
 		// The result transfers to the engine caller. Only the stored original
 		// needs a permanent root; repeated reads must not accumulate roots.
-		runtime.release_javascript_value(copy)
-		return copy
+		runtime.release_javascript_value(copied)
+		return copied
 	}
 	return match method {
 		'name' { runtime.binding_string(entry.name()) }
