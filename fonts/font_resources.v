@@ -31,7 +31,8 @@ fn capture_retry_needs_frame(target voidptr) int {
 	app := unsafe { &BrowserApp(target) }
 	if app.screenshot_scheduled || app.screenshot_path == '' { return -1 }
 	if app.document == unsafe { nil } || app.pending_navigation != none { return 1 }
-	if app.initial_layout_waits_for_fonts() { return 0 }
+	if app.initial_layout_waits_for_fonts()
+		|| (app.initial_script_layout_deadline_ns != 0 && app.initial_layout_waits_for_script(time.sys_mono_now())) { return 0 }
 	if app.paint_commands_pending || app.document.needs_style_update_after_layout()
 		|| !app.document.layout_is_up_to_date() || app.javascript_tasks_have_unadopted_paint()
 		|| (app.js_runtime != unsafe { nil } && app.js_runtime.has_pending_document_state())

@@ -3791,6 +3791,10 @@ fn focus_compact_browser_navigable(document &dom.Document) {
 fn (mut app BrowserApp) relayout(window_width int, window_height int) {
 	load_instruction_stage := processmetrics.begin_instruction_stage('viewport_relayout')
 	defer { load_instruction_stage.finish() }
+	if app.initial_script_layout_deadline_ns != 0 {
+		if app.initial_layout_waits_for_script(time.sys_mono_now()) { return }
+		app.initial_script_layout_deadline_ns = 0
+	}
 	if app.initial_layout_pending && app.document != unsafe { nil }
 		&& !app.document.layout_is_up_to_date() && !app.initial_text_fonts_are_loading() {
 		// Loaded metrics can change font selection in the already computed
