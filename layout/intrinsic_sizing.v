@@ -944,7 +944,9 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 	if flex_physical_direction(container) in [.column, .column_reverse] {
 		return calculate_intrinsic_column_flex_width(mut state, container, items, constraint)
 	}
-	wraps := flex_used_wrap(container.computed_values()) != .nowrap
+	container_style := container.computed_values()
+	legacy_webkit_box := container_style.display().is_webkit_box_inside()
+	wraps := !legacy_webkit_box && container_style.flex_wrap() != .nowrap
 	if constraint == .min_content && wraps {
 		mut largest := CSSPixels.new(0)
 		for item in items {
@@ -1001,7 +1003,8 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 			if transferred := flex_formatting_context_transferred_size_suggestion(item, item_state, true) {
 				base = transferred
 			} else {
-				base = if constraint == .min_content && flex_used_shrink_factor(item) != 0 {
+				base = if constraint == .min_content
+					&& flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box) != 0 {
 					calculate_min_content_width(mut state, box)
 				} else {
 					calculate_max_content_width(mut state, box)
@@ -1021,7 +1024,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		outer_base := base.plus(edge)
 		mut difference := contribution.minus(outer_base)
 		grow := f64(styled.computed_values().flex_grow())
-		shrink := f64(flex_used_shrink_factor(item))
+		shrink := f64(flex_used_shrink_factor(styled.computed_values(), legacy_webkit_box))
 		scaled_shrink := shrink * base.to_double()
 		if difference.raw_value() > 0 {
 			difference = if grow >= 1 {
@@ -1063,14 +1066,14 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		product := if chosen > 0 {
 			chosen * f64(computed.flex_grow())
 		} else if chosen < 0 {
-			chosen * f64(flex_used_shrink_factor(item)) * bases[index].to_double()
+			chosen * f64(flex_used_shrink_factor(computed, legacy_webkit_box)) * bases[index].to_double()
 		} else {
 			0.0
 		}
 		mut result := bases[index].plus(CSSPixels.nearest_value_for(product))
 		styled := item.as_node_with_style() or { continue }
 		item_state := state.get(styled)
-		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false)
+		minimum := flex_used_main_minimum(mut state, item, item_state, true, none, false, legacy_webkit_box)
 		maximum := flex_used_main_maximum(mut state, item, item_state, true, none)
 		result = css_pixels_max(minimum, css_pixels_min(result, maximum))
 		total = total.plus(result).plus(edges[index])
