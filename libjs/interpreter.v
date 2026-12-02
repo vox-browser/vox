@@ -1068,6 +1068,10 @@ pub fn (mut vm VM) call_with_limits(function Value, this_value Value, arguments 
 // Run one embedding-scheduled Promise job with a budget shared by its native
 // algorithms and nested author functions. The host owns microtask ordering.
 pub fn (mut vm VM) run_promise_job_with_limits(job PromiseJob, limits ExecutionLimits) !Value {
+	// Settlement and thenable handling can allocate even when no bytecode
+	// runs. Keep those allocations in the same collected scope as author code.
+	js_heap_entered := platform.js_heap_enter()
+	defer { platform.js_heap_leave(js_heap_entered) }
 	outer := vm.run_executable_depth == 0 && vm.external_budget_depth == 0
 	previous_budget, previous_active := vm.instruction_budget, vm.instruction_budget_active
 	previous_error := vm.instruction_budget_error
