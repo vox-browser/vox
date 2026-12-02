@@ -132,8 +132,9 @@ fn start_next_native_site_job() {
 
 fn run_native_site_job(job &NativeSiteWarmupJob, invoker platform.NativeDeferredInvoker) {
 	compile_native_site_records(job.root, job.identity, job.compiler, job.options, job.sources.records,
-		job.sources.omitted, job.sources.omission, on_progress: fn [job] (completed int, total int) {
-		stdatomic.store_i64(&job.percent, i64(completed * 100 / total))
+		job.sources.omitted, job.sources.omission, on_percent: fn [job] (percent int) {
+		if stdatomic.load_i64(&job.percent) == i64(percent) { return }
+		stdatomic.store_i64(&job.percent, i64(percent))
 		job.wake()
 	}) or { eprintln('LibJS site warmup failed for ${job.identity}: ${err.msg()}') }
 	job.sources.remove_spool()

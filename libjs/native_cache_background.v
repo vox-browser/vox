@@ -76,7 +76,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(tier &NativeTier, storage &
 fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker platform.NativeDeferredInvoker) {
 	mut compiled := ?NativeCompiledLibrary(none)
 	mut failure := ''
-	if library := batch.compile_and_publish() {
+	if library := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys) {
 		compiled = library
 	} else {
 		failure = err.msg()
@@ -103,16 +103,6 @@ fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker 
 		completed.finished = true
 		scope.finish()
 	})
-}
-
-fn (batch &NativeCacheBackgroundBatch) compile_and_publish() !NativeCompiledLibrary {
-	compile_ms := batch.build.compile()!
-	compiled := batch.build.load(compile_ms)!
-	publish_native_cache_batch(batch.directory, batch.abi, batch.keys, compiled.stats) or {
-		dl.close(compiled.handle)
-		return err
-	}
-	return compiled
 }
 
 // Poll the posted compiler result on the origin thread. True means that the

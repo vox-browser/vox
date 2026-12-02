@@ -49,6 +49,7 @@ fn native_site_program_exists(directory string, key string) bool {
 
 @[params]
 pub struct NativeSiteCompileObserver {
+	on_percent ?fn (int)
 pub:
 	// Reports completed and total source records after a group is published.
 	on_progress ?fn (int, int)
@@ -78,7 +79,13 @@ fn compile_native_site_records(root string, identity string, compiler string,
 	mut start := 0
 	for start < sources.len {
 		end := native_site_source_group_end(sources, start)
-		group := compile_native_site_group(root, compiler, options, sources[start..end])!
+		progress := NativeSiteGroupProgress{
+			start: start
+			count: end - start
+			total_sources: sources.len
+			callback: observer.on_percent
+		}
+		group := compile_native_site_group(root, compiler, options, sources[start..end], progress)!
 		keys << group.keys
 		failed_programs += group.failed_programs
 		unsupported += group.unsupported
@@ -87,6 +94,7 @@ fn compile_native_site_records(root string, identity string, compiler string,
 			diagnostics << diagnostic
 		}
 		start = end
+		progress.report(1, 1)
 		if on_progress := observer.on_progress { on_progress(end, sources.len) }
 	}
 	if omitted > 0 {
@@ -123,13 +131,28 @@ struct NativeSiteCompileGroup {
 	diagnostics     []string
 }
 
+struct NativeSiteGroupProgress {
+	start         int
+	count         int
+	total_sources int
+	callback      ?fn (int)
+}
+
+fn (progress NativeSiteGroupProgress) report(completed int, total int) {
+	if callback := progress.callback {
+		// Count finished source groups and the fraction of this group's
+		// executable records that have reached disk.
+		callback((progress.start * total + progress.count * completed) * 100 / (progress.total_sources * total))
+	}
+}
+
 // Each group owns its realm, syntax and bytecode until its cache records
 // reach disk. Only the marker keys and failure details survive the group.
 fn compile_native_site_group(root string, compiler string, options NativeCodeCacheOptions,
-	sources []NativeSiteSourceRecord) !NativeSiteCompileGroup {
+	sources []NativeSiteSourceRecord, progress NativeSiteGroupProgress) !NativeSiteCompileGroup {
 	work := platform.begin_thread_scratch('LibJS site compiler group')
 	defer { work.finish() }
-	group := compile_native_site_group_in_workspace(root, compiler, options, sources) or {
+	group := compile_native_site_group_in_workspace(root, compiler, options, sources, progress, work) or {
 		work.leave()
 		return error_with_code(err.msg().clone(), err.code())
 	}
@@ -143,7 +166,7 @@ fn compile_native_site_group(root string, compiler string, options NativeCodeCac
 }
 
 fn compile_native_site_group_in_workspace(root string, compiler string, options NativeCodeCacheOptions,
-	sources []NativeSiteSourceRecord) !NativeSiteCompileGroup {
+	sources []NativeSiteSourceRecord, progress NativeSiteGroupProgress, work platform.ThreadScratchScope) !NativeSiteCompileGroup {
 	mut vm := VM.create()
 	// A detached compiler needs a global binding environment for function
 	// templates. It never runs JavaScript or resolves any intrinsic binding.
@@ -168,13 +191,42 @@ fn compile_native_site_group_in_workspace(root string, compiler string, options 
 		}
 		keys << key
 	}
-	vm.flush_native_code_cache()!
+	total := cache.pending.len
+	// Detached preparation has no execution profile for prioritizing hot code.
+	// Use the same cheaper compiler mode as bulk document batches.
+	fast_compile := total > native_startup_batch_functions
+	for cache.pending.len > 0 {
+		batch_keys, selected := cache.select_batch()!
+		cache.publish_native_site_batch(batch_keys, selected, fast_compile)!
+		for key in batch_keys { cache.pending.delete(key) }
+		if cache.pending.len > 0 && progress.callback != none {
+			// The observer can retain data beyond the lifetime of this group.
+			work.suspend()
+			progress.report(total - cache.pending.len, total)
+			work.resume()
+		}
+	}
 	return NativeSiteCompileGroup{
 		keys: keys
 		failed_programs: failed_programs
 		unsupported: templates.unsupported
 		diagnostics: templates.diagnostics
 	}
+}
+
+fn (cache &NativeCodeCache) publish_native_site_batch(keys []string, selected []&Executable, fast_compile bool) ! {
+	work := platform.begin_thread_scratch('LibJS site native batch')
+	defer { work.finish() }
+	build := prepare_native_library(selected, cache.directory, cache.compiler, fast_compile) or {
+		work.leave()
+		return error_with_code(err.msg().clone(), err.code())
+	}
+	compiled := build.compile_and_publish(cache.directory, cache.abi, keys) or {
+		work.leave()
+		return error_with_code(err.msg().clone(), err.code())
+	}
+	// The detached VM never runs this code. The next visit loads it from disk.
+	dl.close(compiled.handle)
 }
 
 fn prepare_site_record(mut vm VM, mut cache NativeCodeCache, realm &Realm,

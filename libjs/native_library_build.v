@@ -83,6 +83,16 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	return f64(time.sys_mono_now() - started) / 1e6
 }
 
+fn (build &NativeLibraryBuild) compile_and_publish(directory string, abi string, keys []string) !NativeCompiledLibrary {
+	compile_ms := build.compile()!
+	compiled := build.load(compile_ms)!
+	publish_native_cache_batch(directory, abi, keys, compiled.stats) or {
+		dl.close(compiled.handle)
+		return err
+	}
+	return compiled
+}
+
 fn (build &NativeLibraryBuild) load(compile_ms f64) !NativeCompiledLibrary {
 	mut stats := build.stats
 	library := stats.library

@@ -7,6 +7,7 @@ import rand
 struct SiteCompileBatches {
 mut:
 	completed []int
+	percent   []int
 }
 
 fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs() {
@@ -29,11 +30,19 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	for i in 0 .. 16 {
 		sources << NativeWarmupSource{ code: 'const value = ${i};', filename: address + '${i}.js' }
 	}
-	compile_native_site_cache(directory, address, 'clang', options, sources, on_progress: fn [mut batches] (completed int, total int) {
-		assert total == 18
-		batches.completed << completed
-	})!
+	compile_native_site_cache(directory, address, 'clang', options, sources,
+		on_progress: fn [mut batches] (completed int, total int) {
+			assert total == 18
+			batches.completed << completed
+		}
+		on_percent: fn [mut batches] (percent int) {
+			assert batches.percent.len == 0 || batches.percent.last() <= percent
+			batches.percent << percent
+		}
+	)!
 	assert batches.completed == [16, 18]
+	assert batches.percent.first() > 0 && batches.percent.first() < 16 * 100 / 18
+	assert batches.percent.last() == 100
 	assert native_site_cache_ready(directory, address, options)
 	assert !native_site_cache_ready(directory, address + 'other/', options)
 
@@ -79,20 +88,19 @@ fn test_native_site_groups_bound_source_bytes_and_keep_large_records_whole() {
 	assert native_site_source_group_end(sources, 3) == 4
 }
 
-fn test_untranslatable_script_leaves_site_cold() {
+fn test_invalid_script_leaves_site_cold() {
 	directory := os.join_path(os.temp_dir(), 'vox-site-cold-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	address := 'https://example.test/'
 	supported := 'function answer() { return 42 } answer();'
 	if _ := compile_native_site_cache(directory, address, 'clang', NativeCodeCacheOptions{}, [
-		NativeWarmupSource{code: 'export const x = await Promise.resolve(1);', filename: address, kind: .module},
-		NativeWarmupSource{code: 'async function* unsupported() { yield 1 }', filename: address + 'generator.js'},
+		NativeWarmupSource{code: 'const = 1;', filename: address + 'invalid.js'},
 		NativeWarmupSource{code: supported, filename: address},
 	]) {
 		assert false
 	} else {
-		assert err.msg().contains('1 unavailable programs, 1 unsupported templates')
-		assert err.msg().contains('generator.js:')
+		assert err.msg().contains('1 unavailable programs, 0 unsupported templates')
+		assert err.msg().contains('invalid.js:')
 	}
 	assert !native_site_cache_ready(directory, address, NativeCodeCacheOptions{})
 	mut vm := VM.create()

@@ -28,7 +28,7 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	fast_variant := prepare_native_library(selected, cache.directory, cache.compiler, true)!
 	defer { fast_variant.discard() }
 	assert fast_variant.stats.library != first.build.stats.library
-	compiled := first.compile_and_publish()!
+	compiled := first.build.compile_and_publish(first.directory, first.abi, first.keys)!
 	cache.install_batch(mut tier, keys, compiled)!
 	vm.diagnose_native_code(true)!
 	assert vm.run(mut script)!.as_double() == 821
@@ -42,7 +42,7 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	second_scope.finish()
 	defer { second.build.discard() }
 	assert second.build.fast_compile
-	finished := second.compile_and_publish()!
+	finished := second.build.compile_and_publish(second.directory, second.abi, second.keys)!
 	cache.install_batch(mut tier, second.keys, finished)!
 	assert vm.native_code_cache_stats().pending_executables == 0
 	vm.diagnose_native_code(true)!
