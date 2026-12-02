@@ -104,7 +104,10 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		if mut tier := vm.native_tier {
 			if tier.diagnostics { tier.activity.specialized_object_property_steps++ }
 		}
-		result = left.as_object().internal_get(mut vm, PropertyName.from_primitive_string(right.as_string()), left)!
+		// Keep the position on the executable so compiled reads and interpreter
+		// reads reuse it and still check the live key and receiver shape.
+		hint := executable.property_hint(unsafe { plan[0] })
+		result = left.as_object().hinted_get(mut vm, PropertyName.from_primitive_string(right.as_string()), left, hint)!
 	} else {
 		result = vm.execute_property_read(left, right, strict)!
 	}

@@ -8,6 +8,23 @@ fn property_native_run(mut vm VM, source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
 }
 
+fn test_native_property_reads_reuse_a_position_across_calls_and_check_the_live_key() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-property-hints-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert property_native_run(mut vm, 'function read(o,k){return o[k]} read({x:42},"x")')!.as_double() == 42
+	vm.compile_native_code(directory, '/usr/bin/clang', 1)!
+	vm.diagnose_native_code(true)!
+	_ = diagnose_property_hints_for_testing(true)
+	defer { _ = diagnose_property_hints_for_testing(false) }
+	assert property_native_run(mut vm, 'var o={a:1,b:2,x:42}; var total=0; for(var i=0;i<30;i++) total+=read(o,"x"); total+read({x:1,b:2,a:3},"a")')!.as_double() == 1263
+	assert vm.diagnose_native_code(false)!.specialized_object_property_steps == 31
+	assert diagnose_property_hints_for_testing(false) >= 29
+}
+
 fn test_native_property_plans_keep_live_keys_receivers_exotics_and_unwinding() {
 	defer { set_native_property_reads_for_testing(true) }
 	set_native_indices_for_testing(false)
