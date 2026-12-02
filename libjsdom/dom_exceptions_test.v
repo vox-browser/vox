@@ -29,5 +29,5 @@ fn test_dom_exception_conversion_brand_checks_and_native_algorithm_errors() {
 	global.define_direct_property(libjs.PropertyName.from_str('nativeError'), libjs.thrown_value(exception), libjs.attribute_configurable)
 	assert exception_eval(mut vm, 'nativeError instanceof DOMException&&nativeError.name==="NotSupportedError"&&nativeError.code===9&&nativeError.message==="duplicate definition"')!.as_bool()
 	marker := libjs.Value.from_object(libjs.Object.create(vm.realm(), none))
-	assert libjs.thrown_value(host.dom_error(mut vm, libjs.throw_completion(marker))).cell == marker.cell
+	assert libjs.thrown_value(host.dom_error(mut vm, libjs.throw_completion(marker))).cell() == marker.cell()
 }

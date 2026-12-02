@@ -73,3 +73,12 @@ fn test_css_utf8_destination_uses_a_fresh_one_shot_owner() {
 		assert decode_css_input([u8(0xff), 0xfe, `c`, 0].bytestr(), 'utf-16le') == 'c'
 	}
 }
+
+fn test_css_decoded_entry_point_keeps_bom_and_replaces_surrogates_once() {
+	assert Tokenizer.tokenize('\ufeffa', 'utf-8')[0].ident() == 'a'
+	assert Tokenizer.tokenize_decoded('\ufeffa')[0].ident() == '\ufeffa'
+
+	written := '"a' + [u8(0xed), 0xa0, 0x80].bytestr() + 'b"'
+	assert Tokenizer.tokenize(written, 'utf-8')[0].string_value() == 'a���b'
+	assert Tokenizer.tokenize_decoded(written)[0].string_value() == 'a�b'
+}

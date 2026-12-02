@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import color
@@ -657,6 +658,11 @@ fn browser_window_size() gg.Size {
 }
 
 fn (mut app BrowserApp) initialize_native_window() {
+	$if linux {
+		// Loading and navigation can skip a draw while still servicing events.
+		// Preserve the last completed frame on X11 until the next submission.
+		C.sapp_set_present_on_demand(true)
+	}
 	$if windows && sokol_d3d11 ? {
 		configure_windows_browser_renderer(app.ctx)
 	}
@@ -1108,38 +1114,9 @@ const browser_cache_miss_code = 1404
 fn cached_browser_resource_response(resolved string, filtered_url string, owner_url string, request_type string) !PreloadedResource {
 	for cache_key in [resource_accept_cache_key(filtered_url, request_type), filtered_url] {
 		path := browser_cache_entry_path(browser_cache_root(), 'resources', cache_key)
-		entry := browser_resource_cache_entry(path) or { continue }
-		final_url := entry.final_url
-		final_request := adblock.Request{url: final_url, source_url: owner_url, request_type: request_type}
-		final_filter := if final_url == resolved && filtered_url == resolved {
-			browsernet.FilteredRequest{url: final_url}
-		} else {
-			browsernet.filter(final_request)!
-		}
-		if replacement := final_filter.replacement {
-			return PreloadedResource{url: resolved, body: replacement.body, source_url: owner_url, final_url: final_url, request_type: request_type, adblock_replacement: true}
-		}
-		// Only the final response is retained. Redirect reuse would need every
-		// intermediate response-header condition and its filter provenance.
-		if final_filter.url != final_url || final_url != filtered_url { continue }
-		filter_browser_response_headers(final_request, entry.headers)!
-		if cache_key == filtered_url && resource_response_varies_on_accept(entry.headers) { continue }
-		decision := cachepolicy.evaluate(cachepolicy.Request{}, entry.metadata,
-			cachepolicy.ReuseOptions{storage: .disk, require_immutable: request_type == 'script'},
-			time.now().unix_milli())
-		if !decision.can_reuse() { continue }
-		timing := entry.metadata.timing or { continue }
-		return PreloadedResource{
-			url: resolved
-			body: entry.body
-			source_url: owner_url
-			final_url: final_url
-			request_type: request_type
-			response_headers: entry.headers
-			status_code: int(entry.metadata.status)
-			request_time: timing.request_time
-			response_time: timing.response_time
-		}
+		candidate := cached_browser_resource_candidate(path, resolved, filtered_url, owner_url,
+			request_type, cache_key == filtered_url)!
+		if candidate.url != '' { return candidate }
 	}
 	return error_with_code('not in the disk cache', browser_cache_miss_code)
 }
@@ -2240,7 +2217,7 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 				current_transform = [f64(1), 0, 0, 1, 0, 0]
 			}
 			transform := canvas_matrix_multiply(current_transform, text_transform)
-			mut paint_color := css.Color{ a: 255 }
+			mut text_paint_color := css.Color{ a: 255 }
 			mut gradient_x0 := f32(0)
 			mut gradient_y0 := f32(0)
 			mut gradient_x1 := f32(0)
@@ -2276,14 +2253,14 @@ fn replay_javascript_canvas_text(mut pixels []u8, width int, height int,
 							}
 						}
 					} else {
-						paint_color = css.parse_color_string(json_string_property(style, 'color') or {
+						text_paint_color = css.parse_color_string(json_string_property(style, 'color') or {
 							'black'
 						}) or { css.Color{ a: 255 } }
 					}
 				}
 			}
 			font_path := native_replay_font_path(font)
-			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), paint_color.r, paint_color.g, paint_color.b, paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
+			did_draw := C.native_draw_canvas_glyph_run_rgba(pixels.data, width, height, width * 4, int(pixels_are_premultiplied), glyphs.data, positions.data, glyphs.len, font.point_size, font.weight, font_path, font.face_index(), f32(x), f32(y), f32(transform[0]), f32(transform[1]), f32(transform[2]), f32(transform[3]), f32(transform[4]), f32(transform[5]), text_paint_color.r, text_paint_color.g, text_paint_color.b, text_paint_color.a, gradient_x0, gradient_y0, gradient_x1, gradient_y1, gradient_stops.data, gradient_stop_count, f32(json_number_property(operation, 'globalAlpha') or { 1 }), if kind == 'strokeText' {
 				1
 			} else {
 				0
@@ -2874,7 +2851,7 @@ fn run_document_script_sources_with_resource_loaders(document &dom.Document, cur
 		image_fetch, image_async_fetch, script_loader, none, mut messages)
 }
 
-fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
+fn initialize_document_script_runtime(document &dom.Document, current_url string, sources []browserjs.ScriptSource, runtime &browserjs.Runtime, image_fetch browserjs.ImageRequestFetchHook, image_async_fetch ?browserjs.ImageAsyncRequestFetchHook, _script_loader ?&BrowserScriptRequestLoader, media_loader ?browserjs.MediaElementCreatedHook, mut messages []string) bool {
 	// Bindings are retained by the realm and by agent-wide native lookup maps.
 	// An iframe can initialize while its parent is in a temporary frame arena.
 	binding_storage := platform.enter_persistent()
@@ -5259,10 +5236,7 @@ fn (mut app BrowserApp) create_image_from_resource_bytes(image_url string, bytes
 			if image := app.chromium_jpeg_yuv_image(bytes) {
 				return image
 			}
-			if bitmap := native_jpeg_bitmap(bytes) {
-				mut image := gg.Image{width: bitmap.width, height: bitmap.height,
-					nr_channels: native_bitmap_channel_marker(bitmap, false), ok: true,
-					data: bitmap.data.data}
+			if mut image := native_jpeg_paint_image(bytes) {
 				image.id = app.ctx.cache_image(image)
 				return image
 			}
@@ -5417,6 +5391,7 @@ fn (mut app BrowserApp) background_image(image_url string) ?&gg.Image {
 	if image_id := app.background_image_scope_ids[image_url] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}
@@ -5431,6 +5406,7 @@ fn (mut app BrowserApp) background_image_uncached(image_url string) ?&gg.Image {
 	if image_id := app.background_image_ids[cache_key] {
 		image := app.ctx.get_cached_image_by_idx(image_id)
 		if image.ok {
+			if !prepare_background_image_pixels(image, app.ctx.native_rendering) { return none }
 			return image
 		}
 	}
@@ -6869,7 +6845,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					if !gpu_clip || gpu_image_ancestor_clip >= 0 {
 						C.native_add_corner_rounded_clip(f32(clip.x), f32(clip.y), f32(clip.width), f32(clip.height), f32(radii.top_left.horizontal), f32(radii.top_left.vertical), f32(radii.top_right.horizontal), f32(radii.top_right.vertical), f32(radii.bottom_right.horizontal), f32(radii.bottom_right.vertical), f32(radii.bottom_left.horizontal), f32(radii.bottom_left.vertical), f32(matrix[0]), f32(matrix[1]), f32(matrix[2]), f32(matrix[3]), f32(matrix[4]), f32(matrix[5]), page_x, page_y, f32(scroll_y), f32(app.ctx.height))
 					}
-					app.set_chromium_image_resource_identity(image_data.image_url)
 					if app.draw_sampled_jpeg(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor)
 						|| app.draw_sampled_jpegxl_circle(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
@@ -6884,7 +6859,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor)
 						|| app.draw_minified_webp(command,image,image_data.image_url,draw_rect,source_rect,clip_data,matrix,
 						page_x,page_y,scroll_y,result.bitmap.scaling == .nearest_neighbor) {
-						clear_chromium_image_resource_identity()
 						C.native_end_clip()
 						return
 					}
@@ -6893,7 +6867,6 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					} else {
 						0
 					}, image_clip_radii_ptr, int(gpu_image_ancestor_clip >= 0))
-					clear_chromium_image_resource_identity()
 					C.native_end_clip()
 					return
 				}
@@ -7063,7 +7036,13 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 		}
 		'draw_background_image' {
 			defer { app.flush_rounded_rect_underlay(page_x, page_y, window_height) }
-			if app.draw_chromium_svg_fractional_background(command,page_x,page_y,scroll_y) { return }
+			prepared := options.svg_background_tiles
+			has_prepared_tiles := prepared != unsafe { nil }
+			if has_prepared_tiles && svg_background_tiles_diagnostics {
+				eprintln('VOX_SVG_BACKGROUND_TILES_USED')
+			}
+			if app.draw_chromium_svg_fractional_background(command, page_x, page_y, scroll_y,
+				tiles: prepared) { return }
 			image_data := command.image()
 			if (image_data.background_svg_document != none || image_data.background_static_svg_resource != none)
 				&& !background_image_clip_intersects_viewport(command, f64(page_x), f64(page_y),
@@ -7075,7 +7054,10 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 			mut intrinsic_width := f32(image_data.image_intrinsic_width)
 			mut intrinsic_height := f32(image_data.image_intrinsic_height)
 			mut svg_natural_size := ?css.SizeWithAspectRatio(none)
-			if natural := svg_background_natural_metrics(&image_data) {
+			if has_prepared_tiles {
+				intrinsic_width = prepared.intrinsic_width
+				intrinsic_height = prepared.intrinsic_height
+			} else if natural := svg_background_natural_metrics(&image_data) {
 				svg_natural_size = natural
 				// The legacy string path also needs a concrete default size, but
 				// the typed layer below must retain the optional natural metrics.
@@ -7109,7 +7091,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				} else { clip }
 			} else { clip }
 			mut resolved_layer := ?painting.ResolvedBackgroundLayer(none)
-			if background_data := image_data.background_layer_data {
+			if has_prepared_tiles {
+				resolved_layer = prepared.layer
+			} else if background_data := image_data.background_layer_data {
 				resolved_layer = if natural := svg_natural_size {
 					background_data.resolve_image(image_data.image_url, area, natural)
 				} else {
@@ -7166,7 +7150,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 				}
 			}
 			layer := resolved_layer or { return }
-			original_plan := painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			original_plan := if has_prepared_tiles { prepared.plan } else {
+				painting.background_tile_plan(layer, painting.Point{command.image_scroll_offset_x, command.image_scroll_offset_y}, image_bounds)
+			}
 			plan := if snap_bitmap { chromium_background_bitmap_plan(original_plan, image_bounds) } else { original_plan }
 			// Keep the repeated primitive for tiny patterns rather than truncating
 			// their materialized tiles at the compatibility player's allocation cap.
@@ -7333,7 +7319,9 @@ fn (mut app BrowserApp) draw_command(source_command &layout.PaintCommand, page_x
 					}
 					chromium_svg := app.document != unsafe { nil }
 						&& app.document.font_rendering_policy() == .chromium
-						&& chromium_svg_background_single_picture(plan, image_bounds)
+						&& (if has_prepared_tiles { prepared.single_picture } else {
+							chromium_svg_background_single_picture(plan, image_bounds)
+						})
 					replay := if chromium_svg { chromium_svg_background_replay(tile, command.transform) } else {
 						ChromiumSVGBackgroundReplay{
 							viewport_width: destination.width
@@ -7969,6 +7957,13 @@ fn (mut app BrowserApp) draw() {
 				} else {
 					PaintLeafCanvasBounds.unprepared
 				}
+				if command.kind == 'begin_css_filter_layer' && app.page_zoom == 1
+					&& !scroll_damage.skips_index(app.paint_commands, command_index)
+					&& culling.skip_offscreen_image_filter(app.paint_commands, command_index,
+						f64(page_y), f64(window.width), f64(window.height)) {
+					app.flush_rounded_rect_underlay(0, page_y, window.height)
+					continue
+				}
 				if culling.skip_with_leaf_bounds(command, 0, f64(page_y), f64(window.width),
 					f64(window.height), bounds) {
 					if command.kind == 'draw_video' {
@@ -8123,6 +8118,10 @@ fn (mut app BrowserApp) draw() {
 				gradient_stops := if parallel_gradient_stops && has_canvas_bounds && command.kind == 'fill_gradient' {
 					canvas_bounds.gradient_stops_at(command_index)
 				} else { unsafe { &PaintGradientStops(nil) } }
+				svg_background_tiles := if parallel_svg_background_tiles && has_canvas_bounds
+					&& command.kind == 'draw_background_image' {
+					canvas_bounds.svg_background_tiles_at(command_index)
+				} else { unsafe { &SVGBackgroundTiles(nil) } }
 				$if macos && !cpuraster_freetype ? {
 					if frame_glyph_prefetch != unsafe { nil } && command.kind == 'draw_text'
 						&& command_index >= frame_glyph_prefetch_at {
@@ -8134,6 +8133,7 @@ fn (mut app BrowserApp) draw() {
 					glyph_geometry: glyph_geometry
 					screen_geometry: screen_geometry
 					gradient_stops: gradient_stops
+					svg_background_tiles: svg_background_tiles
 					// Group input needs its ordinary replay path.
 					skip_transparent_gradient: bounds == .transparent_gradient && culling.depth == 0
 				}
@@ -8352,7 +8352,7 @@ fn (app &BrowserApp) link_at_point(mouse_x f32, mouse_y f32) ?string {
 	return none
 }
 
-fn (mut app BrowserApp) handle_click(x f32, y f32) {
+fn (mut app BrowserApp) handle_click(_x f32, _y f32) {
 	if app.suppress_next_click_for_chrome {
 		app.suppress_next_click_for_chrome = false
 		return
@@ -8710,6 +8710,7 @@ fn run_browser(arguments []string) {
 	// Dispatch the signed self-helper before browser heap/font/GUI setup.
 	if status := browserjs.run_worker_process_role(arguments) { exit(status) }
 	if status := adblock.run_default_worker_role(arguments) { exit(status) }
+	configure_browser_javascript_heap()
 	$if macos {
 		adblock.configure_default_self_worker() or {
 			eprintln('Ladybird V: cannot configure the default filter worker: ${err.msg()}')

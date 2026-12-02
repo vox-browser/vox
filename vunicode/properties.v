@@ -138,8 +138,35 @@ pub fn case_closure(point u32) []u32 {
 	return mapping(properties_closure_data, properties_closure_pool_data, point)
 }
 
+pub struct CaseClosureIterator {
+	point u32
+mut:
+	offset    int
+	remaining int
+}
+
+pub fn case_closure_iter(point u32) CaseClosureIterator {
+	i := row(properties_closure_data, point, 16)
+	if i < 0 { return CaseClosureIterator{point: point, offset: -1, remaining: 1} }
+	return CaseClosureIterator{
+		offset:    int(word(properties_closure_data, i + 8)) * 4
+		remaining: int(word(properties_closure_data, i + 12))
+	}
+}
+
+pub fn (mut closure CaseClosureIterator) next() ?u32 {
+	if closure.remaining == 0 { return none }
+	closure.remaining--
+	if closure.offset < 0 { return closure.point }
+	point := word(properties_closure_pool_data, closure.offset)
+	closure.offset += 4
+	return point
+}
+
 pub fn simple_fold(point u32) u32 {
-	return mapping(properties_fold_data, properties_fold_pool_data, point)[0]
+	i := row(properties_fold_data, point, 16)
+	if i < 0 { return point }
+	return word(properties_fold_pool_data, int(word(properties_fold_data, i + 8)) * 4)
 }
 
 pub fn property_strings(id u32) [][]u32 {

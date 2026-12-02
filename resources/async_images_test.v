@@ -72,6 +72,51 @@ fn test_search_document_paints_and_runs_scripts_while_shared_thumbnail_response_
 	}
 }
 
+fn test_image_completion_refills_transfer_slot_before_callback() {
+	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	listener.set_accept_timeout(5 * time.second)
+	defer { listener.close() or {} }
+	requested := chan bool{cap: 1}
+	release := chan bool{cap: 1}
+	finished := chan bool{cap: 1}
+	spawn serve_async_browser_image(mut listener, requested, release, finished)
+	address := 'http://${listener.addr()!}'
+	owner := page.Page.create(1)!
+	mut app := &BrowserApp{page_model: owner, script_policy: .disabled, viewport_width: 320, viewport_height: 200}
+	app.install_loaded_page(LoadedPage{url: '${address}/document', markup: '<!doctype html><p>Image queue</p>'}, false)
+	mut loader := app.image_request_loader or { panic('missing image loader') }
+	defer { loader.cancel(); app.document.finalize() }
+	source := app.document.url.serialize()
+	failed := '${address}/failed.png'
+	waiting := '${address}/waiting.png'
+	mut marker := &AsyncImageCompletionMarker{}
+	loader.active_fetches = max_browser_image_fetches
+	loader.queued << BrowserImageFetchJob{url: waiting, source_url: source}
+	loader.pending[source + '\n' + failed] = [html.HTMLImageFetchCompletion(fn [loader, mut marker] (decoded ?html.DecodedImageData) {
+		assert decoded == none
+		assert (loader.queued.len == 0) == !refill_image_queue_after_decode
+		marker.called = true
+	})]
+	loader.results <- PreloadedResource{url: failed, source_url: source, error: 'test response failure'}
+
+	app.poll_browser_image_requests()
+	assert marker.called
+	assert loader.queued.len == 0
+	assert loader.active_fetches == max_browser_image_fetches
+	select {
+		ready := <-requested { assert ready }
+		5 * time.second { panic('queued image was never requested') }
+	}
+	release <- true
+	assert <-finished
+	deadline := time.sys_mono_now() + 5 * time.second
+	for loader.active_fetches == max_browser_image_fetches && time.sys_mono_now() < deadline {
+		app.poll_browser_image_requests()
+		time.sleep(time.millisecond)
+	}
+	assert loader.active_fetches == max_browser_image_fetches - 1
+}
+
 fn test_cached_image_keeps_its_natural_dimensions_in_the_first_layout() {
 	owner := page.Page.create(1)!
 	resource_url := 'https://async-native-image.test/cached.png'

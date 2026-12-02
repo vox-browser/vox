@@ -169,5 +169,20 @@ plain.on('upgrade', websocket);
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 const [h2_port, h1_port, wrong_host_port, http_port, proxy_port] = await Promise.all([
     configure(h2, 'h2'), configure(h1, 'h1'), configure(wrong, 'wrong_host'), listen(plain), listen(proxy)]);
+state.handshake_gate_connections = 0;
+const handshake_gate_port = await listen(net.createServer(client => {
+    client.on('error', () => {});
+    // The first connection accepts TCP but never answers the TLS ClientHello.
+    state.handshake_gate_connections++;
+    save();
+    if (state.handshake_gate_connections === 1) {
+        client.resume();
+        return;
+    }
+    const upstream = net.connect(h2_port, '127.0.0.1');
+    upstream.on('error', () => client.destroy());
+    client.on('close', () => upstream.destroy());
+    client.pipe(upstream).pipe(client);
+}));
 save();
-fs.writeFileSync('ready.json', JSON.stringify({ h2_port, h1_port, wrong_host_port, http_port, proxy_port, node_version: process.version, ca: path.join(directory, 'ca.pem') }));
+fs.writeFileSync('ready.json', JSON.stringify({ h2_port, h1_port, wrong_host_port, http_port, proxy_port, handshake_gate_port, node_version: process.version, ca: path.join(directory, 'ca.pem') }));

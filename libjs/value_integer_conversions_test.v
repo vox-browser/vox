@@ -47,31 +47,31 @@ fn test_clamped_byte_conversion_rounds_halfway_values_to_even_and_propagates_coe
 		result := match method {
 			0 {
 				value.to_u8(mut vm) or {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 					continue
 				}
 			}
 			1 {
 				u8(value.to_i8(mut vm) or {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 					continue
 				})
 			}
 			2 {
 				u8(value.to_u16(mut vm) or {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 					continue
 				})
 			}
 			3 {
 				u8(value.to_i16(mut vm) or {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 					continue
 				})
 			}
 			else {
 				value.to_u8_clamp(mut vm) or {
-					assert thrown_value(err).number == 42
+					assert thrown_value(err).as_double() == 42
 					continue
 				}
 			}

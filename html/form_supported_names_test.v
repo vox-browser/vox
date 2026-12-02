@@ -17,18 +17,23 @@ fn form_supported_names_find_element(node &dom.Node, local_name string) ?&dom.El
 }
 
 fn test_form_supported_property_names_follow_tree_order() {
-	document := parse_document('<form><input id="first" name="shared"><input id="second" name="shared"></form>')
-	form_element := form_supported_names_find_element(document.as_node(), 'form') or {
-		panic('missing form')
-	}
-	first := document.get_element_by_id('first') or { panic('missing first input') }
-	second := document.get_element_by_id('second') or { panic('missing second input') }
-	mut form := unsafe { &dom.HTMLFormElement(form_element) }
-	// Association order can differ from current tree order after DOM moves.
-	form.associated_elements_ = [second, first]
-	model := HTMLFormElementModel.create(form)
+	for controls in [
+		'<input id="first" name="shared"><input id="second" name="shared">',
+		'<div><input id="first" name="shared"></div><div><input id="second" name="shared"></div>',
+	] {
+		document := parse_document('<form>${controls}</form>')
+		form_element := form_supported_names_find_element(document.as_node(), 'form') or {
+			panic('missing form')
+		}
+		first := document.get_element_by_id('first') or { panic('missing first input') }
+		second := document.get_element_by_id('second') or { panic('missing second input') }
+		mut form := unsafe { &dom.HTMLFormElement(form_element) }
+		// Association order can differ from current tree order after DOM moves.
+		form.associated_elements_ = [second, first]
+		model := HTMLFormElementModel.create(form)
 
-	assert model.supported_property_names() == ['first', 'shared', 'second']
+		assert model.supported_property_names() == ['first', 'shared', 'second']
+	}
 }
 
 fn test_form_supported_property_name_membership_uses_controls_images_and_past_names() {

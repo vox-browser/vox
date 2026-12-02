@@ -3,29 +3,36 @@ module libjs
 
 // ArrayPrototype.cpp's packed/holey predicates, adapted to property vectors.
 fn array_shift_storage_is_ordinary(object &Object) bool {
-	return object.proxy_object == none && object.host_properties == none
-		&& object.legacy_platform_object == none && object.typed_array == none
-		&& object.string_object == none && object.arguments_object == none
+	return object.exotic_slots.proxy_object == none && object.exotic_object_slots().host_properties == none
+		&& object.exotic_object_slots().legacy_platform_object == none && object.exotic_object_slots().typed_array == none
+		&& object.exotic_slots.string_object == none && object.exotic_slots.arguments_object == none
 }
 
 fn (mut object Object) try_shift_array_storage(mut vm VM, length u64) ?Value {
 	mut array := object.array_object or { return none }
 	if length == 0 || u64(array.length) != length || !array.length_writable
-		|| !array_shift_storage_is_ordinary(&object) || object.indexed_properties != none
+		|| !array_shift_storage_is_ordinary(&object) || object.has_indexed_properties
 		|| vm.did_reach_stack_space_limit() {
 		return none
 	}
+	dense := object.has_dense_array_properties()
 	mut indexed_count := u64(0)
 	mut has_first := false
-	for property in object.properties {
-		if !is_array_index_key(property.key) { continue }
-		if u64(property.key.number) >= length || property.value.is_accessor()
-			|| property.value.is_special_empty_value() || !property.writable
-			|| !property.enumerable || !property.configurable {
-			return none
+	if dense {
+		indexed_count = u64(object.properties.len)
+		has_first = indexed_count != 0
+	} else {
+		if object.property_shape != unsafe { nil } { return none }
+		for property in object.dictionary_properties() {
+			if !is_array_index_key(property.key) { continue }
+			if u64(property.key.number) >= length || property.value.is_accessor()
+				|| property.value.is_special_empty_value() || !property.writable
+				|| !property.enumerable || !property.configurable {
+				return none
+			}
+			indexed_count++
+			if property.key.number == 0 { has_first = true }
 		}
-		indexed_count++
-		if property.key.number == 0 { has_first = true }
 	}
 	if indexed_count > length { return none }
 
@@ -41,8 +48,8 @@ fn (mut object Object) try_shift_array_storage(mut vm VM, length u64) ?Value {
 			if prototype_holders == 64 || !array_shift_storage_is_ordinary(parent) {
 				return none
 			}
-			for property in parent.properties {
-				if is_array_index_key(property.key) { return none }
+			for index in 0 .. parent.properties.len {
+				if is_array_index_key(parent.own_key_at(index)) { return none }
 			}
 			prototype_holders++
 			prototype = parent.prototype
@@ -57,10 +64,23 @@ fn (mut object Object) try_shift_array_storage(mut vm VM, length u64) ?Value {
 		if vm.instruction_budget < charge { return none }
 		vm.instruction_budget -= charge
 	}
+	if dense {
+		mut values := object.shaped_values()
+		if values.len == 0 {
+			array.length--
+			return js_undefined()
+		}
+		first := values[0]
+		for index in 1 .. values.len { values[index - 1] = values[index] }
+		object.truncate_dense_array_properties(values.len - 1)
+		array.length--
+		return first
+	}
+	mut properties := object.dictionary_properties()
 	mut first := js_undefined()
 	mut write := 0
 	for read in 0 .. object.properties.len {
-		mut property := object.properties[read]
+		mut property := properties[read]
 		if is_array_index_key(property.key) {
 			if property.key.number == 0 {
 				first = property.value
@@ -68,12 +88,13 @@ fn (mut object Object) try_shift_array_storage(mut vm VM, length u64) ?Value {
 			}
 			property.key = PropertyName.from_number(property.key.number - 1)
 		}
-		object.properties[write] = property
+		properties[write] = property
 		write++
 	}
 	// Clear the unused cell for conservative collectors, as ArraySetLength does.
-	for index in write .. object.properties.len { object.properties[index] = OwnProperty{} }
-	unsafe { object.properties.len = write }
+	for index in write .. object.properties.len { properties[index] = OwnProperty{} }
+	unsafe { properties.len = write }
+	object.set_dictionary_properties(properties)
 	array.length--
 	return first
 }

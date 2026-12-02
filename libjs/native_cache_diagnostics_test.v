@@ -11,7 +11,7 @@ fn test_pending_cache_diagnostics_are_bounded_read_only_source_identities() {
 	create_simple_execution_context(mut vm)
 	vm.enable_native_code_cache(directory, '/usr/bin/false')!
 	mut script := Script.parse('function named(){return 42}named()', vm.realm(), 'identities.js', unsafe { nil })!
-	assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })!.as_double() == 42
 	before := vm.native_code_cache_stats()
 	assert vm.pending_native_code_cache_diagnostics(0).len == 0
 	assert vm.pending_native_code_cache_diagnostics(1).len == 1

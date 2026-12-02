@@ -20,3 +20,13 @@ fn test_host_public_suffix_and_registrable_domain() {
 	assert Host.from_string('www.example.co.uk.').public_suffix()? == 'co.uk.'
 	assert Host.from_string('www.example.co.uk.').registrable_domain()? == 'example.co.uk.'
 }
+
+fn test_public_suffix_wildcard_exception_and_canonical_labels() {
+	assert get_public_suffix('WWW.Example.CK.')? == 'example.ck.'
+	assert get_registrable_domain('WWW.Example.CK.')? == 'www.example.ck.'
+	assert get_public_suffix('WWW.CK')? == 'ck'
+	assert get_registrable_domain('WWW.CK')? == 'www.ck'
+	assert is_public_suffix('XN--55QX5D.CN')
+	assert get_public_suffix('www.xn--55qx5d.cn')? == 'xn--55qx5d.cn'
+	assert get_public_suffix('127.0.0.1') == none
+}

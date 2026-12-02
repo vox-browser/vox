@@ -52,7 +52,7 @@ fn (host &Host) attribute_map_receiver(mut vm libjs.VM) !&dom.NamedNodeMap {
 	host.require_open(mut vm)!
 	receiver := vm.this_value()
 	if receiver.is_object() {
-		if view := receiver.as_object().host_properties {
+		if view := receiver.as_object().exotic_object_slots().host_properties {
 			if view is AttributeMapView {
 				if voidptr(view.host) == voidptr(host) { return view.native }
 			}
@@ -67,8 +67,8 @@ fn (mut host Host) wrap_attribute_map(native &dom.NamedNodeMap, prototype &libjs
 	mut object := libjs.Object.create(host.realm, prototype)
 	object.class_name = 'NamedNodeMap'
 	view := &AttributeMapView{host: &host, native: native}
-	object.host_properties = libjs.HostProperties(view)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(view)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{
 		indexed_properties: libjs.LegacyIndexedProperties(view)
 		named_properties: libjs.LegacyNamedProperties(view)
 		legacy_unenumerable_named_properties: true

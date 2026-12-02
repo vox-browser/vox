@@ -77,7 +77,7 @@ fn test_proxy_recursive_traps_share_budget_and_leave_the_vm_usable() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	assert proxy_eval(mut vm, r'var handler={},p=new Proxy({},handler);Object.setPrototypeOf(handler,p);var caught=false;try{p.x}catch(e){caught=e instanceof Error}caught')!.as_bool()
 	assert vm.proxy_operation_depth == 0 && vm.interpreter_stack().depth() == 0
-	assert proxy_eval(mut vm, '6*7')!.number == 42
+	assert proxy_eval(mut vm, '6*7')!.as_double() == 42
 }
 
 fn test_proxy_dispatch_runs_from_reused_native_code_without_the_compiler() {

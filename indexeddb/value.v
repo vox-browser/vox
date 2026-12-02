@@ -250,7 +250,7 @@ fn is_valid_string_key_path(path string) bool {
 
 fn evaluate_string_key_path(value Value, path string) ?Value {
 	if path == '' {
-		return value.clone()
+		return value
 	}
 	mut current := value
 	for component in path.split('.') {
@@ -271,7 +271,8 @@ fn evaluate_string_key_path(value Value, path string) ?Value {
 		}
 		current = current.fields[component]
 	}
-	return current.clone()
+	// Callers exporting a Value copy this borrowed result at their boundary.
+	return current
 }
 
 // https://w3c.github.io/IndexedDB/#evaluate-a-key-path-on-a-value
@@ -303,31 +304,39 @@ pub fn evaluate_key_path(value Value, path KeyPath) ?Key {
 // Injects a generated key into an object at a dotted key path. Intermediate
 // objects are created, as required by the IndexedDB injection algorithm.
 pub fn inject_key(value Value, path string, key Key) !Value {
+	components := key_injection_components(value, path)!
+	key_value := key_to_value(key)!
+	mut owned := value.clone()
+	owned.inject_key_components(components, key_value)
+	return owned
+}
+
+fn key_injection_components(value Value, path string) ![]string {
 	if path == '' || value.kind != .object {
 		return error('DataError: key path cannot be populated')
 	}
 	components := path.split('.')
-	return inject_key_components(value, components, key_to_value(key)!)
+	if components.any(it == '') {
+		return error('DataError: key path cannot be populated')
+	}
+	mut current := value
+	for component in components[..components.len - 1] {
+		current = current.fields[component] or { break }
+		if current.kind != .object {
+			return error('DataError: key path cannot be populated')
+		}
+	}
+	return components
 }
 
-fn inject_key_components(value Value, components []string, key_value Value) !Value {
-	mut result := value.clone()
-	if result.kind != .object || components.len == 0 || components[0] == '' {
-		return error('DataError: key path cannot be populated')
-	}
+// After validating the path, update the transaction's private structured clone
+// in place. Existing sibling fields and binary payloads keep their storage.
+fn (mut value Value) inject_key_components(components []string, key_value Value) {
 	if components.len == 1 {
-		result.fields[components[0]] = key_value
-		return result
+		value.fields[components[0]] = key_value
+		return
 	}
-	mut child := if components[0] in result.fields {
-		result.fields[components[0]].clone()
-	} else {
-		object_value(map[string]Value{})
-	}
-	if child.kind != .object {
-		return error('DataError: key path cannot be populated')
-	}
-	child = inject_key_components(child, components[1..], key_value)!
-	result.fields[components[0]] = child
-	return result
+	mut child := value.fields[components[0]] or { Value{kind: .object} }
+	child.inject_key_components(components[1..], key_value)
+	value.fields[components[0]] = child
 }

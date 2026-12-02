@@ -19,12 +19,12 @@ fn test_exact_context_capacity_preserves_values_arguments_copies_and_stack_accou
 					assert frame.values[index].is_undefined()
 				}
 			}
-			assert frame.values[count].number == 42
+			assert frame.values[count].as_double() == 42
 			frame.set_argument(1, Value.from_i32(21))
 			copy := frame.copy()
-			assert copy.argument(1).number == 21 && copy.argument(0).is_undefined()
+			assert copy.argument(1).as_double() == 21 && copy.argument(0).is_undefined()
 			frame.set_argument(1, Value.from_i32(0))
-			assert copy.argument(1).number == 21
+			assert copy.argument(1).as_double() == 21
 		}
 		mut stack := InterpreterStack.new()
 		mark := stack.top()

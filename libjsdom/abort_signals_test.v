@@ -79,7 +79,7 @@ fn test_cached_abort_dispatch_and_listener_cleanup_work_without_compiler_and_ret
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		abort_eval(mut vm, 'var controller=new AbortController(),target=new EventTarget(),calls=0;target.addEventListener("x",()=>calls++,{signal:controller.signal});controller.signal.addEventListener("abort",()=>calls+=42);controller.abort();target.dispatchEvent(new Event("x"))')!
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
@@ -89,6 +89,6 @@ fn test_cached_abort_dispatch_and_listener_cleanup_work_without_compiler_and_ret
 		mut native := host.abort_controllers[voidptr(value.as_object())] or { panic('Missing native controller') }
 		host.close()
 		native.abort(dom.js_undefined())
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 42
 	}
 }

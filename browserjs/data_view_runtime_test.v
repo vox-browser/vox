@@ -29,7 +29,7 @@ fn test_browser_libjs_data_view_numeric_methods_execute_in_translated_vm() {
 		assert runtime.evaluate('view.set${name}.length;')! == '2'
 	}
 	mut vm := runtime.libjs_vm()
-	buffer := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('buffer'))!.as_object().array_buffer?
+	buffer := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('buffer'))!.as_object().exotic_object_slots().array_buffer?
 	assert runtime.evaluate('view.setUint16(1,4660); view.getUint16(1,true);')! == '13330'
 	assert buffer.read_bytes(3, 2) == [u8(18), 52]
 	assert runtime.evaluate('view.setUint16(1,4660,true); view.getUint16(1);')! == '13330'

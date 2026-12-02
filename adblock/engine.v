@@ -1,4 +1,5 @@
 // The full uBlock Origin static engine is isolated from all page scripts.
+@[has_globals]
 module adblock
 
 import os

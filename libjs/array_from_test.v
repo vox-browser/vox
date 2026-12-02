@@ -33,7 +33,7 @@ fn test_array_from_generic_constructors_subclasses_and_data_property_definitions
 	target := vm.global_object().get(mut vm, PropertyName.from_str('Target'))!.as_object()
 	created := construct(mut vm, constructor, [Value.from_i32(2)], target)!
 	assert voidptr(created.internal_get_prototype_of() or { panic('Missing Array prototype') }) == voidptr(vm.realm().array_prototype_record())
-	assert created.get(mut vm, PropertyName.from_str('length'))!.number == 2
+	assert created.get(mut vm, PropertyName.from_str('length'))!.as_double() == 2
 	assert from_eval(mut vm, 'var setters=0;Object.defineProperty(Array.prototype,"0",{set(){setters++},configurable:true});var a=Array.from([42]);delete Array.prototype[0];a[0]===42&&Object.hasOwn(a,"0")&&setters===0')!.as_bool()
 }
 

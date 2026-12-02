@@ -15,7 +15,7 @@ fn append_utf16_code_point(mut units []u16, code_point u32) {
 // Runtime/StringConstructor.cpp::from_char_code_impl, its one-argument path.
 pub fn string_from_char_code_impl(mut vm VM, code_unit Value) !Value {
 	unit := code_unit.to_u16(mut vm)!
-	return Value.from_string(vm.create_string(Utf16String{ data: [unit] }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units([unit])))
 }
 
 pub fn string_constructor_from_char_code(mut vm VM) !Value {
@@ -24,7 +24,7 @@ pub fn string_constructor_from_char_code(mut vm VM) !Value {
 	for index in 0 .. vm.argument_count() {
 		units << vm.argument(index).to_u16(mut vm)!
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }
 
 // Runtime/StringConstructor.cpp::from_code_point; Ladybird 5fcf92b88b0c.
@@ -36,11 +36,11 @@ pub fn string_constructor_from_code_point(mut vm VM) !Value {
 		if !number.is_integral_number() {
 			return vm.throw_error_type(.range_error, .invalid_code_point, number.str())
 		}
-		code_point := number.number
+		code_point := number.as_double()
 		if code_point < 0 || code_point > 0x10ffff {
 			return vm.throw_error_type(.range_error, .invalid_code_point, number.str())
 		}
 		append_utf16_code_point(mut units, u32(code_point))
 	}
-	return Value.from_string(vm.create_string(Utf16String{ data: units }))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(units)))
 }

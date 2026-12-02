@@ -175,6 +175,11 @@ pub fn (task &Task) execute() {
 	})
 	defer { load_instruction_stage.finish() }
 	if task.is_permanently_unrunnable() { task.cancel(); return }
+	// Response bodies, decoded sources and stream chunks that networking
+	// tasks copy are dead once consumed: allocate them, like JavaScript's,
+	// from the collected heap instead of the never-reset base arena.
+	js_heap := if task.source == .networking { platform.js_heap_enter() } else { 0 }
+	defer { platform.js_heap_leave(js_heap) }
 	defer { task.cancel() }
 	task.steps()
 }

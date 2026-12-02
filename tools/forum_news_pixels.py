@@ -20,6 +20,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
+from browser_bundle_lease import bundled_intl_resources
 from check_pixel_equality import compare
 from page_archive import Replay, digest, load_archive
 
@@ -161,6 +162,7 @@ def executable_identity(binary):
     if snapshot.is_file():
         paths.append(snapshot)
     if binary.name == 'Vox':
+        paths.extend(bundled_intl_resources(binary))
         helper = binary.parent / 'VoxAdblockWorker'
         if helper.is_file():
             paths.append(helper)

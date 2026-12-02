@@ -63,7 +63,7 @@ fn test_weak_map_uses_persisted_native_code_in_fresh_realms() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert weak_map_eval(mut vm, 'var w=new WeakMap(),k={};function update(key,v){w.set(key,v);return w.get(key)};update(k,42)')!.number == 42
+		assert weak_map_eval(mut vm, 'var w=new WeakMap(),k={};function update(key,v){w.set(key,v);return w.get(key)};update(k,42)')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
@@ -109,7 +109,7 @@ fn test_weak_map_keeps_live_keys_and_values_through_collection() {
 fn watch_weak_map_value(mut vm VM) !WeakCellReference {
 	object := vm.global_object().get(mut vm, PropertyName.from_str('w'))!.as_object()
 	collection := object.slots.weak_map or { panic('Missing WeakMap data') }
-	for _, entry in collection.entries { return WeakCellReference.create(entry.value.cell) }
+	for _, entry in collection.entries { return WeakCellReference.create(entry.value.cell()) }
 	return error('Missing WeakMap entry')
 }
 

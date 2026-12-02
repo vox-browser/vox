@@ -26,6 +26,32 @@ fn test_thread_scratch_can_copy_a_result_out_before_release() {
 	assert owned == 'owned error 73'
 }
 
+fn suspended_scratch_worker() int {
+	outer := begin_thread_scratch('suspend enclosing caller')
+	defer { outer.finish() }
+	workspace := begin_thread_scratch('suspended worker scratch')
+	scratch_bytes := []u8{len: 2 * 1024 * 1024, init: 17}
+	workspace.suspend()
+	kept := []u8{len: 4 * 1024 * 1024, init: 29}
+	workspace.resume()
+	new_scratch := []u8{len: 512 * 1024, init: 11}
+	assert scratch_bytes.last() == 17
+	workspace.suspend()
+	keep_more := []u8{len: 8 * 1024 * 1024, init: 37}
+	workspace.resume()
+	assert new_scratch.last() == 11
+	workspace.suspend()
+	workspace.finish()
+	assert kept.first() == 29 && kept.last() == 29
+	assert keep_more.first() == 37 && keep_more.last() == 37
+	return int(kept.last()) + int(keep_more.last())
+}
+
+fn test_suspended_scratch_resumes_after_its_worker_caller_grows() {
+	worker := spawn suspended_scratch_worker()
+	assert worker.wait() == 66
+}
+
 fn scratch_persistent_worker() int {
 	outer := begin_thread_scratch('persistent outer scratch')
 	inner := begin_thread_scratch('persistent inner scratch')

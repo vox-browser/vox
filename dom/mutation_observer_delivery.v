@@ -7,7 +7,7 @@ import platform
 // FIFO, with a single notification job and a snapshot of pending observers.
 @[heap]
 pub struct MutationObserverDeliveryQueue {
-	enqueue fn ()
+	enqueue fn () @[required]
 mut:
 	pending          []&MutationObserver
 	microtask_queued bool

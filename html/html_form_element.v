@@ -542,16 +542,19 @@ struct FormSupportedName {
 
 fn form_supported_name_less_than(left FormSupportedName, right FormSupportedName) bool {
 	if voidptr(left.element) != voidptr(right.element) {
-		// TreeNode::is_before() only needs preorder identity, without the
-		// ancestor arrays and attribute handling of compare_document_position().
-		for node := left.element.as_node().next_in_pre_order(none); node != none; {
-			current := node or { return false }
-			if voidptr(current) == voidptr(right.element.as_node()) {
-				return true
+		left_node := left.element.as_node()
+		right_node := right.element.as_node()
+		if left_parent := left_node.parent() {
+			if right_parent := right_node.parent() {
+				if voidptr(left_parent) == voidptr(right_parent) {
+					return left_node.index() < right_node.index()
+				}
 			}
-			node = current.next_in_pre_order(none)
 		}
-		return false
+		// Compare the branches for nested controls without walking unrelated
+		// nodes after the form. Disconnected controls have no tree order.
+		position := left_node.compare_document_position(right_node)
+		return position & (dom.document_position_disconnected | dom.document_position_following) == dom.document_position_following
 	}
 	if left.source != right.source {
 		return int(left.source) < int(right.source)

@@ -67,9 +67,9 @@ fn test_compiled_instanceof_custom_handler_getters_preserve_effect_order_and_err
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
-	assert vm.get_global_object().get(mut vm, PropertyName.from_str('before'))!.number == 1
+	assert vm.get_global_object().get(mut vm, PropertyName.from_str('before'))!.as_double() == 1
 	assert !vm.get_global_object().has_own_property(PropertyName.from_str('after'))
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 }
@@ -94,5 +94,5 @@ fn test_compiled_instanceof_throws_for_invalid_rhs_and_bad_prototype_but_keeps_p
 		assert thrown_value(err).as_object().error_kind()? == .type_error
 	}
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
-	assert run_instanceof_source(mut vm, '42;')!.number == 42
+	assert run_instanceof_source(mut vm, '42;')!.as_double() == 42
 }

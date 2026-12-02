@@ -34,6 +34,10 @@ fn test_frontend_only_control_reuses_syntax_without_enabling_native_execution() 
 	assert runtime.native_code_cache_stats().abi == '' && runtime.native_code_cache_stats().compiler_invocations == 0
 
 	options := libjs.ParseOptions{ max_recursion_depth: 256 }
+	assert runtime.has_cached_libjs_frontend(code, .script, options)
+	assert !runtime.has_cached_libjs_frontend(code, .module, options)
+	assert !runtime.has_cached_libjs_frontend(code, .script, libjs.ParseOptions{})
+	assert runtime.frontend_code_cache_stats().hits == 1 && runtime.frontend_code_cache_stats().misses == 1
 	collision := 'var collision_' + rand.uuid_v4().replace('-', '') + '=13'
 	key := libjs_frontend_key(runtime.libjs_native_cache_partition_, collision, .script, options)
 	mut cache := libjs_frontend_cache
@@ -45,11 +49,13 @@ fn test_frontend_only_control_reuses_syntax_without_enabling_native_execution() 
 		cache.lock.unlock()
 	}
 	cache.lock.unlock()
+	assert !runtime.has_cached_libjs_frontend(collision, .script, options)
 	third := runtime.prepare_libjs_frontend(collision, .script, options)
 	assert !third.has_errors() && third.source_text == collision && voidptr(third) != voidptr(first)
 	assert runtime.frontend_code_cache_stats().misses == 2 && runtime.frontend_code_cache_stats().hits == 1
 
 	os.setenv('VOX_LIBJS_FRONTEND_CACHE', '0', true)
+	assert !runtime.has_cached_libjs_frontend(code, .script, options)
 	fourth := runtime.prepare_libjs_frontend(code, .script, options)
 	assert voidptr(fourth) != voidptr(first) && runtime.frontend_code_cache_stats().misses == 3
 	uncached := runtime.prepare_libjs_script(ScriptSource{code: code, url: 'https://example.test/script.js'})!

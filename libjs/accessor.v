@@ -5,6 +5,7 @@ module libjs
 // alive. An absent pointer represents JavaScript undefined.
 @[heap]
 pub struct Accessor {
+	value_tag ValueTag = .accessor
 pub mut:
 	getter           ?&Object
 	setter           ?&Object
@@ -12,9 +13,9 @@ pub mut:
 }
 
 pub fn Accessor.create(getter ?&Object, setter ?&Object, cached_value_key ?&Symbol) &Accessor {
-	if function := getter { assert function.callable != none
+	if function := getter { assert function.callable() != none
 	 }
-	if function := setter { assert function.callable != none
+	if function := setter { assert function.callable() != none
 	 }
 	if key := cached_value_key { assert key.is_private()
 	 }
@@ -26,13 +27,13 @@ pub fn Accessor.create(getter ?&Object, setter ?&Object, cached_value_key ?&Symb
 }
 
 pub fn (mut accessor Accessor) set_getter(getter ?&Object) {
-	if function := getter { assert function.callable != none
+	if function := getter { assert function.callable() != none
 	 }
 	accessor.getter = getter
 }
 
 pub fn (mut accessor Accessor) set_setter(setter ?&Object) {
-	if function := setter { assert function.callable != none
+	if function := setter { assert function.callable() != none
 	 }
 	accessor.setter = setter
 }

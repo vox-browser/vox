@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 pub enum SourceType {
 	script
 	module
@@ -30,6 +32,17 @@ pub:
 	has_top_level_await bool
 	// An embedding VM may accept deeper input than this frontend's stack budget.
 	reached_recursion_limit bool
+mut:
+	// Releasable syntax of a large source (syntax_release.v); written only there.
+	syntax_scope           platform.DetachedThreadScratch
+	syntax_attached        bool
+	syntax_released        bool
+	syntax_type            SourceType
+	syntax_recursion_depth u32
+	syntax_last_use        i64
+	syntax_registered      bool
+	// Class element records the bytecode generator created from this syntax.
+	synthesized_records []&JsFunctionData
 }
 
 // The translated frontend is usable independently of the browser's VM host.
@@ -41,6 +54,11 @@ pub fn parse_source(source string, source_type SourceType) &ParsedSource {
 pub fn parse_source_with_options(source string, source_type SourceType, options ParseOptions) &ParsedSource {
 	program_type := if source_type == .module { ProgramType.module } else { ProgramType.script }
 	mut parser := Parser.new(source_utf16(source), program_type)
+	parser.scope_collector.begin_workspace()
+	defer {
+		parser.scope_collector.release_workspace()
+		parser.release_scratch_pages()
+	}
 	parser.recursion_limit = if options.max_recursion_depth == 0 {
 		max_parser_recursion_depth
 	} else if options.max_recursion_depth > 1024 {
@@ -57,7 +75,7 @@ pub fn parse_source_with_options(source string, source_type SourceType, options 
 	for diagnostic in parser.scope_collector.drain_errors() {
 		diagnostics << SyntaxDiagnostic{diagnostic.message, diagnostic.line, diagnostic.column}
 	}
-	data := program.kind.program_data or { panic('parser returned a non-program root') }
+	data := program.kind.program_data() or { panic('parser returned a non-program root') }
 	return &ParsedSource{
 		source_text:             source
 		program:                 program

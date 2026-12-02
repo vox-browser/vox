@@ -13,7 +13,7 @@ pub fn webp_atlas_subset_destination(width int, height int, source [4]f32,
 		|| source[1] + source[3] > height || destination[2] <= 0 || destination[3] <= 0 {
 		return none
 	}
-	mut subset := source
+	mut subset := unsafe { source }
 	if destination[2] > source[2] && destination[3] > source[3] {
 		// Density conversion can leave an integral source edge one float32
 		// roundoff away from its integer. Admit only that roundoff for enlargement;

@@ -63,19 +63,19 @@ fn test_native_entry_cache_preserves_execution_and_tier_close_reopen() {
 	mut setup := Script.parse('function add(a,b){return a+b}add(20,22)', vm.realm(), 'entry-cache.js', unsafe { nil })!
 	for generation in 0 .. 2 {
 		vm.profile_native_code()!
-		assert vm.run(mut setup)!.number == 42
+		assert vm.run(mut setup)!.as_double() == 42
 		vm.compile_native_code(cache, if generation == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		for enabled in [false, true] {
 			set_native_entry_cache_for_testing(enabled)
 			vm.diagnose_native_code(true)!
 			mut script := Script.parse('add(20,22)+add(20,22)', vm.realm(), 'entry-cache-check.js', unsafe { nil })!
-			assert vm.run(mut script)!.number == 84
+			assert vm.run(mut script)!.as_double() == 84
 			activity := vm.diagnose_native_code(false)!
 			assert activity.entries > 0
 			assert (activity.entry_cache_hits > 0) == enabled
 		}
 		vm.close_native_code()!
 		assert vm.native_tier == none
-		assert vm.run(mut setup)!.number == 42
+		assert vm.run(mut setup)!.as_double() == 42
 	}
 }

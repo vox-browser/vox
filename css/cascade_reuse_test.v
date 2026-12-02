@@ -118,3 +118,34 @@ fn test_cascade_reuse_records_only_environment_substitutions() {
 	note_cascade_substitution(abstract, UnresolvedStyleValue{substitution_functions_presence: SubstitutionFunctionsPresence{attr: true}})
 	assert owner.cascade_reuse_.blocked
 }
+
+fn test_cascade_reuse_lookup_workspace_belongs_to_its_lease() {
+	if allocate_cascade_reuse_keys { return }
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	element := document.create_element('div') or { panic(err) }
+	abstract := dom.AbstractElement.new(element, none)
+	mut computer := css_style_computer_for(document)
+	computer.begin_computed_property_page_batch()
+	defer { computer.end_computed_property_page_batch() }
+	mut outer := computer.acquire_cascade_scratch()
+	defer { outer.finish() }
+	mut cascade := outer.properties
+	key := computer.cascade_reuse_key(mut cascade, abstract, false, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing cascade key') }
+	address := voidptr(key.data)
+	stored := snapshot_cascade(cascade, key, false)
+	assert voidptr(stored.key.data) != address
+	mut nested := computer.acquire_cascade_scratch()
+	mut inner := nested.properties
+	nested_key := computer.cascade_reuse_key(mut inner, abstract, true, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing nested cascade key') }
+	assert voidptr(nested_key.data) != address
+	assert key[1] == 0
+	nested.finish()
+	refilled := computer.cascade_reuse_key(mut cascade, abstract, true, .normal,
+		MatchingRuleSet{}, none, []StyleProperty{}) or { panic('missing refilled cascade key') }
+	assert voidptr(refilled.data) == address
+	assert refilled[1] == 1
+	assert stored.key[1] == 0
+}

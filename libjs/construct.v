@@ -2,7 +2,7 @@ module libjs
 
 // Runtime/Value.cpp::IsConstructor. Only callable objects can expose [[Construct]].
 pub fn (value Value) is_constructor() bool {
-	return value.is_function() && value.as_object().constructor != none
+	return value.is_function() && value.as_object().constructor() != none
 }
 
 // AbstractOperations.cpp::construct_impl. Native and bound records allocate or
@@ -17,7 +17,7 @@ pub fn construct(mut vm VM, function Value, arguments []Value, new_target ?&Obje
 	if voidptr(target) != voidptr(object) && !Value.from_object(target).is_constructor() {
 		return vm.throw_error_type(.type_error, .not_a_constructor, Value.from_object(target).str())
 	}
-	mut constructor := object.constructor or { panic('constructor slot missing') }
+	mut constructor := object.constructor() or { panic('constructor slot missing') }
 	return constructor.internal_construct(mut vm, arguments, target)
 }
 

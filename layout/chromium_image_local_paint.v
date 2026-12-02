@@ -33,7 +33,7 @@ fn chromium_image_local_transform(data &PaintLocalImageData, full [6]f64,
 fn chromium_image_transform_fragment_adjustment(node &Node,
 	state &LayoutState) ?painting.Point {
 	if node.document().font_rendering_policy() != .chromium
-		|| !node.is_transformable() || computed_transform_is_none(node.computed_values()) { return none }
+		|| computed_transform_is_none(node.computed_values()) || !node.is_transformable() { return none }
 	mut origins := []painting.Point{}
 	mut parent := node.parent()
 	mut seen := map[u64]bool{}
@@ -44,7 +44,7 @@ fn chromium_image_transform_fragment_adjustment(node &Node,
 		seen[key] = true
 		if ancestor.has_style() {
 			computed := ancestor.computed_values()
-			if ancestor.is_transformable() && !computed_transform_is_none(computed) {
+			if !computed_transform_is_none(computed) && ancestor.is_transformable() {
 				styled := ancestor.as_node_with_style() or { return none }
 				used := state.try_get(styled) or { return none }
 				position := paint_cumulative_offset(ancestor,state,used)

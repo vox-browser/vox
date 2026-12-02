@@ -46,7 +46,7 @@ fn test_regexp_flag_errors_keep_source_priority_and_char16_diagnostic_conversion
 				expected << u16(`'`)
 				expected << unit
 				expected << u16(`'`)
-				assert err.message.data == expected
+				assert err.message.as_slice() == expected
 			}
 		}
 	}
@@ -65,7 +65,7 @@ fn test_regexp_flag_vm_boundary_throws_syntax_error_and_restores_execution_conte
 			Value.from_string(vm.create_string_from_str(text)),
 		])
 		{
-			assert text == 'g' && result.number == 2
+			assert text == 'g' && result.as_double() == 2
 		} else {
 			assert text != 'g' && thrown_value(err).as_object().error_kind()? == .syntax_error
 		}
