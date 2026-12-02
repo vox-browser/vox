@@ -1,5 +1,181 @@
 # ChatGPT instruction comparison
 
+## Bulk FastISel and module import lookup on December 2–3, 2026
+
+Commit `f39a07f14` enables LLVM FastISel for bulk `-O0` LibJS native
+compilation with system Clang on Apple silicon. Small startup batches
+still use `-O2`. The bulk object key accounts for the selector flags.
+Existing native entries remain usable because the generated ABI is unchanged.
+
+Apple Clang 21.0.0 and the macOS 27.2 SDK compiled the same generated
+2,062,288-byte C input in both orders. Its SHA-256 was
+`4a3741d8cf46d2829ec25c3b9bb16331e13fa526963e1c501ecf23fc44a65ccd`.
+Both forms emitted all 128 entry symbols. One-minute host loads were
+62.34–70.84 on 18 logical CPUs. The compiler, training browser and memory
+guard all exited zero.
+
+| Instruction selector | Retired instructions through object emission | Object bytes |
+| --- | ---: | ---: |
+| Apple Clang default | 9,594,144,513 and 9,577,973,790 | 1,675,160 |
+| FastISel | 6,316,878,945 and 6,334,343,600 | 1,634,136 |
+
+FastISel retired **34.0% fewer** compiler instructions at the median.
+Four fresh browser launches alternated copies of the same native cache,
+swapping just the recorded 128-body library and leaving the 16-body
+startup library unchanged. All reopened 144 bodies with Clang disabled,
+made 55,793–55,805 native entries and matched the 1× diagnostic PNG
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+JavaScriptCore stayed uninitialized. Launch-to-PNG main-process counts
+were 29,219,864,127 and 29,789,397,377 for the default selector and
+29,702,596,943 and 29,370,786,751 for FastISel. The 0.11% median increase
+was smaller than trial variation. One-minute launch loads were 56.22–62.53.
+All browser and guard exits were zero. The instrumented diagnostic covers
+the cached subset and its main-process counter excludes compiler work.
+
+The 33-unit parallel-C Vox executable for `f39a07f14` had SHA-256
+`1ce96f9b5741777a655ecd31e92726d8170340197c33bdf61462e536c7d7415a`.
+It passed `--headless-smoke --js-engine=libjs`. The cold production
+diagnostic installed 1,165 bodies in ten compiler invocations before
+capture. A fresh process with Clang disabled reopened 1,092 bodies and
+ran 127,489 native entries, 2,895,552 direct steps and 1,227,305 helper
+steps. Both diagnostics matched the 1× PNG and exited zero under the
+guard. The live signed-out composer also loaded over the saved route,
+reused 61 compiled bodies and ran 910 native entries. The browser and
+guard exited zero. The startup transport warning recurred.
+
+The seven-pair comparison used Brave `158.1.100.59`, executable SHA-256
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+Both browsers started fresh with empty private caches, the original
+archived author scripts, an unfocused 1024×768 CSS viewport at 2×, and a
+five-second settle. OS filesystem and shader caches were retained.
+The archive manifest and retained PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The exclusive coalition counters included owned browser helpers and
+ended at Vox's PNG encoding and Brave's CDP screenshot receipt. The
+content audit and teardown followed the measurement. Every browser
+exited zero and passed ownership, content and exact pixel checks against
+the retained 2× reference. The ownership scans verified live Clang
+processes using the FastISel flags. The guard adopted 117 PIDs, sampled a peak
+869,662,720 bytes of RSS and returned the comparator's 1 for a missed
+performance target. One-minute launch loads were 13.06–44.24.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 80,602,168,172 | 15,943,632,220–15,956,397,957 | 37,395,283,382 | 528 |
+| 2 | 84,788,168,047 | 15,887,796,568–15,901,660,200 | 37,404,995,359 | 528 |
+| 3 | 84,125,976,468 | 15,893,957,717–15,909,109,123 | 37,151,814,497 | 528 |
+| 4 | 82,572,607,517 | 16,066,050,829–16,078,395,412 | 38,963,703,951 | 528 |
+| 5 | 83,446,087,178 | 15,996,502,382–16,027,308,232 | 37,871,381,264 | 656 |
+| 6 | 80,719,570,053 | 16,045,603,257–16,061,690,265 | 37,028,110,505 | 528 |
+| 7 | 81,377,078,020 | 16,010,100,967–16,014,880,835 | 37,228,143,748 | 656 |
+
+The medians were **82,572,607,517** for Vox and **15,996,502,382** for
+Brave's lower bound. The conservative ratio was **5.3367**. The prior
+cohort compiled fewer bodies per launch, so the paired-batch diagnostic
+isolates the compiler saving more closely than the two cold cohorts do.
+
+A separate seven-second warm stack sample of the older `77f3fedd0`
+executable completed with the same 1× PNG and zero browser and guard
+exits. On the main thread, 1,197 of 4,004 samples sat in
+`mach_msg2_trap`, 269 in `GC_mark_from` and 155 in `VM.run_executable`.
+Import-name comparisons appeared repeatedly beneath
+`ModuleEnvironment.has_binding` and `set_mutable_binding`.
+
+Commit `551f6f1c9` indexes the immutable names in module environments
+with eight or more named imports. Exact names still resolve on a hash
+collision. The original import positions and live exporter lookups
+remain authoritative. A guarded synthetic test used 64 imports and
+384,000 lookups per trial, half absent and half present with distinct
+UTF-16 storage. Comparing the same production-optimized test process
+with and without the populated index gave 570,066,444 and 570,150,011
+instructions for scans and 32,745,593 and 32,745,490 for the index, a
+**94.3%** median reduction for the isolated lookup workload.
+
+The 33-unit parallel-C production bundle for `551f6f1c9` had executable
+SHA-256 `638aee122ee00c24eef97fcf4a8bf47e2510123d32692efee16492b15d2b9404`
+and passed `--headless-smoke --js-engine=libjs`. Seven fresh cold pairs
+used the same Brave and archive inputs, cache policy and capture scope.
+All browser exits were zero and all pairs passed the ownership, content
+and pixel checks. The guard adopted 116 PIDs and observed peak RSS of
+985,989,120 bytes. Its exit was the comparator's 1 for a missed target.
+One-minute launch loads were 10.44–72.35 on 18 logical CPUs.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 77,540,711,130 | 15,856,576,891–15,884,906,101 | 35,883,596,413 | 268 |
+| 2 | 87,972,461,776 | 15,783,136,025–15,791,311,002 | 36,244,398,035 | 527 |
+| 3 | 81,338,015,244 | 15,996,831,965–16,017,020,864 | 35,523,254,097 | 528 |
+| 4 | 88,988,620,390 | 15,952,839,245–15,961,053,258 | 36,104,674,204 | 649 |
+| 5 | 80,860,532,084 | 15,881,327,007–15,895,707,287 | 35,534,772,450 | 528 |
+| 6 | 74,746,742,570 | 16,022,737,765–16,033,135,031 | 36,740,062,197 | 271 |
+| 7 | 73,934,889,807 | 15,958,241,311–15,958,894,787 | 35,439,096,048 | 272 |
+
+The medians were **80,860,532,084** for Vox and **15,952,839,245** for
+Brave's lower bound, with a conservative ratio of **5.6382**. The median
+Vox main-process count fell from 37,395,283,382 to 35,883,596,413 across
+the two cohorts. Compiler progress and host load varied between cohorts,
+so this comparison does not isolate the import index's browser-wide saving.
+The faster-than-Brave target remains open.
+
+The indexed build's cold diagnostic installed 910 bodies in eight
+invocations. A fresh process reopened 880 with Clang disabled, ran
+103,091 native entries, 3,491,200 direct steps and 1,383,374 helper steps,
+and matched the 1× diagnostic PNG. The native cache ABI was
+`6ea6976097cd1c21167c831aef5b029e63ed9276d396f77a5c0e2b79ac674ea6`.
+Both browsers and guards exited zero.
+The same executable opened the live signed-out composer over the saved
+route. It reopened 56 compiled bodies and ran 1,494 native entries with
+JavaScriptCore uninitialized. The browser and guard exited zero. The
+startup transport warning recurred. The live check covered page load
+and composer visibility.
+
+Six further warm diagnostics reopened copies of the indexed build's
+same trained cache. These changed only the collection thresholds. The
+main-process count ended at PNG encoding and included diagnostics.
+All six reused 880 native bodies, ran 103,077–103,097 native entries,
+matched the 1× diagnostic PNG and exited zero under the guard. The guard
+sampled a peak 1,127,858,176 bytes of aggregate RSS. One-minute launch
+loads ranged from 42.97 to 61.90. An earlier pilot opened 880 bodies and
+retired 29,511,893,789 instructions, but the harness exited 1 because it
+expected more than 1,000 hits. The six-run sequence corrected that
+check before collecting a complete set.
+
+| Visit | Task and allocation thresholds, MiB | Main-process instructions | Collections | Heap bytes at capture |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Adaptive defaults | 29,109,609,003 | 12 | 175,292,416 |
+| 2 | 128 and 256 | 28,388,763,925 | 7 | 198,197,248 |
+| 3 | 256 and 512 | 28,205,537,226 | 4 | 221,216,768 |
+| 4 | 256 and 512 | 27,863,247,931 | 4 | 206,798,848 |
+| 5 | 128 and 256 | 28,291,699,933 | 7 | 196,526,080 |
+| 6 | Adaptive defaults | 28,057,189,469 | 11 | 172,392,448 |
+
+The overrides reduced the median by 0.85% and 1.92%, respectively, and
+increased heap bytes at capture. The adaptive defaults stay in use.
+This diagnostic exposed negative mapped values. The underlying Boehm
+heap size already excludes unmapped pages, and Vox's audit had
+subtracted them again. Earlier mapped-byte figures in this report used
+the affected counter. The heap sizes in the thresholds table use the
+separate counter for live and not yet collected objects.
+Commit `6b46994a6` corrects the mapped statistic. The focused test
+forces an unmap and compares Vox's count to the collector's mapped
+size. The default V check and the staged `-prealloc -gc none -d
+vox_js_heap` trigger and LibJS collection tests exited zero under
+their 3 GiB guards. The published executable SHA-256 was
+`11ce444606d3c568b0bb6f0cc061428751f91cdd74512b31578d85847e20fe4f`.
+Its fresh guarded replay reported 223,281,152 mapped bytes and
+221,904,896 bytes in live or not yet collected objects. It made
+103,099 native entries and matched the 1× diagnostic PNG. The browser
+and guard exited zero.
+
+Focused native startup and resume, module graph, and import collision
+checks passed with V `0.5.2 3c6a222` using `-enable-globals -memory-limit
+10G -cc clang` in default GC, `-gc none`, and `-prealloc -gc none`. All
+focused guards exited zero. The comparison driver's 28 Python tests
+passed, including the exact bulk compiler command ownership check.
+The exact `tools/libjs_ast_corpus.v --all` run at each change passed
+99 of 100 fixtures, with the existing `classes.js` mismatch.
+
 ## Collector allocation and trigger diagnostics on December 2, 2026
 
 Commit `d6ab959d5` tested preserving pointer-free allocations when the staged V
