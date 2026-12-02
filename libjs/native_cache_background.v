@@ -51,7 +51,10 @@ fn (cache &NativeCodeCache) prepare_background_batch(tier &NativeTier, storage &
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
 	defer { scratch.finish() }
-	build := prepare_native_library(selected, cache.directory, cache.compiler) or {
+	// Spend less compiler time on the bulk queue. Keep the small first
+	// batch optimized for the functions executed during load.
+	fast_compile := cache.stats.compiled_executables != 0 || selected.len > native_startup_batch_functions
+	build := prepare_native_library(selected, cache.directory, cache.compiler, fast_compile) or {
 		scratch.leave()
 		return error(err.msg().clone())
 	}
@@ -65,6 +68,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(tier &NativeTier, storage &
 			compiler: build.compiler.clone()
 			job: build.job.clone()
 			stats: NativeCodeStats{...build.stats, library: build.stats.library.clone()}
+			fast_compile: build.fast_compile
 		}
 	}
 }

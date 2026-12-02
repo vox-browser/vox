@@ -37,7 +37,7 @@ fn test_native_compile_batches_reclaim_source_work_and_keep_loaded_entries() {
 		mut budget := u64(10000)
 		mut steps := u64(0)
 		compiled.entries[0](unsafe { nil }, values.data, &budget, 1, &pc,
-			native_slow_step, &steps)
+			native_slow_step, &steps, 0)
 		assert pc == 0xfffffffe && steps == 2049
 		assert values[register_return_value].as_i32() == 42
 		dl.close(compiled.handle)

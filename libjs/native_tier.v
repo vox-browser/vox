@@ -223,7 +223,7 @@ fn native_compile_library(selected []&Executable, directory string, compiler str
 }
 
 fn native_compile_library_in_workspace(selected []&Executable, directory string, compiler string) !NativeCompiledLibrary {
-	build := prepare_native_library(selected, directory, compiler)!
+	build := prepare_native_library(selected, directory, compiler, false)!
 	compile_ms := build.compile()!
 	return build.load(compile_ms)
 }

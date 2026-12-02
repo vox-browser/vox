@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import platform
 import rand
 
 fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_work_pending() {
@@ -17,7 +18,17 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	keys, selected := cache.select_background_batch(tier)!
 	assert keys.len == 1 && selected.len == 1
 	assert selected[0].name.str() == 'hot'
-	compiled := native_compile_library(selected, directory, '/usr/bin/clang')!
+	mut storage := platform.new_retained_arena('LibJS startup batch test')
+	defer { storage.release() }
+	mut first_scope := storage.enter_nested()
+	first := cache.prepare_background_batch(tier, storage)!
+	first_scope.finish()
+	defer { first.build.discard() }
+	assert !first.build.fast_compile
+	fast_variant := prepare_native_library(selected, cache.directory, cache.compiler, true)!
+	defer { fast_variant.discard() }
+	assert fast_variant.stats.library != first.build.stats.library
+	compiled := first.compile_and_publish()!
 	cache.install_batch(mut tier, keys, compiled)!
 	vm.diagnose_native_code(true)!
 	assert vm.run(mut script)!.as_double() == 821
@@ -25,5 +36,17 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	assert activity.entries == 40 && activity.fast_steps > 0
 	remaining, _ := cache.select_background_batch(tier)!
 	assert remaining.len == 2 && keys[0] !in remaining
+
+	mut second_scope := storage.enter_nested()
+	second := cache.prepare_background_batch(tier, storage)!
+	second_scope.finish()
+	defer { second.build.discard() }
+	assert second.build.fast_compile
+	finished := second.compile_and_publish()!
+	cache.install_batch(mut tier, second.keys, finished)!
+	assert vm.native_code_cache_stats().pending_executables == 0
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.as_double() == 821
+	assert vm.diagnose_native_code(false)!.entries == 42
 	vm.close_native_code()!
 }

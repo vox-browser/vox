@@ -6,18 +6,20 @@ import os
 import time
 
 struct NativeLibraryBuild {
-	compiler string
-	job      string
-	stats    NativeCodeStats
+	compiler     string
+	job          string
+	stats        NativeCodeStats
+	fast_compile bool
 }
 
 // Snapshot the only input the compiler needs while the VM owns the bytecode.
 // The compiler can use this source file without borrowing anything from the VM.
-fn prepare_native_library(selected []&Executable, directory string, compiler string) !NativeLibraryBuild {
+fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
 	source, fast_count := native_source(selected)!
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:O2:no-strict-aliasing:' + source)
+	optimization := if fast_compile { 'O1:no-inline-functions' } else { 'O2' }
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization}:no-strict-aliasing:' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -31,7 +33,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		stats.compiled_instructions += executable.instructions.len
 	}
 	if stats.cache_hit {
-		return NativeLibraryBuild{ stats: stats }
+		return NativeLibraryBuild{ stats: stats, fast_compile: fast_compile }
 	}
 	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
 	os.mkdir(job)!
@@ -43,6 +45,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		compiler: compiler
 		job:      job
 		stats:    stats
+		fast_compile: fast_compile
 	}
 }
 
@@ -56,7 +59,13 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	started := time.sys_mono_now()
 	input := os.join_path(build.job, 'code.c')
 	output := os.join_path(build.job, 'code' + dl.dl_ext)
-	mut args := [build.compiler, '-O2', '-std=c11', '-fno-strict-aliasing']
+	mut args := [build.compiler]
+	if build.fast_compile {
+		args << ['-O1', '-fno-inline-functions']
+	} else {
+		args << '-O2'
+	}
+	args << ['-std=c11', '-fno-strict-aliasing']
 	$if macos {
 		args << '-dynamiclib'
 	} $else {
