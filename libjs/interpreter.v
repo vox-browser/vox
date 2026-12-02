@@ -740,7 +740,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				tier.activity.entries++
 				fast_steps = &tier.activity.fast_steps
 			}
-			return vm.invoke_native_entry(entry, executable, fast_steps)
+			return vm.invoke_native_entry(entry, executable, fast_steps, layout_vouched)
 		}
 	}
 	if executable.bytecode_length > u32(executable.instructions.len) {

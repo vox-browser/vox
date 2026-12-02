@@ -1,13 +1,21 @@
 module libjs
 
-fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Executable) &NativeInvocation {
+fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Executable, compiler_owned bool) &NativeInvocation {
 	if stack.native_depth == stack.native_calls.len {
-		stack.native_calls << &NativeInvocation{ vm: vm, executable: executable, property_read_step: voidptr(native_property_step), property_length_step: voidptr(native_length_read), property_index_step: voidptr(native_index_read), primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { unsafe { nil } } }
+		stack.native_calls << &NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	}
 	invocation := stack.native_calls[stack.native_depth]
-	unsafe { *invocation = NativeInvocation{ vm: vm, executable: executable, property_read_step: voidptr(native_property_step), property_length_step: voidptr(native_length_read), property_index_step: voidptr(native_index_read), primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { unsafe { nil } } } }
-	if vm.native_binding_executable_owned(executable) {
-		unsafe { invocation.binding_read_step = voidptr(native_binding_read) }
+	// run_executable() verified the owner, layout and pointers already.
+	unsafe {
+		*invocation = NativeInvocation{
+			vm: vm
+			executable: executable
+			property_read_step: voidptr(native_property_step)
+			property_length_step: voidptr(native_length_read)
+			property_index_step: voidptr(native_index_read)
+			primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { nil }
+			binding_read_step: if compiler_owned && use_native_binding_reads() { voidptr(native_binding_read) } else { nil }
+		}
 	}
 	stack.native_depth++
 	return invocation
@@ -22,13 +30,13 @@ fn (mut stack InterpreterStack) release_native_invocation(invocation &NativeInvo
 	unsafe { *invocation = NativeInvocation{ vm: nil, executable: nil } }
 }
 
-fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fast_steps &u64) !Value {
+fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fast_steps &u64, compiler_owned bool) !Value {
 	mut frame := vm.current_context()
 	// Generated code only uses its opaque callback state during this call,
 	// including nested calls and exits at throws/await/yield. Reuse one stable
 	// record per active native depth; nested entries get independent records.
 	mut stack := vm.interpreter_stack()
-	invocation := stack.acquire_native_invocation(&vm, executable)
+	invocation := stack.acquire_native_invocation(&vm, executable, compiler_owned)
 	defer { stack.release_native_invocation(invocation) }
 	// Compiled jumps and sequential helper calls stay inside the native entry.
 	// Reenter here for a helper's exceptional transfer or slow branch. This

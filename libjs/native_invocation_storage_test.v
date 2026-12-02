@@ -23,11 +23,11 @@ fn test_native_entry_callback_state_does_not_accumulate_per_function_call() {
 	frame.realm = vm.realm()
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_execution_context() }
-	assert vm.invoke_native_entry(compiled.entries[0], executable, unsafe { nil })!.as_i32() == 42
+	assert vm.invoke_native_entry(compiled.entries[0], executable, unsafe { nil }, false)!.as_i32() == 42
 	before := platform.thread_arena_usage().used
 	for _ in 0 .. 100000 {
 		frame.program_counter = 0
-		assert vm.invoke_native_entry(compiled.entries[0], executable, unsafe { nil })!.as_i32() == 42
+		assert vm.invoke_native_entry(compiled.entries[0], executable, unsafe { nil }, false)!.as_i32() == 42
 		assert frame.program_counter == executable.bytecode_length
 	}
 	$if prealloc {

@@ -71,3 +71,25 @@ fn test_native_binding_reads_preserve_exact_instruction_budgets() {
 	}
 	assert results[0] == results[1] && results[1] == results[2]
 }
+
+fn test_compiled_binding_read_requires_the_current_validation_owner() {
+	cache := os.join_path(os.temp_dir(), 'vox-native-binding-owner-' + rand.uuid_v4())
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	vm.use_immutable_compiler_executables(true)!
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert native_binding_eval(mut vm, 'var x=41;function read(){return x}read()')!.as_double() == 41
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	vm.diagnose_native_code(true)!
+	assert native_binding_eval(mut vm, 'x=42;read()')!.as_double() == 42
+	assert vm.diagnose_native_code(false)!.native_binding_steps > 0
+
+	vm.use_immutable_compiler_executables(false)!
+	vm.use_immutable_compiler_executables(true)!
+	vm.diagnose_native_code(true)!
+	assert native_binding_eval(mut vm, 'x=43;read()')!.as_double() == 43
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries > 0 && activity.native_binding_steps == 0
+}

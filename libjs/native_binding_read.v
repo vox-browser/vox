@@ -5,18 +5,11 @@ $if test {
 	pub fn set_native_binding_reads_for_testing(enabled bool) { native_binding_reads_disabled = !enabled }
 }
 
-// Compiler ownership covers the stream through nested callbacks. Mutable and
-// embedding-created streams keep the ordinary checked instruction dispatcher.
-fn (vm &VM) native_binding_executable_owned(executable &Executable) bool {
+// The entry path separately verifies compiler ownership before calling this.
+fn use_native_binding_reads() bool {
 	$if test { if native_binding_reads_disabled { return false } }
-	if !use_compiler_validation() || !use_native_dynamic_dispatch() || !use_fast_binding_reads()
-		|| !use_compact_reference_reads() || !use_direct_declarative_reads() { return false }
-	owner := vm.compiler_validation_owner or { return false }
-	validation := executable.compiler_validation or { return false }
-	return voidptr(validation.owner) == voidptr(owner)
-		&& validation.shape == executable.validation_shape(0)
-		&& validation.instructions == executable.instructions.data
-		&& validation.handlers == executable.exception_handlers.data
+	return use_native_dynamic_dispatch() && use_fast_binding_reads()
+		&& use_compact_reference_reads() && use_direct_declarative_reads()
 }
 
 fn native_binding_helpers() string {
