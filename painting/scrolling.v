@@ -437,11 +437,12 @@ pub fn (scrollbar &Scrollbar) contains(position Point, geometry ScrollbarGeometr
 
 pub fn (mut scrollbar Scrollbar) handle_pointer_event(event_type string, button int,
 	visual_viewport_position Point, input ScrollbarInteractionInput) MouseAction {
-	if event_type == 'pointermove' {
+	if event_type == 'pointermove' || event_type == 'pointerup' {
 		if scrollbar.thumb_grab_position == none {
 			return .none
 		}
-	} else if button != 0 {
+	}
+	if event_type != 'pointermove' && button != 0 {
 		return .none
 	}
 
@@ -516,7 +517,7 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 		scrollbar_data.thumb_rect.height
 	}
 
-	if gutter_size < thumb_size {
+	if gutter_size <= thumb_size {
 		return
 	}
 
@@ -527,7 +528,9 @@ fn (mut scrollbar Scrollbar) scroll_to_mouse_position(position Point,
 			scrollbar_data.thumb_rect.y
 		}
 		pointer_position := if is_horizontal { position.x } else { position.y }
-		grab_position := if scrollbar_data.thumb_rect.contains(position) {
+		position_is_along_thumb := pointer_position >= thumb_origin
+			&& pointer_position < thumb_origin + thumb_size
+		grab_position := if position_is_along_thumb {
 			pointer_position - thumb_origin
 		} else {
 			math.max(math.min(offset_relative_to_gutter, thumb_size / 2.0), offset_relative_to_gutter - gutter_size + thumb_size)

@@ -1050,6 +1050,7 @@ pub fn (mut descriptors CSSFontFaceDescriptors) set_property(property string, va
 	if mut rule := descriptors.parent_rule {
 		rule.handle_descriptor_change(property)
 	}
+	descriptors.notify_owners_after_descriptor_change()
 }
 
 pub fn (mut descriptors CSSFontFaceDescriptors) remove_property(property string) !string {
@@ -1064,8 +1065,18 @@ pub fn (mut descriptors CSSFontFaceDescriptors) remove_property(property string)
 	if mut rule := descriptors.parent_rule {
 		rule.handle_descriptor_change(property)
 	}
+	descriptors.notify_owners_after_descriptor_change()
 
 	return old_value
+}
+
+fn (descriptors &CSSFontFaceDescriptors) notify_owners_after_descriptor_change() {
+	rule := descriptors.parent_rule or { return }
+	mut sheet := rule.parent_style_sheet or { return }
+	// Descriptor declarations have their own V mutation path. Reconcile the
+	// sheet after updating an existing face, including a rule made valid now.
+	sheet.invalidate_owners(.style_change)
+	sheet.synchronize_fonts_after_rule_change()
 }
 
 fn (mut descriptors CSSFontFaceDescriptors) set_descriptor_value(new_descriptor FontFaceDescriptor) {

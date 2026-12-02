@@ -2177,6 +2177,11 @@ pub mut:
 	contains_named_namespace bool
 }
 
+struct SelectorQueryCacheEntry {
+	text   string
+	result ?SelectorList
+}
+
 pub struct StyleScope {
 
 	// dom<->css bridge: opaque handle to the persistent css.StyleScope for this document/shadow root.
@@ -5490,6 +5495,7 @@ pub mut:
 	layout_stabilization_count_tree_version_        u64
 	query_containers_needing_container_query_evaluation_after_layout []&Element
 	needs_animated_style_update                    bool
+	is_updating_animated_style_                    bool
 	// A CSS animation uses a scroll() timeline, whose progress depends on
 	// committed layout (update_layout()).
 	has_scroll_driven_animations                   bool
@@ -5784,7 +5790,9 @@ pub mut:
 	element_shared_css_random_base_value_cache map[string]f64
 
 	// Selector query cache
-	selector_query_cache                       map[string]?SelectorList
+	selector_query_cache                       map[string]SelectorQueryCacheEntry
+	last_selector_query_text_                  ?string
+	last_selector_query_                       ?SelectorList
 	selector_query_hook_                       ?DocumentSelectorQueryHook
 	html_fragment_parsing_hook_                ?DocumentHTMLFragmentParsingHook
 	editing_command_hook_                      ?DocumentEditingCommandHook
@@ -7577,6 +7585,8 @@ pub fn (mut d Document) set_selector_query_hook(hook DocumentSelectorQueryHook) 
 	// DOM's old cache contains placeholder parses produced without the CSS parser. Do not let those
 	// survive installation of the real parser/matcher.
 	d.selector_query_cache.clear()
+	d.last_selector_query_text_ = none
+	d.last_selector_query_ = none
 }
 
 pub fn (d &Document) selector_query_hook() ?DocumentSelectorQueryHook {
@@ -7736,15 +7746,19 @@ pub fn (mut d Document) update_style() {
 }
 
 pub fn (mut d Document) update_animated_style_if_needed() {
-	if !d.needs_animated_style_update {
+	if !d.needs_animated_style_update || d.is_updating_animated_style_ {
 		return
 	}
+	// Consume this pass before rebuilding. Invalidations raised by the
+	// callbacks remain pending for the next pass, including nested reads.
+	d.needs_animated_style_update = false
+	d.is_updating_animated_style_ = true
+	defer { d.is_updating_animated_style_ = false }
 	did_update := d.style_computer != unsafe { nil }
 		&& d.style_computer.update_animated_style_callback != unsafe { nil }
 	if did_update {
 		d.style_computer.update_animated_style_callback(d.style_computer.css_handle)
 	}
-	d.needs_animated_style_update = false
 	if did_update {
 		d.notify_layout_after_style_update()
 	}
@@ -10396,7 +10410,9 @@ pub fn (mut d Document) destroy() {
 		d.style_sheets_ = unsafe { nil }
 		d.shadow_roots = []
 		d.potentially_named_elements = []
-		d.selector_query_cache = map[string]?SelectorList{}
+		d.selector_query_cache = map[string]SelectorQueryCacheEntry{}
+		d.last_selector_query_text_ = none
+		d.last_selector_query_ = none
 		d.list_of_available_images = unsafe { nil }
 		d.shared_resource_requests_ = map[string]&SharedResourceRequest{}
 		d.preloaded_resource_entries_ = map[string]voidptr{}
@@ -12702,21 +12718,74 @@ pub fn (mut d Document) exit_pointer_lock() {
 }
 
 // --- Selector query cache ---
-pub fn (d &Document) cached_query_selector_result(selector_text string) ?SelectorList {
-	if selector_text in d.selector_query_cache {
-		return d.selector_query_cache[selector_text] or { return none }
+fn (mut d Document) selector_query_for(selector_text string) ?SelectorList {
+	// The separate text sentinel also remembers invalid queries, whose parsed
+	// result is none. Compare the complete text before consulting the hash map.
+	if previous_text := d.last_selector_query_text_ {
+		if selector_text == previous_text {
+			return d.last_selector_query_
+		}
 	}
-	return none
+	if cached := d.selector_query_cache[selector_text] {
+		// Reuse the retained map entry's key instead of retaining caller storage
+		// or allocating another copy every time two cached queries alternate.
+		d.last_selector_query_text_ = cached.text
+		d.last_selector_query_ = cached.result
+		return cached.result
+	}
+
+	mut result := parse_selector(&d, selector_text)
+	// Support for named namespaces in selector queries is not planned.
+	if selectors := result {
+		if contains_named_namespace(selectors) {
+			result = none
+		}
+	}
+	d.cache_query_selector_result(selector_text, result)
+	return d.last_selector_query_
+}
+
+pub fn (d &Document) cached_query_selector_result(selector_text string) ?SelectorList {
+	if previous_text := d.last_selector_query_text_ {
+		if selector_text == previous_text {
+			return d.last_selector_query_
+		}
+	}
+	cached := d.selector_query_cache[selector_text] or { return none }
+	return cached.result
 }
 
 // A lazy custom-element loader cycles through a few hundred tag-name
 // selectors; a bound below that count emptied the cache on every round and
 // parsed each selector again.
 pub fn (mut d Document) cache_query_selector_result(selector_text string, result ?SelectorList) {
+	// Retain both the front-cache key and DOM's opaque selector strings with
+	// the document, even when this call originates in a temporary workspace.
+	mut owner := d.native_storage()
+	persistent := platform.enter_persistent_if(owner == unsafe { nil })
+	mut allocations := if owner != unsafe { nil } { owner.enter_nested() } else { platform.RetainedArenaScope{} }
+	defer { allocations.finish(); platform.leave_persistent(persistent) }
+	owned_text := selector_text.clone()
+	mut owned_result := ?SelectorList(none)
+	if selectors := result {
+		mut owned_selectors := []CSSSelector{cap: selectors.selectors.len}
+		for selector in selectors.selectors {
+			owned_selectors << CSSSelector{text: selector.text.clone()}
+		}
+		owned_result = SelectorList{
+			selectors: owned_selectors
+			contains_named_namespace: selectors.contains_named_namespace
+		}
+	}
 	if d.selector_query_cache.len >= 2048 {
 		d.selector_query_cache.clear()
 	}
-	d.selector_query_cache[selector_text] = result
+	d.last_selector_query_text_ = owned_text
+	d.last_selector_query_ = owned_result
+	d.selector_query_cache[owned_text] = SelectorQueryCacheEntry{
+		text: owned_text
+		result: owned_result
+	}
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#list-of-speculative-fetch-urls

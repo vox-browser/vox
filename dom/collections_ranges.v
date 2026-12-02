@@ -22,6 +22,7 @@
 module dom
 
 import platform
+import strings
 
 __global dom_live_ranges map[u64]&Range
 
@@ -1894,34 +1895,11 @@ fn selector_engine_matches(selector CSSSelector, element &Element, scoping_root 
 // https://dom.spec.whatwg.org/#scope-match-a-selectors-string
 fn scope_match_a_selectors_string(node &ParentNode, selector_text string, return_matches ReturnMatches) !NodeList {
 	// To scope-match a selectors string selectors against a node, run these steps:
-	document := node.as_node().document()
-	selector_text_string := selector_text
-	mut selectors := SelectorList{}
-
-	// Check the document's parsed selector cache first.
-	if selector_text_string in document.selector_query_cache {
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
-	} else {
-		// 1. Let s be the result of parse a selector selectors.
-		mut maybe_selectors := parse_selector(document, selector_text)
-
-		// "Note: Support for namespaces within selectors is not planned and will not be added."
-		if parsed_selectors := maybe_selectors {
-			if contains_named_namespace(parsed_selectors) {
-				maybe_selectors = none
-			}
-		}
-
-		mut mutable_document := unsafe { &Document(document) }
-		mutable_document.cache_query_selector_result(selector_text_string, maybe_selectors)
-
-		// 2. If s is failure, then throw a "SyntaxError" DOMException.
-		selectors = mutable_document.selector_query_cache[selector_text_string] or {
-			return error('SyntaxError: Failed to parse selector')
-		}
+	mut document := unsafe { &Document(node.as_node().document()) }
+	// 1. Parse the selector, reusing the document's most recent query or map.
+	// 2. If s is failure, then throw a "SyntaxError" DOMException.
+	selectors := document.selector_query_for(selector_text) or {
+		return error('SyntaxError: Failed to parse selector')
 	}
 
 	// 3. Return the result of match a selector against a tree with s and node's root using scoping root node.
@@ -2752,38 +2730,67 @@ pub fn (r &Range) compare_point(node &Node, offset int) !int {
 	return 0
 }
 
+fn range_next_after_subtree(node &Node) ?&Node {
+	mut current := unsafe { node }
+	for {
+		if sibling := current.next_sibling() {
+			return sibling
+		}
+		current = current.parent() or { return none }
+	}
+}
+
 // https://dom.spec.whatwg.org/#dom-range-stringifier
 pub fn (r &Range) to_string() string {
-	// 1. Let s be the empty string.
-	mut builder := ''
 	// 2. If this's start node is this's end node and it is a Text node, then return the substring of that Text node's data.
 	if r.start_container_ == r.end_container_ && r.start_container_.is_text_node_for_range_stringifier() {
 		if text := r.start_container_.character_data() {
 			return text.substring_data(r.start_offset_, r.end_offset_ - r.start_offset_) or { '' }
 		}
 	}
-	// 3. If this's start node is a Text node, then append the substring of that node's data from this's start offset until the end to s.
-	if r.start_container_.is_text_node_for_range_stringifier() {
-		if text := r.start_container_.character_data() {
-			builder += text.substring_data(r.start_offset_, text.length_in_utf16_code_units() - r.start_offset_) or { '' }
+
+	mut first_node := ?&Node(r.start_container_)
+	if !r.start_container_.is_character_data() {
+		if child := r.start_container_.child_at_index(r.start_offset_) {
+			first_node = child
+		} else if r.start_offset_ != 0 {
+			first_node = range_next_after_subtree(r.start_container_)
 		}
 	}
-	// 4. Append the concatenation of the data of all Text nodes that are contained in this, in tree order, to s.
-	for node in r.contained_nodes() {
+
+	mut past_last_node := ?&Node(r.end_container_)
+	if r.end_container_.is_character_data() {
+		past_last_node = range_next_after_subtree(r.end_container_)
+	} else if child := r.end_container_.child_at_index(r.end_offset_) {
+		past_last_node = child
+	} else {
+		past_last_node = range_next_after_subtree(r.end_container_)
+	}
+
+	// Perform steps 3-5 in one tree-order traversal, with no repeated boundary
+	// comparisons or intermediate contained-node vector. The builder also keeps
+	// concatenation linear in the amount of text selected.
+	mut builder := strings.new_builder(0)
+	for current := first_node; current != none; {
+		node := current or { break }
+		if past_last := past_last_node {
+			if voidptr(node) == voidptr(past_last) { break }
+		}
 		if node.is_text_node_for_range_stringifier() {
 			if text := node.character_data() {
-				builder += text.data_
+				if voidptr(node) == voidptr(r.start_container_) {
+					builder.write_string(text.substring_data(r.start_offset_, text.length_in_utf16_code_units() - r.start_offset_) or { '' })
+				} else if voidptr(node) == voidptr(r.end_container_) {
+					builder.write_string(text.substring_data(0, r.end_offset_) or { '' })
+				} else {
+					builder.write_string(text.data_)
+				}
 			}
 		}
-	}
-	// 5. If this's end node is a Text node, then append the substring of that node's data from its start until this's end offset to s.
-	if r.end_container_.is_text_node_for_range_stringifier() {
-		if text := r.end_container_.character_data() {
-			builder += text.substring_data(0, r.end_offset_) or { '' }
-		}
+		current = node.next_in_pre_order(none)
 	}
 	// 6. Return s.
-	return builder
+	return builder.str()
 }
 
 fn (n &Node) is_text_node_for_range_stringifier() bool {

@@ -505,11 +505,29 @@ pub fn (n &Node) is_replaced_element() bool {
 }
 
 pub fn (n &Node) is_atomic_inline() bool {
-	if n.is_replaced_element() {
+	if n.is_replaced_element() || n.is_list_item_marker_box() {
 		return true
 	}
 	display := n.display()
-	return display.is_inline_outside() && !display.is_flow_inside()
+	return display.is_inline_outside()
+		&& (!display.is_flow_inside() || n.forms_containing_block_for_children())
+}
+
+pub fn (n &Node) is_fragmented_inline() bool {
+	return n.is_inline_node() || (n.is_list_item_box() && n.display().is_inline_outside()
+		&& n.display().is_flow_inside())
+}
+
+// Inline layout and containing-block assignment must agree about whether a
+// box owns the layout of its in-flow descendants. Some element-specific box
+// kinds remain block containers even when their outer display is inline.
+fn (n &Node) forms_containing_block_for_children() bool {
+	if n.is_block_container() && !n.is_fragmented_inline() {
+		return true
+	}
+	display := n.display()
+	return display.is_flex_inside() || display.is_grid_inside()
+		|| n.is_replaced_box_with_children()
 }
 
 pub fn (n &Node) is_floating() bool {
@@ -946,8 +964,7 @@ fn nearest_ancestor_capable_of_forming_a_containing_block(node &Node) ?&Box {
 	mut ancestor := node.parent()
 	for {
 		candidate := ancestor or { return none }
-		if candidate.is_block_container() || candidate.display().is_flex_inside()
-			|| candidate.display().is_grid_inside() || candidate.is_replaced_box_with_children() {
+		if candidate.forms_containing_block_for_children() {
 			return candidate.as_box() or { panic('containing-block candidate must be a Box') }
 		}
 		ancestor = candidate.parent()
@@ -1140,8 +1157,7 @@ fn recompute_containing_blocks_preorder(root &Node, lookup &InlineContainingBloc
 		mutable_root.recompute_containing_block_with_inline_lookup(lookup)
 	}
 	mut child_nearest := nearest
-	if root.is_block_container() || root.display().is_flex_inside()
-		|| root.display().is_grid_inside() || root.is_replaced_box_with_children() {
+	if root.forms_containing_block_for_children() {
 		child_nearest = root.as_box() or { panic('containing-block candidate must be a Box') }
 	}
 	for child in root.children() {

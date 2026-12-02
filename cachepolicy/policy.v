@@ -283,9 +283,12 @@ fn freshness_lifetime(response Response, timing Timing, values []Directive, stor
 		return if stamp > date { stamp - date } else { i64(0) }
 	}
 	// The unpartitioned disk cache only replays explicitly fresh responses.
-	// A partitioned memory cache may retain the existing Last-Modified heuristic.
+	// A partitioned memory cache may use heuristic freshness.
 	if storage == .disk { return none }
 	if !heuristic_status(response.status) && !contains_directive(values, 'public') { return i64(0) }
+	// Permanent redirects without explicit freshness remain reusable for one
+	// year. Keep this after the explicit lifetime and disk-policy checks.
+	if response.status in [u32(301), 308] { return i64(365) * 24 * 60 * 60 * 1000 }
 	if modified := header_value(response.headers, 'Last-Modified') {
 		stamp := http_date(modified) or { return none }
 		return if date > stamp { (date - stamp) / 10 } else { i64(0) }

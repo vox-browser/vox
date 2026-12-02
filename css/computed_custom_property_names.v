@@ -4,6 +4,7 @@ module css
 // including registered initial values and inherited custom declarations.
 fn (properties &CSSStyleProperties) computed_custom_property_names() []string {
 	owner := properties.owner_node or { return []string{} }
+	if !element_exposes_computed_style(owner.element()) { return []string{} }
 	_ = up_to_date_computed_properties_for_element(owner.element())
 	mut candidates := map[string]bool{}
 	if data := owner.custom_property_data() {
@@ -24,7 +25,8 @@ pub fn (properties &CSSStyleProperties) property_names() []string {
 	properties.ensure_declarations_parsed()
 	mut names := []string{}
 	if properties.is_computed() {
-		if properties.owner_node == none { return names }
+		owner := properties.owner_node or { return names }
+		if !element_exposes_computed_style(owner.element()) { return names }
 		for i in 0 .. number_of_longhand_properties {
 			if id := property_id_from_longhand_index(i) { names << string_from_property_id(id) }
 		}

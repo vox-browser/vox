@@ -91,8 +91,7 @@ fn compare_inline_box_piece_emission(first &InlineBoxPieceEmissionOrder, second 
 
 // Node::is_fragmented_inline().
 fn is_fragmented_inline(node &Node) bool {
-	return node.is_inline_node() || (node.is_list_item_box() && node.display().is_inline_outside()
-		&& node.display().is_flow_inside())
+	return node.is_fragmented_inline()
 }
 
 // Node::nearest_fragmented_inline_ancestor().
