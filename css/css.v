@@ -66,6 +66,7 @@ pub enum SpecialContext {
 	steps_intervals_jump_none
 	steps_intervals_normal
 	translate_z_argument
+	on_screen_canvas_context_font_value
 }
 
 pub type ValueParsingContext = DescriptorContext

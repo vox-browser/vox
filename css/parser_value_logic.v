@@ -138,10 +138,12 @@ fn (parser Parser) context_allows_tree_counting_functions() bool {
 }
 
 fn (parser Parser) context_allows_random_functions() bool {
-	// Rust value_parser.rs: CanvasContextGenericValue forbids random().
+	// Canvas values reject random(), including element-backed font values
+	// whose distinct context still permits tree-counting functions.
 	if parser.value_context.len > 0 {
 		first := parser.value_context[0]
-		if first is SpecialContext && first == .canvas_context_generic_value {
+		if first is SpecialContext
+			&& first in [.canvas_context_generic_value, .on_screen_canvas_context_font_value] {
 			return false
 		}
 	}

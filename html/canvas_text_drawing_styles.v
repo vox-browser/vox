@@ -59,7 +59,17 @@ pub fn (mut styles CanvasTextDrawingStyles) set_font(font string) {
 	if trimmed == '' || trimmed in ['inherit', 'initial', 'unset', 'revert', 'revert-layer'] {
 		return
 	}
-	parsed := css.parse_css_value_logic(.font, trimmed) or { return }
+	// Only the element-backed context supplies a node document. Offscreen
+	// fonts use the generic context, which also rejects tree-counting functions.
+	parsing_context := if styles.state.font_resolution_document() != none {
+		css.SpecialContext.on_screen_canvas_context_font_value
+	} else {
+		css.SpecialContext.canvas_context_generic_value
+	}
+	mut parser := css.Parser.with_context(css.ParsingParams{
+		value_context: [css.ValueParsingContext(parsing_context)]
+	}, trimmed)
+	parsed := parser.parse_css_value(.font) or { return }
 	// CanvasTextDrawingStyles.cpp uses ResolutionContext::for_document(), not
 	// for_window(): a canvas can have a valid node document without a Window.
 	resolution_context := if document := styles.state.font_resolution_document() {
