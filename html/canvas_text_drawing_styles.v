@@ -163,6 +163,19 @@ fn canvas_font_width(font_value css.StyleValue) css.Percentage {
 	return css.Percentage{ value_: percentage }
 }
 
+fn canvas_font_feature_data(font_value css.StyleValue) css.FontFeatureData {
+	mut features := css.FontFeatureData{}
+	shorthand := if font_value is css.ShorthandStyleValue { font_value } else { return features }
+	variant := shorthand.longhand(.font_variant) or { return features }
+	if variant is css.ShorthandStyleValue {
+		caps := variant.longhand(.font_variant_caps) or { return features }
+		if caps.to_keyword() == .small_caps {
+			features.font_variant_caps = .small_caps
+		}
+	}
+	return features
+}
+
 fn refresh_canvas_font_cascade(mut state CanvasState) {
 	document := state.font_resolution_document() or { return }
 	style_computer := css.css_style_computer_for(document)
@@ -179,7 +192,7 @@ fn refresh_canvas_font_cascade(mut state CanvasState) {
 	computed := font_computer.compute_font_for_style_values(families,
 		css.CSSPixels.nearest_value_for(state.drawing_state.font_size_px), canvas_font_slope(parsed),
 		canvas_font_weight(parsed), canvas_font_width(parsed), .auto_, map[string]f64{},
-		css.FontFeatureData{})
+		canvas_font_feature_data(parsed))
 	// The font computer owns its cached cascade. Shaping resolves pending faces
 	// in place, so the drawing state keeps its own list.
 	mut cascade := css.FontCascadeList.create()
