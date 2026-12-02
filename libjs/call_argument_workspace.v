@@ -64,17 +64,17 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 // storage, and adjacent registers can be read directly during the copy. Other
 // layouts use independent scratch buffers that are cleared after the call.
 @[direct_array_access]
-fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target Value, receiver Value) !Value {
+fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value) !Value {
 	count := int(instruction.arguments.len)
 	if count < 0 || count > call_argument_workspace_capacity {
 		return error('Call argument workspace count out of range')
 	}
 	if count == 0 {
-		return call(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
+		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
 	}
 	frame := vm.current_context()
 	if arguments := frame.adjacent_call_registers(executable, executable.arguments_of(instruction.arguments)) {
-		return call(mut vm, target, receiver, arguments)
+		return call_resolved_function(mut vm, target, receiver, arguments)
 	}
 	mut stack := vm.interpreter_stack()
 	mut buffer := stack.acquire_call_argument_workspace()
@@ -92,5 +92,5 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 	}
 	if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.argument_workspace_calls++ } }
 	argument_values := unsafe { borrow_argument_values(&buffer.values[0], count) }
-	return call(mut vm, target, receiver, argument_values)
+	return call_resolved_function(mut vm, target, receiver, argument_values)
 }

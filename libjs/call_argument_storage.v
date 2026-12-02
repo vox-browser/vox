@@ -14,16 +14,22 @@ $if test {
 }
 
 fn can_borrow_call_arguments(value Value) bool {
-	$if test { if borrowed_call_arguments_disabled { return false } }
-	if !value.is_object() { return false }
-	object := value.as_object()
-	if object.exotic_slots.proxy_object != none { return false }
-	callable := object.callable() or { return false }
+	return borrowing_call_target(value) != none
+}
+
+// Resolve the target before borrowing argument storage. The caller can use
+// this same function record when reading the arguments has no author hooks.
+fn borrowing_call_target(value Value) ?FunctionObject {
+	$if test { if borrowed_call_arguments_disabled { return none } }
+	if !value.is_object() { return none }
+	object := unsafe { &Object(value.bits) }
+	if object.exotic_slots.proxy_object != none { return none }
+	callable := object.callable() or { return none }
 	eligible := if callable is NativeFunction { true }
 		else if callable is ECMAScriptFunction { callable.data.kind == .normal }
 		else { false }
 	$if test { if eligible && borrowed_call_arguments_diagnostic { borrowed_call_arguments_count++ } }
-	return eligible
+	return if eligible { ?FunctionObject(callable) } else { none }
 }
 
 // The caller owns and bounds the stack storage for the entire synchronous call.

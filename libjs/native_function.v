@@ -218,10 +218,17 @@ fn (mut function NativeFunction) enter_call_frame(mut vm VM, mut callee Executio
 
 // 7.3.14 Call, AbstractOperations.cpp. Only callable objects have [[Call]].
 pub fn call(mut vm VM, function Value, this_value Value, arguments []Value) !Value {
-	if !function.is_function() {
-		return vm.throw_error_type(.type_error, .not_a_function, function.str())
+	if function.is_object() {
+		object := unsafe { &Object(function.bits) }
+		if callable := object.callable() {
+			return call_resolved_function(mut vm, callable, this_value, arguments)
+		}
 	}
-	mut callable := function.as_function()
+	return vm.throw_error_type(.type_error, .not_a_function, function.str())
+}
+
+fn call_resolved_function(mut vm VM, target FunctionObject, this_value Value, arguments []Value) !Value {
+	mut callable := target
 	// ECMAScriptFunction.internal_call() for an ordinary function is
 	// call_with_new_target(undefined, none), i.e. call_body(); skip the
 	// interface dispatch and the two wrappers that rewrap its result.

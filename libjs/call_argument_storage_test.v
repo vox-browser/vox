@@ -55,6 +55,28 @@ fn test_custom_callables_keep_owning_slices_and_native_views_keep_frames() {
 	assert views.views.len == 2 && views.views[0][0].as_double() == 17 && views.views[1][0].as_double() == 99
 }
 
+fn test_apply_resolves_a_host_callable_after_its_argument_getter() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	original := NativeFunction.create(mut vm, realm, realm.function_prototype,
+		fn (mut vm VM) !Value { return Value.from_i32(1) }, 0, PropertyName.from_str('original'), none)
+	replacement := NativeFunction.create(mut vm, realm, realm.function_prototype,
+		fn (mut vm VM) !Value { return vm.argument(0) }, 1, PropertyName.from_str('replacement'), none)
+	mut target := Object.create(realm, realm.function_prototype)
+	target.set_callable(FunctionObject(original))
+	replace := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [mut target, replacement] (mut vm VM) !Value {
+		target.set_callable(FunctionObject(replacement))
+		return Value.from_i32(42)
+	}, 0, PropertyName.from_str('replace'), none)
+	mut global := vm.get_global_object()
+	global.define_direct_property(PropertyName.from_str('target'), Value.from_object(target), 7)
+	global.define_direct_property(PropertyName.from_str('replace'), Value.from_object(replace.object), 7)
+	mut script := Script.parse('Reflect.apply(target, null, {length: 1, get 0(){return replace()}})',
+		realm, 'replace-host-callable.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_i32() == 42
+}
+
 @[heap]
 struct BorrowArgumentViews {
 mut:

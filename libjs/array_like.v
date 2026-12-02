@@ -79,7 +79,9 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 		workspace.values[index] = object.get(mut vm, PropertyName.from_number(u32(index)))!
 	}
 	argument_values := unsafe { borrow_argument_values(&workspace.values[0], count) }
-	if can_borrow_call_arguments(target) { return call(mut vm, target, receiver, argument_values) }
+	if callable := borrowing_call_target(target) {
+		return call_resolved_function(mut vm, callable, receiver, argument_values)
+	}
 	return call(mut vm, target, receiver, argument_values.clone())
 }
 
