@@ -125,7 +125,9 @@ pub fn (u Utf16String) str() string {
 }
 
 fn (a Utf16String) == (b Utf16String) bool {
-	if use_string_key_scans() { return utf16_equals(a.as_slice(), b.as_slice()) }
+	if use_string_key_scans() {
+		return a.count == b.count && utf16_spans_equal(a.units, b.units, a.count)
+	}
 	return a.as_slice() == b.as_slice()
 }
 
@@ -148,7 +150,7 @@ fn utf16_equals(a []u16, b []u16) bool {
 		return false
 	}
 	if use_string_key_scans() {
-		return a.len == 0 || a.data == b.data || unsafe { vmemcmp(a.data, b.data, a.len * int(sizeof(u16))) } == 0
+		return unsafe { utf16_spans_equal(&u16(a.data), &u16(b.data), a.len) }
 	}
 	for i in 0 .. a.len {
 		if a[i] != b[i] {
@@ -156,6 +158,15 @@ fn utf16_equals(a []u16, b []u16) bool {
 		}
 	}
 	return true
+}
+
+// Both spans have the same checked length. Their backing storage can be an
+// unaligned bytecode view and the code units may include lone surrogates.
+@[inline]
+fn utf16_spans_equal(a &u16, b &u16, count int) bool {
+	if count == 0 || voidptr(a) == voidptr(b) { return true }
+	if count == 1 { return unsafe { C.memcmp(a, b, sizeof(u16)) } == 0 }
+	return unsafe { C.memcmp(a, b, uint(count) * sizeof(u16)) } == 0
 }
 
 // Compare decoded identifier units with a fixed ASCII spelling without

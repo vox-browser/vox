@@ -23,3 +23,16 @@ fn test_utf16_string_owns_compact_span_and_copies_public_units() {
 	copy << u16(42)
 	assert text.as_slice() == [u16(255), 256, 257]
 }
+
+fn test_utf16_key_comparison_uses_exact_code_units() {
+	units := [u16(0), 0xd800, 0x1234, 0xdc00, 0]
+	left := Utf16String.from_units(unsafe { units[1..4] })
+	same := Utf16String.from_slice([u16(0xd800), 0x1234, 0xdc00])
+	different := Utf16String.from_slice([u16(0xd800), 0x1235, 0xdc00])
+	assert left == same
+	assert left != different
+	assert PropertyName.from_utf16(left) == PropertyName.from_utf16(same)
+	assert PropertyName.from_utf16(left) != PropertyName.from_utf16(different)
+	assert Utf16String.from_slice([u16(0xdc00)]) == Utf16String.from_slice([u16(0xdc00)])
+	assert PropertyName{} == PropertyName.from_utf16(Utf16String{})
+}

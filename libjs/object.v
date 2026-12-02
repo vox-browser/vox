@@ -33,16 +33,20 @@ pub:
 
 @[inline]
 fn property_name_array_index(name &Utf16String) u32 {
-	units := name.as_slice()
-	if units.len == 0 || units[0] < u16(`0`) || units[0] > u16(`9`)
-		|| (units[0] == u16(`0`) && units.len > 1) { return 0xffffffff }
-	mut number := u64(0)
-	for unit in units {
+	length := name.count
+	if length == 0 || length > 10 { return 0xffffffff }
+	units := name.units
+	first := unsafe { units[0] }
+	if first < u16(`0`) || first > u16(`9`) || (first == u16(`0`) && length > 1) {
+		return 0xffffffff
+	}
+	mut number := u64(first - u16(`0`))
+	for index in 1 .. length {
+		unit := unsafe { units[index] }
 		if unit < u16(`0`) || unit > u16(`9`) { return 0xffffffff }
 		number = number * 10 + u64(unit - u16(`0`))
-		if number >= 0xffffffff { return 0xffffffff }
 	}
-	return u32(number)
+	return if number < 0xffffffff { u32(number) } else { 0xffffffff }
 }
 
 pub fn PropertyName.from_utf16(name Utf16String) PropertyName {
@@ -113,34 +117,14 @@ pub fn (a PropertyName) equals(b PropertyName) bool {
 			if voidptr(a.string_value) == voidptr(b.string_value) { true }
 			else if a.string_value == unsafe { nil } { b.string_value.len() == 0 }
 			else if b.string_value == unsafe { nil } { a.string_value.len() == 0 }
-			else { utf16_key_units_equal(a.string_value.as_slice(), b.string_value.as_slice()) }
+			else {
+				a.string_value.count == b.string_value.count
+					&& utf16_spans_equal(a.string_value.units, b.string_value.units, a.string_value.count)
+			}
 		}
 		.number_key { a.number == b.number }
 		.symbol_key { voidptr(a.as_symbol()) == voidptr(b.as_symbol()) }
 	}
-}
-
-// Property keys are short. Compare their code units eight bytes at a time
-// (unaligned loads), without utf16_equals()' and memcmp's call overhead.
-@[direct_array_access; inline]
-fn utf16_key_units_equal(a []u16, b []u16) bool {
-	if a.len != b.len { return false }
-	if a.data == b.data { return true }
-	bytes := a.len * 2
-	unsafe {
-		left := &u8(a.data)
-		right := &u8(b.data)
-		mut offset := 0
-		for offset + 8 <= bytes {
-			if *(&u64(left + offset)) != *(&u64(right + offset)) { return false }
-			offset += 8
-		}
-		for offset < bytes {
-			if *(&u16(left + offset)) != *(&u16(right + offset)) { return false }
-			offset += 2
-		}
-	}
-	return true
 }
 
 pub fn (name PropertyName) str() string {

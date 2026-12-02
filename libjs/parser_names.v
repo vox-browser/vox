@@ -42,8 +42,10 @@ fn (mut names ParserNames) intern(units []u16) InternedName {
 		if entry == 0 {
 			break
 		}
-		if utf16_key_units_equal(names.entries[int(entry) - 1].text.as_slice(), units) {
-			return names.entries[int(entry) - 1]
+		candidate := &names.entries[int(entry) - 1]
+		if candidate.text.count == units.len
+			&& utf16_spans_equal(candidate.text.units, unsafe { &u16(units.data) }, units.len) {
+			return *candidate
 		}
 		slot = int((u64(slot) + 1) & mask)
 	}
