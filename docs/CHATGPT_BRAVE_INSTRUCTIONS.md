@@ -1,5 +1,302 @@
 # ChatGPT instruction comparison
 
+## LibJS dispatch, cache headers and frame clearing on December 3, 2026
+
+An instrumented warm archive replay on executable
+`aa617c99ca9af8b9733d4e9982406e2294326355aa77af410108a9e94d0ceca9`
+reopened 544 native bodies with Clang disabled. It ran 65,978 native
+entries, 2,566,209 direct steps and 1,049,710 helper steps with
+JavaScriptCore uninitialized. The PNG matched the diagnostic reference.
+Main-thread stage logging counted 34,955,742,526 instructions through PNG
+encoding. The HTML other-task bucket accounted for 15,314,619,137 across
+1,040 scopes and includes Promise microtasks and several other task sources.
+A four-second wall sample from that replay recorded 2,355 main-thread
+samples. Collector marking and interpreter dispatch were the largest leaves.
+Forty-one of 51 samples in `CodeReader.u32` came directly from executable
+decoding. Disassembly identified the return address as its first header read.
+
+Commit `07a301b52` reads validated operands directly and adds interpreter
+fast paths for reading an argument, branching on a nullish value, and
+returning. The budget, empty operands, exceptions and saved program counter
+remain covered. With V `0.5.2 3c6a222` and
+`-enable-globals -memory-limit 10G -cc clang`, the interpreter and native
+primitive tests passed in default GC, `-gc none`, `-prealloc -gc none`, and
+`-gc none` with checked operands. The guard exited zero. The exact AST suite
+passed 99 of 100 and exited 1 on the existing `classes.js` result.
+
+A focused `-prod -gc none` fixture ran 225,000 calls per sample and
+checked result 1,275,000. The four observations per execution mode
+alternated control, candidate, candidate and control. The native paths
+were compiled before the counter. Compile and runtime guards exited zero.
+
+| Fixture path | Control retired instructions | Candidate retired instructions |
+| --- | ---: | ---: |
+| Interpreter | 1,049,685,711 and 1,049,307,119 | 1,001,467,657 and 1,001,447,984 |
+| Native | 1,076,696,941 and 1,077,027,263 | 1,076,796,413 and 1,076,266,158 |
+
+The interpreter fixture used 4.58% fewer median instructions. Native
+runs differed by 0.03% at the median. The managed 33-unit parallel-C
+executable for this change had SHA-256
+`c968e0748286c2a64e066431c5f58eae6e27c1dd34413b8001b19cf7d195e46e`.
+The LibJS smoke passed. A cold archive process installed 272 bodies in
+three compiler invocations and executed 70 native entries. A fresh
+process with Clang disabled reopened 265 bodies and executed 19,144 native
+entries, 1,163,565 direct steps and 352,705 helper steps. Both processes and
+guards exited zero, matched the 1× PNG and used LibJS without JavaScriptCore.
+
+The first cold comparison passed one full pair. Brave's teardown watchdog
+stopped pair two after its capture and audit. All four PNGs and content
+audits matched the reference, including the rejected Brave capture in a
+separate guarded check. Guard exit was 1 with 35 adopted PIDs and sampled
+peak RSS of 1,017,167,872 bytes. One-minute launch loads were 191.49–206.32
+on 18 logical CPUs.
+
+| Pair | Vox launch endpoint | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 74,676,393,527 | 15,874,209,285–15,886,386,140 |
+| 2 | 75,580,364,870 | 16,073,382,290–16,084,229,551 (kernel status 512, rejected) |
+
+Commit `6016934eb` replaces the duplicate cache registry lookup and
+three separate scalar reads with a single validated executable-header
+span. A checked length and the existing payload hash protect the borrowed
+cache bytes. The format is unchanged. The focused codec and cache suites
+passed in default GC, `-gc none` and `-prealloc -gc none`, 78 test
+executions and zero guard exits. Cases include unaligned headers,
+every truncation point, incorrect reserved bits, incorrect digests and
+payload corruption. The view must point into the original cache data.
+
+A separate `-prod -gc none` experiment made 5,120,000 checked reads of
+256 varied records per observation, with the same payload bytes and
+checksum verification. In control, candidate, candidate, control order,
+the main thread retired 2,026,719,166, 1,100,587,557, 1,100,449,212 and
+2,023,697,072 instructions. The primary path used 45.66% fewer median
+instructions in this component. The guard exited zero. A preliminary
+build used an assertion disabled by `-prod`; the final fixture verified
+the result with a conditional failure.
+
+Commit `625e62b1e` clears bounded spans of reusable frame values in bulk.
+The all-zero encoding represents JavaScript undefined. Active constants
+survive recycling, and a later frame can clear them even if the logical
+length has shrunk. The normal first write for the no-constants case still
+honors V array storage rules. The frame clearing and context reuse tests
+passed in all three GC modes with a zero guard exit. The production
+disassembly confirmed the per-slot calls to `js_undefined` were removed.
+
+The managed 33-unit parallel-C build with both changes had executable
+SHA-256 `f5a0f51f057c9b042966fd45b0034b65fdd57ef2b6d882fb1f98f60c87f91b70`.
+LibJS smoke passed. It installed 272 bodies in three invocations and
+executed 4,507 native entries during the cold diagnostic. Its browser
+exited zero and the guard exited 125 after detecting a remaining child.
+A fresh process with Clang disabled reopened 265 bodies and ran 31,849
+native entries, 489,085 direct steps and 312,038 helper steps. Its browser
+and guard exited zero. Both images matched diagnostic PNG SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+
+Six fresh warm launches copied the same trained cache input,
+SHA-256 `d2d67d84fa5a6b974f40a90e789342d6c2630555c3b4a443db7da4a95d13df73`.
+Both Clang and the bytecode-cache completion helper were disabled during
+this probe. Each trial reopened 544 native bodies, ran 65,975–65,997
+native entries and matched the diagnostic PNG. Browser and guard exits
+were zero. Main-process instructions were measured through PNG encoding.
+
+| Build | Main-process instructions | One-minute launch loads |
+| --- | ---: | ---: |
+| Control `2ebde3a56` | 33,964,388,318 and 33,183,544,828 | 138.04–148.70 |
+| Dispatch `07a301b52` | 34,492,330,581 and 33,903,859,245 | 210.37–212.47 |
+| Cache and frames `625e62b1e` | 33,270,544,852 and 33,212,109,108 | 190.31–190.52 |
+
+The observed combined median was 0.99% below the control. Differences in host load limit attribution across builds.
+One warm-control preflight stopped before launching when the shared
+executable changed. The two recorded control runs used executable
+`d478bf2138bca61b209632b6a4fd2c864b76259750eac3cbabdd64721facd635`.
+
+The combined cold comparison passed four pairs. Brave's teardown
+watchdog rejected pair five, and the observer stopped the cohort there.
+The four valid medians were 74,119,011,323 Vox and 16,122,271,332 Brave
+lower bound. The guard returned the comparison's exit 1, adopted 82
+PIDs and sampled 1,018,560,512 bytes peak RSS. A separate guarded check
+confirmed the rejected Brave content and all 3,145,728 pixels. One-minute launch loads
+were 37.57–122.57 on the 18 logical CPUs. Each Vox capture had compiled
+400 bodies. Earlier failures remain part of the reported record.
+
+| Pair | Vox launch endpoint | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 74,866,539,206 | 16,324,608,780–16,333,365,356 |
+| 2 | 80,967,637,572 | 16,179,651,498–16,180,181,118 |
+| 3 | 71,882,190,831 | 16,064,891,166–16,064,891,166 |
+| 4 | 73,371,483,440 | 16,017,725,873–16,032,717,030 |
+| 5 | 75,416,333,834 | 15,969,108,238–16,001,261,531 (kernel status 512, rejected) |
+
+A separate live guest check on each of the two builds used the saved
+proxy route and a fresh private profile. The native input view typed
+`reply with exactly hello` and pressed Return only after the editor
+audit reflected the prompt. The browser rendered the submitted prompt
+and `hello` in visible layout boxes, with the assistant row marked
+complete. Clang was disabled, the browser and guard exited zero, and
+the runtime confirmed LibJS execution with JavaScriptCore uninitialized.
+The dispatch build reopened 34 bodies and ran 7,493 native entries. The
+cache-and-frame build reopened 31 and ran 5,647 native entries.
+
+## Verified native cache records and Brave shutdown on December 3, 2026
+
+The warm stack profile recorded 26 main-thread samples in native lookup
+index learning, including 19 inside the second read of an on-disk receipt.
+Commit `24b5f0760` retains the library name, verified digest and symbol with
+the loaded entry and uses them to populate the lookup index. Replacing the
+receipt after a library has loaded cannot make the index record a symbol
+different from the one the VM bound. The load-workspace, native lookup index
+and native cache suites passed in default GC, `-gc none` and
+`-prealloc -gc none` with V `0.5.2 3c6a222`. The first runner ended after
+seven successful suite executions. A fresh guarded invocation ran the
+remaining two modes and rechecked the final workspace test in default GC,
+with guard exit zero. The exact AST run still passed 99 of 100 and exited 1
+on `classes.js`.
+
+Commit `a65843363` applies the existing Chromium page cleanup to the
+coalition-counter Brave harness. Once the PNG, instruction brackets,
+content audit and ownership are recorded, the harness stops the loaded
+page, disables Fetch interception, navigates it to `about:blank` and
+closes the DevTools sockets. The observer still waits for the kernel exit
+event and rejects an abnormal exit. The instruction endpoint stays at
+Brave's PNG delivery and Vox's PNG encoding. The first observer unit-test
+run lacked Pillow and had two errors. All 113 tests passed with Pillow in
+a private Python 3.11 environment under the 3 GiB guard.
+
+A diagnostic with the previous `625e62b1e` executable used the revised
+observer. A one-pair preflight stopped before launching because the tool
+requires at least two pairs. In the resulting two pairs the blank
+document committed before shutdown, every browser exited zero, and all
+content, ownership and exact pixel checks passed. The guard adopted 29
+PIDs, peaked at 980,959,232 bytes sampled RSS and returned exit 1 because
+this diagnostic was below the minimum acceptance sample. The host had 18
+logical CPUs and one-minute launch loads of 34.73–45.30.
+
+| Diagnostic pair | Vox launch endpoint | Brave launch interval | Vox main process |
+| --- | ---: | ---: | ---: |
+| 1 | 69,437,523,661 | 16,364,922,275–16,374,569,124 | 35,441,025,988 |
+| 2 | 69,568,845,429 | 16,083,493,291–16,097,708,099 | 33,815,573,307 |
+
+The managed 33-unit parallel-C build at `a65843363` had executable
+SHA-256 `dfdf357792fd6a48337cb9d1ae5fac0833eca794d6c6be2b921046d432ca8ac4`.
+Its explicit LibJS smoke passed. The seven-pair comparison used the
+original ChatGPT archive and unchanged reference at 1024×768 CSS pixels
+and 2× scale, with five seconds of unfocused settlement. Each trial used
+a fresh profile and default cold caches. OS filesystem and shader caches
+were retained. All fourteen browsers exited zero and passed ownership,
+content and exact pixel checks. Brave completed its blank navigation
+before each exit. All Vox trials executed LibJS with JavaScriptCore
+uninitialized and compiled author JavaScript.
+
+| Pair | Vox launch endpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 77,430,029,329 | 15,790,863,237–15,803,867,573 | 35,028,548,889 | 400 |
+| 2 | 71,913,578,667 | 16,201,233,671–16,224,581,737 | 33,849,227,569 | 400 |
+| 3 | 67,141,616,940 | 16,006,953,568–16,021,530,595 | 33,576,925,404 | 272 |
+| 4 | 70,416,183,127 | 16,019,854,512–16,020,199,109 | 33,970,938,872 | 400 |
+| 5 | 63,839,301,029 | 16,363,106,862–16,372,193,152 | 34,249,818,848 | 144 |
+| 6 | 66,230,261,695 | 16,291,893,279–16,297,677,403 | 32,810,324,674 | 272 |
+| 7 | 67,124,044,941 | 15,965,315,705–15,966,001,810 | 34,686,882,538 | 272 |
+
+The median was **67,141,616,940** for Vox and **16,019,854,512** for
+Brave’s lower bound. The conservative highest-Vox to lowest-Brave
+ratio was **4.9035**. The comparison and guard exited 1 because the
+instruction target was missed. The guard adopted 105 PIDs and sampled
+859,684,864 bytes peak RSS. The cohort pinned 1,409 inputs and ran at
+one-minute launch loads of 17.43–35.49 on 18 logical CPUs. Upper and
+lower Brave endpoints bracket CDP screenshot delivery. The exclusive
+coalitions count exited helpers and exclude GPU execution and services
+outside the coalition. Differences in host load and native compilation progress
+limit attribution across cohorts.
+
+The cold diagnostic installed 656 native bodies in six compiler
+invocations. The initial visit finished execution before it had entered
+those native bodies. A fresh process with Clang disabled reopened 628
+bodies, learned 628 index mappings and executed 81,360 native entries,
+2,417,283 direct steps and 925,266 helper steps. Other bodies remained
+uncached, and the disabled compiler rejected their request. Both
+diagnostics matched the 1× PNG and completed with zero browser and guard
+exits. The separate live guest visit reopened 36 bodies and executed
+822 native entries and 13,260 direct steps. It submitted the prompt
+through native key events and displayed the completed `hello` reply
+with JavaScriptCore uninitialized. The browser and guard exited zero.
+
+## Direct UTF-16 name hashes on December 3, 2026
+
+The warm stack profile sampled the array getter inside property and
+binding name hashing. The 33-unit parallel-C control called it once per
+code unit in both functions. Commit `81744b76a` shares a lookup hash over
+the existing UTF-16 span and preserves the prior hashes for strings,
+numeric names and symbols. The focused property-name, property-lookup,
+binding and indexed-property suites passed in all three memory modes,
+with zero guard exits. One test fixes the expected hash of a name
+containing a NUL, a surrogate pair and an unpaired surrogate.
+
+A single-unit `-prod -gc none` component performed 2,560,000 hashes
+per observation and checked the accumulated result. In control,
+candidate, candidate, control order, it used 405,389,532, 408,065,945,
+407,464,886 and 407,622,931 retired instructions. The 0.31% median
+increase was smaller than the control spread. The guard exited zero.
+The component used one C unit. The production build used 33.
+
+The managed executable had SHA-256
+`b053f7c11ee8a2cae3812bd2456bcc254339db566a4104590ccb9095d7df6941`.
+Its explicit LibJS smoke passed. The compiled property and binding
+functions both call the shared UTF-16 loop. That loop loads code units
+directly.
+
+The cold diagnostic installed 1,040 bodies in nine compiler
+invocations. The revisit with Clang disabled reopened 985 bodies, learned
+985 index mappings and executed 99,796 native entries and 2,837,269
+direct steps. Both passed the archived visual check and exited zero
+under the guard. The live guest test submitted the prompt and rendered
+the completed `hello` reply with LibJS. It reopened 61 bodies, executed
+1,546 native entries and exited zero under the guard.
+
+Six separate warm replays used copies of the identical trained cache
+input `b60ac308306e4388ee0d746fbc26159ffce2468dac2b10b1f4f27e821c2811ae`.
+Clang and bytecode-cache completion were disabled. Every trial reopened
+628 compiled bodies, executed 81,343–81,363 native entries, matched the
+diagnostic PNG and exited zero under the guard.
+
+| Build | Main-process instructions through PNG encoding | One-minute launch loads |
+| --- | ---: | ---: |
+| Control `a65843363` | 27,158,751,866 and 27,978,220,370 | 111.76–125.69 |
+| Direct hash `81744b76a` | 32,915,325,726 and 32,862,839,786 | 18.18–21.40 |
+| Restored control `ef74ccb3b` | 33,106,808,288 and 34,395,989,331 | 18.56–20.47 |
+
+The first observed median increased from 27,568,486,118 to 32,889,082,756
+instructions, or 19.30%, and prompted a revert. The two restored
+controls ran at similar host loads to the candidate and used comparable
+instruction counts. The active-page VM also reported 3,178–3,385
+execution generations on the high-load controls and 3,500–3,555 on the
+other four runs. These observations leave the change's page-level effect
+unresolved. The revert retains the already verified implementation.
+
+The restored commit's tracked tree matches `a65843363` exactly. All
+12 property and binding test executions passed again. The restored
+33-unit parallel-C executable had SHA-256
+`0b1a8ccbb791989099bd9a637e4c9bc7c51b7db0fa962e67ece5c55fcd76acc3`.
+Its LibJS smoke and both warm replays passed under the guard.
+
+All seven cold pairs ran with the same archive, capture boundary and
+retained reference. The ownership observer rejected Vox pairs one and
+four. Separate checks verified their content, active LibJS and exact PNG
+pixels. Each browser kernel exit was zero. The five valid pairs had
+medians of 71,173,719,014 Vox instructions and 16,242,043,936 at Brave's
+lower bound. The guard adopted 101 PIDs, sampled 909,000,704 bytes peak
+RSS and returned the comparison's exit 1. Launch loads were
+32.33–115.14 on 18 logical CPUs.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 72,842,045,441 (ownership rejected) | 16,197,913,838–16,204,709,829 | 34,934,537,640 | 400 |
+| 2 | 68,448,940,069 | 16,089,099,708–16,091,024,718 | 34,152,772,016 | 272 |
+| 3 | 73,267,128,690 | 16,734,823,148–16,742,730,864 | 34,418,109,606 | 400 |
+| 4 | 46,362,411,501 (ownership rejected) | 16,061,072,785–16,071,675,211 | 33,073,123,932 | 0 |
+| 5 | 66,574,436,748 | 16,242,043,936–16,263,562,260 | 33,607,434,463 | 400 |
+| 6 | 72,844,815,627 | 16,045,659,395–16,064,289,156 | 33,256,021,231 | 400 |
+| 7 | 71,173,719,014 | 16,531,372,838–16,546,613,384 | 33,299,926,040 | 400 |
+
 ## Bytecode-cache helper launch on December 3, 2026
 
 A five-second cold ChatGPT archive profile of the `6b46994a6` executable
