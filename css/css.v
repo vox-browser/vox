@@ -2206,6 +2206,7 @@ pub struct LengthQueryContainerCache {
 pub mut:
 	width_was_computed  bool
 	height_was_computed bool
+	length_resolutions  u32
 	width_container     ?&dom.Element
 	height_container    ?&dom.Element
 }
@@ -2239,6 +2240,11 @@ pub fn (mut context LengthResolutionContext) set_did_resolve_font_relative_lengt
 
 pub fn (mut context LengthResolutionContext) set_did_resolve_font_face_relative_length(flag &bool) {
 	unsafe { context.did_resolve_font_face_relative_length = flag }
+}
+
+fn (context &LengthResolutionContext) container_length_resolution_count() u32 {
+	if cache := context.query_container_cache { return cache.length_resolutions }
+	return 0
 }
 
 pub fn (context LengthResolutionContext) viewport_metric_dependency_flag() ?&bool {
@@ -2597,6 +2603,10 @@ fn container_relative_basis_length(context LengthResolutionContext, physical_axi
 }
 
 pub fn (l Length) container_relative_length_to_px_without_rounding(context LengthResolutionContext) f64 {
+	if cache := context.query_container_cache {
+		mut mutable_cache := unsafe { &LengthQueryContainerCache(cache) }
+		mutable_cache.length_resolutions++
+	}
 	physical_width := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .width)
 	physical_height := logical_axis_to_physical_axis(context.subject_inline_axis_is_horizontal, .height)
 	return match l.unit_ {

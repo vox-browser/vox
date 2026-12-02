@@ -495,6 +495,12 @@ fn parse_custom_property_components(values []ComponentValue, original_text strin
 	return dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_original_source_text(values, original_text)))
 }
 
+fn custom_property_declaration_values_equal(left &dom.StyleValue, right &dom.StyleValue) bool {
+	left_value := typed_style_value_logic_from_dom(left) or { return false }
+	right_value := typed_style_value_logic_from_dom(right) or { return false }
+	return left_value.equals(right_value)
+}
+
 fn cssom_style_property_as_style_property(property CSSStyleProperty) ?StyleProperty {
 	property_id := property_id_from_string(property.name) or { return none }
 	value := property.style_value or {
@@ -1076,13 +1082,22 @@ pub fn (mut properties CSSStyleProperties) set_property_internal(property Proper
 	}
 
 	if property.is_custom_property() {
-		if !is_valid_optional_declaration_value(parse_component_values_for_value_logic(value)) {
+		components := parse_component_values_for_value_logic(value)
+		if !is_valid_optional_declaration_value(components) {
 			return
 		}
+		parsed_value := parse_custom_property_components(components, value)
+		important := if priority.len != 0 { Important.yes } else { Important.no }
+		if existing := properties.custom_properties[property.name()] {
+			if existing.important == important
+				&& custom_property_declaration_values_equal(existing.value, parsed_value) {
+				return
+			}
+		}
 		properties.custom_properties[property.name()] = StyleProperty{
-			important: if priority.len != 0 { Important.yes } else { Important.no }
+			important: important
 			property_id: .color
-			value: parse_custom_property_value(value)
+			value: parsed_value
 		}
 		properties.update_style_attribute()
 		properties.invalidate_owners(.style_sheet_changed)
@@ -1155,7 +1170,12 @@ pub fn (mut properties CSSStyleProperties) set_property_style_value(property Pro
 	}
 
 	if property.is_custom_property() {
-		properties.custom_properties.delete(property.name())
+		if existing := properties.custom_properties[property.name()] {
+			if existing.important == .no
+				&& custom_property_declaration_values_equal(existing.value, style_value) {
+				return
+			}
+		}
 		properties.custom_properties[property.name()] = StyleProperty{
 			property_id: .color
 			value: unsafe { style_value }

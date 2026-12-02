@@ -342,3 +342,9 @@ fn test_duplicate_attributes_are_normalized() {
 	assert (tokens[0].raw_attribute('a') or { panic('a') }).value == '1'
 	assert tokens[0].had_duplicate_attribute
 }
+
+fn test_tokenizer_replaces_each_wtf8_surrogate_and_preserves_scalar_input() {
+	source := '\ufeff한' + [u8(0xed), 0xa0, 0x80, 0xed, 0xb0, 0x80].bytestr() + '😀'
+	tokenizer := HTMLTokenizer.new(source)
+	assert tokenizer.decoded_input.string() == '\ufeff한\ufffd\ufffd😀'
+}

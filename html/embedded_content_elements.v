@@ -1207,14 +1207,14 @@ pub fn html_object_element_set_visible_in_viewport(element &dom.HTMLObjectElemen
 
 pub struct EmbeddedPresentationalHints {
 pub mut:
-	text_align    ?string
-	width         ?f64
-	height        ?f64
-	margin_left   ?f64
-	margin_right  ?f64
-	margin_top    ?f64
-	margin_bottom ?f64
-	border_width  ?f64
+	vertical_align ?string
+	width          ?f64
+	height         ?f64
+	margin_left    ?f64
+	margin_right   ?f64
+	margin_top     ?f64
+	margin_bottom  ?f64
+	border_width   ?f64
 }
 
 // Shared legacy rendering hints used by embed/object. Values are CSS pixels;
@@ -1223,7 +1223,8 @@ pub fn embedded_presentational_hints(attributes map[string]string, include_borde
 	mut hints := EmbeddedPresentationalHints{}
 	align := ascii_lowercase_string(attributes['align'])
 	if align in ['center', 'middle'] {
-		hints.text_align = align
+		// Match the CSS presentational-hint path for replaced content.
+		hints.vertical_align = 'middle'
 	}
 	if width := parse_non_negative_integer(attributes['width']) {
 		hints.width = f64(width)

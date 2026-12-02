@@ -84,6 +84,14 @@ Implemented **17 focused production changes across 22 V files from 20 upstream s
 
 Static source/caller review and exact GitHub blob replay passed. The assembled production diff is 17 commits across the intended 22 V files, with no unexpected paths. **No local compiler, parser, formatter, build or pre-commit-hook result is available:** a disk-full sandbox startup failure blocked command execution and the cleanup request was rejected. The PR remains a draft. **No tests or fixtures were added, modified or run; no browser or runtime smoke execution was performed.** See the [audit](docs/LADYBIRD_2026-06-03_2026-06-12.md) and [complete source inventory](docs/LADYBIRD_2026-06-03_2026-06-12_INVENTORY.md). Next older window: **May 24–June 2, 2026**.
 
+## Ladybird May 24–June 2, 2026 backward-port batch (2026-12-01)
+
+Screened all **430 Ladybird messages and complete changed-file inventories** with UTC committer timestamps from May 24 through June 2, 2026. The five-page API inventory and filtered Git history match exactly. Selected production diffs and native owners/callers were reviewed at the explicit per-source depth. This batch is stacked on [PR #83](https://github.com/vox-browser/vox/pull/83), preserving the newer translated windows.
+
+Implemented **26 focused production commits across 32 V files from 25 upstream sources**, plus two formatting follow-ups: style/layout/text-cache invalidation, inherited animation refresh, canvas calculated/font-relative spacing, premultiplied gradient stops and shadow-tree SVG lookup; DOM/media/iframe lifecycle, hidden animated images and drag cancellation; URL/HTML WTF-8 boundaries and ASCII parser runs. **24 sources are ported and one is explicitly partial** (`revert-layer` context matching, with full shadow cascade ordering deferred).
+
+The pinned V compiler passed the combined layout/HTML/Page/URLPattern and animations/CSS import graphs. All 32 changed V files parsed; all three new files are formatted and no existing formatting status regressed. Whitespace/artifact checks and exact GitHub blob/tree publication matched. **No tests or fixtures were added, modified or run; no browser/runtime smoke or full application build/link was performed.** See the [audit](docs/LADYBIRD_2026-05-24_2026-06-02.md) and [complete source inventory](docs/LADYBIRD_2026-05-24_2026-06-02_INVENTORY.md). Next older window: **May 14–23, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

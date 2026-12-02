@@ -936,6 +936,7 @@ fn (iterator &InlineLevelIterator) shape_text_for_layout(text_node &TextNode, in
 }
 
 fn (mut iterator InlineLevelIterator) enter_text_node(text_node &TextNode) {
+	text_node.ensure_text_dependent_cache()
 	refresh_inline_chunk_font_owner(text_node)
 	computed := text_node.Node.computed_values()
 	white_space_collapse := computed.white_space_collapse()
@@ -944,7 +945,7 @@ fn (mut iterator InlineLevelIterator) enter_text_node(text_node &TextNode) {
 	direction_mode := if iterator.is_unidirectional_left_to_right {
 		TextDirectionMode.unidirectional_left_to_right
 	} else if text_node.Node.document().font_rendering_policy() == .chromium
-		&& chromium_text_has_arabic_number(text_node.text_for_rendering())
+		&& chromium_text_has_arabic_number(text_node.text_for_rendering_)
 		&& chromium_numeric_direction_is_not_overridden(text_node) {
 		TextDirectionMode.resolved_arabic_numbers
 	} else { TextDirectionMode.per_code_point }

@@ -1873,6 +1873,32 @@ fn compute_table_row_minimum_heights(mut state LayoutState, rows []&Node, placem
 	return compute_table_row_minimum_heights_with_layout(mut state, rows, placements, collapsed, containing_block_height, spacing, false)
 }
 
+fn can_skip_table_row_intrinsic_measurement(rows []&Node, placements []TableCellPlacement) bool {
+	for row in rows {
+		if table_row_is_collapsed(row) {
+			return false
+		}
+		computed := row.computed_values()
+		if !computed.size_value(.height).is_auto()
+			|| !computed.size_value(.min_height).is_auto()
+			|| !computed.size_value(.max_height).is_none() {
+			return false
+		}
+	}
+	for placement in placements {
+		if placement.row_span != 1 {
+			return false
+		}
+		computed := placement.cell.computed_values()
+		if !computed.size_value(.height).is_auto()
+			|| !computed.size_value(.min_height).is_auto()
+			|| !computed.size_value(.max_height).is_none() {
+			return false
+		}
+	}
+	return true
+}
+
 fn compute_table_row_minimum_heights_with_layout(mut state LayoutState, rows []&Node, placements []TableCellPlacement, collapsed bool, containing_block_height CSSPixels, spacing CSSPixels, use_cell_layout bool) []CSSPixels {
 	mut min_heights := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	mut max_heights := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
@@ -2459,7 +2485,9 @@ fn run_table_formatting_context(mut state LayoutState, table &Node, mut table_st
 	}
 	column_offsets := table_column_offsets(column_widths, horizontal_spacing, intrinsic_widths.collapsed_columns)
 	row_is_collapsed := rows.map(table_row_is_collapsed(it))
-	mut row_min_heights := if fixed_mode {
+	// Unconstrained rows without spanning cells get their heights from the
+	// actual cell layout below; intrinsic-width height probes add no constraint.
+	mut row_min_heights := if fixed_mode || can_skip_table_row_intrinsic_measurement(rows, placements) {
 		[]CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	} else {
 		compute_table_row_minimum_heights(mut state, rows, placements, computed.border_collapse() == .collapse, table_height_percentage_basis, vertical_spacing)

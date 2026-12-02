@@ -8951,6 +8951,31 @@ pub fn (style_value StyleValue) is_computationally_independent() bool {
 		return false
 	}
 	match style_value {
+		LengthStyleValue {
+			length := style_value.length()
+			return !length.is_font_relative() && !length.is_container_relative()
+		}
+		AngleStyleValue, ColorStyleValue, FrequencyStyleValue, IntegerStyleValue,
+		KeywordStyleValue, NumberStyleValue, PercentageStyleValue, ResolutionStyleValue,
+		TimeStyleValue {
+			return true
+		}
+		EdgeStyleValue {
+			if offset := style_value_from_optional_storage(style_value.offset_) {
+				return offset.is_computationally_independent()
+			}
+			return true
+		}
+		TupleStyleValue {
+			for maybe_value in style_value.tuple_ {
+				if value := maybe_value {
+					if !value.is_computationally_independent() {
+						return false
+					}
+				}
+			}
+			return true
+		}
 		AnchorStyleValue, AnchorSizeStyleValue {
 			// These functions locate their anchor only when used; their registered
 			// initial-value representation is independent of the target element.

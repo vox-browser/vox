@@ -744,6 +744,26 @@ pub fn interpolate_color(first Color, second Color, amount f64) Color {
 	}
 }
 
+// Gradient samples mix premultiplied colors so transparent stops do not
+// contribute their hidden RGB channels to transition hints or repeat edges.
+fn mix_gradient_color(first Color, second Color, amount f64) Color {
+	if amount <= 0 { return first }
+	if amount >= 1 { return second }
+	if first.a == second.a || (first.r == second.r && first.g == second.g && first.b == second.b) {
+		return interpolate_color(first, second, amount)
+	}
+	first_weight := f64(first.a) * (1.0 - amount)
+	second_weight := f64(second.a) * amount
+	alpha := first_weight + second_weight
+	if alpha <= 0 { return transparent }
+	return Color{
+		r: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.r) * first_weight + f64(second.r) * second_weight) / alpha))))
+		g: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.g) * first_weight + f64(second.g) * second_weight) / alpha))))
+		b: u8(math.round(math.max(0.0, math.min(255.0, (f64(first.b) * first_weight + f64(second.b) * second_weight) / alpha))))
+		a: u8(math.round(alpha))
+	}
+}
+
 fn color_stop_step(first ColorStop, second ColorStop, position f64) f64 {
 	if position < first.position {
 		return 0.0
@@ -783,7 +803,7 @@ pub fn replace_transition_hints_with_normal_color_stops(stops []ColorStop) []Col
 				position := previous.position + sample * distance
 				amount := color_stop_step(previous, stop, position)
 				expanded << ColorStop{
-					color: interpolate_color(previous.color, stop.color, amount)
+					color: mix_gradient_color(previous.color, stop.color, amount)
 					position: position
 				}
 			}
@@ -799,7 +819,7 @@ pub fn replace_transition_hints_with_normal_color_stops(stops []ColorStop) []Col
 fn color_between_stops(position f64, current ColorStop, previous ColorStop) Color {
 	distance := current.position - previous.position
 	percentage := if distance == 0 { 0.0 } else { (position - previous.position) / distance }
-	return interpolate_color(previous.color, current.color, percentage)
+	return mix_gradient_color(previous.color, current.color, percentage)
 }
 
 // A zero-length repeating gradient is the average of equally-spaced stops

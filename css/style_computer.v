@@ -896,7 +896,7 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 			if opaque_is_revert(longhand_id, resolved_property_value) {
 				cascaded_properties.revert_property(physical_property_id, important, cascade_origin)
 			} else if opaque_is_revert_layer(longhand_id, resolved_property_value) {
-				cascaded_properties.revert_layer_property(physical_property_id, important, layer_name)
+				cascaded_properties.revert_layer_property_in_context(physical_property_id, important, cascade_origin, layer_name, source_shadow_root)
 			} else {
 				cascaded_properties.set_property(physical_property_id, resolved_property_value, important, cascade_origin, layer_name, source, source_shadow_root)
 			}
@@ -925,7 +925,7 @@ fn apply_property_list_to_cascade(mut cascaded_properties CascadedProperties, ab
 			if opaque_is_revert(longhand.id, longhand.value) {
 				cascaded_properties.revert_property(physical_property_id, important, cascade_origin)
 			} else if opaque_is_revert_layer(longhand.id, longhand.value) {
-				cascaded_properties.revert_layer_property(physical_property_id, important, layer_name)
+				cascaded_properties.revert_layer_property_in_context(physical_property_id, important, cascade_origin, layer_name, source_shadow_root)
 			} else {
 				cascaded_properties.set_property(physical_property_id, longhand.value, important, cascade_origin, layer_name, source, source_shadow_root)
 			}
@@ -2124,6 +2124,14 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
 			}
 			if needs_inherited_style_update && !font_inputs_refreshed {
 				note_style_pass(8)
+				// Paused and filled keyframes can depend on root/parent metrics
+				// even when this element's inherited values remain unchanged.
+				// Only this document-style walk schedules another sample; the
+				// animation-driven inherited walk must not schedule itself.
+				mut document := unsafe { &dom.Document(element.document()) }
+				if !document.needs_animated_style_update && style_computer.element_has_relevant_animations(element) {
+					document.set_needs_animated_style_update()
+				}
 				mut abstract_element := dom.AbstractElement.new(element, none)
 				node_invalidation = style_computer.recompute_inherited_style_with_ancestor_filter(mut abstract_element, true)
 			}

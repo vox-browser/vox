@@ -32,8 +32,12 @@ pub:
 	font_size    f64
 }
 
-fn resolved_letter_spacing(drawing_state DrawingState) f64 {
-	return drawing_state.letter_spacing_px
+fn resolved_letter_spacing(state &CanvasState) f64 {
+	if value := state.drawing_state.letter_spacing_value {
+		absolute_value := value.absolutized(state.computation_context_for_drawing_state())
+		return css.Length.from_style_value_logic(absolute_value, none).absolute_length_to_px_without_rounding()
+	}
+	return state.drawing_state.letter_spacing_px
 }
 
 fn canvas_font_for_drawing_state(state DrawingState, code_point u32) &platform.Font {
@@ -75,7 +79,7 @@ fn canvas_font_for_drawing_state(state DrawingState, code_point u32) &platform.F
 	}
 }
 
-fn canvas_text_run(state DrawingState, text string, initial_x f32) &platform.GlyphRun {
+fn canvas_text_run(state DrawingState, text string, initial_x f32, letter_spacing f64) &platform.GlyphRun {
 	code_points := text.runes()
 	code_point := if code_points.len == 0 { u32(`A`) } else { u32(code_points[0]) }
 	font := canvas_font_for_drawing_state(state, code_point)
@@ -84,13 +88,13 @@ fn canvas_text_run(state DrawingState, text string, initial_x f32) &platform.Gly
 	} else {
 		platform.GlyphRunTextType.ltr
 	}
-	return platform.shape_text(initial_x, f32(resolved_letter_spacing(state)), text, font, text_type)
+	return platform.shape_text(initial_x, f32(letter_spacing), text, font, text_type)
 }
 
 fn canvas_text_run_for_canvas_state(state &CanvasState, text string, initial_x f32) &platform.GlyphRun {
 	mut mutable_state := unsafe { &CanvasState(state) }
 	refresh_canvas_font_cascade(mut mutable_state)
-	return canvas_text_run(mutable_state.drawing_state, text, initial_x)
+	return canvas_text_run(mutable_state.drawing_state, text, initial_x, resolved_letter_spacing(state))
 }
 
 // The em square is as tall as the font size, divided at the alphabetic
@@ -677,8 +681,9 @@ fn canvas_filter_font(state DrawingState) &platform.Font {
 }
 
 // CanvasState.cpp: font and root metrics both belong to the current canvas font.
-fn (context &OffscreenCanvasRenderingContext2D) filter_computation_context(element ?&dom.Element) css.ComputationContext {
-	state := context.drawing_state
+// Share this context across non-font canvas values, including offscreen drawing.
+fn (canvas_state &CanvasState) computation_context_for_drawing_state() css.ComputationContext {
+	state := canvas_state.drawing_state
 	font := canvas_filter_font(state)
 	metrics := font.pixel_metrics()
 	font_metrics := css.LengthFontMetrics{
@@ -690,9 +695,9 @@ fn (context &OffscreenCanvasRenderingContext2D) filter_computation_context(eleme
 		line_height:  css.CSSPixels.new(0)
 	}
 	mut viewport := css.CSSPixelRect.new(0, 0, 0, 0)
-	if canvas_element := element {
-		if _ := canvas_element.navigable() {
-			rect := canvas_element.document().viewport_rect()
+	if document := canvas_state.font_resolution_document() {
+		if _ := document.navigable() {
+			rect := document.viewport_rect()
 			viewport = css.CSSPixelRect.new(rect.x, rect.y, rect.width, rect.height)
 		}
 	}
@@ -718,7 +723,7 @@ fn (mut context OffscreenCanvasRenderingContext2D) set_filter_internal(value str
 	}, value)
 	parsed := parser.parse_css_value(.filter) or { return }
 	if parsed !is css.FilterValueListStyleValue { return }
-	computation := context.filter_computation_context(element)
+	computation := context.computation_context_for_drawing_state()
 	absolutized := parsed.absolutized(computation)
 	filter_list := if absolutized is css.FilterValueListStyleValue { absolutized } else { return }
 	mut functions := []CanvasFilterFunction{}

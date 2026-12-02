@@ -7,7 +7,6 @@
 module html
 
 import css
-import strconv
 
 @[heap]
 pub struct CanvasTextDrawingStyles {
@@ -207,20 +206,12 @@ pub fn (styles &CanvasTextDrawingStyles) letter_spacing() string {
 	return styles.state.drawing_state.letter_spacing_string
 }
 
-fn parse_canvas_letter_spacing(value string) ?f64 {
-	trimmed := value.trim_space()
-	if trimmed == '0' { return 0.0 }
-	if !trimmed.ends_with('px') { return none }
-	number := strconv.atof64(trimmed[..trimmed.len - 2]) or { return none }
-	return number
-}
-
 pub fn (mut styles CanvasTextDrawingStyles) set_letter_spacing(value string) {
-	pixels := parse_canvas_letter_spacing(value) or { return }
-	styles.state.drawing_state.letter_spacing_px = pixels
-	styles.state.drawing_state.letter_spacing_string = if pixels == 0 {
-		'0px'
-	} else {
-		'${pixels}px'
-	}
+	mut parser := css.Parser.with_context(css.ParsingParams{
+		value_context: [css.ValueParsingContext(css.SpecialContext.canvas_context_generic_value)]
+	}, value)
+	parsed := parser.parse_as_type(.length) or { return }
+	styles.state.drawing_state.letter_spacing_value = parsed
+	styles.state.drawing_state.letter_spacing_string = parsed.serialize(.normal)
+	styles.state.drawing_state.letter_spacing_px = resolved_letter_spacing(styles.state)
 }

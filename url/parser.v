@@ -111,7 +111,7 @@ fn parser_shorten_path(mut record URL) {
 }
 
 fn parser_processed_input(raw_input string) []rune {
-	mut input := raw_input.runes()
+	mut input := replace_url_wtf8_surrogates(raw_input).runes()
 	mut start := 0
 	mut end := input.len
 	for start < end && u32(input[start]) <= 0x20 {
@@ -138,14 +138,15 @@ fn parser_processed_input(raw_input string) []rune {
 // URL Standard does not trim leading or trailing C0 controls/spaces. It still
 // removes ASCII tabs and newlines.
 fn parser_processed_override_input(raw_input string) []rune {
+	processed_input := replace_url_wtf8_surrogates(raw_input)
 	if !retain_url_input_copy {
-		mut input := raw_input.runes()
+		mut input := processed_input.runes()
 		length := compact_url_input(mut input, 0, input.len)
 		input.trim(length)
 		return input
 	}
 	mut output := []rune{cap: raw_input.len}
-	for code_point in raw_input.runes() {
+	for code_point in processed_input.runes() {
 		if code_point !in [`\t`, `\n`, `\r`] {
 			output << code_point
 		}
@@ -538,6 +539,12 @@ fn basic_parse_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?UR
 						state = .fragment
 					}
 				} else {
+					prefix_end := parser_ascii_copyable_prefix_end(code_points, index, false)
+					if prefix_end > index {
+						buffer += code_points[index..prefix_end].string()
+						index = prefix_end
+						continue
+					}
 					buffer = parser_append_percent_encoded(buffer, code_point, .path)
 				}
 			}
@@ -580,6 +587,12 @@ fn basic_parse_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?UR
 						state = .fragment
 					}
 				} else {
+					prefix_end := parser_ascii_copyable_prefix_end(code_points, index, true)
+					if prefix_end > index {
+						buffer += code_points[index..prefix_end].string()
+						index = prefix_end
+						continue
+					}
 					buffer = parser_append_code_point(buffer, code_point)
 				}
 			}
@@ -805,6 +818,12 @@ pub fn (record &URL) with_path(input string) URL {
 			}
 			buffer = ''
 		} else {
+			prefix_end := parser_ascii_copyable_prefix_end(code_points, index, false)
+			if prefix_end > index {
+				buffer += code_points[index..prefix_end].string()
+				index = prefix_end
+				continue
+			}
 			buffer = parser_append_percent_encoded(buffer, code_point, .path)
 		}
 		index++
@@ -830,7 +849,7 @@ pub fn (record &URL) with_query(input ?string) URL {
 pub fn (record &URL) with_fragment(input ?string) URL {
 	mut result := parser_copy_url(record)
 	if value := input {
-		result.fragment = percent_encode(value, .fragment, false)
+		result.fragment = percent_encode(replace_url_wtf8_surrogates(value), .fragment, false)
 	} else {
 		result.fragment = none
 	}

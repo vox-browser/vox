@@ -2010,7 +2010,15 @@ fn linked_svg_gradient(element &dom.Element, mut seen map[i64]bool) ?&dom.Elemen
 	fragment := svg_gradient_link_fragment(element.document(), svg_gradient_href(element)) or {
 		return none
 	}
-	linked := element.document().rendering_element_by_id(fragment) or { return none }
+	// Gradient href chains first resolve in the gradient's own shadow tree.
+	// Fall back to the document only when that tree has no matching element.
+	linked := if shadow_root := element.as_node().containing_shadow_root() {
+		unsafe { &dom.ParentNode(shadow_root) }.rendering_element_by_id(fragment) or {
+			element.document().rendering_element_by_id(fragment) or { return none }
+		}
+	} else {
+		element.document().rendering_element_by_id(fragment) or { return none }
+	}
 	if !linked.is_svg_element() || linked.local_name() !in ['linearGradient', 'radialGradient'] {
 		return none
 	}

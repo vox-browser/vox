@@ -1640,6 +1640,31 @@ fn font_size_value_depends_on_inherited_font_size(value StyleValue) bool {
 		|| value.to_keyword() in [.larger, .smaller, .math]
 }
 
+fn line_height_value_depends_on_computed_font_size(value StyleValue) bool {
+	return value is PercentageStyleValue
+		|| (value is CalculatedStyleValue && value.contains_percentage())
+}
+
+fn specified_scalar_depends_on_inherited_info(property_id PropertyID, value StyleValue) bool {
+	return match property_id {
+		.font_weight { value.to_keyword() in [.bolder, .lighter] }
+		.font_size { font_size_value_depends_on_inherited_font_size(value) }
+		.line_height { line_height_value_depends_on_computed_font_size(value) }
+		else { false }
+	}
+}
+
+fn specified_value_depends_on_inherited_info(property_id PropertyID, value &dom.StyleValue, requires_computation bool) bool {
+	if !requires_computation {
+		if length := computed_interpolation_length_from_dom_style_value(value) {
+			return length.is_font_relative() || length.is_container_relative()
+		}
+	}
+	if property_id !in [.font_weight, .font_size, .line_height] { return false }
+	typed := style_value_logic_from_dom(property_id, value) or { return false }
+	return specified_scalar_depends_on_inherited_info(property_id, typed)
+}
+
 
 // --- ComputedProperties ---
 pub enum ComputedPropertyInheritance as u8 {
@@ -12354,30 +12379,26 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				}
 			}
 
+			mut uses_specified_value := has_cascaded_property && !should_inherit
 			if style_value := value {
 				// Inheritance may have replaced the value; classify that result afresh.
 				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
 				if keyword == .initial || keyword == .unset || (should_inherit && !inherited_source_available) {
 					value = computed_interpolation_property_initial_value(property_id)
 					requires_computation = property_requires_computation_with_initial_value(property_id)
+					uses_specified_value = false
 				}
 			} else {
 				value = computed_interpolation_property_initial_value(property_id)
 				requires_computation = property_requires_computation_with_initial_value(property_id)
+				uses_specified_value = false
 			}
 
 			style_value := value or { continue }
-			mut depends_on_inherited_info := false
-			if property_id == .font_weight || property_id == .font_size {
-				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
-				depends_on_inherited_info = (property_id == .font_weight
-					&& keyword in [.bolder, .lighter])
-					|| (property_id == .font_size && keyword in [.larger, .smaller])
-			}
-			if length := computed_interpolation_length_from_dom_style_value(style_value) {
-				depends_on_inherited_info = depends_on_inherited_info || length.is_font_relative()
-			}
-			if depends_on_inherited_info {
+			// Scalar font dependencies may take a fast path outside length
+			// resolution. Initial and inherited values have separate paths.
+			retained_dependency := uses_specified_value && specified_value_depends_on_inherited_info(property_id, style_value, requires_computation)
+			if retained_dependency {
 				properties.add_inheritance_dependent_specified_value(property_id, style_value)
 			}
 			mut computed_value := unsafe { style_value }
@@ -12405,6 +12426,10 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				context_scope_start := begin_diagnostic_instruction_scope()
 				mut computation_context := s.get_computation_context_for_property(property_id, properties, abstract_element)
 				computation_context.reset_viewport_metric_dependency_tracking()
+				track_relative_lengths := uses_specified_value && !retained_dependency
+				container_length_resolutions := if track_relative_lengths {
+					computation_context.length_resolution_context.container_length_resolution_count()
+				} else { u32(0) }
 				record_diagnostic_instruction_scope(16, context_scope_start)
 				value_scope_start := begin_diagnostic_instruction_scope()
 				if can_reuse_default_computed_value {
@@ -12419,6 +12444,13 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 						computation_context, 1.0)
 				}
 				record_diagnostic_instruction_scope(17, value_scope_start)
+				// Length resolution records the dependencies of compound values
+				// while computing them, including relative terms inside calc().
+				if track_relative_lengths
+					&& (computation_context.did_resolve_font_relative_length
+						|| computation_context.length_resolution_context.container_length_resolution_count() != container_length_resolutions) {
+					properties.add_inheritance_dependent_specified_value(property_id, style_value)
+				}
 				if computation_context.did_resolve_font_relative_length {
 					properties.font_input_depends_on_font_size_ = true
 				}
@@ -15536,13 +15568,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'embed' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {
@@ -15670,13 +15699,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if input_accepts_dimensions {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		if border := element.get_attribute('border') {
@@ -15736,13 +15762,10 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 	}
 	if tag_name == 'object' {
 		if align := element.get_attribute('align') {
-			keyword := match align.to_lower() {
-				'center' { Keyword.center }
-				'middle' { Keyword.middle }
-				else { Keyword.invalid }
-			}
-			if keyword != .invalid {
-				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_align, StyleValue(KeywordStyleValue.create(keyword)))
+			if align.to_lower() in ['center', 'middle'] {
+				// Legacy embedded alignment applies to the replaced box itself.
+				// FIXME: Match the legacy baseline-middle alignment value.
+				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, StyleValue(KeywordStyleValue.create(.middle)))
 			}
 		}
 		for attribute, properties in {

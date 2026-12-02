@@ -2278,6 +2278,7 @@ pub struct TextNode {
 mut:
 	cached_grapheme_boundaries_ []int
 	cached_inline_bidi_processing_ ?bool
+	text_for_rendering_cache_key_ ?TextForRenderingCacheKey
 pub mut:
 	source_text_                  string
 	text_for_rendering_           string
@@ -2319,6 +2320,11 @@ pub fn (n &TextNode) font_for_rendering() &platform.Font {
 }
 
 pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
+	n.ensure_text_dependent_cache()
+	return n.line_segmenter_for_current_text()
+}
+
+fn (n &TextNode) line_segmenter_for_current_text() &dom.Segmenter {
 	mut mutable_node := unsafe { &TextNode(n) }
 	if mutable_node.line_segmenter_ != unsafe { nil }
 		&& !mutable_node.line_segmenter_.is_ascii_line_fast_path()
@@ -2329,7 +2335,7 @@ pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
 	if mutable_node.line_segmenter_ == unsafe { nil } {
 		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
 		defer { platform.leave_persistent(persistent) }
-		text := n.text_for_rendering()
+		text := n.text_for_rendering_
 		if ascii_segmenter := dom.Segmenter.try_create_for_ascii_line(text) {
 			mutable_node.line_segmenter_ = ascii_segmenter
 		} else {
@@ -2417,15 +2423,13 @@ pub fn TextNode.new_generated(document &dom.Document, source_text string) &TextN
 
 // Layout::TextNode::text_for_rendering().
 pub fn (n &TextNode) text_for_rendering() string {
-	mut mutable_node := unsafe { &TextNode(n) }
-	if !mutable_node.text_for_rendering_valid_ {
-		mutable_node.compute_text_for_rendering()
-	}
-	return mutable_node.text_for_rendering_
+	n.ensure_text_dependent_cache()
+	return n.text_for_rendering_
 }
 
 pub fn (mut n TextNode) invalidate_text_for_rendering() {
 	n.text_for_rendering_valid_ = false
+	n.text_for_rendering_cache_key_ = none
 	n.text_for_rendering_ = ''
 	n.rendered_text_is_ascii_ = false
 	n.rendered_utf16_length_ = 0
@@ -2585,10 +2589,7 @@ fn (mut n TextNode) compute_text_for_rendering() {
 // Keep its UTF-16 length with that text rather than decoding the complete node
 // for each source/rendered offset. Invalidation refreshes both together.
 fn (n &TextNode) rendered_utf16_length() int {
-	if !n.text_for_rendering_valid_ {
-		mut mutable_node := unsafe { &TextNode(n) }
-		mutable_node.compute_text_for_rendering()
-	}
+	n.ensure_text_dependent_cache()
 	return n.rendered_utf16_length_
 }
 

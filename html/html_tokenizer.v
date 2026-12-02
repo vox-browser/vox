@@ -1,5 +1,6 @@
 module html
 
+import encoding.utf8
 import strings
 
 // Translation of Libraries/LibWeb/HTML/Parser/HTMLTokenizer.{h,cpp}.
@@ -161,10 +162,30 @@ mut:
 	parser_in_foreign_content bool
 }
 
+fn decoded_html_string_for_tokenizer(input string) string {
+	if utf8.validate_str(input) { return input }
+	// Replace each WTF-8 surrogate code point with one U+FFFD before V's
+	// strict rune decoder can replace its three bytes separately. Adjacent
+	// surrogate code points are not combined; valid scalar pairs are already
+	// encoded as one four-byte sequence. Preserve the leading BOM as text.
+	mut bytes := input.bytes()
+	for index := 0; index + 2 < bytes.len; index++ {
+		if bytes[index] == 0xed && bytes[index + 1] >= 0xa0 && bytes[index + 1] <= 0xbf
+			&& bytes[index + 2] >= 0x80 && bytes[index + 2] <= 0xbf {
+			bytes[index] = 0xef
+			bytes[index + 1] = 0xbf
+			bytes[index + 2] = 0xbd
+			index += 2
+		}
+	}
+	return bytes.bytestr()
+}
+
 pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
+	source := decoded_html_string_for_tokenizer(input)
 	mut t := HTMLTokenizer{
-		source:              input
-		decoded_input:       input.runes()
+		source:              source
+		decoded_input:       source.runes()
 		input_stream_closed: true
 	}
 	t.source_positions << Position{0, 0}

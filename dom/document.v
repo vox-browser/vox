@@ -2587,6 +2587,8 @@ pub type DocumentAnimationEffectTargetsCallback = fn (voidptr) []AbstractElement
 
 pub type DocumentAnimationEffectsForStyleCallback = fn (voidptr, AbstractElement) []voidptr
 
+pub type DocumentHasRelevantAnimationsCallback = fn (voidptr, AbstractElement) bool
+
 pub struct DocumentAnimationsHook {
 pub:
 	target                     voidptr = unsafe { nil }
@@ -2596,6 +2598,7 @@ pub:
 	compare_animations         DocumentCompareAnimationsCallback = unsafe { nil }
 	effect_targets             DocumentAnimationEffectTargetsCallback = unsafe { nil }
 	effects_for_style          DocumentAnimationEffectsForStyleCallback = unsafe { nil }
+	has_relevant_animations    DocumentHasRelevantAnimationsCallback = unsafe { nil }
 }
 
 pub struct PaintConfig {
@@ -7805,6 +7808,7 @@ pub fn (mut d Document) update_style() {
 	}
 	d.needs_full_style_update = false
 	d.notify_layout_after_style_update()
+	d.update_animated_style_if_needed()
 }
 
 pub fn (mut d Document) update_animated_style_if_needed() {
@@ -7980,7 +7984,8 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 			if d.needs_style_update_after_layout() {
 				continue
 			}
-			return
+			if d.layout_is_up_to_date() { return }
+			continue
 		}
 
 		// move(m_svg_roots_needing_relayout)
@@ -8067,7 +8072,9 @@ pub fn (mut d Document) update_layout(reason UpdateLayoutReason) {
 		if d.needs_style_update_after_layout() {
 			continue
 		}
-		return
+		// Container-query callbacks can dirty layout without requiring style.
+		// Keep flushing those invalidations within the same bounded pass loop.
+		if d.layout_is_up_to_date() { return }
 	}
 
 	assert !d.needs_style_update_after_layout() && d.layout_is_up_to_date()
@@ -9562,6 +9569,9 @@ pub fn (mut d Document) update_the_visibility_state(state VisibilityState) {
 
 	// 7. Fire an event named visibilitychange at document, with its bubbles attribute initialized to true.
 	d.dispatch_event_simple(event_visibilitychange_, true)
+	// Hidden documents can leave animation callbacks and layout work pending.
+	// Resume the rendering loop once the final observer-visible state is visible.
+	if d.visibility_state == .visible { d.request_frame() }
 }
 
 // https://html.spec.whatwg.org/multipage/interaction.html#set-the-initial-visibility-state
@@ -12612,9 +12622,15 @@ pub fn (mut d Document) add_render_blocking_element(element &Element) {
 
 pub fn (mut d Document) remove_render_blocking_element(element &Element) {
 	d.render_blocking_elements = d.render_blocking_elements.filter(it != element)
-	if d.render_blocking_elements.len == 0 {
-		d.request_frame()
+	if d.render_blocking_elements.len != 0 { return }
+	// A parent recorded while the child was blocked has no iframe surface
+	// command. Re-record that container when the child becomes renderable.
+	if navigable := d.navigable() {
+		if mut container := navigable.container() {
+			container.set_needs_repaint(.paint_commands)
+		}
 	}
+	d.request_frame()
 }
 
 // --- CSS import rules ---

@@ -210,27 +210,28 @@ pub struct AnimatedDecodedImageData {
 pub:
 	session_id i64
 mut:
-	frame_count_               u32
-	loop_count_                u32
-	width_                     int
-	height_                    int
-	color_space_               dom.DecodedImageColorSpace
-	durations_                 []u32
-	buffer_slots               []AnimatedBitmapSlot
-	last_displayed_frame       ?&dom.DecodedImageFrame_
-	write_generation           u64
-	request_in_flight          bool
-	current_frame_index        u32
-	last_requested_start_frame u32
-	highest_requested_frame    u32
-	request_frames             ?AnimationFrameRequestCallback
-	stop_animation_decode      ?AnimationStopCallback
-	animation_timer            &platform.Timer = unsafe { nil }
-	clients                    map[u64]DecodedImageClientUpdateCallback
-	is_cors_cross_origin_      bool
-	loops_completed_           u32
-	document_                  ?&dom.Document
-	document_observer          ?&dom.DocumentObserver
+	frame_count_                    u32
+	loop_count_                     u32
+	width_                          int
+	height_                         int
+	color_space_                    dom.DecodedImageColorSpace
+	durations_                      []u32
+	buffer_slots                    []AnimatedBitmapSlot
+	last_displayed_frame            ?&dom.DecodedImageFrame_
+	write_generation                u64
+	request_in_flight               bool
+	current_frame_index             u32
+	last_requested_start_frame      u32
+	highest_requested_frame         u32
+	request_frames                  ?AnimationFrameRequestCallback
+	stop_animation_decode           ?AnimationStopCallback
+	animation_timer                 &platform.Timer = unsafe { nil }
+	clients                         map[u64]DecodedImageClientUpdateCallback
+	is_cors_cross_origin_           bool
+	loops_completed_                u32
+	animation_paused_by_visibility_ bool
+	document_                       ?&dom.Document
+	document_observer               ?&dom.DocumentObserver
 }
 
 __global (
@@ -423,6 +424,7 @@ pub fn (data &AnimatedDecodedImageData) observe_document(document &dom.Document)
 	observer.set_document_became_inactive(fn [data] () {
 		mut mutable_data := unsafe { &AnimatedDecodedImageData(data) }
 		mutable_data.stop_animation()
+		mutable_data.animation_paused_by_visibility_ = false
 	})
 	observer.set_document_became_active(fn [data] () {
 		mut mutable_data := unsafe { &AnimatedDecodedImageData(data) }
@@ -431,9 +433,12 @@ pub fn (data &AnimatedDecodedImageData) observe_document(document &dom.Document)
 	observer.set_document_visibility_state_observer(fn [data] (state dom.VisibilityState) {
 		mut mutable_data := unsafe { &AnimatedDecodedImageData(data) }
 		if state == .hidden {
+			mutable_data.animation_paused_by_visibility_ = mutable_data.animation_timer.is_active()
 			mutable_data.stop_animation()
-		} else {
-			mutable_data.restart_animation()
+		} else if mutable_data.animation_paused_by_visibility_ {
+			// Continue the same frame and loop count; visibility must not
+			// restart an animation that had already finished.
+			mutable_data.start_animation_if_needed()
 		}
 	})
 	mutable_data.document_ = document
@@ -448,10 +453,19 @@ fn (data &AnimatedDecodedImageData) may_animate() bool {
 }
 
 fn (mut data AnimatedDecodedImageData) start_animation_if_needed() {
-	if data.clients.len == 0 || !data.may_animate() || data.frame_count_ <= 1 {
+	if data.clients.len == 0 || data.frame_count_ <= 1 || data.animation_has_completed() {
+		data.animation_paused_by_visibility_ = false
 		return
 	}
-	data.animation_timer.start_with_interval(data.frame_duration(0))
+	if !data.may_animate() {
+		if document := data.document_ {
+			data.animation_paused_by_visibility_ = document.hidden()
+		}
+		data.stop_animation()
+		return
+	}
+	data.animation_paused_by_visibility_ = false
+	data.animation_timer.start_with_interval(data.frame_duration(data.current_frame_index))
 }
 
 fn (mut data AnimatedDecodedImageData) stop_animation() {
@@ -462,7 +476,7 @@ pub fn (mut data AnimatedDecodedImageData) restart_animation() {
 	data.stop_animation()
 	data.current_frame_index = 0
 	data.loops_completed_ = 0
-	data.maybe_request_more_frames(data.current_frame_index)
+	if data.may_animate() { data.maybe_request_more_frames(data.current_frame_index) }
 	data.notify_clients_did_update()
 	data.start_animation_if_needed()
 }
@@ -478,8 +492,16 @@ fn (data &AnimatedDecodedImageData) notify_clients_did_update() {
 }
 
 pub fn (mut data AnimatedDecodedImageData) advance_animation() {
+	if !data.may_animate() {
+		if document := data.document_ {
+			data.animation_paused_by_visibility_ = document.hidden() && !data.animation_has_completed()
+		}
+		data.stop_animation()
+		return
+	}
 	if data.frame_count_ <= 1 || data.animation_has_completed() {
 		data.stop_animation()
+		data.animation_paused_by_visibility_ = false
 		return
 	}
 	data.current_frame_index = (data.current_frame_index + 1) % data.frame_count_
@@ -492,6 +514,7 @@ pub fn (mut data AnimatedDecodedImageData) advance_animation() {
 		data.loops_completed_++
 		if data.animation_has_completed() {
 			data.stop_animation()
+			data.animation_paused_by_visibility_ = false
 		}
 	}
 	data.notify_clients_did_update()
