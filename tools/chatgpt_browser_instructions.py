@@ -370,7 +370,10 @@ def run(args):
                     print(json.dumps(measurement.progress_record(index+1, engine, row, 'launch')), flush=True)
                     require(fingerprint(paths) == pins, 'Inputs changed during trial')
                 pairs.append(pair)
-                if any(row['exit'] for row in pair.values()):
+                # Keep collecting the planned pairs after a rejected capture
+                # with a clean kernel exit. Every rejection still invalidates
+                # the cohort. Stop if browser cleanup is uncertain.
+                if any(row['exit'] and row.get('kernel_exit_status') != 0 for row in pair.values()):
                     break
         summary = summarize(pairs)
     except Exception as error:
