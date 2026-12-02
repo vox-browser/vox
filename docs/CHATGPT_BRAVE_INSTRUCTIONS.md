@@ -1,5 +1,146 @@
 # ChatGPT instruction comparison
 
+## Bytecode-cache helper launch on December 3, 2026
+
+A five-second cold ChatGPT archive profile of the `6b46994a6` executable
+(`11ce444606d3c568b0bb6f0cc061428751f91cdd74512b31578d85847e20fe4f`)
+recorded 2,774 main-thread samples. Within bytecode-cache helper startup,
+190 samples waited for dyld while resolving the executable path, and 21
+were in `fork`. The cold visit compiled and installed 912 LibJS native
+bodies in eight invocations, matched the 1× diagnostic PNG, and exited
+zero under the memory guard. Wall samples include time spent waiting.
+
+Commit `6d0932508` resolves the browser's executable before document
+work and starts the bytecode-cache helper with `posix_spawn`. The
+producer passes its held lock to the child atomically. The child verifies
+that the descriptor belongs to the cache's lock file before draining the
+queue. The standalone helper command and its bounded batch refresh are
+still supported.
+
+The native handoff test passed 25 consecutive executions under the 3 GiB
+guard. It checks that a failed launch leaves the producer's lock held,
+that a second process cannot acquire the lock during the handoff, and
+that the lock is available once the child exits. `libjs/code_cache_test.v`
+passed in default GC, `-gc none`, and `-prealloc -gc none`, all with
+`-enable-globals -memory-limit 10G -cc clang` and zero guard exits. The
+standalone `browserjs/frontend_only_cache_test.v` run reached the 3 GiB
+guard and exited 137. The exact LibJS AST corpus passed 99 of 100 with
+the existing `classes.js` mismatch.
+
+The managed 33-unit parallel-C build for `6d0932508` had executable
+SHA-256 `0763c22c2cbf307e865dc66f564476d2930ef32eeb533e651520429df82f786b`.
+Its explicit LibJS headless smoke passed. The five-second cold profile
+recorded 2,836 main-thread samples. Thirteen were in helper startup,
+including 12 in `posix_spawn`, compared with 221 in helper startup in
+the earlier profile. The sampled executable-path wait was absent.
+The candidate browser installed 272 native bodies in three compiler
+invocations and exited zero. The guard exited 125 after detecting a
+remaining child. A fresh process with Clang disabled reopened 265 native
+bodies and ran 63,019 native entries, 1,333,524 direct steps and 510,364
+helper steps. Both replays matched the 1× PNG and executed with
+JavaScriptCore uninitialized. The warm browser and guard exited zero.
+The live guest composer loaded over the saved route and executed 595
+native entries from 20 reopened bodies. The browser and guard exited
+zero. The existing startup transport warning recurred.
+
+Seven cold pairs used the original archive, retained 2× reference and
+launch-through-PNG scope below. All browser kernel exits were zero.
+The capture observer rejected Vox pairs 2 and 6 because its stable task
+scans did not match the PNG checkpoint. Separate checks matched their
+content, LibJS execution and all 3,145,728 pixels. The reported native
+checkpoint counts for those two captures are retained in the table.
+The guard adopted 99 PIDs, sampled a peak of 1,121,992,704 bytes and
+returned the comparison's exit 1. One-minute launch loads were
+43.56–167.12 on 18 logical CPUs.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 78,855,476,030 | 45,405,960,982–45,468,188,344 | 34,416,995,592 | 399 |
+| 2 | 74,505,725,132 (ownership rejected) | 16,048,704,645–16,049,288,561 | 33,735,916,620 | 270 |
+| 3 | 72,309,309,084 | 16,129,642,306–16,135,556,783 | 33,785,016,505 | 272 |
+| 4 | 82,035,694,624 | 15,828,044,918–15,843,280,770 | 35,127,761,178 | 400 |
+| 5 | 75,529,833,120 | 15,903,885,223–15,919,495,012 | 34,968,342,231 | 400 |
+| 6 | 72,075,264,472 (ownership rejected) | 16,114,217,878–16,136,990,987 | 33,945,612,774 | 400 |
+| 7 | 72,641,589,866 | 15,781,313,708–15,792,518,859 | 34,266,581,852 | 400 |
+
+The five fully audited pairs, retaining Brave's first-launch outlier,
+had medians of **75,529,833,120** for Vox and **15,903,885,223** at
+Brave's lower bound. The ownership failures invalidated acceptance.
+The wall profiles identify the removed wait. Variation in host load and
+completed compiler work limits cross-build CPU attribution.
+
+## Reusing decoded LibJS module text on December 3, 2026
+
+Commit `ad0385406` passes the decoded response text retained by the
+LibJS background parser to HTML when module fetching resumes. HTML
+still uses the response URL, status, MIME and cache metadata. Fetches
+without background results use the raw body. If a background parser
+reports a syntax diagnostic the main thread can retry parsing from the
+same decoded text.
+
+The focused HTML regression covers both consumed-body forms with a
+UTF-8 BOM, an invalid byte, static requests and a redirect base URL.
+The standalone run and a single-test `-gc none -no-parallel` run both
+reached the 3 GiB guard during compilation and exited 137. The standalone
+UTF-8 whole-input test passed under that guard. A separate sealed browser
+fixture exercises a BOM-prefixed module, replacement of an invalid
+source byte, a static re-export and a dynamic import. The `6d0932508`
+control reached its JavaScript readiness marker and executed all four
+modules via LibJS with four background parses. JavaScriptCore stayed
+uninitialized.
+
+A separate instrumented warm archive visit on `6d0932508` retired
+33,117,480,186 main-thread instructions through PNG encoding. The
+`html_other_task` scope, which includes microtasks, accounted for
+14,435,550,641 exclusive instructions across 1,041 calls. The explicit
+LibJS module frontend scope accounted for 153,084,973 exclusive
+instructions across 263 calls. The browser and guard exited zero. The
+totals include scope logging. `html_other_task` covers several task
+sources, including the Promise microtasks.
+
+The managed 33-unit parallel-C executable for `ad0385406` had SHA-256
+`aa617c99ca9af8b9733d4e9982406e2294326355aa77af410108a9e94d0ceca9`.
+The LibJS headless smoke passed. The sealed fixture reached its JavaScript
+readiness marker, completed four modules through the background parser,
+and compiled six native bodies with JavaScriptCore uninitialized. The
+control and candidate PNGs had the same SHA-256
+`5bdd144c462bbce5d1d8f623c6c02384c6b539591a2530b5bb64aa9b8ed96abe`.
+The guard and browser both exited zero.
+
+The cold ChatGPT diagnostic performed 258 background parses and
+installed 905 bodies in eight compiler invocations before the capture.
+The fresh revisit with Clang disabled reopened 925 bodies, made 97,082
+native entries, and executed 3,621,440 direct steps and 1,340,420
+helper steps. Both used LibJS with JavaScriptCore uninitialized and
+matched the 1× diagnostic PNG. Both browser and guard exits were zero.
+The live guest composer loaded over the saved route and ran 1,486 native
+entries from 58 reopened bodies. The browser and guard exited zero.
+The startup transport warning recurred. Live validation covered loading
+and composer visibility.
+
+All seven alternating cold pairs passed the same launch-through-PNG
+ownership, content and exact pixel checks. Every browser kernel exit
+was zero. The guard adopted 101 PIDs, measured 942,981,120 bytes of
+peak RSS and returned the comparison's exit 1 for the missed target.
+One-minute launch loads were 18.86–45.38 on 18 logical CPUs.
+
+| Pair | Vox launch instructions | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 70,895,018,213 | 15,362,403,833–15,362,431,380 | 33,677,371,825 | 272 |
+| 2 | 78,254,644,699 | 15,123,599,433–15,144,209,904 | 34,318,735,854 | 400 |
+| 3 | 79,366,165,839 | 14,884,349,273–14,898,134,745 | 33,857,780,128 | 400 |
+| 4 | 73,504,558,699 | 14,962,152,056–14,986,334,150 | 33,721,755,300 | 272 |
+| 5 | 72,088,883,551 | 14,981,466,926–14,999,139,796 | 33,690,462,225 | 400 |
+| 6 | 79,339,310,881 | 14,988,096,508–15,008,145,444 | 34,023,108,875 | 400 |
+| 7 | 76,232,548,573 | 15,124,079,382–15,140,329,961 | 34,426,906,225 | 400 |
+
+The medians were **76,232,548,573** for Vox and **14,988,096,508**
+for Brave's lower bound. The conservative ratio was **5.3322**. Vox's
+main-process median was 33,857,780,128. Host load and compiler progress
+varied across builds, so the cohorts establish the current benchmark
+result and the remaining gap, with no isolated estimate for reuse of
+the decoded text.
+
 ## Bulk FastISel and module import lookup on December 2–3, 2026
 
 Commit `f39a07f14` enables LLVM FastISel for bulk `-O0` LibJS native
