@@ -2437,9 +2437,7 @@ pub fn (block &SimpleBlock) to_string() string {
 	mut builder := strings.new_builder(16)
 
 	builder.write_string(block.token.bracket_string())
-	for item in block.value {
-		builder.write_string(item.to_string())
-	}
+	serialize_a_series_of_component_values_into(mut builder, block.value)
 	builder.write_string(block.token.bracket_mirror_string())
 
 	return builder.str()
@@ -2469,9 +2467,7 @@ pub fn (function &Function) to_string() string {
 
 	builder.write_string(serialize_an_identifier(function.name))
 	builder.write_u8(`(`)
-	for item in function.value {
-		builder.write_string(item.to_string())
-	}
+	serialize_a_series_of_component_values_into(mut builder, function.value)
 	builder.write_u8(`)`)
 
 	return builder.str()

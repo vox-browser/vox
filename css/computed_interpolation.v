@@ -1951,7 +1951,7 @@ pub fn (mut c ComputedProperties) take_properties_for_table_wrapper() &ComputedP
 	for property_id in [PropertyID.position, .position_anchor, .top, .right, .bottom, .left, .float_,
 		.clear, .grid_column_end, .grid_column_start, .grid_row_end, .grid_row_start,
 		.align_self, .justify_self, .baseline_source, .order, .margin_top, .margin_right, .margin_bottom,
-		.margin_left, .z_index] {
+		.margin_left, .z_index, .vertical_align] {
 		if value := c.property(property_id, .no) {
 			wrapper.set_property_without_modifying_flags(property_id, value)
 		}
@@ -3033,6 +3033,23 @@ pub fn (c &ComputedProperties) webkit_box_orient() WebkitBoxOrient {
 	return if keyword == .vertical { .vertical } else { .horizontal }
 }
 
+// Literal strings and quotes share a shaping run. Counters and images keep
+// their own item boundaries and counter-style dependencies.
+fn append_generated_content_text(mut items []ContentItem, text string, merge_with_previous bool) {
+	if merge_with_previous && items.len > 0 {
+		previous := items[items.len - 1]
+		items[items.len - 1] = ContentItem{
+			...previous
+			value: previous.value + text
+		}
+	} else {
+		items << ContentItem{
+			type_: .text
+			value: text
+		}
+	}
+}
+
 pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, initial_quote_nesting_level u32, registered_counter_styles map[string]CounterStyle) ContentDataAndQuoteNestingLevel {
 	value := c.property(.content, .yes) or {
 		return ContentDataAndQuoteNestingLevel{
@@ -3067,18 +3084,18 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 	mut nesting := initial_quote_nesting_level
 	mut text := ''
 	mut items := []ContentItem{}
+	mut merge_adjacent_text := false
 	mut counter_style_dependencies := []?CounterStyle{}
 	for item in content_value.content().values() {
 		if item is StringStyleValue {
 			string_item := item.string_value()
 			text += string_item
-			items << ContentItem{
-				type_: .text
-				value: string_item
-			}
+			append_generated_content_text(mut items, string_item, merge_adjacent_text)
+			merge_adjacent_text = true
 			continue
 		}
 		if item is ImageStyleValue {
+			merge_adjacent_text = false
 			items << ContentItem{
 				type_: .image
 				value: item.url_.url()
@@ -3089,6 +3106,7 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 		// https://drafts.csswg.org/css-images-4/#typedef-image
 		// <content-list> accepts <image>, and image-set() is an <image>.
 		if item is ImageSetStyleValue {
+			merge_adjacent_text = false
 			device_pixels_per_css_pixel := abstract_element.element().document().device_pixels_per_css_pixel()
 			if index := item.select_image_index(device_pixels_per_css_pixel) {
 				option := item.options_[index]
@@ -3103,6 +3121,7 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 			continue
 		}
 		if item is CounterStyleValue {
+			merge_adjacent_text = false
 			counter_style_dependencies << item.counter_style().resolve_counter_style(registered_counter_styles)
 			counter_text := item.resolve_for_abstract_element(abstract_element, registered_counter_styles)
 			text += counter_text
@@ -3134,13 +3153,9 @@ pub fn (c &ComputedProperties) content(abstract_element &dom.AbstractElement, in
 			} else {
 				quote_text = if depth == 0 { '”' } else { '’' }
 			}
-			if quote_text.len > 0 {
-				text += quote_text
-				items << ContentItem{
-					type_: .text
-					value: quote_text
-				}
-			}
+			text += quote_text
+			append_generated_content_text(mut items, quote_text, merge_adjacent_text)
+			merge_adjacent_text = true
 			if is_open {
 				nesting++
 			}
@@ -9656,7 +9671,7 @@ fn is_stacking_context_creating_value_boundary(property_id PropertyID, value ?&d
 
 fn property_rebuilds_accumulated_visual_contexts(property_id PropertyID) bool {
 	return match property_id {
-		.backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
+		.backdrop_filter, .backface_visibility, .background_attachment, .clip, .filter, .mask_image, .mix_blend_mode,
 		.opacity, .overflow_x, .overflow_y, .perspective, .perspective_origin, .rotate, .scale, .transform,
 		.transform_origin, .transform_style, .translate {
 			true

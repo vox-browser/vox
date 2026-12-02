@@ -262,6 +262,10 @@ pub fn (mut e Event) initialize() {
 
 pub fn (mut e Event) visit_edges(mut visitor CellVisitor) {
 	// Base::visit_edges(visitor);
+	if e.css_event_members_ != unsafe { nil } {
+		visitor.visit(e.css_event_members_)
+		if animation := e.css_event_members_.animation { visitor.visit(animation) }
+	}
 	if target := e.target_ {
 		visitor.visit(target)
 	}

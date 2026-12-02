@@ -161,8 +161,10 @@ fn computed_values_length_percentage(style &ComputedProperties, property_id Prop
 	}
 	// SVG presentation attributes permit unitless numbers for these length
 	// properties; ComputedValues stores the resulting user-unit CSS length.
-	if parsed is NumberStyleValue && property_id in [.stroke_width, .stroke_dashoffset] {
-		return LengthPercentage.from_length(Length.make_px(parsed.number()))
+	if property_id in [.stroke_width, .stroke_dashoffset]
+		&& (parsed is NumberStyleValue
+			|| (parsed is CalculatedStyleValue && parsed.resolves_to_number())) {
+		return LengthPercentage.from_length(Length.make_px(number_from_style_value(parsed, none)))
 	}
 	return fallback
 }
@@ -1614,6 +1616,42 @@ pub fn (values &ComputedValues) transform_origin() TransformOrigin {
 
 pub fn (values &ComputedValues) transform_style() TransformStyle {
 	return values.computed_layout_cache().rare_data().computed_values_transform_style_
+}
+
+// https://drafts.csswg.org/css-transforms-2/#grouping-property-values
+// Paint containment needs layout context and is checked by the layout node.
+pub fn (values &ComputedValues) has_transform_style_grouping_property() bool {
+	if values.overflow_x() !in [.visible, .clip] || values.overflow_y() !in [.visible, .clip]
+		|| values.opacity() < 1 || values.filter().has_filters() || !values.clip().is_auto()
+		|| values.clip_path() != none || values.isolation() == .isolate
+		|| values.mask() != none || values.mask_image() != none
+		|| values.mix_blend_mode() != .normal || values.backdrop_filter().has_filters() {
+		return true
+	}
+	// The legacy mask slots contain only the first layer. Gradients, image-set
+	// and later layers also require a flattened descendant representation.
+	return computed_has_mask_image(unsafe { &ComputedProperties(values) })
+}
+
+fn computed_has_mask_image(style &ComputedProperties) bool {
+	value := style.typed_property_value(.mask_image) or { return false }
+	if value is StyleValueList {
+		for layer in value.values() {
+			if layer is URLStyleValue || layer.is_abstract_image() { return true }
+		}
+		return false
+	}
+	return value is URLStyleValue || value.is_abstract_image()
+}
+
+// Style invalidation runs before the layout-facing cache is refreshed. Read
+// the new animated/raw properties there, not the previous installed snapshot.
+fn computed_has_transform_style_grouping_property(style &ComputedProperties) bool {
+	return style.overflow_x() !in [.visible, .clip] || style.overflow_y() !in [.visible, .clip]
+		|| style.opacity() < 1 || style.filter().has_filters() || !style.clip().is_auto()
+		|| computed_values_clip_path(style) != none || style.isolation() == .isolate
+		|| computed_has_mask_image(style) || style.mix_blend_mode() != .normal
+		|| style.backdrop_filter().has_filters()
 }
 
 pub fn (values &ComputedValues) backface_visibility() BackfaceVisibility {

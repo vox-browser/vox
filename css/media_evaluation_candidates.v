@@ -30,6 +30,7 @@ struct MediaEvaluationEnvironment {
 	reduced_transparency   bool
 	device_pixel_ratio     f64
 	chromium_font_geometry bool
+	scripting_enabled      bool
 }
 
 fn media_evaluation_environment(document &dom.Document) MediaEvaluationEnvironment {
@@ -42,6 +43,7 @@ fn media_evaluation_environment(document &dom.Document) MediaEvaluationEnvironme
 		reduced_transparency: document.prefers_reduced_transparency()
 		device_pixel_ratio: document.display_device_pixel_ratio()
 		chromium_font_geometry: document.font_rendering_policy() == .chromium
+		scripting_enabled: media_feature_scripting_enabled(document)
 	}
 }
 

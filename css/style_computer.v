@@ -1040,6 +1040,21 @@ fn counter_style_options_equal(left ?CounterStyle, right ?CounterStyle) bool {
 	return left_style.equals(right_style)
 }
 
+fn invalidate_changed_transform_style_grouping(mut invalidation RequiredInvalidationAfterStyleChange,
+	previous_grouping bool, new_style &ComputedProperties) {
+	if new_style.transform_style() != .preserve_3d
+		|| previous_grouping == computed_has_transform_style_grouping_property(new_style) {
+		return
+	}
+	// A grouping-property boundary changes 3D participation and the containing
+	// blocks of backface-hidden descendants. Refresh geometry and retained paint
+	// even when the changed property itself usually only repaints.
+	invalidation.changes_containing_block_establishment = true
+	invalidation.ensure_at_least(.relayout)
+	invalidation.ensure_accumulated_visual_contexts_at_least(.rebuild)
+	invalidation.set_needs_stacking_context_tree_rebuild()
+}
+
 pub fn compute_required_invalidation(old_style &ComputedProperties, new_style &ComputedProperties, font_computer &FontComputer, old_layout_node ?&dom.LayoutNodeWithStyle_, abstract_element dom.AbstractElement) RequiredInvalidationAfterStyleChange {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_invalidation')
 	defer { load_instruction_stage.finish() }
@@ -1068,6 +1083,10 @@ pub fn compute_required_invalidation(old_style &ComputedProperties, new_style &C
 	}
 	invalidation = required_invalidation_after_style_change_or(invalidation,
 		compute_raw_property_invalidation(old_style, new_style))
+	if new_style.transform_style() == .preserve_3d {
+		invalidate_changed_transform_style_grouping(mut invalidation,
+			computed_has_transform_style_grouping_property(old_style), new_style)
+	}
 	if old_style.highlight_colors_authored_ != new_style.highlight_colors_authored_
 		|| old_style.highlight_color_is_current_color_ != new_style.highlight_color_is_current_color_ {
 		invalidation.ensure_at_least(.repaint)
@@ -1275,6 +1294,8 @@ fn (s &StyleComputer) recompute_inherited_style_with_invalidation(mut abstract_e
 	inheritance_parent := if retain_repeated_inherited_parent { ?&ComputedProperties(none) }
 		else { parent_computed_properties(*abstract_element) }
 
+	previous_grouping := computed.transform_style() == .preserve_3d
+		&& computed_has_transform_style_grouping_property(computed)
 	mut invalidation := RequiredInvalidationAfterStyleChange{}
 	mut only_color_changes := true
 	// This runs for every descendant of an animated element on every sample, so
@@ -1340,6 +1361,7 @@ fn (s &StyleComputer) recompute_inherited_style_with_invalidation(mut abstract_e
 		only_color_changes = only_color_changes && (affected.property_id == .color || property_invalidation.is_none())
 		invalidation = required_invalidation_after_style_change_or(invalidation, property_invalidation)
 	}
+	invalidate_changed_transform_style_grouping(mut invalidation, previous_grouping, computed)
 	if !invalidation.is_none() {
 		mut element := unsafe { &dom.Element(abstract_element.element()) }
 		element.invalidate_descendant_styles_depending_on_style_container_query()
@@ -1776,6 +1798,8 @@ fn style_computer_update_animated_style_callback(target voidptr) {
 		samples.enter()
 		old_animated_values := computed.animated_property_values()
 		old_animated_custom_values := computed.animated_custom_property_values()
+		previous_grouping := computed.transform_style() == .preserve_3d
+			&& computed_has_transform_style_grouping_property(computed)
 		computed.reset_non_inherited_animated_properties()
 		computed.reset_animated_custom_properties()
 		samples.leave()
@@ -1819,6 +1843,7 @@ fn style_computer_update_animated_style_callback(target voidptr) {
 		samples.enter()
 		property_changes := sampled_animation_property_changes(old_animated_values, computed)
 		mut invalidation := property_changes.invalidation
+		invalidate_changed_transform_style_grouping(mut invalidation, previous_grouping, computed)
 		custom_properties_changed := animated_custom_property_maps_differ(old_animated_custom_values,
 			computed.animated_custom_property_values())
 		compositor_only_changes := property_changes.compositor_only

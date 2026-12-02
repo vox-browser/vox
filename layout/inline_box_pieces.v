@@ -94,11 +94,15 @@ fn is_fragmented_inline(node &Node) bool {
 	return node.is_fragmented_inline()
 }
 
-// Node::nearest_fragmented_inline_ancestor().
-fn nearest_fragmented_inline_ancestor(node &Node) ?&Node {
+// Inline ancestors belong to this formatting context, even when its containing
+// block is itself inline-outside with flow inside (an inline list item).
+fn nearest_fragmented_inline_ancestor(node &Node, containing_block &Node) ?&Node {
 	mut ancestor := node.parent()
 	for ancestor != none {
 		current := ancestor or { break }
+		if layout_nodes_same(current, containing_block) {
+			break
+		}
 		if !current.display().is_inline_outside() || !current.display().is_flow_inside() {
 			break
 		}
@@ -110,13 +114,13 @@ fn nearest_fragmented_inline_ancestor(node &Node) ?&Node {
 	return none
 }
 
-fn fragmented_inline_nesting_depth(node &Node) int {
+fn fragmented_inline_nesting_depth(node &Node, containing_block &Node) int {
 	mut depth := 1
-	mut ancestor := nearest_fragmented_inline_ancestor(node)
+	mut ancestor := nearest_fragmented_inline_ancestor(node, containing_block)
 	for ancestor != none {
 		current := ancestor or { break }
 		depth++
-		ancestor = nearest_fragmented_inline_ancestor(current)
+		ancestor = nearest_fragmented_inline_ancestor(current, containing_block)
 	}
 	return depth
 }
@@ -147,14 +151,14 @@ fn (mut line InlineBoxPieceLine) note_contribution(inline_start CSSPixels, inlin
 	line.contributions_inline_end = css_pixels_max(line.contributions_inline_end, inline_end)
 }
 
-fn inline_box_piece_node_index(mut per_nodes []InlineBoxPieceNode, mut node_to_index map[u64]int, node &Node) int {
+fn inline_box_piece_node_index(mut per_nodes []InlineBoxPieceNode, mut node_to_index map[u64]int, node &Node, containing_block &Node) int {
 	key := u64(voidptr(node))
 	if index := node_to_index[key] {
 		return index
 	}
 	per_nodes << InlineBoxPieceNode{
 		node: unsafe { node }
-		depth: fragmented_inline_nesting_depth(node)
+		depth: fragmented_inline_nesting_depth(node, containing_block)
 	}
 	node_to_index[key] = per_nodes.len - 1
 	return per_nodes.len - 1
@@ -273,10 +277,10 @@ fn compute_inline_box_pieces_in_workspace(container &Node, used &UsedValues, sta
 			}
 			mut direct := true
 			mut previous := -1
-			mut ancestor := nearest_fragmented_inline_ancestor(fragment_node)
+			mut ancestor := nearest_fragmented_inline_ancestor(fragment_node, container)
 			for ancestor != none {
 				current := ancestor or { break }
-				node_index := inline_box_piece_node_index(mut per_nodes, mut node_to_index, current)
+				node_index := inline_box_piece_node_index(mut per_nodes, mut node_to_index, current, container)
 				if previous >= 0 {
 					per_nodes[previous].parent_index = node_index
 				}
@@ -289,7 +293,7 @@ fn compute_inline_box_pieces_in_workspace(container &Node, used &UsedValues, sta
 						line.interrupting_block_position = position
 						line.interrupting_block_corners = interrupting_corners
 					}
-					ancestor = nearest_fragmented_inline_ancestor(current)
+					ancestor = nearest_fragmented_inline_ancestor(current, container)
 					continue
 				}
 				if direct {
@@ -307,7 +311,7 @@ fn compute_inline_box_pieces_in_workspace(container &Node, used &UsedValues, sta
 				}
 				per_node.last_line_with_content = line_index
 				direct = false
-				ancestor = nearest_fragmented_inline_ancestor(current)
+				ancestor = nearest_fragmented_inline_ancestor(current, container)
 			}
 		}
 	}

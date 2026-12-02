@@ -528,6 +528,19 @@ fn (mut scope StyleScope) adopt_style_cache(cache &StyleCache) {
 	scope.has_size_container_queries = cache.has_size_container_queries
 }
 
+// Shared user-agent sheets and unowned user sheets must answer media queries
+// for the document whose selector cache consumes them. Run this before both
+// fresh cache construction and the template/shadow-cache adoption paths.
+fn (scope &StyleScope) evaluate_unowned_sheet_media_queries() {
+	document := scope.document() or { return }
+	for origin in [CascadeOrigin.user_agent, .user] {
+		for sheet in scope.stylesheets_for_cascade_origin(origin) {
+			mut mutable_sheet := unsafe { &CSSStyleSheet(sheet) }
+			mutable_sheet.evaluate_media_queries(document)
+		}
+	}
+}
+
 pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 	if style_sheet_change_diagnostics {
 		eprintln('VOX_STYLE_SHEET_CHANGE action=rule-cache-rebuild author_sheets=${scope.stylesheets_for_cascade_origin(.author).len} shadow=${if node := scope.node { node.is_shadow_root() } else { false }}')
@@ -542,6 +555,7 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 	scope.style_invalidation_data = StyleInvalidationData.new()
 
 	scope.build_user_style_sheet_if_needed()
+	scope.evaluate_unowned_sheet_media_queries()
 
 	scope.build_qualified_layer_names_cache()
 
@@ -580,6 +594,7 @@ pub fn (mut scope StyleScope) populate_new_rule_cache() &StyleCache {
 pub fn (mut scope StyleScope) build_rule_cache() {
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_rule_cache')
 	defer { load_instruction_stage.finish() }
+	scope.evaluate_unowned_sheet_media_queries()
 	if scope.extend_rule_cache() { return }
 	if cache := scope.shared_user_agent_only_shadow_style_cache() {
 		scope.adopt_style_cache(cache)

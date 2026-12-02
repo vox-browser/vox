@@ -766,7 +766,7 @@ mut:
 	target                 &SessionHistoryEntry = unsafe { nil }
 	source_snapshot_params ?&SourceSnapshotParams
 	user_involvement       UserNavigationInvolvement
-	navigation_type        dom.NavigationType
+	navigation_type        ?dom.NavigationType
 	on_complete            ?TraversableHistoryStepCompletion
 }
 
@@ -808,7 +808,7 @@ mut:
 	target                 &SessionHistoryEntry = unsafe { nil }
 	source_snapshot_params ?&SourceSnapshotParams
 	user_involvement       UserNavigationInvolvement
-	navigation_type        dom.NavigationType
+	navigation_type        ?dom.NavigationType
 	synchronous_navigation SynchronousNavigation
 	on_complete            ?TraversableHistoryStepCompletion
 	continuation_ready     bool
@@ -823,6 +823,20 @@ fn (mut state ApplyHistoryStepState) start() {
 	state.phase = .waiting_for_document_population
 	state.changing = state.traversable.get_all_navigables_whose_current_session_history_entry_will_change_or_reload(state.used_step).len > 0
 	state.non_changing = state.traversable.get_all_navigables_that_only_need_history_object_length_index_update(state.used_step).len > 0
+	if state.changing && state.navigation_type == none {
+		// Creation/removal only updates history bookkeeping. Leave a pending
+		// reload or cross-document change to the operation that owns it. The
+		// initial about:blank document is the exception: this update activates
+		// its already populated replacement.
+		would_cross_documents := state.traversable.get_all_navigables_that_might_experience_a_cross_document_traversal(state.used_step).len > 0
+		active_document := state.traversable.active_document()
+		is_initial_about_blank := if document := active_document {
+			document.get_is_initial_about_blank()
+		} else { false }
+		if would_cross_documents && !is_initial_about_blank {
+			state.changing = false
+		}
+	}
 	if state.changing && state.synchronous_navigation == .yes {
 		if host := state.traversable.host_navigable_ {
 			if model := navigable_model_for_host(host) {
@@ -1006,7 +1020,7 @@ fn (mut state ApplyHistoryStepState) commit_change_job_after_potential_unloads()
 		}
 		mut mutable_document := unsafe { &dom.Document(document) }
 		mutable_document.update_for_history_step_application(dom_entry, state.synchronous_navigation == .yes,
-			int(position.script_history_length), int(position.script_history_index), state.navigation_type)
+			int(position.script_history_length), int(position.script_history_index), state.navigation_type or { dom.NavigationType.traverse })
 	}
 	state.phase = .waiting_for_non_changing_jobs
 	state.enter_waiting_for_non_changing_jobs()
@@ -1040,12 +1054,14 @@ fn (mut state ApplyHistoryStepState) complete() {
 	state.traversable.current_session_history_step_ = state.used_step
 	state.traversable.apply_history_step_state_ = none
 	if hook := state.traversable.applied_hook_ {
-		hook(state.used_step, state.navigation_type)
+		// Keep the existing observer API's concrete navigation type. A null
+		// type only controls whether this run may claim a document change.
+		hook(state.used_step, state.navigation_type or { dom.NavigationType.traverse })
 	}
 	complete_history_step(state.on_complete, .applied)
 }
 
-fn (mut traversable TraversableNavigable) apply_the_history_step_after_unload_check(used_step int, target &SessionHistoryEntry, source_snapshot_params ?&SourceSnapshotParams, user_involvement UserNavigationInvolvement, navigation_type dom.NavigationType, synchronous_navigation SynchronousNavigation, on_complete ?TraversableHistoryStepCompletion) {
+fn (mut traversable TraversableNavigable) apply_the_history_step_after_unload_check(used_step int, target &SessionHistoryEntry, source_snapshot_params ?&SourceSnapshotParams, user_involvement UserNavigationInvolvement, navigation_type ?dom.NavigationType, synchronous_navigation SynchronousNavigation, on_complete ?TraversableHistoryStepCompletion) {
 	mut state := &ApplyHistoryStepState{
 		traversable: traversable
 		used_step: used_step
@@ -1060,7 +1076,7 @@ fn (mut traversable TraversableNavigable) apply_the_history_step_after_unload_ch
 	state.start()
 }
 
-fn (mut traversable TraversableNavigable) apply_the_history_step(step int, check_for_cancellation bool, source_snapshot_params ?&SourceSnapshotParams, initiator_to_check ?&dom.Navigable, user_involvement UserNavigationInvolvement, navigation_type dom.NavigationType, synchronous_navigation SynchronousNavigation, on_complete ?TraversableHistoryStepCompletion) {
+fn (mut traversable TraversableNavigable) apply_the_history_step(step int, check_for_cancellation bool, source_snapshot_params ?&SourceSnapshotParams, initiator_to_check ?&dom.Navigable, user_involvement UserNavigationInvolvement, navigation_type ?dom.NavigationType, synchronous_navigation SynchronousNavigation, on_complete ?TraversableHistoryStepCompletion) {
 	if traversable.has_been_destroyed() {
 		complete_history_step(on_complete, .initiator_disallowed)
 		return
@@ -1146,7 +1162,7 @@ pub fn (mut traversable TraversableNavigable) apply_the_push_or_replace_history_
 
 pub fn (mut traversable TraversableNavigable) update_for_navigable_creation_or_destruction(on_complete ?TraversableHistoryStepCompletion) {
 	traversable.apply_the_history_step(traversable.current_session_history_step_, false, none, none,
-		.none_, .traverse, .no, on_complete)
+		.none_, none, .no, on_complete)
 }
 
 fn clear_forward_in_entries(entries []&SessionHistoryEntry, current_step int) []&SessionHistoryEntry {

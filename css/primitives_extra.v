@@ -427,9 +427,8 @@ fn component_values_need_comment_between(first ComponentValue, second ComponentV
 	return false
 }
 
-pub fn serialize_a_series_of_component_values(component_values []ComponentValue) string {
-	// https://drafts.csswg.org/css-syntax/#serialization
-	mut builder := strings.new_builder(component_values.len * 8)
+// https://drafts.csswg.org/css-syntax/#serialization
+fn serialize_a_series_of_component_values_into(mut builder strings.Builder, component_values []ComponentValue) {
 	eof := ComponentValue.from_token(Tokenizer.create_eof_token())
 	for index, current_token in component_values {
 		next_token := if index + 1 < component_values.len {
@@ -442,6 +441,11 @@ pub fn serialize_a_series_of_component_values(component_values []ComponentValue)
 			builder.write_string('/**/')
 		}
 	}
+}
+
+pub fn serialize_a_series_of_component_values(component_values []ComponentValue) string {
+	mut builder := strings.new_builder(component_values.len * 8)
+	serialize_a_series_of_component_values_into(mut builder, component_values)
 	return builder.str()
 }
 
