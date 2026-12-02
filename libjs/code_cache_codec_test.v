@@ -89,6 +89,8 @@ fn test_code_cache_scalar_reads_check_unaligned_and_truncated_fields() {
 	writer.u8(7)
 	writer.u32(0xfedcba98)
 	writer.u64(0xe1d2c3b4a5968778)
+	assert writer.bytes == [u8(0x07), 0x98, 0xba, 0xdc, 0xfe, 0x78, 0x87,
+		0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1]
 	mut reader := CodeReader{bytes: writer.bytes}
 	assert reader.u8()! == 7
 	assert reader.u32()! == 0xfedcba98
@@ -111,4 +113,18 @@ fn test_code_cache_scalar_reads_check_unaligned_and_truncated_fields() {
 	if _ := misplaced.u8() {
 		assert false, 'negative offset decoded'
 	}
+}
+
+fn test_code_cache_utf16_writes_keep_the_little_endian_layout() {
+	mut writer := CodeWriter{}
+	writer.u8(7)
+	writer.units(Utf16String{})
+	writer.units(Utf16String.from_units([u16(0x0041), 0x0000, 0xd800, 0x0142]))
+	assert writer.bytes == [u8(0x07), 0, 0, 0, 0, 4, 0, 0, 0, 0,
+		0x41, 0, 0, 0, 0, 0xd8, 0x42, 0x01]
+	mut reader := CodeReader{bytes: writer.bytes}
+	assert reader.u8()! == 7
+	assert reader.units()!.is_empty()
+	assert reader.units()!.code_units() == [u16(0x0041), 0x0000, 0xd800, 0x0142]
+	assert reader.offset == writer.bytes.len
 }

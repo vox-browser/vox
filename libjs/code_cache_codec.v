@@ -25,15 +25,23 @@ fn (mut w CodeWriter) bool(value bool) {
 }
 
 fn (mut w CodeWriter) u32(value u32) {
-	w.bytes << u8(value)
-	w.bytes << u8(value >> 8)
-	w.bytes << u8(value >> 16)
-	w.bytes << u8(value >> 24)
+	$if little_endian {
+		unsafe { w.bytes.push_many(&u8(voidptr(&value)), int(sizeof(value))) }
+	} $else {
+		w.bytes << u8(value)
+		w.bytes << u8(value >> 8)
+		w.bytes << u8(value >> 16)
+		w.bytes << u8(value >> 24)
+	}
 }
 
 fn (mut w CodeWriter) u64(value u64) {
-	w.u32(u32(value))
-	w.u32(u32(value >> 32))
+	$if little_endian {
+		unsafe { w.bytes.push_many(&u8(voidptr(&value)), int(sizeof(value))) }
+	} $else {
+		w.u32(u32(value))
+		w.u32(u32(value >> 32))
+	}
 }
 
 fn (mut w CodeWriter) i64(value i64) {
@@ -43,11 +51,16 @@ fn (mut w CodeWriter) i64(value i64) {
 fn (mut w CodeWriter) units(text Utf16String) {
 	units := text.as_slice()
 	w.u32(u32(units.len))
+	if units.len == 0 { return }
 	// Aligned, so that a reader can view the units in a mapped file.
-	if units.len > 0 { w.align() }
-	for unit in units {
-		w.bytes << u8(unit)
-		w.bytes << u8(unit >> 8)
+	w.align()
+	$if little_endian {
+		unsafe { w.bytes.push_many(&u8(units.data), units.len * int(sizeof(u16))) }
+	} $else {
+		for unit in units {
+			w.bytes << u8(unit)
+			w.bytes << u8(unit >> 8)
+		}
 	}
 }
 
