@@ -51,9 +51,10 @@ fn binding_lookup_limit() int {
 	return binding_lookup_hint_limit
 }
 
-@[inline]
 fn binding_lookup_hash(name Utf16String) u64 {
-	return utf16_lookup_hash(name)
+	mut hash := u64(14695981039346656037)
+	for unit in name.as_slice() { hash = (hash ^ u64(unit)) * 1099511628211 }
+	return hash
 }
 
 fn (environment &DeclarativeEnvironment) find_binding_index_with_hints(name Utf16String) int {

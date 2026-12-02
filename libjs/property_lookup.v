@@ -80,26 +80,16 @@ fn property_lookup_minimum() int {
 	return property_lookup_hint_minimum
 }
 
-const lookup_hash_seed = u64(14695981039346656037)
-const lookup_hash_prime = u64(1099511628211)
-
-@[inline]
-fn utf16_lookup_hash(name Utf16String) u64 {
-	mut hash := lookup_hash_seed
-	units := name.units
-	for index in 0 .. name.count {
-		hash = (hash ^ u64(unsafe { units[index] })) * lookup_hash_prime
-	}
-	return hash
-}
-
 fn property_lookup_hash(key PropertyName) u64 {
 	match key.kind {
-		.number_key { return u64(key.number) * lookup_hash_prime + 1 }
-		.symbol_key { return u64(uint(key.as_symbol())) * lookup_hash_prime + 2 }
+		.number_key { return u64(key.number) * 1099511628211 + 1 }
+		.symbol_key { return u64(uint(key.as_symbol())) * 1099511628211 + 2 }
 		.string_key {
-			if key.string_value == unsafe { nil } { return lookup_hash_seed }
-			return utf16_lookup_hash(*key.string_value)
+			mut hash := u64(14695981039346656037)
+			for unit in if key.string_value == unsafe { nil } { []u16{} } else { key.string_value.as_slice() } {
+				hash = (hash ^ u64(unit)) * 1099511628211
+			}
+			return hash
 		}
 	}
 }
