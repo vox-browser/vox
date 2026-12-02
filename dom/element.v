@@ -6206,8 +6206,59 @@ pub fn (e &Element) is_connected() bool {
 
 // --- attribute_changed ---
 
+// HTML image models live across the dom -> html import cycle. Install the
+// image update step once so generic DOM source mutations reach those models.
+pub type PictureSourceImageUpdateSteps = fn (image &Element)
+
+__global dom_picture_source_image_update_steps PictureSourceImageUpdateSteps
+
+pub fn install_picture_source_image_update_steps(steps PictureSourceImageUpdateSteps) {
+	dom_picture_source_image_update_steps = steps
+}
+
+fn update_image_children_of_picture(picture_node ?&Node) {
+	if dom_picture_source_image_update_steps == unsafe { nil } {
+		return
+	}
+	node := picture_node or { return }
+	picture := node.as_element() or { return }
+	if !picture.is_html_element() || picture.local_name() != 'picture' {
+		return
+	}
+	for child in node.children_as_vector() {
+		image := child.as_element() or { continue }
+		if image.is_html_element() && image.local_name() == 'img' {
+			dom_picture_source_image_update_steps(image)
+		}
+	}
+}
+
+fn (e &Element) update_picture_images_after_source_attribute_change(name string) {
+	if !e.is_html_element() || e.local_name() != 'source'
+		|| name !in ['srcset', 'sizes', 'media', 'type', 'width', 'height']
+		|| dom_picture_source_image_update_steps == unsafe { nil } {
+		return
+	}
+	parent := e.as_node().parent_element() or { return }
+	if !parent.is_html_element() || parent.local_name() != 'picture' {
+		return
+	}
+	// Only following images use this source as a previous sibling.
+	mut sibling := e.as_node().next_sibling()
+	for sibling != none {
+		current := sibling or { break }
+		if image := current.as_element() {
+			if image.is_html_element() && image.local_name() == 'img' {
+				dom_picture_source_image_update_steps(image)
+			}
+		}
+		sibling = current.next_sibling()
+	}
+}
+
 // https://dom.spec.whatwg.org/#concept-element-attributes-change-ext
 pub fn (mut e Element) attribute_changed(local_name string, old_value ?string, value ?string, namespace_ ?string) {
+	defer { e.update_picture_images_after_source_attribute_change(local_name) }
 	// HTMLMediaElement runs its src/controls hooks after the base attribute steps.
 	// The pinned Source hook checks local name even for a foreign namespace.
 	defer {
@@ -6992,6 +7043,9 @@ pub fn (mut e Element) inserted() {
 			hook(e)
 		}
 	}
+	if e.is_html_element() && e.local_name() == 'source' {
+		update_image_children_of_picture(e.as_node().parent())
+	}
 }
 
 pub fn (mut e Element) removed_from(old_parent ?&Node, old_root &Node) {
@@ -7081,6 +7135,9 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 		style_element_base.update_a_style_block_for_dynamic_change()
 	}
 	node.run_removed_from_lifecycle_hook(is_subtree_root, old_ancestor, old_root)
+	if e.is_html_element() && e.local_name() == 'source' && is_subtree_root == .yes {
+		update_image_children_of_picture(old_ancestor)
+	}
 }
 
 pub fn (mut e Element) moved_from(old_parent ?&Node) {
@@ -7136,6 +7193,12 @@ pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot
 		style_element_base.style_element_moved()
 	}
 	node.run_moved_from_lifecycle_hook(is_subtree_root, old_ancestor)
+	if e.is_html_element() && e.local_name() == 'source' {
+		if is_subtree_root == .yes {
+			update_image_children_of_picture(old_ancestor)
+		}
+		update_image_children_of_picture(e.as_node().parent())
+	}
 }
 
 // SVGUseElement::adopted_from(). Drop the old document's clone during adoption;

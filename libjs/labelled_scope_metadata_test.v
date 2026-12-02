@@ -14,7 +14,7 @@ fn test_labelled_function_initialization_keeps_source_order_and_last_duplicate()
 	metadata := scope.function_scope_data or { panic('missing metadata') }
 	assert metadata.functions_to_initialize.map(it.child_index) == [1, 2]
 	assert metadata.vars_to_initialize.filter(it.is_function_name).len == 2
-	assert metadata.vars_to_initialize.map(it.name.str()) == ['alpha', 'zebra']
+	assert metadata.vars_to_initialize.map(it.name.str()) == ['zebra', 'alpha']
 }
 
 fn test_labelled_block_functions_receive_annex_b_hoisting_metadata() {

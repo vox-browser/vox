@@ -325,4 +325,5 @@ fn (data &JsFunctionData) syntax_needs_arguments_binding() bool {
 	return data.parsing_insights.might_need_arguments_object
 		|| data.parsing_insights.contains_direct_call_to_eval
 		|| scope.contains_direct_call_to_eval || scope.contains_access_to_arguments_object
+		|| scope.references_implicit_arguments
 }

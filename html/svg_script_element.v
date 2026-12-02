@@ -179,14 +179,14 @@ pub fn (mut script SVGScriptElementModel) finish_external_script_fetch(_ dom.URL
 		return
 	}
 
-	script.stop_delaying_document_load_event()
+	defer { script.stop_delaying_document_load_event() }
 	script.execute_script()
 }
 
 pub fn (mut script SVGScriptElementModel) execute_pending_parser_blocking_script() {
 	assert script.ready_to_be_parser_executed_
 	script.ready_to_be_parser_executed_ = false
-	script.stop_delaying_document_load_event()
+	defer { script.stop_delaying_document_load_event() }
 	script.execute_script()
 }
 

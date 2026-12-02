@@ -122,3 +122,30 @@ fn test_argument_elision_preserves_exact_budget_boundaries_and_frame_cleanup() {
 		assert completed[0] == completed[1], 'Budget ${budget}'
 	}
 }
+
+fn test_arguments_allocation_keeps_shorthand_references_observable() {
+	for source in [
+		'function f(value){let record={arguments}; value=42; return record.arguments[0]}f(1)',
+		'function f(value){"use strict"; let record={arguments}; value=1; return record.arguments[0]}f(42)',
+	] {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		assert elision_eval(mut vm, source)!.as_double() == 42, source
+	}
+}
+
+fn test_shorthand_arguments_remain_available_after_syntax_release() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function readShorthand(value) { "use strict"; value = 1; return {arguments}.arguments[0]; }
+readShorthand(42);' + '/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	parsed := parse_source_releasable(source, .script, ParseOptions{})
+	assert !parsed.has_errors()
+	mut script := &Script{realm: vm.realm(), filename: 'shorthand-release.js', parsed: parsed}
+	assert vm.run(mut script)!.as_double() == 42
+
+	parsed.release_syntax()
+	assert parsed.syntax_is_released() || keep_parse_syntax
+	assert elision_eval(mut vm, 'readShorthand(43)')!.as_double() == 43
+	assert parsed.syntax_is_released() || keep_parse_syntax
+}

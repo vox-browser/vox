@@ -28,7 +28,7 @@ fn test_formal_parameter_metadata_preserves_indices_and_escaped_name_identity() 
 	}
 }
 
-fn test_variable_metadata_keeps_escaped_names_and_utf16_sort_order() {
+fn test_variable_metadata_keeps_escaped_names_and_declaration_order() {
 	parsed := parse_source(r'function outer() {
 		var 𐐀 = 1;
 		{ var \u{10400}; var α = 2; }
@@ -40,8 +40,8 @@ fn test_variable_metadata_keeps_escaped_names_and_utf16_sort_order() {
 	outer := parsed.function_table.get(program.scope.children[0].kind.function_id)
 	scope := outer.body.kind.scope() or { panic('missing scope') }
 	metadata := scope.function_scope_data or { panic('missing metadata') }
-	assert metadata.vars_to_initialize.map(it.name.str()) == ['z', 'α', '𐐀']
-	assert metadata.vars_to_initialize[0].is_function_name
+	assert metadata.vars_to_initialize.map(it.name.str()) == ['𐐀', 'α', 'z']
+	assert metadata.vars_to_initialize[2].is_function_name
 
 	conflict := parse_source(r'function outer() { let 𐐀 = 1; { var \u{10400}; } }', .script)
 	assert conflict.diagnostics.any(it.message.contains("Identifier '𐐀' already declared"))

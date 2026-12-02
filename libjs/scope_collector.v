@@ -1163,6 +1163,9 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 									name: local_name
 									kind: kind
 								}
+								if kind == .arguments_object {
+									sd.references_implicit_arguments = true
+								}
 								for id in group.identifiers {
 									id.local_index = lvi
 									id.local_type = 2 // variable
@@ -1294,16 +1297,8 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		}
 	}
 
-	// Sort by name for deterministic output.
-	vars_to_initialize.sort_with_compare(fn (a &VarToInit, b &VarToInit) int {
-		if a.name < b.name {
-			return -1
-		}
-		if b.name < a.name {
-			return 1
-		}
-		return 0
-	})
+	// Preserve declaration insertion order, matching the upstream scope metadata.
+
 	arguments_key := 'arguments'
 	if v := sc.records[index].variables[arguments_key] {
 		if v.flags & var_flag_lexical != 0 {
@@ -1323,6 +1318,9 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 
 	unsafe {
 		scope_data.function_scope_data = fsd
+		// A function declaration named arguments supplies its own binding.
+		scope_data.references_implicit_arguments = scope_data.references_implicit_arguments
+			&& !fsd.has_function_named_arguments
 		scope_data.uses_this = sc.records[index].uses_this
 		scope_data.uses_this_from_environment = sc.records[index].uses_this_from_environment
 		scope_data.contains_direct_call_to_eval = sc.records[index].contains_direct_call_to_eval

@@ -1,5 +1,22 @@
 # LibJS V translation status
 
+## Ladybird April 24–May 3, 2026: arguments, array search and declaration ordering (2026-12-01)
+
+Four focused native LibJS commits translate three sources and the bytecode-emission subset of a fourth:
+
+| Native change | Ladybird source | Vox commit |
+| --- | --- | --- |
+| Preserve arguments objects referenced by shorthand properties | [e65e85cb8ca1](https://github.com/LadybirdBrowser/ladybird/commit/e65e85cb8ca171d071d99cd055bc5f03166626d9) | [736d30aba01a](https://github.com/vox-browser/vox/commit/736d30aba01a2dd60356ec4fa737785fb9aa4be8) |
+| Scan dense array storage directly in indexOf | [73812e12d2f3](https://github.com/LadybirdBrowser/ladybird/commit/73812e12d2f3f1b4ccc2187ec9f81d0c7b47cd01) | [b3d277a6bd8d](https://github.com/vox-browser/vox/commit/b3d277a6bd8d77f7950f7cd31eb95c1a2c004642) |
+| Keep variable initialization metadata in source order | [c1bc0cdfa939](https://github.com/LadybirdBrowser/ladybird/commit/c1bc0cdfa93901b9114ae6a13612162f4fb869fc) | [dd186d8f7b0d](https://github.com/vox-browser/vox/commit/dd186d8f7b0dcfda75a36ee27aebec6bfa519436) |
+| Emit surviving hoisted functions in source order | [010deec5784c](https://github.com/LadybirdBrowser/ladybird/commit/010deec5784cb1dc16bb98b52e244bb1d1d906df) | [dcc1b098680e](https://github.com/vox-browser/vox/commit/dcc1b098680ec4f79f7c25577e30c4aa5f0ef92b) |
+
+The arguments elision predicate now retains the implicit arguments object when shorthand references are visible in scope metadata but absent from parser consumption flags, preserving mapped parameter bindings. The indexOf path conservatively scans native dense property vectors after fromIndex coercion, rejects exotic providers, and resumes generic lookup at the first invalid dense slot; execution budgets and diagnostics remain intact.
+
+Variable initialization metadata retains source order instead of alphabetical sorting. Hoisted function emission uses two forward passes to emit only the final declaration per name in source order while marking every declaration initialized. **The hoisted-function source is partially translated**: global declaration instantiation still uses the existing global_bindings property-creation order, and the broader global-property/eval-owner migration remains deferred. Metadata ordering and fewer emitted superseded functions are source-level changes; no runtime ordering or performance measurement is claimed.
+
+Independent review covered scope analysis, arguments/register ownership, array property and fallback behavior, and declaration emission/body handling. The combined pinned V C-backend semantic check passed with zero errors; exact blob replay/refetch, native staged-file artifact and whitespace checks passed. **No tests or fixtures were added, modified or run. No full application build/link, browser smoke, formatter or benchmark ran.** This adds no native-backend runtime/conformance claim and does not change the browser's JavaScript backend selection. See the [batch audit](../docs/LADYBIRD_2026-04-24_2026-05-03.md) and [349-source inventory](../docs/LADYBIRD_2026-04-24_2026-05-03_INVENTORY.md).
+
 ## Ladybird May 14–23, 2026: retained assignment references (2026-12-01)
 
 Two focused native LibJS commits port [dynamic binding retention](https://github.com/LadybirdBrowser/ladybird/commit/a9e54bd7457f44d91ecc5b6468ff643fd743ce0c) and [strict unresolvable-reference retention](https://github.com/LadybirdBrowser/ladybird/commit/19c1cae030c5593765103106cc96ac2092cad188). Dynamic identifier assignments and var initializers resolve their Reference before RHS evaluation; strict global-looking names retain the original unresolvable state if the RHS creates a global.

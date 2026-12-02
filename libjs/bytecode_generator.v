@@ -864,12 +864,25 @@ fn (mut generator BytecodeGenerator) clear_completion() {
 }
 
 fn (mut generator BytecodeGenerator) initialize_functions(children []Statement) {
+	// Hoisting keeps the last declaration of each name. Record every function
+	// as initialized so skipped declarations remain no-ops in the body.
+	mut last_declaration := map[string]int{}
 	child_items := children
 	for child_index in 0 .. child_items.len {
 		child := unsafe { &child_items[child_index] }
 		declaration := child.function_declaration_for_labelled_item() or { continue }
 		generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
 		name := declaration.kind.func_name() or { continue }
+		last_declaration[name.name.str()] = child_index
+	}
+	if last_declaration.len == 0 { return }
+
+	// Emit the surviving declarations in source order, matching scope metadata.
+	for child_index in 0 .. child_items.len {
+		child := unsafe { &child_items[child_index] }
+		declaration := child.function_declaration_for_labelled_item() or { continue }
+		name := declaration.kind.func_name() or { continue }
+		if last_declaration[name.name.str()] != child_index { continue }
 		dst := generator.temporary()
 		generator.emit(Instruction{op: .new_function, dst: dst, identifier: declaration.kind.function_id.id})
 		generator.emit(Instruction{op: .set_variable, lhs: dst, identifier: generator.identifier(name.name), strict: generator.strict})

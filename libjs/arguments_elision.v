@@ -36,7 +36,8 @@ fn (function &ECMAScriptFunction) arguments_are_unobservable(scope &ScopeData) b
 	if function.source.parsed_source == unsafe { nil }
 		|| function.data.parsing_insights.might_need_arguments_object
 		|| function.data.parsing_insights.contains_direct_call_to_eval
-		|| scope.contains_direct_call_to_eval || scope.contains_access_to_arguments_object {
+		|| scope.contains_direct_call_to_eval || scope.contains_access_to_arguments_object
+		|| scope.references_implicit_arguments {
 		return false
 	}
 	return true

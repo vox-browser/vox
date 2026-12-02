@@ -108,6 +108,14 @@ Implemented **10 focused production commits across 11 V files from 10 upstream s
 
 The pinned V C-backend semantic check passed for the combined animations/HTML/IndexedDB/layout import graph. Exact replay of all **14 intermediate production blobs**, the native staged-file artifact gate, whitespace checks and refetch of all **11 final production files** passed. GitHub confirms the production changes are **10 commits ahead, zero behind**, with the pinned base as merge base. **No tests or fixtures were added, modified or run; no full application build, link, browser smoke or performance check ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-05-04_2026-05-13.md) and [complete source inventory](docs/LADYBIRD_2026-05-04_2026-05-13_INVENTORY.md). Next older window: **April 24–May 3, 2026**.
 
+## Ladybird April 24–May 3, 2026 backward-port batch (2026-12-01)
+
+Screened all **349 Ladybird messages and complete changed-file inventories** for April 24–May 3, 2026 UTC, totaling **2,139 changed-file entries**. The inventory records **104 detailed reviews** (93 full production diffs, five selected patches and six message/native-owner reviews) and **245 message/files-only records**. This batch is stacked on [PR #86](https://github.com/vox-browser/vox/pull/86) at `403ea4138feddf1cd8e315fc258c4e2add218679`.
+
+Implemented **eight focused production commits across 12 V files from eight upstream sources**: shorthand arguments-object retention, dense array indexOf scanning, source-order variable metadata, surviving hoisted-function emission, absent-pseudo custom-property cleanup, SVG script load-delay lifetime, picture source mutation dispatch and split legacy multibyte decoder buffering. **Five sources are translated and three are explicitly partial**: broader global-property/eval ordering, callback-driven SVG fetch transport and the general streaming-decoder/ISO-2022-JP migration remain deferred.
+
+The pinned V C-backend semantic check passed for the combined encoding/HTML/layout/LibJS import graph with zero errors. Independent source/caller review, exact replay and refetch of all **12 production blobs**, the native staged-file artifact gate and whitespace checks passed. GitHub confirms the production changes are **eight commits ahead, zero behind**, with the pinned base as merge base. **No tests or fixtures were added, modified or run; no formatter, full application build/link, browser smoke or performance check ran.** The managed rebuild was not requested because it requires `master` and unconditionally runs a smoke test. See the [batch audit](docs/LADYBIRD_2026-04-24_2026-05-03.md) and [complete source inventory](docs/LADYBIRD_2026-04-24_2026-05-03_INVENTORY.md). Next older window: **April 14–23, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

@@ -1215,6 +1215,7 @@ mut:
 	uses_this_from_environment          bool
 	contains_direct_call_to_eval        bool
 	contains_access_to_arguments_object bool
+	references_implicit_arguments       bool
 }
 
 fn ScopeData.new_shared() &ScopeData {

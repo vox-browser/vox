@@ -137,3 +137,17 @@ fn test_text_decoder_decode_reuses_streaming_state_and_resets_after_flush() {
 	// than the replacement character itself.
 	assert fatal.decode([u8(0xef), 0xbf, 0xbd], TextDecodeOptions{})! == '�'
 }
+
+fn test_text_decoder_retains_split_legacy_multibyte_sequences() {
+	for label, code in {'big5': [u8(0xa4), 0x40], 'euc-jp': [u8(0xa4), 0xa2], 'euc-kr': [u8(0xb0), 0xa1]} {
+		decoder := TextDecoder.construct(label, TextDecoderOptions{fatal: true})!
+		assert decoder.decode([code[0]], TextDecodeOptions{stream: true})! == ''
+		expected := match label {
+			'big5' { '一' }
+			'euc-jp' { 'あ' }
+			else { '가' }
+		}
+		assert decoder.decode([code[1]], TextDecodeOptions{})! == expected
+		assert decoder.decode([u8(`A`)], TextDecodeOptions{})! == 'A'
+	}
+}

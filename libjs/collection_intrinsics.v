@@ -139,6 +139,23 @@ fn array_prototype_index_of(mut vm VM) !Value {
 	if length == 0 { return Value.from_i32(-1) }
 	mut index := relative_array_index(mut vm, vm.argument(1), length)!
 	search := vm.argument(0)
+	// fromIndex coercion may change the receiver, so inspect the live storage
+	// only after it finishes. Fall back at the first non-dense or accessor slot.
+	if object.can_scan_array_search_storage(length) {
+		for index < length {
+			property := object.own_property_at(int(index))
+			if !is_array_index_key(property.key) || u64(property.key.number) != index
+				|| property.value.is_accessor() {
+				break
+			}
+			// Match the generic loop's iteration and HasProperty budget charges.
+			vm.consume_execution_budget()!
+			vm.consume_execution_budget()!
+			if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.direct_array_search_reads++ } }
+			if is_strictly_equal(search, property.value) { return Value.from_f64(f64(index)) }
+			index++
+		}
+	}
 	for index < length {
 		vm.consume_execution_budget()!
 		value, present := object.read_present_array_index(mut vm, array_index_key(index))!
