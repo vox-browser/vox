@@ -39,9 +39,10 @@ fn test_literal_constant_keys_skip_key_conversion() {
 	assert vm.run(mut script)!.as_bool()
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
-		executable := callable.executable or { panic('Missing bytecode') }
+		executable := callable.executable
+		assert executable != unsafe { nil }
 		// Only the computed key is converted before its value is evaluated.
 		assert executable.instructions.filter(it.op == .to_property_key).len == 1
 		assert executable.instructions.filter(it.op == .define_property).len == 4
@@ -73,9 +74,10 @@ fn test_fresh_literal_names_skip_only_provably_new_keys() {
 	vm.run(mut script)!
 	global := script.realm.global_object or { panic('Missing global') }
 	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
-	callable := value.as_object().callable or { panic('Missing function') }
+	callable := value.as_object().callable() or { panic('Missing function') }
 	if callable is ECMAScriptFunction {
-		executable := callable.executable or { panic('Missing bytecode') }
+		executable := callable.executable
+		assert executable != unsafe { nil }
 		flags := executable.instructions.filter(it.op == .define_property).map(it.annex_b)
 		// a, b fresh; the repeated a, the computed key and everything after it are checked.
 		assert flags == [true, true, false, false, false, false], '${flags}'

@@ -4,7 +4,7 @@ import os
 
 const disable_common_subject_selector_buckets = os.getenv('VOX_DISABLE_COMMON_SUBJECT_SELECTOR_BUCKETS') != ''
 
-fn subject_bucket_name(simple SimpleSelector) ?SimplifiedSelectorForBucketing {
+fn subject_bucket_name(simple &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	return match simple.type_ {
 		.class, .id {
 			SimplifiedSelectorForBucketing{ type_: simple.type_, name: simple.name().name }
@@ -18,7 +18,7 @@ fn subject_bucket_name(simple SimpleSelector) ?SimplifiedSelectorForBucketing {
 
 // Also a required attribute name, for the :is()/:where() subject buckets.
 // Disjunctive subject masks keep only class, id and tag names.
-fn common_subject_bucket_name(simple SimpleSelector) ?SimplifiedSelectorForBucketing {
+fn common_subject_bucket_name(simple &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	if name := subject_bucket_name(simple) { return name }
 	return subject_attribute_bucket(simple)
 }
@@ -33,7 +33,7 @@ fn common_is_where_subject_bucket(selectors []Selector) ?SimplifiedSelectorForBu
 	if first.len == 0 { return none }
 	subject := first[first.len - 1]
 	for index := subject.simple_selectors.len - 1; index >= 0; index-- {
-		candidate := common_subject_bucket_name(subject.simple_selectors[index]) or { continue }
+		candidate := common_subject_bucket_name(&subject.simple_selectors[index]) or { continue }
 		mut common := true
 		for alternative in selectors[1..] {
 			compounds := alternative.compound_selectors()
@@ -42,8 +42,9 @@ fn common_is_where_subject_bucket(selectors []Selector) ?SimplifiedSelectorForBu
 				break
 			}
 			mut found := false
-			for simple in compounds[compounds.len - 1].simple_selectors {
-				other := common_subject_bucket_name(simple) or { continue }
+			simples := compounds[compounds.len - 1].simple_selectors
+			for i in 0 .. simples.len {
+				other := common_subject_bucket_name(&simples[i]) or { continue }
 				if other.type_ == candidate.type_ && other.name == candidate.name {
 					found = true
 					break

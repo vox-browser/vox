@@ -2830,21 +2830,22 @@ pub fn (c CalculatedStyleValue) serialize(mode SerializationMode) string {
 }
 
 pub fn (c CalculatedStyleValue) absolutized(computation_context ComputationContext) StyleValue {
-	mut calculation_nodes := c.node.clone()
-	if calculation_nodes.len != 1 {
+	root := if c.node.len == 1 {
+		c.node[0]
+	} else {
 		mut parser := Parser.from_css_text(c.serialization)
 		mut tokens := ComponentValueStream.new(parser.component_values)
-		if parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) {
-			if parsed is CalculatedStyleValue {
-				calculation_nodes = parsed.node.clone()
-			}
+		parsed := parser.parse_calculated_value_with_context(mut tokens, c.calculation_context, true) or {
+			return StyleValue(c)
+		}
+		if parsed is CalculatedStyleValue && parsed.node.len == 1 {
+			parsed.node[0]
+		} else {
+			return StyleValue(c)
 		}
 	}
-	if calculation_nodes.len != 1 {
-		return StyleValue(c)
-	}
 
-	simplified := simplify_calc_with_resolution(calculation_nodes[0], c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
+	simplified := simplify_calc_with_resolution(root, c.calculation_context, CalculationResolutionContext.from_computation_context(computation_context, none))
 
 	// CSS Values 4 combine-mixed: a percentage/dimension sum whose canonical
 	// dimension component is zero computes to the percentage alone.

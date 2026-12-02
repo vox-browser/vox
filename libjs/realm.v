@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import time
 
 // Translated from LibJS/Runtime/Realm.{h,cpp}. The Intrinsics prototype graph
 // and global bindings use the source-defined prototype ancestry.
@@ -15,6 +16,8 @@ pub interface RealmHostDefined {
 // 9.3 Realms, https://tc39.es/ecma262/#realm-record
 @[heap]
 pub struct Realm {
+	empty_property_shape &PropertyShape = unsafe { nil }
+	dense_array_property_shape &PropertyShape = unsafe { nil }
 pub mut:
 	global_object                  ?&Object                 // [[GlobalObject]]
 	global_environment             ?&GlobalEnvironment      // [[GlobalEnv]]
@@ -43,6 +46,8 @@ pub mut:
 	intl_default_locale string = 'en-US'
 	intl_core_data ?&IntlCoreData
 	intl_date_locales map[string]&IntlDateLocaleData
+	intl_date_patterns map[string][]IntlDatePatternToken
+	intl_time_zone_locations map[string]&time.Location
 	json_object                    ?&Object
 	date_prototype                 ?&Object
 	date_constructor               ?&Object
@@ -60,6 +65,8 @@ pub mut:
 	async_iterator_prototype ?&Object
 	array_prototype ?&Object
 	array_prototype_values Value // Intrinsic identity, independent of user mutations.
+	// %Function.prototype%[@@hasInstance], for InstanceofOperator's default handler.
+	function_prototype_has_instance voidptr
 	array_constructor ?&Object
 	template_objects map[string]&TemplateObjectEntry
 	map_prototype ?&Object
@@ -73,6 +80,7 @@ pub mut:
 	weak_ref_constructor ?&Object
 	promise_prototype ?&Object
 	promise_constructor ?&Object
+	promise_capability_executor ?&Object
 	set_prototype ?&Object
 	set_constructor ?&Object
 	set_iterator_prototype ?&Object
@@ -108,7 +116,11 @@ pub mut:
 }
 
 pub fn Realm.create() &Realm {
-	return &Realm{}
+	shape := new_empty_property_shape()
+	return &Realm{
+		empty_property_shape: shape
+		dense_array_property_shape: &PropertyShape{cache: shape.cache, dense_array: true}
+	}
 }
 
 pub fn (realm &Realm) global_object_record() &Object {

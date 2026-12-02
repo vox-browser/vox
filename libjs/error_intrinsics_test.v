@@ -15,7 +15,7 @@ fn test_error_intrinsics_use_native_prototype_and_constructor_chains() {
 		constructor := realm.error_constructors[kind] or { panic('Missing constructor') }
 		prototype := realm.error_prototypes[kind] or { panic('Missing prototype') }
 		assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == kind.name()
-		assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+		assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 		assert prototype.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == kind.name()
 		assert prototype.slots.error_data == none
 		assert voidptr(prototype.internal_get_prototype_of()?) == voidptr(if kind == .error {
@@ -58,7 +58,7 @@ fn test_error_cause_and_message_conversion_follow_specified_order() {
 	create_simple_execution_context(mut vm)
 	assert error_intrinsic_eval(mut vm, 'var order="";var options={};Object.defineProperty(options,"cause",{get:function(){order+="c";return 17}});var e=Error({toString:function(){order+="m";return "message"}},options);var d=Object.getOwnPropertyDescriptor(e,"cause");order+":"+e.message+":"+e.cause+":"+d.enumerable+":"+d.writable+":"+d.configurable')!.as_string().str() == 'mc:message:17:false:true:true'
 	assert error_intrinsic_eval(mut vm, 'var inherited=Object.create({cause:undefined});Object.hasOwn(Error(undefined,inherited),"cause")+":"+Object.hasOwn(Error("x",42),"cause")')!.as_string().str() == 'true:false'
-	assert error_intrinsic_eval(mut vm, 'var touched=0;var opts={};Object.defineProperty(opts,"cause",{get:function(){touched++;return 1}});try{Error({toString:function(){throw 42}},opts)}catch(e){touched+=e};touched')!.number == 42
+	assert error_intrinsic_eval(mut vm, 'var touched=0;var opts={};Object.defineProperty(opts,"cause",{get:function(){touched++;return 1}});try{Error({toString:function(){throw 42}},opts)}catch(e){touched+=e};touched')!.as_double() == 42
 	assert error_intrinsic_eval(mut vm, 'var conversion="";var fake={};Object.defineProperty(fake,"name",{get:function(){conversion+="n";return {toString:function(){conversion+="N";return "E"}}}});Object.defineProperty(fake,"message",{get:function(){conversion+="m";return {toString:function(){conversion+="M";return "x"}}}});Error.prototype.toString.call(fake)+":"+conversion')!.as_string().str() == 'E: x:nNmM'
 }
 
@@ -68,7 +68,7 @@ fn test_error_stack_getter_caches_and_setter_defines_an_own_data_property() {
 	assert error_intrinsic_eval(mut vm, 'var e=new Error("first");var before=e.stack;e.message="changed";(e.stack===before)+":"+(before.indexOf("Error: first\\n")===0)+":"+Object.hasOwn(e,"stack")')!.as_string().str() == 'true:true:false'
 	assert error_intrinsic_eval(mut vm, 'e.stack=42;var d=Object.getOwnPropertyDescriptor(e,"stack");e.stack+":"+d.writable+":"+d.enumerable+":"+d.configurable')!.as_string().str() == '42:true:true:true'
 	assert error_intrinsic_eval(mut vm, 'Object.getOwnPropertyDescriptor(Error.prototype,"stack").get.call({})')!.is_undefined()
-	assert error_intrinsic_eval(mut vm, 'var n=0;try{Object.getOwnPropertyDescriptor(Error.prototype,"stack").set.call({})}catch(e){n++};try{Error.prototype.toString.call(1)}catch(e){n++};n')!.number == 2
+	assert error_intrinsic_eval(mut vm, 'var n=0;try{Object.getOwnPropertyDescriptor(Error.prototype,"stack").set.call({})}catch(e){n++};try{Error.prototype.toString.call(1)}catch(e){n++};n')!.as_double() == 2
 }
 
 fn test_error_construction_honors_new_target_before_message_and_foreign_fallback() {

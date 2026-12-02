@@ -125,7 +125,12 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 				}
 			}
 			raw_child_rect := overflow_box_border_rect(child, state) or { continue }
-			child_rect := overflow_transformed_rect(child, state, raw_child_rect)
+			affine := overflow_rect_transform(child, state)
+			child_rect := if transform := affine {
+				overflow_transformed_rect(raw_child_rect, transform)
+			} else {
+				raw_child_rect
+			}
 			wholly_in_unreachable_horizontal_axis := if overflow_directions.horizontal_axis_is_positive {
 				child_rect.right().raw_value() < padding_box.left().raw_value()
 			} else {
@@ -173,8 +178,10 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			}
 			if child.computed_values().overflow_x() == .visible
 				|| child.computed_values().overflow_y() == .visible {
-				local_child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
-				child_overflow := overflow_transformed_rect(child, state, local_child_overflow)
+				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				if transform := affine {
+					child_overflow = overflow_transformed_rect(child_overflow, transform)
+				}
 				if !overflow_rect_is_empty(child_overflow) {
 					if child.computed_values().overflow_x() == .visible && !wholly_in_unreachable_horizontal_axis {
 						scrollable_overflow_rect = overflow_rect_united_horizontally(scrollable_overflow_rect, child_overflow)
@@ -259,7 +266,7 @@ fn physical_overflow_directions(box &Node) PhysicalOverflowDirections {
 				vertical_is_reverse = !vertical_is_reverse
 			}
 		}
-		if flex_used_wrap(box) == .wrap_reverse {
+		if flex_used_wrap(computed) == .wrap_reverse {
 			if main_is_horizontal {
 				vertical_is_reverse = !vertical_is_reverse
 			} else {
@@ -383,20 +390,23 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 	}
 }
 
-// Project a child's contribution into its parent's scrollable overflow space.
-// Normal-flow alignment bounds are retained separately before transforms.
-fn overflow_transformed_rect(node &Node, state &LayoutState, rect css.CSSPixelRect) css.CSSPixelRect {
+fn overflow_rect_transform(node &Node, state &LayoutState) ?[6]f64 {
 	computed := node.computed_values()
-	if !node.is_transformable() || computed_transform_is_none(computed) {
-		return rect
+	if computed_transform_is_none(computed) || !node.is_transformable() {
+		return none
 	}
-	styled := node.as_node_with_style() or { return rect }
-	used := state.try_get(styled) or { return rect }
+	styled := node.as_node_with_style() or { return none }
+	used := state.try_get(styled) or { return none }
 	position := layout_offset_in_svg_user_space(node, state, used)
 	reference := paintable_box_transform_reference_box(node, computed, used, position, state)
 	matrix := resolved_computed_transform_4x4_matrix(computed, reference.x, reference.y,
 		reference.width, reference.height)
-	affine := css.project_plane_to_affine_transform(matrix) or { return rect }
+	return css.project_plane_to_affine_transform(matrix)
+}
+
+// Project a child's contribution into its parent's scrollable overflow space.
+// Normal-flow alignment bounds are retained separately before transforms.
+fn overflow_transformed_rect(rect css.CSSPixelRect, affine [6]f64) css.CSSPixelRect {
 	mut left := affine[0] * rect.left().to_double() + affine[2] * rect.top().to_double() + affine[4]
 	mut top := affine[1] * rect.left().to_double() + affine[3] * rect.top().to_double() + affine[5]
 	mut right := left

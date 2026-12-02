@@ -55,7 +55,7 @@ fn test_timer_clear_methods_share_ids_cancel_queued_tasks_and_release_roots() {
 		for loop.task_queue().is_empty() && time.sys_mono_now() < deadline { platform.pump_native_events(0.01) }
 		assert !loop.task_queue().is_empty()
 	}
-	mut record := host.timers[i32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('id'))!.number)] or { panic('Missing native timer') }
+	mut record := host.timers[i32(vm.global_object().get(mut vm, libjs.PropertyName.from_str('id'))!.as_double())] or { panic('Missing native timer') }
 	assert record.conversions.len == 1 && record.callback.is_function()
 	timers_eval(mut vm, 'clearTimeout(id)')!
 	assert record.callback.is_undefined() && record.conversions.len == 0
@@ -182,7 +182,7 @@ fn test_cached_native_timer_callbacks_run_without_compiler_and_close_cancels_pen
 		timers_eval(mut vm, 'var calls=0;setTimeout(function(){calls=42},0)')!
 		mut scope := window.window_or_worker_global_scope()
 		scope.run_all_timers()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
@@ -190,7 +190,7 @@ fn test_cached_native_timer_callbacks_run_without_compiler_and_close_cancels_pen
 		timers_eval(mut vm, 'setTimeout(()=>calls++,0,{});setInterval(()=>calls++,1)')!
 		host.close()
 		scope.run_all_timers()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 42
 		assert host.timers.len == 0 && host.retired_timer_closures.len == 0 && scope.active_timer_count() == 0
 	}
 }

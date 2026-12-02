@@ -30,7 +30,7 @@ fn decode_patch_reference_frame(file FileHeader, frame FrameHeader, storage Modu
 			return error('Invalid JPEG XL patch reference geometry')
 		}
 	}
-	mut all := planes[..]
+	mut all := planes[..].clone()
 	all << extra
 	return PatchFrameReference{
 		info:   PatchReferenceInfo{ available: true, saved_before_color_transform: true,

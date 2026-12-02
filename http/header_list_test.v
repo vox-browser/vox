@@ -10,6 +10,13 @@ fn test_contains_and_get_are_case_insensitive() {
 	assert list.get('missing') == none
 }
 
+fn test_header_comparison_folds_only_ascii_letters() {
+	assert equals_ignoring_ascii_case('X-\xc0', 'x-\xc0')
+	assert !equals_ignoring_ascii_case('X-\xc0', 'x-\xe0')
+	assert !equals_ignoring_ascii_case('X-@', 'x-`')
+	assert !equals_ignoring_ascii_case('X-A', 'x-a-extra')
+}
+
 fn test_get_combines_multiple_values() {
 	mut list := HeaderList.create()
 	list.append(Header{'X-Test', '1'})

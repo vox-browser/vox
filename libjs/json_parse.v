@@ -297,7 +297,7 @@ fn internalize_json_property(mut vm VM, holder &Object, key PropertyName, revive
 			children = original.children
 			if !value.is_object() {
 				context.create_data_property_or_throw(mut vm, PropertyName.from_str('source'),
-					Value.from_string(vm.create_string(utf16_string_from_code_units(text.as_slice()[original.start..original.end_]))))!
+					Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.as_slice()[original.start..original.end_]))))!
 			}
 		}
 	}

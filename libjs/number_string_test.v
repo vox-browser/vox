@@ -46,9 +46,9 @@ fn test_number_value_of_and_to_string_retain_wrapper_brand_numeric_specials_and_
 			], true)!, value)
 			for radix in [js_undefined(), Value.from_i32(2), Value.from_i32(10),
 				Value.from_i32(36)] {
-				expected := if number == 42 && radix.is_number() && radix.number == 2 {
+				expected := if number == 42 && radix.is_number() && radix.as_double() == 2 {
 					'101010'
-				} else if number == 42 && radix.is_number() && radix.number == 36 {
+				} else if number == 42 && radix.is_number() && radix.as_double() == 36 {
 					'16'
 				} else {
 					format_f64_value(number)
@@ -83,7 +83,7 @@ fn test_number_value_of_and_to_string_retain_wrapper_brand_numeric_specials_and_
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	for radix in [Value.from_i32(1), Value.from_i32(37), Value.from_f64(math.inf(1)),
 		js_null()] {

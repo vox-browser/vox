@@ -2,6 +2,7 @@ module css
 
 import strings
 import dom
+import platform
 
 $if gcboehm ? {
 	fn C.GC_gcollect()
@@ -17,9 +18,9 @@ fn test_unused_declarations_stay_deferred_until_cssom_access() {
 	sheet := deferred_sheet_for_test('.unused { color: red; } .used { width: 1/**/px; height: 2px; --word: "hello"; }')
 	unused := sheet.css_rules().item(0) or { panic('missing unused rule') }
 	used := sheet.css_rules().item(1) or { panic('missing used rule') }
-	unused_raw := unused.declaration or { panic('missing deferred declaration') }
+	unused_raw := unused.declaration() or { panic('missing deferred declaration') }
 	assert unused_raw.deferred_declarations_ != none
-	used_raw := used.declaration or { panic('missing used declaration') }
+	used_raw := used.declaration() or { panic('missing used declaration') }
 	assert used_raw.get_property_value('width') == ''
 	assert used_raw.get_property_value('height') == '2px'
 	assert used_raw.get_property_value('--word') == '"hello"'
@@ -87,7 +88,7 @@ fn test_rule_matching_materializes_used_declarations_and_preserves_custom_proper
 	assert (computed.property(.color, .no) or { panic('missing color') }).css_text == 'rgb(255, 0, 0)'
 	assert (computed.property(.width, .no) or { panic('missing width') }).css_text == '13px'
 	unused := sheet.css_rules().item(0) or { panic('missing unused rule') }
-	raw := unused.declaration or { panic('missing unused declaration') }
+	raw := unused.declaration() or { panic('missing unused declaration') }
 	assert raw.deferred_declarations_ != none
 }
 
@@ -101,8 +102,55 @@ fn test_dom_owned_large_stylesheets_defer_properties_but_small_and_public_parser
 	small_rule := small.css_rules().item(0) or { panic('missing small rule') }
 	large_rule := large.css_rules().item(0) or { panic('missing large rule') }
 	eager_rule := eager.css_rules().item(0) or { panic('missing eager rule') }
-	assert (small_rule.declaration or { panic('missing small properties') }).deferred_declarations_ == none
-	assert (large_rule.declaration or { panic('missing large properties') }).deferred_declarations_ != none
-	assert (eager_rule.declaration or { panic('missing eager properties') }).deferred_declarations_ == none
+	assert (small_rule.declaration() or { panic('missing small properties') }).deferred_declarations_ == none
+	assert (large_rule.declaration() or { panic('missing large properties') }).deferred_declarations_ != none
+	assert (eager_rule.declaration() or { panic('missing eager properties') }).deferred_declarations_ == none
 	assert (large_rule.style() or { panic('missing materialized properties') }).get_property_value('width') == '17px'
+}
+
+fn test_native_declarations_materialize_in_the_stylesheet_owner_on_first_access() {
+	$if prealloc {
+		mut document := dom.Document.create(dom.url_about_blank())
+		document.enable_native_storage()
+		defer { document.release_native_storage() }
+		mut owner := document.enter_native_storage()
+		source := '.first { --word: "alpha"; background-image: url(icon.png); } .unused::before { color: red; }'
+		base := 'https://deferred-owner.test/css/first.css'
+		context := ParsingParams{document: document}
+		sheet := parse_css_stylesheet_in_workspace(context, source, base, none, true)
+		again := parse_css_stylesheet_in_workspace(context, source, base, none, true)
+		owner.finish()
+
+		first := sheet.css_rules().rules[0]
+		unused := sheet.css_rules().rules[1]
+		assert first.declaration_ == none && first.deferred_declaration_ != unsafe { nil }
+		assert unused.declaration_ == none && unused.deferred_declaration_ != unsafe { nil }
+		assert !unused.deferred_declaration_.may_set_content()
+		resources := first.declaration_resource_url_candidates('https://wrong.test/')?
+		assert resources.any(it.url == 'icon.png' && it.base_url == base)
+		assert first.declaration_ == none
+
+		mut other := dom.Document.create(dom.url_about_blank())
+		other.enable_native_storage()
+		mut other_scope := other.enter_native_storage()
+		scratch := platform.begin_thread_scratch('deferred rule access')
+		declaration := first.style()?
+		assert first.deferred_declaration_ == unsafe { nil }
+		assert first.css_rules()?.length() == 0
+		scratch.finish()
+		other_scope.finish()
+		other.release_native_storage()
+
+		assert document.native_storage().arena.contains(voidptr(declaration))
+		assert voidptr(first.style()?) == voidptr(declaration)
+		assert declaration.get_property_value('--word') == '"alpha"'
+		assert declaration.get_property(.background_image)?.value.base_url? == base
+		assert unused.declaration_ == none
+		assert again.css_rules().rules[0].declaration_ == none
+		owner = document.enter_native_storage()
+		mut editable := unsafe { &CSSStyleProperties(declaration) }
+		editable.set_property('--word', '"edited"', '')!
+		assert again.css_rules().rules[0].style()?.get_property_value('--word') == '"alpha"'
+		owner.finish()
+	}
 }

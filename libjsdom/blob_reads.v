@@ -45,9 +45,9 @@ fn (mut host Host) fire_blob_read(mut record BlobReadBinding) {
 	method := record.method
 	host.callback_entry(fn [host, blob, capability, method] (mut vm libjs.VM) !libjs.Value {
 		value := host.blob_read_result(mut vm, blob, method) or {
-			return libjs.call(mut vm, capability.reject, libjs.js_undefined(), [host.fetch_error_value(mut vm, err)])
+			return capability.settle_value(mut vm, true, host.fetch_error_value(mut vm, err))
 		}
-		return libjs.call(mut vm, capability.resolve, libjs.js_undefined(), [value])
+		return capability.settle_value(mut vm, false, value)
 	}) or { if report := host.hooks.exception { report(exception_message(err)) } }
 }
 

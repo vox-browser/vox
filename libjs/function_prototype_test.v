@@ -37,14 +37,14 @@ fn test_function_prototype_defines_methods_metadata_and_is_callable_without_runn
 	base := create_simple_execution_context(mut vm)
 	object_prototype := Object.create(vm.realm(), none)
 	prototype := FunctionPrototype.create(mut vm, vm.realm(), object_prototype)
-	assert prototype.object.internal_get_prototype_of()? == object_prototype
+	assert voidptr(prototype.object.internal_get_prototype_of()?) == voidptr(object_prototype)
 	assert prototype.object.own_property_keys().map(it.str()) == ['apply', 'bind', 'call', 'toString',
 		'length', 'name', 'Symbol(Symbol.hasInstance)']
-	assert prototype.object.get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert prototype.object.get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert prototype.object.get(mut vm, PropertyName.from_str('name'))!.as_string().is_empty()
 	for name in ['apply', 'bind', 'call', 'toString'] {
 		method := prototype.object.get(mut vm, PropertyName.from_str(name))!.as_object()
-		assert method.internal_get_prototype_of()? == prototype.object
+		assert voidptr(method.internal_get_prototype_of()?) == voidptr(prototype.object)
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
 		descriptor := prototype.object.internal_get_own_property(PropertyName.from_str(name))?
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
@@ -55,7 +55,7 @@ fn test_function_prototype_defines_methods_metadata_and_is_callable_without_runn
 	assert call(mut vm, Value.from_object(prototype.object), Value.from_i32(42), [
 		js_null(),
 	])!.is_undefined()
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }
 
 fn test_function_call_apply_and_bind_preserve_receiver_arguments_and_nested_binding() {
@@ -69,12 +69,12 @@ fn test_function_call_apply_and_bind_preserve_receiver_arguments_and_nested_bind
 		Value.from_i32(1),
 		Value.from_i32(20),
 		Value.from_i32(21),
-	])!.number == 42
+	])!.as_double() == 42
 	assert invoke_function_method(mut vm, prototype.object, 'call', value, []Value{})!.is_undefined()
 	assert invoke_function_method(mut vm, prototype.object, 'apply', value, [
 		Value.from_i32(42),
 		js_null(),
-	])!.number == 42
+	])!.as_double() == 42
 	mut arguments := Object.create(vm.realm(), none)
 	arguments.create_data_property(mut vm, PropertyName.from_str('length'), Value.from_i32(2)) or {
 		panic(err)
@@ -88,23 +88,23 @@ fn test_function_call_apply_and_bind_preserve_receiver_arguments_and_nested_bind
 	assert invoke_function_method(mut vm, prototype.object, 'apply', value, [
 		Value.from_i32(1),
 		Value.from_object(arguments),
-	])!.number == 42
+	])!.as_double() == 42
 	bound := invoke_function_method(mut vm, prototype.object, 'bind', value, [
 		Value.from_i32(1),
 		Value.from_i32(20),
 	])!
-	assert bound.as_object().internal_get_prototype_of()? == prototype.object
-	assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 2
+	assert voidptr(bound.as_object().internal_get_prototype_of()?) == voidptr(prototype.object)
+	assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 2
 	assert bound.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'bound sum'
-	assert call(mut vm, bound, Value.from_i32(99), [Value.from_i32(21)])!.number == 42
+	assert call(mut vm, bound, Value.from_i32(99), [Value.from_i32(21)])!.as_double() == 42
 	nested := invoke_function_method(mut vm, prototype.object, 'bind', bound, [
 		Value.from_i32(99),
 		Value.from_i32(21),
 	])!
 	assert nested.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'bound bound sum'
-	assert nested.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 1
-	assert call(mut vm, nested, js_null(), []Value{})!.number == 42
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert nested.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
+	assert call(mut vm, nested, js_null(), []Value{})!.as_double() == 42
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }
 
 fn test_bind_uses_only_own_numeric_lengths_and_keeps_upstream_infinity_rules() {
@@ -124,7 +124,7 @@ fn test_bind_uses_only_own_numeric_lengths_and_keeps_upstream_infinity_rules() {
 		object.define_direct_property(PropertyName.from_str('length'), Value.from_f64(length), 7)
 		bound := invoke_function_method(mut vm, prototype.object, 'bind',
 			Value.from_object(object), [js_null(), Value.from_i32(1)])!
-		assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.number == expected
+		assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == expected
 	}
 	target := NativeFunction.create(mut vm, vm.realm(), prototype.object, function_test_sum, 0,
 		PropertyName.from_str('sum'), none)
@@ -134,7 +134,7 @@ fn test_bind_uses_only_own_numeric_lengths_and_keeps_upstream_infinity_rules() {
 	object.define_direct_property(PropertyName.from_str('name'), Value.from_i32(42), 7)
 	bound := invoke_function_method(mut vm, prototype.object, 'bind', Value.from_object(object),
 		[]Value{})!
-	assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 	assert bound.as_object().get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'bound '
 	assert object.internal_delete(PropertyName.from_str('length'))
 	mut inherited := prototype.object
@@ -142,7 +142,7 @@ fn test_bind_uses_only_own_numeric_lengths_and_keeps_upstream_infinity_rules() {
 		attribute_configurable)
 	without_own := invoke_function_method(mut vm, prototype.object, 'bind',
 		Value.from_object(object), []Value{})!
-	assert without_own.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 0
+	assert without_own.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 0
 }
 
 @[heap]
@@ -176,16 +176,16 @@ fn test_bind_length_and_name_accessors_run_in_order_and_preserve_errors() {
 			Value.from_object(object), []Value{})
 		{
 			assert failure == ''
-			assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.number == 3
+			assert bound.as_object().get(mut vm, PropertyName.from_str('length'))!.as_double() == 3
 		} else {
-			assert failure != '' && thrown_value(err).number == 17
+			assert failure != '' && thrown_value(err).as_double() == 17
 		}
 		assert reads.names == if failure == 'length' {
 			['length']
 		} else {
 			['length', 'name']
 		}
-		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+		assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 	}
 }
 
@@ -203,7 +203,7 @@ fn test_function_to_string_uses_source_text_or_initial_native_name_without_prope
 	bound := BoundFunction.create(vm.realm(), object, js_null(), []Value{})
 	assert invoke_function_method(mut vm, prototype.object, 'toString',
 		Value.from_object(bound.object), []Value{})!.as_string().str() == 'function () { [native code] }'
-	object.function_source_text = &Utf16String{...utf16_string('function source() { return 42; }')}
+	object.mut_function_slots().source_text = &Utf16String{...utf16_string('function source() { return 42; }')}
 	assert invoke_function_method(mut vm, prototype.object, 'toString', Value.from_object(object),
 		[]Value{})!.as_string().str() == 'function source() { return 42; }'
 }
@@ -240,7 +240,7 @@ fn test_function_methods_reject_bad_receivers_and_apply_errors_before_calling_ta
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
-	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
+	assert voidptr(vm.running_execution_context()) == voidptr(base) && vm.interpreter_stack().depth() == 0
 }

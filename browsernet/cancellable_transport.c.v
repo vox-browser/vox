@@ -13,7 +13,7 @@ fn C.vox_resource_curl_fetch(url &char, proxy &char, ca_bundle &char, user_agent
 	headers voidptr, owner voidptr, scope voidptr,
 	receive_header fn (voidptr, uint, uint, voidptr) uint,
 	receive_body fn (voidptr, uint, uint, voidptr) uint, error_buffer &char,
-	enable_http2 bool, protocol &i32) i32
+	enable_http2 bool, protocol &i32, tls_connect_timed_out &bool) i32
 fn C.vox_curl_slist_append(list voidptr, value &char) voidptr
 fn C.vox_curl_slist_free_all(list voidptr)
 
@@ -111,20 +111,22 @@ fn fetch_cancellable(config http.FetchConfig, scope &RequestScope, mut progress 
 		defer { unsafe { C.free(state.body.data) } }
 		mut error_buffer := []u8{len: 256}
 		mut protocol := i32(0)
+		mut tls_connect_timed_out := false
 		request_time := time.now().unix_milli()
 		code := C.vox_resource_curl_fetch(config.url.str, proxy.str, config.verify.str,
 			config.user_agent.str, headers, state, scope.native,
 			cancellable_response_header, cancellable_response_body, &char(error_buffer.data),
-			enable_http2, &protocol)
+			enable_http2, &protocol, &tls_connect_timed_out)
 		// Cancellation is control flow, never a transport failure to retry.
 		scope.check()!
 		if code != 0 {
 			if attempt == 0 && config.method == .get && enable_http2
 				&& config.url.starts_with('https://')
-				&& code == C.CURLE_OPERATION_TIMEDOUT && protocol == C.CURL_HTTP_VERSION_2_0 {
-				// Preserve the existing narrowly scoped GET recovery. Partial
-				// bytes/headers of the abandoned HTTP/2 response cannot describe
-				// the independent HTTP/1 response returned by this retry.
+				&& code == C.CURLE_OPERATION_TIMEDOUT
+				&& (protocol == C.CURL_HTTP_VERSION_2_0 || (proxy == '' && tls_connect_timed_out)) {
+				// Retry once with HTTP/1.1 if the HTTP/2 request stalled, or if
+				// direct TLS stalled before ALPN could select the request protocol.
+				// Progress from the abandoned attempt belongs to that attempt.
 				progress.previous = 0
 				progress.incomplete_prefix = 0
 				progress.prefix.clear()

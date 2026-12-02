@@ -1,3 +1,4 @@
+@[has_globals]
 module main
 
 import cpuraster
@@ -92,6 +93,8 @@ fn geometry_grid_covers_filter_output(grid DocumentGeometryGrid, x int, y int, c
 // VOX_GG_FULL_TILE_TRANSFERS=1 restores whole-tile uploads and readbacks for
 // every leaf, for matched comparisons.
 const full_tile_leaf_transfers = os.getenv('VOX_GG_FULL_TILE_TRANSFERS') != ''
+const retain_full_rectangular_shadow_tiles = os.getenv('VOX_FULL_RECTANGULAR_SHADOW_TILES') != ''
+const rectangular_shadow_tile_diagnostics = os.getenv('VOX_RECTANGULAR_SHADOW_TILE_DIAGNOSTICS') != ''
 
 // A leaf is drawn on a surface of its compositor tile's size, which keeps the
 // tile's sample positions, but it can change only its own rows. LeafTileRows
@@ -209,12 +212,19 @@ fn draw_document_shape_tiles(pixels &u8, width i32, height i32, pitch i32, backd
 			} else {
 				0
 			})
-			// A filter layer reads the pixels around its output; keep its
-			// whole-tile backdrop.
-			if draw.has_filter_clip == 0 {
+			// The analytic rectangular blur only blends with the backdrop
+			// under each output pixel, even with filter clip metadata.
+			bounded_shadow := draw.has_filter_clip != 0 && !retain_full_rectangular_shadow_tiles
+				&& !retain_whole_tile_shape_draws
+				&& (right - left < grid.width || bottom - top < grid.height)
+				&& ggshape.rectangular_shadow_supported(&draw)
+			if draw.has_filter_clip == 0 || bounded_shadow {
 				if rows := leaf_tile_rows(grid, pixels, int(pitch), backdrop, x0, y0, ox, oy,
 					left, top, right, bottom) {
 					if ggshape.draw_region(rows.pixels.data, i32(rows.pitch), rows.region, backdrop, &draw) != 0 {
+						if bounded_shadow && rectangular_shadow_tile_diagnostics {
+							eprintln('VOX_RECTANGULAR_SHADOW_TILE full=${grid.width}x${grid.height} rows=${rows.region.width}x${rows.region.height}')
+						}
 						rows.publish(mut result, int(pitch), x0, y0, left, top, publish_left,
 							publish_top, publish_right, publish_bottom)
 						continue

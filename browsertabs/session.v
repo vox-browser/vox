@@ -39,7 +39,7 @@ pub fn create(frame Frame) !&Session {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	initialize_session_codec()!
-	folder := create_session_directory(os.temp_dir())!
+	folder := create_session_directory(session_directory_root())!
 	os.chmod(folder, 0o700)!
 	id := rand.uuid_v4()
 	mut session := &Session{ folder: folder.clone(), id: id.clone() }
@@ -49,6 +49,15 @@ pub fn create(frame Frame) !&Session {
 	session.save(state)!
 	session.remember(state)
 	return session
+}
+
+fn session_directory_root() string {
+	$if macos {
+		// V's os.temp_dir returns /tmp on macOS even when TMPDIR is set.
+		root := os.getenv('TMPDIR')
+		if os.is_abs_path(root) && os.is_dir(root) { return root }
+	}
+	return os.temp_dir()
 }
 
 // A stale process's directory must never be selected again when an application
@@ -287,7 +296,7 @@ pub fn (mut session Session) open_after(executable string, arguments []string, b
 		for mut tab in state.tabs { tab.activate = false }
 	}
 	tab := Tab{ id: id, pid: pid, activate: !background, loading: true }
-	opener := tab_index(state.tabs, opener_id)
+	opener := if opener_id == '' { -1 } else { tab_index(state.tabs, opener_id) }
 	if opener >= 0 {
 		state.tabs.insert(opener + 1, tab)
 	} else {

@@ -25,13 +25,13 @@ $if test {
 			mut function_flags := 'script'
 			if function := frame.function {
 				if function is ECMAScriptFunction {
-					unobservable := if scope := function.data.body.kind.scope {
+					unobservable := if function.data.released { false } else if scope := function.data.body.kind.scope() {
 						function.arguments_are_unobservable(scope)
 					} else {
 						false
 					}
 					function_flags = '${function.data.kind}:${function.data.is_arrow_function}:${function.data.is_strict_mode}:${unobservable}'
-					for index, binding in function.register_bindings {
+					for index, binding in executable.function_register_bindings {
 						if index >= 64 { break }
 						parameters << '${binding.slot}:${binding.parameter_index}'
 					}
@@ -45,7 +45,7 @@ $if test {
 			mut constants := []string{}
 			for index, value in executable.constants {
 				if index >= 64 { break }
-				constants << value.tag.str()
+				constants << value.tag().str()
 			}
 			filename := if source := executable.source_code { source.filename.str() } else { '' }
 			output = 'M\t${u64(uint(address))}\t${base64.encode_str(executable.native_cache_scope)}\t${base64.encode_str(executable.name.str())}\t${executable.registers_and_locals_count}\t${executable.local_index_base}\t${parameters.join(',')}\t${constants.join(',')}\t${instructions.join(';')}\t${base64.encode_str(filename)}\t${function_flags}\n'

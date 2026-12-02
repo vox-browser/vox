@@ -6,5 +6,8 @@ module libjs
 pub fn (vm &VM) native_code_activity() ?NativeCodeActivity {
 	tier := vm.native_tier or { return none }
 	if !tier.diagnostics { return none }
-	return tier.activity
+	mut activity := tier.activity
+	activity.reused_frame_records = vm.interpreter_stack_.reused_frame_records
+	activity.retired_frame_buffer_bytes = vm.interpreter_stack_.retired_frame_buffer_bytes
+	return activity
 }

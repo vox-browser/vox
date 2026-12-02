@@ -53,7 +53,7 @@ fn test_call_argument_workspaces_do_not_accumulate_per_call_buffers() {
 		fn (mut vm VM) !Value { return vm.argument(0) }, 1, PropertyName.from_str('pass'), none)
 	target := Value.from_object(function.object)
 	executable := &Executable{registers_and_locals_count: 6,
-		constants: [Value.from_i32(42)], instructions: [Instruction{op: .call, arguments: [Operand.constant(0)]}]}
+		constants: [Value.from_i32(42)], instructions: [Instruction{op: .call, arguments: InstructionArguments.from_array([Operand.constant(0)])}]}
 	mut frame := ExecutionContext.create(6, executable.constants, 0)
 	frame.realm = vm.realm()
 	vm.push_execution_context_checked(mut frame)!
@@ -68,7 +68,9 @@ fn test_call_argument_workspaces_do_not_accumulate_per_call_buffers() {
 		$if prealloc {
 			growth := platform.thread_arena_usage().used - before
 			if enabled { assert growth < 4096, 'argument call retained ${growth} bytes' }
-			else { assert growth >= 10000 * 128 }
+			// The control still copies each argument list (64 B per call after
+			// smaller array and string headers).
+			else { assert growth >= 10000 * 32, 'control retained only ${growth} bytes' }
 		}
 	}
 }
@@ -150,14 +152,14 @@ fn test_call_argument_workspace_pool_is_bounded_and_releases_references() {
 		buffers << buffer
 	}
 	assert stack.call_argument_workspaces.len == call_argument_workspace_limit
-	assert vm.heap_roots().contains(value.cell)
+	assert vm.heap_roots().contains(value.cell())
 	for index := buffers.len - 1; index >= 0; index-- {
 		mut buffer := buffers[index]
 		stack.release_call_argument_workspace(mut buffer, call_argument_workspace_capacity)
 		for item in buffer.values { assert item.is_undefined() }
 	}
 	assert stack.call_argument_depth == 0
-	assert !vm.heap_roots().contains(value.cell)
+	assert !vm.heap_roots().contains(value.cell())
 	mut reused := stack.acquire_call_argument_workspace()
 	assert voidptr(reused) == voidptr(buffers[0])
 	for item in reused.values { assert item.is_undefined() }
@@ -174,7 +176,7 @@ fn test_call_argument_workspace_clears_slots_after_operand_error() {
 		registers_and_locals_count: 6
 		constants: [Value.from_object(Object.create(vm.realm(), none))]
 		instructions: [
-			Instruction{op: .call, arguments: [Operand.constant(0), Operand.register(5)]},
+			Instruction{op: .call, arguments: InstructionArguments.from_array([Operand.constant(0), Operand.register(5)])},
 		]
 	}
 	mut frame := ExecutionContext.create(6, executable.constants, 0)

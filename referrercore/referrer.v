@@ -82,17 +82,11 @@ pub enum OriginOnly {
 
 // https://w3c.github.io/webappsec-referrer-policy/#strip-url
 pub fn strip_url_for_use_as_referrer(input ?dom.URL, origin_only OriginOnly) ?dom.URL {
-	mut url := input or { return none }
+	url := input or { return none }
 	if url.scheme() in ['about', 'blob', 'data'] {
 		return none
 	}
-	url = url.with_username('').with_password('')
-	url.set_fragment(none)
-	if origin_only == .yes {
-		url = url.with_pathname('/')
-		url = url.with_query(none)
-	}
-	return url
+	return url.strip_referrer_components(origin_only == .yes)
 }
 
 fn is_downgrade(source dom.URL, destination dom.URL) bool {

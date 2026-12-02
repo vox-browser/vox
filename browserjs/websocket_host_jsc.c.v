@@ -148,14 +148,14 @@ fn (mut host WebSocketHost) dispatch(id int, event browsernet.WebSocketEvent) {
 		C.vox_jsc_JSValueMakeBoolean(context, event.was_clean),
 		runtime.binding_string(event.protocol),
 	]
-	mut arguments := []webidl.Value{cap: values.len}
+	mut argument_values := []webidl.Value{cap: values.len}
 	for value in values {
-		arguments << runtime.webidl_value(value) or { return }
+		argument_values << runtime.webidl_value(value) or { return }
 	}
 	defer {
 		for value in values { runtime.release_javascript_value(value) }
 	}
-	result := webidl.invoke_callback(callback, none, arguments) or {
+	result := webidl.invoke_callback(callback, none, argument_values) or {
 		if replay := host.replay { replay(runtime) or {} }
 		host.report(err)
 		return

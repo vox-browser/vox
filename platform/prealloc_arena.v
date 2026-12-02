@@ -1,6 +1,8 @@
+@[has_globals]
 module platform
 
 import os
+import time
 
 $if prealloc {
 	$if windows {
@@ -174,6 +176,10 @@ fn arena_state() &ArenaThreadState {
 	mut state := unsafe { &arena_thread_state }
 	if !state.initialized {
 		state.initialized = true
+		state.owner = u64(C.pthread_self())
+		// First use can occur in raw scratch. Launch settings live for the
+		// thread, including when later arenas check their poison labels.
+		persistent := enter_persistent()
 		state.poison = os.getenv('VOX_ARENA_POISON') == '1'
 		no_reuse := os.getenv('VOX_ARENA_NO_REUSE')
 		if no_reuse != '' {
@@ -184,11 +190,11 @@ fn arena_state() &ArenaThreadState {
 				C.vox_install_poison_fault_handler()
 			}
 		}
-		state.owner = u64(C.pthread_self())
 		state.disable_tracked_persistent_shortcut = os.getenv('VOX_DISABLE_TRACKED_PERSISTENT_SHORTCUT') != ''
 		state.trace_tracked_persistent_shortcut = os.getenv('VOX_TRACKED_PERSISTENT_DIAGNOSTICS') != ''
 		state.disable_persistent_scope_jumps = os.getenv('VOX_DISABLE_PERSISTENT_SCOPE_JUMPS') != ''
 		state.trace_persistent_scope_jumps = os.getenv('VOX_PERSISTENT_SCOPE_JUMP_DIAGNOSTICS') != ''
+		leave_persistent(persistent)
 		verify_prealloc_layout()
 	}
 	$if prealloc {
@@ -271,7 +277,18 @@ mut:
 	resets         u64
 	label          string
 	previous_arena &Arena = unsafe { nil }
+	// In idle_trim_arenas: a reset kept warm pages to discard at idle.
+	idle_trim_listed bool
 }
+
+// Arenas whose last reset kept dirty pages warm for reuse. An idle cleanup
+// discards their pages past the cursor (trim_idle_arena_pages()). Platform
+// arenas are main-thread-only, and so is this list.
+__global idle_trim_arenas []&Arena
+// Diagnostics for capture audits: completed idle trims, and the monotonic
+// time of the last one.
+__global idle_trim_count i64
+__global idle_trim_last_ns i64
 
 // new_arena creates an empty arena. Its first block is mapped lazily by the
 // system, so an unused arena costs address space rather than memory.
@@ -294,6 +311,7 @@ fn (mut arena Arena) begin_scope() {
 		unsafe { prealloc_scope_leave(scope) }
 		leave_persistent(entry)
 		arena.scope = unsafe { &PreallocScopeView(scope) }
+		note_arena_scope_label(scope, arena.label)
 		arena.tail = arena.scope.first
 		// The detached first block is not chained to the block it was begun
 		// after, so walks of one arena never reach another.
@@ -591,6 +609,31 @@ pub fn (arena &Arena) trim_unused_pages() bool {
 	return false
 }
 
+// Discards the pages that reset arenas kept warm, and the main thread's base
+// arena pages past its cursor. Live data and every cursor stay valid; the
+// next use faults zero pages back in.
+fn trim_idle_arena_pages() {
+	$if prealloc {
+		if !arena_thread_is_current() { return }
+		verify_prealloc_layout()
+		idle_trim_count++
+		idle_trim_last_ns = time.sys_mono_now()
+		for arena in idle_trim_arenas {
+			mut listed := unsafe { arena }
+			listed.idle_trim_listed = false
+			if listed.scope != unsafe { nil } && !listed.entered { listed.trim_unused_pages() }
+		}
+		idle_trim_arenas.clear()
+		block := &PreallocBlockView(current_block())
+		if block != unsafe { nil } && !block.is_scope && block.mmap_allocated
+			&& uint(block.current) >= uint(block.start) && uint(block.current) <= uint(block.stop) {
+			if C.vox_retire_unused_arena_pages(block.current, uint(block.stop) - uint(block.current)) != 0 {
+				panic('could not trim the base arena')
+			}
+		}
+	}
+}
+
 fn trim_thread_arena_recycle_pages() {
 	$if prealloc {
 		verify_prealloc_layout()
@@ -646,6 +689,11 @@ pub fn (mut arena Arena) reset() {
 				}
 				block = block.next
 			}
+		} else if !arena.idle_trim_listed {
+			arena.idle_trim_listed = true
+			persistent := enter_persistent()
+			idle_trim_arenas << &arena
+			leave_persistent(persistent)
 		}
 	}
 }
@@ -659,6 +707,15 @@ pub fn (mut arena Arena) release() {
 		}
 		if arena.entered {
 			panic('arena ${arena.label} is released while entered')
+		}
+		if arena.idle_trim_listed {
+			arena.idle_trim_listed = false
+			for index, listed in idle_trim_arenas {
+				if voidptr(listed) == voidptr(&arena) {
+					idle_trim_arenas.delete(index)
+					break
+				}
+			}
 		}
 		mut state := arena_state()
 		if state.poison || arena.label in state.no_reuse {
@@ -707,7 +764,8 @@ pub fn (arena &Arena) contains(pointer voidptr) bool {
 		return false
 	}
 	$if prealloc {
-		return unsafe { prealloc_scope_owns(voidptr(arena.scope), pointer) }
+		if unsafe { prealloc_scope_owns(voidptr(arena.scope), pointer) } { return true }
+		return js_heap_routes_arena(arena) && js_heap_owns(pointer)
 	}
 	return false
 }

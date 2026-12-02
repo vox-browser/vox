@@ -16,9 +16,9 @@ $if test {
 }
 
 fn (object &Object) is_ordinary_for_data_definition() bool {
-	return object.extensible && object.proxy_object == none && object.legacy_platform_object == none
-		&& object.arguments_object == none && object.typed_array == none
-		&& object.array_object == none && object.string_object == none
+	return object.extensible && object.exotic_slots.proxy_object == none && object.exotic_object_slots().legacy_platform_object == none
+		&& object.exotic_slots.arguments_object == none && object.exotic_object_slots().typed_array == none
+		&& object.array_object == none && object.exotic_slots.string_object == none
 }
 
 // `fresh` is the compiler's proof that no earlier definition of this literal
@@ -33,19 +33,16 @@ fn define_literal_property(mut vm VM, mut object Object, key PropertyName, value
 		}
 	}
 	if object.is_ordinary_for_data_definition() && (fresh || object.find_own_property(key) < 0) {
-		object.properties << OwnProperty{key: key, value: value, writable: true, enumerable: true,
-			configurable: true}
-		if object.indexed_properties != none { object.index_appended_property() }
+		object.append_own_property(own_property_record(key, value, attribute_writable | attribute_enumerable | attribute_configurable))
 		return
 	}
 	// An array literal's elements, on the array new_array created with their
 	// count: ArrayObject [[DefineOwnProperty]] of an absent index on an
 	// extensible array with a writable length appends it and extends the length.
-	if fresh && key.kind == .number_key && object.extensible && object.indexed_properties == none {
+	if fresh && key.kind == .number_key && object.extensible && object.slots.indexed_properties == none {
 		if mut array := object.array_object {
 			if array.length_writable {
-				push_within_capacity(mut object.properties, OwnProperty{key: key, value: value, writable: true,
-					enumerable: true, configurable: true})
+				object.append_own_property(own_property_record(key, value, attribute_writable | attribute_enumerable | attribute_configurable))
 				if key.number >= array.length { array.length = key.number + 1 }
 				return
 			}

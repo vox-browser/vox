@@ -85,7 +85,7 @@ pub fn compare_array_elements(mut vm VM, x Value, y Value, compare_function ?&Ob
 	if function := compare_function {
 		value := call(mut vm, Value.from_object(function), js_undefined(), [x, y])!
 		number := value.to_number(mut vm)!
-		return if math.is_nan(number.number) { 0 } else { number.number }
+		return if math.is_nan(number.as_double()) { 0 } else { number.as_double() }
 	}
 	x_string := x.to_primitive_string(mut vm)!
 	y_string := y.to_primitive_string(mut vm)!

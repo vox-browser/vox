@@ -18,7 +18,7 @@ fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finish
 			'/usr/bin/false'
 		})!
 		mut script := Script.parse(source, vm.realm(), 'batched.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.number == 139
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 139
 		if visit == 0 {
 			first := vm.flush_native_code_cache_batch()!
 			assert first.compiler_invocations == 1 && first.compiled_executables == 128 && first.pending_executables == 13

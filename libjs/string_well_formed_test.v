@@ -22,8 +22,8 @@ fn test_string_well_formed_scalar_backend_matches_pinned_simdutf_corpus_exactly(
 		output := string_well_formed_fixture_units(fields[2])!
 		text := Utf16String.from_slice(input)
 		assert text.is_well_formed() == (fields[1] == '1'), row
-		assert text.to_well_formed().data == output, row
-		assert text.data == input
+		assert text.to_well_formed().as_slice() == output, row
+		assert text.as_slice() == input
 		count++
 	}
 	assert count == 2388
@@ -60,7 +60,7 @@ fn test_string_well_formed_native_bodies_coerce_once_preserve_pairs_and_propagat
 		assert log.conversions == 1
 		log.conversions = 0
 		if well_formed {
-			assert result.as_string().utf16.data == [u16(0xfffd), 0xd800, 0xdc00, 0xfffd, 0, 0xfffd]
+			assert result.as_string().utf16.as_slice() == [u16(0xfffd), 0xd800, 0xdc00, 0xfffd, 0, 0xfffd]
 		} else {
 			assert !result.as_bool()
 		}

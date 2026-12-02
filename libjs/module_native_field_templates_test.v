@@ -29,7 +29,7 @@ fn test_module_templates_include_unexecuted_field_initializers_static_blocks_and
 				if batch.done { break }
 			}
 			assert prepared >= 10
-			assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.number == 0
+			assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_double() == 0
 			assert vm.flush_native_code_cache()!.pending_executables == 0
 		} else {
 			vm.diagnose_native_code(true)!

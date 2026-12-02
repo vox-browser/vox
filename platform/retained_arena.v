@@ -137,6 +137,21 @@ pub fn current_retained_arena() &RetainedArena {
 	return unsafe { nil }
 }
 
+// The ambient document owner may still be set while allocating in scratch
+// or in the persistent base arena. Report the actual retained allocation target.
+pub fn current_retained_allocation_owner() &RetainedArena {
+	$if prealloc {
+		owner := current_retained_arena()
+		if owner != unsafe { nil } {
+			block := unsafe { &PreallocBlockView(current_block()) }
+			if block != unsafe { nil } && block.scope == voidptr(owner.arena.scope) {
+				return owner
+			}
+		}
+	}
+	return unsafe { nil }
+}
+
 pub struct RetainedArenaScope {
 mut:
 	storage &RetainedArena = unsafe { nil }

@@ -27,8 +27,7 @@ def compiler_shell_environment(values, shell):
 
 
 def build_flags(root, modules, platform):
-    # Use the checked C backend: FastC can compile the browser but still
-    # miscompiles live DOM queries. v.mod's development default is opt-in here.
+    # Keep the checked C backend explicit in development shell flags.
     flags = ['-b', 'c', '-enable-globals', '-memory-limit', '10G',
              '-no-parallel', '-cc', 'gcc' if platform == 'win32' else 'clang',
              '-path', '|'.join([str(root), *map(str, modules), '@vmodules', '@vlib'])]

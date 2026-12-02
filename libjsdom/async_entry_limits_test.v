@@ -37,7 +37,7 @@ fn test_stream_and_fetch_native_entries_obey_the_owning_host_instruction_limit()
 	for limit in [u64(3), u64(100)] {
 		mut host, _, errors := async_limit_fixture(limit, true)!
 		if value := host.stream_entry(limited_async_callback) {
-			assert limit == 100 && value.number == 42
+			assert limit == 100 && value.as_double() == 42
 		} else {
 			assert limit == 3 && exception_message(err).contains('instruction budget')
 		}

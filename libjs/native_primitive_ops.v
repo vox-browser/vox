@@ -15,7 +15,7 @@ fn use_native_primitive_ops() bool {
 fn native_primitive_layout_identity() string {
 	sample := PrimitiveString{}
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
-	return '${sizeof(int)}:${uint(&sample.utf16.data.len) - uint(&sample)}:${uint(&sample.utf16.data.data) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}'
+	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}'
 }
 
 // Generated code reads immutable UTF-16 storage using offsets from this exact
@@ -23,27 +23,27 @@ fn native_primitive_layout_identity() string {
 // address is embedded in the library; every string comes from its current frame.
 fn native_primitive_helpers() string {
 	sample := PrimitiveString{}
-	length_offset := uint(&sample.utf16.data.len) - uint(&sample)
-	data_offset := uint(&sample.utf16.data.data) - uint(&sample)
+	length_offset := uint(&sample.utf16.count) - uint(&sample)
+	data_offset := uint(&sample.utf16.units) - uint(&sample)
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	types_offset := uint(&invocation.primitive_type_names) - uint(&invocation)
 	return '
 #include <string.h>
 static int${sizeof(int) * 8}_t string_length(NV v) {
- int${sizeof(int) * 8}_t n; memcpy(&n,(char*)v.cell+${length_offset},sizeof(n)); return n;
+ int${sizeof(int) * 8}_t n; memcpy(&n,(char*)v.bits+${length_offset},sizeof(n)); return n;
 }
 static const uint16_t *string_data(NV v) {
- const uint16_t *data; memcpy(&data,(char*)v.cell+${data_offset},sizeof(data)); return data;
+ const uint16_t *data; memcpy(&data,(char*)v.bits+${data_offset},sizeof(data)); return data;
 }
 static int string_equal(NV a,NV b) {
- if(a.cell==b.cell) return 1;
+ if(a.bits==b.bits) return 1;
  int${sizeof(int) * 8}_t n=string_length(a);
  if(n!=string_length(b)) return 0;
  if(!n) return 1;
  return memcmp(string_data(a),string_data(b),(size_t)n*sizeof(uint16_t))==0;
 }
 static int string_order(NV a,NV b) {
- if(a.cell==b.cell) return 0;
+ if(a.bits==b.bits) return 0;
  size_t m=string_length(a),n=string_length(b),common=m<n?m:n;
  const uint16_t *x=string_data(a),*y=string_data(b);
  for(size_t i=0;i<common;i++) if(x[i]!=y[i]) return x[i]<y[i]?-1:1;
@@ -52,7 +52,7 @@ static int string_order(NV a,NV b) {
 static void *primitive_typeof(void *state,NV v) {
  void *const *names; memcpy(&names,(char*)state+${types_offset},sizeof(names));
  if(!names) return 0;
- switch(v.tag) {
+ switch(tag(v)) {
  case ${int(ValueTag.undefined)}: return names[0];
  case ${int(ValueTag.null)}: return names[1];
  case ${int(ValueTag.boolean)}: return names[2];
@@ -64,13 +64,13 @@ static void *primitive_typeof(void *state,NV v) {
  }
 }
 static int primitive_equal(NV a,NV b) {
- if(number(a)&&number(b)) return a.number==b.number;
- if(a.tag!=b.tag) return 0;
- switch(a.tag) {
+ if(number(a)&&number(b)) return decoded_number(a)==decoded_number(b);
+ if(tag(a)!=tag(b)) return 0;
+ switch(tag(a)) {
  case ${int(ValueTag.undefined)}: case ${int(ValueTag.null)}: return 1;
- case ${int(ValueTag.boolean)}: return a.number==b.number;
+ case ${int(ValueTag.boolean)}: return a.bits==b.bits;
  case ${int(ValueTag.string)}: return string_equal(a,b);
- case ${int(ValueTag.symbol)}: case ${int(ValueTag.object)}: return a.cell==b.cell;
+ case ${int(ValueTag.symbol)}: case ${int(ValueTag.object)}: return a.bits==b.bits;
  default: return 0;
  }
 }
@@ -80,12 +80,12 @@ static int primitive_equal(NV a,NV b) {
 fn native_primitive_equality(instruction Instruction, executable &Executable, left string) !string {
 	right := 'v[${native_slot(instruction.rhs, executable)!}]'
 	dst := native_slot(instruction.dst, executable)!
-	mut code := 'if(${right}.tag==${int(ValueTag.empty)} || ${left}.tag==${int(ValueTag.bigint)} || ${right}.tag==${int(ValueTag.bigint)}) goto SLOW;\n'
+	mut code := 'if(tag(${right})==${int(ValueTag.empty)} || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n'
 	loose := instruction.op in [.loose_equals, .loose_inequals]
-	nullish := '((${left}.tag==${int(ValueTag.null)} || ${left}.tag==${int(ValueTag.undefined)}) && (${right}.tag==${int(ValueTag.null)} || ${right}.tag==${int(ValueTag.undefined)}))'
+	nullish := '((tag(${left})==${int(ValueTag.null)} || tag(${left})==${int(ValueTag.undefined)}) && (tag(${right})==${int(ValueTag.null)} || tag(${right})==${int(ValueTag.undefined)}))'
 	if loose {
 		// Cross-type coercion (including author hooks) remains in the VM.
-		code += 'if(${left}.tag!=${right}.tag && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n'
+		code += 'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n'
 	}
 	negate := if instruction.op in [.strict_inequals, .loose_inequals] { '!' } else { '' }
 	equal := if loose { '(${nullish} || primitive_equal(${left},${right}))' } else { 'primitive_equal(${left},${right})' }

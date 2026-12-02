@@ -114,8 +114,8 @@ fn (mut runtime Runtime) install_input_event_binding() ! {
  define(global,"InputEvent",{value:InputEvent,writable:true,configurable:true});return prototype;
 })')!
 	defer { runtime.release_javascript_value(factory) }
-	mut arguments := [binding.ui_event_constructor, C.JSContextGetGlobalObject(runtime.context)]
-	arguments << functions
+	mut argument_values := [binding.ui_event_constructor, C.JSContextGetGlobalObject(runtime.context)]
+	argument_values << functions
 	binding.input_event_prototype = runtime.retain_javascript_value(runtime.call_javascript_function(factory,
-		C.vox_jsc_JSValueMakeUndefined(runtime.context), arguments)!)!
+		C.vox_jsc_JSValueMakeUndefined(runtime.context), argument_values)!)!
 }

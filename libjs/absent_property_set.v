@@ -24,10 +24,10 @@ $if test {
 
 @[inline]
 fn (object &Object) is_plain_ordinary_storage() bool {
-	return object.proxy_object == none && object.legacy_platform_object == none
-		&& object.typed_array == none && object.string_object == none
-		&& object.array_object == none && object.arguments_object == none
-		&& object.host_properties == none
+	return object.exotic_slots.proxy_object == none && object.exotic_object_slots().legacy_platform_object == none
+		&& object.exotic_object_slots().typed_array == none && object.exotic_slots.string_object == none
+		&& object.array_object == none && object.exotic_slots.arguments_object == none
+		&& object.exotic_object_slots().host_properties == none
 }
 
 // The caller has checked that `object` is plain ordinary storage, is the
@@ -42,7 +42,7 @@ fn (mut object Object) set_absent_own_data_property(key PropertyName, value Valu
 		if !current.is_plain_ordinary_storage() { return absent_own_set_unhandled }
 		index := current.find_own_property(key)
 		if index >= 0 {
-			property := current.properties[index]
+			property := current.own_property_at(index)
 			if property.value.is_accessor() { return absent_own_set_unhandled }
 			if !property.writable { return absent_own_set_rejected }
 			break
@@ -53,9 +53,7 @@ fn (mut object Object) set_absent_own_data_property(key PropertyName, value Valu
 	// Objects built by adding properties usually get several. Start with
 	// room for four instead of growing through two (with the prealloc arena,
 	// which keeps outgrown buffers, this is also smaller from three on).
-	if object.properties.cap == 0 && use_hinted_adds() { object.properties = []OwnProperty{cap: 4} }
-	object.properties << OwnProperty{key: key, value: value, writable: true, enumerable: true,
-		configurable: true}
-	if object.indexed_properties != none { object.index_appended_property() }
+	if object.properties.cap == 0 && use_hinted_adds() { object.reserve_properties(4) }
+	object.append_own_property(own_property_record(key, value, attribute_writable | attribute_enumerable | attribute_configurable))
 	return absent_own_set_added
 }

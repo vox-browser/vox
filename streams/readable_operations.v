@@ -260,7 +260,7 @@ pub fn readable_stream_add_read_into_request(mut stream ReadableStream, request 
 }
 
 pub fn readable_stream_add_read_request(mut stream ReadableStream, request ReadRequest) {
-	stream.pending_reads_.append(request)
+	stream.pending_reads_.append(request, false)
 }
 
 pub fn readable_stream_cancel(mut stream ReadableStream, reason Value) &VoidPromise {

@@ -64,12 +64,12 @@ fn test_first_static_module_load_compiles_uncalled_dependency_handlers_for_reope
 		})
 		assert time.sys_mono_now() < deadline && host.errors().len == 0
 		if visit == 0 {
-			assert global.get_without_side_effects(libjs.PropertyName.from_str('effects')).number == 0
+			assert global.get_without_side_effects(libjs.PropertyName.from_str('effects')).as_double() == 0
 			assert runtime.libjs_native_template_audit_.completed_modules == 2
 			assert runtime.libjs_native_template_audit_.prepared_functions == 2
 			assert runtime.libjs_native_template_audit_.unsupported_functions == 0
 		} else {
-			assert global.get_without_side_effects(libjs.PropertyName.from_str('answer')).number == 42
+			assert global.get_without_side_effects(libjs.PropertyName.from_str('answer')).as_double() == 42
 			stats := runtime.native_code_cache_stats()
 			assert stats.cache_hits > 0 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && stats.last_error == ''
 		}

@@ -56,21 +56,21 @@ pub fn canonical_numeric_index_string(key PropertyName, mode CanonicalIndexMode)
 	argument := key.as_string()
 	if argument.is_empty() { return CanonicalIndex{} }
 	mut cursor := 0
-	if argument.data[cursor] == `-` {
+	if argument.as_slice()[cursor] == `-` {
 		cursor++
 		if cursor == argument.len() { return CanonicalIndex{} }
 	}
-	if argument.data[cursor] == `0` {
+	if argument.as_slice()[cursor] == `0` {
 		cursor++
 		if cursor == argument.len() { return CanonicalIndex.create(.numeric, 0) }
-		if argument.data[cursor] != `.` { return CanonicalIndex{} }
+		if argument.as_slice()[cursor] != `.` { return CanonicalIndex{} }
 		cursor++
 		if cursor == argument.len() { return CanonicalIndex{} }
 	}
 	if argument.str() in ['Infinity', '-Infinity', 'NaN'] {
 		return CanonicalIndex.create(.numeric, 0)
 	}
-	if argument.data[cursor] < `0` || argument.data[cursor] > `9` { return CanonicalIndex{} }
+	if argument.as_slice()[cursor] < `0` || argument.as_slice()[cursor] > `9` { return CanonicalIndex{} }
 	// StringToNumber's whitespace trimming cannot admit extra keys: the final
 	// UTF-16 comparison enforces the source's untrimmed numeric round trip.
 	number := string_to_number(argument)
