@@ -53,13 +53,26 @@ fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, valu
 		&& object.reads_key_directly(PropertyName.from_number(0)) {
 		// Dense arrays store each element at its index. A missing, reordered,
 		// or accessor property needs the full lookup and can change later entries.
-		for index < count && index < object.properties.len {
-			property := object.own_property_at(index)
-			if property.key.kind != .number_key || property.key.number != u32(index)
-				|| property.value.is_accessor() { break }
-			workspace.values[index] = property.value
-			record_direct_property_read()
-			index++
+		if object.has_dense_array_properties() {
+			stored_count := object.properties.len
+			index = if stored_count < count { stored_count } else { count }
+			if index > 0 {
+				unsafe {
+					C.memcpy(&workspace.values[0], object.properties.data, uint(index) * sizeof(Value))
+				}
+			}
+			$if test {
+				for _ in 0 .. index { record_direct_property_read() }
+			}
+		} else {
+			for index < count && index < object.properties.len {
+				property := object.own_property_at(index)
+				if property.key.kind != .number_key || property.key.number != u32(index)
+					|| property.value.is_accessor() { break }
+				workspace.values[index] = property.value
+				record_direct_property_read()
+				index++
+			}
 		}
 	}
 	for ; index < count; index++ {

@@ -18,6 +18,10 @@ fn test_array_like_arguments_keep_getter_order_and_release_workspaces_after_thro
 			};
 			var result=add.apply(receiver,args);
 			var packed=Reflect.apply(add,receiver,[17,24]);
+			var tail=[17];
+			tail.length=2;
+			Object.setPrototypeOf(tail,{get 1(){reads+="T";tail[0]=0;return 24}});
+			var afterTail=Reflect.apply(add,receiver,tail);
 			var sparse=[17,,0];
 			Object.setPrototypeOf(sparse,{get 1(){reads+="B";sparse[2]=24;return 0}});
 			var afterHole=(function(a,b,c){return a+b+c+1}).apply(null,sparse);
@@ -33,8 +37,8 @@ fn test_array_like_arguments_keep_getter_order_and_release_workspaces_after_thro
 			try { add.apply(receiver,{length:4294967296,get 0(){reads+="!"}}) }
 			catch(e){overLimit=true}
 			var long=(function(){return arguments[8]}).apply(null,[0,1,2,3,4,5,6,7,42]);
-			result===42&&packed===42&&afterHole===42&&afterReorder===42&&mapped(0,24)===42
-				&&reads==="LAB"&&caught&&overLimit&&long===42
+			result===42&&packed===42&&afterTail===42&&afterHole===42&&afterReorder===42&&mapped(0,24)===42
+				&&reads==="LATB"&&caught&&overLimit&&long===42
 				&&Reflect.apply(add,receiver,[17,24])===42;
 		', vm.realm(), 'array-like-workspace.js', unsafe { nil })!
 		assert vm.run(mut script)!.as_bool()
