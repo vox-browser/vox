@@ -3,6 +3,79 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## LibJS cold-load diagnosis on December 2, 2026
+
+An unsigned-in Vox visit reached Reddit's sign-in page. A fresh Brave
+visit timed out waiting for the listing. The comparison below replayed
+148 frozen responses at their original HTTPS URLs in both browsers.
+The [public August 23 snapshot](https://web.archive.org/web/20260823182837id_/https://old.reddit.com/r/UkraineRussiaReport/)
+provided the listing HTML. The replay supplied the original author scripts
+and kept outside requests from reaching the network.
+
+Each run opened a new browser process with an empty profile and HTTP cache.
+The window captured a 1024×768 document viewport at scale 1 with zero fixed
+settle delay. Each browser waited for document readiness and a listing-post
+selector, and each audit confirmed all 25 posts in order. The interval runs
+from process launch to a complete native PNG in Vox and from the
+LaunchServices request to the complete DevTools PNG response in Brave.
+Vox ran LibJS with JavaScriptCore uninitialized and the default cold code
+caches. Its replay reported an exception from Reddit's missing guest
+tracking cookie.
+
+| Pair | Vox with LibJS (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 2883.821 | 2125.770 |
+| 2 | 2994.224 | 2740.287 |
+| 3 | 2024.753 | 2812.881 |
+| 4 | 2068.575 | 3924.973 |
+| 5 | 2123.512 | 1555.715 |
+| 6 | 2024.670 | 1697.702 |
+| 7 | 2005.819 | 1531.993 |
+| Median | 2068.575 | 2125.770 |
+
+Vox finished later in five of seven pairs. The median paired delay was
+326.968 ms. The 18-core host's one-minute load ranged from 118.74 to
+157.79 across these launches. Relative to each engine's first PNG, other
+captures differed by up to 13,503 RGBA pixels in Vox and 367,518 in Brave.
+The variable screenshots and host contention make the timing diagnostic.
+All measured browser roots and the 3 GiB guard exited zero. The guard
+adopted the LaunchServices roots and sampled 1,120,845,824 bytes at peak.
+The initial Brave launch directly from the executable failed to start
+DevTools and supplied no timed capture.
+
+Vox build `20261202-210229-6b3e542f` used parallel production C at
+`6e03f7e72` with executable SHA-256
+`87eae8d4acc1de74a2a1b461dc6ea414e82d99146418229bccd6858fbaebf290`.
+Brave 158.1.100.59 used Chromium 158.0.8127.92 and executable SHA-256
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+The Brave framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The replay manifest SHA-256 was
+`1790d786cf491719a5adcac20132bd250df8f1a9d335828d949437494d963899`.
+Executable, dependency and replay input identities were checked during the
+cohort. The OS caches were retained.
+
+A separate LibJS trace seeded the synthetic guest cookie and kept native
+lookup enabled. Two alternating pairs started with empty caches and held
+background bytecode completion disabled. Turning off the persistent
+bytecode cache reduced the exclusive main-thread instructions attributed
+to JavaScript execution and bindings from 2,890,748,278 to 2,666,300,758
+and from 2,818,403,302 to 2,651,778,439. The separate trace measures cache
+overhead in the browser's JavaScript phase. Its varying captures leave
+the elapsed impact unresolved. The seeded manifest SHA-256 was
+`0c092a3c0e21b7a78d09f9d431c7e82404610573b7ef96ce8587f5453d2b5e1a`.
+
+Commit `05ff8afe8` appends compiled-code cache integers and UTF-16
+spans in bulk on little-endian hosts. The byte layout tests cover
+unaligned fields, padding, empty strings and lone surrogates. V
+`0.5.2 3c6a222` compiled and ran `code_cache_codec_test.v` and
+`code_cache_test.v` with C, `-enable-globals` and `-memory-limit 10G`
+under both default GC and `-gc none`. All four executions and their
+guards exited zero. The codec test also passed with `-prod -prealloc -gc none`.
+The upstream AST driver exited 1 with 99 of 100 exact matches and the
+previously recorded `classes.js` mismatch. Browser timing with the
+new codec awaits the shared production build.
+
 ## Startup change
 
 Commit `a475e724` starts the configured macOS filter helper on a background
