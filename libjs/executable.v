@@ -11,7 +11,10 @@ module libjs
 pub struct SourceCode {
 pub:
 	filename Utf16String
-	code     Utf16String
+	// Empty once release_ascii_units() replaced it with `ascii_text`.
+	code Utf16String
+mut:
+	ascii_text string
 }
 
 pub fn SourceCode.create(filename Utf16String, code Utf16String) &SourceCode {
@@ -19,6 +22,51 @@ pub fn SourceCode.create(filename Utf16String, code Utf16String) &SourceCode {
 		filename: filename
 		code:     code
 	}
+}
+
+// Large sources only: a small one's units cost little.
+const ascii_source_units_release_threshold = 16 * 1024
+
+// An all-ASCII source's code units equal the bytes of its UTF-8 text, which
+// its parse keeps anyway. Read units from that text and drop the UTF-16 copy.
+// UTF-8 and UTF-16 lengths are equal only without non-ASCII characters; the
+// comparison below also proves `text` is this source.
+fn (mut source SourceCode) release_ascii_units(text string) {
+	units := source.code.as_slice()
+	if units.len < ascii_source_units_release_threshold || text.len != units.len { return }
+	for index in 0 .. units.len {
+		if units[index] != u16(text[index]) { return }
+	}
+	source.ascii_text = text
+	unsafe {
+		mut code := &Utf16String(&source.code)
+		*code = Utf16String{}
+	}
+}
+
+// Drops the code units of a large all-ASCII source after compilation; see
+// SourceCode.release_ascii_units().
+fn (mut executable Executable) release_ascii_source_units() {
+	parsed := executable.parsed_source
+	if parsed == unsafe { nil } { return }
+	mut source := executable.source_code or { return }
+	source.release_ascii_units(parsed.source_text)
+}
+
+pub fn (source &SourceCode) unit_count() int {
+	return if source.ascii_text.len > 0 { source.ascii_text.len } else { source.code.len() }
+}
+
+fn (source &SourceCode) unit_at(index int) u16 {
+	return if source.ascii_text.len > 0 { u16(source.ascii_text[index]) } else { source.code.as_slice()[index] }
+}
+
+// Units [start, end) as an owned string, like utf16_string_from_code_units().
+fn (source &SourceCode) units_between(start int, end int) Utf16String {
+	if source.ascii_text.len > 0 {
+		return Utf16String{...utf16_string(source.ascii_text[start..end]), storage_: &Utf16Storage{ascii: true}}
+	}
+	return utf16_string_from_code_units(source.code.as_slice()[start..end])
 }
 
 // The parser owns the name SourceRange, so the runtime range is SourceCodeRange.
@@ -50,6 +98,12 @@ pub struct SourceMapEntry {
 pub:
 	bytecode_offset u32
 	source_range    SourceCodeRange
+}
+
+// Compiler-generated positions all refer to the executable's source_code.
+struct BytecodeSourcePosition {
+	bytecode_offset u32
+	start           Position
 }
 
 pub struct ClassSourceSpan {
@@ -91,12 +145,14 @@ mut:
 	call_plan ?&FunctionCallPlan
 	property_hints []u32
 	binding_hints  []u32
-	// PropertyName of each string constant (constant_keys.v).
-	constant_keys []PropertyName
 	// Frame slots of each instruction's operands (operand_slots.v).
 	operand_slots             []OperandSlots
 	operand_slot_instructions voidptr
 	operand_slot_bases        [4]u32
+	bytecode_source_positions []BytecodeSourcePosition
+	// Parameter and var registers used by function entry. All closures using
+	// this body share its layout.
+	function_register_bindings []FunctionRegisterBinding
 }
 
 pub fn (executable &Executable) get_identifier(index u32) Utf16String {
@@ -121,27 +177,47 @@ pub fn (executable &Executable) exception_handlers_for_offset(offset u32) ?Excep
 	return none
 }
 
-pub fn (executable &Executable) source_range_at(offset u32) ?SourceCodeRange {
-	if offset >= executable.bytecode_length {
-		return none
+@[inline; direct_array_access]
+fn (mut generator BytecodeGenerator) record_source_position(offset u32, start Position) {
+	positions := generator.executable.bytecode_source_positions
+	if positions.len > 0 && positions[positions.len - 1].start == start {
+		return
 	}
-	if executable.source_map.len == 0 {
-		return none
-	}
+	push_compiler_output(mut generator.executable.bytecode_source_positions, BytecodeSourcePosition{
+		bytecode_offset: offset
+		start:           start
+	}, generator.output_storage)
+}
+
+fn source_map_index_at[T](entries []T, offset u32) int {
 	mut low := 0
-	mut high := executable.source_map.len
+	mut high := entries.len
 	for low < high {
 		middle := low + (high - low) / 2
-		if executable.source_map[middle].bytecode_offset <= offset {
+		if entries[middle].bytecode_offset <= offset {
 			low = middle + 1
 		} else {
 			high = middle
 		}
 	}
-	if low == 0 {
+	return low - 1
+}
+
+pub fn (executable &Executable) source_range_at(offset u32) ?SourceCodeRange {
+	if offset >= executable.bytecode_length {
 		return none
 	}
-	return executable.source_map[low - 1].source_range
+	if executable.source_map.len > 0 {
+		index := source_map_index_at(executable.source_map, offset)
+		if index < 0 { return none }
+		return executable.source_map[index].source_range
+	}
+	index := source_map_index_at(executable.bytecode_source_positions, offset)
+	if index < 0 { return none }
+	return SourceCodeRange{
+		code:  executable.source_code
+		start: executable.bytecode_source_positions[index].start
+	}
 }
 
 pub fn (executable &Executable) get_source_range(program_counter u32) SourceCodeRange {

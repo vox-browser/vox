@@ -53,7 +53,7 @@ enum GridFlexibleMinimumPhase {
 	max_content
 }
 
-fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMinimumPhase, columns bool, available_size AvailableSize) bool {
+fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMinimumPhase, _columns bool, available_size AvailableSize) bool {
 	return match phase {
 		.intrinsic {
 			available_size.is_max_content() || track.minimum_intrinsic

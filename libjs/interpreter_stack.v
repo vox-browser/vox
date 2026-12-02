@@ -27,6 +27,11 @@ mut:
 	// native_call_frames.v: one argument-only frame per native nesting depth.
 	native_frames      []&ExecutionContext
 	native_frame_depth int
+	// Cleared frames whose buffers have left the bounded layout pool.
+	empty_frames []&ExecutionContext
+	retired_values FrameValuePool
+	reused_frame_records u64
+	retired_frame_buffer_bytes u64
 }
 
 pub fn InterpreterStack.new() InterpreterStack {
@@ -55,18 +60,33 @@ fn frame_size_in_bytes(tail_count u64) uint {
 pub fn (mut stack InterpreterStack) allocate(registers_and_locals_count u32, constants []Value, arguments_count u32) ?&ExecutionContext {
 	tail_count := u64(registers_and_locals_count) + u64(constants.len) + u64(arguments_count)
 	size := frame_size_in_bytes(tail_count)
-	new_top := stack.top_ + size
-	if new_top > stack.limit {
+	if size > stack.size_remaining() {
 		return none
 	}
 	mut context := ExecutionContext.create(registers_and_locals_count, constants, arguments_count)
+	stack.push_frame(mut context, size)
+	return context
+}
+
+// Suspension snapshots already own their value storage. Charge the same stack
+// space as a new frame before making the saved context active.
+fn (mut stack InterpreterStack) attach_suspended_frame(mut context ExecutionContext, executable &Executable) bool {
+	tail_count := u64(executable.registers_and_locals_count) + u64(executable.constants.len) + u64(context.argument_count)
+	size := frame_size_in_bytes(tail_count)
+	if context.stack_allocated || size > stack.size_remaining() {
+		return false
+	}
+	stack.push_frame(mut context, size)
+	return true
+}
+
+fn (mut stack InterpreterStack) push_frame(mut context ExecutionContext, size uint) {
 	context.frame_id = stack.next_frame_id
 	stack.next_frame_id++
 	context.stack_offset = stack.top_
 	context.stack_allocated = true
-	stack.contexts << context
-	stack.top_ = new_top
-	return context
+	stack.contexts << &context
+	stack.top_ += size
 }
 
 // deallocate releases every frame allocated at or above the mark.

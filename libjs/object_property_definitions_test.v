@@ -46,7 +46,7 @@ fn test_bulk_definitions_preserve_own_key_order_and_skip_non_enumerable_or_priva
 	assert result == target
 	assert reads.keys == ['3', '9', 'last', 'Symbol(public)']
 	assert target.own_property_keys().len == 4
-	assert target.get(mut vm, PropertyName.from_symbol(symbol))!.number == 42
+	assert target.get(mut vm, PropertyName.from_symbol(symbol))!.as_double() == 42
 	assert !target.has_own_property(PropertyName.from_str('hidden'))
 	assert !target.has_own_property(PropertyName.from_symbol(private))
 }
@@ -77,12 +77,12 @@ fn test_bulk_descriptor_conversion_failure_leaves_the_target_unchanged() {
 			assert false
 		} else {
 			if throw_getter {
-				assert thrown_value(err).number == 17
+				assert thrown_value(err).as_double() == 17
 			} else {
 				assert thrown_value(err).as_object().error_kind()? == .type_error
 			}
 		}
-		assert target.get(mut vm, PropertyName.from_str('first'))!.number == 1
+		assert target.get(mut vm, PropertyName.from_str('first'))!.as_double() == 1
 		assert target.own_property_keys().len == 1
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
 	}
@@ -109,8 +109,8 @@ fn test_bulk_definition_failure_retains_earlier_writes_after_gathering_all_descr
 		assert thrown_value(err).as_object().error_kind()? == .type_error
 	}
 	assert reads.keys == ['first', 'locked', 'last']
-	assert target.get(mut vm, PropertyName.from_str('first'))!.number == 42
-	assert target.get(mut vm, PropertyName.from_str('locked'))!.number == 1
+	assert target.get(mut vm, PropertyName.from_str('first'))!.as_double() == 42
+	assert target.get(mut vm, PropertyName.from_str('locked'))!.as_double() == 1
 	assert !target.has_own_property(PropertyName.from_str('last'))
 }
 
@@ -128,6 +128,6 @@ fn test_descriptor_getters_can_remove_later_source_properties_before_their_turn(
 	properties.define_direct_accessor(first, getter.object, none, attribute_enumerable)
 	properties.create_data_property(mut vm, second, js_undefined()) or { panic(err) }
 	target.define_properties(mut vm, properties)!
-	assert target.get(mut vm, first)!.number == 42
+	assert target.get(mut vm, first)!.as_double() == 42
 	assert !target.has_own_property(second)
 }

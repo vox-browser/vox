@@ -12,7 +12,7 @@ pub fn to_integer_or_infinity(number f64) f64 {
 }
 
 pub fn (value Value) to_integer_or_infinity(mut vm VM) !f64 {
-	return to_integer_or_infinity(value.to_number(mut vm)!.number)
+	return to_integer_or_infinity(value.to_number(mut vm)!.as_double())
 }
 
 // Runtime/Value.cpp::ToLength. Match upstream's size_t limit on 32-bit hosts.

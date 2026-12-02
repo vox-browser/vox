@@ -11,7 +11,13 @@ fn test_simple_declaration_reuse_preserves_grammar_importance_and_mutation() {
 	expected := expected_parser.parse_as_css_stylesheet(none, none)
 	for _ in 0 .. 3 {
 		mut sheet := parse_css_stylesheet_in_workspace(params, source, none, none, true)
-		mut actual := sheet.rules.rules[0].style()?
+		begin_parsed_value_cache()
+		mut actual := sheet.rules.rules[0].style() or {
+			end_parsed_value_cache()
+			panic('missing materialized declarations')
+		}
+		assert '10px' in css_parsed_value_cache[int(PropertyID.width)]
+		end_parsed_value_cache()
 		control := expected.rules.rules[0].style()?
 		for property in ['width', 'color', 'display', '--size', 'height', 'margin', 'background-image'] {
 			assert actual.get_property_value(property) == control.get_property_value(property)

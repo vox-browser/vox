@@ -39,15 +39,15 @@ fn chromium_selector_without_mozilla_aliases(selector Selector) ?Selector {
 				}
 			} else if simple.type_ == .pseudo_class {
 				mut pseudo := simple.pseudo_class()
-				mut arguments := []Selector{}
+				mut argument_values := []Selector{}
 				for child in pseudo.argument_selector_list.selectors {
 					if supported := chromium_selector_without_mozilla_aliases(child) {
-						arguments << supported
+						argument_values << supported
 					} else if !pseudo.is_forgiving {
 						return none
 					}
 				}
-				pseudo.argument_selector_list = SelectorList{selectors: arguments}
+				pseudo.argument_selector_list = SelectorList{selectors: argument_values}
 				replacement = SimpleSelector.with_pseudo_class(simple.type_, pseudo)
 			}
 			simples << replacement

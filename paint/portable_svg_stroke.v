@@ -126,7 +126,7 @@ fn raster_portable_svg_stroke(mut pixels []u8, bounds painting.IntRect, path_in 
 	surface_matrix [6]f32, data &layout.PaintSVGPathData, color u32,
 	style_in ?cpuraster.CanvasPaintStyle, opacity f32, width f32, miter f32) bool {
 	mut path := path_in
-	mut matrix := surface_matrix
+	mut matrix := unsafe { surface_matrix }
 	mut style := style_in
 	if data.non_scaling_stroke {
 		path, style = portable_svg_stroke_in_surface(path_in, surface_matrix, style_in)

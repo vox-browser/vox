@@ -39,6 +39,67 @@ def patch_shader_compilation(source, helper):
                            '        if (nil == vs_lib) {', 1)
 
 
+def patch_host_transfers(source, helper):
+    queue = '    id<MTLCommandQueue> cmd_queue;'
+    image = '\n    } mtl;\n} _sg_mtl_image_t;'
+    setup = '_SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {'
+    release = '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
+    create = 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
+    commit = '        [_sg.mtl.cmd_buffer commit];'
+    for old, new in [
+        (queue, queue + '\n    bool vox_host_transfers, vox_frame_failed;\n'
+         '    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];'),
+        (image, '\n        bool vox_host_transfer;' + image),
+        (setup, '#include ' + json.dumps(str(helper.resolve())) + '\n\n' + setup),
+        (release, '    vox_gg_metal_finish_frames();\n' + release),
+        (create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);'),
+        (commit, '        vox_gg_metal_track_frame();\n' + commit),
+    ]:
+        if source.count(old) != 1:
+            raise RuntimeError('Unsupported Sokol Metal host transfer: ' + old)
+        source = source.replace(old, new, 1)
+    pass_start = source.index('_SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass) {')
+    begin = source.index('    if (nil == _sg.mtl.cmd_buffer) {', pass_start)
+    end = source.index('\n\n    // if this is first pass in frame, get uniform buffer base pointer', begin)
+    source = (source[:begin] + '    if (!vox_gg_metal_begin_frame_commands()) {\n'
+              '        _sg.cur_pass.valid = false;\n        return;\n    }' + source[end:])
+    shutdown = '    // wait for the last frame to finish\n'
+    if source.count(shutdown) != 1:
+        raise RuntimeError('Unsupported Sokol Metal shutdown')
+    source = source.replace(shutdown, '    vox_gg_metal_submit_compute_only_frame();\n' + shutdown, 1)
+    return patch_uniform_storage(source)
+
+
+def patch_uniform_storage(source):
+    storage = '    id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];'
+    initial = 'newBufferWithLength:(NSUInteger)_sg.mtl.ub_size'
+    bind = '_SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {'
+    copy = '    uint8_t* dst = &_sg.mtl.cur_ub_base_ptr[_sg.mtl.cur_ub_offset];'
+    replacements = [
+        (storage, storage + '\n    bool vox_uniform_buffer_grew;'),
+        (initial, 'newBufferWithLength:vox_gg_metal_initial_uniform_capacity((NSUInteger)_sg.mtl.ub_size)'),
+        (bind, bind + '\n    _sg.mtl.vox_uniform_buffer_grew = false;'),
+        (copy, '    if (!vox_gg_metal_reserve_uniforms(data->size)) return;\n' + copy),
+    ]
+    for stage in ('Vertex', 'Fragment'):
+        offset = (f'[_sg.mtl.cmd_encoder set{stage}BufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset '
+                  'atIndex:(NSUInteger)ub_index];')
+        buffer = (f'[_sg.mtl.cmd_encoder set{stage}Buffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index] '
+                  'offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];')
+        name = stage.lower()
+        offset_stat = f'_sg_stats_add(metal.uniforms.num_set_{name}_buffer_offset, 1);'
+        buffer_stat = f'_sg_stats_add(metal.bindings.num_set_{name}_buffer, 1);'
+        replacements.append((offset + '\n        ' + offset_stat,
+                             'if (_sg.mtl.vox_uniform_buffer_grew) {\n            ' + buffer +
+                             '\n            ' + buffer_stat + '\n        } else {\n            ' + offset +
+                             '\n            ' + offset_stat + '\n        }'))
+    for old, new in replacements:
+        if source.count(old) != 1:
+            raise RuntimeError('Unsupported Sokol Metal uniform storage: ' + old)
+        source = source.replace(old, new, 1)
+    return source
+
+
 def patch_pipeline_compilation(source, helper):
     start = '_SOKOL_PRIVATE sg_resource_state _sg_mtl_create_pipeline('
     end = '_SOKOL_PRIVATE void _sg_mtl_discard_pipeline('
@@ -83,6 +144,7 @@ def patch_d3d11_transfers(source, helper):
 def prepare_sokol_metal(modules, vlib, output_root=None, *, d3d11=False):
     repo = Path(__file__).resolve().parents[1]
     helper = repo / 'native/include/native_gg_metal_transfer.h'
+    host_helper = repo / 'native/include/native_gg_metal_host_transfer.h'
     shader_helper = repo / 'native/include/native_gg_metal_shaders.h'
     pipeline_helper = repo / 'native/include/native_gg_metal_pipelines.h'
     source = vlib.parent / 'thirdparty/sokol/sokol_gfx.h'
@@ -92,8 +154,9 @@ def prepare_sokol_metal(modules, vlib, output_root=None, *, d3d11=False):
     if original.count(include) != 1:
         raise RuntimeError('Unsupported Sokol native include declaration')
     header = patch_shader_compilation(patch_header(source.read_text(), helper), shader_helper)
+    header = patch_host_transfers(header, host_helper)
     header = patch_pipeline_compilation(header, pipeline_helper)
-    helpers = [helper, shader_helper, pipeline_helper]
+    helpers = [helper, host_helper, shader_helper, pipeline_helper]
     if d3d11:
         d3d11_helper = repo / 'native/include/native_gg_d3d11_transfer.h'
         header = patch_d3d11_transfers(header, d3d11_helper)

@@ -56,7 +56,7 @@ fn test_native_indices_keep_exact_budgets_and_compiler_free_fresh_vm_reuse() {
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('function at(o,k){return o[k]}function use(){try{return at([42],0)}finally{}}use()', vm.realm(), 'index-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 42
+		assert vm.run(mut script)!.as_double() == 42
 		stats := vm.compile_native_code(cache, if mode == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (mode != 0)
 		set_native_indices_for_testing(mode == 2)
@@ -99,7 +99,7 @@ fn test_native_index_guard_uses_owned_values_without_allocation_and_rejects_chan
 	before := platform.thread_arena_usage().used
 	for _ in 0 .. 10000 {
 		assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 1
-		assert result.number == 42
+		assert result.as_double() == 42
 	}
 	$if prealloc { assert platform.thread_arena_usage().used - before < 4096 }
 	frame.values[8] = Value.from_f64(0.5)
@@ -113,5 +113,5 @@ fn test_native_index_guard_uses_owned_values_without_allocation_and_rejects_chan
 	assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
 	frame.values = []Value{len: 4}
 	assert native_index_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
-	assert result.number == 42
+	assert result.as_double() == 42
 }

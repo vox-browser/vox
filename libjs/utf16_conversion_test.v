@@ -14,7 +14,7 @@ fn test_utf16_matches_rune_conversion() {
 	long := 'const x = "é";\n'.repeat(1000)
 	assert utf16(long) == utf16_from_runes(long)
 	converted := utf16_string('aé😀')
-	assert converted.data == [u16(0x61), 0xe9, 0xd83d, 0xde00] && converted.data.cap >= converted.data.len
+	assert converted.as_slice() == [u16(0x61), 0xe9, 0xd83d, 0xde00] && converted.as_slice().cap >= converted.len()
 }
 
 fn test_utf16_ascii_groups_keep_unicode_and_malformed_boundaries() {

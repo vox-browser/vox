@@ -11,6 +11,7 @@ pub fn (mut d Document) enable_native_storage() {
 			persistent := platform.enter_persistent()
 			defer { platform.leave_persistent(persistent) }
 			mut storage := platform.new_retained_arena('native document')
+			platform.js_heap_collect_arena(storage.arena)
 			d.native_storage_ = storage
 			storage.add_cleanup(fn [storage] () {
 				retire_ranges_in_native_storage(storage)
@@ -32,16 +33,28 @@ pub fn (mut d Document) enable_native_storage() {
 fn retire_ranges_in_native_storage(storage &platform.RetainedArena) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	// A collected storage (platform.js_heap_collect_arena) cannot locate its
+	// nodes by address; compare the range's documents' storage instead.
+	collected := platform.js_heap_routes(storage.arena)
 	for key in dom_live_ranges.keys() {
 		range := dom_live_ranges[key] or { continue }
-		if storage.arena.contains(voidptr(range.start_container()))
-			|| storage.arena.contains(voidptr(range.end_container())) {
-			dom_live_ranges.delete(key)
+		owned := if collected {
+			range_container_storage(range.start_container()) == voidptr(storage)
+				|| range_container_storage(range.end_container()) == voidptr(storage)
+		} else {
+			storage.arena.contains(voidptr(range.start_container()))
+				|| storage.arena.contains(voidptr(range.end_container()))
 		}
+		if owned { dom_live_ranges.delete(key) }
 	}
 }
 
 pub fn (d &Document) native_storage() &platform.RetainedArena { return d.native_storage_ }
+
+fn range_container_storage(node &Node) voidptr {
+	if node == unsafe { nil } { return unsafe { nil } }
+	return voidptr(node.document().native_storage_)
+}
 
 // Inert parser documents have their own DOM identity, but their nodes belong
 // to the containing document's allocation lifetime and return to it on adoption.
@@ -121,6 +134,9 @@ pub fn (mut d Document) release_native_storage() {
 	d.retire_native_layout()
 	d.release_pending_style_invalidation_storage()
 	d.rule_selector_memo_handle_ = unsafe { nil }
+	if hook := d.selector_query_hook_ {
+		if hook.uses_native_storage { d.selector_query_hook_ = none }
+	}
 	mut storage := d.native_storage_
 	d.native_storage_ = unsafe { nil }
 	borrowed := d.native_storage_borrowed_

@@ -108,7 +108,7 @@ fn test_cssom_builder_bounds_all_property_ids_and_publishes_owned_slots() {
 
 fn test_cssom_builder_parser_publishes_exact_slots_and_preserves_custom_properties() {
 	actual := parse_css_property_declaration_block_for_style_properties(ParsingParams{},
-		'color:red; margin:1px; --image:url(icon.svg); color:blue!important; color:green; padding:2px')
+		'color:red; margin:1px; --image:url(earlier.svg)!important; --image:url(icon.svg)!important; --image:url(ignored.svg); color:blue!important; color:green; padding:2px')
 	assert actual.properties.cap == actual.properties.len
 	assert actual.properties.len == 9
 	assert actual.get_property_value('color') == 'blue'
@@ -116,4 +116,5 @@ fn test_cssom_builder_parser_publishes_exact_slots_and_preserves_custom_properti
 	assert actual.get_property_value('margin-left') == '1px'
 	assert actual.get_property_value('padding-right') == '2px'
 	assert actual.get_property_value('--image') == 'url(icon.svg)'
+	assert actual.get_property_priority('--image') == 'important'
 }

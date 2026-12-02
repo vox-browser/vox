@@ -44,8 +44,11 @@ fn test_insertions_send_child_state_only_when_asked() {
 // and inserts it, which is the facade's retry.
 fn test_unknown_children_are_created_from_the_state_of_the_retry() {
 	mut document := html.parse_document('<!doctype html><body><div id="host"></div></body>')
+	document.enable_native_storage()
 	mut runtime := browserjs.Runtime.create_with_engine(.javascriptcore)
-	defer { runtime.close(); document.finalize() }
+	defer { runtime.close(); document.finalize(); document.release_native_storage() }
+	mut owner := document.enter_native_storage()
+	defer { owner.finish() }
 	mut binding := &CompactElementQueryBinding{document: document, runtime: &runtime}
 	host := document.get_element_by_id('host') or { panic('host') }
 	requests := compact_child_state_requests
@@ -57,4 +60,9 @@ fn test_unknown_children_are_created_from_the_state_of_the_retry() {
 	binding.node_tree_query(host.as_node(), 'appendNode', '{"child":"__facade_only","reference":"","state":{"tagName":"#text","textContent":"made from state"}}')!
 	assert host.inner_html() or { '' } == 'made from state'
 	assert compact_child_state_requests == requests + 1
+	// Fallback insertion may publish state strings and keys from its JSON
+	// input. They must remain readable after that input's workspace retires.
+	binding.node_tree_query(host.as_node(), 'appendNode', r'{"reference":"","child":"\u0066acade","state":{"tagName":"b","bridgeKey":"facade","attributes":{"id":"retained"},"textContent":"retained λ"}}')!
+	assert binding.node_for_key('facade')?.text_content()? == 'retained λ'
+	assert document.get_element_by_id('retained')?.local_name() == 'b'
 }

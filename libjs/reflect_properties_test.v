@@ -50,7 +50,7 @@ fn test_reflect_properties_validate_targets_before_keys_and_preserve_abrupt_key_
 		{
 			assert false
 		} else {
-			assert thrown_value(err).number == 77
+			assert thrown_value(err).as_double() == 77
 		}
 		assert log.events == ['key']
 		log.events.clear()
@@ -85,7 +85,7 @@ fn test_reflect_define_property_converts_key_then_descriptor_before_returning_bo
 	], none)!
 	assert !result.as_bool()
 	assert log.events == ['key', 'enumerable', 'configurable', 'value', 'writable']
-	assert object.get(mut vm, PropertyName.from_str('answer'))!.number == 42
+	assert object.get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 	log.events.clear()
 	descriptor.define_native_accessor(mut vm, vm.realm(), PropertyName.from_str('value'), fn [mut log] (mut vm VM) !Value {
 		log.events << 'value'
@@ -99,7 +99,7 @@ fn test_reflect_define_property_converts_key_then_descriptor_before_returning_bo
 	{
 		assert false
 	} else {
-		assert thrown_value(err).number == 99
+		assert thrown_value(err).as_double() == 99
 	}
 	assert log.events == ['key', 'enumerable', 'configurable', 'value']
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -117,7 +117,7 @@ fn test_reflect_get_and_set_distinguish_absent_receiver_from_explicit_undefined_
 			return Value.from_i32(77)
 		}, fn [receiver] (mut vm VM) !Value {
 			assert same_value(vm.this_value(), receiver)
-			assert vm.argument(0).number == 99
+			assert vm.argument(0).as_double() == 99
 			return throw_completion(Value.from_i32(55))
 		}, 0, vm.realm().function_prototype)
 		mut read_arguments := [Value.from_object(child),
@@ -128,11 +128,11 @@ fn test_reflect_get_and_set_distinguish_absent_receiver_from_explicit_undefined_
 			write_arguments << receiver
 		}
 		read := reflect_property_call(mut vm, 'get', read_arguments, none)!
-		assert read.number == 77
+		assert read.as_double() == 77
 		if _ := reflect_property_call(mut vm, 'set', write_arguments, none) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 55
+			assert thrown_value(err).as_double() == 55
 		}
 	}
 	parent.define_direct_property(PropertyName.from_str('value'), Value.from_i32(1), 7)
@@ -140,8 +140,8 @@ fn test_reflect_get_and_set_distinguish_absent_receiver_from_explicit_undefined_
 	result := reflect_property_call(mut vm, 'set', [Value.from_object(parent), key,
 		Value.from_i32(42), Value.from_object(child)], none)!
 	assert result.as_bool()
-	assert child.get(mut vm, PropertyName.from_str('value'))!.number == 42
-	assert parent.get(mut vm, PropertyName.from_str('value'))!.number == 1
+	assert child.get(mut vm, PropertyName.from_str('value'))!.as_double() == 42
+	assert parent.get(mut vm, PropertyName.from_str('value'))!.as_double() == 1
 	primitive := reflect_property_call(mut vm, 'set', [Value.from_object(parent), key,
 		Value.from_i32(77), js_undefined()], none)!
 	assert !primitive.as_bool()

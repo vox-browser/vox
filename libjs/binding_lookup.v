@@ -53,7 +53,7 @@ fn binding_lookup_limit() int {
 
 fn binding_lookup_hash(name Utf16String) u64 {
 	mut hash := u64(14695981039346656037)
-	for unit in name.data { hash = (hash ^ u64(unit)) * 1099511628211 }
+	for unit in name.as_slice() { hash = (hash ^ u64(unit)) * 1099511628211 }
 	return hash
 }
 

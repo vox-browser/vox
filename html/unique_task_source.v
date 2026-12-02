@@ -1,6 +1,7 @@
 // Copyright (c) 2026, Ladybird contributors
 // SPDX-License-Identifier: BSD-2-Clause
 // HTML/EventLoop/Task.cpp UniqueTaskSource and its AK::IDAllocator pool.
+@[has_globals]
 module html
 
 import crypto.rand as crypto_rand

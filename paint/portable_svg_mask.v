@@ -172,7 +172,7 @@ fn svg_mask_ramp(mask &layout.PaintClip, bounds painting.IntRect, page_x f32, pa
 	if coverage.is_empty() || (same_x && coverage.width <= 1) || (same_y && coverage.height <= 1) {
 		return none
 	}
-	mut strip_matrix := matrix
+	mut strip_matrix := unsafe { matrix }
 	if same_x {
 		strip_matrix[4] -= f32(coverage.x)
 	} else {
@@ -212,7 +212,7 @@ fn raster_svg_mask_ramp(mut pixels []u8, pitch int, width int, operation &layout
 	} else {
 		row_bytes := width * 4
 		first := coverage.y * pitch
-		mut row := pixels[first..first + row_bytes]
+		mut row := unsafe { pixels[first..first + row_bytes] }
 		if !shade_svg_mask_strip(mut row, width, operation, ramp, luminance) {
 			unsafe { vmemset(row.data, 0, row_bytes) }
 			return false
@@ -707,7 +707,7 @@ fn (mut app BrowserApp) raster_svg_mask_stroke(mut layer PortableSVGMaskLayer, w
 		argb = portable_svg_mask_argb(color, luminance)
 		opacity = 1
 	}
-	mut local_matrix := matrix
+	mut local_matrix := unsafe { matrix }
 	local_matrix[5] -= f32(layer.rows.top)
 	mut centerline := path
 	if operation.non_scaling_stroke {

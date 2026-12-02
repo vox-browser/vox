@@ -6,28 +6,31 @@ import os
 import time
 
 struct ScopedTLSFixture {
-	directory       string
-	h2_port         int
-	h1_port         int
-	wrong_host_port int
-	http_port       int
-	proxy_port      int
-	process         &os.Process = unsafe { nil }
+	directory           string
+	h2_port             int
+	h1_port             int
+	wrong_host_port     int
+	http_port           int
+	proxy_port          int
+	handshake_gate_port int
+	process             &os.Process = unsafe { nil }
 }
 
 struct ScopedTLSReady {
-	h2_port         int
-	h1_port         int
-	wrong_host_port int
-	http_port       int
-	proxy_port      int
-	node_version    string
+	h2_port             int
+	h1_port             int
+	wrong_host_port     int
+	http_port           int
+	proxy_port          int
+	handshake_gate_port int
+	node_version        string
 }
 
 struct ScopedTLSStats {
-	handshakes     map[string]int
-	maximum_active int
-	requests       []ScopedTLSRequest
+	handshakes                 map[string]int
+	maximum_active             int
+	requests                   []ScopedTLSRequest
+	handshake_gate_connections int
 }
 
 struct ScopedTLSRequest {
@@ -50,7 +53,16 @@ fn start_scoped_tls_fixture() ?ScopedTLSFixture {
 	for _ in 0 .. 1000 {
 		if os.exists(ready) {
 			ports := json2.decode[ScopedTLSReady](os.read_file(ready) or { panic(err) }) or { panic(err) }
-			return ScopedTLSFixture{ directory: directory, h2_port: ports.h2_port, h1_port: ports.h1_port, wrong_host_port: ports.wrong_host_port, http_port: ports.http_port, proxy_port: ports.proxy_port, process: process }
+			return ScopedTLSFixture{
+				directory:           directory
+				h2_port:             ports.h2_port
+				h1_port:             ports.h1_port
+				wrong_host_port:     ports.wrong_host_port
+				http_port:           ports.http_port
+				proxy_port:          ports.proxy_port
+				handshake_gate_port: ports.handshake_gate_port
+				process:             process
+			}
 		}
 		if !process.is_alive() { panic('TLS fixture exited: ${process.stderr_slurp()}') }
 		time.sleep(10 * time.millisecond)
@@ -156,4 +168,23 @@ fn test_scoped_https_http2_timeout_recovers_once_and_discards_abandoned_progress
 		assert request.headers['cookie'] == 'scope=retained'
 		assert request.headers['user-agent'] == 'Vox scoped resource test'
 	}
+}
+
+fn test_scoped_https_recovers_from_tls_timeout_before_protocol_selection() {
+	fixture := start_scoped_tls_fixture() or {
+		eprintln('SKIP scoped TLS fixture: Node and OpenSSL required')
+		return
+	}
+	defer { fixture.close() }
+	scope := new_request_scope()
+	defer { scope.release() }
+	mut progress := ResponseBodyProgress{}
+	config := scoped_tls_config(fixture, 'https://127.0.0.1:${fixture.handshake_gate_port}/binary')
+	result := fetch_cancellable(config, scope, mut progress)!
+	assert result.response.http_version == '1.1'
+	assert result.response.body.bytes() == [u8(0), 1, 127, 128, 255, 0, 42]
+	stats := scoped_tls_stats(fixture)
+	assert stats.handshake_gate_connections == 2
+	assert stats.requests.map(it.protocol) == ['1.1']
+	assert stats.requests[0].headers['cookie'] == 'scope=retained'
 }

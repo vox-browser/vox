@@ -900,7 +900,7 @@ fn cull_path(src Path, stroke DashStroke, cull_rect ?Rect, interval_length f32) 
 	bounds_in := cull_rect or {
 		if line := src.is_line() {
 			if line[0] == line[1] {
-				mut pts := line
+				mut pts := unsafe { line }
 				adjust_zero_length_line(mut pts)
 				builder.move_to_pt(pts[0])
 				builder.line_to_pt(pts[1])
@@ -911,7 +911,7 @@ fn cull_path(src Path, stroke DashStroke, cull_rect ?Rect, interval_length f32) 
 	}
 	bounds := outset_for_dash_stroke(bounds_in, stroke)
 	if line := src.is_line() {
-		mut pts := line
+		mut pts := unsafe { line }
 		if clip_dash_line(mut pts, bounds, interval_length, 0) {
 			builder.move_to_pt(pts[0])
 			builder.line_to_pt(pts[1])

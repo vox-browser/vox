@@ -14,6 +14,7 @@ import libjs
 import url as liburl
 import highresolutiontime
 import http
+import platform
 import securecontexts
 import referrercore
 import sri
@@ -56,6 +57,7 @@ pub enum BodyBytesKind {
 pub struct BodyBytes {
 pub:
 	kind  BodyBytesKind
+	// The consume-body callback receives its own completed byte buffer.
 	bytes []u8
 }
 
@@ -75,6 +77,8 @@ pub:
 	process_response                  ?ProcessResponse
 	process_response_end_of_body      ?ProcessResponse
 	process_response_consume_body     ?ProcessResponseConsumeBody
+	// Native consumers that never expose the stream may read it directly.
+	consume_body_directly             bool
 }
 
 @[heap]
@@ -134,6 +138,7 @@ mut:
 	pending_request_            ?&Request
 	pending_network_request_    ?RequestServerRequest
 	pending_preloaded_response_ ?&PendingResponse
+	body_accumulator_           &FetchBodyAccumulator = unsafe { nil }
 	requires_network_           bool
 	has_started_request_        bool
 }
@@ -234,6 +239,11 @@ pub fn (mut controller FetchController) stop_request() {
 	assert controller.state_ != .ongoing
 	controller.pending_request_stopped_ = true
 	controller.pending_request_ = none
+	// Stopping a transport may leave its stream without a terminal event.
+	if controller.body_accumulator_ != unsafe { nil } {
+		mut accumulator := controller.body_accumulator_
+		accumulator.discard(mut controller)
+	}
 	if request := controller.pending_network_request_ {
 		controller.pending_network_request_ = none
 		if stop := request.stop { stop() }
@@ -500,12 +510,14 @@ mut:
 	body_                              ?&Body
 	cache_enabled_                     bool
 	pre_body_sniff_buffer_             []u8
+	cache_storage_                     ?&platform.Arena
 	cache_buffer_                      []u8
 	cache_body_                        ?[]u8
 	cache_body_replaces_network_buffer bool
 	network_complete_                  bool
 	network_request_                   ?RequestServerRequest
 	pending_bytes_                     []u8
+	pending_byte_storage_              &platform.Arena = unsafe { nil }
 	delivery_task_queued_              bool
 	paused_network_delivery_           bool
 }
@@ -524,6 +536,7 @@ pub fn FetchedDataReceiver.create(params &FetchParams, stream &streams.ReadableS
 	controller.set_pull_algorithm(fn () ! {})
 	controller.set_cancel_algorithm(fn [mut receiver] (reason streams.Value) ! {
 		receiver.retire_cache_storage()
+		receiver.retire_pending_byte_storage()
 		if current_params := receiver.fetch_params_ {
 			mut fetch_controller := current_params.controller
 			fetch_controller.abort(reason.description())
@@ -602,15 +615,15 @@ pub fn (mut receiver FetchedDataReceiver) handle_network_data(data NetworkRespon
 		if immutable_bytes := data.immutable_bytes {
 			if data.immutable_bytes_file_backed && receiver.cache_buffer_.len == 0
 				&& receiver.cache_body_ == none {
-				receiver.cache_body_ = immutable_bytes.clone()
+				receiver.collect_cache_bytes(immutable_bytes, true)
 			} else {
-				receiver.append_to_cache_buffer(bytes)
+				receiver.collect_cache_bytes(bytes, false)
 			}
 		} else {
-			receiver.append_to_cache_buffer(bytes)
+			receiver.collect_cache_bytes(bytes, false)
 		}
 	}
-	receiver.pending_bytes_ << bytes
+	receiver.collect_pending_bytes(bytes)
 	if receiver.pending_bytes_.len >= maximum_pending_bytes && !receiver.paused_network_delivery_ {
 		if request := receiver.network_request_ {
 			if set_paused := request.set_body_delivery_paused {
@@ -1218,8 +1231,11 @@ fn finish_main_fetch(params &FetchParams, response &Response, clear_preflight_ca
 		body := internal.body or {
 			return PendingResponse.create(mut request, Response.network_error('Response body could not be processed'))
 		}
-		bytes := body.bytes()
-		matches := sri.do_bytes_match_metadata_list(bytes, request.integrity_metadata) or { false }
+		// Integrity validation reads the encoded body and retains only its
+		// boolean result. It needs neither a body clone nor lasting hash data.
+		work := platform.begin_thread_scratch('Fetch integrity check')
+		matches := sri.do_bytes_match_metadata_list(body.source_bytes_, request.integrity_metadata) or { false }
+		work.finish()
 		if !matches {
 			resolved = Response.network_error('Response body could not be processed')
 		}

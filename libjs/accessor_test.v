@@ -45,18 +45,18 @@ fn test_ordinary_accessors_preserve_receiver_and_never_create_receiver_propertie
 	mut parent := accessor_host(mut vm, mut state)
 	mut child := Object.create(vm.realm(), parent)
 	key := PropertyName.from_str('value')
-	assert child.get(mut vm, key)!.number == 41
+	assert child.get(mut vm, key)!.as_double() == 41
 	child.set(mut vm, key, Value.from_i32(42), .yes)!
-	assert state.value.number == 42
+	assert state.value.as_double() == 42
 	assert !child.has_own_property(key)
 	assert state.events == ['get', 'set']
 	for receiver in state.receivers {
 		assert receiver.as_object() == child
 	}
 	// An accessor may also be called with a primitive receiver.
-	assert parent.internal_get(mut vm, key, Value.from_i32(7))!.number == 42
+	assert parent.internal_get(mut vm, key, Value.from_i32(7))!.as_double() == 42
 	assert parent.internal_set(mut vm, key, Value.from_i32(43), js_null())!
-	assert state.receivers[2].number == 7 && state.receivers[3].is_null()
+	assert state.receivers[2].as_double() == 7 && state.receivers[3].is_null()
 	descriptor := parent.internal_get_own_property(key)?
 	assert descriptor.is_accessor_descriptor() && !descriptor.is_data_descriptor()
 	assert descriptor.value == none && descriptor.writable == none
@@ -87,7 +87,7 @@ fn test_undefined_accessors_and_data_receivers_follow_ordinary_set_rules() {
 	assert !data.internal_set(mut vm, key, Value.from_i32(42), Value.from_object(host))!
 	assert !data.internal_set(mut vm, key, Value.from_i32(42), js_null())!
 	assert host.internal_get_own_property(key)?.is_accessor_descriptor()
-	assert data.get(mut vm, key)!.number == 1
+	assert data.get(mut vm, key)!.as_double() == 1
 }
 
 fn test_descriptor_transitions_preserve_attributes_and_reset_kind_specific_fields() {
@@ -113,19 +113,19 @@ fn test_descriptor_transitions_preserve_attributes_and_reset_kind_specific_field
 	accessor := host.internal_get_own_property(key)?
 	assert accessor.is_accessor_descriptor() && accessor.setter?.is_undefined()
 	assert accessor.enumerable? && accessor.configurable?
-	assert host.get(mut vm, key)!.number == 42
+	assert host.get(mut vm, key)!.as_double() == 42
 	assert host.internal_define_own_property(mut vm, key, PropertyDescriptor{ enumerable: false }) or {
 		panic(err)
 	}
 	updated := host.internal_get_own_property(key)?
 	assert !updated.enumerable? && updated.configurable?
 	assert same_value(updated.getter?, initial.getter?)
-	assert host.get(mut vm, key)!.number == 42
+	assert host.get(mut vm, key)!.as_double() == 42
 	assert host.internal_define_own_property(mut vm, key, PropertyDescriptor{
 		value: Value.from_i32(7)
 	}) or { panic(err) }
 	last := host.internal_get_own_property(key)?
-	assert last.value?.number == 7 && !last.writable?
+	assert last.value?.as_double() == 7 && !last.writable?
 	assert !last.enumerable? && last.configurable?
 	assert host.own_property_keys().len == 1
 }
@@ -157,7 +157,7 @@ fn test_nonconfigurable_accessors_compare_function_identity_and_reject_kind_chan
 		assert !host.internal_define_own_property(mut vm, key, replacement) or { panic(err) }
 	}
 	assert !host.internal_delete(key)
-	assert host.get(mut vm, key)!.number == 42
+	assert host.get(mut vm, key)!.as_double() == 42
 	assert !is_compatible_property_descriptor(false, PropertyDescriptor{}, none)
 	assert is_compatible_property_descriptor(true, PropertyDescriptor{}, none)
 }
@@ -172,7 +172,7 @@ fn test_freezing_accessors_preserves_setters_and_descriptor_completion_defaults(
 	assert host.set_integrity_level(mut vm, .frozen)!
 	assert host.test_integrity_level(.frozen)
 	host.set(mut vm, PropertyName.from_str('value'), Value.from_i32(42), .yes)!
-	assert host.get(mut vm, PropertyName.from_str('value'))!.number == 42
+	assert host.get(mut vm, PropertyName.from_str('value'))!.as_double() == 42
 	assert host.internal_get_own_property(PropertyName.from_str('value'))?.is_accessor_descriptor()
 	mut generic := PropertyDescriptor{}
 	assert generic.is_empty() && generic.is_generic_descriptor()
@@ -219,8 +219,8 @@ fn test_compiled_accessor_assignments_updates_and_short_circuit_order() {
 		result := execute_accessor_source(mut vm, source.replace('NULLISH', '?'.repeat(2)))!
 		assert state.events == expected, source
 		if expected.len == 2 || source == 'host.value=42;' {
-			assert state.value.number == 42
-			assert result.number == if source == 'host.value++;' {
+			assert state.value.as_double() == 42
+			assert result.as_double() == if source == 'host.value++;' {
 				41
 			} else {
 				42
@@ -249,7 +249,7 @@ fn test_accessor_abrupt_completions_stop_later_effects_and_restore_execution_fra
 		if _ := execute_accessor_source(mut vm, source) {
 			assert false
 		} else {
-			assert thrown_value(err).number == 17
+			assert thrown_value(err).as_double() == 17
 		}
 		assert !global.has_own_property(PropertyName.from_str('sideEffect'))
 		assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
@@ -260,12 +260,12 @@ fn test_accessor_abrupt_completions_stop_later_effects_and_restore_execution_fra
 	if _ := execute_accessor_source(mut vm, 'host.value=42; globalThis.sideEffect=1;') {
 		assert false
 	} else {
-		assert thrown_value(err).number == 23
+		assert thrown_value(err).as_double() == 23
 	}
-	assert state.value.number == 41
+	assert state.value.as_double() == 41
 	assert !global.has_own_property(PropertyName.from_str('sideEffect'))
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0
-	assert execute_accessor_source(mut vm, 'host.value;')!.number == 41
+	assert execute_accessor_source(mut vm, 'host.value;')!.as_double() == 41
 }
 
 fn test_accessor_lookup_propagates_through_coercion_bindings_and_unscopables() {
@@ -283,17 +283,17 @@ fn test_accessor_lookup_propagates_through_coercion_bindings_and_unscopables() {
 	if _ := Value.from_object(host).to_number(mut vm) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	mut environment := ObjectEnvironment.create(host, false, none)
 	if _ := environment.get_binding_value(mut vm, utf16_string('value'), false) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	// Getter failure should not affect an ordinary setter.
 	environment.set_mutable_binding(mut vm, utf16_string('value'), Value.from_i32(42), true)!
-	assert state.value.number == 42
+	assert state.value.as_double() == 42
 	assert host.internal_define_own_property(mut vm,
 		PropertyName.from_symbol(vm.well_known_symbol_unscopables()), PropertyDescriptor{
 		getter: getter
@@ -302,7 +302,7 @@ fn test_accessor_lookup_propagates_through_coercion_bindings_and_unscopables() {
 	if _, _ := with_environment.has_binding(mut vm, utf16_string('value')) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 17
+		assert thrown_value(err).as_double() == 17
 	}
 	// Embedding error diagnostics must not invoke a user-installed message getter.
 	mut error_object := create_error(mut vm, vm.realm(), .type_error, utf16_string('original'))

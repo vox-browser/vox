@@ -685,9 +685,7 @@ fn (l &Lexer) build_identifier_value(scan_start int) Utf16String {
 			i++
 		}
 	}
-	return Utf16String{
-		data: result
-	}
+	return Utf16String.from_units(result)
 }
 
 // Number of source code units in a valid identifier start, or zero.
@@ -1064,7 +1062,7 @@ fn (mut l Lexer) lex_token() Token {
 
 			if has_escape {
 				decoded := l.build_identifier_value(value_start)
-				if _ := keyword_from_str(decoded.data) {
+				if _ := keyword_from_str(decoded.as_slice()) {
 					token_type = .escaped_keyword
 				} else {
 					token_type = .identifier

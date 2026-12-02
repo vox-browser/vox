@@ -139,6 +139,22 @@ pub fn (vm &VM) has_background_native_cache_batch() bool {
 	return false
 }
 
+// A host that has stopped scheduling compilation can release uncompiled work
+// at an idle boundary. Installed entries and disk lookups remain usable.
+pub fn (mut vm VM) discard_pending_native_cache_work() {
+	if !vm.native_code_cache_is_idle() { return }
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if cache.background_batch != none || cache.pending.len == 0 { return }
+	for _, mut bodies in cache.completed_module_bodies {
+		for mut body in bodies {
+			body.release_module_bytecode()
+		}
+	}
+	cache.completed_module_bodies.clear()
+	cache.pending.clear()
+}
+
 fn (mut cache NativeCodeCache) release_background_batch() {
 	mut batch := cache.background_batch or { return }
 	cache.background_batch = none

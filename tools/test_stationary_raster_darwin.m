@@ -1,7 +1,9 @@
 #import <Cocoa/Cocoa.h>
 #include <assert.h>
 static int fail_snapshot_creation;
+static int snapshot_creations;
 static CGImageRef create_snapshot(CGContextRef context) {
+    ++snapshot_creations;
     return fail_snapshot_creation ? NULL : CGBitmapContextCreateImage(context);
 }
 #define CGBitmapContextCreateImage create_snapshot
@@ -212,6 +214,9 @@ static void test_blank_frames(int scale) {
     white(first);
     native_end_stationary_raster();
     assert(all_bytes(first, 255));
+    CGImageRef initial_image = vox_frame_snapshot_copy(first);
+    vox_frame_snapshot_complete(initial_image);
+    CGImageRelease(initial_image);
     vox_frame_snapshot_restore(previous);
     for (int frame = 0; frame < 3; ++frame) {
         CGContextRef fresh = bitmap(32, 24, scale);
@@ -252,6 +257,43 @@ static void test_blank_frames(int scale) {
     CGContextRelease(resized);
     CGContextRelease(first);
 }
+
+static void test_nested_stationary_frame_completion(void) {
+    native_discard_stationary_raster();
+    int before = snapshot_creations;
+    CGContextRef outer_context = bitmap(32, 24, 2);
+    CGContextRef inner_context = bitmap(32, 24, 2);
+    NSGraphicsContext.currentContext =
+        [NSGraphicsContext graphicsContextWithCGContext:outer_context flipped:NO];
+    VoxFrameSnapshot previous = vox_frame_snapshot_begin(outer_context);
+    assert(!native_begin_stationary_raster_snapshot(1, 1, 1, 0, 0, 1, 0, 1, 1));
+    native_end_stationary_raster();
+    assert(vox_frame_snapshot.completion && !native_stationary_raster.valid);
+
+    NSGraphicsContext.currentContext =
+        [NSGraphicsContext graphicsContextWithCGContext:inner_context flipped:NO];
+    VoxFrameSnapshot outer = vox_frame_snapshot_begin(inner_context);
+    assert(!native_begin_stationary_raster_snapshot(2, 1, 1, 0, 0, 1, 0, 1, 1));
+    fill(inner_context, 17);
+    native_end_stationary_raster();
+    CGImageRef inner = vox_frame_snapshot_copy(inner_context);
+    vox_frame_snapshot_complete(inner);
+    vox_frame_snapshot_restore(outer);
+
+    CGImageRef older = vox_frame_snapshot_copy(outer_context);
+    vox_frame_snapshot_complete(older);
+    assert(native_stationary_raster.valid && native_stationary_raster.image == inner);
+    assert(native_stationary_raster.key.owner == 2);
+    assert(snapshot_creations == before + 2);
+    vox_frame_snapshot_restore(previous);
+    native_discard_stationary_raster();
+    CGImageRelease(older);
+    CGImageRelease(inner);
+    NSGraphicsContext.currentContext = nil;
+    CGContextRelease(inner_context);
+    CGContextRelease(outer_context);
+}
+
 int main(void) {
     @autoreleasepool {
         for (int scale = 1; scale <= 2; ++scale) {
@@ -320,6 +362,7 @@ int main(void) {
         test_snapshot_copy_mode_transitions();
         test_moving_frames_are_not_retained(1);
         test_moving_frames_are_not_retained(2);
+        test_nested_stationary_frame_completion();
         if (copied) setenv("VOX_COPY_STATIONARY_RASTER_PIXELS", "1", 1);
         test_blank_frames(1);
         test_blank_frames(2);

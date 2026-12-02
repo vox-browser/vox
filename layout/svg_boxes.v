@@ -61,6 +61,7 @@ struct CachedSVGPathGeometry {
 	instructions string
 	path         svg.Path
 	bounds       svg.Rect
+	has_stable_storage bool
 }
 
 pub fn SVGGeometryBox.new(document &dom.Document, element &dom.Element, computed_values &css.ComputedProperties) &SVGGeometryBox {

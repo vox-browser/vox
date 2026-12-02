@@ -1,3 +1,4 @@
+@[has_globals]
 module html
 
 import css

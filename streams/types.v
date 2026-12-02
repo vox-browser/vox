@@ -478,6 +478,7 @@ pub fn (mut promise ReadPromise) reject_value(reason webidl.Value) {
 
 @[heap]
 struct ReadPromiseEntry {
+	borrows_native_bytes bool
 mut:
 	value ReadRequest
 	next_ &ReadPromiseEntry = unsafe { nil }
@@ -493,9 +494,10 @@ pub mut:
 	len int
 }
 
-fn (mut list ReadPromiseList) append(value ReadRequest) {
+fn (mut list ReadPromiseList) append(value ReadRequest, borrows_native_bytes bool) {
 	entry := &ReadPromiseEntry{
 		value: value
+		borrows_native_bytes: borrows_native_bytes
 	}
 	if isnil(list.tail_) {
 		list.head_ = entry

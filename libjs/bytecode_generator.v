@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Selected paths from Rust/src/bytecode/{generator,codegen}.rs.
 // The V stream uses instruction indices. Complete body statements reuse their
 // temporary range; control-flow liveness allocation and packed ABI remain pending.
@@ -28,6 +30,7 @@ mut:
 	// Register binding position per function-scope local index, or -1.
 	variable_positions []int
 	executable    &Executable
+	output_storage platform.ThreadScratchScope
 	strict        bool
 	starting_line u32 = 1
 	range         SourceRange
@@ -59,18 +62,8 @@ fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
 	index := u32(generator.executable.instructions.len)
 	mut start := generator.range.start
 	if start.line > 0 { start.line += generator.starting_line - 1 }
-	generator.executable.instructions << instruction
-	last := generator.executable.source_map.len - 1
-	if last >= 0 && generator.executable.source_map[last].source_range.start == start {
-		return index
-	}
-	generator.executable.source_map << SourceMapEntry{
-		bytecode_offset: index
-		source_range:    SourceCodeRange{
-			code:  generator.executable.source_code
-			start: start
-		}
-	}
+	push_compiler_output(mut generator.executable.instructions, instruction, generator.output_storage)
+	generator.record_source_position(index, start)
 	return index
 }
 
@@ -86,7 +79,7 @@ fn (mut generator BytecodeGenerator) temporary() Operand {
 
 fn (mut generator BytecodeGenerator) constant(value Value) Operand {
 	index := u32(generator.executable.constants.len)
-	generator.executable.constants << value
+	push_compiler_output(mut generator.executable.constants, value, generator.output_storage)
 	return Operand.constant(index)
 }
 
@@ -191,7 +184,7 @@ fn identifier_name(expression &Expression) !Utf16String {
 	if expression.kind.tag != .identifier_expr {
 		return error('Only identifier assignment targets are translated')
 	}
-	return (expression.kind.identifier or { return error('Identifier is missing') }).name
+	return (expression.kind.identifier() or { return error('Identifier is missing') }).name
 }
 
 // codegen.rs::emit_compound_assignment.
@@ -222,9 +215,15 @@ fn (mut generator BytecodeGenerator) member_reference(mut vm VM, expression &Exp
 // `retained` keeps the base and key across later evaluation that may assign
 // this frame's locals; otherwise the caller consumes them first.
 fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expression &Expression, retained bool) !(Operand, Operand) {
-	kind := expression.kind
-	object := kind.object or { return error('Missing member base') }
-	property := kind.property or { return error('Missing member property') }
+	kind := &expression.kind
+	object := kind.object() or { return error('Missing member base') }
+	mut property := &Expression(unsafe { nil })
+	mut name := Utf16String{}
+	if kind.computed {
+		property = kind.rhs() or { return error('Missing member property') }
+	} else {
+		name = kind.dotted_member_name() or { return error('Missing member property') }
+	}
 	mut base := Operand{}
 	if object.kind.tag == .super_expr {
 		base = generator.temporary()
@@ -234,12 +233,7 @@ fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expres
 	} else { base = generator.expression(mut vm, object)! }
 	key := if kind.computed {
 		if retained { generator.expression(mut vm, property)! } else { generator.immediate_value(mut vm, property)! }
-	} else if identifier := property.kind.private_identifier() {
-		generator.constant(Value.from_string(vm.create_string(identifier.name)))
 	} else {
-		name := identifier_name(property) or {
-			return generator.unsupported('private property access')
-		}
 		generator.constant(Value.from_string(vm.create_string(name)))
 	}
 	if object.kind.tag == .super_expr {
@@ -363,25 +357,25 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			callee := generator.temporary()
 			generator.emit(Instruction{op: .get_super_constructor, dst: callee})
 			if !data.is_synthetic && data.arguments.any(it.is_spread) {
-				arguments := generator.arguments_array(mut vm, data.arguments)!
+				argument_array := generator.arguments_array(mut vm, data.arguments)!
 				result := generator.temporary()
-				generator.emit(Instruction{op: .super_construct_with_array, dst: result, lhs: callee, rhs: arguments})
+				generator.emit(Instruction{op: .super_construct_with_array, dst: result, lhs: callee, rhs: argument_array})
 				return result
 			}
-			mut arguments := []Operand{}
+			mut argument_values := []Operand{}
 			if !data.is_synthetic {
 				for argument_index in 0 .. data.arguments.len {
-					arguments << generator.expression(mut vm, unsafe { &data.arguments[argument_index].value })!
+					argument_values << generator.expression(mut vm, unsafe { &data.arguments[argument_index].value })!
 				}
 			}
 			result := generator.temporary()
 			// A default derived constructor forwards the actual argument list;
 			// its synthetic spread must not consult Array's iterator.
-			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: arguments, strict: data.is_synthetic})
+			generator.emit(Instruction{op: .super_construct, dst: result, lhs: callee, arguments: InstructionArguments.from_array(argument_values), strict: data.is_synthetic})
 			return result
 		}
 		.await_expr {
-			value := generator.expression(mut vm, kind.operand or { return error('Missing await operand') })!
+			value := generator.expression(mut vm, kind.operand() or { return error('Missing await operand') })!
 			generator.emit(Instruction{op: .await_value, lhs: value})
 			result := generator.temporary()
 			generator.emit(Instruction{op: .resume_async, dst: result})
@@ -459,7 +453,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			return dst
 		}
 		.call, .new_expr {
-			data := kind.call_data or { return error('Missing call data') }
+			data := kind.call_data() or { return error('Missing call data') }
 			is_new := kind.tag == .new_expr
 			mut callee := Operand{}
 			mut this_value := generator.constant(js_undefined())
@@ -496,9 +490,9 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 		}
 		.binary {
 			if kind.binary_op == .in_op {
-				if lhs := kind.lhs {
+				if lhs := kind.lhs() {
 					if identifier := lhs.kind.private_identifier() {
-						base := generator.expression(mut vm, kind.rhs or { return error('Missing private in object') })!
+						base := generator.expression(mut vm, kind.rhs() or { return error('Missing private in object') })!
 						dst := generator.temporary()
 						generator.emit(Instruction{op: .has_private, dst: dst, lhs: base, rhs: generator.constant(Value.from_string(vm.create_string(identifier.name)))})
 						return dst
@@ -506,8 +500,8 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				}
 			}
 			op := binary_opcode(kind.binary_op)
-			rhs := kind.rhs or { return error('Missing binary rhs') }
-			left := generator.value_before(mut vm, kind.lhs or { return error('Missing binary lhs') },
+			rhs := kind.rhs() or { return error('Missing binary rhs') }
+			left := generator.value_before(mut vm, kind.lhs() or { return error('Missing binary lhs') },
 				rhs)!
 			right := generator.immediate_value(mut vm, rhs)!
 			dst := generator.temporary()
@@ -517,10 +511,10 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 		.logical {
 			dst := generator.temporary()
 			left := generator.immediate_value(mut vm,
-				kind.lhs or { return error('Missing logical lhs') })!
+				kind.lhs() or { return error('Missing logical lhs') })!
 			generator.emit(Instruction{ op: .mov, dst: dst, lhs: left })
 			jumps := generator.short_circuit(kind.logical_op, dst)
-			right := generator.immediate_value(mut vm, kind.rhs or {
+			right := generator.immediate_value(mut vm, kind.rhs() or {
 				return error('Missing logical rhs')
 			})!
 			generator.emit(Instruction{ op: .mov, dst: dst, lhs: right })
@@ -541,7 +535,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			return last
 		}
 		.unary {
-			operand := kind.operand or { return error('Missing unary operand') }
+			operand := kind.operand() or { return error('Missing unary operand') }
 			dst := generator.temporary()
 			if kind.unary_op == .typeof_op && operand.kind.tag == .identifier_expr {
 				if local := generator.expression_register(operand) {
@@ -605,7 +599,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			target := kind.assignment_lhs() or { return error('Missing assignment target') }
 			if target is AssignmentLhsPattern {
 				if kind.assignment_op != .assignment { return error('Invalid destructuring assignment operator') }
-				value := generator.expression(mut vm, kind.rhs or { return error('Missing assignment rhs') })!
+				value := generator.expression(mut vm, kind.rhs() or { return error('Missing assignment rhs') })!
 				generator.assignment_pattern(mut vm, target.pattern, value)!
 				return value
 			}
@@ -613,14 +607,14 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				return error('Invalid assignment target')
 			}
 			if target.expression.kind.tag == .member {
-				return generator.member_assignment(mut vm, target.expression, kind.assignment_op, kind.rhs or {
+				return generator.member_assignment(mut vm, target.expression, kind.assignment_op, kind.rhs() or {
 					return error('Missing assignment rhs')
 				})
 			}
-			identifier := target.expression.kind.identifier or {
+			identifier := target.expression.kind.identifier() or {
 				return generator.unsupported('property assignment')
 			}
-			rhs := kind.rhs or { return error('Missing assignment rhs') }
+			rhs := kind.rhs() or { return error('Missing assignment rhs') }
 			reference := if identifier.is_inside_with {
 				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name))
 			} else { none }
@@ -685,7 +679,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			}
 		}
 		.update {
-			operand := kind.argument or { return error('Missing update operand') }
+			operand := kind.argument() or { return error('Missing update operand') }
 			if operand.kind.tag == .member {
 				// generate_update_expression: retain base/key for store-back, and
 				// preserve the numeric old value for postfix results.
@@ -718,7 +712,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				})
 				return if kind.prefixed { dst } else { old }
 			}
-			identifier := operand.kind.identifier or { return generator.unsupported('property update') }
+			identifier := operand.kind.identifier() or { return generator.unsupported('property update') }
 			reference := if identifier.is_inside_with {
 				?PreparedAssignmentTarget(generator.prepare_identifier_assignment(identifier.name))
 			} else { none }
@@ -760,14 +754,14 @@ fn declaration_bound_names(declaration VariableDeclarator) []Utf16String {
 fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 	kind := statement.kind
 	if kind.tag == .function_declaration {
-		name := kind.func_name or { return error('Missing function declaration name') }
+		name := kind.func_name() or { return error('Missing function declaration name') }
 		if !generator.has_var_binding(name.name) {
 			generator.executable.global_bindings << GlobalBinding{name: name.name.clone()}
 		}
 		return
 	}
 	if kind.tag == .variable_declaration && kind.decl_kind == .var_kind {
-        for declaration in kind.declarations {
+        for declaration in kind.declarations() {
             for name in declaration_bound_names(declaration) {
                 if !generator.has_var_binding(name) {
                     generator.executable.global_bindings << GlobalBinding{name:name.clone()}
@@ -776,7 +770,7 @@ fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
         }
     }
 	if kind.tag in [.program, .block, .function_body] {
-		scope := if kind.tag == .program { (kind.program_data or { return error('Missing program') }).scope } else { kind.scope or {
+		scope := if kind.tag == .program { (kind.program_data() or { return error('Missing program') }).scope } else { kind.scope() or {
 				return error('Missing block')} }
 		child_items := scope.children
 		for child_index in 0 .. child_items.len {
@@ -795,17 +789,16 @@ fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 			}
 		}
 	} else if kind.tag in [.if_stmt, .while_stmt, .do_while, .for_stmt, .for_in_of, .with_stmt] {
-		if body := kind.body { generator.collect_vars(body)! }
-		if consequent := kind.consequent { generator.collect_vars(consequent)! }
-		if alternate := kind.alternate { generator.collect_vars(alternate)! }
-		if init := kind.for_init {
+		if body := kind.body() { generator.collect_vars(body)! }
+		if alternate := kind.alternate() { generator.collect_vars(alternate)! }
+		if init := kind.for_init() {
 			if init is ForInitDeclaration { generator.collect_vars(init.statement)! }
 		}
-		if lhs := kind.for_in_of_lhs {
+		if lhs := kind.for_in_of_lhs() {
 			if lhs is ForInOfLhsDeclaration { generator.collect_vars(lhs.statement)! }
 		}
 	} else if kind.tag == .switch_stmt {
-		data := kind.switch_data or { return error('Missing switch statement') }
+		data := kind.switch_data() or { return error('Missing switch statement') }
 		for clause in data.cases {
 			child_items := clause.scope.children
 			for child_index in 0 .. child_items.len {
@@ -814,12 +807,12 @@ fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 			}
 		}
 	} else if kind.tag==.try_stmt {
-		data := kind.try_data or { return error('Missing try statement') }
+		data := kind.try_data() or { return error('Missing try statement') }
 		generator.collect_vars(&data.block)!
 		if handler := data.handler { generator.collect_vars(&handler.body)! }
 		if finalizer := data.finalizer { generator.collect_vars(&finalizer)! }
 	} else if kind.tag == .labelled {
-		generator.collect_vars(kind.labelled_item or { return error('Missing labelled statement') })!
+		generator.collect_vars(kind.labelled_item() or { return error('Missing labelled statement') })!
 	}
 }
 
@@ -828,7 +821,7 @@ fn (mut generator BytecodeGenerator) lexical_declarations(children []Statement, 
 	for child_index in 0 .. child_items.len {
 		child := unsafe { &child_items[child_index] }
 		if child.kind.tag == .class_declaration {
-			data := child.kind.class_data or { return error('Missing class declaration') }
+			data := child.kind.class_data() or { return error('Missing class declaration') }
 			name := data.name or { return error('Missing class name') }
 			if global { generator.executable.global_bindings << GlobalBinding{ name: name.name.clone(), is_lexical: true } }
 			else { generator.emit(Instruction{ op: .create_mutable_binding, identifier: generator.identifier(name.name) }) }
@@ -836,7 +829,7 @@ fn (mut generator BytecodeGenerator) lexical_declarations(children []Statement, 
 		}
 		if child.kind.tag != .variable_declaration || child.kind.decl_kind == .var_kind { continue
 		 }
-        for declaration in child.kind.declarations {
+        for declaration in child.kind.declarations() {
             constant := child.kind.decl_kind==.const_kind
             if global {
                 for name in declaration_bound_names(declaration) {
@@ -877,7 +870,7 @@ fn (mut generator BytecodeGenerator) initialize_functions(children []Statement) 
 		child := unsafe { &child_items[child_index] }
 		declaration := child.function_declaration_for_labelled_item() or { continue }
 		generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
-		name := declaration.kind.func_name or { continue }
+		name := declaration.kind.func_name() or { continue }
 		dst := generator.temporary()
 		generator.emit(Instruction{op: .new_function, dst: dst, identifier: declaration.kind.function_id.id})
 		generator.emit(Instruction{op: .set_variable, lhs: dst, identifier: generator.identifier(name.name), strict: generator.strict})
@@ -892,7 +885,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 	kind := statement.kind
 	match kind.tag {
 		.class_declaration {
-			data := kind.class_data or { return error('Missing class declaration') }
+			data := kind.class_data() or { return error('Missing class declaration') }
 			name := data.name or { return error('Missing class name') }
 			value := generator.class_expression(mut vm, data)!
 			generator.emit(Instruction{ op: .initialize_binding, lhs: value, identifier: generator.identifier(name.name), strict: true })
@@ -902,12 +895,12 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		.try_stmt { generator.try_catch_statement(mut vm,statement)! }
 		.labelled { generator.labelled_statement(mut vm, statement)! }
 		.with_stmt {
-			object := generator.immediate_value(mut vm, kind.object or { return error('Missing with object') })!
+			object := generator.immediate_value(mut vm, kind.expression() or { return error('Missing with object') })!
 			generator.emit(Instruction{op: .enter_object_scope, lhs: object})
 			generator.scope_depth++
 			generator.with_depth++
 			generator.clear_completion()
-			generator.statement(mut vm, kind.body or { return error('Missing with body') })!
+			generator.statement(mut vm, kind.body() or { return error('Missing with body') })!
 			generator.with_depth--
 			generator.scope_depth--
 			generator.emit(Instruction{op: .leave_scope})
@@ -922,12 +915,12 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		}
 		.return_stmt {
 			if !generator.function_body { return generator.unsupported('return outside function') }
-			value := if argument := kind.return_arg { generator.immediate_value(mut vm, argument)! } else { generator.constant(js_undefined()) }
+			value := if argument := kind.return_arg() { generator.immediate_value(mut vm, argument)! } else { generator.constant(js_undefined()) }
 			generator.emit_return(value)
 		}
 		.empty, .debugger_stmt {}
 		.expression_stmt {
-			value := generator.expression(mut vm, kind.expression or {
+			value := generator.expression(mut vm, kind.expression() or {
 				return error('Missing expression')
 			})!
 			// A function's completion value is unobservable; its End names
@@ -941,7 +934,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			}
 		}
 		.block {
-			scope := kind.scope or { return error('Missing block scope') }
+			scope := kind.scope() or { return error('Missing block scope') }
 			if elide_empty_block(scope, generator.lexicals_in_registers(scope.children)) {
 				// Keep budgeted boundary operations, without allocating an empty
 				// environment or changing the actual lexical-depth metadata.
@@ -967,7 +960,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			generator.emit(Instruction{ op: .leave_scope })
 		}
         .variable_declaration {
-            for declaration in kind.declarations {
+            for declaration in kind.declarations() {
                 if declaration.init==none && kind.decl_kind==.var_kind { continue }
 				if kind.decl_kind == .var_kind && generator.with_depth > 0 && declaration.target is IdentifierVarTarget {
 					// Resolve before the initializer runs, since it can change the
@@ -975,32 +968,32 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 					name := declaration.target.identifier.name
 					target := generator.prepare_identifier_assignment(name)
 					init := declaration.init or { return error('Missing var initializer') }
-					value := generator.immediate_value(mut vm, &init)!
+					value := generator.immediate_value(mut vm, init)!
 					generator.store_assignment_target(mut vm, target, value)!
 					continue
 				}
                 value := if init := declaration.init {
-                    if declaration.target is IdentifierVarTarget { generator.immediate_value(mut vm, &init)! } else { generator.expression(mut vm, &init)! }
+                    if declaration.target is IdentifierVarTarget { generator.immediate_value(mut vm, init)! } else { generator.expression(mut vm, init)! }
                 } else { generator.constant(js_undefined()) }
                 generator.initialize_declaration_target(mut vm,declaration.target,value,kind.decl_kind!=.var_kind)!
             }
         }
 		.if_stmt {
 			generator.clear_completion()
-			test := generator.immediate_value(mut vm, kind.test or { return error('Missing if test') })!
+			test := generator.immediate_value(mut vm, kind.expression() or { return error('Missing if test') })!
 			alternate := generator.emit(Instruction{ op: .jump_if_false, lhs: test })
 			generator.statement(mut vm,
-				kind.consequent or { return error('Missing if consequent') })!
+				kind.consequent() or { return error('Missing if consequent') })!
 			end := generator.emit(Instruction{ op: .jump })
 			generator.patch(alternate)
-			if other := kind.alternate { generator.statement(mut vm, other)! }
+			if other := kind.alternate() { generator.statement(mut vm, other)! }
 			generator.patch(end)
 		}
 		.while_stmt, .do_while, .for_stmt {
 			generator.clear_completion()
 			mut for_scope := false
 			mut per_iteration := []Utf16String{}
-			if init := kind.for_init {
+			if init := kind.for_init() {
 				if init is ForInitDeclaration {
 					// Register bindings need neither the loop environment nor
 					// per-iteration copies: no closure can capture them.
@@ -1011,7 +1004,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 						generator.scope_depth++
 						generator.lexical_declarations([*init.statement], false)!
 						if init.statement.kind.decl_kind == .let_kind {
-							for declaration in init.statement.kind.declarations {
+							for declaration in init.statement.kind.declarations() {
 								mut identifiers := []&Identifier{}
 								collect_declarator_identifiers(declaration.target, mut identifiers)
 								for identifier in identifiers {
@@ -1029,7 +1022,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			start := u32(generator.executable.instructions.len)
 			mut exit_jump := ?u32(none)
 			if kind.tag != .do_while {
-				if test := kind.test {
+				if test := kind.expression() {
 					value := generator.immediate_value(mut vm, test)!
 					exit_jump = generator.emit(Instruction{ op: .jump_if_false, lhs: value })
 				}
@@ -1037,12 +1030,12 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			generator.loops << BytecodeLoop{
 				scope_depth: generator.scope_depth
 			}
-			generator.statement(mut vm, kind.body or { return error('Missing loop body') })!
+			generator.statement(mut vm, kind.body() or { return error('Missing loop body') })!
 			continue_target := u32(generator.executable.instructions.len)
 			generator.copy_for_iteration_bindings(per_iteration)
-			if update := kind.update { generator.expression(mut vm, update)! }
+			if update := kind.update() { generator.expression(mut vm, update)! }
 			if kind.tag == .do_while {
-				value := generator.immediate_value(mut vm, kind.test or {
+				value := generator.immediate_value(mut vm, kind.expression() or {
 					return error('Missing do-while test')
 				})!
 				generator.emit(Instruction{ op: .jump_if_true, lhs: value, target: start })
@@ -1066,7 +1059,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 			generator.loop_control_statement(statement)!
 		}
 		.throw_stmt {
-			value := generator.immediate_value(mut vm, kind.throw_expr or {
+			value := generator.immediate_value(mut vm, kind.throw_expr() or {
 				return error('Missing throw value')
 			})!
 			generator.emit(Instruction{ op: .throw_op, lhs: value })
@@ -1083,10 +1076,12 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 		return error('Script source is owned by an external JavaScript backend; no translated AST is available')
 	}
 	if cached := script.cached_executable { return cached }
+	script.parsed.ensure_syntax()!
+	vm.note_syntax_use(script.parsed)
 	if script.parsed.has_errors() { return ScriptParseError{
 			diagnostics: script.parsed.diagnostics
 		} }
-	program := script.parsed.program.kind.program_data or { return error('Missing program') }
+	program := script.parsed.program.kind.program_data() or { return error('Missing program') }
 	if program.program_type == .module {
 		return error('LibJS module execution is not translated yet')
 	}
@@ -1104,6 +1099,8 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 		starting_line: script.starting_line
 		range:         script.parsed.program.range
 	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
 	generator.collect_vars(&script.parsed.program)!
 	generator.lexical_declarations(program.scope.children, true)!
 	generator.clear_completion()
@@ -1111,6 +1108,7 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 	generator.body_statements(mut vm, program.scope.children)!
 	generator.emit(Instruction{ op: .end, lhs: Operand.register(register_accumulator) })
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
+	generator.publish_compiler_output()
 	generator.executable.validate(0)!
 	vm.remember_compiler_validation(generator.executable)
 	script.cached_executable = generator.executable

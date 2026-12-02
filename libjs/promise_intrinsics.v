@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
 import platform
 
 // Promise.cpp, PromiseConstructor.cpp and PromisePrototype.cpp. Ordinary
@@ -11,8 +12,63 @@ import platform
 pub struct JSPromiseCapability {
 pub:
 	promise Value
-	resolve Value
-	reject Value
+mut:
+	resolve_ Value
+	reject_  Value
+	// A capability of the unmodified intrinsic %Promise% defers its resolving
+	// functions (two native functions, ~1.4 KB) until a caller needs them as
+	// values. settle() runs their steps directly with the same shared
+	// [[AlreadyResolved]] record the functions receive when they are created.
+	deferred_promise &Promise               = unsafe { nil }
+	deferred_state   &PromiseResolvingState = unsafe { nil }
+	deferred_realm   &Realm                 = unsafe { nil }
+}
+
+const eager_promise_resolving_functions = os.getenv('VOX_LIBJS_EAGER_PROMISE_RESOLVERS') == '1'
+
+pub fn JSPromiseCapability.new(promise Value, resolve Value, reject Value) &JSPromiseCapability {
+	return &JSPromiseCapability{promise: promise, resolve_: resolve, reject_: reject}
+}
+
+// [[Resolve]] and [[Reject]] as callable values, created on first use.
+pub fn (capability &JSPromiseCapability) resolve_function(mut vm VM) Value {
+	capability.materialize_resolving_functions(mut vm)
+	return capability.resolve_
+}
+
+pub fn (capability &JSPromiseCapability) reject_function(mut vm VM) Value {
+	capability.materialize_resolving_functions(mut vm)
+	return capability.reject_
+}
+
+fn (capability &JSPromiseCapability) materialize_resolving_functions(mut vm VM) {
+	if capability.deferred_promise == unsafe { nil } || !capability.resolve_.is_undefined() { return }
+	mut owner := unsafe { &JSPromiseCapability(capability) }
+	owner.resolve_, owner.reject_ = create_promise_resolving_functions_in(mut vm, capability.deferred_realm,
+		capability.deferred_promise, capability.deferred_state)
+}
+
+// settle() for callers that return the call's completion value.
+pub fn (capability &JSPromiseCapability) settle_value(mut vm VM, rejects bool, value Value) !Value {
+	capability.settle(mut vm, rejects, value)!
+	return js_undefined()
+}
+
+// Call(capability.[[Resolve]] or [[Reject]], undefined, « value »).
+pub fn (capability &JSPromiseCapability) settle(mut vm VM, rejects bool, value Value) ! {
+	if capability.deferred_promise != unsafe { nil } {
+		mut state := capability.deferred_state
+		if state.already_resolved { return }
+		state.already_resolved = true
+		if rejects {
+			mut target := capability.deferred_promise
+			target.reject(mut vm, value)
+		} else {
+			resolve_builtin_promise_in(mut vm, capability.deferred_realm, capability.deferred_promise, value)!
+		}
+		return
+	}
+	call(mut vm, if rejects { capability.reject_ } else { capability.resolve_ }, js_undefined(), [value])!
 }
 
 struct PromiseReaction {
@@ -34,6 +90,8 @@ mut:
 	reject Value
 }
 
+const promise_resolver_name = PropertyName.from_str('')
+
 fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 	mut prototype := Object.create(&realm, realm.object_prototype)
 	realm.promise_prototype = prototype
@@ -41,7 +99,7 @@ fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 		fn (mut vm VM) !Value { return vm.throw_error(.type_error, 'Promise constructor requires new') },
 		promise_constructor_construct, 1, PropertyName.from_str('Promise')).object
 	realm.promise_constructor = constructor
-	mut function := constructor
+	mut function := unsafe { constructor }
 	function.define_direct_property(PropertyName.from_str('prototype'), Value.from_object(prototype), 0)
 	prototype.define_direct_property(PropertyName.from_str('constructor'), Value.from_object(constructor), attribute_writable | attribute_configurable)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), Value.from_string(vm.create_string_from_str('Promise')), attribute_configurable)
@@ -55,7 +113,7 @@ fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 	})
 	install_intrinsic_method(mut vm, &realm, mut function, 'reject', 1, fn (mut vm VM) !Value {
 		capability := new_promise_capability(mut vm, vm.this_value())!
-		call(mut vm, capability.reject, js_undefined(), [vm.argument(0)])!
+		capability.settle(mut vm, true, vm.argument(0))!
 		return capability.promise
 	})
 	install_intrinsic_method(mut vm, &realm, mut prototype, 'then', 2, promise_prototype_then)
@@ -71,12 +129,7 @@ fn promise_constructor_construct(mut vm VM, new_target &Object) !&Object {
 	executor := vm.argument(0)
 	if !executor.is_function() { return vm.throw_error(.type_error, 'Promise executor must be callable') }
 	prototype := get_prototype_from_constructor(mut vm, new_target, fn (realm &Realm) &Object { return realm.promise_prototype or { panic('Missing Promise prototype') } })!
-	mut object := Object.create(vm.realm(), prototype)
-	object.class_name = 'Promise'
-	mut promise := Promise.create(vm.realm())
-	promise.object = object
-	promise.owner_vm = &vm
-	object.promise_record = promise
+	object, promise := create_builtin_promise(mut vm, prototype)
 	resolve, reject := create_promise_resolving_functions(mut vm, promise)
 	call(mut vm, executor, js_undefined(), [resolve, reject]) or {
 		if !is_throw_completion(err) { return err }
@@ -89,43 +142,123 @@ fn promise_constructor_construct(mut vm VM, new_target &Object) !&Object {
 // builtin Promise. This is required by @@species and subclassing.
 pub fn new_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapability {
 	if !constructor.is_constructor() { return vm.throw_error(.type_error, 'Promise capability requires a constructor') }
+	if intrinsic := vm.realm().promise_constructor {
+		if voidptr(constructor.as_object()) == voidptr(intrinsic)
+			&& intrinsic.has_intrinsic_promise_constructor() {
+			return new_intrinsic_promise_capability(mut vm, constructor)
+		}
+	}
 	mut state := &PromiseCapabilityExecutor{}
 	executor := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [state] (mut vm VM) !Value {
 		mut record := unsafe { &PromiseCapabilityExecutor(state) }
-		if !record.resolve.is_undefined() || !record.reject.is_undefined() { return vm.throw_error(.type_error, 'Promise capability executor called twice') }
-		record.resolve, record.reject = vm.argument(0), vm.argument(1)
-		return js_undefined()
-	}, 2, PropertyName.from_str(''), none).object
+		return record.receive_resolvers(mut vm)
+	}, 2, promise_resolver_name, none).object
 	object := construct(mut vm, constructor, [Value.from_object(executor)], constructor.as_object())!
+	return state.finish(mut vm, object)
+}
+
+// The ordinary builtin reads an own data prototype and invokes its executor
+// synchronously. Custom constructors and prototype hooks use a fresh executor
+// because they can keep the callback supplied to the constructor.
+fn (object &Object) has_intrinsic_promise_constructor() bool {
+	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none
+		|| object.exotic_object_slots().legacy_platform_object != none {
+		return false
+	}
+	index := object.find_own_property(function_prototype_key)
+	if index < 0 || !object.stored_own_value(index).is_object() { return false }
+	implementation := object.constructor() or { return false }
+	return implementation is NativeFunction
+		&& voidptr(implementation.construct_behaviour) == voidptr(promise_constructor_construct)
+}
+
+fn new_intrinsic_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapability {
+	if !eager_promise_resolving_functions {
+		// promise_constructor_construct() with the shared executor, which only
+		// stores the resolving functions; has_intrinsic_promise_constructor()
+		// verified that reading the own data prototype has no side effects.
+		prototype := get_prototype_from_constructor(mut vm, constructor.as_object(), fn (realm &Realm) &Object { return realm.promise_prototype or { panic('Missing Promise prototype') } })!
+		object, promise := create_builtin_promise(mut vm, prototype)
+		return &JSPromiseCapability{
+			promise:          Value.from_object(object)
+			deferred_promise: promise
+			deferred_state:   &PromiseResolvingState{}
+			deferred_realm:   vm.realm()
+		}
+	}
+	mut realm := unsafe { &Realm(vm.realm()) }
+	executor := realm.promise_capability_executor or {
+		persistent := platform.enter_persistent()
+		function := NativeFunction.create(mut vm, realm, realm.function_prototype, fn (mut vm VM) !Value {
+			return vm.intrinsic_promise_capability.receive_resolvers(mut vm)
+		}, 2, promise_resolver_name, none).object
+		realm.promise_capability_executor = function
+		platform.leave_persistent(persistent)
+		function
+	}
+	previous := vm.intrinsic_promise_capability
+	vm.intrinsic_promise_capability = PromiseCapabilityExecutor{}
+	defer { vm.intrinsic_promise_capability = previous }
+	object := construct(mut vm, constructor, [Value.from_object(executor)], constructor.as_object())!
+	return vm.intrinsic_promise_capability.finish(mut vm, object)
+}
+
+fn (mut state PromiseCapabilityExecutor) receive_resolvers(mut vm VM) !Value {
+	if !state.resolve.is_undefined() || !state.reject.is_undefined() {
+		return vm.throw_error(.type_error, 'Promise capability executor called twice')
+	}
+	state.resolve, state.reject = vm.argument(0), vm.argument(1)
+	return js_undefined()
+}
+
+fn (state &PromiseCapabilityExecutor) finish(mut vm VM, object &Object) !&JSPromiseCapability {
 	if !state.resolve.is_function() || !state.reject.is_function() { return vm.throw_error(.type_error, 'Promise resolving functions must be callable') }
-	return &JSPromiseCapability{promise: Value.from_object(object), resolve: state.resolve, reject: state.reject}
+	return JSPromiseCapability.new(Value.from_object(object), state.resolve, state.reject)
+}
+
+fn create_builtin_promise(mut vm VM, prototype &Object) (&Object, &Promise) {
+	mut object := Object.create(vm.realm(), prototype)
+	object.class_name = 'Promise'
+	mut promise := Promise.create(vm.realm())
+	promise.object = object
+	promise.owner_vm = &vm
+	object.mut_exotic_slots().promise_record = promise
+	return object, promise
 }
 
 fn create_promise_resolving_functions(mut vm VM, promise &Promise) (Value, Value) {
-	state := &PromiseResolvingState{}
-	resolve := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [promise, state] (mut vm VM) !Value {
+	return create_promise_resolving_functions_in(mut vm, vm.realm(), promise, &PromiseResolvingState{})
+}
+
+fn create_promise_resolving_functions_in(mut vm VM, realm &Realm, promise &Promise, state &PromiseResolvingState) (Value, Value) {
+	resolve := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [promise, state] (mut vm VM) !Value {
 		mut record := unsafe { &PromiseResolvingState(state) }
 		if record.already_resolved { return js_undefined() }
 		record.already_resolved = true
 		resolve_builtin_promise(mut vm, promise, vm.argument(0))!
 		return js_undefined()
-	}, 1, PropertyName.from_str(''), none).object
-	reject := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype, fn [promise, state] (mut vm VM) !Value {
+	}, 1, promise_resolver_name, none).object
+	reject := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [promise, state] (mut vm VM) !Value {
 		mut record := unsafe { &PromiseResolvingState(state) }
 		if record.already_resolved { return js_undefined() }
 		record.already_resolved = true
 		mut target := unsafe { &Promise(promise) }
 		target.reject(mut vm, vm.argument(0))
 		return js_undefined()
-	}, 1, PropertyName.from_str(''), none).object
+	}, 1, promise_resolver_name, none).object
 	return Value.from_object(resolve), Value.from_object(reject)
 }
 
 fn resolve_builtin_promise(mut vm VM, promise &Promise, value Value) ! {
+	resolve_builtin_promise_in(mut vm, vm.realm(), promise, value)!
+}
+
+// The realm is the resolving function's [[Realm]], current while it runs.
+fn resolve_builtin_promise_in(mut vm VM, realm &Realm, promise &Promise, value Value) ! {
 	mut target := unsafe { &Promise(promise) }
 	if object := promise.object {
 		if value.is_object() && voidptr(value.as_object()) == voidptr(object) {
-			target.reject(mut vm, Value.from_object(create_error(mut vm, vm.realm(), .type_error, utf16_string('Cannot resolve promise with itself'))))
+			target.reject(mut vm, Value.from_object(create_error(mut vm, realm, .type_error, utf16_string('Cannot resolve promise with itself'))))
 			return
 		}
 	}
@@ -155,20 +288,20 @@ fn resolve_builtin_promise(mut vm VM, promise &Promise, value Value) ! {
 pub fn promise_resolve(mut vm VM, constructor Value, value Value) !Value {
 	if !constructor.is_object() { return vm.throw_error(.type_error, 'Promise resolve requires an object constructor') }
 	if value.is_object() {
-		if value.as_object().promise_record != none {
+		if value.as_object().exotic_object_slots().promise_record != none {
 			actual := value.as_object().get(mut vm, PropertyName.from_str('constructor'))!
 			if is_strictly_equal(actual, constructor) { return value }
 		}
 	}
 	capability := new_promise_capability(mut vm, constructor)!
-	call(mut vm, capability.resolve, js_undefined(), [value])!
+	capability.settle(mut vm, false, value)!
 	return capability.promise
 }
 
 fn promise_prototype_then(mut vm VM) !Value {
 	value := vm.this_value()
 	if !value.is_object() { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
-	mut promise := value.as_object().promise_record or { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
+	mut promise := value.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
 	constructor := species_constructor(mut vm, value.as_object(), vm.realm().promise_constructor or { panic('Missing Promise constructor') })!
 	capability := new_promise_capability(mut vm, Value.from_object(constructor))!
 	fulfilled, rejected := vm.argument(0), vm.argument(1)
@@ -180,7 +313,7 @@ fn promise_prototype_then(mut vm VM) !Value {
 // consulting author-visible then/constructor/@@species properties.
 pub fn observe_promise_settlement(mut vm VM, value Value, fulfilled Value, rejected Value) ! {
 	if !value.is_object() { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
-	mut promise := value.as_object().promise_record or { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
+	mut promise := value.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Promise observation requires a Promise') }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	perform_promise_then(mut vm, mut promise, fulfilled, rejected, unsafe { nil })
@@ -221,7 +354,7 @@ fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value) {
 			}
 		}
 		if reaction.capability != unsafe { nil } {
-			call(mut vm, if rejects { reaction.capability.reject } else { reaction.capability.resolve }, js_undefined(), [result])!
+			reaction.capability.settle(mut vm, rejects, result)!
 		}
 		return js_undefined()
 	}

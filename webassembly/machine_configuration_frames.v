@@ -49,15 +49,15 @@ pub fn (mut configuration BinaryMachineConfiguration) set_frame_lightweight(modu
 	if module_ == unsafe { nil } { panic('Source VERIFY: lightweight frame needs a module') }
 	same_module := configuration.frame_stack_.len > 0 && voidptr(configuration.frame().module()) == voidptr(module_)
 	mut owner := unsafe { &BinaryMachineModuleInstance(module_) }
-	mut table := unsafe { &BinaryMachineCompiledFunctionTable(nil) }
+	mut target_table := unsafe { &BinaryMachineCompiledFunctionTable(nil) }
 	if same_module {
-		table = configuration.frame().compiled_fn_table()
+		target_table = configuration.frame().compiled_fn_table()
 	} else {
-		table = owner.compiled_fn_table(configuration.store_)
+		target_table = owner.compiled_fn_table(configuration.store_)
 	}
 	configuration.frame_stack_ << BinaryMachineFrame.create(module_, locals_ptr, expression, arity, false)
 	mut frame := configuration.frame()
-	frame.set_compiled_fn_table(table)
+	frame.set_compiled_fn_table(target_table)
 	configuration.locals_base_ = unsafe { locals_ptr }
 	if !same_module {
 		configuration.memory_instances_ = owner.resolved_memories(configuration.store_)

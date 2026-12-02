@@ -77,7 +77,7 @@ fn test_cached_media_query_listener_runs_on_native_viewport_change_and_is_remove
 		media_eval(mut vm, 'var calls=0;var query=matchMedia("(min-width: 600px)");query.addListener(function(e){if(!e.matches)calls++})')!
 		document.set_viewport_rect(dom.Rect{0, 0, 500, 600})
 		document.evaluate_media_queries_and_report_changes()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 1
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
@@ -85,6 +85,6 @@ fn test_cached_media_query_listener_runs_on_native_viewport_change_and_is_remove
 		host.close()
 		document.set_viewport_rect(dom.Rect{0, 0, 900, 600})
 		document.evaluate_media_queries_and_report_changes()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('calls'))!.as_double() == 1
 	}
 }

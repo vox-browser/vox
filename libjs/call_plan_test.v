@@ -26,7 +26,7 @@ fn test_call_plan_preserves_parameters_and_var_bindings() {
 		} {
 			actual := call_plan_eval(source)!
 			assert actual.is_number(), source
-			assert actual.number == expected, '${enabled}: ${source}: ${actual.number}'
+			assert actual.as_double() == expected, '${enabled}: ${source}: ${actual.as_double()}'
 		}
 	}
 	set_register_call_metadata_for_testing(true)
@@ -39,24 +39,56 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse('function mk(n){return function(a){var b=1,c=2,d=3,e=4,g=5,h=6,i=7,j=8;return a+n+b+c+d+e+g+h+i+j}}var p=mk(1),q=mk(2);p(1)+q(2)',
 		vm.realm(), 'call-plan-shared.js', unsafe { nil })!
-	assert vm.run(mut script)!.number == 78
+	assert vm.run(mut script)!.as_double() == 78
 	global := script.realm.global_object or { panic('Missing global') }
 	mut functions := []&ECMAScriptFunction{}
 	for name in ['p', 'q'] {
 		value := global.internal_get(mut vm, PropertyName.from_str(name), Value.from_object(global))!
-		callable := value.as_object().callable or { panic('Missing function') }
+		callable := value.as_object().callable() or { panic('Missing function') }
 		if callable is ECMAScriptFunction { functions << callable } else { assert false }
 	}
-	first := functions[0].executable or { panic('Missing bytecode') }
-	second := functions[1].executable or { panic('Missing bytecode') }
+	first := functions[0].executable
+	assert first != unsafe { nil }
+	second := functions[1].executable
+	assert second != unsafe { nil }
 	assert voidptr(first) == voidptr(second)
 	plan := first.call_plan or { panic('Missing call plan') }
 	assert plan.parameter_slots.len == 1 && plan.parameter_slots[0] >= 0
 	assert plan.environment_vars.len == 0
 	assert voidptr(functions[0].call_plan(first)) == voidptr(plan)
 	// Replacement register metadata (a reloaded body) gets its own plan.
-	mut changed := functions[1]
-	changed.register_bindings = changed.register_bindings.clone()
-	rebuilt := changed.call_plan(second)
+	changed := &Executable{
+		...*second
+		function_register_bindings: second.function_register_bindings.clone()
+	}
+	rebuilt := functions[1].call_plan(changed)
 	assert voidptr(rebuilt) != voidptr(plan) && rebuilt.parameter_slots == plan.parameter_slots
+	assert voidptr(first.call_plan?) == voidptr(plan)
+}
+
+fn test_complex_call_plan_keeps_nested_names_in_parameter_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		function make(n) {
+			return function (read = () => a, { x: [a, b = 2] } = { x: [n] }, ...tail) {
+				var n = 0;
+				return read() + b + tail.length + n;
+			}
+		}
+		var f = make(40), g = make(38);
+		f() + g(undefined, undefined, 0, 1);
+	', vm.realm(), 'complex-call-plan.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 84
+	global := vm.global_object()
+	value := global.internal_get(mut vm, PropertyName.from_str('f'), Value.from_object(global))!
+	callable := value.as_object().callable() or { panic('Missing function') }
+	assert callable is ECMAScriptFunction
+	plan := (callable as ECMAScriptFunction).executable.call_plan?
+	assert !plan.simple_parameters
+	assert plan.parameter_names.map(it.str()) == if keep_call_binding_allocations {
+		[]string{}
+	} else {
+		['read', 'a', 'b', 'tail']
+	}
 }

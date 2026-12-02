@@ -167,7 +167,7 @@ fn inline_box_piece_node_index(mut per_nodes []InlineBoxPieceNode, mut node_to_i
 fn chromium_baseline_inline_font_box(node &Node, line_box &LineBox) ?css.CSSPixelRect {
 	if line_box.writing_mode_ != .horizontal_tb
 		|| node.document().font_rendering_policy() != .chromium { return none }
-	mut ancestor := node
+	mut ancestor := unsafe { node }
 	for is_fragmented_inline(ancestor) {
 		style := ancestor.computed_values()
 		if style.vertical_align() != .baseline || style.vertical_align_length_percentage() != none {
