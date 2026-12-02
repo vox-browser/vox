@@ -23,7 +23,7 @@ mut:
 	source_hashes map[voidptr]string
 	pending       map[string]&Executable
 	completed_module_bodies map[string][]&Executable
-	entries       map[string]NativeEntry
+	entries       map[string]NativeCachedEntry
 	libraries     map[string]NativeCachedLibrary
 	stats         NativeCacheStats
 	background_batch ?&NativeCacheBackgroundBatch
@@ -34,11 +34,16 @@ struct NativeCachedLibrary {
 	digest string
 }
 
-struct NativeLoadedEntry {
+struct NativeCachedEntry {
 	entry   NativeEntry @[required]
-	handle  voidptr
 	library string
 	digest  string
+	symbol  int
+}
+
+struct NativeLoadedEntry {
+	cached NativeCachedEntry @[required]
+	handle voidptr
 	opened  bool
 }
 
@@ -257,10 +262,22 @@ fn valid_native_digest(value string) bool {
 	return value.len == 64 && value.bytes().all((it >= `0` && it <= `9`) || (it >= `a` && it <= `f`))
 }
 
-fn (mut cache NativeCodeCache) load(key string) !NativeEntry {
-	// The typed JSON decoder lazily retains per-type metadata. Keep decoding
-	// outside the temporary file-hashing workspace so that cache stays alive.
-	return cache.retain_entry(cache.read_entry(key)!)
+fn (mut cache NativeCodeCache) load(key string) !NativeCachedEntry {
+	loaded := cache.read_entry(key)!
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	cached := NativeCachedEntry{
+		...loaded.cached
+		library: loaded.cached.library.clone()
+		digest: loaded.cached.digest.clone()
+	}
+	if loaded.opened {
+		cache.libraries[cached.library] = NativeCachedLibrary{
+			handle: loaded.handle
+			digest: cached.digest
+		}
+	}
+	return cached
 }
 
 fn native_library_digest(path string) !string {
@@ -279,16 +296,6 @@ fn native_library_digest(path string) !string {
 
 fn native_library_digest_in_workspace(path string) !string {
 	return native_cache_digest_string(os.read_file(path)!)
-}
-
-fn (mut cache NativeCodeCache) retain_entry(loaded NativeLoadedEntry) NativeEntry {
-	if loaded.opened {
-		cache.libraries[loaded.library.clone()] = NativeCachedLibrary{
-			handle: loaded.handle
-			digest: loaded.digest.clone()
-		}
-	}
-	return loaded.entry
 }
 
 fn (cache &NativeCodeCache) read_entry(key string) !NativeLoadedEntry {
@@ -324,10 +331,13 @@ fn (cache &NativeCodeCache) read_entry(key string) !NativeLoadedEntry {
 		return err
 	}
 	return NativeLoadedEntry{
-		entry: unsafe { NativeEntry(symbol) }
+		cached: NativeCachedEntry{
+			entry: unsafe { NativeEntry(symbol) }
+			library: record.library
+			digest: record.library_sha256
+			symbol: record.symbol
+		}
 		handle: handle
-		library: record.library
-		digest: record.library_sha256
 		opened: opened
 	}
 }
@@ -371,7 +381,7 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 	cache.checked << executable
 	cache.keys[address] = key
 	if entry := cache.entries[key] {
-		tier.set_native_entry(executable, entry)
+		tier.set_native_entry(executable, entry.entry)
 		return
 	}
 	if native_cache_record_exists(cache.directory, key) {
@@ -379,7 +389,7 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 		if entry := cache.load(key) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
 			cache.entries[key] = entry
-			tier.set_native_entry(executable, entry)
+			tier.set_native_entry(executable, entry.entry)
 			cache.stats.cache_hits++
 			return
 		} else {
@@ -455,7 +465,8 @@ fn (cache &NativeCodeCache) select_batch() !([]string, []&Executable) {
 }
 
 fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string, compiled NativeCompiledLibrary) ! {
-	library := os.file_name(compiled.stats.library)
+	library := os.file_name(compiled.stats.library).clone()
+	digest := compiled.stats.library_sha256.clone()
 	if loaded := cache.libraries[library] {
 		// dlopen increments the reference even when the code is already mapped.
 		// Keep the existing owner and release this redundant reference.
@@ -464,7 +475,7 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 			return error('Compiled native library identity changed')
 		}
 	} else {
-		cache.libraries[library.clone()] = NativeCachedLibrary{ handle: compiled.handle, digest: compiled.stats.library_sha256.clone() }
+		cache.libraries[library] = NativeCachedLibrary{ handle: compiled.handle, digest: digest }
 	}
 	cache.stats.compiled_executables += u64(keys.len)
 	cache.stats.compiled_instructions += u64(compiled.stats.compiled_instructions)
@@ -473,7 +484,12 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 	cache.stats.compile_ms += compiled.stats.compile_ms
 	cache.stats.load_ms += compiled.stats.load_ms
 	for index, key in keys {
-		cache.entries[key.clone()] = compiled.entries[index]
+		cache.entries[key.clone()] = NativeCachedEntry{
+			entry: compiled.entries[index]
+			library: library
+			digest: digest
+			symbol: index
+		}
 		cache.pending.delete(key)
 		if mut bodies := cache.completed_module_bodies[key] {
 			for mut body in bodies {
@@ -484,7 +500,7 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 	}
 	for executable in cache.checked {
 		if entry := cache.entries[cache.keys[voidptr(executable)]] {
-			tier.set_native_entry(executable, entry)
+			tier.set_native_entry(executable, entry.entry)
 		}
 	}
 }

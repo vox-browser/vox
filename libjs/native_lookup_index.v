@@ -322,73 +322,44 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 	// used as keys, exactly as the ordinary record path does.
 	cache.checked << executable
 	cache.keys[address] = record.key
-	cache.entries[record.key] = entry
+	cache.entries[record.key] = NativeCachedEntry{
+		entry: entry
+		library: record.library
+		digest: record.digest
+		symbol: record.symbol
+	}
 	tier.set_native_entry(executable, entry)
 	index.stats.hits++
 	return .hit
 }
 
-// After the ordinary path resolved a stored record for this executable, learn
-// it. Pending (not yet compiled) and failed lookups are not learned.
+// Learn the verified entry that the cache actually bound to the executable.
+// The on-disk receipt may already have been replaced by another compiler.
 fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executable) {
 	if !native_lookup_index_learns() { return }
 	cache := tier.persistent or { return }
 	mut index := vm.native_lookup_index or { return }
 	key := cache.keys[voidptr(executable)] or { return }
-	if key !in cache.entries { return }
+	stored := cache.entries[key] or { return }
 	if index.records.len >= native_lookup_index_limit { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	lookup := index.key(cache, executable)
 	if lookup == '' || lookup in index.records { return }
-	stored := native_lookup_stored_record(os.join_path(cache.directory, key + '.json')) or { return }
-	if stored.key != key || stored.abi != cache.abi || !native_lookup_library_name(stored.library)
-		|| !valid_native_digest(stored.library_sha256) || stored.symbol < 0 || stored.symbol > 1000000 {
-		return
-	}
-	loaded := cache.libraries[stored.library] or { return }
-	if loaded.digest != stored.library_sha256 { return }
 	if stored.library !in index.libraries {
 		identity := native_lookup_file_identity(os.join_path(cache.directory, stored.library))
 		if identity != '' {
-			index.libraries[stored.library] = NativeLookupLibrary{digest: stored.library_sha256, identity: identity}
+			index.libraries[stored.library] = NativeLookupLibrary{digest: stored.digest, identity: identity}
 		}
 	}
 	index.records[lookup] = NativeLookupRecord{
 		key: key
 		library: stored.library
-		digest: stored.library_sha256
+		digest: stored.digest
 		symbol: stored.symbol
 	}
 	index.dirty = true
 	index.stats.learned++
-}
-
-// Decode a record in a temporary workspace and return owned fields.
-fn native_lookup_stored_record(path string) ?NativeCacheRecord {
-	$if prealloc {
-		scope := unsafe { prealloc_scope_begin() }
-		defer { unsafe { prealloc_scope_free_after(scope) } }
-		record := native_lookup_decode_record(path) or {
-			unsafe { prealloc_scope_leave(scope) }
-			return none
-		}
-		unsafe { prealloc_scope_leave(scope) }
-		return NativeCacheRecord{
-			key: record.key.clone()
-			abi: record.abi.clone()
-			library: record.library.clone()
-			library_sha256: record.library_sha256.clone()
-			symbol: record.symbol
-		}
-	}
-	return native_lookup_decode_record(path)
-}
-
-fn native_lookup_decode_record(path string) ?NativeCacheRecord {
-	text := os.read_file(path) or { return none }
-	if text.len > 16384 { return none }
-	return decode_native_cache_record(text) or { return none }
 }
 
 pub fn (vm &VM) native_lookup_stats() NativeLookupStats {
