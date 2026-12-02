@@ -121,12 +121,10 @@ fn (mut r CodeReader) bool() !bool {
 	return value == 1
 }
 
-fn (mut r CodeReader) u32() !u32 {
-	r.need(4)!
-	data := unsafe { &u8(r.bytes.data) + r.offset }
-	r.offset += 4
+// Callers check the full field before reading these potentially unaligned bytes.
+@[inline]
+fn code_cache_read_u32_le(data &u8) u32 {
 	$if little_endian {
-		// Scalar fields may be unaligned in the on-disk format.
 		mut value := u32(0)
 		unsafe { C.memcpy(&value, data, sizeof(value)) }
 		return value
@@ -135,18 +133,31 @@ fn (mut r CodeReader) u32() !u32 {
 	}
 }
 
-fn (mut r CodeReader) u64() !u64 {
+@[inline]
+fn code_cache_read_u64_le(data &u8) u64 {
 	$if little_endian {
-		r.need(8)!
 		mut value := u64(0)
-		unsafe { C.memcpy(&value, &u8(r.bytes.data) + r.offset, sizeof(value)) }
-		r.offset += 8
+		unsafe { C.memcpy(&value, data, sizeof(value)) }
 		return value
 	} $else {
-		low := r.u32()!
-		high := r.u32()!
+		low := code_cache_read_u32_le(data)
+		high := code_cache_read_u32_le(unsafe { data + 4 })
 		return u64(low) | (u64(high) << 32)
 	}
+}
+
+fn (mut r CodeReader) u32() !u32 {
+	r.need(4)!
+	value := code_cache_read_u32_le(unsafe { &u8(r.bytes.data) + r.offset })
+	r.offset += 4
+	return value
+}
+
+fn (mut r CodeReader) u64() !u64 {
+	r.need(8)!
+	value := code_cache_read_u64_le(unsafe { &u8(r.bytes.data) + r.offset })
+	r.offset += 8
+	return value
 }
 
 fn (mut r CodeReader) i64() !i64 {

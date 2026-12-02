@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import hash
 import os
 
 const code_cache_module_source = 'import { base } from "./dep.js";
@@ -428,7 +429,7 @@ fn test_decoded_names_are_views_of_the_mapped_file() {
 	for index in 0 .. parsed.function_table.entries.len {
 		offset := entry.function_offset(index)
 		if offset < 0 { continue }
-		executable := second.decode_cached_executable(parsed, offset, none) or { panic('decode') }
+		executable := second.decode_cached_executable(entry, offset, none) or { panic('decode') }
 		high := low + u64(entry.bytes.len)
 		assert executable.mapped
 		for data in [voidptr(executable.instructions.data), executable.operand_slots.data, executable.bytecode_source_positions.data] {
@@ -520,6 +521,31 @@ fn test_a_rewrite_copies_records_that_were_never_created() {
 	assert os.read_bytes(path)! == before
 }
 
+fn test_executable_header_bounds_content_and_unaligned_offset() {
+	payload := [u8(1), 2, 3]
+	mut writer := CodeWriter{}
+	writer.u8(0xaa)
+	writer.u32(u32(payload.len))
+	writer.u32(0)
+	writer.u64(hash.sum64(payload, code_cache_hash_seed))
+	writer.bytes << payload
+	end := writer.bytes.len
+	writer.u8(0xbb)
+	view := read_code_cache_executable_payload(writer.bytes, 1) or { panic('valid executable record') }
+	assert view == payload
+	assert view.data == unsafe { voidptr(&u8(writer.bytes.data) + 1 + code_cache_executable_header_size) }
+	assert read_code_cache_executable_payload(writer.bytes, -1) == none
+	assert read_code_cache_executable_payload(writer.bytes, 0x7fffffff) == none
+	for length in 0 .. end {
+		assert read_code_cache_executable_payload(unsafe { writer.bytes[..length] }, 1) == none
+	}
+	for position in [1, 5, 9, 17] {
+		mut damaged := writer.bytes.clone()
+		damaged[position] ^= 0x80
+		assert read_code_cache_executable_payload(damaged, 1) == none
+	}
+}
+
 fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-damage-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
@@ -548,7 +574,7 @@ fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 		for index in 0 .. parsed.function_table.entries.len {
 			offset := entry.function_offset(index)
 			if offset < 0 { continue }
-			vm.decode_cached_executable(parsed, offset, none) or {
+			vm.decode_cached_executable(entry, offset, none) or {
 				parsed_again++
 				continue
 			}

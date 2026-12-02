@@ -32,6 +32,7 @@ const code_cache_magic = 'VOXJSCC8'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
+const code_cache_executable_header_size = 16
 
 struct CodeSpan {
 	offset int
@@ -826,24 +827,32 @@ fn (source &CodeCacheSource) source_code(filename Utf16String) &SourceCode {
 	return SourceCode.create(filename, Utf16String{units: units, count: source.units_count})
 }
 
-fn (mut vm VM) decode_cached_executable(parsed &ParsedSource, offset int, source_code ?&SourceCode) ?&Executable {
-	source := code_cache_entry(parsed) or { return none }
-	mut r := CodeReader{bytes: source.bytes, offset: offset}
-	length := int(r.u32() or { return none })
-	if r.u32() or { return none } != 0 { return none }
-	expected := r.u64() or { return none }
-	r.need(length) or { return none }
-	if hash.wyhash_c(unsafe { &u8(source.bytes.data) + r.offset }, u64(length), code_cache_hash_seed) != expected {
+fn read_code_cache_executable_payload(bytes []u8, offset int) ?[]u8 {
+	if offset < 0 || offset > bytes.len - code_cache_executable_header_size { return none }
+	header := unsafe { &u8(bytes.data) + offset }
+	length := code_cache_read_u32_le(header)
+	if code_cache_read_u32_le(unsafe { header + 4 }) != 0 { return none }
+	start := offset + code_cache_executable_header_size
+	if u64(length) > u64(bytes.len - start) { return none }
+	expected := code_cache_read_u64_le(unsafe { header + 8 })
+	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, u64(length), code_cache_hash_seed) != expected {
 		if report_syntax_release { eprintln('LibJS code cache: executable damaged') }
 		return none
 	}
-	mut inner := CodeReader{bytes: source.bytes[r.offset..r.offset + length], views: true}
+	// The checked span still belongs to the retained cache mapping.
+	return unsafe { bytes[start..start + int(length)] }
+}
+
+fn (mut vm VM) decode_cached_executable(source &CodeCacheSource, offset int, source_code ?&SourceCode) ?&Executable {
+	payload := read_code_cache_executable_payload(source.bytes, offset) or { return none }
+	mut inner := CodeReader{bytes: payload, views: true}
+	parsed := source.parsed
 	context := CodeCacheContext{parsed_source: parsed, source_code: source_code, synthesized: parsed.synthesized_records}
 	executable := inner.executable(mut vm, context) or {
 		if report_syntax_release { eprintln('LibJS code cache: executable not decoded: ${err.msg()}') }
 		return none
 	}
-	if inner.offset != length {
+	if inner.offset != payload.len {
 		if report_syntax_release { eprintln('LibJS code cache: executable has trailing data') }
 		return none
 	}
@@ -860,7 +869,7 @@ fn (mut vm VM) cached_top_level(parsed &ParsedSource, filename string, starting_
 	mut source := code_cache_entry(parsed) or { return none }
 	if source.top_level_offset < 0 { return none }
 	name := utf16_string(filename)
-	mut executable := vm.decode_cached_executable(parsed, source.top_level_offset, source.source_code(name)) or {
+	mut executable := vm.decode_cached_executable(source, source.top_level_offset, source.source_code(name)) or {
 		// Unusable: the next write replaces it with what compiles from syntax.
 		source.top_level_offset = -1
 		return none
@@ -903,7 +912,7 @@ fn (mut vm VM) cached_function_executable(function &ECMAScriptFunction) ?&Execut
 		}
 		source.synthesized_offsets[class_element] or { return none }
 	}
-	mut executable := vm.decode_cached_executable(parsed, offset, function.source.source_code) or {
+	mut executable := vm.decode_cached_executable(source, offset, function.source.source_code) or {
 		// Unusable: what compiles from syntax replaces it in the next write.
 		if table_index >= 0 { source.dropped[table_index] = true } else { source.synthesized_offsets.delete(class_element) }
 		return none
