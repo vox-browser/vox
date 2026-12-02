@@ -469,6 +469,11 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 	placeholder.is_fixed_position_ = box.is_fixed_position()
 	placeholder.is_scroll_container_ = box.is_scroll_container()
 	placeholder.establishes_fixed_positioning_containing_block_ = box.establishes_a_fixed_positioning_containing_block()
+	// Reuse the common containment and transform checks from the fixed case.
+	placeholder.establishes_absolute_positioning_containing_block_ =
+		placeholder.establishes_fixed_positioning_containing_block_ || (box.is_box()
+		&& (placeholder.is_viewport_ || placeholder.is_positioned_
+		|| box.computed_values().will_change().has_property(.position)))
 	placeholder.overflow_x_ = overflow_x
 	placeholder.visibility_ = visibility
 	placeholder.content_visibility_ = content_visibility
@@ -535,6 +540,14 @@ fn attach_layout_node_recursive(box &Node, parent_placeholder ?&dom.LayoutNode, 
 					y: geometry.border_rect.y.to_double()
 					width: geometry.border_rect.width.to_double()
 					height: geometry.border_rect.height.to_double()
+				}
+				if geometry.fragment_border_rects.len != 0 {
+					mut fragment_rects := []dom.Rect{cap: geometry.fragment_border_rects.len}
+					for rect in geometry.fragment_border_rects {
+						fragment_rects << dom.Rect{x: rect.x.to_double(), y: rect.y.to_double(),
+							width: rect.width.to_double(), height: rect.height.to_double()}
+					}
+					placeholder.set_inline_fragment_rects(fragment_rects)
 				}
 				placeholder.content_width_ = geometry.content_rect.width.to_double()
 				placeholder.content_height_ = geometry.content_rect.height.to_double()

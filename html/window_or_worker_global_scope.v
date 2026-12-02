@@ -635,49 +635,52 @@ fn create_image_bitmap_pixels(source &dom.Bitmap_, sx i32, sy i32, sw i32, sh i3
 	if sw == 0 || sh == 0 {
 		return error('RangeError: source rectangle width and height must be nonzero')
 	}
-	left := if sw < 0 { sx + sw } else { sx }
-	top := if sh < 0 { sy + sh } else { sy }
-	source_width := if sw < 0 { -sw } else { sw }
-	source_height := if sh < 0 { -sh } else { sh }
-	resize_width := options.resize_width or {
-		if height := options.resize_height {
-			u32((u64(source_width) * u64(height) + u64(source_height) - 1) / u64(source_height))
-		} else {
-			u32(source_width)
-		}
+	left := if sw < 0 { i64(sx) + i64(sw) } else { i64(sx) }
+	top := if sh < 0 { i64(sy) + i64(sh) } else { i64(sy) }
+	source_width := if sw < 0 { -i64(sw) } else { i64(sw) }
+	source_height := if sh < 0 { -i64(sh) } else { i64(sh) }
+	resize_width := if width := options.resize_width {
+		u64(width)
+	} else if height := options.resize_height {
+		(u64(source_width) * u64(height) + u64(source_height) - 1) / u64(source_height)
+	} else {
+		u64(source_width)
 	}
-
-	resize_height := options.resize_height or {
-		if width := options.resize_width {
-			u32((u64(source_height) * u64(width) + u64(source_width) - 1) / u64(source_width))
-		} else {
-			u32(source_height)
-		}
+	resize_height := if height := options.resize_height {
+		u64(height)
+	} else if width := options.resize_width {
+		(u64(source_height) * u64(width) + u64(source_width) - 1) / u64(source_width)
+	} else {
+		u64(source_height)
 	}
-
 	if resize_width == 0 || resize_height == 0 {
 		return error('InvalidStateError: resize dimensions must be nonzero')
 	}
-	byte_length := u64(resize_width) * u64(resize_height) * 4
+	// Match the native bitmap dimension bound before multiplication or
+	// narrowing. A cropped i32 minimum and derived resize sizes stay wide.
+	if resize_width > 65535 || resize_height > 65535 {
+		return error('InvalidStateError: resulting bitmap is too large')
+	}
+	byte_length := resize_width * resize_height * 4
 	if byte_length > u64(max_int) {
 		return error('InvalidStateError: resulting bitmap is too large')
 	}
 	mut output := []u8{len: int(byte_length)}
 	for destination_y in 0 .. int(resize_height) {
-		mut source_y := top + (destination_y * source_height) / int(resize_height)
+		mut source_y := top + (i64(destination_y) * source_height) / i64(resize_height)
 		if options.image_orientation == .flip_y {
-			source_y = top + source_height - 1 - (destination_y * source_height) / int(resize_height)
+			source_y = top + source_height - 1 - (i64(destination_y) * source_height) / i64(resize_height)
 		}
 		for destination_x in 0 .. int(resize_width) {
-			source_x := left + (destination_x * source_width) / int(resize_width)
-			if source_x < 0 || source_y < 0 || source_x >= source.width || source_y >= source.height {
+			source_x := left + (i64(destination_x) * source_width) / i64(resize_width)
+			if source_x < 0 || source_y < 0 || source_x >= i64(source.width) || source_y >= i64(source.height) {
 				continue
 			}
-			source_offset := source_y * source.pitch + source_x * 4
+			source_offset := source_y * i64(source.pitch) + source_x * 4
 			destination_offset := (destination_y * int(resize_width) + destination_x) * 4
-			if source_offset + 4 <= source.data.len {
+			if source_offset >= 0 && source_offset + 4 <= i64(source.data.len) {
 				for channel in 0 .. 4 {
-					output[destination_offset + channel] = source.data[source_offset + channel]
+					output[destination_offset + channel] = source.data[int(source_offset) + channel]
 				}
 			}
 		}

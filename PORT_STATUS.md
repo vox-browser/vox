@@ -52,6 +52,14 @@ Implemented **31 focused production changes across 41 V files**, drawing on **35
 
 The final pinned-V native import-graph check, all changed-file syntax checks and the embedded SVG JavaScript syntax check pass. The additional macOS-target check is blocked by the unavailable HarfBuzz V dependency. **No tests or fixtures were added, modified or run; no full browser build or runtime parity is claimed.** See the [audit](docs/LADYBIRD_2026-07-13_2026-07-22.md) and [complete per-commit inventory](docs/LADYBIRD_2026-07-13_2026-07-22_INVENTORY.md) for source mappings, actual review depths, validation and remaining work. Next older window: **July 3–12, 2026**.
 
+## Ladybird July 3–12, 2026 backward-port batch (2026-12-01)
+
+Reviewed all **619 Ladybird commits** with UTC committer timestamps from July 3 through July 12, 2026. Git and the paginated GitHub API inventory match exactly. This batch is stacked on [PR #79](https://github.com/vox-browser/vox/pull/79) and preserves the newer translated windows.
+
+Implemented **51 features in 58 focused production commits across 47 V files**, drawing on **53 upstream sources** for animation intervals and visibility, font and selector invalidation, SVG and image dimensions, replaced and inline layout, table sizing, DOM mutation and geometry, editing and input events, the request and frame lifecycle, navigation history, and native tab and address completion. Six selected source adaptations are partial. The ledger also records existing incomplete coverage.
+
+The original branch passed pinned-V semantic checks for its focused module graphs and syntax checks for its 47 changed V files. The [audit](docs/LADYBIRD_2026-07-03_2026-07-12.md) records the original limits and the later production verification. The [per-commit inventory](docs/LADYBIRD_2026-07-03_2026-07-12_INVENTORY.md) records source mappings and deferred work. The next older window is **June 23–July 2, 2026**.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

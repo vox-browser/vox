@@ -26,6 +26,27 @@ fn replaced_size_value(node &Node, model ReplacedBoxModel, property css.Property
 	return model.size_overrides[property] or { node.computed_values().size_value(property) }
 }
 
+// Ratio transfers operate on the box selected by aspect-ratio, then return
+// content sizes to the replaced sizing algorithm. Natural ratios continue to
+// use the content box even when the CSS sizing properties use border-box.
+fn replaced_content_height_from_aspect_ratio(node &Node, model ReplacedBoxModel, width CSSPixels, ratio css.CSSPixelFraction) CSSPixels {
+	if node.computed_values().box_sizing_for_aspect_ratio() != .border_box {
+		return width.divided_by_fraction(ratio)
+	}
+	border_width := width.plus(replaced_box_sizing_edges(node, model, true))
+	return css_pixels_max(CSSPixels.new(0), border_width.divided_by_fraction(ratio)
+		.minus(replaced_box_sizing_edges(node, model, false)))
+}
+
+fn replaced_content_width_from_aspect_ratio(node &Node, model ReplacedBoxModel, height CSSPixels, ratio css.CSSPixelFraction) CSSPixels {
+	if node.computed_values().box_sizing_for_aspect_ratio() != .border_box {
+		return height.times_fraction(ratio)
+	}
+	border_height := height.plus(replaced_box_sizing_edges(node, model, false))
+	return css_pixels_max(CSSPixels.new(0), border_height.times_fraction(ratio)
+		.minus(replaced_box_sizing_edges(node, model, true)))
+}
+
 // CSS 2.2 10.3.2 and 10.6.2 replaced-element tentative sizing. This is shared
 // by inline, block, flex/grid item, and absolutely-positioned layout paths.
 fn compute_replaced_size(box &Box, available_space AvailableSpace) CSSPixelSize {
@@ -90,7 +111,7 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 		if specified_block := specified_height {
 			height = specified_block
 		} else if intrinsic_ratio := ratio {
-			height = width.divided_by_fraction(intrinsic_ratio)
+			height = replaced_content_height_from_aspect_ratio(node, box_model, width, intrinsic_ratio)
 		} else if intrinsic_height := intrinsic.height {
 			height = intrinsic_height
 		} else {
@@ -104,7 +125,7 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 			replaced_size_value(node, box_model, .max_height), specified_block, available_space.height,
 			box_model, false)
 		if intrinsic_ratio := ratio {
-			width = height.times_fraction(intrinsic_ratio)
+			width = replaced_content_width_from_aspect_ratio(node, box_model, height, intrinsic_ratio)
 		} else if intrinsic_width := intrinsic.width {
 			width = intrinsic_width
 		} else {
@@ -114,10 +135,10 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 		width = intrinsic_width
 		if preferred_ratio := ratio {
 			if !node.computed_values().aspect_ratio().use_natural_aspect_ratio_if_available {
-				height = width.divided_by_fraction(preferred_ratio)
+				height = replaced_content_height_from_aspect_ratio(node, box_model, width, preferred_ratio)
 			} else if intrinsic_height := intrinsic.height {
 				height = intrinsic_height
-			} else { height = width.divided_by_fraction(preferred_ratio) }
+			} else { height = replaced_content_height_from_aspect_ratio(node, box_model, width, preferred_ratio) }
 		} else if intrinsic_height := intrinsic.height {
 			height = intrinsic_height
 		} else {
@@ -126,7 +147,7 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 	} else if intrinsic_height := intrinsic.height {
 		height = intrinsic_height
 		if intrinsic_ratio := ratio {
-			width = height.times_fraction(intrinsic_ratio)
+			width = replaced_content_width_from_aspect_ratio(node, box_model, height, intrinsic_ratio)
 		} else {
 			width = CSSPixels.nearest_value_for(300 * node.document().layout_coordinate_scale())
 		}
@@ -147,13 +168,13 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 			// a zero stretch-fit width; min-width may subsequently enlarge it.
 			CSSPixels.new(0)
 		}
-		height = width.divided_by_fraction(intrinsic_ratio)
+		height = replaced_content_height_from_aspect_ratio(node, box_model, width, intrinsic_ratio)
 		// Upstream computes used width before used height. Preserve that order:
 		// a width constraint applied to a ratio-only replaced element becomes
 		// the basis for its tentative auto height.
 		if !available_space.width.is_definite() {
 			width = solve_replaced_size_constraint(box, width, height, intrinsic_ratio, available_space, box_model).width()
-			height = width.divided_by_fraction(intrinsic_ratio)
+			height = replaced_content_height_from_aspect_ratio(node, box_model, width, intrinsic_ratio)
 		}
 	} else {
 		width = CSSPixels.nearest_value_for(300 * node.document().layout_coordinate_scale())
@@ -182,7 +203,7 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 	// independent block-axis constraints.
 	if specified_width != none && specified_height == none {
 		if intrinsic_ratio := ratio {
-			height = width.divided_by_fraction(intrinsic_ratio)
+			height = replaced_content_height_from_aspect_ratio(node, box_model, width, intrinsic_ratio)
 		}
 	}
 	constraint_rerun_uses_intrinsic_height := specified_width == none
@@ -198,7 +219,7 @@ fn compute_replaced_size_with_box_model(box &Box, available_space AvailableSpace
 	if chromium_auto_svg_transfers_block_size(node) {
 		if natural_ratio := ratio {
 			width = apply_replaced_axis_constraints(node, replaced_size_value(node, box_model, .min_width),
-				replaced_size_value(node, box_model, .max_width), height.times_fraction(natural_ratio),
+				replaced_size_value(node, box_model, .max_width), replaced_content_width_from_aspect_ratio(node, box_model, height, natural_ratio),
 				available_space.width, box_model, true)
 		}
 	}
@@ -346,36 +367,36 @@ fn solve_replaced_size_constraint(box &Box, input_width CSSPixels, input_height 
 		height_scale := max_height.to_double() / input_height.to_double()
 		if input_width.raw_value() > max_width.raw_value()
 			&& input_height.raw_value() > max_height.raw_value() && width_scale <= height_scale {
-			return CSSPixelSize.new(max_width, css_pixels_max(min_height, max_width.divided_by_fraction(aspect_ratio)))
+			return CSSPixelSize.new(max_width, css_pixels_max(min_height, replaced_content_height_from_aspect_ratio(node, box_model, max_width, aspect_ratio)))
 		}
 		if input_width.raw_value() > max_width.raw_value()
 			&& input_height.raw_value() > max_height.raw_value() && width_scale > height_scale {
-			return CSSPixelSize.new(css_pixels_max(min_width, max_height.times_fraction(aspect_ratio)), max_height)
+			return CSSPixelSize.new(css_pixels_max(min_width, replaced_content_width_from_aspect_ratio(node, box_model, max_height, aspect_ratio)), max_height)
 		}
 		min_width_scale := min_width.to_double() / input_width.to_double()
 		min_height_scale := min_height.to_double() / input_height.to_double()
 		if input_width.raw_value() < min_width.raw_value()
 			&& input_height.raw_value() < min_height.raw_value()
 			&& min_width_scale <= min_height_scale {
-			return CSSPixelSize.new(css_pixels_min(max_width, min_height.times_fraction(aspect_ratio)), min_height)
+			return CSSPixelSize.new(css_pixels_min(max_width, replaced_content_width_from_aspect_ratio(node, box_model, min_height, aspect_ratio)), min_height)
 		}
 		if input_width.raw_value() < min_width.raw_value()
 			&& input_height.raw_value() < min_height.raw_value()
 			&& min_width_scale > min_height_scale {
-			return CSSPixelSize.new(min_width, css_pixels_min(max_height, min_width.divided_by_fraction(aspect_ratio)))
+			return CSSPixelSize.new(min_width, css_pixels_min(max_height, replaced_content_height_from_aspect_ratio(node, box_model, min_width, aspect_ratio)))
 		}
 	}
 	if input_width.raw_value() > max_width.raw_value() {
-		return CSSPixelSize.new(max_width, css_pixels_max(max_width.divided_by_fraction(aspect_ratio), min_height))
+		return CSSPixelSize.new(max_width, css_pixels_max(replaced_content_height_from_aspect_ratio(node, box_model, max_width, aspect_ratio), min_height))
 	}
 	if input_width.raw_value() < min_width.raw_value() {
-		return CSSPixelSize.new(min_width, css_pixels_min(min_width.divided_by_fraction(aspect_ratio), max_height))
+		return CSSPixelSize.new(min_width, css_pixels_min(replaced_content_height_from_aspect_ratio(node, box_model, min_width, aspect_ratio), max_height))
 	}
 	if input_height.raw_value() > max_height.raw_value() {
-		return CSSPixelSize.new(css_pixels_max(max_height.times_fraction(aspect_ratio), min_width), max_height)
+		return CSSPixelSize.new(css_pixels_max(replaced_content_width_from_aspect_ratio(node, box_model, max_height, aspect_ratio), min_width), max_height)
 	}
 	if input_height.raw_value() < min_height.raw_value() {
-		return CSSPixelSize.new(css_pixels_min(min_height.times_fraction(aspect_ratio), max_width), min_height)
+		return CSSPixelSize.new(css_pixels_min(replaced_content_width_from_aspect_ratio(node, box_model, min_height, aspect_ratio), max_width), min_height)
 	}
 	return CSSPixelSize.new(input_width, input_height)
 }

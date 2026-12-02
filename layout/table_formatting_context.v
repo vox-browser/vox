@@ -1842,7 +1842,35 @@ fn table_cell_specified_outer_height(cell &Node, specified CSSPixels, block_edge
 	return specified.plus(block_edges)
 }
 
+// Fixed-table ROWMIN comes from cells laid out at their assigned column
+// widths, rather than a content-height probe at an intrinsic width of zero.
+fn table_cell_layout_height_measures(state &LayoutState, cell &Node, collapsed bool, containing_block_height CSSPixels) TableCellIntrinsicHeightMeasures {
+	styled := cell.as_node_with_style() or { return TableCellIntrinsicHeightMeasures{} }
+	values := state.get(styled)
+	computed := cell.computed_values()
+	edges := table_cell_measurement_block_edges(values, collapsed)
+	mut minimum := computed.size_value(.min_height).to_px(layout_length_resolution_context(cell), containing_block_height)
+	if computed.box_sizing() == .border_box {
+		minimum = css_pixels_max(CSSPixels.new(0), minimum.minus(edges))
+	}
+	measured := css_pixels_max(table_cell_measurement_outer_height(values, collapsed), minimum.plus(edges))
+	specified := if computed.size_value(.height).is_auto() {
+		CSSPixels.new(0)
+	} else {
+		table_cell_specified_outer_height(cell, computed.size_value(.height).to_px(layout_length_resolution_context(cell), containing_block_height), edges)
+	}
+	return TableCellIntrinsicHeightMeasures{
+		outer_min_height: measured
+		outer_max_height: measured
+		outer_specified_height: specified
+	}
+}
+
 fn compute_table_row_minimum_heights(mut state LayoutState, rows []&Node, placements []TableCellPlacement, collapsed bool, containing_block_height CSSPixels, spacing CSSPixels) []CSSPixels {
+	return compute_table_row_minimum_heights_with_layout(mut state, rows, placements, collapsed, containing_block_height, spacing, false)
+}
+
+fn compute_table_row_minimum_heights_with_layout(mut state LayoutState, rows []&Node, placements []TableCellPlacement, collapsed bool, containing_block_height CSSPixels, spacing CSSPixels, use_cell_layout bool) []CSSPixels {
 	mut min_heights := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	mut max_heights := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	mut constrained_rows := []bool{len: rows.len}
@@ -1873,7 +1901,11 @@ fn compute_table_row_minimum_heights(mut state LayoutState, rows []&Node, placem
 	}
 	mut cell_measures := []TableCellIntrinsicHeightMeasures{cap: placements.len}
 	for placement in placements {
-		cell_measures << table_cell_intrinsic_height_measures(mut state, placement.cell, collapsed, constrained_rows[placement.row], containing_block_height, maximum_span > 1)
+		cell_measures << if use_cell_layout {
+			table_cell_layout_height_measures(state, placement.cell, collapsed, containing_block_height)
+		} else {
+			table_cell_intrinsic_height_measures(mut state, placement.cell, collapsed, constrained_rows[placement.row], containing_block_height, maximum_span > 1)
+		}
 	}
 	for placement_index, placement in placements {
 		if placement.row_span != 1 || placement.row >= min_heights.len {
@@ -2424,7 +2456,11 @@ fn run_table_formatting_context(mut state LayoutState, table &Node, mut table_st
 	}
 	column_offsets := table_column_offsets(column_widths, horizontal_spacing, intrinsic_widths.collapsed_columns)
 	row_is_collapsed := rows.map(table_row_is_collapsed(it))
-	row_min_heights := compute_table_row_minimum_heights(mut state, rows, placements, computed.border_collapse() == .collapse, table_height_percentage_basis, vertical_spacing)
+	mut row_min_heights := if fixed_mode {
+		[]CSSPixels{len: rows.len, init: CSSPixels.new(0)}
+	} else {
+		compute_table_row_minimum_heights(mut state, rows, placements, computed.border_collapse() == .collapse, table_height_percentage_basis, vertical_spacing)
+	}
 	mut row_heights := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	mut row_baselines := []CSSPixels{len: rows.len, init: CSSPixels.new(0)}
 	mut row_has_baseline := []bool{len: rows.len}
@@ -2537,7 +2573,14 @@ fn run_table_formatting_context(mut state LayoutState, table &Node, mut table_st
 			if placement.row_span == 1 {
 				row_heights[placement.row] = css_pixels_max(row_heights[placement.row], table_cell_measurement_outer_height(cell_state, collapsed))
 			}
-			row_heights[placement.row] = css_pixels_max(row_heights[placement.row], row_min_heights[placement.row])
+		}
+	}
+	if fixed_mode {
+		row_min_heights = compute_table_row_minimum_heights_with_layout(mut state, rows, placements, computed.border_collapse() == .collapse, table_height_percentage_basis, vertical_spacing, true)
+	}
+	for index in 0 .. row_heights.len {
+		if !row_is_collapsed[index] {
+			row_heights[index] = css_pixels_max(row_heights[index], row_min_heights[index])
 		}
 	}
 	grow_table_rows_to_baseline_aligned_cells(mut row_heights, row_baselines,

@@ -2806,6 +2806,13 @@ pub fn (e &Element) el_inline_style() ?&CSSStyleProperties_ {
 }
 
 pub fn (mut e Element) set_inline_style(style ?&CSSStyleProperties_) {
+	if current := e.inline_style_ {
+		if replacement := style {
+			if voidptr(current) == voidptr(replacement) { return }
+		}
+	} else if style == none {
+		return
+	}
 	e.inline_style_ = style
 	if e.cached_attribute_style_map() != none {
 		mut state := e.copy_binding_data()
@@ -3771,14 +3778,26 @@ fn compute_client_rects_assuming_layout_clean(e &Element) []CSSPixelRect_ {
 	if !layout.has_geometry_ {
 		return []
 	}
-	rects := [
-		CSSPixelRect_{
+	mut rects := []CSSPixelRect_{}
+	// Inline snapshots retain one border rectangle per actual line piece.
+	// Follow native continuations in content order, skipping block-only bands.
+	for current := ?&LayoutNode(layout); current != none; {
+		fragment_layout := current or { break }
+		for rect in fragment_layout.inline_fragment_rects() {
+			rects << CSSPixelRect_{x_: rect.x, y_: rect.y, width_: rect.width, height_: rect.height}
+		}
+		current = fragment_layout.continuation_next()
+	}
+	if rects.len == 0 {
+		// Box elements and inlines with only degenerate geometry retain their
+		// existing border area, including a zero-sized inline border rectangle.
+		rects << CSSPixelRect_{
 			x_: layout.border_box_.x
 			y_: layout.border_box_.y
 			width_: layout.border_box_.width
 			height_: layout.border_box_.height
-		},
-	]
+		}
+	}
 	if paintable := e.document().unsafe_paintable() {
 		return paintable.transform_client_rects(e.as_node(), rects)
 	}

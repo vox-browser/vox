@@ -1558,17 +1558,10 @@ fn schedule_has_walk_for_parent(mutated_node &Node, style_scope &StyleScope, par
 		&& style_scope.pending_has_invalidation_covers_all_child_list_mutation_features(parent) {
 		return
 	}
-	if is_child_list_mutation && style_scope.has_featureless_sensitive_has_selectors() {
-		mut mutable_style_scope := unsafe { &StyleScope(style_scope) }
-		mutable_style_scope.record_conservative_pending_has_invalidation(parent, true)
-		if has_sibling_combinator_has_selectors {
-			invalidate_children_affected_by_has_sibling_combinators(parent)
-		}
-		return
-	}
-
 	// Sibling-combinator :has() selectors are sensitive to featureless insertions/removals because a plain node can
-	// still change adjacency and following-sibling relationships.
+	// still change adjacency and following-sibling relationships. Featureless
+	// arguments schedule the mutation through the subtree filter, while the
+	// per-selector filter keeps rules with concrete features targeted.
 	may_affect_has_match := mutated_node.is_character_data()
 		|| style_scope.subtree_may_affect_has_selectors(mutated_node)
 		|| has_sibling_combinator_has_selectors
@@ -2105,6 +2098,17 @@ pub fn (mut n Node) invalidate_style_with_properties(reason StyleInvalidationRea
 	if n.is_character_data() {
 		return
 	}
+	// Detached property changes cannot affect connected selectors. Keep the
+	// detached root dirty so CSSOM reads refresh its cached computed style.
+	if !n.is_connected() {
+		mut root := unsafe { &Node(n) }
+		for parent := root.parent_or_shadow_host(); parent != none; {
+			root = parent or { break }
+			parent = root.parent_or_shadow_host()
+		}
+		root.set_entire_subtree_needs_style_update(true)
+		return
+	}
 	doc := n.document()
 	if doc == unsafe { nil } {
 		return
@@ -2236,85 +2240,76 @@ pub fn (n &Node) is_browsing_context_connected() bool {
 // https://dom.spec.whatwg.org/#concept-node-ensure-pre-insertion-validity
 pub fn (n &Node) ensure_pre_insertion_validity(realm voidptr, node &Node, child ?&Node) ! {
 	_ = realm
-	// 1. If parent is not a Document, DocumentFragment, or Element node, then throw a "HierarchyRequestError" DOMException.
+	n.ensure_pre_insert_validity(node, child, .none_)!
+}
+
+enum ChildrenToExclude {
+	none_
+	child
+	all_children
+}
+
+fn (n &Node) ensure_pre_insert_validity(node &Node, child ?&Node, excluded ChildrenToExclude) ! {
 	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
 		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
 	}
-	// 2. If node is a host-including inclusive ancestor of parent, then throw a "HierarchyRequestError" DOMException.
 	if node.is_host_including_inclusive_ancestor_of(n) {
 		return error('HierarchyRequestError: New node is an ancestor of this node')
 	}
-	// 3. If child is non-null and its parent is not parent, then throw a "NotFoundError" DOMException.
 	if child_node := child {
-		if child_node.parent_ != n {
+		if voidptr(child_node.parent_) != voidptr(n) {
 			return error('NotFoundError: This node is not the parent of the given child')
 		}
 	}
-	// FIXME: All the following "Invalid node type for insertion" messages could be more descriptive.
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
+	if !(node.is_document_fragment() || node.is_document_type() || node.is_element()
+		|| node.is_character_data()) {
 		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
+	if !n.is_document() {
+		if node.is_document_type() {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if node.is_text() {
 		return error('HierarchyRequestError: Invalid node type for insertion')
+	}
+	if node.is_character_data() { return }
+	if node.is_document_fragment() {
+		count := node_child_element_count(node)
+		if count > 1 || node_has_child_text(node) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		if count == 0 { return }
 	}
 
-	// 6. If parent is a document, and any of the statements below, switched on the interface node implements, are true, then throw a "HierarchyRequestError" DOMException.
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_has_child_element(n) || node_child_is_document_type(child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_has_child_document_type(n) || node_has_preceding_element(child) || (child == none && node_has_child_element(n)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
+	// Replaced children must not participate in document uniqueness checks.
+	mut has_element := false
+	mut has_doctype := false
+	for existing in n.children {
+		if excluded == .all_children { continue }
+		if excluded == .child {
+			if replaced := child {
+				if voidptr(existing) == voidptr(replaced) { continue }
 			}
 		}
+		has_element = has_element || existing.is_element()
+		has_doctype = has_doctype || existing.is_document_type()
+	}
+	if node.is_document_fragment() || node.is_element() {
+		if has_element || node_has_following_doctype(child)
+			|| (excluded == .none_ && node_child_is_document_type(child)) {
+			return error('HierarchyRequestError: Invalid node type for insertion')
+		}
+		return
+	}
+	if has_doctype || node_has_preceding_element(child) || (child == none && has_element) {
+		return error('HierarchyRequestError: Invalid node type for insertion')
 	}
 }
 
 fn (n &Node) ensure_replacement_validity(node &Node, child &Node) ! {
-	if !n.is_document() && !n.is_document_fragment() && !n.is_element() {
-		return error('HierarchyRequestError: Can only insert into a document, document fragment or element')
-	}
-	if node.is_host_including_inclusive_ancestor_of(n) {
-		return error('HierarchyRequestError: New node is an ancestor of this node')
-	}
-	if child.parent_ != n {
-		return error('NotFoundError: This node is not the parent of the given child')
-	}
-	if !(node.is_document_fragment() || node.is_document_type() || node.is_element() || node.is_text() || node.is_comment() || node.node_type == .processing_instruction_node || node.is_cdata_section()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if (node.is_text() && n.is_document()) || (node.is_document_type() && !n.is_document()) {
-		return error('HierarchyRequestError: Invalid node type for insertion')
-	}
-	if n.is_document() {
-		if node.is_document_fragment() {
-			node_element_child_count := node_child_element_count(node)
-			if node_element_child_count > 1 || node_has_child_text(node) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-			if node_element_child_count == 1 && (node_first_child_element_is_not(n, child) || node_has_following_doctype(child)) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_element() {
-			if node_first_child_element_is_not(n, child) || node_has_following_doctype(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		} else if node.is_document_type() {
-			if node_first_child_document_type_is_not(n, child) || node_has_preceding_element(child) {
-				return error('HierarchyRequestError: Invalid node type for insertion')
-			}
-		}
-	}
+	n.ensure_pre_insert_validity(node, child, .child)!
 }
 
 fn node_child_element_count(node &Node) int {

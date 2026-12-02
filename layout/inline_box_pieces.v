@@ -474,6 +474,7 @@ struct InlineBoxGeometry {
 	content_rect css.CSSPixelRect
 	padding_rect css.CSSPixelRect
 	border_rect  css.CSSPixelRect
+	fragment_border_rects []css.CSSPixelRect
 }
 
 fn unite_inline_piece_rect(target ?css.CSSPixelRect, rect css.CSSPixelRect) css.CSSPixelRect {
@@ -639,10 +640,17 @@ fn inline_box_absolute_geometry_cached(node &Node, state &LayoutState,
 	}
 	offset := css_pixel_point_add(css_pixel_point_add(container_position, own_relative),
 		inline_relative_offset(node, state))
+	mut fragment_border_rects := []css.CSSPixelRect{}
+	for piece in pieces {
+		if layout_nodes_same(piece.node, node) && !piece.is_geometry_only_placeholder {
+			fragment_border_rects << translate_css_pixel_rect(piece.border_box_rect, offset)
+		}
+	}
 	return InlineBoxGeometry{
 		content_rect: translate_css_pixel_rect(local.content_rect, offset)
 		padding_rect: translate_css_pixel_rect(local.padding_rect, offset)
 		border_rect: translate_css_pixel_rect(local.border_rect, offset)
+		fragment_border_rects: fragment_border_rects
 	}
 }
 

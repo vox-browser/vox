@@ -34,17 +34,25 @@ pub fn html_element_is_focusable(element &dom.HTMLElement) bool {
 	return dom_element.is_focusable() || dom_element.as_node().is_editing_host()
 }
 
-fn last_text_descendant(node &dom.Node) ?&dom.Text {
-	mut result := ?&dom.Text(none)
+fn first_focus_text_descendant(node &dom.Node) ?&dom.Text {
 	if node.is_text() {
-		result = unsafe { &dom.Text(node) }
+		text := unsafe { &dom.Text(node) }
+		if text.data().trim(' \t\n\r\f') != '' { return text }
 	}
-	for child in node.children_as_vector() {
-		if text := last_text_descendant(child) {
-			result = text
-		}
+	for child in node.children {
+		if text := first_focus_text_descendant(child) { return text }
 	}
-	return result
+	return none
+}
+
+fn first_focus_br_descendant(node &dom.Node) ?&dom.Node {
+	if element := node.as_element() {
+		if element.is_html_element() && element.local_name() == 'br' { return node }
+	}
+	for child in node.children {
+		if br := first_focus_br_descendant(child) { return br }
+	}
+	return none
 }
 
 pub fn html_element_attribute_changed(element &dom.HTMLElement, name string, old_value ?string, value ?string, namespace_ ?string) {
@@ -385,6 +393,7 @@ pub fn html_element_offset_parent(element &dom.HTMLElement) ?&dom.Element {
 	if layout_node.is_fixed_position_ && no_fixed_containing_block {
 		return none
 	}
+	mut in_fixed_containing_block := layout_node.is_fixed_position_
 	mut ancestor := dom_element.as_node().flat_tree_parent_element()
 	for ancestor != none {
 		current := ancestor or { break }
@@ -396,23 +405,24 @@ pub fn html_element_offset_parent(element &dom.HTMLElement) ?&dom.Element {
 					return none
 				}
 			}
+		} else if in_fixed_containing_block {
+			if ancestor_layout := current_layout {
+				if ancestor_layout.establishes_fixed_positioning_containing_block_ { return current }
+			}
 		} else {
 			if ancestor_layout := current_layout {
-				if !no_fixed_containing_block && ancestor_layout.establishes_fixed_positioning_containing_block_ {
-					return current
-				}
-				if no_fixed_containing_block && ancestor_layout.is_positioned_ {
-					return current
-				}
-			}
-			if no_fixed_containing_block {
-				if html_element_is_body(current) {
-					return current
-				}
-				if !layout_node.is_positioned_ && current.local_name() in ['td', 'th', 'table'] {
+				if ancestor_layout.is_positioned_
+					|| ancestor_layout.establishes_absolute_positioning_containing_block_ {
 					return current
 				}
 			}
+			if html_element_is_body(current) { return current }
+			if !layout_node.is_positioned_ && current.local_name() in ['td', 'th', 'table'] {
+				return current
+			}
+		}
+		if ancestor_layout := current_layout {
+			if ancestor_layout.is_fixed_position_ { in_fixed_containing_block = true }
 		}
 		ancestor = current.as_node().flat_tree_parent_element()
 	}
@@ -515,6 +525,9 @@ pub fn html_element_offset_top(element &dom.HTMLElement) int {
 	}).y + html_offset_sticky_displacement(document,layout_node).y_
 	offset_parent := html_element_offset_parent(element) or { return int(math.round(top_border_edge / document.layout_coordinate_scale())) }
 	parent_layout := offset_parent.as_node().layout_node() or { return int(math.round(top_border_edge / document.layout_coordinate_scale())) }
+	if !parent_layout.has_geometry_ {
+		return int(math.round(top_border_edge / document.layout_coordinate_scale()))
+	}
 	if html_element_is_body(offset_parent) && !parent_layout.is_positioned_ {
 		return int(math.round(top_border_edge / document.layout_coordinate_scale()))
 	}
@@ -541,6 +554,9 @@ pub fn html_element_offset_left(element &dom.HTMLElement) int {
 	}).x + html_offset_sticky_displacement(document,layout_node).x_
 	offset_parent := html_element_offset_parent(element) or { return int(math.round(left_border_edge / document.layout_coordinate_scale())) }
 	parent_layout := offset_parent.as_node().layout_node() or { return int(math.round(left_border_edge / document.layout_coordinate_scale())) }
+	if !parent_layout.has_geometry_ {
+		return int(math.round(left_border_edge / document.layout_coordinate_scale()))
+	}
 	if html_element_is_body(offset_parent) && !parent_layout.is_positioned_ {
 		return int(math.round(left_border_edge / document.layout_coordinate_scale()))
 	}
@@ -779,11 +795,17 @@ pub fn html_element_did_receive_focus(element &dom.HTMLElement) {
 			}
 		}
 	}
-	if text := last_text_descendant(dom_element.as_node()) {
-		manager.set_selection_anchor(unsafe { &dom.Node(text) }, text.length())
-	} else {
-		manager.set_selection_anchor(dom_element.as_node(), 0)
+	if text := first_focus_text_descendant(dom_element.as_node()) {
+		manager.set_selection_anchor(unsafe { &dom.Node(text) }, 0)
+		return
 	}
+	if br := first_focus_br_descendant(dom_element.as_node()) {
+		if parent := br.parent() {
+			manager.set_selection_anchor(parent, br.index())
+			return
+		}
+	}
+	manager.set_selection_anchor(dom_element.as_node(), 0)
 }
 
 pub fn html_element_did_lose_focus(element &dom.HTMLElement) {

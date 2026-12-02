@@ -40,6 +40,7 @@ mut:
 	available_width                  AvailableSize = AvailableSize.make_indefinite()
 	current_block_offset             CSSPixels
 	max_height_on_current_line       CSSPixels
+	unbreakable_run_width_interrupted_by_float CSSPixels
 	text_indent                      CSSPixels
 	text_indent_hanging              bool
 	text_indent_each_line            bool
@@ -1176,8 +1177,16 @@ fn (builder &LineBuilder) y_for_float_to_be_inserted_here(box_state &UsedValues,
 	if builder.containing_block_used_values.line_boxes.len > 0 {
 		line := builder.containing_block_used_values.line_boxes.last()
 		line_width := line.width().minus(line.get_trailing_whitespace_width())
+		// Without a wrap opportunity before the float, the rest of the run
+		// must remain beside it too. The iterator refreshes this lookahead for
+		// every inline float before entering float layout.
+		width_needed := if line.is_empty_or_ends_in_whitespace() {
+			line_width
+		} else {
+			line_width.plus(builder.unbreakable_run_width_interrupted_by_float)
+		}
 		if line_width.raw_value() > 0 && builder.available_width_for_current_line.is_definite()
-			&& line_width.plus(box_state.margin_box_width()).raw_value() > builder.available_width_for_current_line.to_px_or_zero().raw_value() {
+			&& width_needed.plus(box_state.margin_box_width()).raw_value() > builder.available_width_for_current_line.to_px_or_zero().raw_value() {
 			candidate = candidate.plus(line.height())
 		}
 	}

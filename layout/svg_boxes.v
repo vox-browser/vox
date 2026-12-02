@@ -179,11 +179,13 @@ pub fn SVGSVGBox.new(document &dom.Document, element &dom.Element, computed_valu
 	}
 }
 
-// SVGSVGElement::negotiate_natural_metrics(). Percentages and font-relative
-// lengths do not establish intrinsic dimensions; absolute SVG/CSS lengths do.
+// SVGSVGElement::negotiate_natural_metrics(). Lengths, including font-relative
+// units, establish natural dimensions. Percentages and auto do not. Read the
+// element's CSS metrics directly so construction and retained-tree checks do
+// not depend on an already committed layout node.
 fn negotiate_svg_natural_metrics(element &dom.Element) css.SizeWithAspectRatio {
-	width := svg_absolute_length(element.get_attribute_value('width'))
-	height := svg_absolute_length(element.get_attribute_value('height'))
+	width := svg_natural_attribute_length(element, .width, false)
+	height := svg_natural_attribute_length(element, .height, false)
 	mut aspect_ratio := ?css.CSSPixelFraction(none)
 	if width_value := width {
 		if height_value := height {
@@ -206,6 +208,30 @@ fn negotiate_svg_natural_metrics(element &dom.Element) css.SizeWithAspectRatio {
 		height: height
 		aspect_ratio: aspect_ratio
 	}
+}
+
+fn svg_natural_attribute_length(element &dom.Element, property_id css.PropertyID, document_context bool) ?css.CSSPixels {
+	attribute := if property_id == .width { 'width' } else { 'height' }
+	source := element.get_attribute_value(attribute).trim_space()
+	if source.len == 0 || source.ends_with('%') {
+		return none
+	}
+	// Numeric and absolute lengths need no CSS context or tokenization.
+	if absolute := svg_absolute_length(source) { return absolute }
+	mut parser := css.Parser.with_context(css.ParsingParams{
+		document: element.document()
+		mode: .svg_presentation_attribute
+	}, source)
+	value := parser.parse_css_value(property_id) or { return none }
+	if value is css.LengthStyleValue {
+		if document_context {
+			return value.length().to_px(css.LengthResolutionContext.for_document(element.document()))
+		}
+		abstract_element := dom.AbstractElement.new(element, none)
+		context := css.LengthResolutionContext.for_element(&abstract_element)
+		return value.length().to_px(context)
+	}
+	return none
 }
 
 fn svg_absolute_length(source string) ?css.CSSPixels {

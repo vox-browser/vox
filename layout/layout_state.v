@@ -531,8 +531,14 @@ fn resolve_definite_size(node &NodeWithStyle, computed &css.ComputedProperties, 
 	}
 
 	if size.is_auto() {
-		parent := unsafe { &Node(node) }.parent() or { return none }
-		if width && !unsafe { &Node(node) }.is_floating() && !unsafe { &Node(node) }.is_absolutely_positioned() && computed.display().is_block_outside() && !parent.is_floating() && (parent.display().is_flow_root_inside() || parent.display().is_flow_inside()) {
+		box_node := unsafe { &Node(node) }
+		parent := box_node.parent() or { return none }
+		// Stretch-fit makes only non-replaced block widths definite before
+		// layout. A replaced box's automatic width remains content-based.
+		if width && !box_node.is_replaced_box() && !box_node.is_floating()
+			&& !box_node.is_absolutely_positioned() && computed.display().is_block_outside()
+			&& !parent.is_floating()
+			&& (parent.display().is_flow_root_inside() || parent.display().is_flow_inside()) {
 			if containing_block := containing_block_used_values {
 				if containing_block_has_definite_size {
 					available_width := containing_block.content_width().to_double()

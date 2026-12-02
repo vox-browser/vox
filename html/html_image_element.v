@@ -552,6 +552,8 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 	}
 	previous_url := image.current_request_.current_url()
 	selection := image.select_an_image_source() or {
+		abort_the_image_request(image.current_request_)
+		abort_the_image_request(image.pending_request_)
 		image.pending_request_ = none
 		image.stop_delaying_document_load_event()
 		image.current_request_.set_state(.broken)
@@ -565,6 +567,8 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 	}
 	image.last_selected_source_ = selection.source.url
 	url := dom.dom_url_parse(selection.source.url, image.base_url_, 'UTF-8') or {
+		abort_the_image_request(image.current_request_)
+		abort_the_image_request(image.pending_request_)
 		image.current_request_.set_state(.broken)
 		image.pending_request_ = none
 		image.stop_delaying_document_load_event()
@@ -578,7 +582,13 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 		image.handle_failed_fetch()
 		return
 	}
+	// A repeated source selection leaves the in-flight request responsible
+	// for completion, even though the update algorithm generation advanced.
+	if pending := image.pending_request_ {
+		if !pending.was_aborted() && pending.current_url() == url.serialize() { return }
+	}
 	if previous_url == url.serialize() && image.current_request_.state() == .completely_available {
+		abort_the_image_request(image.pending_request_)
 		image.pending_request_ = none
 		image.stop_delaying_document_load_event()
 		image.update_alt_text_shadow_tree()
@@ -587,6 +597,7 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 		}
 		return
 	}
+	abort_the_image_request(image.pending_request_)
 	mut request := ImageRequest.create(image.document_)
 	request.set_current_url(url.serialize())
 	request.set_current_pixel_density(f32(selection.pixel_density))
@@ -602,9 +613,9 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 		url_string := url.serialize()
 		opaque := image_response_is_cors_cross_origin(image, url)
 		complete := fn [image_pointer, request, request_document, url_string, previous_url,
-			update_the_image_data_count, maybe_omit_events, restart_animations, opaque] (decoded ?DecodedImageData) {
+			maybe_omit_events, restart_animations, opaque] (decoded ?DecodedImageData) {
 			mut image := unsafe { &HTMLImageElementModel(image_pointer) }
-			if voidptr(image.document_) != voidptr(request_document) || image.update_count_ != update_the_image_data_count
+			if voidptr(image.document_) != voidptr(request_document) || !image.owns_live_image_request(request)
 				|| request.state() != .partially_available {
 				return
 			}
@@ -613,9 +624,10 @@ pub fn (mut image HTMLImageElementModel) update_the_image_data_impl(restart_anim
 				data.set_is_cors_cross_origin(data.is_cors_cross_origin() || opaque)
 				mutable_request.set_image_data(SharedResourceImageData{data: data})
 			}
-			image.image_request_finished(request, maybe_omit_events, url_string, previous_url,
-				update_the_image_data_count)
-			if decoded != none && restart_animations { image.restart_the_animation() }
+			image.image_request_finished(request, maybe_omit_events, url_string, previous_url)
+			if decoded != none && restart_animations && image.owns_live_image_request(request) {
+				image.restart_the_animation()
+			}
 		}
 		if fetch_async := image.model_async_fetch_hook_ {
 			fetch_async(image, url, complete)
@@ -655,6 +667,7 @@ fn image_model_fetch_hook_result(fetch HTMLImageModelFetchHook, image &HTMLImage
 
 fn (mut image HTMLImageElementModel) complete_synchronous_fetch(request &ImageRequest, url dom.URL, previous_url string,
 	maybe_omit_events bool, restart_animations bool, result ?DecodedImageData) {
+	if !image.owns_live_image_request(request) { return }
 	mut request_ := unsafe { &ImageRequest(request) }
 	decoded := result or {
 		request_.set_state(.broken)
@@ -733,23 +746,13 @@ pub fn (image &HTMLImageElementModel) current_image_frame() ?&dom.DecodedImageFr
 }
 
 pub fn (image &HTMLImageElementModel) natural_width() u32 {
-	data := image.decoded_data_ or { return 0 }
-	width := data.data.intrinsic_width() or { return 0 }
-	density := image.current_request_.current_pixel_density()
-	if density <= 0 {
-		return 0
-	}
-	return u32(width / f64(density))
+	width := image.intrinsic_width() or { return 0 }
+	return if width > 0 { u32(width) } else { 0 }
 }
 
 pub fn (image &HTMLImageElementModel) natural_height() u32 {
-	data := image.decoded_data_ or { return 0 }
-	height := data.data.intrinsic_height() or { return 0 }
-	density := image.current_request_.current_pixel_density()
-	if density <= 0 {
-		return 0
-	}
-	return u32(height / f64(density))
+	height := image.intrinsic_height() or { return 0 }
+	return if height > 0 { u32(height) } else { 0 }
 }
 
 pub fn (image &HTMLImageElementModel) width() u32 {
@@ -1061,17 +1064,38 @@ pub fn (image &HTMLImageElementModel) is_image_pending() bool {
 	return image.srcset_ != none
 }
 
+fn (image &HTMLImageElementModel) current_pixel_density_or_default() f64 {
+	density := image.current_request_.current_pixel_density()
+	return if density > 0 { f64(density) } else { f64(1) }
+}
+
 pub fn (image &HTMLImageElementModel) intrinsic_width() ?f64 {
+	density := image.current_pixel_density_or_default()
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		return dimensions.width / density
+	}
 	data := image.current_request_.image_data() or { return none }
-	return data.data.intrinsic_width()
+	width := data.data.intrinsic_width() or { return none }
+	return width / density
 }
 
 pub fn (image &HTMLImageElementModel) intrinsic_height() ?f64 {
+	density := image.current_pixel_density_or_default()
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		return dimensions.height / density
+	}
 	data := image.current_request_.image_data() or { return none }
-	return data.data.intrinsic_height()
+	height := data.data.intrinsic_height() or { return none }
+	return height / density
 }
 
 pub fn (image &HTMLImageElementModel) intrinsic_aspect_ratio() ?f64 {
+	if dimensions := image.current_request_.preferred_density_corrected_dimensions() {
+		if dimensions.width > 0 && dimensions.height > 0 {
+			return dimensions.width / dimensions.height
+		}
+		return none
+	}
 	data := image.current_request_.image_data() or { return none }
 	return data.data.intrinsic_aspect_ratio()
 }
@@ -1094,18 +1118,29 @@ pub fn (mut image HTMLImageElementModel) handle_failed_fetch() {
 	image.fire_event('error')
 }
 
+// Fetch completion belongs to a request, not to an invocation of the image
+// selection algorithm. Shared fetches can outlive aborted element requests.
+fn (image &HTMLImageElementModel) owns_live_image_request(request &ImageRequest) bool {
+	if request.was_aborted() || voidptr(request.document) != voidptr(image.document_) { return false }
+	if voidptr(image.current_request_) == voidptr(request) { return true }
+	if pending := image.pending_request_ { return voidptr(pending) == voidptr(request) }
+	return false
+}
+
 // This is the translated completion boundary used by asynchronous hosts. The
 // compact host hook completes synchronously, while SharedResourceRequest users
 // register this callback before starting the fetch.
-fn (mut image HTMLImageElementModel) image_request_finished(image_request &ImageRequest, maybe_omit_events bool, url_string string, previous_url string, update_the_image_data_count u64) {
-	if update_the_image_data_count != image.update_count_ {
+fn (mut image HTMLImageElementModel) image_request_finished(image_request &ImageRequest, maybe_omit_events bool, url_string string, previous_url string) {
+	if !image.owns_live_image_request(image_request) { return }
+	if image.element_ != none && !image.document_.is_fully_active() {
+		image.stop_delaying_document_load_event()
 		return
 	}
 	if data := image_request.image_data() {
 		mut request := unsafe { &ImageRequest(image_request) }
 		request.set_state(.completely_available)
 		pending_is_request := if pending := image.pending_request_ {
-			pending == image_request
+			voidptr(pending) == voidptr(image_request)
 		} else {
 			false
 		}
@@ -1133,7 +1168,7 @@ fn (mut image HTMLImageElementModel) image_request_finished(image_request &Image
 	mut request := unsafe { &ImageRequest(image_request) }
 	request.set_state(.broken)
 	pending_is_request := if pending := image.pending_request_ {
-		pending == image_request
+		voidptr(pending) == voidptr(image_request)
 	} else {
 		false
 	}
@@ -1152,10 +1187,11 @@ fn (mut image HTMLImageElementModel) image_request_finished(image_request &Image
 	image.set_needs_layout_update_or_repaint_after_image_data_change(.html_image_element_update_the_image_data)
 }
 
-pub fn (mut image HTMLImageElementModel) add_callbacks_to_image_request(image_request &ImageRequest, maybe_omit_events bool, url_string string, previous_url string, update_the_image_data_count u64) {
+pub fn (mut image HTMLImageElementModel) add_callbacks_to_image_request(image_request &ImageRequest, maybe_omit_events bool, url_string string, previous_url string, _ u64) {
 	image_pointer := unsafe { &image }
 	mut request := unsafe { &ImageRequest(image_request) }
-	request.add_callbacks(fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count] () {
+	request.add_callbacks(fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url] () {
+		if !image_pointer.owns_live_image_request(image_request) { return }
 		if shared_request := image_request.shared_resource_request() {
 			if data := shared_request.image_data() {
 				mut mutable_request := unsafe { &ImageRequest(image_request) }
@@ -1163,15 +1199,15 @@ pub fn (mut image HTMLImageElementModel) add_callbacks_to_image_request(image_re
 			}
 		}
 		mut dispatcher := batching_dispatcher()
-		dispatcher.enqueue_for_document(image_pointer.document_, fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count] () {
+		dispatcher.enqueue_for_document(image_pointer.document_, fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url] () {
 			mut mutable_image := unsafe { &HTMLImageElementModel(image_pointer) }
-			mutable_image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count)
+			mutable_image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url)
 		})
-	}, fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count] () {
+	}, fn [image_pointer, image_request, maybe_omit_events, url_string, previous_url] () {
 		mut mutable_image := unsafe { &HTMLImageElementModel(image_pointer) }
-		mutable_image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count)
+		mutable_image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url)
 	}) or {
-		image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url, update_the_image_data_count)
+		image.image_request_finished(image_request, maybe_omit_events, url_string, previous_url)
 	}
 }
 
@@ -1243,9 +1279,11 @@ pub fn (mut image HTMLImageElementModel) adopted_from(old_document &dom.Document
 	if mut form_control := image.form_control_ {
 		form_control.reset_form_owner()
 	}
-	if image.async_fetch_hook_ != none && image.pending_request_ != none {
+	if (image.async_fetch_hook_ != none || image.model_async_fetch_hook_ != none)
+		&& image.pending_request_ != none {
 		// The old response belongs to the previous owner and base URL. Start
 		// the replacement request before accepting any completion for this host.
+		abort_the_image_request(image.pending_request_)
 		image.pending_request_ = none
 		image.update_the_image_data(false, false)
 	}

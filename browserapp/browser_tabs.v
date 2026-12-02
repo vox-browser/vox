@@ -121,10 +121,16 @@ fn (mut app BrowserApp) activate_tab_chrome(action string) {
 	mut current := app.active_browser_tab()
 	if action.starts_with('tab-open:') || action.starts_with('tab-open-background:') {
 		previous := app.tabs.selected
+		previous_count := app.tabs.pages.len
 		app.activate_tab_chrome('tab-new')
+		if app.tabs.pages.len == previous_count { return }
+		address := action.all_after(':')
+		if address !in ['', 'about:blank', browser_new_tab_url] {
+			app.move_browser_tab(app.tabs.selected, previous + 1)
+		}
 		mut opened := app.active_browser_tab()
 		opened.blur_address_bar()
-		opened.navigate(action.all_after(':'), true)
+		opened.navigate(address, true)
 		if action.starts_with('tab-open-background:') { app.select_browser_tab(previous) }
 		return
 	}

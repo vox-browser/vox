@@ -699,6 +699,10 @@ pub fn (n &Node) has_layout_containment() bool {
 	if display.is_internal_table() && !display.is_table_cell() {
 		return false
 	}
+	// Non-atomic inline boxes cannot establish layout containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
+		return false
+	}
 	computed := n.computed_values()
 	return computed.contain().layout_containment || computed.content_visibility() in [.auto_, .hidden]
 }
@@ -713,6 +717,10 @@ pub fn (n &Node) has_style_containment() bool {
 pub fn (n &Node) has_paint_containment() bool {
 	display := n.display()
 	if display.is_internal_table() && !display.is_table_cell() {
+		return false
+	}
+	// Non-atomic inline boxes cannot establish paint containment.
+	if display.is_inline_outside() && !n.is_atomic_inline() {
 		return false
 	}
 	computed := n.computed_values()
@@ -1467,6 +1475,15 @@ fn (mut n NodeWithStyle) propagate_style_to_anonymous_wrappers() {
 	for child in node.children() {
 		if !child.is_anonymous() || child.is_table_wrapper() {
 			continue
+		}
+		// Only the pseudo's principal box owns independent computed style.
+		// Its generated content children still inherit when that box changes.
+		if pseudo := child.generated_for_pseudo_element() {
+			if generator := child.pseudo_element_generator() {
+				if is_primary_generated_pseudo_layout_node(child, pseudo, generator) {
+					continue
+				}
+			}
 		}
 		child_styled := child.as_node_with_style() or { continue }
 		mut mutable_child := unsafe { &NodeWithStyle(child_styled) }

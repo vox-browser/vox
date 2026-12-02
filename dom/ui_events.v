@@ -640,6 +640,12 @@ pub fn KeyboardEvent.construct_impl(event_name string, init KeyboardEventInit) !
 }
 
 pub fn KeyboardEvent.create_from_platform_event(event_name string, platform_key KeyCode, modifiers u32, code_point u32, repeat bool) &KeyboardEvent {
+	char_code := determine_char_code(event_name, code_point)
+	key_code := if event_name == 'keypress' && char_code != 0 {
+		char_code
+	} else {
+		determine_key_code(platform_key, code_point)
+	}
 	return KeyboardEvent.create(event_name, KeyboardEventInit{
 		EventModifierInit: EventModifierInit{
 			UIEventInit: UIEventInit{
@@ -659,8 +665,8 @@ pub fn KeyboardEvent.create_from_platform_event(event_name string, platform_key 
 		location:     get_event_location(platform_key, modifiers)
 		repeat:       repeat
 		is_composing: false
-		key_code:     determine_key_code(platform_key, code_point)
-		char_code:    determine_char_code(event_name, code_point)
+		key_code:     key_code
+		char_code:    char_code
 	})
 }
 

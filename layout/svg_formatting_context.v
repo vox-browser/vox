@@ -155,15 +155,15 @@ fn (mut context SVGFormattingContext) run(mut svg_box_state UsedValues) {
 		}
 	}
 	// SVGSVGElement::update_fallback_view_box_for_svg_as_image(): when an SVG
-	// image has no authored viewBox but does have absolute intrinsic dimensions,
+	// image has no authored viewBox but does have length-valued dimensions,
 	// those dimensions establish its user coordinate system. The destination
-	// ImageBox viewport can then scale that coordinate system normally.
+	// ImageBox viewport can then scale that coordinate system normally. Resolve
+	// against the document, independently of possibly dirty element layout.
 	if active_view_box == none && context.context_box.is_svg_svg_box()
 		&& context.context_box.document().is_svg_image_document() {
-		if root_box := context.context_box.as_box() {
-			natural_size := root_box.natural_size()
-			if natural_width := natural_size.width {
-				if natural_height := natural_size.height {
+		if natural_width := svg_natural_attribute_length(element, .width, true) {
+			if natural_height := svg_natural_attribute_length(element, .height, true) {
+				if natural_width.to_double() > 0 && natural_height.to_double() > 0 {
 					active_view_box = svg.ViewBox{
 						width: natural_width.to_double()
 						height: natural_height.to_double()

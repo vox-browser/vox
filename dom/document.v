@@ -1417,6 +1417,7 @@ pub mut:
 	is_fixed_position_                              bool
 	is_scroll_container_                            bool
 	establishes_fixed_positioning_containing_block_ bool
+	establishes_absolute_positioning_containing_block_ bool
 	overflow_x_                                     CSSOverflow_ = .visible
 	visibility_                                     CSSVisibility_ = .visible
 	content_visibility_                             CSSContentVisibility_ = .visible
@@ -2548,10 +2549,13 @@ pub struct DocumentTimeline {}
 // without introducing a dom -> animations module cycle.
 pub type AnimationTimelineUpdateCallback = fn (voidptr, f64)
 
+pub type AnimationTimelineNeedsFrameCallback = fn (voidptr) bool
+
 pub struct AnimationTimelineHandle {
 pub:
 	target              voidptr = unsafe { nil }
 	update_current_time AnimationTimelineUpdateCallback = unsafe { nil }
+	needs_frame AnimationTimelineNeedsFrameCallback = unsafe { nil }
 }
 
 @[heap]
@@ -6777,6 +6781,9 @@ pub fn (mut d Document) set_cookie(cookie_string string) ! {
 	hook := d.cookie_client_hook_ or { return }
 	if hook.set_cookie != unsafe { nil } {
 		hook.set_cookie(hook.target, &record, parsed_cookie, httpcookie.Source.non_http)
+		// Domain cookies can change a parent-domain jar without advancing the
+		// version associated with this document's host.
+		d.reset_cookie_version()
 	}
 }
 
@@ -8577,12 +8584,6 @@ pub fn (mut d Document) adopt_node_binding(node &Node) !&Node {
 		return error('HierarchyRequestError: Cannot adopt a shadow root into a document')
 	}
 
-	if fragment := node.as_document_fragment() {
-		if fragment.host() != none {
-			return node
-		}
-	}
-
 	d.adopt_node(node)
 	return node
 }
@@ -9809,6 +9810,14 @@ pub fn (d &Document) schedule_html_parser_end_check() {
 	}
 	if d.parser != unsafe { nil } && d.parser.schedule_resume_check_callback != unsafe { nil } {
 		d.parser.schedule_resume_check_callback(d.parser.target)
+	}
+	// A descendant's pending resource can be the last delay of an ancestor.
+	// Parser end states coalesce repeated wakeups through their pending flag.
+	if navigable := d.navigable() {
+		if container := navigable.container() {
+			ancestor := container.document()
+			if voidptr(ancestor) != voidptr(d) { ancestor.schedule_html_parser_end_check() }
+		}
 	}
 }
 
@@ -11393,6 +11402,17 @@ pub fn (mut d Document) append_pending_animation_event(event PendingAnimationEve
 
 // https://www.w3.org/TR/web-animations-1/#update-animations-and-send-events
 pub fn (mut d Document) update_animations_and_send_events(timestamp f64) {
+	defer {
+		// Animated style flags can be set and cleared in this rendering update.
+		// Time-driven animations still need a subsequent frame on a quiet page.
+		for timeline in d.associated_animation_timelines {
+			if timeline.target != unsafe { nil } && timeline.needs_frame != unsafe { nil }
+				&& timeline.needs_frame(timeline.target) {
+				d.request_frame()
+				break
+			}
+		}
+	}
 	d.last_animation_frame_timestamp = timestamp
 	// Snapshot the set because updating a timeline can run animation logic that
 	// changes timeline association. The copy reuses one buffer every frame; a

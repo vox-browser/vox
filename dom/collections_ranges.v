@@ -1494,53 +1494,27 @@ pub fn (mut it NodeIterator) previous_node() ?&Node {
 }
 
 pub fn (mut it NodeIterator) run_pre_removing_steps_with_node_pointer(to_be_removed_node &Node, mut pointer NodePointer) {
-	// NOTE: This function tries to match the behavior of other engines, but not the DOM specification.
-	// Spec bug: https://github.com/whatwg/dom/issues/907
-	if !to_be_removed_node.is_descendant_of(it.root) {
-		return
-	}
-	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node) {
+	// https://dom.spec.whatwg.org/#nodeiterator-adjust
+	if !to_be_removed_node.is_inclusive_ancestor_of(pointer.node)
+		|| to_be_removed_node.is_inclusive_ancestor_of(it.root) {
 		return
 	}
 	if pointer.is_before_node {
-		if next := to_be_removed_node.next_in_pre_order(it.root) {
-			mut node := unsafe { &Node(next) }
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.next_in_pre_order(it.root) or { return }
+		mut following := to_be_removed_node.next_in_pre_order(it.root)
+		for following != none {
+			next := following or { break }
+			if !next.is_descendant_of(to_be_removed_node) {
+				pointer.node = next
+				return
 			}
-			pointer.node = node
-			return
+			following = next.next_in_pre_order(it.root)
 		}
-		if previous := to_be_removed_node.previous_in_pre_order() {
-			mut node := unsafe { &Node(previous) }
-			if to_be_removed_node.is_ancestor_of(pointer.node) {
-				for node.is_descendant_of(to_be_removed_node) {
-					node = node.previous_in_pre_order() or { return }
-				}
-			}
-			pointer.node = node
-			pointer.is_before_node = false
-		}
-		return
 	}
+	// The removed node is a proper descendant of the iterator root, so its
+	// predecessor is still inside the root even when no following node exists.
 	if previous := to_be_removed_node.previous_in_pre_order() {
-		mut node := unsafe { &Node(previous) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
-		return
-	}
-	if next := to_be_removed_node.next_in_pre_order(it.root) {
-		mut node := unsafe { &Node(next) }
-		if to_be_removed_node.is_ancestor_of(pointer.node) {
-			for node.is_descendant_of(to_be_removed_node) {
-				node = node.previous_in_pre_order() or { return }
-			}
-		}
-		pointer.node = node
+		pointer.node = previous
+		pointer.is_before_node = false
 	}
 }
 
@@ -2083,8 +2057,8 @@ pub fn (mut p ParentNode) replace_children(nodes []NodeOrString) ! {
 	// 1. Let node be the result of converting nodes into a node given nodes and this's node document.
 	mut parent_node := p.as_mut_node()
 	node := convert_nodes_to_single_node(nodes, parent_node.document())!
-	// 2. Ensure pre-insertion validity of node into this before null.
-	parent_node.ensure_pre_insertion_validity(unsafe { nil }, node, none)!
+	// 2. Validate the replacement with this parent's current children excluded.
+	parent_node.ensure_pre_insert_validity(node, none, .all_children)!
 	// 3. Replace all with node within this.
 	parent_node.replace_all(node)
 }

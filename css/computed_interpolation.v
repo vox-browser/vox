@@ -1682,6 +1682,8 @@ pub mut:
 	raw_cascaded_font_size_                  ?&dom.StyleValue
 	depends_on_viewport_metrics_             bool
 	font_metrics_depend_on_viewport_metrics_ bool
+	// Retained hidden styles are not a before-change style for transitions.
+	in_display_none_subtree_ bool
 	font_input_refresh_safe_ bool
 	font_input_depends_on_font_size_ bool
 	font_input_parent_font_size_ ?&dom.StyleValue
@@ -6725,6 +6727,9 @@ fn interpolate_property_with_color_context(element &dom.Element, property_id Pro
 				from_is_hidden := from_content_visibility == .hidden
 				to_is_hidden := to_content_visibility == .hidden
 				if from_is_hidden || to_is_hidden {
+					if allow_discrete == .no {
+						return none
+					}
 					non_hidden_value := if from_is_hidden { to } else { from }
 					if delta <= 0 {
 						return unsafe { from }
@@ -6758,6 +6763,9 @@ fn interpolate_property_with_color_context(element &dom.Element, property_id Pro
 					from_is_none := from_display.is_none()
 					to_is_none := to_display.is_none()
 					if from_is_none || to_is_none {
+						if allow_discrete == .no {
+							return none
+						}
 						non_none_value := if from_is_none { to } else { from }
 						if delta <= 0 {
 							return unsafe { from }
@@ -11907,8 +11915,7 @@ fn (s &StyleComputer) compute_animated_custom_property_value(abstract_element do
 					value = resolve_computed_custom_property_keyword(abstract_element, name, resolved_keyword).materialize()
 				}
 			} else {
-				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(result,
-					SubstitutionFunctionsPresence{}, none)))
+				value = dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(result)))
 			}
 		}
 	}
@@ -12000,105 +12007,99 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 		samples.leave()
 		s.clear_computation_context_caches()
 	}
+	// Keep the sampled position fractional even though stored offsets use
+	// integer keys. Quantization otherwise changes intermediate CSS values.
+	progress := math.max(-9223372036854775808.0, math.min(9223372036854775807.0,
+		output_progress * 100.0 * animation_key_frame_key_scale_factor))
+	if key_frame_set.keyframes_by_key.len == 2 {
+		mut first_key := max_int
+		mut last_key := min_int
+		for key, _ in key_frame_set.keyframes_by_key {
+			if key < first_key { first_key = key }
+			if key > last_key { last_key = key }
+		}
+		first := key_frame_set.keyframes_by_key[first_key] or { return }
+		last := key_frame_set.keyframes_by_key[last_key] or { return }
+		if s.sample_two_animation_keyframes(abstract_element, effect, first, last,
+			first_key, last_key, progress, mut computed_properties, mut samples) {
+			return
+		}
+	}
 	mut keys := key_frame_set.keyframes_by_key.keys()
 	keys.sort()
-	progress := math.round(output_progress * 100.0 * animation_key_frame_key_scale_factor)
-	mut start_index := 0
-	if output_progress > 0 {
-		for i, key in keys {
-			if f64(key) <= progress {
-				start_index = i
+	mut frames := []ResolvedKeyFrame{cap: keys.len}
+	mut property_keyframes := map[PropertyID][]int{}
+	mut custom_property_keyframes := map[string][]int{}
+	mapping_context := LogicalAliasMappingContext{
+		writing_mode: computed_properties.writing_mode()
+		direction: computed_properties.direction()
+	}
+	for index, key in keys {
+		frame := key_frame_set.keyframes_by_key[key] or { return }
+		frames << frame
+		for property in keyframe_property_ids(frame) {
+			physical := map_logical_alias_to_physical_property(property, mapping_context)
+			if specifying := property_keyframes[physical] {
+				if specifying.last() != index { property_keyframes[physical] << index }
 			} else {
-				break
+				property_keyframes[physical] = [index]
 			}
 		}
-		if start_index >= keys.len - 1 {
-			start_index = keys.len - 2
+		for name, _ in frame.custom_properties { custom_property_keyframes[name] << index }
+		for name, _ in frame.use_initial_custom_properties {
+			if name !in frame.custom_properties { custom_property_keyframes[name] << index }
 		}
 	}
-	start_key := keys[start_index]
-	end_key := keys[start_index + 1]
-	start_keyframe := key_frame_set.keyframes_by_key[start_key] or { return }
-	end_keyframe := key_frame_set.keyframes_by_key[end_key] or { return }
-	mut interval_progress := (progress - f64(start_key)) / f64(end_key - start_key)
-	mut keyframe_easing := effect.default_easing
-	if easing := start_keyframe.easing {
-		match easing {
-			EasingFunction { keyframe_easing = easing }
-			UnresolvedKeyframeEasing {
-				if resolved_easing := resolve_keyframe_easing(easing.value, abstract_element) {
-					keyframe_easing = resolved_easing
-				}
-			}
-		}
-	}
-	interval_progress = keyframe_easing.evaluate_at(interval_progress, false)
 
-	start_values := s.compute_keyframe_values(abstract_element, start_keyframe, computed_properties)
-	end_values := s.compute_keyframe_values(abstract_element, end_keyframe, computed_properties)
-	mut final_values := map[PropertyID]&dom.StyleValue{}
-	if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-		final_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
-		final_values = s.compute_keyframe_values(abstract_element, final_keyframe, computed_properties)
+	// Compute each needed endpoint once before installing any samples. A
+	// frame that only declares an unrelated property cannot split an interval.
+	mut needed_frames := map[int]bool{}
+	for _, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start, end := animation_property_keyframe_interval(keys, specifying, progress)
+		needed_frames[start] = true
+		needed_frames[end] = true
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			needed_frames[specifying.last()] = true
+		}
+	}
+	mut keyframe_values := map[int]&map[PropertyID]&dom.StyleValue{}
+	for index, _ in needed_frames {
+		values := s.compute_keyframe_values(abstract_element, frames[index], computed_properties)
+		keyframe_values[index] = &values
 	}
 	s.clear_computation_context_caches()
 	color_context := ColorResolutionContext.for_computed_properties(computed_properties, abstract_element.document())
-	for property_id, initial_start in start_values {
-		mut start := unsafe { initial_start }
-		mut end := unsafe { initial_start }
-		if end_value := end_values[property_id] {
-			end = unsafe { end_value }
+	for property_id, specifying in property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
+		start_values := keyframe_values[start_index] or { continue }
+		end_values := keyframe_values[end_index] or { continue }
+		start_value := if value := (*start_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		end_value := if value := (*end_values)[property_id] { ?&dom.StyleValue(value) } else { none }
+		mut final_value := ?&dom.StyleValue(none)
+		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
+			if final_values := keyframe_values[specifying.last()] {
+				if value := (*final_values)[property_id] { final_value = value }
+			}
 		}
-		if !effect.is_css_transition && computed_properties.is_property_important(property_id) {
-			continue
-		}
-		// Rust css/animation.rs::apply_animation_batch keeps each sampled result
-		// as the underlying value for the next effect in composite order.
-		underlying := computed_properties.property(property_id, .yes) or { continue }
-		start_operation := if property_id in start_keyframe.use_initial_properties { CompositeOperation.replace } else { start_keyframe.composite or { effect.composite } }
-		end_operation := if property_id in end_keyframe.use_initial_properties { CompositeOperation.replace } else { end_keyframe.composite or { effect.composite } }
-		if composited := composite_value_with_color_context(property_id, underlying, start, start_operation, color_context) {
-			start = composited
-		}
-		if composited := composite_value_with_color_context(property_id, underlying, end, end_operation, color_context) {
-			end = composited
-		}
-		if final_value := final_values[property_id] {
-			start = accumulate_animation_iterations_with_color_context(property_id, start, final_value, effect.current_iteration, color_context)
-			end = accumulate_animation_iterations_with_color_context(property_id, end, final_value, effect.current_iteration, color_context)
-		}
-		if interpolated := interpolate_property_with_color_context(abstract_element.element(), property_id, start, end, interval_progress, .yes, color_context) {
-			installed := samples.adopt(interpolated)
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(property_id, installed, if effect.is_css_transition {
-				AnimatedPropertyResultOfTransition.yes
-			} else {
-				AnimatedPropertyResultOfTransition.no
-			}, .no)
-			platform.leave_persistent(persistent)
-		} else {
-			hidden := dom_style_value_from_value_logic(StyleValue(KeywordStyleValue.create(.hidden)))
-			persistent := platform.enter_persistent()
-			computed_properties.set_animated_property(.visibility, hidden, .no, .no)
-			platform.leave_persistent(persistent)
-		}
+		apply_animation_property_interval(abstract_element, effect, property_id, &start_keyframe,
+			&end_keyframe, start_value, end_value, final_value, interval_progress, mapping_context,
+			color_context, mut computed_properties, mut samples)
 	}
 
-	mut custom_property_names := map[string]bool{}
-	for name, _ in start_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in start_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.custom_properties {
-		custom_property_names[name] = true
-	}
-	for name, _ in end_keyframe.use_initial_custom_properties {
-		custom_property_names[name] = true
-	}
 	base := custom_property_animation_base(abstract_element)
-	for name, _ in custom_property_names {
+	for name, specifying in custom_property_keyframes {
+		if specifying.len < 2 { continue }
+		start_index, end_index := animation_property_keyframe_interval(keys, specifying, progress)
+		start_keyframe := frames[start_index]
+		end_keyframe := frames[end_index]
+		interval_progress := animation_keyframe_interval_progress(effect, start_keyframe,
+			keys[start_index], keys[end_index], progress, abstract_element)
 		if !effect.is_css_transition {
 			if base_data := base {
 				if property := base_data.get_property(name) {
@@ -12129,7 +12130,7 @@ pub fn (s &StyleComputer) collect_animation_into(abstract_element dom.AbstractEl
 			end = composited
 		}
 		if effect.iteration_composite_accumulate && effect.current_iteration > 0 {
-			last_keyframe := key_frame_set.keyframes_by_key[keys.last()] or { end_keyframe }
+			last_keyframe := frames[specifying.last()]
 			last_specified := last_keyframe.custom_properties[name] or { base_underlying }
 			last := s.compute_animated_custom_property_value(abstract_element, computed_properties, name, last_specified)
 			start = accumulate_custom_property_iterations(start, last, effect.current_iteration)
@@ -12513,17 +12514,27 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	}
 	adjust_chromium_input_placeholder_style(mut properties, abstract_element)
 
+	parent_style_in_display_none_subtree := if parent_style := inherited_computed {
+		parent_style.in_display_none_subtree_
+	} else {
+		false
+	}
 	if s.css_transition_storage_ != unsafe { nil } {
 		mut transition_storage := s.css_transition_storage_
 		compute_transitioned_properties(properties, abstract_element, mut transition_storage)
 		if old_dom_style := abstract_element.computed_properties() {
 			if old_style := computed_properties_from_dom(old_dom_style) {
 				initial_fallback := s.position_try_override_ != none && !properties.position_try_was_rendered_
-				if !initial_fallback { s.start_needed_transitions(old_style, mut properties, abstract_element) }
+				if !initial_fallback && !old_style.in_display_none_subtree_
+					&& !parent_style_in_display_none_subtree {
+					s.start_needed_transitions(old_style, mut properties, abstract_element)
+				}
 			}
 		}
 		restore_cancelled_transition_samples(mut properties,abstract_element,transition_storage,underlying_transition_samples)
 	}
+	properties.in_display_none_subtree_ = parent_style_in_display_none_subtree
+		|| properties.display().is_none()
 
 	return properties
 }
@@ -12825,7 +12836,13 @@ fn html_input_element_adjust_computed_style(mut properties ComputedProperties, e
 	// For web compatibility, these are the one-line plain-text controls used by
 	// HTMLInputElement::is_single_line(). URL is intentionally not in this set.
 	if type_ in ['text', 'search', 'password', 'email', 'tel', 'number'] {
+		height := properties.property(.height, .yes) or { return }
+		if computed_interpolation_style_value_keyword(height) or { Keyword.invalid } != .auto {
+			return
+		}
 		current_line_height := properties.line_height().to_double()
+		// Keep the existing compatibility threshold for auto-height controls.
+		// The normal keyword still resolves to the selected face's metrics.
 		minimum_line_height := properties.font_size().to_double() * computed_properties_normal_line_height_scale
 		if current_line_height < minimum_line_height {
 			if parsed := parse_css_value_logic(.line_height, 'normal') {
@@ -12890,6 +12907,7 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 	}
 	mut existing_animations := storage.animations_for(abstract_element)
 	mut new_animations := []&CSSAnimation{cap: animation_definitions.len}
+	mut in_display_none_subtree := ?bool(none)
 	// Match from the end, consuming the last matching old occurrence once.
 	// Thus changing "a" to "a, a" keeps the old animation in the second slot.
 	for index := animation_definitions.len - 1; index >= 0; index-- {
@@ -12911,6 +12929,22 @@ pub fn (s &StyleComputer) process_animation_definitions(computed_properties &Com
 			}
 			animation.set_animation_name_index(animation_properties.name_index)
 			new_animations << animation
+			continue
+		}
+
+		// Only new animations need this ancestry walk. Use the style being
+		// computed for the target, since its stored style still belongs to the
+		// previous change event, and follow flat-tree inheritance for parents.
+		if in_display_none_subtree == none {
+			mut hidden := computed_properties.display().is_none()
+			if !hidden {
+				if parent := abstract_element.element_to_inherit_style_from() {
+					hidden = parent.element().as_node().has_inclusive_ancestor_with_display_none_ignoring_animations()
+				}
+			}
+			in_display_none_subtree = hidden
+		}
+		if in_display_none_subtree or { false } {
 			continue
 		}
 
@@ -12970,8 +13004,7 @@ fn (value ComputedCustomPropertyValue) materialize() &dom.StyleValue {
 	return match value.kind {
 		.existing { value.existing_value }
 		.substituted {
-			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_with_presence(
-				value.tokens, SubstitutionFunctionsPresence{}, none)))
+			mut result := dom_style_value_from_value_logic(StyleValue(UnresolvedStyleValue.create_after_substitution(value.tokens)))
 			result.base_url = value.base_url
 			result
 		}

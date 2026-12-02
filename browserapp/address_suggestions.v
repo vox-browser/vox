@@ -45,7 +45,7 @@ fn (app &BrowserApp) browser_address_candidates() []browserui.AddressCandidate {
 				previous := candidates[index]
 				candidates[index] = browserui.AddressCandidate{
 					...previous
-					title:      if previous.title.trim_space() == '' { item.title } else { previous.title }
+					title:      if item.title.trim_space() != '' { item.title } else { previous.title }
 					bookmarked: true
 				}
 				continue

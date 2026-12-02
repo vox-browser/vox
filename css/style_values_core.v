@@ -10216,6 +10216,16 @@ pub fn UnresolvedStyleValue.create_with_presence(tokens []ComponentValue, presen
 	}
 }
 
+// Substitution can introduce trailing whitespace after the declaration's
+// original trim. Preserve it unless the result carries attribute taint.
+fn UnresolvedStyleValue.create_after_substitution(tokens []ComponentValue) UnresolvedStyleValue {
+	if contains_attr_tainted_value(tokens) {
+		return UnresolvedStyleValue.create_with_presence(tokens, SubstitutionFunctionsPresence{}, none)
+	}
+	source_text := serialize_a_series_of_component_values(tokens).trim_left(' \t\n\r\f')
+	return UnresolvedStyleValue.create_with_presence(tokens, SubstitutionFunctionsPresence{}, source_text)
+}
+
 pub fn (style_value UnresolvedStyleValue) serialize(mode SerializationMode) string {
 	_ = mode
 	if original_source_text := style_value.original_source_text {

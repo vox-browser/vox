@@ -192,10 +192,13 @@ pub fn address_dropdown(token u64, query AddressQuery, candidates []AddressCandi
 fn address_inline_completion(text string, candidates []AddressCandidate, now i64) ?AddressSuggestion {
 	if text == '' || text.contains(' ') || text != text.trim_space() { return none }
 	lowered := text.to_lower_ascii()
-	if lowered.contains('://') {
+	scheme := if lowered.contains('://') { lowered.all_before('://') + '://' } else { '' }
+	host_query := if scheme != '' { lowered[scheme.len..] } else { lowered }
+	if scheme != '' && (host_query.contains('/') || host_query.contains('?') || host_query.contains('#')) {
 		mut best := -1
 		mut best_score := 0.0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			if !address_folded_prefix(candidate.url, 0, candidate.url.len, lowered) { continue }
 			score := address_frecency(candidate, now)
 			if best < 0 || score > best_score {
@@ -213,7 +216,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 			bookmarked: candidate.bookmarked
 		}
 	}
-	key := if lowered.starts_with('www.') { lowered['www.'.len..] } else { lowered }
+	key := if host_query.starts_with('www.') { host_query['www.'.len..] } else { host_query }
 	if key == '' { return none }
 	if key.contains('/') || key.contains('?') || key.contains('#') {
 		mut best := -1
@@ -221,6 +224,7 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		mut best_end := 0
 		mut best_start := 0
 		for index, candidate in candidates {
+			if address_has_query(candidate.url) { continue }
 			start, end := address_display_range(candidate.url)
 			if !address_folded_prefix(candidate.url, start, end, key) { continue }
 			score := address_frecency(candidate, now)
@@ -244,6 +248,9 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 	mut hosts := map[string]AddressHost{}
 	for index, candidate in candidates {
 		host_start, authority_end := address_authority(candidate.url) or { continue }
+		// An explicit URL must keep the typed authority, including www. Host
+		// aliases are only interchangeable when completing scheme-free text.
+		if scheme != '' && !address_folded_prefix(candidate.url, 0, authority_end, lowered) { continue }
 		if !address_folded_prefix(candidate.url, host_start, authority_end, key) { continue }
 		host := candidate.url[host_start..authority_end].to_lower_ascii()
 		frecency := address_frecency(candidate, now)
@@ -289,6 +296,15 @@ fn address_inline_completion(text string, candidates []AddressCandidate, now i64
 		title: chosen
 		fill:  text + chosen[key.len..]
 	}
+}
+
+// History and bookmarks may contain searches or transient URL parameters.
+// Keep those destinations selectable, but never append their queries inline.
+// A question mark inside a fragment is not a URL query delimiter.
+fn address_has_query(address string) bool {
+	query := address.index('?') or { return false }
+	if fragment := address.index('#') { return query < fragment }
+	return true
 }
 
 // address_authority locates an HTTP(S) address's host, skipping a leading

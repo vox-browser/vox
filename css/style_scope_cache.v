@@ -1667,7 +1667,8 @@ fn selector_may_match_pending_has_mutation_features(selector Selector, features 
 	mut saw_concrete_feature := false
 	mut concrete_feature_found := false
 	mut must_be_conservative := false
-	for compound_selector in selector.compound_selectors() {
+	compound_selectors := selector.compound_selectors()
+	for compound_index, compound_selector in compound_selectors {
 		if compound_selector.combinator in [.next_sibling, .subsequent_sibling]
 			&& features.may_affect_sibling_relationships {
 			must_be_conservative = true
@@ -1678,7 +1679,15 @@ fn selector_may_match_pending_has_mutation_features(selector Selector, features 
 		}
 		for simple_selector in compound_selector.simple_selectors {
 			match simple_selector.type_ {
-				.universal, .nesting, .invalid, .pseudo_element {
+				.universal, .nesting {
+					// For descendant and child combinators, a non-subject
+					// universal cannot change a match without a subject in
+					// the mutated subtree. Filter that subject's features.
+					if compound_index == compound_selectors.len - 1 {
+						must_be_conservative = true
+					}
+				}
+				.invalid, .pseudo_element {
 					must_be_conservative = true
 				}
 				.tag_name {
@@ -1888,10 +1897,10 @@ pub fn (mut scope StyleScope) invalidate_style_of_elements_affected_by_has() {
 	features_by_node := scope.pending_has_invalidation_features.clone()
 	scope.clear_pending_has_invalidations()
 
-	// It's ok to call have_has_selectors() instead of may_have_has_selectors()
-	// here and force rule cache build, because it's going to be built soon
-	// anyway, since we could get here only from update_style().
-	if !scope.have_has_selectors() {
+	// A conservative answer avoids building a rule cache just for this
+	// early-out. The ancestor walk still stops immediately outside :has
+	// scopes; an actual per-anchor feature check builds the cache if needed.
+	if !scope.may_have_has_selectors() {
 		return
 	}
 
