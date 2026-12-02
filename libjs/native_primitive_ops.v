@@ -35,6 +35,18 @@ static int${sizeof(int) * 8}_t string_length(NV v) {
 static const uint16_t *string_data(NV v) {
  const uint16_t *data; memcpy(&data,(char*)v.bits+${data_offset},sizeof(data)); return data;
 }
+static int primitive_truth(NV v) {
+ uintptr_t bits=(uintptr_t)v.bits;
+ if(bits>=NV_I32_TAG) return (uint32_t)bits!=0;
+ if(bits>=NV_DOUBLE_BIAS) { double n=decoded_number(v); return n!=0 && n==n; }
+ if(bits<NV_CELL_MIN) return bits==${value_true_bits};
+ switch(*(const uint8_t*)v.bits) {
+ case ${int(ValueTag.string)}: return string_length(v)!=0;
+ case ${int(ValueTag.symbol)}: case ${int(ValueTag.object)}: case ${int(ValueTag.accessor)}: return 1;
+ case ${int(ValueTag.bigint)}: return -1;
+ default: return 0;
+ }
+}
 static int string_equal(NV a,NV b) {
  if(a.bits==b.bits) return 1;
  int${sizeof(int) * 8}_t n=string_length(a);

@@ -491,17 +491,15 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 		return code + 'if(!(${guard})) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
 	}
 	if instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
-		if use_native_primitive_ops() {
-			code += 'if(tag(${left})==${int(ValueTag.bigint)}) goto SLOW;\n'
-		} else {
-			code += 'if(tag(${left})==${int(ValueTag.string)} || tag(${left})==${int(ValueTag.bigint)}) goto SLOW;\n'
+		if !use_native_primitive_ops() {
+			code += 'if(tag(${left})==${int(ValueTag.string)}) goto SLOW;\n'
 		}
-		string_truth := if use_native_primitive_ops() { '(tag(${left})==${int(ValueTag.string)} && string_length(${left})!=0) || ' } else { '' }
-		truth := '(${string_truth}tag(${left})==${int(ValueTag.object)} || tag(${left})==${int(ValueTag.symbol)} || tag(${left})==${int(ValueTag.accessor)} || (uintptr_t)${left}.bits==${value_true_bits} || (number(${left}) && decoded_number(${left})!=0 && decoded_number(${left})==decoded_number(${left})))'
+		// BigInt goes through the VM before the instruction is charged.
+		code += '{ int truth=primitive_truth(${left}); if(truth<0) goto SLOW; BUDGET '
 		if instruction.op == .not_op {
-			return code + 'BUDGET v[${native_slot(instruction.dst, executable)!}]=boolean(!${truth});'
+			return code + 'v[${native_slot(instruction.dst, executable)!}]=boolean(!truth); }'
 		}
-		return code + 'BUDGET if(${if instruction.op == .jump_if_false { '!' } else { '' }}${truth}) goto L${instruction.target};'
+		return code + 'if(${if instruction.op == .jump_if_false { '!' } else { '' }}truth) goto L${instruction.target}; }'
 	}
 	if instruction.op in [.strict_equals, .strict_inequals, .loose_equals, .loose_inequals] {
 		if use_native_primitive_ops() { return code + native_primitive_equality(instruction, executable, left)! }
