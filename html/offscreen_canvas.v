@@ -448,7 +448,7 @@ pub fn (context &OffscreenCanvasRenderingContext2D) measure_text(text string) &T
 }
 
 pub fn (context &OffscreenCanvasRenderingContext2D) font() string {
-	return context.drawing_state.font_string
+	return serialize_canvas_font(&context.drawing_state)
 }
 
 pub fn (mut context OffscreenCanvasRenderingContext2D) set_font(font string) {

@@ -25,7 +25,14 @@ fn (styles &CanvasTextDrawingStyles) my_drawing_state() &DrawingState {
 }
 
 pub fn (styles &CanvasTextDrawingStyles) font() string {
-	return styles.state.drawing_state.font_string
+	return serialize_canvas_font(&styles.state.drawing_state)
+}
+
+fn serialize_canvas_font(state &DrawingState) string {
+	if value := state.font_style_value {
+		return value.serialize(.resolved_value)
+	}
+	return state.font_string
 }
 
 fn canvas_font_size_in_css_pixels(font_value css.StyleValue, resolution_context css.LengthResolutionContext) ?f64 {
