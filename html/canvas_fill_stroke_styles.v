@@ -36,10 +36,18 @@ fn css_color_to_dom(color css.Color) dom.Color {
 	}
 }
 
+fn parse_canvas_color(value string) ?css.Color {
+	mut parser := css.Parser.with_context(css.ParsingParams{
+		value_context: [css.ValueParsingContext(css.SpecialContext.canvas_context_generic_value)]
+	}, value)
+	parsed := parser.parse_css_value(.color) or { return none }
+	return parsed.to_color(css.ColorResolutionContext{})
+}
+
 fn fill_or_stroke_style_from_value(value CanvasFillStrokeStyleValue) ?FillOrStrokeStyle {
 	return match value {
 		string {
-			color := css.parse_color_string(value as string) or { return none }
+			color := parse_canvas_color(value as string) or { return none }
 			FillOrStrokeStyle.from_color(css_color_to_dom(color))
 		}
 		CanvasGradient {

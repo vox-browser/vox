@@ -4121,6 +4121,9 @@ pub fn (key ComputedFontCacheKey) id() string {
 	mut builder := strings.new_builder(64)
 	builder.write_string(key.font_family.join(','))
 	builder.write_string('|${key.font_optical_sizing}|${key.font_size.raw_value()}|${key.font_slope}|${key.font_weight}|${key.font_width.value()}')
+	if key.font_feature_data.font_variant_caps != .normal {
+		builder.write_string('|caps:${key.font_feature_data.font_variant_caps}')
+	}
 	if key.font_synthesis_disabled != 0 { builder.write_string('|synthesis:${key.font_synthesis_disabled}') }
 	for name, value in key.font_variation_settings {
 		builder.write_string('|${name}:${value}')

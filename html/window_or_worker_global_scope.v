@@ -930,6 +930,25 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) forcibly_close_all_event_sourc
 	scope.registered_event_sources_.clear()
 }
 
+pub fn (scope &WindowOrWorkerGlobalScopeMixin) close_all_idb_connections() {
+	factory := scope.indexed_db_ or { return }
+	global_scope := factory.relevant_global_scope()
+	// Keep registry snapshots and close requests in persistent storage,
+	// including when an active transaction leaves a connection close-pending.
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	for _, database in indexeddb.idb_databases() {
+		for connection in database.associated_connections_as_root_vector() {
+			if connection.close_pending()
+				|| voidptr(connection.relevant_global_scope()) != voidptr(global_scope) {
+				continue
+			}
+			mut mutable_connection := unsafe { &indexeddb.IDBDatabase(connection) }
+			indexeddb.close_a_database_connection(mut mutable_connection, false)
+		}
+	}
+}
+
 pub fn (mut scope WindowOrWorkerGlobalScopeMixin) register_web_socket(socket &GlobalScopeWebSocket) {
 	if socket !in scope.registered_web_sockets_ {
 		scope.registered_web_sockets_ << socket

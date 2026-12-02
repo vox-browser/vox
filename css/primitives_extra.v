@@ -341,8 +341,8 @@ fn component_values_need_comment_between(first ComponentValue, second ComponentV
 		if !second.is_token() {
 			return false
 		}
-		if second.token().token_type() == .delim {
-			return second.is_delim(u32(`-`)) || second.is_delim(u32(`(`))
+		if second.is_delim(u32(`-`)) {
+			return true
 		}
 		return component_value_token_type_is_one_of(second.token().token_type(), [
 			TokenType.ident,
@@ -352,6 +352,7 @@ fn component_values_need_comment_between(first ComponentValue, second ComponentV
 			.percentage,
 			.dimension,
 			.cdc,
+			.open_paren,
 		])
 	}
 

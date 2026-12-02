@@ -341,6 +341,7 @@ pub fn (mut handler EventHandler) handle_mousedown_with_button_and_modifiers(tar
 	}
 	if !is_context_menu_trigger {
 		handler.mousedown_target_is_drag_candidate_ = button == 0
+			&& modifiers & dom.modifier_ctrl == 0
 	}
 	if handler.middle_button_scroll_handler_ != none {
 		handler.clear_middle_button_scroll_handler()

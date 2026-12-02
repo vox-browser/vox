@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 // Translated from LibJS/Runtime/Error.{h,cpp} and ErrorData.{h,cpp}: Error
 // instances, their [[ErrorData]] traceback, and the V8-style stack string.
 // Error prototypes come from the owning realm's initialized intrinsic graph.
@@ -49,6 +51,9 @@ pub mut:
 	realm         ?&Realm
 	traceback     []TracebackFrame
 	cached_string ?&PrimitiveString
+	// Host exception diagnostics use native fields without invoking JS getters.
+	host_name     ?Utf16String
+	host_message  ?Utf16String
 }
 
 // ErrorData::populate_stack
@@ -85,6 +90,21 @@ pub fn create_error(mut vm VM, realm &Realm, kind ErrorKind, message ?Utf16Strin
 	return object
 }
 
+// WebIDL::DOMException shares [[ErrorData]] with native Errors while keeping
+// its prototype accessors and native exception fields as their own owner.
+pub fn create_host_error(vm &VM, realm &Realm, prototype &Object, name Utf16String, message Utf16String) &Object {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut object := Object.create(realm, prototype)
+	object.mut_slots().error_data = &ErrorData{
+		realm:        realm
+		traceback:    populate_stack(vm)
+		host_name:    name.clone()
+		host_message: message.clone()
+	}
+	return object
+}
+
 // Error::set_message
 pub fn (mut object Object) set_error_message(mut vm VM, message Utf16String) {
 	object.define_direct_property(PropertyName.from_str('message'), Value.from_string(vm.create_string(message)),
@@ -93,7 +113,14 @@ pub fn (mut object Object) set_error_message(mut vm VM, message Utf16String) {
 
 pub fn (object &Object) error_kind() ?ErrorKind {
 	data := object.slots.error_data or { return none }
+	if data.host_name != none { return none }
 	return data.kind
+}
+
+pub fn (object &Object) error_name() ?string {
+	data := object.slots.error_data or { return none }
+	if name := data.host_name { return name.str() }
+	return data.kind.name()
 }
 
 pub fn (object &Object) error_realm() ?&Realm {
@@ -102,9 +129,8 @@ pub fn (object &Object) error_realm() ?&Realm {
 }
 
 pub fn (object &Object) error_message() ?string {
-	if object.slots.error_data == none {
-		return none
-	}
+	data := object.slots.error_data or { return none }
+	if message := data.host_message { return message.str() }
 	// Embedding diagnostics inspect the error's stored message without
 	// executing JavaScript. Ordinary Get is VM-aware and may call a getter.
 	message := object.get_without_side_effects(PropertyName.from_str('message'))

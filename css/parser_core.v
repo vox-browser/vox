@@ -2377,6 +2377,8 @@ pub fn (component_value &ComponentValue) is(type_ TokenType) bool {
 }
 
 pub fn (component_value &ComponentValue) is_delim(delim u32) bool {
+	// These punctuation marks have dedicated token types and can never be delimiters.
+	assert delim !in [u32(`:`), `;`, `,`, `[`, `]`, `{`, `}`, `(`, `)`]
 	return component_value.value is &Token && component_value.value.is(.delim)
 		&& component_value.value.delim() == delim
 }

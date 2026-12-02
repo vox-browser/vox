@@ -31,3 +31,19 @@ fn test_dom_exception_conversion_brand_checks_and_native_algorithm_errors() {
 	marker := libjs.Value.from_object(libjs.Object.create(vm.realm(), none))
 	assert libjs.thrown_value(host.dom_error(mut vm, libjs.throw_completion(marker))).cell() == marker.cell()
 }
+
+fn test_dom_exception_diagnostics_keep_the_native_name_message_and_stack() {
+	mut vm := libjs.VM.create()
+	libjs.create_simple_execution_context(mut vm)
+	mut host := Host.create(vm, vm.realm(), html.parse_document('<body></body>'), Hooks{})!
+	defer { host.close() }
+	value := exception_eval(mut vm, r'
+		var failure = new DOMException("buffer is closed", "InvalidStateError");
+		Object.defineProperty(failure, "name", {get() { throw 1; }});
+		Object.defineProperty(failure, "message", {get() { throw 2; }});
+		failure;
+	')!
+	stack := value.as_object().slots.error_data or { panic('missing DOMException stack') }
+	assert stack.traceback.len > 0
+	assert exception_message(libjs.throw_completion(value)) == 'InvalidStateError: buffer is closed'
+}

@@ -647,7 +647,7 @@ pub fn (context &OffscreenCanvasRenderingContext2D) shadow_color() string {
 }
 
 pub fn (mut context OffscreenCanvasRenderingContext2D) set_shadow_color(value string) {
-	color := css.parse_color_string(value) or { return }
+	color := parse_canvas_color(value) or { return }
 	context.drawing_state.shadow_color = dom.Color{color.r, color.g, color.b, color.a}
 }
 

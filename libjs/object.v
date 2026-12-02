@@ -528,7 +528,7 @@ pub fn (object &Object) test_integrity_level(level IntegrityLevel) bool {
 }
 
 pub fn (object &Object) is_error_object() bool {
-	return object.slots.error_data != none
+	return object.error_kind() != none
 }
 
 pub fn (object &Object) own_property_keys() []PropertyName {

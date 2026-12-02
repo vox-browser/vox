@@ -25,7 +25,14 @@ fn (styles &CanvasTextDrawingStyles) my_drawing_state() &DrawingState {
 }
 
 pub fn (styles &CanvasTextDrawingStyles) font() string {
-	return styles.state.drawing_state.font_string
+	return serialize_canvas_font(&styles.state.drawing_state)
+}
+
+fn serialize_canvas_font(state &DrawingState) string {
+	if value := state.font_style_value {
+		return value.serialize(.resolved_value)
+	}
+	return state.font_string
 }
 
 fn canvas_font_size_in_css_pixels(font_value css.StyleValue, resolution_context css.LengthResolutionContext) ?f64 {
@@ -59,7 +66,17 @@ pub fn (mut styles CanvasTextDrawingStyles) set_font(font string) {
 	if trimmed == '' || trimmed in ['inherit', 'initial', 'unset', 'revert', 'revert-layer'] {
 		return
 	}
-	parsed := css.parse_css_value_logic(.font, trimmed) or { return }
+	// Only the element-backed context supplies a node document. Offscreen
+	// fonts use the generic context, which also rejects tree-counting functions.
+	parsing_context := if styles.state.font_resolution_document() != none {
+		css.SpecialContext.on_screen_canvas_context_font_value
+	} else {
+		css.SpecialContext.canvas_context_generic_value
+	}
+	mut parser := css.Parser.with_context(css.ParsingParams{
+		value_context: [css.ValueParsingContext(parsing_context)]
+	}, trimmed)
+	parsed := parser.parse_css_value(.font) or { return }
 	// CanvasTextDrawingStyles.cpp uses ResolutionContext::for_document(), not
 	// for_window(): a canvas can have a valid node document without a Window.
 	resolution_context := if document := styles.state.font_resolution_document() {
@@ -153,6 +170,19 @@ fn canvas_font_width(font_value css.StyleValue) css.Percentage {
 	return css.Percentage{ value_: percentage }
 }
 
+fn canvas_font_feature_data(font_value css.StyleValue) css.FontFeatureData {
+	mut features := css.FontFeatureData{}
+	shorthand := if font_value is css.ShorthandStyleValue { font_value } else { return features }
+	variant := shorthand.longhand(.font_variant) or { return features }
+	if variant is css.ShorthandStyleValue {
+		caps := variant.longhand(.font_variant_caps) or { return features }
+		if caps.to_keyword() == .small_caps {
+			features.font_variant_caps = .small_caps
+		}
+	}
+	return features
+}
+
 fn refresh_canvas_font_cascade(mut state CanvasState) {
 	document := state.font_resolution_document() or { return }
 	style_computer := css.css_style_computer_for(document)
@@ -169,7 +199,7 @@ fn refresh_canvas_font_cascade(mut state CanvasState) {
 	computed := font_computer.compute_font_for_style_values(families,
 		css.CSSPixels.nearest_value_for(state.drawing_state.font_size_px), canvas_font_slope(parsed),
 		canvas_font_weight(parsed), canvas_font_width(parsed), .auto_, map[string]f64{},
-		css.FontFeatureData{})
+		canvas_font_feature_data(parsed))
 	// The font computer owns its cached cascade. Shaping resolves pending faces
 	// in place, so the drawing state keeps its own list.
 	mut cascade := css.FontCascadeList.create()
