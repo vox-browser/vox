@@ -30,9 +30,16 @@ fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fa
 	mut stack := vm.interpreter_stack()
 	invocation := stack.acquire_native_invocation(&vm, executable)
 	defer { stack.release_native_invocation(invocation) }
-	entry(voidptr(invocation), frame.values.data, &vm.instruction_budget,
-		u8(vm.instruction_budget_active), &frame.program_counter, native_slow_step, fast_steps,
-		frame.argument_count)
+	// Compiled jumps and sequential helper calls stay inside the native entry.
+	// Reenter here for a helper's exceptional transfer or slow branch. This
+	// avoids a synthetic edge from every slow instruction to every entry label.
+	for {
+		next := entry(voidptr(invocation), frame.values.data, &vm.instruction_budget,
+			u8(vm.instruction_budget_active), &frame.program_counter, native_slow_step, fast_steps,
+			frame.argument_count)
+		if next >= executable.bytecode_length { break }
+		frame.program_counter = next
+	}
 	if failure := invocation.failure { return failure }
 	if frame.program_counter == 0xfffffffe {
 		frame.program_counter = executable.bytecode_length

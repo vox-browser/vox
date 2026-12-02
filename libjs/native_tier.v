@@ -6,7 +6,9 @@ import strings
 // An experimental baseline compiler, explicitly driven by the embedder after
 // warmup. Cache entries contain code/layout only, never realm pointers or values.
 // Dynamic operations retain the interpreter's semantics and exception machinery.
-type NativeEntry = fn (voidptr, voidptr, &u64, u8, &u32, fn (voidptr, u32) u32, &u64, u32)
+// Entries return the destination of a nonsequential VM step. All terminal
+// paths return UINT32_MAX and leave completion state in the invocation.
+type NativeEntry = fn (voidptr, voidptr, &u64, u8, &u32, fn (voidptr, u32) u32, &u64, u32) u32
 
 @[heap]
 struct NativeTier {
@@ -340,7 +342,7 @@ fn native_source(executables []&Executable) !(string, int) {
 			if _ := native_property_plan(instruction, executable, u32(offset)) { has_properties = true; break }
 		}
 		property_reader := if has_properties { 'PropertyRead property=property_reader(state);' } else { '' }
-		source.writeln('void vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${property_reader} goto dispatch;')
+		source.writeln('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${property_reader} goto dispatch;')
 		for offset, instruction in executable.instructions {
 			length_fast := native_length_instruction(instruction, executable, u32(offset))
 			index_fast := native_index_instruction(instruction, executable, u32(offset))
@@ -357,26 +359,26 @@ fn native_source(executables []&Executable) !(string, int) {
 				if instruction.op == .jump {
 					source.writeln('goto L${instruction.target};')
 				} else if instruction.op == .end {
-					source.writeln('*pc=0xfffffffe; return;')
+					source.writeln('*pc=0xfffffffe; return UINT32_MAX;')
 				} else {
 					source.writeln('goto L${offset + 1};')
 				}
 			}
 			source.writeln('S${offset}:;')
 			if plan := native_property_plan(instruction, executable, u32(offset)) {
-				source.writeln('if(property) { static const uint32_t plan[]={${plan}}; *pc=${offset}; next=property(state,(void*)plan); if(next==${offset + 1}) goto L${offset + 1}; goto dispatch; }')
+				source.writeln('if(property) { static const uint32_t plan[]={${plan}}; *pc=${offset}; next=property(state,(void*)plan); if(next==${offset + 1}) goto L${offset + 1}; return next; }')
 			}
 			source.writeln('*pc=${offset}; next=slow(state,${offset});')
-			source.writeln('if(next==${offset + 1}) goto L${offset + 1}; goto dispatch;')
+			source.writeln('if(next==${offset + 1}) goto L${offset + 1}; return next;')
 		}
-		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return;')
+		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
 		source.writeln('dispatch: switch(next) {')
 		for offset in 0 .. executable.instructions.len {
 			source.writeln('case ${offset}: goto L${offset};')
 		}
 		// The slow callback leaves the throwing PC installed for source maps
 		// and the queued jobs run while unwinding. Its exit marker is not a PC.
-		source.writeln('case 0xffffffff: return; default: *pc=next; return; } }')
+		source.writeln('case UINT32_MAX: return UINT32_MAX; default: *pc=next; return UINT32_MAX; } }')
 	}
 	return source.str(), fast_count
 }
