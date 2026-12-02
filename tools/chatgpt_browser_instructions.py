@@ -30,13 +30,14 @@ from page_archive import Replay, load_archive
 import chatgpt_performance_policy as performance_policy
 
 ROOT = Path(__file__).resolve().parents[1]
+BOOTSTRAP_SELECTOR = 'html[data-octane-home-behavior-ready="1"]'
 SELECTORS = [dict(name='headings', selector='h1', limit=20, attributes=[]),
              dict(name='editors', selector='textarea,[contenteditable=true]', limit=20,
                   attributes=['id', 'placeholder', 'contenteditable']),
              dict(name='buttons', selector='button', limit=200, attributes=['aria-label']),
              dict(name='links', selector='a[href]', limit=200, attributes=['href']),
              dict(name='images', selector='img', limit=100, attributes=['src']),
-             dict(name='bootstrap', selector='html[data-octane-home-behavior-ready="1"]',
+             dict(name='bootstrap', selector=BOOTSTRAP_SELECTOR,
                   limit=0, attributes=[]),
              dict(name='performance_policy', selector='html[' + performance_policy.MARKER + '="1"]',
                   limit=0, attributes=[])]
@@ -49,7 +50,7 @@ def normalized(text):
 def vox_replay_environment(proxy, ca, unfocused):
     return dict(VOX_PROXY=proxy, SSL_CERT_FILE=ca,
                 VOX_BLOCK_COOKIE_BANNERS='0', VOX_CAPTURE_DOCUMENT_ACTIVE='0' if unfocused else '1',
-                VOX_CAPTURE_READY_SELECTOR='textarea,[contenteditable=true]',
+                VOX_CAPTURE_READY_SELECTOR=BOOTSTRAP_SELECTOR,
                 # The browser's opt-in checks presence, not boolean spelling.
                 # Even "0" enables synchronous native snapshot PNG caching.
                 LADYBIRD_ENABLE_SNAPSHOT_CACHE='')
@@ -118,6 +119,16 @@ def content_gate(audit, title, expected=None, reference_buttons=None, require_bo
     errors = audit.get('native_reported_errors', []) + audit.get('javascript_diagnostics', [])
     require(not errors, 'ChatGPT script/native errors: ' + repr(errors)[:1500])
     return dict(title=title, counts={name: row['count'] for name, row in groups.items()})
+
+
+def vox_libjs_gate(audit):
+    runtime = audit.get('javascript_runtime', {})
+    require(audit.get('configured_javascript_engine') == 'libjs'
+            and runtime.get('engine') == 'libjs'
+            and runtime.get('native_context_initialized') is False
+            and runtime.get('libjs_execution_generation', 0) > 0,
+            'Vox did not execute the page with LibJS and without a JavaScriptCore context')
+    return dict(engine='libjs', libjs_execution_generation=runtime['libjs_execution_generation'])
 
 
 class ChatGPTCDP(CDP):
@@ -239,16 +250,25 @@ def run(args):
         measurement.write_json(out / 'reference-buttons.json', reference_buttons)
     audit_config = out / 'audit-config.json'
     measurement.write_json(audit_config, dict(selectors=SELECTORS, describe_native_errors=True))
+    def validate(audit):
+        return content_gate(audit, args.title, expected_content,
+            reference_buttons=reference_buttons, require_bootstrap=True,
+            require_performance_policy=bool(policy and policy['diagnostic']))
+
+    def validate_vox(audit):
+        result = validate(audit)
+        if args.vox_js_engine == 'libjs':
+            result.update(vox_libjs_gate(audit))
+        return result
+
     settings = SimpleNamespace(url=URL, scale=2, instruction_scope='launch', timeout=args.timeout,
         settle_seconds=args.settle_seconds, audit_config=audit_config,
         memory_guard_registry=args.memory_guard_registry.resolve(),
-        vox_arguments=['--screenshot-viewport-height', '768', '--js-engine=javascriptcore'],
+        vox_arguments=['--screenshot-viewport-height', '768', '--js-engine=' + args.vox_js_engine],
         expected=reference, diff_tool=args.diff_tool.resolve(),
         expected_vox=native_reference,
         audit_vox_capture_ownership=True,
-        content_validator=lambda audit: content_gate(audit, args.title, expected_content,
-            reference_buttons=reference_buttons, require_bootstrap=True,
-            require_performance_policy=bool(policy and policy['diagnostic'])),
+        content_validator=validate, vox_content_validator=validate_vox,
         audit_expression=audit_expression(), brave_emulated_viewport=True,
         brave_focus_emulation=not args.unfocused)
     settings.readiness_expression = """location.href===URL && document.title===TITLE
@@ -280,7 +300,8 @@ def run(args):
     pins = fingerprint(paths)
     measurement.write_json(out / 'inputs.json', dict(files=pins, scope=measurement.LAUNCH_SCOPE,
         policy=dict(url=URL, viewport=[1024, 768], scale=2,
-            author_scripts=manifest['author_scripts'], script_policy=policy,
+            author_scripts=manifest['author_scripts'], script_policy=policy, vox_js_engine=args.vox_js_engine,
+            vox_libjs_native_cache='Empty private profile default' if args.vox_js_engine == 'libjs' else None,
             network='Original-origin sealed replay, no forwarding or downloads during trials',
             caches='Empty private profiles/caches each trial; OS filesystem/shader caches retained',
             native_snapshot_cache='Disabled with an empty LADYBIRD_ENABLE_SNAPSHOT_CACHE value',
@@ -335,6 +356,7 @@ def run(args):
         replay.server.server_close()
         worker.join()
     summary.update(optimization_credit=False, author_scripts=manifest['author_scripts'],
+                   vox_js_engine=args.vox_js_engine,
                    script_policy=policy, instrumented_diagnostic=bool(policy and policy['diagnostic']),
                    scope=measurement.LAUNCH_SCOPE)
     if policy and policy['diagnostic']:
@@ -356,6 +378,8 @@ def main():
     parser.add_argument('--unfocused', action='store_true',
                         help='Match unfocused documents in both engines; prevents a blinking reference caret')
     parser.add_argument('--title', required=True)
+    parser.add_argument('--vox-js-engine', choices=['javascriptcore', 'libjs'],
+                        default='javascriptcore', help='Vox backend. Brave runs V8.')
     parser.add_argument('--memory-guard-registry', type=Path, required=True)
     parser.add_argument('--diff-tool', type=Path, required=True)
     parser.add_argument('--repeat', type=int, default=7)

@@ -942,7 +942,7 @@ def run_browser(engine, app, folder, args):
         result['launch_instruction_interval'] = launch_instruction_interval(engine, result)
         result['navigation_scope'] = SCOPE
         result['launch_scope'] = LAUNCH_SCOPE
-        validator = getattr(args, 'content_validator', None)
+        validator = getattr(args, engine + '_content_validator', None) or getattr(args, 'content_validator', None)
         if validator:
             result['content_audit'] = validator(audit)
         else:

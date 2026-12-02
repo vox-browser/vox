@@ -101,7 +101,18 @@ class ChatGPTInstructionsTests(unittest.TestCase):
             self.assertEqual(settings['VOX_PROXY'], 'socks5h://replay:1')
             self.assertEqual(settings['SSL_CERT_FILE'], '/private/ca')
             self.assertEqual(settings['VOX_CAPTURE_READY_SELECTOR'],
-                             'textarea,[contenteditable=true]')
+                             'html[data-octane-home-behavior-ready="1"]')
+
+    def test_libjs_gate_requires_actual_page_execution_without_java_script_core(self):
+        runtime = dict(engine='libjs', native_context_initialized=False, libjs_execution_generation=1)
+        audit = dict(configured_javascript_engine='libjs', javascript_runtime=runtime)
+        self.assertEqual(comparison.vox_libjs_gate(audit)['libjs_execution_generation'], 1)
+        for field, value in [('engine', 'javascriptcore'), ('native_context_initialized', True),
+                             ('libjs_execution_generation', 0)]:
+            with self.assertRaisesRegex(RuntimeError, 'did not execute the page with LibJS'):
+                comparison.vox_libjs_gate(dict(audit, javascript_runtime=dict(runtime, **{field: value})))
+        with self.assertRaisesRegex(RuntimeError, 'did not execute the page with LibJS'):
+            comparison.vox_libjs_gate(dict(audit, configured_javascript_engine='javascriptcore'))
 
     def pairs(self, count=7, vox=95, brave=100):
         def row(value):
