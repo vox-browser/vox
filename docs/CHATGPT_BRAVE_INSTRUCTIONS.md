@@ -1,5 +1,154 @@
 # ChatGPT instruction comparison
 
+## Bulk native compilation and bytecode cache completion on December 2, 2026
+
+Bulk background jobs now compile generated C with `-O0`. The small startup
+batch and synchronous native compilation still use `-O2`. The library
+identity includes the flags. Existing validated cache records can keep
+using the libraries they already name.
+
+Apple Clang 21.0.0 compiled a captured 128-body bulk input with 9,615
+bytecode positions, 2,431,749 C source bytes and SHA-256
+`254c221c4d29eaf6d7ba931d645ea8d3bb40cf181cc3ddf97fe21b761e5df0c6`.
+The guard ran four alternating `clang -cc1` trials on the same file
+with the pinned macOS SDK. The counts cover compilation to an object.
+Every compiler invocation and the 3 GiB guard exited zero.
+
+| Options | Retired instructions | Object bytes |
+| --- | --- | ---: |
+| `-O1 -fno-inline-functions` | 56,129,692,042 and 55,779,158,382 | 1,266,816 |
+| `-O0` | 14,876,441,441 and 14,836,650,360 | 2,357,664 |
+
+The median compiler instruction count fell by 73.4%. Object size grew
+by 86.1%. One-minute load was 106.30–129.00 on the 18-logical-CPU host.
+
+For the warm diagnostic, a wrapper built both versions of a separate
+2,434,034-byte 128-body bulk batch, source SHA-256
+`467b906f38dbec3088f1b13906924e07d4da81c498b805187a16f9d20cea9a50`.
+It also built the same 16 startup bodies with `-O2` for both variants.
+The bulk dynamic libraries were 1,116,360 and 2,190,024 bytes. The
+training and warm runs used executable
+`87eae8d4acc1de74a2a1b461dc6ea414e82d99146418229bccd6858fbaebf290`.
+The first wrapper attempt lacked the macOS SDK and installed zero bodies.
+The next installed the startup library and left a running bulk compiler
+at capture, which the guard rejected with exit 125. The final training
+run installed all 144 selected bodies, limited later compilation with
+a wrapper exit, and returned zero browser and guard statuses.
+
+The four fresh revisits used separate copies of the same 164 cached
+bytecode files and the same 144 native records with their verified
+library hashes. The compiler was `/usr/bin/false` in each visit.
+The main-process counter ran from startup to document PNG encoding.
+One-minute load at launch ranged from 104.69 to 109.49.
+
+| Trial | Bulk flags | Main-process instructions |
+| --- | --- | ---: |
+| 1 | `-O1 -fno-inline-functions` | 31,062,062,044 |
+| 2 | `-O0` | 31,112,499,925 |
+| 3 | `-O0` | 31,105,310,370 |
+| 4 | `-O1 -fno-inline-functions` | 30,997,868,639 |
+
+Each visit had 144 native cache hits, 11,225 native entries, 927,961
+direct steps and 211,227 helper steps. Both flag settings executed with
+LibJS and left JavaScriptCore uninitialized. The four PNGs had SHA-256
+`4f70c80b06fe657e73dab9ba3e462b34e7dd516f96236a3c3b3744640207e0a5`.
+All browser and guard exits were zero. The median warm count increased
+by about 0.25% with `-O0`. The matched revisit covers a subset of the
+compiled site and excludes the compiler from the process counter.
+
+A separate instrumented revisit of the `-O0` cache recorded
+42,050,752,245 main-thread instructions through encoding. The
+`html_other_task` scope accounted for 17,746,058,879 exclusive instructions
+across 1,040 tasks. This trace includes scope logging overhead and
+uses the main-thread counter because the diagnostic launch inherited
+its caller's coalition. The browser and guard exited zero.
+
+The bytecode-cache helper scans the job directory once per bounded
+batch. Later arrivals stay in the queue for the next snapshot. Job
+verification and lookup share a single source digest, and macOS uses
+the same accelerated SHA-256 implementation as the native cache. The
+key derivation and cached file format are unchanged. A regression
+exercises a job that names the wrong key for an existing cache entry.
+
+The fresh-process helper diagnostic invoked the production
+`--vox-complete-code-cache-v1` role with 64 deliberately mismatched
+256 KiB source jobs per visit. All four launches drained their private
+queues and exited zero. The input SHA-256 was
+`3167d4fa80f2ad886cf64514577aa1494dace2136f6c2d8dc39233fcc865f5f9`.
+The earlier parallel-C executable above retired 1,734,509,624 and
+1,716,782,682 instructions. The new 33-unit parallel-C executable
+`a3608efae2ac936c2aa1386c48b6008af470db848f4b46e0eb6a80e99f3a249c`
+retired 938,612,518 and 938,776,908, 45.6% lower at the median.
+The process counter includes helper startup and process image
+replacement. The synthetic queue exercises validation and directory
+scanning. The results compare two production binaries with other
+changes, and the guards exited zero.
+
+The comparison driver retains later planned pairs after an observation
+rejection with clean browser kernel exits. A rejected observation
+still invalidates cohort acceptance.
+
+V `0.5.2 3c6a222` ran the native startup batch, bytecode cache and digest
+tests with `-enable-globals -memory-limit 10G -cc clang` in default GC,
+`-gc none` and `-prealloc -gc none`. The native tests checked the startup
+and bulk libraries in the original VM and in a fresh VM with the compiler
+disabled, including a caught exception in a bulk-compiled function.
+All 10 focused test-file runs and their 3 GiB guards exited zero.
+All 106 focused observer tests passed, including checks for the exact
+new Clang command. The upstream AST comparison passed 99 of 100 and
+exited 1 at the existing `classes.js` mismatch.
+
+The new production executable passed `--headless-smoke --js-engine=libjs`.
+In a cold archive visit with an 18-second settle it installed 1,168
+bodies in ten completed invocations and had 3,646 bodies pending at
+shutdown. The same VM executed 158 native entries, 882 direct steps
+and 724 helper steps. A fresh revisit with `/usr/bin/false` for Clang
+loaded 1,082 bodies and executed 120,635 native entries, 2,027,642
+direct steps and 991,054 helper steps. Both visits used LibJS with
+no JavaScriptCore context and produced the diagnostic reference PNG
+hash above. Both browsers exited zero. The cold guard exited 125
+for remaining descendants. The smoke and warm guards exited zero.
+
+The production comparison ran all seven planned alternating pairs with
+`tools/chatgpt_browser_instructions.py --vox-js-engine libjs --unfocused
+--repeat 7`, the bundle lease, and a private PID registry. It used the
+same original-script archive, unchanged reference PNG and audit, and
+Brave 158.1.100.59 with the hashes in the section below. The counter
+started at exclusive resource-coalition creation for both engines.
+Vox finished at native document PNG encoding, before file write.
+Brave included CDP target/window setup and delivery of the encoded PNG.
+Profiles and browser caches started empty. OS filesystem and shader
+caches were retained. The driver checked 1,409 pinned inputs.
+
+| Pair | Vox launch instructions | Brave launch interval |
+| --- | ---: | ---: |
+| 1 | 82,194,489,410 | 16,779,954,822–16,789,198,627 |
+| 2 | 80,726,324,349 (ownership rejected) | 16,171,706,765–16,179,504,269 |
+| 3 | 89,244,239,696 | 16,074,489,626–16,089,195,012 |
+| 4 | 91,942,722,967 | 15,889,964,794–15,899,916,208 |
+| 5 | 79,185,167,224 | 16,175,940,831–16,184,334,862 |
+| 6 | 85,017,177,668 | 15,974,369,214–15,981,729,819 |
+| 7 | 77,973,910,676 (ownership rejected) | 16,047,140,790–16,049,372,045 |
+
+All 14 browser kernel exits were zero. The accepted ownership scans
+identified the `-O0` compiler against the private profile's generated
+input. The two rejected markers had 82 started and 78 exited tasks
+and 67 started and 63 exited tasks respectively. Neither had a stable
+scan with matching totals. Separate checks of their saved artifacts
+passed the LibJS, full content and exact pixel gates.
+
+The five complete pairs had medians of **85,017,177,668** Vox instructions
+and **16,074,489,626** for the Brave lower bound. The highest Vox count
+over the lowest Brave lower bound was **5.7862** for these five pairs.
+The Vox main process alone ranged from 39,788,306,584 to 42,190,600,888
+instructions across the seven captures. The complete observations had
+144 or 272 installed native bodies at capture. The attempts ran
+21:30–21:34 MSK with one-minute launch load of 17.90–52.89 on the
+18-logical-CPU host. The guard adopted 93 PIDs, measured 889,733,120
+bytes of peak sampled RSS and exited 1 with reason `completed`. The
+rejections invalidate the cohort, and the component savings establish
+no whole-page speedup.
+
 ## UTF-16 lookup and native property callbacks on December 2, 2026
 
 The warm replay profile used the archived ChatGPT homepage, a fresh
