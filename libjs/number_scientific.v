@@ -121,7 +121,7 @@ pub fn number_prototype_to_exponential(mut vm VM, decimal NumberDecimalExponenti
 	if fraction_digits < 0 || fraction_digits > 100 {
 		return vm.throw_error_type(.range_error, .invalid_fraction_digits)
 	}
-	mut number := number_value.number
+	mut number := number_value.as_double()
 	sign := if number < 0 { '-' } else { '' }
 	if number < 0 { number = -number }
 	mut text := ''
@@ -161,7 +161,7 @@ pub fn number_prototype_to_precision(mut vm VM, decimal NumberDecimalExponential
 	if precision < 1 || precision > 100 {
 		return vm.throw_error_type(.range_error, .invalid_precision)
 	}
-	mut number := number_value.number
+	mut number := number_value.as_double()
 	sign := if number < 0 { '-' } else { '' }
 	if number < 0 { number = -number }
 	count := int(precision)

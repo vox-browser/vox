@@ -272,7 +272,7 @@ fn should_treat_replaced_max_as_none(maximum css.Size, available_size AvailableS
 	return false
 }
 
-fn replaced_axis_constraints(node &Node, minimum css.Size, maximum css.Size, input CSSPixels, available_size AvailableSize, box_model ReplacedBoxModel, width bool) (CSSPixels, CSSPixels) {
+fn replaced_axis_constraints(node &Node, minimum css.Size, maximum css.Size, _input CSSPixels, available_size AvailableSize, box_model ReplacedBoxModel, width bool) (CSSPixels, CSSPixels) {
 	basis := available_size.to_px_or_zero()
 	min_value := if minimum.is_stretch() && !available_size.is_definite() { CSSPixels.new(0) } else { resolve_replaced_content_size(node, minimum, basis, box_model, width) or {
 		CSSPixels.new(0)

@@ -57,19 +57,14 @@ fn (mut execution GeneratorExecution) resume(mut vm VM, value Value, kind Genera
 }
 
 fn (mut execution GeneratorExecution) resume_frame(mut vm VM, value Value, kind GeneratorResumeKind) !Value {
-	saved := execution.context or { return error('Generator has no suspended frame') }
-	executable := saved.executable or { return error('Generator has no executable') }
+	mut frame := execution.context or { return error('Generator has no suspended frame') }
+	executable := frame.executable or { return error('Generator has no executable') }
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
-	mut frame := stack.allocate(executable.registers_and_locals_count, executable.constants, saved.argument_count) or {
+	if !stack.attach_suspended_frame(mut frame, executable) {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
 	defer { stack.deallocate(mark) }
-	offset, id := frame.stack_offset, frame.frame_id
-	unsafe { *frame = *saved }
-	frame.stack_offset = offset
-	frame.frame_id = id
-	frame.stack_allocated = true
 	frame.generator_resuming = true
 	frame.generator_resume_kind = kind
 	frame.generator_resume_value = value
@@ -77,12 +72,12 @@ fn (mut execution GeneratorExecution) resume_frame(mut vm VM, value Value, kind 
 	execution.context = none
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_current_context() }
-	return vm.run_executable(mut frame, executable, saved.program_counter, ExecutionLimits{})
+	return vm.run_executable(mut frame, executable, frame.program_counter, ExecutionLimits{})
 }
 
 fn (mut generator BytecodeGenerator) yield_expression(mut vm VM, expression &Expression) !Operand {
 	if !generator.generator_function { return generator.unsupported('yield outside a synchronous generator') }
-	value := if argument := expression.kind.argument { generator.expression(mut vm, argument)! } else { generator.constant(js_undefined()) }
+	value := if argument := expression.kind.argument() { generator.expression(mut vm, argument)! } else { generator.constant(js_undefined()) }
 	if expression.kind.is_yield_from { return generator.yield_from_expression(mut vm, value) }
 	generator.emit(Instruction{op: .yield_value, lhs: value})
 	received := generator.temporary()

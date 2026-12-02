@@ -9,14 +9,35 @@ def replace_once(source, old, new):
     return source.replace(old, new, 1)
 
 
+def stage_float_alpha_mask(canvas):
+    """Newer V ships the Metal floating alpha-mask draw in gg.canvas itself
+    (shadow_mask_darwin.c.v). Stage Vox's copy only for a canvas without it."""
+    staged = canvas / 'float_alpha_mask.v'
+    for path in canvas.glob('*.v'):
+        if path.name in (staged.name, 'vox_' + staged.name):
+            continue
+        if ') draw_float_alpha_mask_texture(' in path.read_text():
+            for stale in (staged, canvas / ('vox_' + staged.name)):
+                if stale.is_symlink() or stale.exists():
+                    stale.unlink()
+            return
+    if staged.is_symlink():
+        staged.unlink()
+    write_if_changed(staged, (Path(__file__).parent / 'ui2/gg_float_alpha_mask.v').read_text())
+
+
 def prepare(canvas):
     canvas = Path(canvas)
     # The ABI patch is one-time; the V helper evolves independently.
     helper = Path(__file__).parent / 'ui2/gg_shadow_mask.v'
-    target = canvas / 'vox_shadow_mask.v'
+    legacy = canvas / 'vox_shadow_mask.v'
+    if legacy.is_symlink() or legacy.exists():
+        legacy.unlink()
+    target = canvas / 'shadow_mask.v'
     if target.is_symlink():
         target.unlink()
     write_if_changed(target, helper.read_text())
+    stage_float_alpha_mask(canvas)
     layer_path = canvas / 'gpu_layer.v'
     layer = layer_path.read_text()
     if 'mask_color' in layer:

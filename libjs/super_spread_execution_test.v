@@ -44,7 +44,7 @@ fn test_super_spread_infinite_iterator_uses_shared_budget_and_restores_frames() 
 	mut script := Script.parse('new Child(infinite)', vm.realm(), 'super-spread-budget.js', unsafe { nil })!
 	if _ := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100}) { assert false }
 	else { assert thrown_value(err).as_object().error_message()?.contains('instruction budget') }
-	assert super_spread_eval(mut vm, 'new Child([42]).a')!.number == 42
+	assert super_spread_eval(mut vm, 'new Child([42]).a')!.as_double() == 42
 	assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 }
 

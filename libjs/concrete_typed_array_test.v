@@ -32,11 +32,11 @@ fn test_concrete_typed_array_records_preserve_all_kinds_metadata_property_order_
 		assert prototype.object.own_property_keys() == prototype_names.map(PropertyName.from_str(it))
 		for object in [prototype.object, constructor.object] {
 			bytes := object.internal_get_own_property(PropertyName.from_str('BYTES_PER_ELEMENT'))?
-			assert bytes.value?.number == f64(kind.size())
+			assert bytes.value?.as_double() == f64(kind.size())
 			assert !bytes.writable? && !bytes.enumerable? && !bytes.configurable?
 		}
 		length := constructor.object.internal_get_own_property(PropertyName.from_str('length'))?
-		assert length.value?.number == 3 && length.configurable? && !length.writable?
+		assert length.value?.as_double() == 3 && length.configurable? && !length.writable?
 			&& !length.enumerable?
 		name := constructor.object.internal_get_own_property(PropertyName.from_str('name'))?
 		assert name.value?.as_string().str() == kind.typed_array_name()
@@ -58,7 +58,7 @@ fn test_concrete_typed_array_records_preserve_all_kinds_metadata_property_order_
 		assert Value.from_object(constructor.object).is_constructor()
 		array := construct(mut vm, Value.from_object(constructor.object), [
 			Value.from_i32(2),
-		], none)!.typed_array?
+		], none)!.exotic_slots.typed_array?
 		assert array.kind == kind && array.array_length.length() == 2
 		assert voidptr(array.object.prototype?) == voidptr(prototype.object)
 		if _ := call(mut vm, Value.from_object(constructor.object), js_undefined(), []Value{}) {
@@ -94,7 +94,7 @@ fn test_concrete_typed_array_of_and_species_use_the_real_constructor_receiver_fo
 		} else {
 			Value.from_i32(42)
 		}
-		array := call(mut vm, method, Value.from_object(constructor.object), [value])!.as_object().typed_array?
+		array := call(mut vm, method, Value.from_object(constructor.object), [value])!.as_object().exotic_object_slots().typed_array?
 		assert array.kind == kind && array.array_length.length() == 1
 		assert same_value(array.get_value_from_buffer(mut vm, 0, .unordered, true), value)
 	}
@@ -121,7 +121,7 @@ fn test_uint8_array_helper_initialization_preserves_all_six_function_descriptors
 		assert function.is_function() && !function.is_constructor()
 		assert voidptr(function.as_object().prototype?) == voidptr(realm.function_prototype_record())
 		assert function.as_object().get_without_side_effects(PropertyName.from_str('name')).as_string().str() == name
-		assert function.as_object().get_without_side_effects(PropertyName.from_str('length')).number == if name.starts_with('to') {
+		assert function.as_object().get_without_side_effects(PropertyName.from_str('length')).as_double() == if name.starts_with('to') {
 			0.0
 		} else {
 			1.0
@@ -138,7 +138,7 @@ fn test_uint8_array_helper_initialization_preserves_all_six_function_descriptors
 	result := call(mut vm, set_base64, bytes, [
 		Value.from_string(vm.create_string_from_str('Zm9v')),
 	])!.as_object()
-	assert result.get(mut vm, PropertyName.from_str('written'))!.number == 3
+	assert result.get(mut vm, PropertyName.from_str('written'))!.as_double() == 3
 	to_hex := bytes.as_object().get(mut vm, PropertyName.from_str('toHex'))!
 	assert call(mut vm, to_hex, bytes, []Value{})!.as_string().str() == '666f6f'
 	assert vm.running_execution_context() == base && vm.interpreter_stack().depth() == 0

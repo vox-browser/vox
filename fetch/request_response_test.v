@@ -259,6 +259,14 @@ fn test_response_url_excludes_fragment() {
 	assert object.url() == 'https://example.test/path?q=1'
 }
 
+fn test_http_cache_key_uses_the_canonical_url_without_its_fragment() {
+	partition := NetworkPartitionKey{top_level_origin: dom.Origin{value: 'https://example.test'}}
+	url := dom.URL{value: 'HTTPS://example.test:443/path?q=%23#old'}
+	without_fragment := dom.URL{value: 'https://example.test/path?q=%23'}
+	assert fetch_memory_cache_key(partition, url, 'GET') == fetch_memory_cache_key(partition,
+		without_fragment, 'GET')
+}
+
 fn test_response_rejects_status_text_and_null_body_status() {
 	if _ := ResponseObject.construct(none, ResponseInit{ status: 199 }) {
 		assert false

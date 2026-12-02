@@ -1,7 +1,7 @@
 module libjs
 
-// Utf16String wraps []u16 to provide UTF-16 string functionality. Public
-// intrinsic-operation dependencies can return it without exposing its storage.
+// UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
+// until the final length is known.
 @[heap]
 struct Utf16Storage {
 	bytes []u8
@@ -15,8 +15,8 @@ pub struct Utf16String {
 	// Only unchecked byte and IPC constructors need storage metadata. Keep
 	// it off ordinary code-unit strings and every PropertyName/Reference copy.
 	storage_ &Utf16Storage = unsafe { nil }
-mut:
-	data []u16
+	units &u16 = unsafe { nil }
+	count int
 }
 
 fn Utf16String.new() Utf16String {
@@ -24,9 +24,25 @@ fn Utf16String.new() Utf16String {
 }
 
 fn Utf16String.from_slice(s []u16) Utf16String {
-	return Utf16String{
-		data: s.clone()
-	}
+	if s.len == 0 { return Utf16String{} }
+	units := alloc_utf16_units(s.len)
+	unsafe { vmemcpy(units, s.data, s.len * int(sizeof(u16))) }
+	return Utf16String{units: units, count: s.len}
+}
+
+// Exactly sized code-unit storage without a V array data header (32 B per
+// small array). Strings only expose it through unmanaged as_slice() views.
+@[inline]
+fn alloc_utf16_units(count int) &u16 {
+	return unsafe { &u16(malloc_noscan(count * int(sizeof(u16)))) }
+}
+
+// Retain owned units or an existing view whose backing storage outlives the
+// string. The caller must finish growing the buffer before passing it here.
+@[inline]
+fn Utf16String.from_units(units []u16) Utf16String {
+	if units.len == 0 { return Utf16String{} }
+	return Utf16String{units: unsafe { &u16(units.data) }, count: units.len}
 }
 
 // AK/Utf16String's unvalidated code-unit construction/span at the embedding
@@ -34,13 +50,12 @@ fn Utf16String.from_slice(s []u16) Utf16String {
 pub fn utf16_string_from_code_units(units []u16) Utf16String {
 	// AK/Utf16String::from_utf16 delegates long input to
 	// Utf16StringData::from_utf16, which also compresses all-ASCII code units.
-	mut text := Utf16String.from_slice(units)
-	text = Utf16String{data: text.data, storage_: &Utf16Storage{ascii: text.has_ascii_storage()}}
-	return text
+	text := Utf16String.from_slice(units)
+	return Utf16String{...text, storage_: &Utf16Storage{ascii: text.has_ascii_storage()}}
 }
 
 pub fn (text Utf16String) code_units() []u16 {
-	return text.data.clone()
+	return text.as_slice().clone()
 }
 
 // AK/Utf16String{,Data}::from_ipc_stream retains the encoded storage form.
@@ -50,7 +65,7 @@ pub fn utf16_string_from_code_units_with_storage(units []u16, ascii bool) !Utf16
 			if unit >= 128 { return error('Stream contains invalid ASCII data') }
 		}
 	}
-	return Utf16String{data: units.clone(), storage_: &Utf16Storage{ascii: ascii}}
+	return Utf16String{...Utf16String.from_slice(units), storage_: &Utf16Storage{ascii: ascii}}
 }
 
 pub fn (text Utf16String) has_ascii_storage() bool {
@@ -59,7 +74,7 @@ pub fn (text Utf16String) has_ascii_storage() bool {
 			if _ := text.retained_ascii_bytes() { return true }
 		} else { return text.storage_.ascii }
 	}
-	for unit in text.data { if unit >= 128 { return false } }
+	for unit in text.as_slice() { if unit >= 128 { return false } }
 	return true
 }
 
@@ -67,19 +82,29 @@ pub fn (text Utf16String) has_short_ascii_storage() bool {
 	// AK/StringData.h::MAX_SHORT_STRING_BYTE_COUNT and Utf16String.h's
 	// actual ASCII inline-storage predicate, including IPC storage metadata.
 	// Test the length first: has_ascii_storage() scans every code unit.
-	return text.data.len <= int(sizeof(voidptr)) - int(sizeof(u8)) && text.has_ascii_storage()
+	return text.len() <= int(sizeof(voidptr)) - int(sizeof(u8)) && text.has_ascii_storage()
 }
 
+@[inline]
 fn (u Utf16String) len() int {
-	return u.data.len
+	return u.count
 }
 
+@[inline]
 fn (u Utf16String) is_empty() bool {
-	return u.data.len == 0
+	return u.count == 0
 }
 
+// Borrow a fixed-size view. code_units() returns a copy for embedding callers.
+@[inline]
 fn (u Utf16String) as_slice() []u16 {
-	return u.data
+	return array{
+		data: unsafe { u.units }
+		len: u.count
+		cap: u.count
+		element_size: int(sizeof(u16))
+		flags: .nofree | .nogrow
+	}
 }
 
 fn (u Utf16String) clone() Utf16String {
@@ -90,31 +115,32 @@ fn (u Utf16String) clone() Utf16String {
 			storage = &Utf16Storage{bytes: bytes.clone(), raw_ascii: true, ascii: true}
 		}
 	}
-	return Utf16String{data: u.data.clone(), storage_: storage}
+	return Utf16String{...Utf16String.from_slice(u.as_slice()), storage_: storage}
 }
 
 // WTF-8 preserves even unpaired UTF-16 surrogates in internal map keys.
 pub fn (u Utf16String) str() string {
 	if bytes := u.retained_ascii_bytes() { return bytes.bytestr() }
-	return encode_utf16(u.data, false)
+	return encode_utf16(u.as_slice(), false)
 }
 
 fn (a Utf16String) == (b Utf16String) bool {
-	if use_string_key_scans() { return utf16_equals(a.data, b.data) }
-	return a.data == b.data
+	if use_string_key_scans() { return utf16_equals(a.as_slice(), b.as_slice()) }
+	return a.as_slice() == b.as_slice()
 }
 
 fn (a Utf16String) < (b Utf16String) bool {
-	min_len := if a.data.len < b.data.len { a.data.len } else { b.data.len }
+	left, right := a.as_slice(), b.as_slice()
+	min_len := if left.len < right.len { left.len } else { right.len }
 	for i in 0 .. min_len {
-		if a.data[i] < b.data[i] {
+		if left[i] < right[i] {
 			return true
 		}
-		if a.data[i] > b.data[i] {
+		if left[i] > right[i] {
 			return false
 		}
 	}
-	return a.data.len < b.data.len
+	return left.len < right.len
 }
 
 fn utf16_equals(a []u16, b []u16) bool {

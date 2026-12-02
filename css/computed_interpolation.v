@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import processmetrics
@@ -14324,8 +14325,7 @@ pub fn (s &StyleComputer) build_matching_rule_set(abstract_element dom.AbstractE
 // may map logical longhands. The complete cascade still computes both properties.
 // HTML presentational hints use physical longhands; other namespaces stay conservative.
 fn declaration_may_have_logical_aliases(declaration &CSSStyleProperties) bool {
-	_ = declaration_style_properties(declaration)
-	return declaration.typed_may_have_logical_aliases_
+	return typed_declaration_properties(declaration).may_have_logical_aliases
 }
 
 fn matching_rules_may_have_logical_aliases(rules []ScopedMatchingRule) bool {
@@ -14428,16 +14428,16 @@ fn custom_property_from_style_property(property StyleProperty) dom.CSSCustomProp
 	}
 }
 
-fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]dom.CSSCustomProperty_, mut important_values map[string]dom.CSSCustomProperty_) {
-	for name, style_property in declaration.custom_properties {
-		typed := typed_style_value_logic_from_dom(style_property.value)
+fn cascade_custom_properties_from_declaration(declaration &CSSStyleProperties, mut values map[string]StyleProperty,
+	mut important_values map[string]StyleProperty) {
+	for name, property in declaration.custom_properties {
+		typed := typed_style_value_logic_from_dom(property.value)
 		if value := typed {
 			if value.to_keyword() == .revert_layer {
 				continue
 			}
 		}
-		property := custom_property_from_style_property(style_property)
-		if property.important {
+		if property.important == .yes {
 			important_values[name] = property
 		}
 		values[name] = property
@@ -14549,8 +14549,9 @@ fn custom_cascade_inline_declaration(element dom.AbstractElement) ?&CSSStyleProp
 	return inline_style_for_abstract_element(element)
 }
 
-fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule, mut values map[string]dom.CSSCustomProperty_) {
-	mut important_values := map[string]dom.CSSCustomProperty_{}
+fn cascade_custom_properties(abstract_element dom.AbstractElement, rules []ScopedMatchingRule,
+	mut values map[string]StyleProperty) {
+	mut important_values := map[string]StyleProperty{}
 	for scoped_rule in rules {
 		rule := scoped_rule.rule.rule or { continue }
 		declaration := custom_cascade_rule_declaration(rule) or { continue }
@@ -14726,23 +14727,24 @@ fn install_custom_property_data_for_style(abstract_element dom.AbstractElement, 
 			animated_values = existing.own_values
 		}
 	}
-	mut cascaded_all := map[string]dom.CSSCustomProperty_{}
+	mut cascaded_all := map[string]StyleProperty{}
 	for layer in matching_rule_set.author_rules {
 		cascade_custom_properties(abstract_element, layer.rules, mut cascaded_all)
 	}
 
-	// Build own_values with only declarations whose retained StyleValue differs
-	// from the parent's, matching the pointer-identity check in C++.
+	// Create DOM bridges only for cascade winners with their own retained value.
+	// The temporary maps hold declaration values directly while resolving order.
 	mut cascaded_own := map[string]dom.CSSCustomProperty_{}
 	for name, property in cascaded_all {
 		if parent := parent_data {
 			if parent_property := parent.get_property(name) {
-				if custom_property_bridge_values_identical(parent_property.value, property.value) {
+				parent_value := parent_property.value.css_value_handle
+				if parent_value != unsafe { nil } && parent_value == voidptr(property.value) {
 					continue
 				}
 			}
 		}
-		cascaded_own[name] = property
+		cascaded_own[name] = custom_property_from_style_property(property)
 	}
 
 	// create() copies the winning map, including keys, into the element owner.
@@ -15753,7 +15755,7 @@ fn collect_html_presentational_hints(mut cascaded_properties []StyleProperty, el
 			set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .text_wrap_mode, StyleValue(KeywordStyleValue.create(.nowrap)))
 		}
 	}
-	if tag_name in ['td', 'th', 'tr'] {
+	if tag_name in ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'] {
 		if valign := element.get_attribute('valign') {
 			if value := parse_css_value_logic(.vertical_align, valign) {
 				set_html_presentational_hint(mut cascaded_properties, properties_to_cascade, .vertical_align, value)
@@ -15892,7 +15894,7 @@ pub fn html_table_row_element_apply_presentational_hints(element &dom.HTMLTableR
 }
 
 pub fn html_table_section_element_is_presentational_hint(_ &dom.HTMLTableSectionElement, name string) bool {
-	return name in ['align', 'background', 'bgcolor', 'height']
+	return name in ['align', 'background', 'bgcolor', 'height', 'valign']
 }
 
 pub fn html_table_section_element_apply_presentational_hints(element &dom.HTMLTableSectionElement, mut properties CascadedProperties) {

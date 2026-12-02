@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import platform
+
 $if gcboehm ? {
 	#include "@VMODROOT/libjs/weak_cells.h"
 	fn C.vox_libjs_weak_cell_new(target voidptr) voidptr
@@ -22,17 +24,29 @@ fn WeakCellReference.create(cell voidptr) !WeakCellReference {
 		if slot == unsafe { nil } { return error('Unable to allocate weak cell reference') }
 		return WeakCellReference{ encoded: ~u64(cell), slot: slot }
 	}
+	$if vox_js_heap ? {
+		// Only collected cells can die; arena cells keep the plain identity.
+		if platform.js_heap_owns(cell) {
+			slot := platform.js_heap_weak_cell_new(cell)
+			if slot == unsafe { nil } { return error('Unable to allocate weak cell reference') }
+			return WeakCellReference{ encoded: ~u64(cell), slot: slot }
+		}
+	}
 	return WeakCellReference{ encoded: ~u64(cell) }
 }
 
 fn (reference WeakCellReference) cell() voidptr {
 	if reference.encoded == 0 { return unsafe { nil } }
 	$if gcboehm ? { return C.vox_libjs_weak_cell_read(reference.slot) }
+	$if vox_js_heap ? {
+		if reference.slot != unsafe { nil } { return platform.js_heap_weak_cell_read(reference.slot) }
+	}
 	return unsafe { voidptr(~reference.encoded) }
 }
 
 fn weak_cell_epoch() u64 {
 	$if gcboehm ? { return C.vox_libjs_weak_cell_epoch() }
+	$if vox_js_heap ? { return platform.js_heap_weak_cell_epoch() }
 	return 0
 }
 
@@ -49,7 +63,7 @@ mut:
 // checkpoints and before collection operations following a GC. Values are
 // visited strongly, matching Runtime/WeakMap.cpp rather than adding ephemerons.
 fn (mut vm VM) sweep_weak_collections() {
-	$if !gcboehm ? { return }
+	$if !gcboehm ? && !vox_js_heap ? { return }
 	mut registry := vm.weak_collection_registry or { return }
 	epoch := weak_cell_epoch()
 	if epoch == registry.epoch { return }

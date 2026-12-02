@@ -9,7 +9,7 @@ struct SelectorPreludeOutput {
 mut:
 	counting bool = true
 	length   int
-	bytes    []u8
+	bytes    &u8 = unsafe { nil }
 }
 
 fn (mut output SelectorPreludeOutput) put(text string) {
@@ -18,7 +18,7 @@ fn (mut output SelectorPreludeOutput) put(text string) {
 		return
 	}
 	if text.len == 0 { return }
-	unsafe { C.memcpy(&output.bytes[output.length], text.str, uint(text.len)) }
+	unsafe { C.memcpy(output.bytes + output.length, text.str, uint(text.len)) }
 	output.length += text.len
 }
 
@@ -138,10 +138,10 @@ fn selector_prelude_pieces(component &ComponentValue, mut output SelectorPrelude
 
 // Most selector preludes contain only plain identifiers, punctuation and
 // numbers with their source spelling. Their trimmed serialization is the
-// concatenation of strings the tokens already own, so measure it and copy it
-// once into the selector's owned source. The general serializer assembles
-// intermediate strings and needs a scratch arena for them.
-fn direct_selector_prelude_text(values []ComponentValue) ?string {
+// concatenation of strings the tokens already own. Measure it before writing
+// to the caller's bounded buffer. The result borrows that buffer.
+@[unsafe]
+fn direct_selector_prelude_text(values []ComponentValue, buffer &u8, capacity int) ?string {
 	if disable_direct_selector_prelude { return none }
 	mut start := 0
 	mut end := values.len
@@ -152,13 +152,15 @@ fn direct_selector_prelude_text(values []ComponentValue) ?string {
 		if !selector_prelude_pieces(unsafe { &values[index] }, mut output) { return none }
 	}
 	if output.length == 0 { return '' }
-	output.bytes = []u8{len: output.length + 1}
+	if output.length >= capacity { return none }
+	output.bytes = buffer
 	output.counting = false
 	output.length = 0
 	for index in start .. end {
 		selector_prelude_pieces(unsafe { &values[index] }, mut output)
 	}
-	text := unsafe { (&u8(output.bytes.data)).vstring_with_len(output.length) }
+	unsafe { buffer[output.length] = 0 }
+	text := unsafe { buffer.vstring_with_len(output.length) }
 	// Leading or trailing pieces are never whitespace; keep trim_space()'s
 	// result exact if a future token kind breaks that.
 	if text[0] in [u8(` `), `\t`, `\n`, `\r`, `\f`, `\v`]

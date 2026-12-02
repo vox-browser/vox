@@ -11,10 +11,10 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 	replacer := vm.argument(1)
 	functional := replacer.is_function()
 	template := if functional { Utf16String.new() } else { replacer.to_primitive_string(mut vm)!.utf16 }
-	flags := object.get(mut vm, PropertyName.from_str('flags'))!.to_primitive_string(mut vm)!.utf16
-	global := flags.data.contains(u16(`g`))
-	unicode := flags.data.contains(u16(`u`)) || flags.data.contains(u16(`v`))
-	if global { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)! }
+	flags := object.get(mut vm, regexp_flags_key)!.to_primitive_string(mut vm)!.utf16
+	global := flags.as_slice().contains(u16(`g`))
+	unicode := flags.as_slice().contains(u16(`u`)) || flags.as_slice().contains(u16(`v`))
+	if global { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
 	mut results := []RegExpReplaceResult{}
 	for {
 		vm.consume_execution_budget()!
@@ -24,9 +24,9 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 		if !global { break }
 		matched := result.match_text(mut vm)!
 		if matched.is_empty() {
-			index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if unicode && index < u64(text.utf16.len()) { index + u64(string_code_point_at(text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			object.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	// All coercions, exec lookups and lastIndex effects have completed. With
@@ -35,7 +35,9 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 		$if test { if empty_regexp_replacements_diagnostics { empty_regexp_replacements++ } }
 		return Value.from_string(text)
 	}
-	mut output := []u16{}
+	// Most replacements keep the text's length; growing from empty left every
+	// outgrown buffer in the arena.
+	mut output := []u16{cap: text.utf16.len()}
 	mut next_source := u64(0)
 	for result in results {
 		vm.consume_execution_budget()!
@@ -56,18 +58,18 @@ fn regexp_symbol_replace(mut vm VM) !Value {
 			get_substitution(mut vm, matched.utf16, text.utf16, position, captures, named, template)!
 		}
 		if u64(position) >= next_source {
-			prefix := text.utf16.data[int(next_source)..int(position)]
+			prefix := text.utf16.as_slice()[int(next_source)..int(position)]
 			combined := checked_js_string_length_sum(mut vm, uint(output.len), uint(prefix.len), .string_size_must_not_overflow)!
 			checked_js_string_length_sum(mut vm, combined, uint(replacement.len()), .string_size_must_not_overflow)!
 			output << prefix
-			output << replacement.data
+			output << replacement.as_slice()
 			next_source = u64(position) + u64(matched.utf16.len())
 		}
 	}
 	if next_source < u64(text.utf16.len()) {
-		tail := text.utf16.data[int(next_source)..]
+		tail := text.utf16.as_slice()[int(next_source)..]
 		checked_js_string_length_sum(mut vm, uint(output.len), uint(tail.len), .string_size_must_not_overflow)!
 		output << tail
 	}
-	return Value.from_string(vm.create_string(Utf16String{data: output}))
+	return Value.from_string(vm.adopt_string(Utf16String.from_units(output)))
 }

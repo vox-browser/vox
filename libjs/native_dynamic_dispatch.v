@@ -31,9 +31,9 @@ fn (mut vm VM) own_global_data_binding(environment Environment, name Utf16String
 		if environment.object_record.with_environment { return none }
 		if environment.declarative_record.bindings.len != 0 && environment.declarative_record.has_binding_named(name) { return none }
 		object := environment.object_record.binding_object
-		if object.proxy_object != none || object.host_properties != none || object.typed_array != none
-			|| object.string_object != none || object.arguments_object != none
-			|| object.legacy_platform_object != none || object.array_object != none { return none }
+		if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.exotic_object_slots().typed_array != none
+			|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none
+			|| object.exotic_object_slots().legacy_platform_object != none || object.array_object != none { return none }
 		value := vm.live_global_data_binding(object, name) or { return none }
 		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.own_global_binding_reads++ } }
 		return value
@@ -64,7 +64,7 @@ fn (mut vm VM) execute_call_instruction(instruction &Instruction, executable &Ex
 	if instruction.op == .super_construct && instruction.strict {
 		for index in 0 .. frame.passed_argument_count { call_arguments << frame.argument(index) }
 	}
-	for argument_index, operand in instruction.arguments {
+	for argument_index, operand in instruction.arguments.as_slice() {
 		argument := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {
@@ -108,9 +108,9 @@ fn (mut vm VM) execute_property_read(left Value, right Value, strict bool) !Valu
 }
 
 // execute_property_read() for a get_property instruction with its position hint.
-fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, executable &Executable, strict bool, hint &u32) !Value {
+fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, strict bool, hint &u32) !Value {
 	if left.is_object() && use_compact_reference_reads() {
-		key := vm.operand_property_key(executable, key_operand, right)!
+		key := vm.operand_property_key(key_operand, right)!
 		vm.record_compact_reference_read()
 		return left.as_object().hinted_get(mut vm, key, left, hint)
 	}
@@ -118,7 +118,7 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 	// other key is String.prototype.[[Get]] with the string as receiver, as
 	// GetValue on ToObject(string) does.
 	if left.is_string() && use_compact_reference_reads() {
-		key := vm.operand_property_key(executable, key_operand, right)!
+		key := vm.operand_property_key(key_operand, right)!
 		if own := left.as_string().get_own_property(mut vm, key) { return own }
 		if direct_primitive_read() {
 			if prototype := vm.realm().string_prototype {

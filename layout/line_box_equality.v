@@ -113,14 +113,19 @@ fn published_line_boxes_equal(a []LineBox, b []LineBox) bool {
 	return true
 }
 
-// The same box's lines from the previous document layout pass, if any.
-fn previous_pass_line_boxes(state &LayoutState, styled &NodeWithStyle) ?[]LineBox {
+// Find the same box across a document layout pass that may renumber it.
+fn previous_pass_used_values(state &LayoutState, styled &NodeWithStyle) ?&UsedValues {
 	if isnil(state.previous_state_) || state.subtree_root != none { return none }
 	for index in [styled.layout_index(), styled.previous_layout_index_] {
 		previous := state.previous_state_.used_values_store.get(index) or { continue }
 		if voidptr(previous.node_) != voidptr(styled) { continue }
-		if previous.line_boxes.len == 0 { return none }
-		return previous.line_boxes
+		return previous
 	}
 	return none
+}
+
+fn previous_pass_line_boxes(state &LayoutState, styled &NodeWithStyle) ?[]LineBox {
+	previous := previous_pass_used_values(state, styled) or { return none }
+	if previous.line_boxes.len == 0 { return none }
+	return previous.line_boxes
 }

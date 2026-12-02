@@ -417,8 +417,23 @@ def capture_settle_seconds(args):
     return seconds
 
 
+def chrome_capture_readiness_expression(args, default):
+    expression = getattr(args, 'chrome_readiness_expression', None) or default
+    selector = getattr(args, 'ready_selector', None)
+    if not selector:
+        return expression
+    return f"""(() => {{
+        const state = JSON.parse({expression});
+        state.captureReady = (!('captureReady' in state) || state.captureReady === true)
+            && Boolean(document.querySelector({json.dumps(selector)}));
+        return JSON.stringify(state);
+    }})()"""
+
+
 def native_capture_environment(args, cache_dir=None):
     env = dict(os.environ, LADYBIRD_SCREENSHOT_DELAY_SECONDS=str(capture_settle_seconds(args)))
+    if selector := getattr(args, 'ready_selector', None):
+        env['VOX_CAPTURE_READY_SELECTOR'] = selector
     if getattr(args, 'native_instruction_markers', True):
         env['VOX_PROFILE_INSTRUCTIONS'] = '1'
     else:
@@ -467,6 +482,8 @@ def run_vox_linux(args, prefix, cache_dir=None):
         env = dict(os.environ, VOX_PROFILE_DIR=str(profile), LADYBIRD_CACHE_DIR=str(cache),
                    VOX_CAPTURE_AUDIT_PATH=str(audit_path), VOX_CAPTURE_DOCUMENT_ONLY="0",
                    SCREENSHOT_SETTLE_SECONDS=str(getattr(args, "settle_seconds", 2.0)))
+        if selector := getattr(args, 'ready_selector', None):
+            env['VOX_CAPTURE_READY_SELECTOR'] = selector
         for name in ("VOX_PROFILE_INSTRUCTIONS", "LADYBIRD_DEBUG_TIMING", "GC_PRINT_STATS",
                      "VOX_CAPTURE_AUDIT_CONFIG"):
             env.pop(name, None)
@@ -601,7 +618,7 @@ def run_chrome(args, prefix, api, client_factory=None):
                             focused:document.hasFocus(),activeTag:document.activeElement?.tagName})'''
                         if urllib.parse.urlparse(args.url).hostname == "github.com":
                             expression = expression[:-2] + r''',fileLinks:[...document.querySelectorAll('a')].filter(a=>/\/vlang\/v\/(blob|tree)\//.test(a.href)).length})'''
-                    expression = getattr(args, 'chrome_readiness_expression', None) or expression
+                    expression = chrome_capture_readiness_expression(args, expression)
                     while True:
                         evaluated = client.call("Runtime.evaluate", {"expression": expression, "returnByValue": True})
                         if evaluated.get('exceptionDetails'):
@@ -687,6 +704,8 @@ def main():
     parser.add_argument("--valgrind", default="valgrind", help="Valgrind executable for either explicit software backend")
     parser.add_argument("--settle-seconds", type=float, default=2.0,
                         help="Seconds to settle after document readiness before native/CDP capture")
+    parser.add_argument("--ready-selector",
+                        help="Also wait for this CSS selector before settling and capturing")
     parser.add_argument("--expect-title", help="Linux only: require this exact document title")
     parser.add_argument("--capture-audit-config", type=Path,
                         help="Linux only: additional native capture audit selectors")
@@ -787,6 +806,8 @@ def main():
         if args.counter_backend != "macos":
             result["linux_counter_module_sha256"] = hashlib.sha256((REPO / "tools/linux_instruction_counts.py").read_bytes()).hexdigest()
         result["sample_interval_seconds"] = args.sample_interval
+        if args.ready_selector:
+            result["ready_selector"] = args.ready_selector
         result["screenshot_sha256"] = hashlib.sha256(Path(result["screenshot"]).read_bytes()).hexdigest()
         Path(str(prefix) + ".json").write_text(json.dumps(result, indent=2) + "\n")
         runs.append(result)

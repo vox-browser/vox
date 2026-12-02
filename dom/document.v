@@ -15,6 +15,7 @@ import processmetrics
 import platform
 import rand
 import math
+import os
 import strings
 import time as vtime
 import highresolutiontime
@@ -164,16 +165,23 @@ pub fn (u URL) serialize() string {
 
 pub fn dom_url_parse(url string, base_url URL, encoding string) ?URL {
 	// The encoding applies to the query of special non-ws URLs.
-	base := base_url.parsed() or { return none }
-	mut parsed := liburl.parse_with_base_and_encoding(url, base, encoding) or { return none }
+	base := base_url.parsed_snapshot() or { return none }
+	parsed := liburl.parse_with_base_and_encoding(url, &base.record, encoding) or { return none }
 	if parsed.scheme == 'blob' && dom_url_finish_parsing_hook != unsafe { nil } {
-		parsed = dom_url_finish_parsing_hook(parsed)
+		return url_from_record(dom_url_finish_parsing_hook(parsed))
 	}
-	return url_from_record(parsed)
+	// Parsing already returns a record with independent component storage.
+	serialized := url_snapshot_source(parsed, none)
+	return URL{
+		value: serialized
+		record_: &URLRecordSnapshot{ source: serialized, record: parsed }
+	}
 }
 
 pub fn (a URL) ==(b URL) bool {
-	return a.serialize() == b.serialize()
+	left := if snapshot := a.parsed_snapshot() { snapshot.source } else { a.value }
+	right := if snapshot := b.parsed_snapshot() { snapshot.source } else { b.value }
+	return left == right
 }
 
 pub fn (u URL) fragment() ?string {
@@ -2008,6 +2016,7 @@ pub type DocumentSelectorScopeQueryCallback = fn (voidptr, string, &ParentNode, 
 pub struct DocumentSelectorQueryHook {
 pub:
 	target                   voidptr = unsafe { nil }
+	uses_native_storage      bool
 	validate                 DocumentSelectorQueryValidateCallback = unsafe { nil }
 	matches                  DocumentSelectorQueryMatchCallback = unsafe { nil }
 	matches_checked          DocumentSelectorCheckedMatchCallback = unsafe { nil }
@@ -5417,6 +5426,7 @@ pub mut:
 	dom_tree_version_cell_                   &u64 = unsafe { nil }
 	light_dom_id_class_attribute_version_     u64
 	light_dom_element_version_                u64
+	script_element_tree_version_              u64
 	attribute_version_                       u64
 	// Local names are immutable. Keep a conservative history without retaining
 	// elements, so an absent tag can rule out document-wide selector walks.
@@ -6283,6 +6293,12 @@ pub fn (mut d Document) bump_light_dom_element_version() {
 	d.light_dom_element_version_++
 }
 
+// Dynamic script discovery follows the membership and tree order of script
+// elements. Changes to a candidate's attributes are checked separately.
+pub fn (d &Document) script_element_tree_version() u64 {
+	return d.script_element_tree_version_
+}
+
 pub fn (mut d Document) bump_attribute_version() {
 	d.attribute_version_++
 }
@@ -6291,8 +6307,11 @@ pub fn (mut d Document) note_element_local_name(local_name string) {
 	d.note_seen_element_local_name(local_name, u64(1))
 }
 
+const retain_repeated_tag_history_updates = os.getenv('VOX_RETAIN_REPEATED_TAG_HISTORY_UPDATES') == '1'
+
 fn (mut d Document) note_seen_element_local_name(key string, bits u64) {
 	previous := d.seen_element_local_names_[key]
+	if !retain_repeated_tag_history_updates && previous & bits == bits { return }
 	d.seen_element_local_names_[key] = previous | bits
 	if previous == 0 {
 		d.seen_element_local_name_generation_++
@@ -6335,8 +6354,27 @@ fn tag_attribute_history_mask(attribute_name string) u64 {
 }
 
 pub fn (mut d Document) note_element_attribute_name(local_name string, attribute_name string) {
-	key := local_name.to_lower()
+	key := if retain_repeated_tag_history_updates { local_name.to_lower() } else { tag_history_key(local_name) }
 	d.note_seen_element_local_name(key, u64(1) | tag_attribute_history_mask(attribute_name))
+}
+
+// A map lookup can borrow an already folded ASCII name. Non-ASCII names
+// use the same Unicode fold as the selector's negative-query buckets.
+fn tag_history_key(local_name string) string {
+	for byte in local_name {
+		if byte >= 0x80 || (byte >= `A` && byte <= `Z`) { return local_name.to_lower() }
+	}
+	return local_name
+}
+
+fn (mut d Document) note_inserted_element_tag(element &Element) {
+	mut bits := u64(1)
+	if attributes := element.attributes_ {
+		for attribute in attributes.attrs {
+			bits |= tag_attribute_history_mask(attribute.local_name_)
+		}
+	}
+	d.note_seen_element_local_name(tag_history_key(element.local_name()), bits)
 }
 
 pub fn (d &Document) may_have_tag_attribute(local_name string, attribute_name string) bool {

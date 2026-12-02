@@ -258,7 +258,7 @@ fn physical_overflow_directions(box &Node) PhysicalOverflowDirections {
 				vertical_is_reverse = !vertical_is_reverse
 			}
 		}
-		if flex_used_wrap(box) == .wrap_reverse {
+		if flex_used_wrap(computed) == .wrap_reverse {
 			if main_is_horizontal {
 				vertical_is_reverse = !vertical_is_reverse
 			} else {

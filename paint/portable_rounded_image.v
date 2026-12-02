@@ -139,6 +139,7 @@ fn (mut app BrowserApp) draw_portable_image_clip_spans(image_config gg.DrawImage
 		config.img = app.portable_bitmap_texture(live)
 	}
 	image := config.img
+	if !image.simg_ok { return true }
 	if !nearest && spans.len == 1 && spans[0] == cpuraster.ClipCoverageRect{
 		cpuraster.IRect{0, 0, bounds.width, bounds.height}, 255} {
 		app.ctx.draw_image_with_config(config)

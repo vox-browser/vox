@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // JavaScript parser: recursive descent with precedence climbing.
 //
 // This is the core parser module. It contains the Parser struct (parser
@@ -14,6 +16,7 @@ const precedence_member = 19
 // The upstream guard needs a lower limit here to fire before stack exhaustion.
 const max_parser_recursion_depth = u32(32)
 const max_parser_recursion_stack_bytes = uint(4 * 1024 * 1024)
+const fresh_formal_parameter_maps = os.getenv('VOX_LIBJS_FRESH_FORMAL_PARAMETER_MAPS') == '1'
 
 // Result of parsing a function's formal parameter list.
 struct ParsedParameters {
@@ -141,6 +144,11 @@ mut:
 	col          u32
 }
 
+struct ScopeLabels {
+mut:
+	names map[string]LabelValue
+}
+
 // The main JavaScript parser.
 struct Parser {
 mut:
@@ -155,7 +163,7 @@ mut:
 	// Flags NOT saved/restored during speculative parsing
 	initiated_by_eval              bool
 	in_eval_function_context       bool
-	labels_in_scope                map[string]LabelValue
+	labels_in_scope                &ScopeLabels = unsafe { nil }
 	last_inner_label_is_iteration  bool
 	last_primary_was_parenthesized bool
 	last_function_name             Utf16String
@@ -179,6 +187,8 @@ mut:
 	scope_collector                ScopeCollector
 	exported_names                 map[string]bool
 	function_table                 FunctionTable
+	// Reused by duplicate checks for longer formal parameter lists.
+	formal_parameter_names map[string]bool
 	// parser_names.v: identifier names shared by their occurrences.
 	names ParserNames
 	// parser_lists.v: elements of the lists being built.
@@ -187,6 +197,8 @@ mut:
 	expression_scratch []Expression
 	property_scratch   []ObjectProperty
 	element_scratch    []?Expression
+	declarator_scratch []VariableDeclarator
+	parameter_scratch  []FunctionParameter
 }
 
 fn Parser.new(source []u16, program_type ProgramType) Parser {
@@ -215,7 +227,7 @@ fn Parser.new_with_line_offset(source []u16, program_type ProgramType, initial_l
 fn (p &Parser) range_from(start Position) SourceRange {
 	return SourceRange{
 		start: start
-		end_:  p.position()
+		end_offset: p.current_token.value_start
 	}
 }
 
@@ -227,8 +239,15 @@ fn (p &Parser) statement(start Position, stmt StatementKind) Statement {
 	return Statement.new(p.range_from(start), stmt)
 }
 
-fn (p &Parser) make_identifier(start Position, name Utf16String) &Identifier {
-	return Identifier.new(p.range_from(start), name)
+// Interned like every other parsed name: compiled code (executable names,
+// for example) keeps these units after release_syntax() frees the parse.
+fn (mut p Parser) make_identifier(start Position, name Utf16String) &Identifier {
+	if name.len() == 0 { return Identifier.new(p.range_from(start), name) }
+	return Identifier.with_name(p.range_from(start), p.names.intern(name.as_slice()).text)
+}
+
+fn (p &Parser) make_interned_identifier(start Position, name InternedName) &Identifier {
+	return Identifier.with_name(p.range_from(start), name.text)
 }
 
 // === Token access ===
@@ -300,7 +319,7 @@ fn (mut p Parser) check_arguments_or_eval(token Token) {
 		return
 	}
 	value := if token.identifier_value != unsafe { nil } {
-		token.identifier_value.data
+		token.identifier_value.as_slice()
 	} else {
 		// Unescaped names have their final UTF-16 length in the token span.
 		if token.value_len != 'arguments'.len && token.value_len != 'eval'.len {
@@ -453,32 +472,6 @@ fn (mut p Parser) expected(what string) {
 	p.syntax_error(msg)
 }
 
-fn (mut p Parser) compile_regex_pattern(pattern []u16, flags []u16) voidptr {
-	// Stub: regex compilation would call into C++ FFI
-	_ = pattern
-	_ = flags
-	return unsafe { nil }
-}
-
-fn (mut p Parser) validate_regex_flags(flags []u16) {
-	valid_flags := [ch(`d`), ch(`g`), ch(`i`), ch(`m`), ch(`s`),
-		ch(`u`), ch(`v`), ch(`y`)]
-	mut seen := [128]bool{}
-	for flag in flags {
-		if flag >= 128 || flag !in valid_flags {
-			c := if flag < 128 { u8(flag).ascii_str() } else { '?' }
-			p.syntax_error("Invalid RegExp flag '${c}'")
-			return
-		}
-		if seen[int(flag)] {
-			c := if flag < 128 { u8(flag).ascii_str() } else { '?' }
-			p.syntax_error("Repeated RegExp flag '${c}'")
-			return
-		}
-		seen[int(flag)] = true
-	}
-}
-
 fn (p &Parser) has_errors() bool {
 	return p.errors.len > 0
 }
@@ -576,53 +569,61 @@ fn (mut p Parser) check_identifier_name_for_assignment_validity(name []u16, forc
 	}
 }
 
-fn (mut p Parser) check_arrow_duplicate_parameters(parameter_info []ParamInfo) {
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
+fn (mut p Parser) check_formal_parameter_names(parameter_info []ParamInfo, suffix string,
+	check_binding_names bool, force_strict bool) {
+	// Short lists fit in the existing parameter array. Larger lists keep the
+	// linear bound of a hash lookup with one map reused for the whole parse.
+	use_map := parameter_info.len > 8 || fresh_formal_parameter_maps
+	if fresh_formal_parameter_maps {
+		p.formal_parameter_names = map[string]bool{}
+	} else if use_map {
+		p.formal_parameter_names.clear()
+	}
+	for index, pi in parameter_info {
 		key := pi.name.key
 		if key == '' {
 			continue
 		}
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed in arrow function")
+		if check_binding_names {
+			p.check_identifier_name_for_assignment_validity(pi.name.text.as_slice(), force_strict)
 		}
-		seen_names[key] = true
+		mut duplicate := false
+		if use_map {
+			duplicate = key in p.formal_parameter_names
+			p.formal_parameter_names[key] = true
+		} else {
+			for earlier in parameter_info[..index] {
+				if earlier.name.key == key {
+					duplicate = true
+					break
+				}
+			}
+		}
+		if duplicate {
+			p.syntax_error("Duplicate parameter '${key}' not allowed${suffix}")
+		}
 	}
+	// A very large signature should not make later short checks clear its map.
+	if parameter_info.len > 256 {
+		p.formal_parameter_names = map[string]bool{}
+	}
+}
+
+fn (mut p Parser) check_arrow_duplicate_parameters(parameter_info []ParamInfo) {
+	p.check_formal_parameter_names(parameter_info, ' in arrow function', false, false)
 }
 
 fn (mut p Parser) check_unique_formal_parameters(parameter_info []ParamInfo) {
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
-		key := pi.name.key
-		if key == '' {
-			continue
-		}
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed")
-		}
-		seen_names[key] = true
-	}
+	p.check_formal_parameter_names(parameter_info, '', false, false)
 }
 
-fn (mut p Parser) check_parameters_post_body(parameter_info []ParamInfo, force_strict bool, kind FunctionKind) {
-	_ = kind
-	mut seen_names := map[string]bool{}
-	for pi in parameter_info {
-		key := pi.name.key
-		if key == '' {
-			continue
-		}
-		p.check_identifier_name_for_assignment_validity(pi.name.text.data, force_strict)
-		if key in seen_names {
-			p.syntax_error("Duplicate parameter '${key}' not allowed in strict mode")
-		}
-		seen_names[key] = true
-	}
+fn (mut p Parser) check_parameters_post_body(parameter_info []ParamInfo, force_strict bool, _ FunctionKind) {
+	p.check_formal_parameter_names(parameter_info, ' in strict mode', true, force_strict)
 }
 
 fn (p &Parser) token_value(token Token) []u16 {
 	if token.identifier_value != unsafe { nil } {
-		return token.identifier_value.data
+		return token.identifier_value.as_slice()
 	}
 	start := int(token.value_start)
 	end := start + int(token.value_len)
@@ -801,48 +802,48 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 		child := unsafe { &child_items[child_index] }
 		match child.kind.tag {
 			.variable_declaration {
-				for decl in child.kind.declarations {
+				for decl in child.kind.declarations() {
 					collect_binding_names_from_target(decl.target, mut declared_names)
 				}
 			}
 			.function_declaration {
-				if name_id := child.kind.func_name {
-					declared_names[name_id.name.str()] = true
+				if name_id := child.kind.func_name() {
+					declared_names[name_id.name_string()] = true
 				}
 			}
 			.class_declaration {
-				if cd := child.kind.class_data {
+				if cd := child.kind.class_data() {
 					if name_id := cd.name {
-						declared_names[name_id.name.str()] = true
+						declared_names[name_id.name_string()] = true
 					}
 				}
 			}
 			.import_stmt {
-				if id := child.kind.import_data {
+				if id := child.kind.import_data() {
 					for entry in id.entries {
 						declared_names[entry.local_name.str()] = true
 					}
 				}
 			}
 			.export_stmt {
-				if ed := child.kind.export_data {
+				if ed := child.kind.export_data() {
 					if stmt := ed.statement {
 						match stmt.kind.tag {
 							.variable_declaration {
-								for decl in stmt.kind.declarations {
+								for decl in stmt.kind.declarations() {
 									collect_binding_names_from_target(decl.target, mut
 										declared_names)
 								}
 							}
 							.function_declaration {
-								if name_id := stmt.kind.func_name {
-									declared_names[name_id.name.str()] = true
+								if name_id := stmt.kind.func_name() {
+									declared_names[name_id.name_string()] = true
 								}
 							}
 							.class_declaration {
-								if cd := stmt.kind.class_data {
+								if cd := stmt.kind.class_data() {
 									if name_id := cd.name {
-										declared_names[name_id.name.str()] = true
+										declared_names[name_id.name_string()] = true
 									}
 								}
 							}
@@ -860,7 +861,7 @@ fn (mut p Parser) check_undeclared_exports(children []Statement) {
 	for child_index in 0 .. child_items_next.len {
 		child := unsafe { &child_items_next[child_index] }
 		if child.kind.tag == .export_stmt {
-			if ed := child.kind.export_data {
+			if ed := child.kind.export_data() {
 				if ed.statement != none {
 					continue
 				}
@@ -893,6 +894,8 @@ fn (mut p Parser) parse_directive() (bool, []Statement) {
 		statement := p.parse_statement(false)
 		statements << statement
 
+		expression := statement.kind.expression() or { break }
+		if expression.kind.tag != .string_literal { break }
 		if is_use_strict(raw_value) {
 			found_use_strict = true
 			if p.flags.string_legacy_octal_escape_sequence_in_scope {
@@ -1094,7 +1097,7 @@ fn is_use_strict(raw []u16) bool {
 fn collect_binding_names_from_target(target VariableDeclaratorTarget, mut names map[string]bool) {
 	match target {
 		IdentifierVarTarget {
-			names[target.identifier.name.str()] = true
+			names[target.identifier.name_string()] = true
 		}
 		BindingPatternVarTarget {
 			collect_binding_pattern_names(target.pattern, mut names)
@@ -1106,7 +1109,7 @@ fn collect_binding_pattern_names(pattern BindingPattern, mut names map[string]bo
 	for entry in pattern.entries {
 		if entry.alias.kind == .identifier_kind {
 			if id := entry.alias.identifier {
-				names[id.name.str()] = true
+				names[id.name_string()] = true
 			}
 		} else if entry.alias.kind == .binding_pattern_kind {
 			if bp := entry.alias.binding_pattern {
@@ -1115,7 +1118,7 @@ fn collect_binding_pattern_names(pattern BindingPattern, mut names map[string]bo
 		}
 		if entry.alias.kind == .none_kind && entry.name.kind == .identifier_kind {
 			if id := entry.name.identifier {
-				names[id.name.str()] = true
+				names[id.name_string()] = true
 			}
 		}
 	}

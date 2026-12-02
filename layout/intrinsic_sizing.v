@@ -895,7 +895,7 @@ fn calculate_intrinsic_column_flex_width(mut state LayoutState, container &Node,
 	// A wrapped column's max-content cross size is the sum of the cross sizes
 	// of the lines produced under the definite main size. Use the largest item
 	// contribution as the available cross space while laying those lines out.
-	if constraint == .max_content && flex_used_wrap(container) != .nowrap {
+	if constraint == .max_content && flex_used_wrap(container.computed_values()) != .nowrap {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			largest = css_pixels_max(largest, flex_formatting_context_calculate_cross_max_content_contribution(mut state, item, false, initial_basis, available_main_size))
@@ -944,7 +944,8 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 	if flex_physical_direction(container) in [.column, .column_reverse] {
 		return calculate_intrinsic_column_flex_width(mut state, container, items, constraint)
 	}
-	if constraint == .min_content && flex_used_wrap(container) != .nowrap {
+	wraps := flex_used_wrap(container.computed_values()) != .nowrap
+	if constraint == .min_content && wraps {
 		mut largest := CSSPixels.new(0)
 		for item in items {
 			box := item.as_box() or { continue }
@@ -971,7 +972,7 @@ fn calculate_intrinsic_flex_width(mut state LayoutState, container &Node, constr
 		// items that definite cross size before their flex base is determined.
 		// This lets a content flex basis transfer the size through an intrinsic
 		// aspect ratio, exactly as the full FlexFormattingContext does in step 2.
-		if flex_used_wrap(container) == .nowrap
+		if !wraps
 			&& container_state.has_definite_height()
 			&& effective_flex_cross_alignment(container, item) in [.stretch, .normal]
 			&& property_is_auto(item.computed_values(), .height)
@@ -1447,7 +1448,7 @@ fn intrinsic_width_depends_on_height(root &Node, mut cache IntrinsicSizes) bool 
 			if computed.writing_mode() != .horizontal_tb
 				|| (node.display().is_flex_inside()
 					&& computed.flex_direction() in [.column, .column_reverse]
-					&& flex_used_wrap(node) != .nowrap) {
+					&& flex_used_wrap(node.computed_values()) != .nowrap) {
 				depends_on_height = true
 				break
 			}

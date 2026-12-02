@@ -89,7 +89,7 @@ fn test_collections_execute_through_persisted_native_code_in_a_fresh_realm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert map_eval(mut vm, source)!.number == 18
+		assert map_eval(mut vm, source)!.as_double() == 18
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 {

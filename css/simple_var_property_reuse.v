@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -26,11 +27,11 @@ fn single_var_name(tokens []ComponentValue) ?string {
 	value := stream.consume_a_token()
 	stream.discard_whitespace()
 	if stream.has_next_token() || !value.is_function_named('var') { return none }
-	mut arguments := ParserTokenStream.from_values(value.function().value)
-	arguments.discard_whitespace()
-	name := arguments.consume_a_token()
-	arguments.discard_whitespace()
-	if arguments.has_next_token() || !name.is(.ident)
+	mut argument_values := ParserTokenStream.from_values(value.function().value)
+	argument_values.discard_whitespace()
+	name := argument_values.consume_a_token()
+	argument_values.discard_whitespace()
+	if argument_values.has_next_token() || !name.is(.ident)
 		|| !is_a_custom_property_name_string(name.token().ident()) { return none }
 	return name.token().ident()
 }

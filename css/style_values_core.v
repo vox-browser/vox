@@ -2172,7 +2172,6 @@ pub enum Keyword {
 	mixed
 	sideways
 	no_limit
-	pinch_zoom
 	over
 	filled
 	open
@@ -2180,6 +2179,7 @@ pub enum Keyword {
 	double_circle
 	triangle
 	sesame
+	pinch_zoom
 }
 
 pub fn (keyword Keyword) is_css_wide_keyword() bool {
@@ -3126,7 +3126,6 @@ pub fn string_from_keyword(keyword Keyword) string {
 
 pub fn keyword_from_string(input string) ?Keyword {
 	name := to_ascii_lowercase(input)
-	if name == 'pinch-zoom' { return .pinch_zoom }
 	if name == 'mixed' { return .mixed }
 	if name == 'sideways' { return .sideways }
 	if name == 'cap' { return .cap }
@@ -5918,6 +5917,15 @@ pub fn keyword_from_string(input string) ?Keyword {
 					match name {
 						'open-quote' {
 							value = Keyword.open_quote
+							found = true
+						}
+						else {}
+					}
+				}
+				0x70 {
+					match name {
+						'pinch-zoom' {
+							value = Keyword.pinch_zoom
 							found = true
 						}
 						else {}

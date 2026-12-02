@@ -22,7 +22,7 @@ fn invalidation_for_deleted_style_rule(sheet &CSSStyleSheet, index u32) ?&StyleS
 		return invalidation
 	}
 	if rule.type_ != .style { return none }
-	if children := rule.css_rules() {
+	if children := rule.rules {
 		if children.rules.len > 0 { return none }
 	}
 	mut invalidation := &StyleSheetInvalidationSet{}

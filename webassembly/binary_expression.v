@@ -39,11 +39,11 @@ fn parse_binary_expression_with_hint(mut decoder Decoder, size_hint ?uint) !Bina
 					return BinaryExpression{ instructions: instructions }
 				}
 				entry := stack.pop()
-				arguments := instructions[entry].arguments
-				match arguments {
+				argument_values := instructions[entry].arguments
+				match argument_values {
 					BinaryStructuredArguments {
-						mut patched := arguments
-						patched.end_ip = ip + if arguments.else_ip != none {
+						mut patched := argument_values
+						patched.end_ip = ip + if argument_values.else_ip != none {
 							u32(1)
 						} else {
 							u32(0)
@@ -51,7 +51,7 @@ fn parse_binary_expression_with_hint(mut decoder Decoder, size_hint ?uint) !Bina
 						instructions[entry].arguments = patched
 					}
 					BinaryTryTableArguments {
-						mut patched := arguments
+						mut patched := argument_values
 						patched.end_ip = ip
 						instructions[entry].arguments = patched
 					}
@@ -61,9 +61,9 @@ fn parse_binary_expression_with_hint(mut decoder Decoder, size_hint ?uint) !Bina
 			binary_op_structured_else {
 				if stack.len == 0 { return error('CompileError: unexpected else instruction') }
 				entry := stack.last()
-				arguments := instructions[entry].arguments
-				if arguments is BinaryStructuredArguments {
-					mut patched := arguments
+				argument_values := instructions[entry].arguments
+				if argument_values is BinaryStructuredArguments {
+					mut patched := argument_values
 					patched.else_ip = ip + 1
 					instructions[entry].arguments = patched
 				} else {

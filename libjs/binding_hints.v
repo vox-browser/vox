@@ -49,9 +49,9 @@ fn (environment &DeclarativeEnvironment) hinted_binding_matches(index int, name 
 	// Deleted bindings keep their slots (declarative_environment.v).
 	if environment.bindings[index].deleted { return false }
 	binding_name := unsafe { &environment.bindings[index].name }
-	if binding_name.data.len != name.data.len { return false }
-	if binding_name.data.data == name.data.data { return true }
-	if !utf16_equals(binding_name.data, name.data) { return false }
+	if binding_name.len() != name.len() { return false }
+	if binding_name.as_slice().data == name.as_slice().data { return true }
+	if !utf16_equals(binding_name.as_slice(), name.as_slice()) { return false }
 	// Equal code units: let the binding share the identifier's storage so the
 	// next check from this site matches by pointer. Plain code-unit strings
 	// only; the name's value is unchanged.

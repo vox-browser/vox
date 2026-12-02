@@ -2,6 +2,7 @@ module main
 
 import browserjs
 import dom
+import platform
 import x.json2
 
 fn install_compact_mutation_observer_binding(mut binding CompactElementQueryBinding, mut runtime browserjs.Runtime) ! {
@@ -10,7 +11,18 @@ fn install_compact_mutation_observer_binding(mut binding CompactElementQueryBind
 		key := json_string_property(state, 'bridgeKey') or { return error('TypeError: Expected a Node') }
 		if key == '' { return binding.document.as_node() }
 		return binding.node_for_key(key) or { binding.materialize_shadow_host(key, json2.Any(state))! }
-	}, fn [mut binding] (records []&dom.MutationRecord) !string {
+	}, fn [mut binding] (records []&dom.MutationRecord) !browserjs.HostFunctionReply {
+		mut scope := platform.RetainedArenaScope{}
+		mut reply := platform.ThreadScratchScope{}
+		mut storage := binding.document.native_storage()
+		if storage != unsafe { nil } {
+			scope = storage.enter_nested()
+			reply = platform.begin_thread_scratch('compact mutation records reply')
+		}
+		defer {
+			reply.leave()
+			scope.finish()
+		}
 		mut result := []json2.Any{}
 		for record in records {
 			mut added := []json2.Any{}
@@ -61,7 +73,10 @@ fn install_compact_mutation_observer_binding(mut binding CompactElementQueryBind
 				'hasChildren':        json2.Any(record.target.has_children())
 			})
 		}
-		return json2.encode(result)
+		return browserjs.HostFunctionReply{
+			value: compact_replay_json_result(json2.encode(result))
+			workspace: reply
+		}
 	})!
 }
 

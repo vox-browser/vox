@@ -8,6 +8,11 @@ Use current V with its matching vlib. `V_BIN` selects the compiler; otherwise
 the shell bootstrap finds `v` on PATH, then `$HOME/code/v/v`. Compiler probes
 reject a mismatched runtime and disable fallback to the compatibility compiler.
 
+Vox builds with the XML reader in stock V. To exercise the optional XML string
+cursor, use `-d vox_xml_cursor` with a V toolchain that includes the API from
+[V PR #32998](https://github.com/vlang/v/pull/32998). For example, run
+`v -b c -memory-limit 10G -d vox_xml_cursor test xmlcompat` with that toolchain.
+
 ```sh
 # Prepare native dependencies and the environment for plain v . builds.
 eval "$(sh tools/run_v_tool.sh dev_build_env)"
