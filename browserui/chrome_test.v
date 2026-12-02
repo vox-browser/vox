@@ -31,6 +31,17 @@ fn test_shortcuts_share_platform_policy_and_preserve_editing_commands() {
 	assert shortcut(ui2.KeyEvent{ code: .d, cmd: true, alt: true }, false, true) == ''
 }
 
+fn test_command_brackets_traverse_history_and_shifted_brackets_switch_tabs() {
+	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true }, false, true) == 'back'
+	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true }, true, true) == 'forward'
+	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true, shift: true }, false, true) == 'tab-previous'
+	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true, shift: true }, false, true) == 'tab-next'
+	assert shortcut(ui2.KeyEvent{ code: .left_bracket }, false, true) == ''
+	assert shortcut(ui2.KeyEvent{ code: .right_bracket, cmd: true, alt: true }, false, true) == ''
+	assert shortcut(ui2.KeyEvent{ code: .left_bracket, cmd: true, ctrl: true }, false, true) == ''
+	assert shortcut(ui2.KeyEvent{ code: .left_bracket, ctrl: true }, false, false) == ''
+}
+
 fn test_devtools_shortcuts_follow_chrome() {
 	assert shortcut(ui2.KeyEvent{ code: .i, cmd: true, alt: true }, false, true) == 'devtools-toggle'
 	assert shortcut(ui2.KeyEvent{ code: .i, cmd: true, alt: true }, true, true) == 'devtools-toggle'

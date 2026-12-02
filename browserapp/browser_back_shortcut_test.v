@@ -5,6 +5,41 @@ import gg
 import html
 import page
 
+$if vox_ui2 ? {
+	#include "@VMODROOT/native/include/native_address_bar_test_darwin.h"
+	fn C.native_test_address_window() voidptr
+	fn C.native_test_address_parent(window voidptr) voidptr
+	fn C.native_test_address_close(window voidptr)
+	fn C.native_test_address_shortcut(field voidptr, owner voidptr, callback fn (voidptr, int), key u16, shift int) int
+
+	fn test_command_brackets_traverse_history_through_the_mounted_chrome() {
+		window := C.native_test_address_window()
+		mut app := back_shortcut_test_app()
+		defer {
+			app.unmount_address_bar()
+			app.dispose_browser_tab()
+			C.native_test_address_close(window)
+		}
+		field := app.mount_ui2_chrome(C.native_test_address_parent(window), 800, 684) or { panic(err) }
+		app.focus_address_bar()
+		assert app.address_active
+		for expected in [1, 0, 0] {
+			assert C.native_test_address_shortcut(field, app, address_bar_shortcut, 33, 0) == 1
+			assert app.history_index == expected
+			assert app.document.url_string() == app.history[expected].url
+			assert app.address == app.history[expected].url
+		}
+		assert !app.address_active
+		for expected in [1, 2, 2] {
+			assert C.native_test_address_shortcut(field, app, address_bar_shortcut, 30, 0) == 1
+			assert app.history_index == expected
+			assert app.document.url_string() == app.history[expected].url
+			assert app.address == app.history[expected].url
+		}
+		assert app.history.len == 3
+	}
+}
+
 fn back_shortcut_test_app() &BrowserApp {
 	mut app := &BrowserApp{
 		page_model:      page.Page.create(1) or { panic(err) }
