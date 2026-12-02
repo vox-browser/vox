@@ -261,8 +261,8 @@ fn (mut vm VM) resolve_compact_read_recording(name Utf16String, strict bool, cal
 						}
 						return value, js_undefined()
 					}
-					for position, binding in current.imports {
-						if binding.name != name { continue }
+					position := current.find_import_binding(name)
+					if position >= 0 {
 						value := current.import_value(mut vm, position)!
 						vm.record_compact_reference_read()
 						if u32(position) < module_import_hint {

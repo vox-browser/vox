@@ -7,7 +7,8 @@ module libjs
 pub struct ModuleEnvironment {
 	DeclarativeEnvironment
 mut:
-	imports []ModuleImportBinding
+	imports          []ModuleImportBinding
+	import_positions PositionTable
 }
 
 fn ModuleEnvironment.create(realm &Realm) &ModuleEnvironment {

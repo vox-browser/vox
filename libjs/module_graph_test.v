@@ -342,3 +342,38 @@ fn test_module_binding_hints_follow_live_imports_and_locals() {
 	assert call(mut fixture.vm,run,js_undefined(),[])!.as_string().str()=='113,116,119:5'
 	assert call(mut fixture.vm,run,js_undefined(),[])!.as_string().str()=='122,125,128:5'
 }
+
+fn test_indexed_module_import_names_preserve_live_bindings_and_exact_lookup() {
+	mut fixture := new_module_graph_fixture({
+		'/origin.js': 'export let n=1;export function increment(){n++}export const k=2;'
+		'/relay.js': 'export {n as live,k} from "./origin.js";'
+		'/main.js': 'import {live,k as c,k as d,k as e,k as f,k as g,k as h,k as i} from "./relay.js";' +
+			'import {increment} from "./origin.js";let local=18;' +
+			'export function run(){increment();local++;return live+c+d+e+f+g+h+i+local}' +
+			'export function fail(){live=100}'
+	})!
+	mut entry := fixture.load_and_link('/main.js')!
+	assert entry.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	mut environment := entry.module_environment?
+	assert environment.import_positions.count == 9
+	live := utf16_string('live')
+	local := utf16_string('local')
+	assert environment.find_import_binding(local) == -1
+	position := environment.find_import_binding(live)
+	assert position >= 0
+	other := environment.find_import_binding(utf16_string('c'))
+	assert other >= 0 && other != position
+	// Model colliding names by pointing a populated hash at another import.
+	environment.import_positions.set(binding_lookup_hash(live), other)
+	environment.import_positions.set(binding_lookup_hash(local), other)
+	assert environment.find_import_binding(live) == position
+	assert environment.find_import_binding(local) == -1
+	run := entry.export_value(mut fixture.vm, utf16_string('run'))!
+	assert call(mut fixture.vm, run, js_undefined(), [])!.as_double() == 35
+	assert call(mut fixture.vm, run, js_undefined(), [])!.as_double() == 37
+	fail := entry.export_value(mut fixture.vm, utf16_string('fail'))!
+	if _ := call(mut fixture.vm, fail, js_undefined(), []) {
+		assert false
+	}
+	assert fixture.modules['/origin.js']!.export_value(mut fixture.vm, utf16_string('n'))!.as_double() == 3
+}
