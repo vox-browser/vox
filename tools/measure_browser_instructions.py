@@ -247,18 +247,8 @@ def stop_process(process):
             process.wait()
 
 
-def finish_chrome_capture(client, process, report, prefix, timeout=30):
-    """Verify shutdown after freezing counters at the screenshot response.
-
-    Closing the CDP socket can race a successful Browser.close. Wait for the
-    actual child instead of immediately signalling it or assuming exit zero.
-    Preserve the captured counters if a crash or forced cleanup invalidates it.
-    Shutdown is outside the counter endpoint. Allow a contended host enough
-    time to finish it while still requiring an observed, unforced zero exit.
-    """
-    report["shutdown_forced"] = False
-    report["shutdown_timeout_seconds"] = timeout
-    shutdown_started = time.monotonic()
+def prepare_chrome_shutdown(client, report):
+    """Release page resources after the capture and its audit are frozen."""
     # Resource interception can leave requests paused when the screenshot is
     # complete. Cancel page loads and release interception after freezing the
     # counters, before asking the browser to tear its targets down.
@@ -292,6 +282,21 @@ def finish_chrome_capture(client, process, report, prefix, timeout=30):
             time.sleep(.02)
     except (EOFError, OSError, RuntimeError) as error:
         report["shutdown_cleanup_errors"]["Page.navigate"] = str(error)
+
+
+def finish_chrome_capture(client, process, report, prefix, timeout=30):
+    """Verify shutdown after freezing counters at the screenshot response.
+
+    Closing the CDP socket can race a successful Browser.close. Wait for the
+    actual child instead of immediately signalling it or assuming exit zero.
+    Preserve the captured counters if a crash or forced cleanup invalidates it.
+    Shutdown is outside the counter endpoint. Allow a contended host enough
+    time to finish it while still requiring an observed, unforced zero exit.
+    """
+    report["shutdown_forced"] = False
+    report["shutdown_timeout_seconds"] = timeout
+    shutdown_started = time.monotonic()
+    prepare_chrome_shutdown(client, report)
     try:
         client.call("Browser.close")
     except (EOFError, OSError):

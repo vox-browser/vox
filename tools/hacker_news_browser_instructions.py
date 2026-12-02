@@ -40,7 +40,7 @@ from urllib.parse import quote, unquote, urlsplit
 from check_pixel_equality import compare
 from capture_brave_reference import resize_native_viewport
 from coalition_instruction_counts import MacCoalitionCounters, CoalitionCounter, instruction_delta
-from measure_browser_instructions import CDP, chrome_debugger_endpoint
+from measure_browser_instructions import CDP, chrome_debugger_endpoint, prepare_chrome_shutdown
 # These helpers have no GitHub-specific policy or browser side effects.
 from measure_sealed_github_instructions import (
     boundary_bracket, clean_environment, fingerprint, native_dependencies,
@@ -584,6 +584,20 @@ def await_exit(queue, deadline, while_running=None):
             while_running()
 
 
+def finish_brave_capture(client, browser, queue, deadline, result):
+    prepare_chrome_shutdown(client, result)
+    client.sock.close()
+    try:
+        browser.call('Browser.close')
+    except (EOFError, OSError):
+        # A closed connection can be the first sign of a clean exit.
+        # The process event below still records the actual status.
+        pass
+    finally:
+        browser.sock.close()
+    return await_exit(queue, deadline)
+
+
 def await_coalition_exit(api, cid, deadline):
     def drained():
         try:
@@ -967,8 +981,7 @@ def run_browser(engine, app, folder, args):
                 publish_adopted_processes(registry,
                     [row['pid'] for row in result['membership_after']['members']
                      if row['executable'].startswith(str(app) + '/Contents/')])
-            browser.call('Browser.close')
-            result['kernel_exit_status'] = await_exit(queue, deadline)
+            result['kernel_exit_status'] = finish_brave_capture(client, browser, queue, deadline, result)
             require(result['kernel_exit_status'] == 0, 'Brave exited unsuccessfully')
         result['launch_instruction_interval'] = launch_instruction_interval(engine, result)
         result['navigation_scope'] = SCOPE

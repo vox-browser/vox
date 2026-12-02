@@ -2,7 +2,7 @@ from pathlib import Path
 from dataclasses import dataclass
 import errno
 import time
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 import plistlib
 import tempfile
 import unittest
@@ -13,7 +13,7 @@ from hacker_news_browser_instructions import (
     ASSETS, WIDTH, HEIGHT, METAL_COMPILER, SET_STORE_UPDATER, accepted_coalition_executable,
     check_content, code_sign_clone_identity, document_comments, evaluate_pairs,
     exact_coalition_membership, fixture_server, membership, launch_instruction_interval,
-    parse_args, progress_record, finish_capture_readiness,
+    parse_args, progress_record, finish_capture_readiness, finish_brave_capture,
     prepare_browser_profile,
     configure_brave_viewport, capture_ownership_audit, await_exit, await_coalition_exit,
     existing_browser_processes, verified_preexisting_app_pids,
@@ -112,6 +112,29 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'watchdog expired'):
             await_exit(queue, 0, observer)
         observer.assert_not_called()
+
+    def test_brave_capture_releases_the_page_and_keeps_a_failed_kernel_exit(self):
+        connections = Mock()
+        connections.page.call.return_value = {'result': {'value': True}}
+        connections.browser.call.side_effect = EOFError('browser socket closed')
+        report = {}
+        with patch('hacker_news_browser_instructions.await_exit', return_value=512) as wait:
+            self.assertEqual(finish_brave_capture(connections.page, connections.browser,
+                                                  connections.queue, 20, report), 512)
+        self.assertEqual(connections.mock_calls, [
+            call.page.call('Page.stopLoading'),
+            call.page.call('Fetch.disable'),
+            call.page.call('Page.navigate', {'url': 'about:blank'}),
+            call.page.call('Runtime.evaluate', {
+                'expression': 'location.href === "about:blank" && document.readyState === "complete"',
+                'returnByValue': True,
+            }),
+            call.page.sock.close(),
+            call.browser.call('Browser.close'),
+            call.browser.sock.close(),
+        ])
+        self.assertTrue(report['shutdown_blank_document_ready'])
+        wait.assert_called_once_with(connections.queue, 20)
 
     def test_explicit_emulated_capture_scale_does_not_change_native_viewport_default(self):
         from types import SimpleNamespace
