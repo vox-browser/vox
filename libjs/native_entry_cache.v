@@ -7,6 +7,8 @@ const native_entry_cache_slots = 256
 struct NativeEntryCacheSlot {
 	executable &Executable = unsafe { nil }
 	entry NativeEntry = unsafe { nil }
+mut:
+	interpreted_calls u64
 }
 
 $if test {
@@ -32,7 +34,11 @@ fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry Nat
 		tier.entry_cache = []NativeEntryCacheSlot{len: native_entry_cache_slots}
 		platform.leave_persistent(persistent)
 	}
-	tier.entry_cache[native_entry_cache_slot(executable)] = NativeEntryCacheSlot{executable: executable, entry: entry}
+	tier.entry_cache[native_entry_cache_slot(executable)] = NativeEntryCacheSlot{
+		executable: executable
+		entry: entry
+		interpreted_calls: if voidptr(entry) == unsafe { nil } { u64(1) } else { 0 }
+	}
 }
 
 fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEntry) {
@@ -71,10 +77,11 @@ fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntr
 // persisted lookup index consulted before an executable's first record lookup.
 fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
-		slot := &tier.entry_cache[native_entry_cache_slot(executable)]
+		mut slot := &tier.entry_cache[native_entry_cache_slot(executable)]
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {
+				slot.interpreted_calls++
 				if tier.diagnostics { tier.activity.entry_cache_misses_reused++ }
 				return none
 			}
