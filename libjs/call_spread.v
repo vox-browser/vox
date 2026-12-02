@@ -29,5 +29,5 @@ fn (mut generator BytecodeGenerator) emit_call_arguments(mut vm VM, destination 
 			generator.immediate_value(mut vm, value)!
 		}
 	}
-	generator.emit(Instruction{op: if construct { OpCode.construct } else { OpCode.call }, dst: destination, lhs: callee, rhs: receiver, arguments: operands})
+	generator.emit(Instruction{op: if construct { OpCode.construct } else { OpCode.call }, dst: destination, lhs: callee, rhs: receiver, arguments: InstructionArguments.from_array(operands)})
 }

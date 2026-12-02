@@ -570,11 +570,16 @@ fn border_path_midpoint(horizontal_radius int, vertical_radius int,
 	}
 	rx := f64(horizontal_radius)
 	ry := f64(vertical_radius)
+	if horizontal_radius == vertical_radius && horizontal_border_width == vertical_border_width {
+		coordinate := rx * math.sqrt(0.5)
+		return Point{coordinate, coordinate}
+	}
 	width_x := f64(vertical_border_width)
 	width_y := f64(horizontal_border_width)
-	a := width_x * width_x / (rx * rx) + width_y * width_y / (ry * ry)
-	b := width_x / rx + width_y / ry
-	distance := (b - math.sqrt(2.0 * width_x * width_y / (rx * ry))) / a
+	unit_x := width_x / rx
+	unit_y := width_y / ry
+	// The smaller root of the line-ellipse intersection in reciprocal form.
+	distance := 1.0 / (unit_x + unit_y + math.sqrt(2.0 * unit_x * unit_y))
 	return Point{rx - distance * width_x, ry - distance * width_y}
 }
 

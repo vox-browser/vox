@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -19,17 +20,23 @@ fn declaration_name_may_set_content(name string) bool {
 // values stay conservative candidates; custom properties are not content.
 fn declaration_may_set_content_without_parsing(declaration &CSSStyleProperties) bool {
 	if deferred := declaration.deferred_declarations_ {
-		for source in deferred.source_declarations {
-			if declaration_name_may_set_content(source.name) { return true }
-		}
-		for source in deferred.declarations {
-			if declaration_name_may_set_content(source.name) { return true }
-		}
-		return false
+		return deferred.may_set_content()
 	}
-	if declaration.typed_properties_cache_ != none { return declaration.typed_may_set_content_ }
+	if declaration.typed_properties_cache_ != unsafe { nil } {
+		return declaration.typed_properties_cache_.may_set_content
+	}
 	for property in declaration.properties {
 		if declaration_name_may_set_content(property.name) { return true }
+	}
+	return false
+}
+
+fn (deferred &DeferredStyleDeclaration) may_set_content() bool {
+	for source in deferred.source_declarations {
+		if declaration_name_may_set_content(source.name()) { return true }
+	}
+	for source in deferred.declarations {
+		if declaration_name_may_set_content(source.name) { return true }
 	}
 	return false
 }
@@ -52,8 +59,12 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 				continue
 			}
 			rule := candidate.rule or { return true }
-			declaration := rule.declaration or { return true }
-			if declaration_may_set_content_without_parsing(declaration) { return true }
+			if rule.deferred_declaration_ != unsafe { nil } {
+				if rule.deferred_declaration_.may_set_content() { return true }
+			} else {
+				declaration := rule.declaration_ or { return true }
+				if declaration_may_set_content_without_parsing(declaration) { return true }
+			}
 		}
 	}
 	return false

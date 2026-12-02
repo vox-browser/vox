@@ -18,7 +18,7 @@ fn lookup_index_visit(directory string, compiler string) !(f64, NativeCacheStats
 	vm.persist_native_lookup_index()!
 	lookup := vm.native_lookup_stats()
 	vm.close_native_code()!
-	return result.number, stats, lookup, activity
+	return result.as_double(), stats, lookup, activity
 }
 
 fn lookup_index_path(directory string) string {
@@ -170,7 +170,7 @@ fn test_index_counts_shared_generated_records_once() {
 		vm.enable_native_code_cache_with_options(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' },
 			NativeCodeCacheOptions{ generated_code_identity: true })!
 		mut script := Script.parse(source, vm.realm(), 'https://example.test/shared.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.number == 5
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 5
 		stats := vm.flush_native_code_cache()!
 		vm.persist_native_lookup_index()!
 		hits << stats.cache_hits

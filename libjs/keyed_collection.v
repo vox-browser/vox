@@ -38,14 +38,14 @@ mut:
 }
 
 fn keyed_collection_hash(value Value) u64 {
-	return match value.tag {
+	return match value.tag() {
 		.int32, .double {
-			if value.number == 0 {
+			if value.as_double() == 0 {
 				u64(0)
-			} else if math.is_nan(value.number) {
+			} else if math.is_nan(value.as_double()) {
 				u64(0x7ff8000000000000)
 			} else {
-				math.f64_bits(value.number)
+				math.f64_bits(value.as_double())
 			}
 		}
 		.string { binding_lookup_hash(value.as_string().utf16) }
@@ -57,9 +57,9 @@ fn keyed_collection_hash(value Value) u64 {
 			}
 			hash
 		}
-		.boolean { u64(value.tag) + if value.number == 0 { u64(0) } else { u64(1) } }
-		.object, .symbol, .accessor { u64(value.cell) ^ u64(value.tag) }
-		else { u64(value.tag) }
+		.boolean { u64(value.tag()) + if value.as_bool() { u64(1) } else { u64(0) } }
+		.object, .symbol, .accessor { u64(value.cell()) ^ u64(value.tag()) }
+		else { u64(value.tag()) }
 	}
 }
 
@@ -88,7 +88,7 @@ fn (mut collection KeyedCollection) put(key Value, value Value) {
 		collection.entries[link - 1].value = value
 		return
 	}
-	canonical_key := if key.is_number() && key.number == 0 { Value.from_i32(0) } else { key }
+	canonical_key := if key.is_number() && key.as_double() == 0 { Value.from_i32(0) } else { key }
 	collection.entries << KeyedCollectionEntry{key: canonical_key, value: value, next: head}
 	collection.buckets[hash] = collection.entries.len
 	collection.size++

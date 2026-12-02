@@ -146,7 +146,8 @@ struct SimplifiedSelectorForBucketing {
 	name  string
 }
 
-fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector SimpleSelector) ?SimplifiedSelectorForBucketing {
+// The selector stays in its parsed compound during this read-only lookup.
+fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_selector &SimpleSelector) ?SimplifiedSelectorForBucketing {
 	if simple_selector.type_ != .pseudo_class {
 		return none
 	}
@@ -172,26 +173,12 @@ fn style_scope_is_roundabout_selector_bucketable_as_something_simpler(simple_sel
 		return subject_compound_bucket(compound_selector)
 	}
 
-	inner_simple_selector := compound_selector.simple_selectors[0]
-	if inner_simple_selector.type_ == .class || inner_simple_selector.type_ == .id {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.name().name
-		}
+	inner := &compound_selector.simple_selectors[0]
+	return match inner.type_ {
+		.attribute { subject_attribute_bucket(inner) }
+		.pseudo_class { style_scope_is_roundabout_selector_bucketable_as_something_simpler(inner) }
+		else { subject_bucket_name(inner) }
 	}
-	if inner_simple_selector.type_ == .tag_name {
-		return SimplifiedSelectorForBucketing{
-			type_: inner_simple_selector.type_
-			name: inner_simple_selector.qualified_name().name.lowercase_name
-		}
-	}
-	if inner_simple_selector.type_ == .attribute {
-		return subject_attribute_bucket(inner_simple_selector)
-	}
-	if inner_simple_selector.type_ == .pseudo_class {
-		return style_scope_is_roundabout_selector_bucketable_as_something_simpler(inner_simple_selector)
-	}
-	return none
 }
 
 fn (cache &RuleCache) selector_name_bucket_key(name string) string {
@@ -227,7 +214,7 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	// or ID turns up, and then preferred over the tag.
 	mut required_attribute := ''
 	for i := last_compound_selector.simple_selectors.len - 1; i >= 0; i-- {
-		simple_selector := last_compound_selector.simple_selectors[i]
+		simple_selector := &last_compound_selector.simple_selectors[i]
 		if simple_selector.type_ == .id {
 			style_scope_push_rule(mut cache.rules_by_id, cache.selector_name_bucket_key(simple_selector.name().name), matching_rule)
 			return
@@ -293,7 +280,8 @@ pub fn (mut cache RuleCache) add_rule(matching_rule &MatchingRule, pseudo_elemen
 	} else if contains_root_pseudo_class {
 		cache.root_rules << matching_rule
 	} else {
-		for simple_selector in last_compound_selector.simple_selectors {
+		for i in 0 .. last_compound_selector.simple_selectors.len {
+			simple_selector := &last_compound_selector.simple_selectors[i]
 			if simple_selector.type_ == .attribute {
 				style_scope_push_rule(mut cache.rules_by_attribute_name, simple_selector.attribute().qualified_name.name.lowercase_name, matching_rule)
 				return
@@ -808,7 +796,7 @@ fn (build RuleCacheInvalidationBuild) add_selector(mut data StyleInvalidationDat
 	data.build_selector_dependencies(selector, boundary, build.unpublished)
 }
 
-fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet) ?string {
+fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet, default_namespace string) ?string {
 	if selector.is_slotted() || selector.has_part_pseudo_element() {
 		return none
 	}
@@ -823,13 +811,13 @@ fn style_scope_namespace_filter_for_rule(selector Selector, sheet &CSSStyleSheet
 		}
 		qualified_name := simple_selector.qualified_name()
 		return match qualified_name.namespace_type {
-			.default_ { sheet.default_namespace() }
+			.default_ { ?string(default_namespace) }
 			.none { ?string('') }
 			.any { none }
 			.named { sheet.namespace_uri(qualified_name.namespace_) }
 		}
 	}
-	return sheet.default_namespace()
+	return default_namespace
 }
 
 fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
@@ -862,11 +850,19 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		}
 	}
 
+	default_namespace := sheet.default_namespace()
 	for selector in absolutized_selectors.selectors {
+		// Without a default, the selector matcher already enforces any
+		// explicit namespace. Skip building a separate filter for each rule.
+		namespace_filter := if default_uri := default_namespace {
+			style_scope_namespace_filter_for_rule(selector, sheet, default_uri)
+		} else {
+			none
+		}
 		mut matching_rule := &MatchingRule{
 			rule: style_scope_mut_css_rule(rule)
 			sheet: style_scope_mut_css_style_sheet(sheet)
-			default_namespace: style_scope_namespace_filter_for_rule(selector, sheet)
+			default_namespace: namespace_filter
 			selector: selector
 			style_sheet_index: style_sheet_index
 			rule_index: context.rule_index
@@ -1150,7 +1146,8 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 			resolved_keyframe.custom_properties[name] = unsafe { property.value }
 		}
 
-		for keyframe_key in keyframe_rule.keyframe_keys() {
+		keys := keyframe_rule.keyframe_keys()
+		for index, keyframe_key in keys {
 			key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
 			if existing_keyframe := keyframe_set.keyframes_by_key[key] {
 				mut merged_keyframe := existing_keyframe
@@ -1167,13 +1164,15 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 					merged_keyframe.composite = composite
 				}
 				keyframe_set.keyframes_by_key[key] = merged_keyframe
+			} else if index == keys.len - 1 {
+				keyframe_set.keyframes_by_key[key] = resolved_keyframe
 			} else {
 				keyframe_set.keyframes_by_key[key] = ResolvedKeyFrame{
 					...resolved_keyframe
 					properties: resolved_keyframe.properties.clone()
 					custom_properties: resolved_keyframe.custom_properties.clone()
-					use_initial_properties: resolved_keyframe.use_initial_properties.clone()
-					use_initial_custom_properties: resolved_keyframe.use_initial_custom_properties.clone()
+					use_initial_properties: map[PropertyID]bool{}
+					use_initial_custom_properties: map[string]bool{}
 				}
 			}
 		}
@@ -2905,7 +2904,8 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				contains_size_feature := container_rule.container_rule_contains_size_feature()
 				contains_style_feature := container_rule.container_rule_contains_style_feature()
 				if contains_size_feature || contains_style_feature || container_rule.container_rule_contains_scroll_state_feature() {
-					container_rule.container_rule_mark_element_style_dependencies(abstract_element)
+					mark_element_container_query_dependencies(abstract_element, contains_size_feature,
+						contains_style_feature)
 					if !container_rule.container_rule_matches(abstract_element) {
 						continue
 					}

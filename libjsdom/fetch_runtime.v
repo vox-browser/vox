@@ -114,7 +114,7 @@ fn (mut host Host) settle_fetch_error(capability &libjs.JSPromiseCapability, err
 
 fn (mut host Host) settle_fetch_promise(capability &libjs.JSPromiseCapability, value libjs.Value, reject bool) {
 	host.invoke_fetch_callback(fn [capability, value, reject] (mut vm libjs.VM) !libjs.Value {
-		return libjs.call(mut vm, if reject { capability.reject } else { capability.resolve }, libjs.js_undefined(), [value])
+		return capability.settle_value(mut vm, reject, value)
 	})
 }
 

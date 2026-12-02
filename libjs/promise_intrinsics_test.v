@@ -75,10 +75,84 @@ fn test_native_promise_capability_can_settle_outside_bytecode_and_drain_jobs() {
 	mut global := vm.global_object()
 	global.define_direct_property(PropertyName.from_str('external'), capability.promise, attribute_configurable)
 	promise_eval(mut vm, 'var answer=0;external.then(function(x){answer=x})')!
-	call(mut vm, capability.resolve, js_undefined(), [Value.from_i32(42)])!
+	capability.settle(mut vm, false, Value.from_i32(42))!
 	assert vm.promise_job_count() == 1
 	vm.run_queued_promise_jobs()
-	assert promise_eval(mut vm, 'answer')!.number == 42
+	assert promise_eval(mut vm, 'answer')!.as_double() == 42
+}
+
+fn test_intrinsic_promise_capabilities_reuse_the_executor_and_keep_resolvers_independent() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	constructor := Value.from_object(realm.promise_constructor_record())
+	first := new_promise_capability(mut vm, constructor)!
+	second := new_promise_capability(mut vm, constructor)!
+	if eager_promise_resolving_functions {
+		executor := realm.promise_capability_executor?
+		third := new_promise_capability(mut vm, constructor)!
+		assert voidptr(realm.promise_capability_executor?) == voidptr(executor)
+		assert !third.resolve_.is_undefined()
+	} else {
+		// The intrinsic path builds no executor or resolving functions.
+		assert realm.promise_capability_executor == none
+		assert first.resolve_.is_undefined() && second.reject_.is_undefined()
+	}
+	assert voidptr(first.resolve_function(mut vm).as_object()) != voidptr(second.resolve_function(mut vm).as_object())
+	assert voidptr(first.resolve_function(mut vm).as_object()) == voidptr(first.resolve_function(mut vm).as_object())
+	assert vm.intrinsic_promise_capability.resolve.is_undefined()
+	assert vm.intrinsic_promise_capability.reject.is_undefined()
+	call(mut vm, second.reject_function(mut vm), js_undefined(), [Value.from_i32(7)])!
+	call(mut vm, first.resolve_function(mut vm), js_undefined(), [Value.from_i32(42)])!
+	first_record := first.promise.as_object().exotic_object_slots().promise_record?
+	second_record := second.promise.as_object().exotic_object_slots().promise_record?
+	assert first_record.state == .fulfilled && first_record.result.as_i32() == 42
+	assert second_record.state == .rejected && second_record.result.as_i32() == 7
+	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
+}
+
+fn test_deferred_resolving_functions_share_already_resolved_with_settle() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	constructor := Value.from_object(vm.realm().promise_constructor_record())
+	// settle() first: later materialized functions see [[AlreadyResolved]].
+	first := new_promise_capability(mut vm, constructor)!
+	first.settle(mut vm, false, Value.from_i32(1))!
+	call(mut vm, first.reject_function(mut vm), js_undefined(), [Value.from_i32(2)])!
+	first_record := first.promise.as_object().exotic_object_slots().promise_record?
+	assert first_record.state == .fulfilled && first_record.result.as_i32() == 1
+	// Functions first: settle() must not win afterwards.
+	second := new_promise_capability(mut vm, constructor)!
+	call(mut vm, second.reject_function(mut vm), js_undefined(), [Value.from_i32(3)])!
+	second.settle(mut vm, false, Value.from_i32(4))!
+	second_record := second.promise.as_object().exotic_object_slots().promise_record?
+	assert second_record.state == .rejected && second_record.result.as_i32() == 3
+	// Self resolution rejects with a TypeError; thenables resolve through a job.
+	third := new_promise_capability(mut vm, constructor)!
+	third.settle(mut vm, false, third.promise)!
+	third_record := third.promise.as_object().exotic_object_slots().promise_record?
+	assert third_record.state == .rejected && third_record.result.as_object().class_name.contains('Error')
+	fourth := new_promise_capability(mut vm, constructor)!
+	fourth.settle(mut vm, false, first.promise)!
+	fourth_record := fourth.promise.as_object().exotic_object_slots().promise_record?
+	assert fourth_record.state == .pending
+	vm.run_queued_promise_jobs()
+	assert fourth_record.state == .fulfilled && fourth_record.result.as_i32() == 1
+}
+
+fn test_host_installed_promise_prototype_getter_uses_the_generic_executor() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	mut constructor := realm.promise_constructor_record()
+	prototype := realm.promise_prototype?
+	getter := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [prototype] (mut vm VM) !Value {
+		return Value.from_object(prototype)
+	}, 0, promise_resolver_name, none).object
+	constructor.define_direct_accessor(function_prototype_key, getter, none, 0)
+	capability := new_promise_capability(mut vm, Value.from_object(constructor))!
+	assert realm.promise_capability_executor == none
+	assert voidptr(capability.promise.as_object().internal_get_prototype_of()?) == voidptr(prototype)
 }
 
 fn test_external_promise_checkpoint_finishes_each_reaction_before_the_next_job() {
@@ -88,7 +162,7 @@ fn test_external_promise_checkpoint_finishes_each_reaction_before_the_next_job()
 	mut global := vm.global_object()
 	global.define_direct_property(PropertyName.from_str('external'), capability.promise, attribute_configurable)
 	promise_eval(mut vm, 'var order="";external.then(function(){order+="a";return{get then(){order+="g"}}});external.then(function(){order+="b"})')!
-	call(mut vm, capability.resolve, js_undefined(), [js_undefined()])!
+	capability.settle(mut vm, false, js_undefined())!
 	vm.run_queued_promise_jobs()
 	assert promise_eval(mut vm, 'order')!.as_string().str() == 'agb'
 	assert vm.native_code_cache_is_idle()
@@ -115,7 +189,7 @@ fn test_promise_reaction_scripts_reuse_native_code_in_a_fresh_vm_without_compile
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
 		promise_eval(mut vm, 'var answer=0;Promise.resolve(40).then(function(x){return x+2}).then(function(x){answer=x})')!
-		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, PropertyName.from_str('answer'))!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 3 && stats.compiler_invocations == 0 && activity.entries >= 3 }

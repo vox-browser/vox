@@ -1550,6 +1550,9 @@ pub fn is_valid_element_local_name(name string) bool {
 }
 
 // https://html.spec.whatwg.org/multipage/custom-elements.html#valid-custom-element-name
+const retain_custom_element_name_runes = os.getenv('VOX_RETAIN_CUSTOM_ELEMENT_NAME_RUNES') != ''
+const custom_element_name_diagnostics = os.getenv('VOX_CUSTOM_ELEMENT_NAME_DIAGNOSTICS') != ''
+
 pub fn is_valid_custom_element_name(name string) bool {
 	// Reject ordinary built-in names before the full local-name validation.
 	if !name.contains('-') {
@@ -1561,18 +1564,28 @@ pub fn is_valid_custom_element_name(name string) bool {
 		return false
 	}
 
-	runes := name.runes()
-	// - name's 0th code point is an ASCII lower alpha;
-	if runes.len == 0 || !is_ascii_lower_alpha_code_point(u32(runes[0])) {
+	// The first code point must be ASCII lowercase.
+	if !is_ascii_lower_alpha_code_point(u32(name[0])) {
 		return false
 	}
 
-	// - name does not contain any ASCII upper alphas;
-	// - name contains a U+002D (-); and
-	for ch in runes {
-		code_point := u32(ch)
-		if is_ascii_upper_alpha_code_point(code_point) {
-			return false
+	// Ordinary HTML names are ASCII. Check their bytes directly while
+	// keeping the existing decoder for names that contain non-ASCII bytes.
+	// The hyphen requirement was checked before validating the local name.
+	if !retain_custom_element_name_runes && name.is_ascii() {
+		if custom_element_name_diagnostics {
+			eprintln('VOX_CUSTOM_ELEMENT_NAME_ASCII bytes=${name.len}')
+		}
+		for byte in name {
+			if is_ascii_upper_alpha_code_point(u32(byte)) {
+				return false
+			}
+		}
+	} else {
+		for ch in name.runes() {
+			if is_ascii_upper_alpha_code_point(u32(ch)) {
+				return false
+			}
 		}
 	}
 
@@ -6886,6 +6899,12 @@ pub fn (mut e Element) set_title_text(value string) {
 	e.report_title_change_to_page()
 }
 
+fn (e &Element) note_script_element_tree_change() {
+	if e.lowercased_local_name() != 'script' || !e.is_html_element() { return }
+	mut document := unsafe { &Document(e.document()) }
+	document.script_element_tree_version_++
+}
+
 pub fn (mut e Element) inserted() {
 	if e.as_node().is_html_title_element() && e.is_connected() {
 		e.report_title_change_to_page()
@@ -6904,18 +6923,23 @@ pub fn (mut e Element) inserted() {
 		}
 	}
 	mut owner_document := unsafe { &Document(e.document()) }
-	owner_document.note_element_local_name(e.local_name().to_lower())
-	owner_document.note_element_classes(e.classes)
-	if attributes := e.attributes_ {
-		for attribute in attributes.attrs {
-			owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+	if retain_repeated_tag_history_updates {
+		owner_document.note_element_local_name(e.local_name().to_lower())
+		if attributes := e.attributes_ {
+			for attribute in attributes.attrs {
+				owner_document.note_element_attribute_name(e.local_name(), attribute.local_name_)
+			}
 		}
+	} else {
+		owner_document.note_inserted_element_tag(e)
 	}
+	owner_document.note_element_classes(e.classes)
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()
 	node.set_needs_style_update(true)
 
 	if e.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_added(e)
@@ -6996,6 +7020,7 @@ pub fn (mut e Element) removed_from_with_context(is_subtree_root NodeIsSubtreeRo
 	}
 
 	if old_root.is_connected() {
+		e.note_script_element_tree_change()
 		mut doc := unsafe { &Document(e.document()) }
 		if e.id_ != none {
 			doc.element_with_id_was_removed(e)
@@ -7059,6 +7084,7 @@ pub fn (mut e Element) moved_from(old_parent ?&Node) {
 }
 
 pub fn (mut e Element) moved_from_with_context(is_subtree_root NodeIsSubtreeRoot, old_ancestor ?&Node) {
+	if e.is_connected() { e.note_script_element_tree_change() }
 	e.update_inherited_inertness()
 	mut node := unsafe { &Node(e.as_node()) }
 	node.recompute_editable_subtree_flag()

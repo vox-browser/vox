@@ -25,31 +25,31 @@ fn test_indexed_prototype_reads_keep_shadowing_mutation_prototype_and_host_hooks
 		vm.profile_native_code()!
 		vm.diagnose_native_code(true)!
 		for _ in 0 .. 4 {
-			assert receiver.get(mut vm, key)!.number == 1
+			assert receiver.get(mut vm, key)!.as_double() == 1
 		}
 		assert (vm.diagnose_native_code(false)!.indexed_prototype_lookup_hits > 0) == enabled
 		upper.define_direct_property(key, Value.from_i32(2), 7)
-		assert receiver.get(mut vm, key)!.number == 2
+		assert receiver.get(mut vm, key)!.as_double() == 2
 		lower.define_direct_property(key, Value.from_i32(3), 7)
-		assert receiver.get(mut vm, key)!.number == 3
+		assert receiver.get(mut vm, key)!.as_double() == 3
 		assert lower.internal_delete(key)
-		assert receiver.get(mut vm, key)!.number == 2
+		assert receiver.get(mut vm, key)!.as_double() == 2
 		receiver.define_direct_property(key, Value.from_i32(4), 7)
-		assert receiver.get(mut vm, key)!.number == 4
+		assert receiver.get(mut vm, key)!.as_double() == 4
 		assert receiver.internal_delete(key)
 		mut replacement := Object.create(vm.realm(), none)
 		assert replacement.enable_indexed_properties()
 		replacement.define_direct_property(key, Value.from_i32(5), 7)
 		lower.prototype = replacement
-		assert receiver.get(mut vm, key)!.number == 5
+		assert receiver.get(mut vm, key)!.as_double() == 5
 		lower.prototype = upper
-		assert receiver.get(mut vm, key)!.number == 2
+		assert receiver.get(mut vm, key)!.as_double() == 2
 		assert upper.internal_delete(key)
 		assert receiver.get(mut vm, key)!.is_undefined()
 		upper.define_direct_property(key, Value.from_i32(6), 7)
-		assert receiver.get(mut vm, key)!.number == 6
-		upper.host_properties = HostProperties(&PrototypeLookupHost{})
-		assert receiver.get(mut vm, key)!.number == 99
+		assert receiver.get(mut vm, key)!.as_double() == 6
+		upper.mut_exotic_slots().host_properties = HostProperties(&PrototypeLookupHost{})
+		assert receiver.get(mut vm, key)!.as_double() == 99
 	}
 	set_indexed_prototype_lookups_for_testing(true)
 }
@@ -63,7 +63,7 @@ fn test_indexed_prototype_lookup_reads_current_accessor_and_keeps_original_recei
 	key := PropertyName.from_str('x')
 	holder.define_direct_property(key, Value.from_i32(1), 7)
 	for _ in 0 .. 3 {
-		assert receiver.get(mut vm, key)!.number == 1
+		assert receiver.get(mut vm, key)!.as_double() == 1
 	}
 	holder.define_native_accessor(mut vm, vm.realm(), key, fn [receiver] (mut vm VM) !Value {
 		return Value.from_bool(voidptr(vm.this_value().as_object()) == voidptr(receiver))

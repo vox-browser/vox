@@ -64,7 +64,7 @@ fn test_species_constructor_observes_getters_once_in_order_and_propagates_origin
 		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
 		if selected := species_constructor(mut vm, object, default_constructor) {
 			assert mode == 'success' && voidptr(selected) == voidptr(default_constructor)
-		} else { assert thrown_value(err).number == if mode == 'constructor throws' { 17 } else { 42 } }
+		} else { assert thrown_value(err).as_double() == if mode == 'constructor throws' { 17 } else { 42 } }
 		assert log.events == if mode == 'constructor throws' { ['constructor'] } else { ['constructor', 'species'] }
 	}
 }

@@ -51,7 +51,7 @@ fn (mut host Host) install_computed_styles() {
 		object.class_name = 'CSSStyleProperties'
 		native := window.get_computed_style(element, pseudo)
 		owner.computed_styles[voidptr(object)] = native
-		object.host_properties = libjs.HostProperties(&ComputedStyleIndices{ host: owner, native: native })
+		object.mut_exotic_slots().host_properties = libjs.HostProperties(&ComputedStyleIndices{ host: owner, native: native })
 		return libjs.Value.from_object(object)
 	}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 }

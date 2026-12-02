@@ -74,8 +74,8 @@ fn test_device_layout_keeps_values_across_noop_restyles() {
 	device_retained_scalar_copies_match(source, previous, document)
 }
 
-// An author face that has not loaded keeps its list from being shared, so
-// every style projects the list for itself.
+// A shared projection keeps the old face ordering. A restyle which changes
+// the pending faces must still reject the old layout inputs.
 fn test_device_layout_compares_font_lists_with_pending_faces() {
 	mut document, target := device_retained_fixture()
 	defer { document.finalize() }
@@ -96,7 +96,11 @@ fn test_device_layout_compares_font_lists_with_pending_faces() {
 	again := computed_style_in_layout_coordinates(replacement, document).cached_computed_font_list_ or {
 		panic('projected fonts')
 	}
-	assert voidptr(again) != voidptr(box_fonts)
+	if retain_unshared_pending_layout_fonts {
+		assert voidptr(again) != voidptr(box_fonts)
+	} else {
+		assert voidptr(again) == voidptr(box_fonts)
+	}
 	// A face that loaded or joined since is another cascade.
 	pending.pending_faces << PendingFontFace{
 		font_index:     0

@@ -97,6 +97,16 @@ fn test_strip_url_removes_credentials_fragment_and_origin_data() {
 	assert strip_url_for_use_as_referrer(dom.URL{value: 'data:text/plain,x'}, .no) == none
 }
 
+fn test_referrer_and_transport_keep_their_distinct_url_components() {
+	address := dom.URL{value: 'https://name:pass@example.test:8080/a%20b?q=1#fragment'}
+	assert address.serialize_without_credentials() == 'https://example.test:8080/a%20b?q=1#fragment'
+	assert address.username() == 'name'
+	assert strip_url_for_use_as_referrer(address, .no)?.serialize() == 'https://example.test:8080/a%20b?q=1'
+	assert strip_url_for_use_as_referrer(address, .yes)?.serialize() == 'https://example.test:8080/'
+	opaque := dom.URL{value: 'mailto:user@example.test?subject=Hello#fragment'}
+	assert strip_url_for_use_as_referrer(opaque, .yes)?.serialize() == 'mailto:user@example.test'
+}
+
 fn test_determine_referrer_policy_matrix() {
 	assert determine_requests_referrer(referrer_request('no-referrer', 'https://example.test/')) == none
 	assert determine_requests_referrer(referrer_request('origin', 'https://other.test/'))?.serialize() == 'https://example.test/'

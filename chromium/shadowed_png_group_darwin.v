@@ -41,7 +41,7 @@ fn shadowed_png_group_eligible_with_scale(commands []layout.PaintCommand, layers
 }
 
 fn transformed_png_shadow_rect(rect [12]f32, matrix [6]f64) [12]f32 {
-	mut result := rect
+	mut result := unsafe { rect }
 	result[0] = f32(f64(rect[0]) * matrix[0] + matrix[4])
 	result[1] = f32(f64(rect[1]) * matrix[3] + matrix[5])
 	for i in 2 .. 12 { result[i] = f32(f64(rect[i]) * matrix[0]) }

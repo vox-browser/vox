@@ -44,5 +44,5 @@ fn test_repeated_parenthesized_expressions_preserve_functions_and_captures() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	mut script := Script.parse(source, vm.realm(), 'scope-rollback.js', unsafe { nil })!
-	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 10000})!.number == 42
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 10000})!.as_double() == 42
 }

@@ -1,5 +1,8 @@
 module libjs
 
+import os
+import platform
+
 // RegExpObject.cpp / RegExpPrototype.cpp: ordinary builtin execution over the
 // translated UTF-16 RegexEngine. No native regex or JavaScript engine is used.
 @[heap]
@@ -10,6 +13,18 @@ pub struct RegExpObject {
 	flags RegExpFlags
 mut:
 	engine &RegexEngine
+}
+
+const regexp_last_index_key = PropertyName.from_str('lastIndex')
+const regexp_exec_key = PropertyName.from_str('exec')
+const regexp_flags_key = PropertyName.from_str('flags')
+const regexp_index_key = PropertyName.from_str('index')
+const regexp_input_key = PropertyName.from_str('input')
+const regexp_groups_key = PropertyName.from_str('groups')
+
+pub fn (object &Object) regexp_object() ?&RegExpObject {
+	if object.exotic_slots.regexp_data == unsafe { nil } { return none }
+	return object.exotic_slots.regexp_data
 }
 
 fn regexp_pattern_points(pattern Utf16String) []rune {
@@ -24,7 +39,16 @@ fn regexp_pattern_points(pattern Utf16String) []rune {
 
 fn compile_regexp_engine(pattern Utf16String, text Utf16String) !&RegexEngine {
 	flags := validate_regexp_flags(text)!
-	return RegexEngine.compile(regexp_pattern_points(pattern), RegexAstFlags{
+	return RegexEngine.compile(regexp_pattern_points(pattern), regexp_ast_flags(flags))
+}
+
+fn check_regex_literal_syntax(pattern Utf16String, text Utf16String) ! {
+	flags := validate_regexp_flags(text)!
+	parse_regex_ast_chars(regexp_pattern_points(pattern), regexp_ast_flags(flags))!
+}
+
+fn regexp_ast_flags(flags RegExpFlags) RegexAstFlags {
+	return RegexAstFlags{
 		global: flags.has(.global)
 		ignore_case: flags.has(.ignore_case)
 		multiline: flags.has(.multiline)
@@ -33,19 +57,76 @@ fn compile_regexp_engine(pattern Utf16String, text Utf16String) !&RegexEngine {
 		unicode_sets: flags.has(.unicode_sets)
 		sticky: flags.has(.sticky)
 		has_indices: flags.has(.has_indices)
-	})
+	}
 }
 
 fn create_regexp_object(mut vm VM, pattern Utf16String, text Utf16String) !&Object {
-	engine := compile_regexp_engine(pattern, text) or { return vm.throw_error(.syntax_error, err.msg()) }
+	engine := vm.cached_regexp_engine(pattern, text) or { return vm.throw_error(.syntax_error, err.msg()) }
 	return create_regexp_object_with_engine(mut vm, pattern, text, engine)
+}
+
+// Runtime `new RegExp(source, flags)` calls repeat the same few patterns.
+// Compiled engines are immutable apart from their match scratch, and regular
+// expression literals already share one engine between all their objects,
+// so reuse an engine compiled for the same source and flags. The table is
+// direct-mapped and bounded: a collision replaces the older entry.
+const regexp_engine_cache_slots = 256
+const regexp_engine_cache_max_units = 4096
+const keep_regexp_engine_compiles = os.getenv('VOX_LIBJS_COMPILE_EVERY_REGEXP') == '1'
+
+struct RegexEngineCacheEntry {
+	hash    u64
+	pattern Utf16String
+	flags   Utf16String
+	engine  &RegexEngine = unsafe { nil }
+}
+
+fn regexp_engine_cache_hash(pattern Utf16String, flags Utf16String) u64 {
+	mut hash := u64(14695981039346656037)
+	for unit in pattern.as_slice() {
+		hash = (hash ^ u64(unit)) * 1099511628211
+	}
+	hash = (hash ^ 0x10000) * 1099511628211
+	for unit in flags.as_slice() {
+		hash = (hash ^ u64(unit)) * 1099511628211
+	}
+	return hash
+}
+
+fn (mut vm VM) cached_regexp_engine(pattern Utf16String, flags Utf16String) !&RegexEngine {
+	if keep_regexp_engine_compiles || pattern.len() > regexp_engine_cache_max_units {
+		return compile_regexp_engine(pattern, flags)
+	}
+	hash := regexp_engine_cache_hash(pattern, flags)
+	slot := int(hash % u64(regexp_engine_cache_slots))
+	if vm.regexp_engine_cache.len != 0 {
+		entry := vm.regexp_engine_cache[slot]
+		if entry.engine != unsafe { nil } && entry.hash == hash && entry.pattern == pattern
+			&& entry.flags == flags {
+			return entry.engine
+		}
+	}
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	engine := compile_regexp_engine(pattern, flags)!
+	if vm.regexp_engine_cache.len == 0 {
+		vm.regexp_engine_cache = []RegexEngineCacheEntry{len: regexp_engine_cache_slots}
+	}
+	vm.regexp_engine_cache[slot] = RegexEngineCacheEntry{
+		hash:    hash
+		pattern: pattern.clone()
+		flags:   flags.clone()
+		engine:  engine
+	}
+	return engine
 }
 
 fn create_regexp_object_with_engine(mut vm VM, pattern Utf16String, text Utf16String, engine &RegexEngine) &Object {
 	mut object := Object.create(vm.realm(), vm.realm().regexp_prototype)
 	object.class_name = 'RegExp'
-	object.mut_slots().regexp_object = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
-	object.define_direct_property(PropertyName.from_str('lastIndex'), Value.from_i32(0), attribute_writable)
+	object.mut_exotic_slots().regexp_data = &RegExpObject{object: object, pattern: pattern, flags_text: text, flags: regexp_to_flag_bits(text), engine: engine}
+	object.reserve_properties(1)
+	object.define_direct_property(regexp_last_index_key, Value.from_i32(0), attribute_writable)
 	return object
 }
 
@@ -139,7 +220,7 @@ fn initialize_regexp_intrinsics(mut vm VM, mut realm Realm) {
 
 fn regexp_receiver(mut vm VM) !&RegExpObject {
 	if vm.this_value().is_object() {
-		if regex := vm.this_value().as_object().slots.regexp_object { return regex }
+		if regex := vm.this_value().as_object().regexp_object() { return regex }
 	}
 	return vm.throw_error(.type_error, 'RegExp method called on incompatible receiver')
 }
@@ -151,54 +232,47 @@ fn regexp_prototype_exec(mut vm VM) !Value {
 }
 
 fn regexp_exec(mut vm VM, object &Object, text &PrimitiveString) !Value {
-	exec := object.get(mut vm, PropertyName.from_str('exec'))!
-	if exec.is_function() {
-		result := call(mut vm, exec, Value.from_object(object), [Value.from_string(text)])!
-		if !result.is_object() && !result.is_null() { return vm.throw_error(.type_error, 'RegExp exec must return an object or null') }
-		return result
-	}
-	mut regex := object.slots.regexp_object or { return vm.throw_error(.type_error, 'RegExp exec requires RegExp internal slots') }
-	return regex.builtin_exec(mut vm, text)
+	return regexp_exec_with_result(mut vm, object, text, .full)
 }
 
-fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Value {
-	return regex.builtin_exec_result(mut vm, text, true)
-}
-
-fn (mut regex RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString, materialize_result bool) ![]i32 {
+fn (regex &RegExpObject) match_into_slots(mut vm VM, text &PrimitiveString, mut slots []i32) !bool {
 	vm.consume_execution_budget()!
 	mut object := regex.object
-	mut start := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+	mut start := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 	stateful := regex.flags.has(.global) || regex.flags.has(.sticky)
 	if !stateful { start = 0 }
-	mut slots := []i32{len: if materialize_result { int(regex.engine.program.capture_count + 1) * 2 } else { 2 }, init: -1}
 	mut matched := false
 	if start <= u64(text.utf16.len()) {
 		// Execution is synchronous and the engine only reads the immutable
 		// PrimitiveString. The public code_units() copy is unnecessary here.
-		status := regex.execute_engine(text, uint(start), mut slots)
+		status := regex.execute_engine(mut vm, text, uint(start), mut slots)
 		if status == .limit_exceeded { return vm.throw_error(.internal_error, 'LibJS regular expression execution limit exceeded') }
 		matched = status == .match
 	}
 	if !matched {
-		if stateful { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)! }
-		return []i32{}
+		if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)! }
+		return false
 	}
-	if stateful { object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(slots[1]), .yes)! }
+	if stateful { object.set(mut vm, regexp_last_index_key, Value.from_i32(slots[1]), .yes)! }
+	return true
+}
+
+fn (regex &RegExpObject) builtin_exec_slots(mut vm VM, text &PrimitiveString) ![]i32 {
+	mut slots := []i32{len: int(regex.engine.program.capture_count + 1) * 2, init: -1}
+	if !regex.match_into_slots(mut vm, text, mut slots)! { return []i32{} }
 	return slots
 }
 
-fn (mut regex RegExpObject) builtin_exec_result(mut vm VM, text &PrimitiveString, materialize_result bool) !Value {
-	slots := regex.builtin_exec_slots(mut vm, text, materialize_result)!
+fn (mut regex RegExpObject) builtin_exec(mut vm VM, text &PrimitiveString) !Value {
+	slots := regex.builtin_exec_slots(mut vm, text)!
 	if slots.len == 0 { return js_null() }
-	if !materialize_result { return Value.from_object(regex.object) }
 	mut values := []Value{}
 	for index := 0; index < slots.len; index += 2 {
-		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.create_string(utf16_string_from_code_units(text.utf16.data[int(slots[index])..int(slots[index + 1])]))) }
+		values << if slots[index] < 0 { js_undefined() } else { Value.from_string(vm.adopt_string(utf16_string_from_code_units(text.utf16.as_slice()[int(slots[index])..int(slots[index + 1])]))) }
 	}
 	mut result := ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('index'), Value.from_i32(slots[0]))!
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('input'), Value.from_string(text))!
+	result.create_data_property_or_throw(mut vm, regexp_index_key, Value.from_i32(slots[0]))!
+	result.create_data_property_or_throw(mut vm, regexp_input_key, Value.from_string(text))!
 	mut groups := js_undefined()
 	if regex.engine.program.named_groups.len > 0 {
 		mut named := Object.create(vm.realm(), none)
@@ -210,7 +284,7 @@ fn (mut regex RegExpObject) builtin_exec_result(mut vm VM, text &PrimitiveString
 		}
 		groups = Value.from_object(named)
 	}
-	result.create_data_property_or_throw(mut vm, PropertyName.from_str('groups'), groups)!
+	result.create_data_property_or_throw(mut vm, regexp_groups_key, groups)!
 	if regex.flags.has(.has_indices) {
 		mut indices := []Value{}
 		for index := 0; index < slots.len; index += 2 {
@@ -228,7 +302,7 @@ fn (mut regex RegExpObject) builtin_exec_result(mut vm VM, text &PrimitiveString
 			}
 			named_indices = Value.from_object(named)
 		}
-		array.create_data_property_or_throw(mut vm, PropertyName.from_str('groups'), named_indices)!
+		array.create_data_property_or_throw(mut vm, regexp_groups_key, named_indices)!
 		result.create_data_property_or_throw(mut vm, PropertyName.from_str('indices'), Value.from_object(array))!
 	}
 	return Value.from_object(result)
@@ -240,18 +314,18 @@ fn regexp_symbol_match(mut vm VM) !Value {
 	text := vm.argument(0).to_primitive_string(mut vm)!
 	if !object.get(mut vm, PropertyName.from_str('global'))!.to_boolean() { return regexp_exec(mut vm, object, text) }
 	unicode := object.get(mut vm, PropertyName.from_str('unicode'))!.to_boolean() || object.get(mut vm, PropertyName.from_str('unicodeSets'))!.to_boolean()
-	object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_i32(0), .yes)!
+	object.set(mut vm, regexp_last_index_key, Value.from_i32(0), .yes)!
 	mut matches := []Value{}
 	for {
 		vm.consume_execution_budget()!
-		result := regexp_exec(mut vm, object, text)!
+		result := regexp_exec_with_result(mut vm, object, text, .match_text)!
 		if result.is_null() { break }
-		value := result.as_object().get(mut vm, PropertyName.from_number(0))!.to_primitive_string(mut vm)!
+		value := result.as_string()
 		matches << Value.from_string(value)
 		if value.is_empty() {
-			index := object.get(mut vm, PropertyName.from_str('lastIndex'))!.to_length(mut vm)!
+			index := object.get(mut vm, regexp_last_index_key)!.to_length(mut vm)!
 			next := if unicode && index < u64(text.utf16.len()) { index + u64(string_code_point_at(text.utf16, int(index)).code_unit_count) } else { index + 1 }
-			object.set(mut vm, PropertyName.from_str('lastIndex'), Value.from_f64(f64(next)), .yes)!
+			object.set(mut vm, regexp_last_index_key, Value.from_f64(f64(next)), .yes)!
 		}
 	}
 	if matches.len == 0 { return js_null() }

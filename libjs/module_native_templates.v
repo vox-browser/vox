@@ -34,27 +34,40 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	result.queued++
 }
 
+fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache NativeCodeCache,
+	source &Executable, data &JsFunctionData, filename string, field_name ?PropertyName) ! {
+	validate_function_source_range(source, data)!
+	// Compilation uses syntax and source metadata. A template has no author
+	// invocation yet, so it needs no function object, prototype or environment.
+	mut function := ECMAScriptFunction{
+		object: unsafe { nil }
+		realm_: vm.realm()
+		data: data
+		source: source
+	}
+	if name := field_name {
+		function.field_initializer_name = name
+		function.has_field_initializer_name = true
+	}
+	executable := function.compile(mut vm) or {
+		result.unsupported++
+		if result.diagnostics.len < 16 {
+			result.diagnostics << '${filename}:${data.source_text_start}: ${err.msg()}'
+		}
+		return
+	}
+	result.queue(executable, mut cache)
+	result.prepare_initializers(mut vm, mut cache, executable, filename)!
+}
+
 fn (mut result NativeTemplatePreparation) prepare_initializers(mut vm VM, mut cache NativeCodeCache, source &Executable, filename string) ! {
 	// These synthetic functions are emitted into their owner's bytecode, not
 	// the parser's ordinary function table. Include static blocks and nested
 	// class definitions without evaluating keys, expressions or class effects.
-	for index in 0 .. source.class_field_initializers.len {
-		object := create_class_field_initializer(mut vm, source, u32(index), PropertyName.from_str(''))!
-		mut callable := Value.from_object(object).as_function()
-		if mut callable is ECMAScriptFunction {
-			executable := callable.compile(mut vm) or {
-				result.unsupported++
-				if result.diagnostics.len < 16 {
-					result.diagnostics << '${filename}:${callable.data.source_text_start}: ${err.msg()}'
-				}
-				continue
-			}
-			// Anonymous function initializers read their field name through a
-			// constant slot. The placeholder only supplies its layout: generated
-			// code reads the real invocation's key, including unique Symbols.
-			result.queue(executable, mut cache)
-			result.prepare_initializers(mut vm, mut cache, executable, filename)!
-		}
+	for data in source.class_field_initializers {
+		// Anonymous initializers read the real field name from the invocation's
+		// constant slot. The placeholder supplies the same layout.
+		result.prepare_function(mut vm, mut cache, source, data, filename, PropertyName{})!
 	}
 }
 
@@ -84,6 +97,7 @@ pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mu
 
 fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source &Executable,
 	filename string, start int, limit int) !NativeModuleTemplateBatch {
+	if source.parsed_source != unsafe { nil } { source.parsed_source.ensure_syntax()! }
 	table := source.parsed_source.function_table
 	count := table.entries.len
 	end := if limit > count - start { count } else { start + limit }
@@ -98,19 +112,7 @@ fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source 
 			}
 			continue
 		}
-		object := create_ecmascript_function_data(mut vm, source, data, false, none, true)!
-		mut callable := Value.from_object(object).as_function()
-		if mut callable is ECMAScriptFunction {
-			executable := callable.compile(mut vm) or {
-				result.unsupported++
-				if result.diagnostics.len < 16 {
-					result.diagnostics << '${filename}:${data.source_text_start}: ${err.msg()}'
-				}
-				continue
-			}
-			result.queue(executable, mut cache)
-			result.prepare_initializers(mut vm, mut cache, executable, filename)!
-		}
+		result.prepare_function(mut vm, mut cache, source, data, filename, none)!
 	}
 	return NativeModuleTemplateBatch{ next_index: end, done: end >= count, prepared: result.prepared, queued: result.queued, unsupported: result.unsupported, diagnostics: result.diagnostics }
 }

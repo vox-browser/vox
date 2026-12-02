@@ -54,12 +54,9 @@ fn (vm &VM) remember_compiler_validation(executable &Executable) {
 		instructions: executable.instructions.data
 		handlers:     executable.exception_handlers.data
 	}
-	// The shape covers every layout field the operand bases depend on.
-	executable.operand_slots_for(executable.operand_bases())
 }
 
-// Returns whether the compiler's record vouched for the executable's layout,
-// including the operand slots built with it.
+// Returns whether the compiler's record vouched for the executable's layout.
 fn (mut vm VM) validate_execution(executable &Executable, arguments u32) !bool {
 	if use_compiler_validation() {
 		if owner := vm.compiler_validation_owner {

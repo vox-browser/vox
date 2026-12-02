@@ -90,39 +90,39 @@ fn compact_matrix_from_record(record json2.Any) !&geometry.DOMMatrix {
 }
 
 fn compact_matrix_init(value json2.Any) geometry.DOMMatrixInit {
-	mut init := geometry.DOMMatrixInit{}
+	mut matrix_init := geometry.DOMMatrixInit{}
 	if value !is map[string]json2.Any {
-		return init
+		return matrix_init
 	}
 	object := value as map[string]json2.Any
-	init.a = compact_matrix_optional(object, 'a')
-	init.b = compact_matrix_optional(object, 'b')
-	init.c = compact_matrix_optional(object, 'c')
-	init.d = compact_matrix_optional(object, 'd')
-	init.e = compact_matrix_optional(object, 'e')
-	init.f = compact_matrix_optional(object, 'f')
-	init.m11 = compact_matrix_optional(object, 'm11')
-	init.m12 = compact_matrix_optional(object, 'm12')
-	init.m21 = compact_matrix_optional(object, 'm21')
-	init.m22 = compact_matrix_optional(object, 'm22')
-	init.m41 = compact_matrix_optional(object, 'm41')
-	init.m42 = compact_matrix_optional(object, 'm42')
-	init.m13 = compact_matrix_optional(object, 'm13') or { 0 }
-	init.m14 = compact_matrix_optional(object, 'm14') or { 0 }
-	init.m23 = compact_matrix_optional(object, 'm23') or { 0 }
-	init.m24 = compact_matrix_optional(object, 'm24') or { 0 }
-	init.m31 = compact_matrix_optional(object, 'm31') or { 0 }
-	init.m32 = compact_matrix_optional(object, 'm32') or { 0 }
-	init.m33 = compact_matrix_optional(object, 'm33') or { 1 }
-	init.m34 = compact_matrix_optional(object, 'm34') or { 0 }
-	init.m43 = compact_matrix_optional(object, 'm43') or { 0 }
-	init.m44 = compact_matrix_optional(object, 'm44') or { 1 }
+	matrix_init.a = compact_matrix_optional(object, 'a')
+	matrix_init.b = compact_matrix_optional(object, 'b')
+	matrix_init.c = compact_matrix_optional(object, 'c')
+	matrix_init.d = compact_matrix_optional(object, 'd')
+	matrix_init.e = compact_matrix_optional(object, 'e')
+	matrix_init.f = compact_matrix_optional(object, 'f')
+	matrix_init.m11 = compact_matrix_optional(object, 'm11')
+	matrix_init.m12 = compact_matrix_optional(object, 'm12')
+	matrix_init.m21 = compact_matrix_optional(object, 'm21')
+	matrix_init.m22 = compact_matrix_optional(object, 'm22')
+	matrix_init.m41 = compact_matrix_optional(object, 'm41')
+	matrix_init.m42 = compact_matrix_optional(object, 'm42')
+	matrix_init.m13 = compact_matrix_optional(object, 'm13') or { 0 }
+	matrix_init.m14 = compact_matrix_optional(object, 'm14') or { 0 }
+	matrix_init.m23 = compact_matrix_optional(object, 'm23') or { 0 }
+	matrix_init.m24 = compact_matrix_optional(object, 'm24') or { 0 }
+	matrix_init.m31 = compact_matrix_optional(object, 'm31') or { 0 }
+	matrix_init.m32 = compact_matrix_optional(object, 'm32') or { 0 }
+	matrix_init.m33 = compact_matrix_optional(object, 'm33') or { 1 }
+	matrix_init.m34 = compact_matrix_optional(object, 'm34') or { 0 }
+	matrix_init.m43 = compact_matrix_optional(object, 'm43') or { 0 }
+	matrix_init.m44 = compact_matrix_optional(object, 'm44') or { 1 }
 	if is_2d := object['is2D'] {
 		if is_2d is bool {
-			init.is2d = is_2d
+			matrix_init.is2d = is_2d
 		}
 	}
-	return init
+	return matrix_init
 }
 
 fn compact_matrix_argument(arguments []json2.Any, index int) ?f64 {
@@ -137,19 +137,19 @@ fn (mut binding CompactElementQueryBinding) dom_matrix_query(source string) !str
 	op := json_string_property(request, 'op') or { return error('TypeError: Invalid matrix operation') }
 	match op {
 		'construct' {
-			init := request['init'] or { json2.Any(json2.Null{}) }
-			matrix := if init is string {
-				geometry.DOMMatrix.construct_from_string(init, true)!
-			} else if init is []json2.Any {
-				geometry.DOMMatrix.construct(init.map(compact_matrix_number(it)))!
+			matrix_init := request['init'] or { json2.Any(json2.Null{}) }
+			matrix := if matrix_init is string {
+				geometry.DOMMatrix.construct_from_string(matrix_init, true)!
+			} else if matrix_init is []json2.Any {
+				geometry.DOMMatrix.construct(matrix_init.map(compact_matrix_number(it)))!
 			} else {
 				geometry.DOMMatrix.create()
 			}
 			return json2.encode(compact_matrix_record(&matrix.DOMMatrixReadOnly))
 		}
 		'fromMatrix' {
-			mut init := compact_matrix_init(request['other'] or { json2.Any(json2.Null{}) })
-			matrix := geometry.DOMMatrix.from_matrix(mut init)!
+			mut matrix_init := compact_matrix_init(request['other'] or { json2.Any(json2.Null{}) })
+			matrix := geometry.DOMMatrix.from_matrix(mut matrix_init)!
 			return json2.encode(compact_matrix_record(&matrix.DOMMatrixReadOnly))
 		}
 		'fromArray' {
@@ -166,9 +166,9 @@ fn (mut binding CompactElementQueryBinding) dom_matrix_query(source string) !str
 	mut matrix := compact_matrix_from_record(request['matrix'] or { json2.Any(json2.Null{}) })!
 	name := json_string_property(request, 'name') or { '' }
 	raw_arguments := request['args'] or { json2.Any([]json2.Any{}) }
-	arguments := if raw_arguments is []json2.Any { raw_arguments } else { []json2.Any{} }
-	argument := fn [arguments] (index int) ?f64 {
-		return compact_matrix_argument(arguments, index)
+	argument_values := if raw_arguments is []json2.Any { raw_arguments } else { []json2.Any{} }
+	argument := fn [argument_values] (index int) ?f64 {
+		return compact_matrix_argument(argument_values, index)
 	}
 	if name == 'toString' {
 		return json2.encode(matrix.to_string()!)

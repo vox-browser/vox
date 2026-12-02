@@ -3,47 +3,29 @@ module browserjs
 import browsersettings
 import libjs
 import os
-import platform
-import sync.stdatomic
-
-const site_warmup_limit = 4 * 1024 * 1024
-
-__global (
-	site_warmup_worker = chan bool{cap: 1}
-)
 
 @[heap]
 pub struct SiteNativeWarmup {
 	root string
 	identity string
 mut:
-	sources []libjs.NativeWarmupSource
-	bytes int
 	sealed bool
-	compilation ?&SiteNativeCompilation
-}
-
-@[heap]
-struct SiteNativeCompilation {
-	storage &platform.RetainedArena
-mut:
-	// Published by the worker. A negative value means it has finished.
-	percent i64
+	compilation ?&libjs.NativeSiteWarmupJob
 }
 
 fn (mut warmup SiteNativeWarmup) compilation_progress() ?int {
-	job := warmup.compilation or { return none }
-	percent := stdatomic.load_i64(&job.percent)
-	if percent >= 0 { return int(percent) }
-	warmup.release_compilation()
-	return none
+	mut job := warmup.compilation or { return none }
+	if job.is_finished() {
+		warmup.release_compilation()
+		return none
+	}
+	return job.progress()
 }
 
 fn (mut warmup SiteNativeWarmup) release_compilation() {
-	job := warmup.compilation or { return }
+	mut job := warmup.compilation or { return }
 	warmup.compilation = none
-	mut storage := job.storage
-	storage.release()
+	job.close()
 }
 
 
@@ -102,67 +84,25 @@ fn (runtime &Runtime) collect_site_root_script(source ScriptSource) {
 fn (runtime &Runtime) collect_site_native_source(source libjs.NativeWarmupSource) {
 	mut warmup := runtime.site_native_warmup_ or { return }
 	if warmup.sealed || source.code == '' { return }
-	for previous in warmup.sources {
-		if previous.filename == source.filename && previous.kind == source.kind
-			&& previous.line == source.line && previous.code == source.code { return }
-	}
-	if warmup.sources.len == 128 || source.code.len > site_warmup_limit - warmup.bytes {
-		warmup.sealed = true
-		warmup.sources = []
-		return
-	}
 	settings := runtime.scripting_settings_ or { return }
-	document := settings.responsible_document() or { return }
-	mut allocations := document.enter_native_storage()
-	defer { allocations.finish() }
-	warmup.bytes += source.code.len
-	warmup.sources << libjs.NativeWarmupSource{...source, code: source.code.clone(), filename: source.filename.clone()}
+	if settings.responsible_document() == none { return }
+	mut job := warmup.compilation or {
+		compiler := os.getenv_opt('VOX_LIBJS_NATIVE_COMPILER') or { 'clang' }
+		created := libjs.new_native_site_warmup_job(warmup.root, warmup.identity, compiler,
+			site_warmup_options())
+		warmup.compilation = created
+		created
+	}
+	job.collect(source)
 }
 
 pub fn (mut warmup SiteNativeWarmup) start_after_load(wake fn ()) {
-	if warmup.sealed || warmup.sources.len == 0 { return }
+	if warmup.sealed { return }
 	warmup.sealed = true
-	defer { warmup.sources = [] }
-	select {
-		site_warmup_worker <- true {}
-		else { return }
+	mut job := warmup.compilation or { return }
+	submitted := job.submit(wake) or {
+		eprintln('LibJS site warmup failed for ${warmup.identity}: ${err.msg()}')
+		false
 	}
-	mut storage := platform.new_retained_arena('LibJS site source snapshot')
-	mut scope := storage.enter_nested()
-	job := &SiteNativeCompilation{ storage: storage }
-	sources := warmup.sources.map(libjs.NativeWarmupSource{
-		...it
-		code: it.code.clone()
-		filename: it.filename.clone()
-	})
-	root := os.real_path(warmup.root)
-	identity := warmup.identity.clone()
-	compiler := (os.getenv_opt('VOX_LIBJS_NATIVE_COMPILER') or { 'clang' }).clone()
-	options := site_warmup_options()
-	scope.finish()
-	invoker := platform.capture_native_deferred_invoker_for_storage(storage) or {
-		storage.release()
-		_ := <-site_warmup_worker
-		return
-	}
-	// The document owns the initial lease. The deferred invoker keeps the
-	// source snapshot and progress alive until the worker finishes.
-	warmup.compilation = job
-	wake()
-	spawn run_site_native_warmup(root, identity, compiler, options, sources, invoker, job, wake)
-}
-
-fn run_site_native_warmup(root string, identity string, compiler string,
-	options libjs.NativeCodeCacheOptions, sources []libjs.NativeWarmupSource,
-	invoker platform.NativeDeferredInvoker, job &SiteNativeCompilation, wake fn ()) {
-	libjs.compile_native_site_cache(root, identity, compiler, options, sources,
-		on_progress: fn [job, wake] (completed int, total int) {
-			stdatomic.store_i64(&job.percent, i64(completed * 100 / total))
-			wake()
-		}
-	) or {}
-	stdatomic.store_i64(&job.percent, -1)
-	wake()
-	_ := <-site_warmup_worker
-	invoker.deferred_invoke(fn () {})
+	if !submitted { warmup.release_compilation() }
 }

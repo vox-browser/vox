@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 #include "simple_selector_storage_test.h"

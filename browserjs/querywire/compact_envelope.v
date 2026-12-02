@@ -42,3 +42,13 @@ pub fn parse_compact_envelope(input string) ?CompactEnvelope {
 		selector: unsafe { input.substr_unsafe(selector.start, selector.end) }.clone()
 	}
 }
+
+// Borrow the two keys in the facade's ordinary insertion request. Requests
+// with child state, escapes or a different field order use the JSON decoder.
+pub fn parse_node_insertion_keys(input string) ?(string, string) {
+	child := ascii_field(input, 0, '{"child":') or { return none }
+	reference := ascii_field(input, child.end + 1, ',"reference":') or { return none }
+	if reference.end + 2 != input.len || input[input.len - 1] != `}` { return none }
+	return unsafe { input.substr_unsafe(child.start, child.end) },
+		unsafe { input.substr_unsafe(reference.start, reference.end) }
+}

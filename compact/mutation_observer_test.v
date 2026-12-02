@@ -31,10 +31,12 @@ order.join(",")==="sync,before,observer:2,after"&&savedRecords.length===2&&saved
 
 fn test_compact_mutation_observer_child_records_are_snapshots_and_take_records_disconnect_work() {
 	mut document := html.parse_document('<!doctype html><div id="parent"><span id="child">old</span><i id="next"></i></div>')
+	document.enable_native_storage()
 	mut runtime := browserjs.Runtime.create()
 	defer {
 		runtime.close()
 		document.finalize()
+		document.release_native_storage()
 	}
 	mut messages := []string{}
 	run_document_javascript(document, 'about:blank', [r'

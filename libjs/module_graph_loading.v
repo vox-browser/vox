@@ -5,14 +5,21 @@ module libjs
 // loader owns I/O; completion may be immediate or arrive on its event loop.
 pub fn (module_record &SourceTextModule) requested_module_requests() []ModuleRequest {
 	mut requests := []ModuleRequest{}
-	program := module_record.parsed.program.kind.program_data or { return requests }
+	module_record.parsed.ensure_syntax() or { return requests }
+	program := module_record.parsed.program.kind.program_data() or { return requests }
 	for statement in program.scope.children {
 		request := if statement.kind.tag==.import_stmt {
-			(statement.kind.import_data or { continue }).module_request
+			(statement.kind.import_data() or { continue }).module_request
 		} else if statement.kind.tag==.export_stmt {
-			(statement.kind.export_data or { continue }).module_request or { continue }
+			(statement.kind.export_data() or { continue }).module_request or { continue }
 		} else { continue }
-		if !requests.any(module_requests_equal(LoadedModuleRequest{specifier:it.module_specifier,attributes:it.attributes,module_record:Module(module_record)},request)) { requests << request }
+		if !requests.any(module_requests_equal(LoadedModuleRequest{specifier:it.module_specifier,attributes:it.attributes,module_record:Module(module_record)},request)) {
+			// Loaded-module records keep the request after release_syntax().
+			requests << ModuleRequest{
+				module_specifier: request.module_specifier.clone()
+				attributes: request.attributes.map(ImportAttribute{key: it.key.clone(), value: it.value.clone()})
+			}
+		}
 	}
 	return requests
 }

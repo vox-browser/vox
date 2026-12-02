@@ -929,17 +929,17 @@ fn test_longhand_reuse_is_independent_of_active_head_order_and_removed_history()
 		second, parent_style, false) or { panic('second key') }
 	assert first_key.hash == second_key.hash
 	assert first_key.count == second_key.count
-	assert computed_longhand_reuse_keys_equal(&first_key, &second_key)
+	assert computed_longhand_reuse_keys_equal(first_key, &second_key)
 	mut restored := computed_properties_with_initial_values()
-	assert computer.restore_computed_longhands(&second_key, second, mut restored)
+	assert computer.restore_computed_longhands(second_key, second, mut restored)
 	// The cache holds longhands before element-specific adjustments such as
 	// legacy justify-items. Compare the complete cache-hit computation to the oracle.
 	actual := computer.compute_properties(dom.AbstractElement.new(element, none), mut second)
 	longhand_reuse_assert_oracle(actual, computer, element, mut second)
 	second.revert_property(.height, .yes, .author)
-	assert !computer.restore_computed_longhands(&second_key, second, mut restored)
+	assert !computer.restore_computed_longhands(second_key, second, mut restored)
 	second.set_property(.height, height, .yes, .author, none, unsafe { nil }, none)
-	assert computer.restore_computed_longhands(&second_key, second, mut restored)
+	assert computer.restore_computed_longhands(second_key, second, mut restored)
 	readded := computer.compute_properties(dom.AbstractElement.new(element, none), mut second)
 	longhand_reuse_assert_oracle(readded, computer, element, mut second)
 }
@@ -977,4 +977,40 @@ fn test_longhand_reuse_covers_svg_elements_and_matches_full_computation() {
 	longhand_reuse_assert_oracle(first, computer, svgs[0], mut cascaded)
 	longhand_reuse_assert_oracle(second, computer, svgs[1], mut cascaded)
 	assert voidptr(first.property_store_) != voidptr(second.property_store_)
+}
+
+fn test_font_percentage_longhand_reuse_retains_current_sources() {
+	computer, parent, element, parent_style := longhand_reuse_fixture()
+	defer { parent.document().finalize() }
+	mut original := CascadedProperties.new()
+	mut current := CascadedProperties.new()
+	for id, text in {PropertyID.font_size: '125%', .line_height: '150%'} {
+		first := parse_css_value(ParsingParams{}, text, id) or { panic(text) }
+		second := parse_css_value(ParsingParams{}, text, id) or { panic(text) }
+		original.set_property(id, first, .no, .author, none, unsafe { nil }, none)
+		current.set_property(id, second, .no, .author, none, unsafe { nil }, none)
+	}
+	subject := dom.AbstractElement.new(element, none)
+	computer.begin_computed_property_page_batch()
+	defer { computer.end_computed_property_page_batch() }
+	_ = computer.compute_properties(subject, mut original)
+	key := computer.computed_longhand_reuse_key(subject, current, parent_style, false) or {
+		panic('missing percentage key')
+	}
+	mut restored := computed_properties_with_initial_values()
+	assert computer.restore_computed_longhands(key, current, mut restored)
+	sources := restored.inheritance_dependent_specified_values()
+	for id in [PropertyID.font_size, .line_height] {
+		source := sources[id] or { panic('missing percentage source') }
+		property := current.style_property(id) or { panic('missing current percentage') }
+		assert voidptr(source) == voidptr(property.value)
+	}
+	actual := computer.compute_properties(subject, mut current)
+	longhand_reuse_assert_oracle(actual, computer, element, mut current)
+	mut parent_values := unsafe { &ComputedProperties(parent_style) }
+	parent_font_size := parse_css_value(ParsingParams{}, '24px', .font_size) or { panic('parent font size') }
+	parent_values.set_property(.font_size, parent_font_size, .no, .no)
+	if changed := computer.computed_longhand_reuse_key(subject, current, parent_style, false) {
+		assert !computer.restore_computed_longhands(changed, current, mut restored)
+	}
 }

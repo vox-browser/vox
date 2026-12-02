@@ -41,7 +41,7 @@ fn test_number_fast_paths_keep_operator_semantics() {
 	} {
 		actual := number_fast_eval(source)!
 		assert actual.is_number(), source
-		assert actual.number == expected, '${source}: ${actual.number}'
+		assert actual.as_double() == expected, '${source}: ${actual.as_double()}'
 	}
 	for source, expected in {
 		'(function(){var a=NaN,b=1;return a<b||a<=b||a>b||a>=b||a==b})()': false

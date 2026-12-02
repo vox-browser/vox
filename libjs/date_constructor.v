@@ -37,9 +37,9 @@ fn date_constructor_parse(mut vm VM) !Value {
 
 fn date_constructor_components(mut vm VM, utc bool) !f64 {
 	mut values := [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]
-	values[0] = vm.argument(0).to_number(mut vm)!.number
+	values[0] = vm.argument(0).to_number(mut vm)!.as_double()
 	for i in 1 .. 7 {
-		if vm.argument_count() > i { values[i] = vm.argument(i).to_number(mut vm)!.number }
+		if vm.argument_count() > i { values[i] = vm.argument(i).to_number(mut vm)!.as_double() }
 	}
 	integer_year := math.trunc(values[0])
 	if integer_year >= 0 && integer_year <= 99 { values[0] = integer_year + 1900 }
@@ -64,7 +64,7 @@ fn date_constructor_construct(mut vm VM, new_target &Object) !&Object {
 			value = if primitive.is_string() {
 				parse_date_string(primitive.as_string().utf16)
 			} else {
-				primitive.to_number(mut vm)!.number
+				primitive.to_number(mut vm)!.as_double()
 			}
 		}
 		value = date_time_clip(value)

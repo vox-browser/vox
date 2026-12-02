@@ -24,8 +24,8 @@ fn test_browser_libjs_shared_array_buffers_grow_and_slice_through_translated_dat
 	assert runtime.evaluate('copyView.setUint8(0,99); view.getUint8(2);')! == '42'
 	assert runtime.evaluate('var BoundBuffer=SharedArrayBuffer.bind(null,3); var bound=new BoundBuffer(); bound.byteLength;')! == '3'
 	mut vm := runtime.libjs_vm()
-	buffer := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('buffer'))!.as_object().array_buffer?
-	copied := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('copied'))!.as_object().array_buffer?
+	buffer := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('buffer'))!.as_object().exotic_object_slots().array_buffer?
+	copied := vm.get_global_object().get(mut vm, libjs.PropertyName.from_str('copied'))!.as_object().exotic_object_slots().array_buffer?
 	assert buffer.is_shared_array_buffer() && copied.is_shared_array_buffer()
 	assert !buffer.shares_storage_with(copied)
 	assert buffer.read_bytes(0, 10) == [u8(42), 0, 42, 0, 0, 0, 0, 0, 0, 0]

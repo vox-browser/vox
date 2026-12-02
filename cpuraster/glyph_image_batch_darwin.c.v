@@ -25,7 +25,7 @@ $if !cpuraster_freetype ? {
 		key u32
 	mut:
 		bounds GlyphMaskBounds
-		mask   voidptr
+		mask   voidptr = unsafe { nil }
 		ready  bool
 		thread u64
 		started u64

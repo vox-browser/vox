@@ -1074,7 +1074,8 @@ pub fn (mut scope WindowOrWorkerGlobalScopeMixin) report_an_exception(exception 
 			error: reported_value
 		})
 		target := scope.error_reporting_target_ or { unsafe { &dom.EventTarget(scope) } }
-		not_handled = target.dispatch_event(unsafe { &dom.Event(event) })
+		// Firing an error at the Window keeps that Window as the event target.
+		not_handled = dom.EventDispatcher.dispatch(target, unsafe { &dom.Event(event) }, false)
 		scope.error_reporting_mode_ = false
 	}
 	if not_handled {

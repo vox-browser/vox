@@ -43,8 +43,8 @@ fn test_browser_libjs_typed_array_construction_lengths_array_like_copies_and_bou
 	assert runtime.evaluate('bound instanceof HostWords;')! == 'true'
 	mut vm := runtime.libjs_vm()
 	global := vm.get_global_object()
-	bytes := global.get(mut vm, libjs.PropertyName.from_str('bytes'))!.as_object().typed_array?
-	copy := global.get(mut vm, libjs.PropertyName.from_str('copy'))!.as_object().typed_array?
+	bytes := global.get(mut vm, libjs.PropertyName.from_str('bytes'))!.as_object().exotic_object_slots().typed_array?
+	copy := global.get(mut vm, libjs.PropertyName.from_str('copy'))!.as_object().exotic_object_slots().typed_array?
 	assert bytes.array_length.length() == 3 && copy.array_length.length() == 3
 	assert copy.viewed_buffer.read_bytes(0, 6) == [u8(42), 0, 43, 0, 0, 0]
 	assert !copy.viewed_buffer.shares_storage_with(bytes.viewed_buffer)
@@ -67,8 +67,8 @@ fn test_browser_libjs_typed_array_construction_buffer_views_copy_snapshot_length
 	assert runtime.evaluate('unsigned[0]=7n; big[0];')! == '-1'
 	mut vm := runtime.libjs_vm()
 	global := vm.get_global_object()
-	copy := global.get(mut vm, libjs.PropertyName.from_str('copy'))!.as_object().typed_array?
-	unsigned := global.get(mut vm, libjs.PropertyName.from_str('unsigned'))!.as_object().typed_array?
+	copy := global.get(mut vm, libjs.PropertyName.from_str('copy'))!.as_object().exotic_object_slots().typed_array?
+	unsigned := global.get(mut vm, libjs.PropertyName.from_str('unsigned'))!.as_object().exotic_object_slots().typed_array?
 	assert copy.array_length.length() == 2 && copy.viewed_buffer.is_fixed_length()
 	assert !unsigned.viewed_buffer.is_shared_array_buffer()
 	assert runtime.context == unsafe { nil }

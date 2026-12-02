@@ -91,19 +91,20 @@ fn (mut app BrowserApp) start_process_tabs() {
 		return
 	}
 	app.initialize_browser_tabs()
+	if app.tabs.closing_process { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	folder := os.getenv('VOX_TAB_GROUP')
 	app.tabs.session = if folder == '' {
 		browsertabs.create(process_tab_window_frame()) or {
 			eprintln('Vox: ${err}')
-			sapp.quit()
+			app.quit_process_tab()
 			return
 		}
 	} else {
 		browsertabs.join(folder, os.getenv('VOX_TAB_ID')) or {
 			eprintln('Vox: ${err}')
-			sapp.quit()
+			app.quit_process_tab()
 			return
 		}
 	}

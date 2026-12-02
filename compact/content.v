@@ -170,7 +170,7 @@ fn (mut binding CompactElementQueryBinding) node_for_key(key string) ?&dom.Node 
 		binding.runtime.canvas_element_for_binding(key) or { return none }
 	}
 	binding.elements[key] = element
-	binding.keys[voidptr(element)] = key
+	binding.keys[voidptr(element)] = key.clone()
 	return element.as_node()
 }
 
@@ -193,11 +193,18 @@ fn (mut binding CompactElementQueryBinding) element_key(element &dom.Element) st
 }
 
 fn (mut binding CompactElementQueryBinding) element_state(element &dom.Element) json2.Any {
+	transient := platform.transient_arena_entered()
+	mut retained := platform.enter_retained_allocations()
 	key := binding.element_key(element)
-	if binding.materialized[key] {
+	materialized := binding.materialized[key]
+	if !materialized {
+		binding.materialized[key] = true
+		if transient { prepare_compact_element_serialization(element) }
+	}
+	retained.finish()
+	if materialized {
 		return json2.Any({'bridgeKey': json2.Any(key)})
 	}
-	binding.materialized[key] = true
 	return binding.initial_element_state(element, key)
 }
 
@@ -361,7 +368,7 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 	} else {
 		binding.node_for_key(key) or { return error('TypeError: Invalid Element receiver') }
 	}
-	if action in ['createHTMLDocument', 'parseFromString', 'createDocument', 'constructDocument', 'createDocumentType',
+	if action in ['importNode', 'createHTMLDocument', 'parseFromString', 'createDocument', 'constructDocument', 'createDocumentType',
 		'createProcessingInstruction', 'createCDATASection', 'documentNode', 'documentValue', 'documentCurrentScript', 'setDocumentTitle',
 		'documentCreateElement', 'documentCreateElementWithOptions', 'documentCreateElementNS', 'documentElementById', 'ownerDocument', 'elementURL'] {
 		return binding.document_query(root, action, selector)
@@ -391,9 +398,12 @@ fn (mut binding CompactElementQueryBinding) query(input string) !string {
 		return binding.shadow_query(root, action, selector)
 	}
 	if action == 'setMarkup' { return binding.set_markup_query(root, selector) }
-	if action == 'inlineStyle' { return compact_inline_style_query(root, selector, binding.runtime) }
+	if action == 'inlineStyle' { return binding.inline_style_query(root, selector) }
 	if action == 'createComment' { return binding.create_comment_query(root, selector) }
-	if action in ['createText', 'createFragment', 'childNodes', 'childElements', 'nodeText', 'setNodeText', 'appendNode', 'insertNode'] {
+	if action in ['childElements', 'childElementCount', 'childElementAt'] {
+		return binding.child_elements_query(root, action, selector)
+	}
+	if action in ['createText', 'createFragment', 'childNodes', 'nodeText', 'setNodeText', 'appendNode', 'insertNode'] {
 		return binding.node_tree_query(root, action, selector)
 	}
 	if action == 'getElementsByTagName' { return binding.tag_collection_query(root, selector) }
@@ -601,7 +611,7 @@ const uncached_class_collections = os.getenv('VOX_UNCACHED_CLASS_COLLECTIONS') !
 fn compact_class_collection_bootstrap() string {
 	return r'
 const __classContentVersion=globalThis.__ladybirdDOMContentVersion,__classCacheMembers=' + (if uncached_class_collections { 'false' } else { 'typeof __classContentVersion==="function"' }) + r';
-function __classCollection(key, classNames, reader, namedReader) {
+function __classCollection(key, classNames, reader, namedReader, indexed) {
  // Length, indexed and iterated reads wrap only the elements they return;
  // getElementsByClassName(name)[0] no longer builds a facade for every match.
  // A reply carries the full state of an element once; retain every state
@@ -618,8 +628,8 @@ function __classCollection(key, classNames, reader, namedReader) {
   return list;
  });
  const read=reader||(()=>states().map(__queryElement));
- const count=()=>states?states().length:read().length;
- const at=index=>{if(!states)return read()[index];const state=states()[index];return state===undefined?undefined:__queryElement(state);};
+ const count=indexed?indexed.count:()=>states?states().length:read().length;
+ const at=indexed?index=>indexed.item(index)||undefined:index=>{if(!states)return read()[index];const state=states()[index];return state===undefined?undefined:__queryElement(state);};
  function named(elements,name) {
   if(namedReader)return namedReader(name);
   if(name==="")return null;
@@ -633,7 +643,7 @@ function __classCollection(key, classNames, reader, namedReader) {
  const target={
   item(index){if(arguments.length===0)throw new TypeError("item requires an index");index=(+index)>>>0;return at(index)||null;},
   namedItem(name){if(arguments.length===0)throw new TypeError("namedItem requires a name");if(typeof name==="symbol")throw new TypeError("Cannot convert a Symbol to a string");name=String(name);return named(read(),name);},
-  *[Symbol.iterator](){let index=0;for(;;){if(!states){const elements=read();if(index>=elements.length)return;yield elements[index++];continue;}const list=states();if(index>=list.length)return;yield __queryElement(list[index++]);}}
+  *[Symbol.iterator](){for(let index=0;;index++){const element=at(index);if(element===undefined)return;yield element;}}
  };
  Object.setPrototypeOf(target,HTMLCollection.prototype);
  for(const method of ["item","namedItem",Symbol.iterator])Object.defineProperty(target,method,{enumerable:false});
@@ -675,10 +685,14 @@ Object.defineProperty(Element.prototype,"children",{get:function(){
  if(!state)throw new TypeError("Illegal Element receiver");
  // Wrapper caches must not enter mutation snapshots: serializing a live
  // collection would query native state while that snapshot is being flushed.
- if(!state.__children)Object.defineProperty(state,"__children",{value:__classCollection(state.bridgeKey,"",function(){
-  if(state.created&&!state.parentKey)return [];
-  return __queryElements(state.bridgeKey,"querySelectorAll",":scope > *");
- })});
+ if(!state.__children){
+  const hasNativeChildren=()=>!state.created||!!state.parentKey;
+  Object.defineProperty(state,"__children",{value:__classCollection(state.bridgeKey,"",
+   ()=>hasNativeChildren()?__queryElements(state.bridgeKey,"childElements",""):[],undefined,{
+    count:()=>hasNativeChildren()?__queryElements(state.bridgeKey,"childElementCount","",true):0,
+    item:index=>hasNativeChildren()?__queryElements(state.bridgeKey,"childElementAt",String(index)):null
+   })});
+ }
  return state.__children;
 },enumerable:true,configurable:true});
 // Element navigation read from the live document. An element that exists only

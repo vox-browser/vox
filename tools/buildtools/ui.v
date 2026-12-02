@@ -4,6 +4,49 @@ import os
 import json2 as json
 import time
 
+// GG includes these patches since vlang/v gained the document canvas, formatted
+// by vfmt. Accept a replacement whose text differs only in whitespace.
+fn gg_patch_applied(source string, replacement string) bool {
+	if source.contains(replacement) { return true }
+	return without_whitespace(source).contains(without_whitespace(replacement))
+}
+
+fn gg_contains(source string, marker string) bool {
+	return gg_patch_applied(source, marker)
+}
+
+fn without_whitespace(text string) string {
+	mut bytes := []u8{cap: text.len}
+	for c in text {
+		if !c.is_space() { bytes << c }
+	}
+	return bytes.bytestr()
+}
+
+// Write the current Vox helper over the same-named file of the source canvas.
+// Earlier staging added it beside GG with a vox_ prefix; remove that copy so
+// a staged module never defines the helper twice.
+fn stage_gg_helper(canvas string, name string, text string) ! {
+	remove(join(canvas, 'vox_' + name))!
+	write_changed(join(canvas, name), text)!
+}
+
+// Newer V ships the Metal floating alpha-mask draw in gg.canvas itself
+// (shadow_mask_darwin.c.v). Stage Vox's copy only for a canvas without it.
+fn stage_gg_float_alpha_mask(canvas string) ! {
+	staged := 'float_alpha_mask.v'
+	for entry in listing(canvas)! {
+		name := os.file_name(entry)
+		if name == staged || name == 'vox_' + staged || !name.ends_with('.v') { continue }
+		if read(entry)!.contains(') draw_float_alpha_mask_texture(') {
+			remove(join(canvas, staged))!
+			remove(join(canvas, 'vox_' + staged))!
+			return
+		}
+	}
+	stage_gg_helper(canvas, staged, read(join(root_dir(), 'tools/ui2/gg_float_alpha_mask.v'))!)!
+}
+
 fn gg_patches(canvas string, name string) ! {
 	all := json.parse($embed_file('gg_patches.json').to_string())!.as_map()
 	for operation in (all[name] or { json.Null{} }).as_array() {
@@ -22,7 +65,7 @@ fn gg_repair_patches(canvas string, name string) ! {
 		path := join(canvas, (row['file'] or { json.Null{} }).str())
 		replacement := (row['new'] or { json.Null{} }).str()
 		source := read(path)!
-		if source.contains(replacement) { continue }
+		if gg_patch_applied(source, replacement) { continue }
 		write_changed(path, replace_once(source, (row['old'] or { json.Null{} }).str(), replacement)!)!
 	}
 }
@@ -30,7 +73,7 @@ fn gg_repair_patches(canvas string, name string) ! {
 fn prepare_gg_canvas(canvas string) ! {
 	layer := join(canvas, 'gpu_layer.v')
 	if !os.is_file(layer) { return }
-	if !read(layer)!.contains('mask_color') {
+	if !gg_contains(read(layer)!, 'mask_color') {
 		gg_patches(canvas, 'prepare_gg_shadow')!
 		path := join(canvas, 'shaders/paint_snippets.metal')
 		text := read(path)!
@@ -40,57 +83,59 @@ fn prepare_gg_canvas(canvas string) ! {
 		}
 		write_changed(path, text.all_before(marker) + marker + snippet('gg_image_shader'))!
 	}
-	if !read(layer)!.contains('document_linear_filter') { gg_patches(canvas, 'prepare_gg_image')! }
+	if !gg_contains(read(layer)!, 'document_linear_filter') { gg_patches(canvas, 'prepare_gg_image')! }
 	image_helper := read(join(root_dir(), 'tools/ui2/gg_document_image.v'))!
-	if image_helper.contains('struct DocumentImageColorTransform') && !read(layer)!.contains('color_transform') {
+	if image_helper.contains('struct DocumentImageColorTransform') && !gg_contains(read(layer)!, 'color_transform') {
 		gg_patches(canvas, 'prepare_gg_gamma')!
 	}
-	if image_helper.contains('yuv_rec601_limited') && !read(layer)!.contains('document_image_yuv_upload_supported') {
+	if image_helper.contains('yuv_rec601_limited') && !gg_contains(read(layer)!, 'document_image_yuv_upload_supported') {
 		gg_patches(canvas, 'prepare_gg_yuv')!
 	}
     if image_helper.contains('yuv420_atlas') {
-        if !read(layer)!.contains('out << if u.color_transform.yuv420_atlas {') {
+        if !gg_contains(read(layer)!, 'out << if u.color_transform.yuv420_atlas {') {
             gg_patches(canvas, 'prepare_gg_yuv_atlas_uniform')!
         }
-        if !read(layer)!.contains('fn document_image_yuv_atlas_upload_supported()') {
+        if !gg_contains(read(layer)!, 'fn document_image_yuv_atlas_upload_supported()') {
             gg_patches(canvas, 'prepare_gg_yuv_atlas_support')!
         }
-        if !read(join(canvas, 'shaders/paint_snippets.metal'))!.contains('gammaParameters_7.z > 0.0f') {
+        if !gg_contains(read(join(canvas, 'shaders/paint_snippets.metal'))!, 'gammaParameters_7.z > 0.0f') {
             gg_patches(canvas, 'prepare_gg_yuv_atlas_shader')!
         }
     }
     if image_helper.contains('yuv_jpeg_full') {
-        if !read(layer)!.contains('u.color_transform.yuv_jpeg_full') {
+        if !gg_contains(read(layer)!, 'u.color_transform.yuv_jpeg_full') {
             gg_patches(canvas, 'prepare_gg_jpeg_uniform')!
         }
-        if !read(layer)!.contains('fn document_image_jpeg_upload_supported()') {
+        if !gg_contains(read(layer)!, 'fn document_image_jpeg_upload_supported()') {
             gg_patches(canvas, 'prepare_gg_jpeg_support')!
         }
-        if !read(join(canvas, 'shaders/paint_snippets.metal'))!.contains('gammaParameters_7.w > 0.0f') {
+        if !gg_contains(read(join(canvas, 'shaders/paint_snippets.metal'))!, 'gammaParameters_7.w > 0.0f') {
             gg_patches(canvas, 'prepare_gg_jpeg_shader')!
         }
     }
-	if !read(layer)!.contains('document_opaque bool') { gg_patches(canvas, 'prepare_gg_opaque_layer')! }
-	if !read(join(canvas, 'gpu_surface.v'))!.contains('layer.document_opaque') { gg_patches(canvas, 'prepare_gg_opaque_surface')! }
+	if !gg_contains(read(layer)!, 'document_opaque bool') { gg_patches(canvas, 'prepare_gg_opaque_layer')! }
+	if !gg_contains(read(join(canvas, 'gpu_surface.v'))!, 'layer.document_opaque') { gg_patches(canvas, 'prepare_gg_opaque_surface')! }
 	gg_repair_patches(canvas, 'prepare_gg_yuv_coordinates')!
 	gg_repair_patches(canvas, 'prepare_gg_yuv_subset')!
 	gg_repair_patches(canvas, 'prepare_gg_yuv_luma_subset')!
 	gg_repair_patches(canvas, 'prepare_gg_image_repeat')!
 	gg_repair_patches(canvas, 'prepare_gg_image_quad')!
 	gg_repair_patches(canvas, 'prepare_gg_srgb_gamut')!
-	write_changed(join(canvas, 'vox_document_image.v'), image_helper)!
-	write_changed(join(canvas, 'vox_shadow_mask.v'), read(join(root_dir(), 'tools/ui2/gg_shadow_mask.v'))!)!
-	write_changed(join(canvas, 'vox_document_clip.v'), read(join(root_dir(), 'tools/ui2/gg_document_clip.v'))!)!
+	stage_gg_helper(canvas, 'document_image.v', image_helper)!
+	stage_gg_helper(canvas, 'shadow_mask.v', read(join(root_dir(), 'tools/ui2/gg_shadow_mask.v'))!)!
+	stage_gg_float_alpha_mask(canvas)!
+	stage_gg_helper(canvas, 'document_clip.v', read(join(root_dir(), 'tools/ui2/gg_document_clip.v'))!)!
 	if os.is_file(join(canvas, 'gpu_context.v')) {
 		gg_repair_patches(canvas, 'prepare_gg_windows_canvas')!
 		gg_repair_patches(canvas, 'prepare_gg_d3d11_canvas')!
 		gg_repair_patches(canvas, 'prepare_gg_gl_msaa_resolve')!
+		gg_repair_patches(canvas, 'prepare_gg_discard_attachments')!
 		gg_repair_patches(canvas, 'prepare_gg_gl_image')!
 		gg_repair_patches(canvas, 'prepare_gg_document_gradient_hole')!
 		gg_repair_patches(canvas, 'prepare_gg_conical_gradient')!
 		for name in ['document_surface.v', 'window_gpu_windows.c.v', 'd3d11_canvas_windows.v',
 			'd3d11_canvas_rrect_windows.v'] {
-			write_changed(join(canvas, 'vox_' + name), read(join(root_dir(), 'tools/ui2/gg_' + name))!)!
+			stage_gg_helper(canvas, name, read(join(root_dir(), 'tools/ui2/gg_' + name))!)!
 		}
 	}
 }
@@ -173,6 +218,57 @@ fn patch_sokol_metal_shaders(text string, helper string) !string {
 	return replace_once(patched, vertex, '        vs_lib = vox_gg_metal_compile_vertex_source(desc);\n        if (nil == vs_lib) {')
 }
 
+fn patch_sokol_metal_host_transfers(text string, helper string) !string {
+	queue := '    id<MTLCommandQueue> cmd_queue;'
+	image := '\n    } mtl;\n} _sg_mtl_image_t;'
+	setup := '_SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {'
+	release := '    _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);'
+	create := 'mtl_tex = [_sg.mtl.device newTextureWithDescriptor:mtl_desc];'
+	commit := '        [_sg.mtl.cmd_buffer commit];'
+	mut patched := replace_once(text, queue, queue +
+		'\n    bool vox_host_transfers, vox_frame_failed;\n    id<MTLCommandBuffer> vox_submitted[SG_NUM_INFLIGHT_FRAMES];')!
+	patched = replace_once(patched, image, '\n        bool vox_host_transfer;' + image)!
+	patched = replace_once(patched, setup, '#include ' + json.encode(real(helper)) + '\n\n' + setup)!
+	patched = replace_once(patched, release, '    vox_gg_metal_finish_frames();\n' + release)!
+	patched = replace_once(patched, create, 'mtl_tex = vox_gg_metal_make_texture(mtl_desc, img, desc->label);')!
+	patched = replace_once(patched, commit, '        vox_gg_metal_track_frame();\n' + commit)!
+	pass_start := patched.index('_SOKOL_PRIVATE void _sg_mtl_begin_pass(const sg_pass* pass) {') or {
+		return error('Missing Sokol Metal render pass')
+	}
+	begin := patched.index_after('    if (nil == _sg.mtl.cmd_buffer) {', pass_start) or {
+		return error('Missing Sokol Metal frame command allocation')
+	}
+	end := patched.index_after('\n\n    // if this is first pass in frame, get uniform buffer base pointer', begin) or {
+		return error('Missing Sokol Metal frame command allocation end')
+	}
+	patched = patched[..begin] + '    if (!vox_gg_metal_begin_frame_commands()) {\n        _sg.cur_pass.valid = false;\n        return;\n    }' + patched[end..]
+	shutdown := '    // wait for the last frame to finish\n'
+	patched = replace_once(patched, shutdown, '    vox_gg_metal_submit_compute_only_frame();\n' + shutdown)!
+	return patch_sokol_metal_uniforms(patched)
+}
+
+fn patch_sokol_metal_uniforms(text string) !string {
+	storage := '    id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];'
+	initial := 'newBufferWithLength:(NSUInteger)_sg.mtl.ub_size'
+	bind := '_SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {'
+	copy_destination := '    uint8_t* dst = &_sg.mtl.cur_ub_base_ptr[_sg.mtl.cur_ub_offset];'
+	mut patched := replace_once(text, storage, storage + '\n    bool vox_uniform_buffer_grew;')!
+	patched = replace_once(patched, initial, 'newBufferWithLength:vox_gg_metal_initial_uniform_capacity((NSUInteger)_sg.mtl.ub_size)')!
+	patched = replace_once(patched, bind, bind + '\n    _sg.mtl.vox_uniform_buffer_grew = false;')!
+	patched = replace_once(patched, copy_destination, '    if (!vox_gg_metal_reserve_uniforms(data->size)) return;\n' + copy_destination)!
+	for stage in ['Vertex', 'Fragment'] {
+		offset := '[_sg.mtl.cmd_encoder set${stage}BufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];'
+		buffer := '[_sg.mtl.cmd_encoder set${stage}Buffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index] offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:(NSUInteger)ub_index];'
+		name := stage.to_lower()
+		offset_stat := '_sg_stats_add(metal.uniforms.num_set_${name}_buffer_offset, 1);'
+		buffer_stat := '_sg_stats_add(metal.bindings.num_set_${name}_buffer, 1);'
+		patched = replace_once(patched, offset + '\n        ' + offset_stat,
+			'if (_sg.mtl.vox_uniform_buffer_grew) {\n            ' + buffer + '\n            ' + buffer_stat +
+			'\n        } else {\n            ' + offset + '\n            ' + offset_stat + '\n        }')!
+	}
+	return patched
+}
+
 fn patch_sokol_metal_pipelines(text string, helper string) !string {
 	start := '_SOKOL_PRIVATE sg_resource_state _sg_mtl_create_pipeline('
 	end := '_SOKOL_PRIVATE void _sg_mtl_discard_pipeline('
@@ -212,12 +308,14 @@ fn prepare_sokol(modules string, vlib string) !string {
 	mut helpers := [d3d11_helper]
 	$if macos {
 		metal_helper := join(root_dir(), 'native/include/native_gg_metal_transfer.h')
+		host_helper := join(root_dir(), 'native/include/native_gg_metal_host_transfer.h')
 		shader_helper := join(root_dir(), 'native/include/native_gg_metal_shaders.h')
 		pipeline_helper := join(root_dir(), 'native/include/native_gg_metal_pipelines.h')
 		header = patch_sokol_metal(header, metal_helper)!
 		header = patch_sokol_metal_shaders(header, shader_helper)!
+		header = patch_sokol_metal_host_transfers(header, host_helper)!
 		header = patch_sokol_metal_pipelines(header, pipeline_helper)!
-		helpers << [metal_helper, shader_helper, pipeline_helper]
+		helpers << [metal_helper, host_helper, shader_helper, pipeline_helper]
 	}
 	patches := json.parse($embed_file('gg_patches.json').to_string())!.as_map()
 	d3d11_patches := patches['prepare_sokol_d3d11_transfers'] or { return error('Missing Sokol D3D11 transfer patches') }
