@@ -346,19 +346,21 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	next := frame.program_counter + 1
+	// run_executable() has already validated these operands. Keep the live
+	// frame bounds check, including the store after a call or getter returns.
 	if instruction.op == .get_callee_and_this {
 		value, receiver := vm.execute_callee_read(instruction, executable)!
-		frame.store_dispatch_value(instruction.dst.slot(executable, frame.argument_count, true)!, value)!
-		frame.store_dispatch_value(instruction.rhs.slot(executable, frame.argument_count, true)!, receiver)!
+		frame.store_dispatch_value(instruction.dst.validated_slot(executable), value)!
+		frame.store_dispatch_value(instruction.rhs.validated_slot(executable), receiver)!
 		return next
 	}
 	mut left := js_undefined()
 	mut right := js_undefined()
 	if instruction.op in [.call, .construct, .super_construct, .get_property] {
-		left = frame.checked_dispatch_value(instruction.lhs.slot(executable, frame.argument_count, false)!)!
+		left = frame.checked_dispatch_value(instruction.lhs.validated_slot(executable))!
 		if left.is_special_empty_value() { return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand') }
 		if instruction.op in [.call, .get_property] {
-			right = frame.checked_dispatch_value(instruction.rhs.slot(executable, frame.argument_count, false)!)!
+			right = frame.checked_dispatch_value(instruction.rhs.validated_slot(executable))!
 			if right.is_special_empty_value() { return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand') }
 		}
 	}
@@ -367,7 +369,7 @@ fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Exec
 		.get_property { vm.execute_property_read(left, right, instruction.strict)! }
 		else { vm.execute_binding_read(instruction, executable)! }
 	}
-	frame.store_dispatch_value(instruction.dst.slot(executable, frame.argument_count, true)!, result)!
+	frame.store_dispatch_value(instruction.dst.validated_slot(executable), result)!
 	return next
 }
 
