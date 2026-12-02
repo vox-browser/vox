@@ -9044,6 +9044,7 @@ pub fn (style_value &StyleValue) is_color_function() bool {
 
 pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleValue {
 	return match style_value {
+		AngleStyleValue { style_value.absolutized(context) }
 		BackgroundSizeStyleValue { style_value.absolutized(context) }
 		BasicShapeStyleValue { style_value.absolutized(context) }
 		BorderShapeStyleValue { style_value.absolutized(context) }
@@ -9062,6 +9063,7 @@ pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleVal
 		FilterValueListStyleValue { style_value.absolutized(context) }
 		FunctionStyleValue { style_value.absolutized(context) }
 		FontStyleStyleValue { style_value.absolutized(context) }
+		FrequencyStyleValue { style_value.absolutized(context) }
 		GridTrackPlacementStyleValue { StyleValue(style_value.absolutized(context)) }
 		GridTrackSizeListStyleValue { StyleValue(style_value.absolutized(context)) }
 		HSLColorStyleValue { absolutize_relative_color(style_value, context) or { StyleValue(style_value.absolutized(context)) } }
@@ -9083,12 +9085,14 @@ pub fn (style_value StyleValue) absolutized(context ComputationContext) StyleVal
 		RandomValueSharingStyleValue { style_value.absolutized(context) }
 		RatioStyleValue { style_value.absolutized(context) }
 		RectStyleValue { style_value.absolutized(context) }
+		ResolutionStyleValue { style_value.absolutized(context) }
 		RGBColorStyleValue { absolutize_relative_color(style_value, context) or { StyleValue(style_value.absolutized(context)) } }
 		ScrollbarColorStyleValue { style_value.absolutized(context) }
 		ShadowStyleValue { style_value.absolutized(context) }
 		StyleValueList { style_value.absolutized(context) }
 		SuperellipseStyleValue { style_value.absolutized(context) }
 		TextIndentStyleValue { style_value.absolutized(context) }
+		TimeStyleValue { style_value.absolutized(context) }
 		TransformationStyleValue { StyleValue(style_value.absolutized(context)) }
 		TreeCountingFunctionStyleValue { style_value.absolutized(context) }
 		TupleStyleValue { style_value.absolutized(context) }
@@ -9242,7 +9246,7 @@ pub fn (style_value StyleValue) tokenize() []ComponentValue {
 	if style_value is UnresolvedStyleValue {
 		return style_value.tokenize()
 	}
-	return parse_component_values_for_value_logic(style_value.to_string())
+	return parse_component_values_for_value_logic(style_value.to_string_with_mode(.resolved_value))
 }
 
 // https://drafts.css-houdini.org/css-typed-om-1/#reify-as-a-cssstylevalue

@@ -13784,14 +13784,14 @@ pub fn StyleComputer.compute_math_depth(absolutized_value &dom.StyleValue, inher
 	// - If the specified value of math-depth is auto-add and the inherited value of math-style is compact
 	//   then the computed value of math-depth of the element is its inherited value plus one.
 	if parsed_value.to_keyword() == .auto_add && inherited_math_style == .compact {
-		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(inherited_math_depth + 1))))
+		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(saturating_math_depth_add(i64(inherited_math_depth), 1))))
 	}
 
 	// - If the specified value of math-depth is of the form add(<integer>) then the computed value of
 	//   math-depth of the element is its inherited value plus the specified integer.
 	if parsed_value is FunctionStyleValue {
-		depth := inherited_math_depth + int(int_from_style_value(parsed_value.value()))
-		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(i64(depth))))
+		depth := saturating_math_depth_add(i64(inherited_math_depth), int_from_style_value(parsed_value.value()))
+		return dom_style_value_from_value_logic(StyleValue(IntegerStyleValue.create(depth)))
 	}
 
 	// - If the specified value of math-depth is of the form <integer> then the computed value of math-depth
@@ -16609,22 +16609,46 @@ pub fn (s &StyleComputer) computation_context_cache_is_empty() bool {
 	return s.cached_font_computation_context == none && s.cached_line_height_computation_context == none && s.cached_generic_computation_context == none
 }
 
-pub fn (s &StyleComputer) get_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+fn property_uses_font_computation_context(property_id PropertyID) bool {
 	// writing-mode precedes font computation. Use the inherited font context
 	// here so it cannot populate the generic cache before font metrics are ready.
-	font_computation_property := property_id in [.color_scheme, .font_family, .font_feature_settings,
+	return property_id in [.color_scheme, .font_family, .font_feature_settings,
 		.font_kerning, .font_optical_sizing, .font_size, .font_style, .font_variant_alternates,
 		.font_variant_caps, .font_variant_east_asian, .font_variant_emoji, .font_variant_ligatures,
 		.font_variant_numeric, .font_variant_position, .font_variation_settings, .font_weight,
 		.font_width, .math_depth, .text_rendering, .writing_mode]
-	if font_computation_property {
-		if cached := s.cached_font_computation_context {
-			// The target writing mode may have been computed since this cache
-			// was populated. Refresh its axis without changing inherited metrics.
-			mut context := cached
-			context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-			return context
-		}
+}
+
+pub fn (s &StyleComputer) get_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+	font_context := property_uses_font_computation_context(property_id)
+	cached_context := if font_context {
+		s.cached_font_computation_context
+	} else if property_id == .line_height {
+		s.cached_line_height_computation_context
+	} else {
+		s.cached_generic_computation_context
+	}
+	if cached := cached_context {
+		// The target writing mode may have been computed since this cache
+		// was populated. Refresh its axis without changing inherited metrics.
+		mut context := cached
+		context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
+		return context
+	}
+	context := s.make_computation_context_for_property(property_id, computed_properties, abstract_element)
+	mut mutable_s := unsafe { &StyleComputer(s) }
+	if font_context {
+		mutable_s.cached_font_computation_context = context
+	} else if property_id == .line_height {
+		mutable_s.cached_line_height_computation_context = context
+	} else {
+		mutable_s.cached_generic_computation_context = context
+	}
+	return context
+}
+
+fn (s &StyleComputer) make_computation_context_for_property(property_id PropertyID, computed_properties &ComputedProperties, abstract_element ?dom.AbstractElement) ComputationContext {
+	if property_uses_font_computation_context(property_id) {
 		// StyleComputer::get_computation_context_for_property() deliberately
 		// resolves font-relative units against the inheritance parent. The
 		// partially built current style may contain the temporary 13px value used
@@ -16677,22 +16701,9 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 			length_resolution_context: length_resolution_context
 			abstract_element: abstract_element
 		}
-		mut mutable_s := unsafe { &StyleComputer(s) }
-		mutable_s.cached_font_computation_context = context
 		return context
 	}
 
-	if property_id == .line_height {
-		if cached := s.cached_line_height_computation_context {
-			mut context := cached
-			context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-			return context
-		}
-	} else if cached := s.cached_generic_computation_context {
-		mut context := cached
-		context.length_resolution_context.subject_inline_axis_is_horizontal = computed_properties.writing_mode() == .horizontal_tb
-		return context
-	}
 	is_document_element := if current := abstract_element {
 		current.pseudo_element() == none && current.element().is_document_element()
 	} else {
@@ -16755,12 +16766,6 @@ pub fn (s &StyleComputer) get_computation_context_for_property(property_id Prope
 		}
 		color_scheme: computed_properties.color_scheme(preferred_color_scheme_from_string(s.document_.preferred_color_scheme()),s.document_.supported_color_schemes())
 		abstract_element: abstract_element
-	}
-	mut mutable_s := unsafe { &StyleComputer(s) }
-	if property_id == .line_height {
-		mutable_s.cached_line_height_computation_context = context
-	} else {
-		mutable_s.cached_generic_computation_context = context
 	}
 	return context
 }

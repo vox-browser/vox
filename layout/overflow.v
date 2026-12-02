@@ -125,7 +125,12 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 				}
 			}
 			raw_child_rect := overflow_box_border_rect(child, state) or { continue }
-			child_rect := overflow_transformed_border_rect(child, state, raw_child_rect)
+			affine := overflow_rect_transform(child, state)
+			child_rect := if transform := affine {
+				overflow_transformed_rect(raw_child_rect, transform)
+			} else {
+				raw_child_rect
+			}
 			wholly_in_unreachable_horizontal_axis := if overflow_directions.horizontal_axis_is_positive {
 				child_rect.right().raw_value() < padding_box.left().raw_value()
 			} else {
@@ -173,7 +178,10 @@ fn measure_scrollable_overflow(mut state LayoutState, box &Node, contained_boxes
 			}
 			if child.computed_values().overflow_x() == .visible
 				|| child.computed_values().overflow_y() == .visible {
-				child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				mut child_overflow := measure_scrollable_overflow(mut state, child, contained_boxes)
+				if transform := affine {
+					child_overflow = overflow_transformed_rect(child_overflow, transform)
+				}
 				if !overflow_rect_is_empty(child_overflow) {
 					if child.computed_values().overflow_x() == .visible && !wholly_in_unreachable_horizontal_axis {
 						scrollable_overflow_rect = overflow_rect_united_horizontally(scrollable_overflow_rect, child_overflow)
@@ -382,24 +390,44 @@ fn overflow_rect_united_vertically(a css.CSSPixelRect, b css.CSSPixelRect) css.C
 	}
 }
 
-// Transform overflow includes both the pre-transform and transformed bounds.
-fn overflow_transformed_border_rect(node &Node, state &LayoutState, rect css.CSSPixelRect) css.CSSPixelRect {
- computed := node.computed_values()
- if computed_transform_is_none(computed) { return rect }
- styled := node.as_node_with_style() or { return rect }
- used := state.try_get(styled) or { return rect }
- position := layout_offset_in_svg_user_space(node,state,used)
- reference := paintable_box_transform_reference_box(node,computed,used,position,state)
- matrix := resolved_computed_transform_4x4_matrix(computed,reference.x,reference.y,reference.width,reference.height)
- affine := css.project_plane_to_affine_transform(matrix) or { return rect }
- mut left,mut right := rect.left().to_double(),rect.right().to_double()
- mut top,mut bottom := rect.top().to_double(),rect.bottom().to_double()
- for x in [rect.left().to_double(),rect.right().to_double()] {
-  for y in [rect.top().to_double(),rect.bottom().to_double()] {
-   tx,ty := affine[0]*x+affine[2]*y+affine[4],affine[1]*x+affine[3]*y+affine[5]
-   if tx<left { left=tx };if tx>right { right=tx }
-   if ty<top { top=ty };if ty>bottom { bottom=ty }
-  }
- }
- return css.CSSPixelRect.new(left,top,right-left,bottom-top)
+fn overflow_rect_transform(node &Node, state &LayoutState) ?[6]f64 {
+	computed := node.computed_values()
+	if computed_transform_is_none(computed) {
+		return none
+	}
+	styled := node.as_node_with_style() or { return none }
+	used := state.try_get(styled) or { return none }
+	position := layout_offset_in_svg_user_space(node, state, used)
+	reference := paintable_box_transform_reference_box(node, computed, used, position, state)
+	matrix := resolved_computed_transform_4x4_matrix(computed, reference.x, reference.y,
+		reference.width, reference.height)
+	return css.project_plane_to_affine_transform(matrix)
+}
+
+// Project a child's contribution into its parent's scrollable overflow space.
+// Normal-flow alignment bounds are retained separately before transforms.
+fn overflow_transformed_rect(rect css.CSSPixelRect, affine [6]f64) css.CSSPixelRect {
+	mut left := affine[0] * rect.left().to_double() + affine[2] * rect.top().to_double() + affine[4]
+	mut top := affine[1] * rect.left().to_double() + affine[3] * rect.top().to_double() + affine[5]
+	mut right := left
+	mut bottom := top
+	for x in [rect.left().to_double(), rect.right().to_double()] {
+		for y in [rect.top().to_double(), rect.bottom().to_double()] {
+			tx := affine[0] * x + affine[2] * y + affine[4]
+			ty := affine[1] * x + affine[3] * y + affine[5]
+			if tx < left {
+				left = tx
+			}
+			if tx > right {
+				right = tx
+			}
+			if ty < top {
+				top = ty
+			}
+			if ty > bottom {
+				bottom = ty
+			}
+		}
+	}
+	return css.CSSPixelRect.new(left, top, right - left, bottom - top)
 }

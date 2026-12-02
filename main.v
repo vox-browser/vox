@@ -5875,7 +5875,7 @@ fn (mut app BrowserApp) add_native_svg_filter_graph(filter painting.GfxFilter, t
 		}
 		x_channel := native_svg_channel(node.string_parameters['x_channel'] or { 'A' })
 		y_channel := native_svg_channel(node.string_parameters['y_channel'] or { 'A' })
-		tile_size := native_svg_turbulence_tile_size(node)
+		tile_size := native_svg_turbulence_tile_size_in_user_space(node, matrix)
 		C.native_add_svg_filter_node(node.id, kind, parameters[0], parameters[1], parameters[2], parameters[3], tile_size[0], tile_size[1], gg.rgba(node.color.r, node.color.g, node.color.b, node.color.a), mode, x_channel, y_channel)
 		unsafe {
 			if node.input_ids.len > 0 {

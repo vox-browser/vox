@@ -1128,6 +1128,11 @@ pub fn compute_required_invalidation(old_style &ComputedProperties, new_style &C
 // and applies retained style to an existing layout tree when no rebuild is
 // required.
 fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom.AbstractElement, did_change_custom_properties &bool) (RequiredInvalidationAfterStyleChange, &ComputedProperties) {
+	return s.recompute_style_with_ancestor_filter(mut abstract_element, did_change_custom_properties, false)
+}
+
+fn (s &StyleComputer) recompute_style_with_ancestor_filter(mut abstract_element dom.AbstractElement,
+	did_change_custom_properties &bool, ancestors_seeded bool) (RequiredInvalidationAfterStyleChange, &ComputedProperties) {
 	s.begin_computed_property_page_batch()
 	defer { s.end_computed_property_page_batch() }
 	platform.cooperative_work_checkpoint()
@@ -1190,6 +1195,8 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 	process_backdrop := element.rendered_in_top_layer()
 	process_marker := had_list_marker || computed.display().is_list_item()
 	mut mutable_computer := unsafe { &StyleComputer(s) }
+	mut pseudo_filter_ancestors := []&dom.Element{}
+	mut did_push_pseudo_ancestors := false
 	for pseudo_element in pseudo_elements {
 		if (pseudo_element == .backdrop && !process_backdrop)
 			|| (pseudo_element == .marker && !process_marker) { continue }
@@ -1205,9 +1212,12 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 		mut new_pseudo_style := ?&ComputedProperties(none)
 		has_candidate := scope.has_indexed_candidate_rule_for_pseudo_element(pseudo_abstract, css_pseudo_element)
 		if has_candidate {
-			// Bucket admission does not match selectors. Only a cascade needs
-			// the originating element in the ancestor filter for its pseudo.
-			mutable_computer.push_ancestor(abstract_element.element())
+			// Recomputations outside the top-down style walk may have no
+			// ancestor filter. Seed the entire chain once for this pseudo batch.
+			if !ancestors_seeded && !did_push_pseudo_ancestors {
+				pseudo_filter_ancestors = mutable_computer.push_animation_recompute_ancestors(*abstract_element)
+				did_push_pseudo_ancestors = true
+			}
 			new_pseudo_style = s.compute_pseudo_element_style_if_needed_tracking_custom_property_changes(pseudo_abstract, did_change_custom_properties)
 		}
 		if pseudo_style := new_pseudo_style {
@@ -1223,9 +1233,9 @@ fn (s &StyleComputer) recompute_style_with_invalidation(mut abstract_element dom
 			}
 			pseudo_abstract.set_computed_properties(none)
 		}
-		if has_candidate {
-			mutable_computer.pop_ancestor(abstract_element.element())
-		}
+	}
+	for ancestor in pseudo_filter_ancestors {
+		mutable_computer.pop_ancestor(ancestor)
 	}
 
 	if old_style != none && (element_style_changed || element_custom_properties_changed) {
@@ -1270,6 +1280,11 @@ struct InheritedStyleOldValue {
 // place, preserving the cascaded-property and computed-style objects exactly as
 // upstream does.
 fn (s &StyleComputer) recompute_inherited_style_with_invalidation(mut abstract_element dom.AbstractElement) RequiredInvalidationAfterStyleChange {
+	return s.recompute_inherited_style_with_ancestor_filter(mut abstract_element, false)
+}
+
+fn (s &StyleComputer) recompute_inherited_style_with_ancestor_filter(mut abstract_element dom.AbstractElement,
+	ancestors_seeded bool) RequiredInvalidationAfterStyleChange {
 	// A first-line style inherits through the originating element as well.
 	// Refresh its cascade alongside inherited font/color changes instead of
 	// leaving layout with the previous pseudo's immutable font snapshot.
@@ -1277,14 +1292,16 @@ fn (s &StyleComputer) recompute_inherited_style_with_invalidation(mut abstract_e
 		|| (abstract_element.pseudo_element() == none
 			&& computed_properties_for_pseudo_element(abstract_element.element(), .first_line) != none) {
 		// The animation-only inherited walk does not maintain the selector
-		// ancestor filter. A table's full cascade still needs that context.
+		// ancestor filter. Every full cascade entered here needs that context,
+		// including inherited animation endpoints and first-line refreshes.
 		mut computer := unsafe { &StyleComputer(s) }
-		filter_ancestors := if is_quirks_table(*abstract_element) {
+		filter_ancestors := if ancestors_seeded { []&dom.Element{} } else {
 			computer.push_animation_recompute_ancestors(*abstract_element)
-		} else { []&dom.Element{} }
+		}
 		defer { for ancestor in filter_ancestors { computer.pop_ancestor(ancestor) } }
 		mut changed_custom_properties := false
-		invalidation,_ := s.recompute_style_with_invalidation(mut abstract_element,&changed_custom_properties)
+		invalidation, _ := s.recompute_style_with_ancestor_filter(mut abstract_element,
+			&changed_custom_properties, true)
 		return invalidation
 	}
 	load_instruction_stage := processmetrics.begin_thread_instruction_substage('style_inherited_refresh')
@@ -1881,8 +1898,8 @@ fn style_computer_update_animated_style_callback(target voidptr) {
 				|| target_element.element().style_uses_inherit_css_function()) {
 			mut mutable_target := target_element
 			mut did_change_custom_properties := false
-			target_invalidation, _ := style_computer.recompute_style_with_invalidation(mut mutable_target,
-				&did_change_custom_properties)
+			target_invalidation, _ := style_computer.recompute_style_with_ancestor_filter(mut mutable_target,
+				&did_change_custom_properties, true)
 			invalidation = required_invalidation_after_style_change_or(invalidation,
 				target_invalidation)
 			target_was_recomputed = true
@@ -2085,7 +2102,8 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
             note_style_pass(reason)
             record_diagnostic_style_update_element(reason, element)
 			mut abstract_element := dom.AbstractElement.new(element, none)
-			node_invalidation, _ = style_computer.recompute_style_with_invalidation(mut abstract_element, &did_change_custom_properties)
+			node_invalidation, _ = style_computer.recompute_style_with_ancestor_filter(mut abstract_element,
+				&did_change_custom_properties, true)
 		} else {
 			mut font_inputs_refreshed := false
 			if element.has_pending_font_input_update() {
@@ -2100,14 +2118,15 @@ fn update_style_recursively(mut style_computer StyleComputer, node &dom.Node, ne
                     record_diagnostic_style_update_cause(7)
                     note_style_pass(7)
 					mut abstract_element := dom.AbstractElement.new(element, none)
-					node_invalidation, _ = style_computer.recompute_style_with_invalidation(mut abstract_element, &did_change_custom_properties)
+					node_invalidation, _ = style_computer.recompute_style_with_ancestor_filter(mut abstract_element,
+						&did_change_custom_properties, true)
 					font_inputs_refreshed = true
 				}
 			}
 			if needs_inherited_style_update && !font_inputs_refreshed {
 				note_style_pass(8)
 				mut abstract_element := dom.AbstractElement.new(element, none)
-				node_invalidation = style_computer.recompute_inherited_style_with_invalidation(mut abstract_element)
+				node_invalidation = style_computer.recompute_inherited_style_with_ancestor_filter(mut abstract_element, true)
 			}
 			if recompute_elements_depending_on_custom_properties {
 				mut mutable_element := unsafe { &dom.Element(element) }

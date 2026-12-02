@@ -557,10 +557,12 @@ fn affine_mapped_bounds(transform Affine, rect Rect) Rect {
 
 fn svg_filter_node_from_user_space(node GfxFilterNode, transform Affine) GfxFilterNode {
 	mut parameters := node.parameters.clone()
+	scale_x := math.hypot(transform.a, transform.b)
+	scale_y := math.hypot(transform.c, transform.d)
 	match node.kind {
 		'blur', 'erode', 'dilate' {
-			parameters['radius_x'] = (node.parameters['radius_x'] or { 0.0 }) * math.hypot(transform.a, transform.b)
-			parameters['radius_y'] = (node.parameters['radius_y'] or { 0.0 }) * math.hypot(transform.c, transform.d)
+			parameters['radius_x'] = (node.parameters['radius_x'] or { 0.0 }) * scale_x
+			parameters['radius_y'] = (node.parameters['radius_y'] or { 0.0 }) * scale_y
 		}
 		'offset' {
 			dx := node.parameters['dx'] or { 0.0 }
@@ -568,8 +570,24 @@ fn svg_filter_node_from_user_space(node GfxFilterNode, transform Affine) GfxFilt
 			parameters['dx'] = transform.a * dx + transform.c * dy
 			parameters['dy'] = transform.b * dx + transform.d * dy
 		}
+		'turbulence' {
+			// Frequencies are inverse lengths. Keep collapsed axes finite.
+			parameters['base_frequency_x'] = if scale_x > 0 {
+				(node.parameters['base_frequency_x'] or { 0.0 }) / scale_x
+			} else {
+				0.0
+			}
+			parameters['base_frequency_y'] = if scale_y > 0 {
+				(node.parameters['base_frequency_y'] or { 0.0 }) / scale_y
+			} else {
+				0.0
+			}
+			parameters['tile_width'] = math.round((node.parameters['tile_width'] or { 0.0 }) * scale_x)
+			parameters['tile_height'] = math.round((node.parameters['tile_height'] or { 0.0 }) * scale_y)
+		}
 		'displacement-map' {
-			parameters['scale'] = (node.parameters['scale'] or { 0.0 }) * math.sqrt(math.abs(transform.a * transform.d - transform.b * transform.c))
+			// The renderer accepts one scale; match upstream's horizontal scale.
+			parameters['scale'] = (node.parameters['scale'] or { 0.0 }) * scale_x
 		}
 		else {
 			return node

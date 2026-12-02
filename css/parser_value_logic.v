@@ -13936,6 +13936,18 @@ fn (mut parser Parser) parse_descriptor_value_tokens(at_rule_id AtRuleID, descri
 		// descriptors do not. @function result/custom descriptors explicitly opt
 		// in because their values are substituted when the function is invoked.
 		if at_rule_id != .function_rule {
+			rule_name := match at_rule_id {
+				.font_face { '@font-face' }
+				.page { '@page' }
+				.counter_style { '@counter-style' }
+				.function_rule { '@function' }
+			}
+			parser_report_error(ParsingError(InvalidPropertyError{
+				rule_name: rule_name
+				property_name: descriptor_id_to_string(descriptor_id)
+				value_string: serialize_a_series_of_component_values(descriptor_values)
+				description: 'ASFs are not supported in this descriptor'
+			}))
 			return none
 		}
 		return StyleValue(UnresolvedStyleValue.create_with_presence(descriptor_values, substitution_presence, none))

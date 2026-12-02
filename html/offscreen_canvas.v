@@ -315,15 +315,21 @@ pub fn (mut context OffscreenCanvasRenderingContext2D) begin_path() {
 	context.CanvasPath.path_ = CanvasGfxPath{}
 }
 
+fn canvas_image_data_dimension(dimension int) !u32 {
+	// WebIDL long dimensions include INT32_MIN. Its magnitude cannot fit the
+	// checked-u32 ImageData byte allocation, even for a single row. Reject it
+	// before signed negation; also protect direct V callers with wider ints.
+	if dimension < -2147483647 || dimension > 2147483647 {
+		return error('IndexSizeError: specified image size could not be created')
+	}
+	return u32(if dimension < 0 { -dimension } else { dimension })
+}
+
 pub fn (context &OffscreenCanvasRenderingContext2D) create_image_data(width int, height int, settings ?ImageDataSettings) !&ImageData {
 	if width == 0 || height == 0 {
 		return error('IndexSizeError: width and height must be non-zero')
 	}
-	return ImageData.create(u32(if width < 0 { -width } else { width }), u32(if height < 0 {
-		-height
-	} else {
-		height
-	}), settings)
+	return ImageData.create(canvas_image_data_dimension(width)!, canvas_image_data_dimension(height)!, settings)
 }
 
 pub fn (context &OffscreenCanvasRenderingContext2D) create_image_data_from(source &ImageData) !&ImageData {
@@ -339,11 +345,11 @@ pub fn (context &OffscreenCanvasRenderingContext2D) get_image_data(x int, y int,
 	if !context.origin_clean() {
 		return error('SecurityError: CanvasRenderingContext2D is not origin-clean')
 	}
+	actual_width := int(canvas_image_data_dimension(width)!)
+	actual_height := int(canvas_image_data_dimension(height)!)
+	mut result := ImageData.create(u32(actual_width), u32(actual_height), settings)!
 	actual_x := if width < 0 { x + width } else { x }
 	actual_y := if height < 0 { y + height } else { y }
-	actual_width := if width < 0 { -width } else { width }
-	actual_height := if height < 0 { -height } else { height }
-	mut result := ImageData.create(u32(actual_width), u32(actual_height), settings)!
 	bitmap := context.canvas_.bitmap() or { return result }
 	mut result_pixels := result.data()
 	// Canvas2DContextBase.cpp: ImageData receives unpremultiplied pixels.

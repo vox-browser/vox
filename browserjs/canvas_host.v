@@ -8,6 +8,7 @@ import encoding.base64
 import geometry
 import html
 import math
+import webidl
 import x.json2
 
 pub type CanvasBeforeDrawHook = fn (&Runtime) !
@@ -101,6 +102,13 @@ fn canvas_host_args(request map[string]json2.Any) []json2.Any {
 fn canvas_host_arg(args []json2.Any, index int) f64 {
 	if index >= args.len { return math.nan() }
 	return canvas_host_number(args[index])
+}
+
+fn canvas_host_long_arg(args []json2.Any, index int) !int {
+	// Canvas image-data dimensions and coordinates are WebIDL long values.
+	// Reduce them to the signed 32-bit range before any native integer cast.
+	return int(webidl.convert_to_int(webidl.number_value(canvas_host_arg(args, index)),
+		32, true, .no, .no)!)
 }
 
 fn canvas_host_string(value json2.Any) string {
@@ -605,9 +613,9 @@ fn (mut host CanvasHost) call_request(request map[string]json2.Any) !string {
 		}
 		'getImageData', 'createImageData' {
 			image := if method == 'getImageData' {
-				context.get_image_data(int(canvas_host_arg(args, 0)), int(canvas_host_arg(args, 1)), int(canvas_host_arg(args, 2)), int(canvas_host_arg(args, 3)), none)!
+				context.get_image_data(canvas_host_long_arg(args, 0)!, canvas_host_long_arg(args, 1)!, canvas_host_long_arg(args, 2)!, canvas_host_long_arg(args, 3)!, none)!
 			} else {
-				context.create_image_data(int(canvas_host_arg(args, 0)), int(canvas_host_arg(args, 1)), none)!
+				context.create_image_data(canvas_host_long_arg(args, 0)!, canvas_host_long_arg(args, 1)!, none)!
 			}
 			result = canvas_host_image_data(image)
 		}

@@ -623,9 +623,7 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() && token.tag_name in formatting_end_tags {
-		if p.run_the_adoption_agency_algorithm(token) == .run_any_other_end_tag_steps {
-			p.in_body_any_other_end_tag(mut token)
-		}
+		p.run_the_adoption_agency_algorithm(token)
 		return
 	}
 	if token.is_start_tag() && token.tag_name in ['applet', 'marquee', 'object'] {
@@ -917,13 +915,13 @@ fn (mut p HTMLParser) handle_in_body(mut token HTMLToken) {
 		return
 	}
 	if token.is_end_tag() {
-		p.in_body_any_other_end_tag(mut token)
+		p.in_body_any_other_end_tag(token)
 		return
 	}
 }
 
 // https://html.spec.whatwg.org/multipage/parsing.html#parsing-main-inbody (any other end tag)
-fn (mut p HTMLParser) in_body_any_other_end_tag(mut token HTMLToken) {
+fn (mut p HTMLParser) in_body_any_other_end_tag(token &HTMLToken) {
 	for i := p.stack_of_open_elements.elements.len - 1; i >= 0; i-- {
 		node := p.stack_of_open_elements.elements[i]
 		if node.local_name() == token.tag_name {

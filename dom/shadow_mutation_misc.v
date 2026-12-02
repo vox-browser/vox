@@ -3322,19 +3322,11 @@ fn run_encoding_sniffing_algorithm(document &Document, data ByteBuffer, mime mim
 	return 'UTF-8'
 }
 
-// TextCodec::Decoder::validate(): whether the bytes are valid in the decoder's encoding. Only the UTF-8
-// decoder overrides this to actually validate; other encodings' decoders can't fail, so accept them.
-fn text_decoder_validate(data ByteBuffer, content_encoding ?string) bool {
-	encoding := content_encoding or { 'utf-8' }
-	if encoding.to_lower() == 'utf-8' {
-		return is_valid_utf8(data)
-	}
-	return true
-}
-
-fn text_decoder_to_utf8(data ByteBuffer, content_encoding ?string) !string {
+// XML must reject malformed bytes in every supported encoding. Let the decode
+// operation validate its input so no replacement characters enter the parser.
+fn decode_xml_document_bytes(data ByteBuffer, content_encoding ?string) !string {
 	label := content_encoding or { 'utf-8' }
-	decoder := textencoding.TextDecoder.construct(label, textencoding.TextDecoderOptions{})!
+	decoder := textencoding.TextDecoder.construct(label, textencoding.TextDecoderOptions{fatal: true})!
 	return decoder.decode(data, textencoding.TextDecodeOptions{})!
 }
 
@@ -3481,13 +3473,9 @@ pub fn build_xml_document(mut document Document, data ByteBuffer, content_encodi
 	// are the ones that must be used when determining the character encoding according to the rules given in the above specifications.
 	encoding := xml_decoder_label(&document, data, mime_type_from_essence('application/xml'),
 		content_encoding)
-	if !text_decoder_validate(data, encoding) {
+	source := decode_xml_document_bytes(data, encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
-		return false
-	}
-	source := text_decoder_to_utf8(data, encoding) or {
-		convert_to_xml_error_document(mut document, 'Failed to decode XML document: ${err}')
 		return false
 	}
 	document.source = source
@@ -3535,16 +3523,9 @@ fn load_xml_document(navigation_params &NavigationParams, type_ mimesniff.MimeTy
 	content_encoding := mime_type_parameter(type_, 'charset')
 	encoding := xml_decoder_label(document, navigation_params.response_body, type_,
 		content_encoding)
-	if !text_decoder_validate(navigation_params.response_body, encoding) {
+	source := decode_xml_document_bytes(navigation_params.response_body, encoding) or {
 		convert_to_xml_error_document(mut document,
 			'XML Document contains improperly-encoded characters')
-		// NB: This ensures that the `load` event gets fired for the frame loading this document.
-		document.completely_finish_loading()
-		return document
-	}
-
-	source := text_decoder_to_utf8(navigation_params.response_body, encoding) or {
-		convert_to_xml_error_document(mut document, 'Failed to decode XML document: ${err}')
 		// NB: This ensures that the `load` event gets fired for the frame loading this document.
 		document.completely_finish_loading()
 		return document

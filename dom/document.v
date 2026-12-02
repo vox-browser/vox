@@ -14209,7 +14209,7 @@ pub fn Document.parse_html_unsafe(associated_document &Document, html string) !&
 	compliant_html := associated_document.trusted_types_compliant_html(html, 'document-parse-html-unsafe')!
 
 	// 2. Let document be a new Document, whose content type is "text/html".
-	mut doc := Document.create_for_fragment_parsing()
+	mut doc := Document.create(url_about_blank())
 	doc.set_content_type('text/html')
 	if hook := associated_document.html_fragment_parsing_hook() {
 		doc.set_html_fragment_parsing_hook(hook)

@@ -736,3 +736,13 @@ fn test_custom_property_keeps_its_original_source_text() {
 	assert css_text_of('a { --x: url( a.png ) }')? == 'a { --x: url( a.png ); }'
 	assert css_text_of('a { --x: a,  b }')? == 'a { --x: a,  b; }'
 }
+
+fn test_an_plus_b_handles_full_width_distances_and_step_magnitudes() {
+	ascending := ANPlusBPattern{step_size: 2, offset: min_int}
+	assert ascending.matches(2)
+	assert !ascending.matches(1)
+	descending := ANPlusBPattern{step_size: min_int, offset: max_int}
+	assert descending.matches(-1)
+	assert descending.matches(max_int)
+	assert !descending.matches(0)
+}

@@ -255,6 +255,14 @@ fn (mut model NavigableModel) handle_as_a_download(response &fetch.Response,
 // Navigation responses use the same download pipeline as explicit hyperlink
 // downloads, but retain the navigation and request-server identities so the
 // page client can adopt an already-running response body.
+fn stop_navigation_download(response &fetch.Response, controller ?&fetch.FetchController) {
+	if mut actual_controller := controller {
+		actual_controller.stop_fetch()
+	} else {
+		response.resume_body_delivery()
+	}
+}
+
 fn (mut model NavigableModel) handle_navigation_response_as_download(
 	navigation_params &NavigationParams, source_allows_downloading bool,
 	interface_origin ?dom.Origin, initial_data []u8) bool {
@@ -265,11 +273,11 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 
 	target_allows_downloading := !navigation_params.final_sandboxing_flags.contains(.sandboxed_downloads)
 	if !source_allows_downloading || !target_allows_downloading {
-		response.resume_body_delivery()
+		stop_navigation_download(response, navigation_params.fetch_controller)
 		return true
 	}
 	if model.active_window() == none {
-		response.resume_body_delivery()
+		stop_navigation_download(response, navigation_params.fetch_controller)
 		return true
 	}
 
@@ -282,7 +290,7 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 	}
 	if request_server_request := response.request_server_request() {
 		page_model := page_model_for_download(&model) or {
-			response.resume_body_delivery()
+			stop_navigation_download(response, navigation_params.fetch_controller)
 			return true
 		}
 		suggested_filename := suggested_download_filename(download_url, response.header_list,
@@ -304,7 +312,7 @@ fn (mut model NavigableModel) handle_navigation_response_as_download(
 			request_server_request_id: request_server_request.request_id
 			initial_data: transferred_initial_data
 		}) or {
-			response.resume_body_delivery()
+			stop_navigation_download(response, navigation_params.fetch_controller)
 			return true
 		}
 		return true
