@@ -448,6 +448,21 @@ pub fn (mut parser RuleSelectorParser) parse_as_css_rule_with_nesting(nested Par
 	return parser.convert_to_rule(rule, nested, .style)
 }
 
+pub fn parse_css_keyframe_rule(params ParsingParams, text string) ?&CSSRule {
+	mut parser := RuleSelectorParser.create(params, text, 'utf-8')
+	parser.rule_context << RuleContext.keyframes
+	mut input := parser.token_stream
+	rule := parser.parse_a_rule(mut input, .no) or { return none }
+	if rule is QualifiedRule { return parser.convert_to_keyframe_rule(rule) }
+	return none
+}
+
+pub fn parse_css_keyframe_selectors(text string) []Percentage {
+	mut parser := RuleSelectorParser.create(ParsingParams{}, text, 'utf-8')
+	values := parser.parse_as_list_of_component_values()
+	return parser.parse_keyframe_selector_list(values)
+}
+
 pub fn (mut parser RuleSelectorParser) parse_as_selector(parsing_mode SelectorParsingMode) ?SelectorList {
 	mut input := parser.token_stream
 	selector_list := parser.parse_a_selector_list(mut input, .standalone, parsing_mode) or {
@@ -1762,7 +1777,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 						}))
 					}
 					QualifiedRule {
-						for keyframe_rule in parser.convert_to_keyframe_rules(child.rule) {
+						if keyframe_rule := parser.convert_to_keyframe_rule(child.rule) {
 							keyframes << keyframe_rule
 						}
 					}
@@ -1785,7 +1800,7 @@ fn (mut parser RuleSelectorParser) convert_to_keyframes_rule(rule AtRule) ?&CSSR
 	return CSSRule.create_keyframes(name, CSSRuleList.from_converted_rules(keyframes))
 }
 
-fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule QualifiedRule) []&CSSRule {
+fn (mut parser RuleSelectorParser) convert_to_keyframe_rule(qualified_rule QualifiedRule) ?&CSSRule {
 	for child_rule in qualified_rule.child_rules {
 		match child_rule {
 			RuleNode {
@@ -1814,59 +1829,36 @@ fn (mut parser RuleSelectorParser) convert_to_keyframe_rules(qualified_rule Qual
 	}
 
 	selectors := parser.parse_keyframe_selector_list(qualified_rule.prelude)
-	style := parser.convert_to_style_declaration(qualified_rule.declarations)
-	mut rules := []&CSSRule{}
-	for selector in selectors {
-		rules << CSSRule.create_keyframe(selector, style)
-	}
-	return rules
+	if selectors.len == 0 { return none }
+	// Important declarations are invalid in a keyframe declaration list.
+	declarations := qualified_rule.declarations.filter(it.important == .no)
+	style := parser.convert_to_style_declaration(declarations)
+	return CSSRule.create_keyframe_with_keys(selectors, style)
 }
 
 fn (mut parser RuleSelectorParser) parse_keyframe_selector_list(prelude []ComponentValue) []Percentage {
+	_ = parser
 	mut selectors := []Percentage{}
-	mut child_tokens := ParserTokenStream.from_values(prelude)
-	for child_tokens.has_next_token() {
-		child_tokens.discard_whitespace()
-		if !child_tokens.has_next_token() {
-			break
-		}
-
-		tok := child_tokens.consume_a_token()
-		if !tok.is_token() {
-			parser_report_error(ParsingError(InvalidRuleError{
-				rule_name: 'keyframe'
-				prelude: child_tokens.dump_string()
-				description: 'Invalid selector.'
-			}))
-			child_tokens.reconsume_current_input_token()
-			break
-		}
-
-		token := tok.token()
-		mut read_a_selector := false
-		if token.is(.ident) {
-			if equals_ignoring_ascii_case(token.ident(), 'from') {
-				selectors << Percentage.new(0)
-				read_a_selector = true
-			}
-			if equals_ignoring_ascii_case(token.ident(), 'to') {
-				selectors << Percentage.new(100)
-				read_a_selector = true
-			}
-		} else if token.is(.percentage) {
+	mut tokens := ParserTokenStream.from_values(prelude)
+	tokens.discard_whitespace()
+	for tokens.has_next_token() {
+		component := tokens.consume_a_token()
+		if !component.is_token() { return []Percentage{} }
+		token := component.token()
+		if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'from') {
+			selectors << Percentage.new(0)
+		} else if token.is(.ident) && equals_ignoring_ascii_case(token.ident(), 'to') {
+			selectors << Percentage.new(100)
+		} else if token.is(.percentage) && token.percentage() >= 0 && token.percentage() <= 100 {
 			selectors << Percentage.new(token.percentage())
-			read_a_selector = true
+		} else {
+			return []Percentage{}
 		}
-
-		if read_a_selector {
-			child_tokens.discard_whitespace()
-			if child_tokens.consume_a_token().is(.comma) {
-				continue
-			}
-		}
-
-		child_tokens.reconsume_current_input_token()
-		break
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { break }
+		if !tokens.consume_a_token().is(.comma) { return []Percentage{} }
+		tokens.discard_whitespace()
+		if !tokens.has_next_token() { return []Percentage{} }
 	}
 	return selectors
 }
@@ -2358,13 +2350,20 @@ fn (mut parser RuleSelectorParser) parse_function_prelude(mut tokens ParserToken
 					return none
 				}
 
-				mut default_tokens := ComponentValueTokenStream.new(parsed_default)
-				_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+				mut presence := SubstitutionFunctionsPresence{}
+				collect_arbitrary_substitution_function_presence(parsed_default, mut presence) or {
 					return none
 				}
-				default_tokens.discard_whitespace()
-				if default_tokens.has_next_token() {
-					return none
+				// CSS-wide keywords and substitution functions are resolved in
+				// the hypothetical function scope before checking its syntax.
+				if single_css_wide_keyword_from_component_values(parsed_default) == none
+					&& !presence.has_any() {
+					mut default_tokens := ComponentValueTokenStream.new(parsed_default)
+					_ := parse_according_to_syntax_node(mut default_tokens, parameter_type) or {
+						return none
+					}
+					default_tokens.discard_whitespace()
+					if default_tokens.has_next_token() { return none }
 				}
 				default_value = parsed_default.clone()
 			}
@@ -4610,6 +4609,9 @@ fn replace_an_attr_function(element ?dom.AbstractElement, mut guarded_contexts G
 		dependency_type: .attribute
 		first: attribute_name
 	})
+	if contains_guaranteed_invalid_value(substituted_values) {
+		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)
+	}
 	parsed_value := parse_with_a_syntax(substituted_values, syntax_node)
 	if parsed_value.type_() == .guaranteed_invalid {
 		return attr_failure_result(element, mut guarded_contexts, second_argument, syntax)

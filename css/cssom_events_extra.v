@@ -388,8 +388,12 @@ fn (rule &CSSRule) serialized_layer_statement_rule() string {
 // --- CSSKeyframeRule / CSSKeyframesRule ---
 
 pub fn CSSRule.create_keyframe(key Percentage, declarations &CSSStyleProperties) &CSSRule {
+	return CSSRule.create_keyframe_with_keys([key], declarations)
+}
+
+pub fn CSSRule.create_keyframe_with_keys(keys []Percentage, declarations &CSSStyleProperties) &CSSRule {
 	mut rule := CSSRule.create(.keyframe)
-	rule.kind_data_ = &CSSRuleKindData{ keyframe_key: key }
+	rule.kind_data_ = &CSSRuleKindData{ keyframe_keys: keys.clone() }
 	rule.set_declaration(declarations)
 	return rule
 }
@@ -404,10 +408,12 @@ pub fn (rule &CSSRule) key_text() string {
 	if rule.type_ != .keyframe {
 		return ''
 	}
-	if key := rule.kind_data().keyframe_key {
-		return key.to_string()
-	}
-	return rule.kind_data().url
+	return rule.keyframe_keys().map(it.to_string()).join(', ')
+}
+
+pub fn (rule &CSSRule) keyframe_keys() []Percentage {
+	if rule.type_ != .keyframe { return []Percentage{} }
+	return rule.kind_data().keyframe_keys
 }
 
 pub fn (mut rule CSSRule) set_key_text(key_text string) {
@@ -419,7 +425,7 @@ pub fn (rule &CSSRule) keyframes_name() string {
 	if rule.type_ != .keyframes {
 		return ''
 	}
-	return cssom_unquote_css_string_if_wrapped(rule.kind_data().url)
+	return rule.kind_data().url
 }
 
 pub fn (mut rule CSSRule) set_keyframes_name(name string) {
@@ -444,6 +450,53 @@ pub fn (rule &CSSRule) keyframes_length() u32 {
 	return 0
 }
 
+pub fn (rule &CSSRule) keyframes_item(index u32) ?&CSSRule {
+	if rule.type_ != .keyframes { return none }
+	rules := rule.rules or { return none }
+	return rules.item(index)
+}
+
+pub fn (mut rule CSSRule) keyframes_append_rule(text string) {
+	if rule.type_ != .keyframes { return }
+	mut rules := rule.rules or { return }
+	mut storage := rule.enter_kind_data_storage()
+	defer { storage.finish() }
+	params := if sheet := rule.parent_style_sheet { sheet.make_parsing_params() } else { ParsingParams{} }
+	parsed := parse_css_keyframe_rule(params, text) or { return }
+	rules.insert_a_css_rule(parsed, u32(rules.length()), .yes, map[string]bool{}) or { return }
+	if mut sheet := rule.parent_style_sheet {
+		invalidate_owners_for_modified_keyframes_rule(mut sheet, rule)
+	}
+}
+
+pub fn (mut rule CSSRule) keyframes_delete_rule(selector_text string) {
+	if rule.type_ != .keyframes { return }
+	selectors := parse_css_keyframe_selectors(selector_text)
+	if selectors.len == 0 { return }
+	mut rules := rule.rules or { return }
+	mut storage := rule.enter_kind_data_storage()
+	defer { storage.finish() }
+	for index := rules.length() - 1; index >= 0; index-- {
+		if rules.rules[index].keyframe_keys() != selectors { continue }
+		rules.remove_a_css_rule(u32(index)) or { return }
+		if mut sheet := rule.parent_style_sheet {
+			invalidate_owners_for_modified_keyframes_rule(mut sheet, rule)
+		}
+		return
+	}
+}
+
+pub fn (rule &CSSRule) keyframes_find_rule(selector_text string) ?&CSSRule {
+	if rule.type_ != .keyframes { return none }
+	selectors := parse_css_keyframe_selectors(selector_text)
+	if selectors.len == 0 { return none }
+	rules := rule.rules or { return none }
+	for index := rules.length() - 1; index >= 0; index-- {
+		if rules.rules[index].keyframe_keys() == selectors { return rules.rules[index] }
+	}
+	return none
+}
+
 fn (rule &CSSRule) serialized_keyframe_rule() string {
 	style_text := if style := rule.declaration_ { style.serialized() } else { '' }
 	return '${rule.key_text()} { ${style_text} }'
@@ -451,12 +504,15 @@ fn (rule &CSSRule) serialized_keyframe_rule() string {
 
 fn (rule &CSSRule) serialized_keyframes_rule() string {
 	mut builder := strings.new_builder(128)
-	// CSSKeyframesRule::serialized() writes `@keyframes "{}"` with the name
-	// inserted verbatim - it is not run through "serialize a string", so a name
-	// that already carries an escape keeps its single reverse solidus.
-	builder.write_string('@keyframes "')
-	builder.write_string(rule.keyframes_name())
-	builder.write_string('" { ')
+	builder.write_string('@keyframes ')
+	name := rule.keyframes_name()
+	// An empty name is not an identifier; it serializes as a string.
+	builder.write_string(if name.len > 0 && is_valid_custom_ident(name, ['none']) {
+		serialize_an_identifier(name)
+	} else {
+		serialize_a_string(name)
+	})
+	builder.write_string(' { ')
 	if rules := rule.rules {
 		for keyframe in rules.rules {
 			builder.write_string(keyframe.css_text())
@@ -467,15 +523,6 @@ fn (rule &CSSRule) serialized_keyframes_rule() string {
 	return builder.str()
 }
 
-fn cssom_unquote_css_string_if_wrapped(value string) string {
-	// Parser conversion currently stores Token::to_string() for keyframe names, so string
-	// names may already include CSS quotes. Full CSS string unescaping belongs in the parser.
-	if value.len >= 2 && ((value[0] == `"` && value[value.len - 1] == `"`)
-		|| (value[0] == `'` && value[value.len - 1] == `'`)) {
-		return value[1..value.len - 1]
-	}
-	return value
-}
 
 // --- CSSFontFaceRule / CSSFontFeatureValuesRule / CSSCounterStyleRule storage ---
 

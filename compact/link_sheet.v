@@ -174,6 +174,15 @@ fn (mut binding CompactElementQueryBinding) css_sheet_query(source string) !stri
 			'delete' { rule.delete_rule(request.index)! }
 			'keyText' { result = rule.key_text() }
 			'setKeyText' { rule.set_key_text(request.value.clone()) }
+			'keyframesLength' { result = rule.keyframes_length() }
+			'keyframesItem' {
+				if item := rule.keyframes_item(request.index) { result = binding.rule_key(item) }
+			}
+			'appendKeyframe' { rule.keyframes_append_rule(request.value.clone()) }
+			'deleteKeyframe' { rule.keyframes_delete_rule(request.value.clone()) }
+			'findKeyframe' {
+				if item := rule.keyframes_find_rule(request.value) { result = binding.rule_key(item) }
+			}
 			'name' {
 				result = if rule.type_ == .keyframes { rule.keyframes_name() } else if rule.type_ == .position_try { rule.position_try_name() } else { rule.layer_name() or { '' } }
 			}
@@ -264,7 +273,8 @@ fn (mut binding CompactElementQueryBinding) css_sheet_query(source string) !stri
 		return error('TypeError: Illegal CSSOM receiver')
 	}
 	if request.op in ['setDisabled', 'insert', 'delete', 'replace', 'setMedia', 'appendMedium',
-		'deleteMedium', 'setSelector', 'styleSet', 'styleRemove', 'styleReplace'] {
+		'deleteMedium', 'setSelector', 'styleSet', 'styleRemove', 'styleReplace', 'appendKeyframe',
+		'deleteKeyframe'] {
 		mut runtime := unsafe { &browserjs.Runtime(binding.runtime) }
 		runtime.mark_document_state_dirty()
 		runtime.mark_document_replay_effects()
@@ -326,7 +336,22 @@ Object.defineProperties(CSSStyleRule.prototype,{
  cssRules:{get(){return __cssList(__cssCall(__cssId(__cssRuleRecords,this),"rules"));},configurable:true},
  style:{get(){const id=__cssId(__cssRuleRecords,this),entry=__cssRuleCache.get(id);if(!entry.style)entry.style=__cssDeclaration(id,this);return entry.style;},set(value){__cssCall(__cssId(__cssRuleRecords,this),"styleReplace",{value:__cssString(value)});},configurable:true}
 });
-function __cssRule(record){if(record===null)return null;if(!__cssRuleCache.has(record.id)){const rule=Object.create(__cssRulePrototype(record));__cssRuleRecords.set(rule,record.id);__cssRuleCache.set(record.id,{rule,type:record.type});}return __cssRuleCache.get(record.id).rule;}
+function __cssRule(record){if(record===null)return null;if(!__cssRuleCache.has(record.id)){let rule=Object.create(__cssRulePrototype(record));if(record.kind==="keyframes")rule=__cssKeyframesProxy(rule,record.id);__cssRuleRecords.set(rule,record.id);__cssRuleCache.set(record.id,{rule,type:record.type});}return __cssRuleCache.get(record.id).rule;}
+function __cssKeyframesProxy(target,id){
+ const isIndex=key=>typeof key==="string"&&/^(0|[1-9][0-9]*)$/.test(key)&&Number(key)<4294967295;
+ const item=key=>__cssRule(__cssCall(id,"keyframesItem",{index:Number(key)}));
+ const length=()=>__cssCall(id,"keyframesLength");
+ return new Proxy(target,{
+  get(target,key,receiver){if(isIndex(key)){const rule=item(key);if(rule!==null)return rule;}return Reflect.get(target,key,receiver);},
+  has(target,key){return isIndex(key)&&Number(key)<length()||Reflect.has(target,key);},
+  ownKeys(target){return Array.from({length:length()},(_,index)=>String(index)).concat(Reflect.ownKeys(target));},
+  getOwnPropertyDescriptor(target,key){if(isIndex(key)){const rule=item(key);if(rule!==null)return {value:rule,writable:false,enumerable:true,configurable:true};}return Reflect.getOwnPropertyDescriptor(target,key);},
+  set(target,key,value,receiver){return isIndex(key)?false:Reflect.set(target,key,value,receiver);},
+  defineProperty(target,key,descriptor){return isIndex(key)?false:Reflect.defineProperty(target,key,descriptor);},
+  deleteProperty(target,key){return isIndex(key)?Number(key)>=length():Reflect.deleteProperty(target,key);},
+  preventExtensions(){return false;}
+ });
+}
 // CSSOM rule interfaces other than CSSStyleRule. Each wrapper reads its
 // native rule; grouping rules share CSSRuleList wrappers and media rules
 // share the MediaList wrapper keyed by the rule.
@@ -341,6 +366,7 @@ function __cssRuleInterface(name,parent,properties){
  __cssRuleInterfaces[name]=constructor;return constructor;
 }
 const __cssRuleId=receiver=>__cssId(__cssRuleRecords,receiver);
+function __cssKeyframesId(receiver){const id=__cssRuleId(receiver);if(__cssRuleCache.get(id).type!==7)throw new TypeError("Illegal CSSKeyframesRule receiver");return id;}
 const __cssRuleStyle={get(){const id=__cssRuleId(this),entry=__cssRuleCache.get(id);if(!entry.style)entry.style=__cssDeclaration(id,this);return entry.style;},set(value){__cssCall(__cssRuleId(this),"styleReplace",{value:__cssString(value)});}};
 const __cssRuleMedia={get(){const id=__cssRuleId(this);if(!__cssMediaCache.has(id)){const media=Object.create(MediaList.prototype);__cssMediaRecords.set(media,id);__cssMediaCache.set(id,media);}return __cssMediaCache.get(id);},set(value){__cssCall(__cssRuleId(this),"setMedia",{value:__cssString(value)});}};
 const __cssGrouping=__cssRuleInterface("CSSGroupingRule",CSSRule,{
@@ -374,9 +400,12 @@ Object.defineProperty(CSSPositionTryDescriptors.prototype,Symbol.toStringTag,{va
 Object.defineProperty(globalThis,"CSSPositionTryDescriptors",{value:CSSPositionTryDescriptors,writable:true,configurable:true});
 __cssRuleInterface("CSSKeyframeRule",CSSRule,{style:__cssRuleStyle,keyText:{get(){return __cssCall(__cssRuleId(this),"keyText");},set(value){__cssCall(__cssRuleId(this),"setKeyText",{value:__cssString(value)});}}});
 __cssRuleInterface("CSSKeyframesRule",CSSRule,{
- name:{get(){return __cssCall(__cssRuleId(this),"name");},set(value){__cssCall(__cssRuleId(this),"setName",{value:__cssString(value)});}},
- cssRules:{get(){return __cssList(__cssCall(__cssRuleId(this),"rules"));}},
- length:{get(){return this.cssRules.length;}}
+ name:{get(){return __cssCall(__cssKeyframesId(this),"name");},set(value){__cssCall(__cssKeyframesId(this),"setName",{value:__cssString(value)});}},
+ cssRules:{get(){return __cssList(__cssCall(__cssKeyframesId(this),"rules"));}},
+ length:{get(){return __cssCall(__cssKeyframesId(this),"keyframesLength");}},
+ appendRule:{value:function appendRule(rule){const id=__cssKeyframesId(this);if(!arguments.length)throw new TypeError("appendRule requires a rule");__cssCall(id,"appendKeyframe",{value:__cssString(rule)});},writable:true},
+ deleteRule:{value:function deleteRule(select){const id=__cssKeyframesId(this);if(!arguments.length)throw new TypeError("deleteRule requires a selector");__cssCall(id,"deleteKeyframe",{value:__cssString(select)});},writable:true},
+ findRule:{value:function findRule(select){const id=__cssKeyframesId(this);if(!arguments.length)throw new TypeError("findRule requires a selector");return __cssRule(__cssCall(id,"findKeyframe",{value:__cssString(select)}));},writable:true}
 });
 __cssRuleInterface("CSSNamespaceRule",CSSRule,{prefix:{get(){return __cssCall(__cssRuleId(this),"prefix");}},namespaceURI:{get(){return __cssCall(__cssRuleId(this),"namespaceURI");}}});
 __cssRuleInterface("CSSImportRule",CSSRule,{href:{get(){return __cssCall(__cssRuleId(this),"href");}},media:__cssRuleMedia,styleSheet:{get(){return __cssSheet(__cssCall(__cssRuleId(this),"importSheet"));}}});

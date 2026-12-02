@@ -34,6 +34,16 @@ deferred integrations. The audit records the macOS build, test, pixel and
 instruction checks made at merge. The historical inventory totals below are
 unchanged.
 
+## July 23–August 1 backfill — 2026-11-29
+
+The [July 23–August 1 audit](docs/LADYBIRD_2026-07-23_2026-08-01.md) reviews
+552 upstream commits in the ten UTC days preceding PR #77. This batch draws
+on 33 upstream commits for CSS keyframe lists and live APIs, animation event
+identity, custom functions, compatibility values, legacy flex sizing, generated
+content, border painting, parser and history guards, and Web Audio. The
+[complete inventory](docs/LADYBIRD_2026-07-23_2026-08-01_INVENTORY.md) records
+the translated subsets and deferred work.
+
 ## August 12–21 backfill — 2026-11-29
 
 The [August 12–21 audit](docs/LADYBIRD_2026-08-12_2026-08-21.md) screens all 720

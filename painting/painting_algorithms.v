@@ -557,26 +557,30 @@ fn translated_border_path_point(point Point, x f64, y f64) Point {
 	return Point{point.x + x, point.y + y}
 }
 
-// BorderPainting.cpp computes the corner split at the point on the ellipse
-// whose tangent has slope one. Keeping that rule here is important for unequal
-// adjacent widths: an axis-aligned half-radius split produces visibly different
-// joins and a different path tessellation cost.
-fn border_path_midpoint(edge BorderEdge, horizontal_radius int, vertical_radius int,
-	joined_border_width int) Point {
-	if horizontal_radius == 0 && vertical_radius == 0 {
+// Split the ellipse where the line from the border-box corner to the padding-box
+// corner crosses it. The split follows the ratio of the two border widths and
+// gives the whole arc to the remaining border when its neighbor has zero width.
+fn border_path_midpoint(horizontal_radius int, vertical_radius int,
+	horizontal_border_width int, vertical_border_width int) Point {
+	if horizontal_radius == 0 || vertical_radius == 0 {
+		return Point{f64(horizontal_radius), f64(vertical_radius)}
+	}
+	if horizontal_border_width == 0 && vertical_border_width == 0 {
 		return Point{}
 	}
-	if joined_border_width == 0 {
-		return match edge {
-			.top, .bottom { Point{f64(horizontal_radius), 0} }
-			.right, .left { Point{0, f64(vertical_radius)} }
-		}
+	rx := f64(horizontal_radius)
+	ry := f64(vertical_radius)
+	if horizontal_radius == vertical_radius && horizontal_border_width == vertical_border_width {
+		coordinate := rx * math.sqrt(0.5)
+		return Point{coordinate, coordinate}
 	}
-	denominator := math.sqrt(f64(horizontal_radius * horizontal_radius + vertical_radius * vertical_radius))
-	return Point{
-		x: f64(horizontal_radius * horizontal_radius) / denominator
-		y: f64(vertical_radius * vertical_radius) / denominator
-	}
+	width_x := f64(vertical_border_width)
+	width_y := f64(horizontal_border_width)
+	unit_x := width_x / rx
+	unit_y := width_y / ry
+	// The smaller root of the line-ellipse intersection in reciprocal form.
+	distance := 1.0 / (unit_x + unit_y + math.sqrt(2.0 * unit_x * unit_y))
+	return Point{rx - distance * width_x, ry - distance * width_y}
 }
 
 struct BorderPathGeometry {
@@ -599,19 +603,19 @@ fn top_border_path_geometry(rect IntRect, radius CornerRadius, opposite_radius C
 	joined_inner := border_width < radius.vertical && joined_width < radius.horizontal
 	opposite_inner := border_width < opposite_radius.vertical
 		&& opposite_width < opposite_radius.horizontal
-	joined_midpoint := border_path_midpoint(.top, radius.horizontal, radius.vertical, joined_width)
-	opposite_midpoint := border_path_midpoint(.top, opposite_radius.horizontal, opposite_radius.vertical, opposite_width)
+	joined_midpoint := border_path_midpoint(radius.horizontal, radius.vertical, border_width, joined_width)
+	opposite_midpoint := border_path_midpoint(opposite_radius.horizontal, opposite_radius.vertical, border_width, opposite_width)
 	mut points := [tl,
 		translated_border_path_point(tl, -joined_midpoint.x, f64(radius.vertical) - joined_midpoint.y)]
 	if joined_inner {
-		midpoint := border_path_midpoint(.top, radius.horizontal - joined_width, radius.vertical - border_width, joined_width)
+		midpoint := border_path_midpoint(radius.horizontal - joined_width, radius.vertical - border_width, border_width, joined_width)
 		points << translated_border_path_point(bl, -midpoint.x, f64(radius.vertical - border_width) - midpoint.y)
 		points << bl
 	} else {
 		points << translated_border_path_point(bl, f64(joined_width - radius.horizontal), 0)
 	}
 	if opposite_inner {
-		midpoint := border_path_midpoint(.top, opposite_radius.horizontal - opposite_width, opposite_radius.vertical - border_width, opposite_width)
+		midpoint := border_path_midpoint(opposite_radius.horizontal - opposite_width, opposite_radius.vertical - border_width, border_width, opposite_width)
 		points << br
 		points << translated_border_path_point(br, midpoint.x, f64(opposite_radius.vertical - border_width) - midpoint.y)
 	} else {
@@ -640,23 +644,23 @@ fn right_border_path_geometry(rect IntRect, radius CornerRadius, opposite_radius
 	joined_inner := border_width < radius.horizontal && joined_width < radius.vertical
 	opposite_inner := border_width < opposite_radius.horizontal
 		&& opposite_width < opposite_radius.vertical
-	joined_midpoint := border_path_midpoint(.right, radius.horizontal, radius.vertical, joined_width)
-	opposite_midpoint := border_path_midpoint(.right, opposite_radius.horizontal, opposite_radius.vertical, opposite_width)
+	joined_midpoint := border_path_midpoint(radius.horizontal, radius.vertical, joined_width, border_width)
+	opposite_midpoint := border_path_midpoint(opposite_radius.horizontal, opposite_radius.vertical, opposite_width, border_width)
 	mut points := [tr,
 		translated_border_path_point(tr, joined_midpoint.x - f64(radius.horizontal), -joined_midpoint.y)]
 	if joined_inner {
-		midpoint := border_path_midpoint(.right, radius.horizontal - border_width, radius.vertical - joined_width, joined_width)
+		midpoint := border_path_midpoint(radius.horizontal - border_width, radius.vertical - joined_width, joined_width, border_width)
 		points << translated_border_path_point(tl, midpoint.x + f64(border_width - radius.horizontal), -midpoint.y)
 		points << tl
 	} else {
-		points << translated_border_path_point(tl, 0, f64(joined_width - radius.horizontal))
+		points << translated_border_path_point(tl, 0, f64(joined_width - radius.vertical))
 	}
 	if opposite_inner {
-		midpoint := border_path_midpoint(.right, opposite_radius.horizontal - border_width, opposite_radius.vertical - opposite_width, opposite_width)
+		midpoint := border_path_midpoint(opposite_radius.horizontal - border_width, opposite_radius.vertical - opposite_width, opposite_width, border_width)
 		points << bl
 		points << translated_border_path_point(bl, midpoint.x + f64(border_width - opposite_radius.horizontal), midpoint.y)
 	} else {
-		points << translated_border_path_point(bl, 0, f64(opposite_radius.horizontal - opposite_width))
+		points << translated_border_path_point(bl, 0, f64(opposite_radius.vertical - opposite_width))
 	}
 	points << translated_border_path_point(br, opposite_midpoint.x - f64(opposite_radius.horizontal), opposite_midpoint.y)
 	points << br
@@ -681,19 +685,19 @@ fn bottom_border_path_geometry(rect IntRect, radius CornerRadius, opposite_radiu
 	joined_inner := border_width < radius.vertical && joined_width < radius.horizontal
 	opposite_inner := border_width < opposite_radius.vertical
 		&& opposite_width < opposite_radius.horizontal
-	joined_midpoint := border_path_midpoint(.bottom, radius.horizontal, radius.vertical, joined_width)
-	opposite_midpoint := border_path_midpoint(.bottom, opposite_radius.horizontal, opposite_radius.vertical, opposite_width)
+	joined_midpoint := border_path_midpoint(radius.horizontal, radius.vertical, border_width, joined_width)
+	opposite_midpoint := border_path_midpoint(opposite_radius.horizontal, opposite_radius.vertical, border_width, opposite_width)
 	mut points := [br,
 		translated_border_path_point(br, joined_midpoint.x, joined_midpoint.y - f64(radius.vertical))]
 	if joined_inner {
-		midpoint := border_path_midpoint(.bottom, radius.horizontal - joined_width, radius.vertical - border_width, joined_width)
+		midpoint := border_path_midpoint(radius.horizontal - joined_width, radius.vertical - border_width, border_width, joined_width)
 		points << translated_border_path_point(tr, midpoint.x, midpoint.y + f64(border_width - radius.vertical))
 		points << tr
 	} else {
 		points << translated_border_path_point(tr, f64(radius.horizontal - joined_width), 0)
 	}
 	if opposite_inner {
-		midpoint := border_path_midpoint(.bottom, opposite_radius.horizontal - opposite_width, opposite_radius.vertical - border_width, opposite_width)
+		midpoint := border_path_midpoint(opposite_radius.horizontal - opposite_width, opposite_radius.vertical - border_width, border_width, opposite_width)
 		points << tl
 		points << translated_border_path_point(tl, -midpoint.x, midpoint.y + f64(border_width - opposite_radius.vertical))
 	} else {
@@ -722,19 +726,19 @@ fn left_border_path_geometry(rect IntRect, radius CornerRadius, opposite_radius 
 	joined_inner := border_width < radius.horizontal && joined_width < radius.vertical
 	opposite_inner := border_width < opposite_radius.horizontal
 		&& opposite_width < opposite_radius.vertical
-	joined_midpoint := border_path_midpoint(.left, radius.horizontal, radius.vertical, joined_width)
-	opposite_midpoint := border_path_midpoint(.left, opposite_radius.horizontal, opposite_radius.vertical, opposite_width)
+	joined_midpoint := border_path_midpoint(radius.horizontal, radius.vertical, joined_width, border_width)
+	opposite_midpoint := border_path_midpoint(opposite_radius.horizontal, opposite_radius.vertical, opposite_width, border_width)
 	mut points := [bl,
 		translated_border_path_point(bl, f64(radius.horizontal) - joined_midpoint.x, joined_midpoint.y)]
 	if joined_inner {
-		midpoint := border_path_midpoint(.left, radius.horizontal - border_width, radius.vertical - joined_width, joined_width)
+		midpoint := border_path_midpoint(radius.horizontal - border_width, radius.vertical - joined_width, joined_width, border_width)
 		points << translated_border_path_point(br, f64(radius.horizontal - border_width) - midpoint.x, midpoint.y)
 		points << br
 	} else {
 		points << translated_border_path_point(br, 0, f64(radius.vertical - joined_width))
 	}
 	if opposite_inner {
-		midpoint := border_path_midpoint(.left, opposite_radius.horizontal - border_width, opposite_radius.vertical - opposite_width, opposite_width)
+		midpoint := border_path_midpoint(opposite_radius.horizontal - border_width, opposite_radius.vertical - opposite_width, opposite_width, border_width)
 		points << tr
 		points << translated_border_path_point(tr, f64(opposite_radius.horizontal - border_width) - midpoint.x, -midpoint.y)
 	} else {
@@ -903,6 +907,9 @@ fn paint_border(mut commands []DisplayListCommand, mut segments []ClipPathSegmen
 		return
 	}
 	if border.line_style in [.dotted, .dashed] {
+		// Patterned edges bypass the shared fill path. Emit preceding edges
+		// before returning so the last patterned side cannot discard them.
+		flush_border_path(mut commands, mut segments, border_rect, color)
 		append_border_line_command(mut commands, edge, rect, border, color)
 		return
 	}
@@ -934,6 +941,9 @@ fn paint_border(mut commands []DisplayListCommand, mut segments []ClipPathSegmen
 			return
 		}
 	}
+	// Each half derives its own inset/outset color. Flush the preceding
+	// same-colored edges before either recursive call changes that color.
+	flush_border_path(mut commands, mut segments, border_rect, color)
 	band := proportional_device_border_band(borders, proportion)
 	mut modified_rect := match edge {
 		.top {
@@ -963,41 +973,41 @@ fn paint_border(mut commands []DisplayListCommand, mut segments []ClipPathSegmen
 			modified_radius.horizontal = max_int(0, modified_radius.horizontal - left_inset)
 			modified_opposite_radius.horizontal = max_int(0, modified_opposite_radius.horizontal - right_inset)
 			modified_radius.vertical = max_int(0, modified_radius.vertical - top_inset)
-			modified_opposite_radius.vertical = modified_radius.vertical
+			modified_opposite_radius.vertical = max_int(0, modified_opposite_radius.vertical - top_inset)
 			modified_rect = IntRect{ ...modified_rect, y: rect.bottom() - modified_rect.height }
-			if modified_radius.horizontal == 0 && modified_opposite_radius.horizontal == 0 {
-				modified_rect = shrink_border_path_rect(modified_rect, 0, right_inset, 0, left_inset)
-			}
+			modified_rect = shrink_border_path_rect(modified_rect, 0,
+				max_int(0, right_inset - opposite_radius.horizontal), 0,
+				max_int(0, left_inset - radius.horizontal))
 		}
 		.right {
 			modified_radius.horizontal = max_int(0, modified_radius.horizontal - right_inset)
-			modified_opposite_radius.horizontal = modified_radius.horizontal
+			modified_opposite_radius.horizontal = max_int(0, modified_opposite_radius.horizontal - right_inset)
 			modified_radius.vertical = max_int(0, modified_radius.vertical - top_inset)
 			modified_opposite_radius.vertical = max_int(0, modified_opposite_radius.vertical - bottom_inset)
 			modified_rect = IntRect{ ...modified_rect, x: rect.x }
-			if modified_radius.vertical == 0 && modified_opposite_radius.vertical == 0 {
-				modified_rect = shrink_border_path_rect(modified_rect, top_inset, 0, bottom_inset, 0)
-			}
+			modified_rect = shrink_border_path_rect(modified_rect,
+				max_int(0, top_inset - radius.vertical), 0,
+				max_int(0, bottom_inset - opposite_radius.vertical), 0)
 		}
 		.bottom {
 			modified_radius.horizontal = max_int(0, modified_radius.horizontal - right_inset)
 			modified_opposite_radius.horizontal = max_int(0, modified_opposite_radius.horizontal - left_inset)
 			modified_radius.vertical = max_int(0, modified_radius.vertical - bottom_inset)
-			modified_opposite_radius.vertical = modified_radius.vertical
+			modified_opposite_radius.vertical = max_int(0, modified_opposite_radius.vertical - bottom_inset)
 			modified_rect = IntRect{ ...modified_rect, y: rect.y }
-			if modified_radius.horizontal == 0 && modified_opposite_radius.horizontal == 0 {
-				modified_rect = shrink_border_path_rect(modified_rect, 0, right_inset, 0, left_inset)
-			}
+			modified_rect = shrink_border_path_rect(modified_rect, 0,
+				max_int(0, right_inset - radius.horizontal), 0,
+				max_int(0, left_inset - opposite_radius.horizontal))
 		}
 		.left {
 			modified_radius.horizontal = max_int(0, modified_radius.horizontal - left_inset)
-			modified_opposite_radius.horizontal = modified_radius.horizontal
+			modified_opposite_radius.horizontal = max_int(0, modified_opposite_radius.horizontal - left_inset)
 			modified_radius.vertical = max_int(0, modified_radius.vertical - bottom_inset)
 			modified_opposite_radius.vertical = max_int(0, modified_opposite_radius.vertical - top_inset)
 			modified_rect = IntRect{ ...modified_rect, x: rect.right() - modified_rect.width }
-			if modified_radius.vertical == 0 && modified_opposite_radius.vertical == 0 {
-				modified_rect = shrink_border_path_rect(modified_rect, top_inset, 0, bottom_inset, 0)
-			}
+			modified_rect = shrink_border_path_rect(modified_rect,
+				max_int(0, top_inset - opposite_radius.vertical), 0,
+				max_int(0, bottom_inset - radius.vertical), 0)
 		}
 	}
 	paint_border(mut commands, mut segments, edge, modified_rect, modified_radius, modified_opposite_radius, device_borders_with_edge_style(band, edge, inner_style), border_rect, true)

@@ -21,7 +21,7 @@ struct CSSRuleKindData {
 	cached_scope_start_selectors      ?SelectorList
 	cached_scope_end_selectors        ?SelectorList
 	import_has_scope                  bool
-	keyframe_key                      ?Percentage
+	keyframe_keys                     []Percentage
 	layer_name_list                   []string
 	page_selectors                    PageSelectorList
 	page_descriptors                  ?&CSSPageDescriptors

@@ -127,7 +127,11 @@ pub fn new_audio_param(id u64, context_id u64, graph &AudioGraphState, default_v
 }
 
 pub fn (parameter AudioParam) value() f32 {
-	value := parameter.timeline.current_value()
+	value := if parameter.timeline.has_events() {
+		parameter.timeline.value_at_time(parameter.graph.current_time)
+	} else {
+		parameter.timeline.current_value()
+	}
 	if value < parameter.min_value {
 		return parameter.min_value
 	}

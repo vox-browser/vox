@@ -2716,6 +2716,20 @@ fn fixup_fieldset_content_box(mut node Node, document &dom.Document) {
 	node.set_children_are_inline(false)
 }
 
+// Box generation depends on the authored content shape, not on the strings
+// produced by resolving counters and quotes. ComputedProperties.content()
+// performs that resolution, while its typed property retains the shape.
+fn pseudo_computed_content_type(computed &css.ComputedProperties) css.ContentDataType {
+	value := computed.typed_property_value(.content) or { return .normal }
+	if value.to_keyword() == .none_ {
+		return .none_
+	}
+	if value is css.ContentStyleValue {
+		return .list
+	}
+	return .normal
+}
+
 fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, dom_pseudo dom.PseudoElement, layout_pseudo css.PseudoElement, mut builder_state TreeBuilderState) ?&Node {
 	computed := css.computed_properties_for_pseudo_element(element, dom_pseudo) or { return none }
 	if computed.display().is_none() {
@@ -2723,19 +2737,12 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 	}
 	computed_values_in_layout_coordinates(computed, document)
 	abstract_element := dom.AbstractElement.new(element, dom_pseudo)
+	if pseudo_computed_content_type(computed) in [.normal, .none_] {
+		return none
+	}
 	registered_counter_styles := css.content_counter_styles_for_layout(computed, abstract_element)
 	mut content_replacement_source := computed.content_replacement_image(&abstract_element)
 	initial_quote_nesting_level := builder_state.quote_nesting_level
-	initial_content_result := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level)
-	builder_state.quote_nesting_level = initial_content_result.final_quote_nesting_level
-	initial_content := initial_content_result.content_data
-	if initial_content.type_ in [.normal, .none_] {
-		return none
-	}
-	resolve_layout_counters(mut builder_state, abstract_element, computed)
-	content := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level).content_data
-	mut mutable_computed := unsafe { &css.MutableComputedValues(computed) }
-	mutable_computed.set_content(content)
 	if computed.display().is_list_item() || computed.display().is_contents() {
 		content_replacement_source = none
 	}
@@ -2755,6 +2762,14 @@ fn build_generated_pseudo_element(document &dom.Document, element &dom.Element, 
 		create_layout_node_for_generated_content(document, generated_style)
 	}
 	node.set_generated_for(layout_pseudo, element)
+	// Resolve the generated content once, after this pseudo has a box and its
+	// counters exist. Only a generated box can consume quote nesting levels.
+	resolve_layout_counters(mut builder_state, abstract_element, computed)
+	content_result := registered_counter_styles.resolve_content(computed, &abstract_element, initial_quote_nesting_level)
+	builder_state.quote_nesting_level = content_result.final_quote_nesting_level
+	content := content_result.content_data
+	mut mutable_computed := unsafe { &css.MutableComputedValues(computed) }
+	mutable_computed.set_content(content)
 	if styled := node.as_node_with_style() {
 		mut mutable_styled := unsafe { &NodeWithStyle(styled) }
 		mutable_styled.set_content(content)
@@ -2832,14 +2847,14 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 	computed_values_in_layout_coordinates(marker_computed, document)
 	abstract_element := dom.AbstractElement.new(element, .marker)
 	registered_counter_styles := css.content_counter_styles_for_layout(marker_computed, abstract_element)
-	initial_content := registered_counter_styles.resolve_content(marker_computed, &abstract_element, 0).content_data
-	if initial_content.type_ == .none_ {
+	content_type := pseudo_computed_content_type(marker_computed)
+	if content_type == .none_ {
 		return none
 	}
 	list_style_type := list_item_computed.list_style_type_for_scope(css.style_scope_for_abstract_element(dom.AbstractElement.new(element, none)))
 	mut mutable_list_item_computed := unsafe { &css.MutableComputedValues(list_item_computed) }
 	mutable_list_item_computed.set_list_style_type(list_style_type)
-	if initial_content.type_ == .list {
+	if content_type == .list {
 		resolve_marker_layout_counters(mut builder_state, abstract_element, marker_computed)
 		content := registered_counter_styles.resolve_content(marker_computed, &abstract_element, 0).content_data
 		mut mutable_marker_computed := unsafe { &css.MutableComputedValues(marker_computed) }
@@ -2865,7 +2880,7 @@ fn build_list_item_marker(document &dom.Document, element &dom.Element, list_ite
 		return marker
 	}
 	mut mutable_marker_computed := unsafe { &css.MutableComputedValues(marker_computed) }
-	mutable_marker_computed.set_content(initial_content)
+	mutable_marker_computed.set_content(css.ContentData{type_: content_type})
 	list_style_image := list_item_computed.typed_property_value(.list_style_image)
 	has_list_style_image := if image := list_style_image {
 		image.is_abstract_image()

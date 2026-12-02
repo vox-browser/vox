@@ -1007,6 +1007,12 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 		if concrete_parser.parsing_fragment {
 			return
 		}
+		// A parsing-complete callback can replace the parser before end steps begin.
+		if concrete_parser.document_stream_generation != generation
+			|| document.parser == unsafe { nil }
+			|| document.parser.target != voidptr(concrete_parser) {
+			return
+		}
 		mut mutable_parser := unsafe { &HTMLParser(concrete_parser) }
 		if mutable_parser.active_speculative_html_parser != none {
 			mutable_parser.stop_the_speculative_html_parser()
@@ -1015,6 +1021,8 @@ pub fn HTMLParser.the_end(document &dom.Document, parser ?&HTMLParser) {
 		// document.close() can finish this parser while an executing script
 		// still has an old insertion point waiting to be restored.
 		mutable_parser.tokenizer.discard_insertion_points()
+	} else if document.parser != unsafe { nil } {
+		return
 	}
 	mut mutable_document := unsafe { &dom.Document(document) }
 	mutable_document.update_readiness(.interactive)

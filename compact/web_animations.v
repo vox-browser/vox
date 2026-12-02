@@ -672,12 +672,18 @@ fn compact_web_animations_bootstrap() string {
   return object;
  }
  // Events share the same wrapper map as getAnimations(), including events
- // delivered after a transition stops being relevant to the document list.
+ // delivered after an animation stops being relevant to the document list.
  Object.defineProperty(globalThis,"__compactWrapCSSTransition",{value:function(key,name,playState,target,pseudoElement){
   return cssWrap({key,name,playState,pseudoElement,transition:true},target);
  }});
  Object.defineProperty(globalThis,"__compactIsCSSTransition",{value:function(value){
   const own=__elementApply(get,cssStates,[value]);return !!(own&&own.transition);
+ }});
+ Object.defineProperty(globalThis,"__compactWrapCSSAnimation",{value:function(key,name,playState,target,pseudoElement){
+  return cssWrap({key,name,playState,pseudoElement,transition:false},target);
+ }});
+ Object.defineProperty(globalThis,"__compactIsCSSAnimation",{value:function(value){
+  const own=__elementApply(get,cssStates,[value]);return !!(own&&!own.transition);
  }});
  function documentAnimations(){
   return call("",{op:"documentList"}).map(item=>item.css?cssWrap(item):wrappers.get(item.key)).filter(Boolean);

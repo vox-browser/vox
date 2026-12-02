@@ -2179,6 +2179,7 @@ pub enum Keyword {
 	double_circle
 	triangle
 	sesame
+	pinch_zoom
 }
 
 pub fn (keyword Keyword) is_css_wide_keyword() bool {
@@ -3119,6 +3120,7 @@ pub fn string_from_keyword(keyword Keyword) string {
 		.sesame { 'sesame' }
 		.over { 'over' }
 		.no_limit { 'no-limit' }
+		.pinch_zoom { 'pinch-zoom' }
 	}
 }
 
@@ -5915,6 +5917,15 @@ pub fn keyword_from_string(input string) ?Keyword {
 					match name {
 						'open-quote' {
 							value = Keyword.open_quote
+							found = true
+						}
+						else {}
+					}
+				}
+				0x70 {
+					match name {
+						'pinch-zoom' {
+							value = Keyword.pinch_zoom
 							found = true
 						}
 						else {}

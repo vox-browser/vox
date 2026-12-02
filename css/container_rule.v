@@ -281,6 +281,16 @@ pub fn (rule &CSSRule) container_rule_contains_style_feature() bool {
 	return false
 }
 
+fn mark_element_container_query_dependencies(element dom.AbstractElement, has_size_feature bool, has_style_feature bool) {
+	mut subject := unsafe { &dom.Element(element.element()) }
+	if has_size_feature {
+		subject.set_style_depends_on_size_container_query()
+	}
+	if has_style_feature {
+		subject.set_style_depends_on_style_container_query()
+	}
+}
+
 pub fn (query &ContainerQuery) matches() bool {
 	return query.matches_
 }

@@ -51,6 +51,11 @@ fn dom_html_parser_is_script_created_callback(target voidptr) bool {
 	return parser.is_script_created()
 }
 
+fn dom_html_parser_is_input_stream_closed_callback(target voidptr) bool {
+	parser := unsafe { &HTMLParser(target) }
+	return parser.tokenizer.is_input_stream_closed()
+}
+
 fn dom_html_parser_insertion_point_is_defined_callback(target voidptr) bool {
 	parser := unsafe { &HTMLParser(target) }
 	return parser.tokenizer.is_insertion_point_defined()
@@ -89,6 +94,7 @@ fn make_dom_html_parser_handle(parser &HTMLParser) &dom.HTMLParser {
 		run_callback: dom_html_parser_run_callback
 		script_nesting_level_callback: dom_html_parser_script_nesting_level_callback
 		is_script_created_callback: dom_html_parser_is_script_created_callback
+		is_input_stream_closed_callback: dom_html_parser_is_input_stream_closed_callback
 		insertion_point_is_defined_callback: dom_html_parser_insertion_point_is_defined_callback
 		update_insertion_point_callback: dom_html_parser_update_insertion_point_callback
 		insert_input_callback: dom_html_parser_insert_input_callback

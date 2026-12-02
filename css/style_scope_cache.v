@@ -1046,8 +1046,6 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 		if keyframe_rule.type_ != .keyframe {
 			continue
 		}
-		keyframe_key := keyframe_rule.kind_data().keyframe_key or { continue }
-		key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
 		keyframe_style := keyframe_rule.style() or { continue }
 		mut resolved_keyframe := ResolvedKeyFrame{
 			properties: map[PropertyID]&dom.StyleValue{}
@@ -1113,23 +1111,35 @@ fn style_scope_resolve_keyframe_set_from_rule(rule &CSSRule) &KeyFrameSet {
 			resolved_keyframe.custom_properties[name] = unsafe { property.value }
 		}
 
-		if existing_keyframe := keyframe_set.keyframes_by_key[key] {
-			mut merged_keyframe := existing_keyframe
-			for property_id, value in resolved_keyframe.properties {
-				merged_keyframe.properties[property_id] = unsafe { value }
+		keys := keyframe_rule.keyframe_keys()
+		for index, keyframe_key in keys {
+			key := int(keyframe_key.value() * animation_key_frame_key_scale_factor)
+			if existing_keyframe := keyframe_set.keyframes_by_key[key] {
+				mut merged_keyframe := existing_keyframe
+				for property_id, value in resolved_keyframe.properties {
+					merged_keyframe.properties[property_id] = unsafe { value }
+				}
+				for name, value in resolved_keyframe.custom_properties {
+					merged_keyframe.custom_properties[name] = unsafe { value }
+				}
+				if easing := resolved_keyframe.easing {
+					merged_keyframe.easing = easing
+				}
+				if composite := resolved_keyframe.composite {
+					merged_keyframe.composite = composite
+				}
+				keyframe_set.keyframes_by_key[key] = merged_keyframe
+			} else if index == keys.len - 1 {
+				keyframe_set.keyframes_by_key[key] = resolved_keyframe
+			} else {
+				keyframe_set.keyframes_by_key[key] = ResolvedKeyFrame{
+					...resolved_keyframe
+					properties: resolved_keyframe.properties.clone()
+					custom_properties: resolved_keyframe.custom_properties.clone()
+					use_initial_properties: map[PropertyID]bool{}
+					use_initial_custom_properties: map[string]bool{}
+				}
 			}
-			for name, value in resolved_keyframe.custom_properties {
-				merged_keyframe.custom_properties[name] = unsafe { value }
-			}
-			if easing := resolved_keyframe.easing {
-				merged_keyframe.easing = easing
-			}
-			if composite := resolved_keyframe.composite {
-				merged_keyframe.composite = composite
-			}
-			keyframe_set.keyframes_by_key[key] = merged_keyframe
-		} else {
-			keyframe_set.keyframes_by_key[key] = resolved_keyframe
 		}
 	}
 
@@ -2853,13 +2863,8 @@ fn collect_matching_rules_with_storage(style_computer &StyleComputer, abstract_e
 				contains_size_feature := container_rule.container_rule_contains_size_feature()
 				contains_style_feature := container_rule.container_rule_contains_style_feature()
 				if contains_size_feature || contains_style_feature || container_rule.container_rule_contains_scroll_state_feature() {
-					mut subject := unsafe { &dom.Element(abstract_element.element()) }
-					if contains_size_feature {
-						subject.set_style_depends_on_size_container_query()
-					}
-					if contains_style_feature {
-						subject.set_style_depends_on_style_container_query()
-					}
+					mark_element_container_query_dependencies(abstract_element, contains_size_feature,
+						contains_style_feature)
 					if !container_rule.container_rule_matches(abstract_element) {
 						continue
 					}

@@ -2296,6 +2296,7 @@ pub:
 	run_callback                        HTMLParserRunCallback = unsafe { nil }
 	script_nesting_level_callback       HTMLParserNestingLevelCallback = unsafe { nil }
 	is_script_created_callback          HTMLParserBoolCallback = unsafe { nil }
+	is_input_stream_closed_callback     HTMLParserBoolCallback = unsafe { nil }
 	insertion_point_is_defined_callback HTMLParserBoolCallback = unsafe { nil }
 	update_insertion_point_callback     HTMLParserVoidCallback = unsafe { nil }
 	insert_input_callback               HTMLParserFeedCallback = unsafe { nil }
@@ -2899,7 +2900,7 @@ pub:
 	name           string
 	elapsed_time   f64
 	pseudo_element string
-	// Keep the generating transition alive even after cancellation removes it
+	// Keep the generating animation alive even after cancellation removes it
 	// from the document's relevant-animation list.
 	animation ?&Animation
 }
@@ -4152,6 +4153,13 @@ pub fn (p &HTMLParser) is_script_created() bool {
 		return false
 	}
 	return p.is_script_created_callback(p.target)
+}
+
+pub fn (p &HTMLParser) is_input_stream_closed() bool {
+	if p.is_input_stream_closed_callback == unsafe { nil } {
+		return false
+	}
+	return p.is_input_stream_closed_callback(p.target)
 }
 
 pub fn (p &HTMLParser) is_insertion_point_defined() bool {
@@ -9145,24 +9153,31 @@ pub fn (mut d Document) close() ! {
 		return error('InvalidStateError: throw-on-dynamic-markup-insertion-counter > 0')
 	}
 	// 3. If no script-created parser, return.
-	if d.parser == unsafe { nil } || !d.parser.is_script_created() {
+	if d.parser == unsafe { nil } || !d.parser.is_script_created()
+		|| d.parser.is_input_stream_closed() {
 		return
 	}
+	parser := d.parser
+	generation := d.html_parser_stream_generation()
 
 	// 4. Insert an explicit "EOF" character at the end of the parser's input stream.
-	d.parser.insert_eof()
+	parser.insert_eof()
 
 	// 5. If there is a pending parsing-blocking script, then return.
 	if d.has_pending_parsing_blocking_script() {
-		d.parser.finish_loading_after_parse()
+		parser.finish_loading_after_parse()
 		return
 	}
 
 	// 6. Run the tokenizer, processing resulting tokens as they are emitted, and stopping when the tokenizer reaches
 	// the explicit "EOF" character or pauses for a parser-blocking script.
-	d.parser.run()
+	parser.run()
+	// Running a script can reopen this document and replace the input stream.
+	if generation != d.html_parser_stream_generation() || voidptr(d.parser) != voidptr(parser) {
+		return
+	}
 	if d.has_pending_parsing_blocking_script() {
-		d.parser.finish_loading_after_parse()
+		parser.finish_loading_after_parse()
 		return
 	}
 

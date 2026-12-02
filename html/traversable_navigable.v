@@ -823,6 +823,14 @@ fn (mut state ApplyHistoryStepState) start() {
 	state.phase = .waiting_for_document_population
 	state.changing = state.traversable.get_all_navigables_whose_current_session_history_entry_will_change_or_reload(state.used_step).len > 0
 	state.non_changing = state.traversable.get_all_navigables_that_only_need_history_object_length_index_update(state.used_step).len > 0
+	if state.changing && state.replacement_is_stale() {
+		// A newer navigation has already advanced the displayed entry. Complete
+		// this queued replacement without overwriting its history step or document.
+		state.phase = .completed
+		state.traversable.apply_history_step_state_ = none
+		complete_history_step(state.on_complete, .applied)
+		return
+	}
 	if state.changing && state.navigation_type == none {
 		// Creation/removal only updates history bookkeeping. Leave a pending
 		// reload or cross-document change to the operation that owns it. The
@@ -868,6 +876,15 @@ fn (mut state ApplyHistoryStepState) start() {
 	queue_a_task(.navigation_and_traversal, main_thread_event_loop(), none, fn [mut state] () {
 		state.populate_target_document_if_needed()
 	})
+}
+
+fn (state &ApplyHistoryStepState) replacement_is_stale() bool {
+	navigation_type := state.navigation_type or { return false }
+	if navigation_type != .replace { return false }
+	target_step := session_history_entry_step(state.target) or { return false }
+	displayed_entry := state.traversable.active_session_history_entry() or { return false }
+	displayed_step := session_history_entry_step(displayed_entry) or { return false }
+	return target_step != displayed_step
 }
 
 fn (mut state ApplyHistoryStepState) document_population_completed() {

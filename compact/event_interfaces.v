@@ -13,9 +13,10 @@ fn compact_event_interfaces_bootstrap() string {
  const float=value=>{const number=Number(value);if(!isFinite(number))throw new TypeError("The value must be a finite number");return Math.fround(number);};
  const nullableElement=value=>{if(value===undefined||value===null)return null;if(!(value instanceof Element))throw new TypeError("The value must be an Element or null");return value;};
  const nullableTransition=value=>{if(value===undefined||value===null)return null;if(typeof __compactIsCSSTransition!=="function"||!__compactIsCSSTransition(value))throw new TypeError("The value must be a CSSTransition or null");return value;};
+ const nullableAnimation=value=>{if(value===undefined||value===null)return null;if(typeof __compactIsCSSAnimation!=="function"||!__compactIsCSSAnimation(value))throw new TypeError("The value must be a CSSAnimation or null");return value;};
  for(const [name,members] of [
   ["TransitionEvent",[["animation",nullableTransition,null],["elapsedTime",float,0],["propertyName",string,""],["pseudoElement",string,""]]],
-  ["AnimationEvent",[["animationName",string,""],["elapsedTime",float,0],["pseudoElement",string,""]]],
+  ["AnimationEvent",[["animation",nullableAnimation,null],["animationName",string,""],["elapsedTime",float,0],["pseudoElement",string,""]]],
   ["CommandEvent",[["command",string,""],["source",nullableElement,null]]]
  ]){
   if(typeof globalThis[name]==="function")continue;
@@ -41,7 +42,7 @@ fn compact_event_interfaces_bootstrap() string {
  // Natively dispatched CSS transition and animation events carry their
  // members from the native event.
  Object.defineProperty(globalThis,"__compactAdoptEventMembers",{value:function(event,name,elapsedTime,pseudoElement,animation=null){
-  const values=event instanceof globalThis.TransitionEvent?{propertyName:name,elapsedTime,pseudoElement,animation}:{animationName:name,elapsedTime,pseudoElement};
+  const values=event instanceof globalThis.TransitionEvent?{propertyName:name,elapsedTime,pseudoElement,animation}:{animationName:name,elapsedTime,pseudoElement,animation};
   __elementApply(set,records,[event,values]);
  }});
 })();

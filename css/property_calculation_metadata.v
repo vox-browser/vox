@@ -4451,6 +4451,7 @@ pub fn property_requires_computation_with_initial_value(property_id PropertyID) 
 
 pub fn property_requires_computation_with_cascaded_value(property_id PropertyID) bool {
 	return match property_id {
+		.touch_action { true }
 		.contain { true }
 		.text_emphasis_style { true }
 		.hyphenate_limit_lines { true }
@@ -4501,10 +4502,10 @@ pub fn property_maximum_value_count(property_id PropertyID) uint {
 		.background_position, .border_image_outset, .border_image_width, .grid_template_columns, .grid_template_rows {
 			4
 		}
-		.background_repeat, .background_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_image_repeat, .border_spacing, .border_top_left_radius, .border_top_right_radius, .mask_repeat, .mask_size, .touch_action {
+		.background_repeat, .background_size, .border_bottom_left_radius, .border_bottom_right_radius, .border_image_repeat, .border_spacing, .border_top_left_radius, .border_top_right_radius, .mask_repeat, .mask_size {
 			2
 		}
-		.display, .transform_origin {
+		.display, .transform_origin, .touch_action {
 			3
 		}
 		else { 1 }
@@ -5229,7 +5230,7 @@ fn property_accepts_keyword_string(property_id PropertyID, value string) bool {
 		}
 		.touch_action {
 			lowercase_value in ['auto', 'manipulation', 'none', 'pan-down', 'pan-left', 'pan-right',
-				'pan-up', 'pan-x', 'pan-y']
+				'pan-up', 'pan-x', 'pan-y', 'pinch-zoom']
 		}
 		.transform_box {
 			lowercase_value in ['content-box', 'border-box', 'fill-box', 'stroke-box', 'view-box']
