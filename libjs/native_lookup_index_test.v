@@ -14,6 +14,10 @@ fn lookup_index_visit(directory string, compiler string) !(f64, NativeCacheStats
 	mut script := Script.parse(lookup_index_source, vm.realm(), 'https://github.githubassets.com/assets/lookup-index.js', unsafe { nil })!
 	result := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!
 	activity := vm.diagnose_native_code(false)!
+	if vm.native_code_cache_stats().cache_hits == 0 {
+		index := vm.native_lookup_index or { panic('native lookup index was not initialized') }
+		assert index.source_digests.len == 0
+	}
 	stats := vm.flush_native_code_cache()!
 	vm.persist_native_lookup_index()!
 	lookup := vm.native_lookup_stats()
@@ -32,11 +36,12 @@ fn lookup_index_path(directory string) string {
 fn test_index_resolves_learned_records_without_rehashing_libraries() {
 	directory := os.join_path(os.temp_dir(), 'vox-lookup-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
-	value, first, first_lookup, _ := lookup_index_visit(directory, '/usr/bin/clang')!
+	value, first, first_lookup, first_activity := lookup_index_visit(directory, '/usr/bin/clang')!
 	assert value == 40
 	assert first.cache_misses == 3 && first.compiler_invocations == 1
 	// Compiled entries are recorded at flush; nothing was resolved from disk yet.
 	assert first_lookup.learned == 0 && first_lookup.hits == 0
+	assert first_activity.entry_cache_misses_reused > 0 && first_activity.entries == 0
 	assert lookup_index_path(directory) == ''
 
 	value2, second, second_lookup, second_activity := lookup_index_visit(directory, '/usr/bin/false')!

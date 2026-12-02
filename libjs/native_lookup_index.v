@@ -291,6 +291,15 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut index := vm.native_lookup_index_for(cache) or { return .skipped }
+	// An empty index cannot match any executable. Leave source and bytecode
+	// hashing to the ordinary record lookup, which can still teach the index.
+	if index.records.len == 0 {
+		if executable.parsed_source == unsafe { nil } || executable.native_cache_scope == '' {
+			return .skipped
+		}
+		index.stats.misses++
+		return .missed
+	}
 	key := index.key(cache, executable)
 	if key == '' { return .skipped }
 	record := index.records[key] or {

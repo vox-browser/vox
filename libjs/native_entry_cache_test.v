@@ -4,8 +4,8 @@ import os
 import platform
 import rand
 
-fn entry_cache_a(state voidptr, values voidptr, budget &u64, limited u8, pc &u32, slow fn (voidptr, u32) u32, fast &u64) {}
-fn entry_cache_b(state voidptr, values voidptr, budget &u64, limited u8, pc &u32, slow fn (voidptr, u32) u32, fast &u64) {}
+fn entry_cache_a(_ voidptr, _ voidptr, _ &u64, _ u8, _ &u32, _ fn (voidptr, u32) u32, _ &u64, _ u32) {}
+fn entry_cache_b(_ voidptr, _ voidptr, _ &u64, _ u8, _ &u32, _ fn (voidptr, u32) u32, _ &u64, _ u32) {}
 
 fn test_native_entry_cache_checks_identity_collisions_updates_and_disabled_execution() {
 	defer { set_native_entry_cache_for_testing(true) }

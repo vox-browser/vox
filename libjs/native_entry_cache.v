@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 const native_entry_cache_slots = 256
 
 struct NativeEntryCacheSlot {
@@ -26,7 +28,9 @@ fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry Nat
 	// Keep an already-populated table coherent even when a test disables reads.
 	if tier.entry_cache.len == 0 {
 		if !use_native_entry_cache() { return }
+		persistent := platform.enter_persistent()
 		tier.entry_cache = []NativeEntryCacheSlot{len: native_entry_cache_slots}
+		platform.leave_persistent(persistent)
 	}
 	tier.entry_cache[native_entry_cache_slot(executable)] = NativeEntryCacheSlot{executable: executable, entry: entry}
 }
@@ -37,13 +41,18 @@ fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEn
 }
 
 // The tier owns both table and library handles. Exact executable identity guards
-// collisions; misses are never cached. Every mapping write updates this table,
+// collisions. A nil entry can represent a resolved persistent cache miss.
+// Every mapping write updates this table,
 // bulk replacement clears it, and closing the tier discards it with the handles.
 fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
 		slot := &tier.entry_cache[native_entry_cache_slot(executable)]
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
+			if voidptr(slot.entry) == unsafe { nil } {
+				if tier.diagnostics { tier.activity.entry_cache_misses_reused++ }
+				return none
+			}
 			if tier.diagnostics { tier.activity.entry_cache_hits++ }
 			return slot.entry
 		}
@@ -65,6 +74,10 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 		slot := &tier.entry_cache[native_entry_cache_slot(executable)]
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
+			if voidptr(slot.entry) == unsafe { nil } {
+				if tier.diagnostics { tier.activity.entry_cache_misses_reused++ }
+				return none
+			}
 			if tier.diagnostics { tier.activity.entry_cache_hits++ }
 			return slot.entry
 		}
@@ -84,6 +97,14 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 	if entry := tier.entries[voidptr(executable)] {
 		tier.remember_native_entry(executable, entry)
 		return entry
+	}
+	// Only cache a miss after the persistent cache recorded the executable.
+	// A later batch installs its entry through set_native_entry, replacing
+	// the miss. Executables that are still ineligible are checked again.
+	if cache := tier.persistent {
+		if voidptr(executable) in cache.keys {
+			tier.remember_native_entry(executable, unsafe { nil })
+		}
 	}
 	return none
 }

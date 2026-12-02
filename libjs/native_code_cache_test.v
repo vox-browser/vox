@@ -80,8 +80,10 @@ fn test_second_vm_uses_native_code_on_its_first_execution_without_a_compiler_or_
 		after := vm.flush_native_code_cache()!
 		assert after.compiler_invocations == u64(if visit == 0 { 1 } else { 0 }), 'visit ${visit}: compiler calls ${after.compiler_invocations}, compiled ${after.compiled_executables}, pending ${after.pending_executables}, directory ${directory}'
 		assert vm.flush_native_code_cache()!.compiler_invocations == after.compiler_invocations
+		vm.diagnose_native_code(true)!
 		assert revisit_script(mut vm, 'read({x:"changed"})')!.as_string().str() == 'changed'
 		assert revisit_script(mut vm, 'inc("x")')!.as_string().str() == 'x1'
+		assert vm.diagnose_native_code(false)!.entries == 2
 		vm.close_native_code()!
 	}
 }
