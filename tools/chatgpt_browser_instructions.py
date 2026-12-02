@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import threading
@@ -129,6 +130,29 @@ def vox_libjs_gate(audit):
             and runtime.get('libjs_execution_generation', 0) > 0,
             'Vox did not execute the page with LibJS and without a JavaScriptCore context')
     return dict(engine='libjs', libjs_execution_generation=runtime['libjs_execution_generation'])
+
+
+def libjs_compiler_helpers(profile, clang):
+    """Match the pinned compiler, its live browser parent, and its private input."""
+    clang = str(clang)
+    cache = re.escape(str(profile.resolve() / 'libjs-native-code'))
+    driver = re.compile(re.escape(clang) + r' -O2 -std=c11 -fno-strict-aliasing -dynamiclib '
+                        + rf'({cache}/[0-9a-f]{{64}}/\.compile-[0-9a-f]{{32}})/code\.c -o \1/code\.dylib')
+
+    def verify(members, root_pid):
+        if not any(row['pid'] == root_pid and row['accepted'] for row in members):
+            return set()
+        drivers = {}
+        for row in members:
+            if row['parent'] == root_pid and row['executable'] == clang:
+                if match := driver.fullmatch(row['command']):
+                    drivers[row['pid']] = match[1] + '/code.c'
+        return set(drivers) | {row['pid'] for row in members
+            if row['parent'] in drivers and row['executable'] == clang
+            and row['command'].startswith(clang + ' -cc1 ')
+            and row['command'].endswith(' ' + drivers[row['parent']])}
+
+    return verify
 
 
 class ChatGPTCDP(CDP):
@@ -281,6 +305,10 @@ def run(args):
     if args.unfocused:
         settings.readiness_expression += ' && !document.hasFocus()'
     paths = {reference, native_reference, audit_config, settings.diff_tool, out / 'source-expectations.json'}
+    if args.vox_js_engine == 'libjs':
+        clang = Path(subprocess.check_output(['/usr/bin/xcrun', '--find', 'clang'], text=True).strip()).resolve()
+        paths.add(clang)
+        settings.vox_coalition_helpers = lambda profile: libjs_compiler_helpers(profile, clang)
     paths.update(reference_audit_paths)
     paths.update(p for p in archive.rglob('*') if p.is_file())
     paths.update(Path(__file__).parent / name for name in [

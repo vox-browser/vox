@@ -12,6 +12,21 @@ import chatgpt_browser_instructions as comparison
 
 
 class ChatGPTInstructionsTests(unittest.TestCase):
+    def test_libjs_compiler_ownership_requires_a_live_parent_and_private_job(self):
+        profile = Path('/fixture/session/profile')
+        clang = Path('/fixture/tools/clang')
+        root = dict(pid=101, parent=1, executable='/fixture/Vox', accepted=True)
+        job = profile.resolve() / 'libjs-native-code' / ('a' * 64) / ('.compile-' + 'b' * 32)
+        command = f'{clang} -O2 -std=c11 -fno-strict-aliasing -dynamiclib {job}/code.c -o {job}/code.dylib'
+        driver = dict(pid=102, parent=101, executable=str(clang), command=command)
+        frontend = dict(pid=103, parent=102, executable=str(clang), command=f'{clang} -cc1 -x c {job}/code.c')
+        verify = comparison.libjs_compiler_helpers(profile, clang)
+        self.assertEqual(verify([root, driver, frontend], 101), {102, 103})
+        self.assertEqual(verify([root, frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, parent=1), frontend], 101), set())
+        self.assertEqual(verify([root, dict(driver, command=command.replace('/session/', '/unowned/'))], 101), set())
+        self.assertEqual(verify([root, driver, dict(frontend, command=frontend['command'] + '.tmp')], 101), {102})
+
     def input_fixture(self, root):
         archive = root / 'archive'
         (archive / 'bodies').mkdir(parents=True)

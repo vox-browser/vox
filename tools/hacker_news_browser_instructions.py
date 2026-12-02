@@ -613,7 +613,7 @@ def code_sign_clone_identity(path, app, command):
                 method='Exact macOS code_sign_clone path, private root argv, identical binary bytes')
 
 
-def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attempts):
+def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attempts, owned_helpers=None):
     """Identify every live task; never subtract Metal's CPU work from the counter."""
     while True:
         before = api.read(cid)
@@ -636,6 +636,11 @@ def exact_coalition_membership(api, process_api, cid, app, pid, deadline, attemp
                 if error.errno not in (2, 3):
                     raise
                 vanished.append(row['pid'])
+        if owned_helpers:
+            helper_pids = owned_helpers(members, pid)
+            for row in members:
+                if row['pid'] in helper_pids:
+                    row.update(accepted=True, verified_browser_helper=True)
         after = api.read(cid)
         scan = dict(before_snapshot=asdict(before), after_snapshot=asdict(after), members=members,
                     stable=(before.tasks_started, before.tasks_exited) == (after.tasks_started, after.tasks_exited),
@@ -677,11 +682,11 @@ def rejected_process_identities(process_api, coalition_api, rows):
     return result
 
 
-def membership(api, cid, app, pid, deadline, attempts, browser=None, existing_processes=()):
+def membership(api, cid, app, pid, deadline, attempts, browser=None, existing_processes=(), owned_helpers=None):
     limit = min(deadline, time.monotonic() + 20)
     while True:
         process_api = MacCounters()
-        scan = exact_coalition_membership(api, process_api, cid, app, pid, limit, attempts)
+        scan = exact_coalition_membership(api, process_api, cid, app, pid, limit, attempts, owned_helpers)
         app_processes = [row for row in processes()
                          if row['command'].startswith(str(app) + '/Contents/')]
         excluded = verified_preexisting_app_pids(process_api, api, cid, app_processes,
@@ -831,12 +836,14 @@ def run_browser(engine, app, folder, args):
         cid = api.resource_coalition(root['pid'])
         require(cid != api.resource_coalition(os.getpid()), 'Browser inherited observer coalition')
         result['resource_coalition'] = cid
+        helper_factory = getattr(args, 'vox_coalition_helpers', None) if engine == 'vox' else None
+        owned_helpers = helper_factory(profile) if helper_factory else None
         result['membership_before'] = membership(api, cid, app, root['pid'], deadline,
-                                                 result['membership_attempts'], browser, existing)
+                                                 result['membership_attempts'], browser, existing, owned_helpers)
         if registry:
             publish_adopted_processes(registry,
                 [row['pid'] for row in result['membership_before']['members']
-                 if row['executable'].startswith(str(app) + '/Contents/')])
+                 if row['executable'].startswith(str(app) + '/Contents/') or row.get('verified_browser_helper')])
         if engine == 'brave' and getattr(args, 'brave_setup', None):
             result['brave_setup'] = args.brave_setup(browser, port, deadline)
         if engine == 'vox':
@@ -848,12 +855,13 @@ def run_browser(engine, app, folder, args):
                 try:
                     scan = membership(api, cid, app, root['pid'],
                                       min(deadline, time.monotonic() + .15),
-                                      result['membership_attempts'], existing_processes=existing)
+                                      result['membership_attempts'], existing_processes=existing,
+                                      owned_helpers=owned_helpers)
                     capture_scans.append(scan)
                     if registry:
                         publish_adopted_processes(registry,
                             [row['pid'] for row in scan['members']
-                             if row['executable'].startswith(str(app) + '/Contents/')])
+                             if row['executable'].startswith(str(app) + '/Contents/') or row.get('verified_browser_helper')])
                 except (OSError, RuntimeError) as error:
                     result.setdefault('capture_ownership_scan_errors', []).append(str(error))
             if audit_capture_ownership:
