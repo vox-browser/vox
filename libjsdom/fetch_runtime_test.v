@@ -152,7 +152,7 @@ fn test_native_fetch_callbacks_reuse_compiled_entries_in_a_fresh_vm_without_comp
 		vm.diagnose_native_code(true)!
 		native_fetch_eval(mut vm, 'var answer=0;fetch("./data").then(function(r){return r.json()}).then(function(v){answer=v.answer})')!
 		native_fetch_drain(mut vm)
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.number == 42
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('answer'))!.as_double() == 42
 		assert seen.errors.len == 0 && vm.take_promise_job_errors().len == 0
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!

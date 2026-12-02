@@ -23,6 +23,7 @@ def main():
     staged = prepare_sokol_metal(output / 'modules', vroot / 'vlib', output / 'runtime')
     paths = [Path(__file__), root / 'tools/prepare_gg_metal.py', root / 'tools/prepare_ui2.py',
              root / 'native/include/native_gg_metal_transfer.h',
+             root / 'native/include/native_gg_metal_host_transfer.h',
              root / 'native/include/native_gg_metal_shaders.h',
              root / 'native/include/native_gg_metal_pipelines.h',
              root / 'cpuraster/scan_workers.h',

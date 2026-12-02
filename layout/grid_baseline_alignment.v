@@ -30,7 +30,7 @@ fn grid_baseline_group_reversed(container &Node,item &Node,horizontal bool) bool
  return if grid_is_vertical(item)==horizontal { grid_axis_reversed(item,horizontal) } else { grid_axis_reversed(container,horizontal) }
 }
 
-fn grid_alignment_baseline_from_low(state &LayoutState,container &Node,item &Node,horizontal bool,set BaselineSet,reversed bool) CSSPixels {
+fn grid_alignment_baseline_from_low(state &LayoutState,container &Node,item &Node,horizontal bool,set BaselineSet,_reversed bool) CSSPixels {
  if horizontal && !grid_is_vertical(item) && resolve_dominant_baseline_metric(container.computed_values())!=.central {
   used := state.get(item.as_node_with_style() or { return CSSPixels.new(0) })
   return used.margin_left

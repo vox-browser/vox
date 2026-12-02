@@ -25,23 +25,23 @@ fn use_global_binding_hints() bool {
 }
 
 fn global_binding_hint_slot(object &Object, name Utf16String) int {
-	return int(((u64(uint(object)) >> 4) ^ (u64(uint(name.data.data)) >> 4)) & (global_binding_hint_slots - 1))
+	return int(((u64(uint(object)) >> 4) ^ (u64(uint(name.as_slice().data)) >> 4)) & (global_binding_hint_slots - 1))
 }
 
 // Called only after the lexical shadowing and exotic-object guards. A cache
 // hit still checks the current key and value, including accessor replacements.
 fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value {
-	eligible := use_global_binding_hints() && name.data.len <= 64
+	eligible := use_global_binding_hints() && name.len() <= 64
 	mut slot := 0
 	if eligible {
 		slot = global_binding_hint_slot(object, name)
 		if vm.global_binding_hints.len != 0 {
 			hint := vm.global_binding_hints[slot]
 			if voidptr(hint.object) == voidptr(object) && hint.owner != unsafe { nil }
-				&& utf16_equals(hint.owner.utf16.data, name.data)
+				&& utf16_equals(hint.owner.utf16.as_slice(), name.as_slice())
 				&& hint.index >= 0 && hint.index < object.properties.len
-				&& object.properties[hint.index].key.equals(hint.key) {
-				value := object.properties[hint.index].value
+				&& object.own_key_at(hint.index).equals(hint.key) {
+				value := object.own_property_value(hint.index)
 				if value.is_accessor() { return none }
 				if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.global_binding_hint_hits++ } }
 				return value
@@ -51,7 +51,7 @@ fn (mut vm VM) live_global_data_binding(object &Object, name Utf16String) ?Value
 	key := vm.binding_property_key(name)
 	index := object.find_own_property(key)
 	if index < 0 { return none }
-	value := object.properties[index].value
+	value := object.own_property_value(index)
 	if value.is_accessor() { return none }
 	if eligible {
 		if vm.global_binding_hints.len == 0 {

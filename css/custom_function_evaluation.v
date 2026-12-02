@@ -273,7 +273,9 @@ fn collect_effective_custom_function_declarations(rules &CSSRuleList, container_
 			.function_declarations {
 				if condition := container_rule {
 					root_element := element or { continue }
-					condition.container_rule_mark_element_style_dependencies(root_element)
+					mark_element_container_query_dependencies(root_element,
+						condition.container_rule_contains_size_feature(),
+						condition.container_rule_contains_style_feature())
 					if !condition.container_rule_matches(root_element) {
 						continue
 					}

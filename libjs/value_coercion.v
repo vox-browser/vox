@@ -14,7 +14,8 @@ pub fn (value Value) to_primitive(mut vm VM) !Value {
 }
 
 pub fn (value Value) to_primitive_with_hint(mut vm VM, preferred_type PreferredType) !Value {
-	if value.tag in [.empty, .accessor] {
+	if value.tag() in [.empty, .accessor, .binding_reference, .super_reference, .iterator_record,
+		.property_name_iterator] {
 		return vm.throw_error(.internal_error, 'ToPrimitive received an internal value')
 	}
 	if !value.is_object() { return value }
@@ -76,9 +77,9 @@ pub fn (object &Object) ordinary_to_primitive(mut vm VM, preferred_type Preferre
 pub fn (value Value) to_property_key(mut vm VM) !PropertyName {
 	// ToString of an integral Number in [0, 2^32 - 2] is its canonical array
 	// index (-0 prints as "0"); skip formatting and reparsing it.
-	if value.is_number() && value.number >= 0 && value.number <= 4294967294.0 {
-		index := u32(value.number)
-		if f64(index) == value.number { return PropertyName.from_number(index) }
+	if value.is_number() && value.as_double() >= 0 && value.as_double() <= 4294967294.0 {
+		index := u32(value.as_double())
+		if f64(index) == value.as_double() { return PropertyName.from_number(index) }
 	}
 	if use_primitive_property_keys() {
 		if value.is_string() {

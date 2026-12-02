@@ -71,14 +71,14 @@ fn test_string_padding_retains_upstream_defaults_filler_truncation_and_utf16_hal
 				[[u16(0xd83d), 0xde00, 0xd83d], [u16(0xd83d), 0xde00, 0xd83d, 0xde00],
 					[u16(0xd83d), 0xde00, 0xd83d, 0xde00, 0xd83d]][index]
 			}
-			assert result.as_string().utf16.data == expected
+			assert result.as_string().utf16.as_slice() == expected
 		}
 		filler := vm.create_string(Utf16String.from_slice([u16(0), 0xdc00, 0xd800]))
 		result := string_padding_call(mut vm, placement, Value.from_string(vm.empty_string()), [
 			Value.from_i32(4),
 			Value.from_string(filler),
 		])!
-		assert result.as_string().utf16.data == [u16(0), 0xdc00, 0xd800, 0]
+		assert result.as_string().utf16.as_slice() == [u16(0), 0xdc00, 0xd800, 0]
 	}
 }
 
@@ -132,7 +132,7 @@ fn test_string_padding_conversion_order_early_returns_and_errors_match_source() 
 				}
 			} else {
 				assert mode in ['count throws', 'fill throws']
-				assert thrown_value(err).number == 77
+				assert thrown_value(err).as_double() == 77
 			}
 			assert log.steps == if mode in ['no fill', 'count throws'] {
 				[0, 1]

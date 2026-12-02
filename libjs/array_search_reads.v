@@ -9,9 +9,9 @@ $if test {
 
 fn (object &Object) can_read_array_search_storage() bool {
 	$if test { if array_search_reads_disabled { return false } }
-	return object.proxy_object == none && object.host_properties == none
-		&& object.legacy_platform_object == none && object.typed_array == none
-		&& object.string_object == none && object.arguments_object == none
+	return object.exotic_slots.proxy_object == none && object.exotic_object_slots().host_properties == none
+		&& object.exotic_object_slots().legacy_platform_object == none && object.exotic_object_slots().typed_array == none
+		&& object.exotic_slots.string_object == none && object.exotic_slots.arguments_object == none
 }
 
 // Native arrays share the ordinary property vector. Counts qualify a dense
@@ -30,7 +30,7 @@ fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	// the live key so holes, extra properties and writes in a callback
 	// cannot change which slot is read.
 	if key.is_number() && u64(key.number) < u64(object.properties.len) {
-		property := &object.properties[int(key.number)]
+		property := object.own_property_at(int(key.number))
 		if property.key.is_number() && property.key.number == key.number {
 			if property.value.is_accessor() { return none }
 			return property.value
@@ -38,7 +38,7 @@ fn (object &Object) own_array_search_value(key PropertyName) ?Value {
 	}
 	index := object.find_own_property(key)
 	if index < 0 { return none }
-	value := object.properties[index].value
+	value := object.stored_own_value(index)
 	if value.is_accessor() { return none }
 	return value
 }

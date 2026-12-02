@@ -79,7 +79,7 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 	kind := statement.kind
 	match kind.tag {
 		.block, .function_body {
-			scope := kind.scope or { return }
+			scope := kind.scope() or { return }
 			child_items := scope.children
 			for child_index in 0 .. child_items.len {
 				child := unsafe { &child_items[child_index] }
@@ -88,7 +88,7 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 		}
 		.variable_declaration {
 			if kind.decl_kind == .var_kind { return }
-			for declaration in kind.declarations {
+			for declaration in kind.declarations() {
 				mut identifiers := []&Identifier{}
 				collect_declarator_identifiers(declaration.target, mut identifiers)
 				for identifier in identifiers {
@@ -99,20 +99,20 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 			}
 		}
 		.if_stmt {
-			if consequent := kind.consequent { collect_lexical_register_candidates(consequent, mut candidates) }
-			if alternate := kind.alternate { collect_lexical_register_candidates(alternate, mut candidates) }
+			if consequent := kind.consequent() { collect_lexical_register_candidates(consequent, mut candidates) }
+			if alternate := kind.alternate() { collect_lexical_register_candidates(alternate, mut candidates) }
 		}
 		.while_stmt, .do_while, .for_stmt, .for_in_of {
-			if init := kind.for_init {
+			if init := kind.for_init() {
 				if init is ForInitDeclaration { collect_lexical_register_candidates(init.statement, mut candidates) }
 			}
-			if lhs := kind.for_in_of_lhs {
+			if lhs := kind.for_in_of_lhs() {
 				if lhs is ForInOfLhsDeclaration { collect_lexical_register_candidates(lhs.statement, mut candidates) }
 			}
-			if body := kind.body { collect_lexical_register_candidates(body, mut candidates) }
+			if body := kind.body() { collect_lexical_register_candidates(body, mut candidates) }
 		}
 		.switch_stmt {
-			data := kind.switch_data or { return }
+			data := kind.switch_data() or { return }
 			for clause in data.cases {
 				child_items := clause.scope.children
 				for child_index in 0 .. child_items.len {
@@ -122,13 +122,13 @@ fn collect_lexical_register_candidates(statement &Statement, mut candidates []Le
 			}
 		}
 		.try_stmt {
-			data := kind.try_data or { return }
+			data := kind.try_data() or { return }
 			collect_lexical_register_candidates(&data.block, mut candidates)
 			if handler := data.handler { collect_lexical_register_candidates(&handler.body, mut candidates) }
 			if finalizer := data.finalizer { collect_lexical_register_candidates(&finalizer, mut candidates) }
 		}
 		.labelled {
-			if item := kind.labelled_item { collect_lexical_register_candidates(item, mut candidates) }
+			if item := kind.labelled_item() { collect_lexical_register_candidates(item, mut candidates) }
 		}
 		else {}
 	}
@@ -171,7 +171,7 @@ fn (generator &BytecodeGenerator) lexical_register_position(identifier &Identifi
 
 // Whether every binding of a let/const declaration statement is a register.
 fn (generator &BytecodeGenerator) declaration_in_registers(declaration &Statement) bool {
-	for declarator in declaration.kind.declarations {
+	for declarator in declaration.kind.declarations() {
 		mut identifiers := []&Identifier{}
 		collect_declarator_identifiers(declarator.target, mut identifiers)
 		for identifier in identifiers {

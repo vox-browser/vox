@@ -53,7 +53,7 @@ fn test_native_lengths_keep_exact_budget_and_compiler_free_reopen() {
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
 		mut script := Script.parse('function size(x){return x.length}function use(){try{return size([1,2])+size("😀")}finally{}}use()', vm.realm(), 'length-budget.js', unsafe { nil })!
-		assert vm.run(mut script)!.number == 4
+		assert vm.run(mut script)!.as_double() == 4
 		stats := vm.compile_native_code(cache, if mode == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
 		assert stats.cache_hit == (mode != 0)
 		set_native_lengths_for_testing(mode == 2)

@@ -9,7 +9,7 @@ fn elision_eval(mut vm VM, text string) !Value {
 }
 
 fn elision_binding_needed(value Value) bool {
-	mut function := value.as_object().callable or { panic('Missing callable') }
+	mut function := value.as_object().callable() or { panic('Missing callable') }
 	if mut function is ECMAScriptFunction { return function.needs_arguments_binding() }
 	panic('Expected ECMAScript function')
 }
@@ -20,7 +20,7 @@ fn test_unused_arguments_skip_allocation_but_control_keeps_the_same_result() {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		diagnose_argument_allocation_for_testing(true)
-		assert elision_eval(mut vm, 'function add(a,b){return a+b}add(20,22)')!.number == 42
+		assert elision_eval(mut vm, 'function add(a,b){return a+b}add(20,22)')!.as_double() == 42
 		stats := diagnose_argument_allocation_for_testing(false)
 		assert stats.created == u64(if enabled { 0 } else { 1 })
 		assert stats.elided == u64(if enabled { 1 } else { 0 })
@@ -41,7 +41,7 @@ fn test_argument_elision_preserves_strict_sloppy_arrow_and_default_parameter_cap
 	] {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
-		assert elision_eval(mut vm, source)!.number == 42, source
+		assert elision_eval(mut vm, source)!.as_double() == 42, source
 		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 	}
 }
@@ -55,7 +55,7 @@ fn test_eval_and_parserless_function_records_keep_conservative_arguments_binding
 	}
 	value := elision_eval(mut vm, '(function(a){return a})')!
 	assert !elision_binding_needed(value)
-	mut function := value.as_object().callable or { panic('Missing callable') }
+	mut function := value.as_object().callable() or { panic('Missing callable') }
 	if mut function is ECMAScriptFunction {
 		mut source := unsafe { &Executable(function.source) }
 		parsed := source.parsed_source
@@ -69,9 +69,9 @@ fn test_generator_and_async_calls_elide_only_their_unused_arguments_objects() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	diagnose_argument_allocation_for_testing(true)
-	assert elision_eval(mut vm, 'function* gen(a){yield a}gen(42).next().value')!.number == 42
+	assert elision_eval(mut vm, 'function* gen(a){yield a}gen(42).next().value')!.as_double() == 42
 	assert elision_eval(mut vm, 'var result=0;async function f(a){return a}f(42).then(v=>result=v)')!.is_object()
-	assert elision_eval(mut vm, 'result')!.number == 42
+	assert elision_eval(mut vm, 'result')!.as_double() == 42
 	stats := diagnose_argument_allocation_for_testing(false)
 	assert stats.created == 0 && stats.elided >= 2
 }
@@ -88,7 +88,7 @@ fn test_native_cache_revisit_preserves_arguments_captures_and_elision() {
 			'/usr/bin/false'
 		})!
 		diagnose_argument_allocation_for_testing(true)
-		assert elision_eval(mut vm, 'function pure(a){return a*2}function capture(a){return ()=>arguments[0]}pure(capture(21)())')!.number == 42
+		assert elision_eval(mut vm, 'function pure(a){return a*2}function capture(a){return ()=>arguments[0]}pure(capture(21)())')!.as_double() == 42
 		activity := diagnose_argument_allocation_for_testing(false)
 		assert activity.elided > 0 && activity.created > 0
 		stats := vm.flush_native_code_cache()!
@@ -109,7 +109,7 @@ fn test_argument_elision_preserves_exact_budget_boundaries_and_frame_cleanup() {
 		for enabled in [false, true] {
 			set_argument_elision_for_testing(enabled)
 			if value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: u64(budget) }) {
-				assert value.number == 21
+				assert value.as_double() == 21
 				completed << true
 			} else {
 				assert is_throw_completion(err)
@@ -121,4 +121,31 @@ fn test_argument_elision_preserves_exact_budget_boundaries_and_frame_cleanup() {
 		}
 		assert completed[0] == completed[1], 'Budget ${budget}'
 	}
+}
+
+fn test_arguments_allocation_keeps_shorthand_references_observable() {
+	for source in [
+		'function f(value){let record={arguments}; value=42; return record.arguments[0]}f(1)',
+		'function f(value){"use strict"; let record={arguments}; value=1; return record.arguments[0]}f(42)',
+	] {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		assert elision_eval(mut vm, source)!.as_double() == 42, source
+	}
+}
+
+fn test_shorthand_arguments_remain_available_after_syntax_release() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function readShorthand(value) { "use strict"; value = 1; return {arguments}.arguments[0]; }
+readShorthand(42);' + '/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	parsed := parse_source_releasable(source, .script, ParseOptions{})
+	assert !parsed.has_errors()
+	mut script := &Script{realm: vm.realm(), filename: 'shorthand-release.js', parsed: parsed}
+	assert vm.run(mut script)!.as_double() == 42
+
+	parsed.release_syntax()
+	assert parsed.syntax_is_released() || keep_parse_syntax
+	assert elision_eval(mut vm, 'readShorthand(43)')!.as_double() == 43
+	assert parsed.syntax_is_released() || keep_parse_syntax
 }

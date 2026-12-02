@@ -161,11 +161,9 @@ fn (mut app BrowserApp) draw_chromium_masked_image(start int, page_x f32, page_y
 		matrix := [f32(1), 0, 0, 1, 0, 0]!
 		background := app.paint_commands[start + 1]
 		app.flush_rounded_rect_underlay(page_x, page_y, int(app.ctx.height))
-		app.set_chromium_image_resource_identity(image_data.image_url)
 		drawn := C.native_draw_rounded_masked_image(image, &rects[0], &clipping[0], &matrix[0],
 			page_x, page_y, f32(app.ctx.width), f32(app.ctx.height),
 			app.paint_colors.color(background.color, background.opacity), int(result.bitmap.scaling == .nearest_neighbor))
-		app.set_chromium_image_resource_identity('')
 		if drawn != 0 { return end }
 	}
 	return start

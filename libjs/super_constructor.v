@@ -4,7 +4,7 @@ module libjs
 // SuperCall evaluation retains GetSuperConstructor before argument evaluation;
 // constructing the parent precedes BindThisValue, including a second super().
 fn get_super_constructor(mut vm VM) !Value {
-	environment := get_this_environment(vm)
+	environment := find_this_environment(vm)
 	if environment is FunctionEnvironment {
 		if constructor := environment.class_constructor {
 			if parent := constructor.object.get_prototype_of_checked(mut vm)!.prototype { return Value.from_object(parent) }
@@ -15,7 +15,7 @@ fn get_super_constructor(mut vm VM) !Value {
 }
 
 fn construct_super(mut vm VM, constructor Value, arguments []Value) !Value {
-	mut environment := get_this_environment(vm)
+	mut environment := find_this_environment(vm)
 	if mut environment is FunctionEnvironment {
 		if class_constructor := environment.class_constructor {
 			if !class_constructor.derived { return vm.throw_error(.reference_error, 'Super call requires a derived constructor') }

@@ -11,8 +11,13 @@ import cachepolicy
 import dom
 import highresolutiontime
 import http
+import os
+import platform
 import streams
 import time
+
+// Same-binary allocation control for the network delivery benchmark.
+const retain_network_delivery_batches = os.getenv('VOX_RETAIN_NETWORK_DELIVERY_BATCHES') == '1'
 
 pub fn (algorithms &FetchAlgorithms) process_request_body_chunk_length() ?ProcessRequestBodyChunkLength {
 	return algorithms.input.process_request_body_chunk_length
@@ -323,7 +328,29 @@ fn queue_networking_task(steps fn ()) {
 	_ = queue_fetch_task(steps)
 }
 
-fn (mut receiver FetchedDataReceiver) append_to_cache_buffer(bytes []u8) {
+fn (mut receiver FetchedDataReceiver) collect_cache_bytes(bytes []u8, whole_body bool) {
+	mut promote := false
+	$if prealloc {
+		if receiver.cache_storage_ == none && platform.arena_thread_is_current() {
+			cached_len := if cached := receiver.cache_body_ { cached.len } else { 0 }
+			promote = bytes.len + receiver.cache_buffer_.len + cached_len >= 16 * 1024
+			if promote { receiver.cache_storage_ = platform.new_arena('Fetch cache body') }
+		}
+	}
+	mut entry := platform.ArenaEntry{}
+	if mut storage := receiver.cache_storage_ { entry = storage.enter() }
+	defer {
+		if mut storage := receiver.cache_storage_ { storage.leave(entry) }
+	}
+	if whole_body {
+		receiver.cache_buffer_ = []
+		receiver.cache_body_ = bytes.clone()
+		return
+	}
+	if promote {
+		// Only owned data may grow in place after switching allocation scopes.
+		receiver.cache_buffer_ = receiver.cache_buffer_.clone()
+	}
 	if cached_body := receiver.cache_body_ {
 		receiver.cache_buffer_ << cached_body
 		receiver.cache_body_ = none
@@ -335,8 +362,7 @@ pub fn (mut receiver FetchedDataReceiver) set_cached_response_body(body []u8) {
 	if !receiver.cache_enabled_ {
 		return
 	}
-	receiver.cache_buffer_.clear()
-	receiver.cache_body_ = body.clone()
+	receiver.collect_cache_bytes(body, true)
 	receiver.cache_body_replaces_network_buffer = true
 }
 
@@ -350,12 +376,55 @@ fn (mut receiver FetchedDataReceiver) queue_delivery_task() {
 	})
 }
 
+fn (mut receiver FetchedDataReceiver) collect_pending_bytes(bytes []u8) {
+	$if prealloc {
+		pending_len := receiver.pending_bytes_.len
+		total_len := pending_len + bytes.len
+		would_grow_buffer := pending_len > 0 && total_len > receiver.pending_bytes_.cap
+		// One owned batch can go straight to an asynchronous reader or queue.
+		// A scratch scope pays off when it can retire growth or lend the batch.
+		promote := !retain_network_delivery_batches && receiver.pending_byte_storage_ == unsafe { nil }
+			&& total_len >= 16 * 1024
+			&& platform.arena_thread_is_current()
+			&& (would_grow_buffer || receiver.stream_.can_deliver_borrowed_native_bytes())
+		if promote {
+			receiver.pending_byte_storage_ = platform.new_arena('network delivery batch')
+		}
+		if receiver.pending_byte_storage_ != unsafe { nil } {
+			entry := receiver.pending_byte_storage_.enter()
+			if promote { receiver.pending_bytes_ = receiver.pending_bytes_.clone() }
+			receiver.pending_bytes_ << bytes
+			receiver.pending_byte_storage_.leave(entry)
+			return
+		}
+	}
+	receiver.pending_bytes_ << bytes
+}
+
+fn (mut receiver FetchedDataReceiver) retire_pending_byte_storage() {
+	if receiver.pending_byte_storage_ == unsafe { nil } { return }
+	// An incomplete transport can stop before its scheduled delivery. Keep
+	// already received bytes for a stream that can still take that delivery.
+	receiver.pending_bytes_ = if receiver.stream_.is_readable() {
+		receiver.pending_bytes_[..receiver.pending_bytes_.len].clone()
+	} else {
+		[]u8{}
+	}
+	receiver.pending_byte_storage_.release()
+	receiver.pending_byte_storage_ = unsafe { nil }
+}
+
 fn (mut receiver FetchedDataReceiver) deliver_pending_bytes() {
 	receiver.delivery_task_queued_ = false
-	bytes := receiver.pending_bytes_.clone()
-	receiver.pending_bytes_.clear()
-	if bytes.len > 0 {
-		receiver.enqueue_owned_bytes_into_stream(bytes)
+	if receiver.pending_bytes_.len > 0 {
+		// The receive callback already copied the borrowed transport buffer.
+		// Detach this owned batch before stream callbacks can accept more bytes.
+		bytes := receiver.pending_bytes_
+		mut storage := receiver.pending_byte_storage_
+		receiver.pending_bytes_ = []
+		receiver.pending_byte_storage_ = unsafe { nil }
+		receiver.enqueue_network_bytes_into_stream(bytes, storage != unsafe { nil })
+		if storage != unsafe { nil } { storage.release() }
 	}
 	if receiver.paused_network_delivery_ {
 		receiver.paused_network_delivery_ = false
@@ -372,7 +441,7 @@ fn (mut receiver FetchedDataReceiver) deliver_pending_bytes() {
 	}
 }
 
-fn (mut receiver FetchedDataReceiver) enqueue_owned_bytes_into_stream(bytes []u8) {
+fn (mut receiver FetchedDataReceiver) enqueue_network_bytes_into_stream(bytes []u8, borrowed bool) {
 	if !receiver.stream_.is_readable() {
 		return
 	}
@@ -384,7 +453,7 @@ fn (mut receiver FetchedDataReceiver) enqueue_owned_bytes_into_stream(bytes []u8
 		}
 		return
 	}
-	streams.readable_byte_stream_controller_enqueue_native_bytes(mut controller, bytes) or {
+	streams.readable_byte_stream_controller_enqueue_native_bytes(mut controller, bytes, borrowed: borrowed) or {
 		controller.error(err.msg())
 		if params := receiver.fetch_params_ {
 			mut fetch_controller := params.controller
@@ -400,7 +469,9 @@ fn (mut receiver FetchedDataReceiver) close_stream() {
 			if receiver.network_complete_ && receiver.stream_.is_readable() && !params.is_canceled()
 				&& request.cache_mode != .no_store {
 				if response := receiver.response_ {
-					response_body := receiver.cache_body_ or { receiver.cache_buffer_.clone() }
+					// Cache publication owns the copy. The receiver's completed
+					// data only needs to live through this call.
+					response_body := receiver.cache_body_ or { receiver.cache_buffer_ }
 					finalize_response_body_in_cache(request, response, response_body)
 				}
 			}
@@ -419,6 +490,7 @@ fn (mut receiver FetchedDataReceiver) close_stream() {
 pub fn (mut receiver FetchedDataReceiver) stop_caching_incomplete_response() {
 	if !receiver.network_complete_ {
 		receiver.retire_cache_storage()
+		receiver.retire_pending_byte_storage()
 	}
 }
 
@@ -429,7 +501,11 @@ fn (mut receiver FetchedDataReceiver) retire_cache_storage() {
 	}
 	receiver.cache_enabled_ = false
 	receiver.cache_body_ = none
-	receiver.cache_buffer_.clear()
+	receiver.cache_buffer_ = []
+	if mut storage := receiver.cache_storage_ {
+		storage.release()
+		receiver.cache_storage_ = none
+	}
 }
 
 fn fetch_cache_partition_key(request &Request) ?string {
@@ -437,10 +513,8 @@ fn fetch_cache_partition_key(request &Request) ?string {
 	return fetch_memory_cache_key(partition, request.current_url(), request.method)
 }
 
-fn fetch_memory_cache_key(partition NetworkPartitionKey, input_url dom.URL, method string) string {
-	mut url := input_url
-	url.set_fragment(none)
-	return '${partition.top_level_origin.serialize_for_ipc()}\n${method}\n${url.serialize()}'
+fn fetch_memory_cache_key(partition NetworkPartitionKey, url dom.URL, method string) string {
+	return '${partition.top_level_origin.serialize_for_ipc()}\n${method}\n${url.serialize_without_fragment()}'
 }
 
 pub fn determine_the_http_cache_partition(request &Request) ?NetworkPartitionKey {
@@ -590,15 +664,19 @@ pub fn finalize_response_in_cache(request &Request, response &Response) {
 	internal := response.cache_storage_response()
 	// Body.bytes() is empty for a live stream. Its receiver publishes the
 	// accumulated bytes only after successful network completion.
-	if internal.cache_body_pending_ {
+	if internal.cache_body_pending_ || internal.cache_entry_token_ == 0 {
 		return
 	}
-	if body := internal.body {
+	response_body := if body := internal.body {
 		if body.body_source() == .readable_stream {
 			return
 		}
+		// Cache publication makes its own copy. Borrow the response's
+		// already-owned bytes for the duration of that synchronous call.
+		body.source_bytes_
+	} else {
+		[]u8{}
 	}
-	response_body := internal.fetch_response_body_bytes() or { []u8{} }
 	finalize_response_body_in_cache(request, internal, response_body)
 }
 

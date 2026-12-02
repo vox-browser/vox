@@ -111,3 +111,23 @@ fn test_svg_path_geometry_cache_survives_probe_workspace_retirement() {
 	document_scope.finish()
 	owner.release()
 }
+
+fn test_committed_svg_replay_borrows_the_immutable_cached_path() {
+	document := html.parse_document('<!doctype html><svg><path d="M 1 2 L 11 12"/></svg>')
+	root := build_layout_tree(document) or { panic('missing layout tree') }
+	node := svg_cache_test_path(root)
+	styled := node.as_node_with_style() or { panic('missing styled node') }
+	geometry := cached_svg_path_geometry(node)
+	mut previous := LayoutState.new()
+	mut source := previous.get_mutable(styled)
+	source.set_cached_svg_path(geometry)
+	mut current := LayoutState.new()
+	mut restored := current.restore_layout_values(styled, source, none, true)
+	assert voidptr(restored.computed_svg_path()?.instructions.data) == voidptr(geometry.path.instructions.data)
+	source.set_computed_svg_path(geometry.path)
+	assert source.rare_?.has_transient_svg_path()
+	assert !restored.rare_?.has_transient_svg_path()
+	restored.set_computed_svg_path(geometry.path)
+	assert restored.rare_?.has_transient_svg_path()
+	assert source.computed_svg_path()?.serialize() == 'M 1 2 L 11 12'
+}

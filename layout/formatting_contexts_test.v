@@ -862,7 +862,7 @@ fn test_definite_single_line_flex_skips_automatic_minimum_intrinsic_layout() {
 	mut item_box := item_node.as_box() or { panic('#item is not a box') }
 	item_box.reset_cached_intrinsic_sizes()
 	mut measurement_state := result.state
-	assert flex_used_main_minimum(mut measurement_state, item_node, item_state, true, CSSPixels.new(200), true).raw_value() == 0
+	assert flex_used_main_minimum(mut measurement_state, item_node, item_state, true, CSSPixels.new(200), true, false).raw_value() == 0
 	assert item_box.cached_intrinsic_sizes_ == none
 	assert used_for_id(result, 'item').content_width().to_double() == 100
 }
@@ -901,7 +901,7 @@ fn test_definite_item_basis_skips_redundant_automatic_minimum_intrinsic_layout()
 	mut item_box := item_node.as_box() or { panic('#item is not a box') }
 	item_box.reset_cached_intrinsic_sizes()
 	mut measurement_state := result.state
-	assert flex_used_main_minimum(mut measurement_state, item_node, item_state, true, CSSPixels.new(80), true).raw_value() == 0
+	assert flex_used_main_minimum(mut measurement_state, item_node, item_state, true, CSSPixels.new(80), true, false).raw_value() == 0
 	assert item_box.cached_intrinsic_sizes_ == none
 	assert used_for_id(result, 'item').content_width().to_double() == 100
 }
@@ -2640,6 +2640,20 @@ fn test_collapsed_table_uses_winning_outer_grid_borders() {
 	assert table.offset.y().to_double() == 3
 	assert cell.border_left.to_double() == 5
 	assert cell.border_right.to_double() == 5
+}
+
+fn test_collapsed_table_spanning_edge_considers_every_neighbor() {
+	document := html.parse_document('<!doctype html><style>
+		table { border-collapse:collapse }
+		td { width:20px; height:10px; padding:0; border:1px solid }
+		#first { border-left:4px solid }
+		#second { border-left:8px solid }
+	</style><table><tr><td id="span" rowspan="2"></td><td id="first"></td></tr>
+		<tr><td id="second"></td></tr></table>')
+	result := run_document_layout(document, 800, 600) or { panic('layout failed') }
+	assert used_for_id(result, 'span').border_right.to_double() == 8
+	assert used_for_id(result, 'first').border_left.to_double() == 4
+	assert used_for_id(result, 'second').border_left.to_double() == 8
 }
 
 fn test_missing_collapsed_table_cells_take_no_border_share() {

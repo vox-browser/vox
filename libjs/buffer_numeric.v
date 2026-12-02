@@ -77,9 +77,9 @@ fn buffer_raw_bytes_to_numeric(kind BufferElementType, bytes []u8, little_endian
 pub fn numeric_to_raw_bytes(mut vm VM, kind BufferElementType, value Value, little_endian bool) []u8 {
 	assert value.is_number() || value.is_bigint()
 	bits := match kind {
-		.float16 { u64(float16_bits(value.to_number(mut vm) or { panic(err) }.number)) }
-		.float32 { u64(math.f32_bits(f32(value.to_number(mut vm) or { panic(err) }.number))) }
-		.float64 { math.f64_bits(value.to_number(mut vm) or { panic(err) }.number) }
+		.float16 { u64(float16_bits(value.to_number(mut vm) or { panic(err) }.as_double())) }
+		.float32 { u64(math.f32_bits(f32(value.to_number(mut vm) or { panic(err) }.as_double()))) }
+		.float64 { math.f64_bits(value.to_number(mut vm) or { panic(err) }.as_double()) }
 		.big_int64 { u64(value.to_bigint_int64(mut vm) or { panic(err) }) }
 		.big_uint64 { value.to_bigint_uint64(mut vm) or { panic(err) } }
 		.int8 { u64(u8(value.to_i8(mut vm) or { panic(err) })) }

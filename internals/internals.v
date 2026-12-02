@@ -643,7 +643,7 @@ pub fn collect_style_engine_rule_names(rules []&css.CSSRule, mut names map[u64]s
 		} else {
 			'<rule ${identity}>'
 		}
-		if nested := rule.css_rules() {
+		if nested := rule.rules {
 			collect_style_engine_rule_names(nested.rules, mut names)
 		}
 		if imported := rule.loaded_style_sheet_for_bindings() {

@@ -7683,3 +7683,77 @@ records, including the expected empty favicon 404. The executable,
 helper, linked libraries, archive, reference and harness inputs stayed
 pinned. Browser, benchmark driver and 3 GiB guard exits were zero.
 Peak benchmark RSS was 334,102,528 bytes.
+
+### Plan static SVG background tiles on paint workers
+
+Commit `f5a68d69a` adds `VOX_PARALLEL_SVG_BACKGROUND_TILES=1` on macOS.
+The existing canvas-bounds workers resolve natural dimensions, CSS sizing,
+the tile origin and repeat step, and single-picture eligibility for visible
+static SVG backgrounds. Ordinary and fractional-pattern replay can use
+the prepared plan. Relative lengths and calculations retain the caller
+path because their resolution can access document state. The browser
+thread still owns the child SVG scene cache, the native graphics state,
+and ordered drawing.
+
+The four focused SVG background tests passed under ThreadSanitizer and
+arena poisoning. The worker test compared size, clip, and repetition
+against caller resolution, including a local scroll offset and fractional
+picture reuse after a streamed join. The batch left relative-length
+resolution to the caller and culled the offscreen leaf. Two shared build
+attempts rejected changes to their inputs. Receipt `20261126-182653-3e91f6b9`
+sealed `d84045adf` in single-C-unit V `-prod` mode and published after
+headless smoke. Strict bundle signature verification passed.
+
+| Pinned input | SHA-256 |
+| --- | --- |
+| Vox | `2281c6de818cd9b5b7e83499fb329dbb6ed778f362a8f8f5f4b133fa17f7a370` |
+| `VoxAdblockWorker` | `ab958692215c0dfb1fc44009b54a827bb6e4bef4801d859cfafa9ff25e346582` |
+| `libVoxAVIF.dylib` | `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202` |
+| Archive manifest | `e1425162ca7c3373275914a5e7373f4a6a240ae4ce05d3160cf7039371c63ce0` |
+| Pixel reference | `e19c2f094456366ca3ddcaac9032f4696c98b17c8705bdf6f875fb6bc95b15fb` |
+
+Workers prepared all 22 vote-arrow background plans in both batch and
+streamed mode. Replay used all 22 plans on the browser thread. The default
+and the explicit serial bounds control used caller resolution. The archived
+workload used original-origin replay with a 60 ms delay per logo response. The runner from
+`tools/measure_load_parallelism.py` used 1 ms polling, fresh processes,
+private profiles and HTTP caches, and retained OS caches. It passed
+`--enable-javascript --js-engine=javascriptcore --window-width 1024
+--window-height 880 --screenshot-viewport-height 768` and required `tr.athing`
+readiness. The endpoint was launch through complete 2× document PNG
+availability. Each unprofiled cohort ran seven pairs, alternating which
+mode went first. The second cohort started with workers.
+
+| Pair | Caller 1, ms | Workers 1, ms | Caller 2, ms | Workers 2, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 279.176 | 316.273 | 283.981 | 294.338 |
+| 2 | 304.038 | 332.572 | 299.763 | 301.797 |
+| 3 | 296.815 | 289.495 | 306.357 | 309.700 |
+| 4 | 293.003 | 283.952 | 357.887 | 369.865 |
+| 5 | 294.879 | 296.388 | 292.681 | 293.320 |
+| 6 | 297.906 | 311.803 | 353.212 | 347.662 |
+| 7 | 288.585 | 292.635 | 313.596 | 321.977 |
+| Median | 294.879 | 296.388 | 306.357 | 309.700 |
+
+Median paired launch-to-PNG time increased by 4.050 ms and 3.343 ms.
+Workers finished first in two and one pairs. Sampled main-thread CPU
+medians changed from 159.402 to 158.274 ms and from 168.483 to
+172.094 ms. One-minute host load ranged from 5.42 to 5.51 and from
+5.28 to 5.81 on 18 CPUs. The worker path stays opt-in.
+
+Two separately traced pairs confirmed JavaScriptCore setup and execution.
+Inclusive main-thread instructions across 23 image leaves changed from
+61,022,092 to 60,330,378 and from 72,430,585 to 61,554,025. The three
+native raster replay scopes changed from 243,963,339 to 243,639,590
+and from 254,288,339 to 243,271,369. The image scope includes resource
+handling and drawing as well as planning. Variation between pairs leaves
+the instruction savings attributable to planning unresolved.
+
+All 36 production captures matched all 3,145,728 reference pixels and the
+established PNG SHA-256
+`a72f7c968e820bffe940c4ea7b49ce1ae92c3c81a7468a545c2d4e4fcf4e3293`.
+Each verified the URL, ready state, viewport, 30 ordered story IDs, and
+eight identical replay records including the expected favicon 404.
+The executable, helper, linked libraries, archive, reference and harness
+stayed pinned. Browser, benchmark driver and 3 GiB guard exits were zero.
+Peak benchmark RSS was 331,825,152 bytes.

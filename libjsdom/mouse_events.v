@@ -29,7 +29,7 @@ fn (host &Host) event_target_argument(mut vm libjs.VM, value libjs.Value) !&dom.
 fn mouse_event_double_member(mut vm libjs.VM, options libjs.Value, name string) !f64 {
 	value := text_encoding_member(mut vm, options, name)!
 	if value.is_undefined() { return 0 }
-	number := value.to_number(mut vm)!.number
+	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || math.is_inf(number, 0) {
 		return vm.throw_error(.type_error, name + ' must be finite')
 	}

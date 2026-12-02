@@ -1,7 +1,6 @@
 module css
 
 import processmetrics
-import dom
 
 import platform
 import os
@@ -25,10 +24,11 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 		eprintln('VOX_CSS_PARSE location=${location or { '-' }} bytes=${text.len} deferred=${deferred} cached=${cache_rules && stylesheet_rule_cache_.contains(text)} rule_context=${params.rule_context.len}')
 	}
 	if cache_rules {
-		if entry := stylesheet_rule_cache_.lookup(text) {
+		if mut entry := stylesheet_rule_cache_.lookup(text) {
 			defer { entry.release() }
+			shared := if deferred { entry.shared_deferred_sources(params.document) } else { unsafe { nil } }
 			return convert_transient_stylesheet_rules(params, entry.rules, location, media_list,
-				deferred: deferred, syntax_id: entry.id)
+				deferred: deferred, syntax_id: entry.id, shared_deferred_sources: shared)
 		}
 	}
 	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no {
@@ -45,8 +45,10 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	}
 	$if prealloc {
 		scratch := platform.begin_thread_scratch('stylesheet conversion input')
+		input := stylesheet_conversion_input(text)
+		defer { stylesheet_syntax_cache_.release(input) }
 		mut parser := RuleSelectorParser{
-			token_stream:             stylesheet_conversion_input(text)
+			token_stream:             ParserTokenStream{values: input.values}
 			document:                 params.document
 			mode:                     params.mode
 			value_context:            params.value_context.clone()
@@ -68,7 +70,7 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	if cache_rules {
 		raw := parser.parse_a_stylesheet(location)
 		syntax_id := stylesheet_rule_cache_.store(text, raw.rules)
-		rules := CSSRuleList.create(parser.convert_rules(raw.rules))
+		rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw.rules))
 		media := media_list or { MediaList.create_empty() }
 		mut sheet := CSSStyleSheet.create(rules, media, location)
 		sheet.source_syntax_id_ = syntax_id
@@ -82,6 +84,7 @@ struct TransientStylesheetOptions {
 	deferred bool
 	syntax_id u64
 	prepared_selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
 }
 
 // Raw syntax can belong to a scratch arena, a retained cache or a worker.
@@ -99,9 +102,16 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		raw_rules_transient: true
 		component_input_transient: true
 		prepared_rule_selectors: options.prepared_selectors
+		shared_deferred_sources: options.shared_deferred_sources
 	}
 	parser.share_empty_deferred_style_params()
-	rules := CSSRuleList.create(parser.convert_rules(raw_rules))
+	rules := CSSRuleList.from_converted_rules(parser.convert_rules(raw_rules))
+	if stylesheet_parse_diagnostics && parser.reused_media_rule_queries > 0 {
+		eprintln('VOX_CSS_MEDIA_QUERIES distinct=${parser.media_rule_query_memo.len} reused=${parser.reused_media_rule_queries}')
+	}
+	if shared_deferred_stylesheet_sources_diagnostics && parser.reused_deferred_source_lists > 0 {
+		eprintln('VOX_SHARED_DEFERRED_STYLESHEET_SOURCES location=${location or { "-" }} reused=${parser.reused_deferred_source_lists}')
+	}
 	if options.prepared_selectors != unsafe { nil } {
 		if params.is_ua_style_sheet == .yes && user_agent_syntax_diagnostics {
 			eprintln('VOX_UA_STYLESHEET_SELECTORS prepared=${options.prepared_selectors.lists.len} used=${parser.prepared_rule_selector_hits}')
@@ -202,37 +212,62 @@ fn own_transient_declarations(declarations []Declaration) []Declaration {
 fn deferred_property_sources(declarations []Declaration) []DeferredPropertySource {
 	mut result := []DeferredPropertySource{cap: declarations.len}
 	for declaration in declarations {
-		result << DeferredPropertySource{
-			name:      declaration.name.clone()
-			text:      parser_component_values_original_text(declaration.value)
-			important: declaration.important
+		if declaration.name != '' {
+			if spelling := exact_component_source_with_name(declaration.name, declaration.value) {
+				result << DeferredPropertySource{
+					spelling: spelling.str
+					name_length: declaration.name.len
+					text_length: spelling.len - declaration.name.len - 1
+					important: declaration.important
+				}
+				continue
+			}
 		}
+		scratch := platform.begin_thread_scratch('deferred source serialization')
+		text := parser_component_values_original_text(declaration.value)
+		scratch.leave()
+		result << pack_deferred_property_source(declaration.name, text, declaration.important)
+		scratch.finish()
 	}
 	return result
 }
 
-fn (mut parser RuleSelectorParser) convert_source_declarations(sources []DeferredPropertySource) &CSSStyleProperties {
-	mut parsed_values := []&dom.StyleValue{}
-	if !disable_simple_declaration_value_reuse && css_parsed_value_cache_enabled {
-		parsed_values = []&dom.StyleValue{len: sources.len, init: unsafe { nil }}
-		params := parser.parsing_params()
-		for index, source in sources {
-			if value := parse_simple_source_declaration(params, source) { parsed_values[index] = value }
-		}
+fn pack_deferred_property_source(name string, text string, important Important) DeferredPropertySource {
+	mut spelling := ComponentSourceOutput{bytes: []u8{len: name.len + text.len + 2}}
+	copy_component_source_piece(name, mut spelling)
+	spelling.offset++
+	copy_component_source_piece(text, mut spelling)
+	return DeferredPropertySource{
+		spelling: unsafe { &u8(spelling.bytes.data) }
+		name_length: name.len
+		text_length: text.len
+		important: important
 	}
+}
+
+fn (mut parser RuleSelectorParser) write_source_declarations(sources []DeferredPropertySource,
+	mut target CSSStyleProperties) {
 	scratch := platform.begin_thread_scratch('deferred declaration input')
+	defer { scratch.finish() }
+	// The cached typed values already own their payloads. Keep only their
+	// temporary lookup slots here and build the CSSOM wrappers on publication.
+	use_cached_values := !disable_simple_declaration_value_reuse && parsed_value_cache_available()
+	mut parsed_values := []?StyleValue{len: if use_cached_values { sources.len } else { 0 }, init: none}
+	params := parser.parsing_params()
 	mut declarations := []Declaration{cap: sources.len}
 	for index, source in sources {
+		name := source.name()
+		text := source.text()
+		if use_cached_values { parsed_values[index] = parse_simple_source_declaration(params, name, text) }
 		declarations << Declaration{
-			name:                source.name
-			value:               if index < parsed_values.len && parsed_values[index] != unsafe { nil } { []ComponentValue{} } else { parse_component_values_for_value_logic(source.text) }
-			important:           source.important
-			original_value_text: source.text
+			name: name
+			value: if use_cached_values && parsed_values[index] != none { []ComponentValue{} } else { parse_component_values_for_value_logic(text) }
+			important: source.important
+			original_value_text: text
 		}
 	}
 	scratch.leave()
-	defer { scratch.finish() }
 	parser.raw_rules_transient = true
 	parser.component_input_transient = true
-	return parser.convert_to_style_declaration_with_values(declarations, parsed_values)
+	parser.write_style_declaration(declarations, parsed_values, mut target)
 }

@@ -42,7 +42,7 @@ pub:
 
 fn (object &Object) legacy_indexed_descriptor(key PropertyName, descriptor PropertyDescriptor) PropertyDescriptor {
 	if key.is_number() {
-		if legacy := object.legacy_platform_object {
+		if legacy := object.exotic_object_slots().legacy_platform_object {
 			if legacy.indexed_properties != none {
 				return PropertyDescriptor{value: descriptor.value, writable: legacy.indexed_setter != none, enumerable: true, configurable: true}
 			}
@@ -53,7 +53,7 @@ fn (object &Object) legacy_indexed_descriptor(key PropertyName, descriptor Prope
 
 fn (object &Object) legacy_define_indexed_property(mut vm VM, key PropertyName, descriptor PropertyDescriptor) !bool {
 	if !descriptor.is_data_descriptor() { return false }
-	legacy := object.legacy_platform_object or { return false }
+	legacy := object.exotic_object_slots().legacy_platform_object or { return false }
 	setter := legacy.indexed_setter or { return false }
 	setter.set_indexed_property(mut vm, key.number, descriptor.value or { js_undefined() })!
 	return true

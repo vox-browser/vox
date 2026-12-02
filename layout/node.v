@@ -564,12 +564,9 @@ pub fn (n &Node) is_sticky_position() bool {
 // Node::has_css_transform(). Individual transform properties count even when
 // the transform-list shorthand itself is empty.
 pub fn (n &Node) has_css_transform() bool {
-	if !n.is_transformable() {
-		return false
-	}
 	computed := n.computed_values()
-	return computed.transformations().len > 0 || computed.rotate() != none
-		|| computed.translate() != none || computed.scale() != none
+	return (computed.transformations().len > 0 || computed.rotate() != none
+		|| computed.translate() != none || computed.scale() != none) && n.is_transformable()
 }
 
 // https://drafts.csswg.org/css-transforms-1/#transformable-element
@@ -771,32 +768,31 @@ pub fn (n &Node) user_select_used_value() css.UserSelect {
 	}
 	if value := n.user_select_local_used_value() { return value }
 	if parent := n.parent() {
-		return parent.user_select_used_value()
+		return inherited_user_select_used_value(parent.user_select_used_value())
 	}
 	return .text
 }
 
 // Preorder attachment already resolved the parent's value. Reuse that result
 // rather than rechecking editing hosts and form controls along every ancestor.
-fn (n &Node) user_select_used_value_with_parent(parent_used css.UserSelect) css.UserSelect {
-	if !n.has_style_or_parent_with_style() { return .none_ }
+fn (n &Node) user_select_used_value_with_parent(dom_node ?&dom.Node, parent_element ?&dom.Element,
+	parent_used css.UserSelect) css.UserSelect {
 	if !n.is_generated_for_pseudo_element() {
-		if node := n.dom_node() {
-			if parent := n.parent() {
-				if !parent.is_generated_for_pseudo_element() {
-					if parent_node := parent.dom_node() {
-						if parent_element := parent_node.as_element() {
-							return user_select_from_dom(node.user_select_used_value_with_parent(
-								parent_element, user_select_to_dom(parent_used)))
-						}
-					}
-				}
+		if node := dom_node {
+			if element := parent_element {
+				return user_select_from_dom(node.user_select_used_value_with_parent(
+					element, user_select_to_dom(parent_used)))
 			}
 			return user_select_from_dom(node.user_select_used_value())
 		}
 	}
+	if !n.has_style_or_parent_with_style() { return .none_ }
 	if value := n.user_select_local_used_value() { return value }
-	return parent_used
+	return inherited_user_select_used_value(parent_used)
+}
+
+fn inherited_user_select_used_value(parent_used css.UserSelect) css.UserSelect {
+	return if parent_used == .all || parent_used == .none_ { parent_used } else { .text }
 }
 
 fn user_select_from_dom(value dom.CSSUserSelect) css.UserSelect {
@@ -866,11 +862,11 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if position == .fixed || position == .sticky || will_change.has_property(.position) {
 		return true
 	}
-	if n.is_transformable() && (computed.transformations().len > 0
+	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
 		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale)) {
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
 	if parent := n.parent() {
@@ -902,12 +898,12 @@ pub fn (n &Node) establishes_stacking_context() bool {
 	if computed.view_transition_name() != none || will_change.has_property(.view_transition_name) {
 		return true
 	}
-	if n.is_transformable() && (computed.perspective() != none
-		|| will_change.has_property(.perspective)) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
-	if n.is_transformable() && (computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style)) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -925,15 +921,15 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 	if computed.position() != .static_ || will_change.has_property(.position) {
 		return true
 	}
-	if n.is_transformable() && (computed.transformations().len > 0
+	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
 		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale)) {
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if n.is_transformable() && (computed.perspective() != none
-		|| will_change.has_property(.perspective)) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -948,8 +944,8 @@ pub fn (n &Node) computed_values_establish_absolute_positioning_containing_block
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if n.is_transformable() && (computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style)) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -984,15 +980,15 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 	}
 	computed := n.computed_values()
 	will_change := computed.will_change()
-	if n.is_transformable() && (computed.transformations().len > 0
+	if (computed.transformations().len > 0
 		|| will_change.has_property(.transform)
 		|| computed.translate() != none || will_change.has_property(.translate)
 		|| computed.rotate() != none || will_change.has_property(.rotate)
-		|| computed.scale() != none || will_change.has_property(.scale)) {
+		|| computed.scale() != none || will_change.has_property(.scale)) && n.is_transformable() {
 		return true
 	}
-	if n.is_transformable() && (computed.perspective() != none
-		|| will_change.has_property(.perspective)) {
+	if (computed.perspective() != none || will_change.has_property(.perspective))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.filter().has_filters() || will_change.has_property(.filter))
@@ -1007,8 +1003,8 @@ pub fn (n &Node) establishes_a_fixed_positioning_containing_block() bool {
 		|| will_change.has_property(.contain) {
 		return true
 	}
-	if n.is_transformable() && (computed.transform_style() == .preserve_3d
-		|| will_change.has_property(.transform_style)) {
+	if (computed.transform_style() == .preserve_3d || will_change.has_property(.transform_style))
+		&& n.is_transformable() {
 		return true
 	}
 	if (computed.backface_visibility() == .hidden
@@ -2325,6 +2321,10 @@ pub fn (n &TextNode) font_for_rendering() &platform.Font {
 
 pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
 	n.ensure_text_dependent_cache()
+	return n.line_segmenter_for_current_text()
+}
+
+fn (n &TextNode) line_segmenter_for_current_text() &dom.Segmenter {
 	mut mutable_node := unsafe { &TextNode(n) }
 	if mutable_node.line_segmenter_ != unsafe { nil }
 		&& !mutable_node.line_segmenter_.is_ascii_line_fast_path()
@@ -2335,7 +2335,7 @@ pub fn (n &TextNode) line_segmenter() &dom.Segmenter {
 	if mutable_node.line_segmenter_ == unsafe { nil } {
 		persistent := platform.enter_persistent_if(platform.transient_arena_entered())
 		defer { platform.leave_persistent(persistent) }
-		text := n.text_for_rendering()
+		text := n.text_for_rendering_
 		if ascii_segmenter := dom.Segmenter.try_create_for_ascii_line(text) {
 			mutable_node.line_segmenter_ = ascii_segmenter
 		} else {

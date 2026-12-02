@@ -5,10 +5,9 @@ module layout
 // percentages that depend on the intrinsic range contribute zero.
 fn initialize_grid_item_percentage_bases(mut state LayoutState, container &Node, placements []GridItemPlacement, columns []GridTrack, row_basis CSSPixels, column_gap CSSPixels, row_gap CSSPixels, height_definite bool, implicit_rows int, required_rows int) {
 	vertical := grid_is_vertical(container)
-	mut tracks := if vertical {
-		resolve_grid_axis_tracks_in_state(mut state, container, false, row_basis, row_gap, height_definite, implicit_rows, required_rows)
-	} else {
-		columns
+	mut tracks := unsafe { columns }
+	if vertical {
+		tracks = resolve_grid_axis_tracks_in_state(mut state, container, false, row_basis, row_gap, height_definite, implicit_rows, required_rows)
 	}
 	gap := if vertical { row_gap } else { column_gap }
 	container_values := state.get(container.as_node_with_style() or { return })

@@ -394,8 +394,8 @@ fn (mut host Host) wrap_collection_view(identity voidptr, collection NativeHTMLC
 	mut object := libjs.Object.create(host.realm, prototype)
 	object.class_name = class_name
 	provider := &Collection{host: host, collection: collection, object: object}
-	object.host_properties = libjs.HostProperties(provider)
-	object.legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider), named_properties: libjs.LegacyNamedProperties(provider), legacy_unenumerable_named_properties: true}
+	object.mut_exotic_slots().host_properties = libjs.HostProperties(provider)
+	object.mut_exotic_slots().legacy_platform_object = &libjs.LegacyPlatformObject{indexed_properties: libjs.LegacyIndexedProperties(provider), named_properties: libjs.LegacyNamedProperties(provider), legacy_unenumerable_named_properties: true}
 	host.collection_wrappers[identity] = object
 	return libjs.Value.from_object(object)
 }
@@ -403,7 +403,7 @@ fn (mut host Host) wrap_collection_view(identity voidptr, collection NativeHTMLC
 fn (host &Host) collection_receiver(mut vm libjs.VM) !NativeHTMLCollectionView {
 	host.require_open(mut vm)!
 	if vm.this_value().is_object() {
-		if provider := vm.this_value().as_object().host_properties {
+		if provider := vm.this_value().as_object().exotic_object_slots().host_properties {
 			if provider is Collection {
 				if voidptr(provider.host) == voidptr(host) { return provider.collection }
 			}

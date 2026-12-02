@@ -7,8 +7,8 @@ import vunicode
 // reorder work as well as input length. A hostile non-starter sequence must
 // not bypass the shared instruction budget inside an uninterruptible sort.
 fn intl_collation_normalize(mut vm VM, text Utf16String) ![]u32 {
-	for index := 0; index < text.data.len; index += 128 { vm.consume_execution_budget()! }
-	points := vunicode.decode_utf16(text.data)
+	for index := 0; index < text.len(); index += 128 { vm.consume_execution_budget()! }
+	points := vunicode.decode_utf16(text.as_slice())
 	mut output := []u32{cap: points.len}
 	for point in points {
 		vm.consume_execution_budget()!

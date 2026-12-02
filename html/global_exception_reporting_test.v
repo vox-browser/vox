@@ -61,7 +61,8 @@ fn test_global_report_error_dispatches_error_event_with_metadata_and_omit_error_
 		assert event.filename() == 'app.js'
 		assert event.lineno() == 12
 		assert event.colno() == 7
-		assert event.target() or { panic('missing target') } == unsafe { &dom.EventTarget(window) }
+		actual_target := event.target() or { panic('missing target') }
+		assert voidptr(actual_target) == voidptr(window)
 	}
 	assert recorder.events[0].error().object_data == exception.object_data
 	assert recorder.events[1].error().kind == .null_

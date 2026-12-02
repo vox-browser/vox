@@ -1,3 +1,4 @@
+@[has_globals]
 module css
 
 import dom
@@ -1124,11 +1125,12 @@ fn media_query_entries_from_queries(queries []&MediaQuery) []MediaQueryListEntry
 	mut entries := []MediaQueryListEntry{cap: queries.len}
 	for query in queries {
 		cacheable, font_relative := literal_media_query_dependencies(query)
+		text := query.to_string()
 		entries << MediaQueryListEntry{
-			text:                      query.to_string()
+			text:                      text
 			matches:                   query.matches()
 			parsed_query_:             query
-			parsed_text_:              query.to_string()
+			parsed_text_:              text
 			has_parsed_query_:         true
 			viewport_query_cacheable_: cacheable
 			viewport_font_relative_: font_relative
@@ -1305,6 +1307,9 @@ fn parse_media_feature_range(mut parser Parser, mut tokens SupportsTokenStream) 
 	transaction.discard_whitespace()
 
 	if name := parse_media_feature_name(mut transaction, false) {
+		if !media_feature_type_is_range_name(name.name) {
+			return none
+		}
 		transaction.discard_whitespace()
 		if comparison := parse_media_feature_comparison(mut transaction) {
 			transaction.discard_whitespace()
@@ -1325,6 +1330,9 @@ fn parse_media_feature_range(mut parser Parser, mut tokens SupportsTokenStream) 
 	}
 	transaction.discard_whitespace()
 	maybe_name := find_media_feature_name_after_comparison(transaction) or { return none }
+	if !media_feature_type_is_range_name(maybe_name.name) {
+		return none
+	}
 	left_value := parse_media_feature_value_with_parser(mut parser, maybe_name.name, mut transaction) or {
 		return none
 	}

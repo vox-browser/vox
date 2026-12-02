@@ -7,7 +7,7 @@ import libjs
 fn install_test_typed_array(mut runtime Runtime, name string, buffer_name string, kind libjs.BufferElementType, byte_offset int, length libjs.Value) !&libjs.TypedArray {
 	mut vm := runtime.libjs_vm()
 	mut global := vm.get_global_object()
-	buffer := global.get(mut vm, libjs.PropertyName.from_str(buffer_name))!.as_object().array_buffer or {
+	buffer := global.get(mut vm, libjs.PropertyName.from_str(buffer_name))!.as_object().exotic_object_slots().array_buffer or {
 		panic('missing test buffer')
 	}
 	parent := libjs.Object.create(vm.realm(), none)

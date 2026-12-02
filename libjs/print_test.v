@@ -20,10 +20,10 @@ fn test_print_primitives_preserves_upstream_escaping_raw_strings_ansi_and_negati
 		u16(`\t`), u16(`"`), u16(0xd800)])
 	value := Value.from_string(vm.create_string(units))
 	escaped := inspect_value(mut vm, value, PrintOptions{ strip_ansi: true })!
-	mut expected := utf16_string('"\\r\\v\\f\\b\\n\\\\\t"').data.clone()
+	mut expected := utf16_string('"\\r\\v\\f\\b\\n\\\\\t"').as_slice().clone()
 	expected << u16(0xd800)
 	expected << u16(`"`)
-	assert escaped.data == expected
+	assert escaped.as_slice() == expected
 	assert inspect_value(mut vm, value, PrintOptions{ strip_ansi: true, raw_strings: true })! == units
 	assert inspect_value(mut vm, Value.from_i32(42), PrintOptions{})!.str() == '\x1b[35;1m42\x1b[0m'
 	assert value.to_utf16_string_without_side_effects() == units

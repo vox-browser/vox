@@ -25,7 +25,7 @@ fn test_bigint_constructor_initialization_retains_source_order_attributes_and_co
 		'length', 'name']
 	assert voidptr(constructor.internal_get_prototype_of()?) == voidptr(vm.realm().function_prototype_record())
 	assert constructor.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == 'BigInt'
-	assert constructor.get(mut vm, PropertyName.from_str('length'))!.number == 1
+	assert constructor.get(mut vm, PropertyName.from_str('length'))!.as_double() == 1
 	prototype := constructor.internal_get_own_property(PropertyName.from_str('prototype'))?
 	assert !prototype.writable? && !prototype.enumerable? && !prototype.configurable?
 	backref :=
@@ -41,7 +41,7 @@ fn test_bigint_constructor_initialization_retains_source_order_attributes_and_co
 		assert descriptor.writable? && descriptor.configurable? && !descriptor.enumerable?
 		method := descriptor.value?.as_object()
 		assert method.get(mut vm, PropertyName.from_str('name'))!.as_string().str() == name
-		assert method.get(mut vm, PropertyName.from_str('length'))!.number == 2
+		assert method.get(mut vm, PropertyName.from_str('length'))!.as_double() == 2
 		assert voidptr(method.internal_get_prototype_of()?) == voidptr(vm.realm().function_prototype_record())
 		result := call(mut vm, Value.from_object(method), js_null(), [
 			Value.from_i32(4),
@@ -145,7 +145,7 @@ fn test_bigint_constructor_errors_propagate_and_construct_throws_without_coercio
 	if _ := call(mut vm, constructor, js_null(), [Value.from_object(poison)]) {
 		assert false
 	} else {
-		assert thrown_value(err).number == 77
+		assert thrown_value(err).as_double() == 77
 	}
 	mut new_target := NativeFunction.create_constructor(mut vm, vm.realm(),
 		vm.realm().function_prototype, fn (mut vm VM) !Value {

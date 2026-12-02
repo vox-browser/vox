@@ -127,27 +127,25 @@ int main(void) {
                             str(root / 'test.c'), '-o', str(root / 'test')], check=True, capture_output=True)
             subprocess.run([str(root / 'test')], check=True, capture_output=True)
 
-    def test_graphics_sampler_capacity_tracks_the_image_pool(self):
-        original = """module gg
-fn gg_init_sokol_window(user_data voidptr) {
-\tdesc := sapp.create_desc()
-\tgfx.setup(&desc)
-}
-"""
+    def test_graphics_images_share_samplers_and_reset_at_shutdown(self):
+        context = 'module gg\nfn cleanup() {\n\tgfx.shutdown()\n}\n'
+        upload = '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+        ready = '\timg.simg_ok = true\n'
+        original = ('module gg\n' + upload + '\n' + ready + upload + ready
+                    + '\tgfx.destroy_sampler(image.ssmp)\n\tif buf == unsafe { nil } {\n')
         with tempfile.TemporaryDirectory() as directory:
             source, target = Path(directory) / 'compiler/gg', Path(directory) / 'staged'
             source.mkdir(parents=True)
-            (source / 'gg.c.v').write_text(original)
+            (source / 'gg.c.v').write_text(context)
+            (source / 'image.c.v').write_text(original)
             stage_module(source, target, 'gg')
-            patched = (target / 'gg.c.v').read_text()
-            self.assertIn(
-                '\tmut desc := sapp.create_desc()\n'
-                '\tif desc.sampler_pool_size < desc.image_pool_size {\n'
-                '\t\tdesc.sampler_pool_size = desc.image_pool_size\n'
-                '\t}\n\tgfx.setup(&desc)', patched)
-            self.assertEqual(patch_module('gg', patched), patched)
-            self.assertEqual((source / 'gg.c.v').read_text(), original)
-            self.assertEqual(patch_module('net/openssl', original), original)
+            patched = (target / 'image.c.v').read_text()
+            self.assertEqual(patched.count('img.vox_finish_image_upload(&smp_desc)'), 2)
+            self.assertIn('vox_destroy_image_sampler(image.ssmp)', patched)
+            self.assertIn('if !img.simg_ok || buf == unsafe { nil }', patched)
+            self.assertIn('gfx.shutdown()\n\tvox_reset_image_samplers()', (target / 'gg.c.v').read_text())
+            self.assertTrue((target / 'vox_linux_image_samplers.v').is_file())
+            self.assertEqual((source / 'image.c.v').read_text(), original)
 
     def test_optional_graphics_helpers_follow_their_callers(self):
         source = """module gg
@@ -194,7 +192,7 @@ const recorder_settings = new_gg_recorder_settings()
             self.assertIn('u64(voidptr(context))', patched)
             self.assertEqual((target / 'shader.h').read_text(), 'shader asset')
             self.assertEqual((source / 'render/context.v').read_text(), original)
-            clip = target / 'canvas/vox_document_clip.v'
+            clip = target / 'canvas/document_clip.v'
             expected_clip = (Path(__file__).with_name('ui2') / 'gg_document_clip.v').read_text()
             self.assertEqual(clip.read_text(), expected_clip)
             stage_module(source, target, 'gg')

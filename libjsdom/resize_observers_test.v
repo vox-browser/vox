@@ -123,7 +123,7 @@ fn test_cached_resize_observer_callback_runs_in_a_fresh_vm_with_compiler_disable
 		resize_eval(mut vm, 'var count=0;var observer=new ResizeObserver(function(records){count+=records.length});observer.observe(document.getElementById("target"))')!
 		document.gather_active_observations_at_depth(0)
 		document.broadcast_active_resize_observations()
-		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.number == 1
+		assert vm.global_object().get(mut vm, libjs.PropertyName.from_str('count'))!.as_double() == 1
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }

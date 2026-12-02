@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Translation of the Popover API algorithms in HTMLElement.cpp.
+@[has_globals]
 module html
 
 import platform

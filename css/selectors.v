@@ -590,6 +590,12 @@ pub fn (pattern ANPlusBPattern) matches(index int) bool {
 	if pattern.step_size == 0 {
 		return index == pattern.offset
 	}
+	if pattern.step_size == 1 {
+		return index >= pattern.offset
+	}
+	if pattern.step_size == -1 {
+		return index <= pattern.offset
+	}
 
 	// Solve index = A*n + B for a non-negative integer n. Vox accepts native
 	// 64-bit coefficients, so even a widened signed subtraction can overflow.
@@ -2834,7 +2840,8 @@ fn parse_pseudo_class_selector(name string, argument string, is_function bool) S
 		})
 	}
 	if is_function {
-		if !pseudo_class_valid_as_function(pseudo_class_type) || argument.trim_space().len == 0 {
+		if !pseudo_class_valid_as_function(pseudo_class_type)
+			|| (argument.trim_space().len == 0 && pseudo_class_type !in [.is_, .where]) {
 			return invalid_simple_selector(':${name}(${argument})')
 		}
 	} else if !pseudo_class_valid_as_identifier(pseudo_class_type) {

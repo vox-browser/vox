@@ -5,6 +5,7 @@
 // Translation of HTMLLinkElement.{h,cpp}. Networking and platform DNS/socket
 // work enter through hooks; relationship processing, requests, stylesheet/icon
 // state, preloads, media/disabled behavior, and events remain local.
+@[has_globals]
 module html
 
 import css

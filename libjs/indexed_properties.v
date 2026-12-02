@@ -2,10 +2,8 @@ module libjs
 
 import platform
 
-// Opt-in ordinary storage, retaining the authoritative insertion-ordered
-// property vector. Owners must use the object mutation methods after opting
-// in; direct key edits/reordering of the public vector are not supported.
-// Unindexed objects retain the existing externally mutable storage behavior.
+// Opt-in index for native binding objects with large property dictionaries.
+// The insertion-ordered dictionary stays authoritative.
 @[heap]
 struct IndexedProperties {
 mut:
@@ -48,27 +46,30 @@ fn use_indexed_properties() bool {
 // Native DOM binding owners use this before publishing methods/accessors.
 // Script-visible additions, updates and deletions keep the index coherent.
 pub fn (mut object Object) enable_indexed_properties() bool {
-	if !use_indexed_properties() || object.proxy_object != none || object.array_object != none
-		|| object.typed_array != none || object.arguments_object != none
-		|| object.string_object != none || object.legacy_platform_object != none {
+	if !use_indexed_properties() || object.exotic_slots.proxy_object != none || object.array_object != none
+		|| object.exotic_object_slots().typed_array != none || object.exotic_slots.arguments_object != none
+		|| object.exotic_slots.string_object != none || object.exotic_object_slots().legacy_platform_object != none {
 		return false
 	}
-	if object.indexed_properties != none { return true }
+	if object.slots.indexed_properties != none { return true }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	object.use_dictionary_properties(0)
 	mut index := &IndexedProperties{}
 	index.rebuild(object)
-	object.indexed_properties = index
-	object.property_lookup_hints = none
+	mut slots := object.mut_slots()
+	slots.indexed_properties = index
+	object.lookup_hints = unsafe { nil }
+	object.has_indexed_properties = true
 	return true
 }
 
 fn (mut index IndexedProperties) insert(object &Object, position int) {
-	key := object.properties[position].key
+	key := object.own_key_at(position)
 	mut hash := property_lookup_hash(key)
 	for {
 		if previous := index.positions.get(hash) {
-			if object.properties[previous].key.equals(key) { return }
+			if object.own_key_at(previous).equals(key) { return }
 			hash++
 			continue
 		}
@@ -79,14 +80,14 @@ fn (mut index IndexedProperties) insert(object &Object, position int) {
 
 fn (mut index IndexedProperties) rebuild(object &Object) {
 	index.revision++
-	index.positions.clear()
+	index.positions.reset_for_entries(object.properties.len)
 	for position in 0 .. object.properties.len { index.insert(object, position) }
 	index.count = object.properties.len
 	index.data = object.properties.data
 }
 
 fn (object &Object) find_indexed_property(key PropertyName) int {
-	owner := object.indexed_properties or { return object.find_own_property_linear(key) }
+	owner := object.slots.indexed_properties or { return object.find_own_property_linear(key) }
 	mut index := unsafe { &IndexedProperties(owner) }
 	// Detect whole-vector replacement or growth by an embedding caller too.
 	if index.count != object.properties.len || index.data != object.properties.data {
@@ -102,7 +103,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 			}
 			return -1
 		}
-		if position >= 0 && position < object.properties.len && object.properties[position].key.equals(key) {
+		if position >= 0 && position < object.properties.len && object.own_key_at(position).equals(key) {
 			$if test {
 				if indexed_properties_diagnostics { indexed_property_hits++ }
 			}
@@ -114,7 +115,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 }
 
 fn (object &Object) index_appended_property() {
-	owner := object.indexed_properties or { return }
+	owner := object.slots.indexed_properties or { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut index := unsafe { &IndexedProperties(owner) }
@@ -125,7 +126,7 @@ fn (object &Object) index_appended_property() {
 }
 
 fn (object &Object) reindex_deleted_property() {
-	owner := object.indexed_properties or { return }
+	owner := object.slots.indexed_properties or { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	mut index := unsafe { &IndexedProperties(owner) }
