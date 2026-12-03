@@ -81,6 +81,7 @@ mut:
 	media_rule_query_memo map[string][]MediaQueryListEntry
 	reused_media_rule_queries int
 	prepared_rule_selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	retained_prepared_rule_selectors bool
 	prepared_rule_selector_hits int
 	shared_deferred_style_params &ParsingParams = unsafe { nil }
 	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
@@ -1343,7 +1344,7 @@ fn (mut parser RuleSelectorParser) style_rule_selectors(prelude []ComponentValue
 		&& parser.prepared_rule_selectors.matches_namespaces(parser.declared_namespaces) {
 		if selectors := parser.prepared_rule_selectors.lists[prelude.data] {
 			parser.prepared_rule_selector_hits++
-			if parser.is_ua_style_sheet == .no {
+			if parser.is_ua_style_sheet == .no && !parser.retained_prepared_rule_selectors {
 				return own_prepared_selector_list(selectors)
 			}
 			return selectors

@@ -69,6 +69,47 @@ fn test_preloaded_selector_lists_retire_with_staging_after_document_conversion()
 	assert actual.rules.rules[3].selector_text() == ':is(.keep)'
 }
 
+fn test_preloaded_author_sheet_adopts_compact_selectors_and_caches_worker_rules() {
+	release_unused_stylesheet_rule_syntax()
+	defer { release_unused_stylesheet_rule_syntax() }
+	source := '/*' + 'padding'.repeat(2500) + '*/' +
+		'.item:is(.selected, #primary)[data-label="kept"] { color: red }'
+	if !preloaded_stylesheet_syntax_eligible(source) || disable_stylesheet_rule_cache
+		|| preloaded_stylesheet_selector_setting == '0' || preloaded_stylesheet_storage_setting == '0' {
+		return
+	}
+	worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
+	worker.wait()
+	staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing staged stylesheet') }
+	assert staged.rule_payload.nodes > 0
+	assert staged.rule_storage.capacity() > 0
+	assert staged.selector_storage.capacity() > 0
+	raw := staged.rules[0] as QualifiedRule
+	prepared := staged.selectors.lists[raw.prelude.data] or { panic('missing selector') }
+	identity := voidptr(prepared.selectors[0].data_)
+	preloaded_stylesheet_syntax_.insert(staged)
+
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.enable_transient_native_storage()
+	defer { document.finalize() }
+	mut scope := document.enter_native_storage()
+	defer { scope.finish() }
+	sheet := parse_css_stylesheet_in_workspace(ParsingParams{document: document}, source,
+		'https://styles.test/adopt.css', none, true)
+	assert sheet.source_syntax_id_ != 0
+	cached := stylesheet_rule_cache_.lookup(source) or { panic('missing cached rules') }
+	assert cached.id == sheet.source_syntax_id_
+	cached.release()
+	release_unused_stylesheet_rule_syntax()
+
+	mut rule := sheet.rules.rules[0]
+	assert voidptr(rule.selectors.selectors[0].data_) == identity
+	assert rule.selectors.selectors[0].has_invalidation_projection()
+	assert rule.selector_text() == '.item:is(.selected, #primary)[data-label="kept"]'
+	rule.set_selector_text('.replacement')
+	assert rule.selector_text() == '.replacement'
+}
+
 fn test_preloaded_syntax_evicts_old_leases_and_clears_idle_entries() {
 	release_unused_stylesheet_syntax()
 	defer { release_unused_stylesheet_syntax() }
@@ -86,7 +127,7 @@ fn test_preloaded_syntax_evicts_old_leases_and_clears_idle_entries() {
 	assert staged.rules.len == 1
 	assert staged.input == last
 	assert staged.storage.capacity() > 0
-	staged.storage.discard(preloaded_stylesheet_syntax_label)
+	staged.discard()
 	assert staged.storage.capacity() == 0
 	for index in 1 .. preloaded_stylesheet_syntax_slots {
 		assert preloaded_stylesheet_syntax_.take(preloaded_stylesheet_test_source('.probe-${index} { color: red }')) == none
@@ -107,7 +148,7 @@ fn test_preloaded_syntax_accepts_concurrent_producers() {
 	for source in inputs {
 		mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing stylesheet') }
 		assert staged.rules.len == 1
-		staged.storage.discard(preloaded_stylesheet_syntax_label)
+		staged.discard()
 	}
 }
 
@@ -143,7 +184,7 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	for worker in workers { worker.wait() }
 	for index in 0 .. preloaded_stylesheet_syntax_slots {
 		mut staged := preloaded_stylesheet_syntax_.take(preloaded_stylesheet_test_source('.small-${index} { color: blue }')) or { panic('missing small stylesheet') }
-		staged.storage.discard(preloaded_stylesheet_syntax_label)
+		staged.discard()
 	}
 	mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing large stylesheet') }
 	assert staged.rules.len == 4096

@@ -35,14 +35,27 @@ fn parse_css_stylesheet_in_workspace(params ParsingParams, text string, location
 	}
 	if params.rule_context.len == 0 && params.is_ua_style_sheet == .no {
 		if mut staged := preloaded_stylesheet_syntax_.take(text) {
-			defer { staged.storage.discard(preloaded_stylesheet_syntax_label) }
+			defer { staged.discard() }
 			if preloaded_stylesheet_syntax_diagnostics {
 				off_thread := staged.thread_id != platform.native_thread_identity()
 				eprintln('VOX_PRELOADED_STYLESHEET_SYNTAX bytes=${text.len} rules=${staged.rules.len} off_thread=${off_thread}')
 			}
-			id := if cache_rules { stylesheet_rule_cache_.store(text, staged.rules) } else { u64(0) }
+			mut id := u64(0)
+			if cache_rules {
+				id = if staged.rule_payload.nodes > 0 {
+					stylesheet_rule_cache_.store_prepared(staged.rule_payload, mut staged.rule_storage)
+				} else {
+					stylesheet_rule_cache_.store(text, staged.rules)
+				}
+			}
+			selectors_adopted := staged.adopt_selectors(params.document)
+			if preloaded_stylesheet_syntax_diagnostics
+				&& (staged.rule_payload.nodes > 0 || selectors_adopted) {
+				eprintln('VOX_PRELOADED_STYLESHEET_STORAGE bytes=${text.len} selectors_adopted=${selectors_adopted} rule_nodes=${staged.rule_payload.nodes} rules_cached=${id != 0}')
+			}
 			return convert_transient_stylesheet_rules(params, staged.rules, location, media_list,
-				deferred: deferred, syntax_id: id, prepared_selectors: staged.selectors, compiled: compiled)
+				deferred: deferred, syntax_id: id, prepared_selectors: staged.selectors,
+				retained_prepared_selectors: selectors_adopted, compiled: compiled)
 		}
 	}
 	$if prealloc {
@@ -86,6 +99,7 @@ struct TransientStylesheetOptions {
 	deferred bool
 	syntax_id u64
 	prepared_selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	retained_prepared_selectors bool
 	shared_deferred_sources &SharedDeferredStylesheetSources = unsafe { nil }
 	compiled &CompiledStylesheet = unsafe { nil }
 }
@@ -105,6 +119,7 @@ fn convert_transient_stylesheet_rules(params ParsingParams, raw_rules []Rule, lo
 		raw_rules_transient: true
 		component_input_transient: true
 		prepared_rule_selectors: options.prepared_selectors
+		retained_prepared_rule_selectors: options.retained_prepared_selectors
 		shared_deferred_sources: options.shared_deferred_sources
 		compiled_stylesheet: options.compiled
 	}

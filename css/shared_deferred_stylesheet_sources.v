@@ -19,12 +19,12 @@ mut:
 	owners  map[voidptr]bool
 }
 
-fn release_deferred_stylesheet_sources_with(mut owner platform.RetainedArena,
-	mut sources platform.RetainedArena) {
+fn release_stylesheet_storage_with(mut owner platform.RetainedArena,
+	mut storage platform.RetainedArena) {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	owner.add_cleanup(fn [mut sources] () {
-		sources.release()
+	owner.add_cleanup(fn [mut storage] () {
+		storage.release()
 	})
 }
 
@@ -50,14 +50,14 @@ fn (mut entry StylesheetRuleEntry) shared_deferred_sources(document &dom.Documen
 				index_storage: index_storage
 				source_storage: source_storage
 			}
-			release_deferred_stylesheet_sources_with(mut index_storage, mut source_storage)
+			release_stylesheet_storage_with(mut index_storage, mut source_storage)
 		}
 		mut shared := entry.deferred_sources_
 		mut source_storage := shared.source_storage
 		// One lease per allocation owner. Separate documents can finish
 		// independently, including when a scene still holds a document lease.
 		source_storage.retain()
-		release_deferred_stylesheet_sources_with(mut owner, mut source_storage)
+		release_stylesheet_storage_with(mut owner, mut source_storage)
 		shared.owners[voidptr(owner)] = true
 		return shared
 	}
