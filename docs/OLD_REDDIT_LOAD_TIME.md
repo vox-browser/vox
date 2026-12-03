@@ -3,6 +3,207 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Preparing the large Reddit stylesheet on a worker
+
+The 306,287-byte Reddit stylesheet exceeded the 32 KiB limit for staging
+stylesheet syntax on a fetch worker. Commit `b45ca20d9` adds a separate slot
+for input up to 512 KiB and a retained arena up to 64 MiB, with one large
+preparation running at a time. The fetch worker publishes the response
+before parsing it. The owner claims matching staged syntax when available
+and performs normal CSSOM conversion.
+
+Focused tests with staged V `a140ebf0`, `-enable-globals`,
+`-memory-limit 10G` and `-prealloc -gc none` passed. A 268,116-byte
+sheet converted all 4,096 rules after its worker exited, retained the
+last rule's relative URL, and coexisted with all four small-sheet slots.
+The small-only control passed the same focused suite.
+
+Production publication `20261203-055742-ffb8b67a` verified `b45ca20d9`,
+passed headless smoke, and used parallel production C. Its executable
+SHA-256 was
+`d82bc7321a483a197e4e233052268f176274f7123bdcf6ca2c8900c8d2e93db0`.
+The exact 148-response replay manifest remained
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+All comparisons used fresh processes and profiles, LibJS in Vox, the
+same 750 ms settle, and the existing 1× references at 1024×768.
+OS filesystem and graphics caches were retained. Vox's endpoint was the
+PNG end marker observed by the launch harness, which also polled Vox's
+threads. Brave's endpoint included CDP delivery of the encoded PNG.
+The capture commands ran without browser stage instrumentation in the
+timed cohorts. Brave reported Chromium `158.0.8127.92`. Its executable
+and framework SHA-256 hashes were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+Two instrumented pairs confirmed each worker result was used. The
+306,287-byte sheet staged 2,787 rules in a 22,714,544-byte arena. All four
+captures passed the content and pixel audits. The 3 GiB guard exited zero
+and sampled 765,657,088 bytes at peak. The table counts instructions on the
+main thread. Worker instructions are outside these scopes.
+
+| Pair | Small-only CSS instructions | Large worker CSS instructions | Small-only Reddit sheet parse | Large worker Reddit sheet parse |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 351,600,471 | 216,642,117 | 278,978,705 | 143,678,403 |
+| 2 | 346,502,831 | 218,907,178 | 274,703,523 | 145,762,163 |
+
+Two unprofiled cohorts compared large staging to
+`VOX_SMALL_PRELOADED_STYLESHEET_SYNTAX_ONLY=1` on the same executable.
+The repeat started with the control. Every capture matched Vox's exact
+reference and passed the document, post and execution-backend checks.
+All exits were zero. Launch load ranged from 20.71 to 26.82 in the first
+cohort and from 11.39 to 13.64 in the second. The guards sampled
+761,249,792 and 757,874,688 bytes respectively.
+
+| Pair | Large worker first (ms) | Small-only first (ms) | Large worker repeat (ms) | Small-only repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1329.593 | 1380.117 | 1579.282 | 1626.553 |
+| 2 | 1584.734 | 1401.504 | 1580.281 | 1666.093 |
+| 3 | 1654.203 | 1520.643 | 1438.541 | 1432.214 |
+| 4 | 1577.963 | 1546.363 | 1567.255 | 1475.362 |
+| 5 | 1540.153 | 1373.655 | 1476.243 | 1450.108 |
+| 6 | 1367.258 | 1357.571 | 1755.964 | 1497.142 |
+| 7 | 1370.123 | 1370.725 | 1470.444 | 1500.193 |
+
+Large staging finished first in two and three pairs. Its median paired
+launch-to-PNG delays were 31.600 ms and 6.327 ms. Commit `cfac51ec5`
+keeps large staging opt-in with `VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX=1`.
+The focused suite passed again with checks for the default limit and the
+opt-in path.
+
+Before the default switch, two alternating Brave cohorts ran against the
+large-staging publication. The repeat started with Brave. Every capture
+passed its existing exact RGBA reference and all exits were zero. The
+3 GiB guards adopted Brave's processes and sampled 1,129,168,896 and
+1,178,370,048 bytes. Launch load ranged from 16.22 to 20.95 and from
+12.30 to 14.51 respectively.
+
+| Pair | Vox first (ms) | Brave first (ms) | Vox repeat (ms) | Brave repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1374.817 | 1380.665 | 1910.516 | 1939.809 |
+| 2 | 1404.216 | 1406.536 | 1781.829 | 1946.041 |
+| 3 | 1499.393 | 1553.949 | 1768.912 | 1880.995 |
+| 4 | 1389.236 | 1574.449 | 1733.452 | 1769.468 |
+| 5 | 1568.593 | 1559.167 | 1627.751 | 1776.255 |
+| 6 | 1556.256 | 1553.750 | 1466.779 | 1501.378 |
+| 7 | 1607.209 | 1641.207 | 1370.310 | 1539.910 |
+
+Vox won five pairs in the first cohort and all seven in the second.
+The paired median leads were 5.848 ms and 112.083 ms, with a 35.308 ms
+paired median lead across all 14. The comparison shows what that published
+build did against Brave. The same-binary runs isolate stylesheet staging.
+Direct live access continued to return HTTP 403.
+
+The next parallel-C publication, `20261203-060006-29eddcf3`, had the same
+verified build inputs. It ran another Brave comparison with the old
+small-only control enabled, matching the new gate's default behavior.
+Executable SHA-256 was
+`6b88691d0cbdd24cecc63c151721d6f3b45f40578db9fb4396a007d575e4e23d`.
+All captures matched and all exits were zero. Host launch load ranged
+from 34.54 to 43.91. The 3 GiB guard adopted the Brave processes and
+sampled 1,125,548,032 bytes at peak.
+
+| Pair | Small-only Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1855.649 | 1810.122 |
+| 2 | 1972.339 | 1885.430 |
+| 3 | 1770.010 | 1673.130 |
+| 4 | 1849.895 | 1711.099 |
+| 5 | 1938.056 | 1968.899 |
+| 6 | 1640.009 | 1778.363 |
+| 7 | 1672.562 | 1938.045 |
+
+Vox won three pairs and its median paired delay was 45.527 ms. The
+earlier cross-browser wins and this result were recorded at different
+levels of host contention. The focused test verifies the new source gate.
+
+### Published default
+
+Receipt `20261203-060242-4c189be2` exited 1 with disk-space errors during
+parallel preprocessing and single-unit compilation. The next shared
+publication, `20261203-060711-5221598c`, verified `cfac51ec5` and passed
+headless smoke using 33 parallel production C units. Executable SHA-256
+was `58e58ade22b364559ea810159bece094a37926eaf4cbdb331d2e3d6f669aa162`.
+An instrumented pair matched both Vox references and confirmed that only
+the explicit opt-in consumed the worker result for the 306,287-byte sheet.
+Both browser exits and the guard exit were zero.
+
+| Pair | Default Vox (ms) | Brave (ms) | Default Vox repeat (ms) | Brave repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1793.989 | 1642.510 | 1393.700 | 1462.241 |
+| 2 | 1742.849 | 1717.795 | 1350.510 | 1516.055 |
+| 3 | 1711.425 | 1731.257 | 1506.189 | 1450.665 |
+| 4 | 1793.909 | 1771.060 | 1437.126 | 1417.464 |
+| 5 | 1741.591 | 1664.261 | 1441.901 | 1473.655 |
+| 6 | 1898.410 | 1781.714 | 1668.253 | 2093.110 |
+| 7 | 1647.735 | 1862.050 | 1432.009 | 1465.651 |
+
+Vox won two pairs and its median paired delay was 25.054 ms. Every
+capture passed the exact references and content audits. Browser, observer
+and guard exits were zero. The 3 GiB guard adopted the Brave processes
+and sampled 1,200,078,848 bytes. One-minute load ranged from 39.31 to
+57.00 at launch on the 18-CPU host. This build includes concurrent source
+changes. The earlier same-executable runs isolate the stylesheet change.
+
+The repeat started with Brave. All captures passed the same audits and all
+exits were zero. Vox won five pairs with a 33.643 ms paired median lead at
+one-minute load 17.48 to 21.43. The guard adopted Brave and sampled
+1,121,419,264 bytes. Across these two cohorts, Vox won seven of 14 pairs
+with a median paired lead of 0.085 ms.
+
+The next attempt used an 849-pixel Brave window after automatic
+calibration chose the wrong toolbar offset. All seven Brave launches
+produced a 1024×712 viewport. Vox produced all seven exact references at
+1024×768, and browser exits were zero. The observer and guard exited 1.
+The table preserves the timings from this invalid cohort.
+
+| Pair | Default Vox (ms) | Brave at 712 px (ms) |
+| ---: | ---: | ---: |
+| 1 | 1331.557 | 1390.347 |
+| 2 | 1334.926 | 1385.191 |
+| 3 | 1338.484 | 1402.722 |
+| 4 | 1342.687 | 1383.756 |
+| 5 | 1353.074 | 1403.668 |
+| 6 | 1363.088 | 1418.325 |
+| 7 | 1379.300 | 1388.278 |
+
+One more cohort reused the previously validated 905-pixel outer window
+and verified the viewport and reference again on every launch. All 14
+captures passed and all exits were zero. The guard adopted Brave and
+sampled 1,129,234,432 bytes. Launch load ranged from 13.03 to 16.37.
+
+| Pair | Default Vox (ms) | Brave (ms) |
+| ---: | ---: |
+| 1 | 1750.180 | 1748.703 |
+| 2 | 1917.652 | 1820.929 |
+| 3 | 1889.995 | 1923.488 |
+| 4 | 1660.766 | 1866.553 |
+| 5 | 1712.050 | 1693.010 |
+| 6 | 1637.590 | 1718.473 |
+| 7 | 1596.360 | 1519.643 |
+
+Vox won three pairs and had a 1.477 ms median paired delay. Across the
+three valid default cohorts, Vox won 10 of 21 pairs with a 1.477 ms median
+paired delay. The default has yet to show a repeatable lead. The next
+shared build attempt, `20261203-061058-c380cc61`, exited 1 when compilation
+ran out of disk space.
+
+A same-executable pilot also disabled the persistent bytecode cache with
+`VOX_LIBJS_CODE_CACHE=0`. The first default launch exited zero but failed
+to write its PNG because the volume ran out of disk space. The other 13
+launches exited zero and matched the exact reference and content audit.
+The observer and guard exited 1. All attempts are retained below. The
+cache policy remains unchanged.
+
+| Pair | Bytecode cache disabled (ms) | Default Vox (ms) |
+| ---: | ---: | ---: |
+| 1 | 2017.367 | PNG write failed |
+| 2 | 2450.962 | 2026.203 |
+| 3 | 1953.896 | 1801.908 |
+| 4 | 1761.261 | 1791.125 |
+| 5 | 1700.415 | 1404.598 |
+| 6 | 1403.653 | 1480.811 |
+| 7 | 1622.100 | 1585.090 |
+
 ## Overlapping initial classic script downloads
 
 The initial navigation scanner can identify up to six cross-site classic
