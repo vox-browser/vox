@@ -1,5 +1,214 @@
 # ChatGPT instruction comparison
 
+## Heap collection attribution and object shape reuse on December 3, 2026
+
+Commit `7c3f642cb` adds an opt-in instruction trace around LibJS
+heap collections. The 33-unit parallel C build had executable SHA-256
+`2cba3711b29e2ad5af908d33a9e1754a4b552dd5d700a8bfd796ff8912696950`.
+One warmed, active 1× archive diagnostic retired 36,128,832,005
+main-thread instructions through PNG encoding. Collection accounted for
+1,204,788,405 inclusive instructions in six calls. The three largest
+user-queued microtasks took 4,946,238,886 instructions. Only one ran a
+collection, which took 258,889,728 instructions. All 42 user-queued
+microtasks took 5,584,864,585 inclusive instructions. A separate three-second
+wall-stack sample caught 65 of 1,090 main-thread samples in user-queued
+microtasks and found object-shape transitions in closure and property creation.
+
+Restoring the same bytecode seed and compiled cache across visits gave the
+following instrumented counts. The task trigger starts at 16 MiB and adjusts with live heap size up
+to 64 MiB. The allocation trigger is at least 64 MiB. The wider
+threshold experiment fixes those triggers at 128 MiB and 256 MiB.
+
+| Heap setting | Native entries | Main-thread instructions | Collections | Collection instructions | User microtask instructions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 204,441 | 36,128,832,005 | 6 | 1,204,788,405 | 5,584,864,585 |
+| Wider thresholds | 204,415 | 35,612,599,574 | 4 | 905,229,674 | 5,333,600,761 |
+| One GC marker | 204,487 | 35,913,531,225 | 6 | 1,107,441,802 | 5,552,241,968 |
+| Count JS allocations only | 204,487 | 35,948,880,205 | 5 | 1,123,638,566 | 5,580,681,442 |
+
+Earlier exploratory visits had different compiled execution counts and
+missing bytecode in the initial cache. Their process counts were
+44,719,881,611 for default, 36,591,582,557 for wider thresholds, and
+36,794,036,006 when counting only JavaScript allocations. These visits
+cannot isolate an effect from the settings.
+
+A separate unprofiled comparison for the thresholds used fresh processes,
+private profiles and HTTP caches, the same restored bytecode and read-only
+native lookup index, and Clang disabled. Every trial reopened 2,408
+compiled bodies. Process instructions through PNG encoding were:
+
+| Pair | Default | Wider thresholds |
+| --- | ---: | ---: |
+| 1 | 26,664,599,342 | 26,608,171,115 |
+| 2 | 26,723,144,500 | 26,264,689,072 |
+| 3 | 27,571,493,895 | 26,596,156,156 |
+| 4 | 26,751,305,144 | 26,606,450,766 |
+
+The medians were 26,737,224,822 and 26,601,303,461, a 0.51% reduction
+with 22.6–36.7 MB more mapped heap at the endpoint. The default thresholds
+remain in use. A guarded C collector fixture reached the same live-object
+checksum and explicitly collected at idle. Across five matched pairs,
+retaining pages after automatic collections used a median 1,330,484,854
+instructions and kept 143,360,000 bytes mapped. The existing aggressive
+unmap used 1,328,157,316 and kept 123,502,592 bytes mapped. Both had
+61,751,296 bytes mapped after explicit idle collection. The experiment
+was reverted. A first fixture compilation exited nonzero on a C type name.
+The corrected fixture and its guard exited zero.
+
+Commit `6c27e0357` keeps a weak hint for the most recent verified append
+on each immutable property shape. A hit checks the appended key and
+attributes before reusing the child shape. Other additions and attribute
+changes use the existing layout hash and full descriptor check. The
+runtime control `VOX_LIBJS_REUSE_SHAPE_APPEND=0` uses the same bytecode
+and native-cache entries.
+
+A matched compiled fixture created 160,000 four-property objects and
+checked the result 12,802,640,000. With Clang disabled, both eligibility
+runs reopened three native bodies, executed 160,002 native entries and
+2,400,011 direct steps. The candidate reused 640,985 shape transitions.
+The control reused zero. Six alternating pairs with execution diagnostics
+disabled measured process instructions through native-code close:
+
+| Pair | Full transition lookup | Reused append transition |
+| --- | ---: | ---: |
+| 1 | 1,251,678,826 | 1,089,605,057 |
+| 2 | 1,247,958,510 | 1,089,374,102 |
+| 3 | 1,251,460,428 | 1,089,331,225 |
+| 4 | 1,250,284,044 | 1,089,890,551 |
+| 5 | 1,250,270,176 | 1,089,328,817 |
+| 6 | 1,253,170,116 | 1,089,346,841 |
+
+The component medians were 1,250,872,236 and 1,089,360,471.5 instructions,
+a **12.91%** reduction. The fixture and guard exited zero. The shape
+regressions passed in default GC, `-gc none`, staged `-prealloc -gc none
+-d vox_js_heap` with 4 MiB collection triggers, and no-GC control mode
+with the hint disabled. Tests used V `0.5.2 3c6a222`, `-enable-globals
+-memory-limit 10G -cc clang` under a 3 GiB process-tree guard. The
+collector C syntax check and thread-substage test passed. WeakRef tests
+passed in the same three memory configurations, and the no-GC code-cache
+test passed. The AST corpus exited 1 with 99 of 100 fixtures passing and the existing `classes.js`
+mismatch.
+
+### Published browser comparisons
+
+The 33-unit parallel C build for `6c27e0357` had executable SHA-256
+`ebf7640811336109f87792de694300c256f69cc46d3107cae9e776740856d4e2`.
+The explicit LibJS headless smoke passed. The active original homepage
+training visit installed 4,496 native bodies and matched the unchanged
+1× PNG `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Warm visits restored the same bytecode seed, launched with fresh profiles
+and HTTP caches, and shared the trained native cache with Clang disabled.
+Both eligibility visits executed LibJS with JavaScriptCore uninitialized.
+The control reopened 2,472 compiled bodies and executed 235,162 native
+entries and 7,832,831 direct steps. The candidate reopened 2,470 and
+executed 235,158 entries and 7,832,687 direct steps. It reused 186,179
+shape appends. The control recorded zero reuses. All eight timed
+visits and both eligibility visits matched the active PNG and content.
+Browser and guard exits were zero.
+
+| Warm pair | Full transition lookup | Reused append transition |
+| --- | ---: | ---: |
+| 1 | 26,735,999,656 | 27,145,378,008 |
+| 2 | 26,851,708,820 | 26,759,456,245 |
+| 3 | 26,851,529,067 | 26,753,207,974 |
+| 4 | 27,004,621,361 | 27,069,289,208 |
+
+The warm browser-process medians through PNG encoding were
+26,851,618,943.5 and 26,914,372,726.5. The candidate median was
+0.23% higher and the paired changes went in both directions. There
+is no measured page-level improvement from the transition hint.
+
+The earlier instrumented trace also found 520 Promise jobs using
+7,727,810,880 exclusive main-thread instructions. Its three heaviest
+jobs used 3,151,911,800, 1,364,071,687, and 786,299,411 exclusive
+instructions. All three ran inside networking-task microtask
+checkpoints. Near the end of the longest job the page queued its
+presentation callback from the composer hydration path. Among
+instrumented child stages, that job only entered four short
+JavaScript-and-bindings scopes. The counters leave the rest of that
+job unattributed to individual VM or browser operations.
+
+A separate three-second wall-stack sample used the new executable,
+its warmed native cache and disabled load-stage logging. It caught
+169 of 973 main-thread samples under the Promise job runner, including
+132 with an invoked native entry, 65 with module-frame evaluation,
+35 with a native-cache load and 21 with document URL parsing. The
+URL parsing came through the element `href` getter. These counts include nested stacks and elapsed-time samples. The compiled
+cache had an unprimed lookup index, so this check included ordinary
+per-body record loads. The original 1× content and pixels passed,
+and the browser and guard exited zero. The diagnostic reopened
+2,470 compiled bodies.
+
+The existing native lookup index was then primed in one separate visit,
+which stored 2,471 verified mappings. Four alternating warm pairs read
+the frozen index or disabled it on the same executable. Each process
+started with fresh profile and HTTP state and the same restored bytecode.
+Clang was disabled. The diagnostic with the index reopened 2,471 native
+bodies, used 2,477 index hits and verified 36 libraries by file identity.
+All eight timed visits matched content and pixels and exited zero under
+the guard. Every trial preserved the initial index hash.
+
+| Warm pair | Per-body record lookup | Primed lookup index |
+| --- | ---: | ---: |
+| 1 | 26,918,046,090 | 25,767,098,170 |
+| 2 | 27,009,657,516 | 25,880,758,029 |
+| 3 | 26,848,276,958 | 25,711,565,653 |
+| 4 | 26,701,460,470 | 26,906,434,535 |
+
+The existing index used **3.94% fewer median process instructions**
+through PNG encoding, 25,823,928,099.5 versus 26,883,161,524, with
+overlapping ranges. The index was primed separately and this comparison
+adds no cold-start savings or new feature credit.
+
+### Cold comparison against Brave
+
+Seven alternating pairs used the sealed original v2 archive,
+manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+with its original author scripts and unchanged content and PNG
+references. The 2× PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Both browsers used a 1024×768 viewport, five-second unfocused settling,
+private profiles and caches, retained OS filesystem and shader caches,
+and original-origin sealed replay. Vox used its default persistent
+native compiler and an empty profile per launch. The exclusive
+coalition endpoints were creation through PNG encoding for Vox and
+creation through the CDP capture-and-delivery bracket for Brave.
+Brave 158.1.100.59 reported Chrome/158.0.8127.92. Its launcher and
+framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+One-minute launch loads ranged from 4.61 to 5.81 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 50,872,808,842 | 17,633,928,369–17,645,395,898 | 31,178,016,228 | 272 |
+| 2 | 51,639,127,599 | 17,034,804,052–17,045,139,661 | 31,273,439,791 | 272 |
+| 3 | 50,884,665,846 | 17,386,652,316–17,419,375,650 | 31,414,661,069 | 272 |
+| 4 | 49,073,796,350 | 17,572,652,862–17,582,371,212 | 30,923,073,180 | 144 |
+| 5 | 51,545,228,202 | 17,614,169,183–17,625,480,517 | 32,132,849,860 | 144 |
+| 6 | 53,104,002,135 | 17,838,072,946–17,853,708,816 | 31,889,929,881 | 272 |
+| 7 | 49,652,789,807 | 17,666,976,221–17,688,173,943 | 31,581,033,523 | 272 |
+
+All 14 browsers exited zero. Ownership, unchanged inputs, full content,
+LibJS selection and pixel equality passed where applicable, including
+an independent recheck of the captures. The medians were
+**50,884,665,846** Vox instructions and **17,614,169,183** Brave
+lower-bound instructions. The conservative highest-Vox to
+lowest-Brave ratio was **3.1174**. The benchmark and guard exited 1
+because the comparison exceeded the target. The guard adopted 81
+process identities and sampled 873,316,352 bytes of peak aggregate RSS.
+The cold comparison has no paired transition-disabled Vox runs and
+cannot attribute differences from historical cohorts to the hint.
+
+Two live guest navigations over the configured connection loaded the
+composer and executed LibJS with JavaScriptCore uninitialized. The first
+installed 1,680 compiled bodies, executed 39,233 native entries and
+exited zero, with guard exit 125 for a remaining child. The longer visit
+installed 5,008 bodies and executed 14,250 native entries. Its browser
+and guard exited zero. Both reported the startup transport error.
+The live check covered page load and composer readiness.
+
 ## Accessor lookup and HTML task attribution on December 3, 2026
 
 A cold archive visit on the 33-unit `dd4518f4e` executable, SHA-256
