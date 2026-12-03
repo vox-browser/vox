@@ -16,6 +16,7 @@ $if prealloc {
 fn C.vox_note_poisoned_range(start voidptr, end voidptr, label &char)
 fn C.vox_install_poison_fault_handler()
 fn C.vox_retire_unused_arena_pages(start voidptr, bytes uint) int
+fn C.vox_js_heap_remove_block(block voidptr)
 
 // Arenas for -prealloc builds.
 //
@@ -739,6 +740,11 @@ fn poison_prealloc_scope(scope &PreallocScopeView, label string) {
 	$if prealloc {
 		mut block := scope.first
 		for block != unsafe { nil } && block.scope == voidptr(scope) {
+			$if vox_js_heap ? {
+				// Abandoning an arena leaves its mappings in place. Remove
+				// their roots before the collector can scan protected pages.
+				C.vox_js_heap_remove_block(block)
+			}
 			size := uint(i64(block.stop) - i64(block.start))
 			if block.mmap_allocated && unsafe { C.mprotect(block.start, size, C.PROT_NONE) } == 0 {
 				$if linux {
