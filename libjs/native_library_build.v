@@ -7,6 +7,7 @@ import time
 
 const native_compiler_preamble_enabled = os.getenv('VOX_LIBJS_NATIVE_COMPILER_PREAMBLE') != '0'
 const diagnose_native_compiler_preamble = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
+const native_compiler_integrated = os.getenv('VOX_LIBJS_NATIVE_COMPILER_INTEGRATED') != '0'
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -106,7 +107,11 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	match build.optimization {
 		.optimized { args << '-O2' }
 		.unoptimized { args << '-O0' }
-		.fast_isel { args << ['-O0', '-mllvm', '-global-isel=0', '-mllvm', '-fast-isel=1'] }
+		.fast_isel {
+			// Run cc1 inside Apple Clang's driver to avoid a second process.
+			if native_compiler_integrated { args << '-fintegrated-cc1' }
+			args << ['-O0', '-mllvm', '-global-isel=0', '-mllvm', '-fast-isel=1']
+		}
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
 	if !build.compile_with_preamble(args, input, output) {

@@ -140,10 +140,11 @@ def libjs_compiler_helpers(profile, clang):
     job = r'\.compile-[0-9a-f]{32}'
     preamble = r'preamble-[0-9a-f]{64}'
     common = r' -std=c11 -fno-strict-aliasing '
-    fast = re.escape(clang) + r' -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1' + common
+    fast_isel = r'(?: -fintegrated-cc1)? -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1'
+    fast = re.escape(clang) + fast_isel + common
     drivers = [
         re.compile(re.escape(clang) +
-            r' (?:-O2|-O1 -fno-inline-functions|-O0(?: -mllvm -global-isel=0 -mllvm -fast-isel=1)?)'
+            rf'(?: -O2| -O1 -fno-inline-functions| -O0|{fast_isel})'
             + common + rf'-dynamiclib (?P<input>(?P<job>{abi}/{job})/code\.c) -o (?P=job)/code\.dylib'),
         re.compile(fast + rf'-x c-header (?P<input>(?P<abi>{abi})/{preamble}\.h)'
             + rf' -o (?P=abi)/{job}/preamble\.pch'),
