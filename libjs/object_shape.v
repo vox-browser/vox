@@ -17,6 +17,8 @@ const shape_key_length_limit = 128
 // dictionary storage (an OwnProperty per property instead of a Value).
 const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1' { 2048 } else { 16384 }
 const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
+const reuse_shape_append = os.getenv('VOX_LIBJS_REUSE_SHAPE_APPEND') != '0'
+const count_shape_appends = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const shape_accessor = u8(8)
 
 @[heap]
@@ -28,6 +30,7 @@ struct PropertyShape {
 mut:
 	// A child appended its key in this shape's metadata buffer.
 	extended bool
+	last_append WeakCellReference
 }
 
 @[heap]
@@ -36,6 +39,7 @@ struct PropertyShapeCache {
 mut:
 	transitions map[u64]WeakCellReference
 	swept_epoch u64
+	append_hits u64
 }
 
 fn new_empty_property_shape() &PropertyShape {
@@ -50,6 +54,11 @@ fn (shape &PropertyShape) uses_current_allocation_owner() bool {
 		&& shape.cache.arena == voidptr(platform.current_retained_allocation_owner())
 }
 
+pub fn (realm &Realm) shape_append_hits() u64 {
+	if realm.empty_property_shape == unsafe { nil } { return 0 }
+	return realm.empty_property_shape.cache.append_hits
+}
+
 // The cache owns no live shapes or symbol keys. A live object owns its
 // metadata, while a non-collecting build reuses the same bounded cache.
 // A collision simply leaves the new object in dictionary storage.
@@ -60,6 +69,19 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	}
 	key := metadata.key
 	if adding && key.is_string() && key.as_string().len() > shape_key_length_limit { return none }
+	mut cache := shape.cache
+	if adding && reuse_shape_append {
+		cell := shape.last_append.cell()
+		if cell != unsafe { nil } {
+			candidate := unsafe { &PropertyShape(cell) }
+			// This link was installed after checking the immutable prefix.
+			// Only the appended key and descriptor flags can differ here.
+			if property_metadata_equal(candidate.metadata[offset], metadata) {
+				if count_shape_appends { cache.append_hits++ }
+				return candidate
+			}
+		}
+	}
 	// Hash the full layout rather than a parent pointer. A prefix can be
 	// collected, and different descriptor changes can reach the same layout.
 	mut count := shape.metadata.len
@@ -73,7 +95,6 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 			hash = property_metadata_hash(hash, if index == offset { metadata } else { entry })
 		}
 	}
-	mut cache := shape.cache
 	if weak := cache.transitions[hash] {
 		cell := weak.cell()
 		if cell != unsafe { nil } {
@@ -84,6 +105,7 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 			for index, entry in shape.metadata {
 				if index != offset && !property_metadata_equal(candidate.metadata[index], entry) { return none }
 			}
+			if adding && reuse_shape_append { shape.remember_append(weak) }
 			return candidate
 		}
 	} else if cache.transitions.len >= shape_transition_limit {
@@ -116,8 +138,16 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 		descriptors[offset] = PropertyMetadata{key: descriptors[offset].key, attributes: metadata.attributes}
 	}
 	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash}
-	cache.transitions[hash] = WeakCellReference.create(voidptr(next)) or { return none }
+	weak := WeakCellReference.create(voidptr(next)) or { return none }
+	cache.transitions[hash] = weak
+	if adding && reuse_shape_append { shape.remember_append(weak) }
 	return next
+}
+
+@[inline]
+fn (shape &PropertyShape) remember_append(weak WeakCellReference) {
+	mut owner := unsafe { &PropertyShape(shape) }
+	owner.last_append = weak
 }
 
 fn shape_metadata_capacity(count int) int {

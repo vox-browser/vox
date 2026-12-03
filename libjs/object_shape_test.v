@@ -152,6 +152,33 @@ fn test_added_keys_share_a_metadata_buffer_until_layouts_branch() {
 	assert abce.get(mut vm, PropertyName.from_str('e'))!.as_i32() == 5
 }
 
+fn test_append_hint_keeps_branched_and_reconfigured_shapes_distinct() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut first := Object.create(vm.realm(), none)
+	mut second := Object.create(vm.realm(), none)
+	mut branch := Object.create(vm.realm(), none)
+	prefix := PropertyName.from_str('prefix')
+	first.define_direct_property(prefix, Value.from_i32(1), 7)
+	second.define_direct_property(prefix, Value.from_i32(1), 7)
+	branch.define_direct_property(prefix, Value.from_i32(1), 7)
+	parent := first.property_shape
+	assert parent != unsafe { nil }
+	first.define_direct_property(PropertyName.from_str('child'), Value.from_i32(2), 0)
+	branch.define_direct_property(PropertyName.from_str('child'), Value.from_i32(3), 7)
+	assert voidptr(first.property_shape) != voidptr(branch.property_shape)
+	second.define_direct_property(PropertyName.from_str('child'), Value.from_i32(4), 0)
+	assert voidptr(first.property_shape) == voidptr(second.property_shape)
+	assert first.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 2
+	assert second.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 4
+	assert branch.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 3
+	if reuse_shape_append {
+		assert parent.last_append.cell() == voidptr(second.property_shape)
+	} else {
+		assert parent.last_append.cell() == unsafe { nil }
+	}
+}
+
 fn test_many_distinct_layouts_keep_shapes() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
