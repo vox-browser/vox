@@ -43,25 +43,25 @@ fn record_binding_coordinate(coordinate &u32, declarative_path bool, hops u32, i
 	}
 }
 
-@[direct_array_access]
-fn (environment &DeclarativeEnvironment) hinted_binding_matches(index int, name &Utf16String) bool {
-	if index < 0 || index >= environment.bindings.len { return false }
+fn (environment &DeclarativeEnvironment) hinted_binding(index int, name &Utf16String) &DeclarativeBinding {
+	if index < 0 || index >= environment.bindings.len { return unsafe { nil } }
+	mut binding := unsafe { &DeclarativeBinding(environment.bindings.data) + index }
 	// Deleted bindings keep their slots (declarative_environment.v).
-	if environment.bindings[index].deleted { return false }
-	binding_name := unsafe { &environment.bindings[index].name }
-	if binding_name.len() != name.len() { return false }
-	if binding_name.as_slice().data == name.as_slice().data { return true }
-	if !utf16_equals(binding_name.as_slice(), name.as_slice()) { return false }
+	if binding.deleted || binding.name.len() != name.len() { return unsafe { nil } }
+	if voidptr(binding.name.units) == voidptr(name.units) { return binding }
+	if !utf16_equals(binding.name.as_slice(), name.as_slice()) { return unsafe { nil } }
 	// Equal code units: let the binding share the identifier's storage so the
 	// next check from this site matches by pointer. Plain code-unit strings
 	// only; the name's value is unchanged.
-	if binding_name.storage_ == unsafe { nil } && name.storage_ == unsafe { nil } {
-		unsafe {
-			mut owner := &DeclarativeEnvironment(environment)
-			owner.bindings[index].name = *name
-		}
+	if binding.name.storage_ == unsafe { nil } && name.storage_ == unsafe { nil } {
+		binding.name = *name
 	}
-	return true
+	return binding
+}
+
+@[inline]
+fn (environment &DeclarativeEnvironment) hinted_binding_matches(index int, name &Utf16String) bool {
+	return environment.hinted_binding(index, name) != unsafe { nil }
 }
 
 // The running realm's global environment, which ends every scope chain.
