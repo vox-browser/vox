@@ -13,17 +13,22 @@ struct TokenizedNavigationPreloads {
 	types map[string]string
 }
 
+@[params]
+struct NavigationPreloadOptions {
+	stylesheets_only bool
+}
+
 // Only the scripting-enabled path discards discovery without computed styles.
 // Preserve the full parser for foreign/template/selection contexts, base URL
 // changes, stylesheet set selection and document policy/encoding changes.
-fn tokenized_navigation_preloads(loaded LoadedPage) ?TokenizedNavigationPreloads {
+fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
 	mut work := platform.begin_thread_scratch('tokenized navigation preloads')
 	markup, document_encoding := loaded_browser_navigation_input(loaded)
 	address := dom.dom_url_parse(loaded.url, dom.url_about_blank(), 'UTF-8') or {
 		work.finish()
 		return none
 	}
-	result := collect_tokenized_navigation_preloads(markup, address.serialize(), document_encoding or { '' }) or {
+	result := collect_tokenized_navigation_preloads(markup, address.serialize(), document_encoding or { '' }, options) or {
 		work.finish()
 		return none
 	}
@@ -36,7 +41,7 @@ fn tokenized_navigation_preloads(loaded LoadedPage) ?TokenizedNavigationPreloads
 	return TokenizedNavigationPreloads{urls:urls, types:types}
 }
 
-fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string) ?TokenizedNavigationPreloads {
+fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
 	mut tokenizer := html.HTMLTokenizer.new(markup)
 	mut styles := []string{}
 	mut scripts := []string{}
@@ -100,14 +105,14 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 			if (stylesheet || valid_preload) && token.has_attribute('href') {
 				styles << resolve_document_reference(token.attribute('href') or { '' }, base_url)
 			}
-		} else if name == 'script' {
+		} else if !options.stylesheets_only && name == 'script' {
 			type_ := (token.attribute('type') or { '' }).trim_space().to_lower()
 			if token.has_attribute('src') {
 				resource := resolve_document_reference(token.attribute('src') or { '' }, base_url)
 				script_type_urls << resource
 				if type_ in ['', 'text/javascript', 'application/javascript', 'module'] { scripts << resource }
 			}
-		} else if name == 'img' && !base_url.starts_with('file://') && token.has_attribute('src') {
+		} else if !options.stylesheets_only && name == 'img' && !base_url.starts_with('file://') && token.has_attribute('src') {
 			images << resolve_document_reference(token.attribute('src') or { '' }, base_url)
 		}
 		match name {

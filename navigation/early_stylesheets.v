@@ -2,11 +2,13 @@ module main
 
 import browsernet
 import mimesniff
+import os
 
 // Bound the scan before publishing the main-resource response. Full listing
 // pages such as Old Reddit can put their stylesheet links in the first few
 // kilobytes while carrying several hundred kilobytes of markup.
 const max_early_stylesheet_markup_bytes = 512 * 1024
+const collect_all_early_navigation_resources = os.getenv('VOX_EARLY_NAVIGATION_COLLECT_ALL_RESOURCES') == '1'
 
 struct NavigationStylesheetPreloads {
 	count   int
@@ -26,8 +28,13 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 	if !loaded.url.starts_with('http://') && !loaded.url.starts_with('https://') { return none }
 	mime := mimesniff.MimeType.parse(loaded.content_type) or { return none }
 	if mime.essence() != 'text/html' { return none }
-	discovery := tokenized_navigation_preloads(loaded) or { return none }
-	urls := discovery.urls.filter((discovery.types[it] or { 'image' }) == 'stylesheet')
+	discovery := tokenized_navigation_preloads(loaded,
+		stylesheets_only: !collect_all_early_navigation_resources) or { return none }
+	urls := if collect_all_early_navigation_resources {
+		discovery.urls.filter(discovery.types[it] == 'stylesheet')
+	} else {
+		discovery.urls
+	}
 	mut pending := PendingPagePreload{
 		loaded:   loaded
 		requests: scope

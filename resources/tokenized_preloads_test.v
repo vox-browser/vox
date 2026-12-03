@@ -19,6 +19,9 @@ fn test_tokenized_navigation_preloads_match_full_discovery_with_raw_text_and_url
 		assert found.urls == document_preload_resource_urls(document, base)
 		full_types := document_preload_resource_types(document, base)
 		for address in found.urls { assert (found.types[address] or { 'image' }) == (full_types[address] or { 'image' }) }
+		stylesheets := tokenized_navigation_preloads(loaded, stylesheets_only: true) or { panic('eligible stylesheet input rejected') }
+		assert stylesheets.urls == found.urls.filter(full_types[it] == 'stylesheet')
+		assert stylesheets.types.values().all(it == 'stylesheet')
 		retire_native_preload_document(document)
 	}
 }
@@ -35,7 +38,9 @@ fn test_tokenized_navigation_preloads_keep_sensitive_contexts_on_the_full_parser
 		'<link rel="alternate stylesheet" href="unused.css">', '<link rel="stylesheet" disabled href="unused.css">',
 		'<style title="Set">b{color:red}</style>',
 	] {
-		assert collect_tokenized_navigation_preloads('<html><head></head><body>${content}</body></html>', 'https://preload.test/', 'UTF-8') == none
+		markup := '<html><head><link rel="stylesheet" href="early.css"></head><body>${content}</body></html>'
+		assert collect_tokenized_navigation_preloads(markup, 'https://preload.test/', 'UTF-8') == none
+		assert collect_tokenized_navigation_preloads(markup, 'https://preload.test/', 'UTF-8', stylesheets_only: true) == none
 	}
 	assert collect_tokenized_navigation_preloads('<link rel="stylesheet" href="fragment.css">', 'https://preload.test/', 'UTF-8') == none
 	assert collect_tokenized_navigation_preloads('<html><head><meta http-equiv="content-type" content="text/html; charset=UTF-8"></head><body></body></html>', 'https://preload.test/', 'windows-1252') == none
