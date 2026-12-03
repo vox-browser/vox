@@ -6,6 +6,7 @@ import crypto.sha256
 import hash
 import os
 import platform
+import processmetrics
 import time
 
 // Persistent compiled-code cache. When the syntax of a large module or classic
@@ -234,6 +235,8 @@ fn (mut source CodeCacheSource) drop_pending() {
 
 // Encodes an executable into the pending buffer.
 fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_encode')
+	defer { stage.finish() }
 	synthesized := source.synthesized_records()
 	mut scratch := platform.begin_thread_scratch('LibJS code cache entry')
 	defer { scratch.finish() }
@@ -386,6 +389,8 @@ fn read_code_cache_completeness(mut r CodeReader) !bool {
 }
 
 fn (mut source CodeCacheSource) write(directory string, path string) ! {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_write')
+	defer { stage.finish() }
 	mut scratch := platform.begin_thread_scratch('LibJS code cache record')
 	defer { scratch.finish() }
 	encoded := encode_code_cache(source.parsed, source)!
@@ -926,6 +931,8 @@ fn (mut vm VM) cached_top_level(parsed &ParsedSource, filename string, starting_
 
 // Compiles a classic script, or takes its top level from the cache.
 fn (mut vm VM) compile_or_load_script(mut script Script) !&Executable {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_script_prepare_executable')
+	defer { stage.finish() }
 	if script.parsed != unsafe { nil } && script.cached_executable == none {
 		if cached, _ := vm.cached_top_level(script.parsed, script.filename, script.starting_line) {
 			script.cached_executable = cached

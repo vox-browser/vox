@@ -97,6 +97,8 @@ fn retained_libjs_source(source string) string {
 // existing worker handoff keeps its original cache priority.
 fn (runtime &Runtime) parse_or_load_libjs(source string, kind libjs.SourceType, options libjs.ParseOptions,
 	preparsed &libjs.ParsedSource) &libjs.ParsedSource {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_frontend_prepare_source')
+	defer { stage.finish() }
 	if preparsed != unsafe { nil } && kind == .module { return preparsed }
 	mut vm := unsafe { &libjs.VM(runtime.agent_vm) }
 	if loaded := vm.load_code_cache(source, kind, options) {

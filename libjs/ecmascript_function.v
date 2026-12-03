@@ -2,6 +2,7 @@ module libjs
 
 import os
 import platform
+import processmetrics
 
 const function_prototype_key = PropertyName.from_str('prototype')
 const function_constructor_key = PropertyName.from_str('constructor')
@@ -177,6 +178,8 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function.executable = cached.executable
 		return cached.executable
 	}
+	stage := processmetrics.begin_thread_instruction_substage('libjs_function_prepare_executable')
+	defer { stage.finish() }
 	// Shared bodies and class elements are stored by code_cache.v.
 	code_cacheable := function.can_share_function_compilation() || function.is_class_element()
 	if function.data.released && code_cacheable {
