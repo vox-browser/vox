@@ -499,12 +499,13 @@ if [ ! -f "$compile_dir/Vox" ]; then
     v_tool freeze_browser_compile "$@"
 fi
 executable="$compile_dir/Vox"
-if [ -z "$input_compressor" ]; then
-    mv -f "$executable" "$binary_dir/Vox"
-    executable="$binary_dir/Vox"
-fi
+# Perform Mach-O rewrites in compiler scratch, where install_name_tool can
+# create its temporary executable even when the bundle volume is nearly full.
 v_tool localize_bundle_rpaths "$executable" "$build_dir"
 v_tool build_harfbuzz --check-executable "$executable"
+if [ -z "$input_compressor" ]; then
+    mv -f "$executable" "$binary_dir/Vox"
+fi
 
 # JPEG XL is decoded by the V jpegxl module; drop the former Rust helper.
 rm -f "$binary_dir/libVoxJPEGXL.dylib"
