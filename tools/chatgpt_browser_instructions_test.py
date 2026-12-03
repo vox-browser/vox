@@ -66,6 +66,15 @@ class ChatGPTInstructionsTests(unittest.TestCase):
         self.assertEqual(verify([root, linked_body, body_frontend], 101), set())
         foreign_runner = dict(linked_body, command=linked_body['command'].replace(str(runner), str(job / runner.name)))
         self.assertEqual(verify_runner([root, foreign_runner, body_frontend], 101), set())
+        assembly = job / 'code.s'
+        assembly_driver = dict(driver, command=f'{clang} -dynamiclib -x assembler {assembly} -x none {runner} -o {job}/code.dylib')
+        assembler = dict(frontend, command=f'{clang} -cc1as -triple arm64 {assembly}')
+        self.assertEqual(verify_runner([root, assembly_driver, assembler], 101), {102, 103})
+        integrated_assembly = dict(assembly_driver, command=assembly_driver['command'].replace(' -dynamiclib', ' -fintegrated-cc1 -dynamiclib'))
+        self.assertEqual(verify_runner([root, integrated_assembly], 101), {102})
+        self.assertEqual(verify([root, assembly_driver, assembler], 101), set())
+        unrelated = dict(assembler, command=assembler['command'].replace(str(assembly), str(job / 'other.s')))
+        self.assertEqual(verify_runner([root, assembly_driver, unrelated], 101), {102})
 
     def input_fixture(self, root):
         archive = root / 'archive'

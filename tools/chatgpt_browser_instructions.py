@@ -142,8 +142,8 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
     common = r' -std=c11 -fno-strict-aliasing '
     fast_isel = r'(?: -fintegrated-cc1)? -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1'
     fast = re.escape(clang) + fast_isel + common
-    runner_arg = ('(?: (?:' + '|'.join(re.escape(str(path)) for path in runner_objects) + '))?'
-                  if runner_objects else '')
+    runner_paths = '|'.join(re.escape(str(path)) for path in runner_objects)
+    runner_arg = f'(?: (?:{runner_paths}))?' if runner_paths else ''
     drivers = [
         re.compile(re.escape(clang) +
             rf'(?: -O2| -O1 -fno-inline-functions| -O0|{fast_isel})'
@@ -154,6 +154,10 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
             + rf' (?P<input>(?P<job>(?P=abi)/{job})/body\.c)' + runner_arg
             + r' -o (?P=job)/code\.dylib'),
     ]
+    if runner_paths:
+        drivers.append(re.compile(re.escape(clang) + r'(?: -fintegrated-cc1)? -dynamiclib -x assembler'
+            + rf' (?P<input>(?P<job>{abi}/{job})/code\.s) -x none (?:{runner_paths})'
+            + r' -o (?P=job)/code\.dylib'))
 
     def verify(members, root_pid):
         if not any(row['pid'] == root_pid and row['accepted'] for row in members):
@@ -165,10 +169,15 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
                     if match := driver.fullmatch(row['command']):
                         compiler_inputs[row['pid']] = match['input']
                         break
-        return set(compiler_inputs) | {row['pid'] for row in members
-            if row['parent'] in compiler_inputs and row['executable'] == clang
-            and row['command'].startswith(clang + ' -cc1 ')
-            and row['command'].endswith(' ' + compiler_inputs[row['parent']])}
+        def owns_frontend(row):
+            private_input = compiler_inputs.get(row['parent'])
+            if not private_input or row['executable'] != clang:
+                return False
+            role = ' -cc1as ' if private_input.endswith('/code.s') else ' -cc1 '
+            return (row['command'].startswith(clang + role)
+                    and row['command'].endswith(' ' + private_input))
+
+        return set(compiler_inputs) | {row['pid'] for row in members if owns_frontend(row)}
 
     return verify
 

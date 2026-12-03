@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: BSD-2-Clause
+module libjs
+
+import dl
+import os
+import rand
+import strings
+
+fn test_arm64_bulk_assembly_preserves_arguments_guards_resume_and_fallback() {
+	$if macos && arm64 {
+		tmp := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+		directory := os.join_path(tmp, 'vox arm64 bulk ' + rand.uuid_v4())
+		job := os.join_path(directory, 'job')
+		os.mkdir_all(job)!
+		defer { os.rmdir_all(directory) or {} }
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
+		vm.profile_native_code()!
+		defer { vm.close_native_code() or {} }
+		mut script := Script.parse('function small(a) { return a; }
+		function read(o, a, b, c, d, e, f, g, h) {
+		  try { return small(a) + b + c + d + e + f + g + h + o.length + o[0] + o.x; }
+		  catch (reason) { return reason; }
+		}
+		function* sequence(o) { var x = o[0] + 2; yield x; return x + 1; }
+		var array = [2]; array.x = 3;
+		var iterator = sequence(array);
+		[read(array,1,2,3,4,5,6,7,8),read({get length(){throw 77}},1,2,3,4,5,6,7,8),
+		 iterator.next().value,iterator.next().value].join(":");', vm.realm(), 'arm64-bulk.js', unsafe { nil })!
+		expected := vm.run(mut script)!.as_string().str()
+		if expected != '42:77:4:5' { panic('Unexpected interpreter result: ${expected}') }
+		mut tier := vm.native_tier or { panic('missing native tier') }
+		selected := tier.observed
+		if !selected.any(it.instructions.len < native_bulk_function_minimum) {
+			panic('Expected a short body in the assembly batch')
+		}
+		mut preamble := strings.new_builder(16384)
+		write_native_preamble(mut preamble, true, true)
+		mut tables := NativeBulkTables{binary: true}
+		c_source, assembly, fast_count := native_arm64_bulk_sources(selected, preamble.str(), mut tables)!
+		if fast_count == 0 { panic('Expected directly lowered instructions') }
+		table_file := os.join_path(job, native_table_file)
+		assembly_file := os.join_path(job, 'code.s')
+		os.write_file_array(table_file, tables.data)!
+		os.write_file(assembly_file, assembly + tables.assembly_storage_source(table_file))!
+		os.write_file(os.join_path(job, 'code.c'), c_source + tables.storage_source(table_file))!
+		runner_source := os.join_path(directory, 'runner.c')
+		runner := os.join_path(directory, write_native_bulk_runner_source(runner_source)!)
+		run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing', '-c',
+			runner_source, '-o', runner])!
+		build := NativeLibraryBuild{
+			compiler: '/usr/bin/clang'
+			job: job
+			stats: NativeCodeStats{compiled_executables: selected.len, library: os.join_path(directory, 'assembly.dylib')}
+			optimization: .fast_isel
+			runner_object: runner
+			assembly: true
+		}
+		if !build.compile_as_assembly(build.stats.library) { panic('Failed to assemble the native batch') }
+		compiled := build.load(0)!
+		tier.handle = compiled.handle
+		tier.profiling = false
+		for index, executable in selected { tier.set_native_entry(executable, compiled.entries[index]) }
+		mut results := [][]string{}
+		for enabled in [false, true] {
+			vm.use_native_code(enabled)!
+			vm.diagnose_native_code(true)!
+			actual := vm.run(mut script)!.as_string().str()
+			if actual != expected { panic('Unexpected result with native=${enabled}: ${actual}') }
+			mut bounded := []string{}
+			for limit in 1 .. 245 {
+				if value := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: u64(limit)}) {
+					bounded << value.str()
+				} else {
+					if !is_throw_completion(err) { panic(err) }
+					bounded << (thrown_value(err).as_object().error_message() or { '' })
+				}
+			}
+			results << bounded
+			activity := vm.diagnose_native_code(false)!
+			if (activity.fast_steps > 20 && activity.specialized_property_steps > 0) != enabled {
+				panic('Unexpected native activity with native=${enabled}')
+			}
+		}
+		if results[0] != results[1] { panic('The assembly and interpreter produced different bounded results') }
+		os.write_file(assembly_file, 'invalid assembly')!
+		fallback := NativeLibraryBuild{...build, stats: NativeCodeStats{...build.stats,
+			library: os.join_path(directory, 'fallback.dylib')}}
+		loaded := fallback.load(fallback.compile()!)!
+		for index, executable in selected { tier.set_native_entry(executable, loaded.entries[index]) }
+		dl.close(tier.handle)
+		tier.handle = loaded.handle
+		if vm.run(mut script)!.as_string().str() != expected { panic('Unexpected result from the C fallback') }
+	}
+}

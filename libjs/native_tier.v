@@ -429,7 +429,7 @@ fn native_source_with_tables(executables []&Executable, fast_compile bool, mut t
 	mut planned_dispatch := strings.new_builder(256)
 	for index, executable in executables {
 		if whole_functions {
-			plan := native_bulk_function(executable)!
+			plan := native_bulk_function(executable, native_bulk_function_minimum)!
 			if plan.steps.len > 0 {
 				plan.write_source(mut source, mut tables, index)
 				fast_count += plan.fast_count

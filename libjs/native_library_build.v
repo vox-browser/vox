@@ -3,12 +3,14 @@ module libjs
 import crypto.rand
 import dl
 import os
+import strings
 import time
 
 const native_compiler_preamble_enabled = os.getenv('VOX_LIBJS_NATIVE_COMPILER_PREAMBLE') != '0'
 const diagnose_native_compiler_preamble = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const native_compiler_integrated = os.getenv('VOX_LIBJS_NATIVE_COMPILER_INTEGRATED') != '0'
 const native_compiler_shared_runner = os.getenv('VOX_LIBJS_NATIVE_COMPILER_SHARED_RUNNER') != '0'
+const native_compiler_assembly = os.getenv('VOX_LIBJS_NATIVE_ASSEMBLY') != '0'
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -17,6 +19,7 @@ struct NativeLibraryBuild {
 	optimization    NativeLibraryOptimization
 	preamble_length int
 	runner_object   string
+	assembly        bool
 }
 
 enum NativeLibraryOptimization {
@@ -44,14 +47,33 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	mut tables := NativeBulkTables{
 		binary: optimization == .fast_isel && use_native_binary_tables && use_native_word_literals()
 	}
-	source, fast_count, preamble_length := native_source_with_tables(selected, fast_compile, mut tables)!
+	mut source := ''
+	mut assembly := ''
+	mut fast_count := 0
+	mut preamble_length := 0
+	mut runner := ''
+	if native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
+		&& tables.binary && use_native_bulk_functions() && selected.len > 0
+		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
+		mut header := strings.new_builder(16384)
+		write_native_preamble(mut header, true, true)
+		preamble := header.str()
+		runner = packaged_native_bulk_runner(preamble)
+		if runner != '' {
+			source, assembly, fast_count = native_arm64_bulk_sources(selected, preamble, mut tables)!
+			preamble_length = preamble.len
+		}
+	}
+	if assembly == '' {
+		source, fast_count, preamble_length = native_source_with_tables(selected, fast_compile, mut tables)!
+	}
 	use_preamble := native_compiler_preamble_enabled && optimization == .fast_isel
 		&& selected.len > native_startup_batch_functions
-	runner := if use_preamble && native_compiler_shared_runner && use_native_bulk_functions()
+	if runner == '' && use_preamble && native_compiler_shared_runner && use_native_bulk_functions()
 		&& selected.any(it.instructions.len >= native_bulk_function_minimum
 			&& it.instructions.len == int(it.bytecode_length)) {
-		packaged_native_bulk_runner(source[..preamble_length])
-	} else { '' }
+		runner = packaged_native_bulk_runner(source[..preamble_length])
+	}
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
 	optimization_key := match optimization {
@@ -62,7 +84,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	table_key := if tables.data.len == 0 { '' }
 		else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
 	runner_key := if runner == '' { '' } else { 'packaged-bulk-runner:' }
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}' + source)
+	assembly_key := if assembly == '' { '' } else { 'arm64-assembly:${native_cache_digest_string(assembly)}:' }
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}${assembly_key}' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -81,6 +104,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
 	os.mkdir(job)!
 	mut input := source
+	mut have_assembly := assembly != ''
 	if tables.data.len != 0 {
 		table_path := os.join_path(job, native_table_file)
 		os.write_file_array(table_path, tables.data) or {
@@ -88,6 +112,11 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 			return err
 		}
 		input += tables.storage_source(table_path)
+		if have_assembly {
+			os.write_file(os.join_path(job, 'code.s'), assembly + tables.assembly_storage_source(table_path)) or {
+				have_assembly = false
+			}
+		}
 	}
 	os.write_file(os.join_path(job, 'code.c'), input) or {
 		os.rmdir_all(job) or {}
@@ -100,6 +129,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		optimization: optimization
 		preamble_length: if use_preamble { preamble_length } else { 0 }
 		runner_object: runner
+		assembly: have_assembly
 	}
 }
 
@@ -131,7 +161,7 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 		}
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
-	if !build.compile_with_preamble(args, input, output) {
+	if !build.compile_as_assembly(output) && !build.compile_with_preamble(args, input, output) {
 		mut full := args.clone()
 		$if macos {
 			full << '-dynamiclib'
@@ -144,6 +174,17 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	}
 	os.mv(output, build.stats.library)!
 	return f64(time.sys_mono_now() - started) / 1e6
+}
+
+fn (build &NativeLibraryBuild) compile_as_assembly(output string) bool {
+	if !build.assembly { return false }
+	input := os.join_path(build.job, 'code.s')
+	mut args := [build.compiler]
+	if native_compiler_integrated { args << '-fintegrated-cc1' }
+	args << ['-dynamiclib', '-x', 'assembler', input, '-x', 'none', build.runner_object, '-o', output]
+	run_native_compiler(args) or { return false }
+	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used arm64 bulk assembly') }
+	return true
 }
 
 fn run_native_compiler(args []string) ! {

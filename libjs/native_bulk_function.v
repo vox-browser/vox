@@ -36,9 +36,9 @@ struct NativeBulkFunction {
 	fast_count int
 }
 
-fn native_bulk_function(executable &Executable) !NativeBulkFunction {
+fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction {
 	count := executable.instructions.len
-	if count < native_bulk_function_minimum || count != int(executable.bytecode_length) {
+	if count < minimum || count != int(executable.bytecode_length) {
 		return NativeBulkFunction{}
 	}
 	mut steps := [][6]u32{len: count}
