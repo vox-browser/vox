@@ -107,10 +107,10 @@ fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 	return tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
 }
 
-fn (cache &NativeCodeCache) select_background_batch(tier &NativeTier) !([]string, []&Executable) {
-	if cache.stats.compiled_executables != 0 { return cache.select_batch() }
+fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
+	if cache.stats.compiled_executables != 0 { return cache.select_batch(vm) }
 	mut candidates := cache.startup_candidates(tier, false)
-	if candidates.len == 0 { return cache.select_batch() }
+	if candidates.len == 0 { return cache.select_batch(vm) }
 	candidates.sort_with_compare(compare_native_startup_candidates)
 	mut keys := []string{cap: native_startup_batch_functions}
 	mut selected := []&Executable{cap: native_startup_batch_functions}
@@ -119,7 +119,7 @@ fn (cache &NativeCodeCache) select_background_batch(tier &NativeTier) !([]string
 		if keys.len == native_startup_batch_functions { break }
 		length := candidate.executable.instructions.len
 		if instructions + length > native_startup_batch_instructions || candidate.key in keys { continue }
-		candidate.executable.validate(0)!
+		vm.validate_native_candidate(candidate.executable)!
 		keys << candidate.key
 		selected << candidate.executable
 		instructions += length

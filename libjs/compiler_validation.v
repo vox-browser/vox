@@ -43,8 +43,8 @@ pub fn (mut vm VM) use_immutable_compiler_executables(enabled bool) ! {
 	}
 }
 
-// Only the three compiler completion paths call this, immediately after a
-// successful validate(0). Arbitrary embedding-created streams are never marked.
+// Compiler finalization and cache decoding call this immediately after
+// validate(0). Arbitrary embedding-created streams are never marked.
 fn (vm &VM) remember_compiler_validation(executable &Executable) {
 	owner_token := vm.compiler_validation_owner or { return }
 	mut owner := unsafe { &Executable(executable) }
@@ -56,27 +56,32 @@ fn (vm &VM) remember_compiler_validation(executable &Executable) {
 	}
 }
 
+@[inline]
+fn (vm &VM) has_compiler_validation(executable &Executable, arguments u32) bool {
+	if !use_compiler_validation() { return false }
+	owner := vm.compiler_validation_owner or { return false }
+	validation := executable.compiler_validation or { return false }
+	// Arity zero excludes argument operands. Added arguments need only the
+	// live overflow check. A different token or storage layout requires validation.
+	return voidptr(validation.owner) == voidptr(owner)
+		&& validation.shape == executable.validation_shape(0)
+		&& validation.instructions == executable.instructions.data
+		&& validation.handlers == executable.exception_handlers.data
+		&& u64(executable.registers_and_locals_count) + u64(executable.constants.len) + u64(arguments) <= 0xffffffff
+}
+
 // Returns whether the compiler's record vouched for the executable's layout.
 fn (mut vm VM) validate_execution(executable &Executable, arguments u32) !bool {
-	if use_compiler_validation() {
-		if owner := vm.compiler_validation_owner {
-			if validation := executable.compiler_validation {
-				// Compiler finalization validates arity zero, so it cannot contain an
-				// argument operand. Added arguments need only the live overflow check.
-				// Keep inexpensive metadata/replacement guards even for owned code.
-				if voidptr(validation.owner) == voidptr(owner)
-					&& validation.shape == executable.validation_shape(0)
-					&& validation.instructions == executable.instructions.data
-					&& validation.handlers == executable.exception_handlers.data
-					&& u64(executable.registers_and_locals_count) + u64(executable.constants.len) + u64(arguments) <= 0xffffffff {
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.compiler_validation_hits++ }
-					}
-					return true
-				}
-			}
+	if vm.has_compiler_validation(executable, arguments) {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.compiler_validation_hits++ }
 		}
+		return true
 	}
 	executable.validate(arguments)!
 	return false
+}
+
+fn (vm &VM) validate_native_candidate(executable &Executable) ! {
+	if !vm.has_compiler_validation(executable, 0) { executable.validate(0)! }
 }

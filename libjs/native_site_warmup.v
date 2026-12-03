@@ -196,7 +196,7 @@ fn compile_native_site_group_in_workspace(root string, compiler string, options 
 	// Use the same cheaper compiler mode as bulk document batches.
 	fast_compile := total > native_startup_batch_functions
 	for cache.pending.len > 0 {
-		batch_keys, selected := cache.select_batch()!
+		batch_keys, selected := cache.select_batch(vm)!
 		cache.publish_native_site_batch(batch_keys, selected, fast_compile)!
 		for key in batch_keys { cache.pending.delete(key) }
 		if cache.pending.len > 0 && progress.callback != none {

@@ -32,7 +32,7 @@ fn test_bulk_binding_and_value_steps_reuse_compiled_code_and_keep_fallbacks() {
 		if visit == 0 {
 			mut tier := vm.native_tier?
 			mut cache := tier.persistent?
-			keys, selected := cache.select_batch()!
+			keys, selected := cache.select_batch(vm)!
 			generated, _ := native_source(selected, true)!
 			assert generated.contains('if(!binding_step(state,plan,')
 			assert generated.contains('branch=branch_truth(')

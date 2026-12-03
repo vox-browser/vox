@@ -182,7 +182,7 @@ pub fn (mut vm VM) compile_native_code(directory string, compiler string, minimu
 	mut selected := []&Executable{}
 	for index, executable in tier.observed {
 		if tier.calls[index] >= minimum_calls {
-			executable.validate(0)!
+			vm.validate_native_candidate(executable)!
 			selected << executable
 		}
 	}

@@ -43,7 +43,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()
-	batch := cache.prepare_background_batch(tier, storage) or {
+	batch := cache.prepare_background_batch(vm, tier, storage) or {
 		scope.finish()
 		message := err.msg().clone()
 		storage.release()
@@ -59,8 +59,8 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
-fn (cache &NativeCodeCache) prepare_background_batch(tier &NativeTier, storage &platform.RetainedArena) !&NativeCacheBackgroundBatch {
-	keys, selected := cache.select_background_batch(tier)!
+fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena) !&NativeCacheBackgroundBatch {
+	keys, selected := cache.select_background_batch(vm, tier)!
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
 	defer { scratch.finish() }

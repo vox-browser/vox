@@ -497,7 +497,7 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 	}
 	tier.resolve_cold_native_cache_keys(cache.cold_executables.len)
 	if cache.pending.len == 0 { return vm.native_code_cache_stats() }
-	keys, selected := cache.select_batch()!
+	keys, selected := cache.select_batch(vm)!
 	compiled := native_compile_library(selected, cache.directory, cache.compiler) or {
 		cache.stats.last_error = err.msg()
 		return err
@@ -511,14 +511,14 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 	return vm.native_code_cache_stats()
 }
 
-fn (cache &NativeCodeCache) select_batch() !([]string, []&Executable) {
+fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 	mut keys := []string{}
 	mut selected := []&Executable{}
 	mut instructions := u64(0)
 	for key in cache.pending.keys().sorted() {
 		executable := cache.pending[key] or { return error('Missing pending native executable') }
 		if selected.len > 0 && (selected.len >= 128 || instructions + u64(executable.instructions.len) > 32768) { break }
-		executable.validate(0)!
+		vm.validate_native_candidate(executable)!
 		keys << key
 		selected << executable
 		instructions += u64(executable.instructions.len)

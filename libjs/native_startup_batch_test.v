@@ -9,19 +9,24 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	defer { os.rmdir_all(directory) or {} }
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
 	vm.enable_native_code_cache(directory, '/usr/bin/clang')!
 	source := 'function hot(n){return n+1} function cold(){try{throw {value:1}}catch(error){return error.value}} var total=cold(); for(var i=0;i<40;i++) total+=hot(i); total'
 	mut script := Script.parse(source, vm.realm(), 'startup-batch.js', unsafe { nil })!
 	assert vm.run(mut script)!.as_double() == 821
 	mut tier := vm.native_tier?
 	mut cache := tier.persistent?
-	keys, selected := cache.select_background_batch(tier)!
+	diagnose_validation_cache_for_testing(true)
+	defer { diagnose_validation_cache_for_testing(false) }
+	keys, selected := cache.select_background_batch(vm, tier)!
+	validation := diagnose_validation_cache_for_testing(false)
+	assert validation.hits == 0 && validation.misses == 0
 	assert keys.len == 1 && selected.len == 1
 	assert selected[0].name.str() == 'hot'
 	mut storage := platform.new_retained_arena('LibJS startup batch test')
 	defer { storage.release() }
 	mut first_scope := storage.enter_nested()
-	first := cache.prepare_background_batch(tier, storage)!
+	first := cache.prepare_background_batch(vm, tier, storage)!
 	first_scope.finish()
 	defer { first.build.discard() }
 	assert first.build.optimization == .optimized
@@ -43,11 +48,14 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	assert vm.run(mut script)!.as_double() == 821
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries == 40 && activity.fast_steps > 0
-	remaining, _ := cache.select_background_batch(tier)!
+	diagnose_validation_cache_for_testing(true)
+	remaining, _ := cache.select_background_batch(vm, tier)!
+	bulk_validation := diagnose_validation_cache_for_testing(false)
+	assert bulk_validation.hits == 0 && bulk_validation.misses == 0
 	assert remaining.len == 2 && keys[0] !in remaining
 
 	mut second_scope := storage.enter_nested()
-	second := cache.prepare_background_batch(tier, storage)!
+	second := cache.prepare_background_batch(vm, tier, storage)!
 	second_scope.finish()
 	defer { second.build.discard() }
 	assert second.build.optimization == fast_variant.optimization
@@ -103,7 +111,7 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	mut storage := platform.new_retained_arena('LibJS cold startup batch test')
 	defer { storage.release() }
 	mut scope := storage.enter_nested()
-	batch := cache.prepare_background_batch(tier, storage)!
+	batch := cache.prepare_background_batch(vm, tier, storage)!
 	scope.finish()
 	defer { batch.build.discard() }
 	assert batch.keys.len == 1

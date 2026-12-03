@@ -56,6 +56,11 @@ fn test_disabling_and_reenabling_compiler_validation_revokes_older_tokens() {
 	} else {
 		assert err.msg().contains('Constant out of range')
 	}
+	if _ := vm.validate_native_candidate(executable) {
+		assert false
+	} else {
+		assert err.msg().contains('Constant out of range')
+	}
 	new_executable := compiler_validation_script(mut vm, '44')!
 	vm.validate_execution(new_executable, 0)!
 }
@@ -71,6 +76,11 @@ fn test_compiler_ownership_does_not_trust_handbuilt_or_other_vm_bytecode() {
 	create_simple_execution_context(mut second)
 	second.use_immutable_compiler_executables(true)!
 	if _ := second.validate_execution(executable, 0) {
+		assert false
+	} else {
+		assert err.msg().contains('Constant out of range')
+	}
+	if _ := second.validate_native_candidate(executable) {
 		assert false
 	} else {
 		assert err.msg().contains('Constant out of range')
