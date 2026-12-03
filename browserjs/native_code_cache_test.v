@@ -90,6 +90,8 @@ fn test_bound_document_coalesces_first_visit_compilation_and_has_no_second_visit
 		assert runtime.native_code_cache_stats().compiler_invocations == 0
 		if visit == 0 {
 			assert runtime.libjs_native_cache_pending_
+			assert runtime.native_code_cache_stats().deferred_key_executables == 3
+			assert runtime.native_code_cache_stats().cache_misses == 0
 			assert runtime.frontend_code_cache_stats().misses == 2
 			mut loop := settings.responsible_event_loop()
 			deadline := time.sys_mono_now() + 5 * time.second
@@ -99,6 +101,7 @@ fn test_bound_document_coalesces_first_visit_compilation_and_has_no_second_visit
 			assert !runtime.libjs_native_cache_pending_
 			assert runtime.native_code_cache_stats().compiler_invocations == 1
 			assert runtime.native_code_cache_stats().compiled_executables == 3
+			assert runtime.native_code_cache_stats().deferred_key_executables == 0
 		} else {
 			assert runtime.frontend_code_cache_stats().hits == 2
 			assert runtime.native_code_cache_stats().cache_hits == 3

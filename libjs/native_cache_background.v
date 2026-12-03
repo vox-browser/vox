@@ -3,6 +3,8 @@ module libjs
 import dl
 import platform
 
+const cold_native_cache_key_batch_size = 128
+
 @[heap]
 struct NativeCacheBackgroundBatch {
 	storage   &platform.RetainedArena
@@ -26,7 +28,9 @@ pub fn (mut vm VM) start_background_native_cache_batch() ! {
 	}
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
-	if cache.pending.len == 0 || cache.background_batch != none { return }
+	if cache.background_batch != none { return }
+	if !tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
+		|| cache.pending.len == 0 { return }
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()
@@ -139,7 +143,14 @@ pub fn (mut vm VM) discard_pending_native_cache_work() {
 	if !vm.native_code_cache_is_idle() { return }
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
-	if cache.background_batch != none || cache.pending.len == 0 { return }
+	if cache.background_batch != none { return }
+	for executable in cache.cold_executables[cache.cold_executable_cursor..] {
+		cache.keys.delete(voidptr(executable))
+	}
+	cache.cold_executables = []
+	cache.cold_executable_cursor = 0
+	cache.collect_cold_executables = false
+	if cache.pending.len == 0 { return }
 	for _, mut bodies in cache.completed_module_bodies {
 		for mut body in bodies {
 			body.release_module_bytecode()

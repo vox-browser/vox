@@ -23,6 +23,9 @@ mut:
 	source_hashes map[voidptr]string
 	pending       map[string]&Executable
 	completed_module_bodies map[string][]&Executable
+	collect_cold_executables bool
+	cold_executables []&Executable
+	cold_executable_cursor int
 	entries       map[string]NativeCachedEntry
 	libraries     map[string]NativeCachedLibrary
 	stats         NativeCacheStats
@@ -68,6 +71,9 @@ pub mut:
 	abi                  string
 	identity_kind        string
 	pending_executables  int
+	// Part of pending_executables. These are counted by live executable until
+	// the idle checkpoint computes their keys and can coalesce identical code.
+	deferred_key_executables int
 	cache_hits           u64
 	cache_misses         u64
 	invalid_entries      u64
@@ -156,6 +162,9 @@ pub:
 	// Experimental reuse of exactly matching generated function code, across
 	// source URLs and edits. The ordinary source-bound cache remains default.
 	generated_code_identity bool
+	// A newly created cache has nothing to load during document startup.
+	// Register its executables now and resolve their cache keys at idle.
+	defer_keys_for_new_cache bool
 }
 
 pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compiler string, options NativeCodeCacheOptions) ! {
@@ -170,7 +179,19 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		base_abi
 	}
 	path := os.join_path(directory, abi)
-	os.mkdir_all(path)!
+	mut created := false
+	if options.defer_keys_for_new_cache {
+		os.mkdir_all(directory)!
+		// The successful mkdir identifies the creator even when two documents
+		// share a profile. An existing directory can already have entries.
+		if _ := os.mkdir(path) {
+			created = true
+		} else {
+			os.mkdir_all(path)!
+		}
+	} else {
+		os.mkdir_all(path)!
+	}
 	vm.ensure_native_type_names()
 	vm.native_tier = &NativeTier{
 		enabled:    true
@@ -180,6 +201,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 			compiler: compiler
 			abi: abi
 			generated_code_identity: options.generated_code_identity
+			collect_cold_executables: created
 		}
 	}
 }
@@ -187,11 +209,13 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 pub fn (vm &VM) native_code_cache_stats() NativeCacheStats {
 	if tier := vm.native_tier {
 		if cache := tier.persistent {
+			deferred_count := cache.cold_executables.len - cache.cold_executable_cursor
 			return NativeCacheStats{
 				...cache.stats
 				abi: cache.abi
 				identity_kind: if cache.generated_code_identity { 'generated-code' } else { 'source' }
-				pending_executables: cache.pending.len
+				pending_executables: cache.pending.len + deferred_count
+				deferred_key_executables: deferred_count
 			}
 		}
 	}
@@ -372,6 +396,18 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 	address := voidptr(executable)
 	if _ := tier.entries[address] { return }
 	if _ := cache.keys[address] { return }
+	// Completed module bodies retain bytecode only once their cache key
+	// registers them for compilation.
+	if cache.collect_cold_executables && executable.native_cache_scope != 'module' {
+		if executable.parsed_source == unsafe { nil } || executable.native_cache_scope == '' { return }
+		// The empty key marks an unresolved entry. The queue owns its executable
+		// until regular cache preparation takes over.
+		persistent := platform.enter_persistent()
+		defer { platform.leave_persistent(persistent) }
+		cache.keys[address] = ''
+		cache.cold_executables << executable
+		return
+	}
 	key := cache.key(executable)
 	if key == '' { return }
 	// Keep the executable and its ParsedSource alive while their addresses are
@@ -397,6 +433,28 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 	}
 	cache.stats.cache_misses++
 	cache.pending[key] = executable
+}
+
+// Keep ownership and lookup on the VM thread. A sibling compiler can publish
+// after the directory was created, so resolve through the ordinary record path.
+fn (mut tier NativeTier) resolve_cold_native_cache_keys(limit int) bool {
+	mut cache := tier.persistent or { return true }
+	if cache.cold_executables.len == 0 { return true }
+	cache.collect_cold_executables = false
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	remaining := cache.cold_executables.len - cache.cold_executable_cursor
+	end := if limit < remaining { cache.cold_executable_cursor + limit } else { cache.cold_executables.len }
+	for cache.cold_executable_cursor < end {
+		executable := cache.cold_executables[cache.cold_executable_cursor]
+		cache.keys.delete(voidptr(executable))
+		tier.prepare_cached_entry(executable)
+		cache.cold_executable_cursor++
+	}
+	if end < cache.cold_executables.len { return false }
+	cache.cold_executables = []
+	cache.cold_executable_cursor = 0
+	return true
 }
 
 // Every executable checks for its record once; the path is temporary (about
@@ -432,6 +490,7 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 	if cache.background_batch != none {
 		return error('Native disk cache compilation already running in the background')
 	}
+	tier.resolve_cold_native_cache_keys(cache.cold_executables.len)
 	if cache.pending.len == 0 { return vm.native_code_cache_stats() }
 	keys, selected := cache.select_batch()!
 	compiled := native_compile_library(selected, cache.directory, cache.compiler) or {

@@ -90,13 +90,17 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 		}
 	}
 	if mut cache := tier.persistent {
-		match vm.native_lookup_entry(mut tier, mut cache, executable) {
-			.hit {}
-			.missed {
-				tier.prepare_cached_entry(executable)
-				vm.learn_native_lookup_entry(tier, executable)
+		if cache.collect_cold_executables {
+			tier.prepare_cached_entry(executable)
+		} else {
+			match vm.native_lookup_entry(mut tier, mut cache, executable) {
+				.hit {}
+				.missed {
+					tier.prepare_cached_entry(executable)
+					vm.learn_native_lookup_entry(tier, executable)
+				}
+				.skipped { tier.prepare_cached_entry(executable) }
 			}
-			.skipped { tier.prepare_cached_entry(executable) }
 		}
 	}
 	if tier.profiling { tier.observe(executable) }

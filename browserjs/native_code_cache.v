@@ -18,7 +18,12 @@ fn (mut runtime Runtime) initialize_document_native_cache() {
 	directory := native_cache_root()
 	if directory == '' { return }
 	compiler := os.getenv_opt('VOX_LIBJS_NATIVE_COMPILER') or { 'clang' }
-	runtime.agent_vm.enable_native_code_cache_with_options(directory, compiler, site_warmup_options()) or {
+	options := libjs.NativeCodeCacheOptions{
+		...site_warmup_options()
+		defer_keys_for_new_cache: runtime.scripting_settings_ != none
+			&& os.getenv('VOX_LIBJS_NATIVE_CACHE_DEFER_KEYS') != '0'
+	}
+	runtime.agent_vm.enable_native_code_cache_with_options(directory, compiler, options) or {
 		eprintln('LibJS native cache unavailable: ${err.msg()}')
 		return
 	}

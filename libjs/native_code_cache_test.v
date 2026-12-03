@@ -88,6 +88,60 @@ fn test_second_vm_uses_native_code_on_its_first_execution_without_a_compiler_or_
 	}
 }
 
+fn test_cold_native_keys_resolve_in_batches_and_reuse_published_code() {
+	directory := revisit_cache_directory()
+	defer { os.rmdir_all(directory) or {} }
+	options := NativeCodeCacheOptions{defer_keys_for_new_cache: true}
+	mut first := VM.create()
+	create_simple_execution_context(mut first)
+	first.enable_native_code_cache_with_options(directory, '/usr/bin/false', options)!
+	assert revisit_script(mut first, revisit_source)!.as_double() == 42
+	stats := first.native_code_cache_stats()
+	assert stats.pending_executables == 3 && stats.deferred_key_executables == 3
+	assert stats.cache_misses == 0 && stats.in_place_encoded_key_bytes == 0
+	mut tier := first.native_tier or { panic('missing native tier') }
+	assert !tier.resolve_cold_native_cache_keys(1)
+	assert first.native_code_cache_stats().deferred_key_executables == 2
+	assert first.native_code_cache_stats().cache_misses == 1
+
+	// A sibling opening the existing directory still uses eager registration.
+	// The original VM's unprocessed executables can use the sibling's records.
+	mut sibling := VM.create()
+	create_simple_execution_context(mut sibling)
+	sibling.enable_native_code_cache_with_options(directory, '/usr/bin/clang', options)!
+	assert revisit_script(mut sibling, revisit_source)!.as_double() == 42
+	assert sibling.native_code_cache_stats().deferred_key_executables == 0
+	assert sibling.flush_native_code_cache()!.compiled_executables == 3
+	sibling.close_native_code()!
+	assert tier.resolve_cold_native_cache_keys(3)
+	resolved := first.native_code_cache_stats()
+	assert resolved.deferred_key_executables == 0
+	assert resolved.cache_hits == 2 && resolved.pending_executables == 1
+	first.diagnose_native_code(true)!
+	assert revisit_script(mut first, 'inc(41)')!.as_double() == 42
+	assert first.diagnose_native_code(false)!.entries > 0
+	first.close_native_code()!
+}
+
+fn test_abandoning_cold_native_keys_releases_pending_registrations() {
+	directory := revisit_cache_directory()
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/false',
+		NativeCodeCacheOptions{defer_keys_for_new_cache: true})!
+	assert revisit_script(mut vm, revisit_source)!.as_double() == 42
+	assert vm.native_code_cache_stats().deferred_key_executables == 3
+	vm.discard_pending_native_cache_work()
+	assert vm.native_code_cache_stats().pending_executables == 0
+	tier := vm.native_tier or { panic('missing native tier') }
+	cache := tier.persistent or { panic('missing disk cache') }
+	assert cache.keys.len == 0 && cache.cold_executables.len == 0
+	assert revisit_script(mut vm, 'inc(41)')!.as_double() == 42
+	assert vm.native_code_cache_stats().deferred_key_executables == 0
+	vm.close_native_code()!
+}
+
 fn test_persistent_native_cache_rejects_changed_source_and_corrupt_records_without_replaying_effects() {
 	directory := revisit_cache_directory()
 	defer { os.rmdir_all(directory) or {} }
@@ -125,11 +179,11 @@ fn test_module_linking_and_body_reuse_native_code_in_a_fresh_module_environment(
 	for visit in 0 .. 2 {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
-		vm.enable_native_code_cache(directory, if visit == 0 {
+		vm.enable_native_code_cache_with_options(directory, if visit == 0 {
 			'/usr/bin/clang'
 		} else {
 			'/usr/bin/false'
-		})!
+		}, NativeCodeCacheOptions{defer_keys_for_new_cache: true})!
 		mut module_record := SourceTextModule.parse('export var value=40;export function add(n){value+=n;return value} add(2)',
 			vm.realm(), 'https://github.githubassets.com/assets/module.js', unsafe { nil })!
 		vm.diagnose_native_code(true)!
@@ -138,7 +192,10 @@ fn test_module_linking_and_body_reuse_native_code_in_a_fresh_module_environment(
 		assert result.promise.state == .fulfilled
 		assert module_record.local_export_value(mut vm, 'value')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
-		if visit == 1 {
+		if visit == 0 {
+			assert vm.native_code_cache_stats().cache_misses == 1
+			assert vm.native_code_cache_stats().deferred_key_executables == 1
+		} else {
 			assert vm.native_code_cache_stats().cache_hits == 2
 			assert activity.entries >= 3
 		}
