@@ -3,6 +3,115 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Refilling image transfers during document work
+
+The current baseline kept the 148-response archive
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`,
+fresh processes and profiles, a 1× 1024×768 document viewport, and
+the same launch-to-PNG interval with 750 ms settling. It verified
+the exact per-engine RGBA references, 25 ordered posts, five original
+script body hashes, and actual LibJS execution with JavaScriptCore
+uninitialized. The baseline used the production executable at
+`f3adbcd95`, SHA-256
+`8a4e76f487202f18675c55df66bbd0dddcbf62d3435ba88c2c99faf2888a84a3`.
+
+In the separate startup trace, the image loader issued the last
+thumbnail request about 360 ms after the main request. Ordinary
+transfers could finish while parsing or layout held the document
+thread, but that thread had to consume a response before filling
+its slot. Commit `aa7fb5b4f` lets the fetch worker take the next
+ordinary image as soon as it publishes a response. The eight-slot
+limit stays shared with CORS requests, and queued CORS requests
+retain priority when a slot opens. Decoding and callbacks still
+run on the owning document thread.
+
+Receipt `20261204-000128-8fc603dc` verified the 33-unit production C
+executable `7c93da3b93f0c16235e3092bf4f3853fe908c22daa59e521869f0b574b6ad232`
+with V `a140ebf0`. Production build and smoke exited zero. With
+`VOX_REFILL_IMAGE_QUEUE_ON_MAIN=1` as the control in two instrumented
+pairs, the last of 24 thumbnail requests started at 384.9 and
+339.0 ms after the main request. Worker refill moved these to 204.4
+and 206.8 ms. The initial complete-frame readiness marker moved from
+451.9 to 387.8 ms and from 398.9 to 381.7 ms after the main request.
+The four captures passed and the diagnostic guard exited zero
+at 785,350,656 bytes.
+
+| Pair | Baseline Vox (ms) | Brave (ms) | Worker refill (ms) | Main thread refill (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1267.442 | 1426.569 | 1211.291 | 1252.165 | 1229.527 | 1528.800 |
+| 2 | 1287.650 | 1381.134 | 1186.743 | 1228.184 | 1384.880 | 1461.969 |
+| 3 | 1279.885 | 1403.438 | 1201.160 | 1210.037 | 1373.625 | 1573.733 |
+| 4 | 1246.887 | 1385.720 | 1187.630 | 1222.631 | 1380.962 | 1581.287 |
+| 5 | 1230.580 | 1347.870 | 1180.607 | 1207.019 | 1324.505 | 1552.976 |
+| 6 | 1240.197 | 1387.369 | 1185.851 | 1230.932 | 1391.570 | 1599.965 |
+| 7 | 1208.068 | 1412.895 | 1223.657 | 1243.792 | 1317.433 | 1571.734 |
+
+Every capture passed and all browser and guard exits were zero.
+Worker refill won all seven same-binary pairs. Its median paired
+elapsed saving was 35.001 ms, with 2.86% less elapsed time.
+The baseline won all seven Brave pairs with a median paired ratio
+of 0.900. The updated executable also won all seven with a ratio
+of 0.870, a median paired lead of 208.395 ms, and a 111.598 ms
+median shortfall against the 20% target. Its slowest capture divided
+by Brave's fastest was 0.952. One-minute launch loads were
+3.86–6.39, 4.52–4.79, and 4.78–6.08 for the three timing cohorts.
+The respective 3 GiB guards sampled peaks of 1,205,239,808,
+754,368,512, and 1,140,375,552 bytes. Each Brave guard adopted all
+seven browser roots.
+
+The repeat started with Brave on the same updated executable. It
+retained the following attempts. Brave's first capture differed by
+768 pixels in a thumbnail-sized region at (69, 672). The guard
+adopted all seven Brave roots and exited 2 at 1,129,889,792 bytes.
+All browser exits were zero. The observed median pair ratio was
+0.867 at launch loads of 6.94–7.30. The pixel failure invalidated
+that cohort.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1397.328 | 1785.567 |
+| 2 | 1292.611 | 1562.702 |
+| 3 | 1327.630 | 1562.372 |
+| 4 | 1313.301 | 1470.222 |
+| 5 | 1329.359 | 1525.679 |
+| 6 | 1285.490 | 1482.985 |
+| 7 | 1339.030 | 1521.751 |
+
+Two diagnostic pairs then raised the JavaScript task collection
+trigger to 64 MiB with `VOX_JS_HEAP_TASK_BYTES=67108864`. The
+capture census counted one collection versus two. Mapped JavaScript
+heap at capture rose from 41.2–42.5 MB to 62.0 MB. The respective
+timings were 1366.973/1346.373 ms and 1331.024/1369.459 ms.
+
+| Pair | 64 MiB task trigger (ms) | Default (ms) |
+| ---: | ---: | ---: |
+| 1 | 1174.765 | 1257.225 |
+| 2 | 1206.891 | 1194.888 |
+| 3 | 1224.960 | 1203.398 |
+| 4 | 1196.541 | 1194.637 |
+| 5 | 1176.786 | 1186.956 |
+| 6 | 1172.817 | 1212.061 |
+| 7 | 1198.333 | 1197.205 |
+
+The larger trigger won three of seven unprofiled pairs and had a
+1.128 ms paired median delay. Its median sampled main-thread CPU
+was 350.106 ms, compared with 366.020 ms with defaults. All
+captures and exits passed in both comparisons. The diagnostic
+and timing guards sampled 784,072,704 and 756,662,272 bytes. The
+timing cohort's launch load ranged from 5.85 to 6.51. The trigger
+remains at its existing default.
+
+Focused preallocation checks covered worker refill before a UI
+poll, CORS priority, lazy images, idle polling, and early image
+completion. Commit `2a9ec3c` updates two existing fixtures to
+wait for the HTML readiness task and to verify that a cancelled
+transfer leaves no buffered result. The full async and static
+image suites then passed. The async suite also passed with main
+thread refill and refill after decoding. These checks used V
+`a140ebf0`, `-enable-globals`, and `-memory-limit 10G`.
+The host's fresh direct live request redirected to sign-in and
+returned HTTP 403.
+
 ## Scheduling computed longhands
 
 The December 3 evening recheck kept the 148-response manifest
