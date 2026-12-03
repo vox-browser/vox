@@ -1,15 +1,5 @@
 module html
 
-import os
-
-const keep_resource_discovery_positions = os.getenv('VOX_KEEP_RESOURCE_DISCOVERY_POSITIONS') == '1'
-
-// Resource discovery consumes token values and does not publish source positions.
-pub fn HTMLTokenizer.for_resource_discovery(input string) HTMLTokenizer {
-	if keep_resource_discovery_positions { return HTMLTokenizer.new(input) }
-	return closed_html_tokenizer(input)
-}
-
 // A speculative resource scan does not publish text nodes. Use the same
 // guarded committed runs as the tree builder, leaving delimiters, references,
 // NULs and script escape transitions to the ordinary tokenizer.

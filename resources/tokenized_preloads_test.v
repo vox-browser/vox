@@ -2,29 +2,8 @@ module main
 
 import html
 import net
-import os
 import page
 import time
-
-fn test_resource_discovery_reads_attributes_without_tracking_source_positions() {
-	input := 'one\r\ntwo &amp; tail<link rel=stylesheet href="/a.css?a&amp;b">'
-	keep_positions := os.getenv('VOX_KEEP_RESOURCE_DISCOVERY_POSITIONS') == '1'
-	for track_positions in [true, false] {
-		mut tokenizer := if track_positions { html.HTMLTokenizer.new(input) } else { html.HTMLTokenizer.for_resource_discovery(input) }
-		for {
-			if tokenizer.skip_resource_discovery_text_run() { continue }
-			token := tokenizer.next_token() or { panic('missing stylesheet link') }
-			assert !token.is_end_of_file()
-			if !token.is_start_tag() { continue }
-			assert token.tag_name == 'link'
-			assert (token.attribute('rel') or { '' }) == 'stylesheet'
-			assert (token.attribute('href') or { '' }) == '/a.css?a&b'
-			expected_line := if track_positions || keep_positions { 1 } else { 0 }
-			assert token.start_position().line == expected_line
-			break
-		}
-	}
-}
 
 fn test_tokenized_navigation_preloads_match_full_discovery_with_raw_text_and_url_entities() {
 	for markup in [

@@ -181,17 +181,13 @@ fn decoded_html_string_for_tokenizer(input string) string {
 	return bytes.bytestr()
 }
 
-fn closed_html_tokenizer(input string) HTMLTokenizer {
+pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
 	source := decoded_html_string_for_tokenizer(input)
-	return HTMLTokenizer{
+	mut t := HTMLTokenizer{
 		source:              source
 		decoded_input:       source.runes()
 		input_stream_closed: true
 	}
-}
-
-pub fn HTMLTokenizer.new(input string) HTMLTokenizer {
-	mut t := closed_html_tokenizer(input)
 	t.source_positions << Position{0, 0}
 	return t
 }
@@ -344,21 +340,20 @@ fn (t &HTMLTokenizer) peek_code_point(offset int, stop StopAtInsertionPoint) ?ru
 }
 
 fn (mut t HTMLTokenizer) skip(count int) {
-	if t.source_positions.len == 0 && count > 0 {
-		t.current_offset += count
-		t.prev_offset = t.current_offset - 1
-		return
-	}
 	for _ in 0 .. count {
-		t.source_positions << t.source_positions[t.source_positions.len - 1]
+		if t.source_positions.len > 0 {
+			t.source_positions << t.source_positions[t.source_positions.len - 1]
+		}
 		t.prev_offset = t.current_offset
 		code_point := t.decoded_input[t.current_offset]
-		li := t.source_positions.len - 1
-		if code_point == `\n` {
-			t.source_positions[li].column = 0
-			t.source_positions[li].line++
-		} else {
-			t.source_positions[li].column++
+		if t.source_positions.len > 0 {
+			li := t.source_positions.len - 1
+			if code_point == `\n` {
+				t.source_positions[li].column = 0
+				t.source_positions[li].line++
+			} else {
+				t.source_positions[li].column++
+			}
 		}
 		t.current_offset++
 	}

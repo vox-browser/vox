@@ -46,7 +46,7 @@ fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOpt
 }
 
 fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
-	mut tokenizer := html.HTMLTokenizer.for_resource_discovery(markup)
+	mut tokenizer := html.HTMLTokenizer.new(markup)
 	mut styles := []string{}
 	mut scripts := []string{}
 	mut script_type_urls := []string{}
