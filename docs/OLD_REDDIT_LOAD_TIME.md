@@ -3,6 +3,64 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Deduplicating compiled stylesheet declaration lists
+
+The 148-response archive rebuilt to the existing manifest digest
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The replay used the 750 ms settle, the same 1024×768 viewport at 1×,
+fresh profiles and the existing exact pixel and content checks. This
+pass used the same launch-to-PNG endpoints described below.
+
+Publication `20261203-061811-976de71f` used parallel production C and
+executable SHA-256
+`f40aa3a15e3a1e185b01cf65d31ef2f778d29ceb46c88b45de8552552f1d7a3b`.
+It wrote 2,451,784 bytes for Reddit's main stylesheet, including 3,231
+selector records and 2,798 declaration lists. In one instrumented pair,
+`VOX_CSS_CACHE=0` reduced the main stylesheet's parse scope from
+275,913,254 to 237,181,253 main-thread instructions. In a separate pair,
+`VOX_DISABLE_STYLESHEET_RULE_CACHE=1` reduced the same scope from
+283,202,694 to 248,926,422 instructions. The four captures passed the
+exact reference checks and the two guards exited zero.
+
+Separate timed cohorts used the same publication and alternated order
+within each cohort. The in-memory syntax cache cohort began with default
+Vox. Every capture matched its browser's existing exact reference and
+passed the content checks. All browser, observer and guard exits were
+zero. The 3 GiB guard adopted Brave and sampled 1,215,119,360 bytes in
+the cross-browser cohort.
+
+| Pair | Disk cache off (ms) | Default Vox (ms) | Syntax cache off (ms) | Default Vox (ms) | Default Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1658.977 | 1855.173 | 1944.686 | 1961.090 | 1571.007 | 1768.146 |
+| 2 | 1425.513 | 1587.486 | 1899.053 | 2109.461 | 1502.646 | 1583.973 |
+| 3 | 1866.772 | 1725.802 | 2062.853 | 1956.325 | 1468.707 | 1517.404 |
+| 4 | 1652.229 | 1610.489 | 1937.108 | 1940.148 | 1578.108 | 1530.769 |
+| 5 | 1638.362 | 1900.654 | 2124.856 | 1930.401 | 1554.136 | 1540.386 |
+| 6 | 1944.079 | 1952.996 | 2098.716 | 2025.014 | 1660.902 | 1589.321 |
+| 7 | 2006.255 | 1795.842 | 1970.249 | 1978.515 | 1651.449 | 1636.926 |
+
+Each cache-off mode won four pairs, with median paired savings of
+8.917 ms for the disk cache and 3.040 ms for the syntax cache. Launch
+load ranged from 17.08 to 20.49 and 46.89 to 53.40 respectively. Both
+caches remain enabled. Against Brave, default Vox won three of seven
+pairs with a 13.750 ms median paired delay at launch load 49.18 to 72.74.
+
+Commit `5da171dd8` builds the compiled cache's declaration lookup table
+while collecting distinct lists. Lists share a record only when their
+declarations match byte for byte in order, including importance and the
+boundary between a property name and its value. The file layout and
+reader still accept records that contain duplicate lists.
+
+The focused `css/compiled_stylesheet_test.v` suite passed with staged V
+`a140ebf0`, `-enable-globals`, `-memory-limit 10G`, default GC and
+`-prealloc -gc none`. Both compilation and 3 GiB runtime guards exited
+zero in those modes. The non-preallocated `-gc none` compile and the
+single-C-unit retry both exited 1 when the volume ran out of space.
+The shared build request for `5da171dd8`, receipt
+`20261203-062731-7fdcbbbd`, also exited 1 when staging generated C ran
+out of disk space. This left the previous bundle as the timing control.
+A direct request for the live listing returned HTTP 403.
+
 ## Preparing the large Reddit stylesheet on a worker
 
 The 306,287-byte Reddit stylesheet exceeded the 32 KiB limit for staging
