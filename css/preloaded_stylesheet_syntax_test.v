@@ -2,6 +2,7 @@ module css
 
 import dom
 import platform
+import strings
 
 fn preloaded_stylesheet_test_source(rules string) string {
 	return '/*' + 'padding'.repeat(640) + '*/' + rules
@@ -107,4 +108,36 @@ fn test_preloaded_syntax_accepts_concurrent_producers() {
 		assert staged.rules.len == 1
 		staged.storage.discard(preloaded_stylesheet_syntax_label)
 	}
+}
+
+fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_exit() {
+	release_unused_stylesheet_syntax()
+	defer { release_unused_stylesheet_syntax() }
+	mut input := strings.new_builder(320 * 1024)
+	for index in 0 .. 4096 {
+		input.writeln('.probe-${index} { color: red; background-image: url(asset.${index}.png) }')
+	}
+	source := input.str()
+	assert source.len > small_preloaded_stylesheet_source_bytes
+	if !preloaded_stylesheet_syntax_eligible(source) { return }
+	mut workers := []thread{}
+	workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
+	for index in 0 .. preloaded_stylesheet_syntax_slots {
+		workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(preloaded_stylesheet_test_source('.small-${index} { color: blue }'))
+	}
+	for worker in workers { worker.wait() }
+	for index in 0 .. preloaded_stylesheet_syntax_slots {
+		mut staged := preloaded_stylesheet_syntax_.take(preloaded_stylesheet_test_source('.small-${index} { color: blue }')) or { panic('missing small stylesheet') }
+		staged.storage.discard(preloaded_stylesheet_syntax_label)
+	}
+	mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing large stylesheet') }
+	assert staged.rules.len == 4096
+	assert staged.storage.capacity() > 0
+	preloaded_stylesheet_syntax_.insert(staged)
+	actual := parse_css_stylesheet_in_workspace(ParsingParams{}, source, 'https://styles.test/large.css', none, true)
+	assert preloaded_stylesheet_syntax_.take(source) == none
+	assert actual.rules.length() == 4096
+	assert actual.rules.rules[0].selector_text() == '.probe-0'
+	assert actual.rules.rules[4095].selector_text() == '.probe-4095'
+	assert actual.rules.rules[4095].css_text().contains('asset.4095.png')
 }

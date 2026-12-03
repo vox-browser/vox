@@ -8,8 +8,11 @@ import sync
 const serial_preloaded_stylesheet_syntax = os.getenv('VOX_SERIAL_PRELOADED_STYLESHEET_SYNTAX') == '1'
 const preloaded_stylesheet_syntax_diagnostics = os.getenv('VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS') == '1'
 const prepare_preloaded_stylesheet_selectors = os.getenv('VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS') == '1'
-const preloaded_stylesheet_syntax_max_source_bytes = 32 * 1024
-const preloaded_stylesheet_syntax_max_arena_bytes = 4 * 1024 * 1024
+const small_preloaded_stylesheet_syntax_only = os.getenv('VOX_SMALL_PRELOADED_STYLESHEET_SYNTAX_ONLY') == '1'
+const small_preloaded_stylesheet_source_bytes = 32 * 1024
+const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
+const large_preloaded_stylesheet_source_bytes = 512 * 1024
+const large_preloaded_stylesheet_arena_bytes = 64 * 1024 * 1024
 const preloaded_stylesheet_syntax_slots = 4
 const preloaded_stylesheet_syntax_label = 'preloaded stylesheet syntax'
 
@@ -27,16 +30,23 @@ mut:
 	mutex &sync.Mutex = sync.new_mutex()
 	entries [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax
 	next int
+	large PreloadedStylesheetSyntax
+	preparing_large bool
 }
 
 __global preloaded_stylesheet_syntax_ = PreloadedStylesheetSyntaxCache{}
 
 fn preloaded_stylesheet_syntax_eligible(text string) bool {
 	$if macos && prealloc && !vox_css_diagnostics ? {
+		limit := if small_preloaded_stylesheet_syntax_only {
+			small_preloaded_stylesheet_source_bytes
+		} else {
+			large_preloaded_stylesheet_source_bytes
+		}
 		return !serial_preloaded_stylesheet_syntax && !bulk_css_input_probe_diagnostics
 			&& !exact_component_source_copy_diagnostics && !flat_component_source_diagnostics
 			&& text.len >= stylesheet_syntax_minimum_bytes
-			&& text.len <= preloaded_stylesheet_syntax_max_source_bytes
+			&& text.len <= limit
 	}
 	return false
 }
@@ -46,6 +56,9 @@ fn preloaded_stylesheet_syntax_eligible(text string) bool {
 // The ordinary CSSOM parser still controls decoding, validation and cascade.
 pub fn prepare_preloaded_stylesheet_syntax(text string) {
 	if !preloaded_stylesheet_syntax_eligible(text) || platform.is_main_thread() { return }
+	large := text.len > small_preloaded_stylesheet_source_bytes
+	if large && !preloaded_stylesheet_syntax_.begin_large_preparation(text) { return }
+	defer { if large { preloaded_stylesheet_syntax_.end_large_preparation() } }
 	scratch := platform.begin_thread_scratch(preloaded_stylesheet_syntax_label)
 	input := text.clone()
 	mut parser := RuleSelectorParser{
@@ -59,7 +72,12 @@ pub fn prepare_preloaded_stylesheet_syntax(text string) {
 		unsafe { &PreparedStyleRuleSelectors(nil) }
 	}
 	mut storage := scratch.detach()
-	if storage.capacity() > preloaded_stylesheet_syntax_max_arena_bytes {
+	capacity := storage.capacity()
+	limit := if large { large_preloaded_stylesheet_arena_bytes } else { small_preloaded_stylesheet_arena_bytes }
+	if large && preloaded_stylesheet_syntax_diagnostics {
+		eprintln('VOX_PRELOADED_LARGE_STYLESHEET_SYNTAX bytes=${text.len} arena=${capacity} staged=${capacity <= limit}')
+	}
+	if capacity > limit {
 		storage.discard(preloaded_stylesheet_syntax_label)
 		return
 	}
@@ -72,11 +90,34 @@ pub fn prepare_preloaded_stylesheet_syntax(text string) {
 	})
 }
 
+// Limit large parsing to one worker. The four small slots remain available
+// while large input is prepared or waiting for its document to claim it.
+fn (mut cache PreloadedStylesheetSyntaxCache) begin_large_preparation(text string) bool {
+	cache.mutex.lock()
+	defer { cache.mutex.unlock() }
+	if cache.preparing_large || cache.large.input == text { return false }
+	cache.preparing_large = true
+	return true
+}
+
+fn (mut cache PreloadedStylesheetSyntaxCache) end_large_preparation() {
+	cache.mutex.lock()
+	cache.preparing_large = false
+	cache.mutex.unlock()
+}
+
 fn (mut cache PreloadedStylesheetSyntaxCache) insert(entry PreloadedStylesheetSyntax) {
 	cache.mutex.lock()
-	mut discarded := cache.entries[cache.next]
-	cache.entries[cache.next] = entry
-	cache.next = (cache.next + 1) % cache.entries.len
+	mut discarded := if entry.input.len > small_preloaded_stylesheet_source_bytes {
+		old := cache.large
+		cache.large = entry
+		old
+	} else {
+		old := cache.entries[cache.next]
+		cache.entries[cache.next] = entry
+		cache.next = (cache.next + 1) % cache.entries.len
+		old
+	}
 	cache.mutex.unlock()
 	discarded.storage.discard(preloaded_stylesheet_syntax_label)
 }
@@ -87,6 +128,12 @@ fn (mut cache PreloadedStylesheetSyntaxCache) take(text string) ?PreloadedStyles
 	if !preloaded_stylesheet_syntax_eligible(text) { return none }
 	cache.mutex.lock()
 	defer { cache.mutex.unlock() }
+	if text.len > small_preloaded_stylesheet_source_bytes {
+		if cache.large.input != text { return none }
+		entry := cache.large
+		cache.large = PreloadedStylesheetSyntax{}
+		return entry
+	}
 	for index, entry in cache.entries {
 		if entry.input != text { continue }
 		cache.entries[index] = PreloadedStylesheetSyntax{}
@@ -98,8 +145,11 @@ fn (mut cache PreloadedStylesheetSyntaxCache) take(text string) ?PreloadedStyles
 fn (mut cache PreloadedStylesheetSyntaxCache) release_unused() {
 	cache.mutex.lock()
 	mut entries := cache.entries
+	mut large := cache.large
 	cache.entries = [preloaded_stylesheet_syntax_slots]PreloadedStylesheetSyntax{}
+	cache.large = PreloadedStylesheetSyntax{}
 	cache.next = 0
 	cache.mutex.unlock()
 	for mut entry in entries { entry.storage.discard(preloaded_stylesheet_syntax_label) }
+	large.storage.discard(preloaded_stylesheet_syntax_label)
 }
