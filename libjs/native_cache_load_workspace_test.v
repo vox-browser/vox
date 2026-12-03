@@ -56,7 +56,7 @@ fn test_native_cache_lookup_keeps_decoder_metadata_and_mapping_owners_alive() {
 	mut vm := VM.create()
 	mut index := &NativeLookupIndex{path: os.join_path(directory, native_lookup_index_name), build: 'b'.repeat(64)}
 	vm.native_lookup_index = index
-	vm.learn_native_lookup_entry(&NativeTier{persistent: learned_cache}, executable)
+	vm.learn_native_lookup_entry(&NativeTier{persistent: learned_cache}, executable, '')
 	lookup := index.records[index.key(learned_cache, executable)] or { panic('entry was not learned') }
 	assert lookup.symbol == 0 && lookup.library == record.library && lookup.digest == record.library_sha256
 	verified_library := learned_cache.libraries[record.library] or { panic('missing verified library') }

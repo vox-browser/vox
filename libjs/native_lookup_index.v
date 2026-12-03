@@ -62,6 +62,7 @@ pub mut:
 	rehashed_libraries  u64
 	persisted_records   u64
 	filename_digests    int
+	encoded_keys        u64
 	last_error          string
 }
 
@@ -78,6 +79,7 @@ $if test {
 // visits that verify their cache inputs are unchanged.
 const native_lookup_index_env_disabled = os.getenv('VOX_LIBJS_NATIVE_LOOKUP_INDEX') == '0'
 const native_lookup_index_env_readonly = os.getenv('VOX_LIBJS_NATIVE_LOOKUP_INDEX') == 'readonly'
+const rehash_learned_native_lookup_keys = os.getenv('VOX_LIBJS_REHASH_LEARNED_LOOKUP_KEYS') == '1'
 
 fn native_lookup_index_learns() bool {
 	$if test { if native_lookup_index_readonly_for_test { return false } }
@@ -200,6 +202,7 @@ fn native_lookup_library_name(name string) bool {
 fn (mut index NativeLookupIndex) key(cache &NativeCodeCache, executable &Executable) string {
 	parsed := executable.parsed_source
 	if parsed == unsafe { nil } || executable.native_cache_scope == '' { return '' }
+	index.stats.encoded_keys++
 	source := index.source_digests[voidptr(parsed)] or {
 		digest := native_cache_digest_string(parsed.source_text)
 		index.source_digests[voidptr(parsed)] = digest
@@ -276,28 +279,28 @@ enum NativeLookupOutcome {
 
 // Consult the index for an executable that has never been resolved in this
 // cache. The caller has already missed the tier's entry-cache slot.
-fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCache, executable &Executable) NativeLookupOutcome {
+fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCache, executable &Executable) (NativeLookupOutcome, string) {
 	address := voidptr(executable)
-	if address in cache.keys { return .skipped }
-	if !tier.enabled { return .skipped }
-	if _ := tier.entries[address] { return .skipped }
+	if address in cache.keys { return .skipped, '' }
+	if !tier.enabled { return .skipped, '' }
+	if _ := tier.entries[address] { return .skipped, '' }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	mut index := vm.native_lookup_index_for(cache) or { return .skipped }
+	mut index := vm.native_lookup_index_for(cache) or { return .skipped, '' }
 	// An empty index cannot match any executable. Leave source and bytecode
 	// hashing to the ordinary record lookup, which can still teach the index.
 	if index.records.len == 0 {
 		if executable.parsed_source == unsafe { nil } || executable.native_cache_scope == '' {
-			return .skipped
+			return .skipped, ''
 		}
 		index.stats.misses++
-		return .missed
+		return .missed, ''
 	}
 	key := index.key(cache, executable)
-	if key == '' { return .skipped }
+	if key == '' { return .skipped, '' }
 	record := index.records[key] or {
 		index.stats.misses++
-		return .missed
+		return .missed, key
 	}
 	started := time.sys_mono_now()
 	entry := index.open(mut cache, record) or {
@@ -305,7 +308,7 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 		index.dirty = true
 		index.stats.dropped++
 		index.stats.last_error = err.msg()
-		return .missed
+		return .missed, key
 	}
 	cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
 	// Like the record path, count each record once, not each executable that
@@ -323,12 +326,12 @@ fn (mut vm VM) native_lookup_entry(mut tier NativeTier, mut cache NativeCodeCach
 	}
 	tier.set_native_entry(executable, entry)
 	index.stats.hits++
-	return .hit
+	return .hit, ''
 }
 
 // Learn the verified entry that the cache actually bound to the executable.
 // The on-disk receipt may already have been replaced by another compiler.
-fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executable) {
+fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executable, attempted_lookup string) {
 	if !native_lookup_index_learns() { return }
 	cache := tier.persistent or { return }
 	mut index := vm.native_lookup_index or { return }
@@ -337,7 +340,10 @@ fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executabl
 	if index.records.len >= native_lookup_index_limit { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	lookup := index.key(cache, executable)
+	// The record fallback runs synchronously and leaves this executable's
+	// layout intact. Only an empty index can miss without encoding a key.
+	lookup := if attempted_lookup != '' && !rehash_learned_native_lookup_keys { attempted_lookup }
+		else { index.key(cache, executable) }
 	if lookup == '' || lookup in index.records { return }
 	if stored.library !in index.libraries {
 		identity := native_lookup_file_identity(os.join_path(cache.directory, stored.library))

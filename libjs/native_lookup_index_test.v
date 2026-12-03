@@ -48,6 +48,7 @@ fn test_index_resolves_learned_records_without_rehashing_libraries() {
 	assert value2 == 40
 	assert second.cache_hits == 3 && second.cache_misses == 0 && second.compiler_invocations == 0
 	assert second_lookup.misses == 3 && second_lookup.learned == 3 && second_lookup.hits == 0
+	assert second_lookup.encoded_keys == if rehash_learned_native_lookup_keys { 5 } else { 3 }
 	assert second_lookup.persisted_records == 3
 	assert second_activity.entries > 3
 	index_path := lookup_index_path(directory)
@@ -59,6 +60,7 @@ fn test_index_resolves_learned_records_without_rehashing_libraries() {
 	// Cache hits count distinct records on both paths.
 	assert third.cache_hits == second.cache_hits && third.cache_misses == 0 && third.compiler_invocations == 0
 	assert third_lookup.loaded_records == 3 && third_lookup.hits == 3 && third_lookup.misses == 0
+	assert third_lookup.encoded_keys == 3
 	assert third_lookup.learned == 0 && third_lookup.dropped == 0
 	// The library digest was verified when learned; its identity is unchanged.
 	$if macos {

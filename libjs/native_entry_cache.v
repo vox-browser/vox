@@ -105,11 +105,12 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 		if cache.collect_cold_executables {
 			tier.prepare_cached_entry(executable, true)
 		} else {
-			match vm.native_lookup_entry(mut tier, mut cache, executable) {
+			outcome, lookup_key := vm.native_lookup_entry(mut tier, mut cache, executable)
+			match outcome {
 				.hit {}
 				.missed {
 					tier.prepare_cached_entry(executable, true)
-					vm.learn_native_lookup_entry(tier, executable)
+					vm.learn_native_lookup_entry(tier, executable, lookup_key)
 				}
 				.skipped { tier.prepare_cached_entry(executable, true) }
 			}
