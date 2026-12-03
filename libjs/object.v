@@ -36,15 +36,15 @@ fn property_name_array_index(name &Utf16String) u32 {
 	length := name.count
 	if length == 0 || length > 10 { return 0xffffffff }
 	units := name.units
-	first := unsafe { units[0] }
-	if first < u16(`0`) || first > u16(`9`) || (first == u16(`0`) && length > 1) {
+	first := u32(unsafe { units[0] }) - u32(`0`)
+	if first > 9 || (first == 0 && length > 1) {
 		return 0xffffffff
 	}
-	mut number := u64(first - u16(`0`))
+	mut number := u64(first)
 	for index in 1 .. length {
-		unit := unsafe { units[index] }
-		if unit < u16(`0`) || unit > u16(`9`) { return 0xffffffff }
-		number = number * 10 + u64(unit - u16(`0`))
+		digit := u32(unsafe { units[index] }) - u32(`0`)
+		if digit > 9 { return 0xffffffff }
+		number = number * 10 + u64(digit)
 	}
 	return if number < 0xffffffff { u32(number) } else { 0xffffffff }
 }
@@ -55,6 +55,7 @@ pub fn PropertyName.from_utf16(name Utf16String) PropertyName {
 	return PropertyName{string_value: &Utf16String{...name}}
 }
 
+@[inline]
 fn PropertyName.from_primitive_string(text &PrimitiveString) PropertyName {
 	index := property_name_array_index(&text.utf16)
 	if index != 0xffffffff { return PropertyName.from_number(index) }

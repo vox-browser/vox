@@ -1,6 +1,7 @@
 module libjs
 
 fn test_property_names_canonicalize_only_valid_array_indices() {
+	mut vm := VM.create()
 	for text, index in {
 		'0':          u32(0)
 		'3':          u32(3)
@@ -10,10 +11,12 @@ fn test_property_names_canonicalize_only_valid_array_indices() {
 		assert key.is_number()
 		assert key.equals(PropertyName.from_number(index))
 		assert key.str() == text
+		assert PropertyName.from_primitive_string(vm.create_string_from_str(text)).equals(key)
 	}
 	for text in ['', '00', '03', '-0', '-1', '+1', '1.0', '1e0', '1 ', ' 1', '4294967295',
-		'4294967296', '184467440737095516160', '٣'] {
+		'4294967296', '184467440737095516160', '٣', '1٣', '1\x00'] {
 		assert PropertyName.from_str(text).is_string(), text
+		assert PropertyName.from_primitive_string(vm.create_string_from_str(text)).is_string(), text
 	}
 	assert PropertyName.from_number(0xffffffff).equals(PropertyName.from_str('4294967295'))
 	assert PropertyName.from_utf16(Utf16String.from_units([u16(0xd800)])).is_string()
