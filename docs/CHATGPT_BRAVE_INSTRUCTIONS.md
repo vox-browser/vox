@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## Cookie profile snapshots and compiled branches on December 3, 2026
+
+The cold archive trace recorded 34,370,246,663 main-thread
+instructions through PNG encoding, including 11,886,623,803 exclusive
+to other HTML tasks. The sampled module fetch stack included the
+cross-process cookie profile lock. The instrumented browser installed
+784 native bodies in seven compiler invocations and recorded zero
+native entries by shutdown. The instrumented guard and browser exited
+zero. The stage tracing and stack sampling had their own costs.
+
+### Read an unchanged cookie snapshot without the profile lock
+
+Commit `982a6964b` checks the on-disk version under the local jar
+mutex. An unchanged or still-absent profile can use the current
+in-memory snapshot. Profile changes trigger a refresh under the
+cross-process lock, and writes still use that lock with atomic
+publication. All cookie tests passed in default GC, no GC and
+preallocation. The profile tests also ran in both modes with the
+staged production allocator. They cover a newly created profile,
+a same-size replacement, deletion, session-cookie retention and
+updates made by concurrent writers.
+
+Three alternating pairs on a release preallocation fixture each
+read 25,000 cookie headers. Every read returned the same expected
+header in both modes.
+
+| Profile | Lock every read | Reuse current snapshot | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| No persistent file | 7,057,392,663 | 342,846,686 | 95.14% |
+| Existing persistent file | 7,409,089,003 | 490,755,000 | 93.38% |
+
+The warm page comparison used the 33-unit parallel-C production
+executable at `982a6964b`, SHA-256
+`ca07208d6dfba9d24a15d2b42fe8f6ea01e5472607aaca0d217189e9e44dc12c`.
+Each visit began with the same native and bytecode cache contents,
+a read-only native lookup index, fresh profile and empty HTTP cache.
+Clang and the bytecode completion helper were disabled.
+`VOX_COOKIE_PROFILE_LOCK_READS=1` selected the previous lock path.
+The two eligibility visits each reopened 1,057 native bodies and
+recorded 141,782 and 141,784 native entries. JavaScriptCore stayed
+uninitialized. All captures matched the 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+| Warm pair | Lock each read, Vox process instructions | Snapshot fast path, Vox process instructions |
+| --- | ---: | ---: |
+| 1 | 25,582,194,664 | 25,672,096,230 |
+| 2 | 25,511,264,928 | 26,205,436,878 |
+| 3 | 25,618,084,471 | 25,514,315,433 |
+| 4 | 25,581,993,054 | 25,738,849,820 |
+
+The launch-through-PNG Vox process medians were **25,582,093,859**
+and **25,705,473,025**. The snapshot median was **0.48% higher**,
+so the large component saving did not produce a page-level saving
+in this comparison. One-minute launch loads were 20.49–28.44 on 18
+logical CPUs. A pilot's harness stopped when new scratch bytecode
+entries changed its cache manifest. The measured comparison restored
+identical bytecode inputs between visits and verified the retained
+native cache. All browser exits were zero. The final guard adopted
+10 PIDs, sampled 580,911,104 bytes peak RSS and exited zero.
+
+### Conditional branches in the bulk compiler
+
+Commit `174e27aca` puts conditional jumps and logical negation in
+LibJS's shared bulk instruction plan. A taken jump inside the table
+continues there. A jump outside it returns to native dispatch, and
+a failed guard hands the original PC to the VM without charging the
+operation. `VOX_LIBJS_INLINE_BULK_BRANCHES=1` selects inline emission
+for these operations.
+
+A branch-only prototype on two captured ChatGPT C translation units
+replaced inline branch code for 798 and 233 sites, respectively.
+Three alternating Clang `-cc1` pairs per input used arm64 FastISel
+and counted through object emission. The compiler and guard exited
+zero.
+
+| Captured C SHA-256 | Inline compiler median | Table prototype median | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| `8fb28f6f6460ad6989193b677dbbbc9f80740df352ff46609ace1eab669144d3` | 3,548,146,275 | 3,292,812,599 | 7.20% |
+| `60e58600ac5c30e9f0e7ef95d64fe069028a6f5595c08f52696d1de7e572c595` | 2,103,676,040 | 2,040,097,586 | 3.02% |
+
+The focused native dispatch, primitive operation, interpreter and
+cache tests passed with V `0.5.2 3c6a222` and
+`-enable-globals -memory-limit 10G -cc clang` in default GC, no GC and
+the staged `-prealloc -gc none -d vox_js_heap` runtime. Both inline and
+table modes passed the dispatch tests. The regression checks jumps
+inside and out of the plan, resuming at a nonzero PC, budget
+exhaustion and uninitialized operands. The exact AST corpus retained
+the existing `classes.js` mismatch, with 99 of 100 passing.
+
+The production capture then compiled the same archive twice with the
+same compiler flags. Matching the cache keys and exported symbol
+order identified two complete 128-body bulk batches shared by both
+runs. The measured inputs were the actual generated C files.
+
+| Ordered cache-key SHA-256 | Inline median Clang instructions | Table median Clang instructions | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| `34d176617e38d0d7ff671e9b274c310bb4663c49c57401361e4d747f30085db2` | 1,810,766,112 | 1,604,658,338 | 11.38% |
+| `7a25ae4ed63b730b4932d8bd454852bed3190120db7e56707c63cb274124e074` | 2,442,406,610 | 2,135,105,848 | 12.58% |
+
+A separate component diagnostic selected two sets of 128 shared bodies
+whose branch emission changed. It rebuilt each set in the same order.
+Clang's medians fell from 17,283,649,556 to 14,354,048,925 instructions
+for the largest affected bodies and from 2,546,763,206 to 2,187,363,229
+for a set closer to the middle by size. These selected sets measured
+16.95% and 14.11% fewer compiler instructions. All measured compiler
+and guard exits were zero.
+
+### Matched warm native execution
+
+Both modes used the same ordered 3,571 native body keys, matching
+library boundaries across 28 cached libraries, and the same initial
+bytecode files. The native index was read-only and Clang was disabled.
+The endpoint was main-process launch through PNG encoding. The captures
+matched the same 1× reference. Two eligibility runs verified 184,693
+native entries each, about 7.30 million direct operations each, and
+no JavaScriptCore initialization.
+
+| Pair | Inline branch instructions | Table branch instructions |
+| --- | ---: | ---: |
+| 1 | 31,521,008,113 | 26,175,293,812 |
+| 2 | 30,228,004,003 | 26,136,921,998 |
+| 3 | 30,867,543,526 | 26,274,857,782 |
+
+The inline and table medians were 30,867,543,526 and
+26,175,293,812. The inline runs recorded 258–259 speculative
+background parses, while the table runs recorded 96. That frontend
+difference confounds attribution to native branch execution.
+
+A follow-up used the same precompiled libraries with speculative
+background parsing disabled and set the same generator environment
+in both modes. The eligibility runs recorded 184,696 and 184,691
+native entries with about 7.30 million direct operations each.
+Every timed run reopened 2,262 bodies and recorded zero background
+parses. Frontend cache hits varied from 14 to 18 and misses from 281
+to 282. The capture and browser exit checks passed throughout.
+
+| Pair | Inline branch instructions | Table branch instructions |
+| --- | ---: | ---: |
+| 1 | 30,593,455,545 | 30,483,225,739 |
+| 2 | 30,604,388,770 | 30,372,316,854 |
+| 3 | 30,307,468,973 | 30,439,895,260 |
+
+The follow-up medians were **30,593,455,545** and
+**30,439,895,260**, a **0.50%** reduction. Individual
+pairs ranged from a small regression to a small gain. One-minute
+launch loads ranged from 14.27 to 22.05 on 18 logical CPUs.
+Both warm guards exited zero and adopted all browser PIDs.
+
+### Cold comparison after the two changes
+
+The published production executable at `174e27aca` used 33 parallel-C
+units and had SHA-256
+`0155f98971bb6d52b504c03f301f320698f0004d03bd0bdb0fa8de1a7114b3cf`.
+It passed the explicit LibJS smoke. The seven alternating cold pairs
+used the frozen v2 homepage, original author scripts, the unchanged
+reference, private profiles, a 1024×768 viewport at 2×, and a five-second
+settle with `--vox-js-engine libjs --unfocused`. One-minute launch loads
+ranged from 8.67 to 16.04 on 18 logical CPUs. The endpoint remained
+exclusive coalition creation through document PNG encoding, with
+Brave's window and CDP delivery interval.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 57,024,717,495 | 17,238,599,527–17,257,168,144 | 30,136,931,303 | 270 |
+| 2 | 54,490,012,793, ownership rejected | 16,941,999,758–16,957,781,006 | 30,243,665,992 | 400 |
+| 3 | 55,282,119,130 | 16,814,675,410–16,817,621,963 | 29,799,506,907 | 272 |
+| 4 | 54,584,275,824 | 16,990,857,129–16,999,846,359 | 30,440,734,552 | 400 |
+| 5 | 54,167,987,867 | 16,828,523,077–16,829,317,443 | 29,827,430,316 | 267 |
+| 6 | 50,784,719,889 | 16,917,422,967–16,924,029,102 | 29,991,992,773 | 272 |
+| 7 | 53,202,139,145 | 16,757,677,036–16,765,768,304 | 30,003,587,710 | 272 |
+
+Six audited pairs had medians of **54,376,131,845.5 for Vox** and
+**16,872,973,022 for Brave's lower bound**. The highest audited
+Vox upper bound divided by the lowest Brave lower bound was **3.4029**.
+All 14 browsers exited zero. The separate content and pixel recheck
+passed all captures, including the pair rejected by the task-ownership
+audit. Its guard exited zero. The comparison and guard exited 1.
+The comparison guard adopted 89 PIDs and sampled 876,986,368 bytes
+peak RSS. The cohort fell below the seven-pair acceptance minimum.
+
+Separate training visits installed 3,600 bodies with inline branches
+and 3,728 bodies with table branches. A fresh process using the
+table cache with Clang disabled reopened 2,409 bodies, executed
+259,768 native entries, and ran 8,801,888 direct native steps.
+The archived visits matched the active 1× reference and exited
+zero. JavaScriptCore stayed uninitialized.
+
+A separate fresh live visit over the configured connection rendered
+the guest heading and composer. It installed 2,448 native bodies and
+recorded 3,916 native entries, while JavaScriptCore stayed uninitialized.
+The startup transport error recurred. No prompt was submitted in this
+visit. The browser and guard exited zero.
+
 ## Packed native libraries and shared bulk returns on December 3, 2026
 
 The preceding warm profile found 602 of 713 main-thread stack samples
