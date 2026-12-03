@@ -9,6 +9,7 @@ import strings
 const selector_ancestor_hash_count = 8
 const selector_unbounded_sibling_invalidation_distance = int(0x3fffffff)
 const selector_html_namespace = 'http://www.w3.org/1999/xhtml'
+const check_all_selector_tag_documents = os.getenv('VOX_CHECK_ALL_SELECTOR_TAG_DOCUMENTS') == '1'
 
 // This is a <complex-selector> in the spec. https://www.w3.org/TR/selectors-4/#complex
 pub enum SelectorKind {
@@ -1757,19 +1758,8 @@ fn matches_simple(component &SimpleSelector, element &dom.Element, shadow_host ?
 	match component.type_ {
 		.universal, .tag_name {
 			qualified_name := component.qualified_name()
-
-			// Reject if the tag name doesn't match
-			if component.type_ == .tag_name {
-				// See https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
-				if element.document() != unsafe { nil } && element.document().document_type() == .html && element.namespace_uri() or {
-					''
-				} == selector_html_namespace {
-					if qualified_name.name.lowercase_name != element.local_name() {
-						return false
-					}
-				} else if qualified_name.name.name != element.local_name() {
-					return false
-				}
+			if component.type_ == .tag_name && !selector_tag_name_matches(qualified_name.name, element) {
+				return false
 			}
 
 			return matches_namespace(qualified_name, element, context.style_sheet_for_rule)
@@ -2309,6 +2299,22 @@ fn fast_matches_compound_selector(compound_selector CompoundSelector, element &d
 	return true
 }
 
+fn selector_tag_name_matches(name SelectorName, element &dom.Element) bool {
+	local_name := element.local_name()
+	// The parser shares the original spelling when folding leaves it unchanged.
+	// The document type and element namespace cannot affect that comparison.
+	if !check_all_selector_tag_documents && name.name.str == name.lowercase_name.str
+		&& name.name.len == name.lowercase_name.len {
+		return name.name == local_name
+	}
+	// https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
+	document := element.document()
+	if element.is_html_element() && document != unsafe { nil } && document.is_html_document() {
+		return name.lowercase_name == local_name
+	}
+	return name.name == local_name
+}
+
 fn fast_matches_simple_selector(simple_selector &SimpleSelector, element &dom.Element, shadow_host ?&dom.Element, mut context MatchContext) bool {
 	if should_block_shadow_host_matching(simple_selector, shadow_host, element) {
 		return false
@@ -2319,19 +2325,9 @@ fn fast_matches_simple_selector(simple_selector &SimpleSelector, element &dom.El
 			return matches_namespace(simple_selector.qualified_name(), element, context.style_sheet_for_rule)
 		}
 		.tag_name {
-			// https://html.spec.whatwg.org/multipage/semantics-other.html#case-sensitivity-of-selectors
-			// When comparing a CSS element type selector to the names of HTML elements in HTML documents, the CSS element type selector must first be converted to ASCII lowercase. The
-			// same selector when compared to other elements must be compared according to its original case. In both cases, to match the values must be identical to each other (and therefore
-			// the comparison is case sensitive).
-			if element.namespace_uri() or { '' } == selector_html_namespace && element.document() != unsafe { nil } && element.document().document_type() == .html {
-				if simple_selector.qualified_name().name.lowercase_name != element.local_name() {
-					return false
-				}
-			} else if simple_selector.qualified_name().name.name != element.local_name() {
-				// NOTE: Any other elements are either SVG, XHTML or MathML, all of which are case-sensitive.
-				return false
-			}
-			return matches_namespace(simple_selector.qualified_name(), element, context.style_sheet_for_rule)
+			qualified_name := simple_selector.qualified_name()
+			return selector_tag_name_matches(qualified_name.name, element)
+				&& matches_namespace(qualified_name, element, context.style_sheet_for_rule)
 		}
 		.class {
 			// Class selectors are matched case insensitively in quirks mode.
