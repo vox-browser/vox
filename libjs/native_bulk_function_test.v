@@ -62,9 +62,59 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.fast_steps > 20 && activity.specialized_property_steps > 0) == enabled
 		assert (activity.native_length_steps > 0 && activity.native_index_steps > 0) == enabled
+		assert (activity.planned_call_steps > 0) == (enabled && use_native_call_plans())
 		modes << observed
 	}
 	assert modes[0] == modes[1]
+}
+
+fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
+	if !native_bulk_functions_enabled || !use_native_word_literals() { return }
+	native_bulk_functions_for_test = true
+	defer { native_bulk_functions_for_test = false }
+	directory := os.join_path(os.temp_dir(), 'vox-bulk-call-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('
+		function method(a,b) { if (a < 0) throw this.reason; return this.base + a + b; }
+		function invoke(o,a) {
+			try {
+				var first = o.method(a,2);
+				var second = o.method(a,3);
+				return (first + second + 10) * 2 - 53;
+			}
+			catch (e) { return e; }
+		}
+		var o = {base:10, reason:{}, method:method};
+		invoke(o,4) === 33 && invoke(o,-1) === o.reason &&
+			invoke({method:0},4) instanceof TypeError;
+	', vm.realm(), 'planned-native-call.js', unsafe { nil })!
+	assert vm.run(mut script)!.to_boolean()
+	mut tier := vm.native_tier or { panic('Missing native tier') }
+	selected := tier.observed
+	assert selected.any(it.name.str() == 'invoke' && it.instructions.len >= native_bulk_function_minimum
+		&& it.instructions.filter(it.op == .call).len == 2)
+	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	tier.handle = compiled.handle
+	tier.profiling = false
+	for index, executable in selected { tier.set_native_entry(executable, compiled.entries[index]) }
+	vm.use_native_code(true)!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.to_boolean()
+	calls := vm.diagnose_native_code(false)!.planned_call_steps
+	assert if use_native_call_plans() { calls >= 4 } else { calls == 0 }, 'planned calls: ${calls}'
+	// Existing entries remain callable after compiler ownership is revoked.
+	// They must take the checked dispatcher because operands may be edited.
+	vm.use_immutable_compiler_executables(false)!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.to_boolean()
+	assert vm.diagnose_native_code(false)!.planned_call_steps == 0
+	assert vm.interpreter_stack().native_depth == 0
 }
 
 fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {

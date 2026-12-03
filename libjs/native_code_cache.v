@@ -138,6 +138,7 @@ fn native_cache_abi() !string {
 			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_function.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_call_plan.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_arm64_bulk.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_arm64_object.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_arm64_jit.v').to_string() +

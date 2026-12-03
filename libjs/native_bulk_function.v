@@ -15,6 +15,7 @@ const native_plan_coercible = u32(12)
 const native_plan_property = u32(13)
 const native_plan_length = u32(14)
 const native_plan_index = u32(15)
+const native_plan_call = u32(16)
 const native_bulk_runner_signature = 'uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
 const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
 const native_bulk_runner_external = '__attribute__((visibility("hidden"))) ${native_bulk_runner_signature}'
@@ -68,6 +69,11 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 					step = [native_plan_nullish, native_slot(instruction.lhs, executable)!,
 						instruction.target, u32(0), 0, 0]!
 				}
+				.call {
+					if operands := native_call_plan_operands(instruction, executable) {
+						step = [native_plan_call, operands[0], operands[1], operands[2], u32(0), 0]!
+					}
+				}
 				.get_property {
 					if plan := native_property_words(instruction, executable, pc) {
 						kind := if native_length_candidate(instruction, executable) {
@@ -90,7 +96,7 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 				}
 			}
 		}
-		if step[0] != 0 && step[0] != native_plan_property { fast_count++ }
+		if step[0] != 0 && step[0] != native_plan_property && step[0] != native_plan_call { fast_count++ }
 		steps[offset] = step
 	}
 	return NativeBulkFunction{steps: steps, properties: properties, fast_count: fast_count}
@@ -100,6 +106,7 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 // performs the same guards before charging the budget. Helpers retain control
 // of exceptions and suspension, including nonsequential return positions.
 fn write_native_bulk_function_runner(mut source strings.Builder) {
+	source.writeln(native_call_plan_helper())
 	source.writeln('${native_bulk_runner_definition}
  uint32_t current=*pc;
  PropertyRead property=properties ? property_reader(state) : 0;
@@ -110,6 +117,12 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
    case ${native_bulk_binding_step}: if(!binding_step(state,row+1,v,budget,limited,fast_steps)) goto fallback; break;
    case ${native_bulk_argument_step}: if(!read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) goto fallback; break;
    case ${native_bulk_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_plan_call}: {
+    PlannedCall call=planned_call_reader(state);
+    uint32_t resumed=call ? call(state,current,row+1) : slow(state,current);
+    if(resumed!=next) return resumed;
+    break;
+   }
    case ${native_bulk_jump_true_step}:
    case ${native_bulk_jump_false_step}:
    case ${native_bulk_not_step}: {
