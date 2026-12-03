@@ -167,6 +167,7 @@ pub fn (mut vm VM) discard_pending_native_cache_work() {
 	}
 	cache.completed_module_bodies.clear()
 	cache.pending.clear()
+	cache.pending_aliases.clear()
 }
 
 fn (mut cache NativeCodeCache) release_background_batch() {

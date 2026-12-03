@@ -22,6 +22,8 @@ mut:
 	keys          map[voidptr]string
 	source_hashes map[voidptr]string
 	pending       map[string]&Executable
+	// Multiple executable instances can share one pending disk record.
+	pending_aliases map[string][]&Executable
 	completed_module_bodies map[string][]&Executable
 	collect_cold_executables bool
 	eager_startup_candidate bool
@@ -433,6 +435,11 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key 
 		}
 	}
 	cache.stats.cache_misses++
+	if previous := cache.pending[key] {
+		mut aliases := cache.pending_aliases[key] or { []&Executable{} }
+		aliases << previous
+		cache.pending_aliases[key] = aliases
+	}
 	cache.pending[key] = executable
 }
 
@@ -546,11 +553,21 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 	cache.stats.compile_ms += compiled.stats.compile_ms
 	cache.stats.load_ms += compiled.stats.load_ms
 	for index, key in keys {
+		entry := compiled.entries[index]
 		cache.entries[key.clone()] = NativeCachedEntry{
-			entry: compiled.entries[index]
+			entry: entry
 			library: library
 			digest: digest
 			symbol: index
+		}
+		if executable := cache.pending[key] {
+			tier.install_native_entry(executable, entry)
+		}
+		if aliases := cache.pending_aliases[key] {
+			for executable in aliases {
+				tier.install_native_entry(executable, entry)
+			}
+			cache.pending_aliases.delete(key)
 		}
 		cache.pending.delete(key)
 		if mut bodies := cache.completed_module_bodies[key] {
@@ -558,11 +575,6 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 				body.release_module_bytecode()
 			}
 			cache.completed_module_bodies.delete(key)
-		}
-	}
-	for executable in cache.checked {
-		if entry := cache.entries[cache.keys[voidptr(executable)]] {
-			tier.set_native_entry(executable, entry.entry)
 		}
 	}
 }

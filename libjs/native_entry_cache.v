@@ -46,10 +46,19 @@ fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEn
 	tier.remember_native_entry(executable, entry)
 }
 
+// Bulk publication refreshes a cached miss for this exact executable.
+// Populate other slots when those executables are called, to keep hot slots.
+fn (mut tier NativeTier) install_native_entry(executable &Executable, entry NativeEntry) {
+	tier.entries[voidptr(executable)] = entry
+	if tier.entry_cache.len == 0 { return }
+	index := native_entry_cache_slot(executable)
+	if voidptr(tier.entry_cache[index].executable) != voidptr(executable) { return }
+	tier.entry_cache[index] = NativeEntryCacheSlot{executable: executable, entry: entry}
+}
+
 // The tier owns both table and library handles. Exact executable identity guards
 // collisions. A nil entry can represent a resolved persistent cache miss.
-// Every mapping write updates this table,
-// bulk replacement clears it, and closing the tier discards it with the handles.
+// Writes refresh cached mappings, and closing the tier discards them with the handles.
 fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
 		slot := &tier.entry_cache[native_entry_cache_slot(executable)]

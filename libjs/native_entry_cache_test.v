@@ -21,8 +21,13 @@ fn test_native_entry_cache_checks_identity_collisions_updates_and_disabled_execu
 	}
 	assert first != unsafe { nil } && second != unsafe { nil }
 	tier.set_native_entry(first, entry_cache_a)
-	tier.set_native_entry(second, entry_cache_b)
+	tier.install_native_entry(second, entry_cache_b)
+	slot := native_entry_cache_slot(first)
+	assert voidptr(tier.entry_cache[slot].executable) == voidptr(first)
 	assert voidptr(tier.entry_for_execution(first)?) == voidptr(entry_cache_a)
+	tier.remember_native_entry(second, unsafe { NativeEntry(nil) })
+	tier.install_native_entry(second, entry_cache_b)
+	assert voidptr(tier.entry_cache[slot].entry) == voidptr(entry_cache_b)
 	assert voidptr(tier.entry_for_execution(second)?) == voidptr(entry_cache_b)
 	set_native_entry_cache_for_testing(false)
 	tier.set_native_entry(second, entry_cache_a)
