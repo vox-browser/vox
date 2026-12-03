@@ -190,7 +190,8 @@ pub fn write_native_bulk_runner_source(path string) !string {
 	mut source := strings.new_builder(16384)
 	write_native_preamble(mut source, true, true)
 	preamble := source.str()
-	os.write_file(path, preamble.replace_once(native_bulk_runner_definition, '${native_bulk_runner_external} {'))!
+	os.write_file(path, preamble.replace_once(native_bulk_runner_definition, '${native_bulk_runner_external} {')
+		+ native_arm64_packaged_dispatch())!
 	return native_bulk_runner_filename(preamble)
 }
 

@@ -11,6 +11,7 @@ const diagnose_native_compiler_preamble = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTIC
 const native_compiler_integrated = os.getenv('VOX_LIBJS_NATIVE_COMPILER_INTEGRATED') != '0'
 const native_compiler_shared_runner = os.getenv('VOX_LIBJS_NATIVE_COMPILER_SHARED_RUNNER') != '0'
 const native_compiler_assembly = os.getenv('VOX_LIBJS_NATIVE_ASSEMBLY') != '0'
+const native_compiler_arm64_object = os.getenv('VOX_LIBJS_NATIVE_ARM64_OBJECT') != '0'
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -20,6 +21,7 @@ struct NativeLibraryBuild {
 	preamble_length int
 	runner_object   string
 	assembly        bool
+	object_file     bool
 }
 
 enum NativeLibraryOptimization {
@@ -52,6 +54,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	mut fast_count := 0
 	mut preamble_length := 0
 	mut runner := ''
+	mut object := []u8{}
 	if native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
 		&& tables.binary && use_native_bulk_functions() && selected.len > 0
 		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
@@ -60,7 +63,11 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		preamble := header.str()
 		runner = packaged_native_bulk_runner(preamble)
 		if runner != '' {
-			source, assembly, fast_count = native_arm64_bulk_sources(selected, preamble, mut tables)!
+			fallback, stubs, count, entries := native_arm64_bulk_sources(selected, preamble, mut tables)!
+			source, assembly, fast_count = fallback, stubs, count
+			if native_compiler_arm64_object {
+				object = native_arm64_bulk_object(entries, tables.data) or { []u8{} }
+			}
 			preamble_length = preamble.len
 		}
 	}
@@ -85,7 +92,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
 	runner_key := if runner == '' { '' } else { 'packaged-bulk-runner:' }
 	assembly_key := if assembly == '' { '' } else { 'arm64-assembly:${native_cache_digest_string(assembly)}:' }
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}${assembly_key}' + source)
+	object_key := if object.len == 0 { '' } else { 'arm64-object:' }
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}${assembly_key}${object_key}' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -105,6 +113,10 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	os.mkdir(job)!
 	mut input := source
 	mut have_assembly := assembly != ''
+	mut have_object := object.len != 0
+	if have_object {
+		os.write_file_array(os.join_path(job, 'code.o'), object) or { have_object = false }
+	}
 	if tables.data.len != 0 {
 		table_path := os.join_path(job, native_table_file)
 		os.write_file_array(table_path, tables.data) or {
@@ -130,6 +142,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		preamble_length: if use_preamble { preamble_length } else { 0 }
 		runner_object: runner
 		assembly: have_assembly
+		object_file: have_object
 	}
 }
 
@@ -161,7 +174,8 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 		}
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
-	if !build.compile_as_assembly(output) && !build.compile_with_preamble(args, input, output) {
+	if !build.link_native_object(output) && !build.compile_as_assembly(output)
+		&& !build.compile_with_preamble(args, input, output) {
 		mut full := args.clone()
 		$if macos {
 			full << '-dynamiclib'
@@ -174,6 +188,14 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	}
 	os.mv(output, build.stats.library)!
 	return f64(time.sys_mono_now() - started) / 1e6
+}
+
+fn (build &NativeLibraryBuild) link_native_object(output string) bool {
+	if !build.object_file { return false }
+	input := os.join_path(build.job, 'code.o')
+	run_native_compiler([build.compiler, '-dynamiclib', input, build.runner_object, '-o', output]) or { return false }
+	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: linked emitted arm64 object') }
+	return true
 }
 
 fn (build &NativeLibraryBuild) compile_as_assembly(output string) bool {

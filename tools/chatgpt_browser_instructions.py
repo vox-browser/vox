@@ -158,6 +158,9 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
         drivers.append(re.compile(re.escape(clang) + r'(?: -fintegrated-cc1)? -dynamiclib -x assembler'
             + rf' (?P<input>(?P<job>{abi}/{job})/code\.s) -x none (?:{runner_paths})'
             + r' -o (?P=job)/code\.dylib'))
+        drivers.append(re.compile(re.escape(clang) + r' -dynamiclib'
+            + rf' (?P<input>(?P<job>{abi}/{job})/code\.o) (?:{runner_paths})'
+            + r' -o (?P=job)/code\.dylib'))
 
     def verify(members, root_pid):
         if not any(row['pid'] == root_pid and row['accepted'] for row in members):
@@ -171,7 +174,7 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
                         break
         def owns_frontend(row):
             private_input = compiler_inputs.get(row['parent'])
-            if not private_input or row['executable'] != clang:
+            if not private_input or private_input.endswith('/code.o') or row['executable'] != clang:
                 return False
             role = ' -cc1as ' if private_input.endswith('/code.s') else ' -cc1 '
             return (row['command'].startswith(clang + role)

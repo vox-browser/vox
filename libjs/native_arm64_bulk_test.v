@@ -6,7 +6,7 @@ import os
 import rand
 import strings
 
-fn test_arm64_bulk_assembly_preserves_arguments_guards_resume_and_fallback() {
+fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 	$if macos && arm64 {
 		tmp := os.getenv_opt('TMPDIR') or { os.temp_dir() }
 		directory := os.join_path(tmp, 'vox arm64 bulk ' + rand.uuid_v4())
@@ -38,11 +38,13 @@ fn test_arm64_bulk_assembly_preserves_arguments_guards_resume_and_fallback() {
 		mut preamble := strings.new_builder(16384)
 		write_native_preamble(mut preamble, true, true)
 		mut tables := NativeBulkTables{binary: true}
-		c_source, assembly, fast_count := native_arm64_bulk_sources(selected, preamble.str(), mut tables)!
+		c_source, assembly, fast_count, entries := native_arm64_bulk_sources(selected, preamble.str(), mut tables)!
 		if fast_count == 0 { panic('Expected directly lowered instructions') }
 		table_file := os.join_path(job, native_table_file)
 		assembly_file := os.join_path(job, 'code.s')
+		object_file := os.join_path(job, 'code.o')
 		os.write_file_array(table_file, tables.data)!
+		os.write_file_array(object_file, native_arm64_bulk_object(entries, tables.data)!)!
 		os.write_file(assembly_file, assembly + tables.assembly_storage_source(table_file))!
 		os.write_file(os.join_path(job, 'code.c'), c_source + tables.storage_source(table_file))!
 		runner_source := os.join_path(directory, 'runner.c')
@@ -52,12 +54,13 @@ fn test_arm64_bulk_assembly_preserves_arguments_guards_resume_and_fallback() {
 		build := NativeLibraryBuild{
 			compiler: '/usr/bin/clang'
 			job: job
-			stats: NativeCodeStats{compiled_executables: selected.len, library: os.join_path(directory, 'assembly.dylib')}
+			stats: NativeCodeStats{compiled_executables: selected.len, library: os.join_path(directory, 'object.dylib')}
 			optimization: .fast_isel
 			runner_object: runner
 			assembly: true
+			object_file: true
 		}
-		if !build.compile_as_assembly(build.stats.library) { panic('Failed to assemble the native batch') }
+		if !build.link_native_object(build.stats.library) { panic('Failed to link the emitted native object') }
 		compiled := build.load(0)!
 		tier.handle = compiled.handle
 		tier.profiling = false
@@ -83,7 +86,21 @@ fn test_arm64_bulk_assembly_preserves_arguments_guards_resume_and_fallback() {
 				panic('Unexpected native activity with native=${enabled}')
 			}
 		}
-		if results[0] != results[1] { panic('The assembly and interpreter produced different bounded results') }
+		if results[0] != results[1] { panic('The native object and interpreter produced different bounded results') }
+		os.write_file(object_file, 'invalid object')!
+		assembly_fallback := NativeLibraryBuild{...build, stats: NativeCodeStats{...build.stats,
+			library: os.join_path(directory, 'assembly.dylib')}}
+		if assembly_fallback.link_native_object(assembly_fallback.stats.library) {
+			panic('The linker accepted an invalid object')
+		}
+		if !assembly_fallback.compile_as_assembly(assembly_fallback.stats.library) {
+			panic('Failed to assemble the fallback')
+		}
+		assembled := assembly_fallback.load(0)!
+		for index, executable in selected { tier.set_native_entry(executable, assembled.entries[index]) }
+		dl.close(tier.handle)
+		tier.handle = assembled.handle
+		if vm.run(mut script)!.as_string().str() != expected { panic('Unexpected result from the assembly fallback') }
 		os.write_file(assembly_file, 'invalid assembly')!
 		fallback := NativeLibraryBuild{...build, stats: NativeCodeStats{...build.stats,
 			library: os.join_path(directory, 'fallback.dylib')}}

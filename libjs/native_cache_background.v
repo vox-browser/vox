@@ -105,6 +105,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 			preamble_length: build.preamble_length
 			runner_object: build.runner_object.clone()
 			assembly: build.assembly
+			object_file: build.object_file
 		}
 	}
 }
