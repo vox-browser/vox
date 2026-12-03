@@ -1,5 +1,134 @@
 # ChatGPT instruction comparison
 
+## Emitting arm64 object files from LibJS on December 3, 2026
+
+Commit `b84230f80` lets eligible LibJS arm64 batches emit relocatable
+Mach-O objects directly. Stubs and read-only operand tables are linked
+against a packaged dispatch function and the existing optimized runner.
+The dispatch function owns the native frame and unwind records.
+A failed object link falls back to the assembly and C sources for
+the same plans. `VOX_LIBJS_NATIVE_ARM64_OBJECT=0` selects the
+previous assembly path on a fresh cache.
+
+### Compiler component and verification
+
+Three batches captured from the published browser each contained 128
+entries. The emitted and assembled objects exported the same 128
+symbols, and both link variants preserved those exports. The assembly
+column measures a standalone integrated assembler through object
+emission. The wall-time columns are five-run medians in alternating
+order, from starting Clang through completed dylib output. The
+direct-object measurement starts with the emitted object available.
+The paired wall times therefore cover the external compile and link
+invocation and exclude LibJS plan generation.
+
+| Batch | Instructions for the skipped assembler | Assembly and link | Link emitted object |
+| --- | ---: | ---: | ---: |
+| 1 | 189,137,068 | 36.41 ms | 25.73 ms |
+| 2 | 186,778,446 | 36.03 ms | 25.03 ms |
+| 3 | 198,837,067 | 37.51 ms | 25.78 ms |
+
+The external invocation was 29–31% shorter in these trials.
+The component driver and memory guard exited zero.
+
+With V `0.5.2 3c6a222`, the object, assembly, bulk runner and
+preamble regressions passed in default GC and `-gc none`.
+The object fixture also passed literal
+`-prod -prealloc -gc none -d vox_js_heap` with arena and retired-heap
+poisoning. It verified function arguments, throwing getters,
+generator resumption, 244 instruction budgets and execution after
+forcing each fallback. All 73 browser observer tests passed. The
+exact AST corpus passed 99 fixtures and retained the existing
+`classes.js` mismatch.
+
+### Published browser and compilation witness
+
+The initial managed build ran out of disk space writing generated C
+objects. A managed retry with RAM compiler scratch published a
+33-unit parallel `-prod` build. The executable SHA-256 was
+`f770c52b805c5c5e6ba19d77e8d247519b419d5a4dbb6707122f821dedeb4ad0`.
+The managed startup and explicit LibJS smoke checks exited zero.
+
+An active 1× archive replay installed 4,240 native bodies in 34
+batches and logged direct object linking in all 34. It executed one
+native entry and nine direct steps by capture. A fresh process
+reopened 2,765 bodies with Clang disabled, executed 256,038
+native entries and ran 8,449,017 direct steps. The assembly
+control installed 3,984 bodies in 32 compiler batches and
+logged assembly for 31. All three runs passed content, exact
+pixels and the LibJS execution gate, and all browsers and memory
+guards exited zero.
+
+The separately instrumented cold replay counted 36,265,252,679
+main-thread instructions through PNG encoding. Exclusive scopes
+attributed 5,375,708,916 to Promise jobs, 4,110,134,460 to
+queued microtasks and 2,469,373,218 to collections. Those
+observations include tracing overhead. The inherited coalition
+counter was excluded from that profile.
+
+### Cold launch comparison with Brave
+
+Seven alternating pairs used the original sealed ChatGPT scripts
+and PNG reference, unfocused 1024×768 views at 2×, five seconds
+of settling and fresh private profiles and native caches.
+Operating-system filesystem and shader caches were retained.
+Both browsers used exclusive resource coalitions. Vox stops
+counting after PNG encoding and Brave brackets CDP capture and
+delivery. Brave's bundle version was 158.1.100.59. All 14 captures independently passed content and exact reference
+pixels. The independent verifier and guard exited zero.
+
+| Pair | Vox coalition | Brave lower–upper | Vox compiled bodies | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 38,560,551,850 | 16,509,621,700–16,545,068,965 | 400 | Passed |
+| 2 | 34,516,114,393 | 16,483,156,511–16,492,323,125 | 528 | Passed |
+| 3 | 34,597,762,782 | 16,508,316,281–16,512,160,080 | 528 | Passed |
+| 4 | 37,354,865,660 | 16,478,840,661–16,521,786,386 | 400 | Passed |
+| 5 | 37,446,451,786 | 16,506,591,714–16,510,130,821 | 400 | Passed |
+| 6 | 35,569,505,939 | 16,599,625,814–16,605,978,346 | 400 | Passed |
+| 7 | 32,615,508,112 | 16,549,059,306–16,563,069,024 | 144 | Passed |
+
+The seven pairs had median counts of **35,569,505,939 instructions**
+for Vox and **16,508,316,281 instructions** for Brave's lower bound. The highest Vox count divided by the lowest Brave
+lower bound was **2.3400×**.
+All browser kernel exits were zero.
+The comparator and guard exited 1 for the unmet target.
+The guard adopted 64 process identities and sampled
+peak aggregate RSS of 867,631,104 bytes. Launch loads
+ranged from 4.24 to 5.75 on 18 logical CPUs.
+
+### Same-binary compiler-path comparison
+
+Four additional pairs alternated link-only and assembly on the
+same production executable, with equivalent fresh launch state and
+the same capture boundary. Content and pixel checks passed for all
+eight windows, and all browser kernel exits were zero.
+
+| Pair | Assembly coalition | Object coalition | Assembly process | Object process | Assembly / object bodies | Ownership |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 39,182,013,082 | 34,336,890,750 | 27,543,392,234 | 27,643,461,985 | 267 / 528 | Both passed |
+| 2 | 34,694,021,295 | 37,847,420,039 | 28,018,458,119 | 27,594,009,046 | 528 / 400 | Assembly rejected |
+| 3 | 35,274,433,586 | 38,073,013,450 | 27,535,597,801 | 27,811,410,271 | 528 / 400 | Object rejected |
+| 4 | 39,121,431,034 | 39,588,005,501 | 28,014,306,153 | 28,181,261,451 | 400 / 396 | Assembly rejected |
+
+The browser-process medians were 27.779 billion instructions for
+assembly and 27.727 billion for link-only, a difference of 0.19%.
+Only pair one passed both coalition ownership checks. The other
+coalition readings are diagnostic. The single verified pair provides
+insufficient evidence for the change in whole-launch instructions.
+The guard exited zero and adopted 32 process identities.
+
+### Live signed-out conversation
+
+A fresh profile and native cache loaded ChatGPT through the configured
+proxy. Native keyboard input submitted “Reply with exactly hello.”
+The screenshot visibly shows the prompt and the reply “hello”
+(PNG SHA-256 `62155ef2775a463bca378445934a9d1b2c8832cffd3818616e9175c22acc7ae9`).
+The LibJS audit reported 12,785 compiled bodies, 138,673 native entries
+and 3,367,116 direct steps. JavaScriptCore remained uninitialized.
+The console reported an initial transport error. The browser and
+driver exited zero, and the guard exited 125 after detecting a
+remaining child during teardown.
+
 ## Assembling LibJS bulk entries on arm64 on December 3, 2026
 
 Commit `38a15cc07` assembles the per-function entry points for
