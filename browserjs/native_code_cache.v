@@ -10,6 +10,7 @@ const native_cache_quiet_ms = 1000
 const native_cache_max_wait_ms = 3000
 const native_cache_batch_delay_ms = 50
 const keep_abandoned_native_work = os.getenv('VOX_LIBJS_KEEP_ABANDONED_NATIVE_WORK') != ''
+const poll_document_native_cache = os.getenv('VOX_LIBJS_NATIVE_COMPLETION_POLL') == '1'
 
 // Every LibJS document uses its profile's persistent executable cache. Ordinary
 // standalone Runtime.evaluate calls and the JavaScriptCore backend are unaffected.
@@ -110,6 +111,10 @@ fn (runtime &Runtime) schedule_document_native_cache() {
 		if owner.libjs_native_cache_timer_ == unsafe { nil } {
 			owner.libjs_native_cache_timer_ = platform.Timer.create_single_shot(native_cache_quiet_ms, fn [owner] () {
 				mut runtime := unsafe { &Runtime(owner) }
+				// The same handler can run from an origin-thread compiler
+				// completion or a timer. Both are active document work.
+				mut heap_scope := platform.begin_browser_activity_heap_scope()
+				defer { heap_scope.finish() }
 				runtime.advance_document_native_cache()
 			})
 		}
@@ -168,11 +173,14 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 			return
 		}
 	} else {
+		options := libjs.NativeCacheBatchOptions{
+			on_ready: if poll_document_native_cache { none } else { runtime.libjs_native_cache_timer_.on_timeout }
+		}
 		now := time.sys_mono_now()
 		delay := runtime.native_cache_quiet_delay_ms(now)
 		eager := delay > 0 && runtime.agent_vm.has_eager_native_startup_work()
 		if eager {
-			runtime.agent_vm.start_eager_native_startup_batch() or {
+			runtime.agent_vm.start_eager_native_startup_batch(options) or {
 				runtime.fail_document_native_cache(err)
 				return
 			}
@@ -183,7 +191,7 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 			}
 			runtime.libjs_native_cache_deadline_ = now
 			runtime.prepare_native_module_templates_batch()
-			runtime.agent_vm.start_background_native_cache_batch() or {
+			runtime.agent_vm.start_background_native_cache_batch(options) or {
 				runtime.fail_document_native_cache(err)
 				return
 			}
@@ -192,7 +200,9 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 			if runtime.libjs_compilation_base_ == none {
 				runtime.libjs_compilation_base_ = runtime.native_code_cache_stats().compiled_executables
 			}
-			runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
+			if poll_document_native_cache {
+				runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
+			}
 			return
 		}
 		if eager && runtime.has_pending_native_cache_work() {
@@ -218,6 +228,7 @@ fn (mut runtime Runtime) fail_document_native_cache(err IError) {
 
 fn (mut runtime Runtime) stop_document_native_cache_timer() {
 	if runtime.libjs_native_cache_timer_ == unsafe { nil } { return }
+	runtime.agent_vm.cancel_native_cache_batch_notification()
 	mut timer := runtime.libjs_native_cache_timer_
 	timer.stop()
 	callback := timer.on_timeout

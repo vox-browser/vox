@@ -2,8 +2,17 @@ module libjs
 
 import dl
 import platform
+import processmetrics
 
 const cold_native_cache_key_batch_size = 128
+
+@[params]
+pub struct NativeCacheBatchOptions {
+pub:
+	// Called on the origin thread when the result is ready to install.
+	// The host owns the callback and can cancel it before releasing captures.
+	on_ready ?fn ()
+}
 
 @[heap]
 struct NativeCacheBackgroundBatch {
@@ -17,20 +26,21 @@ mut:
 	compiled   ?NativeCompiledLibrary
 	failure    string
 	abandoned  bool
+	on_ready   ?fn ()
 }
 
 // One batch per VM. The worker owns the compiler and disk publication. It
 // never reads a VM or its bytecode. Only the origin thread installs entries
 // in the VM, and disk publication can finish after its document closes.
-pub fn (mut vm VM) start_background_native_cache_batch() ! {
-	vm.start_native_cache_batch(false)!
+pub fn (mut vm VM) start_background_native_cache_batch(options NativeCacheBatchOptions) ! {
+	vm.start_native_cache_batch(false, options)!
 }
 
-pub fn (mut vm VM) start_eager_native_startup_batch() ! {
-	if vm.has_eager_native_startup_work() { vm.start_native_cache_batch(true)! }
+pub fn (mut vm VM) start_eager_native_startup_batch(options NativeCacheBatchOptions) ! {
+	if vm.has_eager_native_startup_work() { vm.start_native_cache_batch(true, options)! }
 }
 
-fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
+fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBatchOptions) ! {
 	if !vm.native_code_cache_is_idle() {
 		return error('Native disk cache compilation requires an idle VM')
 	}
@@ -46,12 +56,13 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()
-	batch := cache.prepare_background_batch(vm, tier, storage, minimum_calls) or {
+	mut batch := cache.prepare_background_batch(vm, tier, storage, minimum_calls) or {
 		scope.finish()
 		message := err.msg().clone()
 		storage.release()
 		return error(message)
 	}
+	batch.on_ready = options.on_ready
 	scope.finish()
 	invoker := platform.capture_native_deferred_invoker_for_storage(storage) or {
 		batch.build.discard()
@@ -72,9 +83,10 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
 	defer { scratch.finish() }
-	// Spend less compiler time on the bulk queue. Keep the small first
-	// batch optimized for the functions executed during load.
-	fast_compile := cache.stats.compiled_executables != 0 || selected.len > native_startup_batch_functions
+	// Eager work must finish while the document can still use it during
+	// load. Keep the optimized first batch for the ordinary quiet path.
+	fast_compile := minimum_calls > 0 || cache.stats.compiled_executables != 0
+		|| selected.len > native_startup_batch_functions
 	build := prepare_native_library(selected, cache.directory, cache.compiler, fast_compile) or {
 		scratch.leave()
 		return error(err.msg().clone())
@@ -122,8 +134,26 @@ fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker 
 		}
 		completed.failure = failure.clone()
 		completed.finished = true
+		on_ready := completed.on_ready
+		completed.on_ready = none
 		scope.finish()
+		// Installation can retire the batch. Leave its arena and finish all
+		// writes before notifying the embedding runtime.
+		if notify := on_ready {
+			stage := processmetrics.begin_thread_instruction_substage('libjs_native_batch_ready')
+			defer { stage.finish() }
+			notify()
+		}
 	})
+}
+
+// The compiler still publishes disk entries after the host detaches. Only
+// origin-thread code reads or replaces its completion notification.
+pub fn (mut vm VM) cancel_native_cache_batch_notification() {
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	mut batch := cache.background_batch or { return }
+	batch.on_ready = none
 }
 
 // Poll the posted compiler result on the origin thread. True means that the
@@ -182,6 +212,7 @@ fn (mut cache NativeCodeCache) release_background_batch() {
 	mut batch := cache.background_batch or { return }
 	cache.background_batch = none
 	batch.abandoned = true
+	batch.on_ready = none
 	if library := batch.compiled { dl.close(library.handle) }
 	mut storage := batch.storage
 	storage.release()

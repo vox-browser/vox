@@ -177,6 +177,10 @@ fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
 		assert vm.has_eager_native_startup_work()
 		vm.start_eager_native_startup_batch()!
 		assert vm.has_background_native_cache_batch()
+		tier := vm.native_tier?
+		cache := tier.persistent?
+		batch := cache.background_batch?
+		assert batch.build.optimization != .optimized
 		deadline := time.sys_mono_now() + 6 * time.second
 		for time.sys_mono_now() < deadline {
 			platform.pump_native_events(0.01)
