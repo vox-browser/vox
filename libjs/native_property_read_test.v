@@ -116,6 +116,7 @@ fn test_bulk_property_plans_share_dispatch_and_keep_throw_and_budget_targets() {
 	defer { os.rmdir_all(directory) or {} }
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	mut script := Script.parse('function readPair(left,right) { try {return left.x+right.y} catch(e) {return e} }
@@ -125,6 +126,14 @@ fn test_bulk_property_plans_share_dispatch_and_keep_throw_and_budget_targets() {
 	assert vm.run(mut script)!.to_boolean()
 	mut tier := vm.native_tier or { panic('missing native tier') }
 	selected := tier.observed
+	assert selected.all(vm.has_compiler_validation(it, 0))
+	assert native_property_callback(false) == voidptr(native_property_step)
+	expected := if check_native_property_plans || checked_interpreter_operands {
+		voidptr(native_property_step)
+	} else {
+		voidptr(native_owned_property_step)
+	}
+	assert native_property_callback(true) == expected
 	source, _ := native_source(selected, true)!
 	plans := if use_native_word_literals() { 'plans.values' } else { 'plans' }
 	assert source.contains('selected_plan=${plans}[1]; goto property_dispatch;')
@@ -187,6 +196,7 @@ fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 	for index in 0 .. 2 {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		assert property_native_run(mut vm, 'function read(o){return o.x}read({x:42})')!.as_double() == 42
 		stats := vm.compile_native_code(cache, if index == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
@@ -237,4 +247,17 @@ fn test_native_property_plan_checks_live_storage_and_post_getter_destination() {
 	frame.values = []Value{len: 8, init: js_special_empty_value()}
 	assert native_property_step(voidptr(&invocation), plan.data) == 0xffffffff
 	assert thrown_value(invocation.failure?).as_object().error_message()?.contains('uninitialized operand')
+
+	// The immutable callback checks the live destination after a getter,
+	// even when it can reuse the already-validated destination slot.
+	object.define_native_accessor(mut vm, vm.realm(), PropertyName.from_str('shrink'), fn [mut frame] (mut vm VM) !Value {
+		frame.values = []Value{len: 4}
+		return Value.from_i32(42)
+	}, unsafe { nil }, attribute_configurable, none)
+	frame.values = []Value{len: 8}
+	frame.values[4] = Value.from_object(object)
+	frame.values[5] = Value.from_string(vm.create_string_from_str('shrink'))
+	invocation.failure = none
+	assert native_owned_property_step(voidptr(&invocation), plan.data) == 0xffffffff
+	assert invocation.failure?.msg().contains('frame value index')
 }

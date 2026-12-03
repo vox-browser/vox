@@ -10,7 +10,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 		*invocation = NativeInvocation{
 			vm: vm
 			executable: executable
-			property_read_step: voidptr(native_property_step)
+			property_read_step: native_property_callback(compiler_owned)
 			property_length_step: voidptr(native_length_read)
 			property_index_step: voidptr(native_index_read)
 			primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { nil }

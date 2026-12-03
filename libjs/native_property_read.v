@@ -1,8 +1,11 @@
 module libjs
 
+import os
+
 // The generated library supplies only instruction/layout integers. Runtime
 // values and callbacks always come from the current invocation, never disk.
 const native_property_plan_words = 11
+const check_native_property_plans = os.getenv('VOX_LIBJS_NATIVE_CHECK_PROPERTY_PLANS') == '1'
 
 $if test {
 	__global native_property_reads_disabled bool
@@ -12,6 +15,15 @@ $if test {
 fn use_native_property_reads() bool {
 	$if test { if native_property_reads_disabled { return false } }
 	return true
+}
+
+@[inline]
+fn native_property_callback(compiler_owned bool) voidptr {
+	if compiler_owned && !check_native_property_plans && !checked_interpreter_operands
+		&& use_native_property_reads() && use_native_dynamic_dispatch() {
+		return voidptr(native_owned_property_step)
+	}
+	return voidptr(native_property_step)
 }
 
 fn native_property_helpers() string {
@@ -69,6 +81,22 @@ fn native_property_step(opaque voidptr, opaque_plan voidptr) u32 {
 		|| instruction.dst.raw != unsafe { plan[6] } {
 		return native_slow_step(opaque, pc)
 	}
+	return native_property_step_at(mut invocation, plan, instruction.strict, false)
+}
+
+// The selected entry and plan describe the immutable executable that was
+// validated before this invocation. Values, frame storage and object
+// behavior still come from the live VM.
+fn native_owned_property_step(opaque voidptr, opaque_plan voidptr) u32 {
+	mut invocation := unsafe { &NativeInvocation(opaque) }
+	plan := unsafe { &u32(opaque_plan) }
+	strict := unsafe { (&Instruction(invocation.executable.instructions.data) + plan[0]).strict }
+	return native_property_step_at(mut invocation, plan, strict, true)
+}
+
+@[inline]
+fn native_property_step_at(mut invocation NativeInvocation, plan &u32, strict bool, compiler_owned bool) u32 {
+	pc := unsafe { plan[0] }
 	mut vm := invocation.vm
 	mut frame := vm.current_context()
 	frame.program_counter = pc
@@ -85,7 +113,7 @@ fn native_property_step(opaque voidptr, opaque_plan voidptr) u32 {
 			tier.activity.specialized_property_steps++
 		}
 	}
-	vm.execute_planned_property(executable, plan, instruction.strict) or {
+	vm.execute_planned_property(invocation.executable, plan, strict, compiler_owned) or {
 		if is_throw_completion(err) && vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
 			return frame.program_counter
 		}
@@ -96,7 +124,7 @@ fn native_property_step(opaque voidptr, opaque_plan voidptr) u32 {
 	return pc + 1
 }
 
-fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool) ! {
+fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool, compiler_owned bool) ! {
 	mut frame := vm.current_context()
 	left := frame.checked_dispatch_value(unsafe { plan[1] })!
 	if left.is_special_empty_value() {
@@ -123,11 +151,14 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 	} else {
 		result = vm.execute_property_read(left, right, strict)!
 	}
-	// A getter/coercion hook can call the embedder. Resolve a changed destination
-	// after that callback just as the generic instruction handler does.
-	instruction := &executable.instructions[unsafe { plan[0] }]
-	dst := if instruction.dst.raw == unsafe { plan[6] } && native_property_layout_matches(executable, plan) {
-		unsafe { plan[3] }
-	} else { instruction.dst.slot(executable, frame.argument_count, true)! }
+	mut dst := unsafe { plan[3] }
+	if !compiler_owned {
+		// A getter or coercion can call an embedder that allows bytecode edits.
+		// Resolve a changed destination before writing to the live frame.
+		instruction := &executable.instructions[unsafe { plan[0] }]
+		if instruction.dst.raw != unsafe { plan[6] } || !native_property_layout_matches(executable, plan) {
+			dst = instruction.dst.slot(executable, frame.argument_count, true)!
+		}
+	}
 	frame.store_dispatch_value(dst, result)!
 }
