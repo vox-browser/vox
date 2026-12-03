@@ -3,6 +3,105 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Tokenizing speculative resource scans
+
+Commit `db437774b` lets resource lookahead omit tokenizer source positions.
+The active parser still records locations, and the lookahead uses the same
+token and attribute values. The resource discovery suite passed with default
+GC, `-gc none`, and browser preallocation, including the preallocation
+control `VOX_KEEP_RESOURCE_DISCOVERY_POSITIONS=1`. The test directly checks
+stylesheet URLs after newline normalization and character-reference decoding,
+and verifies positions on the normal tokenizer. The earlier HTML-module
+compile attempts hit the 12 GiB guard. The successful checks ran through the
+browser resource suite with V `a140ebf0`, `-enable-globals`, and
+`-memory-limit 10G`.
+
+Production receipt `20261204-024218-9ceb60ee` verified the 33-unit C
+executable at `4884f95e1`, SHA-256
+`65672d4f0e67fae2babf0e1d352bfd0ea3a7114ce8fb7d9a06998ace377bd1a1`.
+The production build and smoke exited zero. In two instrumented
+pairs, the first stylesheet request reached the replay server 60.550
+and 43.750 ms after the main request without positions, compared with
+51.986 and 55.733 ms in the control. The respective capture times were
+1942.681/2039.431 and 1943.803/2009.990 ms. All four passed and the guard
+exited zero at 792,969,216 bytes. Launch load ranged from 81.08 to 84.20.
+
+| Pair | Without positions (ms) | With positions (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1887.489 | 2177.108 | 1601.428 | 2093.204 |
+| 2 | 1979.942 | 1948.964 | 2241.700 | 1953.495 |
+| 3 | 1922.460 | 1984.357 | 1596.066 | 1981.016 |
+| 4 | 2074.529 | 1807.826 | 1839.742 | 1932.781 |
+| 5 | 2047.716 | 1925.321 | 1610.129 | 1987.202 |
+| 6 | 2180.087 | 1819.485 | 1557.326 | 2368.891 |
+| 7 | 2154.445 | 1643.945 | 1472.878 | 1950.243 |
+
+The first same-binary comparison measured a 122.394 ms median paired
+delay without positions. Its launch load ranged from 67.59 to 84.09.
+Vox won six of seven Brave pairs, with a paired median ratio of
+0.806, or 19.43% less elapsed time, and an 11.253 ms median shortfall
+against the 20% target. The slowest Vox divided by the fastest Brave
+was 1.160. The Brave cohort ran at launch loads of 42.11–65.46 on the
+18-CPU host. Both guards and all browser exits were zero, with guard
+peaks of 772,112,384 and 1,190,658,048 bytes. The Brave guard adopted all
+seven roots. Every capture passed the archived content, runtime, script,
+and pixel checks.
+
+| Pair | Repeat without positions (ms) | Repeat with positions (ms) | Repeat Vox (ms) | Repeat Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1807.799 | 1520.168 | 1380.164 | 1679.470 |
+| 2 | 1435.178 | 1456.124 | 1352.946 | 1612.432 |
+| 3 | 1396.969 | 1337.994 | 1425.803 | 1674.509 |
+| 4 | 1466.095 | 1367.352 | 1385.079 | 1529.878 |
+| 5 | 1396.630 | 1347.942 | 1438.365 | 1616.551 |
+| 6 | 1427.289 | 1408.643 | 1408.744 | 1689.093 |
+| 7 | 1413.884 | 1486.003 | 1510.636 | 1886.143 |
+
+The same-executable repeat measured a 48.687 ms paired median delay
+without positions at launch loads of 17.37–23.12. The 3 GiB guard
+exited zero at 760,905,728 bytes. The Brave-first repeat took place at
+13.98–16.78 on the newer build at `190759744`, executable SHA-256
+`8b04301882778594aa6797eb14e2a8b7f49c6444eaa46211f4aafae67f35e804`.
+It observed a 0.839 paired median ratio, with all browser exits zero.
+Its fifth Brave capture differed by 350 pixels within the thumbnail
+region at (69, 752)–(138, 767). The guard adopted all seven roots and
+exited 2 at 1,129,922,560 bytes, invalidating the cohort.
+
+Commit `e8e5258a0` restored source tracking after both same-binary timing
+cohorts favored the existing path. The focused browser resource suite
+passed again in preallocation after the restore.
+
+A separate fresh Vox launch on the live URL using that same executable
+captured “Welcome to Reddit” at `/login/` and found zero listing posts.
+The browser and guard exited zero. The guard peaked at 267,878,400 bytes.
+
+### Production after the restore
+
+Receipt `20261204-025056-7a51d820` published the 33-unit C build at
+`e8e5258a0`, SHA-256
+`a7b11d8ad61fe23aa4afdd2915b26679978d7f9986f6c6a72769f0908b2c0e4f`.
+Build and smoke exited zero with V `a140ebf0`. Brave reported Chromium
+158.0.8127.92. The fresh seven-pair archived comparison used the same
+1024×768 viewport, 1× captures, and fixed 750 ms settling period.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1557.383 | 1668.220 |
+| 2 | 1374.264 | 1549.514 |
+| 3 | 1229.047 | 1472.096 |
+| 4 | 1484.567 | 1539.221 |
+| 5 | 1402.808 | 1441.138 |
+| 6 | 1276.385 | 1501.203 |
+| 7 | 1235.263 | 1444.145 |
+
+Vox won all seven pairs. The paired median ratio was 0.887, or 11.31%
+less elapsed time. The median paired lead was 175.249 ms, with a 134.653 ms
+median shortfall against the 20% target. The slowest Vox divided by the
+fastest Brave was 1.081. All browser exits and all archive, content,
+script, LibJS execution, and pixel checks passed. One-minute launch loads
+ranged from 9.33 to 10.34 on the 18-CPU host. The 3 GiB guard adopted all
+seven Brave roots and exited zero with 1,127,890,944 bytes sampled.
+
 ## Resolving style roots once
 
 Commit `682175bb7` returns the CSS scope already bound to the node's
