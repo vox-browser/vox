@@ -130,7 +130,8 @@ if [ ! -x "$v_compiler" ]; then
     echo "V compiler not found. Set V_BIN to an executable V compiler." >&2
     exit 1
 fi
-v_backend=${VOX_BUILD_BACKEND:-$(v_tool browser_backend "$repo_dir")}
+project_v_backend=$(v_tool browser_backend "$repo_dir")
+v_backend=${VOX_BUILD_BACKEND:-$project_v_backend}
 case "$v_backend" in c|fastc) ;; *) echo "Unsupported browser backend: $v_backend" >&2; exit 2 ;; esac
 if [ "$v_backend" = c ] && [ "$c_mode" = parallel ] && [ -z "${LADYBIRD_V_PROFILE:-}" ]; then
     v_compiler=$(v_tool prepare_parallel_v "$v_compiler")
@@ -284,7 +285,7 @@ if [ -n "$input_compressor" ] && { [ "$v_backend" != c ] || [ "$c_mode" != singl
     echo 'Compact compiler inputs require the single-unit C build' >&2
     exit 1
 fi
-set -- -b "$v_backend" -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
+set -- -cc clang -memory-limit 10G -exclude "$zoneinfo_exclude" -enable-globals -d vox_sparse_ttf \
     -d vox_production -d vox_ui2 -d vox_packaged_adblock_assets -d vox_packaged_intl_data \
     -path "$repo_dir|$prealloc_modules|$font_modules|$http_modules|$ui2_modules|@vmodules|@vlib"
 if [ "${VOX_KEEP_C:-0}" = 1 ]; then
@@ -426,22 +427,26 @@ if [ "$v_backend" = fastc ]; then
         "$requested_c_mode" "$v_prod_json" > "$VOX_BUILD_RECEIPT_DIR/c-compile.json"
     v_tool production_source_manifest compile --root "$repo_dir" \
         --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json" \
-        --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" "$@" \
+        --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" -b fastc "$@" \
         -cflags "$extra_cflags" -ldflags "$extra_ldflags" -o "$compile_dir/Vox" "$repo_dir"
 elif [ "$c_mode" = parallel ]; then
-    # V compiles the split units itself and links them. Without native-header
-    # split support, or when native code would be duplicated in every unit, the
-    # helper leaves no executable and the sealed single-unit compile below runs.
-    if [ "$v_prod" = 1 ]; then
-        v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
-            --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
-            -cflags "$extra_cflags" -ldflags "$extra_ldflags" "$repo_dir"
-    else
-        v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
-            --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
-            -cflags "$extra_cflags -flto=thin" \
-            -ldflags "$extra_ldflags -flto=thin${parallel_lto_ldflags:-}" "$repo_dir"
-    fi
+    (
+        # V compiles and links the split units. If it cannot split the native
+        # headers, the helper leaves no executable and the fallback runs.
+        # Explicit -b c also retains a second copy of the generated C. Rely on
+        # the project backend when it already selects C. VOX_KEEP_C still works.
+        if [ "$project_v_backend" != c ]; then set -- -b c "$@"; fi
+        if [ "$v_prod" = 1 ]; then
+            v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
+                --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
+                -cflags "$extra_cflags" -ldflags "$extra_ldflags" "$repo_dir"
+        else
+            v_tool parallel_browser_compile --receipt "$VOX_BUILD_RECEIPT_DIR" \
+                --output "$compile_dir/Vox" -- "$v_compiler" "$@" \
+                -cflags "$extra_cflags -flto=thin" \
+                -ldflags "$extra_ldflags -flto=thin${parallel_lto_ldflags:-}" "$repo_dir"
+        fi
+    )
 else
     v_prod_json=false
     if [ "$v_prod" = 1 ]; then v_prod_json=true; fi
@@ -461,7 +466,7 @@ if [ ! -f "$compile_dir/Vox" ]; then
     compile_browser_v() {
         v_tool production_source_manifest compile --root "$repo_dir" \
             --inventory "$VOX_BUILD_RECEIPT_DIR/source-inventory.json" \
-            --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" "$@"
+            --component-dir "$VOX_BUILD_RECEIPT_DIR/browser-sources" --command "$v_compiler" -b c "$@"
     }
     if [ -n "$extra_ldflags" ]; then
         compile_browser_v "$@" \
