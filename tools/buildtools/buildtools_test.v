@@ -412,9 +412,10 @@ fn test_stage_compact_browser_preserves_bundle_signature_and_entitlements() ! {
 			+ 'int main(void) { return payload[0] != 90; }\n')!
 		executable := join(scratch, 'Vox')
 		checked(['clang', source, '-o', executable])!
-		stage_compact_browser(arguments(['--executable', executable, '--bundle', bundle,
-			'--entitlements', join(root_dir(), 'packaging/Vox.entitlements.plist'),
-			'--input-compressor', compressor], []string{})!)!
+		mut options := ['--executable', executable, '--bundle', bundle,
+			'--entitlements', join(root_dir(), 'packaging/Vox.entitlements.plist')]
+		if compact { options << ['--input-compressor', compressor] }
+		stage_compact_browser(arguments(options, []string{})!)!
 		remove(scratch)!
 		staged := join(binary_dir, 'Vox')
 		assert digest(helper)! == helper_digest

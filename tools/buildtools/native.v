@@ -83,7 +83,7 @@ fn localize(executable string, build_directory string) ! {
 }
 
 fn stage_compact_browser(a Args) ! {
-	compressor := compact_file_compressor(a)!
+	compressor := if a.has('--input-compressor') { compact_file_compressor(a)! } else { '' }
 	executable := real(a.required('--executable')!)
 	bundle := real(a.required('--bundle')!)
 	entitlements := real(a.required('--entitlements')!)

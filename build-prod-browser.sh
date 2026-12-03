@@ -503,7 +503,10 @@ executable="$compile_dir/Vox"
 # create its temporary executable even when the bundle volume is nearly full.
 v_tool localize_bundle_rpaths "$executable" "$build_dir"
 v_tool build_harfbuzz --check-executable "$executable"
-if [ -z "$input_compressor" ]; then
+sign_in_scratch=0
+if [ -n "$input_compressor" ] || [ "$(stat -f %d "$compile_dir")" != "$(stat -f %d "$binary_dir")" ]; then
+    sign_in_scratch=1
+else
     mv -f "$executable" "$binary_dir/Vox"
 fi
 
@@ -544,6 +547,9 @@ entitlements="$repo_dir/packaging/Vox.entitlements.plist"
 if [ -n "$input_compressor" ]; then
     v_tool stage_compact_browser --input-compressor "$input_compressor" \
         --executable "$executable" --bundle "$bundle_dir" --entitlements "$entitlements"
+elif [ "$sign_in_scratch" = 1 ]; then
+    v_tool stage_compact_browser --executable "$executable" --bundle "$bundle_dir" \
+        --entitlements "$entitlements"
 elif command -v codesign >/dev/null 2>&1; then
     codesign --force --sign - --entitlements "$entitlements" "$bundle_dir" >/dev/null
 fi

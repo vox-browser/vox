@@ -225,7 +225,7 @@ fn retain_compact_file(compressor string, source string, destination string) ! {
 	// Large files live on scratch until their compressed copies are ready.
 	// ditto preserves the resource fork and compression flag across volumes.
 	size := os.file_size(source)
-	compact := size >= 8 * 1024 * 1024
+	compact := compressor != '' && size >= 8 * 1024 * 1024
 	if compact {
 		checked([compressor, '-c', '-T', 'LZFSE', source])!
 		if digest(source)! != expected {
