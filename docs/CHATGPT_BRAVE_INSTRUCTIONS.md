@@ -1,5 +1,208 @@
 # ChatGPT instruction comparison
 
+## Native batch preparation and site warmup on December 4, 2026
+
+A cold active replay on the previous parallel production bundle matched
+the reference and content. It installed 135 in-process batches with
+11,596 bodies and no external compiler calls, then reported 2,594
+compiled entries and 271,344 direct steps at capture. A separate stack
+sample recorded 595 main-thread observations. Batch selection was visible
+on the main thread, and the generated runner preamble appeared on the
+preparation path.
+
+Commit `368dc59db` narrows the pending-key sort to the prefix buckets
+that can contribute to the next 128-body batch. It retains the entire
+last bucket, preserving exact key order and the existing bytecode-size
+limit. Commit `013cbc030` retains the packaged runner header and its
+ABI-derived paths for reuse across batches. It still checks that each
+asset exists when used. The focused header test checks the exact source
+and filenames as well as asset removal.
+
+Each component row reports the median of seven alternating staged
+production pairs. The sort fixture verified identical ordered batches
+and counts. The header fixture prepared 180 batches per trial and
+verified identical output bytes and computed filenames. It used
+packaged path markers to isolate preparation. The production browser
+checks exercised the mapped runner separately.
+
+| Fixture | Control instructions | Candidate instructions | Reduction |
+| --- | ---: | ---: | ---: |
+| Drain 4,096 pending keys | 63,269,117 | 19,663,123 | 68.92% |
+| Drain 8,192 keys with interleaved arrivals | 126,695,934 | 44,127,084 | 65.17% |
+| Prepare 180 batches of 16 bodies | 434,543,683 | 315,190,579 | 27.47% |
+| Prepare 180 batches of 128 bodies | 550,358,626 | 444,877,672 | 19.17% |
+
+Both component guards and all measured processes exited zero. The
+one-minute load reached 46.02 on the 18-CPU host during the header
+fixture. The measurements are retired instructions on the running
+processes.
+
+The site warmup test exposed a readiness failure with both sort
+policies. A site marker could refer to code published under a batch
+receipt while the readiness scan only recognized per-function records.
+Commit `e2515eb06` reads both formats and verifies that the selected
+native library exists. The regression covers overlapping receipts and
+a missing library. The detached compiler also releases the complete
+mapping after publication. Explicit LibJS measurements continue to
+select LibJS from launch. The separate automatic warmup check allows
+the initial visit to use JavaScriptCore by design.
+
+Focused checks used V `0.5.2 3c6a222`, `-enable-globals` and
+`-memory-limit 10G` under the 3 GiB guard. The batch selection,
+startup, native bindings, compiler, completion, receipt and site
+queue tests passed in default GC, `-gc none` and staged
+`-prealloc -gc none -d vox_js_heap` with arena and retired-heap
+poisoning. Site warmup passed in all three modes with both receipt
+formats after the fix. The exact AST corpus exited 1 with 99 passes
+and the existing `classes.js` difference.
+
+### Cold launch comparison against Brave
+
+The benchmark used the 33-unit parallel `-prod` production bundle.
+Its executable SHA-256 was
+`fec7f2affbf1369ad54628d6c907d55ddb350635644dbaf50ba29a1521b8ecc5`.
+The verified build inputs reached `deb387d04`
+and included other shared checkout changes. The input digest was
+`d8d7f304a72955b1570ad394d8e673d2a88465e56944e2ab534d4aba666e5e84`.
+Brave's executable and framework were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The packaged LibJS runner was
+`1b6c5a883d806ae575e65892777e2e8cf1179417dea3819a07d2058ce424a1df`.
+The archive manifest and pixel reference were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Seven alternating fresh-process pairs used the original author scripts,
+the unfocused 1024×768 viewport at 2×, a five-second settle and fresh
+private profiles and caches. OS filesystem and shader caches were
+retained. Both counters start at exclusive resource-coalition creation.
+Vox ends when it encodes the PNG. Brave's bounds bracket encoding and
+delivery to CDP. Every pair passed content, exact pixels, browser exits
+and process ownership. Every Vox capture compiled JavaScript in-process
+with zero external compiler invocations.
+
+| Pair | Vox launch | Brave launch lower–upper | Compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,670,847,376 | 61,465,694,907–61,505,730,722 | 4,376 |
+| 2 | 30,248,532,677 | 16,861,494,159–16,872,299,684 | 5,147 |
+| 3 | 30,533,568,013 | 16,821,206,936–16,846,721,180 | 5,400 |
+| 4 | 30,049,968,549 | 16,861,562,817–16,889,985,688 | 4,378 |
+| 5 | 30,372,611,176 | 16,804,665,639–16,835,570,903 | 4,891 |
+| 6 | 31,588,476,210 | 16,848,280,488–16,855,712,591 | 5,913 |
+| 7 | 30,364,120,985 | 16,756,260,204–16,783,572,344 | 5,289 |
+
+Vox's median was **30,372,611,176** instructions and
+Brave's median lower bound was **16,848,280,488**.
+The conservative ratio was **1.8852×**.
+The first Brave trial retired over 61 billion instructions. Its inputs,
+content, pixels and ownership passed, and it remains in the cohort.
+The 52-process adoption check passed and peak
+sampled RSS was 1,429,700,608 bytes. Host one-minute loads
+ranged from 8.52 to 10.36. The comparator and guard
+exited 1 because the performance gate remained unmet.
+
+### Native execution and warmup
+
+The guarded explicit LibJS production smoke exited zero. A separate
+cold archive replay and a fresh process over its cache passed the
+active 1× content and exact pixel checks with JavaScriptCore
+uninitialized. The cold process compiled 11,054 bodies in 127 mapped
+batches and executed 3,681 compiled entries and 264,973 direct steps.
+The revisit reopened 4,397 compiled bodies with the external compiler
+disabled and zero misses or new compilation. It ran 391,869 compiled
+entries and 13,740,447 direct steps. Both browsers and guards exited
+zero.
+
+With automatic site warmup enabled, a loopback fixture published a
+ready marker on the initial JavaScriptCore visit. A fresh browser at
+the same URL selected LibJS and reopened two compiled script bodies.
+It executed 13 compiled entries and 708 direct steps and produced the
+same result and identical document PNG. Two other bodies missed the
+cache and a compile request failed under the deliberately disabled
+external compiler. The fixture verifies the engine transition and
+reuse of the ready script. Both browsers and the guard exited zero.
+
+### Live guest chat
+
+A fresh guest process used the configured connection to submit a
+prompt through native key events. It displayed the prompt and “hello”
+in conversation rows with nonzero layout sizes. The site's current
+rows exposed `data-message-role`, which the native observer used to
+confirm the reply. LibJS executed 598,705 compiled entries and
+14,921,950 direct steps with JavaScriptCore uninitialized. The reply
+audit reported no native errors. The browser and guard exited zero.
+
+### Matched Vox compiler policies
+
+Four cold alternating pairs used the identical author scripts, capture
+boundaries and viewport. Both sides ran the same 33-unit Vox executable
+`98d4d9206986696712f2f89e1d8f56922991dbd21a59ccda1cd6dc15990e6a68`.
+The control set `VOX_LIBJS_NATIVE_SORT_ALL_PENDING=1` and
+`VOX_LIBJS_REGENERATE_PACKAGED_PREAMBLE=1`. The candidate used the
+new compiler policies. Both used empty browser and native caches and
+compiled without invoking the external compiler. All eight browser
+exits, content and exact pixel checks, and ownership audits passed.
+
+| Pair | Control instructions | Candidate instructions | Control bodies | Candidate bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 30,469,836,421 | 31,074,269,407 | 4,386 | 9,054 |
+| 2 | 30,054,018,401 | 30,512,755,812 | 5,146 | 5,275 |
+| 3 | 30,094,636,822 | 30,687,389,730 | 4,758 | 5,655 |
+| 4 | 30,500,283,534 | 30,702,440,937 | 4,892 | 4,632 |
+
+The median rose from **30,282,236,621.5** to **30,694,915,333.5** instructions
+(1.36% higher). The candidate finished more native bodies
+before PNG encoding in three of four pairs. It finished fewer bodies
+in the fourth pair, which also measured higher. The component savings
+did not translate to a page saving in this cohort. The guard adopted
+16 processes and sampled 772,210,688
+bytes peak RSS. The guard returned the diagnostic comparator's exit 1.
+Host one-minute loads ranged from 8.14 to 10.06.
+
+A second diagnostic enabled one change at a time against the
+same two-control settings with the same executable SHA-256
+`98d4d9206986696712f2f89e1d8f56922991dbd21a59ccda1cd6dc15990e6a68`.
+All eight browser exits, content and exact pixel checks, and ownership
+audits passed. Each optimization had one higher and one lower
+instruction count. This small follow-up did not isolate a consistent
+page effect. Both changes remain enabled based on their exact-output
+component savings. Neither receives whole-page optimization credit.
+
+| Pair | Enabled change | Control instructions | Candidate instructions | Control bodies | Candidate bodies |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Fewer sorted keys | 29,974,067,824 | 30,311,866,655 | 4,503 | 5,143 |
+| 2 | Fewer sorted keys | 29,908,296,611 | 29,507,081,753 | 4,633 | 3,867 |
+| 3 | Runner header reuse | 29,752,961,221 | 29,711,359,381 | 3,750 | 3,868 |
+| 4 | Runner header reuse | 29,440,501,119 | 29,618,424,829 | 3,868 | 3,992 |
+
+The guard adopted 16 processes, sampled
+768,327,680 bytes peak RSS and returned the diagnostic
+comparator's exit 1. One-minute host loads were 5.18 to 6.86.
+All 46 focused observer and diagnostic tool tests passed under the guard.
+The 5,000,000-instruction broad-check cadence remains unchanged.
+
+### Runtime profile after the comparison
+
+A separate active 1× replay on the same executable passed the archive
+content and exact pixel checks and exited zero under the guard. It
+sampled the browser main thread through PNG encoding with
+`VOX_PROFILE_INSTRUCTIONS=1`,
+`VOX_DIAGNOSTIC_LOAD_STAGES=1` and
+`VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1`.
+The summary needed the browser PID because stages from another
+process were present. The run inherited a nonexclusive coalition,
+so only the main-thread counters are used here.
+
+The instrumented main thread retired 41,585,199,185 instructions.
+The exclusive counters reported 5,316,745,444 in 519 Promise jobs,
+3,989,372,091 in 42 author-queued microtasks, 2,515,808,100 in seven
+LibJS heap collections and 2,175,743,823 in executable preparation.
+One Promise job accounted for 2,171,510,107 exclusive instructions.
+The 3,724,040,450 instructions in platform timer delivery include
+callback work that lacked a more specific stage. This instrumented,
+longer observation identifies runtime hotspots.
+
 ## LibJS call frames and warm native lookup on December 4, 2026
 
 ### Profile and matched components
