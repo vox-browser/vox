@@ -1,10 +1,15 @@
 module libjs
 
+import os
 import strings
 
 const native_bulk_binding_step = u32(1)
 const native_bulk_argument_step = u32(2)
 const native_bulk_add_step = u32(3)
+const native_bulk_jump_true_step = u32(4)
+const native_bulk_jump_false_step = u32(5)
+const native_bulk_not_step = u32(6)
+const keep_inline_bulk_branches = os.getenv('VOX_LIBJS_INLINE_BULK_BRANCHES') == '1'
 // Small bodies keep direct calls to their operation helpers.
 const native_bulk_minimum_planned_steps = 8
 
@@ -19,7 +24,7 @@ struct NativeBulkStepSeed {
 	row [6]u32
 }
 
-fn native_bulk_step_record(instruction Instruction, executable &Executable, pc u32) ![6]u32 {
+fn native_bulk_step_record(instruction Instruction, executable &Executable, pc u32, branches bool) ![6]u32 {
 	match instruction.op {
 		.get_binding, .get_callee_and_this {
 			plan := native_binding_plan(instruction, executable, pc) or { return [6]u32{} }
@@ -36,18 +41,28 @@ fn native_bulk_step_record(instruction Instruction, executable &Executable, pc u
 			right := native_slot(instruction.rhs, executable)!
 			return [native_bulk_add_step, dst, left, right, u32(0), u32(0)]!
 		}
+		.jump_if_true, .jump_if_false, .not_op {
+			if !branches { return [6]u32{} }
+			src := native_slot(instruction.lhs, executable)!
+			if instruction.op == .not_op {
+				dst := native_slot(instruction.dst, executable)!
+				return [native_bulk_not_step, src, dst, u32(0), u32(0), u32(0)]!
+			}
+			step := if instruction.op == .jump_if_true { native_bulk_jump_true_step } else { native_bulk_jump_false_step }
+			return [step, src, instruction.target, u32(0), u32(0), u32(0)]!
+		}
 		else { return [6]u32{} }
 	}
 }
 
-fn native_bulk_step_table(executable &Executable) !NativeBulkStepTable {
+fn native_bulk_step_table(executable &Executable, branches bool) !NativeBulkStepTable {
 	mut first := -1
 	mut end := 0
 	mut count := 0
 	mut seed := [native_bulk_minimum_planned_steps]NativeBulkStepSeed{}
 	mut rows := [][6]u32{}
 	for pc, instruction in executable.instructions {
-		row := native_bulk_step_record(instruction, executable, u32(pc))!
+		row := native_bulk_step_record(instruction, executable, u32(pc), branches)!
 		if row[0] == 0 { continue }
 		count++
 		end = pc + 1
@@ -70,9 +85,10 @@ fn (table &NativeBulkStepTable) has(pc int) bool {
 	return pc >= table.first && pc < table.end && table.rows[pc - table.first][0] != 0
 }
 
-// The helpers retain their individual guards and accounting. A zero row ends
-// the run; a failed guard returns the exact PC for the ordinary VM callback.
-const native_bulk_planned_steps = 'static int planned_steps(void *state,NV *v,uint64_t *budget,uint8_t limited,uint64_t *fast_steps,uint32_t argc,uint32_t *next,uint32_t first,const uint32_t rows[][6]) {
+// The helpers retain their individual guards and accounting. A zero row or a
+// branch leaving the table returns to native dispatch. A failed guard returns
+// the exact PC for the ordinary VM callback.
+const native_bulk_planned_steps = 'static int planned_steps(void *state,NV *v,uint64_t *budget,uint8_t limited,uint64_t *fast_steps,uint32_t argc,uint32_t *next,uint32_t first,uint32_t count,const uint32_t rows[][6]) {
  uint32_t pc=*next;
  for(;;pc++) {
   const uint32_t *row=rows[pc-first];
@@ -81,6 +97,23 @@ const native_bulk_planned_steps = 'static int planned_steps(void *state,NV *v,ui
    case ${native_bulk_binding_step}: if(binding_step(state,row+1,v,budget,limited,fast_steps)) continue; break;
    case ${native_bulk_argument_step}: if(read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) continue; break;
    case ${native_bulk_add_step}: if(add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps)) continue; break;
+   case ${native_bulk_jump_true_step}:
+   case ${native_bulk_jump_false_step}: {
+    int truth=branch_truth(v[row[1]],budget,limited,fast_steps);
+    if(truth<0) break;
+    if(truth==(row[0]==${native_bulk_jump_true_step})) {
+     uint32_t target=row[2];
+     if(target-first>=count) { *next=target; return 1; }
+     pc=target-1;
+    }
+    continue;
+   }
+   case ${native_bulk_not_step}: {
+    int truth=branch_truth(v[row[1]],budget,limited,fast_steps);
+    if(truth<0) break;
+    v[row[2]]=boolean(!truth);
+    continue;
+   }
   }
   *next=pc; return 0;
  }
@@ -94,5 +127,5 @@ fn (table &NativeBulkStepTable) write_dispatch(mut source strings.Builder) {
 			source.writeln('[${pc - table.first}]={${row[0]},${row[1]},${row[2]},${row[3]},${row[4]},${row[5]}},')
 		}
 	}
-	source.writeln('}; if(!planned_steps(state,v,budget,limited,fast_steps,argc,&next,${table.first}u,steps)) goto fallback; goto dispatch; }')
+	source.writeln('}; if(!planned_steps(state,v,budget,limited,fast_steps,argc,&next,${table.first}u,${table.end - table.first}u,steps)) goto fallback; goto dispatch; }')
 }

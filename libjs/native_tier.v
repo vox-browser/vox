@@ -411,7 +411,9 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	mut planned_dispatch := strings.new_builder(256)
 	for index, executable in executables {
 		moves := if fast_compile { native_bulk_move_table(executable)! } else { NativeBulkMoveTable{} }
-		steps := if fast_compile { native_bulk_step_table(executable)! } else { NativeBulkStepTable{} }
+		steps := if fast_compile {
+			native_bulk_step_table(executable, bulk_primitive_truth && !keep_inline_bulk_branches)!
+		} else { NativeBulkStepTable{} }
 		mut has_properties := false
 		mut has_bulk_truth_branch := false
 		mut property_plans := []string{len: if fast_compile { executable.instructions.len } else { 0 }}
@@ -421,7 +423,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 				if instruction.target >= u32(branch_targets.len) { return error('Jump target out of range') }
 				branch_targets[instruction.target] = true
 			}
-			if bulk_primitive_truth && instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
+			if bulk_primitive_truth && !steps.has(offset) && instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
 				has_bulk_truth_branch = true
 			}
 			if fast_compile || !has_properties {

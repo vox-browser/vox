@@ -265,6 +265,83 @@ fn test_bulk_planned_steps_keep_branch_and_resume_pcs_and_guard_accounting() {
 	assert budget == 0 && steps == 19
 }
 
+fn stop_at_planned_branch_failure(opaque voidptr, pc u32) u32 {
+	mut trace := unsafe { &SlowSpanTrace(opaque) }
+	trace.positions << pc
+	return 0xffffffff
+}
+
+fn test_bulk_planned_conditional_jumps_account_for_taken_steps() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-planned-branches-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	executable := &Executable{
+		registers_and_locals_count: 7
+		instructions: [
+			Instruction{op: .get_argument, dst: Operand.register(5)},
+			Instruction{op: .jump_if_true, lhs: Operand.register(5), target: 3},
+			Instruction{op: .not_op, lhs: Operand.register(5), dst: Operand.register(5)},
+			Instruction{op: .not_op, lhs: Operand.register(5), dst: Operand.register(6)},
+			Instruction{op: .jump_if_false, lhs: Operand.register(6), target: 8},
+			Instruction{op: .not_op, lhs: Operand.register(6), dst: Operand.register(6)},
+			Instruction{op: .jump_if_true, lhs: Operand.register(5), target: 3},
+			Instruction{op: .not_op, lhs: Operand.register(6), dst: Operand.register(6)},
+			Instruction{op: .jump_if_true, lhs: Operand.register(5), target: 10},
+			Instruction{op: .nop},
+			Instruction{op: .end, lhs: Operand.register(6)},
+		]
+		bytecode_length: 11
+	}
+	executable.validate(1)!
+	source, count := native_source([executable], true)!
+	assert count == 11
+	if !keep_inline_bulk_branches {
+		assert source.contains('[1]={4,5,3,0,0,0}')
+		assert source.contains('[4]={5,6,8,0,0,0}')
+		assert source.contains('[3]={6,5,6,0,0,0}')
+		assert source.contains('L3: next=3; goto planned;')
+		assert !source.contains('L2:;')
+	}
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	mut frame := ExecutionContext.create(7, [], 1)
+	mut trace := &SlowSpanTrace{}
+	for argument in [true, false] {
+		frame.set_argument(0, Value.from_bool(argument))
+		mut pc := u32(0)
+		mut budget := if argument { u64(6) } else { u64(7) }
+		expected_steps := budget
+		mut steps := u64(0)
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc,
+			stop_at_planned_branch_failure, &steps, 1) == 0xffffffff
+		returned := frame.values[register_return_value]
+		assert returned.is_boolean() && !returned.as_bool()
+		assert pc == 0xfffffffe && budget == 0 && steps == expected_steps
+	}
+	assert trace.positions.len == 0
+
+	// Resume inside the plan and take a backward branch before exhausting
+	// the budget. The callback must receive the first uncharged position.
+	mut pc := u32(6)
+	mut budget := u64(2)
+	mut steps := u64(0)
+	frame.values[5] = Value.from_bool(true)
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc,
+		stop_at_planned_branch_failure, &steps, 1) == 0xffffffff
+	assert trace.positions == [u32(4)]
+	assert budget == 0 && steps == 2
+
+	pc = 1
+	budget = 1
+	frame.values[5] = js_special_empty_value()
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc,
+		stop_at_planned_branch_failure, &steps, 1) == 0xffffffff
+	assert trace.positions == [u32(4), 1]
+	assert budget == 1 && steps == 2
+}
+
 fn test_bulk_native_steps_count_once_and_share_the_isolated_slow_fallback() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-steps-${os.getpid()}')
 	os.mkdir(directory)!
