@@ -152,10 +152,10 @@ def verify_compiler_captures(directory, cache, abi):
     for name, sha in libraries.items():
         if digest(source / name) != sha:
             raise ValueError(f'Prepared library digest mismatch: {name}')
-        code, source_sha = captured_source(directory, sha)
+        code, source_sha, flags = captured_source(directory, sha)
         if digest(code) != source_sha:
             raise ValueError(f'Captured C digest mismatch: {name}')
-        batches[name] = dict(library_sha256=sha, source_sha256=source_sha)
+        batches[name] = dict(library_sha256=sha, source_sha256=source_sha, c_flags=list(flags))
     return dict(directory=str(directory), abi=abi, records=len(records), batches=batches)
 
 

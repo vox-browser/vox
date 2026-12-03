@@ -144,7 +144,8 @@ class NativeCacheReceiptTests(unittest.TestCase):
 
     def test_records_verified_captures_for_all_cache_libraries(self):
         self.assertEqual(self.verify(), dict(directory=str(self.captures), abi=self.abi, records=1,
-            batches={self.library.name: dict(library_sha256=self.sha, source_sha256=benchmark.digest(self.code))}))
+            batches={self.library.name: dict(library_sha256=self.sha,
+                source_sha256=benchmark.digest(self.code), c_flags=list(C_FLAGS))}))
 
     def test_missing_or_changed_cannot_supply_a_capture_receipt(self):
         self.code.write_text('void vox_native_0(void) { int changed = 1; }\n')

@@ -8,7 +8,7 @@ from threading import Barrier
 import unittest
 from unittest.mock import patch
 
-from libjs_capture_native_compiler import C_FLAGS, capture_compile
+from libjs_capture_native_compiler import BULK_C_FLAGS, C_FLAGS, capture_compile
 from libjs_pack_native_cache import (compile_captured_batch, digest, libraries_from_trace,
                                     link_group, pack_cache, pack_from_benchmark)
 
@@ -173,13 +173,16 @@ class PackNativeCacheTests(unittest.TestCase):
             pack_cache(self.cache, self.abi, self.objects, self.receipt, None, self.output, trace=trace)
         self.assertFalse(self.output.exists())
 
-    def build_captured_library(self, value):
+    def build_captured_library(self, value, flags=C_FLAGS):
         staging = self.root / f"batch-{value}"
         staging.mkdir()
         source, output = staging / "code.c", staging / "code.dylib"
-        source.write_text(f"int vox_native_0(void) {{ return {value}; }}\n")
+        source.write_text(
+            "#ifdef __OPTIMIZE__\n#define OPTIMIZED 1\n#else\n#define OPTIMIZED 0\n#endif\n"
+            f"int vox_native_0(void) {{ return OPTIMIZED == {int(flags == C_FLAGS)} ? {value} : -1; }}\n"
+        )
         captures = self.root / "captures"
-        capture_compile([*C_FLAGS, "-dynamiclib", str(source), "-o", str(output)], captures)
+        capture_compile([*flags, "-dynamiclib", str(source), "-o", str(output)], captures)
         sha = digest(output)
         saved = captures / sha / "code.c"
         self.assertEqual(saved.read_bytes(), source.read_bytes())
@@ -190,8 +193,8 @@ class PackNativeCacheTests(unittest.TestCase):
         (self.directory / (key + ".json")).write_text(json.dumps(record))
         return library.name, saved
 
-    def test_captured_batches_reopen_with_distinct_symbols(self):
-        selected = [self.build_captured_library(value)[0] for value in (4, 5)]
+    def test_captured_batches_reopen_with_distinct_symbols_and_original_flags(self):
+        selected = [self.build_captured_library(4)[0], self.build_captured_library(5, BULK_C_FLAGS)[0]]
         both_started = Barrier(2, timeout=5)
 
         def compile_together(*batch):
@@ -219,11 +222,11 @@ class PackNativeCacheTests(unittest.TestCase):
         selected = [self.build_captured_library(value)[0] for value in (4, 5)]
         both_started = Barrier(2, timeout=5)
 
-        def fail_one(input_c, mapping, name):
+        def fail_one(input_c, mapping, name, flags):
             both_started.wait()
             if name == selected[0]:
                 raise subprocess.CalledProcessError(1, ["clang", str(input_c)])
-            return compile_captured_batch(input_c, mapping, name)
+            return compile_captured_batch(input_c, mapping, name, flags)
 
         with patch("libjs_pack_native_cache.compile_captured_batch", side_effect=fail_one):
             with self.assertRaises(subprocess.CalledProcessError):
@@ -236,10 +239,10 @@ class PackNativeCacheTests(unittest.TestCase):
         selected = sorted(self.build_captured_library(value)[0] for value in (4, 5))
         checkpoint = self.root / "checkpoint"
 
-        def interrupted(input_c, mapping, name):
+        def interrupted(input_c, mapping, name, flags):
             if name == selected[1]:
                 raise subprocess.CalledProcessError(1, ["clang", str(input_c)])
-            return compile_captured_batch(input_c, mapping, name)
+            return compile_captured_batch(input_c, mapping, name, flags)
 
         with patch("libjs_pack_native_cache.compile_captured_batch", side_effect=interrupted):
             with self.assertRaises(subprocess.CalledProcessError):
@@ -254,7 +257,7 @@ class PackNativeCacheTests(unittest.TestCase):
             report = pack_cache(self.cache, self.abi, None, None, selected, self.output,
                                 captures=self.root / "captures", jobs=2, object_checkpoint=checkpoint)
         compile_batch.assert_called_once()
-        self.assertEqual(compile_batch.call_args.args[-1], selected[1])
+        self.assertEqual(compile_batch.call_args.args[2], selected[1])
         self.assertEqual((report["compiled_objects"], report["reused_objects"]), (1, 1))
 
         with (checkpoint / saved[selected[0]]["object"]).open("ab") as obj:
@@ -264,6 +267,21 @@ class PackNativeCacheTests(unittest.TestCase):
             pack_cache(self.cache, self.abi, None, None, selected, another_output,
                        captures=self.root / "captures", object_checkpoint=checkpoint)
         self.assertFalse(another_output.exists())
+
+    def test_checkpoint_rejects_changed_compiler_flags(self):
+        selected = [self.build_captured_library(value)[0] for value in (4, 5)]
+        checkpoint = self.root / "checkpoint"
+        captures = self.root / "captures"
+        pack_cache(self.cache, self.abi, None, None, selected, self.output,
+                   captures=captures, object_checkpoint=checkpoint)
+        record = captures / digest(self.directory / selected[0]) / "receipt.json"
+        metadata = json.loads(record.read_bytes())
+        record.write_text(json.dumps(dict(metadata, c_flags=list(BULK_C_FLAGS))))
+        other = self.root / "other-output"
+        with self.assertRaisesRegex(ValueError, "Checkpoint object inputs changed"):
+            pack_cache(self.cache, self.abi, None, None, selected, other, captures=captures,
+                       object_checkpoint=checkpoint)
+        self.assertFalse(other.exists())
 
     def test_rejects_mutated_captured_source(self):
         first, source = self.build_captured_library(4)

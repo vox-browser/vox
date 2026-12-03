@@ -121,10 +121,10 @@ def link_group(source, objects, receipt, selected, libraries, symbols, work):
     return link_objects(work, inputs, expected)
 
 
-def compile_captured_batch(input_c, mapping, name):
+def compile_captured_batch(input_c, mapping, name, flags):
     obj = input_c.with_suffix(".o")
     defines = [f"-Dvox_native_{old}=vox_native_{new}" for old, new in mapping.items()]
-    subprocess.run([CLANG, *C_FLAGS, "-fPIC", *defines, "-c", str(input_c), "-o", str(obj)], check=True)
+    subprocess.run([CLANG, *flags, "-fPIC", *defines, "-c", str(input_c), "-o", str(obj)], check=True)
     if exports(obj) != set(mapping.values()):
         raise ValueError(f"Captured C has different exports: {name}")
     return obj
@@ -185,10 +185,11 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
     for index, (name, original) in enumerate(exported.items()):
         if not symbols[name] <= original:
             raise ValueError(f"Capture and cache library differ: {name}")
-        captured, source_sha = captured_source(captures, libraries[name])
-        if compiler_batches is not None and compiler_batches.get(name) != dict(
-                library_sha256=libraries[name], source_sha256=source_sha):
-            raise ValueError(f"Compiler capture differs from the seed results: {name}")
+        captured, source_sha, flags = captured_source(captures, libraries[name])
+        if compiler_batches is not None:
+            expected_capture = {"c_flags": list(C_FLAGS), **compiler_batches.get(name, {})}
+            if expected_capture != dict(library_sha256=libraries[name], source_sha256=source_sha, c_flags=list(flags)):
+                raise ValueError(f"Compiler capture differs from the seed results: {name}")
         input_c = work / f"batch-{index}.c"
         mapping = {number: next_symbol + offset for offset, number in enumerate(sorted(original))}
         next_symbol += len(mapping)
@@ -199,6 +200,7 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
         if name in saved:
             row = saved[name]
             if (row["object"] != obj.name or row["source_sha256"] != source_sha
+                    or tuple(row.get("c_flags", C_FLAGS)) != flags
                     or row["original_symbols"] != sorted(original)
                     or row["first_remapped_symbol"] != min(mapping.values())):
                 raise ValueError(f"Checkpoint object inputs changed: {name}")
@@ -211,17 +213,17 @@ def link_captured_group(source, captures, selected, libraries, symbols, work, co
             shutil.copyfile(captured, input_c)
             if digest(input_c) != source_sha:
                 raise ValueError(f"Captured C digest mismatch: {name}")
-            batches.append((input_c, mapping, name))
+            batches.append((input_c, mapping, name, flags))
         expected.update(mapping.values())
 
     def retain(batch, obj):
         if checkpoint is None:
             return
-        _, mapping, name = batch
+        _, mapping, name, flags = batch
         saved_object = checkpoint / obj.name
         shutil.copyfile(obj, saved_object)
         saved[name] = dict(object=obj.name, object_sha256=digest(saved_object),
-                           source_sha256=source_hashes[name], original_symbols=sorted(mapping),
+                           source_sha256=source_hashes[name], c_flags=list(flags), original_symbols=sorted(mapping),
                            first_remapped_symbol=min(mapping.values()))
         temporary = checkpoint / "objects.json.tmp"
         temporary.write_text(json.dumps(receipt, indent=2) + "\n")
