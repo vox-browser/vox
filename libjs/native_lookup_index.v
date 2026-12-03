@@ -186,14 +186,6 @@ fn native_lookup_library_name(name string) bool {
 	return name.ends_with(dl.dl_ext) && valid_native_digest(name.all_before_last(dl.dl_ext))
 }
 
-@[direct_array_access]
-fn native_lookup_put_u32(mut bytes []u8, value u32) {
-	bytes << u8(value)
-	bytes << u8(value >> 8)
-	bytes << u8(value >> 16)
-	bytes << u8(value >> 24)
-}
-
 // The source digest, filename and function role identify the executable within
 // this build; the bytecode encoding and frame layout are included as well, so a
 // nondeterministic compilation can only miss. The per-source digest is retained;
@@ -218,31 +210,29 @@ fn (mut index NativeLookupIndex) key(cache &NativeCodeCache, executable &Executa
 }
 
 fn native_lookup_key_in_workspace(prefix string, executable &Executable) string {
-	mut bytes := []u8{cap: 32 + executable.instructions.len * 44}
-	for value in [executable.registers_and_locals_count, executable.local_index_base,
-		u32(executable.constants.len), u32(executable.local_variable_names.len),
-		u32(executable.identifier_table.len), executable.bytecode_length, u32(executable.instructions.len)] {
-		native_lookup_put_u32(mut bytes, value)
-	}
-	for instruction in executable.instructions {
-		for value in [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
-			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
-			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
-			native_lookup_put_u32(mut bytes, value)
-		}
-		for argument in executable.arguments_of(instruction.arguments) { native_lookup_put_u32(mut bytes, argument.raw) }
-	}
 	filename := if code := executable.source_code {
 		code.filename.str().all_before('#vox-libjs-inline-')
 	} else {
 		''
 	}
-	mut builder := strings.new_builder(bytes.len + prefix.len + executable.native_cache_scope.len + 96)
-	builder.write_string(prefix)
-	builder.write_string(native_cache_digest_string(filename))
-	builder.write_string(':${executable.native_cache_scope}:')
-	builder.write(bytes) or {}
-	return native_cache_digest_string(builder.str())
+	text := '${prefix}${native_cache_digest_string(filename)}:${executable.native_cache_scope}:'
+	header := [executable.registers_and_locals_count, executable.local_index_base,
+		u32(executable.constants.len), u32(executable.local_variable_names.len),
+		u32(executable.identifier_table.len), executable.bytecode_length, u32(executable.instructions.len)]!
+	mut bytes := []u8{cap: text.len + 4 * (header.len + 10 * executable.instructions.len
+		+ executable.argument_operands.len)}
+	unsafe {
+		bytes.push_many(text.str, text.len)
+	}
+	native_key_words(mut bytes, &header[0], header.len)
+	for instruction in executable.instructions {
+		fields := [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
+			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
+			u32(instruction.strict), u32(instruction.annex_b), instruction.arguments.len]!
+		native_key_words(mut bytes, &fields[0], fields.len)
+		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
+	}
+	return native_cache_digest_bytes(bytes)
 }
 
 // Open a learned record. A failure drops it; the caller then uses the

@@ -163,6 +163,42 @@ fn test_index_keys_encode_bytecode_in_a_temporary_workspace() {
 	assert lookup_index.key(cache, other) != expected
 }
 
+fn test_lookup_key_preserves_the_persisted_frame_and_operand_encoding() {
+	defer { set_native_key_encoding_for_testing(true) }
+	executable := &Executable{
+		registers_and_locals_count: 9
+		local_index_base: 8
+		constants: [Value.from_i32(42)]
+		local_variable_names: [utf16_string('local')]
+		identifier_table: [utf16_string('property')]
+		instructions: [
+			Instruction{
+				op: .call
+				dst: Operand.register(6)
+				lhs: Operand.local(0)
+				rhs: Operand.register(5)
+				src: Operand.argument(8)
+				identifier: 0x1234
+				target: 0x01020304
+				strict: true
+				annex_b: true
+				arguments: InstructionArguments{offset: 1, len: 2}
+			},
+			Instruction{op: .end, lhs: Operand.register(6)},
+		]
+		argument_operands: [Operand.register(8), Operand.constant(0), Operand.argument(2)]
+		bytecode_length: 2
+		source_code: SourceCode.create(utf16_string('https://example.test/bundle.js#vox-libjs-inline-123'),
+			Utf16String{})
+		native_cache_scope: 'native-key-test'
+	}
+	for enabled in [false, true] {
+		set_native_key_encoding_for_testing(enabled)
+		assert native_lookup_key_in_workspace('example-prefix:', executable) ==
+			'a11f113e01ce12cd91470a199b904a256306bf3f5fb98d8fa7d159430701b4ba'
+	}
+}
+
 fn test_index_counts_shared_generated_records_once() {
 	directory := os.join_path(os.temp_dir(), 'vox-lookup-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
