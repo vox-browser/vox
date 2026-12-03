@@ -87,6 +87,31 @@ fn test_shape_dictionary_fallback_keeps_indexed_and_large_objects_working() {
 	assert formerly_shaped.get(mut vm, named)!.as_i32() == 17
 }
 
+fn test_string_key_scan_reads_current_shape_and_dictionary_records() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut object := Object.create(vm.realm(), none)
+	first := PropertyName.from_str('résumé')
+	second := PropertyName.from_str('témoin')
+	empty := PropertyName.from_str('')
+	symbol := PropertyName.from_symbol(Symbol.create(utf16_string('résumé'), .unique))
+	for key in [first, symbol, empty, second] {
+		object.define_direct_property(key, Value.from_i32(42), 7)
+	}
+	assert object.property_shape != unsafe { nil }
+	assert object.find_own_string_property(PropertyName.from_str('résumé').string_value) == 0
+	assert object.find_own_string_property(empty.string_value) == 2
+	assert object.find_own_string_property(unsafe { nil }) == 2
+	assert object.find_own_string_property(PropertyName.from_str('résumè').string_value) == -1
+	assert object.internal_delete(first)
+	assert object.property_shape == unsafe { nil }
+	assert object.find_own_string_property(first.string_value) == -1
+	assert object.find_own_string_property(empty.string_value) == 1
+	assert object.find_own_string_property(second.string_value) == 2
+	object.define_direct_property(first, Value.from_i32(7), 7)
+	assert object.find_own_string_property(first.string_value) == 3
+}
+
 fn test_scratch_mutation_does_not_move_durable_property_storage_into_scratch() {
 	$if prealloc {
 		mut vm := VM.create()

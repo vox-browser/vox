@@ -28,10 +28,23 @@ fn (object &Object) find_own_string_property(key &Utf16String) int {
 	$if test {
 		if string_key_scans_diagnostics { string_key_scans++ }
 	}
+	shape := object.property_shape
+	if shape == unsafe { nil } {
+		return find_string_key_in(object.dictionary_properties(), key)
+	}
+	if shape.dense_array { return -1 }
+	$if test { assert shape.metadata.len == object.properties.len }
+	return find_string_key_in(shape.metadata, key)
+}
+
+// Both storage layouts keep a key in each record. Select the layout once
+// and borrow only that field as the scan advances.
+@[direct_array_access]
+fn find_string_key_in[T](entries []T, key &Utf16String) int {
 	length := if key == unsafe { nil } { 0 } else { key.count }
 	units := if key == unsafe { nil } { unsafe { &u16(nil) } } else { key.units }
-	for index in 0 .. object.properties.len {
-		name := object.own_key_at(index)
+	for index in 0 .. entries.len {
+		name := &entries[index].key
 		if name.kind != .string_key { continue }
 		candidate := name.string_value
 		if voidptr(candidate) == voidptr(key) { return index }
