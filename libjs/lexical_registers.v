@@ -141,7 +141,9 @@ fn (mut generator BytecodeGenerator) add_lexical_registers(body &Statement, scop
 	$if test {
 		if lexical_registers_disabled_for_test { return }
 	}
-	if exclusions.all { return }
+	// Only a parser-local let/const can become a lexical register. In a
+	// function without one, walking its statement tree cannot add a binding.
+	if exclusions.all || !scope.local_variables.any(it.kind == .let_or_const) { return }
 	mut candidates := []LexicalRegisterCandidate{}
 	collect_lexical_register_candidates(body, mut candidates)
 	mut added := map[int]bool{}

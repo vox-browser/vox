@@ -71,6 +71,21 @@ fn test_lexical_registers_keep_tdz_and_const_errors() {
 	}
 }
 
+fn test_lexical_registers_in_a_nested_function_of_a_captured_only_scope() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function outer(a){let captured=a;var delta=1;
+		return function inner(n){let step=n+delta;captured+=step;return captured}}
+		var run=outer(38); [run(1),run(1)].join(",")',
+		vm.realm(), 'nested-lexicals.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_string().str() == '40,42'
+	outer := lexical_function_for_test(mut vm, script, 'outer')
+	scope := outer.data.body.kind.scope() or { panic('missing outer scope') }
+	assert !scope.local_variables.any(it.kind == .let_or_const)
+	inner := lexical_function_for_test(mut vm, script, 'run')
+	assert inner.executable.local_variable_names.any(it == utf16_string('step'))
+}
+
 fn test_lexical_registers_remove_block_environments() {
 	defer { set_lexical_registers_for_testing(true) }
 	for enabled in [false, true] {
