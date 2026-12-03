@@ -1,5 +1,153 @@
 # ChatGPT instruction comparison
 
+## LibJS call frames and warm native lookup on December 4, 2026
+
+### Profile and matched components
+
+Fresh cold and warm replays on the 33-unit production executable
+`090ead5be049b0032104a37a3f8f132e00409bc87564bd365395c4f4f59f2713`
+passed the active 1× content and exact pixel checks. The one-second
+cold and warm stack samples collected 685 and 659 main-thread
+observations, respectively. Frame initialization spent samples on
+per-slot V array stores, and the warm sample had 17 leaves in
+SHA-256 compression. Nine of those were under encoding a
+native lookup index key, including four while learning an entry.
+
+Commit `369bf545d` uses the bounded bulk copy from reused frames to
+initialize newly prepared frames. The first ordinary store still
+checks the backing array. The overlap fallback still copies forward.
+In staged production mode, seven alternating pairs of 600,000
+initializations with a recycled value buffer checked each result and the reserved
+register. A separate compiled-call fixture called the same native
+entry 320,000 times and verified 1,280,000 direct steps.
+
+| Fixture | Control instructions | Candidate instructions | Change |
+| --- | ---: | ---: | ---: |
+| Six constants | 272,437,941 | 104,411,297 | −61.68% |
+| 64 constants | 1,351,397,470 | 170,419,936 | −87.39% |
+| Compiled calls after frame initialization change | 2,539,027,977 | 2,539,433,737 | +0.016% |
+| Same-build compiled calls with one outer heap scope | 2,540,389,958 | 2,513,941,478 | −1.04% |
+
+Commit `f9576b7c7` keeps the heap active across nested bytecode calls in the
+same VM and finishes at the outer entry's existing checkpoint.
+The same-binary control `VOX_LIBJS_ENTER_EVERY_FRAME_HEAP=1`
+performs the previous per-frame entry and exit. The compiled fixture
+used identical JavaScript and native execution counts in all pairs.
+All component processes and guards exited zero.
+
+Commit `23e7ba927` passes the already encoded lookup key from an
+index miss to cache learning. An empty index still encodes once when
+learning succeeds. An index hit still verifies the actual native
+artifact through the existing load path. The same-build control
+`VOX_LIBJS_REHASH_LEARNED_LOOKUP_KEYS=1` repeats the encoding.
+The three-entry cache fixture encoded three keys with reuse and
+five with the control, and a later process loaded the same index
+with three hits and an unchanged file.
+
+Focused regressions used V `0.5.2 3c6a222`, `-enable-globals`
+and `-memory-limit 10G` in default GC, no-GC and staged
+`-prealloc -gc none -d vox_js_heap` with arena and retired-heap
+poisoning. The overlapping constant copy, execution context, native
+frame, native index, cache workspace, native entry, promise budget,
+thrown value, async and generator regressions passed under the guard.
+The nested return and throw also passed with a 4 KiB allocation
+trigger under each heap policy.
+The separate exact AST comparison passed 99 of 100 cases with the
+existing `classes.js` difference.
+
+### Production execution
+
+The 33-unit parallel production executable SHA-256 was `cc2376a07ec266b8b9daea4a4ae1a00fdd888561c92ab704941657a2a7655d12`.
+The explicit LibJS headless smoke passed. The two active 1× replays
+matched the unchanged reference and content with JavaScriptCore
+uninitialized. The cold and trained-cache browsers and their guards exited zero.
+The first compiler-disabled visit matched the reference and reopened
+4,394 compiled bodies. Nine misses led to a compile attempt, which
+the disabled compiler rejected. Two visits with the configured compiler
+then had zero misses or new compilations. A repeat with the compiler
+disabled still had nine misses and failed the strict reuse check.
+Cold replay ran 1,520 compiled entries and 262,776 direct steps.
+It recorded 0 native cache hits, 4,407
+misses, 10,441 compiled bodies, and
+0 lookup key encodings.
+Fresh trained-cache process ran 391,779 compiled entries and 13,737,876 direct steps.
+It reopened 4,395 compiled bodies without a miss or new compilation,
+and encoded 4,411 lookup keys. From separate fresh copies of the
+completed seed, both policies then passed the strict compiler-disabled
+check without a miss. Each reopened 4,395 bodies and matched active 1×
+content and pixels. Reuse made 4,409 key encodings and executed 391,777
+compiled calls and 13,737,846 direct steps. The rehash control made
+8,803 key encodings and executed 391,681 compiled calls and 13,742,147
+direct steps. Both browsers and guards exited zero.
+
+### Cold launch comparison against Brave
+
+Each browser launched fresh with private browser and native caches. The
+sealed author scripts, unfocused 1024×768 viewport at 2× and five-second
+settle stayed fixed. OS filesystem and shader caches were retained.
+The exclusive coalitions count from launch. Vox ends at PNG encoding,
+while the Brave interval brackets capture and receipt by the CDP driver.
+The archive manifest was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+and the unchanged reference was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave executable SHA-256 was `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+Brave framework SHA-256 was `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The bundled LibJS runner SHA-256 was `1b6c5a883d806ae575e65892777e2e8cf1179417dea3819a07d2058ce424a1df`.
+
+| Pair | Vox launch | Brave launch lower–upper | Compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,491,023,978 | 17,427,382,271–17,446,664,121 | 6,182 |
+| 2 | 32,146,231,221 | 17,276,387,203–17,299,662,394 | 5,922 |
+| 3 | 30,560,697,660 | 16,936,014,240–16,949,607,010 | 4,631 |
+| 4 | 31,209,997,929 | 16,835,945,443–16,855,881,067 | 4,124 |
+| 5 | 29,843,229,153 | 16,872,778,466–16,878,628,796 | 3,349 |
+| 6 | 29,507,096,948 | 16,761,177,985–16,770,988,029 | 3,992 |
+| 7 | 29,923,025,628 | 17,032,232,010–17,033,393,710 | 4,507 |
+
+The admitted medians were **30,491,023,978** for Vox and **16,936,014,240**
+at Brave's lower bound. The highest admitted Vox upper bound divided
+by the lowest admitted Brave lower bound was **1.9179×**.
+All seven planned pairs passed full content, exact pixels,
+browser exits and ownership. Every admitted Vox capture compiled
+in-process with zero external compiler invocations.
+The guard adopted 53 processes, sampled
+864,813,056 bytes peak RSS and returned the
+comparator's exit 1. One-minute host loads ranged from 9.18 to 24.99.
+The performance target remains open.
+
+### Warm comparison of lookup learning
+
+The same Vox executable used 397 pinned seed files
+with manifest SHA-256 `0ffc8455f3135d3391d1d80ceccdf1e24a364eec7c0f00906f290d5908cf4838`.
+The seed contained native code and bytecode. Each run built its lookup
+index from scratch. Each measured Vox process received a fresh copy of the
+seed and the normal compiler setting. Each admitted pair must have zero
+misses or new compilation. Four pairs alternated only the lookup key
+policy while keeping the sealed launch-to-PNG workload.
+
+| Pair | Rehash instructions | Reuse instructions | Rehash encodings | Reuse encodings |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 40,165,287,932 | 39,649,673,153 | 8,803 | 4,413 |
+| 2 | 40,063,682,320 | 39,861,308,203 | 8,803 | 4,411 |
+| 3 | 39,641,549,267 | 39,991,553,299 | 8,803 | 4,409 |
+| 4 | 39,958,557,123 | 39,371,672,633 | 8,803 | 4,411 |
+
+The median counts were 40,011,119,721.5 with rehashing and
+39,755,490,678.0 with reuse (0.64% lower).
+The runs learned 4,395–4,397 records each.
+The measured ranges overlapped, leaving the whole-page saving unresolved
+and the 5,000,000-instruction broad-check checkpoint unchanged.
+All four planned pairs passed full content, exact pixels,
+browser exits and ownership. The guard returned the four-pair
+comparator's exit 1.
+
+### Live guest chat
+
+A fresh guest process submitted a prompt through native key events and
+displayed “hello” with nonzero layout dimensions. LibJS executed
+547,888 compiled entries and 19,169,525 direct steps
+with JavaScriptCore uninitialized. The browser and guard exited zero.
+The startup transport warning persisted.
+
 ## Native cache filename reuse and property reads on December 4, 2026
 
 ### Startup profile
