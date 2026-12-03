@@ -1,5 +1,7 @@
 module libjs
 
+const max_short_primitive_string_units = int(sizeof(voidptr)) - int(sizeof(u8))
+
 // UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
 // until the final length is known.
 @[heap]
@@ -82,7 +84,7 @@ pub fn (text Utf16String) has_short_ascii_storage() bool {
 	// AK/StringData.h::MAX_SHORT_STRING_BYTE_COUNT and Utf16String.h's
 	// actual ASCII inline-storage predicate, including IPC storage metadata.
 	// Test the length first: has_ascii_storage() scans every code unit.
-	return text.len() <= int(sizeof(voidptr)) - int(sizeof(u8)) && text.has_ascii_storage()
+	return text.len() <= max_short_primitive_string_units && text.has_ascii_storage()
 }
 
 @[inline]

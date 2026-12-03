@@ -1,5 +1,11 @@
 module libjs
 
+import platform
+
+$if gcboehm ? {
+	fn C.GC_gcollect()
+}
+
 fn concatenation_eval(source string) !string {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -39,4 +45,44 @@ fn test_short_concatenations_share_cached_strings() {
 	empty := vm.create_string(Utf16String.new())
 	assert voidptr(vm.concatenate_strings(long, empty)) == voidptr(long)
 	assert voidptr(vm.concatenate_strings(empty, long)) == voidptr(long)
+}
+
+@[heap]
+struct ConcatenatedStringSpan {
+	text Utf16String
+}
+
+@[noinline]
+fn keep_only_concatenated_utf16_span(mut vm VM) &ConcatenatedStringSpan {
+	left := vm.create_string(Utf16String.from_slice([u16(0x61), 0, 0xd800, 0x62]))
+	right := vm.create_string(Utf16String.from_slice([u16(0x63), 0xdc00, 0, 0x64]))
+	entered := platform.js_heap_enter()
+	result := vm.concatenate_strings(left, right)
+	platform.js_heap_leave(entered)
+	text := result.utf16_string()
+	assert uint(text.units) - uint(result) == sizeof(PrimitiveString)
+	assert result.value_tag == .string && text.storage_ == unsafe { nil }
+	return &ConcatenatedStringSpan{text: text}
+}
+
+fn test_long_concatenation_can_outlive_its_primitive_string_reference() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	span := keep_only_concatenated_utf16_span(mut vm)
+	$if gcboehm ? { C.GC_gcollect() }
+	$if vox_js_heap ? { platform.js_heap_collect() }
+	assert span.text.code_units() == [u16(0x61), 0, 0xd800, 0x62, 0x63, 0xdc00, 0, 0x64]
+}
+
+fn test_concatenation_preserves_unchecked_byte_projection_only_for_concat_identity() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	text := &PrimitiveString{utf16: utf16_string_from_ascii_without_validation([u8(0xfe), 0, 1, 2, 3, 4, 5, 6])}
+	empty := vm.empty_string()
+	assert voidptr(concatenate_primitive_strings(mut vm, empty, text)) == voidptr(text)
+	assert voidptr(concatenate_primitive_strings(mut vm, text, empty)) == voidptr(text)
+	for flat in [vm.concatenate_strings(text, empty), vm.concatenate_strings(empty, text)] {
+		assert flat.utf16.storage_ == unsafe { nil }
+		assert flat.utf16.code_units() == text.utf16.code_units()
+	}
 }

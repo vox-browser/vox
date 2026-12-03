@@ -90,17 +90,32 @@ pub fn (mut vm VM) create_string(text Utf16String) &PrimitiveString {
 // empty side leaves the other string's value; otherwise the code units are
 // copied once into exactly sized storage that the new string owns.
 fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString) &PrimitiveString {
-	a := left.utf16.as_slice()
-	b := right.utf16.as_slice()
-	if b.len == 0 && left.utf16.storage_ == unsafe { nil } { return left }
-	if a.len == 0 && right.utf16.storage_ == unsafe { nil } { return right }
-	count := a.len + b.len
-	units := alloc_utf16_units(count)
-	unsafe {
-		vmemcpy(units, a.data, a.len * int(sizeof(u16)))
-		vmemcpy(units + a.len, b.data, b.len * int(sizeof(u16)))
+	if right.is_empty() && left.utf16.storage_ == unsafe { nil } { return left }
+	if left.is_empty() && right.utf16.storage_ == unsafe { nil } { return right }
+	return vm.concatenate_string_units(left.utf16, right.utf16)
+}
+
+fn (mut vm VM) concatenate_string_units(left Utf16String, right Utf16String) &PrimitiveString {
+	count := left.len() + right.len()
+	if count == 0 { return vm.empty_string() }
+	mut cell := unsafe { &PrimitiveString(nil) }
+	units := if count > max_short_primitive_string_units {
+		// The cell has no external references. Its interior pointer also keeps
+		// the allocation alive when a caller keeps only the UTF-16 span.
+		header := int(sizeof(PrimitiveString))
+		cell = unsafe { &PrimitiveString(malloc_noscan(header + count * int(sizeof(u16)))) }
+		unsafe { &u16(&u8(cell) + header) }
+	} else {
+		alloc_utf16_units(count)
 	}
-	return vm.adopt_string(Utf16String{units: units, count: count})
+	unsafe {
+		if !left.is_empty() { vmemcpy(units, left.units, left.len() * int(sizeof(u16))) }
+		if !right.is_empty() { vmemcpy(units + left.len(), right.units, right.len() * int(sizeof(u16))) }
+	}
+	text := Utf16String{units: units, count: count}
+	if cell == unsafe { nil } { return vm.adopt_string(text) }
+	unsafe { *cell = PrimitiveString{utf16: text} }
+	return cell
 }
 
 pub fn (mut vm VM) create_string_from_str(text string) &PrimitiveString {
