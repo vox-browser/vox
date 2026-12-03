@@ -7,6 +7,8 @@ import os
 import mimesniff
 import url as liburl
 
+const keep_style_root_walks = os.getenv('VOX_KEEP_STYLE_ROOT_WALKS') == '1'
+
 // dom <-> css bridge
 // ==================
 // The DOM module cannot import css (css already imports dom; the reverse would be a module cycle). So the
@@ -1767,14 +1769,7 @@ fn css_style_scope_from_dom(mut dom_scope dom.StyleScope, node &dom.Node) &Style
 // cached on the DOM-side dom.StyleScope placeholder via its handle, so repeated style computations share
 // one scope (and its rule cache), as in Ladybird where the scope is owned by the Document/ShadowRoot.
 fn css_style_scope_for(abstract_element dom.AbstractElement) &StyleScope {
-	mut dom_scope := abstract_element.style_scope()
-	root := abstract_element.element().as_node().root()
-	if shadow_root := root.as_shadow_root() {
-		if !shadow_root.uses_document_style_sheets() {
-			return css_style_scope_from_dom(mut dom_scope, root)
-		}
-	}
-	return css_style_scope_from_dom(mut dom_scope, unsafe { &dom.Node(root.document()) })
+	return css_style_scope_for_node(abstract_element.element().as_node())
 }
 
 pub fn style_scope_for_abstract_element(abstract_element dom.AbstractElement) &StyleScope {
@@ -1796,6 +1791,11 @@ fn css_style_scope_for_shadow_root(shadow_root &dom.ShadowRoot) &StyleScope {
 
 fn css_style_scope_for_node(node &dom.Node) &StyleScope {
 	mut dom_scope := node.style_scope()
+	// DOM selected the owner for the node's current tree. Its bound CSS scope
+	// already retains that owner, so only initialization needs a root lookup.
+	if !keep_style_root_walks && dom_scope.css_handle != unsafe { nil } {
+		return unsafe { &StyleScope(dom_scope.css_handle) }
+	}
 	root := node.root()
 	if shadow_root := root.as_shadow_root() {
 		if !shadow_root.uses_document_style_sheets() {

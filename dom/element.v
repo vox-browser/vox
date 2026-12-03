@@ -17,6 +17,8 @@ import webidl
 import trustedtypes
 import platform
 
+const keep_style_root_walks = os.getenv('VOX_KEEP_STYLE_ROOT_WALKS') == '1'
+
 // --- Types needed by Element that are NOT already in document.v ---
 pub struct QualifiedName {
 pub mut:
@@ -2725,7 +2727,9 @@ pub fn (mut e Element) set_computed_properties(pseudo_element ?int, style ?&CSSC
 		} else {
 			[]string{}
 		}
-		update_anchor_name_map_for_root(e.as_node().root(), old_names, new_names, &e)
+		if keep_style_root_walks || old_names.len > 0 || new_names.len > 0 {
+			update_anchor_name_map_for_root(e.as_node().root(), old_names, new_names, &e)
+		}
 	}
 	e.computed_properties_ = style
 }
