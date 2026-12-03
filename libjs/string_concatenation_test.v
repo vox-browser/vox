@@ -1,6 +1,8 @@
 module libjs
 
+import os
 import platform
+import rand
 
 $if gcboehm ? {
 	fn C.GC_gcollect()
@@ -84,5 +86,86 @@ fn test_concatenation_preserves_unchecked_byte_projection_only_for_concat_identi
 	for flat in [vm.concatenate_strings(text, empty), vm.concatenate_strings(empty, text)] {
 		assert flat.utf16.storage_ == unsafe { nil }
 		assert flat.utf16.code_units() == text.utf16.code_units()
+	}
+}
+
+fn test_append_storage_preserves_older_prefixes_when_forking_and_growing() {
+	mut vm := VM.create()
+	left := vm.create_string(utf16_string('x'.repeat(string_append_min_length)))
+	letter := vm.create_single_code_unit_string(u16(`a`))
+	first := vm.concatenate_strings(left, letter)
+	lone := vm.create_single_code_unit_string(0xd800)
+	mut latest := vm.concatenate_strings(first, lone)
+	second := latest
+	assert voidptr(first.utf16.units) == voidptr(second.utf16.units)
+	assert first.utf16.has_ascii_storage() && !second.utf16.has_ascii_storage()
+	assert first.length_in_utf16_code_units() == string_append_min_length + 1
+	assert first.utf16.as_slice().cap == first.utf16.len()
+	assert second.utf16.as_slice().last() == u16(0xd800)
+	assert second.utf16.clone().storage_ == unsafe { nil }
+	assert second.utf16.clone() == second.utf16
+	assert voidptr(vm.concatenate_strings(second, vm.empty_string())) == voidptr(second)
+
+	fork := vm.concatenate_strings(first, letter)
+	assert voidptr(fork.utf16.units) != voidptr(first.utf16.units)
+	assert fork.utf16.str() == left.utf16.str() + 'aa'
+	assert first.utf16.str() == left.utf16.str() + 'a'
+	for _ in 0 .. 400 { latest = vm.concatenate_strings(latest, letter) }
+	assert voidptr(latest.utf16.units) != voidptr(second.utf16.units)
+	assert latest.utf16.as_slice()[..second.utf16.len()] == second.utf16.as_slice()
+	assert latest.utf16.as_slice()[second.utf16.len()..] == []u16{len: 400, init: u16(`a`)}
+	assert second.utf16.as_slice().last() == u16(0xd800)
+}
+
+@[noinline]
+fn keep_only_appended_utf16_span(mut vm VM) &ConcatenatedStringSpan {
+	entered := platform.js_heap_enter()
+	mut result := vm.create_string(utf16_string('x'.repeat(string_append_min_length)))
+	letter := vm.create_single_code_unit_string(0xd800)
+	for _ in 0 .. 140 { result = vm.concatenate_strings(result, letter) }
+	text := result.utf16_string()
+	platform.js_heap_leave(entered)
+	return &ConcatenatedStringSpan{text: text}
+}
+
+fn test_append_storage_outlives_its_primitive_string() {
+	mut vm := VM.create()
+	span := keep_only_appended_utf16_span(mut vm)
+	$if gcboehm ? { C.GC_gcollect() }
+	$if vox_js_heap ? { platform.js_heap_collect() }
+	assert span.text.as_slice()[..string_append_min_length] == []u16{len: string_append_min_length, init: u16(`x`)}
+	assert span.text.as_slice()[string_append_min_length..] == []u16{len: 140, init: u16(0xd800)}
+}
+
+fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
+	directory := os.join_path(os.temp_dir(), 'vox-string-append-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'function decode() {
+		let text = "", fork = "";
+		for (let i = 0; i < 410; ++i) {
+			if (i === 173) fork = text;
+			text += String.fromCharCode(i % 2 ? 0xd800 : i);
+		}
+		return [text.length, fork.length, fork.charCodeAt(172), text.charCodeAt(409),
+			(fork + "Z").charCodeAt(173), text.charCodeAt(173), (text + "") === text].join("/");
+	} decode();'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		compiler := if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }
+		vm.enable_native_code_cache(directory, compiler)!
+		vm.diagnose_native_code(true)!
+		mut script := Script.parse(source, vm.realm(), 'string-append.js', unsafe { nil })!
+		value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!
+		assert value.as_string().str() == '410/173/172/55296/90/55296/true'
+		activity := vm.diagnose_native_code(false)!
+		stats := vm.flush_native_code_cache()!
+		if visit == 0 {
+			assert stats.compiler_invocations == 1
+		} else {
+			assert stats.cache_hits >= 2 && stats.compiler_invocations == 0
+			assert activity.entries >= 2 && activity.fast_steps > 0
+		}
+		vm.close_native_code()!
 	}
 }

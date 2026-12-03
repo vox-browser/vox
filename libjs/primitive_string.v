@@ -119,14 +119,17 @@ pub fn (mut vm VM) create_string(text Utf16String) &PrimitiveString {
 // empty side leaves the other string's value; otherwise the code units are
 // copied once into exactly sized storage that the new string owns.
 fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString) &PrimitiveString {
-	if right.is_empty() && left.utf16.storage_ == unsafe { nil } { return left }
-	if left.is_empty() && right.utf16.storage_ == unsafe { nil } { return right }
+	if right.is_empty() && left.utf16.has_plain_code_units() { return left }
+	if left.is_empty() && right.utf16.has_plain_code_units() { return right }
 	return vm.concatenate_string_units(left.utf16, right.utf16)
 }
 
 fn (mut vm VM) concatenate_string_units(left Utf16String, right Utf16String) &PrimitiveString {
 	count := left.len() + right.len()
 	if count == 0 { return vm.empty_string() }
+	if right.len() == 1 && left.len() >= string_append_min_length {
+		if result := append_single_code_unit(left, right.as_slice()[0]) { return result }
+	}
 	mut cell := unsafe { &PrimitiveString(nil) }
 	units := if count > max_short_primitive_string_units {
 		// The cell has no external references. Its interior pointer also keeps

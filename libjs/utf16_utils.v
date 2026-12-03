@@ -9,13 +9,16 @@ struct Utf16Storage {
 	bytes []u8
 	raw_ascii bool
 	ascii bool
+	append_capacity int
+mut:
+	append_count u64
 }
 
 pub struct Utf16String {
 	// AK's unchecked ASCII constructor owns bytes independently of their
 	// code-unit projection. Utf16View::to_utf8 returns these bytes verbatim.
-	// Only unchecked byte and IPC constructors need storage metadata. Keep
-	// it off ordinary code-unit strings and every PropertyName/Reference copy.
+	// Unchecked byte and IPC constructors preserve their projected form here.
+	// A sequence of one-unit concatenations can also share backing capacity.
 	storage_ &Utf16Storage = unsafe { nil }
 	units &u16 = unsafe { nil }
 	count int
@@ -74,7 +77,7 @@ pub fn (text Utf16String) has_ascii_storage() bool {
 	if text.storage_ != unsafe { nil } {
 		if text.storage_.raw_ascii {
 			if _ := text.retained_ascii_bytes() { return true }
-		} else { return text.storage_.ascii }
+		} else if text.storage_.append_capacity == 0 { return text.storage_.ascii }
 	}
 	for unit in text.as_slice() { if unit >= 128 { return false } }
 	return true
@@ -109,9 +112,14 @@ fn (u Utf16String) as_slice() []u16 {
 	}
 }
 
+@[inline]
+fn (text Utf16String) has_plain_code_units() bool {
+	return text.storage_ == unsafe { nil } || text.storage_.append_capacity != 0
+}
+
 fn (u Utf16String) clone() Utf16String {
 	mut storage := unsafe { &Utf16Storage(nil) }
-	if u.storage_ != unsafe { nil } {
+	if !u.has_plain_code_units() {
 		storage = &Utf16Storage{ascii: u.has_ascii_storage()}
 		if bytes := u.retained_ascii_bytes() {
 			storage = &Utf16Storage{bytes: bytes.clone(), raw_ascii: true, ascii: true}
