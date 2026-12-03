@@ -1,5 +1,178 @@
 # ChatGPT instruction comparison
 
+## Published cold ChatGPT comparison on December 3, 2026
+
+The managed worker published the two runtime changes as a 33-unit
+parallel `-prod` build at `23c46c13a`, executable SHA-256
+`5c0b11a4b79c9c6e3007763579a3dc2bda0ab5932ca731d074ea58efddf8f3c5`.
+The first automatic builds stopped with storage exhaustion during C
+generation. A foreground retry moved compilation to private RAM.
+It compiled all 33 units and ran out of space staging the signed app.
+Relocating 162 MiB of abandoned compiler intermediates made room for
+the successful retry. The managed startup smoke and the separate
+guarded `--headless-smoke --js-engine=libjs` both exited zero.
+
+The first benchmark attempt stopped before launching browsers when
+the existing pixel checker aborted on the unchanged reference.
+Rebuilding the checker from `tools/pixel_diff.v` under the guard
+passed a reference-versus-itself control with zero differing
+pixels, and the measured cohort used that checker.
+
+Each measured launch used the sealed archive with original author
+scripts, five seconds of settling, and an unfocused 1024×768
+viewport at 2×. Browser and native caches started empty and the
+operating system retained its filesystem and shader caches. The
+exclusive resource coalition includes owned helpers. Vox stops
+counting after PNG encoding. Brave brackets CDP capture and
+delivery. All 14 browsers exited zero and independent verification
+confirmed full content and exact reference pixels. The PNG reference
+SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox coalition | Brave lower–upper | Vox compiled bodies | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 38,983,658,919 | 16,514,666,749–16,539,176,374 | 400 | Rejected |
+| 2 | 38,335,962,727 | 16,593,845,609–16,613,402,046 | 272 | Passed |
+| 3 | 36,261,212,424 | 16,594,341,011–16,630,075,683 | 400 | Passed |
+| 4 | 38,043,202,723 | 16,543,411,578–16,567,362,297 | 400 | Passed |
+| 5 | 36,595,514,482 | 16,456,845,109–16,498,895,357 | 400 | Rejected |
+| 6 | 37,292,446,049 | 16,472,545,712–16,511,324,016 | 400 | Passed |
+| 7 | 36,412,281,970 | 16,521,197,138–16,562,561,734 | 400 | Passed |
+
+The five ownership-valid pairs measured medians of
+**37,292,446,049 Vox** and **16,543,411,578 Brave lower-bound**
+instructions. The highest admitted Vox total divided by the lowest
+admitted Brave lower bound was **2.3273×**. The two rejected Vox
+marks are retained as raw coalition readings. The ownership scan
+missed the matching task state at PNG encoding in those launches.
+The benchmark driver and memory guard exited 1. The guard adopted
+65 process identities with no adoption error and observed a peak RSS
+sum of 862,797,824 bytes. Launch loads ranged from 2.90 to 3.96 on
+18 logical CPUs. The page-level target remains open. The component gains below were
+measured in standalone fixtures.
+
+A separate active 1× replay installed 4,880 native bodies in 39
+compiler invocations and executed 13 native entries before capture.
+A fresh process reopened 2,989 bodies with Clang replaced by
+`/usr/bin/false`. It executed 280,803 native entries and 9,030,556
+direct native steps. The cache still had untrained bodies and the
+disabled compiler logged a failed attempt. Both replays executed
+LibJS, matched the active reference exactly, and passed the full
+content gate. Both browsers and memory guards exited zero.
+
+The published build also rendered a signed-out conversation over the
+configured connection. The native input driver sent “Reply with exactly
+hello” and Return in a fresh profile with a trained native cache.
+The window showed the submitted prompt and visible “hello” reply.
+The final window PNG had SHA-256
+`5f2e0ffeeb7f88b4ecf0d81fb2576a10f6543ecff30a0f58472cd88e2cd7b71e`.
+The startup transport warning was visible in the status bar. The page
+executed LibJS without a JavaScriptCore context, reopened 5,400 native
+bodies, and executed 1,724,717 native entries and 58,101,036 direct
+native steps. The browser exited zero and the pinned inputs held.
+The diagnostic wrapper and guard exited 1 because the legacy
+message-role DOM selectors missed the new conversation markup.
+
+## Faster compiled LibJS binding reads on December 3, 2026
+
+The archived homepage baseline used the published 33-unit parallel
+`-prod` executable at `b4f5ad063`, SHA-256
+`2448d0972af3976cab81eb0113fea3f39ac0c039ae32c9ae09fd43e8914eaa38`.
+A fresh active 1× visit trained 5,648 native bodies. Every
+diagnostic replay matched the original content, author bootstrap and
+unchanged active document PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The page executed LibJS without a JavaScriptCore context.
+
+With Clang disabled, the stage trace reopened 3,205
+bodies and ran 311,826 native entries,
+9,345,303 direct native steps and
+1,166,091 native binding-hint hits.
+The main thread used 31,724,950,611 instructions through PNG encoding
+including tracing. The exclusive scopes attributed 6,303,571,905
+instructions to Promise jobs and 5,364,144,809 to queued microtasks.
+Both system stack-sampling attempts timed out. A separate injected
+frame-pointer sampler captured 1,819 main-thread wall samples, 308
+with a compiled LibJS entry on the stack. Four leaf samples in the
+generic array accessor came from hashing string keys for a Map lookup.
+The stack samples include waits and instrumentation. The browser and
+guard exited zero in all five diagnostic visits.
+
+Commit `27a7cc729` returns a single tagged value from compiled binding
+lookups. The existing internal empty marker requests fallback and
+ordinary JavaScript `undefined` remains a successful read. A cached
+lookup walks only its intermediate declarative environments before
+checking the live target. Tests cover deletion, TDZ and live module
+imports as well as `undefined`.
+
+The release fixture repeatedly called two compiled closures over
+different lexical records, with a verified checksum of 4,620,000.
+Both diagnostic runs reopened the same native library without Clang
+and executed 440,001 native entries, 6,380,007 direct steps and
+2,200,000 hits. Separate timed trials used the same generated library
+SHA-256
+`701acd039e72ce841847e09b9fb66c0eafe670646a489967c9ab5556e8f8784a`
+with diagnostics off. The hardware counter covers each standalone
+process from launch through exit. The one-minute host load was 2.20
+on 18 logical CPUs. Every fixture and memory guard exited zero.
+
+| Pair | Previous binding lookup | Candidate |
+| --- | ---: | ---: |
+| 1 | 2,060,927,827 | 1,868,352,259 |
+| 2 | 2,061,089,562 | 1,871,202,783 |
+| 3 | 2,061,195,448 | 1,866,759,377 |
+| 4 | 2,060,819,566 | 1,867,081,075 |
+| 5 | 2,061,596,989 | 1,867,145,677 |
+| 6 | 2,061,122,867 | 1,870,518,383 |
+
+The medians were **2,061,106,214.5** and **1,867,748,968.0**
+instructions, a **9.38%** component reduction. The native binding
+and module-graph tests passed in default GC, `-gc none`, and
+poisoned preallocation. The no-GC retries used private RAM for V's
+tool cache and the focused native test caches. With V `0.5.2 3c6a222`,
+both exact AST comparisons passed 99 fixtures and retained the
+existing `classes.js` difference.
+
+## Reusing string keys in compiled LibJS workloads
+
+Maps and Sets can now remember the positions of up to 16 long
+string keys. The lookup checks the active entry and the string
+identity before using the position. Equal strings with different
+identities, collisions and stale positions use the existing hash
+lookup. The table stores only entry positions.
+
+A standalone release fixture ran 900,000 Map reads over 12 recurring
+string keys and verified a checksum of 5,850,000. Both variants used
+the exact same executable and generated library (SHA-256
+`dddebb886cfaf8a0741fd5ae4fb2dcc35b2f6eefc4372f5f70a60c5743a3e899`),
+with the Clang executable replaced by `/usr/bin/false`. The
+diagnostic visits both executed 10,875,007 direct native steps and
+1,800,000 binding-hint hits. The timed runs disabled diagnostics and
+measured each process from launch to exit. The one-minute host load
+at the first run was 3.84 on 18 logical CPUs. All runs and the memory
+guard exited zero.
+
+| Pair | String positions disabled | String positions enabled |
+| --- | ---: | ---: |
+| 1 | 2,628,214,043 | 2,417,540,131 |
+| 2 | 2,617,838,653 | 2,408,392,698 |
+| 3 | 2,616,230,812 | 2,406,515,822 |
+| 4 | 2,618,487,320 | 2,409,780,794 |
+| 5 | 2,622,483,247 | 2,406,996,207 |
+| 6 | 2,622,009,160 | 2,408,832,860 |
+
+The medians were **2,620,248,240.0** and **2,408,612,779.0**
+instructions, an **8.08%** component reduction. A separate change
+to iterate UTF-16 units directly showed no measurable benefit and
+was reverted. Its medians were 2,598,306,218.5 and 2,598,374,362.5
+instructions on the same fixture.
+
+Commit `23c46c13a` includes checks for colliding positions, equal
+UTF-16 strings with different identities, deletion, reinsertion and
+clear. The binding lookup, Map and Set tests each passed under
+default GC, `-gc none`, and poisoned preallocation. The persistence
+test also reopened and executed native code with Clang disabled.
+
 ## Running Apple Clang's frontend in the LibJS compiler driver
 
 Commit `c819b5d3d` runs the Clang frontend inside its driver for
