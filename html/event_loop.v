@@ -171,6 +171,12 @@ pub fn (task &Task) execute() {
 		.timer_task { 'html_timer_task' }
 		.rendering { 'html_rendering_task' }
 		.posted_message { 'html_posted_message_task' }
+		.microtask { 'html_microtask' }
+		.dom_manipulation { 'html_dom_manipulation_task' }
+		.javascript_engine { 'html_javascript_engine_task' }
+		.intersection_observer { 'html_intersection_observer_task' }
+		.performance_timeline { 'html_performance_timeline_task' }
+		.font_loading { 'html_font_loading_task' }
 		else { 'html_other_task' }
 	})
 	defer { load_instruction_stage.finish() }
