@@ -3,6 +3,193 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## LibJS frontend and bytecode preparation
+
+Before adding more startup changes, two seven-pair cohorts checked the
+current shared production bundle at `bbfa37ef1`. The executable SHA-256 was
+`65f213419a5087ed3d0913be448c160630d0e9065a2452c5befad58fc27b9eb3`.
+The 148-response archive rebuilt to the same manifest SHA-256
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+These cohorts used fresh profiles, the original replay, the 1024×768
+viewport at 1×, and the same launch-to-PNG interval with its 750 ms settling
+period. The second cohort reversed the first pair's browser order.
+
+| Pair | Vox-first cohort Vox (ms) | Brave (ms) | Brave-first cohort Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1411.944 | 1509.559 | 1302.931 | 1484.601 |
+| 2 | 1379.266 | 1447.487 | 1390.516 | 1475.142 |
+| 3 | 1313.087 | 1518.509 | 1320.263 | 1487.248 |
+| 4 | 1329.281 | 1446.536 | 1330.738 | 1569.442 |
+| 5 | 1348.691 | 1513.402 | 1429.005 | 1562.066 |
+| 6 | 1242.376 | 1548.276 | 1397.164 | 1513.275 |
+| 7 | 1232.044 | 1396.935 | 1323.538 | 1497.091 |
+
+Vox won all 14 pairs. The median paired ratio was 0.889, or 11.06% less
+elapsed time, and the median paired lead was 164.801 ms. The individual
+cohorts reached 10.88% and 11.23% at launch load averages of 8.49–9.34 and
+9.33–10.76. All 28 captures passed their existing exact RGBA references,
+25 ordered posts, five exact classic script response hashes, and the
+runtime checks. Both guards adopted every Brave root and exited zero.
+The 20% target remains open. A fresh live attempt redirected to Reddit's
+sign-in page and returned HTTP 403.
+
+In the separate pre-change trace, three large classic scripts consumed
+worker syntax for 280,793, 587,640, and 598,332 bytes. Three heap collections
+cost 634,230,631 main-thread instructions in total. The third ran after the
+first completed native submission, during the settling period.
+
+Commit `404ae4996` adds main-thread diagnostics for frontend preparation,
+top-level executable preparation, first-use function preparation, and
+bytecode-cache encoding and writes. The focused code-cache suite passed
+with V `a140ebf0` in default GC, `-gc none`, and browser preallocation.
+The upstream AST comparison at Ladybird `963d46a829f` matched 99 of 100
+fixtures and reproduced the known `classes.js` mismatch.
+
+The diagnostic on the published `404ae4996` bundle used executable SHA-256
+`ed3b16136fed50883f3d942e91e2fd039d4bcf3d3ef5c721784ba92f175d575a`.
+The trace recorded 15 top-level preparations and 1,360 first-use function
+preparations in each arm. The following are exclusive main-thread retired
+instructions. They exclude nested collection, preparation, and encoding
+scopes where applicable.
+
+| Stage | Bytecode cache on | Bytecode cache off |
+| --- | ---: | ---: |
+| Frontend preparation | 10,523,086 | 7,368,809 |
+| Top-level executable preparation | 27,577,561 | 24,230,332 |
+| First-use function preparation | 185,847,705 | 161,799,596 |
+| Bytecode-cache encoding | 73,672,769 | 0 |
+| JavaScript execution and bindings | 708,379,575 | 707,602,234 |
+| LibJS heap collection | 605,459,051 | 634,553,907 |
+
+The cache-enabled arm encoded 1,357 executable records. Both captures
+passed the existing checks and the guard exited zero. These traces include
+instrumentation overhead. They showed no code-cache file writes in the
+measured interval.
+
+### Writing scalar cache fields into reserved capacity
+
+Commit `55d26f491` writes fixed-size scalar records into reserved cache
+buffer space, keeping the ordinary array growth path and on-disk layout.
+The byte-exact regression covers unaligned fields and both capacity paths.
+The cache tests passed in default GC, `-gc none`, browser preallocation,
+and with the generic scalar writer enabled. The AST run retained the
+99/100 result and the known `classes.js` mismatch.
+
+Production receipt `20261203-153115-729ac387` published the executable
+`53385296887f3895972d005901312199203b999b595b793080d85107522715b9`
+with the scalar change and other checkout changes present. Two
+instrumented pairs compared it with
+`VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER=1`. Each run encoded 1,357 records.
+The optimized writer used 69,926,736 and 70,279,848 main-thread instructions
+inside the encoding scope. The generic writer used 75,142,831 and
+74,771,730. The change reduced the median scope count by 6.48%.
+The four diagnostic captures passed and the guard exited zero.
+
+| Pair | Optimized Vox (ms) | Generic writer (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1283.296 | 1300.128 | 1316.066 | 1455.836 |
+| 2 | 1295.479 | 1345.403 | 1330.653 | 1568.086 |
+| 3 | 1320.734 | 1304.294 | 1310.192 | 1509.992 |
+| 4 | 1389.846 | 1321.296 | 1338.912 | 1508.610 |
+| 5 | 1279.039 | 1271.400 | 1293.892 | 1412.110 |
+| 6 | 1283.682 | 1360.716 | 1440.210 | 1399.509 |
+| 7 | 1327.697 | 1376.296 | 1272.822 | 1412.021 |
+
+The same-binary cohort won four of seven pairs with a 16.832 ms paired
+median saving and a median paired ratio of 0.987 at launch loads of
+7.60–8.33. The separate Brave cohort won six of seven pairs with a
+139.770 ms paired median lead and a median paired ratio of 0.901 at launch
+loads of 7.40–9.13. Every capture passed the fixed pixel, content, script
+and runtime audits. Browser and guard exits were zero. The cross-browser
+guard sampled all seven Brave roots and a peak of 1,140,932,608 bytes.
+
+### Document allocation controls
+
+Two further controls on the same executable tested the document's
+collection cost. Each also ran in two separately instrumented pairs with
+the same exact capture checks. `VOX_JS_HEAP_DOCUMENT=0` moved from three
+collections and 607–633 million main-thread instructions to one collection
+at about 172 million. `VOX_JS_HEAP_COUNT_DOCUMENT=0` retained collected
+document objects but excluded their growth from the JavaScript collection
+triggers. It moved from three collections and 605–634 million instructions
+to two collections at about 396 million.
+
+| Pair | Default (ms) | Document collection off (ms) | Default (ms) | Omit document growth (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1263.062 | 1217.468 | 1265.690 | 1226.377 |
+| 2 | 1268.967 | 1241.056 | 1263.781 | 1265.395 |
+| 3 | 1309.602 | 1253.561 | 1261.968 | 1251.774 |
+| 4 | 1285.549 | 1298.702 | 1242.872 | 1238.476 |
+| 5 | 1371.280 | 1274.326 | 1240.043 | 1250.020 |
+| 6 | 1354.828 | 1285.208 | 1255.784 | 1240.539 |
+| 7 | 1311.748 | 1252.883 | 1253.147 | 1269.869 |
+
+All captures passed and browser and guard exits were zero. Disabling
+collection for the entire document won six pairs and saved 56.041 ms at
+the paired median at launch loads of 8.25–9.00. Changing only the growth
+accounting won four pairs and saved 4.397 ms at launch loads of 6.15–6.55.
+
+### Reserving the first document allocations in the native arena
+
+Commit `7dccd69dd` uses the ordinary native document arena for up to
+32 MiB of eligible allocations on a scripted Old Reddit HTTPS HTML
+navigation explicitly launched with LibJS. When an allocation exceeds
+the remaining reserve, it and later eligible allocations use the
+collected heap. Both kinds of allocation share the document's lifetime.
+The control is `VOX_OLD_REDDIT_NATIVE_ARENA_RESERVE=0`.
+
+The staged preallocation heap scope and trigger tests and the native DOM
+adoption suite passed. The scope regression checks ownership on both
+sides of the reserve and verifies that disposal clears weak references to
+collected allocations. Compilation of the broader HTML retired-document
+suite hit the 12 GiB guard and exited 137. A separate poison-mode scope
+run exited 138 because the collector scanned a protected retired arena.
+Commit `b5bd1d466` removes those roots before changing the pages'
+protection. The same scope suite then passed with ordinary and poisoned
+arena release. The completed production artifact for the fix
+(`20261203-154615-29cb4cdf`, SHA-256
+`cdcc05b4fd0ee7d5057478411511d91127ed45bcd0aeaad6f6fcebf83b4905eb`)
+passed smoke and two fresh LibJS archive captures under its artifact lease
+while another job held the canonical bundle. Those captures were
+correctness checks outside the timing cohorts.
+
+The reserve build and smoke checks exited zero. Receipt
+`20261203-154123-16a21f11` verified
+`7dccd69dd` with other local changes present. Its 33-unit executable
+SHA-256 was
+`bcd3c698a1d1784b7703524d1f763d0533f6fc31e833837ba922233df8014556`.
+
+In two separate instrumented pairs, the reserve reduced three collections
+to two. The default ran 396,417,968 and 414,914,842 instructions inside
+collection. With the reserve disabled, it ran 634,390,749 and 634,904,750.
+All four diagnostic captures passed. These instruction figures describe
+the main-thread collection scope and do not include worker or other
+browser costs.
+
+| Pair | Reserve (ms) | Off (ms) | Vox-first cohort Vox (ms) | Brave (ms) | Brave-first cohort Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1300.500 | 1288.936 | 1394.796 | 1652.449 | 1384.221 | 1506.945 |
+| 2 | 1277.871 | 1281.665 | 1353.993 | 1540.901 | 1345.972 | 1443.080 |
+| 3 | 1278.826 | 1317.410 | 1408.162 | 1528.234 | 1324.079 | 1550.177 |
+| 4 | 1307.680 | 1298.670 | 1370.013 | 1487.536 | 1381.329 | 1474.542 |
+| 5 | 1284.546 | 1314.805 | 1384.811 | 1550.613 | 1266.552 | 1411.573 |
+| 6 | 1298.078 | 1395.609 | 1330.516 | 1494.476 | 1296.249 | 1420.040 |
+| 7 | 1373.144 | 1362.827 | 1291.359 | 1454.663 | 1349.159 | 1403.185 |
+
+The reserve won four of seven same-binary pairs and saved 3.794 ms at
+the paired median. Median sampled main-thread CPU fell from 410.035 to
+386.256 ms at launch loads of 8.56–10.85. Vox won all 14 Brave pairs.
+The combined paired ratio was 0.905, or 9.50% lower elapsed time, with a
+134.406 ms paired median lead. The slowest Vox divided by the fastest
+Brave was 1.004. The two cohorts measured 10.97% and 8.14% lower elapsed
+time at launch loads of 10.79–11.48 and 10.08–11.03. The 20% target
+remains unmet.
+
+All 42 timed captures passed the original pixel, content, script and
+runtime checks, and all measured browsers and guards exited zero. The
+cross-browser guards adopted all 14 Brave roots and sampled peaks of
+1,171,259,392 and 1,156,300,800 bytes.
+
 ## Adopting stylesheets prepared by preload workers
 
 Commit `35904e523` lets a document adopt selector graphs from a fetch worker
