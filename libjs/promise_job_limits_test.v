@@ -3,6 +3,30 @@ module libjs
 
 import platform
 
+fn test_nested_bytecode_keeps_the_heap_active_until_the_outer_frame_unwinds() {
+	if !platform.js_heap_enabled() { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	for throws in [false, true] {
+		ending := if throws { 'throw inner()' } else { 'return inner()' }
+		mut script := Script.parse('function inner(){return "nested result ".repeat(4)}function outer(){${ending}}outer()',
+			vm.realm(), 'nested-bytecode-heap.js', unsafe { nil })!
+		mut caught := false
+		value := vm.run(mut script) or {
+			assert is_throw_completion(err)
+			caught = true
+			thrown_value(err)
+		}
+		assert caught == throws
+		assert platform.js_heap_keeps(value.as_string())
+		assert vm.run_executable_depth == 0
+		outside := vm.create_string(utf16_string('allocation after the outer bytecode frame'))
+		assert !platform.js_heap_owns(outside)
+		platform.js_heap_collect()
+		assert value.as_string().str() == 'nested result '.repeat(4)
+	}
+}
+
 fn test_host_scheduled_promise_jobs_share_and_restore_native_execution_budgets() {
 	mut vm := VM.create(); create_simple_execution_context(mut vm)
 	owner := vm

@@ -674,6 +674,7 @@ const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != 
 // through execute_instruction(). Checked operands always take that path.
 const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 	&& !checked_interpreter_operands
+const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -708,8 +709,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	}
 	vm.running_execution_context_ = &frame
 	vm.run_executable_depth++
-	// Persistent allocations made while JavaScript runs can be collected.
-	js_heap_entered := platform.js_heap_enter()
+	// The outer bytecode entry keeps the collected heap active through its
+	// nested calls and the promise checkpoint it runs while unwinding.
+	js_heap_entered := if vm.run_executable_depth == 1 || enter_every_frame_heap {
+		platform.js_heap_enter()
+	} else { 0 }
 	frame.executable = executable
 	frame.program_counter = entry_point
 	// `required` covers the reserved registers of every compiled body; other
@@ -739,7 +743,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		frame.private_environment = previous_private_environment
 		frame.lexical_scope_depth=previous_scope_depth
 		vm.run_executable_depth--
-		platform.js_heap_leave(js_heap_entered)
+		if js_heap_entered != 0 { platform.js_heap_leave(js_heap_entered) }
 		vm.running_execution_context_ = previous_context
 		if own_budget {
 			vm.instruction_budget_error = previous_budget_error
