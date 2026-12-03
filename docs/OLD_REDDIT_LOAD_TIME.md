@@ -3,6 +3,49 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Matching CSS type selectors
+
+Commit `b1e016fbe` shares the original-spelling check between both selector
+matchers. When a parsed type selector has the same original and lowercase
+spelling, the match can compare the element name directly. Mixed-case
+names still use HTML document and namespace rules. The focused DOM query
+suite passed in default GC, `-gc none`, and browser preallocation, with
+V `a140ebf0`, `-enable-globals`, and `-memory-limit 10G`. The preallocation
+control `VOX_CHECK_ALL_SELECTOR_TAG_DOCUMENTS=1` also passed.
+
+Production receipt `20261204-022701-3c3b225a` verified the 33-unit C
+executable at `deb387d04`, SHA-256
+`fec7f2affbf1369ad54628d6c907d55ddb350635644dbaf50ba29a1521b8ecc5`.
+Build and smoke exited zero. Two separate instrumented pairs measured
+85,969,705 and 86,104,584 exclusive main-thread rule-matching instructions
+with the direct comparison, against 86,689,864 and 86,469,642 with the
+control. The respective direct/control times were 1312.587/1315.848 and
+1287.796/1257.679 ms. All four audits passed, and the guard exited zero
+at 779,632,640 bytes.
+
+| Pair | Direct (ms) | Control (ms) | Repeat direct (ms) | Repeat control (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1188.659 | 1223.296 | 1263.454 | 1271.106 | 1294.773 | 1403.317 |
+| 2 | 1179.553 | 1226.494 | 1346.189 | 1330.781 | 1252.444 | 1456.106 |
+| 3 | 1395.615 | 1270.737 | 1265.196 | 1331.381 | 1266.618 | 1589.723 |
+| 4 | 1358.387 | 1250.450 | 1433.574 | 1437.029 | 1417.154 | 1488.275 |
+| 5 | 1288.754 | 1330.266 | 1360.030 | 1281.838 | 1371.085 | 1491.562 |
+| 6 | 1378.289 | 1258.195 | 1340.233 | 1251.463 | 1431.915 | 1679.951 |
+| 7 | 1231.282 | 1223.191 | 1290.982 | 1370.658 | 1351.557 | 1643.921 |
+
+The first timing cohort started with the control. The direct path had an
+8.091 ms paired median delay. The repeat reversed the order and measured
+a 3.455 ms saving. A repeatable elapsed-time gain remained unverified.
+Vox won all seven Brave pairs with a paired median ratio of 0.860, or
+13.99% less elapsed time. The median paired lead was 203.662 ms, with
+an 87.954 ms median shortfall against the 20% target. The slowest Vox
+divided by the fastest Brave was 1.020. One-minute launch loads ranged
+from 9.05–10.91, 8.52–8.96, and 9.27–10.41 in table order. Every capture
+passed the same archive, script, runtime, content and pixel checks.
+All browser and guard exits were zero. The 3 GiB guards peaked at
+755,777,536, 761,364,480, and 1,198,194,688 bytes. The last guard adopted
+all seven Brave process roots.
+
 ## Stack snapshots for DOM insertion
 
 The December 4 replay kept the same launch-to-document-PNG interval,
