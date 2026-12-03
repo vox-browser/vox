@@ -1,5 +1,201 @@
 # ChatGPT instruction comparison
 
+## LibJS link serialization and first-match selectors on December 3, 2026
+
+The warm archive stack profile on executable
+`603305b40f297e8b40f7aed6c5c87e13b7e98e51154794fca47c7705e42f44e4`
+recorded 553 main-thread samples. The microtask checkpoint accounted for
+242, including 236 in a LibJS Promise job. The document URL parser was on the
+`href` getter's stack in 93 samples. A separate trace in
+the same visit counted 32.512 billion main-thread instructions through
+PNG encoding, including 12.835 billion exclusive to other HTML tasks.
+This was an instrumented visit and used an inherited coalition. Only
+sampled stack counts and the main-thread counter are used here.
+
+Commit `dd31707f6` serializes links in the URL parser's scratch scope and
+retains the resulting string. Blob finish callbacks still receive an owned
+record when they run. The getter looks up the attribute once. In the
+same-binary preallocation fixture, 40,000 resolutions of eight inputs
+produced the same checksum `2744875000` in every process. Three alternating
+pairs had medians of **654,573,952** instructions for parsing and keeping
+the record and **586,851,566** for serializing inside the parser, a
+**10.35%** decrease in that fixture.
+
+The URL workspace suite exited zero with V `0.5.2 3c6a222` using
+`-enable-globals -memory-limit 10G -cc clang` in default GC, `-gc none`,
+`-prealloc -gc none`, and the staged allocator with `-d vox_js_heap`.
+The poison run for the URL parser and workspace reuse exited zero. The
+standalone LibJS DOM test reached the 3 GiB guard in both GC modes and
+exited 137. Both production link fixture runs exited zero, with the
+LibJS audit and a script-set readiness marker confirming absent and
+empty attributes, fallback, URL encoding, base changes, and Blob URLs.
+The exact AST comparison exited 1 with 99 of 100 passing and the existing
+`classes.js` mismatch.
+
+### Link serialization on the archived page
+
+The 33-unit parallel-C executable
+`56865dab305da68fd5d92f43577a00c0fc5c79cb44e78a3db98d87049dd7d29d`
+was built from a dirty checkout. The receipt's recorded HEAD preceded
+the link commit. The binary contained the link-control flag introduced
+by that commit and passed both branches of the production fixture.
+A fresh training visit installed 3,344 native bodies in 27 compiler
+invocations. In the two separate eligibility visits, each mode reopened
+2,135 bodies, used zero compiler invocations and executed 212,635
+native entries. The record and direct modes ran 6,664,364 and 6,664,392
+direct native steps. JavaScriptCore stayed uninitialized.
+
+Each timed visit used a fresh profile and HTTP cache and an identical
+copy of the primed native cache, with a read-only lookup index and both
+Clang and bytecode completion disabled. The only per-pair switch was
+`VOX_DOM_SERIALIZE_VIA_URL_RECORD`. The three pairs retained the exact
+active 1× PNG, SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+One-minute launch loads ranged from 17.96 to 29.88 on 18 logical CPUs.
+
+| Warm pair | Keep parsed URL record | Serialize in parser |
+| --- | ---: | ---: |
+| 1 | 26,250,938,020 | 26,304,294,036 |
+| 2 | 27,317,642,142 | 26,780,281,673 |
+| 3 | 26,551,531,248 | 26,622,079,249 |
+
+The median Vox process count from launch through PNG was **0.27% higher**
+with the new path. The pairs varied in both directions. The browser
+cohort establishes no page-level savings for this change. The warm
+guard adopted 10 PIDs and exited zero, with a sampled peak of
+784,236,544 bytes.
+
+### Cold comparison after link serialization
+
+The driver ran seven alternating pairs with
+`--vox-js-engine libjs --unfocused --repeat 7 --settle-seconds 5`
+and the original v2 archive and pixel reference. The launch-through-PNG
+endpoint covers the exclusive browser coalition. Brave's interval
+includes window setup and CDP delivery. Both used empty private profiles
+and caches with the original author scripts, a 1024×768 viewport, 2×
+backing scale, and existing OS filesystem and shader caches.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The Brave 1.100.59 framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The observer pinned 1,409 inputs. One-minute launch loads ranged
+from 11.90 to 28.65 on 18 logical CPUs.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox installed bodies at capture |
+| --- | ---: | ---: | ---: |
+| 1 | 55,658,090,283 | 16,856,893,714–16,863,719,593 | 269 |
+| 2 | 56,509,401,184 | 16,792,900,756–16,802,964,150 | 271 |
+| 3 | 59,679,044,898 | 16,852,645,082–16,888,638,611 | 400 |
+| 4 | 57,446,911,467 | 16,764,351,427–16,793,125,271 | 528 |
+| 5 | 56,270,614,484 | 16,839,420,219–16,845,690,947 | 528 |
+| 6 | 56,205,420,878 | 16,795,654,480–16,826,931,553 | 528 |
+| 7 | 52,518,626,054 | 17,051,200,335–17,053,551,287 | 272 |
+
+All 14 browsers exited zero and passed content and exact pixel checks.
+All pairs passed the measurement checks. Median counts were
+**56,270,614,484 for Vox** and **16,839,420,219 for Brave's lower
+bound**. The highest Vox upper bound divided by the lowest Brave
+lower bound was **3.5599**. The observer and guard exited 1 because
+Vox missed the speed target. The guard adopted 103 PIDs and sampled
+885,522,432 bytes peak RSS.
+
+A separate live visit through the configured connection rendered the
+guest homepage and composer. The audit verified LibJS and a disabled
+JavaScriptCore context. The page still logged the startup transport
+error, and prompt delivery remains unverified during this visit.
+The live browser and guard exited zero.
+
+### First-match selector queries
+
+Commit `5381d70ec` reuses the existing subject buckets for direct
+first-match queries through the LibJS DOM binding. The optimized
+standards-mode path opens one scratch scope for the whole walk.
+It still evaluates candidates in tree order and queries live DOM state.
+The sample showed the LibJS binding reaching the previous general walk.
+`VOX_RETAIN_UNBUCKETED_FIRST_QUERY=1` selects the previous direct walk
+without changing the shared DOM query hook.
+
+A preallocation comparison made 1,500 first-match queries per process
+against the same 256-element tree, with three alternating control and
+candidate pairs. Every call returned the intended last element. The
+medians below describe the isolated fixture.
+
+| Query | Previous walk | Subject buckets | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| One selector with a child combinator and ID | 697,644,495 | 37,031,096 | 94.69% |
+| Five grouped selectors | 1,080,780,477 | 312,877,553 | 71.05% |
+
+The focused CSS suite passed in default GC, `-gc none`, and preallocation
+using V `0.5.2 3c6a222` with `-enable-globals -memory-limit 10G -cc clang`.
+The staged `-d vox_js_heap` check passed both switch settings, including
+a run that poisoned the general-query scratch arenas. The repository
+test compares first matches with the previous walker for selectors with
+combinators, namespaces, and pseudo-classes in standards and quirks mode.
+The production browser passed the LibJS smoke and both versions of the
+selector fixture, including attribute mutation and element-scoped first
+matches.
+
+The published 33-unit parallel-C executable at `5381d70ec` had SHA-256
+`2fea9a6dddfcf8a2080bcc82e9346568005aaa5a71793a7592c7fc99b8a9c49d`.
+The full page test used the same archived inputs, original scripts, cold
+profiles, capture endpoints and references as the preceding cohort.
+One-minute launch loads ranged from 13.50 to 48.46. All seven pairs
+passed content, exact pixel and ownership checks. All browsers exited
+zero.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 53,075,199,016 | 17,345,835,274–17,369,440,096 | 31,228,304,056 | 272 |
+| 2 | 52,392,601,950 | 16,988,394,211–16,988,394,211 | 30,993,153,679 | 144 |
+| 3 | 54,735,503,984 | 17,348,146,526–17,350,855,796 | 30,745,029,778 | 400 |
+| 4 | 52,546,001,085 | 16,660,083,733–16,668,706,829 | 29,978,453,939 | 272 |
+| 5 | 56,280,178,626 | 16,921,222,325–16,932,272,253 | 31,157,154,512 | 268 |
+| 6 | 53,444,753,962 | 16,908,662,662–16,920,113,592 | 30,027,553,335 | 272 |
+| 7 | 56,292,901,745 | 16,811,363,491–16,827,831,976 | 30,757,453,867 | 400 |
+
+The launch-to-PNG coalition medians were **53,444,753,962 for Vox**
+and **16,921,222,325 for Brave's lower bound**. The highest Vox upper
+bound divided by the lowest Brave lower bound was **3.3789**. Vox's
+coalition median is lower than the preceding cohort's, and compiler
+installations and host loads varied between the cohorts. The matched
+same-binary warm trials below isolate the selector change. The observer
+and guard exited 1 because Vox missed the speed target. The guard adopted
+99 PIDs and sampled 878,395,392 bytes peak RSS.
+
+The warm selector comparison used the same executable, fresh profiles
+and private copies of one native cache. The training visit installed
+2,960 bodies in 24 invocations. With Clang and bytecode completion
+disabled and the lookup index read-only, the two eligibility visits
+reused 1,882 and 1,881 bodies and executed 185,584 and 185,540 native
+entries in the previous and bucketed modes. They recorded 5,889,353
+and 5,888,621 direct steps. JavaScriptCore stayed uninitialized.
+The six timed visits omitted execution diagnostics and matched the 1×
+PNG above. One-minute launch loads ranged from 15.84 to 22.73.
+
+| Warm pair | Previous first-match walk | Subject buckets |
+| --- | ---: | ---: |
+| 1 | 26,727,455,552 | 26,294,545,899 |
+| 2 | 27,084,170,978 | 27,024,266,522 |
+| 3 | 26,719,218,677 | 25,717,162,136 |
+
+The median Vox process count from launch through PNG encoding fell by
+**1.62%** in the matched warm trials. All three pairs favored the
+candidate. The guard adopted 10 browser PIDs, sampled 771,588,096
+bytes peak RSS, and exited zero along with every browser.
+
+A separate live check on this executable rendered the guest composer.
+It installed 1,808 bodies and recorded 520 native entries. The same
+startup transport error appeared and prompt delivery remained
+unverified. The live browser and guard exited zero.
+
+A separate stage trace on the same build kept the 1× reference and
+executed 185,542 native entries. It measured 32,391,156,843 main-thread
+instructions through PNG encoding, including 12,595,259,865 exclusive to
+other HTML tasks. In the early wall-time stack sample, 602 of 713
+main-thread samples ended in `fcntl` under dyld's mapping of cached
+LibJS libraries. Those samples include time spent waiting for the
+system call. The profile and guard both exited zero.
+
 ## Pointer-free heap buffers and branch truth tests on December 3, 2026
 
 An archived cold capture spent 104 of 254 main-thread stack samples in
