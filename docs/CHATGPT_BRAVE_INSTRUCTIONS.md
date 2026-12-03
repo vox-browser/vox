@@ -1,5 +1,153 @@
 # ChatGPT instruction comparison
 
+## Packaging the optimized LibJS bulk runner on December 3, 2026
+
+The macOS arm64 production build now ships the common bulk runner as
+an optimized object in signed app resources. Eligible LibJS batches
+compile the JavaScript-specific native entries and operand tables,
+then link the runner object into the batch library. The object's
+name covers the exact generated preamble and its Value layout.
+Missing resources or a failed link leave full-source compilation
+available. `VOX_LIBJS_NATIVE_COMPILER_SHARED_RUNNER=0` selects the
+previous compiler path for a fresh cache on the same build.
+
+### Profile and compiler component
+
+The baseline was the published 33-unit parallel `-prod` build at
+`23c46c13a` with executable SHA-256
+`5c0b11a4b79c9c6e3007763579a3dc2bda0ab5932ca731d074ea58efddf8f3c5`.
+On a warm replay with Clang disabled, LibJS reopened 3,166 compiled
+bodies, executed 289,854 native entries and 9,807,435 direct steps.
+The instrumented main thread retired 31,918,240,096 instructions
+through PNG encoding. Exclusive stages attributed 6,382,658,445
+to Promise jobs and 5,599,272,552 to queued microtasks. A separate
+main-thread stack check recorded 421 samples, 153 under native entry
+dispatch. The shared runner was the leaf in 12 of those 153.
+Each archive diagnostic passed full content, author bootstrap and
+exact active 1× pixels, and the browsers and guards exited zero.
+
+The frontend comparison used Apple Clang 21, FastISel and identical
+128-body ChatGPT batches from the original-origin replay. With a PCH
+per mode, each row lists medians from three alternating object
+compilations. The retired-instruction counter covers the integrated
+Clang frontend from launch through object emission. A separate
+link check verified all 128 entry exports in both dylib variants.
+
+| Batch key prefix | Runner in batch | Runner in separate object | Reduction |
+| --- | ---: | ---: | ---: |
+| `cdf22889e9` | 426,432,608 | 378,117,463 | 11.33% |
+| `d71d9ddbcf` | 414,001,141 | 363,650,299 | 12.16% |
+| `2b9fe80f58` | 394,510,511 | 343,975,380 | 12.81% |
+
+PCH creation used 275,004,319 instructions for the control and
+250,779,606 for the shared-runner header. Compiling the optimized
+runner once took 1,004,998,295 instructions on the diagnostic
+command. Production performs that step when building the browser.
+The original helper-inlining prototype increased frontend counts
+by 22.78–24.76% and was discarded. All final compiler component
+checks and guards exited zero.
+
+### Focused verification
+
+With V `0.5.2 3c6a222`, the focused bulk runner, native preamble and
+operand table tests passed in default GC, `-gc none`, and poisoned
+preallocation. The runner test also passed with literal `-prod`.
+The invalid-object fixture exercised full-source fallback and
+returned the expected result. All 73 browser observer tests passed.
+The exact AST corpus passed 99 fixtures and retained the existing
+`classes.js` mismatch.
+
+### Warm archive prototype
+
+On the same published baseline executable, both variants loaded
+identical sets of native keys from a 41-batch cache. The experiment
+relinked 12 captured batch libraries per variant. Both modes used
+the same JavaScript bodies, operands and cache coverage. Clang,
+background parsing, disk bytecode caching and the native lookup
+index were disabled during the timed replay. In separate eligibility
+visits, both modes reopened 3,041 bodies and ran more than 9.05 million
+direct native steps. The eight timed visits and both eligibility
+visits matched full content and the unchanged active 1× PNG.
+Every browser and memory guard exited zero.
+
+| Warm pair | Runner in batch | Runner in separate object |
+| --- | ---: | ---: |
+| 1 | 26,482,112,164 | 25,898,631,252 |
+| 2 | 26,506,390,222 | 25,921,668,161 |
+| 3 | 25,698,103,868 | 25,559,447,812 |
+| 4 | 25,854,565,327 | 25,922,234,150 |
+
+The browser-process medians through PNG encoding were
+26,168,338,745.5 and 25,910,149,706.5 instructions, a **0.99%**
+difference. The ranges overlapped and one pair regressed. Cache hits
+ranged from 3,042 to 3,047 during the timed visits, and the one-minute
+launch loads ranged from 5.43 to 5.95 on 18 logical CPUs.
+
+### Published browser
+
+Commit `8759e21cb` published as the canonical 33-unit parallel
+`-prod` build. The executable SHA-256 was
+`b85c897f8939262a235807def4ab07128089f1d90fbded9540d0a9817fc4e3c9`
+and the bundled runner object SHA-256 was
+`9509535318e1b9e434452328bb78e1b1b0dc3913d6b490588fa3579ef5c19f08`.
+The automatic build exhausted disk space when writing generated C.
+A managed retry with private RAM compiler scratch published the same
+requested C mode and passed its startup smoke.
+
+### Cold comparison against Brave
+
+Seven alternating pairs used the original sealed ChatGPT scripts and
+reference, fresh private profiles and native caches, a five-second settle
+period, and an unfocused 1024×768 viewport at 2×. Operating-system
+filesystem and shader caches were retained. The exclusive browser
+coalitions were counted from launch through Vox PNG encoding and the
+Brave CDP capture bracket. Brave's bundle version was `158.1.100.59`.
+All 14 browser exits were zero. Independent verification passed full
+content and exact pixels on all 14 captures, including the rejected pairs.
+
+| Pair | Vox coalition | Brave lower–upper | Vox compiled bodies | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 36,823,617,560 | 20,236,770,365–20,289,340,884 | 400 | Passed |
+| 2 | 39,086,456,198 | 16,505,873,968–16,527,916,748 | 272 | Rejected |
+| 3 | 37,069,700,831 | 16,428,057,097–16,466,192,107 | 400 | Passed |
+| 4 | 36,775,935,157 | 16,467,239,898–16,488,277,912 | 400 | Passed |
+| 5 | 35,926,605,852 | 16,541,930,419–16,542,363,604 | 400 | Passed |
+| 6 | 38,756,228,264 | 16,518,200,430–16,546,551,111 | 400 | Passed |
+| 7 | 41,441,977,430 | 16,414,497,761–16,521,421,319 | 267 | Rejected |
+
+The five admitted pairs measured median counts of
+**36,823,617,560 Vox** and **16,518,200,430 Brave lower-bound**
+instructions. The highest admitted Vox count divided by the lowest
+admitted Brave lower bound was **2.3591×**. The capture audit missed
+the exact task state at PNG encoding in pairs 2 and 7. Their raw
+coalition checkpoints remain in the table. The benchmark driver and
+guard exited 1. The guard adopted 69 process identities with no adoption
+errors and observed 871,563,264 bytes peak sampled RSS. One-minute
+launch loads ranged from 4.22 to 8.81 on 18 logical CPUs. The
+independent capture verifier and its guard exited zero.
+
+The explicit production LibJS smoke passed. In a separate active
+1× cold archive diagnostic, the published browser installed 4,880
+native bodies in 39 compiler invocations and logged packaged-runner
+use for all 39. The cold capture recorded zero native entries.
+A fresh process reopened 2,983 native bodies with Clang disabled and
+executed 281,775 native entries and 10,217,086 direct steps. It
+logged an attempted compile for untrained bodies. Both replays
+passed the active PNG and content check and exited zero under the
+memory guard.
+
+The live signed-out browser submitted “Reply with exactly hello”
+through the native input view over the configured connection.
+The final window showed the submitted prompt and the visible “hello”
+reply. The window PNG SHA-256 was
+`82d618b307ae4fe515c4ee97d7daebf380742fbc9ff59e504c5910d13db4455b`.
+The page ran LibJS without a JavaScriptCore context, installed
+12,618 compiled bodies, and executed 417,607 native entries and
+13,342,822 direct steps by the audit. The startup transport warning
+remained visible in the status bar. The browser and diagnostic
+exited zero. The memory guard exited 125 for remaining children
+during teardown.
+
 ## Published cold ChatGPT comparison on December 3, 2026
 
 The managed worker published the two runtime changes as a 33-unit
