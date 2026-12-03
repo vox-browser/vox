@@ -79,6 +79,109 @@ load ranged from 7.22 to 8.89. The guard adopted 16 processes,
 sampled 758,546,432 bytes peak RSS and completed with the diagnostic
 comparator's exit 1. The synchronous mapping experiment was removed.
 
+### Cold comparison after retaining the dispatch change
+
+The published 33-unit parallel production executable SHA-256 was
+`da8e91e5123254e9ec1cf980e3e4f1dcd97aac4cdda687271526ca375fbf60a6`.
+Brave was version 158.1.100.59. The cohort used the unchanged sealed
+archive, unfocused 1024×768 at 2×, default native caches in fresh
+private profiles, and five seconds of settling. The OS filesystem
+and shader caches were retained. Both browsers used the exclusive
+coalition counter since creation. Vox's endpoint was encoded PNG.
+Brave's interval brackets PNG capture and CDP delivery.
+
+| Pair | Vox launch | Brave launch lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,254,609,081 | 16,773,669,630–16,793,711,382 | 4,010 |
+| 2 | 29,822,363,596 | 16,748,176,112–16,764,134,263 | 3,742 |
+| 3 | 29,869,895,898 | 16,937,603,357–16,969,007,291 | 3,733 |
+| 4 | 30,372,756,518 | 16,794,316,011–16,803,747,905 | 3,995 |
+| 5 | 30,166,533,543 | 16,826,793,186–16,847,245,289 | 3,862 |
+| 6 | 31,377,344,965 | 16,884,223,084–16,892,948,702 | 4,127 |
+| 7 | 30,202,577,362 | 16,833,071,345–16,835,886,189 | 3,996 |
+
+All seven pairs passed the ownership audit. All 14 captures passed the
+content and exact pixel checks. All browser exits were zero. The
+medians were **30,202,577,362** for Vox and **16,826,793,186** for Brave's
+lower bound. The highest Vox count divided by the lowest Brave lower
+bound was **1.8735×**. Vox used no external compiler in any pair.
+A focused compiler job overlapped the latter part of the cohort.
+One-minute host loads at launch ranged from 5.46 to 6.38 on 18 logical CPUs.
+The guard adopted 52 processes, observed 863,059,968 bytes peak RSS
+and exited 1 with the unsuccessful comparison threshold.
+
+A separate cold active capture on this executable ran 14,669 native
+entries and 38,198 direct steps. A new process with the external compiler
+disabled reopened 4,395 bodies and ran 391,777 native entries and
+13,737,832 direct steps. Both matched the same active 1× reference,
+used LibJS with JavaScriptCore uninitialized, and exited zero with
+their guards.
+
+### String-key lookups in property storage
+
+Commit `d36f53e22` selects the ordinary object's string-key storage
+before its linear scan. Shape metadata and dictionary entries expose
+their keys directly. Each scan preserves key order and compares the
+live UTF-16 units. The regression covers empty and non-ASCII strings,
+a symbol with the same description, deletion, storage conversion and
+reinsertion. The shape, property lookup, indexed-property and native
+property-read fixtures passed with default GC and no GC. Shape and
+native property-read also passed with poisoned production preallocation.
+The AST corpus again passed 99 of 100 with the known `classes.js` failure.
+
+Two production-mode component fixtures each made 6.6 million lookups.
+Each used seven alternating control and candidate processes and checked
+the same hit count. The guarded driver exited zero.
+
+| Storage | Control median | Candidate median | Instruction reduction |
+| --- | ---: | ---: | ---: |
+| Shared shape metadata | 1,946,773,870 | 1,641,352,869 | 15.69% |
+| Dictionary properties | 1,947,121,557 | 1,641,268,153 | 15.71% |
+
+The 33-unit production executable SHA-256 was
+`4c5caff2ebecd7a2493d7c715a5ef600c5201a3009ddbe2dd578673b7fa1986d`.
+A separate cold active capture sampled the new dictionary scan on the
+ChatGPT workload. That capture installed 10,031 background bodies with
+zero external compiler invocations, executed 9,559 compiled LibJS
+entries and ran 135,660 direct steps. The content and unchanged 1×
+PNG checks passed with JavaScriptCore uninitialized. The browser,
+LibJS headless smoke and guards exited zero.
+
+The seven-pair Brave comparison reused the same archive and capture
+protocol. This is a new cohort, with a separate production executable.
+
+| Pair | Vox launch | Brave launch lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,166,281,709 | 16,769,428,524–16,779,786,159 | 3,864 |
+| 2 | 30,115,006,378 | 16,800,801,669–16,808,690,170 | 3,610 |
+| 3 | 30,011,155,008 | 16,758,531,159–16,787,459,512 | 3,607 |
+| 4 | 30,148,538,958 | 16,782,053,404–16,844,814,777 | 3,739 |
+| 5 | 30,271,136,047 | 16,758,119,157–16,790,836,503 | 3,737 |
+| 6 | 30,132,762,782 | 16,786,973,532–16,802,372,175 | 3,610 |
+| 7 | 30,140,363,494 | 16,921,381,004–16,944,099,188 | 3,739 |
+
+All seven pairs passed ownership and all 14 captures passed content and
+exact pixels. Every browser exited zero. Vox compiled in process with
+zero external compiler invocations.
+The medians were **30,140,363,494** instructions for Vox and
+**16,782,053,404** at Brave's lower bound. The highest Vox count
+divided by the lowest Brave lower bound was
+**1.8064×**. The component comparison isolates the lookup change. The
+page cohorts compare separate production builds. The faster-than-Brave
+target remains open.
+One-minute host load ranged from 3.01 to 4.20. The guard adopted
+51 processes, observed 868,270,080 bytes peak RSS and exited
+1 with the unsuccessful comparison threshold.
+
+A fresh signed-out live visit on this executable submitted a prompt
+through native key events over the configured SOCKS connection. Both
+the prompt and the reply “hello” had nonzero layout dimensions. The
+reply audit recorded 558,169 compiled entries and 18,428,744 direct
+native steps, with JavaScriptCore uninitialized. The site logged
+`lightweight_web_app_entry_transport_failed initial transport_error`.
+The browser and guard exited zero. The audit SHA-256 was
+`6f8f068a41a36bf5d365fef436b057447456d261d4bc20dfa19934e38b6b0808`.
+
 ## In-process LibJS compilation on arm64 on December 3, 2026
 
 Commit `6efb4c4f6` installs native arm64 stubs in-process while
