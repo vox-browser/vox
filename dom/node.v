@@ -12,12 +12,14 @@ module dom
 
 import platform
 import math
+import os
 import strings
 import encoding.utf8
 
 pub type UniqueNodeID = i64
 
 const namespace_xlink_uri = 'http://www.w3.org/1999/xlink'
+const allocate_single_node_insertion_snapshots = os.getenv('VOX_ALLOCATE_SINGLE_NODE_INSERTION_SNAPSHOTS') == '1'
 
 pub fn (id UniqueNodeID) value() i64 {
 	return i64(id)
@@ -2449,6 +2451,17 @@ fn collect_nodes_for_post_connection(node &Node, mut nodes []&Node) {
 }
 
 fn run_post_connection_steps(nodes []&Node) {
+	if !allocate_single_node_insertion_snapshots && nodes.len == 1 {
+		mut node := unsafe { &Node(nodes[0]) }
+		if !node.is_connected() { return }
+		if node.children.len == 0 {
+			has_shadow_root := if element := node.as_element() { element.shadow_root() != none } else { false }
+			if !has_shadow_root {
+				node.post_connection()
+				return
+			}
+		}
+	}
 	mut has_connected_root := false
 	for node in nodes {
 		if node.is_connected() { has_connected_root = true; break }
@@ -2507,10 +2520,25 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 	if n.document() != unsafe { nil } {
 		n.document().notify_editing_history_dom_mutation()
 	}
-	// 1. Let nodes be node's children, if node is a DocumentFragment node; otherwise << node >>.
+	is_fragment := node.is_document_fragment()
+	if !is_fragment && !allocate_single_node_insertion_snapshots {
+		single_node := [node]!
+		// Observer records copy the pointer list before retaining it.
+		nodes := []&Node(unsafe {
+			array{
+				data:         &single_node[0]
+				len:          1
+				cap:          1
+				element_size: int(sizeof(voidptr))
+			}
+		})
+		n.insert_node_snapshot(node, child, suppress_observers, nodes, false)
+		return
+	}
+	// A fragment insertion needs a snapshot of its children before removing them.
 	scratch := platform.begin_thread_scratch('insertion snapshot')
 	mut nodes := []&Node{}
-	if node.is_document_fragment() {
+	if is_fragment {
 		nodes = node.children_as_vector()
 	} else {
 		nodes << node
@@ -2519,6 +2547,11 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 	// adoption, observer records, and reentrant callbacks publish their data.
 	scratch.leave()
 	defer { scratch.finish() }
+	n.insert_node_snapshot(node, child, suppress_observers, nodes, is_fragment)
+}
+
+fn (mut n Node) insert_node_snapshot(node &Node, child ?&Node, suppress_observers bool,
+	nodes []&Node, is_fragment bool) {
 	// 2. Let count be nodes's size.
 	count := nodes.len
 	// 3. If count is 0, then return.
@@ -2526,7 +2559,7 @@ pub fn (mut n Node) insert_before(node &Node, child ?&Node, suppress_observers b
 		return
 	}
 	// 4. If node is a DocumentFragment node, then remove its children and queue a mutation record.
-	if node.is_document_fragment() {
+	if is_fragment {
 		mut fragment := unsafe { &Node(node) }
 		fragment.remove_all_children(true)
 		fragment.queue_tree_mutation_record([], nodes, unsafe { nil }, unsafe { nil })
