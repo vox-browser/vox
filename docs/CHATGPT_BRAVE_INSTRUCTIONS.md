@@ -1,5 +1,193 @@
 # ChatGPT instruction comparison
 
+## Bytecode completion helper batches on December 3, 2026
+
+Two instrumented cold archive visits on the 33-unit parallel-C baseline
+at `cb2f8405a` used executable SHA-256
+`9611e5ba74d6c3a15487915d640cde0188d1634df59627f4234e9f9fa6dcb08c`.
+They reported 148 and 7 syntax reparses with bytecode completion
+enabled and disabled, respectively. The corresponding reparse logs
+covered 2,503,107 and 16,359 source bytes. The enabled run loaded 140
+bytecode-cache files through completion while the disabled run loaded
+none. The differing helper policy and tracing make these startup
+diagnostics. Both browsers executed LibJS, matched the retained active
+1× PNG, and exited zero under the memory guard.
+
+Commit `664cae490` reuses one LibJS VM per helper process image, with
+a fresh realm per source. It raises the per-image job ceiling from 16
+to 64 and keeps the existing 128 MiB footprint checkpoint after every
+job. If the sample is unavailable, the worker still uses one job per
+image. The helper processes all queued work without executing author
+code. The focused regression completes two independent module sources
+and verifies their nested functions and isolated state on reopen.
+
+The code-cache tests passed under V `0.5.2 3c6a222` with
+`-enable-globals -memory-limit 10G -cc clang` in default GC,
+`-gc none`, and staged `-prealloc -gc none -d vox_js_heap`.
+The staged fresh-VM control also passed, with 4 MiB allocation and task
+triggers. The native inherited-lock regression passed. The exact
+upstream AST corpus passed 99 of 100 and retained the existing
+`classes.js` mismatch.
+
+### Fixed archived helper queue
+
+The explicit LibJS headless smoke passed on the 33-unit production
+executable at `664cae490`, SHA-256
+`4c4cc7a46f1d946d6a904c12c4ea18df00ad08badf4f95b0b08a1b9083c5a07d`.
+An archived cold seed with the completion worker disabled supplied
+136 incomplete bytecode files with 24,711,992
+total bytes and original source bodies totaling 2,456,283
+bytes. The ordered key set had SHA-256
+`f3c72333f1c6fa48246b6a133aa9a9f0acdca4034e69e7ce05db4b2e348eb674`.
+Each trial started with private copies of the same files and jobs.
+The direct helper count used `proc_pid_rusage` at process exit, before
+reaping. All jobs finished and all completed files matched byte for
+byte. The aggregate output SHA-256 was
+`1436db0be4075a7015a896f1c8cc0c26bdd3f10283a1b7fdfe71a4812bb3241b`.
+
+| Maximum jobs per image | VM policy | Process images | Diagnostic helper instructions | Largest end-of-batch footprint, bytes |
+| --- | --- | ---: | ---: | ---: |
+| 16 | Per job | 9 | 5,387,301,437 | 68,321,904 |
+| 64 | Per image | 3 | 4,082,861,521 | 92,045,984 |
+| 16 | Per image | 9 | 5,338,047,477 | 66,716,272 |
+| 64 | Per job | 3 | 4,229,889,898 | 98,763,400 |
+
+The eligibility comparison observed three images with the new settings
+and nine with the legacy settings. The new setting's largest sampled
+batch-end footprint was 92,045,984 bytes. Measurement runs disabled
+batch logging.
+
+| Pair | 16 jobs and fresh VMs | 64 jobs and reused VMs |
+| --- | ---: | ---: |
+| 1 | 5,539,616,045 | 4,202,314,716 |
+| 2 | 5,470,280,141 | 4,128,754,936 |
+| 3 | 5,438,128,027 | 4,168,723,419 |
+| 4 | 5,411,577,776 | 4,282,128,400 |
+
+The medians were **5,454,204,084.0** and **4,185,519,067.5** helper instructions,
+a **23.26%** reduction. The helper and memory guard
+exited zero. This isolates the completion worker from page startup.
+
+### Browser comparison and the restored batch limit
+
+Two four-pair same-binary browser comparisons on `664cae490` varied
+the helper settings with fresh private profiles and caches. Both used
+the unchanged archive, original scripts, 1024×768 at 2×, five-second
+unfocused settling, and launch-through-PNG coalition counters.
+All 16 browser captures passed ownership, full content, exact pixels,
+and normal browser exit checks. Both memory guards exited zero.
+One-minute launch loads ranged from 7.96 to 12.68
+on 18 logical CPUs.
+
+| Pair | Legacy 16 jobs, fresh VM | 64 jobs, reused VM | Legacy 16 jobs, fresh VM | 16 jobs, reused VM |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 49,722,166,618 | 50,475,706,123 | 50,478,801,186 | 54,109,968,774 |
+| 2 | 50,846,436,815 | 51,945,112,160 | 55,021,489,356 | 49,389,907,348 |
+| 3 | 50,596,276,840 | 53,062,000,488 | 53,624,879,882 | 54,062,520,228 |
+| 4 | 49,666,796,789 | 51,580,143,421 | 54,120,262,412 | 51,090,711,487 |
+
+In the larger-batch comparison, the medians were
+50,159,221,729 and 51,762,627,790.5. The larger batches raised
+launch-through-PNG instructions in every pair, with a median
+**3.20%** increase. Commit `7583fa0b5` restores
+the 16-job default and retains VM reuse. At 16 jobs, the checked
+medians were 53,872,571,147 and 52,576,615,857.5. Individual pairs
+moved in both directions and the two modes installed different
+native body counts in two pairs. These page measurements leave
+the effect of VM reuse on cold launch unresolved.
+
+A separate fresh 136-job seed isolated VM reuse with both configurations
+limited to 16 jobs. Its original sources totaled 2,443,472
+bytes. Every completed file matched across the helper modes.
+
+| Pair | 16 jobs, fresh VM | 16 jobs, reused VM |
+| --- | ---: | ---: |
+| 1 | 5,588,429,116 | 6,567,268,545 |
+| 2 | 5,707,424,531 | 5,670,532,107 |
+| 3 | 5,676,281,224 | 5,639,220,763 |
+| 4 | 5,723,692,168 | 5,641,804,305 |
+
+The helper medians were **5,691,852,877.5** and **5,656,168,206**,
+a **0.63%** reduction. All jobs, processes and the
+memory guard completed. The initial component attempt discovered
+that the native-reopen diagnostic had already completed the seed
+cache and exited before any helper trials. The measured comparison
+used a fresh seed with a fixed bytecode queue.
+
+### Cold Brave comparison with the experimental larger batches
+
+The seven alternating pairs used the same verified `664cae490` browser
+and the same archive, rendering and capture policy. Brave's capture
+bracket includes CDP PNG delivery.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 49,914,189,550 | 17,208,085,646–17,223,503,972 | 30,321,738,287 | 272 |
+| 2 | 48,780,304,954 | 16,758,837,720–16,758,855,510 | 29,967,438,027 | 272 |
+| 3 | 51,590,671,019 | 16,803,009,352–16,825,507,699 | 30,303,097,549 | 272 |
+| 4 | 49,215,358,998 | 16,698,561,555–16,827,124,468 | 30,350,721,282 | 400 |
+| 5 | 50,347,341,220 | 16,804,284,911–16,804,444,942 | 30,626,621,670 | 400 |
+| 6 | 49,129,199,668 | 16,782,695,147–16,822,917,981 | 30,259,379,296 | 272 |
+| 7 | 49,033,781,307, ownership rejected | 16,766,416,743–16,775,481,455 | 30,028,761,438 | 272 |
+
+The six audited pairs had medians of 49,564,774,274 Vox and
+16,792,852,249.5 Brave lower-bound instructions. The seventh Vox capture
+failed the process-ownership audit. The comparison and guard exited 1.
+All 14 browsers exited zero, and independent full content and exact
+pixel rechecks passed every capture. A separate fresh process with Clang
+disabled reopened 827 compiled bodies and
+executed 98,082 native entries and
+2,397,543 direct steps. The browser,
+PNG, and guard checks passed on that reopen.
+
+### Cold Brave comparison with the published 16-job limit
+
+The 33-unit parallel-C production receipt verified `7583fa0b5` with
+executable SHA-256
+`ff14e218010ed60a610e660b82762059260d742b118f6f58d21bf127ad82f0d2`.
+Brave's CDP product was Chrome/158.0.8127.92. Its launcher SHA-256 was
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and its framework SHA-256 was
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Both browsers ran the original v2 archive scripts at 1024×768 and 2×
+with fresh private profiles and caches and five-second unfocused
+settling. OS filesystem and shader caches were retained. Counters span
+exclusive coalition creation through the encoded Vox PNG and through
+the Brave CDP capture bracket, including window and target setup.
+The one-minute launch load ranged from 5.42 to 9.73 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 53,910,610,468 | 17,183,256,024–17,190,175,508 | 32,087,376,867 | 528 |
+| 2 | 55,576,393,084 | 22,541,582,872–22,549,650,142 | 31,358,511,802 | 400 |
+| 3 | 50,789,533,533 | 16,806,894,081–16,813,356,151 | 30,175,490,018 | 272 |
+| 4 | 48,976,821,940 | 16,789,447,336–16,803,175,902 | 29,629,211,728 | 272 |
+| 5 | 49,190,712,320 | 16,776,810,310–16,782,082,020 | 30,140,266,632 | 272 |
+| 6 | 51,907,539,862 | 16,825,862,302–16,845,266,814 | 29,958,413,670 | 272 |
+| 7 | 48,126,298,709 | 16,838,691,766–16,867,569,496 | 30,264,004,088 | 400 |
+
+All seven pairs passed the ownership, content, exact pixel and normal
+browser exit checks. The independent content and pixel recheck also
+passed. The medians were **50,789,533,533 Vox instructions** and
+**16,825,862,302 Brave lower-bound instructions**. The highest Vox
+checkpoint divided by the lowest Brave lower bound was **3.3127**.
+The cohort and guard exited 1 on the comparison target, while all
+14 browser processes and the independent recheck exited zero. The
+cohort guard adopted 72 process identities and sampled a peak
+aggregate RSS of 1,084,407,808 bytes.
+
+The explicit LibJS headless smoke passed on this executable. A fresh
+archive revisit using pair 1's native cache and `/usr/bin/false` as
+the compiler reopened 463 bodies and executed 73,703 native entries
+and 1,189,262 direct steps. JavaScriptCore stayed uninitialized, the
+active 1× PNG matched, and the browser and guard exited zero.
+A separate live guest visit displayed the composer and heading,
+installed 1,808 compiled bodies, and executed 19,933 native entries
+with JavaScriptCore uninitialized. Its 29 logged completion batches
+contained at most 16 jobs each. The live browser and guard exited zero.
+The earlier large-batch live run logged a startup transport error,
+which did not recur in this visit. The live check covered page load.
+
 ## Validated compiled property reads on December 3, 2026
 
 The 33-unit parallel-C baseline at `916793972`
