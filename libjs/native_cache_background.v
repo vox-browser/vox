@@ -37,13 +37,16 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.background_batch != none { return }
-	keys_ready := if startup_only { tier.resolve_startup_native_cache_keys() }
+	minimum_calls := if !startup_only { u64(0) }
+		else if cache.eager_startup_batches == 0 { native_initial_startup_calls }
+		else { native_eager_startup_calls }
+	keys_ready := if startup_only { tier.resolve_hot_native_cache_keys(minimum_calls) }
 		else { tier.resolve_background_native_cache_keys() }
 	if !keys_ready || cache.pending.len == 0 { return }
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()
-	batch := cache.prepare_background_batch(vm, tier, storage) or {
+	batch := cache.prepare_background_batch(vm, tier, storage, minimum_calls) or {
 		scope.finish()
 		message := err.msg().clone()
 		storage.release()
@@ -56,11 +59,16 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 		return error('Native compiler requires an event loop')
 	}
 	cache.background_batch = batch
+	if startup_only { cache.eager_startup_batches++ }
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
-fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena) !&NativeCacheBackgroundBatch {
-	keys, selected := cache.select_background_batch(vm, tier)!
+fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena, minimum_calls u64) !&NativeCacheBackgroundBatch {
+	keys, selected := if minimum_calls > 0 {
+		cache.select_hot_native_cache_batch(vm, tier, minimum_calls)!
+	} else {
+		cache.select_background_batch(vm, tier)!
+	}
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
 	defer { scratch.finish() }

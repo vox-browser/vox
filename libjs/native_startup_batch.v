@@ -9,6 +9,10 @@ const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP') == '1'
+// Later hot batches may use the same startup window. The cap leaves cold
+// bodies for ordinary queue processing even on pages that keep loading code.
+const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
+const native_initial_startup_calls = u64(2)
 const native_eager_startup_calls = u64(16)
 
 struct NativeStartupCandidate {
@@ -17,12 +21,12 @@ struct NativeStartupCandidate {
 	executable &Executable
 }
 
-fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool) []NativeStartupCandidate {
+fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool, minimum_calls u64) []NativeStartupCandidate {
 	mut candidates := []NativeStartupCandidate{}
 	for slot in tier.entry_cache {
 		// Counts cover the current direct-mapped slot residency. A collision
 		// can lose observations, but cannot assign them to another body.
-		if slot.interpreted_calls < 2 { continue }
+		if slot.interpreted_calls < minimum_calls { continue }
 		key := cache.keys[voidptr(slot.executable)] or { continue }
 		if deferred != (key == '') { continue }
 		executable := if deferred { slot.executable } else { cache.pending[key] or { continue } }
@@ -43,8 +47,8 @@ fn compare_native_startup_candidates(a &NativeStartupCandidate, b &NativeStartup
 
 // Move the first batch's hot executables to the front of the unresolved queue.
 // The ordinary resolver still checks the disk for entries published by siblings.
-fn (mut cache NativeCodeCache) prioritize_cold_native_cache_keys(tier &NativeTier) int {
-	mut candidates := cache.startup_candidates(tier, true)
+fn (mut cache NativeCodeCache) prioritize_cold_native_cache_keys(tier &NativeTier, minimum_calls u64) int {
+	mut candidates := cache.startup_candidates(tier, true, minimum_calls)
 	if candidates.len == 0 { return 0 }
 	candidates.sort_with_compare(compare_native_startup_candidates)
 	mut priority := map[voidptr]bool{}
@@ -85,21 +89,26 @@ pub fn (vm &VM) has_eager_native_startup_work() bool {
 	tier := vm.native_tier or { return false }
 	cache := tier.persistent or { return false }
 	return cache.collect_cold_executables && cache.eager_startup_candidate
-		&& cache.stats.compiled_executables == 0
+		&& cache.eager_startup_batches < native_eager_startup_batch_limit
 		&& cache.cold_executables.len >= cold_native_cache_key_batch_size
 }
 
 fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
-	mut cache := tier.persistent or { return false }
+	cache := tier.persistent or { return false }
 	if !native_cache_prioritize_startup || !cache.collect_cold_executables
 		|| cache.stats.compiled_executables != 0 { return false }
+	return tier.resolve_hot_native_cache_keys(native_initial_startup_calls)
+}
+
+fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {
+	mut cache := tier.persistent or { return false }
 	cache.eager_startup_candidate = false
-	priority := cache.prioritize_cold_native_cache_keys(tier)
+	priority := cache.prioritize_cold_native_cache_keys(tier, minimum_calls)
 	if priority == 0 { return false }
 	// The startup worker can overlap author execution. Newly discovered bodies
 	// still defer their keys until the usual bulk preparation begins.
 	tier.resolve_native_cache_key_queue(priority, true)
-	return cache.startup_candidates(tier, false).len != 0
+	return cache.startup_candidates(tier, false, minimum_calls).len != 0
 }
 
 fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
@@ -109,8 +118,13 @@ fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 
 fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
 	if cache.stats.compiled_executables != 0 { return cache.select_batch(vm) }
-	mut candidates := cache.startup_candidates(tier, false)
-	if candidates.len == 0 { return cache.select_batch(vm) }
+	keys, selected := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
+	if keys.len == 0 { return cache.select_batch(vm) }
+	return keys, selected
+}
+
+fn (cache &NativeCodeCache) select_hot_native_cache_batch(vm &VM, tier &NativeTier, minimum_calls u64) !([]string, []&Executable) {
+	mut candidates := cache.startup_candidates(tier, false, minimum_calls)
 	candidates.sort_with_compare(compare_native_startup_candidates)
 	mut keys := []string{cap: native_startup_batch_functions}
 	mut selected := []&Executable{cap: native_startup_batch_functions}

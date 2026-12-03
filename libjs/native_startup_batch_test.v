@@ -3,6 +3,7 @@ module libjs
 import os
 import platform
 import rand
+import time
 
 fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_work_pending() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-startup-' + rand.uuid_v4())
@@ -26,7 +27,7 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	mut storage := platform.new_retained_arena('LibJS startup batch test')
 	defer { storage.release() }
 	mut first_scope := storage.enter_nested()
-	first := cache.prepare_background_batch(vm, tier, storage)!
+	first := cache.prepare_background_batch(vm, tier, storage, 0)!
 	first_scope.finish()
 	defer { first.build.discard() }
 	assert first.build.optimization == .optimized
@@ -55,7 +56,7 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	assert remaining.len == 2 && keys[0] !in remaining
 
 	mut second_scope := storage.enter_nested()
-	second := cache.prepare_background_batch(vm, tier, storage)!
+	second := cache.prepare_background_batch(vm, tier, storage, 0)!
 	second_scope.finish()
 	defer { second.build.discard() }
 	assert second.build.optimization == fast_variant.optimization
@@ -111,7 +112,7 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	mut storage := platform.new_retained_arena('LibJS cold startup batch test')
 	defer { storage.release() }
 	mut scope := storage.enter_nested()
-	batch := cache.prepare_background_batch(vm, tier, storage)!
+	batch := cache.prepare_background_batch(vm, tier, storage, 0)!
 	scope.finish()
 	defer { batch.build.discard() }
 	assert batch.keys.len == 1
@@ -141,4 +142,53 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	assert revisit.native_code_cache_stats().cache_hits == 1
 	assert revisit.diagnose_native_code(false)!.entries == 41
 	revisit.close_native_code()!
+}
+
+fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
+	if !native_cache_eager_startup || !native_cache_prioritize_startup { return }
+	directory := os.join_path(os.temp_dir(), 'vox-native-eager-batches-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	mut cold_source := ''
+	for index in 0 .. cold_native_cache_key_batch_size + 16 {
+		cold_source += 'function cold${index}(){return ${index}} cold${index}();\n'
+	}
+	mut cold := Script.parse(cold_source, vm.realm(), 'eager-cold.js', unsafe { nil })!
+	vm.run(mut cold)!
+
+	for index in 0 .. native_eager_startup_batch_limit + 1 {
+		source := 'function hot${index}(n){return n+${index}} for(var x=0;x<40;x++) hot${index}(x); hot${index}(40)'
+		mut script := Script.parse(source, vm.realm(), 'eager-phase-${index}.js', unsafe { nil })!
+		assert vm.run(mut script)!.as_i32() == 40 + index
+		before := vm.native_code_cache_stats()
+		assert before.compiled_executables == u64(index)
+		assert before.deferred_key_executables > cold_native_cache_key_batch_size
+		if index == native_eager_startup_batch_limit {
+			assert !vm.has_eager_native_startup_work()
+			vm.start_eager_native_startup_batch()!
+			assert !vm.has_background_native_cache_batch()
+			break
+		}
+
+		assert vm.has_eager_native_startup_work()
+		vm.start_eager_native_startup_batch()!
+		assert vm.has_background_native_cache_batch()
+		deadline := time.sys_mono_now() + 6 * time.second
+		for time.sys_mono_now() < deadline {
+			platform.pump_native_events(0.01)
+			if vm.poll_background_native_cache_batch()! { break }
+		}
+		assert !vm.has_background_native_cache_batch()
+		after := vm.native_code_cache_stats()
+		assert after.compiled_executables == before.compiled_executables + 1
+		assert after.deferred_key_executables == before.deferred_key_executables - 1
+		vm.diagnose_native_code(true)!
+		assert vm.run(mut script)!.as_i32() == 40 + index
+		assert vm.diagnose_native_code(false)!.entries == 41
+	}
+	vm.close_native_code()!
 }

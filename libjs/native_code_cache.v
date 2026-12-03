@@ -27,6 +27,7 @@ mut:
 	completed_module_bodies map[string][]&Executable
 	collect_cold_executables bool
 	eager_startup_candidate bool
+	eager_startup_batches int
 	cold_executables []&Executable
 	cold_executable_cursor int
 	entries       map[string]NativeCachedEntry
