@@ -313,3 +313,47 @@ fn test_bulk_native_steps_count_once_and_share_the_isolated_slow_fallback() {
 		assert pc == 2 && steps == 5 && budget == 0
 	}
 }
+
+fn test_bulk_native_return_counts_once_and_keeps_failed_guards_for_the_vm() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-return-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	executable := &Executable{
+		registers_and_locals_count: 6
+		instructions: [Instruction{op: .end, lhs: Operand.register(5)}]
+		bytecode_length: 1
+	}
+	source, fast_count := native_source([executable], true)!
+	assert fast_count == 1
+	assert source.contains('if(!finish_value(v,5,budget,limited,fast_steps)) goto S0;')
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	mut frame := ExecutionContext.create(6, [], 0)
+	mut trace := &SlowSpanTrace{}
+	mut budget := u64(1)
+	mut steps := u64(0)
+	mut pc := u32(0)
+	frame.values[5] = js_undefined()
+	frame.values[register_exception] = Value.from_i32(9)
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span,
+		&steps, 0) == 0xffffffff
+	assert pc == 0xfffffffe && budget == 0 && steps == 1 && trace.positions.len == 0
+	assert frame.values[register_return_value].is_undefined()
+	assert frame.values[register_exception].is_special_empty_value()
+
+	for empty in [false, true] {
+		frame.values[5] = if empty { js_special_empty_value() } else { Value.from_i32(42) }
+		frame.values[register_return_value] = Value.from_i32(7)
+		frame.values[register_exception] = Value.from_i32(9)
+		pc = 0
+		budget = if empty { u64(1) } else { u64(0) }
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span,
+			&steps, 0) == 0xffffffff
+		assert budget == u64(empty) && steps == 1
+		assert frame.values[register_return_value].as_double() == 7
+		assert frame.values[register_exception].as_double() == 9
+	}
+	assert trace.positions == [u32(0), 0]
+}

@@ -323,6 +323,15 @@ static int move_value(NV *v,uint32_t dst,uint32_t src,uint64_t *budget,uint8_t l
  v[dst]=value;
  return 1;
 }
+static int finish_value(NV *v,uint32_t src,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
+ if(limited && !*budget) return 0;
+ NV value=v[src];
+ if(NV_IS_EMPTY(value)) return 0;
+ ${native_fast_budget_check}
+ v[${register_return_value}]=value;
+ v[${register_exception}]=immediate(${value_empty_bits});
+ return 1;
+}
 static int read_arg(NV *v,uint32_t dst,uint64_t src,uint32_t argc,uint32_t index,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
  if(limited) { if(!*budget) return 0; --*budget; }
  if(fast_steps) ++*fast_steps;
@@ -607,6 +616,10 @@ fn native_bulk_instruction(instruction Instruction, executable &Executable, pc u
 	budget := 'budget,limited,fast_steps'
 	return match instruction.op {
 		.jump, .nop { 'if(!count_step(${budget})) goto SLOW;' }
+		.end {
+			src := native_slot(instruction.lhs, executable)!
+			'if(!finish_value(v,${src},${budget})) goto SLOW;'
+		}
 		.mov {
 			dst := native_slot(instruction.dst, executable)!
 			src := native_slot(instruction.lhs, executable)!
