@@ -393,6 +393,13 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 	defer { stage.finish() }
 	mut scratch := platform.begin_thread_scratch('LibJS code cache record')
 	defer { scratch.finish() }
+	source.write_in_workspace(directory, path) or {
+		scratch.suspend()
+		return error(err.msg().clone())
+	}
+}
+
+fn (mut source CodeCacheSource) write_in_workspace(directory string, path string) ! {
 	encoded := encode_code_cache(source.parsed, source)!
 	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'

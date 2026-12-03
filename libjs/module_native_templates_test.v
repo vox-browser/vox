@@ -4,6 +4,125 @@ module libjs
 import os
 import rand
 
+fn test_native_templates_complete_the_released_bytecode_cache() {
+	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled || !code_cache_covered_write { return }
+	directory := os.join_path(os.temp_dir(), 'vox-shared-template-bytecode-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	bytecode := os.join_path(directory, 'bytecode')
+	native := os.join_path(directory, 'native')
+	source := 'globalThis.effects=0;export function early(x){return x+1}\n'
+		+ 'export function late(){effects++;return 42}\n/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(bytecode)!
+	vm.enable_native_code_cache_with_options(native, '/usr/bin/clang', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	vm.host_wants_code_cache_completion = fn () { panic('the native templates own this work') }
+	mut record := SourceTextModule.parse(source, vm.realm(), 'shared-template.mjs', unsafe { nil })!
+	vm.reserve_native_template_bytecode(record.parsed)
+	record.link(mut vm)!
+	evaluation := record.evaluate(mut vm)!
+	released := vm.release_idle_syntax(i64(1) << 62)
+	path := vm.code_cache_path(code_cache_entry(record.parsed)?.key)
+	if evaluation.promise.state != .fulfilled || released == 0 || code_cache_file_is_complete(path)
+		|| code_cache_completion_has_jobs(bytecode) {
+		panic('expected an incomplete cache file reserved by native templates')
+	}
+	first := record.prepare_native_function_templates(mut vm, 0, 1)!
+	assert !first.done && first.prepared == 1
+	released_again := vm.release_idle_syntax(i64(1) << 62)
+	assert released_again >= 1
+	assert !code_cache_completion_has_jobs(bytecode)
+	last := record.prepare_native_function_templates(mut vm, first.next_index, 8)!
+	assert last.done && last.prepared == 1
+	vm.finish_native_template_bytecode(record.parsed)
+	effects := vm.global_object().get(mut vm, PropertyName.from_str('effects'))!
+	if !code_cache_file_is_complete(path) || code_cache_completion_has_jobs(bytecode) || effects.as_i32() != 0 {
+		panic('native templates did not complete the file without running author code')
+	}
+	compiled := vm.flush_native_code_cache()!
+	assert compiled.compiled_executables >= 2
+	vm.close_native_code()!
+
+	mut revisit := VM.create()
+	create_simple_execution_context(mut revisit)
+	revisit.enable_code_cache(bytecode)!
+	revisit.enable_native_code_cache(native, '/usr/bin/false')!
+	parsed := revisit.load_code_cache(source, .module, ParseOptions{}) or { panic('missing shared bytecode') }
+	mut loaded := &SourceTextModule{module_realm: revisit.realm(), module_filename: 'shared-template.mjs', parsed: parsed}
+	loaded.link(mut revisit)!
+	later_evaluation := loaded.evaluate(mut revisit)!
+	assert later_evaluation.promise.state == .fulfilled
+	revisit.diagnose_native_code(true)!
+	late := loaded.export_value(mut revisit, utf16_string('late'))!
+	value := call(mut revisit, late, js_undefined(), [])!
+	activity := revisit.diagnose_native_code(false)!
+	if value.as_i32() != 42 || !parsed.syntax_is_released() || activity.entries == 0
+		|| revisit.native_code_cache_stats().compiler_invocations != 0 {
+		panic('revisit did not execute cached native code with its syntax released')
+	}
+	revisit.close_native_code()!
+}
+
+fn test_cancelled_native_templates_return_incomplete_bytecode_to_the_helper() {
+	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled { return }
+	verify_native_template_bytecode_handoff(false)!
+	verify_native_template_bytecode_handoff(true)!
+}
+
+fn verify_native_template_bytecode_handoff(fail_write bool) ! {
+	directory := os.join_path(os.temp_dir(), 'vox-cancelled-template-bytecode-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	bytecode := os.join_path(directory, 'bytecode')
+	source := 'export function late(){return 42}\n/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(bytecode)!
+	vm.enable_native_code_cache_with_options(os.join_path(directory, 'native'), '/usr/bin/false', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	vm.host_wants_code_cache_completion = fn () {}
+	mut record := SourceTextModule.parse(source, vm.realm(), 'cancelled-template.mjs', unsafe { nil })!
+	vm.reserve_native_template_bytecode(record.parsed)
+	record.link(mut vm)!
+	evaluation := record.evaluate(mut vm)!
+	assert evaluation.promise.state == .fulfilled
+	other_source := 'export function other(){return 17}\n/*' + 'y'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut other := SourceTextModule.parse(other_source, vm.realm(), 'unreserved.mjs', unsafe { nil })!
+	other.link(mut vm)!
+	other_evaluation := other.evaluate(mut vm)!
+	assert other_evaluation.promise.state == .fulfilled
+	released := vm.release_idle_syntax(i64(1) << 62)
+	assert released >= 1
+	entry := code_cache_entry(record.parsed) or { return error('missing reserved bytecode cache entry') }
+	other_entry := code_cache_entry(other.parsed) or { return error('missing unrelated bytecode cache entry') }
+	path := vm.code_cache_path(entry.key)
+	other_path := vm.code_cache_path(other_entry.key)
+	assert code_cache_completion_has_jobs(bytecode)
+	other_completed := complete_next_code_cache_job(bytecode)!
+	if !other_completed || !code_cache_file_is_complete(other_path) || code_cache_file_is_complete(path)
+		|| code_cache_completion_has_jobs(bytecode) {
+		panic('the unrelated module should complete while the reserved module waits')
+	}
+	if fail_write {
+		batch := record.prepare_native_function_templates(mut vm, 0, 1)!
+		assert batch.done && batch.prepared == 1
+		temporary := '${path}.${os.getpid()}.tmp'
+		os.mkdir(temporary)!
+		vm.finish_native_template_bytecode(record.parsed)
+		os.rmdir(temporary)!
+	} else {
+		vm.close_native_code()!
+	}
+	assert code_cache_completion_has_jobs(bytecode)
+	handoff_completed := complete_next_code_cache_job(bytecode)!
+	if !handoff_completed || !code_cache_file_is_complete(path) || code_cache_completion_has_jobs(bytecode) {
+		return error('unfinished native templates did not hand the module back to the helper')
+	}
+	vm.close_native_code()!
+}
+
 fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_later_nested_calls() {
 	directory := os.join_path(os.temp_dir(), 'vox-module-templates-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

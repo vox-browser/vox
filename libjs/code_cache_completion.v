@@ -20,6 +20,7 @@ const code_cache_completion_source_limit = 8 << 20
 const code_cache_job_retry_seconds = 24 * 3600
 const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
 const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
+const share_native_template_bytecode = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE') != '0'
 
 fn code_cache_jobs_directory(directory string) string {
 	return os.join_path(directory, 'jobs')
@@ -37,15 +38,73 @@ fn (mut vm VM) request_code_cache_completion() {
 		return
 	}
 	mut pending := false
+	mut deferred := 0
 	{
 		mut scratch := platform.begin_thread_scratch('LibJS code cache jobs')
 		defer { scratch.finish() }
 		for source in vm.code_cache_incomplete {
-			if !source.complete && vm.queue_code_cache_job(source) { pending = true }
+			if source.complete_written { continue }
+			if vm.native_templates_own_bytecode(source.parsed) {
+				vm.code_cache_incomplete[deferred] = source
+				deferred++
+			} else if vm.queue_code_cache_job(source) {
+				pending = true
+			}
 		}
 	}
-	vm.code_cache_incomplete.clear()
+	vm.code_cache_incomplete.trim(deferred)
 	if pending { vm.host_wants_code_cache_completion() }
+}
+
+// Native templates already compile the same uncalled module bodies into
+// bytecode. Let the document use that work for its incomplete cache file.
+pub fn (mut vm VM) reserve_native_template_bytecode(parsed &ParsedSource) {
+	if !share_native_template_bytecode || code_cache_completion_disabled || !vm.code_cache_enabled()
+		|| vm.host_wants_code_cache_completion == unsafe { nil }
+		|| parsed.source_text.len > code_cache_completion_source_limit {
+		return
+	}
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if !cache.collect_cold_executables && cache.stats.cache_misses == 0 { return }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	cache.module_bytecode_jobs[voidptr(parsed)] = true
+}
+
+fn (vm &VM) native_templates_own_bytecode(parsed &ParsedSource) bool {
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	return voidptr(parsed) in cache.module_bytecode_jobs
+}
+
+pub fn (mut vm VM) finish_native_template_bytecode(parsed &ParsedSource) {
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if voidptr(parsed) !in cache.module_bytecode_jobs { return }
+	cache.module_bytecode_jobs.delete(voidptr(parsed))
+	if source := code_cache_entry(parsed) {
+		if vm.code_cache_incomplete.any(voidptr(it) == voidptr(source)) && source.is_dirty() {
+			// This source had already released its syntax once. Publish the
+			// new bytecode before letting a helper claim the earlier partial file.
+			parsed.release_syntax()
+			vm.write_code_cache(parsed)
+			if report_syntax_release && source.complete_written {
+				eprintln('LibJS code cache: native templates completed ${parsed.source_text.len} B source')
+			}
+		}
+	}
+	vm.request_code_cache_completion()
+}
+
+// Closing a document or giving up on native compilation hands unfinished
+// files back to the same helper used by documents without native templates.
+pub fn (mut vm VM) cancel_native_template_bytecode() {
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if cache.module_bytecode_jobs.len == 0 { return }
+	cache.module_bytecode_jobs.clear()
+	vm.request_code_cache_completion()
 }
 
 // An existing unclaimed job also needs a wakeup after an interrupted helper.

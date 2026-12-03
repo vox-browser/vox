@@ -25,6 +25,7 @@ mut:
 	// Multiple executable instances can share one pending disk record.
 	pending_aliases map[string][]&Executable
 	completed_module_bodies map[string][]&Executable
+	module_bytecode_jobs map[voidptr]bool
 	collect_cold_executables bool
 	eager_startup_candidate bool
 	eager_startup_batches int

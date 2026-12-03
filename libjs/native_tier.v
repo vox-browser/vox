@@ -248,6 +248,7 @@ pub fn (mut vm VM) close_native_code() ! {
 	if vm.run_executable_depth != 0 || vm.external_budget_depth != 0 {
 		return error('Cannot unload native code during JavaScript execution')
 	}
+	vm.cancel_native_template_bytecode()
 	if mut tier := vm.native_tier {
 		tier.enabled = false
 		if tier.handle != unsafe { nil } { dl.close(tier.handle) }

@@ -32,6 +32,9 @@ fn (mut runtime Runtime) queue_native_module_templates(module_record &libjs.Sour
 	if runtime.libjs_native_template_seen_[key] { return }
 	runtime.libjs_native_template_seen_[key] = true
 	runtime.libjs_native_template_jobs_ << &NativeModulePreparationJob{ module_record: module_record }
+	if runtime.scripting_settings_ != none {
+		runtime.agent_vm.reserve_native_template_bytecode(module_record.parsed)
+	}
 	runtime.libjs_native_template_audit_.requested_modules++
 }
 
@@ -52,6 +55,7 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 		runtime.libjs_native_template_audit_.unsupported_functions++
 		runtime.libjs_native_template_jobs_.delete(0)
 		runtime.libjs_native_template_audit_.completed_modules++
+		runtime.agent_vm.finish_native_template_bytecode(module_record.parsed)
 		return
 	}
 	job.index = result.next_index
@@ -66,5 +70,6 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 	if result.done {
 		runtime.libjs_native_template_jobs_.delete(0)
 		runtime.libjs_native_template_audit_.completed_modules++
+		runtime.agent_vm.finish_native_template_bytecode(module_record.parsed)
 	}
 }

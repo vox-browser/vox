@@ -222,11 +222,13 @@ fn (mut runtime Runtime) fail_document_native_cache(err IError) {
 	// using any entries already loaded from the cache.
 	runtime.libjs_native_cache_failed_ = true
 	runtime.libjs_native_cache_pending_ = false
+	runtime.agent_vm.cancel_native_template_bytecode()
 	if !keep_abandoned_native_work { runtime.agent_vm.discard_pending_native_cache_work() }
 	eprintln('LibJS native cache compilation failed: ${err.msg()}')
 }
 
 fn (mut runtime Runtime) stop_document_native_cache_timer() {
+	if runtime.libjs_native_cache_enabled_ { runtime.agent_vm.cancel_native_template_bytecode() }
 	if runtime.libjs_native_cache_timer_ == unsafe { nil } { return }
 	runtime.agent_vm.cancel_native_cache_batch_notification()
 	mut timer := runtime.libjs_native_cache_timer_
