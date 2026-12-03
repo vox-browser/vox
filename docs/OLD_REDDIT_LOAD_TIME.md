@@ -3,6 +3,179 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Starting stylesheet requests during window setup
+
+The 370,247-byte listing exceeded the 256 KiB limit for stylesheet discovery
+on the initial response worker. Commit `53b8735d1` raises the limit to 512 KiB
+and keeps the existing tokenized eligibility checks and stylesheet commit
+barrier. The navigation regression uses a 360 KiB document and verifies that
+the request starts before the navigation is polled and its CSS applies before
+the new page is shown. The focused `navigation/fetch_state_test.v` C build
+and test passed with staged V `42d828b5`, `-enable-globals`, the 10 GiB
+compiler limit, `-parallel-cc`, and `-prealloc -gc none`.
+
+Production publication `20261203-045117-85689a37` verified source at
+`53b8735d1` with concurrent dirty inputs, parallel C, and compiler
+`a140ebf0`. It passed headless smoke after an earlier build ran out of disk
+space. Executable SHA-256 was
+`e525082487ae4cad82ace6b4e58164b6a1fd7454abf42c6b44f33b7e3142b718`.
+
+Four alternating same-binary pairs isolated the stylesheet path with
+`VOX_DISABLE_EARLY_NAVIGATION_STYLESHEETS=1` as the control. All eight PNGs
+matched the Vox reference and all processes exited zero. The columns for CSS
+use the time between the main-resource and first stylesheet requests at the
+replay server. The launch-to-PNG measurement used a 250 ms settle.
+
+| Pair | Control PNG (ms) | Preload PNG (ms) | Control CSS (ms) | Preload CSS (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 940.191 | 1042.066 | 142.099 | 35.697 |
+| 2 | 861.396 | 814.486 | 120.130 | 30.008 |
+| 3 | 852.619 | 799.524 | 110.294 | 38.690 |
+| 4 | 859.397 | 884.562 | 106.558 | 47.736 |
+
+The first stylesheet request moved forward in all four pairs, with a median
+advance of 80.863 ms. PNG timing improved in two pairs, with a median paired
+saving of 10.872 ms. Host load at launch ranged from 20.61 to 22.14.
+
+Two seven-pair Vox/Brave cohorts used that same published executable, the
+same 148-response manifest and existing per-browser RGBA references, fresh
+profiles and caches, and the 750 ms settle. Timing began at the Vox process
+launch or Brave LaunchServices request and ended at the complete native
+PNG or the DevTools PNG written by the observer. The second cohort began
+with Brave. The executable, runtime inputs, Brave framework, archive, and
+references retained their hashes throughout both cohorts. Vox executed
+LibJS without initializing JavaScriptCore. Every capture matched all 25
+ordered post IDs, the viewport, and its own browser's reference exactly.
+
+| Pair | First Vox (ms) | First Brave (ms) | Repeat Vox (ms) | Repeat Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1345.532 | 1422.059 | 1767.073 | 1786.561 |
+| 2 | 1480.678 | 1391.537 | 1774.660 | 1962.828 |
+| 3 | 1626.213 | 1600.074 | 2071.339 | 2052.152 |
+| 4 | 1488.231 | 1508.092 | 1913.721 | 2070.114 |
+| 5 | 1446.532 | 1582.762 | 1742.373 | 1804.519 |
+| 6 | 1650.303 | 1637.879 | 1484.390 | 1590.828 |
+| 7 | 1576.428 | 1657.055 | 1512.358 | 1619.340 |
+| Median | 1488.231 | 1582.762 | 1767.073 | 1804.519 |
+
+Vox won four pairs in the first cohort and six in the second. Median paired
+savings were 19.862 and 106.437 ms. Across all 14 pairs, the median paired
+saving was 69.337 ms. Pooled browser medians were 1601.320 ms for Vox and
+1628.610 ms for Brave. The timing ranges overlapped in both cohorts. Host
+launch load ranged from 16.25 to 19.12 and from 12.93 to 15.81 respectively.
+All browser and guard exits were zero. Both 3 GiB guards adopted the Brave
+processes and sampled peaks of 1,142,718,464 and 1,211,023,360 bytes. The
+browser comparisons include both code changes, concurrent build inputs,
+and changing host load. The same-binary comparisons isolate each change.
+
+A separate direct live visit from production executable `4886e5e7` with
+the same build-input hash reached `Welcome to Reddit` at `/login/` and
+found zero posts. The timing result applies to the archived listing.
+
+## Deferring native-cache keys on a cold visit
+
+Commit `2c0473013` defers native-cache key construction and disk lookups
+when a LibJS document creates a fresh native-cache directory. The VM retains
+each executable until the existing idle scheduler resolves at most 128 keys
+per turn. Existing directories keep first-execution lookup. Module bodies
+register their keys eagerly because evaluation can release their bytecode.
+The ordinary record lookup at idle can use code a sibling compiler has
+published in the meantime.
+
+The replay rebuilt all 148 responses and matched both original RGBA references
+from December 3. The new cold browser cohorts used a 750 ms settle in both
+browsers to give the thumbnails more time to reach the captured frame. The
+manifest SHA-256 was
+`d8adedea7cee6cb3d3a277d7f79e2a746123dc28e1947a7ef6067654d60c44ab`.
+The exact-pixel references, 25 ordered post IDs, scale, viewport, fresh
+profiles, and launch-to-PNG boundary were the same as before. Live access
+again returned HTTP 403.
+
+The baseline used publication `20261203-042108-6eb11871` with executable
+SHA-256 `ecbe7b2dc243ae7123510ebd180d61beea2b9052276cdd0db00db98e77fd7d3d`.
+Publication `20261203-043541-b8de2d8c` verified the source at `2c0473013`
+and contained the new path. Its executable SHA-256 was
+`8fd682f0e597e7b1d618c5ed07a0407eb9da5f360f76bd88537777298ae36df2`.
+Both used parallel production C. The compiler changed from the baseline's
+`42d828b5` to `a140ebf0`, and the source also included concurrent changes.
+
+| Pair | Baseline Vox (ms) | Brave (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1839.596 | 1793.396 | 2042.193 | 1912.141 |
+| 2 | 1967.263 | 1954.208 | 1886.241 | 1874.293 |
+| 3 | 2029.874 | 1983.713 | 1910.547 | 2022.407 (scroll offset 728) |
+| 4 | 1811.354 | 1817.618 | 2108.971 | 1978.788 |
+| 5 | 1836.700 | 2047.603 | 1993.346 | 2035.889 |
+| 6 | 1814.849 | 1804.757 | 2135.708 | 2085.494 |
+| 7 | 1785.101 | 1670.694 | 2133.218 | 1998.346 |
+
+Every baseline capture passed. Vox won two pairs and the browser medians
+were 1836.700 and 1817.618 ms. Every updated Vox capture matched and held
+1,383 deferred executables at capture, with zero recorded native-cache
+misses. The updated cohort failed with exit 1 because Brave had scrolled in
+pair 3 after the readiness check. All browser exits were zero. Launch load
+ranged from 23.23 to 34.35 in the baseline and from 112.64 to 130.78 in the
+updated cohort. The 3 GiB guard sampled peaks of 1,214,676,992 and
+1,176,190,976 bytes.
+
+Publication `20261203-044245-f4d79a3e` rebuilt the same verified source inputs
+with the baseline compiler `42d828b5`. Its executable SHA-256 was
+`6dc18dce2d17dc10fc23d6bd9a69260bb0cdeaedf26908d42877dd4f95f9b289`.
+The Brave observer restored and verified a zero scroll offset immediately
+before the PNG. All 14 references matched and all browser and guard exits
+were zero. The 18-CPU host's launch load ranged from 68.00 to 82.68, and the
+3 GiB guard sampled 1,166,311,424 bytes at peak.
+
+| Pair | Compiler-matched Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 2248.133 | 1978.937 |
+| 2 | 2365.677 | 1950.995 |
+| 3 | 2228.775 | 2059.725 |
+| 4 | 2139.546 | 2255.484 |
+| 5 | 2013.359 | 1901.544 |
+| 6 | 2303.741 | 2177.181 |
+| 7 | 2376.905 | 1963.557 |
+| Median | 2248.133 | 1978.937 |
+
+Vox won one pair and the median paired delay was 169.050 ms. In the first
+pair, 373.820 ms elapsed from the main response to the first stylesheet
+request at the replay server in Vox, versus 28.209 ms in Brave.
+
+Four same-binary, unprofiled pairs alternated the default with
+`VOX_LIBJS_NATIVE_CACHE_DEFER_KEYS=0`. Each run had a fresh profile and
+used a 250 ms settle. All eight PNGs were byte-for-byte identical, and all
+browser and guard exits were zero.
+
+| Pair | Eager lookup (ms) | Deferred lookup (ms) | Time saved (ms) |
+| ---: | ---: | ---: | ---: |
+| 1 | 1653.702 | 1617.963 | 35.739 |
+| 2 | 1702.153 | 1591.681 | 110.472 |
+| 3 | 1848.290 | 1609.535 | 238.756 |
+| 4 | 1733.080 | 1544.256 | 188.824 |
+
+The median paired saving was 149.648 ms. The host's one-minute load ranged
+from 130.48 to 132.41. Two instrumented pairs with identical PNGs and 27
+JavaScript stage calls per visit recorded 2,148,030,237 and 2,149,551,739
+exclusive main-thread JavaScript and binding instructions with deferral.
+Eager lookup used 2,216,187,132 and 2,218,794,113 instructions.
+
+The focused LibJS native-cache suite passed in default GC, `-gc none`, and
+`-prealloc -gc none` with V `0.5.2 3c6a222` at `c61dd27f96`,
+the C backend, `-enable-globals`, and the 10 GiB compiler limit. The
+upstream AST suite again matched 99 of 100 fixtures and reported the known
+`classes.js` mismatch. Three standalone browser integration test builds
+were stopped by the 12 GiB guard, including the retry with the staged
+compiler. The production bundle built and passed headless smoke.
+
+A separate two-response browser fixture exercised author code before and
+after idle compilation. The first process compiled five executables and
+entered native code three times. Its timed callback produced the expected
+`Callback value 42` title. A fresh process with `/usr/bin/false` as its
+compiler hit all five cached executables, entered native code eight times,
+and produced the same title and identical PNG. Capture and shutdown both
+reported zero pending executables, misses, invalid records, and compiler
+invocations in the fresh process. Both browser and guard exits were zero.
+
 ## Stable cold-load replay on December 3, 2026
 
 Rebuilt the August 23 replay with 148 successful responses and no missing
