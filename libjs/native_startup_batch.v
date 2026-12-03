@@ -8,7 +8,7 @@ import os
 const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
-const native_cache_eager_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP') != '0'
+const native_cache_eager_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP') == '1'
 const native_eager_startup_calls = u64(16)
 
 struct NativeStartupCandidate {

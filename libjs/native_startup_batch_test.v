@@ -93,7 +93,7 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	before := vm.native_code_cache_stats()
 	assert before.deferred_key_executables > cold_native_cache_key_batch_size
 	assert before.cache_misses == 0
-	assert vm.has_eager_native_startup_work()
+	assert vm.has_eager_native_startup_work() == native_cache_eager_startup
 
 	mut tier := vm.native_tier?
 	mut cache := tier.persistent?
