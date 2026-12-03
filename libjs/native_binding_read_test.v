@@ -3,13 +3,18 @@ module libjs
 import os
 import rand
 
+fn native_binding_test_cache(prefix string) string {
+	temporary := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+	return os.join_path(temporary, prefix + rand.uuid_v4())
+}
+
 fn native_binding_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'native-binding.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })
 }
 
 fn test_bulk_binding_and_value_steps_reuse_compiled_code_and_keep_fallbacks() {
-	directory := os.join_path(os.temp_dir(), 'vox-bulk-binding-' + rand.uuid_v4())
+	directory := native_binding_test_cache('vox-bulk-binding-')
 	defer { os.rmdir_all(directory) or {} }
 	source := 'globalThis.answer=41;
 		function receiver(){"use strict";return this===undefined}
@@ -58,7 +63,7 @@ fn test_bulk_binding_and_value_steps_reuse_compiled_code_and_keep_fallbacks() {
 
 fn test_native_binding_reads_keep_live_scopes_receivers_and_lookup_hooks() {
 	defer { set_native_binding_reads_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-native-binding-' + rand.uuid_v4())
+	cache := native_binding_test_cache('vox-native-binding-')
 	defer { os.rmdir_all(cache) or {} }
 	mut results := [][]string{}
 	for enabled in [false, true] {
@@ -111,7 +116,7 @@ fn test_native_binding_reads_keep_live_scopes_receivers_and_lookup_hooks() {
 
 fn test_native_binding_reads_preserve_exact_instruction_budgets() {
 	defer { set_native_binding_reads_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-native-binding-budget-' + rand.uuid_v4())
+	cache := native_binding_test_cache('vox-native-binding-budget-')
 	defer { os.rmdir_all(cache) or {} }
 	mut results := [][]string{}
 	for mode in 0 .. 3 {
@@ -140,7 +145,7 @@ fn test_native_binding_reads_preserve_exact_instruction_budgets() {
 }
 
 fn test_compiled_binding_read_requires_the_current_validation_owner() {
-	cache := os.join_path(os.temp_dir(), 'vox-native-binding-owner-' + rand.uuid_v4())
+	cache := native_binding_test_cache('vox-native-binding-owner-')
 	defer { os.rmdir_all(cache) or {} }
 	mut vm := VM.create()
 	vm.use_immutable_compiler_executables(true)!
@@ -163,7 +168,7 @@ fn test_compiled_binding_read_requires_the_current_validation_owner() {
 }
 
 fn test_native_binding_hints_reuse_coordinates_across_live_closures() {
-	cache := os.join_path(os.temp_dir(), 'vox-native-binding-hints-' + rand.uuid_v4())
+	cache := native_binding_test_cache('vox-native-binding-hints-')
 	defer { os.rmdir_all(cache) or {} }
 	defer { set_native_binding_hints_for_testing(true) }
 	mut vm := VM.create()
@@ -205,10 +210,12 @@ fn test_native_binding_hint_validates_names_deleted_slots_and_environment_kind()
 	outer.initialize_binding(mut vm, name, Value.from_i32(11), .normal)!
 	inner := DeclarativeEnvironment.create(Environment(outer))
 	mut coordinate := no_binding_hint
-	assert (vm.native_binding_value(&name, &coordinate, Environment(inner)) or { panic('first read') }).as_i32() == 11
+	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).as_i32() == 11
 	assert coordinate == u32(1) << 24
 	outer.set_mutable_binding_direct(mut vm, 0, Value.from_i32(13), true)!
-	assert (vm.native_binding_value(&name, &coordinate, Environment(inner)) or { panic('live read') }).as_i32() == 13
+	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).as_i32() == 13
+	outer.set_mutable_binding_direct(mut vm, 0, js_undefined(), true)!
+	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).is_undefined()
 	unrelated := utf16_string('unrelated')
 	assert vm.native_hinted_binding(Environment(inner), coordinate, &unrelated) == unsafe { nil }
 	object := Object.create(vm.realm(), none)
@@ -216,4 +223,5 @@ fn test_native_binding_hint_validates_names_deleted_slots_and_environment_kind()
 	assert vm.native_hinted_binding(Environment(with_scope), coordinate, &name) == unsafe { nil }
 	assert outer.delete_binding(mut vm, name)!
 	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
+	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).is_special_empty_value()
 }

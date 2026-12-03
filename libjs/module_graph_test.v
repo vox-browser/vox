@@ -345,7 +345,8 @@ fn test_module_binding_hints_follow_live_imports_and_locals() {
 }
 
 fn test_compiled_module_binding_reads_follow_live_exports() {
-	cache := os.join_path(os.temp_dir(), 'vox-native-module-binding-' + rand.uuid_v4())
+	temporary := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+	cache := os.join_path(temporary, 'vox-native-module-binding-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	defer { set_native_scoped_binding_reads_for_testing(true) }
 	mut fixture := new_module_graph_fixture({
@@ -361,7 +362,7 @@ fn test_compiled_module_binding_reads_follow_live_exports() {
 	mut environment := entry.module_environment?
 	name := utf16_string('live')
 	mut coordinate := no_binding_hint
-	assert fixture.vm.native_binding_value(&name, &coordinate, Environment(environment)) == none
+	assert fixture.vm.native_binding_value(&name, &coordinate, Environment(environment)).is_special_empty_value()
 	assert coordinate == no_binding_hint
 	if _ := environment.get_binding_value(mut fixture.vm, name, true) {
 		assert false

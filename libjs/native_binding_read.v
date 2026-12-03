@@ -86,7 +86,8 @@ fn native_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr, outp
 	if use_hint && scope == static_binding_scope {
 		coordinate = executable.binding_hint(pc)
 	}
-	value := vm.native_binding_value(name, coordinate, frame.lexical_environment) or { return 0 }
+	value := vm.native_binding_value(name, coordinate, frame.lexical_environment)
+	if value.is_special_empty_value() { return 0 }
 	unsafe { *(&Value(output)) = value }
 	return 1
 }
@@ -112,7 +113,8 @@ fn (mut vm VM) record_native_binding_read(declarative bool, hinted bool) {
 // With, proxies, host records, accessors, TDZ and missing names fall back before
 // invoking author code. C charges a successful lookup exactly once; its zero-
 // budget check runs before this callback.
-fn (mut vm VM) native_binding_value(name &Utf16String, coordinate &u32, start ?Environment) ?Value {
+// The internal empty value requests fallback. A binding can hold undefined.
+fn (mut vm VM) native_binding_value(name &Utf16String, coordinate &u32, start ?Environment) Value {
 	if coordinate != unsafe { nil } {
 		hint := unsafe { *coordinate }
 		if hint != no_binding_hint {
@@ -125,58 +127,64 @@ fn (mut vm VM) native_binding_value(name &Utf16String, coordinate &u32, start ?E
 	mut environment := start
 	mut hops := u32(0)
 	for {
-		current := environment or { return none }
+		current := environment or { return js_special_empty_value() }
 		declarative := native_declarative_binding_environment(current)
 		if declarative != unsafe { nil } {
 			index := declarative.find_binding_index(*name)
 			if index >= 0 {
 				binding := unsafe { &DeclarativeBinding(declarative.bindings.data) + index }
-				if !binding.initialized || binding.value.is_special_empty_value() { return none }
+				if !binding.initialized || binding.value.is_special_empty_value() { return js_special_empty_value() }
 				record_binding_coordinate(coordinate, true, hops, index)
 				vm.record_native_binding_read(true, false)
 				return binding.value
 			}
 		} else if current is ModuleEnvironment {
-			if !use_native_scoped_binding_reads() { return none }
+			if !use_native_scoped_binding_reads() { return js_special_empty_value() }
 			local := current.DeclarativeEnvironment.find_binding_index(*name)
 			if local >= 0 {
 				binding := unsafe { &DeclarativeBinding(current.DeclarativeEnvironment.bindings.data) + local }
-				value := vm.native_module_binding_slot_value(binding) or { return none }
+				value := vm.native_module_binding_slot_value(binding)
+				if value.is_special_empty_value() { return value }
 				if u32(local) < module_import_hint { record_binding_coordinate(coordinate, true, hops, local) }
 				return value
 			}
 			position := current.find_import_binding(*name)
 			if position >= 0 {
 				binding := current.native_import_binding(position)
-				value := vm.native_module_binding_slot_value(binding) or { return none }
+				value := vm.native_module_binding_slot_value(binding)
+				if value.is_special_empty_value() { return value }
 				if u32(position) < module_import_hint {
 					record_binding_coordinate(coordinate, true, hops, int(u32(position) | module_import_hint))
 				}
 				return value
 			}
 		} else if current is GlobalEnvironment {
-			value := vm.own_global_data_binding(current, *name) or { return none }
-			if value.is_special_empty_value() { return none }
+			value := vm.own_global_data_binding(current, *name) or { return js_special_empty_value() }
+			if value.is_special_empty_value() { return value }
 			vm.record_native_binding_read(false, false)
 			return value
-		} else { return none }
+		} else { return js_special_empty_value() }
 		environment = current.outer_environment()
 		hops++
 	}
-	return none
+	return js_special_empty_value()
 }
 
 @[inline]
-fn (mut vm VM) native_binding_slot_value(binding &DeclarativeBinding, hinted bool) ?Value {
-	if binding == unsafe { nil } || !binding.initialized || binding.value.is_special_empty_value() { return none }
+fn (mut vm VM) native_binding_slot_value(binding &DeclarativeBinding, hinted bool) Value {
+	if binding == unsafe { nil } || !binding.initialized || binding.value.is_special_empty_value() {
+		return js_special_empty_value()
+	}
 	vm.record_native_binding_read(true, hinted)
 	return binding.value
 }
 
 @[inline]
-fn (mut vm VM) native_module_binding_slot_value(binding &DeclarativeBinding) ?Value {
-	value := vm.native_binding_slot_value(binding, false) or { return none }
-	if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.native_module_binding_steps++ } }
+fn (mut vm VM) native_module_binding_slot_value(binding &DeclarativeBinding) Value {
+	value := vm.native_binding_slot_value(binding, false)
+	if !value.is_special_empty_value() {
+		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.native_module_binding_steps++ } }
+	}
 	return value
 }
 
@@ -189,30 +197,29 @@ fn native_declarative_binding_environment(environment Environment) &DeclarativeE
 
 fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &Utf16String) &DeclarativeBinding {
 	mut environment := start
-	hops := coordinate >> 24
-	for depth in 0 .. hops + 1 {
+	for _ in 0 .. coordinate >> 24 {
 		current := environment or { return unsafe { nil } }
-		index := coordinate & binding_hint_index_mask
 		declarative := native_declarative_binding_environment(current)
 		// Native binding reads must leave a chain that could have lookup hooks
 		// to the ordinary VM, even when a cached coordinate reaches beyond it.
-		if declarative == unsafe { nil } {
-			if depth == hops && use_native_scoped_binding_reads() && current is ModuleEnvironment {
-				binding := if index & module_import_hint == 0 {
-					current.DeclarativeEnvironment.hinted_binding(int(index), name)
-				} else if current.hinted_binding_matches(index, name) {
-					current.native_import_binding(int(index & module_import_position_mask))
-				} else { unsafe { &DeclarativeBinding(nil) } }
-				if mut tier := vm.native_tier {
-					if tier.diagnostics && binding != unsafe { nil } && binding.initialized
-						&& !binding.value.is_special_empty_value() { tier.activity.native_module_binding_steps++ }
-				}
-				return binding
-			}
-			return unsafe { nil }
+		if declarative == unsafe { nil } { return unsafe { nil } }
+		environment = declarative.outer
+	}
+	current := environment or { return unsafe { nil } }
+	index := coordinate & binding_hint_index_mask
+	declarative := native_declarative_binding_environment(current)
+	if declarative != unsafe { nil } { return declarative.hinted_binding(int(index), name) }
+	if use_native_scoped_binding_reads() && current is ModuleEnvironment {
+		binding := if index & module_import_hint == 0 {
+			current.DeclarativeEnvironment.hinted_binding(int(index), name)
+		} else if current.hinted_binding_matches(index, name) {
+			current.native_import_binding(int(index & module_import_position_mask))
+		} else { unsafe { &DeclarativeBinding(nil) } }
+		if mut tier := vm.native_tier {
+			if tier.diagnostics && binding != unsafe { nil } && binding.initialized
+				&& !binding.value.is_special_empty_value() { tier.activity.native_module_binding_steps++ }
 		}
-		if depth == hops { return declarative.hinted_binding(int(index), name) }
-		environment = current.outer_environment()
+		return binding
 	}
 	return unsafe { nil }
 }
