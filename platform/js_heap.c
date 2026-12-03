@@ -58,6 +58,7 @@ static size_t vox_js_heap_block_used; /* live + tombstones */
 #define VOX_JS_HEAP_TOMBSTONE ((VoxArenaBlockView *)1)
 
 static int vox_js_heap_state; /* 0 unset, 1 enabled, 2 disabled */
+static int vox_js_heap_scan_noscan;
 static int64_t vox_js_heap_collection_count;
 
 static size_t vox_js_heap_hash(void *block, size_t mask) {
@@ -210,6 +211,8 @@ static int vox_js_heap_ready(void) {
         vox_js_heap_previous_push = GC_get_push_other_roots();
         GC_set_push_other_roots(vox_js_heap_push_roots);
         GC_set_on_collection_event(vox_js_heap_collection_event);
+        const char *scan = getenv("VOX_JS_HEAP_SCAN_NOSCAN");
+        vox_js_heap_scan_noscan = scan && strcmp(scan, "1") == 0;
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");
@@ -334,15 +337,30 @@ static void vox_js_heap_collect_locked(void) {
     vox_js_heap_collection_count++;
 }
 
-void *vox_js_heap_malloc(int64_t size) {
+static inline void *vox_js_heap_allocate(int64_t size, int scan) {
+    size_t bytes = size > 0 ? (size_t)size : 1;
+    if (scan || vox_js_heap_scan_noscan) {
+        void *result = GC_MALLOC(bytes);
+        if (!result) abort();
+        return result;
+    }
+    void *result = GC_MALLOC_ATOMIC(bytes);
+    if (!result) abort();
+    /* Keep the zero-fill behavior of the collected allocator. */
+    memset(result, 0, bytes);
+    return result;
+}
+
+static inline void *vox_js_heap_malloc_tracked(int64_t size, int scan) {
     if (vox_js_heap_alloc_trigger.bytes > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_trigger.bytes) {
         vox_js_heap_collect_locked();
     }
     vox_js_heap_since_collection += size;
-    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
-    if (!result) abort();
-    return result;
+    return vox_js_heap_allocate(size, scan);
 }
+
+void *vox_js_heap_malloc(int64_t size) { return vox_js_heap_malloc_tracked(size, 1); }
+void *vox_js_heap_malloc_atomic(int64_t size) { return vox_js_heap_malloc_tracked(size, 0); }
 
 int vox_js_heap_collect_scope(void *scope) {
     const char *setting = getenv("VOX_JS_HEAP_DOCUMENT");
@@ -387,7 +405,7 @@ static int64_t vox_js_heap_stress_interval = -1;
 static int64_t vox_js_heap_stress_since;
 static int vox_js_heap_count_document = -1;
 
-void *vox_js_heap_malloc_untracked(int64_t size) {
+static inline void *vox_js_heap_malloc_in_scope(int64_t size, int scan) {
     int scope = vox_js_heap_matched_scope; /* a collection below can match another */
     if (vox_js_heap_count_document < 0) {
         const char *value = getenv("VOX_JS_HEAP_COUNT_DOCUMENT");
@@ -406,11 +424,13 @@ void *vox_js_heap_malloc_untracked(int64_t size) {
             vox_js_heap_collect_locked();
         }
     }
-    void *result = GC_MALLOC(size > 0 ? (size_t)size : 1);
-    if (!result) abort();
+    void *result = vox_js_heap_allocate(size, scan);
     vox_js_heap_set_owner(result, scope + 1);
     return result;
 }
+
+void *vox_js_heap_malloc_untracked(int64_t size) { return vox_js_heap_malloc_in_scope(size, 1); }
+void *vox_js_heap_malloc_untracked_atomic(int64_t size) { return vox_js_heap_malloc_in_scope(size, 0); }
 
 int64_t vox_js_heap_collect(void) {
     if (vox_js_heap_state != 1 || !vox_js_heap_is_main_thread() || vox_js_heap_depth != 0) return 0;
