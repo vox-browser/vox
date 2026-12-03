@@ -268,6 +268,15 @@ fn (mut r CodeReader) string() !string {
 	return text
 }
 
+// Compare a length-prefixed cache field without allocating a V string.
+fn (mut r CodeReader) string_matches(expected string) !bool {
+	count := r.count(1)!
+	start := r.offset
+	r.offset += count
+	return count == expected.len && (count == 0
+		|| unsafe { vmemcmp(&u8(r.bytes.data) + start, expected.str, count) } == 0)
+}
+
 fn (mut r CodeReader) position() !Position {
 	return Position{line: r.u32()!, column: r.u32()!, offset: r.u32()!}
 }
@@ -479,9 +488,7 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 	operands := r.operands_at(r.raw_start(operand_count, int(sizeof(Operand)))!, operand_count)
 	instruction_count := r.count(int(sizeof(Instruction)))!
 	instructions := r.instructions_at(r.raw_start(instruction_count, int(sizeof(Instruction)))!, instruction_count)
-	for instruction in instructions {
-		if int(instruction.op) < 0 || int(instruction.op) >= opcode_count { return error('invalid LibJS code cache opcode') }
-	}
+	// The executable validator checks the decoded opcodes before execution.
 	slots := r.slots_at(r.raw_start(instruction_count, int(sizeof(OperandSlots)))!, instruction_count)
 	mut globals := []GlobalBinding{cap: r.count(7)!}
 	for _ in 0 .. globals.cap {

@@ -351,7 +351,8 @@ fn code_cache_file_is_complete(path string) bool {
 
 fn read_code_cache_completeness(mut r CodeReader) !bool {
 	read_code_cache_prefix(mut r)!
-	r.string()!
+	digest_size := r.count(1)!
+	r.offset += digest_size
 	r.u32()!
 	for _ in 0 .. 3 { r.bool()! }
 	return r.bool()!
@@ -538,11 +539,18 @@ mut:
 // checked as a whole when the file loads, because records are created from it
 // later, where nothing can fail. Every executable carries its own hash.
 fn read_code_cache_prefix(mut r CodeReader) !(int, u64, int) {
-	if r.string()! != code_cache_magic { return error('format') }
-	total := r.u32()!
-	head := int(r.u32()!)
-	expected := r.u64()!
-	return head, expected, int(total)
+	fields_offset := 4 + code_cache_magic.len
+	prefix_size := fields_offset + 16
+	r.need(prefix_size)!
+	bytes := unsafe { &u8(r.bytes.data) + r.offset }
+	if code_cache_read_u32_le(bytes) != u32(code_cache_magic.len)
+		|| unsafe { vmemcmp(bytes + 4, code_cache_magic.str, code_cache_magic.len) } != 0 {
+		return error('format')
+	}
+	sizes := code_cache_read_u64_le(unsafe { bytes + fields_offset })
+	expected := code_cache_read_u64_le(unsafe { bytes + fields_offset + 8 })
+	r.offset += prefix_size
+	return int(sizes >> 32), expected, int(u32(sizes))
 }
 
 fn (mut w CodeWriter) put_u32(offset int, value u32) {
@@ -745,7 +753,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, u64(head - start), code_cache_hash_seed) != expected {
 		return error('damaged')
 	}
-	if r.string()! != digest || r.u32()! != u32(source.len) { return error('source') }
+	if !r.string_matches(digest)! || r.u32()! != u32(source.len) { return error('source') }
 	if r.bool()! != (kind == .module) { return error('source type') }
 	strict := r.bool()!
 	top_level_await := r.bool()!
@@ -839,12 +847,13 @@ fn (source &CodeCacheSource) source_code(filename Utf16String) &SourceCode {
 fn read_code_cache_executable_payload(bytes []u8, offset int) ?[]u8 {
 	if offset < 0 || offset > bytes.len - code_cache_executable_header_size { return none }
 	header := unsafe { &u8(bytes.data) + offset }
-	length := code_cache_read_u32_le(header)
-	if code_cache_read_u32_le(unsafe { header + 4 }) != 0 { return none }
+	// The upper word is reserved and must stay zero. The span check
+	// rejects both nonzero reserved bits and an oversized payload.
+	length := code_cache_read_u64_le(header)
 	start := offset + code_cache_executable_header_size
-	if u64(length) > u64(bytes.len - start) { return none }
+	if length > u64(0xffffffff) || length > u64(bytes.len - start) { return none }
 	expected := code_cache_read_u64_le(unsafe { header + 8 })
-	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, u64(length), code_cache_hash_seed) != expected {
+	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, length, code_cache_hash_seed) != expected {
 		if report_syntax_release { eprintln('LibJS code cache: executable damaged') }
 		return none
 	}

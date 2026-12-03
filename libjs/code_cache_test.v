@@ -546,6 +546,37 @@ fn test_executable_header_bounds_content_and_unaligned_offset() {
 	}
 }
 
+fn test_cache_prefix_reads_packed_header_at_an_unaligned_offset() {
+	mut writer := CodeWriter{}
+	writer.u8(0xa1)
+	writer.string(code_cache_magic)
+	writer.u32(0x12345678)
+	writer.u32(0x23456789)
+	writer.u64(0xfedcba9876543210)
+	end := writer.bytes.len
+	writer.u8(0x55)
+	mut reader := CodeReader{bytes: writer.bytes, offset: 1}
+	head, digest, total := read_code_cache_prefix(mut reader)!
+	assert head == 0x23456789
+	assert total == 0x12345678
+	assert digest == 0xfedcba9876543210
+	assert reader.offset == end
+	for length in 0 .. end {
+		mut truncated := CodeReader{bytes: unsafe { writer.bytes[..length] }, offset: 1}
+		if _, _, _ := read_code_cache_prefix(mut truncated) {
+			assert false, 'accepted a ${length}-byte cache prefix'
+		}
+	}
+	for offset in [1, 5] {
+		mut bad := writer.bytes.clone()
+		bad[offset] ^= 0x80
+		mut malformed := CodeReader{bytes: bad, offset: 1}
+		if _, _, _ := read_code_cache_prefix(mut malformed) {
+			assert false, 'accepted damaged cache magic'
+		}
+	}
+}
+
 fn test_damaged_files_are_rejected_or_parsed_and_never_misread() {
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-damage-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
