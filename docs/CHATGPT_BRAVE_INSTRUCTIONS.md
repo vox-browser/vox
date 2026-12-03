@@ -1,5 +1,177 @@
 # ChatGPT instruction comparison
 
+## Native cache batch receipts on December 3, 2026
+
+Commit `3e807f8d9` publishes one atomic receipt per compiled library
+batch. The ordered keys share the existing ABI, library name and
+library digest. The reader verifies the receipt's content hash and
+keeps its map in the owning LibJS cache. A changed batch directory can
+supply new keys from another publisher. Individual JSON receipts
+remain readable, and the cache-grouping tool can consume mixed caches.
+The same-binary control `VOX_LIBJS_NATIVE_BATCH_RECEIPTS=0` uses
+individual receipts.
+
+The release fixture compiled 513 executable bodies and checked the
+same result, 131,328, on every launch. The test seeded identical library
+bytes for both modes and disabled Clang for all measured trials.
+Publication installed the same bodies from already-built libraries and
+wrote 513 individual files or five batch receipts. Separate diagnostic
+revisits reopened all 513 bodies, ran 513 native entries and 2,051
+direct steps per mode, and confirmed 513 batch hits in the candidate.
+Timing used unprofiled process instruction snapshots around cache
+flush for publication and around script execution for loading and
+execution. Every completed fixture process and its guard exited zero.
+An exploratory counter wrapper exited 1 when it parsed the printed
+checksum as an integer; the fixture itself had returned successfully.
+
+| Pair | Individual publication | Batch publication | Individual reopen and run | Batch reopen and run |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 881,298,952 | 262,701,142 | 302,590,519 | 117,304,595 |
+| 2 | 885,510,891 | 58,896,374 | 299,376,698 | 116,613,333 |
+| 3 | 1,096,789,316 | 57,404,506 | 300,898,858 | 116,063,788 |
+| 4 | 1,082,247,172 | 57,007,753 | 302,804,917 | 116,465,183 |
+| 5 | 878,873,402 | 58,912,508 | 246,045,406 | 116,110,565 |
+| 6 | 880,053,822 | 57,687,269 | 302,181,499 | 116,071,919 |
+
+Publication medians were 883,404,921.5 and 58,291,821.5 instructions,
+a **93.40% reduction**. Reopen and execution medians were 301,540,178.5
+and 116,287,874, a **61.44% reduction**. These component intervals
+exclude Clang execution.
+
+Focused receipt and persistent-cache tests passed under V `0.5.2
+3c6a222` in default GC, `-gc none`, and staged `-prealloc -gc none -d
+vox_js_heap` with 4 MiB collection triggers. The staged poison test
+passed for receipt decoding and scratch recycling. The tests covered
+sibling publication, repair after truncation, digest rejection,
+reopening without Clang, and legacy JSON receipt loading. Generated-code
+cache, lookup-index, load-workspace and startup-batch tests passed.
+All 33 native-cache packaging and GitHub observer tool tests passed.
+V checks used `-enable-globals -memory-limit 10G -cc clang` under a
+3 GiB process-tree guard. The AST corpus exited 1 with the existing
+`classes.js` mismatch and 99 of 100 fixtures passing.
+
+### ChatGPT archive replay
+
+The managed parallel C build used 33 units at `-prod` and published
+executable SHA-256
+`3de2736fe8424a742b73cc2fd9f1fcac222822eea56b14b53da382c1e22ff7f2`.
+The explicit LibJS headless smoke and guard exited zero. The original
+active 1× homepage training run installed 4,368 bodies and matched
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+For the warm comparison, equivalent JSON receipts were produced from
+the same batch receipts. Both modes reused the same libraries and
+restored bytecode seed, with Clang, background parsing, and the separate
+native lookup index disabled. Each process started with a fresh
+profile and HTTP cache. The diagnostic visits each reopened 2,327
+compiled bodies with JavaScriptCore uninitialized. The individual
+format executed 218,710 native entries and 6,902,315 direct steps. The
+batch format executed 218,660 entries and 6,902,611 direct steps, and
+all its hits used a batch receipt.
+
+| Warm pair | Individual receipts | Batch receipts |
+| --- | ---: | ---: |
+| 1 | 26,049,074,756 | 25,103,649,069 |
+| 2 | 25,932,773,514 | 25,272,101,182 |
+| 3 | 25,948,513,911 | 26,285,164,633 |
+| 4 | 25,914,725,835 | 25,210,687,142 |
+
+The warm browser-process medians from launch through PNG encoding
+were 25,940,643,712.5 and 25,241,394,162 instructions, **2.70% lower**
+with batch receipts. Three pairs improved and one regressed. All eight
+captures passed the unchanged active PNG and full content checks, and
+the browsers and guards exited zero. All library and receipt files
+kept their initial hashes. Neither mode installed new code on a revisit.
+Both reported the expected unsuccessful `/usr/bin/false` invocation for
+uncovered bodies.
+
+### Cold comparison against Brave
+
+Seven alternating pairs used the same sealed v2 archive, original
+author scripts and unchanged references. The manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`, the
+reference audit SHA-256 was
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`,
+and the 2× PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The 1024×768 captures used five-second unfocused settling, retained
+OS filesystem and shader caches, fresh private profiles and caches,
+and original-origin offline replay. The exclusive process-coalition
+endpoint was creation through PNG encoding for Vox and through the
+CDP capture-and-delivery bracket for Brave. Brave 158.1.100.59 reported
+Chrome/158.0.8127.92. Its launcher and framework SHA-256 values were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Launch loads ranged from 3.42 to 4.09 on 18 logical CPUs.
+
+The first preflight exited 1 before launching either browser because
+the existing pixel binary aborted while comparing the reference to
+itself. The completed cohort used a freshly built `tools/pixel_diff.v`
+executable with SHA-256
+`c35fc76df8b7c80ade60d4eccd70c05efaa063c94850c7f733820759afd61cf6`.
+The reference and pixel-equality requirements were identical.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 47,511,346,539 | 16,917,893,865–16,944,932,510 | 29,284,846,566 | 400 |
+| 2 | 49,844,285,985 | 16,490,992,358–16,505,191,460 | 29,296,685,585 | 400 |
+| 3 | 52,035,890,532, ownership rejected | 16,548,308,537–16,554,050,947 | 29,273,528,989 | 272 |
+| 4 | 47,451,002,342 | 16,505,818,807–16,544,435,473 | 29,033,201,938 | 400 |
+| 5 | 51,692,495,516 | 16,537,423,787–16,559,741,386 | 29,180,261,483 | 144 |
+| 6 | 48,789,623,077 | 16,493,960,172–16,506,927,668 | 29,136,423,768 | 272 |
+| 7 | 47,375,168,597 | 16,524,582,690–16,546,235,502 | 29,080,780,826 | 272 |
+
+All 14 browsers exited zero. Independent rechecks passed the full
+content audit and exact PNG equality for every capture. The third
+pair's Vox task set did not match the encoded-PNG checkpoint, so
+its recorded reading did not qualify. The six audited medians were
+**48,150,484,808** for Vox and **16,515,200,748.5** at Brave's lower
+bound. The conservative ratio among those pairs was **3.1346**.
+The benchmark and guard exited 1. The guard adopted 72 process
+identities and sampled 864,796,672 bytes of peak aggregate RSS.
+This cohort compares cold production defaults with Brave. It used
+fresh private caches throughout, and no Vox capture showed a batch
+receipt hit at the endpoint.
+
+A separate fresh live guest navigation over the configured connection
+rendered the composer with LibJS and JavaScriptCore uninitialized. It
+installed 5,648 compiled bodies and executed 28,015 native entries.
+The browser and guard exited zero. The site reported the startup
+transport error, and the check covered page load and composer readiness.
+
+### Same-build cold receipt control
+
+A separate four-pair Vox-only comparison used the active original 1×
+page, five-second settling, the same executable and fresh private
+profiles and HTTP caches. Both modes enabled Clang, started without
+native or bytecode entries, and disabled background parsing and the
+separate native lookup index. The process counter runs through PNG
+encoding and excludes child compiler instructions. Browser and guard
+exits were zero, and every capture passed the full content audit and
+matched the unchanged active PNG.
+
+| Cold pair | Individual receipts | Batch receipts | Bodies installed at capture, individual / batch |
+| --- | ---: | ---: | ---: |
+| 1 | 29,277,820,957 | 28,712,607,103 | 400 / 400 |
+| 2 | 29,506,869,672 | 28,686,020,403 | 400 / 400 |
+| 3 | 29,272,768,620 | 28,741,755,050 | 400 / 400 |
+| 4 | 28,971,149,262 | 28,600,461,082 | 272 / 266 |
+
+The process medians were 29,275,294,788.5 and 28,699,313,753, a
+**1.97% reduction**. The candidate used fewer instructions in all four
+pairs. The first three pairs installed the same number of bodies by
+capture. The fourth installed six fewer in the batch mode. Several
+individual-mode profile directories kept a partly published final
+128-body batch after teardown. The batch-mode directories contained
+complete receipts per published library.
+
+A separate default cold diagnostic installed 400 bodies by capture
+and recorded zero native entries. The existing optional early compiler
+was checked with its one-batch setting. That visit installed 528
+bodies by capture and executed 26 native entries and 301 direct steps.
+Both visits matched the active content and PNG, and both browsers and
+guards exited zero. These instrumentation runs do not give a timing
+comparison. The default cold benchmark retained the existing schedule.
+
 ## Heap collection attribution and object shape reuse on December 3, 2026
 
 Commit `7c3f642cb` adds an opt-in instruction trace around LibJS
