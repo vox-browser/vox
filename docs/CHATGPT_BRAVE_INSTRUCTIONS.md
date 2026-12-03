@@ -1,5 +1,137 @@
 # ChatGPT instruction comparison
 
+## Validated compiled property reads on December 3, 2026
+
+The 33-unit parallel-C baseline at `916793972`
+had executable SHA-256
+`d8e2298ea24d6c704a41d575dfb0f94c9e351310f860cb2b86837b14375ebb33`.
+A cold archive visit installed 4,240 compiled bodies. Two fresh reopens
+with Clang disabled executed 262,043
+and 262,033 native entries, including
+1,095,407 and
+1,094,913 specialized
+property reads. Both matched the active 1× reference PNG. The early
+main-thread sample included the checked property callback. Browser and
+guard exits were zero for training and both reopens.
+
+Commit `cb2f8405a` reuses the entry's compiler-owned validation for
+native property reads. The compiler's immutable executable contract
+covers the cached instruction, layout, and destination. The callback
+reads the live frame and uses its checked bounds, including after
+getters and host calls. Embedders using mutable executables retain the
+plan comparisons and post-getter destination lookup.
+`VOX_LIBJS_NATIVE_CHECK_PROPERTY_PLANS=1` selects that callback
+for the same-binary control.
+
+The standalone component used V `0.5.2 3c6a222`, `-prod -prealloc
+-gc none -d vox_js_heap -enable-globals -memory-limit 10G -cc clang`.
+Every process produced the expected checksum and ran 320,000 reads.
+Eligibility runs counted four native entries and all 320,000 specialized
+reads in both modes. The measured processes opened the same compiled
+library with the compiler disabled. The process counter spans
+launch through exit.
+
+| Pair | Checked property plans | Reused validation |
+| --- | ---: | ---: |
+| 1 | 308,997,841 | 282,951,858 |
+| 2 | 308,942,244 | 282,643,243 |
+| 3 | 309,088,705 | 282,724,748 |
+| 4 | 309,075,630 | 282,799,970 |
+| 5 | 308,980,026 | 282,903,113 |
+
+The component medians were **308,997,841** and **282,799,970**,
+a **8.48%** reduction. Every process and its guard exited zero.
+
+Focused native property tests passed in default GC, no GC and staged
+preallocation with 4 MiB allocation and task triggers. The staged
+checked control passed too. Coverage includes getter throws, exact
+instruction budgets, cache reuse, mutable destinations and live frame
+storage changed by a getter. The specialized index and length tests
+also passed in default GC. The exact AST corpus passed 99 of 100 and
+retained the existing `classes.js` mismatch.
+
+### Matched warm archive replays
+
+The production receipt verified `cb2f8405a`
+in 33 parallel-C units with executable SHA-256
+`9611e5ba74d6c3a15487915d640cde0188d1634df59627f4234e9f9fa6dcb08c`. The explicit LibJS headless smoke
+passed. Training installed 3,344
+bodies through capture. All paired visits used its same native cache
+and restored the same initial bytecode files, with a read-only native
+lookup index, disabled background parsing and a disabled compiler.
+Each fresh process started with an empty profile and HTTP cache.
+They matched the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+Both eligibility runs reopened 2,174
+compiled bodies. The checked and reuse cases ran
+217,644 and 217,648
+native entries with 848,228
+and 848,232
+specialized property reads. JavaScriptCore stayed uninitialized.
+The timed visits disabled those execution diagnostics.
+
+| Warm pair | Checked, Vox process instructions | Reused, Vox process instructions |
+| --- | ---: | ---: |
+| 1 | 30,585,828,873 | 30,180,744,972 |
+| 2 | 30,505,465,702 | 30,389,725,370 |
+| 3 | 30,442,885,065 | 30,245,297,895 |
+| 4 | 30,641,051,878 | 30,081,403,645 |
+
+Median launch-through-PNG process instructions fell from
+**30,545,647,287.5** to **30,213,021,433.5**, a **1.09%** reduction.
+All four pairs moved in the same direction. The paired browsers
+recorded zero background parses and 281–282 frontend cache misses
+each. One-minute launch loads ranged from 8.62 to
+11.13 on 18 logical CPUs. Browser and guard exits were zero.
+
+A separate traced warm revisit showed the shared native property
+callback on the main-thread stack and matched the same PNG. The full
+stage trace recorded 36,953,605,207 main-thread instructions. It
+attributed 14,199,082,383 exclusive instructions to other HTML tasks
+and 2,117,118,538 to the module frontend. The stage counters include
+instrumentation overhead. Both traces and their guards exited zero.
+
+### Cold Brave comparison and live guest load
+
+The seven alternating cold pairs used the same verified production
+executable and the default property callback policy. The protocol
+retained the v2 archive, original author scripts, private profiles
+and caches, five-second unfocused settle, and 1024×768 at 2×.
+The counter starts with exclusive resource coalition creation and
+ends at Vox PNG encoding or Brave's bracketed CDP PNG delivery.
+Across both browsers, one-minute launch loads ranged from 7.30 to
+10.66 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 51,820,986,829 | 17,248,710,042–17,254,789,598 | 30,539,832,725 | 400 |
+| 2 | 49,257,974,462 | 16,865,342,078–16,872,914,267 | 29,638,624,342 | 272 |
+| 3 | 50,411,040,266 | 16,848,797,425–16,864,270,713 | 30,155,790,833 | 272 |
+| 4 | 52,661,510,455 | 16,852,398,378–16,862,415,918 | 30,103,446,512 | 272 |
+| 5 | 49,540,134,446 | 16,851,832,375–16,852,584,230 | 30,343,543,121 | 400 |
+| 6 | 50,057,989,849, ownership rejected | 16,773,722,729–16,796,093,290 | 30,484,774,624 | 400 |
+| 7 | 47,804,404,707 | 16,787,889,295–16,803,215,110 | 30,310,693,121 | 400 |
+
+The six audited pairs had medians of **49,975,587,356 Vox** and
+**16,852,115,376.5 Brave lower-bound** instructions. The conservative
+ratio for those pairs was **3.1369**. The sixth Vox
+capture failed to establish a stable process ownership set at its PNG
+checkpoint. The comparison and guard exited 1. The guard adopted
+81 processes and sampled
+867,057,664 bytes aggregate peak RSS.
+Each browser exited zero. The separate recheck passed all 14 full
+content and exact pixel checks and its guard exited zero.
+
+The fresh live guest page over the configured connection rendered one
+heading and one composer. LibJS installed
+1,936 native bodies and executed
+5,618 native entries, including
+44,669 specialized
+property reads. JavaScriptCore stayed uninitialized. The startup
+transport error recurred. The browser and guard exited zero. No prompt
+was submitted during this check.
+
 ## Bulk native plan literals on December 3, 2026
 
 A cold archive capture installed 2,448 bodies in 20 compiler
