@@ -9,10 +9,10 @@ fn preloaded_stylesheet_test_source(rules string) string {
 	return '/*' + 'padding'.repeat(640) + '*/' + rules
 }
 
-fn prepare_stylesheet_in_retiring_fetch_scratch(source string) {
+fn prepare_stylesheet_in_retiring_fetch_scratch(source string, options PreloadedStylesheetSyntaxOptions) {
 	scratch := platform.begin_thread_scratch('test stylesheet fetch response')
 	defer { scratch.finish() }
-	prepare_preloaded_stylesheet_syntax(source.clone())
+	prepare_preloaded_stylesheet_syntax(source.clone(), options)
 }
 
 fn test_preloaded_syntax_owns_worker_input_and_converts_in_the_consumers_context() {
@@ -43,7 +43,7 @@ fn test_preloaded_selector_lists_retire_with_staging_after_document_conversion()
 		'@media (width > 1px) { .parent { & > .child { width: 11px } } } ' +
 		'.reject, input::-moz-placeholder { color: green } ' +
 		':is(.keep, input::-moz-placeholder) { color: blue }')
-	if !prepare_preloaded_stylesheet_selectors || !preloaded_stylesheet_syntax_eligible(source) {
+	if !preloaded_stylesheet_syntax_eligible(source) || preloaded_stylesheet_selector_setting == '0' {
 		return
 	}
 	mut document := dom.Document.create(dom.url_about_blank())
@@ -52,7 +52,7 @@ fn test_preloaded_selector_lists_retire_with_staging_after_document_conversion()
 	params := ParsingParams{document: document}
 	location := 'https://styles.test/worker-selectors.css'
 	reference := parse_css_stylesheet_in_workspace(params, source, location, none, true)
-	worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
+	worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
 	worker.wait()
 	staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing staged stylesheet') }
 	assert staged.selectors != unsafe { nil }
@@ -120,17 +120,23 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	}
 	source := input.str()
 	assert source.len > small_preloaded_stylesheet_source_bytes
+	if !preloaded_stylesheet_syntax_eligible(source) { return }
 	previous := os.getenv_opt('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
 	defer {
 		if value := previous { os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', value, true) }
 		else { os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX') }
 	}
 	os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
-	assert !preloaded_stylesheet_syntax_eligible(source)
-	os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', '1', true)
-	if !preloaded_stylesheet_syntax_eligible(source) { return }
+	ordinary_worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
+	ordinary_worker.wait()
+	assert preloaded_stylesheet_syntax_.take(source) == none
+	os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', '0', true)
+	disabled_worker := spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
+	disabled_worker.wait()
+	assert preloaded_stylesheet_syntax_.take(source) == none
+	os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
 	mut workers := []thread{}
-	workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(source)
+	workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(source, prefer_worker_selectors: true)
 	for index in 0 .. preloaded_stylesheet_syntax_slots {
 		workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(preloaded_stylesheet_test_source('.small-${index} { color: blue }'))
 	}
@@ -142,6 +148,7 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing large stylesheet') }
 	assert staged.rules.len == 4096
 	assert staged.storage.capacity() > 0
+	assert (staged.selectors != unsafe { nil }) == (preloaded_stylesheet_selector_setting != '0')
 	preloaded_stylesheet_syntax_.insert(staged)
 	actual := parse_css_stylesheet_in_workspace(ParsingParams{}, source, 'https://styles.test/large.css', none, true)
 	assert preloaded_stylesheet_syntax_.take(source) == none

@@ -86,18 +86,19 @@ fn fetch_resource_jobs_with_scope(jobs []ResourceFetchJob, source_url string, wa
 		// Use the end of this worker's batch so no queued request waits for it.
 		if index == jobs.len - 1 && job.request_type == 'stylesheet'
 			&& resource.error == '' && !scope.is_cancelled() {
-			prepare_delivered_stylesheet(resource)
+			prepare_delivered_stylesheet(resource, source_url)
 		}
 	}
 }
 
-fn prepare_delivered_stylesheet(resource PreloadedResource) {
+fn prepare_delivered_stylesheet(resource PreloadedResource, source_url string) {
 	scratch := platform.begin_thread_scratch('stylesheet response headers')
 	defer { scratch.finish() }
 	for header in resource.response_headers {
 		if header.name.to_lower() == 'content-type'
 			&& header.value.all_before(';').trim_space().to_lower() == 'text/css' {
-			css.prepare_preloaded_stylesheet_syntax(resource.body)
+			css.prepare_preloaded_stylesheet_syntax(resource.body,
+				prefer_worker_selectors: site_prefers_worker_stylesheet_selectors(source_url))
 			return
 		}
 	}

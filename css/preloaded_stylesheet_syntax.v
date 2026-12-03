@@ -7,7 +7,7 @@ import sync
 
 const serial_preloaded_stylesheet_syntax = os.getenv('VOX_SERIAL_PRELOADED_STYLESHEET_SYNTAX') == '1'
 const preloaded_stylesheet_syntax_diagnostics = os.getenv('VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS') == '1'
-const prepare_preloaded_stylesheet_selectors = os.getenv('VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS') == '1'
+const preloaded_stylesheet_selector_setting = os.getenv('VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS')
 const small_preloaded_stylesheet_source_bytes = 32 * 1024
 const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
 const large_preloaded_stylesheet_source_bytes = 512 * 1024
@@ -35,14 +35,22 @@ mut:
 
 __global preloaded_stylesheet_syntax_ = PreloadedStylesheetSyntaxCache{}
 
+@[params]
+pub struct PreloadedStylesheetSyntaxOptions {
+pub:
+	prefer_worker_selectors bool
+}
+
+fn use_preloaded_stylesheet_option(setting string, preferred bool) bool {
+	return setting == '1' || (preferred && setting != '0')
+}
+
 fn preloaded_stylesheet_syntax_eligible(text string) bool {
 	$if macos && prealloc && !vox_css_diagnostics ? {
 		return !serial_preloaded_stylesheet_syntax && !bulk_css_input_probe_diagnostics
 			&& !exact_component_source_copy_diagnostics && !flat_component_source_diagnostics
 			&& text.len >= stylesheet_syntax_minimum_bytes
-			&& (text.len <= small_preloaded_stylesheet_source_bytes
-			|| (text.len <= large_preloaded_stylesheet_source_bytes
-			&& os.getenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX') == '1'))
+			&& text.len <= large_preloaded_stylesheet_source_bytes
 	}
 	return false
 }
@@ -50,10 +58,11 @@ fn preloaded_stylesheet_syntax_eligible(text string) bool {
 // Fetch workers can parse top-level grammar without a document. Its source
 // and borrowed token ranges belong to a detachable, bounded staging arena.
 // The ordinary CSSOM parser still controls decoding, validation and cascade.
-pub fn prepare_preloaded_stylesheet_syntax(text string) {
+pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesheetSyntaxOptions) {
 	if !preloaded_stylesheet_syntax_eligible(text) || platform.is_main_thread() { return }
 	large := text.len > small_preloaded_stylesheet_source_bytes
-	if large && !preloaded_stylesheet_syntax_.begin_large_preparation(text) { return }
+	if large && (!use_preloaded_stylesheet_option(os.getenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX'),
+		options.prefer_worker_selectors) || !preloaded_stylesheet_syntax_.begin_large_preparation(text)) { return }
 	defer { if large { preloaded_stylesheet_syntax_.end_large_preparation() } }
 	scratch := platform.begin_thread_scratch(preloaded_stylesheet_syntax_label)
 	input := text.clone()
@@ -61,7 +70,8 @@ pub fn prepare_preloaded_stylesheet_syntax(text string) {
 		token_stream: ParserTokenStream.from_transient_source(input, 'utf-8')
 	}
 	rules := parser.parse_a_stylesheet(none).rules
-	selectors := if prepare_preloaded_stylesheet_selectors && !rule_selector_reuse_diagnostics
+	selectors := if use_preloaded_stylesheet_option(preloaded_stylesheet_selector_setting,
+		options.prefer_worker_selectors) && !rule_selector_reuse_diagnostics
 		&& !borrowed_selector_span_diagnostics && !retained_selector_construction_diagnostics {
 		prepare_stylesheet_selector_lists(rules, stylesheet_leading_namespaces(rules), .no)
 	} else {
