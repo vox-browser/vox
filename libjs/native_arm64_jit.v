@@ -33,22 +33,54 @@ fn packaged_native_arm64_runner(preamble string) string {
 		if os.file_name(directory) != 'MacOS' { return '' }
 		// A running process can open the runner after the app was updated.
 		// Bind the lookup to the generated ABI rather than a fixed filename.
-		name := if preamble == '' {
-			mut scratch := platform.begin_thread_scratch('LibJS packaged arm64 runner')
-			defer { scratch.finish() }
-			mut header := strings.new_builder(16384)
-			write_native_preamble(mut header, true, true)
-			generated := native_bulk_runner_filename(header.str())
-			scratch.leave()
-			generated.clone()
-		} else {
-			native_bulk_runner_filename(preamble)
-		}
+		name := native_bulk_runner_filename(preamble)
 		path := os.join_path(directory, name.all_before_last('.o') + dl.dl_ext)
 		return if os.is_file(path) { path } else { '' }
 	} $else {
 		return ''
 	}
+}
+
+// The headers, ABI-derived filenames and bundle paths come from the running
+// executable. Check whether the files still exist when each batch uses them.
+struct PackagedNativeCompiler {
+	preamble   string
+	object     string
+	arm64      string
+}
+
+fn packaged_native_compiler_for(executable string) PackagedNativeCompiler {
+	directory := os.dir(executable)
+	if os.file_name(directory) != 'MacOS' { return PackagedNativeCompiler{} }
+	mut header := strings.new_builder(16384)
+	write_native_preamble(mut header, true, true)
+	preamble := header.str()
+	name := native_bulk_runner_filename(preamble)
+	return PackagedNativeCompiler{
+		preamble: preamble
+		object:   os.join_path(os.dir(directory), 'Resources', name)
+		arm64:    os.join_path(directory, name.all_before_last('.o') + dl.dl_ext)
+	}
+}
+
+fn packaged_native_compiler() PackagedNativeCompiler {
+	$if macos && arm64 {
+		mut scratch := platform.begin_thread_scratch('LibJS packaged compiler assets')
+		defer { scratch.finish() }
+		executable := native_cache_executable() or { return PackagedNativeCompiler{} }
+		compiler := packaged_native_compiler_for(executable)
+		scratch.leave()
+		return PackagedNativeCompiler{
+			preamble: compiler.preamble.clone()
+			object: compiler.object.clone()
+			arm64: compiler.arm64.clone()
+		}
+	}
+	return PackagedNativeCompiler{}
+}
+
+fn existing_native_compiler_asset(path string) string {
+	return if path != '' && os.is_file(path) { path } else { '' }
 }
 
 // The cache stores only operand tables and entry metadata. Each process

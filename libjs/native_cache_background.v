@@ -87,7 +87,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 	fast_compile := minimum_calls > 0 || cache.stats.compiled_executables != 0
 		|| selected.len > native_startup_batch_functions
 	build := prepare_native_library_inputs(selected, cache.directory, cache.compiler, fast_compile,
-		native_arm64_lazy_staging) or {
+		native_arm64_lazy_staging, cache.packaged_compiler) or {
 		scratch.leave()
 		return error(err.msg().clone())
 	}

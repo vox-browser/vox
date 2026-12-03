@@ -19,6 +19,7 @@ struct NativeCodeCache {
 	compiler  string
 	abi       string
 	arm64_runner string
+	packaged_compiler PackagedNativeCompiler
 	generated_code_identity bool
 mut:
 	checked       []&Executable
@@ -229,13 +230,15 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		os.mkdir_all(path)!
 	}
 	vm.ensure_native_type_names()
+	packaged := packaged_native_compiler()
 	vm.native_tier = &NativeTier{
 		enabled:    true
 		profiling:  false
 		persistent: &NativeCodeCache{
 			directory: os.real_path(path)
 			compiler: compiler
-			arm64_runner: packaged_native_arm64_runner('')
+			arm64_runner: existing_native_compiler_asset(packaged.arm64)
+			packaged_compiler: packaged
 			abi: abi
 			generated_code_identity: options.generated_code_identity
 			collect_cold_executables: created

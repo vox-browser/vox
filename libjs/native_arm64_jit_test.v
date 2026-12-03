@@ -4,6 +4,33 @@ module libjs
 import dl
 import os
 import rand
+import strings
+
+fn test_packaged_compiler_keeps_the_runner_identity_and_checks_each_file() {
+	$if macos && arm64 {
+		root := os.join_path(os.temp_dir(), 'vox packaged compiler ' + rand.uuid_v4())
+		defer { os.rmdir_all(root) or {} }
+		contents := os.join_path(root, 'Contents')
+		executable := os.join_path(contents, 'MacOS', 'Vox')
+		assets := packaged_native_compiler_for(executable)
+		mut header := strings.new_builder(16384)
+		write_native_preamble(mut header, true, true)
+		preamble := header.str()
+		filename := native_bulk_runner_filename(preamble)
+		assert assets.preamble == preamble
+		assert assets.object == os.join_path(contents, 'Resources', filename)
+		assert assets.arm64 == os.join_path(contents, 'MacOS', filename.all_before_last('.o') + dl.dl_ext)
+		assert packaged_native_compiler_for(os.join_path(root, 'Vox')).preamble == ''
+		for path in [assets.object, assets.arm64] {
+			assert existing_native_compiler_asset(path) == ''
+			os.mkdir_all(os.dir(path))!
+			os.write_file(path, '')!
+			assert existing_native_compiler_asset(path) == path
+			os.rm(path)!
+			assert existing_native_compiler_asset(path) == ''
+		}
+	}
+}
 
 fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 	$if macos && arm64 {

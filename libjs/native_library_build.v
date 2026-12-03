@@ -12,6 +12,7 @@ const native_compiler_integrated = os.getenv('VOX_LIBJS_NATIVE_COMPILER_INTEGRAT
 const native_compiler_shared_runner = os.getenv('VOX_LIBJS_NATIVE_COMPILER_SHARED_RUNNER') != '0'
 const native_compiler_assembly = os.getenv('VOX_LIBJS_NATIVE_ASSEMBLY') != '0'
 const native_compiler_arm64_object = os.getenv('VOX_LIBJS_NATIVE_ARM64_OBJECT') != '0'
+const native_regenerate_packaged_preamble = os.getenv('VOX_LIBJS_REGENERATE_PACKAGED_PREAMBLE') == '1'
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -41,10 +42,10 @@ fn use_native_arm64_batch_tables() bool {
 // Snapshot the compiler inputs while the VM owns the bytecode.
 // The compiler can read the private job without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
-	return prepare_native_library_inputs(selected, directory, compiler, fast_compile, false)
+	return prepare_native_library_inputs(selected, directory, compiler, fast_compile, false, PackagedNativeCompiler{})
 }
 
-fn prepare_native_library_inputs(selected []&Executable, directory string, compiler string, fast_compile bool, lazy_staging bool) !NativeLibraryBuild {
+fn prepare_native_library_inputs(selected []&Executable, directory string, compiler string, fast_compile bool, lazy_staging bool, packaged PackagedNativeCompiler) !NativeLibraryBuild {
 	mut executable_path := compiler
 	mut optimization := if fast_compile { NativeLibraryOptimization.unoptimized } else { .optimized }
 	$if macos && arm64 {
@@ -73,16 +74,21 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 	mut arm64_preamble := ''
 	if tables.binary && use_native_arm64_batch_tables() && selected.len > 0
 		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
-		mut header := strings.new_builder(16384)
-		write_native_preamble(mut header, true, true)
-		preamble := header.str()
-		runner = packaged_native_bulk_runner(preamble)
+		reuse_packaged := packaged.preamble != '' && !native_regenerate_packaged_preamble
+		preamble := if reuse_packaged { packaged.preamble } else {
+			mut header := strings.new_builder(16384)
+			write_native_preamble(mut header, true, true)
+			header.str()
+		}
+		runner = if reuse_packaged { existing_native_compiler_asset(packaged.object) }
+			else { packaged_native_bulk_runner(preamble) }
 		if runner != '' {
 			entries, count := native_arm64_operand_tables(selected, mut tables)!
 			fast_count = count
 			if native_compiler_arm64_object {
 				if native_arm64_jit_enabled {
-					arm64_runner = packaged_native_arm64_runner(preamble)
+					arm64_runner = if reuse_packaged { existing_native_compiler_asset(packaged.arm64) }
+						else { packaged_native_arm64_runner(preamble) }
 					if lazy_staging && arm64_runner != '' {
 						arm64_image = encode_native_arm64_image(entries, tables.data) or { []u8{} }
 						if arm64_image.len > 0 { arm64_preamble = preamble }
