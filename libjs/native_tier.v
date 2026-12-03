@@ -384,10 +384,11 @@ fn write_native_fast_step(mut output strings.Builder, template string, offset in
 
 fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	mut tables := NativeBulkTables{}
-	return native_source_with_tables(executables, fast_compile, mut tables)
+	source, fast_count, _ := native_source_with_tables(executables, fast_compile, mut tables)!
+	return source, fast_count
 }
 
-fn native_source_with_tables(executables []&Executable, fast_compile bool, mut tables NativeBulkTables) !(string, int) {
+fn native_source_with_tables(executables []&Executable, fast_compile bool, mut tables NativeBulkTables) !(string, int, int) {
 	mut source := strings.new_builder(16384)
 	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>\n#include <string.h>')
 	source.writeln('typedef struct { void *bits; } NV;')
@@ -410,6 +411,7 @@ fn native_source_with_tables(executables []&Executable, fast_compile bool, mut t
 		if use_native_combined_helpers { source.writeln(native_combined_helper_steps) }
 		if whole_functions { write_native_bulk_function_runner(mut source) }
 	}
+	preamble_length := source.len
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
 	bulk_primitive_truth := fast_compile && use_native_primitive_ops()
@@ -616,7 +618,7 @@ fn native_source_with_tables(executables []&Executable, fast_compile bool, mut t
 		// and the queued jobs run while unwinding. Its exit marker is not a PC.
 		source.writeln('case UINT32_MAX: return UINT32_MAX; default: *pc=next; return UINT32_MAX; } }')
 	}
-	return source.str(), fast_count
+	return source.str(), fast_count, preamble_length
 }
 
 fn write_native_property_table(mut source strings.Builder, mut tables NativeBulkTables, plans [][native_property_plan_words]u32, literals bool) string {

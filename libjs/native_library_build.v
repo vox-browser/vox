@@ -5,11 +5,15 @@ import dl
 import os
 import time
 
+const native_compiler_preamble_enabled = os.getenv('VOX_LIBJS_NATIVE_COMPILER_PREAMBLE') != '0'
+const diagnose_native_compiler_preamble = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
+
 struct NativeLibraryBuild {
-	compiler     string
-	job          string
-	stats        NativeCodeStats
-	optimization NativeLibraryOptimization
+	compiler        string
+	job             string
+	stats           NativeCodeStats
+	optimization    NativeLibraryOptimization
+	preamble_length int
 }
 
 enum NativeLibraryOptimization {
@@ -37,7 +41,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	mut tables := NativeBulkTables{
 		binary: optimization == .fast_isel && use_native_binary_tables && use_native_word_literals()
 	}
-	source, fast_count := native_source_with_tables(selected, fast_compile, mut tables)!
+	source, fast_count, preamble_length := native_source_with_tables(selected, fast_compile, mut tables)!
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
 	optimization_key := match optimization {
@@ -83,6 +87,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		job:      job
 		stats:    stats
 		optimization: optimization
+		preamble_length: if native_compiler_preamble_enabled && optimization == .fast_isel
+			&& selected.len > native_startup_batch_functions { preamble_length } else { 0 }
 	}
 }
 
@@ -103,21 +109,66 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 		.fast_isel { args << ['-O0', '-mllvm', '-global-isel=0', '-mllvm', '-fast-isel=1'] }
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
-	$if macos {
-		args << '-dynamiclib'
-	} $else {
-		args << ['-shared', '-fPIC']
+	if !build.compile_with_preamble(args, input, output) {
+		mut full := args.clone()
+		$if macos {
+			full << '-dynamiclib'
+		} $else {
+			full << ['-shared', '-fPIC']
+		}
+		full << [input, '-o', output]
+		$if linux { full << '-lm' }
+		run_native_compiler(full)!
 	}
-	args << [input, '-o', output]
-	$if linux { args << '-lm' }
+	os.mv(output, build.stats.library)!
+	return f64(time.sys_mono_now() - started) / 1e6
+}
+
+fn run_native_compiler(args []string) ! {
 	// Capture both output streams together. Reading only stderr can leave the
 	// child blocked writing stdout while the parent is waiting for EOF.
 	result := os.exec(args)
 	if result.exit_code != 0 {
 		return error('Native compiler exited ${result.exit_code}: ${result.output}')
 	}
-	os.mv(output, build.stats.library)!
-	return f64(time.sys_mono_now() - started) / 1e6
+}
+
+fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string, output string) bool {
+	if build.preamble_length == 0 { return false }
+	source := os.read_file(input) or { return false }
+	if build.preamble_length >= source.len { return false }
+	preamble := source[..build.preamble_length]
+	base := os.join_path(os.dir(build.job), 'preamble-${native_cache_digest_string(preamble)}')
+	header := base + '.h'
+	if !os.is_file(header) {
+		staged := os.join_path(build.job, 'preamble.h')
+		os.write_file(staged, preamble) or { return false }
+		// PCH validation uses the header's identity. A second browser must
+		// leave the existing header in place when it publishes the same text.
+		os.link(staged, header) or {
+			if !os.is_file(header) { return false }
+		}
+	}
+	header_source := os.read_file(header) or { return false }
+	if header_source != preamble { return false }
+	compiled := base + '.pch'
+	if !os.is_file(compiled) {
+		staged := os.join_path(build.job, 'preamble.pch')
+		run_native_compiler([...args, '-x', 'c-header', header, '-o', staged]) or { return false }
+		os.link(staged, compiled) or {
+			if !os.is_file(compiled) { return false }
+		}
+	}
+	body := os.join_path(build.job, 'body.c')
+	os.write_file(body, source[build.preamble_length..]) or { return false }
+	run_native_compiler([...args, '-dynamiclib', '-include-pch', compiled, body, '-o', output]) or {
+		// A compiler or SDK update can invalidate the PCH. The ordinary
+		// compile still has the complete source, and the next job can rebuild it.
+		os.rm(compiled) or {}
+		return false
+	}
+	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used precompiled header') }
+	return true
 }
 
 fn (build &NativeLibraryBuild) compile_and_publish(directory string, abi string, keys []string) !NativeCompiledLibrary {

@@ -136,23 +136,35 @@ def libjs_compiler_helpers(profile, clang):
     """Match the pinned compiler, its live browser parent, and its private input."""
     clang = str(clang)
     cache = re.escape(str(profile.resolve() / 'libjs-native-code'))
-    driver = re.compile(re.escape(clang) +
-                        r' (?:-O2|-O1 -fno-inline-functions|-O0(?: -mllvm -global-isel=0 -mllvm -fast-isel=1)?)'
-                        r' -std=c11 -fno-strict-aliasing -dynamiclib '
-                        + rf'({cache}/[0-9a-f]{{64}}/\.compile-[0-9a-f]{{32}})/code\.c -o \1/code\.dylib')
+    abi = rf'{cache}/[0-9a-f]{{64}}'
+    job = r'\.compile-[0-9a-f]{32}'
+    preamble = r'preamble-[0-9a-f]{64}'
+    common = r' -std=c11 -fno-strict-aliasing '
+    fast = re.escape(clang) + r' -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1' + common
+    drivers = [
+        re.compile(re.escape(clang) +
+            r' (?:-O2|-O1 -fno-inline-functions|-O0(?: -mllvm -global-isel=0 -mllvm -fast-isel=1)?)'
+            + common + rf'-dynamiclib (?P<input>(?P<job>{abi}/{job})/code\.c) -o (?P=job)/code\.dylib'),
+        re.compile(fast + rf'-x c-header (?P<input>(?P<abi>{abi})/{preamble}\.h)'
+            + rf' -o (?P=abi)/{job}/preamble\.pch'),
+        re.compile(fast + rf'-dynamiclib -include-pch (?P<abi>{abi})/{preamble}\.pch'
+            + rf' (?P<input>(?P<job>(?P=abi)/{job})/body\.c) -o (?P=job)/code\.dylib'),
+    ]
 
     def verify(members, root_pid):
         if not any(row['pid'] == root_pid and row['accepted'] for row in members):
             return set()
-        drivers = {}
+        compiler_inputs = {}
         for row in members:
             if row['parent'] == root_pid and row['executable'] == clang:
-                if match := driver.fullmatch(row['command']):
-                    drivers[row['pid']] = match[1] + '/code.c'
-        return set(drivers) | {row['pid'] for row in members
-            if row['parent'] in drivers and row['executable'] == clang
+                for driver in drivers:
+                    if match := driver.fullmatch(row['command']):
+                        compiler_inputs[row['pid']] = match['input']
+                        break
+        return set(compiler_inputs) | {row['pid'] for row in members
+            if row['parent'] in compiler_inputs and row['executable'] == clang
             and row['command'].startswith(clang + ' -cc1 ')
-            and row['command'].endswith(' ' + drivers[row['parent']])}
+            and row['command'].endswith(' ' + compiler_inputs[row['parent']])}
 
     return verify
 

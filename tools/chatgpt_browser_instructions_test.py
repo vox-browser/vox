@@ -37,6 +37,22 @@ class ChatGPTInstructionsTests(unittest.TestCase):
         self.assertEqual(verify([root, dict(driver, command=command.replace('/session/', '/unowned/'))], 101), set())
         self.assertEqual(verify([root, driver, dict(frontend, command=frontend['command'] + '.tmp')], 101), {102})
 
+        preamble = job.parent / ('preamble-' + 'c' * 64)
+        fast_flags = fast_isel['command'].split(' -dynamiclib ')[0]
+        header = preamble.with_suffix('.h')
+        build_header = dict(driver, command=f'{fast_flags} -x c-header {header} -o {job}/preamble.pch')
+        header_frontend = dict(frontend, command=f'{clang} -cc1 -emit-pch {header}')
+        self.assertEqual(verify([root, build_header, header_frontend], 101), {102, 103})
+        foreign_header = dict(build_header, command=build_header['command'].replace(str(header), str(header).replace('a' * 64, 'd' * 64)))
+        self.assertEqual(verify([root, foreign_header, header_frontend], 101), set())
+        pch = preamble.with_suffix('.pch')
+        compile_body = dict(driver, command=f'{fast_flags} -dynamiclib -include-pch {pch} {job}/body.c -o {job}/code.dylib')
+        body_frontend = dict(frontend, command=f'{clang} -cc1 -include-pch {pch} {job}/body.c')
+        self.assertEqual(verify([root, compile_body, body_frontend], 101), {102, 103})
+        other_output = str(job).replace('b' * 32, 'd' * 32)
+        foreign_body = dict(compile_body, command=compile_body['command'].replace(f'{job}/code.dylib', f'{other_output}/code.dylib'))
+        self.assertEqual(verify([root, foreign_body, body_frontend], 101), set())
+
     def input_fixture(self, root):
         archive = root / 'archive'
         (archive / 'bodies').mkdir(parents=True)

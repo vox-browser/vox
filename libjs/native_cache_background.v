@@ -102,6 +102,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 			job: build.job.clone()
 			stats: NativeCodeStats{...build.stats, library: build.stats.library.clone()}
 			optimization: build.optimization
+			preamble_length: build.preamble_length
 		}
 	}
 }
