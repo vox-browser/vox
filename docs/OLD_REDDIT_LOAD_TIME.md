@@ -3,6 +3,53 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Resolving style roots once
+
+Commit `682175bb7` returns the CSS scope already bound to the node's
+current DOM owner. It also avoids a root walk when both the old and new
+computed styles have empty anchor-name lists. The focused anchor name
+suite passed in default GC, `-gc none`, and browser preallocation. The
+shadow-scope suite and both preallocation controls also passed with V
+`a140ebf0`, `-enable-globals`, and `-memory-limit 10G`.
+
+Production receipt `20261204-023138-9dac2038` published the 33-unit C
+executable at `831871282`, SHA-256
+`98d4d9206986696712f2f89e1d8f56922991dbd21a59ccda1cd6dc15990e6a68`.
+Build and smoke exited zero. The two instrumented pairs with
+`VOX_KEEP_STYLE_ROOT_WALKS=1` as the control took 1444.516/1449.601
+and 1362.936/1260.885 ms with and without reuse respectively. Exclusive
+style update instructions were 114,252,537 and 114,396,671 with reuse,
+compared with 114,249,255 and 115,289,628 in the controls. The four
+captures passed and the guard exited zero at 780,025,856 bytes.
+
+| Pair | Scope reuse (ms) | Repeated lookup (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1211.684 | 1222.875 | 1318.786 | 1629.821 |
+| 2 | 1351.230 | 1405.789 | 1253.859 | 1564.171 |
+| 3 | 1351.057 | 1355.505 | 1356.376 | 1452.561 |
+| 4 | 1361.512 | 1454.575 | 1284.264 | 1467.623 |
+| 5 | 1361.096 | 1413.669 | 1294.917 | 1482.040 |
+| 6 | 1399.639 | 1322.680 | 1348.276 | 1489.910 |
+| 7 | 1270.008 | 1303.788 | 1440.718 | 1677.067 |
+
+Scope reuse finished first in six same-binary pairs, with a 33.781 ms
+paired median saving. Vox won all seven against Brave and used 12.63%
+less elapsed time by the paired median ratio of 0.874. Its median
+paired lead was 187.124 ms and the median shortfall against 20% was
+109.285 ms. The slowest Vox divided by the fastest Brave was 0.992.
+One-minute launch loads were 8.15–10.14 and 8.54–9.60. The guards exited
+zero at 756,793,344 and 1,188,036,608 bytes, with seven Brave roots
+adopted. All browser exits and content, runtime, and pixel checks passed.
+
+A separate one-second stack sampling run attached to four fresh Vox
+processes. All sample, browser, and guard exits were zero. The four
+PNG times in launch order were 1471.957, 1343.329, 1313.143, and
+1395.232 ms, and the guard peaked at 789,266,432 bytes. The main thread
+averaged 92 busy samples. Idle JavaScript heap marking accounted for
+16 self samples per run. Native cache batch preparation and cache
+receipt lookups contributed file checks on the main thread. These are
+diagnostic samples from the already running process.
+
 ## Matching CSS type selectors
 
 Commit `b1e016fbe` shares the original-spelling check between both selector
