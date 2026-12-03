@@ -3,6 +3,103 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Stack snapshots for DOM insertion
+
+The December 4 replay kept the same launch-to-document-PNG interval,
+750 ms settle, and fresh profiles and HTTP caches. It used the existing
+148-response archive, 1024×768 viewport at 1×, original per-engine RGBA
+references, 25 ordered post IDs, and five exact script hashes. Every Vox
+capture verified LibJS execution with JavaScriptCore uninitialized. The
+baseline used the build at `f9576b7c7`, receipt `20261204-020137-722a5a20`,
+with executable SHA-256
+`cc2376a07ec266b8b9daea4a4ae1a00fdd888561c92ab704941657a2a7655d12`.
+Vox won seven of seven, with a paired median ratio of 0.861, or 13.93%
+less elapsed time, and an 86.621 ms median shortfall against the 20%
+target. Its slowest capture divided by Brave's fastest was 0.963.
+
+The first instrumented baseline capture spent 94 ms parsing and running
+initial scripts and 108 ms in the first style and layout pass. Commit
+`bd2302f2e` uses a one-pointer stack snapshot for ordinary DOM insertions
+and calls post-connection steps directly when a connected root has no
+descendants. Fragment and subtree insertions still snapshot membership
+before callbacks, and observer records own copies of their node lists.
+`VOX_ALLOCATE_SINGLE_NODE_INSERTION_SNAPSHOTS=1` runs the previous
+snapshot allocation paths on the same executable.
+
+The 33-unit production C build and smoke exited zero with V `a140ebf0`.
+Receipt `20261204-022224-0e590e59` published at `368dc59db`, which
+contains the insertion commit and other shared-checkout changes. The
+executable SHA-256 was
+`4bec677c48714ca4287ab6119d4f3cb27f5ed98dc602476363468db55a7d357e`.
+Two earlier builds compiled and passed smoke, then were superseded when
+their inputs changed before publication. On the published build, the
+two instrumented pairs reduced exclusive main-thread document-install
+instructions from 431,951,187 and 431,897,841 to 414,658,380 and
+420,243,875. Instrumented stack/control times were 1401.256/1399.375
+and 1407.593/1396.993 ms. The two baseline diagnostic pairs with
+identical settings clocked 1305.572/1261.168 and 1415.556/1277.222 ms.
+
+| Pair | Baseline Vox (ms) | Brave (ms) | Stack snapshots (ms) | Allocated snapshots (ms) | Updated Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1194.131 | 1571.522 | 1341.209 | 1344.194 | 1316.931 | 1470.565 |
+| 2 | 1318.792 | 1523.539 | 1323.879 | 1309.697 | 1220.109 | 1506.601 |
+| 3 | 1182.353 | 1369.180 | 1297.197 | 1375.434 | 1263.566 | 1449.683 |
+| 4 | 1207.035 | 1416.539 | 1256.716 | 1296.636 | 1320.525 | 1383.584 |
+| 5 | 1227.998 | 1426.721 | 1245.602 | 1313.943 | 1239.928 | 1390.552 |
+| 6 | 1264.792 | 1552.268 | 1244.906 | 1260.941 | 1233.103 | 1428.536 |
+| 7 | 1256.970 | 1391.723 | 1276.768 | 1347.275 | 1190.217 | 1426.392 |
+
+The stack path won six same-binary pairs and saved 39.921 ms at the
+paired median, with 3.08% less elapsed time. Updated Vox won seven of
+seven against Brave. The paired median ratio was 0.872, or 12.84% less
+elapsed time, with a 186.117 ms median lead and a 103.819 ms median
+shortfall against the 20% target. The slowest Vox divided by the fastest
+Brave was 0.954. The three timing cohorts above had one-minute launch
+loads of 7.90–8.83, 14.74–17.89, and 12.76–15.16 on the 18-CPU host.
+Every capture and browser exit passed. The 3 GiB guards exited zero
+and sampled peaks of 1,141,063,680, 756,563,968, and 1,142,521,856 bytes.
+Both Brave cohorts adopted all seven Brave process roots. The installed
+Brave executable and framework hashes were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3` and
+`eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+The earlier shared executable at `3b011f967`, SHA-256
+`d8b0ebc5010c5ecbaea9228c9d992211b9e364733ee4b6bbe2062a375a41fed8`,
+included the stack path before its commit. The two instrumented
+stack/control pairs recorded 2091.565/1612.948 and 1557.792/1519.621 ms
+at launch loads of 30.76–32.31. The first Brave attempt on this build
+stopped before launch when its desktop position changed, with guard
+exit 1. The external-display cohort used position (2544, 30) with the
+same viewport, capture scale, and pixel references.
+
+| Pair | Earlier stack (ms) | Earlier allocated (ms) | Earlier Vox (ms) | Brave on external display (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1664.456 | 1704.248 | 1571.962 | 1986.509 |
+| 2 | 1668.745 | 1685.737 | 1575.733 | 1841.817 |
+| 3 | 1581.334 | 1557.058 | 1585.249 | 1732.905 |
+| 4 | 1592.988 | 1651.939 | 1544.425 | 1772.393 |
+| 5 | 1576.335 | 1632.735 | 1438.598 | 1664.421 |
+| 6 | 1648.597 | 1654.532 | 1513.286 | 1765.609 |
+| 7 | 1574.785 | 1533.046 | 1447.782 | 1796.052 |
+
+The earlier stack path won five same-binary pairs and saved 16.992 ms
+at the paired median, at launch loads of 26.16–28.57. Its paired median
+ratio against Brave was 0.857 at launch loads of 29.32–36.30. All
+completed audits and browser exits passed. The diagnostic, same-binary,
+and external-display guards exited zero and sampled 784,269,312,
+766,656,512, and 1,135,214,592 bytes respectively. The last guard adopted
+seven Brave process roots.
+
+Focused insertion snapshot checks passed in default GC, `-gc none`,
+and browser preallocation, including a preallocation run with the
+control. The post-connection storage and observer delivery suites
+passed in preallocation. The insertion lifetime suite's existing
+parent-scope scheduling case produced an empty result in both arms.
+The HTML parser hardening test hit the 12 GiB guard during compilation
+on both attempts. These checks used V `a140ebf0` with `-enable-globals`
+and `-memory-limit 10G`. A separate direct live request redirected to
+Reddit sign-in and returned HTTP 403.
+
 ## Refilling image transfers during document work
 
 The current baseline kept the 148-response archive
