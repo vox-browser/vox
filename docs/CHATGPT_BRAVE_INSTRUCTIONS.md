@@ -1,5 +1,187 @@
 # ChatGPT instruction comparison
 
+## Shared native register moves on December 3, 2026
+
+A cold LibJS replay of the original ChatGPT archive retained nine
+generated translation units and installed 1,040 compiled bodies by
+shutdown. The parallel-C production executable at `b835cf861` had
+SHA-256 `2d2e5a50e87e9be4e6c06789ca7dac3afaa48f744d8d81099cde9f1e8516d086`.
+The diagnostic enabled LibJS, observed zero compiled entries on the
+cold visit, and left JavaScriptCore uninitialized. The browser and guard
+exited zero. The private Clang wrapper recorded the generated C and used
+the production arm64 bulk compilation flags.
+
+The C prototype packed per-bytecode move operands into a shared loop
+while preserving the native entries, frame slots and resumable PCs.
+Two alternating runs for each variant used the same Apple Clang
+`2100.4.1.1` bulk flags, including `-O0 -mllvm -global-isel=0 -mllvm
+-fast-isel=1`. These are retired `clang -cc1` instructions through
+object emission. The driver, linker and browser are outside this scope.
+
+| 128-body input | Control instructions | Packed prototype instructions | Object bytes, control and packed |
+| --- | ---: | ---: | ---: |
+| Large | 4,006,590,735 and 3,999,098,032 | 3,294,760,622 and 3,290,824,647 | 1,054,352 and 921,320 |
+| Medium | 2,891,667,507 and 2,892,991,310 | 2,496,697,042 and 2,489,670,959 | 752,568 and 679,608 |
+
+The 1,511,870-byte large input had SHA-256
+`fe655c2c712f0aaaa5ec47e02146e5050718b8591568a169224392d0b037f665`.
+The 1,054,161-byte medium input had SHA-256
+`3d2a6328dbada289fbad922aef42b90d6f9c504dea911646d4f591bd065e9f5b`.
+Compiler and memory guard exits were zero. Median compiler instructions
+fell by **17.74%** and **13.80%**, respectively.
+
+The revisit experiment kept the startup library and replaced eight bulk
+libraries with versions that exported the same 1,024 entry symbols.
+Each visit used a fresh profile and private cache snapshot, with Clang
+and bytecode-cache completion disabled. Two instrumented checks both
+reopened 720 compiled bodies. Control and prototype ran 122,659 and
+122,657 native entries, 4,571,005 and 4,570,999 direct steps, and
+1,296,493 and 1,296,486 helper steps. All eight PNGs matched the unchanged
+reference and had SHA-256
+`409a3fc3752fafef8f4c6b00327a9f6fbbf7e73bb7ae49f0e45853edafa48a0a`.
+All eight browser PIDs were adopted and browser and guard exits were zero.
+
+| Pair | Control browser-process instructions | Packed prototype instructions |
+| --- | ---: | ---: |
+| 1 | 27,832,105,086 | 27,382,063,170 |
+| 2 | 27,213,970,504 | 28,259,029,000 |
+| 3 | 27,011,387,620 | 27,082,250,483 |
+
+The uninstrumented, launch-through-PNG browser-process ranges overlapped
+and all visits reopened 720 bodies. The prototype median was 0.62%
+higher. These observations establish compiler savings on the captured
+inputs and leave the warm browser effect unresolved.
+
+Commit `178f5ac6e` applies the packed representation to dense move runs
+in bulk-generated C. Branches and resumes can enter a run at any original
+destination PC. Each move charges the shared budget and returns to the
+VM at the exact failed PC on an empty read or exhausted budget. Bodies
+with fewer than two eligible moves, sparse tables and wide operands use
+the regular lowering. The small optimized startup batch uses its existing
+lowering.
+
+The focused native move, slow helper, binding read, startup batch and
+property read tests passed in default GC, `-gc none` and
+`-prealloc -gc none` with V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G -cc clang`. The staged production
+allocator also passed the move regressions with `-d vox_js_heap` and
+4 MiB task and allocation triggers. Guard and test exits were zero.
+The exact upstream AST corpus returned 1 with 99 of 100 cases passing
+and the existing `classes.js` difference.
+
+A separate UTF-16 property hash prototype was dropped after four
+standalone dynamic property read pairs. Both builds returned 629,488
+on every run. Control instructions were 214,726,215, 202,730,740,
+202,589,465 and 202,999,688. Candidate instructions were 215,009,365,
+203,365,200, 202,491,181 and 202,924,359. All processes and the guard
+exited zero. The interpreted component fixture's candidate median was
+0.14% higher.
+
+### Production replay, live chat and ownership correction
+
+The production receipt verified `178f5ac6e` in the 33-unit parallel-C
+bundle at executable SHA-256
+`aa08f55c2d03f0e9b17154174540bb03327dad832d9a877523f65c20b1b3ffa7`.
+The explicit LibJS headless smoke exited zero. The archive comparison
+used the same sealed original-response input, empty per-trial browser,
+HTTP and native caches, unfocused 1024×768 CSS viewport at 2×, five-second
+settle and the installed Brave 158.1.100.59. Both metrics read the
+exclusive resource coalition from launch. Vox ends at native PNG
+encoding; Brave is bracketed around CDP screenshot delivery. The
+unchanged content audit and per-engine reference pixels were required.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main-process instructions | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 55,651,227,817 | 16,576,691,602–16,590,057,507 | 30,594,259,903 | 400 |
+| 2 | 55,173,514,243, ownership rejected | 16,796,537,257–16,808,002,981 | 31,161,216,688 | 272 |
+| 3 | 56,913,406,291 | 16,758,654,444–16,799,577,063 | 31,775,400,839 | 272 |
+| 4 | 55,396,889,793 | No audited endpoint | 30,107,700,565 | 144 |
+
+The first run stopped after four planned pairs due to a Brave ownership
+rejection before capture. It reported comparison failure. The wrapper
+returned zero to the guard because it did not propagate the driver's
+return code. The guard adopted 49 PIDs, observed 863,223,808 bytes of
+peak sampled RSS and had no adoption error. Launch loads ranged
+29.97–92.12 on 18 logical CPUs. Every captured document independently
+matched the content checks and exact pixels. All browser kernel status
+values were zero, including Brave's confirmed cleanup on pair four.
+The two complete pairs had medians of 56,282,317,054 for Vox and
+16,667,673,023 for Brave's lower bound. The conservative observed ratio
+was 3.4333.
+
+The failed Brave root was a macOS `code_sign_clone` of the installed
+binary. The two executable SHA-256 hashes matched
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+Commit `bee3ab282` resolves the OS directory through `getconf`, independent
+of benchmark `TMPDIR`, and retains the root PID, argv, path and full
+binary checks. The corrected lookup authenticated the originally
+rejected root. The driver can collect subsequent pairs after a rejected
+trial with a confirmed zero cleanup status. A rejected observation still
+invalidates acceptance.
+
+Separate guarded native diagnostics on the same published bundle
+installed 1,552 bodies in 13 compiler invocations. The cold visit made
+7 native calls before capture. A fresh process with Clang disabled
+reopened 1,089 bodies, executed 121,156 native entries, 2,772,742 direct
+steps and 897,789 helper steps, and recorded zero compiler invocations.
+Both processes executed LibJS and left JavaScriptCore uninitialized.
+Both 1× document PNGs had the retained SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both browser and guard exits were zero.
+
+A new signed-out live profile on the same production build used Vox's
+configured connection. Native key events submitted “reply with exactly
+hello”. The user message and completed “hello” were visible, and the
+reply had a 732×26 CSS-pixel rectangle. LibJS recorded 218,492 native
+entries and 4,735,708 direct steps, with JavaScriptCore uninitialized.
+The browser exited zero and captured the 1024×768 document at SHA-256
+`1b3133afdf7b5f6deec0dc51f7b2830f1bca5737bd2cc84ff610c228aa186498`.
+The memory guard adopted the browser and returned 125 for a remaining
+background child during teardown.
+
+### Seven pairs with the corrected observer
+
+The same executable and workload ran seven alternating pairs. Brave
+passed the ownership check every time. The third Vox capture was
+rejected because no stable verified task set matched the native
+PNG endpoint. All 14 independently rechecked captures matched the
+sealed content and pixels. Every browser kernel exit was zero.
+The driver and guard returned 1 for the rejected observation.
+The guard adopted 93 PIDs, reported no adoption error, and sampled
+864,796,672 bytes peak RSS. Launch loads ranged 8.74–19.21 on the
+18-logical-CPU host from 07:19 to 07:22 MSK.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main-process instructions | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 58,566,567,367 | 16,689,036,718–16,730,110,329 | 31,513,013,302 | 400 |
+| 2 | 54,889,268,795 | 16,772,065,619–16,783,051,166 | 30,460,389,515 | 139 |
+| 3 | 56,852,283,840, ownership rejected | 16,833,449,750–16,834,367,783 | 31,540,667,444 | 400 |
+| 4 | 53,532,740,996 | 16,662,515,920–16,673,510,269 | 30,668,998,710 | 272 |
+| 5 | 55,256,163,406 | 16,620,405,592–16,629,956,292 | 30,044,579,374 | 272 |
+| 6 | 52,594,041,555 | 16,662,131,708–16,696,315,338 | 30,688,847,134 | 272 |
+| 7 | 51,593,930,755 | 16,660,559,893–16,676,048,357 | 30,688,053,512 | 272 |
+
+The six complete pairs had medians of **54,211,004,895.5** for Vox
+and **16,662,323,814** for Brave's lower bound. The conservative observed
+ratio was **3.5238**, from the highest audited Vox count and lowest
+audited Brave lower bound. Vox's main process alone used
+30,044,579,374–31,540,667,444 instructions in the seven captures.
+The archived homepage target remains open.
+
+The 73 focused ChatGPT and Hacker News observer tests passed. The
+wider observer run passed 357 of 359 under Python 3.15. Its two Linux
+image tests needed Pillow and passed when rerun under the system
+Python 3.9 with Pillow.
+
+A separate early stack diagnostic reopened 1,100 bodies and ran
+123,708 compiled entries and 3,504,129 direct steps with Clang disabled.
+Its render reproduced the 1× archive PNG, and its browser and guard
+exited zero. Of 448 main-thread wall samples, 18 ended in the
+collector's mark loop and 13 in the 32-bit cache scalar reader. The
+latter included eight during a cache prefix string read and five
+during a cached executable payload read. Waiting on the adblock worker
+and reading dyld code signatures also appeared in the sample.
+
 ## Share repeated C in bulk LibJS compilation on December 3, 2026
 
 A guarded cold diagnostic on the 33-unit production executable
