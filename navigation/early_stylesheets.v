@@ -3,9 +3,10 @@ module main
 import browsernet
 import mimesniff
 
-// Bound the work before publishing the main-resource response, including a
-// scan that has to fall back to the detached parser near the end of the page.
-const max_early_stylesheet_markup_bytes = 256 * 1024
+// Bound the scan before publishing the main-resource response. Full listing
+// pages such as Old Reddit can put their stylesheet links in the first few
+// kilobytes while carrying several hundred kilobytes of markup.
+const max_early_stylesheet_markup_bytes = 512 * 1024
 
 struct NavigationStylesheetPreloads {
 	count   int

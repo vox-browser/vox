@@ -121,7 +121,8 @@ fn test_named_initial_stylesheet_fetch_starts_before_the_navigation_is_polled() 
 	app.script_policy = .enabled
 	app.layout_tree_only = true
 	address := 'http://${listener.addr()!}/next'
-	markup := '<!doctype html><html><head><base href="${address}"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><link rel="stylesheet" title="Preferred" href="site.css"></head><body><p id="next">Next page</p></body></html>'
+	markup := '<!doctype html><html><head><base href="${address}"><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"><link rel="stylesheet" title="Preferred" href="site.css"></head><body><p id="next">Next page</p><!--' +
+		'x'.repeat(360 * 1024) + '--></body></html>'
 	stylesheet_requested := chan bool{cap: 1}
 	release_stylesheet := chan bool{cap: 1}
 	main_response := spawn serve_initial_navigation_resource(mut listener, '/next',
