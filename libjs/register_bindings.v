@@ -51,13 +51,20 @@ fn (function &ECMAScriptFunction) prepare_register_bindings(mut generator Byteco
 	// Complex parameter lists and observable arguments keep parameters and vars
 	// in the environment; the body's own let/const bindings can still be slots.
 	if function.data.simple_parameters() && function.arguments_are_unobservable(scope) {
-		mut bindings := []FunctionRegisterBinding{}
-		function.prepare_parameter_and_var_registers(scope, mut bindings)
-		generator.executable.function_register_bindings = bindings
-		generator.register_bindings = bindings.clone()
+		function.prepare_parameter_and_var_registers(scope, mut generator.register_bindings)
 	}
+	call_binding_count := generator.register_bindings.len
 	generator.add_lexical_registers(&function.data.body, scope, exclusions)
 	if generator.register_bindings.len == 0 { return }
+	// The binding list is complete. The call plan needs only the parameter
+	// and var prefix; lexical bindings are initialized by the body.
+	if call_binding_count > 0 {
+		generator.executable.function_register_bindings = if call_binding_count == generator.register_bindings.len {
+			generator.register_bindings
+		} else {
+			generator.register_bindings[..call_binding_count]
+		}
+	}
 	generator.lexical_initialized = []bool{len: generator.register_bindings.len}
 	generator.variable_positions = []int{len: scope.local_variables.len, init: -1}
 	for position, binding in generator.register_bindings {

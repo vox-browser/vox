@@ -113,6 +113,19 @@ fn test_lexical_registers_remove_block_environments() {
 	}
 }
 
+fn test_call_register_metadata_excludes_lexical_slots_after_classifying_vars() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('function f(a){var b=a+1;let c=2;return b+c}f(39)+f(1)',
+		vm.realm(), 'register-prefix.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 46
+	function := lexical_function_for_test(mut vm, script, 'f')
+	executable := function.executable
+	assert executable.local_variable_names.map(it.str()) == ['a', 'b', 'c']
+	assert executable.function_register_bindings.map(it.name.str()) == ['a', 'b']
+	assert executable.function_register_bindings.map(it.parameter_index) == [0, -1]
+}
+
 fn async_register_result(source string) !f64 {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
