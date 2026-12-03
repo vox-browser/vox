@@ -102,6 +102,7 @@ class NativeReuseAuditTests(unittest.TestCase):
         for phase in [0, 1]:
             for key, value in [('cache_misses', 1), ('pending_executables', 1),
                                ('invalid_entries', 1), ('compiler_invocations', 1),
+                               ('mapped_batches', 1),
                                ('compiled_executables', 1), ('cache_hits', 0),
                                ('last_error', 'Native compiler exited 1: '), ('abi', '')]:
                 with self.subTest(phase=phase, key=key):

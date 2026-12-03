@@ -37,7 +37,7 @@ struct NativeArm64BulkEntry {
 
 fn native_arm64_packaged_dispatch() string {
 	$if macos && arm64 {
-		assembly := '.text\n.p2align 2\n.private_extern ${native_arm64_bulk_dispatch_symbol}\n${native_arm64_bulk_dispatch_symbol}:\n${native_arm64_bulk_dispatch_body}\n'
+		assembly := '.text\n.p2align 2\n.globl ${native_arm64_bulk_dispatch_symbol}\n${native_arm64_bulk_dispatch_symbol}:\n${native_arm64_bulk_dispatch_body}\n'
 		return '\n__asm__("' + assembly.replace('\n', r'\n') + '");\n'
 	} $else {
 		return ''

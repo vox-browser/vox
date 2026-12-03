@@ -109,5 +109,16 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		dl.close(tier.handle)
 		tier.handle = loaded.handle
 		if vm.run(mut script)!.as_string().str() != expected { panic('Unexpected result from the C fallback') }
+
+		// Missing in-process inputs must leave the regular object path usable.
+		os.mkdir_all(job)!
+		os.write_file_array(object_file, native_arm64_bulk_object(entries, tables.data)!)!
+		mapping_fallback := NativeLibraryBuild{...build, arm64_runner: runner, stats: NativeCodeStats{
+			...build.stats, library: os.join_path(directory, 'mapping-fallback.dylib')}}
+		linked := mapping_fallback.compile_prepared()!
+		defer { linked.close() }
+		assert linked.mapping == unsafe { nil }
+		for index, executable in selected { tier.set_native_entry(executable, linked.entries[index]) }
+		assert vm.run(mut script)!.as_string().str() == expected
 	}
 }

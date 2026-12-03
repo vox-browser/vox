@@ -79,6 +79,14 @@ class ChatGPTInstructionsTests(unittest.TestCase):
         linker_driver = dict(driver, command=f'{clang} -dynamiclib {obj} {runner} -o {job}/code.dylib')
         self.assertEqual(verify_runner([root, linker_driver], 101), {102})
         self.assertEqual(verify([root, linker_driver], 101), set())
+        for process in (linked_body, assembly_driver, linker_driver):
+            hidden = dict(process, command=process['command'].replace(
+                ' -o ', ' -Wl,-unexported_symbol,_vox_arm64_bulk_dispatch -o '))
+            self.assertEqual(verify_runner([root, hidden], 101), {102})
+            self.assertEqual(verify([root, hidden], 101), set())
+            unrelated_export = dict(hidden, command=hidden['command'].replace(
+                '_vox_arm64_bulk_dispatch', '_unrelated'))
+            self.assertEqual(verify_runner([root, unrelated_export], 101), set())
         bad_object = dict(linker_driver, command=linker_driver['command'].replace(str(obj), str(job / 'other.o')))
         self.assertEqual(verify_runner([root, bad_object], 101), set())
 

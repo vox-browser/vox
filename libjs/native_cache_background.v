@@ -1,6 +1,5 @@
 module libjs
 
-import dl
 import platform
 import processmetrics
 
@@ -104,6 +103,7 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 			optimization: build.optimization
 			preamble_length: build.preamble_length
 			runner_object: build.runner_object.clone()
+			arm64_runner: build.arm64_runner.clone()
 			assembly: build.assembly
 			object_file: build.object_file
 		}
@@ -121,7 +121,7 @@ fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker 
 	invoker.deferred_invoke(fn [batch, compiled, failure] () {
 		mut completed := unsafe { &NativeCacheBackgroundBatch(batch) }
 		if completed.abandoned {
-			if library := compiled { dl.close(library.handle) }
+			if library := compiled { library.close() }
 			return
 		}
 		mut storage := completed.storage
@@ -129,6 +129,7 @@ fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker 
 		if library := compiled {
 			completed.compiled = NativeCompiledLibrary{
 				handle: library.handle
+				mapping: library.mapping
 				entries: library.entries.clone()
 				stats: NativeCodeStats{...library.stats,
 					library: library.stats.library.clone()
@@ -217,7 +218,7 @@ fn (mut cache NativeCodeCache) release_background_batch() {
 	cache.background_batch = none
 	batch.abandoned = true
 	batch.on_ready = none
-	if library := batch.compiled { dl.close(library.handle) }
+	if library := batch.compiled { library.close() }
 	mut storage := batch.storage
 	storage.release()
 }

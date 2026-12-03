@@ -20,6 +20,7 @@ struct NativeLibraryBuild {
 	optimization    NativeLibraryOptimization
 	preamble_length int
 	runner_object   string
+	arm64_runner    string
 	assembly        bool
 	object_file     bool
 }
@@ -55,6 +56,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	mut preamble_length := 0
 	mut runner := ''
 	mut object := []u8{}
+	mut arm64_runner := ''
+	mut arm64_entries := []NativeArm64BulkEntry{}
 	if native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
 		&& tables.binary && use_native_bulk_functions() && selected.len > 0
 		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
@@ -67,6 +70,10 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 			source, assembly, fast_count = fallback, stubs, count
 			if native_compiler_arm64_object {
 				object = native_arm64_bulk_object(entries, tables.data) or { []u8{} }
+				if native_arm64_jit_enabled {
+					arm64_runner = packaged_native_arm64_runner()
+					arm64_entries = entries.clone()
+				}
 			}
 			preamble_length = preamble.len
 		}
@@ -117,6 +124,11 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	if have_object {
 		os.write_file_array(os.join_path(job, 'code.o'), object) or { have_object = false }
 	}
+	if arm64_runner != '' {
+		write_native_arm64_image(os.join_path(job, native_arm64_image_input), arm64_entries, tables.data) or {
+			arm64_runner = ''
+		}
+	}
 	if tables.data.len != 0 {
 		table_path := os.join_path(job, native_table_file)
 		os.write_file_array(table_path, tables.data) or {
@@ -141,6 +153,7 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		optimization: optimization
 		preamble_length: if use_preamble { preamble_length } else { 0 }
 		runner_object: runner
+		arm64_runner: arm64_runner
 		assembly: have_assembly
 		object_file: have_object
 	}
@@ -193,7 +206,8 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 fn (build &NativeLibraryBuild) link_native_object(output string) bool {
 	if !build.object_file { return false }
 	input := os.join_path(build.job, 'code.o')
-	run_native_compiler([build.compiler, '-dynamiclib', input, build.runner_object, '-o', output]) or { return false }
+	run_native_compiler([build.compiler, '-dynamiclib', input, build.runner_object,
+		'-Wl,-unexported_symbol,${native_arm64_bulk_dispatch_symbol}', '-o', output]) or { return false }
 	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: linked emitted arm64 object') }
 	return true
 }
@@ -203,7 +217,8 @@ fn (build &NativeLibraryBuild) compile_as_assembly(output string) bool {
 	input := os.join_path(build.job, 'code.s')
 	mut args := [build.compiler]
 	if native_compiler_integrated { args << '-fintegrated-cc1' }
-	args << ['-dynamiclib', '-x', 'assembler', input, '-x', 'none', build.runner_object, '-o', output]
+	args << ['-dynamiclib', '-x', 'assembler', input, '-x', 'none', build.runner_object,
+		'-Wl,-unexported_symbol,${native_arm64_bulk_dispatch_symbol}', '-o', output]
 	run_native_compiler(args) or { return false }
 	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used arm64 bulk assembly') }
 	return true
@@ -251,7 +266,9 @@ fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string
 	body := os.join_path(build.job, 'body.c')
 	os.write_file(body, source[build.preamble_length..]) or { return false }
 	mut command := [...args, '-dynamiclib', '-include-pch', compiled, body]
-	if build.runner_object != '' { command << build.runner_object }
+	if build.runner_object != '' {
+		command << [build.runner_object, '-Wl,-unexported_symbol,${native_arm64_bulk_dispatch_symbol}']
+	}
 	command << ['-o', output]
 	run_native_compiler(command) or {
 		// A compiler or SDK update can invalidate the PCH. The ordinary
@@ -265,13 +282,59 @@ fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string
 }
 
 fn (build &NativeLibraryBuild) compile_and_publish(directory string, abi string, keys []string) !NativeCompiledLibrary {
-	compile_ms := build.compile()!
-	compiled := build.load(compile_ms)!
+	compiled := build.compile_prepared()!
 	publish_native_cache_batch(directory, abi, keys, compiled.stats) or {
-		dl.close(compiled.handle)
+		compiled.close()
 		return err
 	}
 	return compiled
+}
+
+fn (build &NativeLibraryBuild) compile_prepared() !NativeCompiledLibrary {
+	if build.arm64_runner != '' {
+		if compiled := build.compile_mapped() {
+			build.discard()
+			return compiled
+		} else {
+			if diagnose_native_compiler_preamble {
+				eprintln('LibJS native compiler: could not map arm64 batch: ${err.msg()}')
+			}
+		}
+	}
+	compile_ms := build.compile()!
+	return build.load(compile_ms)
+}
+
+fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
+	started := time.sys_mono_now()
+	input := os.join_path(build.job, native_arm64_image_input)
+	image := open_native_arm64_image(input, '', build.arm64_runner)!
+	mut keep := false
+	defer {
+		if !keep { close_native_image(image.handle, image.mapping) }
+	}
+	if image.count != build.stats.compiled_executables {
+		return error('Native arm64 image has the wrong number of entries')
+	}
+	mut entries := []NativeEntry{cap: image.count}
+	for index in 0 .. image.count {
+		entries << native_mapped_entry(image.mapping, index)!
+	}
+	library := build.stats.library.all_before_last(dl.dl_ext) + native_arm64_image_extension
+	os.mv(input, library)!
+	keep = true
+	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: mapped arm64 batch in-process') }
+	return NativeCompiledLibrary{
+		handle: image.handle
+		mapping: image.mapping
+		entries: entries
+		stats: NativeCodeStats{
+			...build.stats
+			library: library
+			library_sha256: image.digest
+			compile_ms: f64(time.sys_mono_now() - started) / 1e6
+		}
+	}
 }
 
 fn (build &NativeLibraryBuild) load(compile_ms f64) !NativeCompiledLibrary {

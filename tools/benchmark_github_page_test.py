@@ -181,6 +181,14 @@ class NativeCacheReceiptTests(unittest.TestCase):
         self.assertIn('shutdown: cache preparation incomplete',
                       benchmark.cache_errors(stats, stats, preparing=True, diagnostics=False, resuming=True))
 
+    def test_mapped_batches_count_as_compilation(self):
+        stats = dict(engine='libjs', native_context_initialized=False, native=dict(
+            abi=self.abi, identity_kind='generated-code', cache_hits=5, invalid_entries=0, last_error='',
+            pending_executables=0, compiler_invocations=0, compiled_executables=4, mapped_batches=1))
+        self.assertEqual(benchmark.cache_errors(stats, stats, preparing=True, diagnostics=False), [])
+        self.assertIn('shutdown: mapped_batches must be zero',
+                      benchmark.cache_errors(stats, stats, preparing=False, diagnostics=False))
+
 
 if __name__ == '__main__':
     unittest.main()

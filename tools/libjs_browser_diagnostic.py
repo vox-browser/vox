@@ -72,6 +72,9 @@ def native_reuse_errors(observed, final):
                     'compiled_executables', 'compiler_invocations']:
             if type(native.get(key)) is not int or native[key] != 0:
                 errors.append(f'{phase}: {key} must be zero')
+        mapped = native.get('mapped_batches', 0)
+        if type(mapped) is not int or mapped != 0:
+            errors.append(f'{phase}: mapped_batches must be zero')
         if native.get('last_error') != '':
             errors.append(f'{phase}: native compiler/cache error is present or unverified')
     if (isinstance(observed, dict) and isinstance(final, dict)

@@ -91,6 +91,22 @@ class PackNativeCacheTests(unittest.TestCase):
     def pack(self):
         return pack_cache(self.cache, self.abi, self.objects, self.receipt, self.selected, self.output)
 
+    def test_grouping_leaves_mapped_artifacts_and_their_records_intact(self):
+        key = "c" * 64
+        artifact = self.directory / ("d" * 64 + ".voxjit")
+        artifact.write_bytes(b"mapped operands")
+        batch = self.directory / "batches-v1"
+        batch.mkdir()
+        data = f"{BATCH_RECEIPT_HEADER}\n{self.abi}\n{artifact.name}\n{digest(artifact)}\n{key}\n".encode()
+        (batch / (hashlib.sha256(data).hexdigest() + ".batch")).write_bytes(data)
+        report = self.pack()
+        output = self.output / self.abi
+        self.assertEqual(report["libraries"], 3)
+        self.assertEqual((output / artifact.name).read_bytes(), artifact.read_bytes())
+        record = json.loads((output / (key + ".json")).read_text())
+        self.assertEqual((record["library"], record["library_sha256"], record["symbol"]),
+                         (artifact.name, digest(artifact), 0))
+
     def test_reopens_all_entries_with_preserved_keys_and_digests(self):
         initial = {file.name: digest(file) for file in self.directory.iterdir()}
         report = self.pack()

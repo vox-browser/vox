@@ -183,6 +183,11 @@ fn (mut index NativeLookupIndex) retain_rows(rows [][]string, abi string) {
 }
 
 fn native_lookup_library_name(name string) bool {
+	$if macos && arm64 {
+		if name.ends_with(native_arm64_image_extension) {
+			return valid_native_digest(name.all_before_last(native_arm64_image_extension))
+		}
+	}
 	return name.ends_with(dl.dl_ext) && valid_native_digest(name.all_before_last(dl.dl_ext))
 }
 
@@ -238,31 +243,31 @@ fn native_lookup_key_in_workspace(prefix string, executable &Executable) string 
 // Open a learned record. A failure drops it; the caller then uses the
 // ordinary path, which verifies and (when valid) relearns the record.
 fn (mut index NativeLookupIndex) open(mut cache NativeCodeCache, record NativeLookupRecord) !NativeEntry {
-	mut handle := unsafe { nil }
 	if loaded := cache.libraries[record.library] {
 		if loaded.digest != record.digest { return error('Native lookup library identity changed') }
-		handle = loaded.handle
-	} else {
-		path := os.join_path(cache.directory, record.library)
-		identity := native_lookup_file_identity(path)
-		known := index.libraries[record.library] or { NativeLookupLibrary{} }
-		if identity == '' || known.digest != record.digest || known.identity != identity {
-			if native_library_digest(path)! != record.digest {
-				return error('Native lookup library digest mismatch')
-			}
-			index.stats.rehashed_libraries++
-			if identity != '' {
-				index.libraries[record.library] = NativeLookupLibrary{digest: record.digest, identity: identity}
-				index.dirty = true
-			}
-		} else {
-			index.stats.identity_libraries++
-		}
-		handle = dl.open_opt(path, dl.rtld_now | dl.rtld_local)!
-		cache.libraries[record.library] = NativeCachedLibrary{ handle: handle, digest: record.digest }
+		return loaded.entry(record.symbol)
 	}
-	symbol := dl.sym_opt(handle, 'vox_native_${record.symbol}')!
-	return unsafe { NativeEntry(symbol) }
+	path := os.join_path(cache.directory, record.library)
+	identity := native_lookup_file_identity(path)
+	known := index.libraries[record.library] or { NativeLookupLibrary{} }
+	verify := record.library.ends_with(native_arm64_image_extension) || identity == ''
+		|| known.digest != record.digest || known.identity != identity
+	library := cache.open_native_cache_library(record.library, record.digest, verify)!
+	entry := library.entry(record.symbol) or {
+		library.close()
+		return err
+	}
+	if verify {
+		index.stats.rehashed_libraries++
+		if identity != '' && !record.library.ends_with(native_arm64_image_extension) {
+			index.libraries[record.library] = NativeLookupLibrary{digest: record.digest, identity: identity}
+			index.dirty = true
+		}
+	} else {
+		index.stats.identity_libraries++
+	}
+	cache.libraries[record.library] = library
+	return entry
 }
 
 enum NativeLookupOutcome {

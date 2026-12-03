@@ -16,6 +16,7 @@ struct NativeCodeCache {
 	directory string
 	compiler  string
 	abi       string
+	arm64_runner string
 	generated_code_identity bool
 mut:
 	checked       []&Executable
@@ -43,7 +44,18 @@ mut:
 
 struct NativeCachedLibrary {
 	handle voidptr
+	mapping voidptr
 	digest string
+}
+
+fn (library &NativeCachedLibrary) close() {
+	close_native_image(library.handle, library.mapping)
+}
+
+fn (library &NativeCachedLibrary) entry(index int) !NativeEntry {
+	if library.mapping != unsafe { nil } { return native_mapped_entry(library.mapping, index) }
+	symbol := dl.sym_opt(library.handle, 'vox_native_${index}')!
+	return unsafe { NativeEntry(symbol) }
 }
 
 struct NativeCachedEntry {
@@ -55,7 +67,7 @@ struct NativeCachedEntry {
 
 struct NativeLoadedEntry {
 	cached NativeCachedEntry @[required]
-	handle voidptr
+	library NativeCachedLibrary
 	opened  bool
 }
 
@@ -92,6 +104,7 @@ pub mut:
 	// Emitted inline paths, including paths guarded by runtime value tags.
 	fast_instructions     u64
 	compiler_invocations u64
+	mapped_batches        u64
 	compile_ms           f64
 	load_ms              f64
 	accelerated_key_bytes u64
@@ -122,6 +135,8 @@ fn native_cache_abi() !string {
 			$embed_file('@VMODROOT/libjs/native_bulk_function.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_arm64_bulk.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_arm64_object.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_arm64_jit.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_arm64_jit.h').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_tables.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_combined_helpers.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +
@@ -216,6 +231,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		persistent: &NativeCodeCache{
 			directory: os.real_path(path)
 			compiler: compiler
+			arm64_runner: packaged_native_arm64_runner()
 			abi: abi
 			generated_code_identity: options.generated_code_identity
 			collect_cold_executables: created
@@ -316,7 +332,7 @@ fn (mut cache NativeCodeCache) load_with_receipt(key string, receipt ?NativeCach
 	}
 	if loaded.opened {
 		cache.libraries[cached.library] = NativeCachedLibrary{
-			handle: loaded.handle
+			...loaded.library
 			digest: cached.digest
 		}
 	}
@@ -350,43 +366,51 @@ fn (cache &NativeCodeCache) read_entry(key string) !NativeLoadedEntry {
 	record := decode_native_cache_record(text)!
 	if record.key != key || record.abi != cache.abi || record.symbol < 0
 		|| record.symbol > 1000000 || !valid_native_digest(record.library_sha256)
-		|| !record.library.ends_with(dl.dl_ext)
-		|| !valid_native_digest(record.library.all_before_last(dl.dl_ext)) {
+		|| !native_lookup_library_name(record.library) {
 		return error('Invalid native cache identity')
 	}
 	return cache.open_native_record(record)
 }
 
 fn (cache &NativeCodeCache) open_native_record(record NativeCacheRecord) !NativeLoadedEntry {
-	mut handle := unsafe { nil }
+	mut library := NativeCachedLibrary{}
 	mut opened := false
 	if loaded := cache.libraries[record.library] {
 		if loaded.digest != record.library_sha256 {
 			return error('Native cache library identity changed')
 		}
-		handle = loaded.handle
+		library = loaded
 	} else {
-		library := os.join_path(cache.directory, record.library)
-		if native_library_digest(library)! != record.library_sha256 {
-			return error('Native cache library digest mismatch')
-		}
-		handle = dl.open_opt(library, dl.rtld_now | dl.rtld_local)!
+		library = cache.open_native_cache_library(record.library, record.library_sha256, true)!
 		opened = true
 	}
-	symbol := dl.sym_opt(handle, 'vox_native_${record.symbol}') or {
-		if opened { dl.close(handle) }
+	entry := library.entry(record.symbol) or {
+		if opened { library.close() }
 		return err
 	}
 	return NativeLoadedEntry{
 		cached: NativeCachedEntry{
-			entry: unsafe { NativeEntry(symbol) }
+			entry: entry
 			library: record.library
 			digest: record.library_sha256
 			symbol: record.symbol
 		}
-		handle: handle
+		library: library
 		opened: opened
 	}
+}
+
+fn (cache &NativeCodeCache) open_native_cache_library(name string, digest string, verify bool) !NativeCachedLibrary {
+	path := os.join_path(cache.directory, name)
+	if name.ends_with(native_arm64_image_extension) {
+		image := open_native_arm64_image(path, digest, cache.arm64_runner)!
+		return NativeCachedLibrary{handle: image.handle, mapping: image.mapping, digest: digest}
+	}
+	if verify && native_library_digest(path)! != digest {
+		return error('Native cache library digest mismatch')
+	}
+	handle := dl.open_opt(path, dl.rtld_now | dl.rtld_local)!
+	return NativeCachedLibrary{handle: handle, digest: digest}
 }
 
 fn native_record_string(fields map[string]json2.Any, name string) !string {
@@ -534,7 +558,7 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 		return err
 	}
 	publish_native_cache_batch(cache.directory, cache.abi, keys, compiled.stats) or {
-		dl.close(compiled.handle)
+		compiled.close()
 		cache.stats.last_error = err.msg()
 		return err
 	}
@@ -560,24 +584,34 @@ fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string, compiled NativeCompiledLibrary) ! {
 	library := os.file_name(compiled.stats.library).clone()
 	digest := compiled.stats.library_sha256.clone()
+	mut replacement := []NativeEntry{}
 	if loaded := cache.libraries[library] {
-		// dlopen increments the reference even when the code is already mapped.
-		// Keep the existing owner and release this redundant reference.
-		dl.close(compiled.handle)
+		// dlopen shares addresses, but two JIT mappings have distinct entries.
+		// Retain the old owner and only publish addresses from that mapping.
+		compiled.close()
 		if loaded.digest != compiled.stats.library_sha256 {
 			return error('Compiled native library identity changed')
 		}
+		if compiled.mapping != unsafe { nil } {
+			replacement = []NativeEntry{cap: keys.len}
+			for index in 0 .. keys.len { replacement << loaded.entry(index)! }
+		}
 	} else {
-		cache.libraries[library] = NativeCachedLibrary{ handle: compiled.handle, digest: digest }
+		cache.libraries[library] = NativeCachedLibrary{
+			handle: compiled.handle, mapping: compiled.mapping, digest: digest
+		}
 	}
 	cache.stats.compiled_executables += u64(keys.len)
 	cache.stats.compiled_instructions += u64(compiled.stats.compiled_instructions)
 	cache.stats.fast_instructions += u64(compiled.stats.fast_instructions)
-	if !compiled.stats.cache_hit { cache.stats.compiler_invocations++ }
+	if compiled.mapping != unsafe { nil } {
+		cache.stats.mapped_batches++
+	} else if !compiled.stats.cache_hit { cache.stats.compiler_invocations++ }
 	cache.stats.compile_ms += compiled.stats.compile_ms
 	cache.stats.load_ms += compiled.stats.load_ms
+	installed := if replacement.len == 0 { compiled.entries } else { replacement }
 	for index, key in keys {
-		entry := compiled.entries[index]
+		entry := installed[index]
 		cache.entries[key.clone()] = NativeCachedEntry{
 			entry: entry
 			library: library

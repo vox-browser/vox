@@ -29,8 +29,13 @@ mut:
 
 struct NativeCompiledLibrary {
 	handle voidptr
+	mapping voidptr
 	entries []NativeEntry
 	stats NativeCodeStats
+}
+
+fn (compiled &NativeCompiledLibrary) close() {
+	close_native_image(compiled.handle, compiled.mapping)
 }
 
 pub struct NativeCodeActivity {
@@ -254,7 +259,7 @@ pub fn (mut vm VM) close_native_code() ! {
 		if tier.handle != unsafe { nil } { dl.close(tier.handle) }
 		if mut cache := tier.persistent {
 			cache.release_background_batch()
-			for _, library in cache.libraries { dl.close(library.handle) }
+			for _, library in cache.libraries { library.close() }
 		}
 	}
 	vm.native_tier = none

@@ -143,7 +143,8 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
     fast_isel = r'(?: -fintegrated-cc1)? -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1'
     fast = re.escape(clang) + fast_isel + common
     runner_paths = '|'.join(re.escape(str(path)) for path in runner_objects)
-    runner_arg = f'(?: (?:{runner_paths}))?' if runner_paths else ''
+    hide_dispatch = r'(?: -Wl,-unexported_symbol,_vox_arm64_bulk_dispatch)?'
+    runner_arg = f'(?: (?:{runner_paths}){hide_dispatch})?' if runner_paths else ''
     drivers = [
         re.compile(re.escape(clang) +
             rf'(?: -O2| -O1 -fno-inline-functions| -O0|{fast_isel})'
@@ -157,10 +158,10 @@ def libjs_compiler_helpers(profile, clang, runner_objects=()):
     if runner_paths:
         drivers.append(re.compile(re.escape(clang) + r'(?: -fintegrated-cc1)? -dynamiclib -x assembler'
             + rf' (?P<input>(?P<job>{abi}/{job})/code\.s) -x none (?:{runner_paths})'
-            + r' -o (?P=job)/code\.dylib'))
+            + hide_dispatch + r' -o (?P=job)/code\.dylib'))
         drivers.append(re.compile(re.escape(clang) + r' -dynamiclib'
             + rf' (?P<input>(?P<job>{abi}/{job})/code\.o) (?:{runner_paths})'
-            + r' -o (?P=job)/code\.dylib'))
+            + hide_dispatch + r' -o (?P=job)/code\.dylib'))
 
     def verify(members, root_pid):
         if not any(row['pid'] == root_pid and row['accepted'] for row in members):

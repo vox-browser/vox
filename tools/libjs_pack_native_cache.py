@@ -20,6 +20,7 @@ from libjs_capture_native_compiler import C_FLAGS, CLANG, captured_source, diges
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
 LIBRARY = re.compile(r"[0-9a-f]{64}\.dylib")
+ARTIFACT = re.compile(r"[0-9a-f]{64}\.(?:dylib|voxjit)")
 ENTRY = re.compile(r"_vox_native_(0|[1-9][0-9]*)")
 DYLD_IMAGE = re.compile(r"dyld\[([1-9][0-9]*)\]: <[^>]+> (/.+)")
 BATCH_RECEIPT_HEADER = "vox-libjs-native-batch-v1"
@@ -56,7 +57,7 @@ def read_records(directory, abi):
         row = json.loads(raw)
         name, sha, symbol = row["library"], row["library_sha256"], row["symbol"]
         if (not SHA256.fullmatch(path.stem) or row["key"] != path.stem or row["abi"] != abi
-                or not LIBRARY.fullmatch(name) or not SHA256.fullmatch(sha)
+                or not ARTIFACT.fullmatch(name) or not SHA256.fullmatch(sha)
                 or type(symbol) not in (int, float) or not 0 <= symbol <= 1_000_000
                 or symbol != int(symbol)):
             raise ValueError(f"Invalid native cache record: {path.name}")
@@ -69,7 +70,7 @@ def read_records(directory, abi):
             raise ValueError(f"Invalid native batch receipt: {path.name}")
         lines = raw.decode("ascii").splitlines()
         if (not 5 <= len(lines) <= 132 or lines[:2] != [BATCH_RECEIPT_HEADER, abi]
-                or not LIBRARY.fullmatch(lines[2]) or not SHA256.fullmatch(lines[3])
+                or not ARTIFACT.fullmatch(lines[2]) or not SHA256.fullmatch(lines[3])
                 or not all(SHA256.fullmatch(key) for key in lines[4:])):
             raise ValueError(f"Invalid native batch receipt: {path.name}")
         name, sha = lines[2:4]
@@ -279,6 +280,8 @@ def pack_cache(cache, abi, objects, receipt_path, libraries_to_group, output, *,
     selected = set(libraries_to_group)
     if len(selected) < 2 or len(selected) != len(libraries_to_group):
         raise ValueError("Select at least two distinct libraries")
+    if not all(LIBRARY.fullmatch(name) for name in selected):
+        raise ValueError("Only dynamic libraries can be grouped by the linker")
     records, libraries, symbols = read_records(source, abi)
     if selected - libraries.keys():
         raise ValueError(f"Selected libraries lack cache records: {sorted(selected - libraries.keys())}")

@@ -506,6 +506,14 @@ if [ "$(uname -m)" = arm64 ] && [ -z "$v8_library" ]; then
     runner_object=$("$executable" --vox-emit-native-bulk-runner "$runner_source")
     /usr/bin/clang -O2 -std=c11 -fno-strict-aliasing -c "$runner_source" \
         -o "$resources_dir/$runner_object"
+    runner_library="$compile_dir/libVoxLibJSBulkRunner.dylib"
+    /usr/bin/clang -dynamiclib "$resources_dir/$runner_object" \
+        -Wl,-exported_symbol,_vox_arm64_bulk_dispatch \
+        -Wl,-install_name,@loader_path/libVoxLibJSBulkRunner.dylib -o "$runner_library"
+    codesign --force --sign - "$runner_library" >/dev/null
+    mv -f "$runner_library" "$binary_dir/libVoxLibJSBulkRunner.dylib"
+else
+    rm -f "$binary_dir/libVoxLibJSBulkRunner.dylib"
 fi
 # Perform Mach-O rewrites in compiler scratch, where install_name_tool can
 # create its temporary executable even when the bundle volume is nearly full.
