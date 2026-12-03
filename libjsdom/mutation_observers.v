@@ -5,6 +5,7 @@ import dom
 import html
 import libjs
 import platform
+import processmetrics
 
 @[heap]
 struct ObserverBinding {
@@ -95,11 +96,15 @@ fn (mut host Host) install_mutation_observers() ! {
 		// DOM notification jobs and Promise reactions share one FIFO. The
 		// native event-loop bridge also checkpoints jobs for outside-JS writes.
 		vm.enqueue_promise_job(fn [host] () !libjs.Value {
+			stage := processmetrics.begin_thread_instruction_substage('libjs_mutation_observer_delivery')
+			defer { stage.finish() }
 			mut owner := unsafe { &Host(host) }
 			if !owner.closed { owner.mutation_queue.notify() }
 			return libjs.js_undefined()
 		}, host.realm)
 		html.queue_a_microtask(none, fn [host] () {
+			stage := processmetrics.begin_thread_instruction_substage('libjs_mutation_observer_checkpoint')
+			defer { stage.finish() }
 			mut owner := unsafe { &Host(host) }
 			if owner.closed { return }
 			owner.callback_entry(fn (mut vm libjs.VM) !libjs.Value { return libjs.js_undefined() }) or {

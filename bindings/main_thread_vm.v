@@ -11,6 +11,7 @@ module bindings
 
 import dom
 import html
+import processmetrics
 
 struct AgentSelection {
 	agent        &html.Agent
@@ -274,6 +275,8 @@ pub fn (_ &MainThreadVM) host_enqueue_finalization_registry_cleanup_job(cleanup 
 // https://html.spec.whatwg.org/multipage/webappapis.html#hostenqueuepromisejob
 pub fn (_ &MainThreadVM) host_enqueue_promise_job(job PromiseJob, realm ?&html.ScriptingRealm, document ?&dom.Document) {
 	html.queue_a_microtask(document, fn [job, realm] () {
+		stage := processmetrics.begin_thread_instruction_substage('html_realm_promise_job')
+		defer { stage.finish() }
 		if realm_pointer := realm {
 			mut mutable_realm := unsafe { &html.ScriptingRealm(realm_pointer) }
 			html.prepare_to_run_script(mut mutable_realm)
@@ -418,6 +421,8 @@ pub fn queue_mutation_observer_microtask(document &dom.Document) {
 	}
 	agent.mutation_observer_microtask_queued = true
 	html.queue_a_microtask(document, fn [agent, document] () {
+		stage := processmetrics.begin_thread_instruction_substage('html_mutation_observer_microtask')
+		defer { stage.finish() }
 		mut mutable_agent := unsafe { &html.SimilarOriginWindowAgent(agent) }
 		mutable_agent.mutation_observer_microtask_queued = false
 		mut mutable_document := unsafe { &dom.Document(document) }

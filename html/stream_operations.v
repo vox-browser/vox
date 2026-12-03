@@ -7,6 +7,7 @@
 module html
 
 import dom
+import processmetrics
 import streams
 import webidl
 
@@ -23,6 +24,8 @@ pub fn (settings &EnvironmentSettingsObject) stream_promise_context() webidl.Pro
 				} else { ?&dom.Document(none) }
 			} else { ?&dom.Document(none) }
 			queue_a_task(.microtask, settings.responsible_event_loop(), document, fn [settings, active_script, job] () {
+				stage := processmetrics.begin_thread_instruction_substage('html_stream_microtask')
+				defer { stage.finish() }
 				mut realm := unsafe { &ScriptingRealm(settings.realm()) }
 				prepare_to_run_script(mut realm)
 				prepare_to_run_callback(mut realm)

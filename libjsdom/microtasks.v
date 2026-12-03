@@ -5,6 +5,7 @@ import dom
 import html
 import libjs
 import platform
+import processmetrics
 
 @[heap]
 struct QueuedMicrotaskBinding {
@@ -15,6 +16,8 @@ mut:
 }
 
 fn (mut host Host) fire_microtask(mut record QueuedMicrotaskBinding) {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_queued_microtask')
+	defer { stage.finish() }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	if task := record.task { host.microtasks.delete(task.id) }
