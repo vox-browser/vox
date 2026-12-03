@@ -34,6 +34,7 @@ mut:
 	records        map[string]NativeLookupRecord
 	libraries      map[string]NativeLookupLibrary
 	source_digests map[voidptr]string
+	filename_digests map[voidptr]NativeFilenameDigest
 	dirty          bool
 	stats          NativeLookupStats
 }
@@ -60,6 +61,7 @@ pub mut:
 	identity_libraries  u64
 	rehashed_libraries  u64
 	persisted_records   u64
+	filename_digests    int
 	last_error          string
 }
 
@@ -203,24 +205,20 @@ fn (mut index NativeLookupIndex) key(cache &NativeCodeCache, executable &Executa
 		index.source_digests[voidptr(parsed)] = digest
 		digest
 	}
+	filename_digest := cached_native_filename_digest(executable.source_code, mut index.filename_digests)
 	prefix := '${native_lookup_index_header}:${index.build}:${cache.abi}:${cache.generated_code_identity}:${source}:'
 	$if prealloc {
 		scope := unsafe { prealloc_scope_begin() }
 		defer { unsafe { prealloc_scope_free_after(scope) } }
-		key := native_lookup_key_in_workspace(prefix, executable)
+		key := native_lookup_key_in_workspace(prefix, filename_digest, executable)
 		unsafe { prealloc_scope_leave(scope) }
 		return key.clone()
 	}
-	return native_lookup_key_in_workspace(prefix, executable)
+	return native_lookup_key_in_workspace(prefix, filename_digest, executable)
 }
 
-fn native_lookup_key_in_workspace(prefix string, executable &Executable) string {
-	filename := if code := executable.source_code {
-		code.filename.str().all_before('#vox-libjs-inline-')
-	} else {
-		''
-	}
-	text := '${prefix}${native_cache_digest_string(filename)}:${executable.native_cache_scope}:'
+fn native_lookup_key_in_workspace(prefix string, filename_digest string, executable &Executable) string {
+	text := '${prefix}${filename_digest}:${executable.native_cache_scope}:'
 	header := [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
 		u32(executable.identifier_table.len), executable.bytecode_length, u32(executable.instructions.len)]!
@@ -358,7 +356,9 @@ fn (mut vm VM) learn_native_lookup_entry(tier &NativeTier, executable &Executabl
 }
 
 pub fn (vm &VM) native_lookup_stats() NativeLookupStats {
-	if index := vm.native_lookup_index { return index.stats }
+	if index := vm.native_lookup_index {
+		return NativeLookupStats{...index.stats, filename_digests: index.filename_digests.len}
+	}
 	return NativeLookupStats{}
 }
 

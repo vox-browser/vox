@@ -192,11 +192,34 @@ fn test_lookup_key_preserves_the_persisted_frame_and_operand_encoding() {
 			Utf16String{})
 		native_cache_scope: 'native-key-test'
 	}
+	mut filenames := map[voidptr]NativeFilenameDigest{}
+	filename_digest := cached_native_filename_digest(executable.source_code, mut filenames)
 	for enabled in [false, true] {
 		set_native_key_encoding_for_testing(enabled)
-		assert native_lookup_key_in_workspace('example-prefix:', executable) ==
+		assert native_lookup_key_in_workspace('example-prefix:', filename_digest, executable) ==
 			'a11f113e01ce12cd91470a199b904a256306bf3f5fb98d8fa7d159430701b4ba'
 	}
+}
+
+fn test_native_cache_keys_memoize_the_exact_source_filename() {
+	parsed := &ParsedSource{source_text: 'shared parsed source'}
+	body := &Executable{parsed_source: parsed, native_cache_scope: 'function'}
+	first := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/☃.js#vox-libjs-inline-1'), Utf16String{})}
+	second := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/☃.js#vox-libjs-inline-2'), Utf16String{})}
+	different := &Executable{...*body, source_code: SourceCode.create(utf16_string('https://example.test/other.js'), Utf16String{})}
+	mut cache := NativeCodeCache{abi: 'same-abi'}
+	mut lookup := NativeLookupIndex{build: 'same-build'}
+	cold := cache.key(first)
+	warm := lookup.key(cache, first)
+	scratch := platform.begin_thread_scratch('retire native filename temporary storage')
+	_ := []u8{len: 256 * 1024, init: 0xa5}
+	scratch.finish()
+	assert cache.key(first) == cold && lookup.key(cache, first) == warm
+	assert cache.filename_digests.len == 1 && lookup.filename_digests.len == 1
+	assert cache.key(second) == cold && lookup.key(cache, second) == warm
+	assert cache.key(different) != cold && lookup.key(cache, different) != warm
+	assert cache.key(body) != cold && lookup.key(cache, body) != warm
+	assert cache.filename_digests.len == 3 && lookup.filename_digests.len == 3
 }
 
 fn test_index_counts_shared_generated_records_once() {

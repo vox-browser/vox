@@ -22,6 +22,7 @@ mut:
 	checked       []&Executable
 	keys          map[voidptr]string
 	source_hashes map[voidptr]string
+	filename_digests map[voidptr]NativeFilenameDigest
 	pending       map[string]&Executable
 	// Multiple executable instances can share one pending disk record.
 	pending_aliases map[string][]&Executable
@@ -109,6 +110,7 @@ pub mut:
 	load_ms              f64
 	accelerated_key_bytes u64
 	in_place_encoded_key_bytes u64
+	filename_digests      int
 	last_error           string
 }
 
@@ -249,6 +251,7 @@ pub fn (vm &VM) native_code_cache_stats() NativeCacheStats {
 				identity_kind: if cache.generated_code_identity { 'generated-code' } else { 'source' }
 				pending_executables: cache.pending.len + deferred_count
 				deferred_key_executables: deferred_count
+				filename_digests: cache.filename_digests.len
 			}
 		}
 	}
@@ -274,19 +277,42 @@ fn (mut cache NativeCodeCache) key(executable &Executable) string {
 		cache.source_hashes[voidptr(parsed)] = hash
 		hash
 	}
+	filename_digest := cached_native_filename_digest(executable.source_code, mut cache.filename_digests)
 	// The per-source digest is retained; the bytecode encoding is temporary
 	// workspace (about 50 MB over a GitHub visit in the never-reset arena).
 	$if prealloc {
 		scope := unsafe { prealloc_scope_begin() }
 		defer { unsafe { prealloc_scope_free_after(scope) } }
-		key := cache.encoded_key_in_workspace(source_hash, executable)
+		key := cache.encoded_key_in_workspace(source_hash, filename_digest, executable)
 		unsafe { prealloc_scope_leave(scope) }
 		return key.clone()
 	}
-	return cache.encoded_key_in_workspace(source_hash, executable)
+	return cache.encoded_key_in_workspace(source_hash, filename_digest, executable)
 }
 
-fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, executable &Executable) string {
+// Keep the source alive while its address indexes a filename digest. The
+// filename itself is immutable even when the source text has been released.
+struct NativeFilenameDigest {
+	source &SourceCode
+	digest string
+}
+
+fn cached_native_filename_digest(source_code ?&SourceCode, mut memo map[voidptr]NativeFilenameDigest) string {
+	source := source_code or { return native_cache_digest_string('') }
+	address := voidptr(source)
+	if cached := memo[address] { return cached.digest }
+	mut scratch := platform.begin_thread_scratch('LibJS native filename digest')
+	defer { scratch.finish() }
+	digest := native_cache_digest_string(source.filename.str().all_before('#vox-libjs-inline-'))
+	scratch.leave()
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	retained := digest.clone()
+	memo[address] = NativeFilenameDigest{source, retained}
+	return retained
+}
+
+fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, filename_digest string, executable &Executable) string {
 	header := [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
 		executable.bytecode_length]!
@@ -299,17 +325,12 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, exec
 		native_key_words(mut bytes, &fields[0], fields.len)
 		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
 	}
-	filename := if source := executable.source_code {
-		source.filename.str().all_before('#vox-libjs-inline-')
-	} else {
-		''
-	}
 	if use_native_cache_digests() && u64(bytes.len) <= 0xffffffff {
 		cache.stats.accelerated_key_bytes += u64(bytes.len)
 	}
 	if use_native_key_encoding() { cache.stats.in_place_encoded_key_bytes += u64(bytes.len) }
 	return native_cache_digest_string(cache.abi + ':' + source_hash + ':' +
-		native_cache_digest_string(filename) + ':' + executable.native_cache_scope + ':' +
+		filename_digest + ':' + executable.native_cache_scope + ':' +
 		native_cache_digest_bytes(bytes))
 }
 
