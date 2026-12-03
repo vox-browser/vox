@@ -11,6 +11,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import threading
 import time
@@ -90,6 +91,7 @@ def run(args):
     capture_png = output / ('document.png' if args.document_capture else 'window.png')
     output.mkdir(exist_ok=False, parents=True)
     http_cache = output / 'http-cache'
+    profile = output / 'profile'
     http_cache.mkdir()
     replay = Replay(archive, output / 'replay') if archive is not None else None
     if replay is not None:
@@ -102,7 +104,7 @@ def run(args):
     environment = {k: v for k, v in os.environ.items()
                    if not k.startswith(('VOX_', 'LADYBIRD_', 'JSC_', 'GC_', 'DYLD_'))
                    and 'proxy' not in k.lower()}
-    environment.update(VOX_PROFILE_DIR=str(output / 'profile'),
+    environment.update(VOX_PROFILE_DIR=str(profile),
         LADYBIRD_CACHE_DIR=str(http_cache), VOX_COOKIE_FILE='', VOX_TEST_WINDOW='1',
         VOX_NATIVE_OBSERVATION_DELAY_MS=str(args.observe_ms),
         VOX_NATIVE_OBSERVATION_SCREENSHOT=str(capture_png),
@@ -149,6 +151,7 @@ def run(args):
     result = dict(command=command, configuration=args.configuration,
         http_cache=dict(directory=str(http_cache),
                         policy='empty private HTTP resource cache per process',
+                        retained=args.keep_scratch,
                         initial_entries=len(list(http_cache.iterdir()))),
         imported_cookies='disabled',
         source=dict(mode='archive' if replay is not None else 'live', url=target_url,
@@ -252,6 +255,10 @@ def run(args):
         if replay is not None:
             replay.server.shutdown()
             replay.server.server_close()
+        if not args.keep_scratch:
+            for directory in (http_cache, profile):
+                if directory.is_dir():
+                    shutil.rmtree(directory)
         result['host_after'] = dict(load=os.getloadavg(), unix=time.time())
         (output / 'summary.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps({key: result.get(key) for key in
@@ -273,6 +280,8 @@ def main():
     source.add_argument('--url', type=live_http_url,
                         help='Capture current direct responses, without replay or a frozen-content claim')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--keep-scratch', action='store_true',
+                        help='Keep the private profile and HTTP cache after the browser exits')
     parser.add_argument('--memory-guard-registry', type=Path, required=True)
     parser.add_argument('--engine', choices=['libjs', 'javascriptcore'], default='libjs')
     cache = parser.add_mutually_exclusive_group()

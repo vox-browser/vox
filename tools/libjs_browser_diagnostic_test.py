@@ -144,6 +144,9 @@ cache = Path(os.environ['LADYBIRD_CACHE_DIR'])
 before = sorted(p.name for p in cache.iterdir()) if cache.exists() else []
 cache.mkdir(parents=True, exist_ok=True)
 (cache / 'retained').write_text('private response')
+profile = Path(os.environ['VOX_PROFILE_DIR'])
+profile.mkdir()
+(profile / 'retained').write_text('private profile')
 (output / 'cache-launch.json').write_text(json.dumps(dict(cache=str(cache), before=before,
     imported_cookie_file=os.environ.get('VOX_COOKIE_FILE', 'unset'))))
 Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capture')
@@ -160,18 +163,27 @@ Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capt
                     arguments = ['diagnostic', '--binary', str(binary), '--output', str(output),
                                  '--url', 'https://example.com/', '--observe-ms', '1',
                                  '--timeout', '10', '--memory-guard-registry', str(root / 'pids.json')]
+                    keep_scratch = name == 'second'
+                    if keep_scratch:
+                        arguments.append('--keep-scratch')
                     with patch.object(sys, 'argv', arguments), \
                             contextlib.redirect_stdout(io.StringIO()), \
                             self.assertRaises(SystemExit) as result:
                         diagnostic.main()
                     self.assertEqual(result.exception.code, 0)
                     launch = json.loads((output / 'cache-launch.json').read_text())
-                    self.assertEqual(launch, dict(cache=str(output / 'http-cache'), before=[],
+                    self.assertEqual(launch, dict(cache=str(output.resolve() / 'http-cache'), before=[],
                                                   imported_cookie_file=''))
                     summary = json.loads((output / 'summary.json').read_text())
                     self.assertEqual(summary['http_cache']['initial_entries'], 0)
+                    self.assertEqual(summary['http_cache']['retained'], keep_scratch)
                     self.assertEqual(summary['imported_cookies'], 'disabled')
-                    self.assertEqual((output / 'http-cache/retained').read_text(), 'private response')
+                    if keep_scratch:
+                        self.assertEqual((output / 'http-cache/retained').read_text(), 'private response')
+                        self.assertEqual((output / 'profile/retained').read_text(), 'private profile')
+                    else:
+                        self.assertFalse((output / 'http-cache').exists())
+                        self.assertFalse((output / 'profile').exists())
             self.assertEqual((shared / 'retained').read_text(), 'ambient response')
             self.assertEqual(sorted(p.name for p in shared.iterdir()), ['retained'])
 
@@ -196,6 +208,7 @@ Path(os.environ['VOX_NATIVE_OBSERVATION_SCREENSHOT']).write_bytes(b'fixture capt
                 with self.assertRaisesRegex(ValueError, 'HTTP cache must be empty'):
                     diagnostic.main()
                 process.assert_not_called()
+                self.assertFalse((output / 'http-cache').exists())
 
 
 if __name__ == '__main__':
