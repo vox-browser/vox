@@ -129,6 +129,31 @@ The console reported an initial transport error. The browser and
 driver exited zero, and the guard exited 125 after detecting a
 remaining child during teardown.
 
+### Linker and runtime follow-up
+
+Six alternating invocations per mode used each of the same three
+captured 128-entry objects. Calling the linker with the exact
+arguments reported by Clang took median times of 17.37, 17.34
+and 17.13 ms. The corresponding Clang-driven commands took
+26.38, 26.33 and 26.24 ms. Those are subprocess wall times.
+The Clang driver alone retired about 75 million instructions
+per invocation. The separate linker process retired about
+319 million instructions. The classic linker had similar
+instruction counts in another six alternating trials per batch.
+Both diagnostic memory guards exited zero.
+
+A signed arm64 prototype used the Vox JIT entitlement, wrote a
+stub into a protected executable mapping and passed its operands
+to the packaged LibJS runner. It verified a two-operation result,
+budget accounting and resumption through the VM callback when
+the budget was exhausted. The prototype and guard exited zero.
+It used one synthetic plan outside the production browser.
+
+Two archived runtime stack-sampling attempts timed out at ten
+seconds, and a retry that resolved symbols before sampling timed
+out at 28 seconds. Each replay still passed content and exact
+pixels, and each browser and guard exited zero.
+
 ## Assembling LibJS bulk entries on arm64 on December 3, 2026
 
 Commit `38a15cc07` assembles the per-function entry points for
