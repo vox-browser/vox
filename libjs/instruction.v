@@ -209,23 +209,49 @@ fn (instruction Instruction) input_count() int {
 struct OpcodeOperandFacts {
 	input_counts []u8
 	writes       []bool
+	validation   []u8
 }
 
 const opcode_operand_facts = compute_opcode_operand_facts()
+const opcode_check_arguments = u8(1)
+const opcode_check_function = u8(2)
+const opcode_check_identifier = u8(4)
+const opcode_check_jump = u8(8)
+
+fn (op OpCode) validation_flags() u8 {
+	return match op {
+		.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment {
+			opcode_check_arguments
+		}
+		.new_function, .new_function_with_name, .new_class_method { opcode_check_function }
+		.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding,
+		.set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding {
+			opcode_check_identifier
+		}
+		.jump, .jump_if_true, .jump_if_false, .jump_if_nullish, .property_name_iterator_next,
+		.sync_iterator_next {
+			opcode_check_jump
+		}
+		else { u8(0) }
+	}
+}
 
 fn compute_opcode_operand_facts() OpcodeOperandFacts {
 	mut input_counts := []u8{len: opcode_count}
 	mut writes := []bool{len: opcode_count}
+	mut validation := []u8{len: opcode_count}
 	for index in 0 .. opcode_count {
 		instruction := Instruction{
 			op: unsafe { OpCode(index) }
 		}
 		input_counts[index] = u8(instruction.input_count())
 		writes[index] = instruction.writes_operand()
+		validation[index] = instruction.op.validation_flags()
 	}
 	return OpcodeOperandFacts{
 		input_counts: input_counts
 		writes:       writes
+		validation:   validation
 	}
 }
 
@@ -239,7 +265,8 @@ fn (instruction &Instruction) dispatch_writes_operand() bool {
 	return unsafe { opcode_operand_facts.writes[int(instruction.op)] }
 }
 
-fn (instruction Instruction) input_operand(index int) Operand {
+@[inline]
+fn (instruction &Instruction) input_operand(index int) Operand {
 	return match index {
 		0 { instruction.lhs }
 		1 { instruction.rhs }
@@ -275,27 +302,31 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		|| u64(executable.local_index_base) + u64(executable.local_variable_names.len) > executable.registers_and_locals_count) {
 		return error('Executable has an invalid local layout')
 	}
-	for instruction in executable.instructions {
+	for index in 0 .. executable.instructions.len {
+		instruction := unsafe { &Instruction(executable.instructions.data) + index }
+		opcode := int(instruction.op)
+		if opcode < 0 || opcode >= opcode_count { return error('Invalid bytecode opcode') }
 		if u64(instruction.arguments.offset) + u64(instruction.arguments.len) > u64(executable.argument_operands.len) {
 			return error('Instruction arguments out of range')
 		}
 		if instruction.op == .new_class_field_initializer && instruction.identifier >= u32(executable.class_field_initializers.len) {
 			return error('Class field initializer index out of range')
 		}
-		for index in 0 .. instruction.input_count() {
-			operand := instruction.input_operand(index)
+		for input_index in 0 .. instruction.dispatch_input_count() {
+			operand := instruction.input_operand(input_index)
 			operand.slot(executable, arguments_count, false)!
 		}
-		if instruction.writes_operand() { instruction.dst.slot(executable, arguments_count, true)! }
+		if instruction.dispatch_writes_operand() { instruction.dst.slot(executable, arguments_count, true)! }
 		if instruction.op == .get_callee_and_this {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
-		if instruction.op in [.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment] {
+		checks := unsafe { opcode_operand_facts.validation[opcode] }
+		if checks & opcode_check_arguments != 0 {
 			for argument in executable.arguments_of(instruction.arguments) {
 				argument.slot(executable, arguments_count, false)!
 			}
 		}
-		if instruction.op in [.new_function, .new_function_with_name, .new_class_method] && (executable.parsed_source == unsafe { nil }
+		if checks & opcode_check_function != 0 && (executable.parsed_source == unsafe { nil }
 			|| instruction.identifier >= u32(executable.parsed_source.function_table.entries.len)) {
 			return error('Function index out of range')
 		}
@@ -307,12 +338,11 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		if (global_reference_write || (instruction.op == .get_binding_reference && instruction.target == global_binding_scope)) && !instruction.strict {
 			return error('Global binding reference requires strict mode')
 		}
-		if (global_reference_write || instruction.op in [.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding, .set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding])
+		if (global_reference_write || checks & opcode_check_identifier != 0)
 			&& instruction.identifier >= u32(executable.identifier_table.len) {
 			return error('Identifier out of range')
 		}
-		if instruction.op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish, .property_name_iterator_next, .sync_iterator_next]
-			&& instruction.target >= executable.bytecode_length {
+		if checks & opcode_check_jump != 0 && instruction.target >= executable.bytecode_length {
 			return error('Jump target out of range')
 		}
 	}

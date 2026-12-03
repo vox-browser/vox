@@ -42,6 +42,19 @@ fn test_validation_cache_reuses_exact_stream_and_detects_instruction_mutation() 
 	}
 }
 
+fn test_validation_rejects_invalid_opcode_after_a_cached_success() {
+	mut executable := validation_fixture()
+	warm_validation(executable)!
+	for invalid in [-1, opcode_count] {
+		executable.instructions[0].op = unsafe { OpCode(invalid) }
+		if _ := executable.validate(0) {
+			assert false, 'accepted opcode ${invalid}'
+		} else {
+			assert err.msg() == 'Invalid bytecode opcode'
+		}
+	}
+}
+
 fn test_validation_cache_checks_nested_operands_handlers_and_argument_count() {
 	mut executable := validation_fixture()
 	executable.instructions[0] = Instruction{ op: .call, dst: Operand.register(5), lhs: Operand.constant(0), rhs: Operand.constant(0), arguments: InstructionArguments{len: 1} }
