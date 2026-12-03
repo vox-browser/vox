@@ -3,6 +3,85 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Stable cold-load replay on December 3, 2026
+
+Rebuilt the August 23 replay with 148 successful responses and no missing
+discovered resources. Both browsers received the same five requested external
+scripts with their original bytes. Two pilots showed that Reddit randomly
+chooses the text of its signup banner. One Brave capture also began below the
+top of the document. The fixed replay seeds a synthetic guest cookie, fixes
+the random draw during the original banner initializer, and disables scroll
+anchoring. The Brave observer verified a scroll offset of zero at capture.
+Brave used sRGB and hid its overlay scrollbar. The earlier pilots remain
+separate from the seven measured pairs.
+
+Each timed run used a fresh process, an empty profile and HTTP cache, and the
+browser's default code-cache and filtering policy. The host kept its OS
+caches. Both browsers waited for document readiness and the listing selector
+before a 250 ms settle. The endpoint was the complete 1024×768, scale-1 PNG
+from the native capture in Vox and DevTools in Brave. The start was the direct
+Vox process launch or the Brave LaunchServices request. All 25 post IDs and
+their order matched the archived document in every run. Vox executed LibJS,
+kept JavaScriptCore uninitialized, and reported zero script diagnostics. Every
+PNG matched its own browser's reference exactly in RGBA.
+
+| Pair | Baseline Vox with LibJS (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1333.651 | 1321.014 |
+| 2 | 1370.855 | 1449.094 |
+| 3 | 1401.149 | 1295.344 |
+| 4 | 1370.948 | 1292.848 |
+| 5 | 1439.388 | 1441.113 |
+| 6 | 1369.513 | 1385.565 |
+| 7 | 1353.497 | 1302.079 |
+| Median | 1370.855 | 1321.014 |
+
+Baseline Vox won three pairs. The median paired Vox delay was 12.637 ms.
+The separate browser medians differed by 49.841 ms. The 18-CPU host's
+one-minute load ranged from 227.20 to 244.55 at launch. All browser and memory
+guard exits were zero. The 3 GiB guard adopted the Brave roots and sampled
+1,219,166,208 bytes at peak.
+
+The baseline Vox publication was `20261203-020304-351b1cb8`, parallel
+production C at `3374e449a` with dirty source inputs and executable SHA-256
+`ab24e26f68aacabc2d5ed4b19fc819c4f7063dc2dedc629ead7caef394b83509`.
+Brave 158.1.100.59 used Chromium 158.0.8127.92 and the executable and
+framework hashes recorded below for December 2. The sealed replay manifest
+SHA-256 was `4b17592360548d892a4c058084e722d8214c924b5aba345456659d7a19dc9f99`.
+The decoded reference SHA-256 values were
+`90dbf9031c6650b74ff500db81811c6b60c795fc1b1ed348b3ec46ed791c960d` for Vox
+and `eddfd4778d7bfb0e98e232b98a9cca25e465b50a12c1f248a911a42cf36b07f7`
+for Brave.
+
+A separate instrumented pair measured 2,329,129,506 exclusive main-thread
+instructions in JavaScript and bindings with the bytecode cache enabled and
+2,261,586,857 with it disabled. A second pair measured 2,302,503,904
+instructions with the native cache enabled and 2,077,640,257 with it
+disabled. Each visit recorded 27 JavaScript stage calls, and each pair
+matched in RGBA. The native cache switch also changes the default in-process
+frontend caching policy. Both pairs characterize cache work and host
+variability independently of the wall-time cohort.
+
+Commit `a4ce0706e` places each serialized bytecode executable in one buffer
+and reserves its instruction range in bulk. The record length, alignment,
+checksum, and deterministic padding retain their previous byte layout. The
+codec and disk-cache tests passed with default GC, `-gc none`, and
+`-prealloc -gc none` using V `0.5.2 3c6a222`, C, `-enable-globals`, and a
+10 GiB compiler limit. The full disk-cache test built with `-prod` could not
+load the file because the compiler omitted the assertions that populate it.
+A separate probe confirmed this behavior. The preallocation run with
+assertions exited zero. The guarded upstream AST comparison matched 99 of
+100 fixtures and reproduced the known `classes.js` mismatch.
+
+Commit `e48545de3` batches the fixed fields of the native-cache key.
+The encoder emits the same little-endian byte sequence. The key encoder
+and native-cache execution and reuse tests passed with the same compiler
+and guards under default GC, `-gc none`, and `-prealloc -gc none`.
+The focused compiler's checkout was `c61dd27f96`.
+
+A direct live request returned HTTP 403, and the new clean Vox process reached
+Reddit's sign-in page. The frozen comparison measures the archived listing.
+
 ## LibJS cold-load diagnosis on December 2, 2026
 
 An unsigned-in Vox visit reached Reddit's sign-in page. A fresh Brave
