@@ -64,8 +64,38 @@ A fresh launch of the control reproduced the exact RGBA hash and all
 and their source arrays would save 46,960 bytes in that image. The
 production attempts `20261203-062731-7fdcbbbd` and
 `20261203-063040-1ad59897` ran out of space while writing generated C.
-Browser timing and the fresh-process cache revisit for the new writer
-remain unverified. A direct live request returned HTTP 403.
+A direct live request returned HTTP 403.
+
+### Cache revisit and production storage
+
+A focused preallocation probe parsed the exact 306,287-byte archived
+stylesheet using V `a140ebf0`, `-memory-limit 10G`, `-enable-globals` and
+`-prealloc -gc none`. The first process wrote a 2,404,824-byte record
+with 2,080 distinct declaration lists, the predicted 46,960-byte
+reduction. A fresh process mapped that record and reported 2,798
+declaration lookups and 3,639 selector lookups served by the cache.
+Both serialized all 2,784 accepted top-level CSSOM rules to the same
+SHA-256 `0c3919954016f34a277f739643f776e9d2ab3c93b03ca4ba4da6a5862bb825ce`.
+Both 3 GiB runtime guards and the compile guard exited zero.
+
+Commit `b22dc2d3f` lets the macOS parallel build use the C backend from
+`v.mod`. Explicit `-b c` caused V to retain an extra generated C file
+beside the executable. A small split-production probe built and ran
+with implicit C, explicit C and `-keepc`. It retained a 6,153,448-byte
+translation in each explicit-retention case. The implicit build left no
+C copy. The five parallel compiler tests passed.
+
+The next shared build still ran out of space writing the initial C
+translation (`20261203-063745-fec7cf61`). A 1 GiB RAM-backed compiler
+scratch volume let the managed guard compile all 33 units. The first
+attempt (`20261203-064013-c1a8d6a0`) failed when `install_name_tool` tried
+to write a temporary executable on the full bundle volume. Commit
+`e38ae7b6e` moves Mach-O relocation into compiler scratch. The three
+focused relocation tests passed. With that fix, `20261203-064324-feb0cef4`
+completed compilation and relocation, then ran out of space copying the
+finished executable into the staged bundle. The automatic build of the
+relocation commit (`20261203-064838-612dbc6b`) ran out of space generating
+C for the helper. Browser timing for the new writer remains unverified.
 
 ## Preparing the large Reddit stylesheet on a worker
 
