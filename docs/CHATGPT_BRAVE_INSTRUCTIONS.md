@@ -1,5 +1,173 @@
 # ChatGPT instruction comparison
 
+## Stack storage for LibJS call operands on December 3, 2026
+
+A fresh active archive visit on the 33-unit baseline at `1a4e63703`
+verified executable SHA-256
+`9662bc99d824458048722609ab2200e2e62368d28a63e896aff5317ac80f1e1a`.
+It installed 4,238 native bodies during the 18-second observation.
+This first visit recorded zero native entries. The browser and
+memory guard exited zero, and the active document PNG matched
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+Commit `dd4518f4e` copies small non-adjacent operand lists from the
+rooted caller frame into bounded C stack storage. Ordinary and native
+callees already copy that view before executing code. Exposed callers
+and checked operand dispatch keep the reusable heap workspace.
+Adjacent registers and empty calls retain their existing paths.
+The runtime switch `VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS=0` selects the
+pooled path and uses the same bytecode and compiled cache.
+
+The focused tests passed with V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G -cc clang`, in default GC,
+`-gc none`, and staged `-prealloc -gc none -d vox_js_heap` with
+4 MiB task and allocation collection triggers. An initial version
+using a V fixed array was rejected by the preallocation test because
+the compiler moved 64 bytes per call to the heap. The version above
+passed that allocation bound. Both the pooled and checked-operand
+controls passed. The staged native-tier and bytecode-cache tests
+passed. The exact upstream AST corpus passed 99 of 100 fixtures,
+with the existing `classes.js` mismatch and exit 1.
+
+### Matched native call fixture
+
+A release preallocation fixture ran 190,000 mixed constant/register
+calls and verified the exact integer checksum 36,103,040,000. In
+separate eligibility visits with Clang disabled, both paths reopened
+the same three bodies and recorded 190,002 native entries and
+2,660,011 direct steps. The stack path used 190,001 snapshots and
+the pooled path used none. The measurement visits disabled the
+execution diagnostics and read the current process counter after
+closing the native code. Each visit and the memory guard exited zero.
+
+| Pair | Pooled argument workspace | Stack argument snapshot |
+| --- | ---: | ---: |
+| 1 | 662,678,827 | 636,434,796 |
+| 2 | 662,659,366 | 636,383,012 |
+| 3 | 662,628,793 | 636,383,901 |
+| 4 | 662,576,709 | 636,431,289 |
+| 5 | 662,615,702 | 639,432,997 |
+| 6 | 662,632,042 | 636,397,515 |
+
+The medians were **662,630,417.5** and **636,414,402** instructions,
+a **3.96%** reduction on the call fixture. The initial fixture
+driver rejected a rounded checksum print format and exited before
+paired measurement. The measured driver used a fresh trained cache
+and the fixture continued to assert the complete checksum internally.
+
+### Matched warm ChatGPT replays
+
+The published build trained 3,728 native bodies in an active
+archive replay. The matched warm visits used that same native
+cache with the compiler set to `/usr/bin/false`, a read-only native
+lookup index, and the same seed bytecode files. Fresh processes
+started with fresh profiles and HTTP caches. Background parsing
+and bytecode completion were disabled for all warm trials, to
+keep the seed and compiler conditions matched. Each visit executed
+LibJS and checked the frozen page content and the unchanged
+active 1× PNG. The active capture retained Vox's ordinary cookie
+banner policy. The cold comparison below retained its separate
+unfocused reference and both cookie controls.
+
+An initial active training attempt explicitly enabled the banner.
+Its PNG differed from the retained active image by 102,892 pixels
+and was rejected. The next active training replay matched the
+PNG exactly but was rejected by a content gate that was still
+using the unfocused button list. Inspecting both audits identified
+the two banner controls as the difference. The matched trials
+used the correct active-view list. No timed warm trial was
+discarded.
+
+Both separate eligibility visits reopened 2,396 compiled bodies.
+The pooled path ran 220,388 native entries and 6,219,853
+direct steps. The stack path ran 220,379 native entries,
+6,219,791 direct steps and 377,323 argument snapshots. The
+browser exits were zero, and neither visit initialized
+JavaScriptCore. The measured visits disabled those diagnostics.
+
+| Pair | Pooled, Vox process instructions | Stack, Vox process instructions |
+| --- | ---: | ---: |
+| 1 | 30,426,918,266 | 31,324,549,817 |
+| 2 | 31,566,027,551 | 30,818,481,158 |
+| 3 | 30,440,307,398 | 30,516,843,241 |
+| 4 | 30,457,835,843 | 30,309,551,632 |
+
+The medians were **30,449,071,620.5** and **30,667,662,199.5**
+launch-through-PNG process instructions. The stack median was
+0.72% higher, with two pairs faster and two slower. This cohort
+does not establish a page-level gain. The warm processes reopened
+2,396 to 2,399 bodies and recorded zero new compilations and
+281 frontend misses each. One-minute launch loads ranged from
+5.89 to 10.39 on 18 logical CPUs. All eight browser processes
+exited zero. The first warm driver exited 1 after its first
+timed capture because it expected execution counters that were
+disabled for timing. The fixed driver rechecked that capture
+and kept it in the original pair. The remaining seven launches
+and their guard exited zero.
+
+A separate stage trace reopened 2,396 compiled bodies, executed
+220,379 native entries and matched the active PNG. The main thread
+retired 36,332,841,695 instructions through PNG encoding.
+Other HTML tasks accounted for 14,078,814,500 exclusive instructions
+and module frontend work for 2,114,700,537. The trace includes
+its own counter overhead. The direct launch shares its parent
+coalition, so these figures use the independent main-thread counter.
+The browser and guard exited zero.
+
+### Cold ChatGPT replay and live startup
+
+The 33-unit parallel-C production receipt verified `dd4518f4e`
+with executable SHA-256
+`0d08e947062686e523ac152137795e33272529c8b4538360dc43c4a048511845`.
+The explicit LibJS headless smoke passed. Both cold cohorts used the
+unchanged v2 archive and references, original author scripts, fresh
+private profiles and caches, 1024×768 at 2×, and five-second unfocused
+settling. OS filesystem and shader caches were retained. Both use
+exclusive coalition instructions from launch through PNG encoding
+for Vox and the CDP capture bracket for Brave. Brave reported
+Chrome/158.0.8127.92. The launcher and framework SHA-256 values were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+
+The first cold cohort retained seven browser pairs. All seven Brave
+attempts stopped before browser launch because CoreGraphics had no active
+display. Its only online display was asleep. The Vox coalition PNG
+checkpoints were 47,654,795,632, 50,473,474,835, 48,072,480,737,
+49,088,782,450, 50,715,143,717, 48,622,520,458 and 51,909,275,672.
+The fourth Vox attempt failed the task ownership check. The six
+audited Vox attempts matched the full content and exact pixels.
+Independent rechecks also matched pixels and content on the fourth
+Vox attempt. All Vox processes exited zero. The comparison and guard
+exited 1.
+
+A temporary display wake assertion restored the existing test window
+placement and allowed a fresh seven-pair cohort. The one-minute host loads
+ranged from 9.65 to 19.24 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 50,005,647,914 | 16,905,010,948–16,941,524,827 | 29,545,331,381 | 272 |
+| 2 | 48,226,890,445 | 16,792,047,892–16,806,482,796 | 29,920,956,577 | 400 |
+| 3 | 52,597,086,236 | 16,914,256,780–16,926,925,139 | 29,941,976,394 | 272 |
+| 4 | 50,762,967,288 | 16,776,571,086–16,786,000,917 | 30,166,242,131 | 272 |
+| 5 | 50,570,532,808 | 16,807,020,489–16,816,509,238 | 29,489,409,853 | 272 |
+| 6 | 48,782,840,334 | 16,787,412,616–16,804,241,326 | 29,743,833,944 | 144 |
+| 7 | 50,462,992,349 | 17,201,319,813–17,215,387,390 | 30,553,794,480 | 400 |
+
+The medians were **50,462,992,349 Vox instructions** and
+**16,807,020,489 Brave lower-bound instructions**. The conservative
+highest-Vox to lowest-Brave ratio was **3.1352**. All 14 browser
+processes and the independent full content and exact pixel recheck
+exited zero. The cohort and guard exited 1 on the performance target.
+The guard adopted 72 process identities and sampled peak aggregate
+RSS of 868,286,464 bytes.
+
+A separate live visit displayed the guest heading and composer
+under LibJS, with 1,808 bodies installed and 237 native entries.
+JavaScriptCore stayed uninitialized. The startup transport error
+did not recur during this page-load check. The browser and guard
+exited zero.
+
 ## Bytecode completion helper batches on December 3, 2026
 
 Two instrumented cold archive visits on the 33-unit parallel-C baseline
