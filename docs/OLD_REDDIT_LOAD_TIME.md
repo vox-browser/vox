@@ -3,6 +3,162 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Overlapping initial classic script downloads
+
+The initial navigation scanner can identify up to six cross-site classic
+scripts with ordinary fetch settings. Only the live parser element can use
+one of those responses and schedule execution. The navigation scope cancels
+outstanding downloads if the document changes.
+
+Candidates use simple script attributes and a matching HTTP scheme. The
+scanner excludes responses with content security, embedder, or referrer
+policy headers and markup with unsupported policy pragmas. Speculative
+transport requires a request without cookies, stops on redirects and
+responses that set cookies, and caps decoded bodies at 4 MiB. The ordinary
+element request handles an unavailable speculative response. The element
+checks current cookies and document policy before using a speculative
+response.
+
+The navigation regression withheld the first script while the second request
+completed, then verified browser-visible execution order and `currentScript`.
+It also exercised a failed speculative request followed by a successful live
+request. The navigation suite passed with staged V `a140ebf0` and
+`-prealloc -gc none`. The focused browser network suite passed with V at
+`c61dd27f96` under default GC and `-gc none`, including the decoded-body
+limit and responses that would redirect or set cookies. The existing
+cancellable transport tests passed as well. The C compiler runs used
+`-enable-globals` and `-memory-limit 10G`, and the guards exited zero.
+
+The comparison uses the previous 148-response replay manifest
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`,
+with all five external script bodies and both exact RGBA references.
+
+### Requests started alongside the stylesheets
+
+Commit `d472f2afc` starts script downloads alongside the stylesheet batch.
+Production publication `20261203-053422-da85b228` verified that commit and
+passed headless smoke. It used parallel production C and executable SHA-256
+`2ab32bcfcab591e026cafad3571aec7c3c51f583c8b5ef41d7726b8d1f0d8577`.
+The control set `VOX_DISABLE_INITIAL_CLASSIC_SCRIPT_PRELOADS=1` on the same
+binary. Both arms used fresh processes and profiles and a 750 ms settle.
+Every capture passed the exact-pixel, ordered-post, and LibJS audits. Each
+trial requested each external script once, and all exits were zero. The
+3 GiB guard sampled 774,455,296 bytes. Launch load ranged from 66.81 to
+100.40 on the 18-CPU host.
+
+| Pair | Overlap PNG (ms) | Serial PNG (ms) | Overlap last script (ms) | Serial last script (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2265.472 | 2172.999 | 101.654 | 933.301 |
+| 2 | 2559.830 | 1922.701 | 95.542 | 771.476 |
+| 3 | 2141.831 | 2224.360 | 82.828 | 919.004 |
+| 4 | 2101.510 | 2048.630 | 123.415 | 833.390 |
+| 5 | 2434.312 | 2341.736 | 80.622 | 958.235 |
+| 6 | 2491.038 | 2005.084 | 63.353 | 782.179 |
+| 7 | 2442.053 | 2128.686 | 75.413 | 941.670 |
+
+The script offsets start at the main request at the replay server. The
+five script requests spanned 8.664–20.789 ms with overlap and
+571.848–750.018 ms in the serial control. Launch-to-PNG worsened in six
+pairs with a median paired delay of 92.577 ms. In pair 1, the replay
+recorded the last stylesheet request at 102.7 ms with overlap and 61.8 ms
+with serial scripts. Requests for the favicon and initial page images
+started roughly 200 ms later with overlap.
+
+The separate Brave attempt under load 41.91–62.74 retained the same
+750 ms settle and references. Brave's fourth capture differed by 2,610
+pixels in thumbnail regions. All browser exits were zero and the driver
+rejected the cohort with exit 2. The 3 GiB guard adopted the Brave processes
+and sampled 1,199,177,728 bytes.
+
+| Pair | Vox (ms) | Brave (ms) | Brave pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 2327.155 | 2160.875 | 0 |
+| 2 | 2395.757 | 1902.635 | 0 |
+| 3 | 2027.066 | 1785.617 | 0 |
+| 4 | 1798.675 | 2218.790 | 2610 |
+| 5 | 2300.493 | 2115.873 | 0 |
+| 6 | 2331.840 | 1795.716 | 0 |
+| 7 | 1764.072 | 2010.635 | 0 |
+
+### Requests started after the stylesheet barrier
+
+Commit `37920fa99` starts script downloads after the stylesheet batch
+completes and before document installation. An already buffered script
+response uses the parser's existing synchronous cache path. The guarded
+navigation test passed again and verified that the scripts waited for a
+withheld stylesheet, that the second script could download first, and
+that the live parser retried a failed speculative response in order.
+
+Production publication `20261203-054317-c2a88c19` included `37920fa99`,
+passed headless smoke, and used parallel production C. Its executable SHA-256
+was `3d8b23e30e866ed2e89e52f0963fc8f82c38ac6d9d24b9b0a2bde021718c79ab`.
+On the same-executable serial control, the five requests spanned
+603.276–749.159 ms. With speculation after the stylesheet barrier they
+spanned 2.747–13.276 ms. All 14 captures passed the browser identity, content,
+and exact-pixel checks. All processes and the 3 GiB guard exited zero. The
+guard sampled 845,496,320 bytes and launch load ranged from 21.01 to 56.36.
+
+| Pair | Speculation PNG (ms) | Serial PNG (ms) | Speculation last script (ms) | Serial last script (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2006.683 | 2189.712 | 327.728 | 821.730 |
+| 2 | 2086.784 | 2187.198 | 214.987 | 936.284 |
+| 3 | 2393.545 | 2195.860 | 337.386 | 971.364 |
+| 4 | 2274.379 | 2227.527 | 304.084 | 985.321 |
+| 5 | 2357.712 | 2243.442 | 330.762 | 923.789 |
+| 6 | 2273.795 | 2246.386 | 254.963 | 954.761 |
+| 7 | 2317.804 | 2210.954 | 322.043 | 966.602 |
+
+The last external request arrived 632.718 ms earlier by the difference of
+medians. Launch-to-PNG was slower in five pairs with a median paired delay
+of 46.852 ms.
+
+The seven-pair Brave comparison used the same bundle. Every Vox capture
+matched. Brave pair 5 differed by 2,610 thumbnail pixels. Browser exits
+were zero, the comparison exited 2 for the pixel mismatch, and the guard
+reported remaining children and returned 125. It adopted the Brave roots
+and sampled 1,178,992,640 bytes. Launch load ranged from 56.73 to 71.88.
+
+| Pair | Vox (ms) | Brave (ms) | Brave pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 2301.844 | 2122.019 | 0 |
+| 2 | 2364.488 | 2081.472 | 0 |
+| 3 | 2457.730 | 2131.353 | 0 |
+| 4 | 2340.346 | 2136.980 | 0 |
+| 5 | 2247.470 | 2160.556 | 2610 |
+| 6 | 2123.562 | 1989.280 | 0 |
+| 7 | 2039.769 | 2015.786 | 0 |
+
+Commit `df8bb612f` keeps serial parser requests as the default based on
+the two same-binary results. Set `VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS=1`
+to enable speculation. The focused navigation suite passed again with
+checks for the default, the opt-in, and content-security-policy exclusion.
+The live listing again returned HTTP 403 from this host.
+
+Production publication `20261203-054819-6747dbbe` included `df8bb612f`
+and passed headless smoke with executable SHA-256
+`df3d22f395ce2966c720cd963c4bbc325597e46e2cee8b8fef559e487eb72325`.
+A single probe verified the switch in that bundle. The five requests
+spanned 3.972 ms with the opt-in and 674.128 ms with the default. Both
+captures matched the existing Vox reference, both browser exits were
+zero, and the guard sampled 826,048,512 bytes and exited zero.
+
+The final default-path comparison used that same executable and Brave
+with the existing references and 750 ms settle. Vox passed all seven
+content, engine, and pixel audits. Two Brave captures differed from its
+reference. Browser exits were zero and the driver rejected the cohort
+with exit 2. The 3 GiB guard adopted all Brave roots and sampled
+1,129,168,896 bytes. Launch load ranged from 43.48 to 64.90.
+
+| Pair | Default Vox (ms) | Brave (ms) | Brave pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 2116.541 | 1948.818 | 0 |
+| 2 | 2324.872 | 2071.490 | 0 |
+| 3 | 1988.354 | 1933.066 | 0 |
+| 4 | 2068.007 | 2137.868 | 0 |
+| 5 | 2055.213 | 2041.594 | 2610 |
+| 6 | 2295.351 | 2174.202 | 0 |
+| 7 | 2167.445 | 2133.674 | 2 |
+
 ## Limiting early discovery to stylesheet URLs
 
 The initial response worker uses tokenized discovery to start stylesheet
