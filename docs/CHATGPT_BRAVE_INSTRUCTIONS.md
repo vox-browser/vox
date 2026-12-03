@@ -1,5 +1,245 @@
 # ChatGPT instruction comparison
 
+## Prioritize hot cold-cache compilation on December 3, 2026
+
+Commit `6592bfe54` moves frequently interpreted executables to the
+front of the new document cache's deferred key queue. The first
+background batch can start as soon as its hot keys have been resolved.
+It retains the existing 16-body and 1,024-bytecode-instruction limits.
+The remaining keys still resolve in bounded batches, with the ordinary
+lookup checking for publications by sibling documents.
+
+The cold archive trace on executable
+`3108334d262ad10e05decf7734e0b0583a3acb7815d79c32e53d4d57b08d2181`
+installed 2,064 bodies in 17 compiler invocations through the 13-second
+capture, with one compiled entry and 12 direct steps. Its diagnostic
+PNG SHA-256 was
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The cold browser and guard exited zero. A later control on the
+33-unit parallel-C executable
+`60799caaa424e5d8db9a3280c35a9b5748bba422548bace13b8c24719c71f89c`
+first observed the readiness marker after 4.573 seconds, empty
+deferred keys after 6.899 seconds, and the first installed batch
+after 9.508 seconds. It installed 144 bodies and executed zero
+compiled entries. Its browser and driver exited zero and the guard
+returned 125 for remaining children. These are instrumented
+diagnostics with different observation durations and host loads.
+
+The startup fixture placed a frequently called function behind more than
+128 deferred entries. The function ran from compiled code in the same
+VM while the backlog remained. A fresh VM reused the function from disk
+with `/usr/bin/false` as the compiler. The startup batch, native disk
+cache and abandonment test files passed with V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G -cc clang` and default GC, `-gc none`
+and `-prealloc -gc none`. Running several files within one guard
+exceeded 3 GiB during compilation. Each per-file guard passed.
+The staged production allocator also passed the startup fixture
+with `-d vox_js_heap` and 4 MiB task and allocation triggers. The
+exact AST corpus passed 99 of 100 and exited 1 for the existing
+`classes.js` mismatch.
+
+### Priority-only production comparison
+
+The 33-unit parallel-C build at verified revision `d472f2afc` had
+SHA-256 `2ab32bcfcab591e026cafad3571aec7c3c51f583c8b5ef41d7726b8d1f0d8577`.
+Its explicit LibJS smoke exited zero. Six instrumented replays alternated
+`VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP=0` and `1` with fresh profiles
+and empty caches. Each matched the 1× diagnostic PNG. Recorded times are
+the first audit observation after process launch. All browser and guard
+exits were zero. One-minute launch loads ranged from 49.35 to 93.72.
+
+| Visit | Priority | Ready, s | First compiled batch, s | Compiled bodies at shutdown | Main-process instructions through PNG |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Off | 4.523 | 8.861 | 272 | 34,534,663,836 |
+| 2 | On | 4.514 | 7.880 | 272 | 34,434,602,091 |
+| 3 | On | 4.953 | 7.098 | 400 | 34,700,894,755 |
+| 4 | Off | 5.393 | 7.166 | 528 | 35,156,536,903 |
+| 5 | Off | 3.785 | 7.026 | 528 | 35,037,028,612 |
+| 6 | On | 4.454 | 5.682 | 528 | 35,160,877,654 |
+
+All six cold replays entered compiled code zero times. First-batch
+medians were 7.166 and 7.098 seconds. Main-process instruction ranges
+overlap. A separate fresh process with Clang disabled reopened 381 of
+the trained bodies and executed 75,672 native entries and 1,869,423
+direct steps. Its PNG matched, JavaScriptCore stayed uninitialized and
+the browser and guard exited zero.
+
+Seven alternating cold pairs used the same executable with priority
+enabled and Brave 158.1.100.59. They used the unchanged sealed archive,
+original author scripts, fresh caches and 1024×768 viewport at 2× with
+five seconds of unfocused settling. OS filesystem and shader caches
+were retained. Counts span launch through Vox PNG encoding or Brave CDP
+delivery. Independent verification passed all 14 content and pixel
+checks and every browser kernel exit was zero.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 70,745,579,605 | 16,914,145,344–16,914,991,605 | 33,999,096,337 | 395 |
+| 2 | 62,771,822,520 (ownership rejected) | 16,894,428,405–16,910,746,248 | 33,608,427,760 | 272 |
+| 3 | 59,960,727,940 | 17,033,575,543–17,038,490,878 | 33,257,285,561 | 272 |
+| 4 | 60,078,510,026 | 16,966,182,750–16,987,580,985 | 33,438,285,244 | 271 |
+| 5 | 61,261,195,680 | 17,675,713,456–17,689,683,910 | 33,584,428,629 | 400 |
+| 6 | 60,723,636,373 | 16,924,742,047–16,931,542,587 | 33,787,770,802 | 272 |
+| 7 | 59,684,645,572 | 16,967,983,667–16,992,328,735 | 33,377,321,625 | 272 |
+
+The six audited pairs had median counts of **60,401,073,199.5** for Vox
+and **16,967,083,208.5** at Brave's lower bound. The highest audited Vox
+count divided by the smallest paired Brave lower bound was **4.1826**.
+The comparison and guard exited 1. The guard adopted 96 PIDs and
+sampled 917,340,160 bytes peak RSS. Launch loads were 14.21–39.52 on
+18 logical CPUs. Prior cohorts used different browser builds and
+compiled different numbers of bodies by capture.
+
+### Start the bounded batch during active loading
+
+Commit `d83df3b75` arms the existing short compiler timer after a
+function in a large fresh cache has been interpreted 16 times. Its
+startup-only worker prepares the bounded batch without enumerating
+module templates. Ordinary background compilation uses the
+document's quiet deadline.
+
+The 33-unit parallel-C production executable at `d83df3b75` had SHA-256
+`3d8b23e30e866ed2e89e52f0963fc8f82c38ac6d9d24b9b0a2bde021718c79ab`.
+Its explicit LibJS smoke exited zero. Six fresh cold replays alternated
+`VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=0` and `1`, with priority held on.
+The timestamps come from the same periodic native audit. All six
+captures matched the diagnostic PNG and browser and guard exits were
+zero. One-minute host loads were 35.57–63.70.
+
+| Visit | Early timer | Ready, s | First compiled batch, s | First native entry, s | Native entries at shutdown | Main-process instructions through PNG |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off | 5.102 | 7.297 | — | 0 | 34,078,749,423 |
+| 2 | On | 5.354 | 3.603 | 5.354 | 1,872 | 34,533,226,726 |
+| 3 | On | 5.336 | 3.269 | 3.476 | 2,128 | 35,757,227,216 |
+| 4 | Off | 4.641 | 8.145 | — | 0 | 34,647,114,158 |
+| 5 | Off | 5.427 | 5.427 | 5.642 | 862 | 36,563,084,989 |
+| 6 | On | 5.073 | 2.953 | 3.301 | 197 | 35,864,077,473 |
+
+The median first installation moved from 7.297 to 3.269 seconds.
+The readiness observation moved from 5.102 to 5.336 seconds and the
+median main-process count rose from 34,647,114,158 to 35,757,227,216.
+Enabling the timer installed 400 bodies in each replay. The controls
+installed 144, 144 and 400. The instruction counts cover the observed main process through PNG encoding.
+
+The first early-timer build ran the seven-pair cold comparison with
+that timer enabled and the same protocol. All browser and kernel
+statuses were zero. Independent pixel and content verification passed
+all 14 captures.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 71,906,537,400 | 17,080,380,986–17,090,404,498 | 34,051,981,508 | 528 |
+| 2 | 76,252,700,739 | 17,401,944,738–17,415,764,570 | 34,444,404,924 | 656 |
+| 3 | 78,483,582,794 | 17,261,858,366–17,272,358,534 | 34,612,345,944 | 784 |
+| 4 | 78,202,549,835 | 17,069,638,362–17,076,120,720 | 34,407,031,085 | 784 |
+| 5 | 83,822,875,504 | 16,964,997,987–16,973,734,823 | 33,996,104,086 | 784 |
+| 6 | 77,054,475,485 | 16,916,909,919–16,917,661,686 | 34,281,407,611 | 656 |
+| 7 | 72,131,409,476 | 17,107,908,915–17,122,311,558 | 35,929,694,746 | 528 |
+
+Median counts were **77,054,475,485** for Vox and **17,080,380,986**
+at Brave's lower bound. The conservative ratio was **4.9550**. The
+comparison and guard exited 1 on the performance target. The guard
+adopted 132 PIDs and sampled 930,168,832 bytes RSS at peak. Launch
+loads were 25.73–94.23 on 18 logical CPUs.
+
+### Keep later keys deferred while the first batch runs
+
+Commit `97898ee07` keeps newly discovered cold keys deferred while the
+small compiler batch is active. The regression runs another script while
+that batch is prepared and checks that its key is deferred. The startup
+test passed in default GC, `-gc none` and `-prealloc -gc none`, and with
+the staged production allocator at 4 MiB task and allocation triggers.
+The exact AST corpus retained the 99/100 result and the same
+`classes.js` mismatch.
+
+The 33-unit parallel-C executable at `97898ee07` had SHA-256
+`df3d22f395ce2966c720cd963c4bbc325597e46e2cee8b8fef559e487eb72325`.
+Its explicit LibJS smoke passed. Four cold instrumented replays used
+the same PNG, fresh profiles and the same startup switches as the
+six-trial comparison. All browser and guard exits were zero. Both
+eager replays observed the first installed batch with 936 keys still
+deferred.
+
+| Visit | Early timer | Ready, s | First compiled batch, s | First native entry, s | Native entries at shutdown | Main-process instructions through PNG |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Off | 4.903 | 7.965 | — | 0 | 34,987,686,208 |
+| 2 | On | 4.672 | 3.135 | 4.672 | 26 | 35,522,417,642 |
+| 3 | On | 4.548 | 3.281 | 4.548 | 26 | 35,752,012,648 |
+| 4 | Off | 4.602 | 6.460 | — | 0 | 35,541,776,261 |
+
+The early timer moved the median first install from 7.213 seconds to
+3.208 seconds. The main-process median rose by **1.06%**, from
+35,264,731,234.5 to 35,637,215,145. Commit `5ea031dac` consequently
+makes the early timer opt-in through `VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=1`.
+The opt-in and default checks passed with the current V in
+`-prealloc -gc none` and `-gc none`, respectively.
+
+Seven cold pairs on `97898ee07` used that build's early timer default.
+Four Vox samples failed the process ownership check. The retained
+captures had these launch counts.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 63,427,184,652 | 17,015,449,329–17,023,394,778 | 33,770,671,732 | 400 |
+| 2 | 61,586,505,920 (ownership rejected) | 17,110,287,559–17,119,950,908 | 33,385,744,390 | 272 |
+| 3 | 63,305,047,197 | 17,158,682,065–17,177,562,996 | 33,822,850,223 | 272 |
+| 4 | 64,669,253,890 (ownership rejected) | 17,307,662,036–17,307,823,092 | 34,267,546,986 | 272 |
+| 5 | 63,755,518,154 (ownership rejected) | 17,762,984,778–17,769,947,290 | 35,399,645,016 | 272 |
+| 6 | 60,807,637,058 | 18,144,649,587–18,160,566,214 | 33,666,961,446 | 272 |
+| 7 | 63,298,785,379 (ownership rejected) | 17,090,371,078–17,097,007,366 | 34,934,657,869 | 400 |
+
+The audited medians were **63,305,047,197** for Vox and
+**17,158,682,065** for Brave's lower bound. The highest audited Vox
+count divided by the lowest paired Brave lower bound was **3.7276**.
+The comparison and guard exited 1. The guard adopted 96 PIDs and
+sampled 963,969,024 bytes peak RSS. Launch loads were 40.85–61.01 on
+18 logical CPUs. Independent content and pixel verification passed all 14
+captures, and all browser kernel exits were zero.
+
+### Default production comparison and live reply
+
+The 33-unit parallel-C production build at `5ea031dac` had
+SHA-256 `e99877da1b144a5170f0d0f9cbd9debe81b725d32eda2dd84e91bd67f7aa8230`.
+Its explicit LibJS smoke exited zero. The same seven-pair cold protocol used
+the default compiler schedule and kept the native code cache enabled.
+The guarded `tools/chatgpt_browser_instructions.py` command used `--repeat 7`,
+`--settle-seconds 5`, `--unfocused`, `--vox-js-engine libjs`, the sealed
+`chatgpt-home-20261104-v2` archive and its reference PNG and content audit.
+All 14 captures passed independent checks against their engine references
+and full content audits. Every browser kernel exit was zero. The second Vox
+capture failed to establish a stable owned task set at the PNG endpoint.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 62,459,233,811 | 17,075,525,152–17,097,427,800 | 34,318,027,262 | 144 |
+| 2 | 61,523,899,542 (ownership rejected) | 17,027,652,696–17,036,584,161 | 34,078,058,110 | 137 |
+| 3 | 60,599,970,042 | 16,937,162,194–16,944,225,587 | 33,214,363,968 | 144 |
+| 4 | 60,719,173,726 | 16,952,791,348–16,953,410,249 | 32,685,455,274 | 272 |
+| 5 | 59,559,336,071 | 16,895,023,890–16,931,907,469 | 32,729,310,509 | 272 |
+| 6 | 60,746,402,245 | 16,976,923,551–16,984,773,737 | 33,160,143,564 | 272 |
+| 7 | 62,961,701,267 | 16,995,023,434–17,001,877,114 | 33,287,632,305 | 272 |
+
+Across the six audited pairs, the median was **60,732,787,985.5**
+instructions for Vox and **16,964,857,449.5** at Brave's lower bound.
+The highest audited Vox count divided by the lowest paired Brave lower
+bound was **3.7266**. The comparison and its guard exited 1 because the
+second Vox checkpoint failed the ownership audit. Independent verification
+exited zero. The comparison guard adopted 91 PIDs, reported no adoption error
+and sampled 927,383,552 bytes peak RSS. Launch loads were 36.81–69.01
+on 18 logical CPUs. These results leave the performance goal open.
+
+A separate fresh guest profile on the same executable visited
+`https://chatgpt.com/` over the configured connection with a private
+trained LibJS cache. Vox submitted “reply with exactly hello” through the
+visible composer. The completed reply was “hello” with nonzero layout at
+1024×768. The captured document PNG SHA-256 was
+`1b3133afdf7b5f6deec0dc51f7b2830f1bca5737bd2cc84ff610c228aa186498`.
+The document used LibJS without initializing JavaScriptCore. It recorded
+30 native cache hits, 1,040 compiled bodies, 214,469 compiled entries
+and 7,367,767 direct native steps through shutdown. The browser and memory
+guard exited zero. The browser logged one early transport diagnostic and
+completed the prompt and reply. The live run is a functionality check.
+
 ## Compiled global and module reads on December 3, 2026
 
 Commit `46f294987` uses the running realm for statically resolved global
