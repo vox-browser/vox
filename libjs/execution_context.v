@@ -184,11 +184,19 @@ fn (mut context ExecutionContext) initialize_values(registers_and_locals_count u
 	} else {
 		reserved_register_count
 	}
-	for index in 0 .. int(reserved) {
-		values[index] = js_special_empty_value()
-	}
-	for index, constant in constants {
-		values[int(registers_and_locals_count) + index] = constant
+	empty := js_special_empty_value()
+	if use_direct_context_initialization() && reserved > 0 && u64(values.len) >= total {
+		// Preserve the ordinary first write's array storage check before
+		// using the already bounded register and constant spans.
+		values[0] = empty
+		unsafe {
+			mut data := &Value(values.data)
+			for index in 1 .. int(reserved) { data[index] = empty }
+		}
+		copy_frame_constants(values, registers_and_locals_count, constants)
+	} else {
+		for index in 0 .. int(reserved) { values[index] = empty }
+		for index, constant in constants { values[int(registers_and_locals_count) + index] = constant }
 	}
 	context.values = values
 	context.argument_count = arguments_count

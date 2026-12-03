@@ -93,28 +93,39 @@ fn (mut context ExecutionContext) initialize_reused_values(registers u32, consta
 	if constants.len < 0 || context.values.len < 0
 		|| u64(registers) + u64(constants.len) > u64(context.values.len) { return false }
 	reserved := if registers < reserved_register_count { registers } else { reserved_register_count }
+	empty := js_special_empty_value()
 	unsafe {
 		mut values := &Value(context.values.data)
-		for slot in 0 .. int(reserved) { values[slot] = js_special_empty_value() }
-		if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
-			context.release_held_constants()
-			context.held = HeldConstants{
-				constants: constants.data
-				start:     registers
-				count:     u32(constants.len)
-				storage:   context.values.data
-			}
-			mut target := &values[registers]
-			source := &Value(constants.data)
-			bytes := uint(constants.len) * uint(sizeof(Value))
-			if uint(source) + bytes <= uint(target) || uint(target) + bytes <= uint(source) {
-				vmemcpy(target, source, int(bytes))
-			} else {
-				for slot in 0 .. constants.len { target[slot] = source[slot] }
-			}
+		for slot in 0 .. int(reserved) { values[slot] = empty }
+	}
+	if constants.len > 0 && !context.held.holds(constants, registers, context.values.data) {
+		context.release_held_constants()
+		context.held = HeldConstants{
+			constants: constants.data
+			start:     registers
+			count:     u32(constants.len)
+			storage:   context.values.data
 		}
+		copy_frame_constants(context.values, registers, constants)
 	}
 	return true
+}
+
+// The callers have bounded the destination span. When a view aliases its
+// destination, retain the frame initializer's forward-copy semantics.
+@[inline]
+fn copy_frame_constants(values []Value, start u32, constants []Value) {
+	if constants.len == 0 { return }
+	unsafe {
+		mut target := &Value(values.data) + start
+		source := &Value(constants.data)
+		bytes := uint(constants.len) * uint(sizeof(Value))
+		if uint(source) + bytes <= uint(target) || uint(target) + bytes <= uint(source) {
+			vmemcpy(target, source, int(bytes))
+		} else {
+			for slot in 0 .. constants.len { target[slot] = source[slot] }
+		}
+	}
 }
 
 fn use_context_reuse() bool {

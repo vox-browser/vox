@@ -1,5 +1,22 @@
 module libjs
 
+fn test_frame_initialization_preserves_forward_copy_for_aliased_constants() {
+	defer { set_direct_context_initialization_for_testing(true) }
+	for direct in [false, true] {
+		set_direct_context_initialization_for_testing(direct)
+		values := []Value{len: 9, init: Value.from_i32(i32(index + 1))}
+		constants := unsafe {
+			array{data: &Value(values.data) + 4, len: 2, cap: 2,
+				element_size: int(sizeof(Value)), flags: .nofree | .nogrow}
+		}
+		mut frame := ExecutionContext{}
+		frame.initialize_values(5, constants, 2, values)
+		for index in 0 .. 7 { assert frame.values[index].is_special_empty_value() }
+		assert frame.argument(0).as_i32() == 8
+		assert frame.argument(1).as_i32() == 9
+	}
+}
+
 fn test_execution_contexts_lay_out_registers_locals_constants_and_arguments() {
 	constants := [Value.from_i32(7), Value.from_bool(true)]
 	mut context := ExecutionContext.create(6, constants, 2)
