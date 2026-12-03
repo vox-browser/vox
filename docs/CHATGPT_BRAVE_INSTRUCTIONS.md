@@ -1,5 +1,150 @@
 # ChatGPT instruction comparison
 
+## Eager native batches and bytecode completion on December 3, 2026
+
+### Later hot bodies during startup
+
+The cold diagnostic on the 33-unit parallel-C build at `cb03a1528`
+used executable SHA-256
+`c7306a38395bf758dfd79d340f9252be088dd5081e16a8b32a4043c1d5d36bfd`.
+The active 1× original archive replay used private profiles and caches,
+five seconds after the bootstrap marker, and the stable document SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The compiler diagnostic forwarded the stock bulk flags in every visit.
+The FastISel variant changed Clang's instruction selection for the
+first batch while keeping the optimized generator's C. The first-launch
+timestamps include the browser driver's setup. All browser and guard
+exits were zero.
+
+| Order | Mode | First Clang start, seconds | Installed bodies at shutdown | Native entries at shutdown | Browser process instructions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Quiet | 3.546 | 272 | 0 | 30,060,990,638 |
+| 2 | Eager, O2 | 0.799 | 528 | 197 | 30,437,102,264 |
+| 3 | Eager, O0 FastISel | 0.904 | 656 | 198 | 30,705,866,647 |
+| 4 | Eager, O0 FastISel | 0.971 | 784 | 9 | 31,136,762,497 |
+| 5 | Eager, O2 | 0.862 | 528 | 197 | 30,232,413,085 |
+| 6 | Quiet | 3.382 | 272 | 0 | 29,599,989,452 |
+
+Commit `f665c9ae0` lets LibJS's opt-in early scheduler start up to
+three small batches during the existing startup window. The additional
+batches require 16 observed calls for each body. The cap allows the
+ordinary queue to resume. The normal quiet scheduler remains the default.
+The one-batch control uses `VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH=1`.
+The regression executes the successive bodies in the same VM and verifies
+that the cold key backlog survives and that the cap stops early jobs.
+
+The candidate's 33-unit production executable had SHA-256
+`3cf1d7d92a4381f8b0fd3c9982bab3b87e72ad4a58074567c6cac74354406287`.
+Both diagnostic eligibility visits used the unwrapped compiler and entered
+native code with JavaScriptCore uninitialized. The one-batch replay ran
+198 native entries and 1,847 direct steps. The multiple-batch replay ran
+534 native entries and 4,165 direct steps. At shutdown they had installed
+528 and 544 native bodies in five and seven compiler invocations.
+
+| Pair | One eager batch, process instructions | Multiple eager batches, process instructions |
+| --- | ---: | ---: |
+| 1 | 30,013,163,695 | 29,958,368,884 |
+| 2 | 30,218,333,948 | 30,037,805,597 |
+| 3 | 29,950,331,494 | 32,422,557,203 |
+
+The process medians were 30,013,163,695 and 30,037,805,597. Extra
+batches showed no page-level saving. Every browser exited zero and the
+active 1× PNGs matched. The initial checker and its guard exited 1 because
+the unfocused Brave button reference includes two cookie-banner buttons
+outside this active diagnostic workload. A separate check verified the
+expected headings, links, editor, bootstrap, and consistency of the
+nine other viewport button identities across all eight active visits.
+This diagnostic excludes Clang's instructions. A fresh process reopened
+401 bodies from the multiple-batch cache and executed 70,545 native
+entries and 3,538,970 direct steps. Its exact PNG and guard passed.
+The deliberate `/usr/bin/false` compiler rejected the remaining misses.
+
+### Avoid completion jobs for bytecode already written
+
+The first startup stack sample took 483 main-thread observations.
+Seventy-one landed under idle syntax release, including 45 under
+`write_code_cache`. These wall samples include filesystem waiting.
+A cold archive run with the completion helper disabled wrote 160
+bytecode files. Seventeen already contained all ordinary function bodies.
+
+Commit `256125916` marks bytecode complete when the writer already
+has every ordinary and synthesized body. A missing executable still
+queues the completion helper. The regression covers a warm reopen and
+an uncompiled class field initializer in a module without ordinary
+function bodies. The startup and bytecode-cache tests passed under V
+`0.5.2 3c6a222` with `-enable-globals -memory-limit 10G -cc clang`
+in default GC, no GC and staged preallocation with 4 MiB JS-heap task
+and allocation triggers. The one-batch, quiet and prior cache-writer
+controls also passed. The exact upstream AST corpus passed 99 of 100
+and retained its existing `classes.js` mismatch.
+
+The 33-unit parallel-C production executable at `256125916` had SHA-256
+`53ce002f6cecfe725e5882a793c45d73c413c607e79d1cf4b94b018cc2820dcb`.
+The explicit LibJS headless smoke passed. Two fresh archive visits on
+that executable held the completion helper off and alternated
+`VOX_LIBJS_CODE_CACHE_COVERED_WRITE=0` and `1`. Both wrote the same 158
+cache files, with 25,375,594 total bytes. Seventeen changed their
+completion marker and header integrity hash only. All other bytes in
+all files matched. Their sorted key set had SHA-256
+`c67632b758c1db18f3fbb8bbf242048b99f88bc890ef20aa52b81af867a78492`.
+Both active PNGs matched and the browser and guard exits were zero.
+
+A separate component measurement directly invoked the completion helper
+on the same 16 queued archived sources and bytecode cache files. Only
+the completion marker and corresponding header hash differed. All jobs
+were consumed and all files ended complete. The counts use
+`proc_pid_rusage` after process exit and before reaping the helper.
+
+| Pair | Incomplete marker, helper instructions | Complete marker, helper instructions |
+| --- | ---: | ---: |
+| 1 | 327,061,157 | 269,600,829 |
+| 2 | 326,449,912 | 270,810,774 |
+| 3 | 325,409,016 | 268,750,848 |
+
+The helper medians were 326,449,912 and 269,600,829 instructions.
+This diagnostic deliberately queued both sets. Normal visits avoid
+queuing the already complete files. All helper and guard exits were zero.
+
+### Cold Brave comparison and live guest load
+
+The seven alternating pairs on the `256125916` bundle used the unchanged
+v2 archive, original author scripts, five-second unfocused settling,
+1024×768 viewport at 2×, and fresh private profiles and caches. The
+counter starts at exclusive coalition creation and ends at encoded
+document PNG capture for Vox. Brave's bracket includes CDP capture
+delivery. Brave reported Chromium `158.0.8127.92` and V8 `15.8.62.31`.
+Across both browsers, one-minute launch loads ranged from 5.93 to 7.47
+on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 49,172,842,647, ownership rejected | 17,173,940,025–17,189,804,183 | 29,810,457,965 | 400 |
+| 2 | 50,024,559,069 | 16,818,077,684–16,822,349,755 | 30,187,893,700 | 400 |
+| 3 | 48,998,039,959 | 16,957,196,646–16,965,186,367 | 29,954,286,125 | 272 |
+| 4 | 48,331,350,564 | 16,798,912,107–16,846,184,332 | 29,901,590,318 | 272 |
+| 5 | 48,714,719,243 | 16,819,144,898–16,927,772,240 | 30,188,097,991 | 400 |
+| 6 | 51,240,682,229 | 16,878,871,258–16,906,097,643 | 29,473,309,741 | 272 |
+| 7 | 52,742,246,891 | 16,814,035,584–16,823,609,697 | 29,799,373,711 | 143 |
+
+The six audited pairs had medians of **49,511,299,514 Vox** and
+**16,818,611,291 Brave lower-bound** instructions. The conservative
+ratio for those pairs was **3.1396**. The first Vox sample failed
+the process-ownership audit. All 14 browser exits were zero. The
+independent recheck passed all 14 unchanged reference PNGs and full
+content checks, including the rejected capture. That recheck's guard
+exited zero. The comparison and guard exited 1. The comparison guard
+adopted 85 PIDs, reported no adoption error and sampled 878,084,096 bytes
+aggregate peak RSS. The previously installed pixel tool aborted before
+the browser launch. A build of the unchanged tool verified the exact
+reference and a one-pixel control before the cohort ran.
+
+A separate fresh live visit using the configured connection rendered
+one guest heading and one composer. It installed 1,808 native bodies
+and recorded 4,440 entries and 103,248 direct native steps at shutdown.
+JavaScriptCore stayed uninitialized. The startup transport error
+recurred. The live browser and guard exited zero. No prompt was submitted
+during the check.
+
 ## Cookie profile snapshots and compiled branches on December 3, 2026
 
 The cold archive trace recorded 34,370,246,663 main-thread
