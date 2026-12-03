@@ -1,5 +1,7 @@
 module libjs
 
+import platform
+
 fn binding_hint_string(source string) !string {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -22,6 +24,29 @@ fn test_binding_hints_compare_distinct_utf16_storage() {
 	assert !env.hinted_binding_matches(0, &other)
 	env.bindings[0].deleted = true
 	assert !env.hinted_binding_matches(0, &copy)
+}
+
+fn test_instruction_hints_are_independent_and_survive_collection() {
+	executable := &Executable{instructions: []Instruction{len: 16}}
+	entered := platform.js_heap_enter()
+	binding := executable.binding_hint(3)
+	property := executable.property_hint(3)
+	assert unsafe { *binding } == no_binding_hint
+	assert unsafe { *property } == no_property_hint
+	unsafe {
+		*binding = 5
+		*property = 9
+	}
+	platform.js_heap_leave(entered)
+	$if vox_js_heap ? {
+		assert platform.js_heap_owns(executable.binding_hints.data)
+		assert platform.js_heap_owns(executable.property_hints.data)
+		platform.js_heap_collect()
+	}
+	assert executable.binding_hints[3] == 5
+	assert executable.property_hints[3] == 9
+	assert executable.binding_hints[15] == no_binding_hint
+	assert executable.property_hints[15] == no_property_hint
 }
 
 // Each source reads the same binding sites repeatedly while the scope chain

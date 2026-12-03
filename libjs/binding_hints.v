@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 
 // A get_binding whose identifier no direct eval can shadow (scope analysis
@@ -15,8 +16,26 @@ const static_binding_scope = u32(1)
 // realm's global environment: its lexical declarations, then the global
 // object. Such reads start there instead of walking every environment.
 const global_binding_scope = u32(2)
-const no_binding_hint = u32(0xffffffff)
+const no_instruction_hint = u32(0xffffffff)
+const no_binding_hint = no_instruction_hint
 const binding_hint_index_mask = u32(0xffffff)
+const scan_instruction_hints = os.getenv('VOX_LIBJS_SCAN_INSTRUCTION_HINTS') == '1'
+
+// Per-instruction hints are fixed-size integer arrays for the lifetime of
+// this instruction stream. Keep their backing bytes out of the GC mark scan.
+fn new_instruction_hints(count int) []u32 {
+	if count == 0 { return []u32{} }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	if scan_instruction_hints { return []u32{len: count, init: no_instruction_hint} }
+	size := count * int(sizeof(u32))
+	unsafe {
+		data := malloc_noscan(size)
+		vmemset(data, 0xff, size)
+		return array{data: data, len: count, cap: count, element_size: int(sizeof(u32)),
+			flags: .nogrow}
+	}
+}
 
 @[inline]
 fn (executable &Executable) binding_hint(pc u32) &u32 {
@@ -26,10 +45,8 @@ fn (executable &Executable) binding_hint(pc u32) &u32 {
 }
 
 fn (executable &Executable) allocate_binding_hints() {
-	persistent := platform.enter_persistent()
 	mut owner := unsafe { &Executable(executable) }
-	owner.binding_hints = []u32{len: executable.instructions.len, init: no_binding_hint}
-	platform.leave_persistent(persistent)
+	owner.binding_hints = new_instruction_hints(executable.instructions.len)
 }
 
 @[inline]

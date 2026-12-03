@@ -1,14 +1,13 @@
 module libjs
 
 import os
-import platform
 
 // A property instruction remembers the own-property position where it last
 // found its key. Own keys are unique, so a matching key at that position is the
 // property itself; objects built in the same order (one constructor or literal
 // site) share the position. Mismatches, absent keys and exotic objects take
 // the ordinary lookup, which refreshes the position.
-const no_property_hint = u32(0xffffffff)
+const no_property_hint = no_instruction_hint
 // A put_property site whose own lookup missed (it adds the property, or a
 // prototype handles it) keeps the complete [[Set]] path without looking the
 // key up twice.
@@ -23,10 +22,8 @@ fn (executable &Executable) property_hint(pc u32) &u32 {
 }
 
 fn (executable &Executable) allocate_property_hints() {
-	persistent := platform.enter_persistent()
 	mut owner := unsafe { &Executable(executable) }
-	owner.property_hints = []u32{len: executable.instructions.len, init: no_property_hint}
-	platform.leave_persistent(persistent)
+	owner.property_hints = new_instruction_hints(executable.instructions.len)
 }
 
 // Same-binary control: hinted reads only for plain objects' own properties,
