@@ -22,6 +22,7 @@ SHA256 = re.compile(r"[0-9a-f]{64}")
 LIBRARY = re.compile(r"[0-9a-f]{64}\.dylib")
 ENTRY = re.compile(r"_vox_native_(0|[1-9][0-9]*)")
 DYLD_IMAGE = re.compile(r"dyld\[([1-9][0-9]*)\]: <[^>]+> (/.+)")
+BATCH_RECEIPT_HEADER = "vox-libjs-native-batch-v1"
 
 
 def libraries_from_trace(trace, directory, pid=None):
@@ -59,9 +60,27 @@ def read_records(directory, abi):
                 or type(symbol) not in (int, float) or not 0 <= symbol <= 1_000_000
                 or symbol != int(symbol)):
             raise ValueError(f"Invalid native cache record: {path.name}")
+        records[path.name] = (raw, row)
+
+    for path in sorted((directory / "batches-v1").glob("*.batch")):
+        with path.open("rb") as handle:
+            raw = handle.read(16385)
+        if len(raw) > 16384 or hashlib.sha256(raw).hexdigest() != path.stem:
+            raise ValueError(f"Invalid native batch receipt: {path.name}")
+        lines = raw.decode("ascii").splitlines()
+        if (not 5 <= len(lines) <= 132 or lines[:2] != [BATCH_RECEIPT_HEADER, abi]
+                or not LIBRARY.fullmatch(lines[2]) or not SHA256.fullmatch(lines[3])
+                or not all(SHA256.fullmatch(key) for key in lines[4:])):
+            raise ValueError(f"Invalid native batch receipt: {path.name}")
+        name, sha = lines[2:4]
+        for symbol, key in enumerate(lines[4:]):
+            row = dict(key=key, abi=abi, library=name, library_sha256=sha, symbol=symbol)
+            records[key + ".json"] = ((json.dumps(row, separators=(",", ":")) + "\n").encode(), row)
+
+    for _, row in records.values():
+        name, sha, symbol = row["library"], row["library_sha256"], row["symbol"]
         if libraries.setdefault(name, sha) != sha:
             raise ValueError(f"Conflicting library digests for {name}")
-        records[path.name] = (raw, row)
         symbols[name].add(int(symbol))
     return records, libraries, symbols
 

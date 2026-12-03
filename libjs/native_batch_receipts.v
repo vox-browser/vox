@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: BSD-2-Clause
+module libjs
+
+import crypto.rand
+import os
+import platform
+
+const native_batch_receipt_directory = 'batches-v1'
+const native_batch_receipt_header = 'vox-libjs-native-batch-v1'
+const native_batch_receipt_limit = 128
+const native_batch_receipt_max_bytes = 16384
+const native_batch_receipts_disabled = os.getenv('VOX_LIBJS_NATIVE_BATCH_RECEIPTS') == '0'
+
+$if test {
+	__global native_batch_receipts_disabled_for_test bool
+}
+
+fn use_native_batch_receipts() bool {
+	$if windows { return false }
+	$if test { if native_batch_receipts_disabled_for_test { return false } }
+	return !native_batch_receipts_disabled
+}
+
+// The publisher installs a whole set of entries at once. The key order is
+// also the symbol order in the library, including when another publisher has
+// generated an overlapping batch.
+fn publish_native_batch_receipt(directory string, abi string, library string, digest string, keys []string) ! {
+	if keys.len == 0 || keys.len > native_batch_receipt_limit {
+		return error('Invalid native batch receipt size')
+	}
+	root := os.join_path(directory, native_batch_receipt_directory)
+	os.mkdir_all(root)!
+	contents := '${native_batch_receipt_header}\n${abi}\n${library}\n${digest}\n${keys.join('\n')}\n'
+	path := os.join_path(root, native_cache_digest_string(contents) + '.batch')
+	temporary := path + '.' + rand.bytes(16)!.hex() + '.tmp'
+	os.write_file(temporary, contents) or {
+		os.rm(temporary) or {}
+		return err
+	}
+	os.mv(temporary, path) or {
+		os.rm(temporary) or {}
+		return err
+	}
+}
+
+fn (mut cache NativeCodeCache) batch_receipt(key string) ?NativeCacheRecord {
+	if !use_native_batch_receipts() { return none }
+	if record := cache.batch_records[key] { return record }
+	// A sibling may publish while this VM runs. Only a miss checks the
+	// batch directory, and only a changed directory adds unseen receipts.
+	cache.refresh_batch_receipts()
+	return cache.batch_records[key] or { return none }
+}
+
+fn (mut cache NativeCodeCache) refresh_batch_receipts() {
+	$if !windows {
+		if cache.batch_directory == '' {
+			persistent := platform.enter_persistent()
+			cache.batch_directory = os.join_path(cache.directory, native_batch_receipt_directory)
+			platform.leave_persistent(persistent)
+		}
+		root := cache.batch_directory
+		mut identity := [7]u64{}
+		if C.vox_libjs_native_file_identity(&char(root.str), &identity[0]) != 0
+			|| identity == cache.batch_identity { return }
+		scratch := platform.begin_thread_scratch('LibJS native batch receipts')
+		defer { scratch.finish() }
+		mut names := os.ls(root) or { return }
+		names.sort()
+		for name in names {
+			if !name.ends_with('.batch') || name in cache.batch_files { continue }
+			expected := name.all_before_last('.batch')
+			if !valid_native_digest(expected) { continue }
+			path := os.join_path(root, name)
+			if os.file_size(path) > native_batch_receipt_max_bytes { continue }
+			contents := os.read_file(path) or { continue }
+			lines := decode_native_batch_receipt(contents, cache.abi, expected) or { continue }
+			persistent := platform.enter_persistent()
+			library := lines[2].clone()
+			digest := lines[3].clone()
+			for index, entry in lines[4..] {
+				owned_key := entry.clone()
+				cache.batch_records[owned_key] = NativeCacheRecord{
+					key: owned_key
+					abi: cache.abi
+					library: library
+					library_sha256: digest
+					symbol: index
+				}
+			}
+			cache.batch_files[name.clone()] = true
+			platform.leave_persistent(persistent)
+		}
+		cache.batch_identity = identity
+	}
+}
+
+fn decode_native_batch_receipt(contents string, abi string, expected string) ?[]string {
+	if contents.len > native_batch_receipt_max_bytes
+		|| native_cache_digest_string(contents) != expected { return none }
+	lines := contents.split_into_lines()
+	if lines.len < 5 || lines.len > 4 + native_batch_receipt_limit
+		|| lines[0] != native_batch_receipt_header || lines[1] != abi
+		|| !native_lookup_library_name(lines[2]) || !valid_native_digest(lines[3])
+		|| !lines[4..].all(valid_native_digest(it)) { return none }
+	return lines
+}

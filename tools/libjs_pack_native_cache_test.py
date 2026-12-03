@@ -1,4 +1,5 @@
 import ctypes
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -9,8 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from libjs_capture_native_compiler import BULK_C_FLAGS, C_FLAGS, capture_compile
-from libjs_pack_native_cache import (compile_captured_batch, digest, libraries_from_trace,
-                                    link_group, pack_cache, pack_from_benchmark)
+from libjs_pack_native_cache import (BATCH_RECEIPT_HEADER, compile_captured_batch, digest,
+                                    libraries_from_trace, link_group, pack_cache, pack_from_benchmark)
 
 
 class CacheTraceTests(unittest.TestCase):
@@ -111,6 +112,22 @@ class PackNativeCacheTests(unittest.TestCase):
         self.assertEqual((output / f"{3:064x}.json").read_bytes(),
                          (self.directory / f"{3:064x}.json").read_bytes())
         self.assertEqual({file.name: digest(file) for file in self.directory.iterdir()}, initial)
+
+    def test_groups_cache_with_a_batch_receipt_and_legacy_records(self):
+        path = self.directory / f"{1:064x}.json"
+        row = json.loads(path.read_bytes())
+        receipt = ("\n".join((BATCH_RECEIPT_HEADER, row["abi"], row["library"],
+                              row["library_sha256"], row["key"])) + "\n").encode()
+        batches = self.directory / "batches-v1"
+        batches.mkdir()
+        batch = batches / (hashlib.sha256(receipt).hexdigest() + ".batch")
+        batch.write_bytes(receipt)
+        path.unlink()
+        report = self.pack()
+        self.assertEqual((report["records"], report["grouped_records"]), (3, 2))
+        grouped = json.loads((self.output / self.abi / path.name).read_bytes())
+        self.assertEqual(grouped, dict(row, library=report["library"], library_sha256=report["group_sha256"]))
+        self.assertEqual(batch.read_bytes(), receipt)
 
     def test_rejects_changed_object_and_leaves_no_output(self):
         self.rows[0]["object_sha256"] = "0" * 64

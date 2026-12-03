@@ -32,6 +32,10 @@ mut:
 	cold_executable_cursor int
 	entries       map[string]NativeCachedEntry
 	libraries     map[string]NativeCachedLibrary
+	batch_directory string
+	batch_identity [7]u64
+	batch_files    map[string]bool
+	batch_records  map[string]NativeCacheRecord
 	stats         NativeCacheStats
 	background_batch ?&NativeCacheBackgroundBatch
 }
@@ -79,6 +83,7 @@ pub mut:
 	// the idle checkpoint computes their keys and can coalesce identical code.
 	deferred_key_executables int
 	cache_hits           u64
+	batch_receipt_hits   u64
 	cache_misses         u64
 	invalid_entries      u64
 	compiled_executables u64
@@ -292,7 +297,11 @@ fn valid_native_digest(value string) bool {
 }
 
 fn (mut cache NativeCodeCache) load(key string) !NativeCachedEntry {
-	loaded := cache.read_entry(key)!
+	return cache.load_with_receipt(key, none)
+}
+
+fn (mut cache NativeCodeCache) load_with_receipt(key string, receipt ?NativeCacheRecord) !NativeCachedEntry {
+	loaded := if record := receipt { cache.open_native_record(record)! } else { cache.read_entry(key)! }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	cached := NativeCachedEntry{
@@ -340,6 +349,10 @@ fn (cache &NativeCodeCache) read_entry(key string) !NativeLoadedEntry {
 		|| !valid_native_digest(record.library.all_before_last(dl.dl_ext)) {
 		return error('Invalid native cache identity')
 	}
+	return cache.open_native_record(record)
+}
+
+fn (cache &NativeCodeCache) open_native_record(record NativeCacheRecord) !NativeLoadedEntry {
 	mut handle := unsafe { nil }
 	mut opened := false
 	if loaded := cache.libraries[record.library] {
@@ -425,13 +438,15 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key 
 		tier.set_native_entry(executable, entry.entry)
 		return
 	}
-	if native_cache_record_exists(cache.directory, key) {
+	receipt := cache.batch_receipt(key)
+	if receipt != none || native_cache_record_exists(cache.directory, key) {
 		started := time.sys_mono_now()
-		if entry := cache.load(key) {
+		if entry := cache.load_with_receipt(key, receipt) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6
 			cache.entries[key] = entry
 			tier.set_native_entry(executable, entry.entry)
 			cache.stats.cache_hits++
+			if receipt != none { cache.stats.batch_receipt_hits++ }
 			return
 		} else {
 			cache.stats.invalid_entries++
@@ -528,7 +543,7 @@ fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 	mut instructions := u64(0)
 	for key in cache.pending.keys().sorted() {
 		executable := cache.pending[key] or { return error('Missing pending native executable') }
-		if selected.len > 0 && (selected.len >= 128 || instructions + u64(executable.instructions.len) > 32768) { break }
+		if selected.len > 0 && (selected.len >= native_batch_receipt_limit || instructions + u64(executable.instructions.len) > 32768) { break }
 		vm.validate_native_candidate(executable)!
 		keys << key
 		selected << executable
@@ -585,6 +600,9 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 
 fn publish_native_cache_batch(directory string, abi string, keys []string, stats NativeCodeStats) ! {
 	library := os.file_name(stats.library)
+	if use_native_batch_receipts() {
+		return publish_native_batch_receipt(directory, abi, library, stats.library_sha256, keys)
+	}
 	suffix := rand.bytes(16)!.hex()
 	for index, key in keys {
 		record := NativeCacheRecord{

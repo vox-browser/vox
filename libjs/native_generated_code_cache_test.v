@@ -125,6 +125,8 @@ fn test_generated_code_reuse_reads_the_current_closure_bindings_and_error_consta
 }
 
 fn test_generated_code_cache_leaves_default_source_identity_and_library_validation_in_place() {
+	native_batch_receipts_disabled_for_test = true
+	defer { native_batch_receipts_disabled_for_test = false }
 	directory := os.join_path(os.temp_dir(), 'vox-generated-corrupt-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	for visit in 0 .. 2 {

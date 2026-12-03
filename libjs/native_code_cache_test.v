@@ -75,6 +75,7 @@ fn test_second_vm_uses_native_code_on_its_first_execution_without_a_compiler_or_
 			assert activity.entries == 0
 		} else {
 			assert before.cache_hits == 3 && before.cache_misses == 0
+			assert before.batch_receipt_hits == u64(if use_native_batch_receipts() { 3 } else { 0 })
 			assert activity.entries == 3 && activity.fast_steps > 0 && activity.slow_steps > 0
 		}
 		after := vm.flush_native_code_cache()!
@@ -143,6 +144,9 @@ fn test_abandoning_cold_native_keys_releases_pending_registrations() {
 }
 
 fn test_persistent_native_cache_rejects_changed_source_and_corrupt_records_without_replaying_effects() {
+	// Exercise the individual-receipt fallback as well as the batch path below.
+	native_batch_receipts_disabled_for_test = true
+	defer { native_batch_receipts_disabled_for_test = false }
 	directory := revisit_cache_directory()
 	defer { os.rmdir_all(directory) or {} }
 	mut first := VM.create()
@@ -171,6 +175,34 @@ fn test_persistent_native_cache_rejects_changed_source_and_corrupt_records_witho
 	assert corrupt.flush_native_code_cache()!.compiler_invocations == 0
 	assert revisit_script(mut corrupt, 'count')!.as_double() == 1
 	corrupt.close_native_code()!
+}
+
+fn test_batch_receipt_rejects_a_changed_library_and_runs_the_script_once() {
+	if !use_native_batch_receipts() { return }
+	directory := revisit_cache_directory()
+	defer { os.rmdir_all(directory) or {} }
+	source := 'var count=0;count++;count'
+	mut first := VM.create()
+	create_simple_execution_context(mut first)
+	first.enable_native_code_cache(directory, '/usr/bin/clang')!
+	assert revisit_script(mut first, source)!.as_double() == 1
+	first.flush_native_code_cache()!
+	first.close_native_code()!
+	mut libraries := os.walk_ext(directory, '.dylib')
+	libraries << os.walk_ext(directory, '.so')
+	assert libraries.len == 1
+	mut library := os.open_append(libraries[0])!
+	library.write_string('changed library')!
+	library.close()
+	mut reopened := VM.create()
+	create_simple_execution_context(mut reopened)
+	reopened.enable_native_code_cache(directory, '/usr/bin/false')!
+	reopened.diagnose_native_code(true)!
+	assert revisit_script(mut reopened, source)!.as_double() == 1
+	stats := reopened.native_code_cache_stats()
+	assert stats.cache_hits == 0 && stats.batch_receipt_hits == 0 && stats.invalid_entries == 1
+	assert reopened.diagnose_native_code(false)!.entries == 0
+	reopened.close_native_code()!
 }
 
 fn test_module_linking_and_body_reuse_native_code_in_a_fresh_module_environment() {
