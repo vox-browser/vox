@@ -388,8 +388,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	return source, fast_count
 }
 
-fn native_source_with_tables(executables []&Executable, fast_compile bool, mut tables NativeBulkTables) !(string, int, int) {
-	mut source := strings.new_builder(16384)
+fn write_native_preamble(mut source strings.Builder, fast_compile bool, whole_functions bool) {
 	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>\n#include <string.h>')
 	source.writeln('typedef struct { void *bits; } NV;')
 	source.writeln('_Static_assert(sizeof(NV)==${sizeof(Value)}, "Value size");')
@@ -401,7 +400,6 @@ fn native_source_with_tables(executables []&Executable, fast_compile bool, mut t
 	source.writeln(native_length_helpers())
 	source.writeln(native_index_helpers())
 	source.writeln(native_binding_helpers())
-	whole_functions := fast_compile && use_native_bulk_functions()
 	if fast_compile {
 		source.writeln(native_bulk_budget_helpers)
 		source.writeln(native_bulk_step_helpers)
@@ -411,6 +409,12 @@ fn native_source_with_tables(executables []&Executable, fast_compile bool, mut t
 		if use_native_combined_helpers { source.writeln(native_combined_helper_steps) }
 		if whole_functions { write_native_bulk_function_runner(mut source) }
 	}
+}
+
+fn native_source_with_tables(executables []&Executable, fast_compile bool, mut tables NativeBulkTables) !(string, int, int) {
+	mut source := strings.new_builder(16384)
+	whole_functions := fast_compile && use_native_bulk_functions()
+	write_native_preamble(mut source, fast_compile, whole_functions)
 	preamble_length := source.len
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }

@@ -59,6 +59,13 @@ class ChatGPTInstructionsTests(unittest.TestCase):
         other_output = str(job).replace('b' * 32, 'd' * 32)
         foreign_body = dict(compile_body, command=compile_body['command'].replace(f'{job}/code.dylib', f'{other_output}/code.dylib'))
         self.assertEqual(verify([root, foreign_body, body_frontend], 101), set())
+        runner = Path('/fixture/Vox.app/Contents/Resources') / ('libjs-bulk-runner-' + 'e' * 64 + '.o')
+        verify_runner = comparison.libjs_compiler_helpers(profile, clang, (runner,))
+        linked_body = dict(compile_body, command=compile_body['command'].replace(' -o ', f' {runner} -o '))
+        self.assertEqual(verify_runner([root, linked_body, body_frontend], 101), {102, 103})
+        self.assertEqual(verify([root, linked_body, body_frontend], 101), set())
+        foreign_runner = dict(linked_body, command=linked_body['command'].replace(str(runner), str(job / runner.name)))
+        self.assertEqual(verify_runner([root, foreign_runner, body_frontend], 101), set())
 
     def input_fixture(self, root):
         archive = root / 'archive'

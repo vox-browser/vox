@@ -8,6 +8,7 @@ import time
 const native_compiler_preamble_enabled = os.getenv('VOX_LIBJS_NATIVE_COMPILER_PREAMBLE') != '0'
 const diagnose_native_compiler_preamble = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const native_compiler_integrated = os.getenv('VOX_LIBJS_NATIVE_COMPILER_INTEGRATED') != '0'
+const native_compiler_shared_runner = os.getenv('VOX_LIBJS_NATIVE_COMPILER_SHARED_RUNNER') != '0'
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -15,6 +16,7 @@ struct NativeLibraryBuild {
 	stats           NativeCodeStats
 	optimization    NativeLibraryOptimization
 	preamble_length int
+	runner_object   string
 }
 
 enum NativeLibraryOptimization {
@@ -43,6 +45,13 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		binary: optimization == .fast_isel && use_native_binary_tables && use_native_word_literals()
 	}
 	source, fast_count, preamble_length := native_source_with_tables(selected, fast_compile, mut tables)!
+	use_preamble := native_compiler_preamble_enabled && optimization == .fast_isel
+		&& selected.len > native_startup_batch_functions
+	runner := if use_preamble && native_compiler_shared_runner && use_native_bulk_functions()
+		&& selected.any(it.instructions.len >= native_bulk_function_minimum
+			&& it.instructions.len == int(it.bytecode_length)) {
+		packaged_native_bulk_runner(source[..preamble_length])
+	} else { '' }
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
 	optimization_key := match optimization {
@@ -52,7 +61,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	}
 	table_key := if tables.data.len == 0 { '' }
 		else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}' + source)
+	runner_key := if runner == '' { '' } else { 'packaged-bulk-runner:' }
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -88,9 +98,16 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		job:      job
 		stats:    stats
 		optimization: optimization
-		preamble_length: if native_compiler_preamble_enabled && optimization == .fast_isel
-			&& selected.len > native_startup_batch_functions { preamble_length } else { 0 }
+		preamble_length: if use_preamble { preamble_length } else { 0 }
+		runner_object: runner
 	}
+}
+
+fn packaged_native_bulk_runner(preamble string) string {
+	executable := native_cache_executable() or { return '' }
+	resources := os.join_path(os.dir(os.dir(executable)), 'Resources')
+	path := os.join_path(resources, native_bulk_runner_filename(preamble))
+	return if os.is_file(path) { path } else { '' }
 }
 
 fn (build &NativeLibraryBuild) discard() {
@@ -142,7 +159,11 @@ fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string
 	if build.preamble_length == 0 { return false }
 	source := os.read_file(input) or { return false }
 	if build.preamble_length >= source.len { return false }
-	preamble := source[..build.preamble_length]
+	mut preamble := source[..build.preamble_length]
+	if build.runner_object != '' {
+		definition := preamble.index(native_bulk_runner_definition) or { return false }
+		preamble = preamble[..definition] + native_bulk_runner_external + ';\n'
+	}
 	base := os.join_path(os.dir(build.job), 'preamble-${native_cache_digest_string(preamble)}')
 	header := base + '.h'
 	if !os.is_file(header) {
@@ -166,13 +187,17 @@ fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string
 	}
 	body := os.join_path(build.job, 'body.c')
 	os.write_file(body, source[build.preamble_length..]) or { return false }
-	run_native_compiler([...args, '-dynamiclib', '-include-pch', compiled, body, '-o', output]) or {
+	mut command := [...args, '-dynamiclib', '-include-pch', compiled, body]
+	if build.runner_object != '' { command << build.runner_object }
+	command << ['-o', output]
+	run_native_compiler(command) or {
 		// A compiler or SDK update can invalidate the PCH. The ordinary
 		// compile still has the complete source, and the next job can rebuild it.
 		os.rm(compiled) or {}
 		return false
 	}
 	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used precompiled header') }
+	if diagnose_native_compiler_preamble && build.runner_object != '' { eprintln('LibJS native compiler: used packaged bulk runner') }
 	return true
 }
 

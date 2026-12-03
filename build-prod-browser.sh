@@ -499,6 +499,14 @@ if [ ! -f "$compile_dir/Vox" ]; then
     v_tool freeze_browser_compile "$@"
 fi
 executable="$compile_dir/Vox"
+# Build the common native runner once with the browser's generated Value ABI.
+# Keep the object in signed resources so cold LibJS batches can link it directly.
+if [ "$(uname -m)" = arm64 ] && [ -z "$v8_library" ]; then
+    runner_source="$compile_dir/libjs-bulk-runner.c"
+    runner_object=$("$executable" --vox-emit-native-bulk-runner "$runner_source")
+    /usr/bin/clang -O2 -std=c11 -fno-strict-aliasing -c "$runner_source" \
+        -o "$resources_dir/$runner_object"
+fi
 # Perform Mach-O rewrites in compiler scratch, where install_name_tool can
 # create its temporary executable even when the bundle volume is nearly full.
 v_tool localize_bundle_rpaths "$executable" "$build_dir"

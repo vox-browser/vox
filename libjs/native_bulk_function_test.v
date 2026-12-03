@@ -1,5 +1,6 @@
 module libjs
 
+import dl
 import os
 import rand
 
@@ -64,4 +65,59 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 		modes << observed
 	}
 	assert modes[0] == modes[1]
+}
+
+fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {
+	panic('Unexpected VM fallback at ${pc}')
+}
+
+fn test_packaged_bulk_runner_links_and_invalid_object_uses_full_source() {
+	$if macos && arm64 {
+		if !native_compiler_preamble_enabled || !native_bulk_functions_enabled || !use_native_word_literals() { return }
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		tmp := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+		directory := os.join_path(tmp, 'vox-packaged-runner-' + rand.uuid_v4())
+		os.mkdir(directory)!
+		defer { os.rmdir_all(directory) or {} }
+		runner_source := os.join_path(directory, 'runner.c')
+		runner_name := write_native_bulk_runner_source(runner_source)!
+		runner := os.join_path(directory, runner_name)
+		run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing', '-c',
+			runner_source, '-o', runner])!
+		mut instructions := [Instruction{op: .mov, lhs: Operand.constant(0), dst: Operand.register(5)}]
+		for _ in 1 .. native_bulk_function_minimum - 1 { instructions << Instruction{op: .nop} }
+		instructions << Instruction{op: .end, lhs: Operand.register(5)}
+		mut executable := &Executable{
+			registers_and_locals_count: 6
+			constants: [Value.from_i32(17), Value.from_i32(29)]
+			instructions: instructions
+			bytecode_length: u32(instructions.len)
+		}
+		selected := []&Executable{len: native_startup_batch_functions + 1, init: executable}
+		for index, expected in executable.constants {
+			executable.instructions[0].lhs = Operand.constant(u32(index))
+			build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+			source := os.read_file(os.join_path(build.job, 'code.c'))!
+			preamble := source[..build.preamble_length]
+			assert native_bulk_runner_filename(preamble) == runner_name
+			definition := preamble.index(native_bulk_runner_definition) or { panic('Missing bulk runner definition') }
+			declarations := preamble[..definition] + native_bulk_runner_external + ';\n'
+			pch := os.join_path(directory, 'preamble-${native_cache_digest_string(declarations)}.pch')
+			if index == 1 { os.write_file(runner, 'not a valid object')! }
+			linked := NativeLibraryBuild{...build, runner_object: runner}
+			compiled := linked.load(linked.compile()!)!
+			defer { dl.close(compiled.handle) }
+			entry := compiled.entries.last()
+			frame := ExecutionContext.create(6, executable.constants, 0)
+			mut budget := u64(instructions.len)
+			mut pc := u32(0)
+			mut steps := u64(0)
+			result := entry(unsafe { nil }, frame.values.data, &budget, 1, &pc,
+				unexpected_packaged_runner_step, &steps, 0)
+			assert result == 0xffffffff && pc == 0xfffffffe && budget == 0 && steps == instructions.len
+			assert frame.values[register_return_value].as_i32() == expected.as_i32()
+			assert os.is_file(pch) == (index == 0)
+		}
+	}
 }

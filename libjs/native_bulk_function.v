@@ -15,6 +15,9 @@ const native_plan_coercible = u32(12)
 const native_plan_property = u32(13)
 const native_plan_length = u32(14)
 const native_plan_index = u32(15)
+const native_bulk_runner_signature = 'uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
+const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
+const native_bulk_runner_external = '__attribute__((visibility("hidden"))) ${native_bulk_runner_signature}'
 
 $if test {
 	__global native_bulk_functions_for_test bool
@@ -97,8 +100,7 @@ fn native_bulk_function(executable &Executable) !NativeBulkFunction {
 // performs the same guards before charging the budget. Helpers retain control
 // of exceptions and suspension, including nonsequential return positions.
 fn write_native_bulk_function_runner(mut source strings.Builder) {
-	source.writeln('static uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,
- uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}]) {
+	source.writeln('${native_bulk_runner_definition}
  uint32_t current=*pc;
  PropertyRead property=properties ? property_reader(state) : 0;
  while(current<length) {
@@ -176,6 +178,20 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
  if(current!=UINT32_MAX) *pc=current;
  return UINT32_MAX;
 }')
+}
+
+fn native_bulk_runner_filename(preamble string) string {
+	return 'libjs-bulk-runner-${native_cache_digest_string(preamble)}.o'
+}
+
+// The production packager runs the finished browser to emit an object source
+// with the exact Value and callback layout that the runtime compiler will use.
+pub fn write_native_bulk_runner_source(path string) !string {
+	mut source := strings.new_builder(16384)
+	write_native_preamble(mut source, true, true)
+	preamble := source.str()
+	os.write_file(path, preamble.replace_once(native_bulk_runner_definition, '${native_bulk_runner_external} {'))!
+	return native_bulk_runner_filename(preamble)
 }
 
 fn (plan &NativeBulkFunction) write_source(mut source strings.Builder, mut tables NativeBulkTables, index int) {

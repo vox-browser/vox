@@ -132,7 +132,7 @@ def vox_libjs_gate(audit):
     return dict(engine='libjs', libjs_execution_generation=runtime['libjs_execution_generation'])
 
 
-def libjs_compiler_helpers(profile, clang):
+def libjs_compiler_helpers(profile, clang, runner_objects=()):
     """Match the pinned compiler, its live browser parent, and its private input."""
     clang = str(clang)
     cache = re.escape(str(profile.resolve() / 'libjs-native-code'))
@@ -142,6 +142,8 @@ def libjs_compiler_helpers(profile, clang):
     common = r' -std=c11 -fno-strict-aliasing '
     fast_isel = r'(?: -fintegrated-cc1)? -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1'
     fast = re.escape(clang) + fast_isel + common
+    runner_arg = ('(?: (?:' + '|'.join(re.escape(str(path)) for path in runner_objects) + '))?'
+                  if runner_objects else '')
     drivers = [
         re.compile(re.escape(clang) +
             rf'(?: -O2| -O1 -fno-inline-functions| -O0|{fast_isel})'
@@ -149,7 +151,8 @@ def libjs_compiler_helpers(profile, clang):
         re.compile(fast + rf'-x c-header (?P<input>(?P<abi>{abi})/{preamble}\.h)'
             + rf' -o (?P=abi)/{job}/preamble\.pch'),
         re.compile(fast + rf'-dynamiclib -include-pch (?P<abi>{abi})/{preamble}\.pch'
-            + rf' (?P<input>(?P<job>(?P=abi)/{job})/body\.c) -o (?P=job)/code\.dylib'),
+            + rf' (?P<input>(?P<job>(?P=abi)/{job})/body\.c)' + runner_arg
+            + r' -o (?P=job)/code\.dylib'),
     ]
 
     def verify(members, root_pid):
@@ -329,7 +332,10 @@ def run(args):
     if args.vox_js_engine == 'libjs':
         clang = Path(subprocess.check_output(['/usr/bin/xcrun', '--find', 'clang'], text=True).strip()).resolve()
         paths.add(clang)
-        settings.vox_coalition_helpers = lambda profile: libjs_compiler_helpers(profile, clang)
+        resources = apps['vox'] / 'Contents/Resources'
+        runner_objects = tuple(sorted(path for path in resources.glob('libjs-bulk-runner-*.o')
+                                      if re.fullmatch(r'libjs-bulk-runner-[0-9a-f]{64}\.o', path.name)))
+        settings.vox_coalition_helpers = lambda profile: libjs_compiler_helpers(profile, clang, runner_objects)
     paths.update(reference_audit_paths)
     paths.update(p for p in archive.rglob('*') if p.is_file())
     paths.update(Path(__file__).parent / name for name in [

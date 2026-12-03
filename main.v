@@ -28,6 +28,7 @@ import http
 import imageraster
 import infra
 import layout
+import libjs
 import loader
 import math
 import mimesniff
@@ -8714,6 +8715,15 @@ fn main() {
 }
 
 fn run_browser(arguments []string) {
+	if arguments.len > 1 && arguments[1] == '--vox-emit-native-bulk-runner' {
+		if arguments.len != 3 { exit(2) }
+		name := libjs.write_native_bulk_runner_source(arguments[2]) or {
+			eprintln('Vox: could not write the LibJS bulk runner: ${err.msg()}')
+			exit(1)
+		}
+		println(name)
+		return
+	}
 	load_instruction_stage := processmetrics.begin_instruction_stage('browser_main')
 	defer { load_instruction_stage.finish() }
 	configure_browser_javascript_startup()
