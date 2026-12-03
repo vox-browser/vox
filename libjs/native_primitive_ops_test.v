@@ -38,6 +38,7 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 			'var threw=false;try{eq({valueOf(){throw 42}},42)}catch(e){threw=e===42}threw',
 			'truth("") && !truth("x") && !truth("\\u0000") && !truth("\\ud800") && truth(0n) && !truth(1n)',
 			'truth(undefined) && truth(null) && truth(false) && !truth(true) && truth(NaN) && truth(-0) && !truth(-1) && !truth(0.5) && !truth(Infinity) && !truth(Symbol()) && !truth({})',
+			'!truth(-Infinity) && !truth(5e-324) && !truth(-5e-324) && truth(+0) && truth(0/-1)',
 		] {
 			mut script := Script.parse(source, vm.realm(), 'native-primitives-check.js', unsafe { nil })!
 			assert vm.run(mut script)!.to_boolean(), source

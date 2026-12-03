@@ -37,9 +37,12 @@ static const uint16_t *string_data(NV v) {
 }
 static int primitive_truth(NV v) {
  uintptr_t bits=(uintptr_t)v.bits;
- if(bits>=NV_I32_TAG) return (uint32_t)bits!=0;
- if(bits>=NV_DOUBLE_BIAS) { double n=decoded_number(v); return n!=0 && n==n; }
  if(bits<NV_CELL_MIN) return bits==${value_true_bits};
+ if(bits>=NV_I32_TAG) return (uint32_t)bits!=0;
+ if(bits>=NV_DOUBLE_BIAS) {
+  uint64_t magnitude=(bits-NV_DOUBLE_BIAS)&UINT64_C(${value_f64_magnitude_mask});
+  return magnitude!=0 && magnitude<=UINT64_C(${value_f64_infinity_bits});
+ }
  switch(*(const uint8_t*)v.bits) {
  case ${int(ValueTag.string)}: return string_length(v)!=0;
  case ${int(ValueTag.symbol)}: case ${int(ValueTag.object)}: case ${int(ValueTag.accessor)}: return 1;

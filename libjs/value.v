@@ -35,6 +35,8 @@ const value_cell_min = u64(4096)
 const value_double_bias = u64(1) << 49
 const value_i32_tag = u64(0xffff000000000000)
 const value_nan_bits = u64(0x7ff8000000000000)
+const value_f64_magnitude_mask = u64(0x7fffffffffffffff)
+const value_f64_infinity_bits = u64(0x7ff0000000000000)
 
 pub struct Value {
 	// A pointer field keeps arrays and enclosing structs visible to the GC.
@@ -270,19 +272,23 @@ pub fn (value Value) as_function() FunctionObject {
 }
 
 // 7.1.2 ToBoolean ( argument ), https://tc39.es/ecma262/#sec-toboolean
+@[inline]
 pub fn (value Value) to_boolean() bool {
-	return match value.tag() {
-		.empty, .undefined, .null { false }
-		.boolean { value.as_bool() }
-		// NaN compares unequal to itself.
-		.int32, .double {
-			number := value.as_double()
-			number != 0.0 && number == number
+	bits := u64(value.bits)
+	if bits < value_cell_min { return bits == value_true_bits }
+	if bits >= value_double_bias {
+		if bits >= value_i32_tag { return u32(bits) != 0 }
+		// With the sign stripped, both zeroes have zero magnitude and NaNs
+		// have greater magnitude bits than infinity.
+		magnitude := (bits - value_double_bias) & value_f64_magnitude_mask
+		return magnitude != 0 && magnitude <= value_f64_infinity_bits
+	}
+	return unsafe {
+		match *(&ValueTag(value.bits)) {
+			.string { !(&PrimitiveString(value.bits)).is_empty() }
+			.bigint { (&BigInt(value.bits)).big_integer.signum != 0 }
+			else { true }
 		}
-		.string { !value.as_string().is_empty() }
-		.symbol, .object, .accessor, .binding_reference, .super_reference, .iterator_record,
-		.property_name_iterator { true }
-		.bigint { value.as_bigint().big_integer.signum != 0 }
 	}
 }
 

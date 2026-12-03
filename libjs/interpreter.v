@@ -829,24 +829,8 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.branch {
 					value := unsafe { values[slot.lhs] }
-					// 7.1.2 ToBoolean, except for an uninitialized operand and BigInts.
-					mut truthy := false
-					mut known := true
-					if value.tag() == .boolean {
-						truthy = value.as_bool()
-					} else if value.tag() == .object || value.tag() == .symbol {
-						truthy = true
-					} else if value.tag() == .undefined || value.tag() == .null {
-						truthy = false
-					} else if value.is_number() {
-						truthy = value.as_double() != 0.0 && value.as_double() == value.as_double()
-					} else if value.tag() == .string {
-						truthy = value.as_string().utf16.len() != 0
-					} else {
-						known = false
-					}
-					if known {
-						if truthy == (instruction.op == .jump_if_true) {
+					if !value.is_special_empty_value() {
+						if value.to_boolean() == (instruction.op == .jump_if_true) {
 							frame.program_counter = instruction.target
 						} else {
 							frame.program_counter++
@@ -876,26 +860,10 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					}
 				}
 				.logical_not {
-					// ToBoolean as in .branch.
 					value := unsafe { values[slot.lhs] }
-					mut truthy := false
-					mut known := true
-					if value.tag() == .boolean {
-						truthy = value.as_bool()
-					} else if value.tag() == .object || value.tag() == .symbol {
-						truthy = true
-					} else if value.tag() == .undefined || value.tag() == .null {
-						truthy = false
-					} else if value.is_number() {
-						truthy = value.as_double() != 0.0 && value.as_double() == value.as_double()
-					} else if value.tag() == .string {
-						truthy = value.as_string().utf16.len() != 0
-					} else {
-						known = false
-					}
-					if known {
+					if !value.is_special_empty_value() {
 						unsafe {
-							values[slot.dst] = Value.from_bool(!truthy)
+							values[slot.dst] = Value.from_bool(!value.to_boolean())
 						}
 						frame.program_counter++
 						continue

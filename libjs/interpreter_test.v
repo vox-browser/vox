@@ -63,6 +63,30 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 	}
 }
 
+fn test_inline_truthiness_branches_and_negation_keep_uninitialized_operand_errors() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	reg := Operand.register(5)
+	for op in [OpCode.jump_if_true, .jump_if_false, .not_op] {
+		executable := &Executable{
+			registers_and_locals_count: 6
+			instructions: [
+				Instruction{op: .get_argument, dst: reg}
+				Instruction{op: op, dst: reg, lhs: reg, target: 2}
+				Instruction{op: .end, lhs: reg}
+			]
+			bytecode_length: 3
+		}
+		mut empty := bytecode_frame(mut vm, executable, [js_special_empty_value()])
+		if _ := run_bytecode(mut vm, mut empty, executable, ExecutionLimits{}) {
+			assert false, 'an uninitialized operand must still fail'
+		} else {
+			assert is_throw_completion(err)
+			assert (thrown_value(err).as_object().error_message() or { '' }) == 'Bytecode read an uninitialized operand'
+		}
+	}
+}
+
 fn test_operand_encoding_and_linked_value_layout() {
 	executable := &Executable{
 		registers_and_locals_count: 8
