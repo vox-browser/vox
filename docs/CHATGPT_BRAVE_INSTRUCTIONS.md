@@ -1,5 +1,151 @@
 # ChatGPT instruction comparison
 
+## Origin-thread LibJS compiler completion on December 3, 2026
+
+Commit `d0e137428` notifies the browser when a background native
+library is ready. A document installs it at the next idle boundary
+without keeping a repeating 50 ms poll active while Clang runs.
+The timer still handles quiet-period scheduling, work queued after
+installation, and any installation deferred by an active VM.
+The document cancels its notification before releasing the timer's
+capture. A detached result can still publish to disk.
+`VOX_LIBJS_NATIVE_COMPLETION_POLL=1` selects timer polling.
+
+The opt-in eager startup path now uses the faster bulk compiler
+settings for its bounded early batches. Other startup compilation
+retains the existing optimized first batch. Eager startup remains
+opt-in through `VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=1`.
+
+On the preceding build, native diagnostics showed no compiled
+entries at capture in two ordinary cold replays. Enabling eager
+startup produced 3,309 and 317 native entries, with 32,526 and
+3,314 direct steps. The corresponding browser-process counts were
+28,531,427,974 and 29,973,358,747 instructions, versus
+28,099,444,783 and 28,197,158,151 for the matched ordinary visits.
+All four captures matched the sealed archive's exact active pixels
+and full content. This was an instrumented baseline.
+
+Origin-thread delivery and cancellation passed in default GC and
+`-gc none`. The eager-batch and completion tests passed with V
+`0.5.2 3c6a222`, `-enable-globals -memory-limit 10G -cc clang`,
+and the two GC modes. The completion suite and the focused
+eager-startup test passed staged `-prod -prealloc -gc none
+-d vox_js_heap` with arena and retired-heap poisoning enabled.
+The older staged cold-queue test hit an array bounds panic with or
+without the eager startup setting and also with both poison
+checks disabled. A standalone browser test build
+was stopped by the memory guard, and a separate check with staged
+modules exhausted V's 10 GiB compiler limit. Both exact upstream
+AST runs returned 99 of 100 and retained the `classes.js` mismatch.
+
+### Published build and matched replay
+
+The published executable SHA-256 was
+`87da916b2ea52c2db527ca41bdc2387f4d5888ddacdf4d9d3432f82404f0abb6`.
+The managed build used 33 C units with V `-prod -parallel-cc`.
+Its verified checkout inputs included local changes. The LibJS
+headless smoke and its guard exited zero.
+
+Fresh one-scale replays of the sealed archive used default cold
+private profiles and a fixed five-second observation setting.
+Every visit executed in LibJS with JavaScriptCore uninitialized.
+HTML bootstrap, full content, browser exits and exact active PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+passed throughout. The diagnostic notification run recorded nine
+completion scopes at capture, 1,040 installed bodies, 189 native
+entries and 1,022 direct steps. The diagnostic polling run recorded
+zero completion scopes, 656 installed bodies and zero native
+entries. A separate eager diagnostic installed 1,046 bodies and
+ran 2,375 native entries with 41,136 direct steps. Its non-eager
+control installed 654 bodies and ran zero native entries.
+
+The unprofiled pairs below use the same executable. The counts
+cover the Vox process from launch through document PNG
+encoding. Each variant retains the same instruction endpoint.
+
+| Pair | Timer polling | Completion notification |
+| --- | ---: | ---: |
+| 1 | 28,245,290,125 | 28,068,469,667 |
+| 2 | 28,090,962,033 | 29,021,768,968 |
+| 3 | 28,098,351,138 | 28,156,399,337 |
+| 4 | 29,358,142,914 | 28,198,709,822 |
+
+Medians were 28,171,820,631.5 and 28,177,554,579.5 instructions.
+The notification median was **0.02% higher**, with overlapping
+ranges. The two eager timing pairs on notification delivery used
+28,135,682,109 and 29,746,814,431 instructions with eager startup
+off, and 28,521,739,275 and 29,029,675,836 with it on. Eager
+installed 1,180 and 1,064 bodies versus 784 in both controls. Its
+process median was **0.57% lower**, with overlapping ranges. The
+matched tests establish no page-level instruction saving, so the
+5,000,000-instruction broad verification cadence does not advance.
+The guard recorded all 16 browser PIDs across the instrumented
+and unprofiled runs, with no adoption errors and 826,851,328 bytes
+peak aggregate RSS. Both replay and guard exited zero.
+
+The unprofiled launch loads were 5.89–9.18 on 18 logical CPUs.
+The preceding instrumented baseline executable was
+`96704c493b48d17fd3dc7136dd85349daaf8df7cde91dbab420d65cb323967ac`
+at `a8dfdcf81`, also a 33-unit parallel build. Its four browsers
+and guard exited zero.
+
+A guarded loopback fixture held the external compiler before it
+could run. The document delivered three successful heartbeats
+with the expected arithmetic result while the compiler was blocked.
+After release, the browser installed five bodies through completion
+notification and executed 126 native entries and 657 direct steps.
+The final DOM still showed `42`. Browser and guard exited zero.
+
+### Cold comparison against Brave
+
+Seven alternating original-origin pairs used unchanged author
+scripts and the sealed archive, fresh private browser profiles,
+five seconds of settling at an unfocused 1024×768 viewport and 2×
+scale, and retained OS filesystem and shader caches. Exclusive
+coalition counts start at browser creation. Vox samples after PNG
+encoding. Brave's two readings bracket CDP capture and delivery.
+The replay manifest and reference PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.59 reported Chrome/158.0.8127.92. Its launcher and
+framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+One-minute launch loads were 4.95–6.06 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox compiled bodies at capture |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 47,646,988,125 | 16,448,920,079–16,458,739,890 | 29,850,485,286 | 656 |
+| 2 | 51,362,198,010 | 16,531,970,235–16,562,309,610 | 29,745,446,338 | 528 |
+| 3 | 47,425,751,779, ownership rejected | 16,587,093,488–16,603,767,495 | 28,539,411,502 | 528 |
+| 4 | 47,765,260,214 | 16,568,966,814–16,584,126,406 | 28,721,474,644 | 784 |
+| 5 | 46,160,500,129, ownership rejected | 16,533,519,281–16,575,287,241 | 28,746,405,311 | 656 |
+| 6 | 49,229,243,493, ownership rejected | 16,553,756,545–16,586,135,540 | 29,888,757,905 | 784 |
+| 7 | 50,641,265,031 | 16,368,106,921–16,383,083,588 | 28,753,634,097 | 528 |
+
+All 14 captures independently passed exact pixels, full content,
+and author bootstrap. The Vox captures executed LibJS with no
+JavaScriptCore context. All fourteen browsers exited zero. The
+observer could not match the Vox coalition task counts at PNG
+encoding in pairs 3, 5, and 6. Two additional tasks were live in
+those endpoint readings and were gone by the later stable scans.
+The four admissible pairs had medians of **49,203,262,622.5 Vox
+instructions** and **16,490,445,157 Brave lower-bound instructions**.
+The highest admissible Vox count divided by the lowest Brave
+lower bound was **3.1379×**. The benchmark and guard exited 1.
+The guard had no adoption errors and recorded 71 process
+identities and a peak aggregate RSS of 859,897,856 bytes. The
+cohort falls short of the seven-pair requirement and of the 5%
+Brave target. Its timings do not establish a cold page saving.
+
+On the live guest homepage, the same build loaded the composer
+and recorded 7,184 compiled bodies, 2,733 native entries and
+64,395 direct steps at capture. JavaScriptCore remained
+uninitialized. The page reported
+`lightweight_web_app_entry_transport_failed initial transport_error`.
+Browser and guard exited zero. This visit verified homepage load
+and left live prompt submission unverified.
+
 ## Shared native plans for bulk LibJS functions on December 3, 2026
 
 Commit `56826c797` emits a native entry and an immutable operand
