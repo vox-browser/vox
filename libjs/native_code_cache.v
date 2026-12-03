@@ -9,6 +9,8 @@ import os
 import platform
 import time
 
+const native_sort_all_pending_keys = os.getenv('VOX_LIBJS_NATIVE_SORT_ALL_PENDING') == '1'
+
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
 // a new VM can attach code before an executable's first instruction runs.
 @[heap]
@@ -591,7 +593,7 @@ fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 	mut keys := []string{}
 	mut selected := []&Executable{}
 	mut instructions := u64(0)
-	for key in cache.pending.keys().sorted() {
+	for key in native_pending_batch_candidates(cache.pending.keys()) {
 		executable := cache.pending[key] or { return error('Missing pending native executable') }
 		if selected.len > 0 && (selected.len >= native_batch_receipt_limit || instructions + u64(executable.instructions.len) > 32768) { break }
 		vm.validate_native_candidate(executable)!
@@ -600,6 +602,46 @@ fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 		instructions += u64(executable.instructions.len)
 	}
 	return keys, selected
+}
+
+@[inline]
+fn native_batch_key_prefix(key string) int {
+	return if key.len == 0 { 0 } else { int(unsafe { key.str[0] }) + 1 }
+}
+
+// Retain the entire bucket containing the last key that could fit. Sorting
+// these candidates gives the same prefix as sorting the whole map, including
+// when the instruction budget stops the batch before it reaches its count cap.
+fn native_pending_batch_candidates(pending []string) []string {
+	if native_sort_all_pending_keys { return pending.sorted() }
+	mut candidates := unsafe { pending }
+	if candidates.len > 2 * native_batch_receipt_limit {
+		mut bucket_sizes := [257]int{}
+		unsafe {
+			mut keys := &string(candidates.data)
+			for index in 0 .. candidates.len { bucket_sizes[native_batch_key_prefix(keys[index])]++ }
+			mut needed := native_batch_receipt_limit
+			mut cutoff := 0
+			for prefix, size in bucket_sizes {
+				if size >= needed {
+					cutoff = prefix
+					break
+				}
+				needed -= size
+			}
+			mut kept := 0
+			for index in 0 .. candidates.len {
+				key := keys[index]
+				if native_batch_key_prefix(key) <= cutoff {
+					keys[kept] = key
+					kept++
+				}
+			}
+			candidates.len = kept
+		}
+	}
+	candidates.sort()
+	return candidates
 }
 
 fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string, compiled NativeCompiledLibrary) ! {

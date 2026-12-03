@@ -4,6 +4,28 @@ module libjs
 import os
 import rand
 
+fn test_native_batch_candidates_keep_the_same_sorted_prefix() {
+	for size in [0, 1, native_batch_receipt_limit, 2 * native_batch_receipt_limit,
+		2 * native_batch_receipt_limit + 1, 4096] {
+		for shared_prefix in [false, true] {
+			mut pending := map[string]u8{}
+			for index in 0 .. size {
+				key := if index == 0 { '' }
+					else if shared_prefix { 'a${size - index}' }
+					else { native_cache_digest_string(index.str()) }
+				pending[key] = 1
+			}
+			expected := pending.keys().sorted()
+			selected := native_pending_batch_candidates(pending.keys())
+			count := if size < native_batch_receipt_limit { size } else { native_batch_receipt_limit }
+			assert selected[..count] == expected[..count]
+			if size == 4096 && !shared_prefix && !native_sort_all_pending_keys {
+				assert selected.len < expected.len
+			}
+		}
+	}
+}
+
 fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finishes_them() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-batches-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
