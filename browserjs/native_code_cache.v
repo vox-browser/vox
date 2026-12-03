@@ -113,6 +113,15 @@ fn (runtime &Runtime) schedule_document_native_cache() {
 				runtime.advance_document_native_cache()
 			})
 		}
+		if owner.agent_vm.has_eager_native_startup_work() {
+			mut timer := owner.libjs_native_cache_timer_
+			if timer.is_active() && timer.interval() != native_cache_batch_delay_ms {
+				timer.restart_with_interval(native_cache_batch_delay_ms)
+			} else {
+				timer.start_with_interval(native_cache_batch_delay_ms)
+			}
+			return
+		}
 		delay := owner.native_cache_quiet_delay_ms(now)
 		if delay == 0 {
 			owner.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
@@ -161,21 +170,33 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 	} else {
 		now := time.sys_mono_now()
 		delay := runtime.native_cache_quiet_delay_ms(now)
-		if delay > 0 && (runtime.has_pending_module_scripts() || runtime.has_pending_libjs_fetches()) {
-			runtime.libjs_native_cache_timer_.start_with_interval(delay)
-			return
-		}
-		runtime.libjs_native_cache_deadline_ = now
-		runtime.prepare_native_module_templates_batch()
-		runtime.agent_vm.start_background_native_cache_batch() or {
-			runtime.fail_document_native_cache(err)
-			return
+		eager := delay > 0 && runtime.agent_vm.has_eager_native_startup_work()
+		if eager {
+			runtime.agent_vm.start_eager_native_startup_batch() or {
+				runtime.fail_document_native_cache(err)
+				return
+			}
+		} else {
+			if delay > 0 && (runtime.has_pending_module_scripts() || runtime.has_pending_libjs_fetches()) {
+				runtime.libjs_native_cache_timer_.start_with_interval(delay)
+				return
+			}
+			runtime.libjs_native_cache_deadline_ = now
+			runtime.prepare_native_module_templates_batch()
+			runtime.agent_vm.start_background_native_cache_batch() or {
+				runtime.fail_document_native_cache(err)
+				return
+			}
 		}
 		if runtime.agent_vm.has_background_native_cache_batch() {
 			if runtime.libjs_compilation_base_ == none {
 				runtime.libjs_compilation_base_ = runtime.native_code_cache_stats().compiled_executables
 			}
 			runtime.libjs_native_cache_timer_.start_with_interval(native_cache_batch_delay_ms)
+			return
+		}
+		if eager && runtime.has_pending_native_cache_work() {
+			runtime.libjs_native_cache_timer_.start_with_interval(delay)
 			return
 		}
 	}

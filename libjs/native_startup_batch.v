@@ -8,6 +8,8 @@ import os
 const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
+const native_cache_eager_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP') != '0'
+const native_eager_startup_calls = u64(16)
 
 struct NativeStartupCandidate {
 	key string
@@ -67,15 +69,38 @@ fn (mut cache NativeCodeCache) prioritize_cold_native_cache_keys(tier &NativeTie
 	return front - start
 }
 
-fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
-	mut cache := tier.persistent or { return true }
-	if native_cache_prioritize_startup && cache.collect_cold_executables && cache.stats.compiled_executables == 0 {
-		priority := cache.prioritize_cold_native_cache_keys(tier)
-		if priority > 0 {
-			tier.resolve_cold_native_cache_keys(priority)
-			if cache.startup_candidates(tier, false).len != 0 { return true }
-		}
+fn (mut tier NativeTier) note_eager_startup_candidate(executable &Executable) {
+	mut cache := tier.persistent or { return }
+	if !cache.collect_cold_executables || executable.instructions.len > native_startup_batch_instructions { return }
+	key := cache.keys[voidptr(executable)] or { return }
+	if key == '' {
+		cache.eager_startup_candidate = true
 	}
+}
+
+// On a large cold queue, enough interpreted calls justify arming a short
+// timer while fetches are still active. Recheck the live slots when it fires.
+pub fn (vm &VM) has_eager_native_startup_work() bool {
+	if !native_cache_prioritize_startup || !native_cache_eager_startup { return false }
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	return cache.collect_cold_executables && cache.eager_startup_candidate
+		&& cache.cold_executables.len >= cold_native_cache_key_batch_size
+}
+
+fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
+	mut cache := tier.persistent or { return false }
+	if !native_cache_prioritize_startup || !cache.collect_cold_executables
+		|| cache.stats.compiled_executables != 0 { return false }
+	cache.eager_startup_candidate = false
+	priority := cache.prioritize_cold_native_cache_keys(tier)
+	if priority == 0 { return false }
+	tier.resolve_cold_native_cache_keys(priority)
+	return cache.startup_candidates(tier, false).len != 0
+}
+
+fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
+	if tier.resolve_startup_native_cache_keys() { return true }
 	return tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
 }
 

@@ -86,16 +86,19 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	}
 	mut delayed := Script.parse(background, vm.realm(), 'background.js', unsafe { nil })!
 	vm.run(mut delayed)!
+	assert !vm.has_eager_native_startup_work()
 	source := 'function startupHot(n){return n+3} for(var i=0;i<40;i++) startupHot(i); startupHot(39)'
 	mut startup := Script.parse(source, vm.realm(), 'startup.js', unsafe { nil })!
 	assert vm.run(mut startup)!.as_i32() == 42
 	before := vm.native_code_cache_stats()
 	assert before.deferred_key_executables > cold_native_cache_key_batch_size
 	assert before.cache_misses == 0
+	assert vm.has_eager_native_startup_work()
 
 	mut tier := vm.native_tier?
 	mut cache := tier.persistent?
-	assert tier.resolve_background_native_cache_keys()
+	assert tier.resolve_startup_native_cache_keys()
+	assert !vm.has_eager_native_startup_work()
 	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables - 1
 	mut storage := platform.new_retained_arena('LibJS cold startup batch test')
 	defer { storage.release() }

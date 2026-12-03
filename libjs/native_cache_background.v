@@ -23,13 +23,23 @@ mut:
 // never reads a VM or its bytecode. Only the origin thread installs entries
 // in the VM, and disk publication can finish after its document closes.
 pub fn (mut vm VM) start_background_native_cache_batch() ! {
+	vm.start_native_cache_batch(false)!
+}
+
+pub fn (mut vm VM) start_eager_native_startup_batch() ! {
+	if vm.has_eager_native_startup_work() { vm.start_native_cache_batch(true)! }
+}
+
+fn (mut vm VM) start_native_cache_batch(startup_only bool) ! {
 	if !vm.native_code_cache_is_idle() {
 		return error('Native disk cache compilation requires an idle VM')
 	}
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.background_batch != none { return }
-	if !tier.resolve_background_native_cache_keys() || cache.pending.len == 0 { return }
+	keys_ready := if startup_only { tier.resolve_startup_native_cache_keys() }
+		else { tier.resolve_background_native_cache_keys() }
+	if !keys_ready || cache.pending.len == 0 { return }
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()

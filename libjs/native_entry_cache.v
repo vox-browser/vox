@@ -82,6 +82,9 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {
 				slot.interpreted_calls++
+				if slot.interpreted_calls == native_eager_startup_calls {
+					tier.note_eager_startup_candidate(executable)
+				}
 				if tier.diagnostics { tier.activity.entry_cache_misses_reused++ }
 				return none
 			}
