@@ -16,6 +16,7 @@
 
 __thread int vox_js_heap_depth;
 void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+int64_t vox_js_heap_scope_reserve[VOX_JS_HEAP_COLLECTED_SCOPES];
 int vox_js_heap_scope_limit;
 int vox_js_heap_matched_scope;
 /* A slot is free again once a collection has freed its retired objects. */
@@ -371,7 +372,7 @@ static inline void *vox_js_heap_malloc_tracked(int64_t size, int scan) {
 void *vox_js_heap_malloc(int64_t size) { return vox_js_heap_malloc_tracked(size, 1); }
 void *vox_js_heap_malloc_atomic(int64_t size) { return vox_js_heap_malloc_tracked(size, 0); }
 
-int vox_js_heap_collect_scope(void *scope) {
+int vox_js_heap_collect_scope(void *scope, int64_t reserve) {
     const char *setting = getenv("VOX_JS_HEAP_DOCUMENT");
     if (!scope || (setting && strcmp(setting, "0") == 0) || vox_js_heap_state != 1 || !vox_js_heap_is_main_thread()) return 0;
     for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
@@ -380,6 +381,7 @@ int vox_js_heap_collect_scope(void *scope) {
     for (int index = 0; index < VOX_JS_HEAP_COLLECTED_SCOPES; index++) {
         if (vox_js_heap_collected_scopes[index] || (vox_js_heap_retired_scopes & (1u << index))) continue;
         vox_js_heap_collected_scopes[index] = scope;
+        vox_js_heap_scope_reserve[index] = reserve > 0 ? reserve : 0;
         if (index >= vox_js_heap_scope_limit) vox_js_heap_scope_limit = index + 1;
         return 1;
     }
@@ -629,7 +631,8 @@ void vox_js_heap_forget_scope(void *scope) {
     for (int index = 0; index < vox_js_heap_scope_limit; index++) {
         if (vox_js_heap_collected_scopes[index] != scope) continue;
         vox_js_heap_collected_scopes[index] = NULL;
-        vox_js_heap_retired_scopes |= 1u << index;
+        if (vox_js_heap_scope_reserve[index] == 0) vox_js_heap_retired_scopes |= 1u << index;
+        vox_js_heap_scope_reserve[index] = 0;
     }
     if (vox_scope_labels_state != 1) return;
     pthread_mutex_lock(&vox_scope_labels_lock);

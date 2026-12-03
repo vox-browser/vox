@@ -20,7 +20,7 @@ fn C.vox_js_heap_mapped_bytes() i64
 fn C.vox_js_heap_collections() i64
 fn C.vox_js_heap_allocated_total() i64
 fn C.vox_js_heap_owns(pointer voidptr) int
-fn C.vox_js_heap_collect_scope(scope voidptr) int
+fn C.vox_js_heap_collect_scope(scope voidptr, reserve i64) int
 fn C.vox_js_heap_routes_scope(scope voidptr) int
 fn C.vox_js_heap_scope_owns(scope voidptr, pointer voidptr) int
 fn C.vox_js_heap_has_retired() int
@@ -142,9 +142,14 @@ pub fn js_heap_weak_cell_epoch() u64 {
 // arenas; VOX_JS_HEAP_DOCUMENT=0 turns this off), and contains() recognizes
 // them. The next collection after its release frees all of them.
 pub fn js_heap_collect_arena(arena &Arena) bool {
+	return js_heap_collect_arena_with_reserve(arena, 0)
+}
+
+// Allocations after the bounded ordinary arena reserve use the collected heap.
+pub fn js_heap_collect_arena_with_reserve(arena &Arena, reserve i64) bool {
 	$if vox_js_heap ? {
 		if arena.scope == unsafe { nil } { return false }
-		return C.vox_js_heap_collect_scope(voidptr(arena.scope)) != 0
+		return C.vox_js_heap_collect_scope(voidptr(arena.scope), reserve) != 0
 	}
 	return false
 }

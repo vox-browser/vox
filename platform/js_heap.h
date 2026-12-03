@@ -27,6 +27,7 @@ static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
  * releasing an ordinary arena does. Main thread only, like platform arenas. */
 #define VOX_JS_HEAP_COLLECTED_SCOPES 8
 extern void *vox_js_heap_collected_scopes[VOX_JS_HEAP_COLLECTED_SCOPES];
+extern int64_t vox_js_heap_scope_reserve[VOX_JS_HEAP_COLLECTED_SCOPES];
 extern int vox_js_heap_scope_limit;  /* slots from here on were never used */
 extern int vox_js_heap_matched_scope; /* for the allocation that follows a match */
 static inline int vox_js_heap_routes_scope(void *scope) {
@@ -38,8 +39,21 @@ static inline int vox_js_heap_routes_scope(void *scope) {
     }
     return 0;
 }
+/* A scope can keep an initial, bounded prefix in its ordinary arena. Once
+ * an allocation cannot fit the remaining reserve, route the rest to libgc. */
+static inline int vox_js_heap_routes_allocation(void *scope, int64_t bytes) {
+    if (!vox_js_heap_routes_scope(scope)) return 0;
+    int64_t *remaining = &vox_js_heap_scope_reserve[vox_js_heap_matched_scope];
+    if (*remaining <= 0) return 1;
+    if (bytes <= *remaining) {
+        *remaining -= bytes;
+        return 0;
+    }
+    *remaining = 0;
+    return 1;
+}
 /* Returns 1 when the scope's allocations will be collected. */
-int vox_js_heap_collect_scope(void *scope);
+int vox_js_heap_collect_scope(void *scope, int64_t reserve);
 void *vox_js_heap_malloc_untracked(int64_t size);
 void *vox_js_heap_malloc_untracked_atomic(int64_t size);
 /* Whether the pointer is into an object of a collected scope. */

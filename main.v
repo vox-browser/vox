@@ -3956,12 +3956,12 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 	app.paint_timing.installation_instructions = processmetrics.begin_instructions()
 	app.paint_timing.submission.begin_installation(app.navigation_generation, app.paint_timing.installation_instructions)
 	scripting_enabled := browser_scripting_enabled(loaded.url, app.script_policy)
-	prepared_document := if document_url := dom.dom_url_parse(loaded.url, dom.url_about_blank(),
-		'UTF-8') {
-		prepare_loaded_browser_navigation_document(loaded, document_url, initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled)
-	} else {
-		prepare_loaded_browser_navigation_document(loaded, dom.url_about_blank(), initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled)
+	document_url := dom.dom_url_parse(loaded.url, dom.url_about_blank(), 'UTF-8') or {
+		dom.url_about_blank()
 	}
+	prepared_document := prepare_loaded_browser_navigation_document(loaded, document_url,
+		initiator_origin, previous_document, unsafe { &dom.Page(app.page_model) }, scripting_enabled,
+		explicit_libjs: app.js_engine == .libjs && !app.warm_libjs)
 	incoming.activate(prepared_document.document)
 	// Preparation synchronously notifies outgoing inactivity observers. Keep
 	// their owner published until the replacement document is ready to attach.

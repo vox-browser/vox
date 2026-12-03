@@ -1,5 +1,7 @@
 module platform
 
+import os
+
 struct JsHeapScopeRecord {
 mut:
 	next  &JsHeapScopeRecord = unsafe { nil }
@@ -157,6 +159,35 @@ fn test_scopes_are_separate() {
 	js_heap_scope_check(c, 50_000)
 	second.release()
 	js_heap_collect()
+}
+
+fn test_collected_scope_keeps_an_ordinary_prefix_and_collects_later_allocations() {
+	if !js_heap_scopes_enabled() || os.getenv('VOX_JS_HEAP_DOCUMENT') == '0' { return }
+	mut storage := new_retained_arena('collected scope with an ordinary prefix')
+	assert js_heap_collect_arena_with_reserve(storage.arena, 512)
+	mut scope := storage.enter_nested()
+	prefix := unsafe { malloc_noscan(128) }
+	// A request that no longer fits switches the rest of the scope to libgc.
+	spill := unsafe { malloc_noscan(512) }
+	later := unsafe { malloc_noscan(32) }
+	scope.finish()
+	assert storage.arena.contains(prefix)
+	assert !js_heap_owns(prefix)
+	assert js_heap_arena_owns(storage.arena, spill)
+	assert js_heap_arena_owns(storage.arena, later)
+	spill_cell := js_heap_weak_cell_new(spill)
+	storage.release()
+	js_heap_collect()
+	assert js_heap_weak_cell_read(spill_cell) == unsafe { nil }
+
+	mut prefix_only := new_retained_arena('collected scope within its reserve')
+	assert js_heap_collect_arena_with_reserve(prefix_only.arena, 512)
+	mut prefix_scope := prefix_only.enter_nested()
+	block := unsafe { malloc_noscan(64) }
+	prefix_scope.finish()
+	assert prefix_only.arena.contains(block) && !js_heap_owns(block)
+	prefix_only.release()
+	assert !js_heap_has_retired()
 }
 
 fn test_slots_are_reused_only_after_a_collection() {

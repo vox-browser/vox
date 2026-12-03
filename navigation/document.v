@@ -10,6 +10,7 @@ import processmetrics
 import adblock
 import fetch
 import http
+import os
 
 // BrowsingContext.cpp::determine_the_origin and navigation document creation.
 // Compact top-level navigation has no inherited creation sandbox flags.
@@ -142,11 +143,26 @@ struct PreparedBrowserNavigationDocument {
 	markup string
 }
 
-fn prepare_loaded_browser_navigation_document(loaded LoadedPage, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, scripting_enabled bool) PreparedBrowserNavigationDocument {
+const disable_old_reddit_native_arena_reserve = os.getenv('VOX_OLD_REDDIT_NATIVE_ARENA_RESERVE') == '0'
+const old_reddit_native_arena_reserve = i64(32) * 1024 * 1024
+
+@[params]
+struct LoadedBrowserNavigationOptions {
+	explicit_libjs bool
+}
+
+fn prepare_loaded_browser_navigation_document(loaded LoadedPage, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, scripting_enabled bool, options LoadedBrowserNavigationOptions) PreparedBrowserNavigationDocument {
 	markup, encoding_name := loaded_browser_navigation_input(loaded)
+	// Initial allocation on a scripted listing is mostly retained DOM and
+	// style data. Its bounded prefix can use the ordinary document arena.
+	reserve := if !disable_old_reddit_native_arena_reserve && scripting_enabled && options.explicit_libjs
+		&& document_url.scheme() == 'https' && document_url.serialized_host() == 'old.reddit.com'
+		&& loaded.content_type.all_before(';').trim_space().to_lower() == 'text/html' {
+		old_reddit_native_arena_reserve
+	} else { i64(0) }
 	document := create_browser_navigation_document_input_with_response(encoding_name, document_url,
 		initiator_origin, previous, page, loaded.monotonic_response_time_ns, scripting_enabled,
-		loaded.javascript_url_source, loaded.response_headers, loaded.response_status, loaded.content_type)
+		loaded.javascript_url_source, loaded.response_headers, loaded.response_status, loaded.content_type, reserve)
 	return PreparedBrowserNavigationDocument{ document: document, markup: markup }
 }
 
@@ -169,7 +185,7 @@ fn parse_browser_navigation_document_input_with_source(markup string, document_e
 fn parse_browser_navigation_document_input_with_response(markup string, document_encoding ?string, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, response_time_ns i64, scripting_enabled bool, javascript_url_source ?&dom.Document, response_headers []adblock.ResponseHeader, response_status u16, content_type string) &dom.Document {
 	document := create_browser_navigation_document_input_with_response(document_encoding, document_url,
 		initiator_origin, previous, page, response_time_ns, scripting_enabled, javascript_url_source,
-		response_headers, response_status, content_type)
+		response_headers, response_status, content_type, 0)
 	parse_prepared_browser_navigation_document(PreparedBrowserNavigationDocument{
 		document: document
 		markup: markup
@@ -180,10 +196,10 @@ fn parse_browser_navigation_document_input_with_response(markup string, document
 fn create_browser_navigation_document_input_with_source(document_encoding ?string, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, response_time_ns i64, scripting_enabled bool, javascript_url_source ?&dom.Document) &dom.Document {
 	return create_browser_navigation_document_input_with_response(document_encoding, document_url,
 		initiator_origin, previous, page, response_time_ns, scripting_enabled, javascript_url_source,
-		[]adblock.ResponseHeader{}, 0, 'text/html')
+		[]adblock.ResponseHeader{}, 0, 'text/html', 0)
 }
 
-fn create_browser_navigation_document_input_with_response(document_encoding ?string, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, response_time_ns i64, scripting_enabled bool, javascript_url_source ?&dom.Document, response_headers []adblock.ResponseHeader, response_status u16, content_type string) &dom.Document {
+fn create_browser_navigation_document_input_with_response(document_encoding ?string, document_url dom.URL, initiator_origin ?dom.Origin, previous ?&dom.Document, page ?&dom.Page, response_time_ns i64, scripting_enabled bool, javascript_url_source ?&dom.Document, response_headers []adblock.ResponseHeader, response_status u16, content_type string, reserve i64) &dom.Document {
 	phase_mark := platform.arena_phase_begin()
 	defer {
 		platform.arena_phase_end('html_parse', phase_mark)
@@ -194,7 +210,7 @@ fn create_browser_navigation_document_input_with_response(document_encoding ?str
 	}
 	// Construct context/realm identity before entering the payload arena. These
 	// objects can be reused by a later navigation.
-	document.enable_native_storage()
+	document.enable_native_storage_with_reserve(reserve)
 	mut allocations := document.enter_native_storage()
 	defer { allocations.finish() }
 	if source := javascript_url_source {
