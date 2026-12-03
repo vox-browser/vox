@@ -1,5 +1,144 @@
 # ChatGPT instruction comparison
 
+## Assembling LibJS bulk entries on arm64 on December 3, 2026
+
+Commit `38a15cc07` assembles the per-function entry points for
+compatible Apple arm64 LibJS batches. Entry points pass their
+immutable operand tables to the optimized runner in the signed
+browser resources. The emitter also writes a C version of the same
+plans for fallback. The assembly route uses the existing instruction
+budget, VM helper, exception and resume conventions. The previous
+compiler route remains available with
+`VOX_LIBJS_NATIVE_ASSEMBLY=0`.
+
+### Compiler component
+
+A prototype using 128 entry symbols from each of three captured
+ChatGPT batches first counted only Clang's driver. Measuring the
+assembler separately exposed the missing child work. Repeating
+object emission with Clang's integrated assembler counted the
+whole frontend process. Those prototype C batches used a mix of
+operand plans and C instructions, and some prototype assembly
+entries used placeholder tables. The production witness below uses
+the same actual plans in both variants.
+
+The published browser supplied three 128-body batches from the
+original-origin archive. Each variant compiled the same operand
+tables and entry order, with all 128 exports verified. The C
+fallback used the packaged runner declaration and a precompiled
+header. The assembler and C frontend both ran inside Clang. Each
+row is a three-run median from alternating object compilations
+with Apple Clang 21. The readings stop at object emission.
+
+| Batch | C object, existing PCH | Integrated assembly | Reduction |
+| --- | ---: | ---: | ---: |
+| 1 | 228,465,695 | 189,800,766 | 16.92% |
+| 2 | 228,558,786 | 191,082,137 | 16.40% |
+| 3 | 228,499,571 | 185,081,372 | 19.00% |
+
+The control PCH creation readings were 247,688,259, 247,774,040 and
+254,338,219 instructions. Those setup costs are outside the medians.
+All final component commands and the memory guard exited zero.
+
+### Focused and production verification
+
+V `0.5.2 3c6a222` passed the assembly, bulk runner and native
+preamble tests in default GC and `-gc none`. The assembly fixture
+also passed with literal `-prod -prealloc -gc none -d vox_js_heap`
+and arena poisoning. It checked short and long bodies, arguments
+passed beyond the register window, a throwing property getter,
+generator resumption, 244 instruction budgets, and executing the C
+fallback after deliberately corrupting the assembly input. All 73
+observer tests passed. The exact upstream AST corpus passed 99
+fixtures and retained the existing `classes.js` mismatch.
+
+The managed 33-unit parallel `-prod` build published successfully.
+The executable SHA-256 was
+`7445f13efaafa0d631daa07bb259b146085fe29904fca3b95de268266a1d722f`.
+An active 1× cold archive replay installed 3,984 native bodies in
+32 compiler batches. It logged assembly use for 31, and executed
+six native entries and 56 direct steps before capture. A separate
+fresh process reopened 2,540 native bodies with Clang disabled and
+executed 234,189 native entries and 7,097,389 direct steps. Both
+replays executed LibJS without a JavaScriptCore context and passed
+full content, the author-bootstrap gate, and unchanged active PNG
+pixels. Both browsers and memory guards exited zero.
+
+### Seven-pair cold comparison
+
+The launch-to-PNG comparisons used the unchanged sealed ChatGPT
+archive with its original scripts, unfocused 1024×768 at 2× views,
+five seconds of settling and fresh private profiles and native
+caches. Operating-system filesystem and shader caches were retained.
+Vox stops counting its exclusive coalition at PNG encoding.
+Brave `158.1.100.59` brackets CDP capture and delivery. All browser
+processes exited zero, and the independent check verified exact
+reference pixels and full content for all 14 captures.
+
+| Pair | Vox coalition | Brave lower–upper | Vox compiled bodies | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 40,034,882,979 | 16,623,857,694–16,636,246,021 | 656 | Rejected |
+| 2 | 37,660,902,152 | 16,705,863,643–16,711,513,928 | 784 | Rejected |
+| 3 | 38,323,201,656 | 16,740,848,232–16,764,876,855 | 528 | Passed |
+| 4 | 38,671,736,537 | 16,634,135,599–16,649,141,469 | 656 | Passed |
+| 5 | 38,819,071,687 | 16,642,466,894–16,675,284,695 | 1,040 | Passed |
+| 6 | 40,560,505,407 | 16,628,862,647–16,646,971,015 | 656 | Passed |
+| 7 | 41,490,067,112 | 16,566,956,560–16,601,789,626 | 656 | Passed |
+
+The five ownership-valid pairs had medians of
+**38,819,071,687 Vox** and **16,634,135,599 Brave lower-bound**
+instructions. The highest admitted Vox count divided by the lowest
+admitted Brave lower bound was **2.5044×**. The live ownership scan
+missed the exact task state at PNG encoding in two Vox launches.
+The comparator and memory guard exited 1, after 66 process
+identities were adopted without an adoption error. Peak sampled RSS
+was 874,856,448 bytes. One-minute host loads ranged from 8.04 to
+10.42 on 18 logical CPUs. The independent capture check exited zero.
+The previous cohort had lower launch loads and fewer compiled
+bodies at capture.
+
+### Same-binary compiler-path comparison
+
+Four additional pairs alternated the C and assembly paths using the
+published executable. Each launch used the same sealed workload,
+cache policy and PNG endpoint as the Brave cohort. All eight
+captures matched exact pixels and full content, with zero browser
+exits. The memory guard exited zero after adopting 32 process
+identities. Only the first pair passed the ownership audit in both
+variants. The table preserves the rejected raw coalition marks
+alongside the separate browser-process readings.
+
+| Pair | C coalition | Assembly coalition | C process | Assembly process | C / assembly compiled bodies | Ownership |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 1 | 41,123,113,582 | 39,512,594,615 | 29,173,295,795 | 28,326,688,291 | 528 / 656 | Both passed |
+| 2 | 41,511,531,690 | 40,151,355,377 | 28,308,290,541 | 28,104,088,702 | 527 / 528 | C rejected |
+| 3 | 40,450,780,769 | 40,022,087,009 | 28,231,749,433 | 28,271,506,531 | 656 / 528 | C rejected |
+| 4 | 40,353,572,252 | 42,725,983,811 | 28,421,293,435 | 29,183,588,392 | 912 / 655 | Both rejected |
+
+Median browser-process counts were 28,364,791,988 for C and
+28,299,097,411 for assembly. The paired differences went in both
+directions. The compiler component gain survives verification of
+the same plans and exports. The launch-to-PNG goal remains open.
+
+A separate active cold diagnostic enabled the existing one-batch
+eager option on the same published executable. At the same capture
+setting it installed 4,624 bodies and ran 200 native entries with
+1,869 direct steps. That capture passed the same active PNG and
+content checks, with zero browser and guard exits. This was an
+execution diagnostic outside the unprofiled comparisons.
+
+### Live signed-out chat
+
+The published browser submitted “Reply with exactly hello” through
+the native input view in a fresh guest profile. The captured window
+showed the submitted prompt and visible “hello” reply. Its SHA-256 was
+`18d24d3f8e9938935065a020102fc2688161184d5f7e63c34512d322668cf625`.
+The page reported LibJS with JavaScriptCore uninitialized. At
+capture it had installed 12,851 native bodies and executed 9,269
+native entries and 126,745 direct steps. The status bar still showed
+the startup transport warning. The browser and diagnostic exited
+zero, and the guard exited 125 for remaining children during teardown.
+
 ## Packaging the optimized LibJS bulk runner on December 3, 2026
 
 The macOS arm64 production build now ships the common bulk runner as
