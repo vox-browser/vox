@@ -3,6 +3,111 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Limiting early discovery to stylesheet URLs
+
+The initial response worker uses tokenized discovery to start stylesheet
+requests during window setup. It previously resolved the listing's 25 image
+URLs and five external script URLs before discarding them. The stylesheet
+scan now skips those resolutions and retains the full eligibility scan, raw
+text handling, and stylesheet order in `eb87206a5`. Normal navigation
+discovery collects all resource types.
+
+The `resources/tokenized_preloads_test.v` suite built and passed with staged
+V `a140ebf0`, C, `-enable-globals`, `-prealloc -gc none`, and the 10 GiB
+compiler limit. The test compares stylesheet-only and full discovery,
+including duplicate resource URLs and rejected markup after an eligible
+stylesheet link. The guarded compiler and test process each exited zero.
+
+The reconstructed 148-response replay initially produced two Vox references
+82 pixels apart. The differing pixels were digits in Reddit's live relative
+timestamps. The following launch-to-PNG attempt used production executable
+`4886e5e7669c1e690caeb57f601570e83a0f15fdb08809d7b832a8199c347014`
+with its existing startup stylesheet preload and the 750 ms settle. All
+browser exits were zero. The driver rejected the cohort with exit 2.
+The 3 GiB guard adopted the Brave processes and sampled 1,123,139,584 bytes.
+Launch load ranged from 158.42 to 185.23 on the 18-CPU host.
+
+| Pair | Vox (ms) | Brave (ms) | Vox pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 3146.986 | 2606.367 | 82 |
+| 2 | 2733.762 | 2516.050 | 0 |
+| 3 | 2943.232 | 2434.707 | 82 |
+| 4 | 3131.346 | 2905.953 | 82 |
+| 5 | 3319.026 | 2800.717 | 82 |
+| 6 | 2946.329 | 2566.176 | 82 |
+| 7 | 3039.940 | 2541.137 | 0 |
+
+The subsequent replay pins the original timestamp formatter's clock to the
+recorded Reddit response time. All five external scripts retain their bytes.
+Every capture was compared with the existing exact RGBA references. The
+replay manifest SHA-256 is
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+
+Every Vox capture then matched. One Brave capture differed by 8,099 thumbnail
+pixels and the driver rejected the cohort with exit 2. All browser exits
+were zero. The 3 GiB guard sampled 1,181,876,224 bytes and adopted the Brave
+processes. The 18-CPU host's launch load ranged from 179.97 to 197.60.
+
+| Pair | Vox (ms) | Brave (ms) | Brave pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 3346.892 | 2747.470 | 0 |
+| 2 | 3067.260 | 2770.895 | 8099 |
+| 3 | 3027.715 | 2681.516 | 0 |
+| 4 | 3038.933 | 2740.010 | 0 |
+| 5 | 3354.452 | 2737.350 | 0 |
+| 6 | 3071.189 | 2692.917 | 0 |
+| 7 | 2987.341 | 2443.224 | 0 |
+
+Production publication `20261203-051156-e809da82` verified `eb87206a5`,
+passed headless smoke, and used parallel production C with V `a140ebf0`.
+The executable SHA-256 was
+`878b872b272dca5cd17816fbef03e31e773be61676410665edcc3b0de2804b76`.
+Seven same-executable pairs alternated the default and
+`VOX_EARLY_NAVIGATION_COLLECT_ALL_RESOURCES=1`. Every fresh LibJS process
+loaded all 25 posts, had zero JavaScript diagnostics, kept JavaScriptCore
+uninitialized, and matched the prior Vox RGBA reference exactly. All
+browser and guard exits were zero. The 3 GiB guard sampled 482,164,736 bytes
+and launch load ranged from 74.08 to 87.20.
+
+| Pair | Full scan PNG (ms) | CSS-only PNG (ms) | Full scan first CSS (ms) | CSS-only first CSS (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 2962.783 | 3171.559 | 51.429 | 52.376 |
+| 2 | 3009.276 | 2772.900 | 40.875 | 48.945 |
+| 3 | 2864.499 | 2716.093 | 79.332 | 54.015 |
+| 4 | 2692.182 | 2876.152 | 40.947 | 55.719 |
+| 5 | 2583.932 | 2782.658 | 76.797 | 58.423 |
+| 6 | 3213.631 | 2901.017 | 50.174 | 41.231 |
+| 7 | 2709.739 | 2694.206 | 69.848 | 53.285 |
+
+The first stylesheet request, measured relative to the main request at the
+replay server, moved forward in four pairs with an 8.943 ms median paired
+saving. Launch-to-PNG improved in four pairs with a 15.533 ms median paired
+saving. The wall times varied substantially under host contention.
+
+Seven further pairs compared the published default with Brave using fresh
+processes, the same replay and existing per-browser references, and a 750 ms
+settle. All 14 PNGs matched exactly and the content and backend audits passed.
+All exits were zero. The 3 GiB guard adopted the Brave processes and sampled
+1,177,223,168 bytes. Launch load ranged from 69.20 to 92.86.
+
+| Pair | Vox with stylesheet-only discovery (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 2837.674 | 2401.047 |
+| 2 | 2709.797 | 2905.906 |
+| 3 | 2873.589 | 2344.255 |
+| 4 | 2699.311 | 2539.982 |
+| 5 | 2773.009 | 2526.758 |
+| 6 | 2775.337 | 2422.454 |
+| 7 | 2985.246 | 2600.053 |
+| Median | 2775.337 | 2526.758 |
+
+Vox won one pair. Its median paired delay was 352.883 ms. In the first
+pair, the replay saw the first stylesheet at 52.365 ms for Vox and 41.505 ms
+for Brave after the main request. Vox's five external script requests
+arrived at 412.985, 651.825, 1007.458, 1388.717, and 1428.064 ms. Brave's
+arrived at 122.432, 124.741, 135.310, 140.345, and 169.853 ms. These offsets
+include the browsers' scheduling and local replay transport.
+
 ## Starting stylesheet requests during window setup
 
 The 370,247-byte listing exceeded the 256 KiB limit for stylesheet discovery
