@@ -3,6 +3,7 @@ module libjs
 
 import math
 import math.big
+import os
 import platform
 
 // Binary form of compiled LibJS code for the persistent code cache
@@ -11,33 +12,54 @@ import platform
 // it. Every read is bounds-checked; a loaded executable is also validated
 // before it runs.
 
+const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER') == '1'
+
 struct CodeWriter {
 mut:
 	bytes []u8
 }
 
+@[inline]
 fn (mut w CodeWriter) u8(value u8) {
-	w.bytes << value
+	if code_cache_generic_scalar_writer {
+		w.bytes << value
+		return
+	}
+	push_within_capacity(mut w.bytes, value)
 }
 
 fn (mut w CodeWriter) bool(value bool) {
-	w.bytes << u8(if value { 1 } else { 0 })
+	w.u8(u8(if value { 1 } else { 0 }))
+}
+
+// A local scalar or fixed-size record cannot alias the destination array.
+// Retain the ordinary array growth path when there is no room to append it.
+@[inline]
+fn (mut w CodeWriter) append_fixed(data &u8, size int) {
+	if code_cache_generic_scalar_writer || size > w.bytes.cap - w.bytes.len {
+		unsafe { w.bytes.push_many(data, size) }
+		return
+	}
+	unsafe {
+		C.memcpy(&u8(w.bytes.data) + w.bytes.len, data, uint(size))
+		w.bytes.len += size
+	}
 }
 
 fn (mut w CodeWriter) u32(value u32) {
 	$if little_endian {
-		unsafe { w.bytes.push_many(&u8(voidptr(&value)), int(sizeof(value))) }
+		w.append_fixed(unsafe { &u8(voidptr(&value)) }, int(sizeof(value)))
 	} $else {
-		w.bytes << u8(value)
-		w.bytes << u8(value >> 8)
-		w.bytes << u8(value >> 16)
-		w.bytes << u8(value >> 24)
+		w.u8(u8(value))
+		w.u8(u8(value >> 8))
+		w.u8(u8(value >> 16))
+		w.u8(u8(value >> 24))
 	}
 }
 
 fn (mut w CodeWriter) u64(value u64) {
 	$if little_endian {
-		unsafe { w.bytes.push_many(&u8(voidptr(&value)), int(sizeof(value))) }
+		w.append_fixed(unsafe { &u8(voidptr(&value)) }, int(sizeof(value)))
 	} $else {
 		w.u32(u32(value))
 		w.u32(u32(value >> 32))
@@ -58,18 +80,18 @@ fn (mut w CodeWriter) units(text Utf16String) {
 		unsafe { w.bytes.push_many(&u8(units.data), units.len * int(sizeof(u16))) }
 	} $else {
 		for unit in units {
-			w.bytes << u8(unit)
-			w.bytes << u8(unit >> 8)
+			w.u8(u8(unit))
+			w.u8(u8(unit >> 8))
 		}
 	}
 }
 
 fn (mut w CodeWriter) align() {
-	if w.bytes.len & 1 == 1 { w.bytes << u8(0) }
+	if w.bytes.len & 1 == 1 { w.u8(0) }
 }
 
 fn (mut w CodeWriter) align_to(size int) {
-	for w.bytes.len % size != 0 { w.bytes << u8(0) }
+	for w.bytes.len % size != 0 { w.u8(0) }
 }
 
 // Plain records, aligned so that a reader can use them in a mapped file. The
@@ -85,6 +107,13 @@ fn (mut w CodeWriter) string(text string) {
 }
 
 fn (mut w CodeWriter) position(position Position) {
+	$if little_endian {
+		if !code_cache_generic_scalar_writer {
+			fields := [position.line, position.column, position.offset]!
+			w.append_fixed(unsafe { &u8(voidptr(&fields)) }, int(sizeof(fields)))
+			return
+		}
+	}
 	w.u32(position.line)
 	w.u32(position.column)
 	w.u32(position.offset)

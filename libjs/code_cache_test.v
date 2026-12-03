@@ -4,6 +4,23 @@ module libjs
 import hash
 import os
 
+fn test_code_cache_scalar_writer_preserves_little_endian_layout_at_unaligned_offsets() {
+	expected := [
+		u8(1), 0xef, 0xcd, 0xab, 0x89,
+		0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01,
+		0x78, 0x56, 0x34, 0x12, 0xef, 0xbe, 0xad, 0xde, 0x0d, 0xd0, 0xfe, 0xca,
+	]
+	// Exercise growth before a wide field and writes into reserved capacity.
+	for capacity in [0, 6, 32] {
+		mut writer := CodeWriter{bytes: []u8{cap: capacity}}
+		writer.bool(true)
+		writer.u32(0x89abcdef)
+		writer.u64(0x0102030405060708)
+		writer.position(Position{line: 0x12345678, column: 0xdeadbeef, offset: 0xcafed00d})
+		assert writer.bytes == expected
+	}
+}
+
 const code_cache_module_source = 'import { base } from "./dep.js";
 export let total = base;
 export function add(n) { total += n; return total; }
