@@ -3,6 +3,134 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Adopting stylesheets prepared by preload workers
+
+Commit `35904e523` lets a document adopt selector graphs from a fetch worker
+and lets the stylesheet cache adopt a separately owned raw rule payload.
+The document releases its selectors with its CSSOM. Conversion outside the
+document's allocation arena still copies them. The stylesheet and compiled
+CSS tests passed in the browser's preallocation configuration. The focused
+stylesheet tests also passed with default GC, `-gc none`, and retired-arena
+poisoning. These checks used V `a140ebf0`.
+
+Shared production build `20261203-083842-de24438a` verified `35904e523` with
+other local changes present. Its 33-unit executable SHA-256 was
+`6e758cc4488f69b340f34ef140ff316fadebbd9fecc73af5d78f4f2fe128255a`.
+The archive manifest SHA-256 was
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+Both cohorts used the documented 1024×768, 1× launch-to-PNG comparison,
+including its 750 ms settling period. The same-binary control used
+`VOX_REUSE_PRELOADED_STYLESHEET_STORAGE=0`. Brave still reported Chromium
+158.0.8127.92.
+
+| Pair | Worker storage on (ms) | Worker storage off (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1830.690 | 1971.277 | 1996.102 | 2152.695 |
+| 2 | 1783.916 | 1954.302 | 2191.884 | 3054.720 |
+| 3 | 1800.203 | 1806.894 | 2060.291 | 2323.672 |
+| 4 | 1803.247 | 1786.769 | 2223.559 | 2362.180 |
+| 5 | 1854.603 | 1997.615 | 2838.220 | 2095.062 |
+| 6 | 1852.955 | 1812.601 | 2080.258 | 2144.202 |
+| 7 | 1907.369 | 2078.886 | 2147.243 | 2324.706 |
+
+Worker storage won five of seven same-binary pairs with 7.13% lower
+paired median elapsed time and a 140.586 ms paired median saving.
+Vox won six of seven Brave pairs with 7.27% lower paired median elapsed
+time and a 156.593 ms paired median lead. Its slowest capture divided by
+Brave's fastest was 1.355. Launch load averages were 57.58–65.72 for the
+same-binary cohort and 56.80–78.10 for the Brave cohort on the 18-core host.
+All captures passed the exact per-engine RGBA, ordered-post, classic-script
+hash and runtime checks. All browsers and guards exited zero. The 3 GiB
+cross-browser guard adopted all seven Brave processes and sampled a peak
+of 1,079,525,376 bytes.
+
+In a separate diagnostic pair, four stylesheets adopted worker selectors.
+The 306,287-byte main stylesheet's worker completed after the document
+already needed it. The disabled control consumed that stylesheet's staged
+syntax and all 2,799 selector lists. Both diagnostics passed the audits.
+The live request from this host returned HTTP 403.
+
+### Publishing the raw syntax before optional preparation
+
+Commit `630edbd2d` publishes large stylesheet rules as soon as the worker
+parses them. It can then add prepared selectors and the compact rule-cache
+payload to the same slot until the document claims it. The parser can
+consume any result already available, including the raw rules alone. The
+focused test pauses the worker after raw publication, converts the sheet,
+then resumes the worker and checks that the consumed entry stays retired.
+The focused suite passed with V `a140ebf0`, `-enable-globals`,
+`-memory-limit 10G`, default GC, `-gc none`, and browser preallocation.
+The preallocation suite also passed with arena poisoning and with the
+progressive handoff disabled.
+
+The host reboot interrupted publication `20261203-104631-df940dc1`, which
+left no completion receipt. The next shared production build,
+`20261203-110953-a369e50f`, verified `f1e940758`, including both stylesheet
+changes, with other local changes present. The build and smoke guards
+exited zero. The 33-unit executable SHA-256 was
+`603305b40f297e8b40f7aed6c5c87e13b7e98e51154794fca47c7705e42f44e4`.
+
+The separate browser diagnostic published raw syntax by 120.528 ms and
+completed the optional preparation by 128.518 ms from Vox launch. It
+consumed the main stylesheet's 2,787 rules and 2,799 prepared selector
+lists and cached its 48,976-node payload. The disabled control also had
+the complete payload ready at conversion. A separate four-second-settle
+replay passed both captures but yielded no readable stacks from macOS
+`sample`. Neither diagnostic contributed to the elapsed cohorts.
+
+Both timed cohorts below began with the control and alternated order.
+The same-binary control used `VOX_PROGRESSIVE_PRELOADED_STYLESHEET_SYNTAX=0`.
+
+| Pair | Progressive (ms) | Control (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1294.141 | 1290.397 | 1288.027 | 1440.065 |
+| 2 | 1357.294 | 1457.920 | 1255.784 | 1399.892 |
+| 3 | 1272.937 | 1296.235 | 1295.291 | 1376.660 |
+| 4 | 1283.072 | 1364.774 | 1284.972 | 1393.505 |
+| 5 | 1403.275 | 1480.934 | 1242.078 | 1423.420 |
+| 6 | 1316.684 | 1431.993 | 1267.717 | 1401.784 |
+| 7 | 1494.388 | 1481.482 | 1290.949 | 1414.202 |
+
+The progressive handoff won five of seven same-binary pairs with a 5.24%
+lower paired median elapsed time and a 77.658 ms median paired saving.
+Median sampled Vox main-thread CPU was 434.786 ms with the handoff and
+536.452 ms with it disabled. All 14 captures passed the audits and the
+guard and browser exits were zero. Launch load averages were 11.07–13.63.
+
+The Brave cohort's observed median paired ratio was 0.904 at launch loads
+of 13.03–14.58. Pair six had a 2,610-pixel difference in one Brave thumbnail,
+within the 70×42 rectangle at (69, 528). The cohort retained that capture
+and exited 2 on the exact-reference check. All browser exits were zero.
+The 3 GiB guard adopted all seven Brave processes and sampled a peak of
+1,195,327,488 bytes. The invalid cohort cannot establish the target.
+
+A subsequent seven-pair cohort pinned the same bundle and alternated order
+starting with Vox. It kept the original references and timing endpoint.
+
+| Pair | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1701.184 | 1921.974 |
+| 2 | 1775.556 | 2065.144 |
+| 3 | 1701.213 | 1892.687 |
+| 4 | 1627.523 | 1917.234 |
+| 5 | 1638.584 | 1870.866 |
+| 6 | 1709.302 | 1923.559 |
+| 7 | 1739.358 | 1965.186 |
+
+All seven pairs passed the exact per-engine pixel, ordered-post, script-hash
+and runtime audits. Vox won every pair. Its median paired ratio was 0.885,
+or 11.49% lower elapsed time, and its median paired lead was 225.827 ms.
+The slowest Vox capture divided by the fastest Brave capture was 0.949.
+Launch load was 91.47–113.46 on the 18-core host. Both browser and guard
+exits were zero. The 3 GiB guard adopted all seven Brave roots and sampled
+1,203,535,872 bytes at peak. The 20% target remains unmet.
+
+Two instrumented pairs also checked whether loading-frame throttling was
+delaying captures. Enabled/disabled times were 1634.895/1626.512 and
+1619.239/1646.309 ms at launch loads of 109.63–111.10. The diagnostic
+reported no deferred frames before the first complete document frame.
+All four captures and the memory guard passed.
+
 ## Parsing large LibJS classic scripts on preload workers
 
 Commit `ab855d2df` parses network-fetched classic scripts of 64 KiB to
