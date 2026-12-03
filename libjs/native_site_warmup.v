@@ -1,6 +1,5 @@
 module libjs
 
-import dl
 import os
 import crypto.rand
 import crypto.sha256
@@ -28,12 +27,47 @@ fn native_site_cache_directory(root string, options NativeCodeCacheOptions) !str
 }
 
 pub fn native_site_cache_ready(root string, identity string, options NativeCodeCacheOptions) bool {
+	scratch := platform.begin_thread_scratch('LibJS native site readiness')
+	defer { scratch.finish() }
 	directory := native_site_cache_directory(root, options) or { return false }
 	marker := native_site_cache_path(directory, identity)
 	if !os.is_file(marker) || os.file_size(marker) > native_site_source_limit * 65 { return false }
 	contents := os.read_file(marker) or { return false }
 	if contents == '' { return false }
-	return contents.split('\n').all(native_site_program_exists(directory, it))
+	return native_site_programs_ready(directory, contents.split('\n'))
+}
+
+fn native_site_programs_ready(directory string, keys []string) bool {
+	mut missing := map[string]bool{}
+	for key in keys {
+		if !valid_native_digest(key) { return false }
+		missing[key] = true
+	}
+	if use_native_batch_receipts() {
+		abi := os.file_name(directory)
+		root := os.join_path(directory, native_batch_receipt_directory)
+		mut receipts := os.ls(root) or { []string{} }
+		// The executable cache installs the last valid receipt by filename.
+		// Walking backward finds that same record for each requested key.
+		receipts.sort(a > b)
+		for filename in receipts {
+			lines := read_native_batch_receipt(root, abi, filename) or { continue }
+			mut checked_library := false
+			for key in lines[4..] {
+				if key !in missing { continue }
+				if !checked_library {
+					if !os.is_file(os.join_path(directory, lines[2])) { return false }
+					checked_library = true
+				}
+				missing.delete(key)
+			}
+			if missing.len == 0 { return true }
+		}
+	}
+	for key, _ in missing {
+		if !native_site_program_exists(directory, key) { return false }
+	}
+	return true
 }
 
 fn native_site_program_exists(directory string, key string) bool {
@@ -43,7 +77,7 @@ fn native_site_program_exists(directory string, key string) bool {
 	data := os.read_file(path) or { return false }
 	record := decode_native_cache_record(data) or { return false }
 	return record.key == key && record.abi == os.file_name(directory)
-		&& record.library.ends_with(dl.dl_ext) && valid_native_digest(record.library.all_before_last(dl.dl_ext))
+		&& native_lookup_library_name(record.library)
 		&& os.is_file(os.join_path(directory, record.library))
 }
 
@@ -226,7 +260,7 @@ fn (cache &NativeCodeCache) publish_native_site_batch(keys []string, selected []
 		return error_with_code(err.msg().clone(), err.code())
 	}
 	// The detached VM never runs this code. The next visit loads it from disk.
-	dl.close(compiled.handle)
+	compiled.close()
 }
 
 fn prepare_site_record(mut vm VM, mut cache NativeCodeCache, realm &Realm,
@@ -258,7 +292,10 @@ fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, sour
 	executable := if source.kind == .module { module_record.compile_module(mut vm)! } else { script.compile(mut vm)! }
 	key := cache.key(executable)
 	if key == '' { return error('Missing native program key') }
-	if !native_site_program_exists(cache.directory, key) {
+	exists := if receipt := cache.batch_receipt(key) {
+		os.is_file(os.join_path(cache.directory, receipt.library))
+	} else { native_site_program_exists(cache.directory, key) }
+	if !exists {
 		cache.pending[key] = executable
 	}
 	mut index := 0

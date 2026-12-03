@@ -68,13 +68,8 @@ fn (mut cache NativeCodeCache) refresh_batch_receipts() {
 		mut names := os.ls(root) or { return }
 		names.sort()
 		for name in names {
-			if !name.ends_with('.batch') || name in cache.batch_files { continue }
-			expected := name.all_before_last('.batch')
-			if !valid_native_digest(expected) { continue }
-			path := os.join_path(root, name)
-			if os.file_size(path) > native_batch_receipt_max_bytes { continue }
-			contents := os.read_file(path) or { continue }
-			lines := decode_native_batch_receipt(contents, cache.abi, expected) or { continue }
+			if name in cache.batch_files { continue }
+			lines := read_native_batch_receipt(root, cache.abi, name) or { continue }
 			persistent := platform.enter_persistent()
 			library := lines[2].clone()
 			digest := lines[3].clone()
@@ -93,6 +88,16 @@ fn (mut cache NativeCodeCache) refresh_batch_receipts() {
 		}
 		cache.batch_identity = identity
 	}
+}
+
+fn read_native_batch_receipt(directory string, abi string, filename string) ?[]string {
+	if !filename.ends_with('.batch') { return none }
+	expected := filename.all_before_last('.batch')
+	if !valid_native_digest(expected) { return none }
+	path := os.join_path(directory, filename)
+	if os.file_size(path) > native_batch_receipt_max_bytes { return none }
+	contents := os.read_file(path) or { return none }
+	return decode_native_batch_receipt(contents, abi, expected)
 }
 
 fn decode_native_batch_receipt(contents string, abi string, expected string) ?[]string {

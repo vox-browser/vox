@@ -1,5 +1,6 @@
 module libjs
 
+import dl
 import os
 import rand
 
@@ -71,8 +72,34 @@ fn test_site_native_warmup_compiles_without_running_scripts_and_reuses_programs(
 	cache := native_site_cache_directory(directory, options)!
 	marker := native_site_cache_path(cache, address)
 	key := os.read_file(marker)!.split('\n')[0]
-	os.rm(os.join_path(cache, key + '.json'))!
+	if use_native_batch_receipts() {
+		mut published := NativeCodeCache{directory: cache, abi: os.file_name(cache)}
+		record := published.batch_receipt(key) or { panic('missing native site program receipt') }
+		os.rm(os.join_path(cache, record.library))!
+	} else {
+		os.rm(os.join_path(cache, key + '.json'))!
+	}
 	assert !native_site_cache_ready(directory, address, options)
+}
+
+fn test_native_site_readiness_checks_the_selected_batch_library() {
+	if !use_native_batch_receipts() { return }
+	root := os.join_path(os.temp_dir(), 'vox-site-batch-readiness-' + rand.uuid_v4())
+	defer { os.rmdir_all(root) or {} }
+	abi := 'a'.repeat(64)
+	directory := os.join_path(root, abi)
+	os.mkdir_all(directory)!
+	key := 'b'.repeat(64)
+	for prefix in ['c', 'd'] {
+		library := prefix.repeat(64) + dl.dl_ext
+		os.write_file(os.join_path(directory, library), '')!
+		publish_native_batch_receipt(directory, abi, library, 'e'.repeat(64), [key])!
+	}
+	mut cache := NativeCodeCache{directory: directory, abi: abi}
+	chosen := cache.batch_receipt(key) or { panic('missing batch receipt') }
+	assert native_site_programs_ready(directory, [key])
+	os.rm(os.join_path(directory, chosen.library))!
+	assert !native_site_programs_ready(directory, [key])
 }
 
 fn test_native_site_groups_bound_source_bytes_and_keep_large_records_whole() {
