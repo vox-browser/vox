@@ -1,5 +1,164 @@
 # ChatGPT instruction comparison
 
+## Native cache filename reuse and property reads on December 4, 2026
+
+### Startup profile
+
+The sealed ChatGPT homepage was replayed under LibJS on the 33-unit
+parallel production executable
+`566a597f342293472758edd44ea631cb776cd66b2b6eca1aebc7628c75a9d933`.
+An instrumented run recorded its first three native batch completion
+callbacks at **7,437,985,123**, **9,406,665,482**, and
+**10,369,572,973** cumulative main-thread instructions. The next
+callback arrived at **31,735,954,565**. The separate stack sample from
+this process recorded 586 main-thread observations. Dispatch, the
+collector's mark loop, the property-index classifier, and the
+wide-property-hint policy were visible in the sample. Trace writes
+and hardware-counter reads were visible too. In the longer traced
+window, exclusive main-thread scopes recorded 5,410,216,494 instructions
+in promise jobs, 4,088,770,169 in queued microtasks, 2,533,054,642 in
+collections and 2,153,942,005 in executable preparation. These
+instrumented counters include tracing overhead.
+
+Separate active 1× cold observations on the same bundle compared the
+standard early policy and its one-batch control. The standard observation
+recorded 17,899 compiled calls and 578,269 direct steps. The one-batch
+observation recorded 734 calls and 6,788 steps. Both loaded the same
+uncached author scripts, compiled in-process, passed exact pixels and
+content, and exited zero under the guard. The diagnostics have periodic
+audits and a longer capture window. They establish native execution
+and give no whole-page performance credit.
+
+### Matched components
+
+Commit `56a3af9bd` simplifies the digit-range test when a property
+key might be an array index. The first prototype gave ordinary names
+a separate fast path. It saved 6.29% on names and used 6.84%
+more instructions for mixed keys, so the single-loop version was
+retained. Commit `659e8679b` lets property reads use the shared ordinary
+slot record when checking eligibility. It keeps the guards for virtual
+array length and indices, proxy receivers, exotic slots and the
+direct-read control.
+
+Each row is the median of seven alternating staged production pairs under
+the memory guard. The key fixtures compare 8,000,000 string conversions
+and check the result checksum. Each property fixture executes 320,000
+compiled calls and checks both specialization counts and the JavaScript
+result. Every measured process and its guard exited zero.
+
+| Fixture | Control instructions | Candidate instructions | Change |
+| --- | ---: | ---: | ---: |
+| Ordinary names | 120,013,197 | 120,017,288 | +0.003% |
+| Mixed keys | 300,036,086 | 292,021,843 | −2.67% |
+| Compiled own and inherited plain reads | 2,503,351,038 | 2,499,176,867 | −0.17% |
+| Compiled mixed receivers | 2,492,902,826 | 2,489,821,889 | −0.12% |
+
+Commit `582b1d741` memoizes the source filename digest used by the
+persistent native cache and its lookup index. Each memo entry retains
+its immutable source record. The normalized filename and the bytecode/frame
+signature keep their existing encodings. Each component trial computed
+24,000 keys per path, for grouped and interleaved visits to 12 source
+records. The control and candidate generated identical ordered key
+digests for both workloads. This fixture uses short executable bodies
+and exercises the issuer of each cache key without filesystem I/O.
+
+| Fixture | Control instructions | Candidate instructions | Reduction |
+| --- | ---: | ---: | ---: |
+| Grouped, persistent keys | 277,572,860 | 170,270,760 | 38.66% |
+| Grouped, lookup-index keys | 234,338,443 | 126,595,572 | 45.98% |
+| Interleaved, persistent keys | 277,965,087 | 170,348,707 | 38.72% |
+| Interleaved, lookup-index keys | 234,986,863 | 126,693,009 | 46.09% |
+
+Focused tests ran with V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G`, default GC, `-gc none`
+and the staged `-prealloc -gc none -d vox_js_heap` compiler with
+arena and retired-heap poisoning. The property key, numeric key,
+own/inherited hints, direct reads, native property reads, native
+cache, startup batch, lookup index and workspace checks all passed.
+The first lookup-index test compile generated invalid C for a local
+named `index` in a compound assertion. Renaming the fixture's local
+fixed the test, and the corrected checks exited zero in all three
+memory modes. The exact AST corpus again passed 99 of 100 and
+exited 1 on the existing `classes.js` difference.
+
+### Production execution
+
+The managed build started on `659e8679b` with the filename digest
+change already in the checkout. Its receipt attested the same build
+input hash at `582b1d741`. The running browser reported the new
+filename-digest counters.
+
+The cold browser recorded 1,585 compiled calls and 262,665 direct steps.
+It computed filename digests for 295 source records while resolving 4,407
+native cache misses. The first fresh-process revisit recorded 391,679
+compiled calls and 13,742,395 direct steps. It hashed 283 source records
+for the native cache and 295 for the lookup index, with 4,395 cache hits
+and zero misses.
+The revisit used `/usr/bin/false` as its compiler and performed no new
+native compilation. Both replays passed active 1× content and exact
+pixels with JavaScriptCore uninitialized. The explicit LibJS smoke,
+both browsers and the three guards exited zero.
+
+The next fresh process reopened 4,395 persisted lookup
+records with 4,411 hits and hashed 299
+source filenames for those lookups. It executed 391,779 compiled
+calls and 13,738,102 direct steps. Its browser and guard
+exited zero with exact content and pixels.
+
+### Seven matched cold pairs against Brave
+
+Vox executable SHA-256 `090ead5be049b0032104a37a3f8f132e00409bc87564bd365395c4f4f59f2713` used
+33 parallel production C units.
+The replay used original author scripts, fresh private browser and
+native caches, five seconds of settling, the unfocused 1024×768
+viewport at 2× and retained OS filesystem and shader caches.
+The exclusive coalition counters start at launch. Vox ends at PNG
+encoding. Brave brackets the capture command and PNG delivery.
+
+The replay forwarded no requests outside the archive. The manifest and
+reference PNG hashes were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.59 used the executable and framework SHA-256 values
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The Vox bulk runner hash was
+`1b6c5a883d806ae575e65892777e2e8cf1179417dea3819a07d2058ce424a1df`.
+
+The first attempt stopped before browser launch when the shared pixel
+comparer aborted at reference preflight. The guarded rebuild of the
+unchanged comparer reported zero differences for the sealed reference
+and one for the one-pixel control.
+
+| Pair | Vox launch | Brave launch lower–upper | Compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,110,417,068 | 16,816,943,659–16,844,954,414 | 3,866 |
+| 2 | 30,044,759,284 | 16,771,528,028–16,783,888,680 | 3,880 |
+| 3 | 29,989,348,891 | 16,797,063,412–16,808,965,857 | 3,755 |
+| 4 | 29,485,110,194 | 16,784,280,002–16,815,710,915 | 3,740 |
+| 5 | 29,918,715,375 | 16,791,099,231–16,801,768,670 | 3,733 |
+| 6 | 29,844,613,155 | 16,893,191,000–16,916,841,973 | 3,747 |
+| 7 | 29,508,685,450 | 16,784,181,443–16,799,956,248 | 3,741 |
+
+Vox used a median **29,918,715,375** and Brave a
+median lower bound of **16,791,099,231**.
+The conservative ratio was **1.7953×**.
+All 14 browser exits, content and exact pixel checks passed.
+All seven pairs passed coalition ownership. Vox compiled in-process
+in every pair with zero external compiler invocations.
+Host loads ranged from 2.74 to 3.54. The guard adopted
+54 processes and sampled 871,874,560 bytes peak RSS.
+The guard and comparator exited 1 with the performance target unmet.
+The measured endpoints also miss the 10% gate (`10 × 30,110,417,068 > 9 × 16,771,528,028`).
+
+### Live guest chat
+
+A fresh signed-out process submitted a prompt through native keyboard
+input and displayed the completed “hello” reply at a nonzero layout size.
+It executed 1,223,848 compiled calls and 37,835,246
+direct steps with JavaScriptCore uninitialized. The startup transport
+warning persisted. The browser and guard exited zero.
+
 ## LibJS cache writes, compiler metadata, and runtime hints on December 4, 2026
 
 Commit `56b171d1a` writes the serialized bytecode and its operand-slot table in
