@@ -60,6 +60,13 @@ static size_t vox_js_heap_block_used; /* live + tombstones */
 static int vox_js_heap_state; /* 0 unset, 1 enabled, 2 disabled */
 static int vox_js_heap_scan_noscan;
 static int64_t vox_js_heap_collection_count;
+static uint64_t (*vox_js_heap_trace_begin)(void);
+static void (*vox_js_heap_trace_finish)(uint64_t);
+
+void vox_js_heap_set_collection_trace(uint64_t (*begin)(void), void (*finish)(uint64_t)) {
+    vox_js_heap_trace_begin = finish ? begin : NULL;
+    vox_js_heap_trace_finish = finish;
+}
 
 static size_t vox_js_heap_hash(void *block, size_t mask) {
     uint64_t value = (uint64_t)(uintptr_t)block;
@@ -324,6 +331,7 @@ static void vox_js_heap_adjust_triggers(void) {
 
 /* The collection event callback holds the block lock while marking. */
 static void vox_js_heap_collect_locked(void) {
+    uint64_t trace = vox_js_heap_trace_begin ? vox_js_heap_trace_begin() : 0;
     vox_js_heap_collected_total += vox_js_heap_since_collection;
     vox_js_heap_since_collection = 0;
     unsigned retired = vox_js_heap_retired_scopes;
@@ -335,6 +343,7 @@ static void vox_js_heap_collect_locked(void) {
     GC_disable();
     vox_js_heap_adjust_triggers();
     vox_js_heap_collection_count++;
+    if (trace) vox_js_heap_trace_finish(trace);
 }
 
 static inline void *vox_js_heap_allocate(int64_t size, int scan) {

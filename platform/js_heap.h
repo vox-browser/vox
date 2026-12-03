@@ -16,6 +16,7 @@ void vox_js_heap_add_block(void *block);
 void vox_js_heap_remove_block(void *block);
 void vox_js_heap_start(void);
 void vox_js_heap_register_thread(void);
+void vox_js_heap_set_collection_trace(uint64_t (*begin)(void), void (*finish)(uint64_t));
 
 static inline int vox_js_heap_routing(void) { return vox_js_heap_depth; }
 

@@ -1,6 +1,7 @@
 module main
 
 import gg
+import platform
 import processmetrics
 import sokol.sapp
 import time
@@ -56,6 +57,8 @@ fn configure_native_browser_context(mut context gg.Context) {
 		if processmetrics.load_stages_enabled() {
 			C.native_set_load_stage_callbacks(processmetrics.begin_native_instruction_stage,
 				processmetrics.finish_native_instruction_stage)
+			platform.set_js_heap_collection_trace(processmetrics.begin_js_heap_collection_stage,
+				processmetrics.finish_js_heap_collection_stage)
 		}
 		$if vox_ui2 ? {
 			// UI2 supplies the top row; retain native window capabilities without

@@ -11,6 +11,7 @@ $if vox_js_heap ? {
 }
 
 fn C.vox_js_heap_enter() int
+fn C.vox_js_heap_set_collection_trace(fn () u64, fn (u64))
 fn C.vox_js_heap_leave(entered int)
 fn C.vox_js_heap_collect() i64
 fn C.vox_js_heap_enabled() int
@@ -50,6 +51,13 @@ pub fn js_heap_enabled() bool {
 		return C.vox_js_heap_enabled() != 0
 	}
 	return false
+}
+
+// The callbacks run on the collecting thread and must not allocate through V.
+pub fn set_js_heap_collection_trace(begin fn () u64, finish fn (u64)) {
+	$if vox_js_heap ? {
+		C.vox_js_heap_set_collection_trace(begin, finish)
+	}
 }
 
 // Frees unreachable collected objects. Call only when no JavaScript runs and
