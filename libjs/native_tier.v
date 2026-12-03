@@ -50,6 +50,7 @@ pub mut:
 	packed_array_elements_initialized u64
 	empty_binding_environments_skipped u64
 	direct_accessor_gets u64
+	hinted_accessor_gets u64
 	direct_accessor_sets u64
 	own_global_binding_reads u64
 	compact_reference_reads u64

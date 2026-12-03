@@ -43,6 +43,7 @@ fn use_wide_property_hints() bool {
 // receiver's direct prototype holds it: this flag plus the position. The own
 // lookup still runs first, so the receiver can never shadow a stale holder.
 const inherited_property_hint = u32(0x80000000)
+const use_hinted_accessor_dispatch = os.getenv('VOX_LIBJS_HINTED_ACCESSOR_DISPATCH') != '0'
 
 // The key's own properties on this object are exactly its ordinary property
 // list: no proxy or host provider, and none of the virtual array length,
@@ -79,14 +80,16 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 		record_direct_property_read()
 		return value
 	}
-	// Own accessors keep [[Get]]'s complete dispatch and caching.
+	if use_hinted_accessor_dispatch && use_direct_accessor_dispatch() {
+		vm.record_hinted_accessor_get()
+		return object.get_accessor_value(mut vm, key, receiver, value.as_accessor())
+	}
 	return object.internal_get(mut vm, key, receiver)
 }
 
 // [[Get]] after the receiver's own lookup missed: the direct prototype's data
 // property by its remembered position, else by lookup (remembering it).
-// Accessors and deeper holders keep get_inherited(), starting past a
-// prototype whose own lookup already missed.
+// Deeper holders start past a prototype whose own lookup already missed.
 fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver Value, hint &u32, position u32) !Value {
 	parent := object.prototype or { return js_undefined() }
 	if !use_wide_property_hints() || !parent.reads_key_hinted(key) {
@@ -101,7 +104,7 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 				record_direct_property_read()
 				return value
 			}
-			return object.get_inherited(mut vm, key, receiver)
+			return object.hinted_get_parent_accessor(mut vm, parent, key, receiver, value.as_accessor())
 		}
 	}
 	found := parent.find_own_property(key)
@@ -119,7 +122,28 @@ fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver V
 		record_direct_property_read()
 		return value
 	}
+	return object.hinted_get_parent_accessor(mut vm, parent, key, receiver, value.as_accessor())
+}
+
+@[inline]
+fn (object &Object) hinted_get_parent_accessor(mut vm VM, holder &Object, key PropertyName,
+	receiver Value, accessor &Accessor) !Value {
+	if use_hinted_accessor_dispatch && use_direct_accessor_dispatch() {
+		if vm.did_reach_stack_space_limit() { return vm.throw_error_type(.internal_error, .call_stack_size_exceeded) }
+		vm.record_hinted_accessor_get()
+		return holder.get_accessor_value(mut vm, key, receiver, accessor)
+	}
 	return object.get_inherited(mut vm, key, receiver)
+}
+
+@[inline]
+fn (mut vm VM) record_hinted_accessor_get() {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.direct_accessor_gets++
+			tier.activity.hinted_accessor_gets++
+		}
+	}
 }
 
 // [[Set]] for an own writable data property whose receiver is the ordinary

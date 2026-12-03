@@ -40,6 +40,33 @@ fn test_property_read_hints_hit_for_one_construction_order() {
 	assert hits >= 19
 }
 
+fn test_hinted_getters_use_the_live_descriptor_and_original_receiver() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function read(o){return o.x}
+		let calls=0;
+		let parent={get x(){calls++; return this.n+1}};
+		let child=Object.create(parent);
+		let own={n:10,get x(){calls++; return this.n}};
+		child.n=20;
+		let values=[read(own),read(own),read(child),read(child)];
+		Object.defineProperty(parent,"x",{get(){calls++; throw this.n}});
+		try {read(child)} catch(error){values.push(error)}
+		Object.defineProperty(child,"x",{value:30,configurable:true});
+		values.push(read(child));
+		delete child.x;
+		Object.setPrototypeOf(child,{get x(){calls++; return this.n+2}});
+		values.push(read(child));
+		values.join()==="10,10,21,21,20,30,22"&&calls===6;
+	', vm.realm(), 'hinted-getter.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.hinted_accessor_gets > 0) == use_hinted_accessor_dispatch
+}
+
 // put_property sites store directly only into own writable data properties
 // of ordinary receivers; everything else keeps Reference/[[Set]] semantics.
 fn test_property_write_hints_keep_set_semantics() {
