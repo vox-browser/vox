@@ -1,5 +1,240 @@
 # ChatGPT instruction comparison
 
+## Running Apple Clang's frontend in the LibJS compiler driver
+
+Commit `c819b5d3d` runs the Clang frontend inside its driver for
+Apple silicon FastISel builds. LibJS uses the same C mode, optimizer
+flags, JavaScript input and binary cache identity. The separate
+frontend remains available through
+`VOX_LIBJS_NATIVE_COMPILER_INTEGRATED=0`. The capture audit recognizes
+the new invocation only for the same pinned compiler and matching
+private cache paths. [Clang release notes](https://releases.llvm.org/10.0.0/tools/clang/docs/ReleaseNotes.html)
+
+A component test compiled the same three captured 128-body batches
+with Apple Clang 21.0.0 and the macOS 27.2 SDK. Every variant produced
+byte-identical object files with all 128 native exports. Each value
+is a three-run median. The separate total adds the driver-only
+median and the median of a separate direct invocation of the
+same frontend command. The integrated reading covers the driver
+and its in-process frontend together. The counter stops at object
+emission and excludes the linker.
+
+| Batch | Separate, full source | Integrated, full source | Separate, PCH | Integrated, PCH |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 469,932,452 | 429,812,867 | 389,675,010 | 349,240,270 |
+| 2 | 489,136,776 | 449,066,829 | 408,798,424 | 368,540,340 |
+| 3 | 528,562,286 | 488,052,962 | 448,975,731 | 408,278,255 |
+
+Integrated compilation reduced the measured full-source counts by
+**7.66–8.54%** and the PCH counts by **9.06–10.38%**. Both component
+drivers and guards exited zero.
+
+V `0.5.2 3c6a222` passed the native preamble and binary-operand
+checks in default GC and `-gc none`. The preamble check also passed
+under literal `-prod` with poisoned preallocation and with the
+separate frontend selected. All 73 ownership and observer tests
+passed. The initial AST driver build ran out of disk space. After
+moving the compiler outputs to RAM and rerunning the two binaries,
+each exact AST check passed 99 fixtures and retained the existing
+`classes.js` mismatch.
+
+The automatic production build exhausted disk space while writing
+generated C. Managed retries placed compiler output on the private
+RAM volume. One reduced-partition attempt failed while staging AVIF.
+Two attempts reached a compiler-module staging error. The matching
+33-unit parallel `-prod` build compiled and signed the browser, then
+`ditto` hit the physical volume's space limit while staging the signed
+executable for publication. The shared production bundle stayed at
+`b4f5ad063`. The archived Brave comparison below therefore covers
+the precompiled-header change. The in-process change has component
+and focused runtime results and still needs a published browser run.
+
+## Reusing Clang preambles for LibJS native compilation on December 3, 2026
+
+Commit `b4f5ad063` caches a Clang precompiled header for the
+common C portion of large Apple silicon FastISel batches. Each
+batch still builds its own JavaScript bodies and operand tables.
+Small or optimized batches use the ordinary compiler path. The
+cache identity for a compiled library still covers the complete
+generated program. Concurrent publishers preserve the identity of
+the common header. If Clang rejects the cached PCH, the batch
+compiles its complete source and a later batch can rebuild the
+header. The existing capture audit recognizes the pinned Clang
+driver and its frontend only with matching private job paths.
+`VOX_LIBJS_NATIVE_COMPILER_PREAMBLE=0` selects full C compilation
+on the same executable.
+
+### Compiler and runtime diagnostics
+
+Three 128-body batches came from an original-origin ChatGPT archive
+replay on the 33-unit `4efddc074` production build. The replay
+matched the active document reference and installed 4,111 bodies.
+Each captured batch used Apple Clang 21.0.0, the macOS 27.2 SDK,
+`-O0 -std=c11 -fno-strict-aliasing` and FastISel. The hardware
+counter covers the direct `clang -cc1` child through object emission
+and excludes linking. Each row is the median of three alternating
+runs. Both variants exported all 128 entries and produced objects
+of the same size.
+
+| Batch | Full C instructions | Reused preamble instructions | Reduction |
+| --- | ---: | ---: | ---: |
+| 1 | 426,771,776 | 346,471,226 | 18.82% |
+| 2 | 445,979,337 | 365,800,095 | 17.98% |
+| 3 | 485,907,638 | 404,885,987 | 16.67% |
+
+The shared header cost 243,674,384 instructions once and occupied
+1,441,356 bytes. It took roughly four similar batches to recover
+that instruction cost. Separately compiling and linking a common
+runner reduced the body compiler by roughly 60 million instructions
+per batch. Handwritten ARM64 entry stubs increased the component
+count by 5.25–7.89%. Neither experiment is part of the build.
+The compiler component and source-capture guards exited zero.
+
+A separate warm, instrumented archive visit on the previous bundle
+reopened 2,586 native bodies with Clang disabled. It ran 240,201
+native entries and 8,680,197 direct steps and passed full content,
+author bootstrap and exact active 1× pixels. Its independent main
+thread retired 31,521,969,443 instructions through PNG encoding.
+The exclusive trace recorded 6,232,194,372 in 520 promise jobs and
+5,326,528,915 in 44 queued microtasks. Seven heap collections took
+1,275,835,572 exclusive instructions. The diagnostic process
+inherited a shared coalition, so only the main-thread readings
+are used. An earlier system stack sampler timed out before
+producing a sample. Both warm browser runs and guards exited zero.
+The instrumented readings describe where the work happened.
+
+### Focused verification
+
+V `0.5.2 3c6a222`, with `-enable-globals -memory-limit 10G -cc clang`,
+passed native preamble reuse and rejection recovery, binary operands,
+bulk native function and cache completion tests in default GC,
+`-gc none`, and poisoned `-prealloc -gc none -d vox_js_heap`. The
+preamble execution test also passed under literal `-prod` with
+explicit runtime checks. The 73 observer tests passed. Both
+exact AST runs exited 1 with 99 passing fixtures and the existing
+`classes.js` difference.
+
+### Production build and native execution
+
+The automatic build exhausted disk space while emitting the adblock
+worker's C. The first managed retry put compiler output on the private
+RAM volume and ran out of space while staging the app icon. The next
+guarded retry published the 33-unit parallel production build from
+`b4f5ad063`, with executable SHA-256
+`2448d0972af3976cab81eb0113fea3f39ac0c039ae32c9ae09fd43e8914eaa38`.
+Its verified inputs included local changes. Production startup and the
+separate explicit LibJS headless smoke passed.
+
+The active 1× archive visits matched the unchanged document PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+with the original content and author bootstrap. LibJS executed without
+a JavaScriptCore context. The full-C cold visit installed 5,392 bodies
+in 43 compiler invocations. The PCH cold visit installed 4,752 bodies
+in 38 invocations, all of which logged PCH use. These instrumented
+visits establish eligibility and retain different completion schedules.
+The first diagnostic wrapper stopped while formatting the successful
+full-C capture. The corrected PCH and warm diagnostics had zero browser
+and guard exits.
+
+A fresh process reopened 2,943 native bodies with Clang disabled.
+It executed 260,710 native entries and 8,553,585 direct steps.
+Untrained functions still produced cache misses, and the disabled
+compiler recorded a failed attempt. A second cold visit with the
+existing one-batch eager setting installed 5,136 bodies and executed
+197 entries and 1,840 direct steps before the PNG checkpoint. Its
+browser exited zero and its guard exited 125 for remaining children.
+
+The separate live signed-out visit loaded the composer over the
+configured proxy, installed 4,880 native bodies and executed 72
+entries and 1,459 direct steps. The browser exited zero, and the guard
+exited 125 for remaining children. In a separate interactive check,
+the first mobile composer had a different focused element ID. The
+corrected check entered the full text through native input, confirmed
+it in the DOM and sent Return. The browser logged
+`lightweight_web_app_entry_transport_failed initial transport_error`
+and no user or assistant conversation row appeared. At the last
+audit it had reopened 3,312 bodies and executed 1,075,225 native
+entries without JavaScriptCore. The browser exited zero, and the
+functionality check and guard exited 1 because the reply timed out.
+
+### Archive comparisons
+
+All comparisons retained the sealed archive manifest
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and unfocused 2× PNG
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave launcher and framework were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+The installed version was Brave 158.1.100.59, Chrome/158.0.8127.92.
+
+The first cohort produced four valid pairs and ended during pair
+six after writes to the physical PID registry failed. Its fifth Vox
+ownership scan also recorded disk errors. The strategy preflight on
+that registry stopped with zero complete trials. Moving the registry
+to RAM fixed those writes. One more default attempt failed after Brave
+could not create its startup socket. Both launches in the later
+cohorts received `TMPDIR` and `MAC_CHROMIUM_TMPDIR` on the same private
+RAM volume. Chromium uses the latter for its macOS temporary path.
+[Chromium source](https://chromium.googlesource.com/chromium/src/%2B/refs/tags/146.0.7680.180/base/files/file_util_apple.mm)
+
+| Attempt and pair | Vox coalition | Brave lower–upper | Result |
+| --- | ---: | ---: | --- |
+| First 1 | 39,780,736,413 | 16,923,726,827–16,951,443,295 | Passed |
+| First 2 | 38,690,883,805 | 16,727,406,021–16,773,070,988 | Passed |
+| First 3 | 42,156,898,889 | 16,797,997,541–16,835,303,275 | Passed |
+| First 4 | 35,883,962,299 | 16,676,986,083–16,692,171,943 | Passed |
+| First 5 | 40,114,821,343 | 16,643,286,382–16,680,335,580 | Vox ownership rejected |
+| First 6 | — | 16,569,868,696–16,597,283,842 | PID registry failed |
+| RAM registry 1 | 54,487,122,082 | — | Vox ownership and Brave launch failed |
+
+The final default comparison used the published worktree inputs, original author scripts, five seconds of settling, and an unfocused 1024×768 viewport at 2×. Both browsers used private profiles and browser caches. OS filesystem and shader caches were retained. The exclusive coalition counter includes owned helpers. Vox reads it after PNG encoding. Brave reads it on either side of CDP capture and delivery.
+
+| Pair | Vox coalition | Brave lower–upper | Vox process | Native bodies | Status |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 37,017,756,513 | 16,577,562,243–16,622,665,441 | 28,360,081,073 | 528 | Passed |
+| 2 | 39,878,244,405 | 16,724,356,055–16,740,263,874 | 28,181,365,328 | 400 | Passed |
+| 3 | 37,056,501,742 | 16,718,016,806–16,761,122,298 | 29,432,061,547 | 656 | Ownership rejected |
+| 4 | 35,747,861,615 | 16,631,913,728–16,669,599,416 | 28,225,965,064 | 528 | Ownership rejected |
+| 5 | 37,614,813,189 | 16,620,963,195–16,645,603,816 | 28,305,485,930 | 528 | Ownership rejected |
+| 6 | 41,415,353,399 | 16,706,324,972–16,744,137,529 | 28,150,109,973 | 400 | Passed |
+| 7 | 38,802,814,148 | 16,701,359,949–16,716,374,837 | 28,176,735,687 | 656 | Passed |
+
+Independent verification found **14/14 exact content and pixel captures**. 14 browser processes had zero kernel or cleanup exits. One-minute launch loads were 3.58–5.64 on 18 logical CPUs. The driver and guard exited 1. The guard adopted 66 process identities, reported 889,749,504 bytes peak RSS, and reported no adoption error.
+
+The 4 ownership-valid pairs had medians of **39,340,529,276.5 Vox** and **16,703,842,460.5 Brave lower-bound** instructions. The highest admitted Vox total divided by the lowest Brave lower bound was **2.4983×**.
+
+The separate strategy comparison alternated full-C and PCH Vox launches in two-trial blocks on the same executable. Brave, the original content and the capture policy stayed fixed. Native compilation was active in both Vox variants.
+
+| Trial | Header | Vox coalition | Vox process | Native bodies | Vox audit | Brave lower–upper |
+| --- | --- | ---: | ---: | ---: | --- | ---: |
+| 1 | Full C | 41,574,890,465 | 28,152,203,070 | 270 | Passed | 16,627,834,871–16,672,755,310 |
+| 2 | Reused | 38,734,663,499 | 28,043,047,929 | 400 | Passed | 16,672,457,834–16,704,219,139 |
+| 3 | Reused | 37,042,174,870 | 28,078,381,050 | 528 | Ownership rejected | 16,610,791,083–16,613,701,497 |
+| 4 | Full C | 37,118,296,873 | 28,207,181,200 | 528 | Passed | 16,597,423,927–16,642,521,025 |
+| 5 | Full C | 40,648,580,171 | 28,088,921,134 | 400 | Passed | 16,662,113,519–16,687,222,825 |
+| 6 | Reused | 39,608,189,261 | 28,136,932,625 | 400 | Passed | 16,630,318,970–16,637,149,489 |
+| 7 | Reused | 37,731,912,332 | 28,133,438,672 | 400 | Passed | 16,686,513,653–16,724,786,677 |
+| 8 | Full C | 36,678,698,815 | 28,101,076,610 | 656 | Passed | 16,782,721,558–16,816,224,153 |
+
+Independent verification found **16/16 exact content and pixel captures**. 16 browser processes had zero kernel or cleanup exits. One-minute launch loads were 3.37–4.35 on 18 logical CPUs. The driver and guard exited 1. The guard adopted 76 process identities, reported 873,365,504 bytes peak RSS, and reported no adoption error.
+
+3 matched blocks passed both browser audits. Full-C and PCH medians were **40,648,580,171.0** and **38,734,663,499.0**. Paired full-C minus PCH differences were +2,840,226,966, +1,040,390,910, -1,053,213,517 instructions.
+
+### Broader verification
+
+The first screenshot runs hit disk limits in temporary-file creation
+and in the system image utility. The guarded final rerun on the same
+pinned production build passed all six pixel-comparer controls.
+Sixteen of 20 visual cases matched exactly, including all nine SVG
+cases. `canvas-text` passed its existing fuzzy limits. The retained
+upstream differences were 6,106 pixels in `inline-node`, 2,345 in
+`ordered-list` and 9,976 in `text-decorations`. Those three same-build
+control and candidate captures matched exactly. The final visual
+guard exited zero. After module staging also hit the disk limit, all
+11 GG suites passed against the production-staged module path,
+and the renderer guard exited zero.
+
 ## Sharing bytecode preparation with the native compiler on December 3, 2026
 
 Commit `4efddc074` shares uncalled-module bytecode preparation
