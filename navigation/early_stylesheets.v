@@ -13,6 +13,7 @@ const collect_all_early_navigation_resources = os.getenv('VOX_EARLY_NAVIGATION_C
 struct NavigationStylesheetPreloads {
 	count   int
 	results chan PreloadedResource
+	classic_scripts ?&NavigationClassicScriptPreloads
 	classic_script_urls []string
 }
 
@@ -43,9 +44,19 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 		results:  chan PreloadedResource{cap: urls.len}
 	}
 	queue_navigation_preloads(mut pending, urls, discovery.types, map[string]PreloadedResource{})
+	// Overlap the lookahead with stylesheet I/O and parsing when this
+	// navigation can fit both batches within the transport's request budget.
+	// A larger stylesheet batch keeps its existing head start.
+	classic_script_urls := discovery.classic_scripts
+	classic_scripts := if pending.remaining + classic_script_urls.len <= max_concurrent_resource_fetches {
+		start_initial_classic_script_preloads(classic_script_urls, loaded.url, scope)
+	} else {
+		none
+	}
 	return NavigationStylesheetPreloads{
 		count: pending.remaining
 		results: pending.results
-		classic_script_urls: discovery.classic_scripts
+		classic_scripts: classic_scripts
+		classic_script_urls: if classic_scripts == none { classic_script_urls } else { []string{} }
 	}
 }

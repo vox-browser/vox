@@ -266,10 +266,13 @@ fn (mut app BrowserApp) poll_page_preload() {
 	// per-install cache is independent of the bounded reusable resource cache.
 	app.navigation_preloaded_resources = pending.resources.clone()
 	defer { app.navigation_preloaded_resources = map[string]PreloadedResource{} }
-	// Stylesheets gate installation. Let that batch finish before making room
-	// for speculative scripts in the shared transport and stylesheet workers.
-	classic_scripts := start_initial_classic_script_preloads(pending.classic_script_urls,
-		pending.loaded.url, pending.requests)
+	// Lookahead from a large stylesheet batch starts once the transport
+	// can accommodate it. Smaller batches started on the navigation worker.
+	classic_scripts := if preloads := pending.loaded.classic_script_preloads {
+		?&NavigationClassicScriptPreloads(preloads)
+	} else {
+		start_initial_classic_script_preloads(pending.classic_script_urls, pending.loaded.url, pending.requests)
+	}
 	app.commit_preloaded_page(LoadedPage{ ...pending.loaded, classic_script_preloads: classic_scripts },
 		pending.add_history)
 }

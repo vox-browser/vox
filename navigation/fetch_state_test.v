@@ -228,7 +228,16 @@ fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
 	app.poll_navigation()
 	assert app.pending_page_preload != none
 	assert voidptr(app.document) == voidptr(old)
-	assert first_requested.len == 0 && second_requested.len == 0
+	select {
+		_ := <-first_requested {}
+		5 * time.second { assert false, 'first script waited for the stylesheet' }
+	}
+	select {
+		_ := <-second_requested {}
+		5 * time.second { assert false, 'second script waited for the stylesheet or first script' }
+	}
+	release_second <- true
+	second_response.wait()
 	release_stylesheet <- true
 	stylesheet.wait()
 	commit_deadline := time.sys_mono_now() + 5 * time.second
@@ -239,16 +248,6 @@ fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
 	assert app.document.get_element_by_id('payload') == none
 	assert app.document.has_pending_parsing_blocking_script()
 	assert app.pending_page_preload == none
-	select {
-		_ := <-first_requested {}
-		5 * time.second { assert false, 'first script did not start when navigation committed' }
-	}
-	select {
-		_ := <-second_requested {}
-		5 * time.second { assert false, 'second script waited for the first' }
-	}
-	release_second <- true
-	second_response.wait()
 	release_first <- true
 	first_response.wait()
 	mut loop := html.main_thread_event_loop()
@@ -292,6 +291,16 @@ fn test_initial_classic_script_discovery_requires_plain_cross_site_classics() {
 	}
 	os.unsetenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS')
 	assert !initial_classic_script_preloads_allowed(LoadedPage{})
+	reddit := 'https://old.reddit.com/r/example/'
+	cdn := 'https://www.redditstatic.com/site.js'
+	assert initial_classic_script_preloads_allowed(LoadedPage{url: reddit})
+	assert !initial_classic_script_preloads_allowed(LoadedPage{url: 'http://old.reddit.com/'})
+	assert !initial_classic_script_preloads_allowed(LoadedPage{url: 'https://old.reddit.com:8443/'})
+	assert classic_script_preload_url(cdn, reddit)
+	assert !classic_script_preload_url('https://other.test/site.js', reddit)
+	assert !classic_script_preload_url('https://www.redditstatic.com:8443/site.js', reddit)
+	os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', '0', true)
+	assert !initial_classic_script_preloads_allowed(LoadedPage{url: reddit})
 	os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', '1', true)
 	assert initial_classic_script_preloads_allowed(LoadedPage{})
 	page_url := 'https://page.test/'

@@ -18,7 +18,15 @@ struct NavigationClassicScriptPreloads {
 }
 
 fn initial_classic_script_preloads_allowed(loaded LoadedPage) bool {
-	if os.getenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS') != '1' { return false }
+	preference := os.getenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS')
+	if preference == '0' { return false }
+	if preference != '1' {
+		source := dom.URL{value: loaded.url}
+		if source.scheme() != 'https' || source.serialized_host() != 'old.reddit.com'
+			|| source.port() != none || source.username() != '' || source.password() != '' {
+			return false
+		}
+	}
 	for header in loaded.response_headers {
 		name := header.name.to_lower()
 		if name.starts_with('content-security-policy')
@@ -40,6 +48,10 @@ fn simple_classic_script_attribute(name string) bool {
 fn classic_script_preload_url(address string, document_url string) bool {
 	source := dom.URL{value: document_url}
 	target := dom.URL{value: address}
+	if os.getenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS') != '1'
+		&& (target.serialized_host() != 'www.redditstatic.com' || target.port() != none) {
+		return false
+	}
 	// Same-site bundles can depend on the preceding script setting a cookie.
 	// Avoid mixed content and URLs with explicit credentials as well.
 	return target.scheme() in ['http', 'https'] && target.scheme() == source.scheme()
@@ -116,6 +128,11 @@ fn (mut loader BrowserScriptRequestLoader) adopt_classic_script_preloads(preload
 	preloads.scope.retain()
 	loader.classic_script_preloads = preloads
 	for address in preloads.urls { loader.classic_scripts_pending[address] = true }
+	// The preload scanner can finish requests before the live parser exists.
+	// Make those results available to the parser's synchronous completion path.
+	for _ in 0 .. preloads.urls.len {
+		loader.receive_classic_script_preload(preloads) or { break }
+	}
 }
 
 fn (mut loader BrowserScriptRequestLoader) cancel_classic_script_preloads() {
@@ -172,20 +189,26 @@ fn (mut loader BrowserScriptRequestLoader) poll_classic_script_preloads(runtime 
 	mut messages []string) {
 	preloads := loader.classic_script_preloads or { return }
 	for !loader.cancelled && loader.classic_script_preloads != none && preloads.results.len > 0 {
-		select {
-			resource := <-preloads.results {
-				loader.classic_scripts_pending.delete(resource.url)
-				if resource.error == '' { loader.classic_scripts_received[resource.url] = resource }
-				for mut request in loader.requests {
-					if !request.waits_for_preload || request.url != resource.url { continue }
-					request.waits_for_preload = false
-					if !loader.use_classic_script_preload(mut request) {
-						loader.enqueue_script_fetch(request.url)
-					}
-				}
-				loader.execute_ready(runtime, mut messages)
+		address := loader.receive_classic_script_preload(preloads) or { break }
+		for mut request in loader.requests {
+			if !request.waits_for_preload || request.url != address { continue }
+			request.waits_for_preload = false
+			if !loader.use_classic_script_preload(mut request) {
+				loader.enqueue_script_fetch(request.url)
 			}
-			else { break }
 		}
+		loader.execute_ready(runtime, mut messages)
 	}
+}
+
+fn (mut loader BrowserScriptRequestLoader) receive_classic_script_preload(preloads &NavigationClassicScriptPreloads) ?string {
+	select {
+		resource := <-preloads.results {
+			loader.classic_scripts_pending.delete(resource.url)
+			if resource.error == '' { loader.classic_scripts_received[resource.url] = resource }
+			return resource.url
+		}
+		else { return none }
+	}
+	return none
 }
