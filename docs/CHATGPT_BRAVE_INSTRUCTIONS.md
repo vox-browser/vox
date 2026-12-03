@@ -1,5 +1,147 @@
 # ChatGPT instruction comparison
 
+## Compiled global and module reads on December 3, 2026
+
+Commit `46f294987` uses the running realm for statically resolved global
+data reads and calls. Compiled ES modules read their declarations and
+live imports through the same binding coordinates and exporter slots
+as the VM. The native callback returns to ordinary lookup for lexical
+shadows, getters, dynamic scopes, unresolved bindings and TDZ errors.
+
+A V `0.5.2 3c6a222` optimized no-GC fixture trained a private native cache.
+Six fresh processes used the same executable and cache with Clang disabled.
+Each measurement covered 60,000 iterations and verified the JavaScript
+result. The control disabled direct scoped reads while retaining native
+compilation and the existing lexical hint path. Both modes verified
+cached native execution in a separate 600-iteration interval. The compile
+and successful measurement guards exited zero. The host had 18 logical
+CPUs and one-minute load 144.70. The first fixture failed to link its
+synthetic module and supplied no timing result.
+
+| Fixture | Control retired main-thread instructions | Direct reads |
+| --- | ---: | ---: |
+| Global read and call inside nested closures | 394,877,154, 393,503,068, 393,812,404 | 340,626,961, 340,852,045, 341,420,258 |
+| Module declaration and live import | 132,940,259, 132,552,766, 132,857,154 | 80,322,541, 79,897,554, 80,325,837 |
+
+The median component savings were **13.45%** and **39.54%**, respectively.
+The native binding, global lookup and module graph suites passed with the
+current V compiler in default GC, `-gc none` and `-prealloc -gc none`.
+The native binding and module graph suites also passed with the staged
+production allocator and a 4 MiB stress trigger. The staged V test
+subcommand could not find the V source tree, so the successful retry
+compiled the test binaries directly and ran them separately. The exact
+upstream AST corpus passed 99 of 100 and retained its `classes.js`
+mismatch.
+
+The managed 33-unit parallel-C executable had SHA-256
+`878b872b272dca5cd17816fbef03e31e773be61676410665edcc3b0de2804b76`.
+The verified revision was `eb87206a5`. Its inputs included the direct
+binding change and the cache persistence fix later committed as
+`0ba500191`. A fresh explicit LibJS headless smoke exited zero. The
+guarded cold archive replay compiled 912 bodies in eight batches and
+finished the page before entering compiled functions. Two fresh revisits
+with Clang disabled reopened 780 bodies each. They made 97,023 and
+97,024 native entries, including 17,653 direct global reads and
+160,404 direct module reads in each replay. All three browser exits and
+the guard exit were zero, all PNGs matched the earlier diagnostic,
+and JavaScriptCore stayed uninitialized.
+
+### Retain verified lookup entries after a compiler failure
+
+An early two-second sample of the preceding production build recorded
+621 main-thread samples, with 113 in the ordinary native cache receipt
+read path. Fresh processes reopened compiled bodies and learned the
+lookup index from those receipts. A later failed compile kept their
+runtime from writing any of those verified entries at shutdown.
+
+Commit `0ba500191` keeps the compilation failure state and saves the
+verified lookup index during document close. In the published
+production replay, the first revisit logged a compiler failure, rendered
+the matching document and persisted 780 verified entries. The next
+fresh process loaded all 780 and resolved them from the index. Both
+revisits used `/usr/bin/false` as the compiler. The standalone
+`browserjs/native_cache_index_failure_test.v` attempt exceeded the
+3 GiB compiler guard. Separate stock and staged production builds of
+that standalone test reached the 12 GiB aggregate limit before
+execution. The three-process production replay exercised the failure
+and recovery path.
+
+An indexed lookup experiment used the earlier production binary
+`4886e5e7669c1e690caeb57f601570e83a0f15fdb08809d7b832a8199c347014`.
+A training revisit with Clang enabled wrote 1,893 lookup records and
+compiled 1,548 more bodies. The browser exited zero and the guard
+returned 125 for remaining children. All eight subsequent diagnostic
+and timed launches used the same trained cache with Clang and
+bytecode-cache completion disabled, fresh profiles and empty private
+HTTP caches. PNGs were byte-identical, the index file was unchanged, and
+all browser and guard exits were zero. The diagnostic with the index
+read-only recorded 1,902 index hits, 311,391 native entries, and 24
+libraries reopened by file identity. The disabled diagnostic made
+311,336 native entries with zero index hits.
+
+| Warm lookup mode | Launch through PNG, main-process instructions |
+| --- | ---: |
+| Index disabled | 31,815,608,725, 31,406,720,223, 30,801,341,397 |
+| Index read-only | 30,285,485,644, 30,843,619,481, 30,348,289,346 |
+
+The read-only median was **3.37% lower**. The visits reopened 3,429–3,437
+compiled bodies. One-minute load at launch was 110.93–127.88 on 18
+logical CPUs. These measurements cover warm lookup modes in the older binary.
+
+### Cold launch through PNG encoding and delivery
+
+The seven alternating pairs used the same 33-unit production executable
+and Brave 158.1.100.59. The observer pinned 1,409 inputs and retained the
+same sealed archive, 1024×768 CSS viewport, 2× image, five-second
+unfocused settle, author scripts and empty private per-trial caches.
+OS filesystem and shader caches were retained. The launch endpoint is
+native PNG encoding in Vox and CDP PNG delivery in Brave. The
+verification of all 14 images and content audits exited zero, including
+the two Vox captures rejected by the process-ownership audit. All 14
+browser kernel exits were zero.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 64,853,457,158 | 17,187,371,104–17,199,017,913 | 33,473,008,605 | 400 |
+| 2 | 62,946,900,577 (ownership rejected) | 16,909,770,437–16,922,994,760 | 34,033,395,872 | 272 |
+| 3 | 61,653,921,956 | 17,144,900,119–17,148,208,344 | 33,372,492,706 | 272 |
+| 4 | 59,025,229,884 | 16,890,984,855–16,914,842,541 | 32,791,710,738 | 400 |
+| 5 | 61,663,072,724 (ownership rejected) | 17,036,717,593–17,046,259,246 | 33,417,366,302 | 400 |
+| 6 | 66,336,301,196 | 17,188,828,081–17,202,877,608 | 33,153,332,353 | 400 |
+| 7 | 67,103,291,170 | 17,051,190,258–17,060,483,715 | 33,361,525,913 | 398 |
+
+The five audited pairs had medians of **64,853,457,158** instructions for
+Vox and **17,144,900,119** at Brave's lower bound. The highest audited
+Vox count divided by the smallest paired Brave lower bound was **3.9727**.
+The guard adopted 97 PIDs and sampled 944,652,288 bytes peak RSS. The
+comparator and guard exited 1. One-minute launch loads ranged from
+27.40 to 90.59 on 18 logical CPUs. Cold cohort medians were higher than
+the previous audited subset. The two cohorts installed different
+numbers of compiled bodies by capture and include different browser
+builds, limiting attribution to an individual change.
+
+### Live signed-out conversation
+
+The first live visit displayed a completed, laid-out `hello` reply.
+Its diagnostic looked for message-role attributes that the live page
+did not use. A native view capture recorded the reply and the driver
+closed the browser. The browser exited zero and the diagnostic and
+guard exited 1. The corrected live audit uses the page's completion
+attribute and requires a positive layout size.
+
+The next managed 33-unit executable at verified revision `e32098c7e`
+had SHA-256
+`3108334d262ad10e05decf7734e0b0583a3acb7815d79c32e53d4d57b08d2181`.
+A fresh signed-out profile used the saved route and the trained live
+native cache. The input view typed `reply with exactly hello` and
+pressed Return. The completed `hello` reply had positive layout size
+and the browser wrote the document PNG. It reopened 7,047 compiled
+bodies, made 1,850,057 native entries and executed 60,340,543 direct
+steps, including 473,623 global reads and 3,650,182 module reads. Clang
+was available and no compiler invocation completed before exit.
+JavaScriptCore stayed uninitialized. The browser, driver and guard
+exited zero. The startup transport diagnostic was still present.
+
 ## Lexical binding hints in compiled LibJS on December 3, 2026
 
 Commit `3408603c0` lets compiled reads at statically resolved binding
