@@ -6,6 +6,10 @@ import platform
 import processlock
 import time
 
+#include <errno.h>
+
+const lock_cookie_profile_reads = os.getenv('VOX_COOKIE_PROFILE_LOCK_READS') == '1'
+
 struct CookieFileVersion {
 	device u64
 	inode u64
@@ -39,6 +43,20 @@ pub fn initialize(path string) ! {
 
 fn (jar &Jar) profile_lock() !processlock.Lock {
 	return processlock.acquire(jar.path)
+}
+
+// A writer publishes the whole new file with an atomic rename. A reader
+// holding the jar mutex may use its in-memory snapshot when the file version
+// it observes still matches. A changed file is refreshed under the profile
+// lock, along with the version recorded for that snapshot.
+fn (jar &Jar) profile_snapshot_is_current() bool {
+	if lock_cookie_profile_reads { return false }
+	if jar.path == '' { return true }
+	version := cookie_file_version(jar.path) or {
+		return err.code() == int(C.ENOENT) && jar.file_version == none
+	}
+	previous := jar.file_version or { return false }
+	return previous == version
 }
 
 // Hold both the jar mutex and the stable profile lock while refreshing and

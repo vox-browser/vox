@@ -90,6 +90,30 @@ fn test_sibling_jars_merge_updates_and_observe_replacements_and_deletions() {
 	assert profile_read(mut first, 'https://www.google.com/', .http, Context{}) == ''
 }
 
+fn test_profile_snapshot_tracks_atomic_replacements_and_missing_files() {
+	directory := cookie_profile_directory()
+	defer { os.rmdir_all(directory) or {} }
+	path := os.join_path(directory, 'cookies.json')
+	address := 'https://www.google.com/'
+	mut reader := &Jar{path: path}
+	mut writer := &Jar{path: path}
+	profile_put(mut reader, 'session', 'local', none)
+	os.rm(path)!
+	assert profile_read(mut reader, address, .http, Context{}) == 'session=local'
+	assert reader.profile_snapshot_is_current() == !lock_cookie_profile_reads
+	profile_put(mut writer, 'saved', 'first', i64(2000))
+	assert !reader.profile_snapshot_is_current()
+	assert profile_read(mut reader, address, .http, Context{}).contains('saved=first')
+	assert reader.profile_snapshot_is_current() == !lock_cookie_profile_reads
+	profile_put(mut writer, 'saved', 'other', i64(2000))
+	assert !reader.profile_snapshot_is_current()
+	header := profile_read(mut reader, address, .http, Context{})
+	assert header.contains('saved=other') && header.contains('session=local')
+	os.rm(path)!
+	assert !reader.profile_snapshot_is_current()
+	assert profile_read(mut reader, address, .http, Context{}) == 'session=local'
+}
+
 fn test_expired_profile_cookies_are_not_restored_and_profiles_are_isolated() {
 	directory := cookie_profile_directory()
 	defer { os.rmdir_all(directory) or {} }

@@ -196,9 +196,11 @@ fn (mut jar Jar) cookie_string_at(record &url.URL, source httpcookie.Source, con
 	path := record.serialize_path()
 	jar.lock.@lock()
 	defer { jar.lock.unlock() }
-	guard := jar.profile_lock() or { return '' }
-	defer { guard.release() }
-	jar.reload_profile(now) or { return '' }
+	if !jar.profile_snapshot_is_current() {
+		guard := jar.profile_lock() or { return '' }
+		defer { guard.release() }
+		jar.reload_profile(now) or { return '' }
+	}
 	jar.purge_expired(now)
 	mut matches := []StoredCookie{}
 	for cookie in jar.cookies {
