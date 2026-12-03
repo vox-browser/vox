@@ -22,6 +22,33 @@ fn test_libjs_window_microtasks_share_fifo_order_with_native_promise_jobs() {
 	assert settings.realm().script_execution_depth == 0 && settings.realm().callback_execution_depth == 0
 }
 
+fn test_libjs_mutation_observers_share_the_window_microtask_queue() {
+	address := dom.URL{value: 'https://libjs-microtask.test/mutation-order'}
+	mut document := html.create_navigation_document(address, address.origin(), none)!
+	mut runtime := Runtime.create_with_engine(.libjs)
+	defer { runtime.close(); document.finalize() }
+	settings := unsafe { &html.EnvironmentSettingsObject(document.relevant_settings_object()) }
+	runtime.bind_scripting_environment(settings)!
+	runtime.install_libjs_document(document)!
+	assert runtime.evaluate('
+		var order=[];
+		var node=document.createElement("div");
+		new MutationObserver(records=>{
+			var name=records[0].attributeName;
+			order.push(name);
+			if(name==="title")node.setAttribute("id","nested");
+		}).observe(node,{attributes:true});
+		Promise.resolve().then(()=>order.push("before"));
+		node.setAttribute("title","changed");
+		Promise.resolve().then(()=>order.push("after"));
+		queueMicrotask(()=>order.push("queued"));
+		order.push("sync");
+		order.join()
+	')! == 'sync'
+	assert runtime.evaluate('order.join()')! == 'sync,before,title,after,queued,id'
+	assert runtime.take_libjs_messages().len == 0 && !runtime.native_context_initialized()
+}
+
 fn test_libjs_window_microtasks_respect_script_policy_after_enqueue() {
 	address := dom.URL{value: 'https://libjs-microtask.test/policy'}
 	mut document := html.create_navigation_document(address, address.origin(), none)!

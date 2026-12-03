@@ -67,6 +67,10 @@ pub fn (mut vm VM) set_external_promise_job_queue(external bool) {
 	vm.promise_jobs_external = external
 }
 
+pub fn (vm &VM) uses_external_promise_job_queue() bool {
+	return vm.promise_jobs_external
+}
+
 // A collected heap (platform.js_heap_*) can run while a page loads, far more
 // often than browser engines clear WeakRefs. Pages cache fetched data behind
 // WeakRefs and fetch again when a target is gone, so targets stay held until
