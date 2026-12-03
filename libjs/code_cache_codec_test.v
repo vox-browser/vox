@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import hash
+
 const code_cache_probe_source = '
 var big = 12345678901234567890123n, neg = -big, ratio = 0.125, flag = true, nothing = null;
 function* counter(limit = 3, ...rest) { for (let i = 0; i < limit; i++) yield i + rest.length; }
@@ -27,6 +29,29 @@ fn code_cache_round_trip(executable &Executable, context CodeCacheContext, synth
 	mut again := CodeWriter{}
 	again.executable(decoded, synthesized) or { panic(err) }
 	assert again.bytes == writer.bytes
+
+	mut framed := CodeWriter{}
+	framed.u8(1)
+	framed.sized_executable(executable, synthesized) or { panic(err) }
+	assert framed.bytes[..8] == [u8(1), 0, 0, 0, 0, 0, 0, 0]
+	mut header := CodeReader{bytes: framed.bytes, offset: 8}
+	length := header.u32() or { panic(err) }
+	reserved := header.u32() or { panic(err) }
+	digest := header.u64() or { panic(err) }
+	assert length == u32(writer.bytes.len)
+	assert reserved == 0
+	assert digest == hash.sum64(writer.bytes, code_cache_hash_seed)
+	assert framed.bytes[header.offset..] == writer.bytes
+}
+
+fn test_sized_executable_rolls_back_an_unregistered_initializer() {
+	mut writer := CodeWriter{}
+	writer.u8(42)
+	executable := &Executable{class_field_initializers: [&JsFunctionData{}]}
+	if _ := writer.sized_executable(executable, map[voidptr]int{}) {
+		assert false, 'an unregistered initializer was written'
+	}
+	assert writer.bytes == [u8(42)]
 }
 
 fn test_compiled_code_and_released_records_round_trip() {

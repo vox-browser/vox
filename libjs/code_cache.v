@@ -488,14 +488,23 @@ fn (mut r CodeReader) module_summary() !&ModuleSummary {
 // Executables carry a length prefix so a loaded file is indexed without
 // decoding them.
 fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[voidptr]int) ! {
-	mut inner := CodeWriter{}
-	inner.executable(executable, synthesized)!
-	// The header's 16 bytes keep what follows aligned like the entry itself.
+	original_length := w.bytes.len
 	w.align_to(8)
-	w.u32(u32(inner.bytes.len))
+	header := w.bytes.len
 	w.u32(0)
-	w.u64(hash.sum64(inner.bytes, code_cache_hash_seed))
-	w.bytes << inner.bytes
+	w.u32(0)
+	w.u64(0)
+	// The header's 16 bytes keep what follows aligned like the entry itself.
+	start := w.bytes.len
+	w.executable(executable, synthesized) or {
+		w.bytes.trim(original_length)
+		return err
+	}
+	length := w.bytes.len - start
+	digest := hash.wyhash_c(unsafe { &u8(w.bytes.data) + start }, u64(length), code_cache_hash_seed)
+	w.put_u32(header, u32(length))
+	w.put_u32(header + 8, u32(digest))
+	w.put_u32(header + 12, u32(digest >> 32))
 }
 
 // Copies an entry from the file, or from what this process encoded.

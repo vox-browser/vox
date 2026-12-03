@@ -385,21 +385,29 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	w.raw(executable.argument_operands.data, executable.argument_operands.len * int(sizeof(Operand)))
 	w.u32(u32(executable.instructions.len))
 	w.align_to(8)
-	for instruction in executable.instructions {
-		// Field by field into cleared memory: padding has no stable contents.
-		mut stored := Instruction{}
-		unsafe { vmemset(&stored, 0, int(sizeof(Instruction))) }
-		stored.op = instruction.op
-		stored.dst = instruction.dst
-		stored.lhs = instruction.lhs
-		stored.rhs = instruction.rhs
-		stored.src = instruction.src
-		stored.identifier = instruction.identifier
-		stored.target = instruction.target
-		stored.strict = instruction.strict
-		stored.annex_b = instruction.annex_b
-		stored.arguments = instruction.arguments
-		unsafe { w.bytes.push_many(&u8(voidptr(&stored)), int(sizeof(Instruction))) }
+	if executable.instructions.len > 0 {
+		start := w.bytes.len
+		length := executable.instructions.len * int(sizeof(Instruction))
+		unsafe {
+			w.bytes.grow_len(length)
+			mut stored := &Instruction(voidptr(&u8(w.bytes.data) + start))
+			// Padding has no stable contents. Clear the range before writing
+			// the fields directly into the serialized instruction stream.
+			vmemset(stored, 0, length)
+			for instruction in executable.instructions {
+				stored.op = instruction.op
+				stored.dst = instruction.dst
+				stored.lhs = instruction.lhs
+				stored.rhs = instruction.rhs
+				stored.src = instruction.src
+				stored.identifier = instruction.identifier
+				stored.target = instruction.target
+				stored.strict = instruction.strict
+				stored.annex_b = instruction.annex_b
+				stored.arguments = instruction.arguments
+				stored++
+			}
+		}
 	}
 	slots := executable.compute_operand_slots(executable.operand_bases())
 	w.raw(slots.data, slots.len * int(sizeof(OperandSlots)))
