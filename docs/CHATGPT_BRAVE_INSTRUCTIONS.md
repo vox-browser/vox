@@ -1,5 +1,152 @@
 # ChatGPT instruction comparison
 
+## Single-allocation LibJS string concatenation on December 3, 2026
+
+Commit `36822894a` places the cell and its UTF-16 code units in the same
+allocation for concatenations above the short-string cache length. The
+cell layout and the native tier's UTF-16 offsets stay compatible. The
+result's code-unit pointer is an interior pointer that the collector
+follows when a consumer retains only the span. Binary addition and
+`String.prototype.concat` use the same copying path, with their
+respective empty-operand behavior. The existing source-based native cache
+identity changes when the string sources change.
+
+An archived warm profile on executable SHA-256
+`ab24e26f68aacabc2d5ed4b19fc819c4f7063dc2dedc629ead7caef394b83509`
+reopened 381 native bodies and executed 24,789 native entries, with
+1,602,609 direct steps and 409,443 helper steps. The early four-second
+stack sample recorded 1,950 main-thread samples. Of these, 1,217 had
+`VM.run_executable` on the stack, 144 had it as the leaf, 84 were in the
+collector's mark routine and two had `VM.concatenate_strings` on the
+stack. The instrumented main thread retired 45,554,530,228 instructions
+through PNG encoding. The 1,051 HTML other-task scopes accounted for
+14,225,621,785 exclusive instructions, including instrumentation
+overhead. The browser inherited the launcher coalition in this probe,
+so only the process and thread observations are used.
+
+A separate same-executable `-prod` fixture measured 400,000 binary
+concatenations across five fixed strings, including non-ASCII and
+supplementary UTF-16 data. The checksum of the resulting lengths and
+boundary units was 4,636,640,000 in all six fresh processes. Launches
+used control, candidate, candidate, control, control and candidate order.
+The main-thread hardware counter covers the operations and checksum
+accumulation with input creation outside the interval.
+
+| Concatenation implementation | Retired instructions |
+| --- | ---: |
+| Two allocations | 179,040,104, 179,061,081, 179,686,555 |
+| One allocation | 140,819,614, 140,795,060, 141,189,454 |
+
+The median decreased by **21.36%** in the component fixture. The
+fixture build, all processes and the measurement guard exited zero.
+One-minute host load was 210.98 on 18 logical CPUs.
+
+The focused concatenation, `String.prototype.concat`, UTF-16 storage,
+native primitive and native cache revisit suites passed with V `0.5.2 3c6a222` and
+`-enable-globals -memory-limit 10G -cc clang` in default GC,
+`-gc none` and `-prealloc -gc none`. The concatenation suite also
+passed with the staged production V runtime using
+`-prealloc -gc none -d vox_js_heap` and a 4 MiB stress trigger.
+All 16 focused guards exited zero. The exact upstream AST corpus
+passed 99 fixtures and exited 1 on the existing `classes.js` mismatch.
+
+Two warm controls recorded native execution counters without sampling or
+load-stage tracing. With Clang and bytecode-cache completion disabled they used 30,303,521,295 and 30,505,313,473 main-process instructions
+through PNG encoding. They reopened 381 and 382 bodies, ran 23,819 and
+23,821 native entries, and matched every pixel of the unchanged 2×
+reference. JavaScriptCore was uninitialized. Both browsers and guards
+exited zero. One earlier cold training replay installed 400 bodies and
+made six native entries. The browser exited zero. The observer's first
+attach failed and its 1× PNG hash differed from the expected 1× hash.
+That guard reported exit 125 with remaining children. The cache from
+that attempt was used to isolate the later warm runs.
+
+The same retained baseline also rendered a live signed-out prompt and the
+completed `hello` reply over the saved proxy route. Native input and DOM
+audits observed both rendered rows. At observation it had executed
+57,980 native entries and 1,571,876 direct steps with JavaScriptCore
+uninitialized. The browser exited zero. The live harness expected an
+additional close-time audit after its injected driver exited directly,
+and the guard returned 125 with remaining children.
+
+The first managed build completed its 33 C units and startup smoke,
+then the worker marked the result superseded because shared build inputs
+had changed. The existing Sokol cache link was stale because its target
+was pruned. It was refreshed to the same V header before the build.
+
+The next managed build published a 33-unit parallel-C executable with
+SHA-256 `8df516184886c18efeb9d83bb2d59054e7953647d46278e648f2bde753dfc660`
+at `fe2c4f221`. It includes the string change, single-buffer executable
+cache records, and batched native cache key fields. Explicit LibJS
+headless smoke exited zero. All three separate 2× archive diagnostics
+matched the reference pixels and content, used LibJS with JavaScriptCore
+uninitialized, and had zero browser and guard exits.
+
+| Visit | Vox main-process instructions through PNG encoding | Bodies installed or reopened | Native entries | Direct native steps |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 35,486,040,723 | 528 installed | 36 | 461 |
+| Fresh warm 1 | 30,378,022,246 | 509 reopened | 58,320 | 2,872,382 |
+| Fresh warm 2 | 30,812,885,278 | 509 reopened | 58,310 | 2,876,800 |
+
+The cold visit invoked Clang five times. Both warm visits disabled
+Clang and the bytecode completion helper, with a private copy of the
+trained cache for each process. The retained warm controls and published
+warm visits used different trained sets of native bodies, and the
+published executable includes multiple LibJS changes. These observations
+give execution coverage and the cost of each observed run.
+
+Seven alternating cold pairs used the unchanged archive and 2×
+reference, fresh browser profiles and caches, and the five-second
+unfocused settle. The launch counters include Vox PNG encoding and
+Brave CDP PNG delivery. The process totals below use the cumulative
+launch endpoint for Vox and Brave's lower and upper capture bounds.
+
+| Pair | Vox launch checkpoint | Brave launch interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 73,757,758,696 (ownership rejected) | 15,461,876,098–15,474,442,557 | 34,850,288,932 | 528 |
+| 2 | 67,903,778,642 | 15,833,406,063–15,842,185,524 | 34,064,459,262 | 264 |
+| 3 | 67,944,320,898 | 15,162,330,813–15,162,330,813 | 34,469,926,213 | 269 |
+| 4 | 72,688,261,743 (ownership rejected) | 14,970,367,876–14,988,409,490 | 35,982,534,256 | 400 |
+| 5 | 67,700,157,751 | 15,146,608,812–15,158,191,056 | 32,967,702,072 | 400 |
+| 6 | 69,203,144,160 (ownership rejected) | 15,255,184,735–15,255,494,609 | 32,785,474,268 | 400 |
+| 7 | 67,485,160,693 | 15,076,017,407–15,081,284,073 | 33,952,034,321 | 268 |
+
+The four fully audited pairs had median launch counts of **67,801,968,196.5**
+for Vox and **15,154,469,812.5** at Brave's lower bound. The highest valid
+Vox count divided by the lowest paired Brave lower bound was 4.5068.
+All browser kernel exits were zero, and a separate guarded check verified
+all fourteen content audits and all 3,145,728 pixels per image. The
+comparison guard adopted 99 PIDs, sampled peak RSS of 892,895,232 bytes
+and returned the comparator's exit 1. One-minute launch loads were
+68.23–90.04 on 18 logical CPUs. Completed trial caches were removed
+between observations when disk space fell below 600 MiB. The last
+fully audited seven-pair comparison remains 67.14 billion versus
+16.02 billion, with Brave leading.
+
+An initial postprocessing print mistakenly used the two browsers'
+navigation fields and gave 67,576,815,551 and 9,356,524,789. Recomputing
+from the retained cumulative launch endpoints produced the values above.
+The comparator itself used launch scope throughout this cohort.
+
+The published executable submitted a live signed-out prompt through the
+native input view and displayed the completed `hello` reply. The audited
+reply had a positive layout size and `data-message-complete`. LibJS
+installed 1,040 bodies across nine compiler invocations and recorded
+166,722 native entries and 6,519,115 direct steps. JavaScriptCore stayed
+uninitialized. The browser and test driver exited zero. The guard
+reported exit 125 with background processes remaining after teardown.
+
+The shared bundle changed before the first warm live preflight, which
+ended before launch. The replacement publication at the same verified
+Git revision had SHA-256
+`ecbe7b2dc243ae7123510ebd180d61beea2b9052276cdd0db00db98e77fd7d3d`
+and contained the concatenation code. A fresh signed-out profile with a
+copy of the trained native cache submitted a prompt and displayed the
+completed `hello` reply. The capture and shutdown audits recorded 970
+cache hits, 285,586 native entries and 11,776,108 direct steps. Clang was
+disabled and JavaScriptCore stayed uninitialized. The browser and guard
+both exited zero.
+
 ## Shared bulk LibJS control flow on December 3, 2026
 
 Commit `3374e449a` shares the generated C for moves, argument reads, jumps
