@@ -22,7 +22,7 @@ struct NavigationStylesheetPreloads {
 // or needing the viewport. A failed eligibility check leaves discovery to the
 // navigation owner as usual.
 fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPolicy,
-	scope &browsernet.RequestScope) ?NavigationStylesheetPreloads {
+	scope &browsernet.RequestScope, preparse_libjs bool) ?NavigationStylesheetPreloads {
 	if policy == .disabled || scope.is_cancelled() || loaded.markup.len > max_early_stylesheet_markup_bytes
 		|| !browser_scripting_enabled(loaded.url, policy) {
 		return none
@@ -49,7 +49,7 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 	// A larger stylesheet batch keeps its existing head start.
 	classic_script_urls := discovery.classic_scripts
 	classic_scripts := if pending.remaining + classic_script_urls.len <= max_concurrent_resource_fetches {
-		start_initial_classic_script_preloads(classic_script_urls, loaded.url, scope)
+		start_initial_classic_script_preloads(classic_script_urls, loaded.url, scope, preparse_libjs)
 	} else {
 		none
 	}

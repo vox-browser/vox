@@ -5,16 +5,24 @@ import browserjs
 import browsernet
 import dom
 import html
+import libjs
 import os
 import platform
+import sync
+import time
 
 const max_initial_classic_script_preloads = 6
+const classic_preparse_handoff_timeout = 2 * time.second
 
 @[heap]
 struct NavigationClassicScriptPreloads {
 	urls []string
 	results chan PreloadedResource
+	preparse_libjs bool
 	scope &browsernet.RequestScope
+mut:
+	syntax_mutex sync.Mutex
+	parsed_scripts map[string]&libjs.ParsedSource
 }
 
 fn initial_classic_script_preloads_allowed(loaded LoadedPage) bool {
@@ -59,7 +67,7 @@ fn classic_script_preload_url(address string, document_url string) bool {
 }
 
 fn start_initial_classic_script_preloads(urls []string, document_url string,
-	scope &browsernet.RequestScope) ?&NavigationClassicScriptPreloads {
+	scope &browsernet.RequestScope, preparse_libjs bool) ?&NavigationClassicScriptPreloads {
 	if urls.len == 0 || scope.is_cancelled() { return none }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
@@ -67,37 +75,65 @@ fn start_initial_classic_script_preloads(urls []string, document_url string,
 	preloads := &NavigationClassicScriptPreloads{
 		urls: urls.map(it.clone())
 		results: chan PreloadedResource{cap: urls.len}
+		preparse_libjs: preparse_libjs
 		scope: scope
 	}
 	for address in preloads.urls {
 		scope.retain()
-		spawn fetch_initial_classic_script_preload(address, source, preloads.results, scope)
+		spawn fetch_initial_classic_script_preload(address, source, preloads)
 	}
 	return preloads
 }
 
-fn fetch_initial_classic_script_preload(address string, source string, results chan PreloadedResource,
-	scope &browsernet.RequestScope) {
+fn fetch_initial_classic_script_preload(address string, source string, preloads &NavigationClassicScriptPreloads) {
+	scope := preloads.scope
 	defer { scope.release() }
 	platform.retain_thread_allocations()
 	scope.check() or { return }
 	work := platform.begin_thread_scratch('initial classic script fetch')
 	defer { work.finish() }
-	resource := fetch_uncredentialed_classic_script(address, source, scope) or {
-		PreloadedResource{url: address, error: err.msg()}
+	resource, fetched := fetch_uncredentialed_classic_script(address, source, scope) or {
+		PreloadedResource{url: address, error: err.msg()}, false
 	}
 	work.leave()
-	if publish_resource_result(persistent_preloaded_resource(resource), results, scope) {
-		$if macos { C.native_wake_browser() }
+	retained := persistent_preloaded_resource(resource)
+	if !publish_resource_result(retained, preloads.results, scope) { return }
+	$if macos { C.native_wake_browser() }
+	// Keep the bytes immediately available. If the parser reaches this script
+	// before the worker finishes, the normal frontend runs on the main thread.
+	if !preloads.preparse_libjs || !fetched || scope.is_cancelled() { return }
+	if parsed := browserjs.preparse_retained_classic_script(retained.body) {
+		mut owner := unsafe { &NavigationClassicScriptPreloads(preloads) }
+		owner.offer_preparsed_classic_script(address, parsed)
 	}
 }
 
+fn (mut preloads NavigationClassicScriptPreloads) offer_preparsed_classic_script(address string, parsed &libjs.ParsedSource) {
+	preloads.syntax_mutex.lock()
+	preloads.parsed_scripts[address] = parsed
+	preloads.syntax_mutex.unlock()
+	// The worker owns unclaimed syntax even if navigation is abandoned before
+	// a script loader is installed. A claim transfers ownership to the parser.
+	preloads.scope.wait_for_cancellation(classic_preparse_handoff_timeout)
+	if unclaimed := preloads.take_preparsed_classic_script(address) { unclaimed.release_syntax() }
+}
+
+fn (mut preloads NavigationClassicScriptPreloads) take_preparsed_classic_script(address string) ?&libjs.ParsedSource {
+	preloads.syntax_mutex.lock()
+	defer { preloads.syntax_mutex.unlock() }
+	parsed := preloads.parsed_scripts[address] or { return none }
+	preloads.parsed_scripts.delete(address)
+	return parsed
+}
+
 fn fetch_uncredentialed_classic_script(address string, source string,
-	scope &browsernet.RequestScope) !PreloadedResource {
+	scope &browsernet.RequestScope) !(PreloadedResource, bool) {
 	if browsercookies.request_header(address, source, false, 'GET') != '' {
 		return error('Speculative script request has credentials')
 	}
-	if resource := disk_cached_browser_resource(address, source, 'script') { return resource }
+	// A resource cache hit is also likely to have bytecode on disk. Leave its
+	// frontend to the normal lookup without starting an extra parse.
+	if resource := disk_cached_browser_resource(address, source, 'script') { return resource, false }
 	result := browsernet.speculate_classic_script(address, source, tls_ca_bundle(), scope)!
 	resource := PreloadedResource{
 		url: address
@@ -119,7 +155,7 @@ fn fetch_uncredentialed_classic_script(address string, source string,
 			resource.response_headers, resource.status_code, resource.request_time, resource.response_time)
 		scope.end_publication()
 	}
-	return resource
+	return resource, true
 }
 
 fn (mut loader BrowserScriptRequestLoader) adopt_classic_script_preloads(preloads &NavigationClassicScriptPreloads) {
@@ -148,6 +184,12 @@ fn (mut loader BrowserScriptRequestLoader) cancel_classic_script_preloads() {
 		request.completed = true
 		request.waits_for_preload = false
 	}
+}
+
+fn (loader &BrowserScriptRequestLoader) take_preloaded_classic_syntax(address string) ?&libjs.ParsedSource {
+	mut preloads := loader.classic_script_preloads or { return none }
+	if !preloads.preparse_libjs { return none }
+	return preloads.take_preparsed_classic_script(address)
 }
 
 fn (loader &BrowserScriptRequestLoader) may_use_classic_script_preload(address string,

@@ -30,7 +30,7 @@ fn (mut app BrowserApp) start_navigation_fetch(pending PendingNavigation) {
 		BrowserScriptPolicy.disabled
 	}
 	spawn fetch_page_in_background_with_scope(resolved, base, pending.generation,
-		pending.add_history, app.navigation_results, scope, policy)
+		pending.add_history, app.navigation_results, scope, policy, app.js_engine == .libjs && !app.warm_libjs)
 }
 
 fn (mut app BrowserApp) adopt_navigation_stylesheets(result NavigationResult, loaded LoadedPage) bool {

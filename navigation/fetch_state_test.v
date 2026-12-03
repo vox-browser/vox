@@ -1,10 +1,13 @@
 module main
 
 import adblock
+import browserjs
 import dom
 import html
+import libjs
 import net
 import os
+import platform
 import time
 
 fn navigation_fetch_state_app() &BrowserApp {
@@ -315,6 +318,33 @@ fn test_initial_classic_script_discovery_requires_plain_cross_site_classics() {
 	assert !initial_classic_script_preloads_allowed(LoadedPage{response_headers: [
 		adblock.ResponseHeader{name: 'CONTENT-SECURITY-POLICY', value: "script-src 'none'"},
 	]})
+}
+
+fn prepare_navigation_classic_on_worker(source string) ?&libjs.ParsedSource {
+	platform.retain_thread_allocations()
+	return browserjs.preparse_retained_classic_script(source)
+}
+
+fn test_preparsed_classic_execution_checks_the_live_source_bytes() {
+	mut runtime := browserjs.Runtime.create_with_engine(.libjs)
+	defer { runtime.close() }
+	address := 'https://scripts.example/large.js'
+	padding := ' '.repeat(64 * 1024)
+	original := 'globalThis.preparsedValue = 41;\n//${padding}'
+	task := spawn prepare_navigation_classic_on_worker(original)
+	parsed := task.wait() or { panic('Worker rejected valid classic syntax') }
+	runtime.run_preparsed_classic_document_script(browserjs.ScriptSource{code: original, url: address}, parsed)!
+	assert !parsed.syntax_is_released()
+	assert runtime.evaluate_host('preparsedValue')! == '41'
+
+	task_again := spawn prepare_navigation_classic_on_worker(original)
+	stale := task_again.wait() or { panic('Worker rejected valid classic syntax') }
+	runtime.run_preparsed_classic_document_script(browserjs.ScriptSource{
+		code: 'globalThis.preparsedValue = 42;'
+		url: address
+	}, stale)!
+	assert stale.syntax_is_released()
+	assert runtime.evaluate_host('preparsedValue')! == '42'
 }
 
 fn test_page_dependency_wait_blocks_idle_collection_then_keeps_cleanup_available() {

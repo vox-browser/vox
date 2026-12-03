@@ -178,6 +178,34 @@ fn test_small_and_invalid_sources_keep_their_syntax() {
 	assert invalid.has_errors() && !invalid.syntax_attached
 }
 
+fn parse_worker_syntax(source string, options ParseOptions) ?&ParsedSource {
+	platform.retain_thread_allocations()
+	return preparse_source_releasable(source, .script, options)
+}
+
+fn test_worker_syntax_transfers_to_the_vm_and_rejects_invalid_or_deep_sources() {
+	if keep_parse_syntax { return }
+	padding := release_probe_padding()
+	source := 'function later() { return 42; }' + padding
+	job := spawn parse_worker_syntax(source, ParseOptions{})
+	parsed := job.wait() or { panic('Worker rejected valid syntax') }
+	assert parsed.source_text == source && parsed.syntax_attached
+
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := &Script{realm: vm.realm(), filename: 'worker.js', parsed: parsed}
+	vm.run(mut script)!
+	parsed.release_syntax()
+	assert parsed.syntax_is_released()
+	assert release_probe_eval(mut vm, 'later()') == '42'
+
+	bad := spawn parse_worker_syntax('const = ;' + padding, ParseOptions{})
+	assert bad.wait() == none
+	deep := spawn parse_worker_syntax('('.repeat(40) + '42' + ')'.repeat(40) + padding,
+		ParseOptions{max_recursion_depth: 16})
+	assert deep.wait() == none
+}
+
 fn test_idle_release_waits_for_the_last_compile() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

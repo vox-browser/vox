@@ -43,6 +43,24 @@ pub fn parse_source_releasable(source string, source_type SourceType, options Pa
 		return parse_source_with_options(source, source_type, options)
 	}
 	parsed, scope := parse_syntax_scope(source, source_type, options, false)
+	return releasable_source_record(source, source_type, options, parsed, scope)
+}
+
+// The worker returns syntax only when it can replace the normal parse. The
+// calling thread reports syntax errors and applies its own native stack limit.
+pub fn preparse_source_releasable(source string, source_type SourceType, options ParseOptions) ?&ParsedSource {
+	if keep_parse_syntax || source.len < syntax_arena_minimum_bytes { return none }
+	parsed, scope := parse_syntax_scope(source, source_type, options, false)
+	if parsed.diagnostics.len != 0 || parsed.reached_recursion_limit {
+		mut rejected := scope
+		rejected.discard('libjs-syntax')
+		return none
+	}
+	return releasable_source_record(source, source_type, options, parsed, scope)
+}
+
+fn releasable_source_record(source string, source_type SourceType, options ParseOptions,
+	parsed SyntaxParse, scope platform.DetachedThreadScratch) &ParsedSource {
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	releasable := parsed.diagnostics.len == 0 && !parsed.reached_recursion_limit

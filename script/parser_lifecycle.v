@@ -146,7 +146,7 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 	if host.engine != .libjs { host.runtime.evaluate_host('__ladybirdRefreshNamedElements()')! }
 	// The element model sets currentScript and restores it across nested writes.
 	// Each evaluation flushes mutations before the parser consumes another token.
-	host.runtime.run_document_scripts([source]) or {
+	host.execute_document_script(source) or {
 		// HTML's element model consumes evaluation failures while dispatching
 		// its error event. Retain the translated backend's diagnostic before
 		// that boundary, just as the JSC backend reports through its console.
@@ -161,6 +161,15 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 	mut runtime := host.runtime
 	runtime.mark_document_state_dirty()
 	host.scripts.discover()
+}
+
+fn (mut host BrowserParserScriptHost) execute_document_script(source browserjs.ScriptSource) ! {
+	if host.engine == .libjs && source.source_type == .script && source.external_element != none {
+		if parsed := host.scripts.take_preloaded_classic_syntax(source.url) {
+			return host.runtime.run_preparsed_classic_document_script(source, parsed)
+		}
+	}
+	return host.runtime.run_document_scripts([source])
 }
 
 fn (mut host BrowserParserScriptHost) did_finish_parsing() {

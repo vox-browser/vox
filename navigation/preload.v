@@ -271,7 +271,7 @@ fn (mut app BrowserApp) poll_page_preload() {
 	classic_scripts := if preloads := pending.loaded.classic_script_preloads {
 		?&NavigationClassicScriptPreloads(preloads)
 	} else {
-		start_initial_classic_script_preloads(pending.classic_script_urls, pending.loaded.url, pending.requests)
+		start_initial_classic_script_preloads(pending.classic_script_urls, pending.loaded.url, pending.requests, false)
 	}
 	app.commit_preloaded_page(LoadedPage{ ...pending.loaded, classic_script_preloads: classic_scripts },
 		pending.add_history)

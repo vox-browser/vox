@@ -1240,7 +1240,9 @@ fn filter_preloaded_resource_with_scope(resource PreloadedResource, source_url s
 	return resource
 }
 
-fn fetch_page_in_background_with_scope(resolved string, base string, generation int, add_history bool, results chan NavigationResult, scope &browsernet.RequestScope, stylesheet_script_policy BrowserScriptPolicy) {
+fn fetch_page_in_background_with_scope(resolved string, base string, generation int, add_history bool,
+	results chan NavigationResult, scope &browsernet.RequestScope, stylesheet_script_policy BrowserScriptPolicy,
+	preparse_libjs bool) {
 	defer { scope.release() }
 	platform.retain_thread_allocations()
 	loaded := fetch_page_with_scope(resolved, base, scope) or {
@@ -1260,7 +1262,7 @@ fn fetch_page_in_background_with_scope(resolved string, base string, generation 
 		add_history: add_history
 		resolved: resolved
 		loaded: loaded
-		stylesheets: start_early_navigation_stylesheets(loaded, stylesheet_script_policy, scope)
+		stylesheets: start_early_navigation_stylesheets(loaded, stylesheet_script_policy, scope, preparse_libjs)
 	}, results, scope)
 	$if macos {
 		C.native_wake_browser()
