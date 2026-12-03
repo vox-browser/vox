@@ -9,6 +9,21 @@ fn binding_hint_string(source string) !string {
 	return value.as_string().str()
 }
 
+fn test_binding_hints_compare_distinct_utf16_storage() {
+	units := [u16(0x006e), 0xd800, 0x006d]
+	original := Utf16String.from_slice(units)
+	copy := Utf16String.from_slice(units)
+	other := Utf16String.from_slice([u16(0x006e), 0xdc00, 0x006d])
+	assert voidptr(original.units) != voidptr(copy.units)
+	mut env := &DeclarativeEnvironment{
+		bindings: [DeclarativeBinding{name: original, initialized: true}]
+	}
+	assert env.hinted_binding_matches(0, &copy)
+	assert !env.hinted_binding_matches(0, &other)
+	env.bindings[0].deleted = true
+	assert !env.hinted_binding_matches(0, &copy)
+}
+
 // Each source reads the same binding sites repeatedly while the scope chain
 // changes beneath them; hinted reads must match the ordinary lookup.
 fn test_binding_hints_follow_scope_chains() {

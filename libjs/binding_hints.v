@@ -49,7 +49,7 @@ fn (environment &DeclarativeEnvironment) hinted_binding(index int, name &Utf16St
 	// Deleted bindings keep their slots (declarative_environment.v).
 	if binding.deleted || binding.name.len() != name.len() { return unsafe { nil } }
 	if voidptr(binding.name.units) == voidptr(name.units) { return binding }
-	if !utf16_equals(binding.name.as_slice(), name.as_slice()) { return unsafe { nil } }
+	if !utf16_spans_equal(binding.name.units, name.units, name.count) { return unsafe { nil } }
 	// Equal code units: let the binding share the identifier's storage so the
 	// next check from this site matches by pointer. Plain code-unit strings
 	// only; the name's value is unchanged.
