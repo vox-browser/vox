@@ -81,6 +81,8 @@ pub mut:
 	register_call_metadata_reads u64
 	native_binding_steps u64
 	native_binding_hint_hits u64
+	native_global_binding_steps u64
+	native_module_binding_steps u64
 	regexp_replace_results u64
 	reused_frame_records u64
 	// Capacity of retired prealloc buffers. Only eligible full pages

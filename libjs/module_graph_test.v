@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import rand
 
 struct DeferredGraphImport {
 	referrer ImportedModuleReferrer
@@ -341,6 +342,48 @@ fn test_module_binding_hints_follow_live_imports_and_locals() {
 	run := entry.export_value(mut fixture.vm,utf16_string('run'))!
 	assert call(mut fixture.vm,run,js_undefined(),[])!.as_string().str()=='113,116,119:5'
 	assert call(mut fixture.vm,run,js_undefined(),[])!.as_string().str()=='122,125,128:5'
+}
+
+fn test_compiled_module_binding_reads_follow_live_exports() {
+	cache := os.join_path(os.temp_dir(), 'vox-native-module-binding-' + rand.uuid_v4())
+	defer { os.rmdir_all(cache) or {} }
+	defer { set_native_scoped_binding_reads_for_testing(true) }
+	mut fixture := new_module_graph_fixture({
+		'/origin.js': 'export let n=1;export function increment(){n++}'
+		'/relay.js': 'export {n as live,increment} from "./origin.js";'
+		'/main.js': 'import {live,increment} from "./relay.js";let local=40;' +
+			'export function read(){increment();return local+live}'
+	})!
+	fixture.vm.use_immutable_compiler_executables(true)!
+	fixture.vm.profile_native_code()!
+	defer { fixture.vm.close_native_code() or {} }
+	mut entry := fixture.load_and_link('/main.js')!
+	mut environment := entry.module_environment?
+	name := utf16_string('live')
+	mut coordinate := no_binding_hint
+	assert fixture.vm.native_binding_value(&name, &coordinate, Environment(environment)) == none
+	assert coordinate == no_binding_hint
+	if _ := environment.get_binding_value(mut fixture.vm, name, true) {
+		assert false
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .reference_error
+	}
+	assert entry.evaluate(mut fixture.vm)!.promise.state == .fulfilled
+	read := entry.export_value(mut fixture.vm, utf16_string('read'))!
+	assert call(mut fixture.vm, read, js_undefined(), [])!.as_i32() == 42
+	fixture.vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for index, enabled in [false, true] {
+		set_native_scoped_binding_reads_for_testing(enabled)
+		fixture.vm.diagnose_native_code(true)!
+		for offset in 0 .. 3 {
+			assert call(mut fixture.vm, read, js_undefined(), [])!.as_i32() == 43 + index * 3 + offset
+		}
+		activity := fixture.vm.diagnose_native_code(false)!
+		assert activity.entries >= 3
+		assert (activity.native_binding_steps >= 9) == enabled
+		assert (activity.native_binding_hint_hits >= 9) == enabled
+		assert (activity.native_module_binding_steps >= 9) == enabled
+	}
 }
 
 fn test_indexed_module_import_names_preserve_live_bindings_and_exact_lookup() {

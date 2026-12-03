@@ -49,9 +49,11 @@ fn test_native_binding_reads_keep_live_scopes_receivers_and_lookup_hooks() {
 			'checkEval()',
 			'var o={f(){return this}};withCall(o)===o',
 			'var o={x:1};o[Symbol.unscopables]={x:true};withRead(o)===8',
+			'let x=(()=>{try{read()}catch(e){return e instanceof ReferenceError?81:0}})();read()===81',
 		] { samples << native_binding_eval(mut vm, source)!.str() }
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.native_binding_steps > 0) == enabled
+		assert (activity.native_global_binding_steps > 0) == enabled
 		for sample in samples { assert sample == 'true' }
 		results << samples
 		vm.close_native_code()!
@@ -109,6 +111,7 @@ fn test_compiled_binding_read_requires_the_current_validation_owner() {
 	assert native_binding_eval(mut vm, 'x=43;read()')!.as_double() == 43
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries > 0 && activity.native_binding_steps == 0
+	assert activity.native_global_binding_steps == 0
 }
 
 fn test_native_binding_hints_reuse_coordinates_across_live_closures() {
@@ -159,10 +162,10 @@ fn test_native_binding_hint_validates_names_deleted_slots_and_environment_kind()
 	outer.set_mutable_binding_direct(mut vm, 0, Value.from_i32(13), true)!
 	assert (vm.native_binding_value(&name, &coordinate, Environment(inner)) or { panic('live read') }).as_i32() == 13
 	unrelated := utf16_string('unrelated')
-	assert native_hinted_binding(Environment(inner), coordinate, &unrelated) == unsafe { nil }
+	assert vm.native_hinted_binding(Environment(inner), coordinate, &unrelated) == unsafe { nil }
 	object := Object.create(vm.realm(), none)
 	with_scope := ObjectEnvironment.create(object, true, Environment(outer))
-	assert native_hinted_binding(Environment(with_scope), coordinate, &name) == unsafe { nil }
+	assert vm.native_hinted_binding(Environment(with_scope), coordinate, &name) == unsafe { nil }
 	assert outer.delete_binding(mut vm, name)!
-	assert native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
+	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
 }
