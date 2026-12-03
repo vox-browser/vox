@@ -73,8 +73,8 @@ fn test_native_frame_consumes_preparation_wakes_but_retains_pending_document_wor
 	mut images := &BrowserImageRequestLoader{
 		document: document
 		results: chan PreloadedResource{cap: 1}
-		active_fetches: 1
 	}
+	images.transfers.active = 1
 	app.image_request_loader = images
 	// Waiting on a fetch does not need continuous frames. A completion arriving
 	// after the resource poll must keep its wake, even before the paint boundary.

@@ -173,7 +173,7 @@ fn test_capture_waits_for_started_lazy_request_but_not_distant_deferred_images()
 	loader.deferred_lazy_images.delete(0)
 	key := app.document.url.serialize()+'\n'+address
 	loader.pending[key] = [request.complete]
-	loader.active_fetches = 1
+	loader.transfers.active = 1
 	app.relayout(320,284)
 	app.document.update_readiness(.complete)
 	loop := html.main_thread_event_loop()

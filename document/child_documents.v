@@ -455,10 +455,15 @@ fn (mut service BrowserHostedDocument) poll(mut messages []string) bool {
 	if service.media_owner != unsafe { nil } { service.media_owner.poll_media_playback(0) }
 	mut changed := false
 	if mut loader := service.images {
-		for loader.results.len > 0 {
+		ready := loader.results.len
+		mut received := 0
+		for loader.results.len > 0 && (refill_image_queue_after_decode || received < ready) {
 			select {
 				resource := <-loader.results {
-					loader.active_fetches--
+					received++
+					if refill_image_queue_on_main {
+						loader.transfers.finish_transfer()
+					}
 					key := resource.source_url + '\n' + resource.url
 					callbacks := loader.pending[key] or { continue }
 					loader.pending.delete(key)
@@ -478,7 +483,10 @@ fn (mut service BrowserHostedDocument) poll(mut messages []string) bool {
 				}
 			}
 		}
-		loader.start_queued_fetches()
+		if loader.cors_queued.len > 0 || (received > 0
+			&& refill_image_queue_on_main) {
+			loader.start_queued_fetches()
+		}
 	}
 	if mut scripts := service.scripts { scripts.poll(service.runtime, mut messages) }
 	if mut host := service.parser_host {

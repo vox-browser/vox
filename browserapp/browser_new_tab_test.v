@@ -230,7 +230,6 @@ fn test_new_tab_starts_uncached_favicon_requests_in_the_background() {
 	app.navigate('about:newtab', true)
 	loader := app.image_request_loader?
 	assert loader.pending.len == 1
-	assert loader.active_fetches == 1
 	image := css.query_selector(app.document.as_node(), '.site-favicon')?
 	model := html.html_image_element_model_for_dom_element(unsafe { &dom.HTMLImageElement(image) })
 	assert model.has_fetch_hook()

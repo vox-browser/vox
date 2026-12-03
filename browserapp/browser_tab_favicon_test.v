@@ -90,7 +90,9 @@ fn test_tab_favicon_shares_the_active_document_image_fetch() {
 		mut loader := new_browser_image_request_loader(app.document, map[string]PreloadedResource{})
 		key := page + '\n' + address
 		loader.pending[key] = []html.HTMLImageFetchCompletion{}
-		loader.active_fetches = 1
+		if refill_image_queue_on_main {
+			loader.transfers.active = 1
+		}
 		app.image_request_loader = loader
 
 		mut jobs := []ResourceFetchJob{}

@@ -81,7 +81,7 @@ fn wait_for_cors_image(app &BrowserApp, expected string) ! {
 	actual := cors_image_result(app)!
 	loader := app.image_request_loader or { panic('missing image loader') }
 	assert actual == expected, 'actual=${actual} pending=${loader.cors_requests.len} messages=${app.js_messages.join('\n')}'
-	assert loader.cors_requests.len == 0 && loader.cors_queued.len == 0 && loader.active_fetches == 0
+	assert loader.cors_requests.len == 0 && loader.cors_queued.len == 0 && loader.transfers.active == 0
 	if expected == 'loaded' {
 		assert app.js_runtime.evaluate_host('image.naturalWidth===1&&readbackError===null')! == 'true'
 		assert app.js_runtime.evaluate_host('JSON.stringify(pixel)')! == '[0,0,0,255]'
@@ -205,7 +205,7 @@ fn test_browser_cors_image_deduplication_does_not_reuse_an_earlier_csp_policy() 
 	app.js_runtime.evaluate_host('globalThis.denied=new Image();denied.crossOrigin="anonymous";denied.onload=()=>{result="unexpected"};denied.onerror=()=>{result="error"};denied.src=image.src')!
 	assert cors_image_result(app)! == 'error'
 	assert app.js_runtime.evaluate_host('denied.complete&&denied.naturalWidth===0&&!image.complete')! == 'true'
-	assert loader.cors_requests.len == 1 && loader.active_fetches == 1
+	assert loader.cors_requests.len == 1 && loader.transfers.active == 1
 }
 
 fn test_browser_cors_image_queue_is_bounded_and_cancellation_retires_active_and_queued_requests() {
@@ -220,12 +220,12 @@ fn test_browser_cors_image_queue_is_bounded_and_cancellation_retires_active_and_
 	defer { close_cors_image_app(mut app) }
 	app.js_runtime.evaluate_host('globalThis.queuedImages=[];for(let i=0;i<12;i++){const image=new Image();image.crossOrigin="anonymous";image.onload=image.onerror=()=>{result="unexpected"};image.src="http://${listener.addr()!}/image.png?id="+i;queuedImages.push(image)}drawing.getContext("2d").fillRect(0,0,1,1)')!
 	mut loader := app.image_request_loader or { panic('missing image loader') }
-	assert loader.active_fetches == max_browser_image_fetches
+	assert loader.transfers.active == max_browser_image_fetches
 	assert loader.cors_requests.len == 12 && loader.cors_queued.len == 12 - max_browser_image_fetches
 	mut pending := []&BrowserCORSImageRequest{}
 	for _, request in loader.cors_requests { pending << request }
 	loader.cancel()
-	assert loader.active_fetches == 0 && loader.cors_requests.len == 0 && loader.cors_queued.len == 0
+	assert loader.transfers.active == 0 && loader.cors_requests.len == 0 && loader.cors_queued.len == 0
 	for request in pending {
 		assert request.finished && request.controller == none && request.completions.len == 0
 	}

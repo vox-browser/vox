@@ -9,9 +9,6 @@ import html
 import platform
 import painting
 
-const max_browser_image_fetches = 8
-const refill_image_queue_after_decode = os.getenv('VOX_REFILL_IMAGE_QUEUE_AFTER_DECODE') != ''
-
 // Diagnostic: VOX_TRACE_IMAGE_FAILURES=1 reports image fetches that complete
 // without decoded pixels, with their transport error, so a broken image in a
 // capture can be traced to its request.
@@ -29,11 +26,6 @@ fn (app &BrowserApp) can_load_images_asynchronously() bool {
 	return !app.layout_tree_only && app.page_model != unsafe { nil }
 }
 
-struct BrowserImageFetchJob {
-	url string
-	source_url string
-}
-
 @[heap]
 struct BrowserImageRequestLoader {
 	document &dom.Document
@@ -43,8 +35,7 @@ mut:
 	resources map[string]PreloadedResource
 	pending map[string][]html.HTMLImageFetchCompletion
 	load_event_pending bool
-	queued []BrowserImageFetchJob
-	active_fetches int
+	transfers &BrowserImageTransferQueue = new_browser_image_transfer_queue()
 	cancelled bool
 	cors_requests map[string]&BrowserCORSImageRequest
 	cors_queued []&BrowserCORSImageRequest
@@ -90,7 +81,7 @@ fn (mut loader BrowserImageRequestLoader) cancel() {
 	}
 	loader.deferred_lazy_images = []DeferredBrowserLazyImage{}
 	loader.lazy_image_queue_revision++
-	loader.queued = []BrowserImageFetchJob{}
+	loader.transfers.cancel()
 	for _, completions in loader.pending {
 		for complete in completions { platform.release_closure(voidptr(complete)) }
 	}
@@ -107,19 +98,17 @@ fn finish_browser_image_request(complete html.HTMLImageFetchCompletion, decoded 
 }
 
 fn (mut loader BrowserImageRequestLoader) start_queued_fetches() {
-	for !loader.cancelled && loader.active_fetches < max_browser_image_fetches
-		&& (loader.queued.len > 0 || loader.cors_queued.len > 0) {
+	for !loader.cancelled {
 		if loader.cors_queued.len > 0 {
+			if !loader.transfers.claim_cors(loader.cors_queued.len == 1) { return }
 			mut request := loader.cors_queued[0]
 			loader.cors_queued.delete(0)
 			request.start()
 			continue
 		}
-		job := loader.queued[0]
-		loader.queued.delete(0)
-		loader.active_fetches++
-		spawn_resource_fetch_workers_with_scope([ResourceFetchJob{url: job.url, request_type: 'image'}],
-			job.source_url, true, loader.results, loader.requests)
+		job := loader.transfers.claim_job() or { return }
+		loader.requests.retain()
+		spawn fetch_queued_browser_images(job, mut loader.transfers, loader.results, loader.requests)
 	}
 }
 
@@ -239,7 +228,7 @@ fn (mut loader BrowserImageRequestLoader) request_now(image &dom.HTMLImageElemen
 		return
 	}
 	loader.pending[key] = [complete]
-	loader.queued << BrowserImageFetchJob{url: resource_url, source_url: source_url}
+	loader.transfers.enqueue(BrowserImageFetchJob{url: resource_url, source_url: source_url})
 	loader.start_queued_fetches()
 }
 
@@ -281,12 +270,11 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 		select {
 			resource := <-loader.results {
 				received++
-				loader.active_fetches--
-				// CORS requests start through Fetch and can call back into the
-				// loader. Keep their existing priority at the end of the batch.
-				if !refill_image_queue_after_decode && loader.cors_queued.len == 0
-					&& loader.queued.len > 0 {
-					loader.start_queued_fetches()
+				if refill_image_queue_on_main {
+					loader.transfers.finish_transfer()
+					if !refill_image_queue_after_decode && loader.cors_queued.len == 0 {
+						loader.start_queued_fetches()
+					}
 				}
 				key := resource.source_url + '\n' + resource.url
 				callbacks := loader.pending[key] or { continue }
@@ -307,7 +295,10 @@ fn (mut app BrowserApp) poll_browser_image_requests() {
 			else { break }
 		}
 	}
-	loader.start_queued_fetches()
+	if loader.cors_queued.len > 0 || (received > 0
+		&& refill_image_queue_on_main) {
+		loader.start_queued_fetches()
+	}
 	if loader.load_event_pending && !app.document.anything_is_delaying_the_load_event()
 		&& app.js_runtime != unsafe { nil } {
 		loader.load_event_pending = false

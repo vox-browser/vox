@@ -72,49 +72,81 @@ fn test_search_document_paints_and_runs_scripts_while_shared_thumbnail_response_
 	}
 }
 
-fn test_image_completion_refills_transfer_slot_before_callback() {
-	mut listener := net.listen_tcp(.ip, '127.0.0.1:0')!
-	listener.set_accept_timeout(5 * time.second)
-	defer { listener.close() or {} }
-	requested := chan bool{cap: 1}
-	release := chan bool{cap: 1}
-	finished := chan bool{cap: 1}
-	spawn serve_async_browser_image(mut listener, requested, release, finished)
-	address := 'http://${listener.addr()!}'
+fn test_image_transfer_reuses_slot_without_running_document_callbacks() {
+	mut first := net.listen_tcp(.ip, '127.0.0.1:0')!
+	mut second := net.listen_tcp(.ip, '127.0.0.1:0')!
+	first.set_accept_timeout(5 * time.second)
+	second.set_accept_timeout(5 * time.second)
+	defer {
+		first.close() or {}
+		second.close() or {}
+	}
+	first_requested := chan bool{cap: 1}
+	second_requested := chan bool{cap: 1}
+	first_release := chan bool{cap: 1}
+	second_release := chan bool{cap: 1}
+	first_finished := chan bool{cap: 1}
+	second_finished := chan bool{cap: 1}
+	spawn serve_async_browser_image(mut first, first_requested, first_release, first_finished)
+	spawn serve_async_browser_image(mut second, second_requested, second_release, second_finished)
+	address := 'http://${first.addr()!}'
 	owner := page.Page.create(1)!
 	mut app := &BrowserApp{page_model: owner, script_policy: .disabled, viewport_width: 320, viewport_height: 200}
 	app.install_loaded_page(LoadedPage{url: '${address}/document', markup: '<!doctype html><p>Image queue</p>'}, false)
 	mut loader := app.image_request_loader or { panic('missing image loader') }
 	defer { loader.cancel(); app.document.finalize() }
 	source := app.document.url.serialize()
-	failed := '${address}/failed.png'
-	waiting := '${address}/waiting.png'
+	initial := '${address}/initial.png'
+	waiting := 'http://${second.addr()!}/waiting.png'
 	mut marker := &AsyncImageCompletionMarker{}
-	loader.active_fetches = max_browser_image_fetches
-	loader.queued << BrowserImageFetchJob{url: waiting, source_url: source}
-	loader.pending[source + '\n' + failed] = [html.HTMLImageFetchCompletion(fn [loader, mut marker] (decoded ?html.DecodedImageData) {
-		assert decoded == none
-		assert (loader.queued.len == 0) == !refill_image_queue_after_decode
+	// Fill the other slots so both real transfers must use the same permit.
+	loader.transfers.active = max_browser_image_fetches - 1
+	loader.pending[source + '\n' + initial] = [html.HTMLImageFetchCompletion(fn [mut marker] (decoded ?html.DecodedImageData) {
+		assert decoded != none
 		marker.called = true
 	})]
-	loader.results <- PreloadedResource{url: failed, source_url: source, error: 'test response failure'}
-
-	app.poll_browser_image_requests()
-	assert marker.called
-	assert loader.queued.len == 0
-	assert loader.active_fetches == max_browser_image_fetches
+	loader.transfers.enqueue(BrowserImageFetchJob{url: initial, source_url: source})
+	loader.transfers.enqueue(BrowserImageFetchJob{url: waiting, source_url: source})
+	loader.start_queued_fetches()
+	assert <-first_requested
+	first_release <- true
+	assert <-first_finished
+	if refill_image_queue_on_main {
+		deadline := time.sys_mono_now() + 5 * time.second
+		for loader.results.len == 0 && time.sys_mono_now() < deadline {
+			time.sleep(time.millisecond)
+		}
+		assert second_requested.len == 0
+		app.poll_browser_image_requests()
+		assert marker.called
+	}
 	select {
-		ready := <-requested { assert ready }
+		ready := <-second_requested { assert ready }
 		5 * time.second { panic('queued image was never requested') }
 	}
-	release <- true
-	assert <-finished
-	deadline := time.sys_mono_now() + 5 * time.second
-	for loader.active_fetches == max_browser_image_fetches && time.sys_mono_now() < deadline {
+	if !refill_image_queue_on_main {
+		assert !marker.called
+		assert loader.results.len == 1
 		app.poll_browser_image_requests()
-		time.sleep(time.millisecond)
+		assert marker.called
 	}
-	assert loader.active_fetches == max_browser_image_fetches - 1
+	second_release <- true
+	assert <-second_finished
+}
+
+fn test_worker_slot_refill_respects_waiting_cors_requests_and_cancellation() {
+	mut queue := new_browser_image_transfer_queue()
+	queue.active = max_browser_image_fetches
+	queue.enqueue(BrowserImageFetchJob{url: 'https://images.test/queued.png'})
+	queue.set_cors_waiting()
+	assert queue.finish_and_refill() == none
+	assert queue.active == max_browser_image_fetches - 1
+	assert queue.claim_job() == none
+	assert queue.claim_cors(true)
+	assert queue.active == max_browser_image_fetches
+	queue.cancel()
+	assert queue.finish_and_refill() == none
+	assert queue.jobs.len == 0
 }
 
 fn test_cached_image_keeps_its_natural_dimensions_in_the_first_layout() {
@@ -169,7 +201,7 @@ fn test_static_disk_cached_image_response_reaches_the_replay_cache_before_paint(
 	assert app.js_runtime == unsafe { nil }
 	loader := app.image_request_loader or { panic('missing native image loader') }
 	// The disk cache answered the request synchronously; nothing is in flight.
-	assert loader.pending.len == 0 && loader.queued.len == 0
+	assert loader.pending.len == 0 && loader.transfers.jobs.len == 0
 	assert app.document.get_element_by_id('thumb')?.get_bounding_client_rect().width == 1
 	app.poll_browser_image_requests()
 	retained := app.resource_cache[resource_url] or { panic('disk-cached image response was not retained') }

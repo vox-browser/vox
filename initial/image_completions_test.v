@@ -17,7 +17,9 @@ fn initial_image_completion_fixture() (BrowserApp, &InitialImageCompletionRecord
 	mut loader := &BrowserImageRequestLoader{
 		document: document
 		results: chan PreloadedResource{cap: 1}
-		active_fetches: 1
+	}
+	if refill_image_queue_on_main {
+		loader.transfers.active = 1
 	}
 	loader.pending['https://initial-image.test/\n' + address] = [fn [mut record] (image ?html.DecodedImageData) {
 		record.calls++
@@ -38,7 +40,7 @@ fn test_buffered_initial_image_completions_do_not_build_geometry_or_retry_failur
 	assert record.calls == 1 && !record.available
 	assert app.document.layout_root == unsafe { nil }
 	loader := app.image_request_loader?
-	assert loader.active_fetches == 0 && loader.results.len == 0 && loader.pending.len == 0
+	assert loader.transfers.active == 0 && loader.results.len == 0 && loader.pending.len == 0
 	app.finish_initial_ready_image_requests()
 	assert record.calls == 1
 }

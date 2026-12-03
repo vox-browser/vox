@@ -68,6 +68,9 @@ fn (mut loader BrowserImageRequestLoader) start_cors_image_request(image &dom.HT
 		policy:      container
 		completions: [complete]
 	}
+	// Stop ordinary workers from taking a newly freed slot while a CORS
+	// request is waiting to be started on the document thread.
+	loader.transfers.set_cors_waiting()
 	loader.cors_requests[key] = pending
 	loader.cors_queued << pending
 	loader.start_queued_fetches()
@@ -77,8 +80,6 @@ fn (mut loader BrowserImageRequestLoader) start_cors_image_request(image &dom.HT
 fn (mut pending BrowserCORSImageRequest) start() {
 	if pending.finished || pending.started { return }
 	pending.started = true
-	mut loader := unsafe { &BrowserImageRequestLoader(pending.loader) }
-	loader.active_fetches++
 	owner := voidptr(&pending)
 	algorithms := fetch.FetchAlgorithms.create(fetch.FetchAlgorithmsInput{
 		process_response_consume_body: fn [owner] (response &fetch.Response, bytes fetch.BodyBytes) {
@@ -97,7 +98,7 @@ fn (mut pending BrowserCORSImageRequest) cancel() {
 	pending.finished = true
 	if pending.started {
 		mut loader := unsafe { &BrowserImageRequestLoader(pending.loader) }
-		loader.active_fetches--
+		loader.transfers.finish_transfer()
 		pending.started = false
 	}
 	if mut controller := pending.controller { controller.stop_fetch() }
@@ -113,7 +114,7 @@ fn (mut pending BrowserCORSImageRequest) finish(response &fetch.Response, bytes 
 	mut loader := unsafe { &BrowserImageRequestLoader(pending.loader) }
 	loader.cors_requests.delete(pending.key)
 	if pending.started {
-		loader.active_fetches--
+		loader.transfers.finish_transfer()
 		pending.started = false
 	}
 	if loader.cancelled {
