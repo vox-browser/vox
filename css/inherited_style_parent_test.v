@@ -61,6 +61,42 @@ fn test_inherited_refresh_keeps_own_animation_and_updates_inherited_transition_f
 	assert !target.has_animated_property(.color)
 }
 
+fn test_full_style_recompute_inherits_live_parent_animation() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	defer { document.finalize() }
+	mut parent := document.create_element('div')!
+	parent.set_attribute_value('style', 'color:red;opacity:0.75')
+	mut child := document.create_element('span')!
+	mut parent_node := parent.as_node()
+	parent_node.append_child(child.as_node())!
+	computer := StyleComputer.new(document)
+	mut parent_abstract := dom.AbstractElement.new(parent, none)
+	mut child_abstract := dom.AbstractElement.new(child, none)
+	mut source := computer.recompute_style(mut parent_abstract)
+	blue := parse_css_value(ParsingParams{}, 'blue', .color) or { panic('blue') }
+	opacity := parse_css_value(ParsingParams{}, '0.5', .opacity) or { panic('opacity') }
+	source.set_animated_property(.color, blue, .yes, .no)
+	source.set_animated_property(.opacity, opacity, .no, .no)
+	mut target := computer.recompute_style(mut child_abstract)
+	assert voidptr(target.animated_property_value(.color) or { panic('animated color') }) == voidptr(blue)
+	assert target.is_animated_property_inherited(.color)
+	assert target.is_animated_property_result_of_transition(.color)
+	assert !target.has_animated_property(.opacity)
+
+	source.remove_animated_property(.color)
+	child.set_attribute_value('style', 'opacity:inherit')
+	target = computer.recompute_style(mut child_abstract)
+	assert !target.has_animated_property(.color)
+	assert inherited_parent_test_color(child) == 'rgb(255, 0, 0)'
+	assert voidptr(target.animated_property_value(.opacity) or { panic('animated opacity') }) == voidptr(opacity)
+	assert target.is_animated_property_inherited(.opacity)
+	assert !target.is_animated_property_result_of_transition(.opacity)
+
+	source.remove_animated_property(.opacity)
+	target = computer.recompute_style(mut child_abstract)
+	assert !target.has_animated_properties()
+}
+
 fn test_inherited_refresh_resolves_reparenting_override_and_orphan_again_each_call() {
 	mut document := dom.Document.create(dom.url_about_blank())
 	defer { document.finalize() }

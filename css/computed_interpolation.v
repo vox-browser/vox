@@ -11492,10 +11492,6 @@ pub mut:
 }
 
 pub fn StyleComputer.get_animated_inherit_value(property_id PropertyID, abstract_element dom.AbstractElement) ?AnimatedInheritValue {
-	// This lookup runs once for every inherited property on every descendant.
-	// The public accessor returns an owning copy for API callers; style
-	// computation only needs one entry and must not clone the entire animation
-	// map (usually empty) dozens of times per element.
 	return animated_inherit_value_from_parent(property_id, parent_computed_properties(abstract_element))
 }
 
@@ -12316,6 +12312,11 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	record_diagnostic_instruction_scope(14, key_scope_start)
 	if !reused_longhands {
 		loop_scope_start := begin_diagnostic_instruction_scope()
+		// The cascade reads the parent's animation store while updating the child.
+		// An ordinary parent has no animated longhands to inherit.
+		check_animated_inheritance := if parent := inherited_computed {
+			retain_repeated_inherited_parent || parent.has_animated_properties()
+		} else { false }
 		order := computed_interpolation_property_computation_order()
 		schedule := computed_property_schedule(cascaded_properties)
 		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
@@ -12385,8 +12386,16 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 					}
 				}
 				requires_computation = property_requires_computation_with_inherited_value(property_id)
-				if animated_inherit := StyleComputer.get_animated_inherit_value(property_id, abstract_element) {
-					properties.set_animated_property(property_id, animated_inherit.value, animated_inherit.is_result_of_transition, .yes)
+				if check_animated_inheritance {
+					animated_inherit := if retain_repeated_inherited_parent {
+						StyleComputer.get_animated_inherit_value(property_id, abstract_element)
+					} else {
+						animated_inherit_value_from_parent(property_id, inherited_computed)
+					}
+					if animation := animated_inherit {
+						properties.set_animated_property(property_id, animation.value,
+							animation.is_result_of_transition, .yes)
+					}
 				}
 			}
 
