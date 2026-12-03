@@ -296,9 +296,11 @@ fn test_bulk_planned_conditional_jumps_account_for_taken_steps() {
 	source, count := native_source([executable], true)!
 	assert count == 11
 	if !keep_inline_bulk_branches {
-		assert source.contains('[1]={4,5,3,0,0,0}')
-		assert source.contains('[4]={5,6,8,0,0,0}')
-		assert source.contains('[3]={6,5,6,0,0,0}')
+		plans := native_bulk_step_table(executable, true)!
+		assert plans.first == 0
+		assert plans.rows[1] == [native_bulk_jump_true_step, u32(5), u32(3), u32(0), u32(0), u32(0)]!
+		assert plans.rows[4] == [native_bulk_jump_false_step, u32(6), u32(8), u32(0), u32(0), u32(0)]!
+		assert plans.rows[3] == [native_bulk_not_step, u32(5), u32(6), u32(0), u32(0), u32(0)]!
 		assert source.contains('L3: next=3; goto planned;')
 		assert !source.contains('L2:;')
 	}

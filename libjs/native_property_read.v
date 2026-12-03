@@ -25,12 +25,23 @@ static PropertyRead property_reader(void *state) {
 }'
 }
 
-fn native_property_plan(instruction Instruction, executable &Executable, pc u32) ?string {
+fn native_property_words(instruction Instruction, executable &Executable, pc u32) ?[native_property_plan_words]u32 {
 	if !use_native_property_reads() || instruction.op != .get_property { return none }
 	lhs := instruction.lhs.slot(executable, 0, false) or { return none }
 	rhs := instruction.rhs.slot(executable, 0, false) or { return none }
 	dst := instruction.dst.slot(executable, 0, true) or { return none }
-	return '${pc},${lhs},${rhs},${dst},${instruction.lhs.raw},${instruction.rhs.raw},${instruction.dst.raw},${executable.registers_and_locals_count},${executable.constants.len},${executable.local_index_base},${executable.local_variable_names.len}'
+	return [pc, lhs, rhs, dst, instruction.lhs.raw, instruction.rhs.raw, instruction.dst.raw,
+		executable.registers_and_locals_count, u32(executable.constants.len),
+		executable.local_index_base, u32(executable.local_variable_names.len)]!
+}
+
+fn native_property_plan_text(plan [native_property_plan_words]u32) string {
+	return '${plan[0]},${plan[1]},${plan[2]},${plan[3]},${plan[4]},${plan[5]},${plan[6]},${plan[7]},${plan[8]},${plan[9]},${plan[10]}'
+}
+
+fn native_property_plan(instruction Instruction, executable &Executable, pc u32) ?string {
+	plan := native_property_words(instruction, executable, pc) or { return none }
+	return native_property_plan_text(plan)
 }
 
 @[inline]

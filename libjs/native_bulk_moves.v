@@ -51,9 +51,15 @@ const native_bulk_move_helper = 'static int move_values(NV *v,uint64_t *budget,u
  }
 }'
 
-fn (table &NativeBulkMoveTable) write_dispatch(mut source strings.Builder) {
+fn (table &NativeBulkMoveTable) write_dispatch(mut source strings.Builder, literals bool) {
 	// The final slot and any gaps default to zero. Both end the native loop
 	// before it reads or charges the instruction at that position.
+	if literals {
+		source.writeln('moves: {')
+		write_native_word_table(mut source, 'slots', &table.words[table.first], table.end - table.first, 1, true)
+		source.writeln('if(!move_values(v,budget,limited,fast_steps,&next,${table.first}u,slots.values)) goto fallback; goto dispatch; }')
+		return
+	}
 	source.writeln('moves: { static const uint32_t slots[${table.end - table.first + 1}]={')
 	for pc in table.first .. table.end {
 		word := table.words[pc]

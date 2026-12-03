@@ -402,6 +402,8 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
 	bulk_primitive_truth := fast_compile && use_native_primitive_ops()
+	word_literals := fast_compile && use_native_word_literals()
+	property_table := if word_literals { 'plans.values' } else { 'plans' }
 	mut fast_count := 0
 	mut dispatch := strings.new_builder(256)
 	mut fallbacks := strings.new_builder(256)
@@ -416,7 +418,8 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		} else { NativeBulkStepTable{} }
 		mut has_properties := false
 		mut has_bulk_truth_branch := false
-		mut property_plans := []string{len: if fast_compile { executable.instructions.len } else { 0 }}
+		mut property_plans := [][native_property_plan_words]u32{}
+		mut property_sites := []bool{len: if fast_compile { executable.instructions.len } else { 0 }}
 		mut branch_targets := []bool{len: executable.instructions.len}
 		for offset, instruction in executable.instructions {
 			if instruction.op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish] {
@@ -427,9 +430,12 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 				has_bulk_truth_branch = true
 			}
 			if fast_compile || !has_properties {
-				if plan := native_property_plan(instruction, executable, u32(offset)) {
+				if plan := native_property_words(instruction, executable, u32(offset)) {
 					has_properties = true
-					if fast_compile { property_plans[offset] = plan }
+					if fast_compile {
+						property_sites[offset] = true
+						property_plans << plan
+					}
 				}
 			}
 		}
@@ -437,7 +443,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		branch_state := if has_bulk_truth_branch { 'int branch; ' } else { '' }
 		source.write_string('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${branch_state}${property_reader} ')
 		if fast_compile && has_properties {
-			write_native_property_table(mut source, property_plans)
+			write_native_property_table(mut source, property_plans, word_literals)
 		}
 		source.writeln('goto dispatch;')
 		mut slow_start := -1
@@ -450,12 +456,10 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			binding_fast := if fast_compile { '' } else { native_binding_instruction(instruction, executable, u32(offset), false) }
 			bulk_step := if fast_compile && !move && !planned { native_bulk_instruction(instruction, executable, u32(offset), has_bulk_truth_branch)! } else { '' }
 			fast := if move || planned { '' } else if bulk_step != '' { bulk_step } else if length_fast != '' { length_fast } else if index_fast != '' { index_fast } else if binding_fast != '' { binding_fast } else { native_fast_instruction(instruction, executable)! }
-			plan := if fast_compile {
-				if property_plans[offset] == '' { ?string(none) } else { ?string(property_plans[offset]) }
-			} else {
-				native_property_plan(instruction, executable, u32(offset))
-			}
-			generic := !move && !planned && fast == '' && plan == none
+			bulk_property := fast_compile && property_sites[offset]
+			plan := if fast_compile { ?string(none) } else { native_property_plan(instruction, executable, u32(offset)) }
+			has_plan := bulk_property || plan != none
+			generic := !move && !planned && fast == '' && !has_plan
 			if fast_compile { helper_mask.write_byte(if generic { `1` } else { `0` }) }
 			if slow_start >= 0 && (!generic || branch_targets[offset]) {
 				if fast_compile {
@@ -498,10 +502,10 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 					source.writeln('goto L${instruction.target};')
 				} else if instruction.op == .end {
 					source.writeln('*pc=0xfffffffe; return UINT32_MAX;')
-				} else if !fast_compile || plan != none {
+				} else if !fast_compile || has_plan {
 					source.writeln('goto L${offset + 1};')
 				}
-				if fast_compile && plan == none {
+				if fast_compile && !has_plan {
 					fallbacks.writeln('S${offset}: next=${offset}; goto fallback;')
 					continue
 				}
@@ -509,14 +513,14 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			source.writeln('S${offset}:;')
 			// The VM callbacks install the throwing PC before they run the
 			// operation. Native code only writes the PC on its own exits.
+			// Every invocation binds the callback. It can use the generic
+			// step if the plan does not match the live executable.
+			if bulk_property {
+				source.writeln('selected_plan=${property_table}[${property_row}]; goto property_dispatch;')
+				property_row++
+				continue
+			}
 			if property_plan := plan {
-				// Every invocation binds this callback. It falls back to the
-				// generic step if the plan does not match the live executable.
-				if fast_compile {
-					source.writeln('selected_plan=plans[${property_row}]; goto property_dispatch;')
-					property_row++
-					continue
-				}
 				source.writeln('{ static const uint32_t plan[]={${property_plan}}; next=property(state,(void*)plan); }')
 			} else {
 				source.writeln('next=slow(state,${offset});')
@@ -552,8 +556,8 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			// handles accounting, live operand checks and exception targets.
 			source.writeln('property_dispatch: { uint32_t current=selected_plan[0]; next=property(state,(void*)selected_plan); if(next==current+1) goto dispatch; return next; }')
 		}
-		if move_dispatch.len != 0 { moves.write_dispatch(mut source) }
-		if planned_dispatch.len != 0 { steps.write_dispatch(mut source) }
+		if move_dispatch.len != 0 { moves.write_dispatch(mut source, word_literals) }
+		if planned_dispatch.len != 0 { steps.write_dispatch(mut source, word_literals) }
 		source.writeln('dispatch: switch(next) {')
 		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
 		dispatch.clear()
@@ -579,10 +583,15 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	return source.str(), fast_count
 }
 
-fn write_native_property_table(mut source strings.Builder, plans []string) {
+fn write_native_property_table(mut source strings.Builder, plans [][native_property_plan_words]u32, literals bool) {
+	if literals {
+		source.writeln('const uint32_t *selected_plan;')
+		write_native_word_table(mut source, 'plans', &plans[0][0], plans.len, native_property_plan_words, false)
+		return
+	}
 	source.writeln('const uint32_t *selected_plan; static const uint32_t plans[][${native_property_plan_words}]={')
 	for plan in plans {
-		if plan != '' { source.writeln('{${plan}},') }
+		source.writeln('{${native_property_plan_text(plan)}},')
 	}
 	source.writeln('};')
 }

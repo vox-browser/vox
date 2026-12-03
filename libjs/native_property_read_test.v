@@ -126,7 +126,8 @@ fn test_bulk_property_plans_share_dispatch_and_keep_throw_and_budget_targets() {
 	mut tier := vm.native_tier or { panic('missing native tier') }
 	selected := tier.observed
 	source, _ := native_source(selected, true)!
-	assert source.contains('selected_plan=plans[1]; goto property_dispatch;')
+	plans := if use_native_word_literals() { 'plans.values' } else { 'plans' }
+	assert source.contains('selected_plan=${plans}[1]; goto property_dispatch;')
 	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
 	compiled := build.load(build.compile()!)!
 	tier.handle = compiled.handle
