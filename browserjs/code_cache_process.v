@@ -17,7 +17,7 @@ const code_cache_inherited_lock_argument = '--inherited-lock'
 const code_cache_executable = os.executable()
 // A source that takes longer ends its helper, and its job is not retried.
 const code_cache_helper_seconds = 120
-const code_cache_helper_batch_size = if os.getenv('VOX_LIBJS_CODE_CACHE_SMALL_HELPER_BATCH') == '1' { 16 } else { 64 }
+const code_cache_helper_batch_size = 16
 const code_cache_helper_batch_bytes = u64(128 << 20)
 const diagnose_code_cache_helper_batches = os.getenv('VOX_LIBJS_CODE_CACHE_HELPER_DIAGNOSTICS') == '1'
 
