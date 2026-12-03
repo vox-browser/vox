@@ -1,5 +1,129 @@
 # ChatGPT instruction comparison
 
+## Bytecode validation and cache headers on December 3, 2026
+
+The [preceding compiled replay](#shared-native-register-moves-on-december-3-2026)
+sampled reads of bytecode cache prefixes and executable payloads. Commit
+`982c1648c` reuses the opcode facts table to validate operand reads,
+destination writes, and the opcode-specific checks for arguments, function
+indices, identifiers and jump targets. It checks the opcode range before
+indexing the table.
+
+A standalone fixture validated a 4,091-instruction stream 2,500 times per
+process. Its stream contains register moves, calls, property and binding
+access, arithmetic and branches. The body is above the validation snapshot
+limit, so each iteration performs a full check. Both builds used V
+`0.5.2 3c6a222`, `-enable-globals -memory-limit 10G -cc clang -prod -gc none`.
+Four alternating pairs returned 4,091 in all eight launches. Task
+instructions were read after kernel exit and before reaping. Compiler and
+measurement guard exits were zero.
+
+| Pair | Control instructions | Opcode-facts instructions |
+| --- | ---: | ---: |
+| 1 | 1,724,246,378 | 1,488,596,643 |
+| 2 | 1,717,740,415 | 1,479,767,779 |
+| 3 | 1,716,158,903 | 1,482,773,646 |
+| 4 | 1,715,862,339 | 1,479,972,659 |
+
+Median instructions fell from 1,716,949,659 to 1,481,373,152.5
+(**13.72%**). This fixture measures validation and process startup.
+The one-minute load was 97.50 on the 18-logical-CPU measurement host.
+The task counter is independent of the sampled wall-clock intervals.
+
+Commit `25dc5abe8` reads the fixed portion of the code-cache header with
+one extent check and compares the magic and source digest against stored
+bytes. Executable headers load the length and reserved word together.
+The reader checks both the bounds and digest of each executable payload
+and uses the mapped bytes by reference. The executable validator checks
+decoded opcodes in its operand-validation pass.
+
+Commit `98359a417` reuses the same VM's existing compiler validation for
+native batch selection when the embedding VM has enabled immutable
+compiler-owned executables. The startup, bulk, explicit warmup and
+synchronous cache paths keep full validation for candidates without the
+current owner token and matching layout. The startup regression verifies
+that current-owner selection reuses its completed validation. The stale
+and foreign owner regressions verify that invalid operands still fail.
+
+Ten focused files passed in default GC. The five validation, code-cache
+and startup-batch suites passed in both `-gc none` and
+`-prealloc -gc none`. The staged production compiler also ran the
+code-cache and startup-batch regressions with `-d vox_js_heap` and 4 MiB
+task and allocation triggers. Focused and staged guard exits were zero.
+Earlier test attempts exhausted APFS scratch and were rerun with
+`VTMP` and compiler output on the private RAM volume. The exact upstream
+AST corpus passed 99 of 100 with the existing `classes.js` difference
+and exited 1.
+
+### Browser comparison with a signed private build
+
+Two shared production attempts exhausted disk space during C compilation.
+A managed RAM-scratch attempt compiled and signed the app, then
+exhausted disk space copying the signed executable into the shared
+staging directory. All three builders returned 1. The repository pruner
+identified an expired 575 MiB scratch bundle with owner-immutable flags.
+macOS denied changing those flags.
+
+The private build used the same production recipe at `98359a417`
+with all output on RAM. It compiled 33 parallel C units in 111.53
+seconds. The build guard, strict signature verification and fresh LibJS
+smoke check exited zero. Production input fingerprints matched before
+and after compilation. The measured executable SHA-256 was
+`75f8c30f00d4f4ae56d51ed38dfe5a89b48f405e65d93d0c708c278fcfd4e3c7`.
+At the start of the comparison the canonical published bundle still
+identified the older executable.
+
+The benchmark used the original-script ChatGPT archive with manifest
+SHA-256 `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+at 1024×768 CSS pixels and 2× scale, with an unfocused document and
+five seconds of settling. Both engines launched fresh processes with
+fresh private profiles. The counts start at exclusive coalition
+creation. Vox ends at native PNG encoding. Brave's lower and upper
+counts bracket CDP screenshot delivery. The driver pinned both
+application bundles and the sealed resources through each trial.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main-process instructions | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 76,484,001,761, ownership rejected | 16,854,068,582–16,864,314,248 | 30,776,054,095 | 784 |
+| 2 | 56,783,090,918 | 16,757,861,321–16,759,707,713 | 31,457,227,954 | 272 |
+| 3 | 55,418,824,447 | 17,079,491,604–17,081,417,883 | 30,894,766,131 | 144 |
+| 4 | 58,308,170,223, ownership rejected | 16,714,848,998–16,728,339,976 | 31,135,046,432 | 272 |
+| 5 | 58,633,936,790, ownership rejected | 16,763,736,549–16,767,374,830 | 31,117,425,402 | 272 |
+| 6 | 56,538,898,798, ownership rejected | 16,805,193,698–16,809,433,518 | 30,414,092,151 | 400 |
+| 7 | 58,775,997,038 | 16,763,574,468–16,772,549,208 | 30,148,572,896 | 272 |
+
+Every browser kernel exit was zero. An independent recheck matched the
+sealed content and exact pixel references in all 14 captures. The audit
+could not verify the Vox task set at PNG encoding in four pairs. The
+driver and memory guard exited 1. The guard adopted 94 PIDs, with
+865,107,968 bytes peak sampled RSS. One-minute launch loads ranged
+16.06–53.21 on 18 logical CPUs during the 07:46–07:49 MSK comparison.
+
+The three audited pairs had medians of **56,783,090,918** instructions
+for Vox and **16,763,574,468** for Brave's lower bound. The highest
+audited Vox result divided by the lowest matched Brave lower bound was
+**3.5074**. The archived page still uses more CPU instructions in Vox.
+
+### Compiled cache and live guest chat
+
+A separate guarded cold archive replay on the private build installed
+1,168 native bodies in ten compiler invocations. A fresh process with
+Clang disabled reopened 774 bodies, executed 98,452 native entries,
+4,004,727 direct steps and 1,183,930 helper steps, and recorded zero
+compiler invocations. Both runs executed LibJS with JavaScriptCore
+uninitialized. Their 1× document PNGs had the retained SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browsers and memory guards exited zero.
+
+A fresh guest profile on the private build loaded live ChatGPT over
+Vox's configured connection. Native input submitted “reply with exactly
+hello”. Both conversation rows were visible, and the reply “hello”
+had a 732×26 CSS-pixel rectangle. The browser recorded 137,558 compiled
+entries and 6,635,809 direct LibJS steps. JavaScriptCore stayed
+uninitialized. The 1024×768 document PNG had SHA-256
+`1b3133afdf7b5f6deec0dc51f7b2830f1bca5737bd2cc84ff610c228aa186498`.
+The browser and memory guard exited zero.
+
 ## Shared native register moves on December 3, 2026
 
 A cold LibJS replay of the original ChatGPT archive retained nine
