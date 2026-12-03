@@ -23,6 +23,7 @@ import json
 import math
 import mimetypes
 from fractions import Fraction
+from functools import lru_cache
 import os
 from pathlib import Path
 import plistlib
@@ -31,7 +32,6 @@ import shlex
 import shutil
 import statistics
 import subprocess
-import tempfile
 import time
 import threading
 import traceback
@@ -628,6 +628,14 @@ def accepted_coalition_executable(path, app):
         path == service.resolve() for service in COALITION_SERVICES)
 
 
+@lru_cache(maxsize=1)
+def darwin_code_sign_clone_root():
+    # The kernel's per-user directory is independent of TMPDIR, which may
+    # point to a private benchmark volume.
+    directory = subprocess.check_output(['/usr/bin/getconf', 'DARWIN_USER_TEMP_DIR'], text=True)
+    return (Path(directory.strip()).parent / 'X').resolve()
+
+
 def code_sign_clone_identity(path, app, command):
     """Authenticate macOS's temporary mapping of the private app's main binary."""
     app = Path(app)
@@ -638,7 +646,7 @@ def code_sign_clone_identity(path, app, command):
         return None
     path = Path(path).resolve()
     try:
-        parts = path.relative_to((Path(tempfile.gettempdir()).parent / 'X').resolve()).parts
+        parts = path.relative_to(darwin_code_sign_clone_root()).parts
     except ValueError:
         return None
     if (len(parts) != 6 or parts[0] != identifier + '.code_sign_clone'

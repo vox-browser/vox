@@ -176,6 +176,19 @@ class ChatGPTInstructionsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 comparison.summarize(pairs)
 
+    def test_rejected_observation_can_continue_only_with_confirmed_clean_exit(self):
+        direct = dict(exit=1, kernel_exit_status=0)
+        cleaned = dict(exit=1, cleanup_kernel_exit_status=0)
+        self.assertTrue(comparison.browser_cleanup_confirmed(direct))
+        self.assertTrue(comparison.browser_cleanup_confirmed(cleaned))
+        for row in [dict(exit=1), dict(cleaned, cleanup_error='uncertain identity'),
+                    dict(cleaned, kernel_exit_status=15), dict(exit=1, cleanup_kernel_exit_status=15)]:
+            self.assertFalse(comparison.browser_cleanup_confirmed(row))
+        pairs = self.pairs(vox=1)
+        pairs[0]['vox'].update(cleaned)
+        with self.assertRaises(RuntimeError):
+            comparison.summarize(pairs)
+
     def state(self):
         return dict(url=capture.URL, title='ChatGPT: Chat, Work, Create & Code with AI',
                     ready='complete', editor=True, heading='Where should we begin?',

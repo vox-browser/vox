@@ -11,7 +11,7 @@ import urllib.request
 
 from hacker_news_browser_instructions import (
     ASSETS, WIDTH, HEIGHT, METAL_COMPILER, SET_STORE_UPDATER, accepted_coalition_executable,
-    check_content, code_sign_clone_identity, document_comments, evaluate_pairs,
+    check_content, code_sign_clone_identity, darwin_code_sign_clone_root, document_comments, evaluate_pairs,
     exact_coalition_membership, fixture_server, membership, launch_instruction_interval,
     parse_args, progress_record, finish_capture_readiness, finish_brave_capture,
     prepare_browser_profile,
@@ -620,8 +620,13 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
             mapped.parent.mkdir(parents=True)
             mapped.write_bytes(binary.read_bytes())
             command = str(binary) + ' --user-data-dir=private-profile'
-            with patch('hacker_news_browser_instructions.tempfile.gettempdir', return_value=str(root / 'T')):
+            with patch.dict('os.environ', {'TMPDIR': str(root / 'ram-scratch')}), \
+                 patch('hacker_news_browser_instructions.subprocess.check_output',
+                       return_value=str(root / 'T') + '/\n') as getconf:
+                darwin_code_sign_clone_root.cache_clear()
+                self.addCleanup(darwin_code_sign_clone_root.cache_clear)
                 identity = code_sign_clone_identity(mapped, app, command)
+                getconf.assert_called_once_with(['/usr/bin/getconf', 'DARWIN_USER_TEMP_DIR'], text=True)
                 self.assertEqual(identity['mapped'], str(mapped.resolve()))
                 self.assertEqual(identity['original'], str(binary))
                 # Identical bytes elsewhere and an unrelated process's argv are insufficient.

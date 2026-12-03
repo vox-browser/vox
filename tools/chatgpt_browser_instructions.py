@@ -199,6 +199,11 @@ def summarize(pairs):
     return summary
 
 
+def browser_cleanup_confirmed(row):
+    status = row.get('kernel_exit_status', row.get('cleanup_kernel_exit_status'))
+    return status == 0 and not row.get('cleanup_error')
+
+
 @contextmanager
 def clean_observer_environment():
     previous = dict(os.environ)
@@ -376,7 +381,7 @@ def run(args):
                 # Keep collecting the planned pairs after a rejected capture
                 # with a clean kernel exit. Every rejection still invalidates
                 # the cohort. Stop if browser cleanup is uncertain.
-                if any(row['exit'] and row.get('kernel_exit_status') != 0 for row in pair.values()):
+                if any(row['exit'] and not browser_cleanup_confirmed(row) for row in pair.values()):
                     break
         summary = summarize(pairs)
     except Exception as error:
