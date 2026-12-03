@@ -1,5 +1,204 @@
 # ChatGPT instruction comparison
 
+## LibJS repeated href resolution on December 3, 2026
+
+Commit `bbfa37ef1` retains successful LibJS `href` resolutions for
+UTF-8 HTTP(S) inputs in the owning document. A hit checks the current
+attribute text and effective base URL. Blob URLs, other URL schemes,
+legacy encodings and invalid results still use the existing parser and
+fallback. The cache admits up to 128 entries and 64 KiB of logical text
+and keeps its allocations under the document lifetime. The same-binary
+control was `VOX_LIBJS_HREF_CACHE=0`.
+
+The release DOM fixture used all 27 link values from the sealed homepage,
+including 16 distinct values. Each of six alternating pairs first read
+all links and then repeated them 4,000 times. All resolved strings and
+the repeated checksum `11020009850721328512` matched. The measured
+process intervals were limited to the first 27 resolutions and the
+separate 108,000 repeats, including the result checksum. The timed
+runs disabled hit diagnostics. A separate diagnostic recorded 108,011
+hits across the two intervals. All fixture and guard exits were zero.
+
+| Pair | First reads, uncached | First reads, cached | Repeated, uncached | Repeated, cached |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 521,508 | 365,441 | 1,855,676,141 | 81,882,655 |
+| 2 | 521,614 | 348,618 | 1,856,800,512 | 81,897,654 |
+| 3 | 522,202 | 360,523 | 1,856,439,973 | 81,848,314 |
+| 4 | 534,036 | 364,297 | 1,857,627,318 | 81,902,544 |
+| 5 | 522,226 | 359,993 | 1,856,021,209 | 81,957,153 |
+| 6 | 531,181 | 348,227 | 1,855,428,774 | 82,221,149 |
+
+First-read medians were 522,214 and 360,258 instructions. Repeated-read
+medians were 1,856,230,591 and 81,900,099 instructions, a **95.59%**
+reduction. The component used `-prod -prealloc -gc none -d vox_js_heap`.
+The work here measures DOM URL resolution rather than browser startup.
+
+The href cache tests passed with V `0.5.2 3c6a222` in default GC,
+`-gc none` and staged `-prealloc -gc none -d vox_js_heap`. The staged
+poison run and the URL workspace tests passed. Compiler calls used
+`-enable-globals -memory-limit 10G -cc clang` under the 3 GiB guard.
+The broader LibJS DOM test build reached that guard and exited 125
+with its compiler process at 137. The upstream AST comparison exited 1
+with 99 of 100 fixtures passing and the existing `classes.js` mismatch.
+
+The first managed production build ran out of disk space writing C
+objects. A guarded retry placed compiler scratch on a private RAM
+volume and published the 33-unit parallel `-prod` executable with
+SHA-256
+`65f213419a5087ed3d0913be448c160630d0e9065a2452c5befad58fc27b9eb3`.
+The explicit LibJS headless smoke and its guard exited zero.
+
+### Warm compiled replay
+
+Training the sealed original homepage in an active 1× window installed
+4,752 bodies. The warm trials shared those libraries and receipts and
+restored the same bytecode seed, with private profiles and HTTP caches.
+Clang, background parsing, and the separate native lookup index were
+disabled. The eligibility trials each reopened 2,492 bodies in LibJS
+with JavaScriptCore uninitialized. The control ran 220,347 native
+entries and 7,104,411 direct steps. The candidate ran 220,227 entries
+and 7,102,323 direct steps and recorded **29,471 href cache hits**.
+Both matched the original active 1× PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+| Warm pair | Uncached href | Cached href |
+| --- | ---: | ---: |
+| 1 | 26,076,659,695 | 24,721,579,467 |
+| 2 | 25,403,143,668 | 24,683,676,583 |
+| 3 | 25,369,259,396 | 24,510,977,149 |
+| 4 | 25,306,941,382 | 24,759,414,330 |
+
+Process medians from launch through PNG encoding were **25,386,201,532**
+and **24,702,628,025**, a **2.69%** saving. The conservative separation
+between the lowest control and highest candidate was 547,527,052
+instructions. All eight timings used exact unchanged content and pixels,
+with normal browser and guard exits. The native libraries and receipts
+kept their initial hashes. Neither mode installed new code on a revisit. Both reported the expected unsuccessful `/usr/bin/false` invocation for
+uncovered bodies.
+
+### Cold comparison against Brave
+
+The sealed v2 archive retained the original author scripts and byte,
+content, and PNG references. The manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+and the 2× PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+All trials used private fresh profiles and caches, retained OS
+filesystem and shader caches, a 1024×768 viewport, five-second unfocused
+settling and original-origin offline replay. Exclusive coalition
+counters started at creation and ended at PNG encoding for Vox and
+in the CDP capture-and-delivery bracket for Brave. Brave 158.1.100.59
+reported Chrome/158.0.8127.92. The launcher and framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Launch loads were 8.75–10.12 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 52,094,671,835 | 16,762,216,928–16,783,787,387 | 29,791,449,743 | 528 |
+| 2 | 53,350,030,366 | 16,644,046,385–16,653,084,318 | 28,463,770,234 | 268 |
+| 3 | 51,668,709,634 | 16,567,992,180–16,612,876,581 | 28,543,206,569 | 269 |
+| 4 | 51,718,876,245 | 16,650,470,855–16,675,289,119 | 28,656,423,668 | 528 |
+| 5 | 52,758,402,152 | 16,706,853,394–16,715,104,317 | 28,492,439,914 | 144 |
+| 6 | 51,326,258,380, ownership rejected | 16,559,531,242–16,593,271,140 | 28,438,263,776 | 400 |
+| 7 | 49,777,813,345 | 19,630,830,277–19,635,259,729 | 28,573,044,597 | 400 |
+
+All 14 browser processes exited zero and passed independent full
+content and exact pixel rechecks. Pair six had a Vox ownership mismatch
+at encoded PNG. The six audited medians were **51,906,774,040** for Vox
+and **16,678,662,124.5** at Brave's lower bound. The conservative ratio
+was **3.2201**. The observer and guard exited 1. The guard adopted
+83 identities and sampled 868,286,464 bytes peak aggregate RSS.
+Compiler work and launch loads differed from the earlier cohort. The
+same-build control comparison is the basis for attributing a change to
+the href cache.
+
+The local production binding fixture passed in fresh LibJS processes
+with caching enabled and disabled. It checked repeated reads, insertion,
+mutation and removal of `<base>`, Blob URLs, invalid URLs and absent
+attributes. The candidate recorded 32 hits and the control zero.
+JavaScriptCore stayed uninitialized and every browser and guard exit
+was zero.
+
+### Cold same-build control and live guest check
+
+A separate control kept the original active 1× page, five-second settle,
+fresh private profiles and HTTP caches, and Clang enabled in both modes.
+Both started with empty native and bytecode caches. Background parsing
+and the separate native lookup index were disabled. The browser-process
+counter includes startup and PNG encoding and excludes child compiler
+instructions. All eight browser and guard exits were zero, and every
+capture matched the unchanged content and PNG.
+
+| Cold pair | Uncached href | Cached href | Installed bodies, uncached / cached |
+| --- | ---: | ---: | ---: |
+| 1 | 28,646,019,489 | 28,229,350,413 | 400 / 400 |
+| 2 | 28,894,831,109 | 28,092,899,042 | 400 / 400 |
+| 3 | 28,706,908,720 | 28,052,554,768 | 400 / 400 |
+| 4 | 28,770,119,598 | 28,025,007,560 | 400 / 528 |
+
+The cold process medians were **28,738,514,159** and **28,072,726,905**,
+a **2.32%** reduction. The conservative separation was 416,669,076
+instructions. The fourth candidate installed one additional batch by
+capture. This comparison measures the href change within Vox.
+
+A fresh live guest visit used the configured connection and rendered
+the composer with LibJS and JavaScriptCore uninitialized. It installed
+5,776 compiled bodies, ran 53,499 native entries and recorded 32,044
+href cache hits. Its browser and guard exited zero. The startup
+transport error persisted. The check covered page load and composer
+readiness.
+
+### Broader regression checks
+
+The conservative page savings crossed the 5,000,000-instruction
+checkpoint. Six pixel-difference controls passed. Of 20 screenshot
+and reftest cases on the measured bundle, 16 were exact and
+`canvas-text` passed its existing fuzzy limits. All nine SVG mutation
+cases were exact. Three upstream screenshot comparisons failed.
+The shared production bundle changed before their control rerenders,
+so the first control stopped at its executable pin. Both modes were
+then rendered on the newer 33-unit `404ae4996` build, executable SHA-256
+`ed3b16136fed50883f3d942e91e2fd039d4bcf3d3ef5c721784ba92f175d575a`.
+Each cache-enabled and cache-disabled PNG was pixel-identical to the
+original output from the measured bundle. The upstream differences
+were 6,106 pixels for `inline-node`, 2,345 for `ordered-list` and
+9,976 for `text-decorations` in both modes. References and tolerances
+were unchanged.
+
+The first current-renderer checks used unstaged GG modules and failed
+to compile. Using the production staging helper and module path, all
+11 selected GG clipping, shadow, surface and shape test files compiled
+as one suite and passed. Both exact AST modes returned 99 passing cases
+and the existing `classes.js` difference. The broad checkpoint therefore
+retains the three upstream screenshot mismatches and the AST difference.
+
+Separate default-GC and no-GC standalone LibJS DOM compile retries
+reached the 12 GiB guard, as did a split-C retry of the changed binding
+test. Each compiler exited 137 and its guard exited 125. The separate
+production fixture exercised the changed binding in both modes.
+
+### Follow-up runtime profile
+
+The newer `404ae4996` executable reused the same trained code with
+Clang disabled. Two launch attempts stopped before browser execution,
+one at the earlier executable pin and one in the diagnostic wrapper.
+The corrected visit reopened 2,497 compiled bodies, executed 220,235
+native entries and 7,104,495 direct steps, recorded 29,471 href hits,
+and matched the active content and PNG. Its browser and guard exited
+zero.
+
+The instrumented main thread retired 33,884,521,539 instructions through
+PNG encoding. The exclusive scopes accounted for 6,070,267,312 in
+520 Promise jobs, 5,134,913,794 in 44 user-queued microtasks,
+2,215,145,307 in source preparation, and 2,088,407,600 in seven heap
+collections. Function executable preparation accounted for 828,075,471
+exclusive instructions with a total of 1,624,856,486 including its
+instrumented children. In a separate wall-stack view from the same
+instrumented visit, 61 of 63 Promise-job samples included a native
+entry and 33 included document style updating. Instrumentation is
+included in both views. These counts provide stage attribution only.
+
 ## Native cache batch receipts on December 3, 2026
 
 Commit `3e807f8d9` publishes one atomic receipt per compiled library
