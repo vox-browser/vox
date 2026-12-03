@@ -54,6 +54,40 @@ fn test_sized_executable_rolls_back_an_unregistered_initializer() {
 	assert writer.bytes == [u8(42)]
 }
 
+fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
+	call := Instruction{
+		op: .call
+		dst: Operand.local(0)
+		lhs: Operand.constant(0)
+		rhs: Operand.argument(1)
+		src: Operand.register(5)
+		strict: true
+		arguments: InstructionArguments{offset: 2, len: 1}
+	}
+	executable := &Executable{
+		registers_and_locals_count: 9
+		local_index_base: 7
+		constants: [js_undefined()]
+		instructions: [call]
+	}
+	mut writer := CodeWriter{}
+	writer.u8(42)
+	writer.instructions(executable)
+	writer.u8(99)
+	assert writer.bytes[..8] == [u8(42), 1, 0, 0, 0, 0, 0, 0]
+	mut reader := CodeReader{bytes: writer.bytes, offset: 1}
+	count := reader.u32()!
+	assert count == 1
+	instruction_start := reader.raw_start(1, int(sizeof(Instruction)))!
+	assert instruction_start == 8
+	assert reader.instructions_at(instruction_start, 1) == [call]
+	slot_start := reader.raw_start(1, int(sizeof(OperandSlots)))!
+	assert slot_start % 8 == 0
+	assert reader.slots_at(slot_start, 1) == [OperandSlots{7, 9, 11, 5}]
+	assert reader.u8()! == 99
+	assert reader.offset == writer.bytes.len
+}
+
 fn test_compiled_code_and_released_records_round_trip() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

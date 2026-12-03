@@ -29,14 +29,25 @@ fn operand_slot(operand Operand, bases [4]u32) u32 {
 	return bases[kind] + (operand.raw & 0x1fffffff)
 }
 
+@[inline]
+fn instruction_operand_slots(instruction &Instruction, bases [4]u32) OperandSlots {
+	return OperandSlots{
+		dst: u16(operand_slot(instruction.dst, bases))
+		lhs: u16(operand_slot(instruction.lhs, bases))
+		rhs: u16(operand_slot(instruction.rhs, bases))
+		src: u16(operand_slot(instruction.src, bases))
+	}
+}
+
 fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
-	mut slots := []OperandSlots{len: executable.instructions.len}
-	for index, instruction in executable.instructions {
-		slots[index] = OperandSlots{
-			dst: u16(operand_slot(instruction.dst, bases))
-			lhs: u16(operand_slot(instruction.lhs, bases))
-			rhs: u16(operand_slot(instruction.rhs, bases))
-			src: u16(operand_slot(instruction.src, bases))
+	count := executable.instructions.len
+	mut slots := []OperandSlots{cap: count}
+	unsafe {
+		slots.grow_len(count)
+		instructions := &Instruction(executable.instructions.data)
+		output := &OperandSlots(slots.data)
+		for index in 0 .. count {
+			output[index] = instruction_operand_slots(&instructions[index], bases)
 		}
 	}
 	return slots

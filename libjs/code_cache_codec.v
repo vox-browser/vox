@@ -387,6 +387,44 @@ struct CodeCacheContext {
 	synthesized   []&JsFunctionData
 }
 
+// Instructions and their compact operand slots are separate aligned regions
+// in the file. Reserve both up front and fill them in one pass over bytecode.
+fn (mut w CodeWriter) instructions(executable &Executable) {
+	count := executable.instructions.len
+	w.u32(u32(count))
+	w.align_to(8)
+	if count == 0 { return }
+	start := w.bytes.len
+	instruction_bytes := count * int(sizeof(Instruction))
+	slot_offset := (instruction_bytes + 7) & ~7
+	slot_bytes := count * int(sizeof(OperandSlots))
+	bases := executable.operand_bases()
+	unsafe {
+		w.bytes.grow_len(slot_offset + slot_bytes)
+		destination := &u8(w.bytes.data) + start
+		// Clear instruction padding and the gap before the slot table.
+		vmemset(destination, 0, slot_offset)
+		source := &Instruction(executable.instructions.data)
+		stored := &Instruction(voidptr(destination))
+		slots := &OperandSlots(voidptr(destination + slot_offset))
+		for index in 0 .. count {
+			instruction := &source[index]
+			mut record := &stored[index]
+			record.op = instruction.op
+			record.dst = instruction.dst
+			record.lhs = instruction.lhs
+			record.rhs = instruction.rhs
+			record.src = instruction.src
+			record.identifier = instruction.identifier
+			record.target = instruction.target
+			record.strict = instruction.strict
+			record.annex_b = instruction.annex_b
+			record.arguments = instruction.arguments
+			slots[index] = instruction_operand_slots(instruction, bases)
+		}
+	}
+}
+
 // `synthesized` maps a class field initializer record to its index in the
 // source's synthesized records.
 fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr]int) ! {
@@ -421,34 +459,7 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	w.u32(executable.bytecode_length)
 	w.u32(u32(executable.argument_operands.len))
 	w.raw(executable.argument_operands.data, executable.argument_operands.len * int(sizeof(Operand)))
-	w.u32(u32(executable.instructions.len))
-	w.align_to(8)
-	if executable.instructions.len > 0 {
-		start := w.bytes.len
-		length := executable.instructions.len * int(sizeof(Instruction))
-		unsafe {
-			w.bytes.grow_len(length)
-			mut stored := &Instruction(voidptr(&u8(w.bytes.data) + start))
-			// Padding has no stable contents. Clear the range before writing
-			// the fields directly into the serialized instruction stream.
-			vmemset(stored, 0, length)
-			for instruction in executable.instructions {
-				stored.op = instruction.op
-				stored.dst = instruction.dst
-				stored.lhs = instruction.lhs
-				stored.rhs = instruction.rhs
-				stored.src = instruction.src
-				stored.identifier = instruction.identifier
-				stored.target = instruction.target
-				stored.strict = instruction.strict
-				stored.annex_b = instruction.annex_b
-				stored.arguments = instruction.arguments
-				stored++
-			}
-		}
-	}
-	slots := executable.compute_operand_slots(executable.operand_bases())
-	w.raw(slots.data, slots.len * int(sizeof(OperandSlots)))
+	w.instructions(executable)
 	w.u32(u32(executable.global_bindings.len))
 	for binding in executable.global_bindings {
 		w.units(binding.name)
