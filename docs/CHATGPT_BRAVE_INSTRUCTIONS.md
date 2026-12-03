@@ -188,6 +188,18 @@ contained at most 16 jobs each. The live browser and guard exited zero.
 The earlier large-batch live run logged a startup transport error,
 which did not recur in this visit. The live check covered page load.
 
+Two warm wall-stack diagnostics ran with the same native cache and
+Clang disabled. The 1.2-second attach on `7583fa0b5` saw 582 of 663
+main-thread samples waiting in the AppKit event loop. A 250 ms attach
+on the subsequent 33-unit build at `1a4e63703` (executable SHA-256
+`9662bc99d824458048722609ab2200e2e62368d28a63e896aff5317ac80f1e1a`)
+sampled startup work. Of its 616 main-thread observations, 349 had
+`VM.run_executable` on the stack, including 333 with
+`execute_reused_argument_call`. These are overlapping stack counts.
+Both visits reopened 463 compiled bodies, executed 73,703 native
+entries, and matched the same active 1× PNG. Browser and guard exits
+were zero.
+
 ## Validated compiled property reads on December 3, 2026
 
 The 33-unit parallel-C baseline at `916793972`
