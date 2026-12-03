@@ -18,10 +18,9 @@ enum NativeLibraryOptimization {
 	fast_isel
 }
 
-// Snapshot the only input the compiler needs while the VM owns the bytecode.
-// The compiler can use this source file without borrowing anything from the VM.
+// Snapshot the compiler inputs while the VM owns the bytecode.
+// The compiler can read the private job without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
-	source, fast_count := native_source(selected, fast_compile)!
 	mut executable_path := compiler
 	mut optimization := if fast_compile { NativeLibraryOptimization.unoptimized } else { .optimized }
 	$if macos && arm64 {
@@ -35,6 +34,10 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 			}
 		}
 	}
+	mut tables := NativeBulkTables{
+		binary: optimization == .fast_isel && use_native_binary_tables && use_native_word_literals()
+	}
+	source, fast_count := native_source_with_tables(selected, fast_compile, mut tables)!
 	// The generated ABI, opcodes, target and optimization flags are part of the
 	// key. No function pointer or process-specific payload is embedded in the file.
 	optimization_key := match optimization {
@@ -42,7 +45,9 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		.unoptimized { 'O0' }
 		.fast_isel { 'O0:fast-isel' }
 	}
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:' + source)
+	table_key := if tables.data.len == 0 { '' }
+		else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
+	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}' + source)
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -60,7 +65,16 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	}
 	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
 	os.mkdir(job)!
-	os.write_file(os.join_path(job, 'code.c'), source) or {
+	mut input := source
+	if tables.data.len != 0 {
+		table_path := os.join_path(job, native_table_file)
+		os.write_file_array(table_path, tables.data) or {
+			os.rmdir_all(job) or {}
+			return err
+		}
+		input += tables.storage_source(table_path)
+	}
+	os.write_file(os.join_path(job, 'code.c'), input) or {
 		os.rmdir_all(job) or {}
 		return err
 	}

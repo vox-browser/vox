@@ -37,3 +37,37 @@ fn test_native_word_literals_roundtrip_every_byte_and_the_zero_tail() {
 		assert entry(u32(words.len)) == 0
 	}
 }
+
+fn test_native_library_key_includes_binary_table_operands() {
+	$if macos && arm64 {
+		if !use_native_binary_tables || !use_native_word_literals() { return }
+		directory := os.join_path(os.temp_dir(), 'vox-native "binary" café-${os.getpid()}')
+		os.mkdir(directory)!
+		defer { os.rmdir_all(directory) or {} }
+		mut executable := &Executable{
+			registers_and_locals_count: 7
+			constants: [Value.from_i32(42), Value.from_i32(17)]
+			instructions: [
+				Instruction{op: .jump, target: 2},
+				Instruction{op: .mov, lhs: Operand.constant(0), dst: Operand.register(5)},
+				Instruction{op: .mov, lhs: Operand.constant(0), dst: Operand.register(5)},
+				Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(6)},
+				Instruction{op: .end, lhs: Operand.register(6)},
+			]
+			bytecode_length: 5
+		}
+		first := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+		executable.instructions[2].lhs = Operand.constant(1)
+		second := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+		assert first.stats.library != second.stats.library
+		first_source := os.read_file(os.join_path(first.job, 'code.c'))!.all_before('__asm__(".section')
+		second_source := os.read_file(os.join_path(second.job, 'code.c'))!.all_before('__asm__(".section')
+		assert first_source == second_source
+		assert os.read_bytes(os.join_path(first.job, native_table_file))! != os.read_bytes(os.join_path(second.job, native_table_file))!
+		second.compile()!
+		cached := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+		assert cached.stats.cache_hit && cached.job == ''
+		loaded := cached.load(0)!
+		dl.close(loaded.handle)
+	}
+}

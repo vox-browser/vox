@@ -119,11 +119,11 @@ const native_bulk_planned_steps = 'static int planned_steps(void *state,NV *v,ui
  }
 }'
 
-fn (table &NativeBulkStepTable) write_dispatch(mut source strings.Builder, literals bool) {
+fn (table &NativeBulkStepTable) write_dispatch(mut source strings.Builder, mut tables NativeBulkTables, literals bool) {
 	if literals {
 		source.writeln('planned: {')
-		write_native_word_table(mut source, 'steps', &table.rows[0][0], table.end - table.first, 6, true)
-		source.writeln('if(!planned_steps(state,v,budget,limited,fast_steps,argc,&next,${table.first}u,${table.end - table.first}u,steps.values)) goto fallback; goto dispatch; }')
+		steps := tables.write(mut source, 'steps', &table.rows[0][0], table.end - table.first, 6, true)
+		source.writeln('if(!planned_steps(state,v,budget,limited,fast_steps,argc,&next,${table.first}u,${table.end - table.first}u,${steps})) goto fallback; goto dispatch; }')
 		return
 	}
 	source.writeln('planned: { static const uint32_t steps[${table.end - table.first + 1}][6]={')

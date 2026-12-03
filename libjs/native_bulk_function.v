@@ -178,14 +178,13 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
 }')
 }
 
-fn (plan &NativeBulkFunction) write_source(mut source strings.Builder, index int) {
+fn (plan &NativeBulkFunction) write_source(mut source strings.Builder, mut tables NativeBulkTables, index int) {
 	source.writeln('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) {')
-	write_native_word_table(mut source, 'steps', &plan.steps[0][0], plan.steps.len, 6, false)
+	steps := tables.write(mut source, 'steps', &plan.steps[0][0], plan.steps.len, 6, false)
 	mut properties := '0'
 	if plan.properties.len > 0 {
-		write_native_word_table(mut source, 'properties', &plan.properties[0][0], plan.properties.len,
+		properties = tables.write(mut source, 'properties', &plan.properties[0][0], plan.properties.len,
 			native_property_plan_words, false)
-		properties = 'properties.values'
 	}
-	source.writeln('return run_bulk_function(state,v,budget,limited,pc,slow,fast_steps,argc,${plan.steps.len}u,steps.values,${properties}); }')
+	source.writeln('return run_bulk_function(state,v,budget,limited,pc,slow,fast_steps,argc,${plan.steps.len}u,${steps},${properties}); }')
 }

@@ -382,6 +382,11 @@ fn write_native_fast_step(mut output strings.Builder, template string, offset in
 }
 
 fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
+	mut tables := NativeBulkTables{}
+	return native_source_with_tables(executables, fast_compile, mut tables)
+}
+
+fn native_source_with_tables(executables []&Executable, fast_compile bool, mut tables NativeBulkTables) !(string, int) {
 	mut source := strings.new_builder(16384)
 	source.writeln('#include <stdint.h>\n#include <stddef.h>\n#include <math.h>\n#include <string.h>')
 	source.writeln('typedef struct { void *bits; } NV;')
@@ -408,7 +413,6 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
 	bulk_primitive_truth := fast_compile && use_native_primitive_ops()
 	word_literals := fast_compile && use_native_word_literals()
-	property_table := if word_literals { 'plans.values' } else { 'plans' }
 	mut fast_count := 0
 	mut dispatch := strings.new_builder(256)
 	mut fallbacks := strings.new_builder(256)
@@ -420,7 +424,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		if whole_functions {
 			plan := native_bulk_function(executable)!
 			if plan.steps.len > 0 {
-				plan.write_source(mut source, index)
+				plan.write_source(mut source, mut tables, index)
 				fast_count += plan.fast_count
 				continue
 			}
@@ -455,9 +459,9 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		property_reader := if has_properties { 'PropertyRead property=property_reader(state);' } else { '' }
 		branch_state := if has_bulk_truth_branch { 'int branch; ' } else { '' }
 		source.write_string('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${branch_state}${property_reader} ')
-		if fast_compile && has_properties {
-			write_native_property_table(mut source, property_plans, word_literals)
-		}
+		property_table := if fast_compile && has_properties {
+			write_native_property_table(mut source, mut tables, property_plans, word_literals)
+		} else { '' }
 		combined_helpers := fast_compile && use_native_combined_helpers && has_properties
 			&& property_plans.len <= native_combined_max_properties
 		source.writeln('goto dispatch;')
@@ -583,8 +587,8 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			// handles accounting, live operand checks and exception targets.
 			source.writeln('property_dispatch: { uint32_t current=selected_plan[0]; next=property(state,(void*)selected_plan); if(next==current+1) goto dispatch; return next; }')
 		}
-		if move_dispatch.len != 0 { moves.write_dispatch(mut source, word_literals) }
-		if planned_dispatch.len != 0 { steps.write_dispatch(mut source, word_literals) }
+		if move_dispatch.len != 0 { moves.write_dispatch(mut source, mut tables, word_literals) }
+		if planned_dispatch.len != 0 { steps.write_dispatch(mut source, mut tables, word_literals) }
 		if combined_helpers {
 			source.writeln('dispatch: if(next<${executable.instructions.len}u && helper_routes[next]) goto fallback; switch(next) {')
 		} else {
@@ -614,17 +618,17 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	return source.str(), fast_count
 }
 
-fn write_native_property_table(mut source strings.Builder, plans [][native_property_plan_words]u32, literals bool) {
+fn write_native_property_table(mut source strings.Builder, mut tables NativeBulkTables, plans [][native_property_plan_words]u32, literals bool) string {
 	if literals {
 		source.writeln('const uint32_t *selected_plan;')
-		write_native_word_table(mut source, 'plans', &plans[0][0], plans.len, native_property_plan_words, false)
-		return
+		return tables.write(mut source, 'plans', &plans[0][0], plans.len, native_property_plan_words, false)
 	}
 	source.writeln('const uint32_t *selected_plan; static const uint32_t plans[][${native_property_plan_words}]={')
 	for plan in plans {
 		source.writeln('{${native_property_plan_text(plan)}},')
 	}
 	source.writeln('};')
+	return 'plans'
 }
 
 // Consecutive instructions that only invoke the VM helper share one C loop.
