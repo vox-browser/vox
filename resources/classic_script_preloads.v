@@ -9,7 +9,6 @@ import os
 import platform
 
 const max_initial_classic_script_preloads = 6
-const disable_initial_classic_script_preloads = os.getenv('VOX_DISABLE_INITIAL_CLASSIC_SCRIPT_PRELOADS') == '1'
 
 @[heap]
 struct NavigationClassicScriptPreloads {
@@ -19,7 +18,7 @@ struct NavigationClassicScriptPreloads {
 }
 
 fn initial_classic_script_preloads_allowed(loaded LoadedPage) bool {
-	if disable_initial_classic_script_preloads { return false }
+	if os.getenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS') != '1' { return false }
 	for header in loaded.response_headers {
 		name := header.name.to_lower()
 		if name.starts_with('content-security-policy')

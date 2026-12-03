@@ -162,6 +162,12 @@ fn test_named_initial_stylesheet_fetch_starts_before_the_navigation_is_polled() 
 }
 
 fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
+	previous_setting := os.getenv_opt('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS')
+	os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', '1', true)
+	defer {
+		if previous := previous_setting { os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', previous, true) }
+		else { os.unsetenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS') }
+	}
 	mut page_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
 	mut first_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
 	mut second_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
@@ -279,6 +285,15 @@ fn serve_preloaded_script_retry(mut listener net.TcpListener) []string {
 }
 
 fn test_initial_classic_script_discovery_requires_plain_cross_site_classics() {
+	previous_setting := os.getenv_opt('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS')
+	defer {
+		if previous := previous_setting { os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', previous, true) }
+		else { os.unsetenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS') }
+	}
+	os.unsetenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS')
+	assert !initial_classic_script_preloads_allowed(LoadedPage{})
+	os.setenv('VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS', '1', true)
+	assert initial_classic_script_preloads_allowed(LoadedPage{})
 	page_url := 'https://page.test/'
 	remote := 'https://scripts.test'
 	base := '<!doctype html><html><head><script src="${remote}/a.js" type="text/javascript"></script>'
