@@ -21,6 +21,12 @@ fn url_eval(mut vm libjs.VM, source string) !libjs.Value {
 	return vm.run_with_limits(mut script, libjs.ExecutionLimits{max_instructions: 200000}) or { return error(exception_message(err)) }
 }
 
+fn test_element_href_resolves_present_attributes_against_the_document_url() {
+	mut host, mut vm := url_fixture()!
+	defer { host.close() }
+	assert url_eval(mut vm, 'var link=document.createElement("a");link.href===""&&(link.setAttribute("href",""),link.href==="https://libjs-url.test:8443/root?first=one")&&(link.setAttribute("href","../child?q=a b#frag"),link.href==="https://libjs-url.test:8443/child?q=a%20b#frag")&&(link.setAttribute("href","http://[invalid]/"),link.href==="https://libjs-url.test:8443/root?first=one")&&(link.removeAttribute("href"),link.href==="")')!.as_bool()
+}
+
 fn test_url_static_parsing_uses_real_parser_for_absolute_relative_and_opaque_urls() {
 	mut host, mut vm := url_fixture()!
 	defer { host.close() }

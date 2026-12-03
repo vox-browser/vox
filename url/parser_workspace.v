@@ -17,6 +17,27 @@ fn parse_url_in_workspace(input string, base ?&URL, encoder ?QueryEncoder) ?URL 
 	return owned
 }
 
+// A caller that only needs href can serialize before releasing the parser's
+// temporary storage. A Blob finalizer receives an owned record in the caller's
+// allocation scope, just as it does from the record-returning parser.
+pub fn parse_and_serialize_with_base_and_encoding(input string, base &URL, encoding string,
+	finish_blob fn (URL) URL) ?string {
+	scratch := platform.begin_thread_scratch('URL parser')
+	defer { scratch.finish() }
+	record := basic_parse_in_workspace(input, base, query_encoder_for(encoding)) or { return none }
+	if record.scheme == 'blob' && finish_blob != unsafe { nil } {
+		scratch.leave()
+		$if prealloc { return finish_blob(own_parsed_url(record)).serialize(false) }
+		return finish_blob(record).serialize(false)
+	}
+	href := record.serialize(false)
+	$if prealloc {
+		scratch.leave()
+		return href.clone()
+	}
+	return href
+}
+
 fn own_url_optional_string(value ?string) ?string {
 	if text := value { return text.clone() }
 	return none

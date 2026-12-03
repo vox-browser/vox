@@ -40,6 +40,41 @@ fn test_url_parser_retains_components_without_growing_input_workspaces() {
 	assert record.paths[0] == 'a'.repeat(2048)
 }
 
+fn test_url_serializes_without_retaining_the_parser_workspace() {
+	base := parse('https://user:pass@[2001:db8::1]:8443/a/b?old#before')?
+	register_query_encoder('test-workspace-encoding', fn (code_point u32) ?[]u8 {
+		if code_point <= 0xff { return [u8(code_point)] }
+		return none
+	})
+	for input in ['', '../c?q=hello world#end', '//faß.de:443/a/../b', '?next=é😀', '#fragment',
+		'http://0x7f.1/', 'file:///C|/a/../b', 'mailto:user@example.test?a=b c', 'http://[invalid]/'] {
+		actual := parse_and_serialize_with_base_and_encoding(input, &base, 'test-workspace-encoding',
+			unsafe { nil })
+		record := parse_with_base_and_encoding(input, &base, 'test-workspace-encoding')
+		mut reuse := platform.begin_thread_scratch('reuse URL parser workspace')
+		_ = []u8{len: 64 * 1024, init: 0xa5}
+		reuse.finish()
+		if expected := record {
+			assert actual? == expected.serialize(false)
+		} else {
+			assert actual == none
+		}
+	}
+	opaque := parse('mailto:user@example.test')?
+	assert parse_and_serialize_with_base_and_encoding('#next', &opaque, 'utf-8', unsafe { nil })? == 'mailto:user@example.test#next'
+	assert parse_and_serialize_with_base_and_encoding('relative', &opaque, 'utf-8', unsafe { nil }) == none
+}
+
+fn test_url_serialization_finalizes_only_blob_records() {
+	base := parse('https://blob.test/a/')?
+	finish_blob := fn (record URL) URL {
+		return record.with_fragment('resolved')
+	}
+	blob := parse_and_serialize_with_base_and_encoding(' BLOB:https://blob.test/id ', &base, 'utf-8', finish_blob)?
+	assert blob == 'blob:https://blob.test/id#resolved'
+	assert parse_and_serialize_with_base_and_encoding('../id', &base, 'utf-8', finish_blob)? == 'https://blob.test/id'
+}
+
 fn test_url_owned_snapshot_detaches_blob_bytes_and_origin() {
 	for opaque in [false, true] {
 		mut storage := platform.new_arena('URL base owner')

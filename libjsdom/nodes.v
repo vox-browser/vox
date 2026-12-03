@@ -195,8 +195,9 @@ fn (mut host Host) install_nodes() ! {
 				'id' { actual.get_attribute_value('id') }
 				'className' { actual.get_attribute_value('class') }
 				'href' {
-					if actual.has_attribute('href') {
-						actual.as_node().document().encoding_parse_url(actual.get_attribute_value('href')) or { actual.as_node().document().url }.serialize()
+					if href := actual.get_attribute('href') {
+						document := actual.as_node().document()
+						document.encoding_parse_and_serialize_url(href) or { document.url.serialize() }
 					} else {
 						''
 					}

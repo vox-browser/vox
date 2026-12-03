@@ -150,6 +150,13 @@ pub fn set_url_finish_parsing_hook(hook URLFinishParsingHook) {
 	dom_url_finish_parsing_hook = hook
 }
 
+fn finish_dom_blob_url(record liburl.URL) liburl.URL {
+	if dom_url_finish_parsing_hook != unsafe { nil } {
+		return dom_url_finish_parsing_hook(record)
+	}
+	return record
+}
+
 pub fn url_about_blank() URL {
 	return URL{value: 'about:blank'}
 }
@@ -6521,9 +6528,19 @@ pub fn (d &Document) encoding_parse_url(url_str string) ?URL {
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#encoding-parsing-and-serializing-a-url
 pub fn (d &Document) encoding_parse_and_serialize_url(url string) ?string {
-	parsed := d.encoding_parse_url(url) or { return none }
-	return parsed.serialize()
+	if serialize_via_url_record {
+		parsed := d.encoding_parse_url(url) or { return none }
+		return parsed.serialize()
+	}
+	encoding := d.encoding_or_default()
+	base_url := d.base_url()
+	base := base_url.parsed_snapshot() or { return none }
+	return liburl.parse_and_serialize_with_base_and_encoding(url, &base.record, encoding,
+		finish_dom_blob_url)
 }
+
+// Same-binary measurement control for the previous record allocation path.
+const serialize_via_url_record = os.getenv('VOX_DOM_SERIALIZE_VIA_URL_RECORD') == '1'
 
 fn local_link_target_matches_document(target_url ?URL, document_url URL) bool {
 	target := target_url or { return false }
