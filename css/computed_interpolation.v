@@ -1816,6 +1816,7 @@ fn computed_properties_with_initial_values() &ComputedProperties {
 				computed_interpolation_default_work_cache[index] = 1
 			}
 		}
+		initialize_computed_property_schedule(computed_interpolation_property_computation_order())
 		computed_interpolation_initial_values_complete = true
 	}
 	note_computed_values_created()
@@ -12315,7 +12316,10 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 	record_diagnostic_instruction_scope(14, key_scope_start)
 	if !reused_longhands {
 		loop_scope_start := begin_diagnostic_instruction_scope()
-		for property_id in computed_interpolation_property_computation_order() {
+		order := computed_interpolation_property_computation_order()
+		schedule := computed_property_schedule(cascaded_properties)
+		for offset := schedule.next_offset(0); offset < order.len; offset = schedule.next_offset(offset + 1) {
+			property_id := order[offset]
 			property_index := int(property_id) - int(first_longhand_property_id())
 			has_cascaded_property := cascaded_properties.contained_properties_cache_[int(property_id)] != 0
 			if !has_cascaded_property
