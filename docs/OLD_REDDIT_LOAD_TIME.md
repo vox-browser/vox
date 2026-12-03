@@ -82,6 +82,70 @@ The focused compiler's checkout was `c61dd27f96`.
 A direct live request returned HTTP 403, and the new clean Vox process reached
 Reddit's sign-in page. The frozen comparison measures the archived listing.
 
+### Production run with both cache changes
+
+Publication `20261203-041210-3a04533c` at `fe2c4f221` contained both
+changes and passed headless smoke. It used parallel production C and
+executable SHA-256
+`8df516184886c18efeb9d83bb2d59054e7953647d46278e648f2bde753dfc660`.
+Its V compiler SHA-256 was
+`a140ebf097633d65e1915ffac9ef2d823df84ce83e2ceeba9e6de35a44db9d92`.
+The baseline compiler hash was
+`42d828b5cf2829a73be66ce0cf94c331eb1febe140a5ed5d67d6e27841f5cac7`.
+Both production receipts recorded dirty source inputs.
+
+| Pair | Vox with both cache changes (ms) | Brave (ms) |
+| ---: | ---: | ---: |
+| 1 | 1751.413 | 1561.425 |
+| 2 | 1983.268 | 1560.391 |
+| 3 | 1842.830 | 1722.613 |
+| 4 | 1817.522 | 1657.564 |
+| 5 | 1993.028 | 1648.928 |
+| 6 | 1748.569 | 1686.917 |
+| 7 | 1843.545 | 1727.846 |
+| Median | 1842.830 | 1657.564 |
+
+Vox lost all seven pairs. The median paired delay was 159.959 ms.
+Both browsers took longer than in the baseline cohort. One-minute load at
+launch ranged from 88.64 to 93.70. Every capture passed the same content,
+engine and exact-pixel checks. All browser and guard exits were zero, and
+the 3 GiB guard observed a peak of 1,208,745,984 bytes. Median sampled Vox
+main-thread CPU time was 1008.822 ms, up from 846.834 ms in the baseline.
+
+In a separate instrumented replay the updated build ran 2,268,517,930
+exclusive main-thread JavaScript and binding instructions with the bytecode
+cache enabled and 2,187,495,124 with it disabled. Both runs had 27 JavaScript
+stage calls. The cache-enabled instruction count for the earlier build was
+2,329,129,506. The builds differ in compiler identity and other source
+inputs, so the comparison cannot establish either cache change's wall-time
+effect.
+
+### Build with the baseline compiler
+
+Publication `20261203-042108-6eb11871` kept the optimized source inputs
+(`82de5614aa5037b576fe650c6466a0af27076626a9f0e66f490998717d322d43`)
+and used the baseline compiler with parallel production C. It passed headless
+smoke and had executable SHA-256
+`ecbe7b2dc243ae7123510ebd180d61beea2b9052276cdd0db00db98e77fd7d3d`.
+
+| Pair | Vox with baseline compiler (ms) | Brave (ms) | Brave pixels changed |
+| ---: | ---: | ---: | ---: |
+| 1 | 1563.429 | 1516.198 | 258 |
+| 2 | 1473.883 | 1557.657 | 0 |
+| 3 | 1451.081 | 1489.005 | 0 |
+| 4 | 1783.314 | 1536.257 | 0 |
+| 5 | 1473.161 | 1498.961 | 0 |
+| 6 | 1681.314 | 1544.375 | 0 |
+| 7 | 1626.061 | 1542.240 | 1834 |
+| Median | 1563.429 | 1536.257 | |
+
+Vox won three pairs, with a median paired delay of 47.231 ms. One-minute
+load at launch ranged from 55.74 to 62.24. Every Vox capture matched its
+reference. The two altered Brave captures differ in thumbnail-sized areas.
+The observer retained all seven pairs and rejected the cohort with exit 2.
+All browser exits were zero, and the 3 GiB guard observed a peak of
+1,137,934,336 bytes. The smaller observed delay remains diagnostic.
+
 ## LibJS cold-load diagnosis on December 2, 2026
 
 An unsigned-in Vox visit reached Reddit's sign-in page. A fresh Brave
