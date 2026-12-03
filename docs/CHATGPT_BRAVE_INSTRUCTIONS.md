@@ -1,5 +1,84 @@
 # ChatGPT instruction comparison
 
+## LibJS dispatch and hot startup mapping on December 4, 2026
+
+A cold, instrumented observation on the sealed homepage used executable
+`7c93da3b93f0c16235e3092bf4f3853fe908c22daa59e521869f0b574b6ad232`
+with 33 parallel production C units. It attributed 5,490,235,892 exclusive
+main-thread instructions to Promise jobs, 4,131,555,176 to queued microtasks,
+2,421,718,186 to collections, and 2,199,406,613 to executable preparation.
+In a separate 3,196-sample run, the collector mark loop and VM dispatch
+were prominent leaves. Both captures passed the LibJS, content and exact
+active 1× pixel checks and exited zero under the memory guard. Instrumented
+threads and the longer active capture are separate from the Brave comparison.
+
+Commit `d32b66160` keeps the interpreter's instruction position local
+across pure dispatch and publishes it before VM calls, exceptions and
+suspension. A production-mode component harness sampled its own retired
+process instructions around a warmed execution. Seven alternating runs
+per variant returned identical JavaScript results.
+
+| Component | Control median | Local position median | Change |
+| --- | ---: | ---: | ---: |
+| Arithmetic and branch loop | 3,848,852,388 | 3,840,740,804 | −0.21% |
+| Call-heavy loop | 2,339,292,879 | 2,338,730,435 | −0.02% |
+
+A second experiment dispatched directly from the opcode. It used 4.50%
+more instructions on the branch loop and 3.82% more on the call-heavy
+loop, so the opcode table was retained. Both measurements and guards
+exited zero. One-minute host loads were about 10 on 18 logical CPUs.
+These are component observations.
+
+The focused tests covered exact budget positions, the call-site position
+visible to native callbacks, handled throws, async and generator resumes,
+and restoration of the enclosing frame. V `0.5.2 3c6a222` was used with
+`-enable-globals -memory-limit 10G` under the 3 GiB memory guard,
+including default GC and `-gc none`. The production compiler also ran
+the focused tests with `-prod -prealloc -gc none -d vox_js_heap`,
+`VOX_ARENA_POISON=1` and `VOX_JS_HEAP_POISON_RETIRED=1`. The AST
+corpus retained the existing `classes.js` failure (99/100, exit 1).
+
+### Hot mapping experiment
+
+An experimental arm64 path mapped up to 24 compiler-validated hot
+functions on the calling thread after 128 interpreted calls. It kept the
+ordinary persistent-cache queue. The focused mapper tests passed with
+default GC, no GC and the production allocator with poisoning. They
+covered native execution within one script, the exact thrown value and
+recovery after an entry-slot collision.
+
+The published experimental executable SHA-256 was
+`1e67c3f8608fc02d482bb7b46e68510a4aaeb3bc0788c8da2ce540e97b9ddbae`
+(33 parallel production C units). An active cold diagnostic mapped 24
+early bodies and 131 background batches, made zero external compiler
+invocations, and executed 62,103 native entries and 701,641 direct steps.
+The capture passed the exact active 1× PNG and content checks with
+JavaScriptCore uninitialized. The browser and guard exited zero. An
+earlier diagnostic driver exited before launch because it lacked the
+new scratch-retention argument.
+
+Four alternating pairs from the same executable compared hot mapping
+with the existing early background policy. Each used the sealed author
+scripts, an unfocused 1024×768 capture at 2×, a fresh private profile and
+native cache, a five-second settle and retained OS filesystem and shader
+caches. Both columns are exclusive Vox coalition counts from process
+creation through encoded document PNG.
+
+| Pair | Hot mapping enabled | Hot mapping disabled | Mapped hot bodies | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 31,557,515,543 | 30,813,596,440 | 24 | Passed |
+| 2 | 31,328,760,857 | 31,467,515,121 | 24 | Passed |
+| 3 | 31,376,630,330 | 30,988,298,573 | 24 | Passed |
+| 4 | 30,190,556,248 | 30,626,797,424 | 24 | Passed |
+
+The medians were 31,352,695,593.5 and 30,900,947,506.5, a **1.46%
+increase**. All eight captures passed the content and exact pixel
+checks. All browser kernel exits were zero. Both variants compiled in
+process with zero external compiler invocations. The one-minute host
+load ranged from 7.22 to 8.89. The guard adopted 16 processes,
+sampled 758,546,432 bytes peak RSS and completed with the diagnostic
+comparator's exit 1. The synchronous mapping experiment was removed.
+
 ## In-process LibJS compilation on arm64 on December 3, 2026
 
 Commit `6efb4c4f6` installs native arm64 stubs in-process while
