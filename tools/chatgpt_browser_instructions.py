@@ -296,6 +296,7 @@ def run(args):
         audit_vox_capture_ownership=True,
         content_validator=validate, vox_content_validator=validate_vox,
         audit_expression=audit_expression(), brave_emulated_viewport=True,
+        brave_capture_explicit_viewport=True,
         brave_focus_emulation=not args.unfocused)
     settings.readiness_expression = """location.href===URL && document.title===TITLE
         && document.readyState==='complete' && document.fonts.status==='loaded'
@@ -330,6 +331,7 @@ def run(args):
     pins = fingerprint(paths)
     measurement.write_json(out / 'inputs.json', dict(files=pins, scope=measurement.LAUNCH_SCOPE,
         policy=dict(url=URL, viewport=[1024, 768], scale=2,
+            brave_screenshot_parameters=measurement.brave_screenshot_parameters(settings),
             author_scripts=manifest['author_scripts'], script_policy=policy, vox_js_engine=args.vox_js_engine,
             vox_libjs_native_cache='Empty private profile default' if args.vox_js_engine == 'libjs' else None,
             network='Original-origin sealed replay, no forwarding or downloads during trials',

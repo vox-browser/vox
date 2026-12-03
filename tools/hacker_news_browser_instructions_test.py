@@ -15,7 +15,8 @@ from hacker_news_browser_instructions import (
     exact_coalition_membership, fixture_server, membership, launch_instruction_interval,
     parse_args, progress_record, finish_capture_readiness, finish_brave_capture,
     prepare_browser_profile,
-    configure_brave_viewport, capture_ownership_audit, await_exit, await_coalition_exit,
+    configure_brave_viewport, brave_screenshot_parameters, capture_ownership_audit,
+    await_exit, await_coalition_exit,
     existing_browser_processes, verified_preexisting_app_pids,
 )
 
@@ -147,6 +148,14 @@ class HackerNewsInstructionGateTests(unittest.TestCase):
         with patch('hacker_news_browser_instructions.resize_native_viewport', return_value={'scale': 2}) as resize:
             self.assertEqual(configure_brave_viewport(browser, client, 'target', SimpleNamespace(scale=2)), {'scale': 2})
             resize.assert_called_once_with(browser, client, 'target', 1024, 768, 2)
+
+    def test_explicit_brave_screenshot_uses_the_full_css_viewport(self):
+        from types import SimpleNamespace
+        self.assertEqual(brave_screenshot_parameters(SimpleNamespace()),
+                         dict(format='png', captureBeyondViewport=False))
+        args = SimpleNamespace(scale=2, brave_capture_explicit_viewport=True)
+        self.assertEqual(brave_screenshot_parameters(args), dict(format='png',
+            captureBeyondViewport=True, clip=dict(x=0, y=0, width=1024, height=768, scale=1)))
 
     def test_private_templates_preserve_inputs_and_omit_stale_browser_locks(self):
         from types import SimpleNamespace

@@ -314,6 +314,15 @@ def configure_brave_viewport(browser, client, target, args):
     return resize_native_viewport(browser, client, target, WIDTH, HEIGHT, args.scale)
 
 
+def brave_screenshot_parameters(args):
+    if getattr(args, 'brave_capture_explicit_viewport', False):
+        # Chromium can clip a surface to the native viewport's dimensions.
+        # Use the emulated CSS viewport as the capture rectangle.
+        return dict(format='png', captureBeyondViewport=True,
+                    clip=dict(x=0, y=0, width=WIDTH, height=HEIGHT, scale=1))
+    return dict(format='png', captureBeyondViewport=False)
+
+
 def existing_browser_processes(app):
     """Pin unrelated shared-bundle tasks before starting a measured root."""
     process_api, coalition_api = MacCounters(), MacCoalitionCounters()
@@ -949,7 +958,8 @@ def run_browser(engine, app, folder, args):
                        returnByValue=True))['result'].get('value') is True, deadline, 'Brave document')
             finish_capture_readiness(client, args)
             time.sleep(args.settle_seconds)
-            image = client.call('Page.captureScreenshot', dict(format='png', captureBeyondViewport=False))
+            result['screenshot_parameters'] = brave_screenshot_parameters(args)
+            image = client.call('Page.captureScreenshot', result['screenshot_parameters'])
             endpoint_at = time.monotonic()
             counter.sample()
             sampler.__exit__(None, None, None)
