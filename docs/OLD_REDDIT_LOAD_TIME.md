@@ -3,6 +3,166 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Parsing large LibJS classic scripts on preload workers
+
+Commit `ab855d2df` parses network-fetched classic scripts of 64 KiB to
+4 MiB on the preload workers for an explicit LibJS launch. The live
+parser can use completed responses immediately. It transfers the syntax
+only when it is ready and the source bytes match. The regular frontend
+retains first use of cached syntax or bytecode and reparses if a worker
+reports an error or exhausts its stack budget.
+
+The runtime and navigation checks passed under their guards, including
+the handoff of a worker result and a same-URL source replacement.
+The LibJS syntax suite passed in default GC, `-gc none`, and
+`-prealloc -gc none` with the browser JavaScript heap. These checks used
+V `a140ebf0` with `-enable-globals -memory-limit 10G`. Three attempts
+to compile a standalone browserjs test hit the 12 GiB guard and exited
+137. The equivalent execution test ran in the guarded navigation suite.
+The upstream AST comparison exited 1 with the known `classes.js`
+mismatch and 99 of 100 fixtures matching.
+
+The shared 33-unit production publication `20261203-081313-62ee8419`
+verified `503687f17` with the worker code present in the checkout before
+the commit. It produced executable
+`10449f6ae33e4d11b72f0d1bf76247c9aee7ef318607f2fc12a9b87e5a0fe8a3`.
+A separate diagnostic confirmed that LibJS consumed three worker
+results of 280,793, 587,640 and 598,332 bytes. The disabled control
+consumed zero. Both captures passed the existing reference and post
+audits. The first attempted diagnostic exited 2 before launch because
+temporary benchmark files had been removed. The harness was restored
+before the successful runs.
+
+Both timing cohorts below pinned the preview executable, used the
+existing matched launch-to-PNG endpoint and omitted diagnostic logging.
+The same-binary control set `VOX_LIBJS_CLASSIC_PREPARSE=0`.
+
+| Pair | Vox (ms) | Brave (ms) | Worker parse off (ms) | Worker parse on (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1796.242 | 1977.872 | 1663.920 | 1592.951 |
+| 2 | 1712.831 | 1981.234 | 1623.398 | 1688.069 |
+| 3 | 1575.587 | 1848.775 | 1684.298 | 1615.124 |
+| 4 | 1645.693 | 1784.949 | 1662.659 | 1957.815 |
+| 5 | 1711.896 | 1923.298 | 1657.808 | 1714.969 |
+| 6 | 1693.016 | 1931.753 | 1630.924 | 1573.503 |
+| 7 | 1626.163 | 1858.008 | 1688.952 | 1571.197 |
+
+Vox won all seven Brave pairs with 12.36% lower median paired elapsed
+time and a 231.845 ms median paired lead. The slowest Vox divided by the
+fastest Brave was 1.006. Launch load ranged from 26.17 to 32.36.
+In the same-binary cohort, worker parsing won four pairs and saved
+57.421 ms at the paired median. Median Vox main-thread CPU fell from
+708.685 to 675.016 ms. Launch load ranged from 29.09 to 34.21.
+Every browser and guard exited zero. The cross-browser guard adopted
+all seven Brave roots and sampled a peak of 1,104,510,976 bytes.
+Both cohorts passed the unchanged per-engine RGBA, ordered-post,
+script-response hash and runtime audits.
+
+### Production retest
+
+Two automatic publication attempts exited 1 when other checkout files
+changed during their source inventory checks (`20261203-082003-020de407`
+and `20261203-082039-facc090b`). The third publication,
+`20261203-082110-c47a8150`, verified `2c6ee2d66`, including
+`ab855d2df`. It used 33 production C units and published executable
+`f85f95f10352feab9f282ff66fd13e623b21755f02526a26312a05cb50fcec3b`.
+The build and smoke guards exited zero.
+
+The two seven-pair cohorts below pinned that executable and the same
+archive and installed Brave. Both alternated pair order. The second
+cohort started with Brave.
+
+| Pair | Vox-first cohort Vox (ms) | Brave (ms) | Brave-first cohort Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1701.191 | 1714.093 | 1396.144 | 1639.505 |
+| 2 | 1488.215 | 1672.473 | 1418.601 | 1604.442 |
+| 3 | 1477.647 | 1780.601 | 1400.220 | 1675.797 |
+| 4 | 1554.532 | 1693.397 | 1329.319 | 1610.936 |
+| 5 | 1555.013 | 1771.364 | 1321.307 | 1527.410 |
+| 6 | 1632.304 | 1814.205 | 1307.977 | 1501.997 |
+| 7 | 1539.350 | 1808.406 | 1274.421 | 1518.544 |
+
+Vox won all 14 pairs. The median of the paired ratios was 0.868, or
+13.21% lower elapsed time, with a 211.227 ms median paired lead.
+The individual cohorts measured 11.02% and 14.84% lower paired elapsed
+time at launch load averages of 17.01–19.71 and 10.72–12.14. The
+slowest Vox divided by the fastest Brave was 1.133 across both cohorts.
+The paired median remains above the 0.80 target.
+
+All 28 captures passed the exact per-engine RGBA references, 25 ordered
+posts and five exact classic-script response hashes. Vox's audit
+confirmed LibJS execution and an uninitialized JavaScriptCore context.
+All browser, observer and guard exits were zero. The 3 GiB guards
+adopted all 14 Brave roots, with cohort peaks of 1,105,526,784 and
+1,100,726,272 bytes.
+
+## Overlapping classic scripts with stylesheet fetches
+
+The target for this run was at least 20% lower elapsed time, measured as
+the median of the seven paired Vox/Brave ratios. The endpoint remained
+fresh browser launch through the completed document PNG, including the
+750 ms settling period. Both engines used a fresh profile and resource
+cache, an archived original-origin HTTPS replay, and a 1024×768 viewport
+at 1×. The operating system's filesystem and driver caches were retained.
+
+The prior bundle was `aa08f55c2d03f0e9b17154174540bb03327dad832d9a877523f65c20b1b3ffa7`.
+Commit `6f4b86131` begins eligible Old Reddit CDN requests alongside
+stylesheets when the batch fits the transport budget. The live parser still
+checks policy and cookies, owns execution order, and retries an unusable
+speculative response through the normal fetch path. The navigation and
+speculative transport tests passed under their memory guards using V
+`a140ebf0` and `-memory-limit 10G`. Navigation used `-prealloc -gc none`
+with the production JavaScript heap. The transport suite used default GC.
+
+A parallel production build completed compilation and smoke but changed
+inputs prevented publication (`20261203-075958-6ee86df1`). The subsequent
+33-unit publication `20261203-080356-8dcf6ef1` verified `dbcf1c629` and
+produced `d818534432ae90685b8dde4563915da94fdc086eabdc462c27d4219fc73a45c0`.
+Its build and smoke guards exited zero. Brave reported Chromium 158.0.8127.92
+with executable SHA-256
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+
+| Pair | Prior Vox (ms) | Brave (ms) | Overlapped Vox (ms) | Brave (ms) | Overlap off (ms) | Overlap on (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1492.421 | 1732.442 | 1745.323 | 2007.583 | 1650.677 | 1686.298 |
+| 2 | 1317.418 | 1405.647 | 2038.453 | 2040.398 | 1537.989 | 1549.299 |
+| 3 | 1317.445 | 1398.935 | 1786.051 | 2083.014 | 1883.083 | 1912.205 |
+| 4 | 1346.973 | 1397.669 | 1728.745 | 2125.557 | 1815.682 | 1711.527 |
+| 5 | 1346.279 | 1542.010 | 1694.510 | 2062.287 | 1785.999 | 1648.987 |
+| 6 | 1326.196 | 1429.984 | 1785.499 | 1940.812 | 1780.344 | 2006.812 |
+| 7 | 1318.260 | 1528.155 | 1984.102 | 1841.413 | 2226.196 | 1950.395 |
+
+All measured browsers and guards exited zero. Each capture matched its
+engine's exact RGBA reference and contained the 25 ordered posts and five
+external classic scripts. The two cohorts on the new binary also checked
+each JavaScript response SHA-256. Vox ran LibJS with its JavaScriptCore
+context uninitialized. The 3 GiB guards adopted all seven Brave roots in
+each cross-browser cohort and observed peaks of 1,129,201,664 and
+1,138,409,472 bytes.
+
+The prior Vox won seven pairs with 7.26% lower paired median elapsed time
+at launch load averages of 7.41–8.68 on the 18-core host. The new production
+Vox won six pairs with 13.06% lower paired median elapsed time and a
+262.260 ms median paired lead at launch load averages of 61.54–67.81.
+The slowest Vox divided by the fastest Brave was 1.107 in that cohort.
+
+The same-build control used `VOX_PRELOAD_INITIAL_CLASSIC_SCRIPTS=0`.
+Overlap reduced the median time to the last classic script request from
+664.668 to 72.058 ms after the document request. Median sampled Vox main
+thread CPU also fell from 794.285 to 723.625 ms. Overlap won three of seven
+screenshot pairs. The median paired screenshot difference was an 11.310 ms
+delay, with launch load averages of 67.03–85.38. The same-build elapsed results leave the contribution of overlap to the
+cross-browser margin unresolved.
+
+An earlier stock-bundle probe with the older opt-in preloader completed
+three audited pairs. Their paired margins were 96.455, 50.176 and
+13.194 ms in favor of preloading. The fourth control took 1349.898 ms,
+then the volume ran out of space and the guard reported exit 1. Raising the LibJS heap thresholds avoided one collection in a separate
+instrumented pair, with a 25.888 ms longer capture. Four GC markers
+lengthened the measured marking pauses in another probe. A direct live
+request returned HTTP 403.
+
+
 ## Deduplicating compiled stylesheet declaration lists
 
 The 148-response archive rebuilt to the existing manifest digest
