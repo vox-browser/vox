@@ -1,5 +1,218 @@
 # ChatGPT instruction comparison
 
+## Single-code-unit strings on December 3, 2026
+
+The early two-second wall sample of the sealed ChatGPT replay recorded
+624 main-thread samples. Of 114 leaves in `GC_mark_from`, 44 occurred
+inside `String.fromCharCode` allocations. The same sample recorded
+12 leaves below string concatenation. Sample counts include wall-time
+waiting. The profiled 33-unit parallel-C executable was published at
+`9995afe70` with SHA-256
+`6b88691d0cbdd24cecc63c151721d6f3b45f40578db9fb4396a007d575e4e23d`.
+
+Two paired diagnostic replays compiled 272 bodies apiece, verified LibJS
+execution without initializing JavaScriptCore, and matched the unchanged
+2× content and pixel reference in both engines. The sampler attached only
+to the first Vox process. This was a two-pair profiling diagnostic.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main process |
+| --- | ---: | ---: | ---: |
+| 1 | 65,300,211,196 | 17,365,452,482–17,376,145,333 | 34,232,720,116 |
+| 2 | 61,575,441,819 | 17,144,262,163–17,177,370,936 | 34,966,290,666 |
+
+Every browser kernel exit was zero. The comparison and guard exited 1 on
+the minimum sample requirement, with 31 PIDs adopted and a peak sample of
+1,056,161,792 bytes RSS. The initial launch attempt was rejected before
+running a browser because the driver requires two pairs. A second attempt
+stopped in reference preflight because the old pixel tool aborted. A
+fresh build of the unchanged pixel tool verified the retained PNG.
+
+Commit `dadbda53e` returns the existing ASCII cell directly for one ASCII
+code unit and reuses the fly string table for Latin-1 units. Other units
+use a single cell with interior character storage. Multiple arguments
+are coerced in order into exact-size UTF-16 storage. The tagged-integer
+conversion uses its low 16 bits. Indexed character reads, `at` and
+`charAt` share single-unit creation.
+
+A guarded process fixture called `String.fromCharCode` and read its result
+24,000 times. Both standalone builds used V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G -cc clang -prod -gc none`. The
+fixture returned 3,053,856 in all six processes. The task counter was
+read at exit before reaping. This fixture exercised the builtins from
+the bytecode interpreter.
+
+| Pair | Control retired instructions | Candidate retired instructions |
+| --- | ---: | ---: |
+| 1 | 145,993,394 | 136,913,774 |
+| 2 | 133,357,741 | 125,596,646 |
+| 3 | 134,067,317 | 121,649,191 |
+
+The median dropped from 134,067,317 to 125,596,646 (**6.32%**). Both
+builds and all measured processes exited zero. The candidate's first
+link attempt hit the host's disk-space limit. A guarded retry used a
+private RAM volume for compiler output. The guarded run exited zero.
+
+The character constructor, iterator and integer conversion tests passed
+in default GC, `-gc none` and `-prealloc -gc none`, with
+`-enable-globals -memory-limit 10G -cc clang`. The constructor tests
+verified a fresh VM reopening compiled JavaScript with Clang disabled,
+including signed wrapping, lone surrogates, throwing coercions and the
+order of user code. The staged production allocator passed the constructor
+tests with `-d vox_js_heap` and 4 MiB task and allocation triggers. The
+exact AST corpus exited 1 with 99 of 100 cases passing and the existing
+`classes.js` mismatch.
+
+### Production comparison after single-unit reuse
+
+The 33-unit parallel-C build at `dadbda53e` had SHA-256
+`7b2eed7089040229921aa2d961b8c13575d1334b40500c142a224c4ad1e5a77b`. Its explicit LibJS smoke exited zero.
+Two managed build attempts hit the host's disk-space limit. A guarded
+foreground managed build used private RAM scratch and published.
+The initial cold cohort also hit the disk limit during Vox's first
+cache build. It emitted no PNG endpoint. The Brave launch did not
+reach the debugger before the driver was interrupted, and the scoped
+browser was terminated. The interrupted guard returned 254.
+
+A fresh seven-pair cohort placed profiles, caches and outputs on
+RAM-backed scratch. It used the original sealed scripts and resources,
+separate cold caches, the 1024×768 viewport at 2× and the unfocused
+five-second settle. Both browser bundles were pinned, including Brave
+158.1.100.59. The counter covered launch through Vox PNG encoding or Brave
+CDP PNG delivery. All 14 captures matched their pixel and content
+references and every browser kernel exit was zero.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 59,394,670,578 | 16,698,046,164–16,708,197,119 | 31,752,151,861 | 144 |
+| 2 | 63,660,946,343 | 52,399,727,283–52,412,873,394 | 32,975,879,615 | 272 |
+| 3 | 58,246,666,613 | 17,097,212,614–17,107,282,164 | 32,591,035,310 | 144 |
+| 4 | 60,845,918,748 | 16,728,955,084–16,738,927,983 | 32,275,226,711 | 142 |
+| 5 | 61,635,118,154 | 16,642,103,645–16,669,489,726 | 33,386,331,916 | 142 |
+| 6 | 64,025,547,413 | 16,633,654,106–16,654,749,664 | 33,919,367,712 | 269 |
+| 7 | 60,851,278,963 | 16,715,514,189–16,724,825,439 | 33,070,868,169 | 272 |
+
+The median was **60,851,278,963** instructions for Vox and
+**16,715,514,189** for Brave's lower bound. The
+highest Vox count divided by the lowest Brave lower bound was
+**3.8492**. Pair two's higher
+Brave count remains included. The driver and guard exited 1 on the
+performance target. The guard adopted 97 PIDs and sampled 946,749,440
+bytes of peak RSS. The one-minute launch loads were
+11.13–28.88 on 18 logical CPUs. Focused compile
+jobs overlapped part of the cohort. This comparison measures the
+published build against Brave.
+
+A separate instrumented replay trained a cold native cache and installed
+1,040 bodies in nine compiler invocations by capture. A fresh process
+with Clang disabled reopened 722 bodies and ran 100,368 compiled entries,
+2,514,333 direct steps and 759,179 helper steps. The browser and guard
+exits were zero, both captures matched the 2× reference and JavaScriptCore
+stayed uninitialized. A fresh live guest process reached the composer and
+submitted the test prompt. It logged the startup transport error and timed
+out waiting for the completed reply. The browser was terminated and the
+guard reported remaining children.
+
+## Repeated single-unit appends on December 3, 2026
+
+Commit `b48da9211` lets consecutive one-unit appends extend a UTF-16
+allocation after its visible prefix. Each string keeps its own length.
+Older prefixes can branch to separate storage, and growth beyond capacity
+copies to a larger allocation. String reads, clones and empty-string
+concatenations preserve their existing UTF-16 behavior.
+
+A guarded standalone fixture appended 12,000 values from
+`String.fromCharCode(i & 255)`, saved the prefix after 6,000 appends
+and verified the prefix and output checksum. Both builds used V
+`0.5.2 3c6a222` with `-enable-globals -memory-limit 10G -cc clang
+-prod -gc none`. The first control exited zero and returned the expected
+value, but the harness had omitted the CLI's string quotes in its output
+assertion. That recorded control used 215,350,610 instructions. The
+restarted matched diagnostic passed all six output checks.
+
+| Pair | Control retired instructions | Candidate retired instructions |
+| --- | ---: | ---: |
+| 1 | 202,551,523 | 110,821,031 |
+| 2 | 201,361,130 | 98,734,522 |
+| 3 | 204,263,215 | 98,406,796 |
+
+The median dropped from **202,551,523 to 98,734,522 instructions
+(51.25%)**. Median peak task physical footprint dropped from
+173,654,664 to 6,930,936 bytes in this no-GC fixture. The control
+already contained single-unit cell reuse. The process and guard exits
+were zero.
+
+The concatenation suite passed with the current V in default GC,
+`-gc none` and `-prealloc -gc none`. It checked branching, growth, lone
+surrogates, retention through a code-unit span and a fresh VM reopening
+compiled code with Clang disabled. The staged production allocator passed
+with `-d vox_js_heap` and 4 MiB task and allocation triggers. The exact
+AST run exited 1 with 99 of 100 cases and the existing `classes.js`
+mismatch.
+
+### Published append-code replay
+
+The installed 33-unit parallel-C build had a verified head of
+`bcf692b3e` and executable SHA-256
+`f40aa3a15e3a1e185b01cf65d31ef2f778d29ceb46c88b45de8552552f1d7a3b`.
+Its certified build-input digest
+`70646e39870026bf35b1d2298e253ebf6e745605e69a1a5708b433b609ccc998`
+matches the inputs from the later build request at `b48da9211`. The
+published executable exports `libjs__append_single_code_unit`, and
+the explicit LibJS smoke exited zero. The commit's automatic build
+hit the disk limit while writing C. The first RAM-backed build passed
+compilation and smoke before shared input changes superseded it. The
+replacement compiled but ran out of disk space while localizing the
+staged application's library search paths.
+
+The same RAM-backed, cold, unfocused launch-to-PNG protocol attempted
+three pairs before a Brave ownership failure prevented further
+observations. Vox's first pair had a PNG checkpoint and no matching
+stable task-set scan. The second pair passed the audit. The third
+Brave visit failed before writing a document artifact because the
+driver could not establish exclusive coalition membership.
+Cleanup confirmed a zero Brave kernel exit on that visit.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox main process | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 60,168,321,554 (ownership rejected) | 16,841,707,630–16,864,120,170 | 31,411,701,024 | 139 |
+| 2 | 58,692,242,621 | 16,679,808,743–16,685,861,401 | 31,066,140,362 | 144 |
+| 3 | 60,173,875,062 | — | 31,095,385,270 | 144 |
+
+All five saved captures passed independent pixel and content checks.
+The first independent verifier expected a launch interval for every
+capture and stopped on the rejected Vox row. Its retry handled the
+recorded ownership failures and exited zero. The comparison and guard
+exited 1. The guard adopted 36 PIDs, reported no adoption error and
+sampled 928,923,648 bytes peak RSS. The one-minute launch loads ranged
+from 95.40 to 114.92 on 18 logical CPUs. This interrupted cohort does
+not establish a full-page improvement.
+
+A separate instrumented replay installed 784 native bodies in seven
+compiler invocations. Its two-second startup sample did not catch the
+append helper. A fresh process reopened 537 bodies with Clang disabled
+and ran 73,716 compiled entries, 1,322,400 direct steps and 388,517
+helper steps. Both runs passed the original-content and 2×
+pixel checks, with JavaScriptCore uninitialized. Both browser exits
+and the guard exit were zero.
+
+The first live visit with this executable submitted the prompt and
+rendered it in the conversation. The broad capture selector fired on
+an empty completed-message container. The PNG had no visible assistant
+text. The browser exited zero and the diagnostic returned 1. This
+visit recorded 112,992 compiled LibJS entries and 3,796,079 direct
+steps, with JavaScriptCore uninitialized.
+
+A fresh guest profile waited for nonempty reply text in the completed
+message. The same executable submitted “reply with exactly hello”
+through the visible composer and rendered “hello” at a nonzero layout
+size. Its 1024×768 PNG SHA-256 was
+`1b3133afdf7b5f6deec0dc51f7b2830f1bca5737bd2cc84ff610c228aa186498`.
+LibJS recorded 662 native-cache hits, 311,779 compiled entries and
+8,847,370 direct native steps through shutdown. JavaScriptCore stayed
+uninitialized. The browser logged the initial transport diagnostic
+and completed the reply. The browser and driver exited zero. The memory
+guard returned 125 for remaining children during teardown.
+
 ## Prioritize hot cold-cache compilation on December 3, 2026
 
 Commit `6592bfe54` moves frequently interpreted executables to the
