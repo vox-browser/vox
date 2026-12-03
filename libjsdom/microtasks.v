@@ -20,7 +20,10 @@ fn (mut host Host) fire_microtask(mut record QueuedMicrotaskBinding) {
 	defer { stage.finish() }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	if task := record.task { host.microtasks.delete(task.id) }
+	if task := record.task {
+		if processmetrics.load_stages_enabled() { eprintln('Vox running queued microtask: ${task.id}') }
+		host.microtasks.delete(task.id)
+	}
 	record.task = none
 	callback := record.callback
 	record.callback = libjs.js_undefined()
@@ -55,6 +58,9 @@ fn (mut host Host) install_microtasks() {
 		record.task = task
 		owner.microtasks[task.id] = record
 		loop.enqueue_microtask(task)
+		if processmetrics.load_stages_enabled() {
+			eprintln('Vox queued microtask: ${task.id} ${vm.backtrace_lines().join(' | ')}')
+		}
 		return libjs.js_undefined()
 	}, libjs.attribute_writable | libjs.attribute_enumerable | libjs.attribute_configurable)
 }
