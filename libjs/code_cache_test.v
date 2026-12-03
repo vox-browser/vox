@@ -647,6 +647,38 @@ fn test_a_rewrite_copies_records_that_were_never_created() {
 	assert os.read_bytes(path)! == before
 }
 
+fn test_pending_records_survive_in_place_writes_growth_and_rollback() {
+	mut source := CodeCacheSource{parsed: parse_source_releasable('0', .script, ParseOptions{})}
+	defer { source.drop_pending() }
+	value := Instruction{op: .end, lhs: Operand.constant(0)}
+	small := &Executable{
+		constants: [js_undefined()]
+		instructions: [value]
+		bytecode_length: 1
+		native_cache_scope: 'short'
+	}
+	invalid := &Executable{...small, class_field_initializers: [&JsFunctionData{}]}
+	large := &Executable{...small, instructions: []Instruction{len: 256, init: value}, bytecode_length: 256}
+	first := source.encode_pending(small) or { panic('first record') }
+	initial_capacity := source.pending_cap
+	initial_end := source.pending_len
+	invalid_span := source.encode_pending(invalid)
+	assert invalid_span == none
+	assert source.pending_len == initial_end
+	second := source.encode_pending(small) or { panic('second record') }
+	assert second.offset >= initial_end
+	assert source.pending_cap == initial_capacity
+	third := source.encode_pending(large) or { panic('large record') }
+	assert source.pending_cap > initial_capacity
+	fourth := source.encode_pending(small) or { panic('record after growth') }
+	for index, span in [first, second, third, fourth] {
+		mut reference := CodeWriter{}
+		reference.sized_executable(if index == 2 { large } else { small }, map[voidptr]int{})!
+		assert span.len == reference.bytes.len
+		assert unsafe { vmemcmp(source.pending + span.offset, reference.bytes.data, span.len) } == 0
+	}
+}
+
 fn test_executable_header_bounds_content_and_unaligned_offset() {
 	payload := [u8(1), 2, 3]
 	mut writer := CodeWriter{}

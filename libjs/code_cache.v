@@ -233,19 +233,42 @@ fn (mut source CodeCacheSource) drop_pending() {
 	source.synthesized_pending.clear()
 }
 
-// Encodes an executable into the pending buffer.
+const code_cache_copy_pending = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_PENDING') == '1'
+
+// Encode directly into the unused end of the pending buffer when it fits.
+// The cache owns that allocation. If the writer outgrows its borrowed view,
+// the V array moves to scratch and we copy the completed record back.
 fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan {
 	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_encode')
 	defer { stage.finish() }
 	synthesized := source.synthesized_records()
 	mut scratch := platform.begin_thread_scratch('LibJS code cache entry')
 	defer { scratch.finish() }
+	offset := if code_cache_copy_pending {
+		source.pending_len
+	} else {
+		(source.pending_len + 7) & ~7
+	}
 	mut w := CodeWriter{}
+	borrow := if !code_cache_copy_pending && offset < source.pending_cap {
+		unsafe { source.pending + offset }
+	} else {
+		unsafe { &u8(nil) }
+	}
+	if borrow != unsafe { nil } {
+		w.bytes = array{
+			data: borrow
+			cap: source.pending_cap - offset
+			element_size: 1
+			flags: .nofree
+		}
+	}
 	w.sized_executable(executable, synthesized) or {
 		if report_syntax_release { eprintln('LibJS code cache: not stored: ${err.msg()}') }
 		return none
 	}
-	needed := source.pending_len + w.bytes.len
+	needed := offset + w.bytes.len
+	needs_copy := w.bytes.data != voidptr(borrow)
 	if needed > source.pending_cap {
 		capacity := if needed > 2 * source.pending_cap { needed + 4096 } else { 2 * source.pending_cap }
 		grown := unsafe { &u8(C.realloc(source.pending, uint(capacity))) }
@@ -253,8 +276,10 @@ fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan
 		source.pending = grown
 		source.pending_cap = capacity
 	}
-	span := CodeSpan{source.pending_len, w.bytes.len}
-	unsafe { C.memcpy(source.pending + span.offset, w.bytes.data, span.len) }
+	span := CodeSpan{offset, w.bytes.len}
+	if needs_copy {
+		unsafe { C.memcpy(source.pending + offset, w.bytes.data, span.len) }
+	}
 	source.pending_len = needed
 	return span
 }
