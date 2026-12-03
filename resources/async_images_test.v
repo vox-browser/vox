@@ -56,14 +56,18 @@ fn test_search_document_paints_and_runs_scripts_while_shared_thumbnail_response_
 	// completes once for the shared URL and updates both native image models.
 	release <- true
 	assert <-finished
+	// Navigation readiness is delivered by queued HTML tasks even after
+	// the image completion has released the last load-event delayer.
+	mut loop := html.main_thread_event_loop()
 	deadline := time.sys_mono_now() + 5 * time.second
-	for app.document.anything_is_delaying_the_load_event() && time.sys_mono_now() < deadline {
+	for app.document.readiness() != .complete && time.sys_mono_now() < deadline {
 		app.poll_browser_image_requests()
+		loop.process()
+		app.poll_javascript_tasks()
 		time.sleep(time.millisecond)
 	}
-	app.poll_browser_image_requests()
-	app.poll_javascript_tasks()
-	assert app.js_runtime.evaluate_host('JSON.stringify([one.complete,two.complete,one.naturalWidth,two.naturalWidth,loaded])')! == '[true,true,1,1,1]'
+	observed := app.js_runtime.evaluate_host('JSON.stringify([one.complete,two.complete,one.naturalWidth,two.naturalWidth,loaded])')!
+	assert observed == '[true,true,1,1,1]'
 	assert loader.pending.len == 0 && !app.document.anything_is_delaying_the_load_event()
 	listener.set_accept_timeout(30 * time.millisecond)
 	if mut extra := listener.accept() {

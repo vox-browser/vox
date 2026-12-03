@@ -155,9 +155,18 @@ fn test_static_image_completion_is_discarded_after_navigation() {
 	assert loader.cancelled && loader.pending.len == 0
 	release <- true
 	assert <-finished
+	mut transfers := loader.transfers
 	deadline := time.sys_mono_now() + 5 * time.second
-	for loader.results.len == 0 && time.sys_mono_now() < deadline { time.sleep(time.millisecond) }
-	assert loader.results.len == 1
+	mut active := 1
+	for time.sys_mono_now() < deadline {
+		transfers.mutex.lock()
+		active = transfers.active
+		transfers.mutex.unlock()
+		if active == 0 { break }
+		time.sleep(time.millisecond)
+	}
+	assert active == 0
+	assert loader.results.len == 0
 	app.poll_browser_image_requests()
 	assert model.event_count('load') == 0 && model.event_count('error') == 0
 	assert app.document.get_element_by_id('replacement') != none
