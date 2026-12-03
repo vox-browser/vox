@@ -188,7 +188,12 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	}
 	mut staged := preloaded_stylesheet_syntax_.take(source) or { panic('missing large stylesheet') }
 	assert staged.rules.len == 4096
-	assert staged.storage.capacity() > 0
+	if preloaded_stylesheet_storage_setting == '0' || disable_progressive_preloaded_stylesheet_syntax {
+		assert staged.storage.capacity() > 0
+	} else {
+		assert staged.raw_lease != unsafe { nil }
+		assert staged.raw_lease.storage.capacity() > 0
+	}
 	assert (staged.selectors != unsafe { nil }) == (preloaded_stylesheet_selector_setting != '0')
 	preloaded_stylesheet_syntax_.insert(staged)
 	actual := parse_css_stylesheet_in_workspace(ParsingParams{}, source, 'https://styles.test/large.css', none, true)
@@ -197,4 +202,42 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	assert actual.rules.rules[0].selector_text() == '.probe-0'
 	assert actual.rules.rules[4095].selector_text() == '.probe-4095'
 	assert actual.rules.rules[4095].css_text().contains('asset.4095.png')
+}
+
+fn pause_large_preloaded_stylesheet_after_raw(source string, published chan bool, resume chan bool) {
+	scratch := platform.begin_thread_scratch(preloaded_stylesheet_syntax_label)
+	input := source.clone()
+	mut parser := RuleSelectorParser{
+		token_stream: ParserTokenStream.from_transient_source(input, 'utf-8')
+	}
+	rules := parser.parse_a_stylesheet(none).rules
+	result, capacity := publish_large_preloaded_raw(input, rules, platform.native_thread_identity(),
+		scratch) or { panic('missing raw syntax') }
+	mut raw_lease := result
+	defer { raw_lease.release() }
+	published <- true
+	_ := <-resume
+	// The caller already converted and released its lease. Raw input remains
+	// alive until the worker has left, and refinement cannot recreate its row.
+	assert rules.len == 1
+	assert input.ends_with('{ color: red }')
+	refine_large_preloaded_stylesheet(input, rules, raw_lease, capacity, true)
+}
+
+fn test_large_preloaded_syntax_can_be_consumed_before_optional_refinement() {
+	release_unused_stylesheet_rule_syntax()
+	defer { release_unused_stylesheet_rule_syntax() }
+	source := '/*' + 'padding'.repeat(5000) + '*/.item { color: red }'
+	if !preloaded_stylesheet_syntax_eligible(source) { return }
+	published := chan bool{}
+	resume := chan bool{}
+	worker := spawn pause_large_preloaded_stylesheet_after_raw(source, published, resume)
+	_ := <-published
+	actual := parse_css_stylesheet_in_workspace(ParsingParams{}, source,
+		'https://styles.test/raw-first.css', none, true)
+	resume <- true
+	worker.wait()
+	assert actual.rules.length() == 1
+	assert actual.rules.rules[0].css_text() == '.item { color: red; }'
+	assert preloaded_stylesheet_syntax_.take(source) == none
 }

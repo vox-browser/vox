@@ -10,6 +10,7 @@ const serial_preloaded_stylesheet_syntax = os.getenv('VOX_SERIAL_PRELOADED_STYLE
 const preloaded_stylesheet_syntax_diagnostics = os.getenv('VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS') == '1'
 const preloaded_stylesheet_selector_setting = os.getenv('VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS')
 const preloaded_stylesheet_storage_setting = os.getenv('VOX_REUSE_PRELOADED_STYLESHEET_STORAGE')
+const disable_progressive_preloaded_stylesheet_syntax = os.getenv('VOX_PROGRESSIVE_PRELOADED_STYLESHEET_SYNTAX') == '0'
 const small_preloaded_stylesheet_source_bytes = 32 * 1024
 const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
 const large_preloaded_stylesheet_source_bytes = 512 * 1024
@@ -21,13 +22,22 @@ const preloaded_stylesheet_selector_label = 'preloaded stylesheet selectors'
 struct PreloadedStylesheetSyntax {
 	input string
 	rules []Rule
-	selectors &PreparedStyleRuleSelectors = unsafe { nil }
-	rule_payload StylesheetRulePayload
 	thread_id u64
 mut:
+	selectors &PreparedStyleRuleSelectors = unsafe { nil }
+	rule_payload StylesheetRulePayload
+	// A large worker can keep reading the raw rules after publishing them.
+	raw_lease &PreloadedStylesheetRawLease = unsafe { nil }
 	storage platform.DetachedThreadScratch
 	selector_storage platform.DetachedThreadScratch
 	rule_storage platform.DetachedThreadScratch
+}
+
+@[heap]
+struct PreloadedStylesheetRawLease {
+mut:
+	storage platform.DetachedThreadScratch
+	readers int = 2
 }
 
 struct PreloadedStylesheetSyntaxCache {
@@ -81,6 +91,14 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 	prepare_selectors := use_preloaded_stylesheet_option(preloaded_stylesheet_selector_setting,
 		options.prefer_worker_selectors) && !rule_selector_reuse_diagnostics
 		&& !borrowed_selector_span_diagnostics && !retained_selector_construction_diagnostics
+	thread_id := if preloaded_stylesheet_syntax_diagnostics { platform.native_thread_identity() } else { u64(0) }
+	if large && reuse_storage && !disable_progressive_preloaded_stylesheet_syntax {
+		result, base_capacity := publish_large_preloaded_raw(input, rules, thread_id, scratch) or { return }
+		mut raw_lease := result
+		defer { raw_lease.release() }
+		refine_large_preloaded_stylesheet(input, rules, raw_lease, base_capacity, prepare_selectors)
+		return
+	}
 	mut selectors := unsafe { &PreparedStyleRuleSelectors(nil) }
 	mut selector_storage := platform.DetachedThreadScratch{}
 	if prepare_selectors {
@@ -100,7 +118,7 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 		storage: scratch.detach()
 		selector_storage: selector_storage
 		rule_storage: rule_storage
-		thread_id: if preloaded_stylesheet_syntax_diagnostics { platform.native_thread_identity() } else { u64(0) }
+		thread_id: thread_id
 	}
 	capacity := staged.storage.capacity() + staged.selector_storage.capacity() + staged.rule_storage.capacity()
 	limit := if large { large_preloaded_stylesheet_arena_bytes } else { small_preloaded_stylesheet_arena_bytes }
@@ -112,6 +130,60 @@ pub fn prepare_preloaded_stylesheet_syntax(text string, options PreloadedStylesh
 		return
 	}
 	preloaded_stylesheet_syntax_.insert(staged)
+}
+
+fn publish_large_preloaded_raw(input string, rules []Rule, thread_id u64, scratch platform.ThreadScratchScope) ?(&PreloadedStylesheetRawLease, i64) {
+	mut raw_lease := &PreloadedStylesheetRawLease{}
+	raw_lease.storage = scratch.detach()
+	capacity := raw_lease.storage.capacity()
+	if capacity > large_preloaded_stylesheet_arena_bytes {
+		mut storage := raw_lease.storage
+		storage.discard(preloaded_stylesheet_syntax_label)
+		return none
+	}
+	preloaded_stylesheet_syntax_.insert(PreloadedStylesheetSyntax{
+		input: input
+		rules: rules
+		thread_id: thread_id
+		raw_lease: raw_lease
+	})
+	if preloaded_stylesheet_syntax_diagnostics {
+		eprintln('VOX_PRELOADED_LARGE_STYLESHEET_RAW bytes=${input.len} arena=${capacity}')
+	}
+	return raw_lease, capacity
+}
+
+// Publish each useful result without making the live parser wait for the
+// optional work that follows it. If the document claims the raw syntax first,
+// it can convert it immediately and the worker retires its own lease.
+fn refine_large_preloaded_stylesheet(input string, rules []Rule, raw_lease &PreloadedStylesheetRawLease,
+	base_capacity i64, prepare_selectors bool) {
+	mut capacity := base_capacity
+	if prepare_selectors && preloaded_stylesheet_syntax_.large_is_pending(raw_lease) {
+		selectors, detached := prepare_preloaded_selector_storage(rules, true)
+		mut storage := detached
+		capacity += storage.capacity()
+		if capacity > large_preloaded_stylesheet_arena_bytes {
+			capacity = base_capacity
+		} else {
+			preloaded_stylesheet_syntax_.publish_large_selectors(raw_lease, selectors, mut storage)
+		}
+		storage.discard(preloaded_stylesheet_selector_label)
+	}
+	if !disable_stylesheet_rule_cache && input.len >= stylesheet_rule_cache_minimum_bytes
+		&& input.len <= stylesheet_rule_cache_.max_source_bytes
+		&& preloaded_stylesheet_syntax_.large_is_pending(raw_lease) {
+		payload, detached := prepare_stylesheet_rule_payload(input, rules, stylesheet_rule_cache_.max_nodes)
+		mut storage := detached
+		if capacity + storage.capacity() <= large_preloaded_stylesheet_arena_bytes {
+			capacity += storage.capacity()
+			preloaded_stylesheet_syntax_.publish_large_rule_payload(raw_lease, payload, mut storage)
+		}
+		storage.discard('stylesheet rule cache')
+	}
+	if preloaded_stylesheet_syntax_diagnostics {
+		eprintln('VOX_PRELOADED_LARGE_STYLESHEET_SYNTAX bytes=${input.len} arena=${capacity} staged=true')
+	}
 }
 
 fn prepare_preloaded_selector_storage(rules []Rule, reuse_storage bool) (&PreparedStyleRuleSelectors, platform.DetachedThreadScratch) {
@@ -133,6 +205,23 @@ fn (mut staged PreloadedStylesheetSyntax) discard() {
 	staged.rule_storage.discard('stylesheet rule cache')
 	staged.selector_storage.discard(preloaded_stylesheet_selector_label)
 	staged.storage.discard(preloaded_stylesheet_syntax_label)
+	if staged.raw_lease != unsafe { nil } {
+		mut raw_lease := staged.raw_lease
+		raw_lease.release()
+		staged.raw_lease = unsafe { nil }
+	}
+}
+
+fn (mut lease PreloadedStylesheetRawLease) release() {
+	preloaded_stylesheet_syntax_.mutex.lock()
+	lease.readers--
+	last := lease.readers == 0
+	preloaded_stylesheet_syntax_.mutex.unlock()
+	if last {
+		// The lease record lives inside the scope it describes.
+		mut storage := lease.storage
+		storage.discard(preloaded_stylesheet_syntax_label)
+	}
 }
 
 // Retire compact selector graphs with the same allocation owner as the
@@ -162,6 +251,32 @@ fn (mut cache PreloadedStylesheetSyntaxCache) end_large_preparation() {
 	cache.mutex.lock()
 	cache.preparing_large = false
 	cache.mutex.unlock()
+}
+
+fn (mut cache PreloadedStylesheetSyntaxCache) large_is_pending(lease &PreloadedStylesheetRawLease) bool {
+	cache.mutex.lock()
+	defer { cache.mutex.unlock() }
+	return voidptr(cache.large.raw_lease) == voidptr(lease)
+}
+
+fn (mut cache PreloadedStylesheetSyntaxCache) publish_large_selectors(lease &PreloadedStylesheetRawLease,
+	selectors &PreparedStyleRuleSelectors, mut storage platform.DetachedThreadScratch) {
+	cache.mutex.lock()
+	defer { cache.mutex.unlock() }
+	if voidptr(cache.large.raw_lease) != voidptr(lease) { return }
+	cache.large.selectors = selectors
+	cache.large.selector_storage = storage
+	storage = platform.DetachedThreadScratch{}
+}
+
+fn (mut cache PreloadedStylesheetSyntaxCache) publish_large_rule_payload(lease &PreloadedStylesheetRawLease,
+	payload StylesheetRulePayload, mut storage platform.DetachedThreadScratch) {
+	cache.mutex.lock()
+	defer { cache.mutex.unlock() }
+	if voidptr(cache.large.raw_lease) != voidptr(lease) { return }
+	cache.large.rule_payload = payload
+	cache.large.rule_storage = storage
+	storage = platform.DetachedThreadScratch{}
 }
 
 fn (mut cache PreloadedStylesheetSyntaxCache) insert(entry PreloadedStylesheetSyntax) {
