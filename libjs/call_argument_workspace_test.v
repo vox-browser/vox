@@ -90,7 +90,10 @@ fn test_call_argument_workspaces_preserve_nested_calls_retained_views_and_owning
 		mut script := Script.parse('function pass(x){return arguments}function add(x,y){return x+y}var a=pass(41),b=pass(42);var held;var proxy=new Proxy(function(){},{apply(t,r,args){held=args;return args[0]}});proxy(43);var threw=false;try{(function(x){throw x})(44)}catch(e){threw=e===44}function many(a,b,c,d,e,f,g,h,i){return i}a[0]===41&&b[0]===42&&add(add(20,20),2)===42&&held[0]===43&&threw&&many(1,2,3,4,5,6,7,8,9)===9',
 			vm.realm(), 'stack-arguments.js', unsafe { nil })!
 		assert vm.run(mut script)!.as_bool()
-		assert (vm.diagnose_native_code(false)!.argument_workspace_calls > 0) == enabled
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.argument_workspace_calls > 0) == enabled
+		assert (activity.stack_argument_snapshots > 0) == (enabled && stack_argument_snapshots_enabled
+			&& !checked_interpreter_operands)
 		assert vm.interpreter_stack().depth() == 0
 	}
 	set_call_argument_workspaces_for_testing(true)
@@ -190,14 +193,21 @@ fn test_call_argument_workspace_clears_slots_after_operand_error() {
 	frame.values[5] = js_special_empty_value()
 	vm.push_execution_context_checked(mut frame)!
 	defer { vm.pop_execution_context() }
-	vm.execute_call_instruction(&executable.instructions[0], executable,
-		Value.from_object(function.object), js_undefined()) or {
-		assert is_throw_completion(err)
-		stack := vm.interpreter_stack()
-		assert stack.call_argument_depth == 0
-		assert stack.call_argument_workspaces.len == 1
-		for value in stack.call_argument_workspaces[0].values { assert value.is_undefined() }
-		return
+	for exposed in [false, true] {
+		frame.exposed = exposed
+		vm.execute_call_instruction(&executable.instructions[0], executable,
+			Value.from_object(function.object), js_undefined()) or {
+			assert is_throw_completion(err)
+			stack := vm.interpreter_stack()
+			assert stack.call_argument_depth == 0
+			if exposed || !stack_argument_snapshots_enabled || checked_interpreter_operands {
+				assert stack.call_argument_workspaces.len == 1
+				for value in stack.call_argument_workspaces[0].values { assert value.is_undefined() }
+			} else {
+				assert stack.call_argument_workspaces.len == 0
+			}
+			continue
+		}
+		assert false, 'Expected the second operand to reject an uninitialized value'
 	}
-	assert false, 'Expected the second operand to reject an uninitialized value'
 }

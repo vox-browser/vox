@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+fn C.alloca(uint) voidptr
+
 $if test {
 	__global call_argument_workspaces_disabled bool
 	pub fn set_call_argument_workspaces_for_testing(enabled bool) { call_argument_workspaces_disabled = !enabled }
@@ -12,6 +16,7 @@ fn use_call_argument_workspaces() bool {
 
 const call_argument_workspace_limit = 64
 const call_argument_workspace_capacity = 8
+const stack_argument_snapshots_enabled = os.getenv('VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS') != '0'
 
 @[heap]
 struct CallArgumentWorkspace {
@@ -61,8 +66,7 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 }
 
 // Concrete callees copy before author code runs. Empty calls need no backing
-// storage, and adjacent registers can be read directly during the copy. Other
-// layouts use independent scratch buffers that are cleared after the call.
+// storage, and adjacent registers can be read directly during the copy.
 @[direct_array_access]
 fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value) !Value {
 	count := int(instruction.arguments.len)
@@ -73,14 +77,36 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
 	}
 	frame := vm.current_context()
-	if arguments := frame.adjacent_call_registers(executable, executable.arguments_of(instruction.arguments)) {
+	operands := executable.arguments_of(instruction.arguments)
+	if arguments := frame.adjacent_call_registers(executable, operands) {
 		return call_resolved_function(mut vm, target, receiver, arguments)
+	}
+	if stack_argument_snapshots_enabled && !checked_interpreter_operands && !frame.exposed {
+		// All operands already live in the caller's rooted frame. A stack
+		// snapshot supplies stable values until the callee copies them.
+		// Taking the address of a V fixed array can promote it to the heap.
+		mut snapshot := unsafe { &Value(C.alloca(call_argument_workspace_capacity * uint(sizeof(Value)))) }
+		values := unsafe { &Value(frame.values.data) }
+		for index, operand in operands {
+			value := unsafe { values[operand.validated_slot(executable)] }
+			if value.is_special_empty_value() {
+				return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
+			}
+			unsafe { snapshot[index] = value }
+		}
+		if mut tier := vm.native_tier {
+			if tier.diagnostics {
+				tier.activity.argument_workspace_calls++
+				tier.activity.stack_argument_snapshots++
+			}
+		}
+		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(snapshot, count) })
 	}
 	mut stack := vm.interpreter_stack()
 	mut buffer := stack.acquire_call_argument_workspace()
 	defer { stack.release_call_argument_workspace(mut buffer, count) }
 	// The count check bounds this copy by the fixed workspace capacity.
-	for index, operand in executable.arguments_of(instruction.arguments) {
+	for index, operand in operands {
 		value := if checked_interpreter_operands {
 			frame.checked_dispatch_value(operand.slot(executable, frame.argument_count, false)!)!
 		} else {

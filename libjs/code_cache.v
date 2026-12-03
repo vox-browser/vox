@@ -109,7 +109,9 @@ fn code_cache_settings_identity() string {
 		if !name.starts_with('VOX_LIBJS_') { continue }
 		// The native tier works from bytecode; paths, caches and reports name
 		// files or switch outputs, not what the compiler emits.
-		if name.starts_with('VOX_LIBJS_NATIVE_') || ['DIAGNOSTIC', 'PATH', 'DIR', 'AUDIT', 'CACHE',
+		// The stack argument control selects temporary runtime storage.
+		if name == 'VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS' || name.starts_with('VOX_LIBJS_NATIVE_')
+			|| ['DIAGNOSTIC', 'PATH', 'DIR', 'AUDIT', 'CACHE',
 			'COMPILER', 'REPORT', 'LOG'].any(name.contains(it)) {
 			continue
 		}

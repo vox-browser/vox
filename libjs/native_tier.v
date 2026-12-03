@@ -41,6 +41,7 @@ pub mut:
 	function_environments_reused u64
 	generated_string_hits u64
 	argument_workspace_calls u64
+	stack_argument_snapshots u64
 	function_environments_allocated u64
 	ecmascript_functions_created u64
 	forwarded_call_slices u64
