@@ -100,6 +100,26 @@ fn test_general_scope_walk_equals_the_dom_walk() {
 	}
 }
 
+fn test_direct_first_query_matches_the_unbucketed_walk() {
+	for quirks in [false, true] {
+		mut fixture := general_scope_fixture(quirks)
+		defer { fixture.document.finalize() }
+		walks_before, _ := general_scope_query_statistics()
+		for selector in general_scope_selectors {
+			plan := document_query_plan(fixture.document, selector) or { panic(selector) }
+			for root in fixture.roots {
+				actual := query_selector(root, selector) or { unsafe { nil } }
+				expected := query_selector_first_with_plan(root, plan) or { unsafe { nil } }
+				assert voidptr(actual) == voidptr(expected), selector
+			}
+		}
+		walks_after, _ := general_scope_query_statistics()
+		if !quirks && !retain_unbucketed_first_query && !recompute_document_query_plans {
+			assert walks_after > walks_before
+		}
+	}
+}
+
 // An observer-style list of many selectors tries, for each element, only
 // those whose subject the element can satisfy.
 fn test_long_selector_lists_are_bucketed_by_subject() {

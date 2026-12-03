@@ -29,6 +29,8 @@ mut:
 
 // Same-binary control: open a scratch workspace for every query, as before.
 const retain_scalar_query_scratch = os.getenv('VOX_RETAIN_SCALAR_QUERY_SCRATCH') != ''
+// Keep the original direct first-match walk available for comparisons.
+const retain_unbucketed_first_query = os.getenv('VOX_RETAIN_UNBUCKETED_FIRST_QUERY') == '1'
 
 fn independent_compounds_are_scalar(compounds ?[]CompoundSelector) bool {
 	list := compounds or { return false }
@@ -458,11 +460,14 @@ fn query_selector_all_with_plan(node &dom.Node, plan &DocumentQueryPlan, mut res
 // https://dom.spec.whatwg.org/#dom-parentnode-queryselector
 // Returns the first descendant element of `root` (in tree order) that matches the selector.
 pub fn query_selector(root &dom.Node, selector_text string) ?&dom.Element {
-	plan := document_query_plan(root.document(), selector_text) or { return none }
+	document := root.document()
+	plan := document_query_plan(document, selector_text) or { return none }
 	if plan.matches_every_element { return first_descendant_element(root) }
 	if !recompute_document_query_plans {
 		if compounds := plan.independent {
 			if independent_query_tags_are_absent(root, compounds) { return none }
+		} else if !retain_unbucketed_first_query && !document.in_quirks_mode() {
+			return general_query_first(root, plan)
 		}
 	}
 	scratch := platform.begin_thread_scratch('independent DOM query')

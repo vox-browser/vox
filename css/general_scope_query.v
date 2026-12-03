@@ -98,7 +98,7 @@ fn (plan &DocumentQueryPlan) subject_buckets() &QuerySubjectBuckets {
 struct GeneralScopeWalk {
 	plan    &DocumentQueryPlan
 	buckets &QuerySubjectBuckets
-	scope   &dom.ParentNode
+	scope   ?&dom.ParentNode
 	// Quirks mode matches classes and IDs without regard to case: every
 	// selector is a candidate there.
 	bucketed bool
@@ -171,6 +171,21 @@ fn (mut walk GeneralScopeWalk) visit(node &dom.Node) bool {
 		if child.children.len > 0 && walk.visit(child) { return true }
 	}
 	return false
+}
+
+fn general_query_first(root &dom.Node, plan &DocumentQueryPlan) ?&dom.Element {
+	buckets := plan.subject_buckets()
+	general_scope_query_counts[0]++
+	scratch := platform.begin_thread_scratch('general DOM query')
+	defer { scratch.finish() }
+	mut walk := GeneralScopeWalk{
+		plan:     plan
+		buckets:  buckets
+		bucketed: true
+		first:    true
+	}
+	if walk.visit(root) { return walk.nodes[0].as_element() }
+	return none
 }
 
 // The elements below `root` matching a plan that needs the general matcher,
