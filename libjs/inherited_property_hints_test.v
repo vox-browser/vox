@@ -46,6 +46,24 @@ fn test_inherited_property_hints_follow_every_change() {
 	}
 }
 
+fn test_ordinary_own_and_inherited_hints_respect_direct_reads_control() {
+	defer {
+		set_direct_property_reads_for_testing(true)
+		diagnose_property_hints_for_testing(false)
+	}
+	for enabled in [false, true] {
+		set_direct_property_reads_for_testing(enabled)
+		diagnose_property_hints_for_testing(true)
+		assert inherited_hints_eval('function r(o){return o.x} var sum=0; var o={x:1};
+			var child=Object.create({x:2});
+			for(var i=0;i<10;i++) sum+=r(child);
+			for(var i=0;i<10;i++) sum+=r(o);
+			String(sum)')! == '30'
+		assert (inherited_property_hint_hits_for_testing() > 0) == enabled
+		assert (diagnose_property_hints_for_testing(false) > 0) == enabled
+	}
+}
+
 // String.prototype methods read through the site's hint, so a primitive
 // receiver and a String object share it with ordinary objects.
 fn test_string_prototype_reads_use_hints() {

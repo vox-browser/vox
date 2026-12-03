@@ -51,9 +51,19 @@ fn (object &Object) reads_key_hinted(key PropertyName) bool {
 		return object.exotic_slots.proxy_object == none && object.array_object == none
 			&& object.slots.indexed_properties == none && object.reads_directly()
 	}
-	if object.exotic_slots.proxy_object != none || !object.reads_key_directly(key) { return false }
-	if object.array_object != none { return key.kind != .number_key && !key.is_length_property() }
-	return true
+	return object.reads_wide_key_hinted(key)
+}
+
+@[inline]
+fn (object &Object) reads_wide_key_hinted(key PropertyName) bool {
+	// Ordinary objects share the empty slot record. Arrays can share it too,
+	// so still check their virtual own properties.
+	if voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
+		if !use_direct_property_reads() { return false }
+	} else if object.exotic_slots.proxy_object != none || !object.reads_key_directly(key) {
+		return false
+	}
+	return object.array_object == none || (key.kind != .number_key && !key.is_length_property())
 }
 
 fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint &u32) !Value {
@@ -89,7 +99,7 @@ fn (object &Object) hinted_get(mut vm VM, key PropertyName, receiver Value, hint
 // Deeper holders start past a prototype whose own lookup already missed.
 fn (object &Object) hinted_get_inherited(mut vm VM, key PropertyName, receiver Value, hint &u32, position u32) !Value {
 	parent := object.prototype or { return js_undefined() }
-	if !use_wide_property_hints() || !parent.reads_key_hinted(key) {
+	if !use_wide_property_hints() || !parent.reads_wide_key_hinted(key) {
 		return object.get_inherited(mut vm, key, receiver)
 	}
 	if position & inherited_property_hint != 0 {
