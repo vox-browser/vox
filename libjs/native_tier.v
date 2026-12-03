@@ -400,6 +400,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		source.writeln(native_bulk_binding_helpers)
 		source.writeln(native_bulk_move_helper)
 		source.writeln(native_bulk_planned_steps)
+		if use_native_combined_helpers { source.writeln(native_combined_helper_steps) }
 	}
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
@@ -447,9 +448,12 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		if fast_compile && has_properties {
 			write_native_property_table(mut source, property_plans, word_literals)
 		}
+		combined_helpers := fast_compile && use_native_combined_helpers && has_properties
+			&& property_plans.len <= native_combined_max_properties
 		source.writeln('goto dispatch;')
 		mut slow_start := -1
 		mut property_row := 0
+		mut separate_properties := false
 		for offset, instruction in executable.instructions {
 			move := fast_compile && moves.has(offset)
 			planned := fast_compile && steps.has(offset)
@@ -461,11 +465,20 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			bulk_property := fast_compile && property_sites[offset]
 			plan := if fast_compile { ?string(none) } else { native_property_plan(instruction, executable, u32(offset)) }
 			has_plan := bulk_property || plan != none
+			shared_property := combined_helpers && bulk_property && fast == ''
 			generic := !move && !planned && fast == '' && !has_plan
-			if fast_compile { helper_mask.write_byte(if generic { `1` } else { `0` }) }
-			if slow_start >= 0 && (!generic || branch_targets[offset]) {
+			shared_helper := generic || shared_property
+			row := property_row
+			if bulk_property { property_row++ }
+			if combined_helpers {
+				route := if shared_property { row + native_combined_first_property } else { int(generic) }
+				helper_mask.write_byte(u8(route))
+			} else if fast_compile {
+				helper_mask.write_byte(if generic { `1` } else { `0` })
+			}
+			if slow_start >= 0 && (!shared_helper || branch_targets[offset]) {
 				if fast_compile {
-					write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, offset)
+					write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, offset, combined_helpers)
 				} else {
 					write_native_slow_span(mut source, mut dispatch, slow_start, offset)
 				}
@@ -487,7 +500,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 				fast_count++
 				continue
 			}
-			if generic {
+			if shared_helper {
 				if slow_start < 0 { slow_start = offset }
 				continue
 			}
@@ -518,8 +531,8 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			// Every invocation binds the callback. It can use the generic
 			// step if the plan does not match the live executable.
 			if bulk_property {
-				source.writeln('selected_plan=${property_table}[${property_row}]; goto property_dispatch;')
-				property_row++
+				source.writeln('selected_plan=${property_table}[${row}]; goto property_dispatch;')
+				separate_properties = true
 				continue
 			}
 			if property_plan := plan {
@@ -531,18 +544,20 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		}
 		if slow_start >= 0 {
 			if fast_compile {
-				write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, executable.instructions.len)
+				write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, executable.instructions.len, combined_helpers)
 			} else {
 				write_native_slow_span(mut source, mut dispatch, slow_start, executable.instructions.len)
 			}
 		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
-		if fallbacks.len != 0 || helper_dispatch.len != 0 || move_dispatch.len != 0 || planned_dispatch.len != 0 {
+		if combined_helpers || fallbacks.len != 0 || helper_dispatch.len != 0 || move_dispatch.len != 0 || planned_dispatch.len != 0 {
 			// Only the bulk -O0 variant shares this backward dispatch edge.
 			// A nonsequential fallback still returns to the VM for reentry.
 			unsafe { source.write_ptr(fallbacks.data, fallbacks.len) }
 			fallbacks.clear()
-			if helper_dispatch.len == 0 {
+			if combined_helpers {
+				write_native_combined_routes(mut source, &helper_mask, property_table)
+			} else if helper_dispatch.len == 0 {
 				source.writeln('fallback: { uint32_t current=next; next=slow(state,current); if(next==current+1) goto dispatch; return next; }')
 			} else {
 				// Entry is a valid bytecode PC and each iteration tests only its
@@ -553,14 +568,18 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			}
 		}
 		helper_mask.clear()
-		if fast_compile && has_properties {
+		if separate_properties {
 			// The first word is the original bytecode PC. The callback still
 			// handles accounting, live operand checks and exception targets.
 			source.writeln('property_dispatch: { uint32_t current=selected_plan[0]; next=property(state,(void*)selected_plan); if(next==current+1) goto dispatch; return next; }')
 		}
 		if move_dispatch.len != 0 { moves.write_dispatch(mut source, word_literals) }
 		if planned_dispatch.len != 0 { steps.write_dispatch(mut source, word_literals) }
-		source.writeln('dispatch: switch(next) {')
+		if combined_helpers {
+			source.writeln('dispatch: if(next<${executable.instructions.len}u && helper_routes[next]) goto fallback; switch(next) {')
+		} else {
+			source.writeln('dispatch: switch(next) {')
+		}
 		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
 		dispatch.clear()
 		if helper_dispatch.len != 0 {
@@ -618,10 +637,12 @@ fn write_native_slow_span(mut source strings.Builder, mut dispatch strings.Build
 
 // Static branches and native fallthrough enter at L. Resume dispatch already
 // has the actual bytecode PC, including positions inside a helper span.
-fn write_native_bulk_helper_labels(mut source strings.Builder, mut dispatch strings.Builder, start int, end int) {
+fn write_native_bulk_helper_labels(mut source strings.Builder, mut dispatch strings.Builder, start int, end int, combined_helpers bool) {
 	source.writeln('L${start}: next=${start}; goto fallback;')
-	for offset in start .. end {
-		dispatch.writeln('case ${offset}:')
+	if !combined_helpers {
+		for offset in start .. end {
+			dispatch.writeln('case ${offset}:')
+		}
 	}
 }
 

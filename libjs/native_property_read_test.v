@@ -136,7 +136,13 @@ fn test_bulk_property_plans_share_dispatch_and_keep_throw_and_budget_targets() {
 	assert native_property_callback(true) == expected
 	source, _ := native_source(selected, true)!
 	plans := if use_native_word_literals() { 'plans.values' } else { 'plans' }
-	assert source.contains('selected_plan=${plans}[1]; goto property_dispatch;')
+	if use_native_combined_helpers {
+		assert source.contains('combined_helper_steps(state,slow,property,${plans},helper_routes,&next)')
+		assert source.contains('&& helper_routes[next]) goto fallback;')
+		assert !source.contains('selected_plan=${plans}[1]; goto property_dispatch;')
+	} else {
+		assert source.contains('selected_plan=${plans}[1]; goto property_dispatch;')
+	}
 	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
 	compiled := build.load(build.compile()!)!
 	tier.handle = compiled.handle

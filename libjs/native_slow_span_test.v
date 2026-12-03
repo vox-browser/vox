@@ -94,6 +94,82 @@ fn test_bulk_helper_loop_exits_at_final_bytecode_boundary() {
 	assert pc == 3 && steps == 0 && budget == 1
 }
 
+struct CombinedHelperTrace {
+	invocation NativeInvocation
+mut:
+	positions []u32
+	leave_at_second_read bool = true
+}
+
+fn trace_combined_slow_step(state voidptr, pc u32) u32 {
+	mut trace := unsafe { &CombinedHelperTrace(state) }
+	trace.positions << pc
+	return pc + 1
+}
+
+fn trace_combined_property_step(state voidptr, plan voidptr) u32 {
+	mut trace := unsafe { &CombinedHelperTrace(state) }
+	pc := unsafe { *(&u32(plan)) }
+	trace.positions << (pc + 100)
+	return if pc == 4 && trace.leave_at_second_read { u32(1) } else { pc + 1 }
+}
+
+fn test_bulk_property_and_vm_steps_share_a_resumable_run() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-combined-helpers-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	property := Instruction{
+		op: .get_property
+		lhs: Operand.register(5)
+		rhs: Operand.constant(0)
+		dst: Operand.register(6)
+	}
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [js_undefined(), Value.from_i32(42)]
+		instructions: [
+			Instruction{op: .jump, target: 2},
+			Instruction{op: .new_object, dst: Operand.register(5)},
+			property,
+			Instruction{op: .new_object, dst: Operand.register(5)},
+			property,
+			Instruction{op: .end, lhs: Operand.constant(1)},
+		]
+		bytecode_length: 6
+	}
+	source, _ := native_source([executable], true)!
+	if use_native_combined_helpers {
+		assert source.contains('case 0: goto L0;')
+		assert source.contains('L2: next=2; goto fallback;')
+		assert !source.contains('case 4: goto L4;')
+	}
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	mut frame := ExecutionContext.create(7, executable.constants, 0)
+	mut trace := &CombinedHelperTrace{
+		invocation: NativeInvocation{
+			vm: unsafe { nil }
+			executable: executable
+			property_read_step: voidptr(trace_combined_property_step)
+		}
+	}
+	assert voidptr(trace) == voidptr(&trace.invocation)
+	mut pc := u32(0)
+	mut budget := u64(2)
+	mut steps := u64(0)
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_combined_slow_step, &steps, 0) == 1
+	assert trace.positions == [u32(102), 3, 104]
+	assert budget == 1 && steps == 1
+	trace.leave_at_second_read = false
+	pc = 4
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_combined_slow_step, &steps, 0) == 0xffffffff
+	assert trace.positions == [u32(102), 3, 104, 104]
+	assert pc == 0xfffffffe && budget == 0 && steps == 2
+	assert frame.values[register_return_value].as_i32() == 42
+}
+
 fn test_bulk_native_fallback_resumes_after_guard_failure_and_returns_nonsequential_pc() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-fallback-${os.getpid()}')
 	os.mkdir(directory)!
