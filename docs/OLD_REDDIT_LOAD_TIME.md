@@ -3,6 +3,150 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Scheduling computed longhands
+
+The December 3 evening recheck kept the 148-response manifest
+`bc7fca47c9feaa4620e169d73bc948fe1a52ffcd6691315b56f8402dd25ce947`.
+The comparison used fresh profiles and processes, empty browser HTTP
+caches, a 1× 1024×768 document viewport, and the existing 750 ms settle
+inside launch-to-PNG timing. The OS filesystem and graphics caches were
+retained. Each run checked the original per-engine RGBA reference, 25
+ordered posts, and five exact script response hashes. Vox also had to show
+LibJS execution with JavaScriptCore uninitialized. Brave reported Chromium
+158.0.8127.92. The host's direct live request redirected to sign-in and
+returned HTTP 403.
+
+| Pair | `b84230f80` Vox (ms) | Brave (ms) | `6efb4c4f6` Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1315.981 | 1460.025 | 1206.945 | 1402.730 |
+| 2 | 1240.317 | 1663.513 | 1243.128 | 1385.721 |
+| 3 | 1232.867 | 1381.833 | 1209.462 | 1371.873 |
+| 4 | 1235.625 | 1384.039 | 1201.707 | 1395.488 |
+| 5 | 1210.873 | 1381.798 | 1211.233 | 1386.701 |
+| 6 | 1191.825 | 1370.255 | 1191.638 | 1388.233 |
+| 7 | 1221.956 | 1363.766 | 1209.563 | 1393.482 |
+
+The first cohort passed all checks, with seven Vox wins and 10.78% less
+elapsed time by the median paired ratio. The second started with Brave
+on a newer build. Its observed ratio was 0.868, but Brave pair six failed
+the exact reference, differing in 313,572 pixels. Both used 33-unit
+production C with V `a140ebf0`. The Vox executable SHA-256 values were
+`f770c52b805c5c5e6ba19d77e8d247519b419d5a4dbb6707122f821dedeb4ad0`
+and `e2ba86991d970853ce2ae34453d27a7296b5ecdeaec135c619b9035a4becbaa6`.
+Launch loads ranged from 5.26 to 5.97 and from 5.08 to 5.91 on the
+18-CPU host. All browser exits were zero. The guards adopted all seven
+Brave roots in both cohorts and sampled peaks of 1,343,619,072 and
+1,122,451,456 bytes. The guard exits were zero and 2 respectively.
+
+Commit `5ac254e4f` keeps the dependency order and skips longhands whose
+computed initial value is already present. It includes active cascade
+winners and defaults that still need computation. Focused tests checked
+reverted entries, shorthands, and computation order in default GC,
+`-gc none`, browser preallocation, and with the full-order control.
+The existing computed-longhand reuse suite passed in preallocation.
+The focused builds used V `a140ebf0`, `-enable-globals`, and
+`-memory-limit 10G`; all build and runtime guards exited zero.
+
+Receipt `20261203-232907-4e2ea6c2` verified the 33-unit production
+executable `daf8929080b6193008ff1986c7405c8320d9a03e4b19c16039a3b4b44fa009ad`.
+Build and production smoke exited zero. Two separate instrumented pairs
+compared the sparse schedule to `VOX_USE_FULL_COMPUTED_PROPERTY_ORDER=1`.
+The computed-property scope used 209,669,531 and 208,537,985 exclusive
+main-thread instructions, compared with 220,051,871 and 218,894,979
+in the control. The reduction in the median scope count was 4.72%.
+All four captures passed and the guard exited zero at 781,320,192 bytes.
+
+| Pair | Sparse order (ms) | Full order (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1223.837 | 1233.363 | 1224.962 | 1402.193 |
+| 2 | 1225.387 | 1251.679 | 1214.702 | 1356.440 |
+| 3 | 1236.072 | 1218.976 | 1265.194 | 1352.205 |
+| 4 | 1232.560 | 1218.485 | 1226.524 | 1362.994 |
+| 5 | 1221.514 | 1234.973 | 1220.804 | 1372.936 |
+| 6 | 1209.107 | 1196.433 | 1231.173 | 1378.153 |
+| 7 | 1217.213 | 1213.039 | 1237.927 | 1383.891 |
+
+The sparse schedule won three of seven same-binary pairs, with a median
+paired delay of 4.174 ms and a paired ratio of 1.003. Median sampled
+main-thread CPU was 330.702 ms with the sparse schedule and 330.335 ms
+with the full order. Vox won all seven against Brave, with a median
+paired ratio of 0.895 and a median paired lead of 145.964 ms.
+The slowest Vox divided by the fastest Brave was 0.936. This cohort
+measured 10.55% less paired elapsed time against the 20% target.
+Launch loads in the two timing cohorts ranged from 6.81 to 7.65 and
+from 6.44 to 6.97. All captures passed and all browsers and guards
+exited zero. The guards sampled peaks of 752,369,664 and 1,202,896,896
+bytes, and the latter adopted all seven Brave roots.
+
+### Reusing the parent animation lookup
+
+Commit `43b62cde9` reads the parent style already resolved for the
+child's cascade and skips animated longhand lookups when that parent
+has no animations. The focused full-style, inherited-refresh, and
+animation-store tests passed with V `a140ebf0` in default GC,
+`-gc none`, and browser preallocation. The preallocation control with
+`VOX_RETAIN_REPEATED_INHERITED_PARENT=1` also passed. The separate
+reparenting test in that file panicked with “missing style” in both
+arms when the complete file ran under preallocation.
+
+Production receipt `20261203-233401-9ea1c153` verified the 33-unit
+executable `623ee94e3fc5afa3bff5f1cb247af47eaccbe85a9b38a94158ef7403ba093cb1`.
+The build and smoke guards exited zero. Two instrumented pairs used
+200,908,496 and 202,505,817 exclusive main-thread instructions in the
+computed-property scope, compared with 209,847,650 and 208,991,880
+with repeated parent lookup. The four runs each called the scope
+1,566–1,571 times. Their guard exited zero at 784,482,304 bytes.
+
+| Pair | Reused parent (ms) | Repeated lookup (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1201.966 | 1215.757 | 1209.787 | 1454.429 |
+| 2 | 1206.623 | 1233.404 | 1207.658 | 1379.281 |
+| 3 | 1232.770 | 1203.566 | 1225.363 | 1352.738 |
+| 4 | 1214.370 | 1218.523 | 1213.375 | 1372.999 |
+| 5 | 1246.881 | 1212.637 | 1216.878 | 1373.914 |
+| 6 | 1204.315 | 1220.292 | 1219.304 | 1402.355 |
+| 7 | 1202.237 | 1188.269 | 1238.447 | 1358.669 |
+
+Vox won four same-binary pairs with a median paired saving of 4.153 ms.
+In the cohort that began with Brave, Vox won all seven pairs, with a
+median paired lead of 159.624 ms and a ratio of 0.884. This measures
+11.63% lower elapsed time against the 20% target. The Vox and Brave
+medians were 1,216.878 and 1,373.914 ms. The slowest Vox divided by
+the fastest Brave was 0.916. The cohorts used launch loads of
+4.42–5.36 and 4.84–5.10. All captures passed the same audits and all
+browser and guard exits were zero. The guards sampled peaks of
+753,582,080 and 1,179,615,232 bytes. The second adopted all seven
+Brave roots.
+
+On the same executable, two diagnostic pairs enabled
+`VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=1`. The eager captures recorded
+689 and 1,630 native entries and eight in-process mapped batches each.
+The default captures recorded zero native entries and zero batches.
+The instrumented eager/default timings were 1258.870/1275.807 ms and
+1284.873/1265.579 ms. All four captures passed and the guard exited
+zero at 794,066,944 bytes. This records use of the native tier before
+capture.
+
+The separate unprofiled cache control disabled only the bytecode cache
+with `VOX_LIBJS_CODE_CACHE=0`, keeping the native cache enabled.
+
+| Pair | Bytecode cache off (ms) | Default (ms) |
+| ---: | ---: | ---: |
+| 1 | 1212.346 | 1212.797 |
+| 2 | 1203.516 | 1210.987 |
+| 3 | 1201.441 | 1216.546 |
+| 4 | 1227.514 | 1221.065 |
+| 5 | 1195.577 | 1207.440 |
+| 6 | 1211.032 | 1222.302 |
+| 7 | 1212.578 | 1202.139 |
+
+The disabled arm finished first in five pairs and saved 7.470 ms at
+the paired median. Median sampled main-thread CPU was 315.347 ms
+with the cache disabled and 320.836 ms with it enabled. Launch load
+ranged from 4.79 to 5.33. All captures passed and the guard exited zero
+at 750,485,504 bytes. The fresh-profile comparison measured the
+immediate costs; it did not measure cache reuse on a later visit.
+
 ## LibJS frontend and bytecode preparation
 
 Before adding more startup changes, two seven-pair cohorts checked the
