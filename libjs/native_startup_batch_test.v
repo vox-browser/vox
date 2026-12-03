@@ -108,9 +108,13 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	defer { batch.build.discard() }
 	assert batch.keys.len == 1
 	assert cache.pending[batch.keys[0]]!.name.str() == 'startupHot'
+	mut late := Script.parse('1+8', vm.realm(), 'late-startup.js', unsafe { nil })!
+	assert vm.run(mut late)!.as_i32() == 9
+	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables
+	assert vm.native_code_cache_stats().cache_misses == 1
 	compiled := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys)!
 	cache.install_batch(mut tier, batch.keys, compiled)!
-	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables - 1
+	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables
 	vm.diagnose_native_code(true)!
 	assert vm.run(mut startup)!.as_i32() == 42
 	assert vm.diagnose_native_code(false)!.entries == 41

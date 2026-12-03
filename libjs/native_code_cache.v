@@ -392,14 +392,14 @@ fn decode_native_cache_record(text string) !NativeCacheRecord {
 	return NativeCacheRecord{key: key, abi: abi, library: library, library_sha256: digest, symbol: int(number)}
 }
 
-fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
+fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key bool) {
 	mut cache := tier.persistent or { return }
 	address := voidptr(executable)
 	if _ := tier.entries[address] { return }
 	if _ := cache.keys[address] { return }
 	// Completed module bodies retain bytecode only once their cache key
 	// registers them for compilation.
-	if cache.collect_cold_executables && executable.native_cache_scope != 'module' {
+	if defer_key && cache.collect_cold_executables && executable.native_cache_scope != 'module' {
 		if executable.parsed_source == unsafe { nil } || executable.native_cache_scope == '' { return }
 		// The empty key marks an unresolved entry. The queue owns its executable
 		// until regular cache preparation takes over.
@@ -439,9 +439,13 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable) {
 // Keep ownership and lookup on the VM thread. A sibling compiler can publish
 // after the directory was created, so resolve through the ordinary record path.
 fn (mut tier NativeTier) resolve_cold_native_cache_keys(limit int) bool {
+	return tier.resolve_native_cache_key_queue(limit, false)
+}
+
+fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecting bool) bool {
 	mut cache := tier.persistent or { return true }
 	if cache.cold_executables.len == 0 { return true }
-	cache.collect_cold_executables = false
+	if !keep_collecting { cache.collect_cold_executables = false }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	remaining := cache.cold_executables.len - cache.cold_executable_cursor
@@ -449,7 +453,7 @@ fn (mut tier NativeTier) resolve_cold_native_cache_keys(limit int) bool {
 	for cache.cold_executable_cursor < end {
 		executable := cache.cold_executables[cache.cold_executable_cursor]
 		cache.keys.delete(voidptr(executable))
-		tier.prepare_cached_entry(executable)
+		tier.prepare_cached_entry(executable, false)
 		cache.cold_executable_cursor++
 	}
 	if end < cache.cold_executables.len { return false }

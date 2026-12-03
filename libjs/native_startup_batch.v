@@ -85,6 +85,7 @@ pub fn (vm &VM) has_eager_native_startup_work() bool {
 	tier := vm.native_tier or { return false }
 	cache := tier.persistent or { return false }
 	return cache.collect_cold_executables && cache.eager_startup_candidate
+		&& cache.stats.compiled_executables == 0
 		&& cache.cold_executables.len >= cold_native_cache_key_batch_size
 }
 
@@ -95,7 +96,9 @@ fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
 	cache.eager_startup_candidate = false
 	priority := cache.prioritize_cold_native_cache_keys(tier)
 	if priority == 0 { return false }
-	tier.resolve_cold_native_cache_keys(priority)
+	// The startup worker can overlap author execution. Newly discovered bodies
+	// still defer their keys until the usual bulk preparation begins.
+	tier.resolve_native_cache_key_queue(priority, true)
 	return cache.startup_candidates(tier, false).len != 0
 }
 
