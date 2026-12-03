@@ -1,5 +1,147 @@
 # ChatGPT instruction comparison
 
+## Native operation runs and cache-batch installation on December 3, 2026
+
+The previous production executable,
+`aa08f55c2d03f0e9b17154174540bb03327dad832d9a877523f65c20b1b3ffa7`,
+compiled 2,960 bodies in 24 invocations in a guarded cold ChatGPT replay.
+The compiler wrapper saved the C inputs and used the production arm64
+FastISel flags. The browser completed the archive replay and recorded
+zero native entries on that cold visit. Browser and guard exited zero.
+
+A prototype routed the existing helper and move cases through the default
+dispatch arm. It removed 6,117 and 3,560 switch cases from the two sampled
+128-body files. Apple Clang 2100.4.1.1 used 1.35% and 1.03% fewer
+instructions. Moving that decision ahead of the switch saved less than
+0.35%. Both approaches increased object size. The experiment used
+`clang -cc1 -O0 -mllvm -global-isel=0 -mllvm -fast-isel=1` through object
+emission. The comparison counts exclude the driver and linker.
+
+The shared operation prototype lowers binding and callee reads, argument
+loads, and numeric additions into operand tables for a shared compiled C
+loop. The broad form groups bodies with at least two eligible operations.
+The narrow form groups bodies with at least eight, with an additional
+density check for both. Guards keep the original bytecode PC for the
+VM on failure, and each successful operation charges the shared budget.
+The optimized startup tier uses its regular emission.
+
+| 128-body input | Variant | Retired Clang instructions, two runs | Object bytes |
+| --- | --- | ---: | ---: |
+| 1,348,243 bytes | Broad control | 3,396,500,705 and 3,384,437,624 | 960,352 |
+| 1,348,243 bytes | Broad operation runs | 2,896,125,850 and 2,894,407,063 | 909,344 |
+| 857,554 bytes | Broad control | 2,263,098,883 and 2,273,591,544 | 614,304 |
+| 857,554 bytes | Broad operation runs | 2,004,440,360 and 2,009,556,490 | 603,744 |
+| 1,348,243 bytes | Narrow control | 3,391,894,434 and 3,381,236,415 | 960,352 |
+| 1,348,243 bytes | Narrow operation runs | 2,922,983,873 and 2,921,991,854 | 912,496 |
+| 857,554 bytes | Narrow control | 2,269,597,564 and 2,267,929,003 | 614,304 |
+| 857,554 bytes | Narrow operation runs | 2,049,260,055 and 2,057,293,479 | 608,144 |
+
+The large input SHA-256 was
+`a2da89ff2ae1fe099c5c61ec07ce8dfcf13d5af97ae43daaca917be701c606e4`.
+The other input SHA-256 was
+`9c85e05a84db5e65162fc475c7b9d72b9c0f609cdcd893e286b12e2a2531eb78`.
+All compiler and memory guard exits were zero. The narrow version
+saved **13.70%** and **9.50%** at the median and grouped 1,679 and 819
+lowered operations in these inputs.
+
+Each warm experiment replaced 23 libraries with identical export sets
+of 2,944 compiled entries. A fresh browser process received a private
+copy of the same cache seed. Clang and bytecode-cache completion were
+disabled. Every viewport audit and pixel comparison passed, and all
+16 browser and both guard exits were zero. The guard adopted every
+browser PID. Separate narrow eligibility runs reopened 1,887 and 1,889
+bodies and executed 190,626 and 190,671 native entries. The uninstrumented
+narrow runs all reopened 1,887 bodies.
+
+| Experiment and pair | Control browser-process instructions | Operation-runs instructions |
+| --- | ---: | ---: |
+| Broad 1 | 28,910,243,460 | 29,103,944,216 |
+| Broad 2 | 28,095,066,178 | 29,266,328,948 |
+| Broad 3 | 27,940,101,661 | 27,925,905,221 |
+| Narrow 1 | 28,018,549,676 | 28,320,861,899 |
+| Narrow 2 | 28,024,357,026 | 27,840,878,505 |
+| Narrow 3 | 27,872,400,129 | 27,975,531,586 |
+
+Counts cover the Vox process from launch through PNG encoding. The broad
+median was 3.59% higher. The narrow median was 0.15% lower, with
+overlapping ranges. Commit `906e53051` applies the narrow lowering.
+
+Commit `dbcf1c629` attaches each compiled entry to the executables
+waiting on that batch's key. Aliases share the machine code and keep
+each executable's live constants. Batch installation refreshes an
+existing cache slot only when it names that exact executable. The
+regressions cover same-key aliases returning different values and cache
+slot collisions.
+
+The focused files passed with V `0.5.2 3c6a222`,
+`-enable-globals -memory-limit 10G -cc clang` in default GC,
+`-gc none` and `-prealloc -gc none`. The staging compiler passed
+the native-run, binding and generated-code regressions with
+`-d vox_js_heap` and 4 MiB task and allocation triggers. The exact
+upstream AST corpus exited 1 with 99 of 100 passing and the existing
+`classes.js` mismatch.
+
+### Browser comparison
+
+The shared 33-unit parallel-C production executable had SHA-256
+`d818534432ae90685b8dde4563915da94fdc086eabdc462c27d4219fc73a45c0`.
+The build receipt verified `dbcf1c629`. The embedded versions of
+`native_bulk_steps.v`, `native_binding_read.v`, `native_code_cache.v`
+and `native_tier.v` matched the committed sources byte for byte. The
+fresh explicit LibJS smoke check and guard exited zero.
+
+The comparison used the original ChatGPT archive at manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+fresh private profiles and caches, and an unfocused 1024×768 CSS
+document at 2× with a five-second settle. The scope was exclusive
+coalition creation through native PNG encoding in Vox and through
+the CDP screenshot delivery bracket in Brave. The managed worker
+compiled a later bundle during part of this cohort. The recorded
+launch load range was 66.36–90.98 on the 18-logical-CPU host.
+
+| Pair | Vox coalition instructions | Brave coalition interval | Vox main-process instructions | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 54,242,201,916 | 16,944,887,463–16,955,293,609 | 30,356,921,041 | 272 |
+| 2 | 54,893,792,949 | 16,826,034,986–16,842,160,908 | 30,104,285,488 | 266 |
+| 3 | 54,893,664,097 | 16,889,989,336–16,902,908,633 | 31,450,438,136 | 400 |
+| 4 | 55,099,127,868, ownership rejected | 16,873,913,365–16,883,090,115 | 30,261,554,417 | 272 |
+| 5 | 55,475,720,755 | 16,696,272,092–16,705,121,848 | 30,258,920,742 | 272 |
+| 6 | 55,098,764,932 | 16,764,724,966–16,775,031,162 | 31,260,085,624 | 270 |
+| 7 | 55,721,224,231 | 17,017,442,436–17,025,077,035 | 29,944,530,906 | 133 |
+
+All browser kernel exits were zero, and an independent recheck matched
+the sealed content and exact pixel references for all 14 captures.
+The fourth Vox observation had a PNG instruction checkpoint whose
+task set could not be verified. The driver and guard exited 1. The
+guard adopted 82 PIDs and sampled 903,217,152 bytes peak RSS from
+08:08 to 08:11 MSK.
+
+Across the six audited pairs, Vox used a median **54,996,278,940.5**
+instructions and Brave's lower-bound median was **16,858,012,161**.
+The highest audited Vox result divided by the lowest matched Brave
+lower bound was **3.3373**. The archived homepage still uses more CPU
+instructions in Vox.
+
+### Compiled-cache replay and live chat
+
+In a separate guarded replay on the pinned production executable,
+LibJS installed 1,168 bodies in ten compiler invocations. The cold
+process executed three native entries by capture. A fresh process with
+Clang disabled reopened 820 bodies and executed 130,924 native entries,
+2,847,009 direct steps and 768,037 helper steps. Both runs executed
+LibJS with JavaScriptCore uninitialized. Their 1× document PNGs matched
+the retained SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browser and guard exits were zero.
+
+A fresh live guest profile on the same build submitted “reply with
+exactly hello” using native input and displayed both conversation rows.
+The reply “hello” had a 732×26 CSS-pixel rectangle. The browser executed
+315,866 native LibJS entries and 4,440,041 direct steps. JavaScriptCore
+stayed uninitialized. The native screenshot SHA-256 was
+`1b3133afdf7b5f6deec0dc51f7b2830f1bca5737bd2cc84ff610c228aa186498`.
+The browser and its memory guard exited zero.
+
 ## Bytecode validation and cache headers on December 3, 2026
 
 The [preceding compiled replay](#shared-native-register-moves-on-december-3-2026)
