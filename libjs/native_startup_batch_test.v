@@ -71,3 +71,59 @@ fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_w
 	assert cached_activity.fast_steps > 0 && cached_activity.slow_steps > 0
 	revisit.close_native_code()!
 }
+
+fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-deferred-startup-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	mut background := ''
+	for index in 0 .. cold_native_cache_key_batch_size + 16 {
+		background += 'function unused${index}(){return ${index}} unused${index}();\n'
+	}
+	mut delayed := Script.parse(background, vm.realm(), 'background.js', unsafe { nil })!
+	vm.run(mut delayed)!
+	source := 'function startupHot(n){return n+3} for(var i=0;i<40;i++) startupHot(i); startupHot(39)'
+	mut startup := Script.parse(source, vm.realm(), 'startup.js', unsafe { nil })!
+	assert vm.run(mut startup)!.as_i32() == 42
+	before := vm.native_code_cache_stats()
+	assert before.deferred_key_executables > cold_native_cache_key_batch_size
+	assert before.cache_misses == 0
+
+	mut tier := vm.native_tier?
+	mut cache := tier.persistent?
+	assert tier.resolve_background_native_cache_keys()
+	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables - 1
+	mut storage := platform.new_retained_arena('LibJS cold startup batch test')
+	defer { storage.release() }
+	mut scope := storage.enter_nested()
+	batch := cache.prepare_background_batch(tier, storage)!
+	scope.finish()
+	defer { batch.build.discard() }
+	assert batch.keys.len == 1
+	assert cache.pending[batch.keys[0]]!.name.str() == 'startupHot'
+	compiled := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys)!
+	cache.install_batch(mut tier, batch.keys, compiled)!
+	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables - 1
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut startup)!.as_i32() == 42
+	assert vm.diagnose_native_code(false)!.entries == 41
+	assert !tier.resolve_background_native_cache_keys()
+	assert tier.resolve_background_native_cache_keys()
+	assert vm.native_code_cache_stats().deferred_key_executables == 0
+	assert cache.pending.len >= cold_native_cache_key_batch_size
+	vm.close_native_code()!
+
+	mut revisit := VM.create()
+	create_simple_execution_context(mut revisit)
+	revisit.enable_native_code_cache(directory, '/usr/bin/false')!
+	revisit.diagnose_native_code(true)!
+	mut cached := Script.parse(source, revisit.realm(), 'startup.js', unsafe { nil })!
+	assert revisit.run(mut cached)!.as_i32() == 42
+	assert revisit.native_code_cache_stats().cache_hits == 1
+	assert revisit.diagnose_native_code(false)!.entries == 41
+	revisit.close_native_code()!
+}

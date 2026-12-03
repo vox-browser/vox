@@ -29,8 +29,7 @@ pub fn (mut vm VM) start_background_native_cache_batch() ! {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.background_batch != none { return }
-	if !tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
-		|| cache.pending.len == 0 { return }
+	if !tier.resolve_background_native_cache_keys() || cache.pending.len == 0 { return }
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()

@@ -1,10 +1,13 @@
 module libjs
 
+import os
+
 // Keep the first background compiler job small enough to install useful
 // entries promptly. Later jobs use the ordinary bounded queue and include
 // bodies prepared without executing author code.
 const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
+const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 
 struct NativeStartupCandidate {
 	key string
@@ -12,24 +15,75 @@ struct NativeStartupCandidate {
 	executable &Executable
 }
 
-fn (cache &NativeCodeCache) select_background_batch(tier &NativeTier) !([]string, []&Executable) {
-	if cache.stats.compiled_executables != 0 { return cache.select_batch() }
+fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool) []NativeStartupCandidate {
 	mut candidates := []NativeStartupCandidate{}
 	for slot in tier.entry_cache {
 		// Counts cover the current direct-mapped slot residency. A collision
 		// can lose observations, but cannot assign them to another body.
 		if slot.interpreted_calls < 2 { continue }
 		key := cache.keys[voidptr(slot.executable)] or { continue }
-		executable := cache.pending[key] or { continue }
+		if deferred != (key == '') { continue }
+		executable := if deferred { slot.executable } else { cache.pending[key] or { continue } }
 		if executable.instructions.len <= native_startup_batch_instructions {
 			candidates << NativeStartupCandidate{key, slot.interpreted_calls, executable}
 		}
 	}
+	return candidates
+}
+
+fn compare_native_startup_candidates(a &NativeStartupCandidate, b &NativeStartupCandidate) int {
+	if a.calls != b.calls { return if a.calls > b.calls { -1 } else { 1 } }
+	if a.key == '' && b.key == '' {
+		return compare_strings(&a.executable.native_cache_scope, &b.executable.native_cache_scope)
+	}
+	return compare_strings(&a.key, &b.key)
+}
+
+// Move the first batch's hot executables to the front of the unresolved queue.
+// The ordinary resolver still checks the disk for entries published by siblings.
+fn (mut cache NativeCodeCache) prioritize_cold_native_cache_keys(tier &NativeTier) int {
+	mut candidates := cache.startup_candidates(tier, true)
+	if candidates.len == 0 { return 0 }
+	candidates.sort_with_compare(compare_native_startup_candidates)
+	mut priority := map[voidptr]bool{}
+	mut instructions := 0
+	for candidate in candidates {
+		if priority.len == native_startup_batch_functions { break }
+		length := candidate.executable.instructions.len
+		if instructions + length > native_startup_batch_instructions { continue }
+		priority[voidptr(candidate.executable)] = true
+		instructions += length
+	}
+	start := cache.cold_executable_cursor
+	mut front := start
+	for index in start .. cache.cold_executables.len {
+		executable := cache.cold_executables[index]
+		if voidptr(executable) !in priority { continue }
+		cache.cold_executables[index] = cache.cold_executables[front]
+		cache.cold_executables[front] = executable
+		front++
+		if front - start == priority.len { break }
+	}
+	return front - start
+}
+
+fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
+	mut cache := tier.persistent or { return true }
+	if native_cache_prioritize_startup && cache.collect_cold_executables && cache.stats.compiled_executables == 0 {
+		priority := cache.prioritize_cold_native_cache_keys(tier)
+		if priority > 0 {
+			tier.resolve_cold_native_cache_keys(priority)
+			if cache.startup_candidates(tier, false).len != 0 { return true }
+		}
+	}
+	return tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
+}
+
+fn (cache &NativeCodeCache) select_background_batch(tier &NativeTier) !([]string, []&Executable) {
+	if cache.stats.compiled_executables != 0 { return cache.select_batch() }
+	mut candidates := cache.startup_candidates(tier, false)
 	if candidates.len == 0 { return cache.select_batch() }
-	candidates.sort_with_compare(fn (a &NativeStartupCandidate, b &NativeStartupCandidate) int {
-		if a.calls == b.calls { return compare_strings(&a.key, &b.key) }
-		return if a.calls > b.calls { -1 } else { 1 }
-	})
+	candidates.sort_with_compare(compare_native_startup_candidates)
 	mut keys := []string{cap: native_startup_batch_functions}
 	mut selected := []&Executable{cap: native_startup_batch_functions}
 	mut instructions := 0
