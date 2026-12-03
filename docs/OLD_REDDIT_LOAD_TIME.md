@@ -95,7 +95,143 @@ focused relocation tests passed. With that fix, `20261203-064324-feb0cef4`
 completed compilation and relocation, then ran out of space copying the
 finished executable into the staged bundle. The automatic build of the
 relocation commit (`20261203-064838-612dbc6b`) ran out of space generating
-C for the helper. Browser timing for the new writer remains unverified.
+C for the helper.
+
+### Published cache and worker selector comparison
+
+Publication `20261203-065345-b03e2114` verified `b835cf861`. The managed
+build used 33 parallel production C units, 1 GiB of RAM-backed compiler
+scratch, and a 40 MiB on-disk reservation released after linking. The
+build and smoke guards exited zero. The executable SHA-256 was
+`2d2e5a50e87e9be4e6c06789ca7dac3afaa48f744d8d81099cde9f1e8516d086`.
+A fresh browser wrote the 2,404,824-byte compiled stylesheet. A second
+fresh browser mapped it and reported 2,798 declaration lookups and 3,639
+selector lookups from the cache. The captures matched the exact Vox
+reference and passed all post and LibJS audits. Both browser exits and the
+guard exit were zero.
+
+The two default cohorts and the selector experiment used this same
+publication and the existing archive and capture conditions. The default
+repeat started with Brave. All captures matched the existing RGBA
+references and ordered-post audits. Every browser and guard exited zero.
+
+| Pair | Default Vox (ms) | Brave (ms) | Default Vox repeat (ms) | Brave repeat (ms) | Worker selectors Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1807.284 | 2080.193 | 1973.961 | 1846.357 | 1807.515 | 1957.248 |
+| 2 | 1866.855 | 1958.725 | 1898.691 | 1885.298 | 1999.994 | 1940.190 |
+| 3 | 1817.162 | 1797.325 | 1868.397 | 1979.854 | 1992.688 | 1779.200 |
+| 4 | 1812.934 | 1802.452 | 1843.062 | 1869.043 | 1739.610 | 1847.243 |
+| 5 | 1800.297 | 1872.430 | 1849.746 | 1840.330 | 1747.791 | 1812.558 |
+| 6 | 1928.222 | 1895.147 | 2011.604 | 1854.131 | 1744.865 | 1785.466 |
+| 7 | 2067.162 | 1973.736 | 1880.561 | 1871.511 | 1943.249 | 1774.459 |
+
+The default won five of 14 pairs and had a 9.949 ms median paired delay.
+The selector experiment set `VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX=1` and
+`VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS=1`. It won four of seven pairs
+with a 40.601 ms paired median lead. The guards sampled peaks of
+1,126,727,680, 1,204,109,312 and 1,140,408,320 bytes and adopted all Brave
+roots. Launch load ranged from 58.42 to 68.64 and 61.66 to 69.23 for the
+default cohorts and 67.11 to 92.15 for the selector cohort.
+
+A separate diagnostic confirmed all 2,799 staged selector lists for the
+large sheet were used. The detached arena used 28,311,584 bytes. The main
+thread spent 88,658,913 instructions parsing and converting the stylesheet
+with the worker result available and 276,875,808 in the default control.
+These counts exclude worker instructions. Both captures passed the audits.
+
+Two same-executable unprofiled comparisons alternated the worker options
+and the default. Both arms used the same archive and fresh profiles and
+retained OS filesystem and shader caches. The repeat started with the
+default. Every launch passed the reference and content checks and every
+exit was zero.
+
+| Pair | Worker options (ms) | Default (ms) | Worker options repeat (ms) | Default repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1868.242 | 2008.371 | 1813.547 | 1803.174 |
+| 2 | 1756.847 | 1814.565 | 1739.119 | 1806.948 |
+| 3 | 1794.712 | 1983.684 | 1843.840 | 1794.636 |
+| 4 | 2335.950 | 2126.193 | 1748.653 | 1938.563 |
+| 5 | 2210.982 | 2266.351 | 1774.927 | 1772.347 |
+| 6 | 1929.777 | 2238.634 | 1745.664 | 1786.569 |
+| 7 | 1798.627 | 1790.231 | 1956.628 | 1981.388 |
+
+Worker preparation saved 57.718 ms and 24.760 ms at the paired median,
+winning five and four pairs respectively. Across both cohorts the paired
+median saving was 48.138 ms. Launch load spanned 56.90 to 61.51 and 54.69
+to 59.39. Peak guarded RSS was 759,136,256 and 761,905,152 bytes.
+
+Commit `123a9d666` prefers both worker paths for HTTPS Old Reddit document
+loads. The usual stylesheet parser still converts and validates the
+result, and the worker publishes the response before doing any CSS work.
+The size, arena, slot and concurrency limits are unchanged. The ordinary
+fetch policy still applies to other document hosts. An explicit `0` in
+either option controls its corresponding worker path.
+
+The preloaded stylesheet suite passed under default GC, `-gc none` and
+`-prealloc -gc none` with staged V `a140ebf0`, `-enable-globals` and the
+10 GiB compiler limit. The preallocation suite also passed with selector
+preparation disabled. The focused host test passed after compiling the
+browser module normally. Its first invocation listed the same source
+twice and the compiler rejected the duplicate. All successful runtime
+checks ran under the 3 GiB guard.
+
+### Published Old Reddit default
+
+Publication `20261203-071249-20258008` verified `178f5ac6e`, which contains
+the scoped worker policy. It used 33 parallel production C units and
+executable SHA-256
+`aa08f55c2d03f0e9b17154174540bb03327dad832d9a877523f65c20b1b3ffa7`.
+The compilation and smoke guards exited zero. The compiler scratch volume
+also held the temporary signing bundle using the change committed as
+`b8a6982d7`. The focused test verified the entitlements and signature
+after copying signed output across volumes. Changing a sealed resource
+invalidated the signature as expected.
+
+A separate diagnostic verified that the default consumed all 2,799
+staged selector lists for Reddit's main stylesheet. The main-thread parse
+scope was 86,733,724 instructions with the default and 275,144,842 with
+both worker options explicitly disabled. Both matched the exact reference.
+
+The repeat started with Brave. All captures matched their existing pixel
+references and passed the same post and LibJS audits. Every browser and
+observer exited zero. The 3 GiB guards adopted Brave and sampled peaks of
+1,157,873,664 and 1,213,825,024 bytes. Launch load ranged from 29.97 to
+41.18 in the first cohort and from 52.52 to 98.36 in the repeat.
+
+| Pair | Default Vox (ms) | Brave (ms) | Default Vox repeat (ms) | Brave repeat (ms) |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1526.564 | 1660.760 | 1689.070 | 1874.835 |
+| 2 | 1689.686 | 1616.646 | 1772.603 | 1823.215 |
+| 3 | 1777.447 | 1926.022 | 1943.476 | 1895.484 |
+| 4 | 1761.439 | 1799.719 | 1881.179 | 2023.692 |
+| 5 | 1813.260 | 1778.379 | 1846.351 | 1965.390 |
+| 6 | 1745.398 | 1615.227 | 1725.421 | 1751.071 |
+| 7 | 1763.828 | 1761.414 | 1832.758 | 1781.123 |
+
+Vox won three pairs in the first cohort with a 2.414 ms paired median
+delay. It won five in the repeat with a 50.612 ms paired median lead.
+Across all 14 pairs it won eight, with a 31.965 ms median paired lead.
+The production build also carries concurrent source changes. The
+same-executable comparisons isolate the worker policy. The live listing
+returned HTTP 403 again.
+
+One final same-executable production cohort compared the scoped default
+against both options set to `0`. All 14 captures matched their exact
+reference and passed the content checks. All exits were zero. The guard
+sampled 759,300,096 bytes and launch load ranged from 68.59 to 89.55.
+
+| Pair | Old Reddit default (ms) | Both worker options disabled (ms) |
+| ---: | ---: | ---: |
+| 1 | 1816.944 | 1916.495 |
+| 2 | 1876.797 | 1897.805 |
+| 3 | 1730.932 | 1776.216 |
+| 4 | 1697.467 | 1733.247 |
+| 5 | 1604.615 | 1594.883 |
+| 6 | 1554.117 | 1626.259 |
+| 7 | 1545.245 | 1559.719 |
+
+The default won six of seven pairs and saved 35.781 ms at the paired
+median.
 
 ## Preparing the large Reddit stylesheet on a worker
 
