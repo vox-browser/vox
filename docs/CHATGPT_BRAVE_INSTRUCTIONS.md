@@ -1,5 +1,246 @@
 # ChatGPT instruction comparison
 
+## Accessor lookup and HTML task attribution on December 3, 2026
+
+A cold archive visit on the 33-unit `dd4518f4e` executable, SHA-256
+`0d08e947062686e523ac152137795e33272529c8b4538360dc43c4a048511845`,
+installed 4,624 native bodies. A subsequent managed documentation
+build published while the diagnostic was running. The original
+training visit verified its own unchanged inputs. The next launch
+rejected the earlier executable pin before opening a browser. The
+33-unit `79dc77eba` executable,
+`af44d6903df63dfe36319951de5d1deaca177c0b0b1cab2b5d0ed4f7c86bbd9f`,
+reopened 2,814 compiled bodies from that cache with Clang disabled,
+ran 261,455 native entries and 7,936,949 direct steps, and matched the
+retained active 1× PNG. Its browser and guard exited zero.
+
+On that warm trace the main thread retired 37,053,535,312 instructions
+through PNG encoding. The 1,042 other HTML task scopes accounted for
+14,721,748,918 exclusive instructions. Module frontend work accounted
+for 2,115,806,534. These are instrumented, calling-thread counts.
+The early wall-stack sample had 623 main-thread observations, including
+nine leaves in the hinted property read and seven in own string
+property lookup. The VM counted 3,485,930 compact property reads.
+
+Commit `f72b33c1d` names more HTML task sources in the trace and
+measures the LibJS Promise job body within its HTML microtask.
+Commit `320d4004d` reuses a live accessor already selected by a
+property hint. It reads that accessor using the existing receiver and
+private-cache checks. An inherited accessor keeps the stack-space
+check. Proxies, host properties, changed or shadowing descriptors, and
+deeper holders still follow the relevant [[Get]] path. The runtime
+control `VOX_LIBJS_HINTED_ACCESSOR_DISPATCH=0` redoes lookup and
+can use the same compiled cache and bytecode.
+
+The property-hint and direct-accessor regressions passed with
+V `0.5.2 3c6a222` using `-enable-globals -memory-limit 10G -cc clang`
+in default GC, no GC and staged preallocation with 4 MiB collection
+triggers. The no-GC control passed. The exact AST corpus passed
+99 of 100 and retained the existing `classes.js` mismatch.
+
+### Matched compiled accessor fixture
+
+The release preallocation fixture checked the result 1,080,000
+across 360,000 own or inherited accessor reads. Both eligibility
+visits used the same five compiled bodies with Clang disabled and
+ran 720,002 native entries and 2,880,016 direct steps. All
+360,000 accessor reads used the new path in the candidate and
+zero did in the control. The timed fixture visits turned off
+execution diagnostics and measured process instructions through
+native-code close. All visits and the guard exited zero.
+
+| Pair | Repeated accessor lookup | Reused accessor lookup |
+| --- | ---: | ---: |
+| 1 | 2,060,596,681 | 1,963,743,176 |
+| 2 | 2,060,685,344 | 1,963,878,942 |
+| 3 | 2,060,627,056 | 1,963,733,952 |
+| 4 | 2,060,534,224 | 1,963,785,929 |
+| 5 | 2,060,630,754 | 1,963,712,146 |
+| 6 | 2,060,486,477 | 1,963,740,052 |
+
+The component medians were **2,060,611,868.5** and
+**1,963,741,614** instructions, a **4.70%** reduction.
+
+### Published replay and warm comparison
+
+The 33-unit executable SHA-256
+`0ed8f36079a5e953d2508edf93342ca6162dda35a5846e6ed203125e5e33f35d`
+was published under `f72b33c1d` with the accessor edits present.
+The later managed request at `320d4004d` failed its source membership
+check. Its build-input and source digests exactly matched the published
+receipt, and the production eligibility test executed both changes.
+The explicit LibJS headless smoke passed.
+
+A fresh active archive visit trained 4,112 native bodies. Each
+warm trial reopened the same trained native cache with Clang
+disabled, a read-only lookup index, and the same restored bytecode
+seed; each used a fresh profile and HTTP cache. All author scripts
+ran and the page matched the unchanged active 1× PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The eligibility runs reopened 2,248 bodies and executed 190,509 and
+190,511 native entries, with 7,325,655 and 7,325,661 direct steps.
+The control observed zero reused accessor lookups and the candidate
+observed 15,021. Both ran LibJS with JavaScriptCore uninitialized.
+
+| Pair | Repeated lookup, Vox process instructions | Reused lookup, Vox process instructions |
+| --- | ---: | ---: |
+| 1 | 26,488,145,079 | 26,374,057,866 |
+| 2 | 26,525,978,047 | 26,478,442,865 |
+| 3 | 26,763,209,730 | 26,571,626,461 |
+| 4 | 26,532,667,937 | 26,552,453,319 |
+
+The medians were **26,529,322,992** and **26,515,448,092**
+launch-through-PNG process instructions, a difference of **0.05%**.
+Three pairs improved and one regressed. The measured replays did
+not establish a reliable page-level gain. They recorded 2,248 to
+2,250 native cache hits and 281 to 282 frontend misses. The
+one-minute host load ranged from 10.04 to 12.24 on 18 logical CPUs.
+All eight browsers and guards exited zero.
+
+### Warm microtask attribution
+
+The separate instrumented warm visit used the unchanged PNG,
+reopened 2,248 compiled bodies, and executed 190,464 native entries
+and 7,329,292 direct steps. The observer recorded **32,844,111,146**
+main-thread instructions through PNG encoding. The 565 HTML microtasks
+accounted for **14,175,638,416 inclusive** instructions and
+5,648,295,001 exclusive instructions. Within them, the 519 timed
+LibJS Promise job bodies accounted for **8,525,033,549 inclusive**
+and 7,602,039,855 exclusive instructions. Of the 46 microtasks without
+that Promise body scope, three accounted for 1,775,098,458,
+1,621,997,100, and 1,496,102,367 inclusive instructions. This pinpointed
+where to split the remaining callback trace. The categories overlap
+and use the main-thread counter. The direct process shares its
+parent's coalition, so its coalition remainder is excluded.
+The browser and guard exited zero.
+
+### Cold Brave comparison and live guest page
+
+The seven alternating pairs retained the original v2 archive
+scripts and references, fresh private profiles and caches, 1024×768
+at 2×, and five-second unfocused settling. OS filesystem and shader
+caches were retained. The exclusive coalition boundaries were creation
+through PNG encoding for Vox and the CDP PNG capture bracket for Brave.
+Brave reported Chrome/158.0.8127.92. Launcher and framework SHA-256
+values were `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+One-minute launch loads ranged from 7.90 to 16.29 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 52,307,197,563 | 17,417,261,071–17,438,959,134 | 30,022,829,324 | 272 |
+| 2 | 51,715,846,208 | 16,956,511,770–16,957,289,571 | 30,867,678,272 | 400 |
+| 3 | 49,540,278,335 | Rejected, ownership audit | 30,653,870,523 | 400 |
+| 4 | 51,472,295,630 | 17,405,533,430–17,422,878,345 | 30,352,964,272 | 272 |
+| 5 | 55,395,542,264 | 17,043,510,670–17,059,117,186 | 31,710,600,300 | 272 |
+| 6 | 47,859,468,225 | 17,374,777,215–17,375,668,374 | 30,051,618,799 | 144 |
+| 7 | 51,808,467,963 | 17,237,193,951–17,270,517,991 | 30,490,712,946 | 272 |
+
+Six pairs had medians of **51,762,157,085.5 Vox instructions**
+and **17,305,985,583 Brave lower-bound instructions**. The
+conservative highest-Vox to lowest-Brave ratio among those pairs
+was **3.2669**. Brave's third observation had unstable exclusive
+coalition membership and its kernel exit status was unavailable.
+Independent rechecks matched full content and exact pixels for
+all 14 captures. The other 13 browser processes exited zero.
+The cohort and guard exited 1. The guard adopted 80 process
+identities and sampled a peak aggregate RSS of 1,075,216,384 bytes.
+
+The separate live guest page loaded its composer in LibJS.
+It installed 1,552 compiled bodies and ran 6,534 native entries.
+The browser and guard exited zero. This check covered page load.
+
+### Callback source and browser microtask order
+
+After commit `57d24b530`, the 33-unit executable had SHA-256
+`1cb91905188c554dddfc69cb36e43f1ccc6486db4f4e124dd873e919861b59a2`.
+The warm diagnostic reopened 2,250 bodies and ran 190,514 native
+entries and 7,330,024 direct steps. It matched the active PNG
+and the browser and guard exited zero. The 42 `queueMicrotask`
+callbacks accounted for **5,860,873,221 inclusive main-thread
+instructions**. The five LibJS MutationObserver deliveries
+accounted for **60,286,663 inclusive** instructions in that trace.
+These instrumented visits used different published executables and
+their totals do not establish an optimization effect.
+
+The separate browser ordering fixture exposed an observable
+difference on the previous published browser. LibJS delivered the
+observer ahead of an earlier Promise reaction. JavaScriptCore
+delivered the earlier reaction, then the observer, then the later
+reaction and the user-queued callback. Commit `549ad2a54` queues
+LibJS browser observer notifications directly on the owning HTML
+microtask queue. This also removes the extra browser callback that
+used to drain them. Standalone VMs use their own Promise job queue.
+Commit `c1806fa44` associates traced `queueMicrotask` callbacks
+with their JavaScript enqueue positions.
+
+The processmetrics thread-scope test and the LibJS WeakRef
+regressions passed. The latter used default GC, no GC, and staged
+preallocation. Standalone V builds of the broader HTML and
+browser Promise-job test modules reached the memory guard, including
+separate compile attempts with the default 12 GiB cap.
+
+The 33-unit build at `c1806fa44` had executable SHA-256
+`8b575984c8c43cd2c17d6c3d702f24c4bfdb28179d13efa9b3640e5a0b715fb5`.
+Fresh LibJS and JavaScriptCore processes passed both ordering
+fixtures, including a second mutation created during observer
+delivery. Each process and guard exited zero. The LibJS fixture
+audits confirmed execution with JavaScriptCore uninitialized.
+
+The warm trace on that build matched the active PNG, reopened
+2,250 native bodies with Clang disabled, and ran 190,554 native
+entries and 7,326,180 direct steps. Three calls to the same presentation
+script's `queueMicrotask` scheduler accounted for
+**5,237,269,760** of the **5,892,079,492** inclusive instructions
+across 44 user-queued callbacks. The three enqueue positions
+resolve to two scheduler call sites in the archived
+`a-BalXqa4Y.js` module, both queuing `WO`. The module's positions
+were cross-checked against the archived bytes. This identifies
+the callbacks whose execution dominated the remaining microtask
+stage. These are instrumented main-thread counts.
+The browser and guard exited zero.
+
+A separate 750 ms sample attach on the same binary recorded 531
+main-thread wall samples, including 27 leaves in collector marking,
+22 in array access, and 18 in the interpreter entry. Trace writes
+and filesystem reads also appeared in the sample. That visit
+reopened 2,249 compiled bodies, executed 190,470 native entries,
+matched the active PNG and exited zero under the guard.
+
+### Cold comparison with the ordering fix
+
+The seven alternating pairs on `c1806fa44` kept the same launch,
+profile, archive, display, content, pixel and instruction-counter
+policy as the earlier cohort. One-minute launch loads ranged from
+11.08 to 23.87 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 51,245,939,383 | 17,235,220,365–17,245,564,781 | 30,177,244,811 | 143 |
+| 2 | 54,637,121,294 | 17,038,529,274–17,066,043,750 | 31,545,799,414 | 528 |
+| 3 | 54,723,815,163 | 17,065,540,694–17,102,846,056 | 30,425,832,708 | 270 |
+| 4 | 50,731,579,544, ownership rejected | 17,085,073,566–17,108,270,284 | 31,282,990,553 | 400 |
+| 5 | 52,393,010,280 | 17,082,826,452–17,088,714,631 | 30,932,720,211 | 272 |
+| 6 | 53,728,017,034 | 17,591,545,716–17,600,149,596 | 31,003,113,720 | 272 |
+| 7 | 49,806,672,657 | 17,065,156,504–17,086,053,042 | 30,561,958,734 | 272 |
+
+The six audited pairs had medians of **53,060,513,657 Vox
+instructions** and **17,074,183,573 Brave lower-bound instructions**.
+The conservative highest-to-lowest ratio among those pairs was
+**3.2118**. The fourth Vox capture failed the task ownership audit.
+All browsers exited zero and the independent exact pixel and full
+content recheck passed all 14 captures. The cohort and guard
+exited 1. The guard adopted 88 process identities and sampled
+peak aggregate RSS of 882,737,152 bytes. Differences between these
+cold cohorts include host load and installed body counts.
+
+The fixed browser passed the explicit LibJS headless smoke.
+A fresh live guest visit displayed the composer with LibJS, installed
+1,296 compiled bodies and ran 100 native entries. The startup
+transport error did not recur. The browser and guard exited zero.
+This check covered page load. The final exact upstream AST corpus
+passed 99 of 100 with the existing `classes.js` mismatch.
+
 ## Stack storage for LibJS call operands on December 3, 2026
 
 A fresh active archive visit on the 33-unit baseline at `1a4e63703`
