@@ -54,12 +54,18 @@ reader still accept records that contain duplicate lists.
 The focused `css/compiled_stylesheet_test.v` suite passed with staged V
 `a140ebf0`, `-enable-globals`, `-memory-limit 10G`, default GC and
 `-prealloc -gc none`. Both compilation and 3 GiB runtime guards exited
-zero in those modes. The non-preallocated `-gc none` compile and the
-single-C-unit retry both exited 1 when the volume ran out of space.
-The shared build request for `5da171dd8`, receipt
-`20261203-062731-7fdcbbbd`, also exited 1 when staging generated C ran
-out of disk space. This left the previous bundle as the timing control.
-A direct request for the live listing returned HTTP 403.
+zero in those modes. The first two non-preallocated `-gc none` compile
+attempts exited 1 when the volume ran out of space. A later parallel-C
+retry completed and the `-gc none` suite exited zero.
+
+A fresh launch of the control reproduced the exact RGBA hash and all
+25 ordered posts. Inspecting its main stylesheet's lookup table found
+2,080 distinct lists among 2,798 entries. Removing the duplicate records
+and their source arrays would save 46,960 bytes in that image. The
+production attempts `20261203-062731-7fdcbbbd` and
+`20261203-063040-1ad59897` ran out of space while writing generated C.
+Browser timing and the fresh-process cache revisit for the new writer
+remain unverified. A direct live request returned HTTP 403.
 
 ## Preparing the large Reddit stylesheet on a worker
 
