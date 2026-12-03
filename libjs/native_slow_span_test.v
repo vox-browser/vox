@@ -6,12 +6,13 @@ import os
 struct SlowSpanTrace {
 mut:
 	positions []u32
+	jump_at_two bool = true
 }
 
 fn trace_native_slow_span(opaque voidptr, pc u32) u32 {
 	mut trace := unsafe { &SlowSpanTrace(opaque) }
 	trace.positions << pc
-	return if pc == 2 { u32(5) } else { pc + 1 }
+	return if trace.jump_at_two && pc == 2 { u32(5) } else { pc + 1 }
 }
 
 fn test_native_helper_span_keeps_branch_targets_resume_pcs_and_early_exits() {
@@ -32,28 +33,65 @@ fn test_native_helper_span_keeps_branch_targets_resume_pcs_and_early_exits() {
 		]
 		bytecode_length: 7
 	}
-	source, fast_count := native_source([executable], false)!
-	assert fast_count == 2
-	assert source.contains('case 1:\ncase 2:\ngoto R1;')
-	assert source.contains('case 4:\ncase 5:\ngoto R4;')
-	assert !source.contains('L2:')
-	assert !source.contains('L5:')
-	compiled := native_compile_library([executable], directory, '/usr/bin/clang')!
+	for fast_compile in [false, true] {
+		source, fast_count := native_source([executable], fast_compile)!
+		assert fast_count == 2
+		if fast_compile {
+			assert source.contains('helper_pc[]="1110110"')
+			assert source.contains('case 0:\ncase 1:\ncase 2:\ncase 4:\ncase 5:\ngoto fallback;')
+			assert source.contains('L1: next=1; goto fallback;')
+			assert !source.contains('R1:')
+		} else {
+			assert source.contains('case 1:\ncase 2:\ngoto R1;')
+			assert source.contains('case 4:\ncase 5:\ngoto R4;')
+		}
+		assert !source.contains('L2:')
+		assert !source.contains('L5:')
+		build := prepare_native_library([executable], directory, '/usr/bin/clang', fast_compile)!
+		compiled := build.load(build.compile()!)!
+		defer { dl.close(compiled.handle) }
+		mut frame := ExecutionContext.create(6, executable.constants, 0)
+		entry := compiled.entries[0]
+		mut budget := u64(2)
+		mut steps := u64(0)
+		mut pc := u32(3)
+		mut trace := &SlowSpanTrace{}
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 5
+		assert trace.positions == [u32(1), 2]
+		assert steps == 1 && budget == 1
+		pc = 5
+		assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 0xffffffff
+		assert trace.positions == [u32(1), 2, 5]
+		assert pc == 0xfffffffe && steps == 2 && budget == 0
+		assert frame.values[register_return_value].as_double() == 42
+	}
+}
+
+fn test_bulk_helper_loop_exits_at_final_bytecode_boundary() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-helper-boundary-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	executable := &Executable{
+		registers_and_locals_count: 6
+		instructions: [
+			Instruction{op: .nop},
+			Instruction{op: .new_object, dst: Operand.register(5)},
+			Instruction{op: .new_object, dst: Operand.register(5)},
+		]
+		bytecode_length: 3
+	}
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
 	defer { dl.close(compiled.handle) }
-	mut frame := ExecutionContext.create(6, executable.constants, 0)
-	entry := compiled.entries[0]
-	mut budget := u64(2)
+	mut frame := ExecutionContext.create(6, [], 0)
+	mut trace := &SlowSpanTrace{jump_at_two: false}
+	mut budget := u64(1)
 	mut steps := u64(0)
-	mut pc := u32(3)
-	mut trace := &SlowSpanTrace{}
-	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 5
-	assert trace.positions == [u32(1), 2]
-	assert steps == 1 && budget == 1
-	pc = 5
+	mut pc := u32(1)
+	entry := compiled.entries[0]
 	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 0xffffffff
-	assert trace.positions == [u32(1), 2, 5]
-	assert pc == 0xfffffffe && steps == 2 && budget == 0
-	assert frame.values[register_return_value].as_double() == 42
+	assert trace.positions == [u32(1), 2]
+	assert pc == 3 && steps == 0 && budget == 1
 }
 
 fn test_bulk_native_fallback_resumes_after_guard_failure_and_returns_nonsequential_pc() {

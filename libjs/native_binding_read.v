@@ -26,15 +26,31 @@ static int binding_read(void *state,void *plan,void *values,NV *out) {
 }'
 }
 
-fn native_binding_instruction(instruction Instruction, executable &Executable, pc u32) string {
+// The bulk tier shares the successful read, destination writes and budget
+// accounting. A rejected read leaves the original bytecode PC to the VM.
+const native_bulk_binding_helpers = 'static int binding_step(void *state,const uint32_t *plan,NV *v,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
+ if(limited && !*budget) return 0;
+ NV result;
+ if(!binding_read(state,(void*)plan,v,&result)) return 0;
+ ${native_fast_budget_check}
+ v[plan[2]]=result;
+ if(plan[4]) v[plan[3]]=(NV){0};
+ return 1;
+}'
+
+fn native_binding_instruction(instruction Instruction, executable &Executable, pc u32, fast_compile bool) string {
 	if instruction.op !in [.get_binding, .get_callee_and_this] { return '' }
 	dst := instruction.dst.slot(executable, 0, true) or { return '' }
 	receiver := if instruction.op == .get_callee_and_this {
 		instruction.rhs.slot(executable, 0, true) or { return '' }
 	} else { u32(0) }
 	callee := instruction.op == .get_callee_and_this
+	plan := '${pc},${instruction.identifier},${dst},${receiver},${int(callee)}'
+	if fast_compile {
+		return '{ static const uint32_t plan[]={${plan}}; if(!binding_step(state,plan,v,budget,limited,fast_steps)) goto SLOW; }'
+	}
 	store_receiver := if callee { 'v[${receiver}]=(NV){0};' } else { '' }
-	return '{ static const uint32_t plan[]={${pc},${instruction.identifier},${dst},${receiver},${int(callee)}}; NV result; if(!binding_read(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${dst}]=result; ${store_receiver} }'
+	return '{ static const uint32_t plan[]={${plan}}; NV result; if(!binding_read(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${dst}]=result; ${store_receiver} }'
 }
 
 fn native_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr, output voidptr) u8 {

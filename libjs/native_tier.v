@@ -328,6 +328,21 @@ static int read_arg(NV *v,uint32_t dst,uint64_t src,uint32_t argc,uint32_t index
  if(fast_steps) ++*fast_steps;
  v[dst]=argc>index ? v[src] : (NV){0};
  return 1;
+}
+static int branch_truth(NV value,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
+ if((limited && !*budget) || NV_IS_EMPTY(value)) return -1;
+ int truth=primitive_truth(value);
+ if(truth<0) return -1;
+ ${native_fast_budget_check}
+ return truth;
+}
+static int add_number_pair(NV *v,uint32_t dst,uint32_t left,uint32_t right,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
+ if(limited && !*budget) return 0;
+ NV lhs=v[left],rhs=v[right];
+ if(!number(lhs) || !number(rhs)) return 0;
+ ${native_fast_budget_check}
+ v[dst]=num(decoded_number(lhs)+decoded_number(rhs));
+ return 1;
 }'
 
 // Copy template spans directly into the translation unit. Both substitutions
@@ -371,20 +386,28 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	if fast_compile {
 		source.writeln(native_bulk_budget_helpers)
 		source.writeln(native_bulk_step_helpers)
+		source.writeln(native_bulk_binding_helpers)
 	}
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
+	bulk_primitive_truth := fast_compile && use_native_primitive_ops()
 	mut fast_count := 0
 	mut dispatch := strings.new_builder(256)
 	mut fallbacks := strings.new_builder(256)
+	mut helper_dispatch := strings.new_builder(256)
+	mut helper_mask := strings.new_builder(256)
 	for index, executable in executables {
 		mut has_properties := false
+		mut has_bulk_truth_branch := false
 		mut property_plans := []string{len: if fast_compile { executable.instructions.len } else { 0 }}
 		mut branch_targets := []bool{len: executable.instructions.len}
 		for offset, instruction in executable.instructions {
 			if instruction.op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish] {
 				if instruction.target >= u32(branch_targets.len) { return error('Jump target out of range') }
 				branch_targets[instruction.target] = true
+			}
+			if bulk_primitive_truth && instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
+				has_bulk_truth_branch = true
 			}
 			if fast_compile || !has_properties {
 				if plan := native_property_plan(instruction, executable, u32(offset)) {
@@ -394,19 +417,19 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			}
 		}
 		property_reader := if has_properties { 'PropertyRead property=property_reader(state);' } else { '' }
-		source.write_string('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${property_reader} ')
+		branch_state := if has_bulk_truth_branch { 'int branch; ' } else { '' }
+		source.write_string('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) { uint32_t next=*pc; ${branch_state}${property_reader} ')
 		if fast_compile && has_properties {
 			write_native_property_table(mut source, property_plans)
 		}
 		source.writeln('goto dispatch;')
 		mut slow_start := -1
-		mut uses_shared_fallback := false
 		mut property_row := 0
 		for offset, instruction in executable.instructions {
 			length_fast := native_length_instruction(instruction, executable, u32(offset))
 			index_fast := native_index_instruction(instruction, executable, u32(offset))
-			binding_fast := native_binding_instruction(instruction, executable, u32(offset))
-			bulk_step := if fast_compile { native_bulk_instruction(instruction, executable)! } else { '' }
+			binding_fast := if fast_compile { '' } else { native_binding_instruction(instruction, executable, u32(offset), false) }
+			bulk_step := if fast_compile { native_bulk_instruction(instruction, executable, u32(offset), has_bulk_truth_branch)! } else { '' }
 			fast := if bulk_step != '' { bulk_step } else if length_fast != '' { length_fast } else if index_fast != '' { index_fast } else if binding_fast != '' { binding_fast } else { native_fast_instruction(instruction, executable)! }
 			plan := if fast_compile {
 				if property_plans[offset] == '' { ?string(none) } else { ?string(property_plans[offset]) }
@@ -414,9 +437,12 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 				native_property_plan(instruction, executable, u32(offset))
 			}
 			generic := fast == '' && plan == none
+			if fast_compile { helper_mask.write_byte(if generic { `1` } else { `0` }) }
 			if slow_start >= 0 && (!generic || branch_targets[offset]) {
-				if write_native_slow_span(mut source, mut dispatch, slow_start, offset, fast_compile) {
-					uses_shared_fallback = true
+				if fast_compile {
+					write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, offset)
+				} else {
+					write_native_slow_span(mut source, mut dispatch, slow_start, offset)
 				}
 				slow_start = -1
 			}
@@ -463,18 +489,29 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			source.writeln('if(next==${offset + 1}) goto L${offset + 1}; return next;')
 		}
 		if slow_start >= 0 {
-			if write_native_slow_span(mut source, mut dispatch, slow_start, executable.instructions.len, fast_compile) {
-				uses_shared_fallback = true
+			if fast_compile {
+				write_native_bulk_helper_labels(mut source, mut helper_dispatch, slow_start, executable.instructions.len)
+			} else {
+				write_native_slow_span(mut source, mut dispatch, slow_start, executable.instructions.len)
 			}
 		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
-		if fallbacks.len != 0 || uses_shared_fallback {
+		if fallbacks.len != 0 || helper_dispatch.len != 0 {
 			// Only the bulk -O0 variant shares this backward dispatch edge.
 			// A nonsequential fallback still returns to the VM for reentry.
 			unsafe { source.write_ptr(fallbacks.data, fallbacks.len) }
 			fallbacks.clear()
-			source.writeln('fallback: { uint32_t current=next; next=slow(state,current); if(next==current+1) goto dispatch; return next; }')
+			if helper_dispatch.len == 0 {
+				source.writeln('fallback: { uint32_t current=next; next=slow(state,current); if(next==current+1) goto dispatch; return next; }')
+			} else {
+				// Entry is a valid bytecode PC and each iteration tests only its
+				// successor. The string terminator ends a final helper span.
+				source.write_string('fallback: { static const char helper_pc[]="')
+				unsafe { source.write_ptr(helper_mask.data, helper_mask.len) }
+				source.writeln('"; do { uint32_t current=next; next=slow(state,current); if(next!=current+1) return next; } while(helper_pc[next]==\'1\'); goto dispatch; }')
+			}
 		}
+		helper_mask.clear()
 		if fast_compile && has_properties {
 			// The first word is the original bytecode PC. The callback still
 			// handles accounting, live operand checks and exception targets.
@@ -483,6 +520,11 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		source.writeln('dispatch: switch(next) {')
 		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
 		dispatch.clear()
+		if helper_dispatch.len != 0 {
+			unsafe { source.write_ptr(helper_dispatch.data, helper_dispatch.len) }
+			source.writeln('goto fallback;')
+			helper_dispatch.clear()
+		}
 		// The slow callback leaves the throwing PC installed for source maps
 		// and the queued jobs run while unwinding. Its exit marker is not a PC.
 		source.writeln('case UINT32_MAX: return UINT32_MAX; default: *pc=next; return UINT32_MAX; } }')
@@ -502,15 +544,11 @@ fn write_native_property_table(mut source strings.Builder, plans []string) {
 // An explicit native branch enters at L; a resumed bytecode PC enters at R
 // and keeps its own starting index. The callback still owns each instruction's
 // budget, exceptions and suspension, and a nonsequential result returns to V.
-fn write_native_slow_span(mut source strings.Builder, mut dispatch strings.Builder, start int, end int, fast_compile bool) bool {
+fn write_native_slow_span(mut source strings.Builder, mut dispatch strings.Builder, start int, end int) {
 	if end == start + 1 {
 		dispatch.writeln('case ${start}: goto L${start};')
-		if fast_compile {
-			source.writeln('L${start}: next=${start}; goto fallback;')
-			return true
-		}
 		source.writeln('L${start}: next=slow(state,${start}); if(next==${end}) goto L${end}; return next;')
-		return false
+		return
 	}
 	source.writeln('L${start}: next=${start};')
 	source.writeln('R${start}: do { uint32_t current=next; next=slow(state,current); if(next!=current+1) return next; } while(next<${end}); goto L${end};')
@@ -518,10 +556,18 @@ fn write_native_slow_span(mut source strings.Builder, mut dispatch strings.Build
 		dispatch.writeln('case ${offset}:')
 	}
 	dispatch.writeln('goto R${start};')
-	return false
 }
 
-fn native_bulk_instruction(instruction Instruction, executable &Executable) !string {
+// Static branches and native fallthrough enter at L. Resume dispatch already
+// has the actual bytecode PC, including positions inside a helper span.
+fn write_native_bulk_helper_labels(mut source strings.Builder, mut dispatch strings.Builder, start int, end int) {
+	source.writeln('L${start}: next=${start}; goto fallback;')
+	for offset in start .. end {
+		dispatch.writeln('case ${offset}:')
+	}
+}
+
+fn native_bulk_instruction(instruction Instruction, executable &Executable, pc u32, truth_branch bool) !string {
 	budget := 'budget,limited,fast_steps'
 	return match instruction.op {
 		.jump, .nop { 'if(!count_step(${budget})) goto SLOW;' }
@@ -534,6 +580,24 @@ fn native_bulk_instruction(instruction Instruction, executable &Executable) !str
 			dst := native_slot(instruction.dst, executable)!
 			argument := u64(executable.registers_and_locals_count) + u64(executable.constants.len) + instruction.identifier
 			'if(!read_arg(v,${dst},${argument}u,argc,${instruction.identifier}u,${budget})) goto SLOW;'
+		}
+		.get_binding, .get_callee_and_this { native_binding_instruction(instruction, executable, pc, true) }
+		.add {
+			dst := native_slot(instruction.dst, executable)!
+			left := native_slot(instruction.lhs, executable)!
+			right := native_slot(instruction.rhs, executable)!
+			'if(!add_number_pair(v,${dst},${left},${right},${budget})) goto SLOW;'
+		}
+		.jump_if_true, .jump_if_false, .not_op {
+			if !truth_branch { return '' }
+			src := native_slot(instruction.lhs, executable)!
+			truth := 'branch=branch_truth(v[${src}],${budget}); if(branch<0) goto SLOW; '
+			if instruction.op == .not_op {
+				dst := native_slot(instruction.dst, executable)!
+				return truth + 'v[${dst}]=boolean(!branch);'
+			}
+			condition := if instruction.op == .jump_if_false { '!branch' } else { 'branch' }
+			truth + 'if(${condition}) goto L${instruction.target};'
 		}
 		else { '' }
 	}

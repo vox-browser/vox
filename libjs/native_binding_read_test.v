@@ -8,6 +8,52 @@ fn native_binding_eval(mut vm VM, source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })
 }
 
+fn test_bulk_binding_and_value_steps_reuse_compiled_code_and_keep_fallbacks() {
+	directory := os.join_path(os.temp_dir(), 'vox-bulk-binding-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'globalThis.answer=41;
+		function receiver(){"use strict";return this===undefined}
+		function choose(value){if(value) return answer; return receiver()?0:-1}
+		function invert(value){return !value}
+		function add(left,right){return left+right}
+		function missing(){try { return unboundName?1:2 } catch(e) { return e instanceof ReferenceError }}
+		choose("")===0&&choose("x")===41&&choose(0n)===0&&choose(1n)===41&&missing()&&
+		invert(false)&&!invert(1n)&&add(1,2)===3&&Object.is(add(-0,-0),-0)&&
+		Number.isNaN(add(Infinity,-Infinity))&&add("a","b")==="ab"&&add(1n,2n)===3n&&
+		add("x",{valueOf(){return 2}})==="x2"'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		vm.use_immutable_compiler_executables(true)!
+		create_simple_execution_context(mut vm)
+		compiler := if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }
+		vm.enable_native_code_cache(directory, compiler)!
+		vm.diagnose_native_code(true)!
+		assert native_binding_eval(mut vm, source)!.as_bool()
+		if visit == 0 {
+			mut tier := vm.native_tier?
+			mut cache := tier.persistent?
+			keys, selected := cache.select_batch()!
+			generated, _ := native_source(selected, true)!
+			assert generated.contains('if(!binding_step(state,plan,')
+			assert generated.contains('branch=branch_truth(')
+			assert generated.contains('if(!add_number_pair(v,')
+			build := prepare_native_library(selected, cache.directory, compiler, true)!
+			compiled := build.compile_and_publish(cache.directory, cache.abi, keys)!
+			cache.install_batch(mut tier, keys, compiled)!
+			assert native_binding_eval(mut vm, source)!.as_bool()
+		} else {
+			stats := vm.native_code_cache_stats()
+			assert stats.cache_hits >= 4 && stats.compiler_invocations == 0
+		}
+		assert native_binding_eval(mut vm, 'var reads=0; Object.defineProperty(globalThis,"answer",{
+			get(){reads++; return 42},configurable:true}); choose(true)===42&&reads===1')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries >= 5 && activity.fast_steps > 0 && activity.slow_steps > 0
+		assert activity.native_binding_steps > 0
+		vm.close_native_code()!
+	}
+}
+
 fn test_native_binding_reads_keep_live_scopes_receivers_and_lookup_hooks() {
 	defer { set_native_binding_reads_for_testing(true) }
 	cache := os.join_path(os.temp_dir(), 'vox-native-binding-' + rand.uuid_v4())
