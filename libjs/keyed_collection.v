@@ -2,6 +2,16 @@
 module libjs
 
 import math
+import os
+import platform
+
+const keyed_string_hint_slots = 16
+const use_keyed_string_hints = os.getenv('VOX_LIBJS_KEYED_STRING_HINTS') != '0'
+
+struct KeyedStringHints {
+mut:
+	links [keyed_string_hint_slots]int
+}
 
 // Runtime/Set.cpp and Map.cpp. Deleted entries retain their positions so a
 // suspended iterator observes later insertions, including after clear(). The
@@ -23,6 +33,7 @@ mut:
 	entries []KeyedCollectionEntry
 	// Heads and links are entry indices plus one. Zero ends the chain.
 	buckets map[u64]int
+	string_hints &KeyedStringHints = unsafe { nil }
 	size u64
 }
 
@@ -76,8 +87,23 @@ fn (collection &KeyedCollection) find_link(key Value, head int) (int, int) {
 }
 
 fn (collection &KeyedCollection) find(key Value) int {
+	if collection.string_hints != unsafe { nil } && key.is_string() {
+		// Validate the live entry, so a deleted or colliding position cannot
+		// hide an equal string that reaches the usual hash lookup.
+		link := collection.string_hints.links[keyed_string_hint_slot(key)]
+		if link > 0 && link <= collection.entries.len {
+			entry := unsafe { &KeyedCollectionEntry(collection.entries.data) + (link - 1) }
+			if entry.active && entry.key.bits == key.bits { return link - 1 }
+		}
+	}
 	link, _ := collection.find_link(key, collection.buckets[keyed_collection_hash(key)])
 	return link - 1
+}
+
+@[inline]
+fn keyed_string_hint_slot(key Value) int {
+	address := u64(uint(key.cell()))
+	return int(((address >> 4) ^ (address >> 12)) & (keyed_string_hint_slots - 1))
 }
 
 fn (mut collection KeyedCollection) put(key Value, value Value) {
@@ -91,6 +117,14 @@ fn (mut collection KeyedCollection) put(key Value, value Value) {
 	canonical_key := if key.is_number() && key.as_double() == 0 { Value.from_i32(0) } else { key }
 	collection.entries << KeyedCollectionEntry{key: canonical_key, value: value, next: head}
 	collection.buckets[hash] = collection.entries.len
+	if use_keyed_string_hints && key.is_string() && key.as_string().length_in_utf16_code_units() >= 16 {
+		if collection.string_hints == unsafe { nil } {
+			persistent := platform.enter_persistent()
+			collection.string_hints = &KeyedStringHints{}
+			platform.leave_persistent(persistent)
+		}
+		collection.string_hints.links[keyed_string_hint_slot(key)] = collection.entries.len
+	}
 	collection.size++
 }
 

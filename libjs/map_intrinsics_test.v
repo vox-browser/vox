@@ -20,6 +20,38 @@ fn test_map_bucket_collisions_preserve_distinct_keys_and_iterator_order() {
 	')!.as_bool()
 }
 
+fn test_map_string_hints_check_live_entries_and_preserve_string_equality() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut collection := &KeyedCollection{object: Object.create(vm.realm(), none), is_map: true}
+	name := 'a long Map key, including Vöx'
+	key := Value.from_string(&PrimitiveString{utf16: utf16_string(name)})
+	equal := Value.from_string(&PrimitiveString{utf16: utf16_string(name)})
+	other := Value.from_string(&PrimitiveString{utf16: utf16_string('another long Map key')})
+	assert key.bits != equal.bits
+	collection.put(key, Value.from_i32(1))
+	if use_keyed_string_hints {
+		assert collection.string_hints.links[keyed_string_hint_slot(key)] == 1
+	}
+	collection.put(other, Value.from_i32(2))
+	if use_keyed_string_hints {
+		collection.string_hints.links[keyed_string_hint_slot(key)] = 2
+	}
+	assert collection.find(key) == 0
+	assert collection.find(equal) == 0
+	assert collection.remove(key)
+	if use_keyed_string_hints {
+		collection.string_hints.links[keyed_string_hint_slot(key)] = 1
+	}
+	assert collection.find(key) == -1
+	collection.put(equal, Value.from_i32(3))
+	assert collection.find(key) == 2
+	assert collection.find(other) == 1
+	collection.clear()
+	assert collection.find(equal) == -1
+	assert collection.find(other) == -1
+}
+
 fn test_keyed_iterator_steps_keep_the_captured_method_and_receiver_brand() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -81,7 +113,8 @@ fn test_map_iterable_constructor_closes_for_bad_entries_getters_and_adder_errors
 }
 
 fn test_collections_execute_through_persisted_native_code_in_a_fresh_realm() {
-	directory := os.join_path(os.temp_dir(), 'vox-collections-' + rand.uuid_v4())
+	temporary := os.getenv_opt('TMPDIR') or { os.temp_dir() }
+	directory := os.join_path(temporary, 'vox-collections-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	source := 'var total=0;var keys=new Set([1,2,2,3]);var values=new Map();keys.forEach(function(key){values.set(key,key*2)});values.forEach(function(v,k){total+=v+k});total'
 	for visit in 0 .. 2 {
