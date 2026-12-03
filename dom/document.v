@@ -5492,6 +5492,7 @@ pub mut:
 	navigation_id          ?string
 	about_base_url         ?URL
 	base_url_override       ?URL
+	href_resolution_cache_  &HrefResolutionCache = unsafe { nil }
 	is_initial_about_blank bool
 	iframe_load_in_progress bool
 	mute_iframe_load       bool
@@ -6528,12 +6529,15 @@ pub fn (d &Document) encoding_parse_url(url_str string) ?URL {
 
 // https://html.spec.whatwg.org/multipage/urls-and-fetching.html#encoding-parsing-and-serializing-a-url
 pub fn (d &Document) encoding_parse_and_serialize_url(url string) ?string {
+	encoding := d.encoding_or_default()
+	return parse_and_serialize_document_url(url, d.base_url(), encoding)
+}
+
+fn parse_and_serialize_document_url(url string, base_url URL, encoding string) ?string {
 	if serialize_via_url_record {
-		parsed := d.encoding_parse_url(url) or { return none }
+		parsed := dom_url_parse(url, base_url, encoding) or { return none }
 		return parsed.serialize()
 	}
-	encoding := d.encoding_or_default()
-	base_url := d.base_url()
 	base := base_url.parsed_snapshot() or { return none }
 	return liburl.parse_and_serialize_with_base_and_encoding(url, &base.record, encoding,
 		finish_dom_blob_url)

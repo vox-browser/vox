@@ -18,6 +18,7 @@ pub:
 	native_execution           ?libjs.NativeCodeActivity
 	frame_value_pool           ?libjs.FrameValuePoolActivity
 	shape_append_hits          u64
+	href_resolution_cache_hits u64
 	date_clock_epoch_ms        ?f64
 }
 
@@ -37,6 +38,7 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		native_execution:           runtime.agent_vm.native_code_activity()
 		frame_value_pool:           runtime.agent_vm.frame_value_pool_activity()
 		shape_append_hits:          runtime.realm.shape_append_hits()
+		href_resolution_cache_hits: if host := runtime.libjs_document_host_ { host.href_resolution_cache_hits() } else { u64(0) }
 		date_clock_epoch_ms:        runtime.agent_vm.date_clock_epoch_milliseconds()
 		module_preparation:         NativeModulePreparationAudit{
 			...runtime.libjs_native_template_audit_

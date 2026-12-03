@@ -27,6 +27,12 @@ fn test_element_href_resolves_present_attributes_against_the_document_url() {
 	assert url_eval(mut vm, 'var link=document.createElement("a");link.href===""&&(link.setAttribute("href",""),link.href==="https://libjs-url.test:8443/root?first=one")&&(link.setAttribute("href","../child?q=a b#frag"),link.href==="https://libjs-url.test:8443/child?q=a%20b#frag")&&(link.setAttribute("href","http://[invalid]/"),link.href==="https://libjs-url.test:8443/root?first=one")&&(link.removeAttribute("href"),link.href==="")')!.as_bool()
 }
 
+fn test_element_href_rereads_the_effective_base_of_a_repeated_attribute() {
+	mut host, mut vm := url_fixture()!
+	defer { host.close() }
+	assert url_eval(mut vm, 'var link=document.createElement("a"),base=document.createElement("base");link.href="/item";var first=link.href;var repeated=link.href;base.href="https://other.test/path/";document.head.appendChild(base);var changed=link.href;base.remove();first==="https://libjs-url.test:8443/item"&&first===repeated&&changed==="https://other.test/item"&&link.href===first')!.as_bool()
+}
+
 fn test_url_static_parsing_uses_real_parser_for_absolute_relative_and_opaque_urls() {
 	mut host, mut vm := url_fixture()!
 	defer { host.close() }

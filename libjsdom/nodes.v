@@ -196,8 +196,8 @@ fn (mut host Host) install_nodes() ! {
 				'className' { actual.get_attribute_value('class') }
 				'href' {
 					if href := actual.get_attribute('href') {
-						document := actual.as_node().document()
-						document.encoding_parse_and_serialize_url(href) or { document.url.serialize() }
+						mut document := actual.as_node().document()
+						document.encoding_parse_and_serialize_href(href) or { document.url.serialize() }
 					} else {
 						''
 					}
@@ -353,6 +353,10 @@ fn (mut host Host) install_nodes() ! {
 	host.install_events(mut node)!
 	host.install_parent_node_mutations()
 	host.install_element_factories()
+}
+
+pub fn (host &Host) href_resolution_cache_hits() u64 {
+	return host.document.href_resolution_cache_hits()
 }
 
 @[heap]
