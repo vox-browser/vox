@@ -8,7 +8,7 @@ import os
 const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
-const native_cache_eager_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP') == '1'
+const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -85,12 +85,24 @@ fn (mut tier NativeTier) note_eager_startup_candidate(executable &Executable) {
 // On a large cold queue, enough interpreted calls justify arming a short
 // timer while fetches are still active. Recheck the live slots when it fires.
 pub fn (vm &VM) has_eager_native_startup_work() bool {
-	if !native_cache_prioritize_startup || !native_cache_eager_startup { return false }
+	if !native_cache_prioritize_startup || native_cache_eager_startup_setting == '0' { return false }
 	tier := vm.native_tier or { return false }
 	cache := tier.persistent or { return false }
 	return cache.collect_cold_executables && cache.eager_startup_candidate
 		&& cache.eager_startup_batches < native_eager_startup_batch_limit
 		&& cache.cold_executables.len >= cold_native_cache_key_batch_size
+		&& eager_native_startup_enabled(native_cache_eager_startup_setting, cache.arm64_runner, cache.compiler)
+}
+
+fn eager_native_startup_enabled(setting string, arm64_runner string, compiler string) bool {
+	if setting == '1' { return true }
+	if setting == '0' || arm64_runner == '' || !native_arm64_jit_enabled
+		|| !native_compiler_arm64_object || !use_native_arm64_batch_tables() {
+		return false
+	}
+	// Use the early window by default when a packaged runner can install a
+	// small batch in-process. Other compilers retain the quiet checkpoint.
+	return (os.find_abs_path_of_executable(compiler) or { '' }) == '/usr/bin/clang'
 }
 
 fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {

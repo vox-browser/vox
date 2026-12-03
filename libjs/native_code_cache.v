@@ -231,7 +231,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		persistent: &NativeCodeCache{
 			directory: os.real_path(path)
 			compiler: compiler
-			arm64_runner: packaged_native_arm64_runner()
+			arm64_runner: packaged_native_arm64_runner('')
 			abi: abi
 			generated_code_identity: options.generated_code_identity
 			collect_cold_executables: created

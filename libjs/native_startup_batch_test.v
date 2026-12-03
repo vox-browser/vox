@@ -102,10 +102,10 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	before := vm.native_code_cache_stats()
 	assert before.deferred_key_executables > cold_native_cache_key_batch_size
 	assert before.cache_misses == 0
-	assert vm.has_eager_native_startup_work() == native_cache_eager_startup
-
 	mut tier := vm.native_tier?
 	mut cache := tier.persistent?
+	assert vm.has_eager_native_startup_work() == (
+		eager_native_startup_enabled(native_cache_eager_startup_setting, cache.arm64_runner, cache.compiler))
 	assert tier.resolve_startup_native_cache_keys()
 	assert !vm.has_eager_native_startup_work()
 	assert vm.native_code_cache_stats().deferred_key_executables == before.deferred_key_executables - 1
@@ -145,7 +145,7 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 }
 
 fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
-	if !native_cache_eager_startup || !native_cache_prioritize_startup { return }
+	if native_cache_eager_startup_setting != '1' || !native_cache_prioritize_startup { return }
 	directory := os.join_path(os.temp_dir(), 'vox-native-eager-batches-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	mut vm := VM.create()
@@ -195,4 +195,17 @@ fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
 		assert vm.diagnose_native_code(false)!.entries == 41
 	}
 	vm.close_native_code()!
+}
+
+fn test_eager_startup_default_requires_the_packaged_mapping_path() {
+	assert eager_native_startup_enabled('1', '', '/usr/bin/false')
+	assert !eager_native_startup_enabled('0', 'packaged runner', '/usr/bin/clang')
+	assert !eager_native_startup_enabled('', '', '/usr/bin/clang')
+	assert !eager_native_startup_enabled('', 'packaged runner', '/usr/bin/false')
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		assert eager_native_startup_enabled('', 'packaged runner', '/usr/bin/clang') ==
+			(native_arm64_jit_enabled && native_compiler_arm64_object && use_native_arm64_batch_tables())
+	}
 }

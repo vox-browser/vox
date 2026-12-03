@@ -33,6 +33,11 @@ enum NativeLibraryOptimization {
 	fast_isel
 }
 
+fn use_native_arm64_batch_tables() bool {
+	return native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
+		&& use_native_binary_tables && use_native_word_literals() && use_native_bulk_functions()
+}
+
 // Snapshot the compiler inputs while the VM owns the bytecode.
 // The compiler can read the private job without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
@@ -66,8 +71,7 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 	mut arm64_entries := []NativeArm64BulkEntry{}
 	mut arm64_image := []u8{}
 	mut arm64_preamble := ''
-	if native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
-		&& tables.binary && use_native_bulk_functions() && selected.len > 0
+	if tables.binary && use_native_arm64_batch_tables() && selected.len > 0
 		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
 		mut header := strings.new_builder(16384)
 		write_native_preamble(mut header, true, true)
@@ -78,7 +82,7 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 			fast_count = count
 			if native_compiler_arm64_object {
 				if native_arm64_jit_enabled {
-					arm64_runner = packaged_native_arm64_runner()
+					arm64_runner = packaged_native_arm64_runner(preamble)
 					if lazy_staging && arm64_runner != '' {
 						arm64_image = encode_native_arm64_image(entries, tables.data) or { []u8{} }
 						if arm64_image.len > 0 { arm64_preamble = preamble }

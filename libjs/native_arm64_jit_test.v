@@ -11,7 +11,7 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 		os.mkdir_all(directory)!
 		defer { os.rmdir_all(directory) or {} }
 		runner_source := os.join_path(directory, 'runner.c')
-		runner := os.join_path(directory, native_arm64_runner_filename)
+		runner := os.join_path(directory, 'runner.dylib')
 		write_native_bulk_runner_source(runner_source)!
 		run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing',
 			'-dynamiclib', '-Wl,-exported_symbol,_vox_arm64_bulk_dispatch',

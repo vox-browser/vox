@@ -5,6 +5,7 @@ import dl
 import encoding.binary
 import os
 import platform
+import strings
 
 const native_arm64_image_extension = '.voxjit'
 const native_arm64_image_version = u32(0x31584a56) // VJX1
@@ -14,7 +15,6 @@ const native_arm64_image_max_tables = 8 * 1024 * 1024
 const native_arm64_image_max_bytes = native_arm64_image_header_size +
 	native_batch_receipt_limit * native_arm64_image_entry_size + native_arm64_image_max_tables
 const native_arm64_image_input = 'code' + native_arm64_image_extension
-const native_arm64_runner_filename = 'libVoxLibJSBulkRunner.dylib'
 const native_arm64_jit_enabled = os.getenv('VOX_LIBJS_NATIVE_ARM64_JIT') != '0'
 const native_arm64_lazy_staging = os.getenv('VOX_LIBJS_NATIVE_ARM64_LAZY_STAGING') != '0'
 
@@ -26,10 +26,25 @@ $if macos && arm64 {
 	fn C.vox_libjs_arm64_entry(image voidptr, index u32) voidptr
 }
 
-fn packaged_native_arm64_runner() string {
+fn packaged_native_arm64_runner(preamble string) string {
 	$if macos && arm64 {
 		executable := native_cache_executable() or { return '' }
-		path := os.join_path(os.dir(executable), native_arm64_runner_filename)
+		directory := os.dir(executable)
+		if os.file_name(directory) != 'MacOS' { return '' }
+		// A running process can open the runner after the app was updated.
+		// Bind the lookup to the generated ABI rather than a fixed filename.
+		name := if preamble == '' {
+			mut scratch := platform.begin_thread_scratch('LibJS packaged arm64 runner')
+			defer { scratch.finish() }
+			mut header := strings.new_builder(16384)
+			write_native_preamble(mut header, true, true)
+			generated := native_bulk_runner_filename(header.str())
+			scratch.leave()
+			generated.clone()
+		} else {
+			native_bulk_runner_filename(preamble)
+		}
+		path := os.join_path(directory, name.all_before_last('.o') + dl.dl_ext)
 		return if os.is_file(path) { path } else { '' }
 	} $else {
 		return ''
