@@ -1,5 +1,211 @@
 # ChatGPT instruction comparison
 
+## Binary operand tables for LibJS native compilation on December 3, 2026
+
+On Apple silicon, commit `53e0b07f8` passes bulk FastISel operand
+tables to system Clang in one little-endian file. The compiler assembles
+it into read-only storage and the generated native functions use
+32-bit-aligned aliases. The library key hashes the bytes as well
+as the generated program. The private absolute path is added to
+the compiler input after deriving the key. The portable C emitter
+is retained for other compilers and build modes.
+`VOX_LIBJS_NATIVE_BINARY_TABLES=0` selects it on the same executable.
+
+### Compiler component
+
+A guarded cold visit on the 33-unit `899adb932` production build
+captured the generated C inputs for the original ChatGPT script
+archive. The browser exited zero and its active PNG matched the
+existing `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+reference. The initial content audit omitted button ARIA labels
+and failed the complete content gate. The batch files are used for
+the compiler diagnostic only. The browser had 3,597 installed
+bodies in 29 compiler invocations at shutdown.
+
+Three matched 128-entry translation units used Apple Clang
+`2100.4.1.1`, arm64, the macOS 27.2 SDK, `-O0 -std=c11
+-fno-strict-aliasing`, and FastISel. The translation kept the order
+and numbers of operands in each table. Each object exported all 128
+native entries. Hardware readings cover the direct `clang -cc1`
+process through object emission and precede zombie reaping. The
+linker and browser were outside this component. All final compiler
+invocations and their guard exited zero.
+
+| Batch | C literals | Binary operand tables | Median reduction |
+| --- | ---: | ---: | ---: |
+| 1 | 489,415,400 / 491,112,433 / 482,228,078 | 456,350,407 / 449,525,798 / 454,320,012 | 7.17% |
+| 2 | 518,858,908 / 527,026,096 / 527,349,770 | 482,289,608 / 489,800,306 / 480,306,061 | 8.49% |
+| 3 | 516,384,979 / 517,868,385 / 517,727,660 | 456,644,324 / 455,815,474 / 457,432,585 | 11.80% |
+
+Control C inputs had SHA-256 values
+`630312cf39cd82ea97caa7625373110f83fed895552735710f35be2d038ba2ab`,
+`b21d441df85d4debe15781e30316b3c09d33277619530cc8c050b51c2a8b1665`,
+and `38bf31826ae637fb04455b12c382e14bd22355860eee6e2cd239e6f4efa51c11`.
+The C source sizes were 434,225, 543,539, and 800,490 bytes.
+Candidate C plus binary bytes were 113,937 + 161,296,
+124,630 + 209,196, and 117,485 + 339,972. Object bytes were
+247,368 to 243,192, 302,920 to 298,800, and 427,680 to 423,488.
+
+### Focused verification
+
+V `0.5.2 3c6a222` ran the native tables, whole-function plans,
+helper spans and background completion tests with `-enable-globals
+-memory-limit 10G -cc clang`. All four files passed in default GC,
+`-gc none`, and staged `-prod -prealloc -gc none -d vox_js_heap`
+with both arena and retired-heap poisoning. The three emitter and
+execution suites also passed with the portable control enabled.
+The regression checks that two libraries with identical generated
+programs and different table bytes have different identities. It
+loads the published output through a cache hit and exercises an
+absolute private path containing spaces, quotes and non-ASCII text.
+The exact upstream AST checks returned 99 of 100 in both GC modes,
+with the existing `classes.js` mismatch.
+
+### Published cold and warm replay
+
+The 33-unit parallel `-prod` build verified its inputs and had
+executable SHA-256
+`3842acd3c744e38154618aca0051552d2873d225fa1890bc747d053b2c969913`.
+The build inputs included local changes. LibJS headless smoke and
+its guard exited zero.
+
+Separate fresh-profile diagnostics trained both emitters at active
+1× scale with 21 seconds of observation. Each installed 7,952
+bodies through shutdown. The observer independently recovered 63
+binary payloads from the candidate's private compiler jobs and
+found the exact bytes in the published libraries. The candidate
+cache contained 63 128-body receipts and one 16-body receipt. At
+capture the candidate had executed 16 native entries and 534
+native steps. The portable control executed zero native entries
+in its training capture.
+
+Fresh revisits reopened 3,910 bodies with the portable emitter and
+3,920 with binary tables. The latter executed 361,694 native
+entries and 13,267,288 direct steps. The former executed 362,519
+native entries and 13,181,989 direct steps. Both used
+`/usr/bin/false` as the compiler and recorded zero completed
+compiler invocations. Uncovered cache entries reached the
+intentionally failing compiler command during both revisits.
+These activation checks used independently trained caches.
+
+Four alternating cold pairs on the same executable used a fixed
+five-second observation setting, active 1× render, and fresh
+browser, HTTP, bytecode and native caches. Every capture passed
+full content, author bootstrap, and the retained exact active PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Every visit executed with LibJS and JavaScriptCore uninitialized.
+The counters cover the Vox process from launch through PNG
+encoding. External compiler instructions are outside this interval.
+
+| Pair | Portable C tables | Binary tables | Installed bodies at capture, portable / binary |
+| --- | ---: | ---: | ---: |
+| 1 | 28,459,622,960 | 27,791,020,460 | 400 / 272 |
+| 2 | 28,131,848,755 | 27,788,241,611 | 656 / 656 |
+| 3 | 28,110,561,089 | 27,770,154,852 | 656 / 527 |
+| 4 | 29,690,934,795 | 28,996,956,871 | 654 / 784 |
+
+The medians were 28,295,735,857.5 and 27,789,631,035.5, a **1.79%**
+reduction. The four within-pair savings were 668,602,500,
+343,607,144, 340,406,237 and 693,977,924 instructions. The overall
+ranges overlapped. Host launch loads were 6.28–7.60 on 18 logical
+CPUs, and the fixed observation window included different numbers
+of completed batches. All browser exits and the guard exit were
+zero. The guard adopted 12 browser PIDs and sampled a peak aggregate
+RSS of 857,079,808 bytes without adoption errors.
+
+The separate live guest visit loaded the composer and installed
+7,184 bodies. LibJS executed 6,836 native entries and 161,196
+direct steps by capture. The startup transport warning
+`lightweight_web_app_entry_transport_failed initial transport_error`
+recurred. The browser and guard exited zero. This visit verified
+composer load and left prompt submission unverified.
+
+### Cold comparison against Brave
+
+Seven alternating pairs used unchanged original-origin replay,
+fresh private profiles and caches, five seconds of settling, and
+an unfocused 1024×768 viewport at 2× scale. The OS filesystem and
+shader caches were retained. Exclusive coalition counts start at
+browser creation. Vox's counter follows PNG encoding. Brave's
+lower and upper readings bracket CDP capture and delivery.
+The manifest and retained PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.59 reported Chrome/158.0.8127.92. The launcher and
+framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+One-minute launch loads were 6.46–8.47 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox compiled bodies at capture |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 50,016,000,609, ownership rejected | 16,641,597,755–16,658,077,150 | 29,586,332,518 | 784 |
+| 2 | 48,644,243,354 | 16,600,386,773–16,613,547,541 | 28,476,151,785 | 656 |
+| 3 | 50,019,390,683 | 16,570,464,807–16,597,063,673 | 28,321,811,888 | 527 |
+| 4 | 47,840,675,335 | 16,733,927,937–16,746,264,905 | 28,221,794,726 | 656 |
+| 5 | 46,875,275,371 | 16,585,470,106–16,594,870,300 | 28,537,978,306 | 784 |
+| 6 | 45,587,286,489, ownership rejected | 16,655,736,849–16,673,720,121 | 28,407,794,100 | 784 |
+| 7 | 51,160,632,485 | 16,548,346,545–16,567,243,990 | 28,425,612,946 | 656 |
+
+All 14 browsers exited zero. The independent verifier passed all
+14 captures for full content, original bootstrap, and exact
+pixel equality. Vox executed the page under LibJS without a
+JavaScriptCore context. The ownership audit rejected Vox pairs
+1 and 6. The five admissible pairs had medians of
+**48,644,243,354 Vox instructions** and **16,585,470,106 Brave
+lower-bound instructions**. The highest admissible Vox count
+divided by the lowest Brave lower bound was **3.0916×**. The
+benchmark and guard exited 1. The guard reported 65 adopted
+process identities, a peak sampled RSS of 858,537,984 bytes, and
+zero adoption errors. The Brave performance target remains open.
+
+The first preflight ended before either browser launched because
+the existing `pixel_diff` executable aborted. A fresh guarded
+build of `tools/pixel_diff.v` passed the sealed-reference preflight
+and was pinned across all seven pairs. Fixture references and
+limits were retained.
+
+### Bytecode completion diagnostic
+
+Four extra same-build cold comparisons alternated the separate
+bytecode-cache completion helper in enabled, disabled, disabled,
+and enabled order. Native compilation stayed enabled throughout.
+The environment switch for this diagnostic was
+`VOX_LIBJS_CODE_CACHE_COMPLETE=0`. The four pairs used the same
+original-origin archive, 2× reference and launch-through-PNG
+boundaries as the Brave comparison.
+
+| Pair | Bytecode completion | Vox coalition checkpoint | Vox process instructions | Compiled native bodies |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Enabled | 47,981,850,981 | 29,626,858,312 | 784 |
+| 2 | Disabled | 38,309,329,736 | 28,129,329,467 | 528 |
+| 3 | Disabled | 39,363,968,391, ownership rejected | 28,115,956,172 | 656 |
+| 4 | Enabled | 46,332,020,880 | 28,360,126,760 | 656 |
+
+All eight captures passed full content and exact pixel checks.
+All browsers exited zero. The driver and guard exited 1, and
+independent verification exited zero. The guard adopted 41
+process identities and sampled a peak RSS of 869,105,664 bytes.
+One-minute launch loads were 5.19–7.04. The one admitted helper-off
+run remained slower than its Brave lower bound of 16,595,545,395
+instructions. Compiler progress and browser-process work also
+varied, so these four trials do not isolate the helper's CPU cost.
+The shipped bytecode completion policy stays enabled.
+
+### Broader verification
+
+The paired process differences each exceeded the 5,000,000
+instruction checkpoint. Six pixel-comparer controls passed.
+Of 20 production screenshot and reftest cases, 16 were exact,
+including all nine SVG tests. `canvas-text` passed its existing
+fuzzy limits. The three existing upstream differences were
+6,106 pixels in `inline-node`, 2,345 in `ordered-list`, and 9,976
+in `text-decorations`. On the pinned build, all three rerenders
+using portable tables matched the candidate PNGs exactly. The
+visual guard exited zero.
+The 11 staged GG renderer suites and their guard passed. Both
+exact AST checks kept the existing `classes.js` difference.
+
 ## Origin-thread LibJS compiler completion on December 3, 2026
 
 Commit `d0e137428` notifies the browser when a background native
