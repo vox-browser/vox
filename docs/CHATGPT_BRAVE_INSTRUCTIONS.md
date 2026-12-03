@@ -1,5 +1,147 @@
 # ChatGPT instruction comparison
 
+## Packed native libraries and shared bulk returns on December 3, 2026
+
+The preceding warm profile found 602 of 713 main-thread stack samples
+in a system call made by dyld while mapping LibJS's cached native
+libraries. Those samples include time waiting for the call. Commit
+`9b1bd7e71` lets the cache capture and packaging tools preserve the
+compiler flags for each batch, including startup `-O2`, bulk `-O0`,
+and the Apple arm64 FastISel flags. Older receipts and object
+checkpoints retain their original `-O2` interpretation.
+All 32 packaging and benchmark-receipt tests passed under the memory
+guard. The focused tests check mixed flags, equivalent entry results
+and rejection of altered flags in an existing checkpoint.
+
+### Same-browser packed cache comparison
+
+The 33-unit parallel-C production executable at `0918144a4` had
+SHA-256 `7254b2834cb429ec8ce4599935c2dbeffcc8a2bad9b127c3f563c49198aa9edd`.
+Cold archive training installed 3,600 native bodies. The loaded set
+contained one optimized library and 28 bulk libraries. With each
+batch's original optimization flags, the packer linked the selected
+objects into one 16,395,560-byte image. Their separate images totaled
+17,039,640 bytes. All 3,600 cache keys and entry bindings were preserved.
+
+The separate and grouped caches each had their lookup indexes primed
+before measurement. The first grouped visit verified the new image
+and learned its index. Its recorded native load time was 405.19 ms.
+The first separate-cache reopen loaded and learned its index in
+147.10 ms. Those first opens were diagnostics and used separate loader
+tracing settings. The matched warm visits used the read-only index,
+fresh browser profiles and HTTP caches, identical initial bytecode
+cache inputs, and `/usr/bin/false` in place of Clang. Both layouts
+reported the expected compiler rejection when missing bodies reached
+that disabled compiler. There were zero successful compiler
+invocations and zero invalid cache entries.
+
+In the separate eligibility reopens the loader traced 29 and one
+native libraries, respectively. They executed 223,220 and 223,172
+native entries, with 8,152,742 and 8,151,994 direct native steps.
+JavaScriptCore stayed uninitialized. Every warm capture matched the
+original active 1× PNG with SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+| Warm pair | Separate-library Vox process instructions | Grouped-library Vox process instructions | Separate native lookup and loading | Grouped native lookup and loading |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 26,118,205,957 | 25,842,370,381 | 12.293 ms | 1.790 ms |
+| 2 | 25,979,428,632 | 25,808,752,011 | 12.669 ms | 1.988 ms |
+| 3 | 26,134,343,551 | 25,856,686,330 | 11.922 ms | 1.957 ms |
+| 4 | 26,119,846,543 | 25,879,038,940 | 12.684 ms | 2.035 ms |
+| 5 | 25,921,968,756 | 25,970,342,786 | 12.876 ms | 2.158 ms |
+
+Grouped native lookup and loading took a median **1.99 ms**, down
+from **12.67 ms**. From launch through PNG encoding, the Vox process
+median fell from **26,118,205,957** to **25,856,686,330** instructions,
+a **1.00%** reduction. These are warm Vox process results. The grouped
+cache was built offline. One-minute launch loads ranged from 14.22 to
+24.65 on 18 logical CPUs. All observed browser exits were zero. The
+two initial observer exits were 1 because the harness rejected the
+deliberate compiler rejection and then required absent execution
+diagnostics in a timed run. The corrected observer resumed with the
+successful first timed capture and exited zero under the memory guard.
+Its guard adopted nine new PIDs and sampled 586,465,280 bytes peak RSS.
+
+### Shared return emission
+
+Commit `f6f608fe2` emits one C helper for returns in bulk LibJS
+compilation. The helper preserves the returned value, clears the
+exception register and accounts for the instruction once. An empty
+operand or exhausted budget goes through the existing VM callback.
+
+Using Clang's arm64 FastISel flags, three alternating compiler pairs on
+each of two archived ChatGPT translation units measured from `-cc1`
+entry through object emission. The prototype changed only the emitted
+return sequence. The guard and all compiler processes exited zero.
+
+| Captured C SHA-256 | Shared return sites | Previous median compiler instructions | Shared-helper median | Fewer instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `96462ec66eeeffa26198558e2ec30a2960bbc0af7f56f16dba2dfe02af7ed39e` | 256 | 3,623,364,832 | 3,528,180,660 | 2.63% |
+| `5c88ec32f617cff0df234d9b26df5adee5c3c74dfbc3a504f5007415d6042095` | 267 | 2,129,662,760 | 2,027,505,338 | 4.80% |
+
+In a separate execution fixture, three alternating pairs ran one
+million calls each through the same compiled return body. Every
+process produced checksum `3999998000000` and verified return
+registers, budget and direct-step counts. With an active budget the
+median fell from 127,037,566 to 126,006,887 instructions. With an
+unlimited budget it rose from 117,006,887 to 119,006,887. These are
+isolated execution results.
+
+The focused native dispatch, interpreter and cache tests exited zero
+with V `0.5.2 3c6a222` and `-enable-globals -memory-limit 10G -cc clang`
+in default GC, `-gc none`, and staged `-prealloc -gc none -d vox_js_heap`
+with 4 MiB collection triggers. The dispatch test also passed standard
+`-prealloc -gc none`. The exact AST comparison exited 1 with 99 of
+100 passing and the existing `classes.js` mismatch.
+
+### Cold comparison with shared returns
+
+The production receipt verified `f6f608fe2` and its unchanged build
+inputs across the build. Compilation started at `9b1bd7e71` with the
+return change already present in the working checkout. The published
+33-unit parallel-C executable had SHA-256
+`7fbaa5885a000a41ad967e99ea1cbdab15fe9fd3a1beedf40b6ab6db8d8edb2c`
+and passed the explicit LibJS smoke.
+
+The official driver used the original v2 archive, 1024×768 viewport at
+2×, 5-second settle, cold private profiles and caches, and seven
+alternating pairs with `--vox-js-engine libjs --unfocused`. It pinned
+1,409 inputs. One-minute launch loads were 6.46–12.01 on 18 logical
+CPUs. Counts cover the exclusive coalition from launch through document
+PNG encoding, with Brave's setup and CDP delivery interval as before.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 60,315,260,491 | 17,215,816,614–17,254,862,303 | 31,553,820,689 | 528 |
+| 2 | 52,568,231,499 | 16,766,541,386–16,780,073,124 | 29,931,647,049 | 272 |
+| 3 | 50,904,575,326 | 16,816,494,411–16,823,077,546 | 29,802,721,725 | 400 |
+| 4 | 51,526,202,464 | 16,679,124,523–16,712,749,228 | 29,560,666,778 | 272 |
+| 5 | 53,496,408,835 | 16,742,487,057–16,742,487,057 | 29,821,086,684 | 272 |
+| 6 | 52,238,970,133, ownership rejected | 16,946,663,333–16,972,321,556 | 30,439,179,954 | 400 |
+| 7 | 53,880,659,365 | 17,177,590,590–17,188,211,601 | 30,677,387,038 | 400 |
+
+The six audited pairs had medians of **53,032,320,167 for Vox** and
+**16,791,517,898.5 for Brave's lower bound**. The highest audited Vox
+upper bound divided by the lowest paired Brave lower bound was **3.6162**.
+The rejected pair leaves the cohort below the acceptance minimum. All
+14 browser kernel exits were zero. A separate guarded recheck confirmed
+full document content and exact pixel equality for every pair, including
+the ownership-rejected capture. The comparison observer and guard exited
+1. The guard adopted 90 PIDs and sampled 876,363,776 bytes peak RSS.
+The independent content and pixel guard exited zero.
+
+A separate training visit installed 4,240 bodies in 34 compiler
+invocations. A fresh process using the cache with Clang disabled
+reopened 2,666 bodies, executed 286,610 native entries and recorded
+9,967,108 direct native steps. JavaScriptCore stayed uninitialized.
+Both sessions matched the active 1× reference and exited zero under
+the memory guard.
+
+The separate live guest visit rendered the composer, installed 2,832
+native bodies and executed 240 native entries. The site still logged the
+startup transport error. The browser and guard exited zero, and prompt
+delivery remains unverified.
+
 ## LibJS link serialization and first-match selectors on December 3, 2026
 
 The warm archive stack profile on executable
