@@ -11,7 +11,8 @@ fn index_native_run(mut vm VM, source string) !Value {
 
 fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exotics() {
 	defer { set_native_indices_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-native-index-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-native-index-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut counts := []NativeCodeActivity{}
 	for enabled in [false, true] {
@@ -47,7 +48,8 @@ fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exoti
 
 fn test_native_indices_keep_exact_budgets_and_compiler_free_fresh_vm_reuse() {
 	defer { set_native_indices_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-index-budget-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-index-budget-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut results := [][]string{}
 	for mode in 0 .. 3 {

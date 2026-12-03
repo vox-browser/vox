@@ -21,13 +21,16 @@ static int property_index(void *state,void *plan,void *values,NV *out) {
 }'
 }
 
+fn native_index_candidate(instruction Instruction, executable &Executable) bool {
+	if !use_native_indices() || instruction.op != .get_property { return false }
+	kind := instruction.rhs.operand_type() or { return false }
+	if kind != .constant { return true }
+	index := instruction.rhs.index()
+	return index < u32(executable.constants.len) && executable.constants[index].is_number()
+}
+
 fn native_index_instruction(instruction Instruction, executable &Executable, pc u32) string {
-	if !use_native_indices() || instruction.op != .get_property { return '' }
-	kind := instruction.rhs.operand_type() or { return '' }
-	if kind == .constant {
-		index := instruction.rhs.index()
-		if index >= u32(executable.constants.len) || !executable.constants[index].is_number() { return '' }
-	}
+	if !native_index_candidate(instruction, executable) { return '' }
 	plan := native_property_plan(instruction, executable, pc) or { return '' }
 	dst := instruction.dst.slot(executable, 0, true) or { return '' }
 	return '{ static const uint32_t plan[]={${plan}}; NV result; if(!property_index(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${dst}]=result; }'

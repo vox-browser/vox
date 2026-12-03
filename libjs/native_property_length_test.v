@@ -11,7 +11,8 @@ fn length_native_run(mut vm VM, source string) !Value {
 
 fn test_native_lengths_keep_live_arrays_utf16_and_exotic_getters() {
 	defer { set_native_lengths_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-native-length-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-native-length-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut counts := []NativeCodeActivity{}
 	for enabled in [false, true] {
@@ -44,7 +45,8 @@ fn test_native_lengths_keep_live_arrays_utf16_and_exotic_getters() {
 
 fn test_native_lengths_keep_exact_budget_and_compiler_free_reopen() {
 	defer { set_native_lengths_for_testing(true) }
-	cache := os.join_path(os.temp_dir(), 'vox-length-budget-' + rand.uuid_v4())
+	tmp := os.getenv('TMPDIR')
+	cache := os.join_path(if tmp == '' { os.temp_dir() } else { tmp }, 'vox-length-budget-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
 	mut results := [][]string{}
 	for mode in 0 .. 3 {

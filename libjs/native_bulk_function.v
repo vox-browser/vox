@@ -1,0 +1,191 @@
+module libjs
+
+import os
+import strings
+
+const native_bulk_functions_enabled = os.getenv('VOX_LIBJS_NATIVE_WHOLE_PLANS') != '0'
+const native_bulk_function_minimum = 12
+const native_bulk_function_primitive_base = 32
+const native_plan_move = u32(7)
+const native_plan_end = u32(8)
+const native_plan_nop = u32(9)
+const native_plan_jump = u32(10)
+const native_plan_nullish = u32(11)
+const native_plan_coercible = u32(12)
+const native_plan_property = u32(13)
+const native_plan_length = u32(14)
+const native_plan_index = u32(15)
+
+$if test {
+	__global native_bulk_functions_for_test bool
+}
+
+fn use_native_bulk_functions() bool {
+	$if test {
+		if !native_bulk_functions_for_test { return false }
+	}
+	return native_bulk_functions_enabled && use_native_word_literals() && use_native_primitive_ops()
+}
+
+struct NativeBulkFunction {
+	steps      [][6]u32
+	properties [][native_property_plan_words]u32
+	fast_count int
+}
+
+fn native_bulk_function(executable &Executable) !NativeBulkFunction {
+	count := executable.instructions.len
+	if count < native_bulk_function_minimum || count != int(executable.bytecode_length) {
+		return NativeBulkFunction{}
+	}
+	mut steps := [][6]u32{len: count}
+	mut properties := [][native_property_plan_words]u32{}
+	mut fast_count := 0
+	for offset, instruction in executable.instructions {
+		op := instruction.op
+		pc := u32(offset)
+		if op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish]
+			&& instruction.target >= u32(count) {
+			return error('Jump target out of range')
+		}
+		mut step := native_bulk_step_record(instruction, executable, pc, true)!
+		if step[0] == 0 {
+			match op {
+				.mov {
+					step = [native_plan_move, native_slot(instruction.dst, executable)!,
+						native_slot(instruction.lhs, executable)!, u32(0), 0, 0]!
+				}
+				.end, .require_object_coercible {
+					kind := if op == .end { native_plan_end } else { native_plan_coercible }
+					step = [kind, native_slot(instruction.lhs, executable)!, u32(0), 0, 0, 0]!
+				}
+				.nop { step[0] = native_plan_nop }
+				.jump { step = [native_plan_jump, instruction.target, u32(0), 0, 0, 0]! }
+				.jump_if_nullish {
+					step = [native_plan_nullish, native_slot(instruction.lhs, executable)!,
+						instruction.target, u32(0), 0, 0]!
+				}
+				.get_property {
+					if plan := native_property_words(instruction, executable, pc) {
+						kind := if native_length_candidate(instruction, executable) {
+							native_plan_length
+						} else if native_index_candidate(instruction, executable) {
+							native_plan_index
+						} else { native_plan_property }
+						step = [kind, u32(properties.len), u32(0), 0, 0, 0]!
+						properties << plan
+					}
+				}
+				else {
+					binary := op in native_primitive_binary_ops
+					if binary || op in native_primitive_unary_ops {
+						right := if binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
+						step = [native_bulk_function_primitive_base + u32(op),
+							native_slot(instruction.lhs, executable)!, right,
+							native_slot(instruction.dst, executable)!, u32(0), 0]!
+					}
+				}
+			}
+		}
+		if step[0] != 0 && step[0] != native_plan_property { fast_count++ }
+		steps[offset] = step
+	}
+	return NativeBulkFunction{steps: steps, properties: properties, fast_count: fast_count}
+}
+
+// A wrapper supplies immutable per-function operands. Each direct operation
+// performs the same guards before charging the budget. Helpers retain control
+// of exceptions and suspension, including nonsequential return positions.
+fn write_native_bulk_function_runner(mut source strings.Builder) {
+	source.writeln('static uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,
+ uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}]) {
+ uint32_t current=*pc;
+ PropertyRead property=properties ? property_reader(state) : 0;
+ while(current<length) {
+  const uint32_t *row=steps[current];
+  uint32_t next=current+1;
+  switch(row[0]) {
+   case ${native_bulk_binding_step}: if(!binding_step(state,row+1,v,budget,limited,fast_steps)) goto fallback; break;
+   case ${native_bulk_argument_step}: if(!read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_bulk_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_bulk_jump_true_step}:
+   case ${native_bulk_jump_false_step}:
+   case ${native_bulk_not_step}: {
+    int truth=branch_truth(v[row[1]],budget,limited,fast_steps);
+    if(truth<0) goto fallback;
+    if(row[0]==${native_bulk_not_step}) v[row[2]]=boolean(!truth);
+    else if(truth==(row[0]==${native_bulk_jump_true_step})) next=row[2];
+    break;
+   }
+   case ${native_plan_move}: if(!move_value(v,row[1],row[2],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_plan_end}:
+    if(!finish_value(v,row[1],budget,limited,fast_steps)) goto fallback;
+    *pc=0xfffffffe; return UINT32_MAX;
+   case ${native_plan_nop}:
+   case ${native_plan_jump}:
+    if(!count_step(budget,limited,fast_steps)) goto fallback;
+    if(row[0]==${native_plan_jump}) next=row[1];
+    break;
+   case ${native_plan_nullish}:
+   case ${native_plan_coercible}: {
+    NV value=v[row[1]];
+    if(budget_empty(budget,limited) || NV_IS_EMPTY(value)) goto fallback;
+    int nullish=NV_IS_NULLISH(value);
+    if(nullish && row[0]==${native_plan_coercible}) goto fallback;
+    budget_step(budget,limited,fast_steps);
+    if(nullish) next=row[2];
+    break;
+   }
+   case ${native_plan_property}:
+   case ${native_plan_length}:
+   case ${native_plan_index}: {
+    const uint32_t *plan=properties[row[1]];
+    if(!budget_empty(budget,limited)) {
+     double n;
+     NV result;
+     if(row[0]==${native_plan_length} && property_length(state,(void*)plan,v,&n)) {
+      budget_step(budget,limited,fast_steps); v[plan[3]]=num(n); break;
+     }
+     if(row[0]==${native_plan_index} && property_index(state,(void*)plan,v,&result)) {
+      budget_step(budget,limited,fast_steps); v[plan[3]]=result; break;
+     }
+    }
+    uint32_t resumed=property(state,(void*)plan);
+    if(resumed!=next) return resumed;
+    break;
+   }')
+	for ops in [native_primitive_unary_ops, native_primitive_binary_ops] {
+		for op in ops {
+			if op == .add { continue }
+			kind := native_bulk_function_primitive_base + u32(op)
+			code := native_primitive_step_source(op, 'v[row[1]]', 'v[row[2]]', 'v[row[3]]')
+				.replace('SLOW', 'fallback').replace('BUDGET', 'budget_step(budget,limited,fast_steps);')
+			source.writeln('case ${kind}: { if(budget_empty(budget,limited)) goto fallback; ${code} break; }')
+		}
+	}
+	source.writeln('default: goto fallback;
+  }
+  current=next;
+  continue;
+ fallback: {
+   uint32_t resumed=slow(state,current);
+   if(resumed!=current+1) return resumed;
+   current=resumed;
+  }
+ }
+ if(current!=UINT32_MAX) *pc=current;
+ return UINT32_MAX;
+}')
+}
+
+fn (plan &NativeBulkFunction) write_source(mut source strings.Builder, index int) {
+	source.writeln('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) {')
+	write_native_word_table(mut source, 'steps', &plan.steps[0][0], plan.steps.len, 6, false)
+	mut properties := '0'
+	if plan.properties.len > 0 {
+		write_native_word_table(mut source, 'properties', &plan.properties[0][0], plan.properties.len,
+			native_property_plan_words, false)
+		properties = 'properties.values'
+	}
+	source.writeln('return run_bulk_function(state,v,budget,limited,pc,slow,fast_steps,argc,${plan.steps.len}u,steps.values,${properties}); }')
+}

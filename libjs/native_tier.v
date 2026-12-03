@@ -394,6 +394,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	source.writeln(native_length_helpers())
 	source.writeln(native_index_helpers())
 	source.writeln(native_binding_helpers())
+	whole_functions := fast_compile && use_native_bulk_functions()
 	if fast_compile {
 		source.writeln(native_bulk_budget_helpers)
 		source.writeln(native_bulk_step_helpers)
@@ -401,6 +402,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		source.writeln(native_bulk_move_helper)
 		source.writeln(native_bulk_planned_steps)
 		if use_native_combined_helpers { source.writeln(native_combined_helper_steps) }
+		if whole_functions { write_native_bulk_function_runner(mut source) }
 	}
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
@@ -415,6 +417,14 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	mut move_dispatch := strings.new_builder(256)
 	mut planned_dispatch := strings.new_builder(256)
 	for index, executable in executables {
+		if whole_functions {
+			plan := native_bulk_function(executable)!
+			if plan.steps.len > 0 {
+				plan.write_source(mut source, index)
+				fast_count += plan.fast_count
+				continue
+			}
+		}
 		moves := if fast_compile { native_bulk_move_table(executable)! } else { NativeBulkMoveTable{} }
 		steps := if fast_compile {
 			native_bulk_step_table(executable, bulk_primitive_truth && !keep_inline_bulk_branches)!
@@ -686,81 +696,90 @@ fn native_bulk_instruction(instruction Instruction, executable &Executable, pc u
 	}
 }
 
+// These operations can share the same lowering with a bulk function plan.
+const native_primitive_unary_ops = [OpCode.increment, .decrement, .to_numeric, .unary_plus,
+	.unary_minus, .typeof_op, .bitwise_not, .to_string, .to_property_key]
+const native_primitive_binary_ops = [OpCode.add, .sub, .mul, .div, .mod_, .exp, .less_than,
+	.less_than_equals, .greater_than, .greater_than_equals, .strict_equals, .strict_inequals,
+	.loose_equals, .loose_inequals, .bitwise_and, .bitwise_or, .bitwise_xor, .left_shift,
+	.right_shift, .unsigned_right_shift]
+
 fn native_fast_instruction(instruction Instruction, executable &Executable) !string {
-	if instruction.op in [.jump, .nop] { return 'BUDGET' }
-	if instruction.op == .get_argument {
+	op := instruction.op
+	if op in [.jump, .nop] { return 'BUDGET' }
+	if op == .get_argument {
 		dst := native_slot(instruction.dst, executable)!
 		argument := u64(executable.registers_and_locals_count) + u64(executable.constants.len) + instruction.identifier
 		return 'BUDGET v[${dst}]=argc>${instruction.identifier}u ? v[${argument}] : (NV){0};'
 	}
-	if instruction.op !in [.mov, .end, .jump_if_true, .jump_if_false, .jump_if_nullish, .add, .sub,
-		.mul, .div, .mod_, .exp, .less_than, .less_than_equals, .greater_than, .greater_than_equals, .strict_equals,
-		.strict_inequals, .loose_equals, .loose_inequals, .increment, .decrement, .to_numeric, .unary_plus, .unary_minus, .not_op, .typeof_op,
-		.bitwise_not, .bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift, .unsigned_right_shift,
-		.require_object_coercible, .to_string, .to_property_key] {
+	binary := op in native_primitive_binary_ops
+	if binary || op in native_primitive_unary_ops {
+		if !use_native_primitive_ops() && op in [.typeof_op, .loose_equals, .loose_inequals] { return '' }
+		left := 'v[${native_slot(instruction.lhs, executable)!}]'
+		right := if binary { 'v[${native_slot(instruction.rhs, executable)!}]' } else { '' }
+		dst := 'v[${native_slot(instruction.dst, executable)!}]'
+		return native_primitive_step_source(op, left, right, dst)
+	}
+	if op !in [.mov, .end, .jump_if_true, .jump_if_false, .jump_if_nullish, .not_op, .require_object_coercible] {
 		return ''
 	}
-	if instruction.op == .typeof_op && !use_native_primitive_ops() { return '' }
-	lhs := native_slot(instruction.lhs, executable)!
-	left := 'v[${lhs}]'
+	left := 'v[${native_slot(instruction.lhs, executable)!}]'
 	mut code := 'if(NV_IS_EMPTY(${left})) goto SLOW;\n'
-	if instruction.op == .typeof_op {
-		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=(NV){type_name}; }'
-	}
-	if instruction.op == .end {
+	if op == .end {
 		return code + 'BUDGET v[${register_return_value}]=${left}; v[${register_exception}]=immediate(${value_empty_bits});'
 	}
-	if instruction.op == .mov {
+	if op == .mov {
 		return code + 'BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
 	}
-	if instruction.op in [.jump_if_nullish, .require_object_coercible] {
+	if op in [.jump_if_nullish, .require_object_coercible] {
 		nullish := '(NV_IS_NULLISH(${left}))'
-		return if instruction.op == .jump_if_nullish { code + 'BUDGET if${nullish} goto L${instruction.target};' }
+		return if op == .jump_if_nullish { code + 'BUDGET if${nullish} goto L${instruction.target};' }
 			else { code + 'if${nullish} goto SLOW; BUDGET' }
 	}
-	if instruction.op in [.to_string, .to_property_key, .to_numeric] {
-		guard := match instruction.op {
+	if !use_native_primitive_ops() {
+		code += 'if(tag(${left})==${int(ValueTag.string)}) goto SLOW;\n'
+	}
+	// BigInt goes through the VM before the instruction is charged.
+	code += '{ int truth=primitive_truth(${left}); if(truth<0) goto SLOW; BUDGET '
+	if op == .not_op {
+		return code + 'v[${native_slot(instruction.dst, executable)!}]=boolean(!truth); }'
+	}
+	return code + 'if(${if op == .jump_if_false { '!' } else { '' }}truth) goto L${instruction.target}; }'
+}
+
+fn native_primitive_step_source(op OpCode, left string, right string, destination string) string {
+	mut code := 'if(NV_IS_EMPTY(${left})) goto SLOW;\n'
+	if op == .typeof_op {
+		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET ${destination}=(NV){type_name}; }'
+	}
+	if op in [.to_string, .to_property_key, .to_numeric] {
+		guard := match op {
 			.to_string { 'tag(${left})==${int(ValueTag.string)}' }
 			.to_property_key { 'tag(${left})==${int(ValueTag.string)} || tag(${left})==${int(ValueTag.symbol)}' }
 			else { 'number(${left}) || tag(${left})==${int(ValueTag.bigint)}' }
 		}
-		return code + 'if(!(${guard})) goto SLOW; BUDGET v[${native_slot(instruction.dst, executable)!}]=${left};'
+		return code + 'if(!(${guard})) goto SLOW; BUDGET ${destination}=${left};'
 	}
-	if instruction.op in [.jump_if_true, .jump_if_false, .not_op] {
-		if !use_native_primitive_ops() {
-			code += 'if(tag(${left})==${int(ValueTag.string)}) goto SLOW;\n'
-		}
-		// BigInt goes through the VM before the instruction is charged.
-		code += '{ int truth=primitive_truth(${left}); if(truth<0) goto SLOW; BUDGET '
-		if instruction.op == .not_op {
-			return code + 'v[${native_slot(instruction.dst, executable)!}]=boolean(!truth); }'
-		}
-		return code + 'if(${if instruction.op == .jump_if_false { '!' } else { '' }}truth) goto L${instruction.target}; }'
+	if use_native_primitive_ops() && op in [.strict_equals, .strict_inequals, .loose_equals, .loose_inequals] {
+		return code + native_primitive_equality(op, left, right, destination)
 	}
-	if instruction.op in [.strict_equals, .strict_inequals, .loose_equals, .loose_inequals] {
-		if use_native_primitive_ops() { return code + native_primitive_equality(instruction, executable, left)! }
-		if instruction.op in [.loose_equals, .loose_inequals] { return '' }
-	}
-	dst := native_slot(instruction.dst, executable)!
-	if instruction.op in [.increment, .decrement, .unary_plus, .unary_minus, .bitwise_not] {
+	if op in [.increment, .decrement, .unary_plus, .unary_minus, .bitwise_not] {
 		code += 'if(!number(${left})) goto SLOW;\n'
-		value := match instruction.op {
+		value := match op {
 			.increment { 'decoded_number(${left})+1' }
 			.decrement { 'decoded_number(${left})-1' }
 			.unary_minus { '-decoded_number(${left})' }
 			.bitwise_not { 'signed_bits(~uint32_bits(decoded_number(${left})))' }
 			else { 'decoded_number(${left})' }
 		}
-		return code + 'BUDGET v[${dst}]=num(${value});'
+		return code + 'BUDGET ${destination}=num(${value});'
 	}
-	rhs := native_slot(instruction.rhs, executable)!
-	right := 'v[${rhs}]'
-	if use_native_primitive_ops() && instruction.op in [.less_than, .less_than_equals, .greater_than, .greater_than_equals] {
-		op := native_number_operator(instruction.op)
-		return code + '{ int strings=tag(${left})==${int(ValueTag.string)} && tag(${right})==${int(ValueTag.string)}; if(!strings && (!number(${left}) || !number(${right}))) goto SLOW; BUDGET v[${dst}]=boolean(strings ? string_order(${left},${right}) ${op} 0 : decoded_number(${left}) ${op} decoded_number(${right})); }'
+	if use_native_primitive_ops() && op in [.less_than, .less_than_equals, .greater_than, .greater_than_equals] {
+		operator := native_number_operator(op)
+		return code + '{ int strings=tag(${left})==${int(ValueTag.string)} && tag(${right})==${int(ValueTag.string)}; if(!strings && (!number(${left}) || !number(${right}))) goto SLOW; BUDGET ${destination}=boolean(strings ? string_order(${left},${right}) ${operator} 0 : decoded_number(${left}) ${operator} decoded_number(${right})); }'
 	}
 	code += 'if(!number(${left}) || !number(${right})) goto SLOW;\n'
-	return code + 'BUDGET v[${dst}]=${native_number_binary(instruction.op, 'decoded_number(${left})', 'decoded_number(${right})')};'
+	return code + 'BUDGET ${destination}=${native_number_binary(op, 'decoded_number(${left})', 'decoded_number(${right})')};'
 }
 
 fn native_number_operator(op OpCode) string {

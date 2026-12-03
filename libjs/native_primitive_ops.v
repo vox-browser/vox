@@ -92,19 +92,17 @@ static int primitive_equal(NV a,NV b) {
 '
 }
 
-fn native_primitive_equality(instruction Instruction, executable &Executable, left string) !string {
-	right := 'v[${native_slot(instruction.rhs, executable)!}]'
-	dst := native_slot(instruction.dst, executable)!
+fn native_primitive_equality(op OpCode, left string, right string, destination string) string {
 	mut code := 'if(NV_IS_EMPTY(${right}) || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n'
-	loose := instruction.op in [.loose_equals, .loose_inequals]
+	loose := op in [.loose_equals, .loose_inequals]
 	nullish := '(NV_IS_NULLISH(${left}) && NV_IS_NULLISH(${right}))'
 	if loose {
 		// Cross-type coercion (including author hooks) remains in the VM.
 		code += 'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n'
 	}
-	negate := if instruction.op in [.strict_inequals, .loose_inequals] { '!' } else { '' }
+	negate := if op in [.strict_inequals, .loose_inequals] { '!' } else { '' }
 	equal := if loose { '(${nullish} || primitive_equal(${left},${right}))' } else { 'primitive_equal(${left},${right})' }
-	return code + 'BUDGET v[${dst}]=boolean(${negate}${equal});'
+	return code + 'BUDGET ${destination}=boolean(${negate}${equal});'
 }
 
 // Created outside execution, then kept fixed and rooted for the VM lifetime.

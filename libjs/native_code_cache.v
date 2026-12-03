@@ -118,6 +118,7 @@ fn native_cache_abi() !string {
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_bulk_function.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_tables.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_combined_helpers.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +

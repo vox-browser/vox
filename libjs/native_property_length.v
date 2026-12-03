@@ -21,14 +21,18 @@ static int property_length(void *state,void *plan,void *values,double *out) {
 }'
 }
 
-fn native_length_instruction(instruction Instruction, executable &Executable, pc u32) string {
-	if !use_native_lengths() || instruction.op != .get_property { return '' }
-	kind := instruction.rhs.operand_type() or { return '' }
-	if kind != .constant { return '' }
+fn native_length_candidate(instruction Instruction, executable &Executable) bool {
+	if !use_native_lengths() || instruction.op != .get_property { return false }
+	kind := instruction.rhs.operand_type() or { return false }
+	if kind != .constant { return false }
 	index := instruction.rhs.index()
-	if index >= u32(executable.constants.len) { return '' }
+	if index >= u32(executable.constants.len) { return false }
 	key := executable.constants[index]
-	if !key.is_string() || !PropertyName.from_primitive_string(key.as_string()).is_length_property() { return '' }
+	return key.is_string() && PropertyName.from_primitive_string(key.as_string()).is_length_property()
+}
+
+fn native_length_instruction(instruction Instruction, executable &Executable, pc u32) string {
+	if !native_length_candidate(instruction, executable) { return '' }
 	plan := native_property_plan(instruction, executable, pc) or { return '' }
 	dst := instruction.dst.slot(executable, 0, true) or { return '' }
 	return '{ static const uint32_t plan[]={${plan}}; double n; if(!property_length(state,(void*)plan,v,&n)) goto SLOW; BUDGET v[${dst}]=num(n); }'
