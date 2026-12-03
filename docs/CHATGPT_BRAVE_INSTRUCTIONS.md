@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## LibJS simple parameter plans on December 3, 2026
+
+Commit `971073205` prepares ordinary parameters once per compiled
+function body. Calls use its saved register slots or owned environment
+binding names. Closure instances share the plan, and releasing or
+restoring the parse arena preserves it. Complex parameters still
+initialize through their existing bytecode. The same-binary control
+was `VOX_LIBJS_SIMPLE_PARAMETER_PLAN=0`.
+
+The standalone fixture alternated six pairs in fresh processes built
+with V `0.5.2 3c6a222`, `-prod -prealloc -gc none -d vox_js_heap`.
+It trained eight native bodies, then ran with `/usr/bin/false` in
+place of Clang. The measured interval was one script calling ordinary,
+captured, mapped and duplicate-parameter functions 240,000 times. It
+checked the exact result 7,202,040,000. The two eligibility runs each
+entered native code 240,033 times and executed 1,620,209 direct steps.
+All final fixture and guard exits were zero.
+
+| Pair | Original parameter setup | Shared parameter plan |
+| --- | ---: | ---: |
+| 1 | 1,286,267,055 | 1,278,481,307 |
+| 2 | 1,286,239,063 | 1,278,608,034 |
+| 3 | 1,286,161,130 | 1,278,941,177 |
+| 4 | 1,286,353,172 | 1,278,579,176 |
+| 5 | 1,286,311,526 | 1,278,651,114 |
+| 6 | 1,286,724,596 | 1,278,507,634 |
+
+Median retired process instructions fell from 1,286,289,290.5 to
+1,278,593,605, a **0.60%** saving. The lowest control exceeded the
+highest candidate by 7,219,953 instructions. The first fixture
+harness rejected the exact result because it was printed in scientific
+notation. The final harness accepts that representation and also
+asserts the exact result inside the VM.
+
+The five focused call-plan, syntax-release, register metadata,
+parameter and mapped-arguments test files passed in default GC and
+`-gc none`. The call-plan and syntax-release tests also passed with
+`-prod -prealloc -gc none -d vox_js_heap`, `VOX_ARENA_POISON=1`, and
+`VOX_JS_HEAP_POISON_RETIRED=1`. Every V test used `-enable-globals
+-memory-limit 10G -cc clang` under a 3 GiB guard. The initial default-GC
+run exited 1 on a test that required the missing global eval
+intrinsic. The replacement calls a lexically bound `eval` and checks
+the conservative scope path. The exact upstream AST comparison
+exited 1 with 99 passing fixtures and the existing `classes.js`
+difference.
+
+### Matched archived replays within Vox
+
+The managed build finished with 33 C units, literal `-prod
+-parallel-cc`, and executable SHA-256
+`bcd3c698a1d1784b7703524d1f763d0533f6fc31e833837ba922233df8014556`.
+Both managed build receipts record a dirty shared checkout and
+verified input fingerprints. Each comparison pinned its executable.
+Its explicit LibJS smoke and guard exited zero. Every measured replay
+used the original v2 author scripts, fresh private profiles and HTTP
+caches, active 1× capture at 1024×768 and five seconds of settling.
+The process counter measured launch through PNG encoding.
+Background parsing and the native lookup index were disabled in both
+variants. Each capture passed full content checks and matched the
+unchanged active PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+A preliminary training capture left the consent banner visible and
+failed the active-reference button check. The final series used the
+retained active-reference settings. It trained 5,648 native bodies.
+
+| Pair | Warm control | Warm plan | Cold control | Cold plan |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 30,521,208,072 | 24,905,747,374 | 28,296,108,086 | 28,420,567,177 |
+| 2 | 30,494,004,939 | 26,300,888,566 | 28,494,665,132 | 28,247,929,028 |
+| 3 | 29,287,751,034 | 25,623,938,027 | 28,224,854,152 | 28,276,285,143 |
+| 4 | 30,112,018,004 | 25,124,441,606 | 28,091,934,567 | 29,350,041,246 |
+
+Warm launches restored the same bytecode seed and native library and
+receipt hashes before every run. Clang and cache completion were
+disabled. The control eligibility run reopened 2,865 bodies and
+executed 248,889 native entries and 7,478,914 direct steps. The plan
+run reopened 2,863 bodies and executed 248,837 native entries and
+7,477,318 direct steps. Both used LibJS with JavaScriptCore
+uninitialized. Warm medians were 30,303,011,471.5 and
+25,374,189,816.5 instructions, a **16.27%** saving in this cohort.
+The lowest control exceeded the highest plan count by 2,986,862,468
+instructions. Cold launches used empty compiled caches with Clang
+enabled and installed 272–528 bodies by shutdown. Cold medians were
+28,260,481,119 and 28,348,426,160, a **0.31% increase**, with
+overlapping runs. Training, both eligibility launches, all sixteen
+timed browsers, and their guards exited zero. The warm and cold
+guards adopted all ten and eight browser PIDs respectively. Launch
+load averages across these timings were 6.77–11.09 on 18 logical
+CPUs.
+
+A new live guest visit using the configured connection loaded the
+homepage and composer. LibJS installed 4,240 native bodies, entered
+native code 6,823 times and executed 428,175 direct steps.
+JavaScriptCore stayed uninitialized. The browser and guard exited
+zero. The existing `lightweight_web_app_entry_transport_failed`
+diagnostic recurred, and prompt submission remains unverified on
+this build.
+
+### Cold comparison against Brave
+
+Seven alternating pairs used fresh private profiles and caches while
+retaining OS filesystem and shader caches. The original author
+scripts ran over original-origin offline replay in a 1024×768
+unfocused viewport at 2× scale, with five seconds of settling.
+Exclusive coalition readings start at creation. Vox's endpoint is
+PNG encoding, and Brave's lower and upper readings bracket CDP
+capture and delivery. The manifest and unchanged PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.59 reported Chrome/158.0.8127.92. Its launcher and
+framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Launch load was 5.38–8.12 on 18 logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox compiled bodies at capture |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 48,559,408,551 | 16,825,608,911–16,833,317,636 | 28,719,616,225 | 400 |
+| 2 | 48,871,814,728 | 16,767,706,968–16,782,001,449 | 28,841,763,982 | 400 |
+| 3 | 49,192,505,344 | 16,778,336,804–16,787,720,155 | 28,887,288,278 | 272 |
+| 4 | 51,008,576,623 | 16,876,745,962–16,899,964,767 | 28,740,909,099 | 272 |
+| 5 | 51,614,220,937, ownership rejected | 16,815,797,763–16,830,815,108 | 28,836,807,336 | 272 |
+| 6 | 47,854,855,577 | 16,789,684,283–16,814,398,081 | 28,815,705,019 | 272 |
+| 7 | 47,634,798,768 | 16,778,980,691–16,801,435,343 | 28,706,030,263 | 272 |
+
+An independent check confirmed exact pixels and full content for
+all fourteen captures. Vox used LibJS without a JavaScriptCore
+context in every trial. All browsers had kernel exit 0. Pair 5 was
+rejected because the live set of owned tasks could not be verified
+at encoding. Both the comparator and guard exited 1. The guard
+reported no adoption errors and recorded 78 process identities,
+with peak sampled RSS of 879,542,272 bytes.
+The six admissible pairs had medians of **48,715,611,639.5** Vox
+instructions and **16,784,332,487** Brave lower-bound instructions.
+The highest admissible Vox count divided by the lowest Brave lower
+bound was **3.0421×**. The cohort leaves the Brave target open.
+
+### Separate warm profiling
+
+The instrumented warm pair matched all content and pixels, with
+Clang disabled. Its main-thread instruction totals were
+39,430,108,855 for the control and 34,384,060,224 for the plan.
+Its largest exclusive differences were source preparation
+(2,233,677,611 versus 192,992,113 instructions), eight collections
+(2,668,676,539 versus 1,496,643,183), and bytecode-cache writes and
+encoding (975,378,658 combined in the control and no calls observed
+with the plan). The control requested 157 modules and the plan
+requested 86. These variations account for much of the warm
+cohort's observed difference and limit attribution to parameter setup.
+Both diagnostic browsers and the guard exited zero.
+
+The follow-up disabled disk bytecode caching in both variants while
+keeping the already compiled native libraries and disabling Clang.
+The original production bundle had been replaced after the Brave
+cohort. This follow-up used descendant `b5bd1d466`, another 33-unit
+parallel `-prod` build, SHA-256
+`cdcc05b4fd0ee7d5057478411511d91127ed45bcd0aeaad6f6fcebf83b4905eb`.
+The checkpoint, profiles, archive and exact content and pixel gates
+were the same as the earlier active replays.
+
+| Pair | Control with disk bytecode off | Plan with disk bytecode off |
+| --- | ---: | ---: |
+| 1 | 28,548,724,942 | 28,422,151,735 |
+| 2 | 29,843,386,432 | 29,356,237,649 |
+| 3 | 29,909,619,143 | 29,809,585,559 |
+| 4 | 29,721,694,918 | 28,473,715,782 |
+
+Process medians were **29,782,540,675** and **28,914,976,715.5**,
+a **2.91%** saving. All four candidate counts were below the
+corresponding controls. The distributions overlapped.
+Two separate eligibility visits reopened 2,863 and 2,865 native
+bodies, executed 248,835 and 248,895 entries, and ran 7,477,074 and
+7,478,966 direct steps. Both ran in LibJS with JavaScriptCore
+uninitialized. All ten browsers and the guard exited zero.
+The follow-up supports a smaller runtime saving than the ordinary
+warm-cache cohort showed. The cold pairs showed no consistent gain.
+
+### Broader regression checks
+
+The visual checks used the same descendant as the native-cache
+follow-up. Six pixel controls passed after the initial combined
+check corrected its missing explicit exact-match arguments. Of 20
+visual cases, 16 were exact and `canvas-text` passed its existing
+tolerance. All nine SVG mutation cases were exact. Three upstream
+screenshot comparisons differed by 6,106 pixels (`inline-node`),
+2,345 (`ordered-list`) and 9,976 (`text-decorations`). The plan and
+control produced identical PNGs for each of those three cases.
+The final visual guard exited zero with those existing differences
+retained. The 11 staged native renderer test files passed and
+their guard exited zero. The additional exact upstream AST check
+in `-gc none` also returned 99 passing fixtures and the same
+`classes.js` difference with exit 1.
+
 ## LibJS repeated href resolution on December 3, 2026
 
 Commit `bbfa37ef1` retains successful LibJS `href` resolutions for
