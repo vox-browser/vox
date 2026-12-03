@@ -109,7 +109,8 @@ fn test_bulk_native_fallback_resumes_after_guard_failure_and_returns_nonsequenti
 		bytecode_length: 3
 	}
 	source, _ := native_source([executable], true)!
-	assert source.contains('S0: next=0; goto fallback;')
+	assert source.contains('L0: next=0; goto moves;')
+	assert source.contains('case 0:\ncase 1:\ngoto moves;')
 	assert source.contains('S2: next=2; goto fallback;')
 	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
 	compile_ms := build.compile()!
@@ -130,6 +131,82 @@ fn test_bulk_native_fallback_resumes_after_guard_failure_and_returns_nonsequenti
 	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 5
 	assert trace.positions == [u32(0), 2]
 	assert pc == 2 && steps == 2 && budget == 0
+}
+
+fn test_bulk_move_runs_preserve_branch_targets_resume_positions_and_budget() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-moves-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [Value.from_i32(42)]
+		instructions: [
+			Instruction{op: .jump, target: 2},
+			Instruction{op: .mov, lhs: Operand.constant(0), dst: Operand.register(5)},
+			Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(6)},
+			Instruction{op: .mov, lhs: Operand.register(6), dst: Operand.register(5)},
+			Instruction{op: .end, lhs: Operand.register(5)},
+		]
+		bytecode_length: 5
+	}
+	executable.validate(0)!
+	source, fast_count := native_source([executable], true)!
+	assert fast_count == 5
+	assert source.contains('L2: next=2; goto moves;')
+	assert !source.contains('L3:')
+	assert source.contains('case 1:\ncase 2:\ncase 3:\ngoto moves;')
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	mut frame := ExecutionContext.create(7, executable.constants, 0)
+	mut trace := &SlowSpanTrace{}
+	mut pc := u32(0)
+	mut budget := u64(4)
+	mut steps := u64(0)
+	frame.values[5] = Value.from_i32(17)
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 0xffffffff
+	assert pc == 0xfffffffe && steps == 4 && budget == 0
+	assert frame.values[register_return_value].as_i32() == 17
+	assert frame.values[6].as_i32() == 17
+	assert trace.positions.len == 0
+
+	pc = 1
+	budget = 1
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 5
+	assert trace.positions == [u32(2)]
+	assert steps == 5 && budget == 0
+	assert frame.values[5].as_i32() == 42
+	assert frame.values[6].as_i32() == 17
+
+	pc = 3
+	budget = 2
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 0) == 0xffffffff
+	assert pc == 0xfffffffe && steps == 7 && budget == 0
+	assert frame.values[register_return_value].as_i32() == 17
+	assert trace.positions == [u32(2)]
+}
+
+fn test_bulk_move_table_skips_wide_slots_and_sparse_bodies() {
+	wide := &Executable{
+		registers_and_locals_count: 65537
+		instructions: [
+			Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(65535)},
+			Instruction{op: .mov, lhs: Operand.register(65536), dst: Operand.register(6)},
+		]
+		bytecode_length: 2
+	}
+	assert native_bulk_move_table(wide)!.words.len == 0
+	source, _ := native_source([wide], true)!
+	assert source.contains('move_value(v,65535,5,')
+	assert source.contains('move_value(v,6,65536,')
+
+	move := Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(6)}
+	mut instructions := []Instruction{len: 20, init: Instruction{op: .nop}}
+	instructions[0] = move
+	instructions[19] = move
+	sparse := &Executable{registers_and_locals_count: 7, instructions: instructions, bytecode_length: 20}
+	assert native_bulk_move_table(sparse)!.words.len == 0
 }
 
 fn test_bulk_native_steps_count_once_and_share_the_isolated_slow_fallback() {
