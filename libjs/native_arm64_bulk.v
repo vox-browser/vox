@@ -44,41 +44,58 @@ fn native_arm64_packaged_dispatch() string {
 	}
 }
 
-// The C fallback and assembly use the same plan records, table bytes and
-// runner. A compiler or assembler failure can still compile the full C file.
-fn native_arm64_bulk_sources(executables []&Executable, preamble string, mut tables NativeBulkTables) !(string, string, int, []NativeArm64BulkEntry) {
-	mut source := strings.new_builder(preamble.len + 256 * executables.len)
-	source.write_string(preamble)
-	mut assembly := strings.new_builder(256 * executables.len)
+fn native_arm64_operand_tables(executables []&Executable, mut tables NativeBulkTables) !([]NativeArm64BulkEntry, int) {
 	mut entries := []NativeArm64BulkEntry{cap: executables.len}
-	assembly.writeln(native_arm64_bulk_dispatch)
 	mut fast_count := 0
-	for index, executable in executables {
+	for executable in executables {
 		plan := native_bulk_function(executable, 1)!
 		if plan.steps.len == 0 { return error('Invalid native plan length') }
-		steps := tables.offsets.len
-		plan.write_source(mut source, mut tables, index)
-		entries << NativeArm64BulkEntry{
-			length: u32(plan.steps.len)
-			steps_offset: tables.offsets[steps]
-			property_offset: if plan.properties.len > 0 { tables.offsets[steps + 1] } else { -1 }
+		steps := tables.data.len
+		tables.append_words(&plan.steps[0][0], plan.steps.len, 6, false)
+		mut properties := -1
+		if plan.properties.len > 0 {
+			properties = tables.data.len
+			tables.append_words(&plan.properties[0][0], plan.properties.len, native_property_plan_words, false)
 		}
+		entries << NativeArm64BulkEntry{length: u32(plan.steps.len), steps_offset: steps, property_offset: properties}
+		fast_count += plan.fast_count
+	}
+	return entries, fast_count
+}
+
+// Both linker fallbacks use the same table bytes and optimized runner.
+fn native_arm64_bulk_text(entries []NativeArm64BulkEntry, table_size int, preamble string) (string, string) {
+	mut source := strings.new_builder(preamble.len + 256 * entries.len)
+	source.write_string(preamble)
+	mut assembly := strings.new_builder(256 * entries.len)
+	assembly.writeln(native_arm64_bulk_dispatch)
+	mut table_index := 0
+	for index, entry in entries {
+		steps := table_index
+		table_index++
+		source.writeln('uint32_t vox_native_${index}(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,uint64_t *fast_steps,uint32_t argc) {')
+		step_symbol := native_binary_table_declaration(mut source, steps, int(entry.length), 6)
+		mut property_symbol := '0'
 		assembly.writeln('.globl _vox_native_${index}
 _vox_native_${index}:
-movz w8, #${plan.steps.len & 0xffff}')
-		if plan.steps.len > 0xffff { assembly.writeln('movk w8, #${plan.steps.len >> 16}, lsl #16') }
+movz w8, #${entry.length & 0xffff}')
+		if entry.length > 0xffff { assembly.writeln('movk w8, #${entry.length >> 16}, lsl #16') }
 		assembly.writeln('adrp x9, L_vox_table_${steps}@PAGE
 add x9, x9, L_vox_table_${steps}@PAGEOFF')
-		if plan.properties.len > 0 {
-			assembly.writeln('adrp x10, L_vox_table_${steps + 1}@PAGE
-add x10, x10, L_vox_table_${steps + 1}@PAGEOFF')
+		if entry.property_offset >= 0 {
+			end := if index + 1 < entries.len { entries[index + 1].steps_offset } else { table_size }
+			count := (end - entry.property_offset) / (4 * native_property_plan_words)
+			property_symbol = native_binary_table_declaration(mut source, table_index, count, native_property_plan_words)
+			assembly.writeln('adrp x10, L_vox_table_${table_index}@PAGE
+add x10, x10, L_vox_table_${table_index}@PAGEOFF')
+			table_index++
 		} else {
 			assembly.writeln('mov x10, xzr')
 		}
+		source.writeln('return run_bulk_function(state,v,budget,limited,pc,slow,fast_steps,argc,${entry.length}u,${step_symbol},${property_symbol}); }')
 		assembly.writeln('b L_vox_run')
-		fast_count += plan.fast_count
 	}
-	return source.str(), assembly.str(), fast_count, entries
+	return source.str(), assembly.str()
 }
 
 fn (tables &NativeBulkTables) assembly_storage_source(path string) string {

@@ -38,7 +38,8 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		mut preamble := strings.new_builder(16384)
 		write_native_preamble(mut preamble, true, true)
 		mut tables := NativeBulkTables{binary: true}
-		c_source, assembly, fast_count, entries := native_arm64_bulk_sources(selected, preamble.str(), mut tables)!
+		entries, fast_count := native_arm64_operand_tables(selected, mut tables)!
+		c_source, assembly := native_arm64_bulk_text(entries, tables.data.len, preamble.str())
 		if fast_count == 0 { panic('Expected directly lowered instructions') }
 		table_file := os.join_path(job, native_table_file)
 		assembly_file := os.join_path(job, 'code.s')
@@ -110,11 +111,18 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		tier.handle = loaded.handle
 		if vm.run(mut script)!.as_string().str() != expected { panic('Unexpected result from the C fallback') }
 
-		// Missing in-process inputs must leave the regular object path usable.
+		// A mapping failure can construct the object from the saved operands.
 		os.mkdir_all(job)!
-		os.write_file_array(object_file, native_arm64_bulk_object(entries, tables.data)!)!
-		mapping_fallback := NativeLibraryBuild{...build, arm64_runner: runner, stats: NativeCodeStats{
-			...build.stats, library: os.join_path(directory, 'mapping-fallback.dylib')}}
+		mapping_fallback := NativeLibraryBuild{
+			...build
+			arm64_runner: runner
+			arm64_image: encode_native_arm64_image(entries, tables.data)!
+			arm64_preamble: preamble.str()
+			object_file: false
+			assembly: false
+			stats: NativeCodeStats{...build.stats, library: os.join_path(directory, 'mapping-fallback.dylib')}
+		}
+		assert os.ls(job)!.len == 0
 		linked := mapping_fallback.compile_prepared()!
 		defer { linked.close() }
 		assert linked.mapping == unsafe { nil }

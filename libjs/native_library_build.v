@@ -21,6 +21,8 @@ struct NativeLibraryBuild {
 	preamble_length int
 	runner_object   string
 	arm64_runner    string
+	arm64_image     []u8
+	arm64_preamble  string
 	assembly        bool
 	object_file     bool
 }
@@ -34,6 +36,10 @@ enum NativeLibraryOptimization {
 // Snapshot the compiler inputs while the VM owns the bytecode.
 // The compiler can read the private job without borrowing anything from the VM.
 fn prepare_native_library(selected []&Executable, directory string, compiler string, fast_compile bool) !NativeLibraryBuild {
+	return prepare_native_library_inputs(selected, directory, compiler, fast_compile, false)
+}
+
+fn prepare_native_library_inputs(selected []&Executable, directory string, compiler string, fast_compile bool, lazy_staging bool) !NativeLibraryBuild {
 	mut executable_path := compiler
 	mut optimization := if fast_compile { NativeLibraryOptimization.unoptimized } else { .optimized }
 	$if macos && arm64 {
@@ -58,6 +64,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	mut object := []u8{}
 	mut arm64_runner := ''
 	mut arm64_entries := []NativeArm64BulkEntry{}
+	mut arm64_image := []u8{}
+	mut arm64_preamble := ''
 	if native_compiler_assembly && native_compiler_shared_runner && native_compiler_preamble_enabled
 		&& tables.binary && use_native_bulk_functions() && selected.len > 0
 		&& selected.all(it.instructions.len > 0 && it.instructions.len == int(it.bytecode_length)) {
@@ -66,19 +74,30 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		preamble := header.str()
 		runner = packaged_native_bulk_runner(preamble)
 		if runner != '' {
-			fallback, stubs, count, entries := native_arm64_bulk_sources(selected, preamble, mut tables)!
-			source, assembly, fast_count = fallback, stubs, count
+			entries, count := native_arm64_operand_tables(selected, mut tables)!
+			fast_count = count
 			if native_compiler_arm64_object {
-				object = native_arm64_bulk_object(entries, tables.data) or { []u8{} }
 				if native_arm64_jit_enabled {
 					arm64_runner = packaged_native_arm64_runner()
-					arm64_entries = entries.clone()
+					if lazy_staging && arm64_runner != '' {
+						arm64_image = encode_native_arm64_image(entries, tables.data) or { []u8{} }
+						if arm64_image.len > 0 { arm64_preamble = preamble }
+					}
+					if arm64_runner != '' && arm64_image.len == 0 {
+						arm64_entries = entries.clone()
+					}
+				}
+			}
+			if arm64_image.len == 0 {
+				source, assembly = native_arm64_bulk_text(entries, tables.data.len, preamble)
+				if native_compiler_arm64_object {
+					object = native_arm64_bulk_object(entries, tables.data) or { []u8{} }
 				}
 			}
 			preamble_length = preamble.len
 		}
 	}
-	if assembly == '' {
+	if assembly == '' && arm64_image.len == 0 {
 		source, fast_count, preamble_length = native_source_with_tables(selected, fast_compile, mut tables)!
 	}
 	use_preamble := native_compiler_preamble_enabled && optimization == .fast_isel
@@ -95,12 +114,16 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 		.unoptimized { 'O0' }
 		.fast_isel { 'O0:fast-isel' }
 	}
-	table_key := if tables.data.len == 0 { '' }
-		else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
-	runner_key := if runner == '' { '' } else { 'packaged-bulk-runner:' }
-	assembly_key := if assembly == '' { '' } else { 'arm64-assembly:${native_cache_digest_string(assembly)}:' }
-	object_key := if object.len == 0 { '' } else { 'arm64-object:' }
-	key := native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}${assembly_key}${object_key}' + source)
+	key := if arm64_image.len > 0 {
+		native_cache_digest_string('libjs-native-arm64-image-v1:${os.file_name(runner)}:${native_cache_digest_bytes(arm64_image)}')
+	} else {
+		table_key := if tables.data.len == 0 { '' }
+			else { 'binary-tables:${native_cache_digest_bytes(tables.data)}:' }
+		runner_key := if runner == '' { '' } else { 'packaged-bulk-runner:' }
+		assembly_key := if assembly == '' { '' } else { 'arm64-assembly:${native_cache_digest_string(assembly)}:' }
+		object_key := if object.len == 0 { '' } else { 'arm64-object:' }
+		native_cache_digest_string('libjs-native-v1:${os.user_os()}:${os.uname().machine}:${optimization_key}:no-strict-aliasing:${table_key}${runner_key}${assembly_key}${object_key}' + source)
+	}
 	os.mkdir_all(directory)!
 	root := os.real_path(directory)
 	library := os.join_path(root, key + dl.dl_ext)
@@ -118,23 +141,41 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 	}
 	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
 	os.mkdir(job)!
+	build := NativeLibraryBuild{
+		compiler: executable_path
+		job: job
+		stats: stats
+		optimization: optimization
+		preamble_length: if use_preamble { preamble_length } else { 0 }
+		runner_object: runner
+		arm64_runner: arm64_runner
+		arm64_image: arm64_image
+		arm64_preamble: arm64_preamble
+	}
+	if arm64_image.len > 0 { return build }
+	if arm64_runner != '' {
+		write_native_arm64_image(os.join_path(job, native_arm64_image_input), arm64_entries, tables.data) or {
+			arm64_runner = ''
+		}
+	}
+	assembly_ready, object_ready := stage_native_library_inputs(job, source, assembly, tables, object) or {
+		os.rmdir_all(job) or {}
+		return err
+	}
+	return NativeLibraryBuild{...build, arm64_runner: arm64_runner,
+		assembly: assembly_ready, object_file: object_ready}
+}
+
+fn stage_native_library_inputs(job string, source string, assembly string, tables &NativeBulkTables, object []u8) !(bool, bool) {
 	mut input := source
 	mut have_assembly := assembly != ''
 	mut have_object := object.len != 0
 	if have_object {
 		os.write_file_array(os.join_path(job, 'code.o'), object) or { have_object = false }
 	}
-	if arm64_runner != '' {
-		write_native_arm64_image(os.join_path(job, native_arm64_image_input), arm64_entries, tables.data) or {
-			arm64_runner = ''
-		}
-	}
 	if tables.data.len != 0 {
 		table_path := os.join_path(job, native_table_file)
-		os.write_file_array(table_path, tables.data) or {
-			os.rmdir_all(job) or {}
-			return err
-		}
+		os.write_file_array(table_path, tables.data)!
 		input += tables.storage_source(table_path)
 		if have_assembly {
 			os.write_file(os.join_path(job, 'code.s'), assembly + tables.assembly_storage_source(table_path)) or {
@@ -142,21 +183,8 @@ fn prepare_native_library(selected []&Executable, directory string, compiler str
 			}
 		}
 	}
-	os.write_file(os.join_path(job, 'code.c'), input) or {
-		os.rmdir_all(job) or {}
-		return err
-	}
-	return NativeLibraryBuild{
-		compiler: executable_path
-		job:      job
-		stats:    stats
-		optimization: optimization
-		preamble_length: if use_preamble { preamble_length } else { 0 }
-		runner_object: runner
-		arm64_runner: arm64_runner
-		assembly: have_assembly
-		object_file: have_object
-	}
+	os.write_file(os.join_path(job, 'code.c'), input)!
+	return have_assembly, have_object
 }
 
 fn packaged_native_bulk_runner(preamble string) string {
@@ -174,6 +202,8 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	if build.job == '' { return 0 }
 	defer { build.discard() }
 	started := time.sys_mono_now()
+	prepared := if build.arm64_image.len > 0 { build.stage_arm64_fallback()! }
+		else { *build }
 	input := os.join_path(build.job, 'code.c')
 	output := os.join_path(build.job, 'code' + dl.dl_ext)
 	mut args := [build.compiler]
@@ -187,8 +217,8 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 		}
 	}
 	args << ['-std=c11', '-fno-strict-aliasing']
-	if !build.link_native_object(output) && !build.compile_as_assembly(output)
-		&& !build.compile_with_preamble(args, input, output) {
+	if !prepared.link_native_object(output) && !prepared.compile_as_assembly(output)
+		&& !prepared.compile_with_preamble(args, input, output) {
 		mut full := args.clone()
 		$if macos {
 			full << '-dynamiclib'
@@ -201,6 +231,14 @@ fn (build &NativeLibraryBuild) compile() !f64 {
 	}
 	os.mv(output, build.stats.library)!
 	return f64(time.sys_mono_now() - started) / 1e6
+}
+
+fn (build &NativeLibraryBuild) stage_arm64_fallback() !NativeLibraryBuild {
+	entries, tables := split_native_arm64_image(build.arm64_image)!
+	source, assembly := native_arm64_bulk_text(entries, tables.data.len, build.arm64_preamble)
+	object := native_arm64_bulk_object(entries, tables.data) or { []u8{} }
+	assembly_ready, object_ready := stage_native_library_inputs(build.job, source, assembly, tables, object)!
+	return NativeLibraryBuild{...*build, assembly: assembly_ready, object_file: object_ready}
 }
 
 fn (build &NativeLibraryBuild) link_native_object(output string) bool {
@@ -308,7 +346,11 @@ fn (build &NativeLibraryBuild) compile_prepared() !NativeCompiledLibrary {
 fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 	started := time.sys_mono_now()
 	input := os.join_path(build.job, native_arm64_image_input)
-	image := open_native_arm64_image(input, '', build.arm64_runner)!
+	image := if build.arm64_image.len > 0 {
+		map_native_arm64_image(build.arm64_image, '', build.arm64_runner)!
+	} else {
+		open_native_arm64_image(input, '', build.arm64_runner)!
+	}
 	mut keep := false
 	defer {
 		if !keep { close_native_image(image.handle, image.mapping) }
@@ -321,9 +363,15 @@ fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 		entries << native_mapped_entry(image.mapping, index)!
 	}
 	library := build.stats.library.all_before_last(dl.dl_ext) + native_arm64_image_extension
+	if build.arm64_image.len > 0 {
+		os.write_file_array(input, build.arm64_image)!
+	}
 	os.mv(input, library)!
 	keep = true
-	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: mapped arm64 batch in-process') }
+	if diagnose_native_compiler_preamble {
+		mode := if build.arm64_image.len > 0 { 'from retained operands' } else { 'from staged file' }
+		eprintln('LibJS native compiler: mapped arm64 batch in-process ${mode}')
+	}
 	return NativeCompiledLibrary{
 		handle: image.handle
 		mapping: image.mapping

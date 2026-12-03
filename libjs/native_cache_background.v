@@ -86,7 +86,8 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 	// load. Keep the optimized first batch for the ordinary quiet path.
 	fast_compile := minimum_calls > 0 || cache.stats.compiled_executables != 0
 		|| selected.len > native_startup_batch_functions
-	build := prepare_native_library(selected, cache.directory, cache.compiler, fast_compile) or {
+	build := prepare_native_library_inputs(selected, cache.directory, cache.compiler, fast_compile,
+		native_arm64_lazy_staging) or {
 		scratch.leave()
 		return error(err.msg().clone())
 	}
@@ -104,6 +105,8 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 			preamble_length: build.preamble_length
 			runner_object: build.runner_object.clone()
 			arm64_runner: build.arm64_runner.clone()
+			arm64_image: build.arm64_image.clone()
+			arm64_preamble: build.arm64_preamble.clone()
 			assembly: build.assembly
 			object_file: build.object_file
 		}

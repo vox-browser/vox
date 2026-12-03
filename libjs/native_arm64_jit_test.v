@@ -4,7 +4,6 @@ module libjs
 import dl
 import os
 import rand
-import strings
 
 fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 	$if macos && arm64 {
@@ -35,10 +34,8 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 		assert expected == '6:77:4:5'
 		mut tier := vm.native_tier or { panic('missing native tier') }
 		selected := tier.observed
-		mut header := strings.new_builder(16384)
-		write_native_preamble(mut header, true, true)
 		mut tables := NativeBulkTables{binary: true}
-		_, _, fast_count, entries := native_arm64_bulk_sources(selected, header.str(), mut tables)!
+		entries, fast_count := native_arm64_operand_tables(selected, mut tables)!
 		assert fast_count > 0 && entries.any(it.property_offset >= 0)
 		mut keys := []string{cap: selected.len}
 		for index in 0 .. selected.len { keys << native_cache_digest_string(index.str()) }
@@ -60,10 +57,16 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 			cache.keys[voidptr(executable)] = keys[index]
 		}
 		mut first_mapping := voidptr(0)
-		for _ in 0 .. 2 {
+		for attempt in 0 .. 2 {
 			os.mkdir_all(job)!
-			write_native_arm64_image(os.join_path(job, native_arm64_image_input), entries, tables.data)!
-			compiled := build.compile_and_publish(directory, abi, keys)!
+			prepared := if attempt == 0 {
+				write_native_arm64_image(os.join_path(job, native_arm64_image_input), entries, tables.data)!
+				build
+			} else {
+				assert os.ls(job)!.len == 0
+				NativeLibraryBuild{...build, arm64_image: encode_native_arm64_image(entries, tables.data)!}
+			}
+			compiled := prepared.compile_and_publish(directory, abi, keys)!
 			assert compiled.mapping != unsafe { nil }
 			assert compiled.mapping != first_mapping
 			cache.install_batch(mut tier, keys, compiled)!

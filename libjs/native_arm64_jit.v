@@ -16,6 +16,7 @@ const native_arm64_image_max_bytes = native_arm64_image_header_size +
 const native_arm64_image_input = 'code' + native_arm64_image_extension
 const native_arm64_runner_filename = 'libVoxLibJSBulkRunner.dylib'
 const native_arm64_jit_enabled = os.getenv('VOX_LIBJS_NATIVE_ARM64_JIT') != '0'
+const native_arm64_lazy_staging = os.getenv('VOX_LIBJS_NATIVE_ARM64_LAZY_STAGING') != '0'
 
 $if macos && arm64 {
 	#include "@VMODROOT/libjs/native_arm64_jit.h"
@@ -38,6 +39,10 @@ fn packaged_native_arm64_runner() string {
 // The cache stores only operand tables and entry metadata. Each process
 // regenerates the fixed machine instructions and resolves the signed runner.
 fn write_native_arm64_image(path string, entries []NativeArm64BulkEntry, tables []u8) ! {
+	os.write_file_array(path, encode_native_arm64_image(entries, tables)!)!
+}
+
+fn encode_native_arm64_image(entries []NativeArm64BulkEntry, tables []u8) ![]u8 {
 	if entries.len == 0 || entries.len > native_batch_receipt_limit
 		|| tables.len == 0 || tables.len > native_arm64_image_max_tables {
 		return error('Native arm64 image exceeds its limits')
@@ -52,7 +57,7 @@ fn write_native_arm64_image(path string, entries []NativeArm64BulkEntry, tables 
 		native_key_u32(mut bytes, u32(entry.property_offset))
 	}
 	bytes << tables
-	os.write_file_array(path, bytes)!
+	return bytes
 }
 
 struct NativeArm64ImageLayout {
@@ -119,12 +124,15 @@ fn open_native_arm64_image(path string, expected string, runner string) !NativeA
 }
 
 fn open_native_arm64_image_in_workspace(path string, expected string, runner string) !NativeArm64Image {
+	if os.file_size(path) > native_arm64_image_max_bytes {
+		return error('Native arm64 image is too large')
+	}
+	return map_native_arm64_image(os.read_bytes(path)!, expected, runner)
+}
+
+fn map_native_arm64_image(bytes []u8, expected string, runner string) !NativeArm64Image {
 	$if macos && arm64 {
 		if runner == '' { return error('Packaged LibJS arm64 runner is unavailable') }
-		if os.file_size(path) > native_arm64_image_max_bytes {
-			return error('Native arm64 image is too large')
-		}
-		bytes := os.read_bytes(path)!
 		layout := native_arm64_image_layout(bytes)!
 		digest := native_cache_digest_bytes(bytes)
 		if expected != '' && digest != expected { return error('Native arm64 image digest mismatch') }
@@ -144,6 +152,25 @@ fn open_native_arm64_image_in_workspace(path string, expected string, runner str
 	} $else {
 		return error('Native arm64 image is unsupported on this platform')
 	}
+}
+
+// The compiler has released the VM's bytecode by this point. Reconstruct the
+// linker inputs from the same immutable rows if the memory mapping fails.
+fn split_native_arm64_image(bytes []u8) !([]NativeArm64BulkEntry, NativeBulkTables) {
+	layout := native_arm64_image_layout(bytes)!
+	mut entries := []NativeArm64BulkEntry{cap: layout.count}
+	mut offsets := []int{cap: layout.count * 2}
+	for index in 0 .. layout.count {
+		position := native_arm64_image_header_size + index * native_arm64_image_entry_size
+		length := binary.little_endian_u32(bytes[position..])
+		steps := int(binary.little_endian_u32(bytes[position + 4..]))
+		raw_properties := binary.little_endian_u32(bytes[position + 8..])
+		properties := if raw_properties == 0xffff_ffff { -1 } else { int(raw_properties) }
+		entries << NativeArm64BulkEntry{length, steps, properties}
+		offsets << steps
+		if properties >= 0 { offsets << properties }
+	}
+	return entries, NativeBulkTables{binary: true, data: bytes[layout.table_offset..].clone(), offsets: offsets}
 }
 
 fn native_mapped_entry(mapping voidptr, index int) !NativeEntry {

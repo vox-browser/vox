@@ -31,14 +31,21 @@ fn (mut tables NativeBulkTables) write(mut source strings.Builder, name string, 
 		return '${name}.values'
 	}
 	index := tables.offsets.len
+	tables.append_words(words, rows, width, zero_tail)
+	return native_binary_table_declaration(mut source, index, rows + int(zero_tail), width)
+}
+
+fn (mut tables NativeBulkTables) append_words(words &u32, rows int, width int, zero_tail bool) {
 	tables.offsets << tables.data.len
 	row_size := width * int(sizeof(u32))
 	unsafe { tables.data.push_many(words, rows * row_size) }
 	if zero_tail {
 		for _ in 0 .. row_size { tables.data << u8(0) }
 	}
-	table_rows := rows + int(zero_tail)
-	dimensions := if width == 1 { '[${table_rows}]' } else { '[${table_rows}][${width}]' }
+}
+
+fn native_binary_table_declaration(mut source strings.Builder, index int, rows int, width int) string {
+	dimensions := if width == 1 { '[${rows}]' } else { '[${rows}][${width}]' }
 	// The hidden declaration makes Clang address the local assembler label
 	// directly. Each alias retains the table's natural 32-bit alignment.
 	symbol := 'vox_table_${index}'
