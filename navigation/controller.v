@@ -49,6 +49,7 @@ struct LoadedPage {
 	response_headers      []adblock.ResponseHeader
 	response_status       u16
 	javascript_url_source ?&dom.Document
+	classic_script_preloads ?&NavigationClassicScriptPreloads
 	// Compact navigation produces a response locally; this is the source
 	// Document.cpp non-Fetch timing fallback, recorded when that response exists.
 	monotonic_response_time_ns i64 = time.sys_mono_now()

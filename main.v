@@ -4034,6 +4034,7 @@ fn (mut app BrowserApp) install_loaded_page(input_loaded LoadedPage, add_history
 		host.extension_scripts = extension_scripts
 		host.site_native_warmup = warmup
 		parser_host = host
+		if preloads := loaded.classic_script_preloads { script_loader.adopt_classic_script_preloads(preloads) }
 	}
 	parse_prepared_browser_navigation_document(prepared_document)
 	prepare_site_document_stylesheets(app.document)

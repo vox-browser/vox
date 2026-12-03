@@ -11,11 +11,13 @@ const disable_tokenized_navigation_preloads = os.getenv('VOX_DISABLE_TOKENIZED_N
 struct TokenizedNavigationPreloads {
 	urls []string
 	types map[string]string
+	classic_scripts []string
 }
 
 @[params]
 struct NavigationPreloadOptions {
 	stylesheets_only bool
+	prefetch_classic_scripts bool
 }
 
 // Only the scripting-enabled path discards discovery without computed styles.
@@ -35,10 +37,12 @@ fn tokenized_navigation_preloads(loaded LoadedPage, options NavigationPreloadOpt
 	work.leave()
 	mut urls := []string{cap:result.urls.len}
 	mut types := map[string]string{}
+	mut classic_scripts := []string{cap:result.classic_scripts.len}
 	for resource_address in result.urls { urls << resource_address.clone() }
 	for resource_address, kind in result.types { types[resource_address.clone()] = kind.clone() }
+	for resource_address in result.classic_scripts { classic_scripts << resource_address.clone() }
 	work.finish()
-	return TokenizedNavigationPreloads{urls:urls, types:types}
+	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
 }
 
 fn collect_tokenized_navigation_preloads(markup string, base_url string, document_encoding string, options NavigationPreloadOptions) ?TokenizedNavigationPreloads {
@@ -46,6 +50,7 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 	mut styles := []string{}
 	mut scripts := []string{}
 	mut script_type_urls := []string{}
+	mut classic_scripts := []string{}
 	mut images := []string{}
 	mut stylesheet_set_title := ''
 	mut saw_html := false
@@ -105,12 +110,21 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 			if (stylesheet || valid_preload) && token.has_attribute('href') {
 				styles << resolve_document_reference(token.attribute('href') or { '' }, base_url)
 			}
-		} else if !options.stylesheets_only && name == 'script' {
-			type_ := (token.attribute('type') or { '' }).trim_space().to_lower()
-			if token.has_attribute('src') {
-				resource := resolve_document_reference(token.attribute('src') or { '' }, base_url)
+		} else if name == 'script' && (!options.stylesheets_only || options.prefetch_classic_scripts) {
+			source := token.attribute('src') or { '' }
+			if !options.stylesheets_only && token.has_attribute('src') {
+				resource := resolve_document_reference(source, base_url)
+				type_ := (token.attribute('type') or { '' }).trim_space().to_lower()
 				script_type_urls << resource
 				if type_ in ['', 'text/javascript', 'application/javascript', 'module'] { scripts << resource }
+			}
+			if options.prefetch_classic_scripts && classic_scripts.len < max_initial_classic_script_preloads
+				&& source != '' && plain_classic_script_type(token.attribute('type') or { '' })
+				&& token.tag_attributes().all(simple_classic_script_attribute(it.local_name)) {
+				resource := resolve_document_reference(source, base_url)
+				if resource !in classic_scripts && classic_script_preload_url(resource, base_url) {
+					classic_scripts << resource
+				}
 			}
 		} else if !options.stylesheets_only && name == 'img' && !base_url.starts_with('file://') && token.has_attribute('src') {
 			images << resolve_document_reference(token.attribute('src') or { '' }, base_url)
@@ -137,7 +151,7 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 	for group_index, group in [styles, scripts, images] {
 		for address in group {
 			if group_index == 2 && urls.len >= max_preloaded_resources {
-				return TokenizedNavigationPreloads{urls:urls, types:types}
+				return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
 			}
 			if !address.starts_with('http://') && !address.starts_with('https://') { continue }
 			if address in seen { continue }
@@ -145,7 +159,7 @@ fn collect_tokenized_navigation_preloads(markup string, base_url string, documen
 			urls << address
 		}
 	}
-	return TokenizedNavigationPreloads{urls:urls, types:types}
+	return TokenizedNavigationPreloads{urls:urls, types:types, classic_scripts:classic_scripts}
 }
 
 fn (mut app BrowserApp) start_tokenized_page_preload(loaded LoadedPage, add_history bool,

@@ -1,6 +1,8 @@
 module main
 
+import adblock
 import dom
+import html
 import net
 import os
 import time
@@ -157,6 +159,120 @@ fn test_named_initial_stylesheet_fetch_starts_before_the_navigation_is_polled() 
 	assert app.document.get_element_by_id('next')?.get_bounding_client_rect().width == 73
 	stylesheet := app.resource_cache['http://${listener.addr()!}/site.css']
 	assert stylesheet.body == css
+}
+
+fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
+	mut page_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	mut first_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	mut second_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	mut retry_listener := net.listen_tcp(.ip, '127.0.0.1:0')!
+	page_listener.set_accept_timeout(5 * time.second)
+	first_listener.set_accept_timeout(5 * time.second)
+	second_listener.set_accept_timeout(5 * time.second)
+	retry_listener.set_accept_timeout(5 * time.second)
+	defer {
+		page_listener.close() or {}
+		first_listener.close() or {}
+		second_listener.close() or {}
+		retry_listener.close() or {}
+	}
+	mut app := navigation_fetch_state_app()
+	mut old := app.document
+	defer {
+		app.cancel_navigation_fetch()
+		app.cancel_page_preload()
+		if mut loader := app.script_request_loader { loader.cancel() }
+		if app.js_runtime != unsafe { nil } { app.js_runtime.close() }
+		app.document.finalize()
+		old.finalize()
+	}
+	app.script_policy = .enabled
+	app.js_engine = .libjs
+	app.layout_tree_only = true
+	page_address := page_listener.addr()!
+	address := 'http://localhost:${page_address.port()!}/next'
+	first := 'http://${first_listener.addr()!}/first.js'
+	second := 'http://${second_listener.addr()!}/second.js'
+	third := 'http://${retry_listener.addr()!}/third.js'
+	markup := '<!doctype html><html><head><script src="${first}" id="first"></script><script src="${second}" id="second"></script><script src="${third}" id="third"></script></head><body><p id="payload">ready</p></body></html>'
+	first_requested := chan bool{cap: 1}
+	second_requested := chan bool{cap: 1}
+	release_first := chan bool{cap: 1}
+	release_second := chan bool{cap: 1}
+	mut main_response := spawn serve_initial_navigation_resource(mut page_listener, '/next',
+		'text/html; charset=utf-8', markup, chan bool{}, chan bool{})
+	mut first_response := spawn serve_initial_navigation_resource(mut first_listener, '/first.js',
+		'text/javascript', 'globalThis.observed=document.currentScript.id;', first_requested, release_first)
+	mut second_response := spawn serve_initial_navigation_resource(mut second_listener, '/second.js',
+		'text/javascript', 'observed+=","+document.currentScript.id;', second_requested, release_second)
+	retries := spawn serve_preloaded_script_retry(mut retry_listener)
+	app.start_navigation_fetch(PendingNavigation{resolved: address, generation: app.navigation_generation})
+	main_response.wait()
+	select {
+		_ := <-first_requested {}
+		5 * time.second { assert false, 'first script did not start before navigation polling' }
+	}
+	select {
+		_ := <-second_requested {}
+		5 * time.second { assert false, 'second script waited for the first' }
+	}
+	release_second <- true
+	second_response.wait()
+	deadline := time.sys_mono_now() + 5 * time.second
+	for app.navigation_results.len == 0 && time.sys_mono_now() < deadline { time.sleep(time.millisecond) }
+	assert app.navigation_results.len == 1
+	app.poll_navigation()
+	assert app.document.get_element_by_id('payload') == none
+	assert app.document.has_pending_parsing_blocking_script()
+	assert app.pending_page_preload == none
+	release_first <- true
+	first_response.wait()
+	mut loop := html.main_thread_event_loop()
+	finish_deadline := time.sys_mono_now() + 5 * time.second
+	for app.document.readiness() != .complete && time.sys_mono_now() < finish_deadline {
+		app.poll_browser_script_requests()
+		if loop.task_queue().has_runnable_tasks() { loop.process() }
+		time.sleep(time.millisecond)
+	}
+	assert app.document.readiness() == .complete
+	assert app.document.get_element_by_id('payload') != none
+	assert app.js_runtime.evaluate_host('observed')! == 'first,second,third'
+	assert retries.wait() == ['/third.js', '/third.js']
+	assert app.js_messages == []
+}
+
+fn serve_preloaded_script_retry(mut listener net.TcpListener) []string {
+	mut paths := []string{}
+	for attempt in 0 .. 2 {
+		mut connection := listener.accept() or { panic(err) }
+		connection.set_read_timeout(5 * time.second)
+		mut bytes := []u8{len: 4096}
+		count := connection.read(mut bytes) or { panic(err) }
+		paths << bytes[..count].bytestr().all_before('\r\n').split(' ')[1]
+		if attempt == 0 {
+			connection.write_string('HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n') or { panic(err) }
+		} else {
+			body := 'observed+=","+document.currentScript.id;'
+			connection.write_string('HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nCache-Control: no-store\r\nContent-Length: ${body.len}\r\nConnection: close\r\n\r\n${body}') or { panic(err) }
+		}
+		connection.close() or {}
+	}
+	return paths
+}
+
+fn test_initial_classic_script_discovery_requires_plain_cross_site_classics() {
+	page_url := 'https://page.test/'
+	remote := 'https://scripts.test'
+	base := '<!doctype html><html><head><script src="${remote}/a.js" type="text/javascript"></script>'
+	markup := base + '<script src="${remote}/a.js"></script><script src="/same.js"></script><script src="${remote}/credentialed.js" crossorigin></script><script src="${remote}/delayed.js" defer></script><script src="${remote}/async.js" async></script><script src="${remote}/module.js" type="module"></script><script src="${remote}/checked.js" integrity="sha256-abc"></script><script src="http://scripts.test/insecure.js"></script></head><body></body></html>'
+	discovery := collect_tokenized_navigation_preloads(markup, page_url, 'UTF-8',
+		stylesheets_only: true, prefetch_classic_scripts: true) or { panic('valid discovery document') }
+	assert discovery.classic_scripts == ['${remote}/a.js']
+	assert collect_tokenized_navigation_preloads(base + '<meta http-equiv="Content-Security-Policy" content="script-src none"></head><body></body></html>',
+		page_url, 'UTF-8', prefetch_classic_scripts: true) == none
+	assert !initial_classic_script_preloads_allowed(LoadedPage{response_headers: [
+		adblock.ResponseHeader{name: 'CONTENT-SECURITY-POLICY', value: "script-src 'none'"},
+	]})
 }
 
 fn test_page_dependency_wait_blocks_idle_collection_then_keeps_cleanup_available() {

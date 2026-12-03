@@ -31,6 +31,8 @@ pub:
 	response_time i64
 }
 
+const speculative_script_body_limit = 4 * 1024 * 1024
+
 // Retain repeated values in their wire order; uBO examines the first
 // matching field rather than Fetch's comma-combined value.
 pub fn response_headers(response http.Response) []adblock.ResponseHeader {
@@ -152,16 +154,31 @@ fn fetch_with_timeout_recovery(config http.FetchConfig, mut progress ResponseBod
 pub fn get(input adblock.Request, ca_bundle string) !HTTPResult {
 	scope := new_request_scope()
 	defer { scope.release() }
-	return get_resource(input, ca_bundle, scope, false)
+	return get_resource(input, ca_bundle, scope, .legacy)
 }
 
 // A navigation/document supplies its lifetime. The worker adapter can remove
 // an active transfer even while the origin is not delivering progress events.
 pub fn get_with_scope(input adblock.Request, ca_bundle string, scope &RequestScope) !HTTPResult {
-	return get_resource(input, ca_bundle, scope, true)
+	return get_resource(input, ca_bundle, scope, .cancellable)
 }
 
-fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, cancellable bool) !HTTPResult {
+// Look ahead only when the normal request has no cookie to send. The live
+// element handles redirects, blocked/replaced resources and response cookies.
+pub fn speculate_classic_script(address string, source string, ca_bundle string, scope &RequestScope) !HTTPResult {
+	return get_resource(adblock.Request{url: address, source_url: source, request_type: 'script'},
+		ca_bundle, scope, .speculative_script)
+}
+
+enum ResourceGetMode {
+	legacy
+	cancellable
+	speculative_script
+}
+
+fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, mode ResourceGetMode) !HTTPResult {
+	cancellable := mode != .legacy
+	speculative := mode == .speculative_script
 	mut resource_url := input.url
 	mut owns_slot := false
 	defer { if owns_slot { release_request_slot() } }
@@ -173,6 +190,9 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, ca
 			request_type: input.request_type
 			method:       input.method
 		})!
+		if speculative && (filtered.url != input.url || filtered.replacement != none) {
+			return error('Speculative script request needs the live element')
+		}
 		resource_url = filtered.url
 		scope.check()!
 		if replacement := filtered.replacement { return HTTPResult{
@@ -197,11 +217,15 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, ca
 				progress.observe(chunk, received, expected, status)
 			})
 		} else { http.RequestProgressBodyFn(unsafe { nil }) }
+		headers := resource_request_headers(resource_url, input.source_url, input.request_type)
+		if speculative && (headers.get(.cookie) or { '' }) != '' {
+			return error('Speculative script request has credentials')
+		}
 		config := http.FetchConfig{
 			url:            resource_url
 			proxy:          if proxy == '' { unsafe { nil } } else { http.new_http_proxy(proxy)! }
 			method:         .get
-			header:         resource_request_headers(resource_url, input.source_url, input.request_type)
+			header:         headers
 			user_agent:     request_user_agent(resource_url)
 			enable_http2:   true
 			allow_redirect: false
@@ -214,7 +238,8 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, ca
 		mut request_time := time.now().unix_milli()
 		mut response_time := i64(0)
 		response := if cancellable {
-			result := fetch_cancellable(config, scope, mut progress)!
+			result := fetch_cancellable(config, scope, mut progress,
+				body_limit: if speculative { uint(speculative_script_body_limit) } else { uint(max_int - 1) })!
 			request_time = result.request_time
 			response_time = result.response_time
 			result.response
@@ -230,6 +255,13 @@ fn get_resource(input adblock.Request, ca_bundle string, scope &RequestScope, ca
 			request_type: input.request_type
 			method: input.method
 		}, response)!
+		if speculative {
+			if response.status_code != 200 || response.header.custom_values('Set-Cookie').len > 0 {
+				return error('Speculative script response needs the live element')
+			}
+			return HTTPResult{url: resource_url, response: response, request_time: request_time,
+				response_time: response_time}
+		}
 		// Keep each Set-Cookie field separate (Expires contains a comma), and
 		// store redirect cookies before constructing the next hop's headers.
 		scope.begin_publication()!

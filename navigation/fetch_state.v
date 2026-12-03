@@ -38,7 +38,7 @@ fn (mut app BrowserApp) adopt_navigation_stylesheets(result NavigationResult, lo
 	scope := app.take_navigation_fetch_scope() or { return false }
 	_ = prepare_markup_render_heap(loaded.markup, true)
 	app.pending_page_preload = PendingPagePreload{
-		loaded: loaded
+		loaded: LoadedPage{ ...loaded, classic_script_preloads: stylesheets.classic_scripts }
 		add_history: result.add_history
 		generation: result.generation
 		requests: scope

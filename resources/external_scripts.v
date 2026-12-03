@@ -28,6 +28,7 @@ mut:
 	completed bool
 	resource  PreloadedResource
 	delayer   dom.DocumentLoadEventDelayer
+	waits_for_preload bool
 }
 
 // Own requests by element, rather than by URL: two elements fetching the same
@@ -50,6 +51,9 @@ mut:
 	fetch          BrowserScriptFetch = fetch_script_in_background
 	resources      map[string]PreloadedResource
 	parser_host    ?&BrowserParserScriptHost
+	classic_script_preloads ?&NavigationClassicScriptPreloads
+	classic_scripts_pending map[string]bool
+	classic_scripts_received map[string]PreloadedResource
 }
 
 fn new_browser_script_request_loader(document &dom.Document,
@@ -96,16 +100,22 @@ fn (mut loader BrowserScriptRequestLoader) request_parser_script(model &html.HTM
 	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	loader.requests << &BrowserScriptRequest{
+	mut request := &BrowserScriptRequest{
 		element: element
 		url: resource_url.clone()
 		parser_model: model
 	}
-	if resource_url !in loader.fetching {
-		loader.fetching[resource_url] = true
-		loader.queued << resource_url.clone()
+	loader.requests << request
+	if !loader.use_classic_script_preload(mut request) {
+		loader.enqueue_script_fetch(request.url)
 	}
 	loader.start_fetches()
+}
+
+fn (mut loader BrowserScriptRequestLoader) enqueue_script_fetch(address string) {
+	if address in loader.fetching { return }
+	loader.fetching[address] = true
+	loader.queued << address
 }
 
 fn complete_browser_parser_script(mut model html.HTMLScriptElementModel, resource PreloadedResource) {
@@ -119,6 +129,7 @@ fn complete_browser_parser_script(mut model html.HTMLScriptElementModel, resourc
 // A paused parser may still encounter another element using an initial response.
 // Keep those bytes until it reaches EOF, rather than dropping them at commit.
 fn (mut loader BrowserScriptRequestLoader) finish_parsing() {
+	loader.cancel_classic_script_preloads()
 	loader.resources = map[string]PreloadedResource{}
 }
 
@@ -131,6 +142,7 @@ fn fetch_script_in_background(address string, source string, results chan Preloa
 fn (mut loader BrowserScriptRequestLoader) cancel() {
 	if loader.cancelled { return }
 	loader.cancelled = true
+	loader.cancel_classic_script_preloads()
 	loader.request_scope.cancel()
 	loader.request_scope.release()
 	if mut host := loader.parser_host { host.closed = true }
@@ -227,9 +239,8 @@ fn (mut loader BrowserScriptRequestLoader) discover() {
 		if source == '' {
 			request.ready = true
 			request.resource = PreloadedResource{ url: request.url, source_url: document.url.serialize(), request_type: 'script', error: 'Empty external script URL' }
-		} else if request.url !in loader.fetching {
-			loader.fetching[request.url] = true
-			loader.queued << request.url
+		} else {
+			loader.enqueue_script_fetch(request.url)
 		}
 	}
 	if pending_count < loader.candidates.len {
@@ -248,13 +259,14 @@ fn (mut loader BrowserScriptRequestLoader) poll(runtime &browserjs.Runtime, mut 
 	defer { platform.leave_persistent(persistent) }
 	loader.discover()
 	loader.execute_ready(runtime, mut messages)
+	loader.poll_classic_script_preloads(runtime, mut messages)
 	for !loader.cancelled && loader.results.len > 0 {
 		select {
 			resource := <-loader.results {
 				loader.active_fetches--
 				loader.fetching.delete(resource.url)
 				for mut request in loader.requests {
-					if request.url == resource.url && !request.ready {
+					if request.url == resource.url && !request.ready && !request.waits_for_preload {
 						request.resource = resource
 						request.ready = true
 					}
@@ -380,7 +392,7 @@ fn (app &BrowserApp) can_deliver_blocking_script_responses() bool {
 		return false
 	}
 	loader := app.script_request_loader or { return false }
-	if loader.results.len == 0 || loader.cancelled || loader.polling
+	if (loader.results.len == 0 && !loader.has_classic_script_preload_results()) || loader.cancelled || loader.polling
 		|| voidptr(loader.document) != voidptr(app.document) {
 		return false
 	}

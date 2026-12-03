@@ -259,7 +259,7 @@ fn (mut app BrowserApp) poll_page_preload() {
 		}
 	}
 	app.pending_page_preload = none
-	pending.requests.release()
+	defer { pending.requests.release() }
 	// Keep failures too: installation must consume the completed failure rather
 	// than retrying the same slow request synchronously on the UI thread. This
 	// per-install cache is independent of the bounded reusable resource cache.

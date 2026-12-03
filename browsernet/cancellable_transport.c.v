@@ -29,6 +29,7 @@ fn C.vox_resource_body_append(body &C.VoxResourceBody, bytes voidptr, length uin
 struct CancellableResponse {
 	scope    &RequestScope
 	progress &ResponseBodyProgress
+	body_limit uint
 mut:
 	response      http.Response
 	body          C.VoxResourceBody
@@ -77,7 +78,7 @@ fn cancellable_response_body(buffer voidptr, size uint, count uint, owner voidpt
 	if state.scope.is_cancelled() { return 0 }
 	length := size * count
 	// Reserve space for the V string's trailing NUL.
-	if !C.vox_resource_body_append(&state.body, buffer, length, uint(max_int - 1)) {
+	if !C.vox_resource_body_append(&state.body, buffer, length, state.body_limit) {
 		return 0
 	}
 	chunk := unsafe { (&u8(buffer)).vbytes(int(length)) }
@@ -85,7 +86,13 @@ fn cancellable_response_body(buffer voidptr, size uint, count uint, owner voidpt
 	return length
 }
 
-fn fetch_cancellable(config http.FetchConfig, scope &RequestScope, mut progress ResponseBodyProgress) !CancellableTransportResult {
+@[params]
+struct CancellableFetchOptions {
+	body_limit uint = uint(max_int - 1)
+}
+
+fn fetch_cancellable(config http.FetchConfig, scope &RequestScope, mut progress ResponseBodyProgress,
+	options CancellableFetchOptions) !CancellableTransportResult {
 	scope.check()!
 	mut headers := voidptr(unsafe { nil })
 	defer { if headers != unsafe { nil } { C.vox_curl_slist_free_all(headers) } }
@@ -107,7 +114,7 @@ fn fetch_cancellable(config http.FetchConfig, scope &RequestScope, mut progress 
 	mut enable_http2 := config.enable_http2
 	for attempt in 0 .. 2 {
 		scope.check()!
-		mut state := &CancellableResponse{ scope: scope, progress: &progress }
+		mut state := &CancellableResponse{ scope: scope, progress: &progress, body_limit: options.body_limit }
 		defer { unsafe { C.free(state.body.data) } }
 		mut error_buffer := []u8{len: 256}
 		mut protocol := i32(0)

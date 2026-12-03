@@ -13,6 +13,7 @@ const collect_all_early_navigation_resources = os.getenv('VOX_EARLY_NAVIGATION_C
 struct NavigationStylesheetPreloads {
 	count   int
 	results chan PreloadedResource
+	classic_scripts ?&NavigationClassicScriptPreloads
 }
 
 // Run the normal stylesheet preload batch on the fetch thread while the first
@@ -29,7 +30,8 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 	mime := mimesniff.MimeType.parse(loaded.content_type) or { return none }
 	if mime.essence() != 'text/html' { return none }
 	discovery := tokenized_navigation_preloads(loaded,
-		stylesheets_only: !collect_all_early_navigation_resources) or { return none }
+		stylesheets_only: !collect_all_early_navigation_resources
+		prefetch_classic_scripts: initial_classic_script_preloads_allowed(loaded)) or { return none }
 	urls := if collect_all_early_navigation_resources {
 		discovery.urls.filter(discovery.types[it] == 'stylesheet')
 	} else {
@@ -41,5 +43,9 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 		results:  chan PreloadedResource{cap: urls.len}
 	}
 	queue_navigation_preloads(mut pending, urls, discovery.types, map[string]PreloadedResource{})
-	return NavigationStylesheetPreloads{ count: pending.remaining, results: pending.results }
+	return NavigationStylesheetPreloads{
+		count: pending.remaining
+		results: pending.results
+		classic_scripts: start_initial_classic_script_preloads(discovery.classic_scripts, loaded.url, scope)
+	}
 }

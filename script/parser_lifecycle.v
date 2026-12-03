@@ -56,6 +56,7 @@ fn install_browser_parser_script_host(document &dom.Document, engine browserjs.E
 fn browser_parser_created(target voidptr, parser &html.HTMLParser) {
 	mut host := unsafe { &BrowserParserScriptHost(target) }
 	host.parser_generation++
+	if host.parser_generation > 1 { host.scripts.cancel_classic_script_preloads() }
 	mut owner := unsafe { &html.HTMLParser(parser) }
 	// SVG's translated element uses the synchronous fetch/execute interface.
 	// HTML elements use the asynchronous, element-aware hooks below.
