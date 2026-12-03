@@ -1,5 +1,219 @@
 # ChatGPT instruction comparison
 
+## In-process LibJS compilation on arm64 on December 3, 2026
+
+Commit `6efb4c4f6` installs native arm64 stubs in-process while
+retaining object linkage, assembly and C fallbacks. The cache stores
+operand rows and offsets. The loader checks the digest, maps the
+operands read-only and rebuilds the fixed instructions that enter
+the signed LibJS runner.
+
+V `0.5.2 3c6a222` passed the focused mapping, object, receipt and
+lookup tests in default GC and no-GC, and the mapping fixture
+passed with production preallocation and arena and retired-heap
+poisoning. All 119 observer and cache-tool tests passed. The exact
+AST corpus retained the existing `classes.js` mismatch.
+[Apple's JIT memory protection documentation](https://developer.apple.com/documentation/Apple-Silicon/porting-just-in-time-compilers-to-apple-silicon)
+
+### Installed build and cold Brave comparison
+
+Low disk space blocked publication during the original attempts.
+The retry after space recovered published the 33-unit parallel
+`-prod` build. Its executable SHA-256 was
+`e2ba86991d970853ce2ae34453d27a7296b5ecdeaec135c619b9035a4becbaa6`
+and the packaged runner SHA-256 was
+`2d6c77e8c7e00ecb1d269f1297bb0f0230a15c73d3b69097fa08f1f96399b6e8`.
+The managed smoke test exited zero.
+
+The production comparison used the original sealed author scripts,
+unfocused 1024×768 views at 2×, fresh private profiles and native
+caches, and five seconds of settling. The host retained OS and shader
+caches. The bundles included existing shared checkout changes. Their
+executables, packaged libraries and fixture inputs were pinned per cohort. Both engines used exclusive resource coalition counters
+from launch. Vox counted through PNG encoding and Brave bracketed the
+capture and delivery response. The first Brave reading was retained.
+
+| Pair | Vox launch | Brave lower–upper launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 33,745,303,370 | 42,127,756,638–42,142,479,578 | 2,576 | Passed |
+| 2 | 37,302,368,686 | 16,725,631,868–16,752,610,902 | 2,064 | Passed |
+| 3 | 33,243,587,096 | 16,847,984,097–16,875,872,863 | 2,832 | Passed |
+| 4 | 38,321,526,403 | 16,825,105,229–16,839,650,636 | 1,680 | Passed |
+| 5 | 34,420,100,844 | 16,747,941,137–16,789,103,616 | 2,832 | Passed |
+| 6 | 37,539,327,327 | 16,785,450,035–16,797,799,696 | 1,808 | Passed |
+| 7 | 33,977,957,130 | 16,805,046,344–16,837,010,030 | 2,576 | Passed |
+
+7 of 7 pairs passed the ownership audit. 14 of 14 captures independently passed content and exact pixels.
+The admitted median counts were **34,420,100,844** and **16,805,046,344** instructions.
+The highest Vox count divided by the lowest Brave lower bound was **2.2912×**.
+One-minute host loads ranged from 4.48 to 5.34.
+The guard sampled 1,071,054,848 bytes of peak aggregate RSS and adopted 65 process identities. It reported `completed` with child exit 1.
+
+### Same-binary mapper and linker control
+
+Four fresh-profile pairs used the same archive and capture boundary.
+The linked control set `VOX_LIBJS_NATIVE_ARM64_JIT=0`.
+
+| Pair | Mapped launch | Linked launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 33,604,497,528 | 35,587,477,406 (rejected) | 2,192 / 528 | Rejected |
+| 2 | 34,855,077,095 | 34,437,663,449 | 2,192 / 528 | Passed |
+| 3 | 38,321,099,523 | 34,742,022,139 | 1,680 / 528 | Passed |
+| 4 | 36,195,374,532 | 37,735,365,985 | 2,448 / 400 | Passed |
+
+3 of 4 pairs passed the ownership audit. 8 of 8 captures independently passed content and exact pixels.
+The admitted median counts were **36,195,374,532** and **34,742,022,139** instructions.
+The main-process medians across the completed PNG endpoints were 28,877,470,737.0 and 28,186,104,486.0 instructions.
+One-minute host loads ranged from 4.04 to 4.67.
+The guard sampled 838,746,112 bytes of peak aggregate RSS and adopted 32 process identities. It reported `completed` with child exit 1.
+
+The mapped path completed 1,680–2,448 bodies through the PNG boundary
+in this trial. The linked path completed 400–528. The 13-second
+instrumented active 1× replay installed 11,307 bodies in 151 mapped
+batches and one external compiler batch. Its capture recorded zero
+native entries. A fresh process with Clang disabled reopened 4,395
+bodies, ran 391,777 native entries and executed 13,737,856 direct
+steps. Both navigation diagnostics passed content and exact pixels
+and exited zero under the guard. JavaScriptCore was uninitialized.
+
+In a separate instrumented cold replay, exclusive main-thread scopes
+attributed 5,434,751,847 instructions to Promise jobs, 4,122,092,637
+to queued microtasks, 2,324,667,833 to executable preparation and
+2,102,768,960 to collections. These counts include instrumentation
+and the longer settling period. The inherited process coalition was
+outside the attribution scope.
+
+### Generating linker inputs only on fallback
+
+Commit `258954f76` retains the compiled operands for the worker.
+A successful mapping persists its cache artifact without emitting
+assembly, C, or a relocatable object. If mapping fails, the worker
+reconstructs those inputs from the retained bytes without reading
+the VM. The tests exercised a successful job with an empty scratch
+directory, then forced a mapping failure and executed the resulting
+linked entries. Default GC, no-GC and poisoned preallocation passed.
+The exact upstream AST corpus retained its existing mismatch.
+
+The same-binary control writes its fallback files before attempting
+to map, using `VOX_LIBJS_NATIVE_ARM64_LAZY_STAGING=0`. Both modes use
+the signed runner and native map. The tested 33-unit parallel
+production executable had SHA-256 `f087960fb39bef8c37565f58f3b109edc436d54a4d170c976dbd0eba6a9d3dfa`.
+
+| Pair | Retained operands launch | Staged fallbacks launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 37,217,374,829 | 34,808,068,262 | 1,936 / 2,192 | Passed |
+| 2 | 36,974,469,211 | 38,309,821,887 | 1,936 / 1,680 | Passed |
+| 3 | 33,878,004,823 | 38,858,814,939 | 2,576 / 1,675 | Passed |
+| 4 | 34,657,272,215 | 34,893,269,426 | 2,320 / 2,448 | Passed |
+
+4 of 4 pairs passed the ownership audit. 8 of 8 captures independently passed content and exact pixels.
+The admitted median counts were **35,815,870,713.0** and **36,601,545,656.5** instructions.
+The main-process medians across the completed PNG endpoints were 28,699,410,699.5 and 28,751,116,246.0 instructions.
+One-minute host loads ranged from 5.35 to 6.20.
+The guard sampled 836,468,736 bytes of peak aggregate RSS and adopted 32 process identities. It reported `completed` with child exit 0.
+
+### Follow-up cold Brave comparison
+
+| Pair | Vox launch | Brave lower–upper launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 32,934,341,726 | 16,966,059,480–16,987,314,195 | 2,832 | Passed |
+| 2 | 39,430,167,301 | 16,953,526,936–16,985,851,879 | 1,679 | Passed |
+| 3 | 33,918,445,015 | 16,897,328,431–16,927,620,118 | 3,728 | Passed |
+| 4 | 39,571,047,794 | 16,879,487,257–16,893,409,778 | 1,038 | Passed |
+| 5 | 38,611,486,848 | 16,939,123,897–16,949,292,991 | 1,936 | Passed |
+| 6 | 33,775,362,535 | 16,922,570,474–16,943,081,122 | 2,576 | Passed |
+| 7 | 33,406,478,747 | 16,850,011,706–16,879,075,364 | 2,576 | Passed |
+
+7 of 7 pairs passed the ownership audit. 14 of 14 captures independently passed content and exact pixels.
+The admitted median counts were **33,918,445,015** and **16,922,570,474** instructions.
+The highest Vox count divided by the lowest Brave lower bound was **2.3484×**.
+One-minute host loads ranged from 4.70 to 6.36.
+The guard sampled 876,298,240 bytes of peak aggregate RSS and adopted 69 process identities. It reported `completed` with child exit 1.
+
+### Native execution and the live guest check
+
+The shared bundle was replaced after the performance cohort. Functional checks pinned descendant `43b62cde9` with executable SHA-256 `623ee94e3fc5afa3bff5f1cb247af47eaccbe85a9b38a94158ef7403ba093cb1`. The earlier checks stopped at the original bundle identity before launch.
+
+The mapped diagnostic recorded 153 mapped batches, 0 cache hits, one executed native entry and 9 direct steps. The browser and guard exited zero.
+
+The warm diagnostic recorded 0 mapped batches, 4,395 cache hits, 391,777 executed native entries and 13,737,832 direct steps. The browser and guard exited zero.
+
+The eager diagnostic recorded 164 mapped batches, 0 cache hits, 8,662 executed native entries and 26,263 direct steps. The browser and guard exited zero.
+
+Four additional pairs checked the existing eager-startup mode on the same descendant executable and capture protocol. Both modes used lazy staging.
+
+| Pair | Early compilation launch | Normal scheduling launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 30,467,608,083 | 35,547,355,928 | 3,868 / 2,448 | Passed |
+| 2 | 30,139,097,126 | 33,924,515,391 | 3,863 / 2,448 | Passed |
+| 3 | 31,537,949,791 | 32,623,013,180 | 3,993 / 2,704 | Passed |
+| 4 | 30,328,095,095 | 32,490,118,293 | 3,870 / 2,704 | Passed |
+
+4 of 4 pairs passed the ownership audit. 8 of 8 captures independently passed content and exact pixels.
+The admitted median counts were **30,397,851,589.0** and **33,273,764,285.5** instructions.
+The main-process medians across the completed PNG endpoints were 29,215,400,436.5 and 28,671,923,697.5 instructions.
+One-minute host loads ranged from 4.79 to 5.84.
+The guard sampled 812,138,496 bytes of peak aggregate RSS and adopted 24 process identities. It reported `completed` with child exit 0.
+Early compilation used 8.64% fewer median coalition instructions on the
+same executable, with fewer instructions in every pair. Each early run
+completed 33 or 34 mapped batches and zero external compiler invocations.
+The normal runs completed 19 to 21 mapped batches and one external
+compiler invocation apiece.
+
+The signed-out check used native keyboard input to submit a prompt.
+The transcript visibly displayed the prompt and the reply “hello.”
+The LibJS audit recorded 524 mapped batches,
+959,818 native entries and
+30,741,055 direct steps. JavaScriptCore remained
+uninitialized. The console reported an initial transport error. The
+browser and guard exited zero. The live PNG SHA-256 was
+`ec0db14f51671d603e77c26e270805a643949dd1caa3f5c88907e5ba7aba45ad`.
+
+### Enabling early compilation for the packaged arm64 path
+
+Commit `f3adbcd95` uses the existing early scheduling window by
+default when the packaged runner and compiler inputs support
+in-process mapping. The explicit `VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP=0`
+control keeps the quiet-window policy. The existing thresholds and
+batch cap apply. The runner filename now matches the generated
+operand ABI. If an app update removes the matching runner while Vox is
+open, LibJS can use its existing fallback.
+
+The startup regressions passed with the default and forced settings
+and in no-GC. An initial preallocation run with the unstaged V
+compiler hit an array bounds panic. The staged production compiler
+built and ran the startup and mapper fixtures directly with
+`-prod -prealloc -gc none -d vox_js_heap` and both poisoning settings.
+Both exited zero. The existing AST fixture mismatch remained.
+
+The final 33-unit parallel production executable had SHA-256
+`8a4e76f487202f18675c55df66bbd0dddcbf62d3435ba88c2c99faf2888a84a3`. The cold comparison used the same
+sealed archive, profile policy and capture boundary.
+
+| Pair | Vox launch | Brave lower–upper launch | Bodies at capture | Ownership |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 30,273,082,236 | 16,966,902,430–17,004,833,723 | 3,737 | Passed |
+| 2 | 30,399,429,524 | 16,886,515,932–16,902,575,677 | 3,738 | Passed |
+| 3 | 30,189,662,010 | 16,871,063,328–16,872,234,844 | 3,607 | Passed |
+| 4 | 30,318,112,906 | 16,833,332,870–16,866,287,770 | 3,866 | Passed |
+| 5 | 30,294,437,708 | 16,883,527,638–16,884,344,349 | 3,866 | Passed |
+| 6 | 30,419,521,817 | 16,887,572,606–16,888,425,666 | 3,863 | Passed |
+| 7 | 29,942,992,107 | 16,968,702,236–16,980,597,130 | 3,887 | Passed |
+
+7 of 7 pairs passed the ownership audit. 14 of 14 captures independently passed content and exact pixels.
+The admitted median counts were **30,294,437,708** and **16,886,515,932** instructions.
+The highest Vox count divided by the lowest Brave lower bound was **1.8071×**.
+All browser kernel exits were zero. All seven Vox trials used in-process
+native compilation with zero external compiler invocations.
+One-minute host loads ranged from 3.13 to 4.16.
+The guard sampled 881,442,816 bytes of peak aggregate RSS and adopted 51 process identities. It reported `completed` with child exit 1.
+
+The packaged runner SHA-256 was `1b6c5a883d806ae575e65892777e2e8cf1179417dea3819a07d2058ce424a1df`. A separate cold archive diagnostic recorded 164 mapped batches, 0 external compiler invocations, 7,397 native entries and 24,114 direct native steps. Content, pixels and the LibJS execution gate passed.
+
+The final bundle submitted the live prompt with native keyboard input. The signed-out PNG SHA-256 was `0ab5dd75e7eb0c32cf7cc7a5db506acd8aa6613a1e83bf2091b11e5da1fc711b`. LibJS ran 1,525,761 compiled entries and 48,001,442 direct steps. The browser exited 0 and the guard reported `completed` with child exit 0.
+The final capture visibly shows both the prompt and the reply “hello.”
+The console still reports the initial transport error.
+
 ## Emitting arm64 object files from LibJS on December 3, 2026
 
 Commit `b84230f80` lets eligible LibJS arm64 batches emit relocatable
