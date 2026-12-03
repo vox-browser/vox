@@ -288,6 +288,56 @@ fn code_cache_complete_visit(directory string) (&VM, &SourceTextModule, &ParsedS
 	return vm, fixture.run('/main.js') or { panic(err) }, parsed
 }
 
+fn test_writing_all_function_bytecode_leaves_no_completion_job() {
+	if keep_parse_syntax || !code_cache_covered_write { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-covered-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	source := 'export function value() { return 42; }\n/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut first := VM.create()
+	create_simple_execution_context(mut first)
+	first.enable_code_cache(directory)!
+	first.host_wants_code_cache_completion = fn () { panic('all bodies were already compiled') }
+	parsed := parse_source_releasable(source, .module, ParseOptions{})
+	mut fixture := code_cache_fixture(mut first)
+	fixture.modules['/main.js'] = &SourceTextModule{module_realm: first.realm(), module_filename: '/main.js', parsed: parsed}
+	main := fixture.run('/main.js')!
+	assert code_cache_call(mut first, main, 'value', []) == '42'
+	assert code_cache_release(mut first) >= 1
+	assert !code_cache_completion_has_jobs(directory)
+	assert code_cache_file_is_complete(code_cache_file(directory))
+
+	mut later := VM.create()
+	create_simple_execution_context(mut later)
+	later.enable_code_cache(directory)!
+	loaded := later.load_code_cache(source, .module, ParseOptions{}) or { panic('load') }
+	mut same := code_cache_fixture(mut later)
+	same.modules['/main.js'] = &SourceTextModule{module_realm: later.realm(), module_filename: '/main.js', parsed: loaded}
+	revisit := same.run('/main.js')!
+	assert code_cache_call(mut later, revisit, 'value', []) == '42'
+	assert loaded.syntax_is_released()
+}
+
+fn test_missing_class_initializer_still_queues_completion_without_ordinary_functions() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-pending-field-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	source := 'export class Remaining { value = 7; }\n/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(directory)!
+	vm.host_wants_code_cache_completion = fn () {}
+	parsed := parse_source_releasable(source, .module, ParseOptions{})
+	mut fixture := code_cache_fixture(mut vm)
+	fixture.modules['/main.js'] = &SourceTextModule{module_realm: vm.realm(), module_filename: '/main.js', parsed: parsed}
+	fixture.run('/main.js')!
+	assert parsed.synthesized_records.len > 0
+	assert code_cache_release(mut vm) >= 1
+	assert !code_cache_file_is_complete(code_cache_file(directory))
+	assert code_cache_completion_has_jobs(directory)
+	assert complete_next_code_cache_job(directory)!
+	assert code_cache_file_is_complete(code_cache_file(directory))
+}
+
 fn test_a_completed_source_never_parses_on_a_later_visit() {
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-complete-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }

@@ -30,6 +30,7 @@ import time
 
 const code_cache_magic = 'VOXJSCC8'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
+const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -189,6 +190,25 @@ fn (source &CodeCacheSource) has_function(index int) bool {
 	return source.function_offset(index) >= 0 || index in source.function_pending
 }
 
+// The current visit can already have produced every recorded body. A cache
+// revisit can also have function records that have not been materialized.
+fn (source &CodeCacheSource) has_all_bytecode() bool {
+	table := source.parsed.function_table
+	for index, record in table.entries {
+		if record == none
+			&& (table.stored == unsafe { nil } || table.stored.offset(index) == 0) {
+			continue
+		}
+		if !source.has_function(index) { return false }
+	}
+	for index in 0 .. source.parsed.synthesized_records.len {
+		if index !in source.synthesized_offsets && index !in source.synthesized_pending {
+			return false
+		}
+	}
+	return true
+}
+
 // Encoded code this process has not written yet.
 fn (source &CodeCacheSource) pending_bytes() int {
 	return source.pending_len
@@ -322,6 +342,9 @@ fn (mut vm VM) write_code_cache(parsed &ParsedSource) {
 		source.failed = true
 		source.drop_pending()
 		return
+	}
+	if !source.complete && code_cache_covered_write && source.has_all_bytecode() {
+		source.complete = true
 	}
 	source.write(vm.code_cache_directory, vm.code_cache_path(source.key)) or {
 		if report_syntax_release { eprintln('LibJS code cache: not written: ${err.msg()}') }
