@@ -58,15 +58,19 @@ pub fn (runtime &Runtime) javascript_compilation_progress() ?int {
 }
 
 fn (mut runtime Runtime) flush_document_native_cache() {
-	if !runtime.libjs_native_cache_enabled_ || runtime.libjs_native_cache_failed_ { return }
-	if runtime.scripting_settings_ == none {
-		for runtime.has_pending_native_module_templates() { runtime.prepare_native_module_templates_batch() }
-		runtime.agent_vm.flush_native_code_cache() or { runtime.fail_document_native_cache(err) }
-	} else if runtime.agent_vm.native_code_cache_is_idle() {
-		// A document can close while the compiler is running. Consume any ready
-		// result, with the unfinished compiler retaining only its build files.
-		runtime.agent_vm.poll_background_native_cache_batch() or { runtime.fail_document_native_cache(err) }
+	if !runtime.libjs_native_cache_enabled_ { return }
+	if !runtime.libjs_native_cache_failed_ {
+		if runtime.scripting_settings_ == none {
+			for runtime.has_pending_native_module_templates() { runtime.prepare_native_module_templates_batch() }
+			runtime.agent_vm.flush_native_code_cache() or { runtime.fail_document_native_cache(err) }
+		} else if runtime.agent_vm.native_code_cache_is_idle() {
+			// A document can close while the compiler is running. Consume any ready
+			// result, with the unfinished compiler retaining only its build files.
+			runtime.agent_vm.poll_background_native_cache_batch() or { runtime.fail_document_native_cache(err) }
+		}
 	}
+	// The lookup index contains independently verified entries, including
+	// libraries opened before a different batch failed to compile.
 	runtime.agent_vm.persist_native_lookup_index() or {
 		eprintln('LibJS native lookup index was not saved: ${err.msg()}')
 	}
