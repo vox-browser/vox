@@ -38,19 +38,24 @@ const native_bulk_binding_helpers = 'static int binding_step(void *state,const u
  return 1;
 }'
 
-fn native_binding_instruction(instruction Instruction, executable &Executable, pc u32, fast_compile bool) string {
-	if instruction.op !in [.get_binding, .get_callee_and_this] { return '' }
-	dst := instruction.dst.slot(executable, 0, true) or { return '' }
-	receiver := if instruction.op == .get_callee_and_this {
-		instruction.rhs.slot(executable, 0, true) or { return '' }
-	} else { u32(0) }
+fn native_binding_plan(instruction Instruction, executable &Executable, pc u32) ?[5]u32 {
+	if instruction.op !in [.get_binding, .get_callee_and_this] { return none }
+	dst := instruction.dst.slot(executable, 0, true) or { return none }
 	callee := instruction.op == .get_callee_and_this
-	plan := '${pc},${instruction.identifier},${dst},${receiver},${int(callee)}'
+	receiver := if callee {
+		instruction.rhs.slot(executable, 0, true) or { return none }
+	} else { u32(0) }
+	return [pc, instruction.identifier, dst, receiver, u32(callee)]!
+}
+
+fn native_binding_instruction(instruction Instruction, executable &Executable, pc u32, fast_compile bool) string {
+	words := native_binding_plan(instruction, executable, pc) or { return '' }
+	plan := '${words[0]},${words[1]},${words[2]},${words[3]},${words[4]}'
 	if fast_compile {
 		return '{ static const uint32_t plan[]={${plan}}; if(!binding_step(state,plan,v,budget,limited,fast_steps)) goto SLOW; }'
 	}
-	store_receiver := if callee { 'v[${receiver}]=(NV){0};' } else { '' }
-	return '{ static const uint32_t plan[]={${plan}}; NV result; if(!binding_read(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${dst}]=result; ${store_receiver} }'
+	store_receiver := if words[4] != 0 { 'v[${words[3]}]=(NV){0};' } else { '' }
+	return '{ static const uint32_t plan[]={${plan}}; NV result; if(!binding_read(state,(void*)plan,v,&result)) goto SLOW; BUDGET v[${words[2]}]=result; ${store_receiver} }'
 }
 
 fn native_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr, output voidptr) u8 {

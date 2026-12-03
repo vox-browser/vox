@@ -209,6 +209,62 @@ fn test_bulk_move_table_skips_wide_slots_and_sparse_bodies() {
 	assert native_bulk_move_table(sparse)!.words.len == 0
 }
 
+fn test_bulk_planned_steps_keep_branch_and_resume_pcs_and_guard_accounting() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-planned-steps-${os.getpid()}')
+	os.mkdir(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	mut instructions := [
+		Instruction{op: .jump, target: 2},
+		Instruction{op: .get_argument, dst: Operand.register(5)},
+	]
+	for index in 0 .. 7 {
+		instructions << Instruction{op: .add, lhs: Operand.register(if index == 0 { u32(5) } else { u32(6) }),
+			rhs: Operand.constant(0), dst: Operand.register(6)}
+	}
+	instructions << Instruction{op: .end, lhs: Operand.register(6)}
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [Value.from_i32(1)]
+		instructions: instructions
+		bytecode_length: 10
+	}
+	executable.validate(0)!
+	source, count := native_source([executable], true)!
+	assert count == 10
+	assert source.contains('L2: next=2; goto planned;')
+	assert source.contains('case 1:\ncase 2:\ncase 3:\n')
+	assert source.contains('case 8:\ngoto planned;')
+	assert !source.contains('L3:')
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	mut frame := ExecutionContext.create(7, executable.constants, 1)
+	frame.set_argument(0, Value.from_i32(10))
+	frame.values[5] = Value.from_i32(35)
+	mut trace := &SlowSpanTrace{}
+	mut pc := u32(0)
+	mut budget := u64(9)
+	mut steps := u64(0)
+	entry := compiled.entries[0]
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 1) == 0xffffffff
+	assert frame.values[register_return_value].as_i32() == 42
+	assert pc == 0xfffffffe && budget == 0 && steps == 9
+	assert trace.positions.len == 0
+
+	pc = 1
+	budget = 9
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 1) == 0xffffffff
+	assert frame.values[register_return_value].as_i32() == 17
+	assert pc == 0xfffffffe && budget == 0 && steps == 18
+	assert trace.positions.len == 0
+
+	pc = 1
+	budget = 1
+	assert entry(voidptr(trace), frame.values.data, &budget, 1, &pc, trace_native_slow_span, &steps, 1) == 5
+	assert trace.positions == [u32(2)]
+	assert budget == 0 && steps == 19
+}
+
 fn test_bulk_native_steps_count_once_and_share_the_isolated_slow_fallback() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-bulk-steps-${os.getpid()}')
 	os.mkdir(directory)!

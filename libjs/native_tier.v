@@ -388,6 +388,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		source.writeln(native_bulk_step_helpers)
 		source.writeln(native_bulk_binding_helpers)
 		source.writeln(native_bulk_move_helper)
+		source.writeln(native_bulk_planned_steps)
 	}
 	budget_empty := if fast_compile { 'budget_empty(budget,limited)' } else { 'limited && !*budget' }
 	budget_step := if fast_compile { 'budget_step(budget,limited,fast_steps);' } else { native_fast_budget_check }
@@ -398,8 +399,10 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 	mut helper_dispatch := strings.new_builder(256)
 	mut helper_mask := strings.new_builder(256)
 	mut move_dispatch := strings.new_builder(256)
+	mut planned_dispatch := strings.new_builder(256)
 	for index, executable in executables {
 		moves := if fast_compile { native_bulk_move_table(executable)! } else { NativeBulkMoveTable{} }
+		steps := if fast_compile { native_bulk_step_table(executable)! } else { NativeBulkStepTable{} }
 		mut has_properties := false
 		mut has_bulk_truth_branch := false
 		mut property_plans := []string{len: if fast_compile { executable.instructions.len } else { 0 }}
@@ -430,17 +433,18 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 		mut property_row := 0
 		for offset, instruction in executable.instructions {
 			move := fast_compile && moves.has(offset)
+			planned := fast_compile && steps.has(offset)
 			length_fast := native_length_instruction(instruction, executable, u32(offset))
 			index_fast := native_index_instruction(instruction, executable, u32(offset))
 			binding_fast := if fast_compile { '' } else { native_binding_instruction(instruction, executable, u32(offset), false) }
-			bulk_step := if fast_compile && !move { native_bulk_instruction(instruction, executable, u32(offset), has_bulk_truth_branch)! } else { '' }
-			fast := if move { '' } else if bulk_step != '' { bulk_step } else if length_fast != '' { length_fast } else if index_fast != '' { index_fast } else if binding_fast != '' { binding_fast } else { native_fast_instruction(instruction, executable)! }
+			bulk_step := if fast_compile && !move && !planned { native_bulk_instruction(instruction, executable, u32(offset), has_bulk_truth_branch)! } else { '' }
+			fast := if move || planned { '' } else if bulk_step != '' { bulk_step } else if length_fast != '' { length_fast } else if index_fast != '' { index_fast } else if binding_fast != '' { binding_fast } else { native_fast_instruction(instruction, executable)! }
 			plan := if fast_compile {
 				if property_plans[offset] == '' { ?string(none) } else { ?string(property_plans[offset]) }
 			} else {
 				native_property_plan(instruction, executable, u32(offset))
 			}
-			generic := !move && fast == '' && plan == none
+			generic := !move && !planned && fast == '' && plan == none
 			if fast_compile { helper_mask.write_byte(if generic { `1` } else { `0` }) }
 			if slow_start >= 0 && (!generic || branch_targets[offset]) {
 				if fast_compile {
@@ -455,6 +459,14 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 					source.writeln('L${offset}: next=${offset}; goto moves;')
 				}
 				move_dispatch.writeln('case ${offset}:')
+				fast_count++
+				continue
+			}
+			if planned {
+				if !steps.has(offset - 1) || branch_targets[offset] {
+					source.writeln('L${offset}: next=${offset}; goto planned;')
+				}
+				planned_dispatch.writeln('case ${offset}:')
 				fast_count++
 				continue
 			}
@@ -508,7 +520,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			}
 		}
 		source.writeln('L${executable.bytecode_length}: *pc=${executable.bytecode_length}; return UINT32_MAX;')
-		if fallbacks.len != 0 || helper_dispatch.len != 0 || move_dispatch.len != 0 {
+		if fallbacks.len != 0 || helper_dispatch.len != 0 || move_dispatch.len != 0 || planned_dispatch.len != 0 {
 			// Only the bulk -O0 variant shares this backward dispatch edge.
 			// A nonsequential fallback still returns to the VM for reentry.
 			unsafe { source.write_ptr(fallbacks.data, fallbacks.len) }
@@ -530,6 +542,7 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			source.writeln('property_dispatch: { uint32_t current=selected_plan[0]; next=property(state,(void*)selected_plan); if(next==current+1) goto dispatch; return next; }')
 		}
 		if move_dispatch.len != 0 { moves.write_dispatch(mut source) }
+		if planned_dispatch.len != 0 { steps.write_dispatch(mut source) }
 		source.writeln('dispatch: switch(next) {')
 		unsafe { source.write_ptr(dispatch.data, dispatch.len) }
 		dispatch.clear()
@@ -542,6 +555,11 @@ fn native_source(executables []&Executable, fast_compile bool) !(string, int) {
 			unsafe { source.write_ptr(move_dispatch.data, move_dispatch.len) }
 			source.writeln('goto moves;')
 			move_dispatch.clear()
+		}
+		if planned_dispatch.len != 0 {
+			unsafe { source.write_ptr(planned_dispatch.data, planned_dispatch.len) }
+			source.writeln('goto planned;')
+			planned_dispatch.clear()
 		}
 		// The slow callback leaves the throwing PC installed for source maps
 		// and the queued jobs run while unwinding. Its exit marker is not a PC.

@@ -110,6 +110,8 @@ fn native_cache_abi() !string {
 		// change, without invalidating it for unrelated browser/docs commits.
 		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +
 			$embed_file('@VMODROOT/libjs/value.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_number_ops.v').to_string() +
