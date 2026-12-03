@@ -48,6 +48,7 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 		} else {
 			assert is_throw_completion(err)
 		}
+		assert frame.program_counter == if expected == 42.0 { u32(3) } else { u32(2) }
 		assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!.as_double() == expected
 		assert frame.values[register_return_value].as_double() == expected
 		assert frame.values[register_exception].is_special_empty_value()
@@ -61,6 +62,44 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 		assert is_throw_completion(err)
 		assert (thrown_value(err).as_object().error_message() or { '' }) == 'Bytecode read an uninitialized operand'
 	}
+}
+
+fn test_inline_dispatch_publishes_call_sites_and_resumes_at_catch() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut observed := &InterpreterTestLog{}
+	function := NativeFunction.create(mut vm, vm.realm(), none, fn [mut observed] (mut vm VM) !Value {
+		stack := vm.execution_context_stack()
+		pc := stack[stack.len - 2].program_counter
+		observed.numbers << int(pc)
+		if pc == 2 { return throw_completion(Value.from_i32(17)) }
+		return Value.from_i32(42)
+	}, 0, PropertyName.from_str('observeCallSite'), none)
+	result := Operand.register(5)
+	callee := Operand.constant(0)
+	receiver := Operand.constant(1)
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [Value.from_object(function.object), js_undefined()]
+		instructions: [
+			Instruction{op: .jump, target: 2}
+			Instruction{op: .nop}
+			Instruction{op: .call, dst: result, lhs: callee, rhs: receiver}
+			Instruction{op: .end, lhs: result}
+			Instruction{op: .catch_op, dst: Operand.register(6)}
+			Instruction{op: .call, dst: result, lhs: callee, rhs: receiver}
+			Instruction{op: .end, lhs: result}
+		]
+		bytecode_length: 7
+		exception_handlers: [
+			ExceptionHandlers{start_offset: 2, end_offset: 3, handler_offset: 4, catches_exception: true}
+		]
+	}
+	mut frame := bytecode_frame(mut vm, executable, [])
+	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.as_i32() == 42
+	assert observed.numbers == [2, 5]
+	assert frame.values[6].as_i32() == 17
+	assert frame.program_counter == executable.bytecode_length
 }
 
 fn test_inline_truthiness_branches_and_negation_keep_uninitialized_operand_errors() {

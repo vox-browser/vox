@@ -771,13 +771,22 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		executable.operand_slots_for(executable.operand_bases())
 	}
 	handlers := if slots == unsafe { nil } { slow_handlers_by_opcode } else { inline_handlers_by_opcode }
-	for frame.program_counter < executable.bytecode_length {
+	// Pure handlers keep their position here. Publish it before any action
+	// that can reenter the VM or inspect the frame, including a budget error.
+	bytecode_length := executable.bytecode_length
+	mut pc := entry_point
+	for pc < bytecode_length {
 		// consume_execution_budget(), with its call only for an exhausted budget.
 		if vm.instruction_budget_active {
-			if vm.instruction_budget != 0 { vm.instruction_budget-- } else { vm.consume_execution_budget()! }
+			if vm.instruction_budget != 0 {
+				vm.instruction_budget--
+			} else {
+				frame.program_counter = pc
+				vm.consume_execution_budget()!
+			}
 		}
 		// The loop condition and the check above bound the index.
-		instruction := unsafe { &instructions[frame.program_counter] }
+		instruction := unsafe { &instructions[pc] }
 		// AsmInterpreter handlers for operations that cannot throw or call out.
 		// execute_instruction() still handles every other case, including an
 		// uninitialized operand, so its prologue and long opcode chain are
@@ -785,7 +794,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		handler := unsafe { InlineHandler(handlers[int(instruction.op)]) }
 		if handler != .slow {
 			values := unsafe { &Value(frame.values.data) }
-			slot := unsafe { &slots[frame.program_counter] }
+			slot := unsafe { &slots[pc] }
 			match handler {
 				.mov {
 					value := unsafe { values[slot.lhs] }
@@ -793,12 +802,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = value
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
 				.jump {
-					frame.program_counter = instruction.target
+					pc = instruction.target
 					continue
 				}
 				.argument {
@@ -806,13 +815,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe { values[frame.arguments_offset() + int(instruction.identifier)] }
 					} else { Value{} }
 					unsafe { values[slot.dst] = value }
-					frame.program_counter++
+					pc++
 					continue
 				}
 				.nullish_branch {
 					value := unsafe { values[slot.lhs] }
 					if !value.is_special_empty_value() {
-						frame.program_counter = if value.is_nullish() { instruction.target } else { frame.program_counter + 1 }
+						pc = if value.is_nullish() { instruction.target } else { pc + 1 }
 						continue
 					}
 				}
@@ -823,7 +832,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							values[register_return_value] = value
 							values[register_exception] = js_special_empty_value()
 						}
-						frame.program_counter = executable.bytecode_length
+						frame.program_counter = bytecode_length
 						return value
 					}
 				}
@@ -831,9 +840,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					value := unsafe { values[slot.lhs] }
 					if !value.is_special_empty_value() {
 						if value.to_boolean() == (instruction.op == .jump_if_true) {
-							frame.program_counter = instruction.target
+							pc = instruction.target
 						} else {
-							frame.program_counter++
+							pc++
 						}
 						continue
 					}
@@ -855,7 +864,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = result
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
@@ -865,7 +874,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = Value.from_bool(!value.to_boolean())
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
@@ -904,7 +913,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							unsafe {
 								values[slot.dst] = Value.from_bool(equal == (instruction.op == .strict_equals))
 							}
-							frame.program_counter++
+							pc++
 							continue
 						}
 					}
@@ -923,7 +932,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = result
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
@@ -934,7 +943,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = Value.from_f64(value.as_double() + step)
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
@@ -944,21 +953,23 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = value
 						}
-						frame.program_counter++
+						pc++
 						continue
 					}
 				}
 				.nop {
-					frame.program_counter++
+					pc++
 					continue
 				}
 				.call {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
 					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+						frame.program_counter = pc
 						result := vm.execute_call_instruction(instruction, executable, left, right) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
 								continue
 							}
 							return err
@@ -967,14 +978,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							current[slot.dst] = result
 						}
-						frame.program_counter++
+						pc = frame.program_counter + 1
 						continue
 					}
 				}
 				.binding_read {
+					frame.program_counter = pc
 					result := vm.execute_binding_read(instruction, executable) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
 							continue
 						}
 						return err
@@ -983,13 +996,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					unsafe {
 						current[slot.dst] = result
 					}
-					frame.program_counter++
+					pc = frame.program_counter + 1
 					continue
 				}
 				.callee_read {
+					frame.program_counter = pc
 					callee, receiver := vm.execute_callee_read(instruction, executable) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
 							continue
 						}
 						return err
@@ -999,7 +1014,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						current[slot.dst] = callee
 						current[slot.rhs] = receiver
 					}
-					frame.program_counter++
+					pc = frame.program_counter + 1
 					continue
 				}
 				.property_write {
@@ -1009,14 +1024,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// Nullish bases, uninitialized operands and non-object bases keep
 					// execute_instruction()'s messages and coercions.
 					if left.is_object() && !right.is_special_empty_value() && !source.is_special_empty_value() {
+						frame.program_counter = pc
 						vm.execute_property_write(instruction, executable, left, right, source) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
 								continue
 							}
 							return err
 						}
-						frame.program_counter++
+						pc = frame.program_counter + 1
 						continue
 					}
 				}
@@ -1024,10 +1041,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
 					if (left.is_object() || left.is_string()) && !right.is_special_empty_value() {
+						frame.program_counter = pc
 						result := vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
-							executable.property_hint(frame.program_counter)) or {
+							executable.property_hint(pc)) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
 								continue
 							}
 							return err
@@ -1037,22 +1056,29 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							current[slot.dst] = result
 						}
-						frame.program_counter++
+						pc = frame.program_counter + 1
 						continue
 					}
 				}
 				else {}
 			}
 		}
+		frame.program_counter = pc
 		next := vm.execute_instruction(instruction, executable) or {
 			if !is_throw_completion(err) { return err }
-			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable { continue
-			 }
+			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+				pc = frame.program_counter
+				continue
+			}
 			return err
 		}
-		frame.program_counter = next
-		if instruction.op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result] { return vm.reg(register_return_value) }
+		if instruction.op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result] {
+			frame.program_counter = next
+			return vm.reg(register_return_value)
+		}
+		pc = next
 	}
+	frame.program_counter = pc
 	return vm.throw_error(.internal_error, 'Bytecode fell off the end without End')
 }
 
