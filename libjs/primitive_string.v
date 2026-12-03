@@ -37,7 +37,7 @@ pub fn (primitive &PrimitiveString) get_own_property(mut vm VM, key PropertyName
 		return Value.from_f64(f64(primitive.utf16.len()))
 	}
 	if !key.is_number() || u64(key.number) >= u64(primitive.utf16.len()) { return none }
-	return Value.from_string(vm.adopt_string(Utf16String.from_units([primitive.utf16.as_slice()[int(key.number)]])))
+	return Value.from_string(vm.create_single_code_unit_string(primitive.utf16.as_slice()[int(key.number)]))
 }
 
 pub const fly_string_cache_size = 1024
@@ -54,17 +54,46 @@ fn has_short_ascii_storage(text Utf16String) bool {
 	return text.has_short_ascii_storage()
 }
 
+@[inline]
+fn fly_string_hash_code_unit(hash u32, unit u16) u32 {
+	low := (hash ^ u32(unit & 0xff)) * u32(16777619)
+	return (low ^ u32(unit >> 8)) * u32(16777619)
+}
+
 // Upstream hashes the fly string identity; content hashing gives the same cache
 // behavior for equal strings.
 fn fly_string_cache_hash(text Utf16String) u32 {
 	mut hash := u32(2166136261)
 	for code_unit in text.as_slice() {
-		hash ^= u32(code_unit & 0xFF)
-		hash *= 16777619
-		hash ^= u32(code_unit >> 8)
-		hash *= 16777619
+		hash = fly_string_hash_code_unit(hash, code_unit)
 	}
 	return hash
+}
+
+fn (mut vm VM) create_single_code_unit_string(unit u16) &PrimitiveString {
+	if unit < 0x80 { return vm.single_ascii_character_string(u8(unit)) }
+	if unit > 0xff { return new_single_code_unit_string(unit) }
+	// Reuse the bounded fly string table for Latin-1 bytes. Other UTF-16
+	// units can be created without filling the table with uncommon values.
+	index := int(fly_string_hash_code_unit(2166136261, unit) & u32(fly_string_cache_size - 1))
+	if cached := vm.fly_string_cache[index] {
+		if cached.utf16.len() == 1 && cached.utf16.as_slice()[0] == unit { return cached }
+	}
+	result := new_single_code_unit_string(unit)
+	vm.fly_string_cache[index] = result
+	return result
+}
+
+fn new_single_code_unit_string(unit u16) &PrimitiveString {
+	// The code-unit pointer is interior to the cell, as for long concatenations.
+	header := int(sizeof(PrimitiveString))
+	return unsafe {
+		cell := &PrimitiveString(malloc_noscan(header + int(sizeof(u16))))
+		units := &u16(&u8(cell) + header)
+		*units = unit
+		*cell = PrimitiveString{utf16: Utf16String{units: units, count: 1}}
+		cell
+	}
 }
 
 // PrimitiveString::create(VM&, Utf16String const&)

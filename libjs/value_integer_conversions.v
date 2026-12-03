@@ -15,6 +15,7 @@ pub fn (value Value) to_i16(mut vm VM) !i16 {
 }
 
 pub fn (value Value) to_u16(mut vm VM) !u16 {
+	if value.tag() == .int32 { return u16(value.as_i32() & 65535) }
 	number := value.to_number(mut vm)!.as_double()
 	if math.is_nan(number) || math.is_inf(number, 0) || number == 0 { return 0 }
 	mut integer := math.floor(math.abs(number))
