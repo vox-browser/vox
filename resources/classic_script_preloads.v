@@ -4,6 +4,7 @@ import browsercookies
 import browserjs
 import browsernet
 import dom
+import html
 import os
 import platform
 
@@ -49,14 +50,17 @@ fn classic_script_preload_url(address string, document_url string) bool {
 fn start_initial_classic_script_preloads(urls []string, document_url string,
 	scope &browsernet.RequestScope) ?&NavigationClassicScriptPreloads {
 	if urls.len == 0 || scope.is_cancelled() { return none }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	source := document_url.clone()
 	preloads := &NavigationClassicScriptPreloads{
-		urls: urls
+		urls: urls.map(it.clone())
 		results: chan PreloadedResource{cap: urls.len}
 		scope: scope
 	}
 	for address in preloads.urls {
 		scope.retain()
-		spawn fetch_initial_classic_script_preload(address, document_url, preloads.results, scope)
+		spawn fetch_initial_classic_script_preload(address, source, preloads.results, scope)
 	}
 	return preloads
 }
@@ -130,22 +134,31 @@ fn (mut loader BrowserScriptRequestLoader) cancel_classic_script_preloads() {
 	}
 }
 
-fn (loader &BrowserScriptRequestLoader) may_use_classic_script_preload(request &BrowserScriptRequest) bool {
-	model := request.parser_model or { return false }
+fn (loader &BrowserScriptRequestLoader) may_use_classic_script_preload(address string,
+	element &dom.Element, model &html.HTMLScriptElementModel) bool {
 	return model.is_parser_inserted() && model.script_type() == .classic
-		&& request.element.get_attribute_names().all(simple_classic_script_attribute(it))
+		&& element.get_attribute_names().all(simple_classic_script_attribute(it))
 		&& loader.document.policy_container().csp_list.len == 0
-		&& browsercookies.request_header(request.url, loader.document.url.serialize(), false, 'GET') == ''
+		&& browsercookies.request_header(address, loader.document.url.serialize(), false, 'GET') == ''
+}
+
+// An already buffered response can take the normal synchronous cache path.
+// This lets the parser continue without a pause and UI poll for each script.
+fn (mut loader BrowserScriptRequestLoader) take_ready_classic_script_preload(address string,
+	element &dom.Element, model &html.HTMLScriptElementModel) ?PreloadedResource {
+	resource := loader.classic_scripts_received[address] or { return none }
+	if !loader.may_use_classic_script_preload(address, element, model) { return none }
+	loader.classic_scripts_received.delete(address)
+	return resource
 }
 
 fn (mut loader BrowserScriptRequestLoader) use_classic_script_preload(mut request BrowserScriptRequest) bool {
+	model := request.parser_model or { return false }
 	if request.url in loader.classic_scripts_pending {
-		request.waits_for_preload = loader.may_use_classic_script_preload(request)
+		request.waits_for_preload = loader.may_use_classic_script_preload(request.url, request.element, model)
 		return request.waits_for_preload
 	}
-	resource := loader.classic_scripts_received[request.url] or { return false }
-	if !loader.may_use_classic_script_preload(request) { return false }
-	loader.classic_scripts_received.delete(request.url)
+	resource := loader.take_ready_classic_script_preload(request.url, request.element, model) or { return false }
 	request.resource = resource
 	request.ready = true
 	return true

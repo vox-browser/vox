@@ -194,7 +194,7 @@ fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
 	first := 'http://${first_listener.addr()!}/first.js'
 	second := 'http://${second_listener.addr()!}/second.js'
 	third := 'http://${retry_listener.addr()!}/third.js'
-	markup := '<!doctype html><html><head><script src="${first}" id="first"></script><script src="${second}" id="second"></script><script src="${third}" id="third"></script></head><body><p id="payload">ready</p></body></html>'
+	markup := '<!doctype html><html><head><link rel="stylesheet" href="sheet.css"><script src="${first}" id="first"></script><script src="${second}" id="second"></script><script src="${third}" id="third"></script></head><body><p id="payload">ready</p></body></html>'
 	first_requested := chan bool{cap: 1}
 	second_requested := chan bool{cap: 1}
 	release_first := chan bool{cap: 1}
@@ -208,9 +208,34 @@ fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
 	retries := spawn serve_preloaded_script_retry(mut retry_listener)
 	app.start_navigation_fetch(PendingNavigation{resolved: address, generation: app.navigation_generation})
 	main_response.wait()
+	stylesheet_requested := chan bool{cap: 1}
+	release_stylesheet := chan bool{cap: 1}
+	stylesheet := spawn serve_initial_navigation_resource(mut page_listener, '/sheet.css',
+		'text/css', '#payload { color: green; }', stylesheet_requested, release_stylesheet)
+	select {
+		_ := <-stylesheet_requested {}
+		5 * time.second { assert false, 'stylesheet did not start before polling' }
+	}
+	deadline := time.sys_mono_now() + 5 * time.second
+	for app.navigation_results.len == 0 && time.sys_mono_now() < deadline { time.sleep(time.millisecond) }
+	assert app.navigation_results.len == 1
+	app.poll_navigation()
+	assert app.pending_page_preload != none
+	assert voidptr(app.document) == voidptr(old)
+	assert first_requested.len == 0 && second_requested.len == 0
+	release_stylesheet <- true
+	stylesheet.wait()
+	commit_deadline := time.sys_mono_now() + 5 * time.second
+	for app.pending_page_preload != none && time.sys_mono_now() < commit_deadline {
+		app.poll_navigation()
+		time.sleep(time.millisecond)
+	}
+	assert app.document.get_element_by_id('payload') == none
+	assert app.document.has_pending_parsing_blocking_script()
+	assert app.pending_page_preload == none
 	select {
 		_ := <-first_requested {}
-		5 * time.second { assert false, 'first script did not start before navigation polling' }
+		5 * time.second { assert false, 'first script did not start when navigation committed' }
 	}
 	select {
 		_ := <-second_requested {}
@@ -218,13 +243,6 @@ fn test_initial_classic_script_preloads_overlap_and_execute_in_parser_order() {
 	}
 	release_second <- true
 	second_response.wait()
-	deadline := time.sys_mono_now() + 5 * time.second
-	for app.navigation_results.len == 0 && time.sys_mono_now() < deadline { time.sleep(time.millisecond) }
-	assert app.navigation_results.len == 1
-	app.poll_navigation()
-	assert app.document.get_element_by_id('payload') == none
-	assert app.document.has_pending_parsing_blocking_script()
-	assert app.pending_page_preload == none
 	release_first <- true
 	first_response.wait()
 	mut loop := html.main_thread_event_loop()

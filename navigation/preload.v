@@ -17,6 +17,7 @@ struct PendingPagePreload {
 	generation  int
 	results     chan PreloadedResource
 	requests    &browsernet.RequestScope = browsernet.new_request_scope()
+	classic_script_urls []string
 mut:
 	remaining          int
 	resources          map[string]PreloadedResource
@@ -265,7 +266,12 @@ fn (mut app BrowserApp) poll_page_preload() {
 	// per-install cache is independent of the bounded reusable resource cache.
 	app.navigation_preloaded_resources = pending.resources.clone()
 	defer { app.navigation_preloaded_resources = map[string]PreloadedResource{} }
-	app.commit_preloaded_page(pending.loaded, pending.add_history)
+	// Stylesheets gate installation. Let that batch finish before making room
+	// for speculative scripts in the shared transport and stylesheet workers.
+	classic_scripts := start_initial_classic_script_preloads(pending.classic_script_urls,
+		pending.loaded.url, pending.requests)
+	app.commit_preloaded_page(LoadedPage{ ...pending.loaded, classic_script_preloads: classic_scripts },
+		pending.add_history)
 }
 
 // Styling discovery is part of the detached document's lifetime too. Its

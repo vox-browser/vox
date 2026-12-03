@@ -13,7 +13,7 @@ const collect_all_early_navigation_resources = os.getenv('VOX_EARLY_NAVIGATION_C
 struct NavigationStylesheetPreloads {
 	count   int
 	results chan PreloadedResource
-	classic_scripts ?&NavigationClassicScriptPreloads
+	classic_script_urls []string
 }
 
 // Run the normal stylesheet preload batch on the fetch thread while the first
@@ -46,6 +46,6 @@ fn start_early_navigation_stylesheets(loaded LoadedPage, policy BrowserScriptPol
 	return NavigationStylesheetPreloads{
 		count: pending.remaining
 		results: pending.results
-		classic_scripts: start_initial_classic_script_preloads(discovery.classic_scripts, loaded.url, scope)
+		classic_script_urls: discovery.classic_scripts
 	}
 }

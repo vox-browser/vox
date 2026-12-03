@@ -87,7 +87,12 @@ fn (mut loader BrowserScriptRequestLoader) request_parser_script(model &html.HTM
 		return error('Parser script belongs to another document')
 	}
 	resource_url := address.serialize()
-	if resource := loader.resources[resource_url] {
+	preloaded := if resource := loader.resources[resource_url] {
+		?PreloadedResource(resource)
+	} else {
+		loader.take_ready_classic_script_preload(resource_url, element, model)
+	}
+	if resource := preloaded {
 		filtered := filter_preloaded_resource_with_scope(resource, loader.document.url.serialize(), 'script', scope)!
 		if kind == .module {
 			if host := loader.parser_host {
