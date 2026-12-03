@@ -1,5 +1,185 @@
 # ChatGPT instruction comparison
 
+## Sharing bytecode preparation with the native compiler on December 3, 2026
+
+Commit `4efddc074` shares uncalled-module bytecode preparation
+between the native compiler and the cache completion helper. When a cold document queues a module
+for native preparation, the VM keeps its incomplete bytecode-cache
+record available to that work. The native batch records bytecode
+through the existing compiler path. When it covers the module, the
+existing cache writer can publish the finished file. Unrelated
+helper jobs continue, and a failed write, cancelled native tier,
+or document closure returns unfinished files to the helper. The cache stores the bytecode produced for native compilation.
+`VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE=0` selects the separate helper
+policy on the same build.
+
+The preceding 33-unit parallel build at `b7b65cb54` had executable
+SHA-256 `4a01738a61d2803ac6c1d635b452feca64e07bae9819e508af6cb41b0430d247`.
+It ran 140 bytecode helper jobs
+in a 10-second original-origin archive diagnostic and left 164
+complete bytecode cache files after shutdown. It installed 2,960
+native bodies by capture. The separate helper-off experiment below
+in the preceding section motivated the overlap investigation.
+
+### Focused verification
+
+V `0.5.2 3c6a222` ran the native module templates, native cache
+completion, and bytecode-cache tests with `-enable-globals
+-memory-limit 10G -cc clang`. All three files passed in default GC,
+`-gc none`, and `-prealloc -gc none -d vox_js_heap` with both arena
+and retired-heap poisoning. The native-template regression also
+passed under literal `-prod` with explicit runtime checks. It
+verified full bytecode reuse and native execution with Clang
+disabled, completion of unrelated jobs, and handoff after closing
+the tier and after a destination write failure. The forced failure
+also exposed an invalidated error message from the writer scratch
+arena. The cache writer now copies that message before retiring
+the arena.
+
+A standalone V probe reproduced the local production compiler
+eliding assert operands. The original `-prod` code-cache suite
+therefore stopped on a missing cache after skipping the operations
+inside its asserts. The retained `-prod` feature checks execute
+setup and validate results outside assertions. Both exact AST
+checks passed 99 of 100 with the existing `classes.js` mismatch.
+
+### Production and cache reuse
+
+The first managed build ran out of space while writing the parallel
+C header. A guarded retry used the private RAM compiler-scratch
+volume and published the 33-unit parallel `-prod` build with executable
+SHA-256 `3750b992e8636d01ce96b85edaf021db874561612c2f32fdfa3d10225ff7a1cc`.
+Its verified inputs included local changes. Explicit LibJS headless
+smoke and its guard exited zero.
+
+Separate 13-second original-origin archive visits used the same
+executable and fresh private profiles. Both matched the unchanged
+active 1× PNG `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`,
+passed full content and author bootstrap, and executed with
+JavaScriptCore uninitialized. Each installed 4,240 native bodies
+in 34 successful compiler invocations by capture. Both recorded
+zero native entries at that cold checkpoint.
+
+The separate-helper control recorded 140 jobs across 26 helper
+batches. The shared variant recorded 120 jobs across 10 batches
+and logged 20 files completed by the native-template path. Those
+20 source texts totaled 110,579 bytes. The count includes jobs
+logged after the browser closed. Both runs left 164 complete files,
+zero partial files, and 56,814,138 bytes of bytecode cache after
+their helpers drained. All 164 cache paths and SHA-256 values matched.
+The native preparation therefore replaced helper work for those files. Work handed off after close can also move beyond the PNG
+checkpoint.
+
+A fresh browser process reopened 2,664 compiled bodies with
+`/usr/bin/false` as its compiler. It ran 223,298 native entries and
+8,719,729 direct steps with zero completed compiler invocations.
+It matched the same page and PNG, queued zero helper jobs, and kept
+the 164 complete files. All three browser exits and the diagnostic
+guard exit were zero. The guard adopted three browser PIDs and
+reported peak RSS of 781,139,968 bytes without adoption errors.
+
+### Same-build cold instructions
+
+A separate eight-run strategy diagnostic used the sealed original
+archive, the unchanged unfocused 2× document reference, five
+seconds of settling, and fresh private profiles and caches.
+Vox alternated separate and shared preparation in two-trial blocks,
+reversing the order on successive blocks. Native compilation
+remained enabled in every trial. Both engines used exclusive
+coalition readings from launch through PNG capture. The benchmark
+also launched Brave alongside each Vox trial, but these alternating
+Vox policies form a component comparison within Vox.
+
+| Trial | Bytecode preparation | Vox coalition at encoding | Vox process instructions | Native bodies at capture | Completed native-template modules |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Separate | 50,084,751,959 | 28,321,762,190 | 525 | 19 |
+| 2 | Shared | 41,568,845,920 | 27,748,649,075 | 265 | 18 |
+| 3 | Shared | 39,316,774,146 | 27,805,393,533 | 400 | 19 |
+| 4 | Separate | 45,311,149,080 | 28,327,923,253 | 528 | 19 |
+| 5 | Separate | 43,719,817,752, ownership rejected | 28,395,474,685 | 528 | 20 |
+| 6 | Shared | 38,470,229,145 | 28,271,777,189 | 400 | 19 |
+| 7 | Shared | 39,500,102,258 | 28,189,799,214 | 400 | 18 |
+| 8 | Separate | 42,936,447,206, ownership rejected | 28,314,882,354 | 528 | 20 |
+
+All 16 captures independently matched full content, original
+bootstrap and exact pixels. All browsers exited zero. The two
+admitted matched Vox pairs saved **8,515,906,039** and
+**5,994,374,934** instructions. Their medians were
+47,697,950,519.5 for separate and 40,442,810,033.0 for shared
+preparation, a **15.21%** reduction. Ownership
+rejected the separate-preparation capture in each of the last two
+blocks. All other captures passed the ownership audit. One-minute
+launch loads were 4.13–6.10 on 18 logical CPUs. The diagnostic driver
+and guard exited 1, and independent verification exited zero.
+The guard reported 77 adopted processes, no adoption errors, and
+871,235,584 bytes peak sampled RSS.
+
+A separate live guest visit loaded the composer in LibJS with
+JavaScriptCore uninitialized. It installed 5,776 native bodies and
+executed 90 native entries and 1,363 direct steps at capture. The
+live page still reported `lightweight_web_app_entry_transport_failed
+initial transport_error`. Browser and guard exited zero. Prompt
+submission remains unverified.
+
+### Default cold comparison against Brave
+
+The first default attempt retained a Vox encoding checkpoint of
+37,764,328,289 instructions with exact content and PNG. Brave failed
+to create its startup socket directory and never opened the debugger.
+The driver and guard exited 1 with one attempted pair, and Brave
+had no capture or kernel status. The fresh cohort supplied the same
+private RAM-volume `TMPDIR` to both LaunchServices launches.
+
+The new seven-pair cohort used unchanged original-origin author
+scripts, fresh private browser profiles and caches, and five
+seconds of settling at an unfocused 1024×768 viewport and 2× scale.
+OS filesystem and shader caches were retained. Exclusive coalition
+counts start at browser creation. Vox samples after PNG encoding.
+Brave's lower and upper readings bracket CDP capture and delivery.
+The manifest and retained PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.59 reported Chrome/158.0.8127.92. The launcher and
+framework SHA-256 were
+`16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`
+and `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+One-minute launch loads were 5.77–7.30 on 18 logical CPUs.
+
+| Pair | Vox coalition at encoding | Brave coalition interval | Vox process instructions | Vox compiled bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 37,495,287,694, ownership rejected | 16,758,893,461–16,771,418,907 | 28,118,065,219 | 528 |
+| 2 | 41,321,781,024 | 16,665,407,941–16,698,331,804 | 29,227,524,461 | 528 |
+| 3 | 37,483,241,882 | 16,693,236,013–16,718,377,911 | 28,099,868,445 | 528 |
+| 4 | 40,407,514,839 | 16,647,945,030–16,675,556,829 | 28,266,009,166 | 528 |
+| 5 | 42,213,150,005 | 16,627,743,267–16,669,893,608 | 28,249,251,970 | 269 |
+| 6 | 41,844,937,809 | 16,647,554,084–16,660,605,432 | 28,345,543,001 | 272 |
+| 7 | 41,925,592,461 | 16,641,818,169–16,650,966,036 | 29,661,402,833 | 656 |
+
+All 14 captures independently passed full content, author bootstrap
+and exact pixels. Every browser exited zero. The ownership audit
+rejected the first Vox task set. The six admissible pairs had medians
+of **41,583,359,416.5 Vox instructions** and **16,647,749,557.0
+Brave lower-bound instructions**. The highest admissible Vox count
+divided by the lowest Brave lower bound was **2.5387×**.
+The benchmark and guard exited 1. The guard reported 67 adopted
+process identities, peak sampled RSS of 868,958,208 bytes, and no
+adoption errors. The result remains above the Brave target.
+
+### Broader verification
+
+The admitted same-build differences exceeded the 5,000,000
+instruction checkpoint. Six pixel-comparer controls passed.
+Of 20 production screenshot and reftest cases, 16 matched exactly,
+including all nine SVG cases. `canvas-text` passed its retained
+fuzzy limits. The three existing upstream differences were 6,106
+pixels in `inline-node`, 2,345 in `ordered-list`, and 9,976 in
+`text-decorations`. Each rerender with the separate helper policy
+matched the same-build candidate pixels exactly. The visual
+guard exited zero.
+All 11 staged GG renderer suites passed, and their guard exited
+zero. The two exact AST checks retained the existing `classes.js`
+difference.
+
 ## Binary operand tables for LibJS native compilation on December 3, 2026
 
 On Apple silicon, commit `53e0b07f8` passes bulk FastISel operand
