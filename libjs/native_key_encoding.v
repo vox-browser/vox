@@ -10,6 +10,19 @@ fn use_native_key_encoding() bool {
 	return true
 }
 
+fn native_key_words(mut bytes []u8, words &u32, count int) {
+	$if little_endian {
+		if use_native_key_encoding() {
+			// Fixed-width fields already have the cache key's byte order.
+			unsafe { bytes.push_many(words, count * int(sizeof(u32))) }
+			return
+		}
+	}
+	for index in 0 .. count {
+		native_key_u32(mut bytes, unsafe { words[index] })
+	}
+}
+
 fn native_key_u32(mut bytes []u8, value u32) {
 	if use_native_key_encoding() {
 		// The key builder owns this vector and creates no views while encoding.

@@ -230,18 +230,16 @@ fn (mut cache NativeCodeCache) key(executable &Executable) string {
 }
 
 fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, executable &Executable) string {
-	mut bytes := []u8{cap: executable.instructions.len * 40}
-	for value in [executable.registers_and_locals_count, executable.local_index_base,
+	header := [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
-		executable.bytecode_length] {
-		native_key_u32(mut bytes, value)
-	}
+		executable.bytecode_length]!
+	mut bytes := []u8{cap: header.len * 4 + executable.instructions.len * 40}
+	native_key_words(mut bytes, &header[0], header.len)
 	for instruction in executable.instructions {
-		for value in [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
+		fields := [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
 			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
-			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)] {
-			native_key_u32(mut bytes, value)
-		}
+			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)]!
+		native_key_words(mut bytes, &fields[0], fields.len)
 		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
 	}
 	filename := if source := executable.source_code {
