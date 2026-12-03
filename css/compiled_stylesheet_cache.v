@@ -218,7 +218,8 @@ fn (mut cache CompiledStylesheetCache) write(sheet &CompiledStylesheet) ! {
 		return err
 	}
 	if compiled_stylesheet_diagnostics {
-		eprintln('VOX_CSS_CACHE wrote key=${sheet.key} bytes=${bytes.len} selectors=${sheet.entries.len} declarations=${sheet.lists.len}')
+		header := unsafe { &CompiledStylesheetHeader(bytes.data) }
+		eprintln('VOX_CSS_CACHE wrote key=${sheet.key} bytes=${bytes.len} selectors=${sheet.entries.len} declarations=${header.list_count} input_declarations=${sheet.lists.len}')
 	}
 	limit := compiled_stylesheet_limit_bytes()
 	cache.directory_bytes += if cache.directory_bytes < 0 { i64(0) } else { i64(bytes.len) }

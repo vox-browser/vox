@@ -154,6 +154,34 @@ fn test_a_mapped_file_provides_equal_graphs_and_sources() {
 	platform.unmap_file(changed)
 }
 
+fn test_compiled_stylesheet_stores_identical_declaration_lists_once() {
+	$if windows { return }
+	folder := compiled_test_folder('duplicate-declarations')
+	defer { os.rmdir_all(folder) or {} }
+	address := compiled_stylesheet_address('duplicate-declarations')
+	lists := compiled_test_sources()
+	duplicate := [pack_deferred_property_source('color', 'red', .no)]
+	reordered := [lists[2][1], lists[2][0], lists[2][2]]
+	bytes := compiled_test_map(folder, 'a', encode_compiled_stylesheet([],
+		[lists[0], lists[1], duplicate, lists[2], reordered], 7, address), address)
+	assert bytes.len > 0
+	defer { platform.unmap_file(bytes) }
+	header := unsafe { &CompiledStylesheetHeader(bytes.data) }
+	assert header.is_valid(bytes, 7)
+	assert header.list_count == 4
+	first := header.declaration_sources(lists[0]) or { panic('missing first list') }
+	repeated := header.declaration_sources(duplicate) or { panic('missing repeated list') }
+	assert first.data == repeated.data
+	important := header.declaration_sources(lists[1]) or { panic('missing important list') }
+	assert first.data != important.data
+	assert important[0].important == .yes
+	original_order := header.declaration_sources(lists[2]) or { panic('missing original order') }
+	new_order := header.declaration_sources(reordered) or { panic('missing new order') }
+	assert original_order.data != new_order.data
+	assert new_order[0].name() == 'width'
+	assert new_order[1].name() == '--x'
+}
+
 // Slicing, cloning and appending are what the engine does with a selector's
 // vectors. V marks a sliced buffer in a header of its own buffers.
 fn compiled_test_use_vectors(selector Selector) {

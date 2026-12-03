@@ -64,6 +64,16 @@ fn compiled_sources_are_equal(a &DeferredPropertySource, b &DeferredPropertySour
 		&& unsafe { vmemcmp(a.spelling, b.spelling, a.name_length + a.text_length + 1) } == 0
 }
 
+// The caller checks both lengths before comparing spellings in order.
+fn compiled_source_list_matches(sources []DeferredPropertySource, other &DeferredPropertySource) bool {
+	for index in 0 .. sources.len {
+		if !compiled_sources_are_equal(unsafe { &sources[index] }, unsafe { &other[index] }) {
+			return false
+		}
+	}
+	return true
+}
+
 // Open addressing with at most half of the slots used; 0 marks a free slot.
 fn compiled_table_slots(count int) int {
 	mut slots := 8
@@ -113,19 +123,11 @@ fn (header &CompiledStylesheetHeader) declaration_sources(sources []DeferredProp
 		index := unsafe { header.list_table[position] }
 		if index == 0 { return none }
 		entry := unsafe { &header.lists[index - 1] }
-		if entry.hash == value && entry.count == u64(sources.len) {
-			mut equal := true
-			for i in 0 .. sources.len {
-				if !compiled_sources_are_equal(unsafe { &entry.sources[i] }, unsafe { &sources[i] }) {
-					equal = false
-					break
-				}
-			}
-			if equal {
-				mut result := []DeferredPropertySource{}
-				point_array_at(mut result, u64(voidptr(entry.sources)), sources.len)
-				return result
-			}
+		if entry.hash == value && entry.count == u64(sources.len)
+			&& compiled_source_list_matches(sources, entry.sources) {
+			mut result := []DeferredPropertySource{}
+			point_array_at(mut result, u64(voidptr(entry.sources)), sources.len)
+			return result
 		}
 		position = (position + 1) & mask
 	}
@@ -352,6 +354,35 @@ fn (mut w CompiledStylesheetWriter) table(hashes []u64) (u64, int) {
 	return address, slots
 }
 
+struct CompiledSourceList {
+	sources []DeferredPropertySource
+	hash u64
+}
+
+// Build the lookup table while collecting the records it addresses. Common
+// declaration blocks such as `display:none` only need one record per sheet.
+fn index_compiled_source_lists(lists [][]DeferredPropertySource) ([]CompiledSourceList, []u32) {
+	slots := compiled_table_slots(lists.len)
+	mut table := []u32{len: slots}
+	mut distinct := []CompiledSourceList{cap: lists.len}
+	for sources in lists {
+		value := compiled_sources_hash(sources)
+		mut position := int(value & u64(slots - 1))
+		for table[position] != 0 {
+			entry := unsafe { &distinct[table[position] - 1] }
+			if entry.hash == value && entry.sources.len == sources.len
+				&& compiled_source_list_matches(sources, unsafe { &DeferredPropertySource(entry.sources.data) }) {
+				break
+			}
+			position = (position + 1) & (slots - 1)
+		}
+		if table[position] != 0 { continue }
+		distinct << CompiledSourceList{sources: sources, hash: value}
+		table[position] = u32(distinct.len)
+	}
+	return distinct, table
+}
+
 fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]DeferredPropertySource, abi u64, address u64) []u8 {
 	mut w := CompiledStylesheetWriter{ address: address }
 	w.reserve(int(sizeof(CompiledStylesheetHeader)))
@@ -368,9 +399,10 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 		w.store(selectors + u64(index) * u64(sizeof(CompiledSelector)), &written, int(sizeof(CompiledSelector)))
 	}
 	selector_table, selector_slots := w.table(hashes)
-	hashes.clear()
-	records := w.reserve(lists.len * int(sizeof(CompiledDeclarationSources)))
-	for index, list in lists {
+	distinct_lists, source_table := index_compiled_source_lists(lists)
+	records := w.reserve(distinct_lists.len * int(sizeof(CompiledDeclarationSources)))
+	for index, entry in distinct_lists {
+		list := entry.sources
 		sources := w.reserve(list.len * int(sizeof(DeferredPropertySource)))
 		for source_index in 0 .. list.len {
 			source := unsafe { &list[source_index] }
@@ -384,14 +416,15 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 			w.store(sources + u64(source_index) * u64(sizeof(DeferredPropertySource)), &written, int(sizeof(DeferredPropertySource)))
 		}
 		record := CompiledDeclarationSources{
-			hash:    compiled_sources_hash(list)
+			hash:    entry.hash
 			sources: unsafe { &DeferredPropertySource(voidptr(sources)) }
 			count:   u64(list.len)
 		}
-		hashes << record.hash
 		w.store(records + u64(index) * u64(sizeof(CompiledDeclarationSources)), &record, int(sizeof(CompiledDeclarationSources)))
 	}
-	list_table, list_slots := w.table(hashes)
+	table_size := source_table.len * int(sizeof(u32))
+	list_table := w.reserve(table_size)
+	w.store(list_table, source_table.data, table_size)
 	header := CompiledStylesheetHeader{
 		magic:          compiled_stylesheet_magic
 		abi:            abi
@@ -403,9 +436,9 @@ fn encode_compiled_stylesheet(entries []CompiledStylesheetEntry, lists [][]Defer
 		selector_table: unsafe { &u32(voidptr(selector_table)) }
 		selector_slots: u64(selector_slots)
 		lists:          unsafe { &CompiledDeclarationSources(voidptr(records)) }
-		list_count:     u64(lists.len)
+		list_count:     u64(distinct_lists.len)
 		list_table:     unsafe { &u32(voidptr(list_table)) }
-		list_slots:     u64(list_slots)
+		list_slots:     u64(source_table.len)
 	}
 	w.store(address, &header, int(sizeof(CompiledStylesheetHeader)))
 	return w.bytes
