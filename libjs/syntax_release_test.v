@@ -169,6 +169,37 @@ fn test_cached_constructor_call_plan_owns_parameter_names_after_syntax_release()
 	assert parsed.syntax_is_released()
 }
 
+fn test_simple_call_plan_retains_mapped_parameter_names() {
+	if keep_parse_syntax || !use_simple_parameter_plan { return }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	source := 'function Fixture(first, second) {
+		arguments[0] += second;
+		return first;
+	}
+	Fixture(40, 2);
+	' + release_probe_padding()
+	parsed := parse_source_releasable(source, .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'simple-parameters.js', parsed: parsed, is_strict_mode: parsed.is_strict_mode}
+	assert vm.run(mut script)!.as_double() == 42
+	global := vm.global_object()
+	value := global.internal_get(mut vm, PropertyName.from_str('Fixture'), Value.from_object(global))!
+	callable := value.as_object().callable() or { panic('Missing function') }
+	assert callable is ECMAScriptFunction
+	executable := (callable as ECMAScriptFunction).executable
+	plan := executable.call_plan?
+	assert plan.simple_bindings.map(it.name.str()) == ['first', 'second']
+	for index, parameter in parsed.function_table.get(FunctionId{id: 0}).parameter_list() {
+		name := (parameter.binding as IdentifierBinding).identifier.name
+		assert plan.simple_bindings[index].name.as_slice().data != name.as_slice().data
+	}
+	parsed.release_syntax()
+	assert parsed.syntax_is_released()
+	assert release_probe_eval(mut vm, 'Fixture(41, 2)') == '43'
+	assert voidptr(executable.call_plan?) == voidptr(plan)
+	assert parsed.syntax_is_released()
+}
+
 fn test_small_and_invalid_sources_keep_their_syntax() {
 	small := parse_source_releasable('function f() { return 1 }', .script, ParseOptions{})
 	assert !small.syntax_attached

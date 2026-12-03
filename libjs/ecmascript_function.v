@@ -320,7 +320,10 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 		environment.bind_this_value(mut vm, bound_this)!
 		frame.this_value = bound_this
 	}
-	if !simple_parameters && !keep_call_binding_allocations {
+	if use_simple_parameter_plan && simple_parameters && use_register_call_metadata()
+		&& use_direct_call_bindings() {
+		call_plan.initialize_simple_parameters(mut vm, mut frame, mut environment, executable.local_index_base, arguments)!
+	} else if !simple_parameters && !keep_call_binding_allocations {
 		// Bytecode evaluates initializers later, after all parameter
 		// bindings are present and uninitialized.
 		if environment.bindings.len == 0 && environment.bindings.cap < call_plan.parameter_names.len {

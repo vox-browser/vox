@@ -13,6 +13,9 @@ fn test_call_plan_preserves_parameters_and_var_bindings() {
 	for enabled in [false, true] {
 		set_register_call_metadata_for_testing(enabled)
 		for source, expected in {
+			'function f(a,a){return a === undefined && arguments[0] === 42 ? 42 : 0}f(42)': 42.0
+			'function f(a,b){return (()=>b)()+a}f(40,2,99)': 42.0
+			'function f(a,b,eval){return eval(a,b)}f(40,2,(a,b)=>a+b)': 42.0
 			'function f(a,b){var c=1,d=2,e=3,g=4,h=5,i=6,j=7,k=8;return a+b+c+d+e+g+h+i+j+k}f(1,2)+f(3,4)':                 82.0
 			'function f(a,b){var c=1,d=2,e=3,g=4,h=5,i=6,j=7,k=8,m;return typeof m=="undefined"&&b===undefined?a:0}f(42)': 42.0
 			'function f(a){var a;return a}f(42)':                                                                       42.0
@@ -24,7 +27,7 @@ fn test_call_plan_preserves_parameters_and_var_bindings() {
 			'function f(a,b=a){var c=1,d=2,e=3,g=4,h=5,i=6,j=7,k=8;return a+b}f(21)':                                  42.0
 			'function f(){var n=0;for(var i=0;i<20;i++){n+=g(i)}return n}function g(a){var b=a,c,d,e,h,i2,j,k,l;return b}f()': 190.0
 		} {
-			actual := call_plan_eval(source)!
+			actual := call_plan_eval(source) or { panic('${enabled}: ${source}: ${err}') }
 			assert actual.is_number(), source
 			assert actual.as_double() == expected, '${enabled}: ${source}: ${actual.as_double()}'
 		}
