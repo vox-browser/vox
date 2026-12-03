@@ -443,6 +443,65 @@ fn test_completion_batch_claims_existing_jobs_and_leaves_new_jobs_for_the_next_l
 	assert !code_cache_completion_has_jobs(directory)
 }
 
+fn test_completion_batch_compiles_independent_sources_in_the_worker_vm() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-shared-worker-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut sources := []string{}
+	for number in [21, 42] {
+		source := 'globalThis.effects = 0; export function late(arg = ${number}) {
+			effects++; return (() => arg * 2)();
+		} /*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+		sources << source
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_code_cache(directory)!
+		vm.host_wants_code_cache_completion = fn () {}
+		mut fixture := code_cache_fixture(mut vm)
+		parsed := parse_source_releasable(source, .module, ParseOptions{})
+		fixture.modules['/main.js'] = &SourceTextModule{
+			module_realm: vm.realm()
+			module_filename: '/main.js'
+			parsed: parsed
+		}
+		fixture.run('/main.js')!
+		assert code_cache_release(mut vm) >= 1
+	}
+
+	mut batch := new_code_cache_completion_batch(directory)
+	assert batch.complete_next()!
+	first_worker := batch.vm
+	assert batch.complete_next()!
+	assert !batch.complete_next()!
+	assert !code_cache_completion_has_jobs(directory)
+	if code_cache_fresh_job_vm {
+		assert batch.vm == none
+	} else {
+		first := first_worker or { panic('missing worker VM') }
+		second := batch.vm or { panic('missing worker VM') }
+		assert voidptr(first) == voidptr(second)
+		assert second.execution_context_stack().len == 0
+	}
+
+	for index, source in sources {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_code_cache(directory)!
+		loaded := vm.load_code_cache(source, .module, ParseOptions{}) or { panic('load') }
+		mut fixture := code_cache_fixture(mut vm)
+		fixture.modules['/main.js'] = &SourceTextModule{
+			module_realm: vm.realm()
+			module_filename: '/main.js'
+			parsed: loaded
+		}
+		main := fixture.run('/main.js')!
+		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
+		assert code_cache_call(mut vm, main, 'late', []) == (42 * (index + 1)).str()
+		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 1
+		assert loaded.syntax_is_released()
+	}
+}
+
 fn test_a_page_does_not_replace_a_file_that_was_completed_meanwhile() {
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-race-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }

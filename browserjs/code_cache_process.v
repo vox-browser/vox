@@ -17,8 +17,9 @@ const code_cache_inherited_lock_argument = '--inherited-lock'
 const code_cache_executable = os.executable()
 // A source that takes longer ends its helper, and its job is not retried.
 const code_cache_helper_seconds = 120
-const code_cache_helper_batch_size = 16
+const code_cache_helper_batch_size = if os.getenv('VOX_LIBJS_CODE_CACHE_SMALL_HELPER_BATCH') == '1' { 16 } else { 64 }
 const code_cache_helper_batch_bytes = u64(128 << 20)
+const diagnose_code_cache_helper_batches = os.getenv('VOX_LIBJS_CODE_CACHE_HELPER_DIAGNOSTICS') == '1'
 
 fn C.nice(increment i32) i32
 fn C.alarm(seconds u32) u32
@@ -77,6 +78,8 @@ $if !windows {
 		if fd < 0 { return if inherited_lock { 2 } else { 0 } }
 		C.alarm(code_cache_helper_seconds)
 		mut batch := libjs.new_code_cache_completion_batch(directory)
+		mut processed := 0
+		mut footprint := u64(0)
 		for _ in 0 .. code_cache_helper_batch_size {
 			C.alarm(code_cache_helper_seconds)
 			worked := batch.complete_next() or {
@@ -84,10 +87,15 @@ $if !windows {
 				return 1
 			}
 			if !worked { break }
+			processed++
 			// Registry entries keep their source and mappings until exec.
 			// An unavailable sample retains one-job memory behavior.
 			memory := processmetrics.memory_snapshot()
+			if memory.available { footprint = memory.bytes }
 			if !memory.available || memory.bytes >= code_cache_helper_batch_bytes { break }
+		}
+		if diagnose_code_cache_helper_batches {
+			eprintln('Vox LibJS bytecode helper batch: ${processed} jobs, ${footprint} B footprint')
 		}
 		C.close(fd)
 		// Check after unlocking. A producer that enqueued work while the lock

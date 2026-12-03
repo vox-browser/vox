@@ -19,6 +19,7 @@ const code_cache_completion_source_limit = 8 << 20
 // A job whose helper died leaves its marker; it is not retried before this.
 const code_cache_job_retry_seconds = 24 * 3600
 const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
+const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
 
 fn code_cache_jobs_directory(directory string) string {
 	return os.join_path(directory, 'jobs')
@@ -72,6 +73,7 @@ pub struct CodeCacheCompletionBatch {
 	entries   []string
 mut:
 	next_entry int
+	vm ?&VM
 }
 
 // Keep a single listing for a bounded helper batch. The helper checks for
@@ -107,7 +109,7 @@ pub fn (mut batch CodeCacheCompletionBatch) complete_next() !bool {
 		}
 		// The age of a marker counts from here.
 		os.utime(marker, int(now), int(now)) or {}
-		complete_code_cache_job(batch.directory, key, marker) or {
+		batch.complete_job(key, marker) or {
 			if report_syntax_release { eprintln('LibJS code cache: not completed: ${err.msg()}') }
 		}
 		os.rm(marker) or {}
@@ -116,15 +118,21 @@ pub fn (mut batch CodeCacheCompletionBatch) complete_next() !bool {
 	return false
 }
 
-fn complete_code_cache_job(directory string, key string, path string) ! {
+fn (mut batch CodeCacheCompletionBatch) complete_job(key string, path string) ! {
 	text := os.read_file(path)!
 	kind_end := text.index('\n') or { return error('job') }
 	depth_end := text.index_after('\n', kind_end + 1) or { return error('job') }
 	kind := if text[..kind_end] == 'module' { SourceType.module } else { SourceType.script }
 	depth := u32(text[kind_end + 1..depth_end].int())
 	source := text[depth_end + 1..]
-	mut vm := VM.create()
-	vm.enable_code_cache(directory)!
+	// Each job still compiles in a new realm. The helper runs no author code,
+	// so the compiler's VM and immutable built-ins can serve the whole batch.
+	mut vm := batch.vm or {
+		mut worker := VM.create()
+		worker.enable_code_cache(batch.directory)!
+		if !code_cache_fresh_job_vm { batch.vm = worker }
+		worker
+	}
 	parsed := vm.load_code_cache_for_key(source, kind, ParseOptions{max_recursion_depth: depth}, key) or {
 		return error('no matching cache file for this completion job')
 	}
