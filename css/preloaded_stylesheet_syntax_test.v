@@ -1,6 +1,7 @@
 module css
 
 import dom
+import os
 import platform
 import strings
 
@@ -119,6 +120,14 @@ fn test_large_preloaded_syntax_keeps_a_separate_slot_and_converts_after_worker_e
 	}
 	source := input.str()
 	assert source.len > small_preloaded_stylesheet_source_bytes
+	previous := os.getenv_opt('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
+	defer {
+		if value := previous { os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', value, true) }
+		else { os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX') }
+	}
+	os.unsetenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX')
+	assert !preloaded_stylesheet_syntax_eligible(source)
+	os.setenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX', '1', true)
 	if !preloaded_stylesheet_syntax_eligible(source) { return }
 	mut workers := []thread{}
 	workers << spawn prepare_stylesheet_in_retiring_fetch_scratch(source)

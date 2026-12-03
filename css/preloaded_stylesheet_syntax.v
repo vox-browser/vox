@@ -8,7 +8,6 @@ import sync
 const serial_preloaded_stylesheet_syntax = os.getenv('VOX_SERIAL_PRELOADED_STYLESHEET_SYNTAX') == '1'
 const preloaded_stylesheet_syntax_diagnostics = os.getenv('VOX_PRELOADED_STYLESHEET_SYNTAX_DIAGNOSTICS') == '1'
 const prepare_preloaded_stylesheet_selectors = os.getenv('VOX_PREPARE_PRELOADED_STYLESHEET_SELECTORS') == '1'
-const small_preloaded_stylesheet_syntax_only = os.getenv('VOX_SMALL_PRELOADED_STYLESHEET_SYNTAX_ONLY') == '1'
 const small_preloaded_stylesheet_source_bytes = 32 * 1024
 const small_preloaded_stylesheet_arena_bytes = 4 * 1024 * 1024
 const large_preloaded_stylesheet_source_bytes = 512 * 1024
@@ -38,15 +37,12 @@ __global preloaded_stylesheet_syntax_ = PreloadedStylesheetSyntaxCache{}
 
 fn preloaded_stylesheet_syntax_eligible(text string) bool {
 	$if macos && prealloc && !vox_css_diagnostics ? {
-		limit := if small_preloaded_stylesheet_syntax_only {
-			small_preloaded_stylesheet_source_bytes
-		} else {
-			large_preloaded_stylesheet_source_bytes
-		}
 		return !serial_preloaded_stylesheet_syntax && !bulk_css_input_probe_diagnostics
 			&& !exact_component_source_copy_diagnostics && !flat_component_source_diagnostics
 			&& text.len >= stylesheet_syntax_minimum_bytes
-			&& text.len <= limit
+			&& (text.len <= small_preloaded_stylesheet_source_bytes
+			|| (text.len <= large_preloaded_stylesheet_source_bytes
+			&& os.getenv('VOX_LARGE_PRELOADED_STYLESHEET_SYNTAX') == '1'))
 	}
 	return false
 }
