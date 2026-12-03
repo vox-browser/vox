@@ -1,5 +1,144 @@
 # ChatGPT instruction comparison
 
+## Bulk native plan literals on December 3, 2026
+
+A cold archive capture installed 2,448 bodies in 20 compiler
+invocations on the 33-unit parallel-C build at `c6e59cc93` with executable SHA-256
+`7bc36d816dc8b55cb48aeb1c650a1044546924692cb95e76ea431bf7f7632a1a`.
+The browser performed zero native entries by capture. It matched the
+retained active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The compiler wrapper retained source bytes and forwarded the production
+arm64 FastISel flags. Browser and guard exits were zero.
+
+Commit `4a4ef5481` emits the bulk move, operation and property tables
+as adjacent C byte literals on little-endian builds. A C union keeps the
+word view aligned. Its exact length and the explicit loop sentinel preserve
+the old table layout. Optimized startup code uses its existing lowering.
+`VOX_LIBJS_NATIVE_INTEGER_TABLES=1` selects the previous bulk encoding.
+
+Three matched prototype pairs per 128-body capture compiled the integer
+and union encodings with Apple Clang `2100.4.1.1`. Instructions cover
+the direct `clang -cc1` invocation through object emission.
+
+| Original generated C bytes | Integer compiler median | Union compiler median | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| 760,300 | 1,907,895,928 | 1,705,034,215 | 10.63% |
+| 987,025 | 2,499,046,845 | 2,256,897,040 | 9.69% |
+
+The prototype used original source SHA-256
+`b4ceea009258d8bf5f076565eda905c1538e2c2f19c97daf6a33e19680cf54fb`
+and
+`4f3acec09de0c1b143bb409da66ae4504a6554fb0801131fdd6fd8b46309ba0f`.
+An earlier cast-based prototype also saved about 9% while nearly
+doubling the C input size. The union experiment used shorter escapes
+and retained typed access. All compiler and guard exits were zero.
+
+The focused native move, branch, property, and cache tests passed
+with V `0.5.2 3c6a222` and `-enable-globals -memory-limit 10G -cc clang`.
+The move, branch, property, and byte-encoding checks ran in default GC,
+no GC and staged preallocation, with 4 MiB task and allocation
+triggers in the staged run. The native disk cache check also ran in
+staged preallocation. The staged integer control passed the branch
+and property regressions. The new test compiles and executes the C
+table with all 256 byte values, a literal chunk boundary, and its
+zero sentinel. The exact upstream AST corpus passed 99 of 100 and
+retained the existing `classes.js` mismatch.
+
+### Production compiler and native execution
+
+The managed production receipt verified `4a4ef5481` in 33 parallel-C
+units with executable SHA-256
+`4fe7bc5066776cb3f14c2ff325633c35b494bfee29b05d78a16bf88447198bcc`.
+Its explicit LibJS smoke passed. Matched frozen-page training profiles
+installed 2,064 integer-table bodies and 2,320 literal-table bodies,
+with distinct batch completion counts at the fixed capture time.
+Both active PNGs matched and JavaScriptCore stayed uninitialized.
+The cold diagnostics recorded zero native entries.
+
+The production capture had three complete common 128-body batches in
+the same export order. The two largest by control source size ran
+three object-emission pairs each with matching compiler flags.
+
+| Ordered key SHA-256 | Integer compiler median | Literal compiler median | Fewer instructions |
+| --- | ---: | ---: | ---: |
+| `b2d01a48a7596bc51605a06d99ffb3c73e1edea46666fb21bdd75c7dd76cbdb6` | 1,872,978,135 | 1,709,250,087 | 8.74% |
+| `3ba8f0fae58cd15c0b008c0f77b7f94ac62395146a8d1238fcc401201dfb2c8b` | 2,163,635,720 | 1,929,419,493 | 10.83% |
+
+The outputs were byte-identical for each pair, with respective object
+SHA-256 hashes `b2f5cd40e59546b92e53dd5555d850f01aa455802fbdb8c4fc96ca3a28edeb47`
+and `4a8a76c180dbc84de8129e66543fd0735c044bc96bdd3e4cc1febd3ebd0d79dc`.
+Generated C grew from 756,540 to 1,040,299 bytes and from 867,136 to
+1,251,005 bytes. Object sizes stayed at 577,216 and 685,352 bytes.
+All compiler, browser, and guard exits for these diagnostics were zero.
+
+The warm comparison rebuilt libraries with identical group membership
+across 2,030 shared function keys in 16 libraries per mode. Each
+fresh process started with the same bytecode files and empty private
+profile and HTTP cache. Both modes disabled background parsing and
+used the same generator settings. The compiler was disabled and the
+lookup index was read-only. The eligibility visits reopened 1,339
+and 1,341 bodies and executed 114,983 and 114,988 native entries,
+with 2,281,049 and 2,281,351 direct operations. Timed visits each
+reopened 1,339 bodies. All active PNGs matched.
+
+| Pair | Integer tables, Vox process instructions | Byte literals, Vox process instructions |
+| --- | ---: | ---: |
+| 1 | 29,280,363,953 | 29,175,426,878 |
+| 2 | 29,457,099,549 | 29,321,285,054 |
+| 3 | 29,325,484,689 | 29,377,538,628 |
+
+Launch-through-PNG browser-process medians were
+29,325,484,689 and 29,321,285,054. The ranges overlap.
+The timed runs recorded zero background parses and 281 frontend
+cache misses each, with 14–18 frontend hits. One-minute launch loads
+ranged from 10.02 to 14.45 on 18 logical CPUs. All browser and guard
+exits were zero.
+
+A separate experiment combined consecutive labels into C case ranges
+in the two literal-table translation units. Its compiler medians were
+1,689,442,238 versus 1,713,460,770 on one unit and 1,944,847,883
+versus 1,926,501,482 on the other. Both objects grew. The guard and
+all compiler processes exited zero. The case-range change was discarded.
+
+### Cold Brave comparison and live guest load
+
+All seven alternating pairs used the same production executable with
+byte literals enabled, empty private profiles and caches, the sealed v2
+archive with original author scripts, unfocused 1024×768 at 2× and
+a five-second settle. The counter spans creation of the exclusive
+resource coalition through encoded PNG capture. Brave's bracket includes
+CDP PNG delivery. Brave reported Chromium `158.0.8127.92` and V8
+`15.8.62.31`. One-minute launch loads ranged from 9.22 to 11.85 on 18
+logical CPUs.
+
+| Pair | Vox coalition checkpoint | Brave coalition interval | Vox process instructions | Vox installed bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 51,675,026,671 | 17,065,195,284–17,175,100,209 | 30,069,313,691 | 272 |
+| 2 | 48,612,276,947 | 16,769,608,528–16,799,723,430 | 30,130,504,699 | 272 |
+| 3 | 51,836,084,511 | 16,743,828,992–16,752,423,088 | 30,068,792,065 | 272 |
+| 4 | 48,537,366,916 | 16,807,565,479–16,858,506,915 | 30,150,238,770 | 272 |
+| 5 | 49,921,769,323 | 16,702,289,960–16,739,974,033 | 29,945,829,454 | 272 |
+| 6 | 49,993,252,844 | 16,826,413,409–16,827,359,615 | 30,394,319,051 | 400 |
+| 7 | 50,936,861,648 | 16,766,017,843–16,782,413,095 | 30,594,999,079 | 400 |
+
+The medians were **49,993,252,844 Vox** and **16,769,608,528 Brave
+lower-bound** instructions. The conservative ratio was **3.1035**.
+All 14 browsers exited zero and all seven pairs passed task ownership,
+full content, and exact pixel verification. Independent rechecks passed
+and their guard exited zero. The comparison and guard exited 1 on the
+performance threshold. The comparison guard adopted 78 processes,
+reported no adoption error, and sampled 864,665,600 bytes aggregate
+peak RSS. This cohort shows no page-level improvement over the earlier
+measurements on different builds.
+
+A fresh live profile using the configured connection displayed one
+guest heading and one composer. It installed 1,936 native bodies,
+executed 5,612 native entries and ran 69,128 direct steps before
+shutdown. JavaScriptCore stayed uninitialized. The startup transport
+error recurred. The browser and guard exited zero. No prompt was
+submitted during this check.
+
 ## Eager native batches and bytecode completion on December 3, 2026
 
 ### Later hot bodies during startup
