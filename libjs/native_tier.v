@@ -113,6 +113,7 @@ pub mut:
 	native_owned_length_steps u64
 	native_direct_shaped_steps u64
 	fused_call_parameter_bindings u64
+	native_shaped_property_stores u64
 }
 
 pub struct NativeCodeStats {
@@ -300,6 +301,19 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		return 0xffffffff
 	}
 	instruction := &invocation.executable.instructions[pc]
+	if instruction.op == .put_property && native_shaped_property_writes && use_native_dynamic_dispatch()
+		&& use_direct_accessor_dispatch() && invocation.operand_slots != unsafe { nil }
+		&& native_write_shaped_property(frame, invocation.executable, pc,
+			unsafe { &invocation.operand_slots[pc] }) {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics {
+				tier.activity.direct_slow_steps++
+				tier.activity.native_shaped_property_stores++
+			}
+		}
+		frame.program_counter = pc + 1
+		return pc + 1
+	}
 	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
 		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
 			.typeof_binding, .get_callee_and_this]

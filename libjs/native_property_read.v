@@ -139,19 +139,23 @@ fn (object &Object) shaped_string_hint_value(text &PrimitiveString, position u32
 		return js_special_empty_value()
 	}
 	key := unsafe { (&PropertyMetadata(shape.metadata.data))[position].key }
-	if key.kind == .number_key {
-		index := property_name_array_index(&text.utf16)
-		if index == 0xffffffff || index != key.number { return js_special_empty_value() }
-	} else if key.kind != .string_key || key.string_value == unsafe { nil }
-		|| key.string_value.count != text.utf16.count
-		|| !utf16_spans_equal(key.string_value.units, text.utf16.units, text.utf16.count) {
-		return js_special_empty_value()
-	}
+	if !shaped_string_key_matches(key, text) { return js_special_empty_value() }
 	value := unsafe { (&Value(object.properties.data))[position] }
 	if value.is_accessor() || u64(value.bits) == lazy_function_prototype_bits {
 		return js_special_empty_value()
 	}
 	return value
+}
+
+@[inline]
+fn shaped_string_key_matches(key PropertyName, text &PrimitiveString) bool {
+	if key.kind == .number_key {
+		index := property_name_array_index(&text.utf16)
+		return index != 0xffffffff && index == key.number
+	}
+	return key.kind == .string_key && key.string_value != unsafe { nil }
+		&& key.string_value.count == text.utf16.count
+		&& utf16_spans_equal(key.string_value.units, text.utf16.units, text.utf16.count)
 }
 
 fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool, compiler_owned bool) ! {

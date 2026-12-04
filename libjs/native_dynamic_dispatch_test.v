@@ -73,6 +73,45 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 	set_compact_reference_reads_for_testing(true)
 }
 
+fn test_compiled_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	dynamic_test_run(mut vm, 'function store(o, key, value) { "use strict"; o[key] = value; return value; }
+		var first = { x: 0, y: 0 }; store(first, "x", 1)')!
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	vm.diagnose_native_code(true)!
+	assert dynamic_test_run(mut vm, '
+		var coercions = 0, setterValue = 0, revised = { y: 2, x: 3 };
+		var aliases = { "2": 1, "02": 2 };
+		var key = { toString() { ++coercions; return "x"; } };
+		var settable = { set x(v) { setterValue = v; } };
+		var array = [1, 2, 3];
+		store(first, "x", 10); store(first, "x", 11); store(revised, "x", 12);
+		store(first, key, 13); store(settable, "x", 14); store(array, "length", 1);
+		store(aliases, "2", 20); store(aliases, "2", 21); store(aliases, "02", 22);
+		var threw = false;
+		Object.defineProperty(first, "x", { writable: false });
+		try { store(first, "x", 99); } catch (error) { threw = error instanceof TypeError; }
+		threw && first.x === 13 && first.y === 0 && revised.x === 12 && revised.y === 2 &&
+			coercions === 1 && setterValue === 14 && array.length === 1 &&
+			aliases[2] === 21 && aliases["02"] === 22;
+	')!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries > 0
+	if native_shaped_property_writes && !resolve_slow_operands && !checked_interpreter_operands
+		&& use_direct_accessor_dispatch() && vm.realm().global_object_record().get(mut vm,
+			PropertyName.from_str('revised'))!.as_object().property_shape != unsafe { nil } {
+		assert activity.native_shaped_property_stores >= 3
+	} else {
+		assert activity.native_shaped_property_stores == 0
+	}
+}
+
 fn test_dynamic_dispatch_checks_actual_frame_storage_after_operand_layout_validation() {
 	mut frame := ExecutionContext{values: [Value.from_i32(1)]}
 	assert frame.checked_dispatch_value(0)!.as_double() == 1
