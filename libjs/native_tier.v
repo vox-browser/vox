@@ -69,6 +69,7 @@ pub mut:
 	global_binding_hint_hits u64
 	entry_cache_hits u64
 	entry_cache_misses_reused u64
+	entry_cache_collisions u64
 	specialized_property_steps u64
 	specialized_object_property_steps u64
 	native_length_steps u64

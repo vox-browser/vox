@@ -1,8 +1,16 @@
 module libjs
 
+import os
 import platform
 
-const native_entry_cache_slots = 256
+const native_entry_cache_small_slots = 256
+const native_entry_cache_large_slots = 1024
+const native_wide_entry_cache = os.getenv('VOX_LIBJS_NATIVE_WIDE_ENTRY_CACHE') != '0'
+const native_entry_cache_slots = if native_wide_entry_cache {
+	native_entry_cache_large_slots
+} else {
+	native_entry_cache_small_slots
+}
 
 struct NativeEntryCacheSlot {
 	executable &Executable = unsafe { nil }
@@ -21,9 +29,23 @@ fn use_native_entry_cache() bool {
 	return true
 }
 
-fn native_entry_cache_slot(executable &Executable) int {
+@[inline]
+fn native_small_entry_cache_slot(executable &Executable) int {
 	address := u64(uint(executable))
-	return int(((address >> 4) ^ (address >> 16)) & (native_entry_cache_slots - 1))
+	return int(((address >> 4) ^ (address >> 16)) & (native_entry_cache_small_slots - 1))
+}
+
+@[inline]
+fn native_wide_entry_cache_slot(executable &Executable) int {
+	// Consecutive arena allocations can have a recurring stride. Mix the
+	// aligned address before choosing the ten high bits for the slot.
+	address := u64(uint(executable)) >> 4
+	return int((address * u64(0x9e3779b97f4a7c15)) >> 54)
+}
+
+@[inline]
+fn native_entry_cache_slot(executable &Executable) int {
+	return if native_wide_entry_cache { native_wide_entry_cache_slot(executable) } else { native_small_entry_cache_slot(executable) }
 }
 
 fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry NativeEntry) {
@@ -71,6 +93,7 @@ fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntr
 			if tier.diagnostics { tier.activity.entry_cache_hits++ }
 			return slot.entry
 		}
+		if tier.diagnostics && slot.executable != unsafe { nil } { tier.activity.entry_cache_collisions++ }
 	}
 	if tier.persistent != none { tier.prepare_cached_entry(executable, true) }
 	if tier.profiling { tier.observe(executable) }
@@ -100,6 +123,7 @@ fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Execu
 			if tier.diagnostics { tier.activity.entry_cache_hits++ }
 			return slot.entry
 		}
+		if tier.diagnostics && slot.executable != unsafe { nil } { tier.activity.entry_cache_collisions++ }
 	}
 	if mut cache := tier.persistent {
 		if cache.collect_cold_executables {
