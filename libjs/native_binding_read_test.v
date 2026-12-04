@@ -286,3 +286,25 @@ fn test_native_one_hop_binding_tracks_the_live_function_outer() {
 	inner.outer = none
 	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
 }
+
+fn test_native_declarative_scope_projects_the_live_concrete_record() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	name := utf16_string('live')
+	mut declarative := DeclarativeEnvironment.create(none)
+	mut function := FunctionEnvironment.create(Environment(declarative))
+	declarative.create_mutable_binding(mut vm, name, true)!
+	function.create_mutable_binding(mut vm, name, true)!
+	declarative.initialize_binding(mut vm, name, Value.from_i32(7), .normal)!
+	function.initialize_binding(mut vm, name, Value.from_i32(11), .normal)!
+	declaration := native_declarative_binding_environment(Environment(declarative))
+	activation := native_declarative_binding_environment(Environment(function))
+	assert voidptr(declaration) == voidptr(declarative)
+	assert voidptr(activation) == voidptr(&function.DeclarativeEnvironment)
+	assert declaration.hinted_binding(0, &name).value.as_i32() == 7
+	function.set_mutable_binding_direct(mut vm, 0, Value.from_i32(13), true)!
+	assert activation.hinted_binding(0, &name).value.as_i32() == 13
+	object := Object.create(vm.realm(), none)
+	with_scope := ObjectEnvironment.create(object, true, Environment(function))
+	assert native_declarative_binding_environment(Environment(with_scope)) == unsafe { nil }
+}

@@ -4,6 +4,7 @@ import os
 
 const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1'
 const direct_binding_hop = os.getenv('VOX_LIBJS_DIRECT_BINDING_HOP') != '0'
+const borrow_declarative_scopes = os.getenv('VOX_LIBJS_BORROW_DECLARATIVE_SCOPES') != '0'
 
 $if test {
 	__global native_binding_reads_disabled bool
@@ -234,6 +235,20 @@ fn (mut vm VM) native_module_binding_slot_value(binding &DeclarativeBinding) Val
 
 @[inline]
 fn native_declarative_binding_environment(environment Environment) &DeclarativeEnvironment {
+	if !borrow_declarative_scopes { return native_copied_declarative_binding_environment(environment) }
+	// Check the concrete record before projecting its embedded declarative
+	// state. Taking the address through V's interface smart cast boxes a copy
+	// of the interface even though this lookup only borrows the live record.
+	address := environment_identity(environment)
+	if address == unsafe { nil } { return unsafe { nil } }
+	if environment is FunctionEnvironment {
+		return unsafe { &DeclarativeEnvironment(&u8(address) + __offsetof(FunctionEnvironment, DeclarativeEnvironment)) }
+	}
+	if environment is DeclarativeEnvironment { return unsafe { &DeclarativeEnvironment(address) } }
+	return unsafe { nil }
+}
+
+fn native_copied_declarative_binding_environment(environment Environment) &DeclarativeEnvironment {
 	if environment is FunctionEnvironment { return &environment.DeclarativeEnvironment }
 	if environment is DeclarativeEnvironment { return environment }
 	return unsafe { nil }
