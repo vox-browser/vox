@@ -105,6 +105,8 @@ pub mut:
 	interpreted_shaped_string_hits u64
 	interpreted_packed_index_hits u64
 	native_packed_index_hits u64
+	function_var_walks_skipped u64
+	function_hoist_plans u64
 	interpreted_tagged_strict_equality_steps u64
 }
 

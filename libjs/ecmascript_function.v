@@ -11,6 +11,7 @@ const default_export_name = utf16_string('default')
 // Same-build memory comparison for ordinary function creation.
 const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
 const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
+const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
@@ -232,11 +233,33 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		} else { value = generator.expression(mut vm, expression)! }
 		generator.emit(Instruction{op: .end, lhs: value})
 	} else {
-		generator.collect_vars(&function.data.body)!
-		if !function.data.simple_parameters() { generator.initialize_function_parameters(mut vm, function.data)! }
 		scope := function.data.body.kind.scope() or { return error('Missing function body') }
+		declarations := if use_parser_function_declarations { scope.function_scope_data } else { none }
+		if data := declarations {
+			// The parser lists vars from nested statements and hoists Annex B
+			// declarations separately. If all lists are empty there is nothing
+			// for the bytecode walk to collect.
+			if data.vars_to_initialize.len != 0 || data.functions_to_initialize.len != 0
+				|| scope.annexb_function_names.len != 0 {
+				generator.collect_vars(&function.data.body)!
+			} else if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.function_var_walks_skipped++ }
+			}
+		} else {
+			generator.collect_vars(&function.data.body)!
+		}
+		if !function.data.simple_parameters() { generator.initialize_function_parameters(mut vm, function.data)! }
 		generator.lexical_declarations(scope.children, false)!
-		generator.initialize_functions(scope.children)
+		if data := declarations {
+			if data.functions_to_initialize.len != 0 {
+				generator.initialize_scoped_functions(scope.children, data.functions_to_initialize)
+				if mut tier := vm.native_tier {
+					if tier.diagnostics { tier.activity.function_hoist_plans++ }
+				}
+			}
+		} else {
+			generator.initialize_functions(scope.children)
+		}
 		if generator.generator_function { generator.emit(Instruction{op: .generator_start}) }
 		generator.body_statements(mut vm, scope.children)!
 		generator.emit(Instruction{op: .end, lhs: generator.constant(js_undefined())})
@@ -257,6 +280,24 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 			if field_name_dependent { ?Utf16String(function.field_initializer_name.as_string()) } else { none })
 	}
 	return generator.executable
+}
+
+// The parser has already chosen each name's last declaration in source order.
+// The body emitter still needs the earlier declarations marked as initialized.
+fn (mut generator BytecodeGenerator) initialize_scoped_functions(children []Statement, functions []FunctionToInit) {
+	for child_index in 0 .. children.len {
+		child := unsafe { &children[child_index] }
+		declaration := child.function_declaration_for_labelled_item() or { continue }
+		generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
+	}
+	for function_ in functions {
+		child := &children[function_.child_index]
+		declaration := child.function_declaration_for_labelled_item() or { continue }
+		name := declaration.kind.func_name() or { continue }
+		dst := generator.temporary()
+		generator.emit(Instruction{op: .new_function, dst: dst, identifier: declaration.kind.function_id.id})
+		generator.emit(Instruction{op: .set_variable, lhs: dst, identifier: generator.identifier(name.name), strict: generator.strict})
+	}
 }
 
 fn (mut function ECMAScriptFunction) internal_call(mut vm VM, this_value Value, arguments []Value) !Value {

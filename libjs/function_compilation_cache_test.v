@@ -49,3 +49,35 @@ fn test_shared_frontend_syntax_keeps_compiled_constants_in_their_owning_realms()
 	assert voidptr(b.as_object().internal_get_prototype_of()?) == voidptr(foreign.object_prototype_record())
 	assert local.function_compilation_stats().entries > 0 && foreign.function_compilation_stats().entries > 0
 }
+
+fn test_parser_declarations_preserve_duplicate_and_nested_hoists() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	result := function_cache_eval(mut vm, '
+		function plain({value} = {value: 2}) {
+			if (value > 0) { let increment = 1; return value + increment; }
+			return 0;
+		}
+		function hoisted({value} = {value: 10}) {
+			var original = first() + second();
+			function first() { return 1 }
+			function second() { return value }
+			labelled: function first() { return 7 }
+			return original;
+		}
+		function nested(seed) {
+			if (seed) { function branch(){ return value + seed } }
+			for (var value of [4]) { var inside = 1 }
+			return branch() + inside;
+		}
+		var dynamic = Function("return make(); function make(){return 20}");
+		plain() === 3 && hoisted() === 17 && nested(5) === 10 && dynamic() === 20;
+	')!
+	assert result.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.function_var_walks_skipped > 0) == use_parser_function_declarations
+	assert (activity.function_hoist_plans > 0) == use_parser_function_declarations
+}
