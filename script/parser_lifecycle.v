@@ -155,6 +155,9 @@ fn (mut host BrowserParserScriptHost) run_script(source browserjs.ScriptSource) 
 		}
 		return err
 	}
+	apply_old_reddit_listing_telemetry_policy(host.document, source, host.runtime) or {
+		host.messages << 'Old Reddit telemetry policy: ${err.msg()}'
+	}
 	if host.engine != .libjs {
 		flush_compact_dom_mutations(host.document, host.runtime)!
 	}
