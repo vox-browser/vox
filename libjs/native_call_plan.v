@@ -3,6 +3,7 @@ module libjs
 import os
 
 const disable_native_call_plans = os.getenv('VOX_LIBJS_NATIVE_CALL_PLANS') == '0'
+const native_call_argument_spans = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_SPANS') != '0'
 
 @[inline]
 fn use_native_call_plans() bool {
@@ -13,14 +14,23 @@ fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[
 	callee := instruction.lhs.slot(executable, 0, false) or { return none }
 	receiver := instruction.rhs.slot(executable, 0, false) or { return none }
 	dst := instruction.dst.slot(executable, 0, true) or { return none }
-	// Old compiled rows left this word zero. Zero also covers calls with
-	// no single argument slot that is independent of the actual arity.
-	mut single_slot_plus_one := u32(0)
-	if instruction.arguments.len == 1 && u64(instruction.arguments.offset) < u64(executable.argument_operands.len) {
-		operand := executable.argument_operands[instruction.arguments.offset]
-		if slot := operand.slot(executable, 0, false) { single_slot_plus_one = slot + 1 }
+	return [callee, receiver, dst, native_call_argument_span(instruction.arguments, executable)]!
+}
+
+// The compiled row names the first slot of a contiguous small argument list.
+// A zero leaves argument resolution to the regular call path.
+fn native_call_argument_span(arguments InstructionArguments, executable &Executable) u32 {
+	if arguments.len == 0 || arguments.len > call_argument_workspace_capacity
+		|| u64(arguments.offset) + u64(arguments.len) > u64(executable.argument_operands.len) {
+		return 0
 	}
-	return [callee, receiver, dst, single_slot_plus_one]!
+	operands := executable.arguments_of(arguments)
+	first := operands[0].slot(executable, 0, false) or { return 0 }
+	for index in 1 .. operands.len {
+		slot := operands[index].slot(executable, 0, false) or { return 0 }
+		if u64(slot) != u64(first) + u64(index) { return 0 }
+	}
+	return first + 1
 }
 
 fn native_call_plan_helper() string {

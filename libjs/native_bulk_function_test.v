@@ -90,8 +90,17 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 			catch (e) { return e; }
 		}
 		var o = {base:10, reason:{}, method:method};
+		function collect(a,b) { return arguments }
+		function pass(a,b) {
+			var before = collect(a,b);
+			collect(b,a);
+			if (before.length === 2) return before;
+			throw 0;
+		}
+		var saved = pass(17,25);
 		invoke(o,4) === 33 && invoke(o,-1) === o.reason &&
-			invoke({method:0},4) instanceof TypeError;
+			invoke({method:0},4) instanceof TypeError &&
+			saved[0] === 17 && saved[1] === 25;
 	', vm.realm(), 'planned-native-call.js', unsafe { nil })!
 	assert vm.run(mut script)!.to_boolean()
 	mut tier := vm.native_tier or { panic('Missing native tier') }
@@ -114,6 +123,7 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	calls := activity.planned_call_steps
 	assert if use_native_call_plans() { calls >= 4 } else { calls == 0 }, 'planned calls: ${calls}'
 	assert (activity.single_call_arguments_borrowed > 0) == (single_call_argument_slot_enabled && !checked_interpreter_operands)
+	assert (activity.native_call_argument_spans > 0) == (use_native_call_plans() && native_call_argument_spans)
 	// Existing entries remain callable after compiler ownership is revoked.
 	// They must take the checked dispatcher because operands may be edited.
 	vm.use_immutable_compiler_executables(false)!
@@ -121,6 +131,27 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	assert vm.run(mut script)!.to_boolean()
 	assert vm.diagnose_native_code(false)!.planned_call_steps == 0
 	assert vm.interpreter_stack().native_depth == 0
+}
+
+fn test_compiled_call_span_requires_adjacent_valid_frame_slots() {
+	executable := &Executable{
+		registers_and_locals_count: 10
+		local_index_base:          8
+		local_variable_names:      [utf16_string('a'), utf16_string('b')]
+		constants:                 [js_undefined(), js_null()]
+		argument_operands:         [
+			Operand.register(6), Operand.register(7), Operand.local(0), Operand.local(1),
+			Operand.constant(0), Operand.constant(1), Operand.argument(0),
+		]
+	}
+	assert native_call_argument_span(InstructionArguments{ offset: 0, len: 6 }, executable) == 7
+	assert native_call_argument_span(InstructionArguments{ offset: 2, len: 2 }, executable) == 9
+	assert native_call_argument_span(InstructionArguments{ offset: 4, len: 2 }, executable) == 11
+	assert native_call_argument_span(InstructionArguments{ offset: 6, len: 1 }, executable) == 0
+	assert native_call_argument_span(InstructionArguments{ offset: 7, len: 1 }, executable) == 0
+	assert native_call_argument_span(InstructionArguments{ offset: 0, len: 0 }, executable) == 0
+	scattered := &Executable{...executable, argument_operands: [Operand.register(7), Operand.register(6)]}
+	assert native_call_argument_span(InstructionArguments{ offset: 0, len: 2 }, scattered) == 0
 }
 
 fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {
