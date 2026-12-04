@@ -211,6 +211,53 @@ fn test_eager_startup_default_requires_the_packaged_mapping_path() {
 	}
 }
 
+fn test_packaged_compiler_can_start_a_full_batch_before_resolving_later_keys() {
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		directory := os.join_path(os.temp_dir(), 'vox-native-resolved-batch-' + rand.uuid_v4())
+		defer { os.rmdir_all(directory) or {} }
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+			defer_keys_for_new_cache: true
+		})!
+		defer { vm.close_native_code() or {} }
+		mut tier := vm.native_tier?
+		original := tier.persistent?
+		asset := os.join_path(directory, 'packaged-runner')
+		os.write_file(asset, '')!
+		mut cache := &NativeCodeCache{
+			...*original
+			arm64_runner: asset
+			packaged_compiler: PackagedNativeCompiler{object: asset}
+		}
+		tier.persistent = cache
+		mut source := strings.new_builder(24_000)
+		for index in 0 .. 2 * cold_native_cache_key_batch_size + 16 {
+			source.writeln('function candidate${index}(){return ${index}} candidate${index}();')
+		}
+		mut script := Script.parse(source.str(), vm.realm(), 'native-resolved-batch.js', unsafe { nil })!
+		vm.run(mut script)!
+		before := vm.native_code_cache_stats()
+		assert before.deferred_key_executables > 2 * cold_native_cache_key_batch_size
+		assert cache.pending.len == 0
+		ready := tier.resolve_background_native_cache_keys()
+		assert ready == (native_cache_stream_cold_keys && native_cache_map_quiet_startup
+			&& cache.can_map_packaged_batches())
+		assert cache.pending.len == cold_native_cache_key_batch_size
+		remaining := vm.native_code_cache_stats().deferred_key_executables
+		assert remaining == before.deferred_key_executables - cold_native_cache_key_batch_size
+		_, selected := cache.select_background_batch(vm, tier)!
+		assert selected.len == native_batch_receipt_limit
+		os.rm(asset)!
+		assert !tier.resolve_background_native_cache_keys()
+		assert vm.native_code_cache_stats().deferred_key_executables == remaining - cold_native_cache_key_batch_size
+		assert tier.resolve_background_native_cache_keys()
+		assert vm.native_code_cache_stats().deferred_key_executables == 0
+	}
+}
+
 fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 	$if macos && arm64 {
 		native_bulk_functions_for_test = true

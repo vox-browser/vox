@@ -10,6 +10,7 @@ const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
+const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') != '0'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -112,6 +113,12 @@ fn native_packaged_arm64_batches_enabled(arm64_runner string, compiler string) b
 	}
 }
 
+fn (cache &NativeCodeCache) can_map_packaged_batches() bool {
+	return !native_regenerate_packaged_preamble
+		&& native_packaged_arm64_batches_enabled(cache.arm64_runner, cache.compiler)
+		&& os.is_file(cache.packaged_compiler.object)
+}
+
 fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
 	cache := tier.persistent or { return false }
 	if !native_cache_prioritize_startup || !cache.collect_cold_executables
@@ -132,7 +139,13 @@ fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {
 
 fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 	if tier.resolve_startup_native_cache_keys() { return true }
-	return tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
+	if tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size) { return true }
+	// Once a full batch is ready, the packaged mapper can publish it while
+	// the VM yields before resolving the next slice of the cold queue.
+	cache := tier.persistent or { return false }
+	return native_cache_stream_cold_keys && cache.pending.len >= native_batch_receipt_limit
+		&& (cache.stats.compiled_executables > 0 || native_cache_map_quiet_startup)
+		&& cache.can_map_packaged_batches()
 }
 
 fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
