@@ -1,5 +1,197 @@
 # ChatGPT instruction comparison
 
+## Native compilation while cold keys remain deferred on December 4, 2026
+
+A cold trace on parallel production executable
+`c1797aa03c680489de1d5c939e1593d7e541c91e95932fa47afe1eba44c1372d`
+matched the sealed archive's active 1× content and PNG reference.
+The first three native completion callbacks arrived at 7,316,421,397,
+9,286,149,400 and 10,397,603,340 cumulative main-thread instructions.
+The fourth arrived at 31,241,354,334. The instrumented main thread
+spent 5,312,476,545 exclusive instructions in Promise jobs,
+3,989,131,998 in queued microtasks and 2,353,525,947 preparing
+function executables. These stage readings include profiling overhead.
+
+The regular background path used to resolve every queued key in slices
+before compiling the first regular batch. Commit `a01cde6a5` tested
+starting with the first 128 distinct keys while unresolved work
+remained. Resolved executables reached the compiler sooner. The two
+matched traces on the candidate executable put the fourth completion
+at 28,530,655,694 main-thread instructions with the change and
+31,494,903,571 with the control. The candidate ran 7,550 native
+entries and 18,369 direct steps. The control ran 7,786 native entries
+and 319,376 direct steps. Both traces matched content and exact pixels,
+compiled without invoking the external compiler, and exited zero
+with their guards.
+
+### Full-batch experiment
+
+The same 33-unit parallel production executable ran the full-batch
+candidate and the wait-for-all control in four alternating pairs.
+SHA-256 was
+`0a472df309dea7aa1265a02aeab0343b09c732a41dec05404c8b193d99294f3e`.
+Every capture passed content, pixels and ownership. Both browsers
+ran LibJS on the original sealed author scripts. Both columns count
+instructions from exclusive coalition creation through encoded PNG.
+
+| Pair | Wait-for-all instructions | Early full batch instructions | Wait-for-all bodies | Early full batch bodies |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29,524,419,563 | 30,145,889,762 | 4,002 | 6,893 |
+| 2 | 29,649,650,803 | 29,873,702,582 | 3,866 | 6,909 |
+| 3 | 31,194,788,944 | 29,887,326,968 | 4,506 | 6,960 |
+| 4 | 29,505,477,003 | 29,965,238,192 | 3,743 | 6,886 |
+
+The median rose from **29,587,035,183** to **29,926,282,580**
+instructions (1.15%). The earlier scheduling compiled 2,454–3,143
+additional bodies before capture in each pair. The guard adopted
+16 processes and sampled 765,607,936 bytes peak RSS. It returned the
+diagnostic comparator's exit 1. One-minute host loads were 7.04–9.22.
+The full-batch policy did not improve the measured workload.
+
+### Full-batch experiment against Brave
+
+Vox used the 33-unit parallel production executable
+`0a472df309dea7aa1265a02aeab0343b09c732a41dec05404c8b193d99294f3e`.
+The verified revision was `a01cde6a5`
+with build-input digest `80860bb6ef0ad73fa48df6db42f90ea7fa6c48c57e82d0f35a2e1a76e34064da`.
+Brave executable SHA-256 was `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+Brave framework SHA-256 was `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The packaged LibJS runner SHA-256 was `e6fc4c7a8389b5e0127f7ab9af71b900eaffd0d2a5f6e3db699bbc0f47acdd48`.
+
+Fresh private caches replayed original scripts in an unfocused
+1024×768 viewport at 2× after five seconds of settlement. OS
+filesystem and shader caches were retained. Both counters start
+at exclusive coalition creation. Vox ends at PNG encoding, and
+Brave brackets the capture and CDP delivery.
+
+| Pair | Vox instructions | Brave lower–upper | Vox bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,991,781,634 | 16,902,428,586–16,913,392,295 | 6,904 | Passed |
+| 2 | 29,489,508,098 | 16,792,938,709–16,815,936,482 | 6,890 | Passed |
+| 3 | 29,671,122,426 | 16,847,780,923–16,852,693,350 | 6,885 | Passed |
+| 4 | 30,088,954,216 | 16,938,945,326–16,945,761,483 | 6,886 | Passed |
+| 5 | 29,970,892,846 | 16,833,283,848–16,849,877,292 | 6,886 | Passed |
+| 6 | 30,114,816,745 | 16,791,308,436–16,801,176,608 | 6,888 | Passed |
+| 7 | 29,840,487,369 | 16,949,159,711–16,969,678,015 | 6,884 | Passed |
+
+7 of 7 pairs passed content, exact pixels, ownership and browser exits.
+Vox's admitted median was **29,970,892,846** and Brave's median lower
+bound was **16,847,780,923**. The conservative ratio was 1.7935×.
+The performance target remained unmet.
+The guard adopted 55 processes, sampled
+875,708,416 bytes peak RSS and returned the comparator's exit
+1. One-minute host loads were 5.07–7.12.
+
+### Matched repeatedly called functions
+
+Vox used the 33-unit parallel production executable
+`7aab0da706322d8cc6821ea2365afacb10299edaf7b248bd45ca5b3938bfe9a7`.
+The verified revision was `ebf1a2e2a`
+with build-input digest `84679bf46455b18f5144c470b797cb27bb080ed71d9c99c5e9a1fd733776c286`.
+
+Both columns used the same build, sealed workload, and launch-through-PNG
+boundary. The control set `VOX_LIBJS_WAIT_FOR_COLD_KEYS=1`.
+
+| Pair | Control instructions | Candidate instructions | Control bodies | Candidate bodies | Checks |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1 | 29,276,394,662 | 29,836,303,480 | 3,869 | 3,999 | Passed |
+| 2 | 29,575,033,368 | 30,112,075,343 | 3,993 | 4,024 | Passed |
+| 3 | 29,176,719,907 | 29,118,407,723 | 3,863 | 3,877 | Passed |
+| 4 | 29,541,735,547 | 29,730,514,262 | 3,739 | 3,877 | Passed |
+
+4 of 4 pairs passed content, exact pixels, ownership and browser exits.
+Control and candidate medians were **29,409,065,104.5** and **29,783,408,871.0**,
+a change of +1.27%.
+The observed ranges overlapped.
+The guard adopted 16 processes, sampled
+761,937,920 bytes peak RSS and returned the comparator's exit
+1. One-minute host loads were 6.17–6.97.
+
+Commit `ebf1a2e2a` limited the experiment to two additional small
+batches of resolved functions with at least 16 interpreted calls.
+The trace saw both early batches before regular compilation, at
+28,532,074,541 and 28,655,011,569 cumulative main-thread instructions.
+There were no such completions in the control. The candidate
+executed 13,699 native entries and 209,122 direct steps. The
+control executed 9,329 native entries and 132,442 direct steps.
+Both ran LibJS with zero external compiler invocations, matched
+the active 1× content and PNG reference, and exited zero with
+their guards. Trace counts are separate from the unprofiled pairs.
+
+Commit `0af1dfcaf` restored the original schedule after both earlier policies
+raised the matched median. Neither receives whole-page optimization
+credit. The 5,000,000-instruction broad-check cadence is unchanged.
+
+### Restored schedule against Brave
+
+Vox used the 33-unit parallel production executable
+`ebe9bc7b42d7328106ee44d085197a42bde7f7b0ae18e5f20a00263f92ae88b4`.
+The verified revision was `0af1dfcaf`
+with build-input digest `7f1df5b7ec4eab4da29d41791c2b8270142b1c27120036db8c271f41365e6d31`.
+Brave executable SHA-256 was `16db606608c3101c4a2deace5822ec948acc4be8de524c0108e81356767fdcd3`.
+Brave framework SHA-256 was `eba91727c2d8408bd397d776c9561bc0480d75cbc671318e42517e7e1c8c1ecc`.
+Archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The packaged LibJS runner SHA-256 was `e6fc4c7a8389b5e0127f7ab9af71b900eaffd0d2a5f6e3db699bbc0f47acdd48`.
+
+Fresh private caches replayed original scripts in an unfocused
+1024×768 viewport at 2× after five seconds of settlement. OS
+filesystem and shader caches were retained. Both counters start
+at exclusive coalition creation. Vox ends at PNG encoding, and
+Brave brackets the capture and CDP delivery.
+
+| Pair | Vox instructions | Brave lower–upper | Vox bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 30,529,573,710 | 17,056,404,660–17,062,987,937 | 6,302 | Passed |
+| 2 | 30,327,284,748 | 16,885,259,946–16,895,258,586 | 5,531 | Passed |
+| 3 | 30,752,946,091 | 16,889,848,216–16,921,846,225 | 6,549 | Passed |
+| 4 | 30,782,021,979 | 16,878,527,413–16,889,565,870 | 6,295 | Passed |
+| 5 | 30,454,732,784 | 16,832,111,121–16,873,814,498 | 5,528 | Passed |
+| 6 | 29,469,197,826 | 16,850,252,503–16,890,583,576 | 4,252 | Passed |
+| 7 | 29,441,405,619 | 16,813,869,951–16,820,535,883 | 3,989 | Passed |
+
+7 of 7 pairs passed content, exact pixels, ownership and browser exits.
+Vox's admitted median was **30,454,732,784** and Brave's median lower
+bound was **16,878,527,413**. The conservative ratio was 1.8308×.
+The performance target remained unmet.
+The guard adopted 56 processes, sampled
+870,105,088 bytes peak RSS and returned the comparator's exit
+1. One-minute host loads were 7.97–12.87.
+
+### Verification
+
+Focused startup, completion and native cache checks used V
+`0.5.2 3c6a222`, `-enable-globals` and `-memory-limit 10G`.
+They ran in default GC, no-GC, and the staged production
+preallocation mode with arena and retired-heap poisoning. The
+full-batch test verified that work could install before all keys
+were resolved. The narrower test verified exact results, selection
+of repeatedly called bodies, and the two-batch cap. An initial
+fixture still expected zero after its selected function changed
+to one returning 32. The corrected startup checks passed in all
+modes. The restored scheduler passed the focused checks as well.
+The exact upstream AST corpus exited 1 with 99 passes and the
+existing `classes.js` mismatch.
+
+### Native reuse and live chat
+
+The restored executable reopened 4,395 compiled bodies from a
+fresh browser process with the external compiler disabled. The
+cache had been trained by the full-batch experiment using the same
+native ABI. The revisit reported zero misses and zero new compilation,
+391,775 compiled entries, and 13,737,898 direct steps. The active
+1× content and pixel checks passed with JavaScriptCore uninitialized.
+The browser and guard exited zero.
+
+A fresh live guest process displayed the submitted prompt and
+“hello” in visible rows. The prompt was submitted using native
+keyboard events. LibJS ran 559,190 compiled entries and 22,465,904
+direct steps with JavaScriptCore uninitialized. The final native audit
+reported no errors. The browser and guard exited zero.
+The guarded, explicit LibJS headless smoke also exited zero.
+
 ## Compiled LibJS call operands on December 4, 2026
 
 The active cold and warm diagnostics used parallel production
