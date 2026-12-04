@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Selected handlers from Interpreter/interpreter.flap. Environment operations
 // currently use the frame's lexical environment rather than an environment cell
 // operand. Branch targets and source maps are instruction indices in this port.
@@ -285,6 +287,16 @@ fn (instruction Instruction) writes_operand() bool {
 		.jump_if_true, .jump_if_false, .jump_if_nullish, .end, .throw_op]
 }
 
+const validate_operands_with_slots = os.getenv('VOX_LIBJS_VALIDATE_OPERANDS_WITH_SLOTS') == '1'
+
+@[inline]
+fn operand_fits_validation_bounds(operand Operand, bounds &u32, writing bool) bool {
+	if validate_operands_with_slots { return false }
+	tag := operand.raw >> 29
+	return tag <= u32(OperandType.argument) && (!writing || tag != u32(OperandType.constant))
+		&& operand.index() < unsafe { bounds[tag] }
+}
+
 pub fn (executable &Executable) validate(arguments_count u32) ! {
 	if executable.reuse_validation(arguments_count) { return }
 	if executable.instructions.len == 0
@@ -302,6 +314,11 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		|| u64(executable.local_index_base) + u64(executable.local_variable_names.len) > executable.registers_and_locals_count) {
 		return error('Executable has an invalid local layout')
 	}
+	// The frame layout is already checked. Valid operands only need a tag
+	// and index check here. Use the checked slot resolver on failure so
+	// invalid bytecode keeps the same error and validation order.
+	bounds := [executable.registers_and_locals_count, u32(executable.local_variable_names.len),
+		u32(executable.constants.len), arguments_count]!
 	for index in 0 .. executable.instructions.len {
 		instruction := unsafe { &Instruction(executable.instructions.data) + index }
 		opcode := int(instruction.op)
@@ -314,16 +331,24 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		}
 		for input_index in 0 .. instruction.dispatch_input_count() {
 			operand := instruction.input_operand(input_index)
-			operand.slot(executable, arguments_count, false)!
+			if !operand_fits_validation_bounds(operand, &bounds[0], false) {
+				operand.slot(executable, arguments_count, false)!
+			}
 		}
-		if instruction.dispatch_writes_operand() { instruction.dst.slot(executable, arguments_count, true)! }
-		if instruction.op == .get_callee_and_this {
+		if instruction.dispatch_writes_operand()
+			&& !operand_fits_validation_bounds(instruction.dst, &bounds[0], true) {
+			instruction.dst.slot(executable, arguments_count, true)!
+		}
+		if instruction.op == .get_callee_and_this
+			&& !operand_fits_validation_bounds(instruction.rhs, &bounds[0], true) {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
 		checks := unsafe { opcode_operand_facts.validation[opcode] }
 		if checks & opcode_check_arguments != 0 {
 			for argument in executable.arguments_of(instruction.arguments) {
-				argument.slot(executable, arguments_count, false)!
+				if !operand_fits_validation_bounds(argument, &bounds[0], false) {
+					argument.slot(executable, arguments_count, false)!
+				}
 			}
 		}
 		if checks & opcode_check_function != 0 && (executable.parsed_source == unsafe { nil }

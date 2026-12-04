@@ -121,6 +121,41 @@ fn test_validation_cache_checks_layout_and_identifier_table_lengths() {
 	}
 }
 
+fn test_operand_bounds_keep_read_and_write_diagnostics() {
+	mut executable := validation_fixture()
+	executable.registers_and_locals_count = 8
+	executable.local_index_base = 6
+	executable.local_variable_names = [utf16_string('a'), utf16_string('b')]
+	for operand in [Operand.register(7), Operand.local(1), Operand.constant(0), Operand.argument(1)] {
+		executable.instructions[0] = Instruction{op: .mov, dst: Operand.local(1), lhs: operand}
+		executable.validate(2)!
+	}
+	for operand in [Operand.register(8), Operand.local(2), Operand.constant(1), Operand.argument(2), Operand{}] {
+		operand.slot(executable, 2, false) or {
+			message := err.msg()
+			// A bad input still takes precedence over a bad destination.
+			executable.instructions[0] = Instruction{op: .mov, dst: Operand.constant(0), lhs: operand}
+			if _ := executable.validate(2) { assert false } else { assert err.msg() == message }
+			continue
+		}
+		assert false, 'expected an invalid input'
+	}
+	executable.instructions[0] = Instruction{op: .mov, dst: Operand.constant(0), lhs: Operand.argument(1)}
+	if _ := executable.validate(2) {
+		assert false
+	} else {
+		assert err.msg() == 'Cannot write to a constant operand'
+	}
+	executable.instructions[0].dst = Operand.argument(1)
+	executable.validate(2)!
+	executable.local_index_base++
+	if _ := executable.validate(2) {
+		assert false
+	} else {
+		assert err.msg() == 'Executable has an invalid local layout'
+	}
+}
+
 fn test_validation_snapshots_bound_extra_storage_for_large_executables() {
 	count := validation_snapshot_limit / int(sizeof(Instruction)) + 1
 	executable := &Executable{
