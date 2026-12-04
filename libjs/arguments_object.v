@@ -102,6 +102,10 @@ fn create_arguments_object(mut vm VM, function &ECMAScriptFunction, environment 
 }
 
 fn (function &ECMAScriptFunction) needs_arguments_binding() bool {
+	return function.compute_arguments_binding(true)
+}
+
+fn (function &ECMAScriptFunction) compute_arguments_binding(record_elision bool) bool {
 	if function.data.released { return function.data.released_needs_arguments }
 	if function.data.is_arrow_function { return false }
 	scope := function.data.body.kind.scope() or { return false }
@@ -110,5 +114,9 @@ fn (function &ECMAScriptFunction) needs_arguments_binding() bool {
 		if function.data.simple_parameters() && (data.has_function_named_arguments
 			|| data.has_lexically_declared_arguments) { return false }
 	}
-	return !function.elide_unobserved_arguments(scope)
+	if !function.arguments_are_unobservable(scope) { return true }
+	$if test {
+		if record_elision && argument_allocation_diagnostic_for_test { argument_objects_elided_for_test++ }
+	}
+	return false
 }

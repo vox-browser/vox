@@ -7,6 +7,34 @@ fn call_plan_eval(source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 200000 })
 }
 
+fn test_call_plan_retains_arguments_decisions_across_syntax_release() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	parsed := parse_source_releasable('
+		function pure(a) { return a }
+		function observed(a) { arguments[0] = 40; return a }
+		function shadow(arguments) { return arguments }
+		pure(2) + observed(1) + shadow(0);
+	' + '/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/', .script, ParseOptions{})
+	mut script := &Script{realm: vm.realm(), filename: 'arguments-plan.js', parsed: parsed}
+	assert vm.run(mut script)!.as_double() == 42
+	activity := vm.diagnose_native_code(true)!
+	expected := u64(if cache_arguments_binding && use_simple_parameter_plan { 3 } else { 0 })
+	assert activity.arguments_binding_plan_hits == expected
+	mut probe := Script.parse('pure(2) + observed(1) + shadow(0)', vm.realm(), 'arguments-plan-probe.js', unsafe { nil })!
+	parsed.release_syntax()
+	assert vm.run(mut probe)!.as_double() == 42
+	if parsed.syntax_is_released() {
+		released := vm.diagnose_native_code(true)!
+		assert released.arguments_binding_plan_hits == 0
+		parsed.ensure_syntax()!
+		assert vm.run(mut probe)!.as_double() == 42
+		assert vm.diagnose_native_code(false)!.arguments_binding_plan_hits == expected
+	}
+}
+
 // Register parameters, environment parameters and vars, captured vars and
 // closures sharing one compiled body keep their FunctionDeclarationInstantiation values.
 fn test_call_plan_preserves_parameters_and_var_bindings() {

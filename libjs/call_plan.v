@@ -8,6 +8,13 @@ const keep_call_binding_allocations = os.getenv('VOX_LIBJS_KEEP_CALL_BINDING_ALL
 const use_simple_parameter_plan = os.getenv('VOX_LIBJS_SIMPLE_PARAMETER_PLAN') != '0'
 const look_up_call_parameters = os.getenv('VOX_LIBJS_LOOK_UP_CALL_PARAMETERS') == '1'
 const look_up_call_vars = os.getenv('VOX_LIBJS_LOOK_UP_CALL_VARS') == '1'
+const cache_arguments_binding = os.getenv('VOX_LIBJS_CACHE_ARGUMENTS_BINDING') != '0'
+
+enum PlannedArgumentsBinding {
+	unknown
+	needed
+	omitted
+}
 
 struct SimpleCallParameter {
 	slot i64 = -1
@@ -34,6 +41,7 @@ struct FunctionCallPlan {
 	arguments_var_mask u64
 	// JsFunctionData.simple_parameters() of the shared function data.
 	simple_parameters bool
+	arguments_binding PlannedArgumentsBinding
 }
 
 @[inline]
@@ -141,11 +149,44 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 		new_environment_var_mask: new_vars
 		arguments_var_mask: arguments_var
 		simple_parameters: simple
+		arguments_binding: function.plan_arguments_binding()
 	}
 	platform.leave_persistent(persistent)
 	mut owner := unsafe { &Executable(executable) }
 	owner.call_plan = plan
 	return plan
+}
+
+fn (function &ECMAScriptFunction) plan_arguments_binding() PlannedArgumentsBinding {
+	if !cache_arguments_binding || !use_simple_parameter_plan || function.data.released
+		|| function.source == unsafe { nil } || function.source.parsed_source == unsafe { nil } {
+		return .unknown
+	}
+	$if test {
+		if argument_elision_disabled_for_test { return .unknown }
+	}
+	return if function.compute_arguments_binding(false) { .needed } else { .omitted }
+}
+
+// Released and decoded records carry their own decision. A plan made with
+// attached syntax contains only the decision, so it can survive a later
+// reparse of the same source without retaining any syntax pointers.
+@[inline]
+fn (plan &FunctionCallPlan) needs_arguments_binding(mut vm VM, function &ECMAScriptFunction) bool {
+	if !cache_arguments_binding { return function.needs_arguments_binding() }
+	if function.data.released { return function.data.released_needs_arguments }
+	$if test {
+		if argument_elision_disabled_for_test || argument_allocation_diagnostic_for_test {
+			return function.needs_arguments_binding()
+		}
+	}
+	if plan.arguments_binding != .unknown && function.source.parsed_source != unsafe { nil } {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.arguments_binding_plan_hits++ }
+		}
+		return plan.arguments_binding == .needed
+	}
+	return function.needs_arguments_binding()
 }
 
 fn (plan &FunctionCallPlan) initialize_simple_parameters(mut vm VM, mut frame ExecutionContext,

@@ -336,7 +336,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	} else {
 		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameter_list(), arguments)!
 	}
-	has_arguments := function.needs_arguments_binding()
+	has_arguments := call_plan.needs_arguments_binding(mut vm, function)
 	if has_arguments {
 		object := create_arguments_object(mut vm, &function, environment, arguments)!
 		name := arguments_binding_name

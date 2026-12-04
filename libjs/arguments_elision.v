@@ -42,11 +42,3 @@ fn (function &ECMAScriptFunction) arguments_are_unobservable(scope &ScopeData) b
 	}
 	return true
 }
-
-fn (function &ECMAScriptFunction) elide_unobserved_arguments(scope &ScopeData) bool {
-	if !function.arguments_are_unobservable(scope) { return false }
-	$if test {
-		if argument_allocation_diagnostic_for_test { argument_objects_elided_for_test++ }
-	}
-	return true
-}
