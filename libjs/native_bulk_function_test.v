@@ -77,9 +77,73 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 		assert (activity.fast_steps > 20 && activity.specialized_property_steps > 0) == enabled
 		assert (activity.native_length_steps > 0 && activity.native_index_steps > 0) == enabled
 		assert (activity.planned_call_steps > 0) == (enabled && use_native_call_plans())
+		assert (activity.native_packed_named_hits > 0) == (enabled && native_packed_named_reads
+			&& native_shaped_string_reads && native_direct_property_operands && !check_native_property_plans
+			&& !checked_interpreter_operands && use_native_dynamic_dispatch() && use_wide_property_hints()
+			&& use_direct_property_reads() && use_compact_reference_reads() && use_primitive_property_keys())
 		modes << observed
 	}
 	assert modes[0] == modes[1]
+}
+
+fn test_bulk_packed_named_reads_check_the_live_key_and_preserve_property_semantics() {
+	if !native_bulk_functions_enabled || !use_native_word_literals() || !use_native_primitive_ops() { return }
+	native_bulk_functions_for_test = true
+	set_native_indices_for_testing(false)
+	defer {
+		native_bulk_functions_for_test = false
+		set_native_indices_for_testing(true)
+	}
+	directory := os.join_path(os.temp_dir(), 'vox-bulk-named-${rand.uuid_v4()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('function read(o,k) {
+		var first=o[k], second=o[k], third=o[k];
+		return [first, second, third];
+	}
+	var item={"résumé":40,"résumè":50, "":undefined};
+	var initial=read(item,"résumé").join(":")==="40:40:40";
+	item["résumé"]=41;
+	var changed=read(item,"résumé").join(":")==="41:41:41";
+	var other=read(item,"résumè").join(":")==="50:50:50";
+	var empty=read(item,"").every(v=>v===undefined);
+	var reordered=read({"résumè":42,"résumé":43},"résumè").join(":")==="42:42:42";
+	var calls=0;
+	Object.defineProperty(item,"résumè",{get(){return ++calls},configurable:true});
+	var getter=read(item,"résumè").join(":")==="1:2:3" && calls===3;
+	delete item["résumè"];
+	Object.setPrototypeOf(item,{"résumè":55});
+	var inherited=read(item,"résumè").join(":")==="55:55:55";
+	var length=read([1,2,3],"length").join(":")==="3:3:3";
+	var index=read([1,2,3],"0").join(":")==="1:1:1";
+	var proxy=new Proxy({x:60},{get(o,k){return o[k]+1}});
+	var trapped=read(proxy,"x").join(":")==="61:61:61";
+	var f=function(){};
+	var prototypes=read(f,"prototype").every(v=>v.constructor===f);
+	initial && changed && other && empty && reordered && getter && inherited && length && index && trapped && prototypes;',
+		vm.realm(), 'bulk-named-property.js', unsafe { nil })!
+	assert vm.run(mut script)!.to_boolean()
+	mut tier := vm.native_tier or { panic('Missing native tier') }
+	selected := tier.observed.filter(it.name.str() == 'read')
+	assert selected.len == 1 && selected[0].instructions.len >= native_bulk_function_minimum
+	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	tier.handle = compiled.handle
+	tier.profiling = false
+	tier.set_native_entry(selected[0], compiled.entries[0])
+	vm.use_native_code(true)!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries >= 11 && activity.specialized_property_steps > 0
+	assert (activity.native_packed_named_hits > 0) == (native_packed_named_reads && native_shaped_string_reads
+		&& native_direct_property_operands && !check_native_property_plans && !checked_interpreter_operands
+		&& use_native_dynamic_dispatch() && use_wide_property_hints() && use_direct_property_reads()
+		&& use_compact_reference_reads() && use_primitive_property_keys())
 }
 
 fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {

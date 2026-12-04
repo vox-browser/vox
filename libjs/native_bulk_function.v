@@ -162,6 +162,7 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
    case ${native_plan_binding_property}: {
     if(!binding_step(state,row+1,v,budget,limited,fast_steps)) goto fallback;
     const uint32_t *plan=properties[steps[next][1]];
+    if(packed_named_step(state,plan,v,budget,limited,fast_steps)) { ++next; break; }
     uint32_t resumed=property(state,(void*)plan);
     if(resumed!=next+1) return resumed;
     next=resumed;
@@ -220,7 +221,13 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
     if(nullish) next=row[2];
     break;
    }
-   case ${native_plan_property}:
+   case ${native_plan_property}: {
+    const uint32_t *plan=properties[row[1]];
+    if(packed_named_step(state,plan,v,budget,limited,fast_steps)) break;
+    uint32_t resumed=property(state,(void*)plan);
+    if(resumed!=next) return resumed;
+    break;
+   }
    case ${native_plan_length}:
    case ${native_plan_index}: {
     const uint32_t *plan=properties[row[1]];

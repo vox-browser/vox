@@ -33,7 +33,7 @@ fn native_packed_index_layout() NativePackedIndexLayout {
 	activity := NativeCodeActivity{}
 	return NativePackedIndexLayout{
 		expected_exotic_slots: u64(&invocation.packed_index_exotic_slots) - u64(&invocation)
-		activity: u64(&invocation.packed_index_activity) - u64(&invocation)
+		activity: u64(&invocation.packed_property_activity) - u64(&invocation)
 		exotic_slots: u64(&object.exotic_slots) - u64(&object)
 		shape: u64(&object.property_shape) - u64(&object)
 		dense_array: u64(&shape.dense_array) - u64(&shape)

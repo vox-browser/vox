@@ -159,6 +159,7 @@ fn native_cache_abi() !string {
 			$embed_file('@VMODROOT/libjs/native_property_read.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_property_length.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_property_index.v').to_string() +
+			$embed_file('@VMODROOT/libjs/native_property_named.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_binding_read.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_code_cache.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_key_encoding.v').to_string() +

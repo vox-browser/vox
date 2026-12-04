@@ -22,10 +22,14 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 	packed_indices := compiler_owned && native_packed_index_reads && !check_native_property_plans
 		&& !checked_interpreter_operands && use_native_indices() && use_native_property_reads()
 		&& use_direct_property_reads()
-	mut index_activity := &NativeCodeActivity(unsafe { nil })
-	if packed_indices {
+	packed_names := compiler_owned && native_packed_named_reads && !check_native_property_plans
+		&& !checked_interpreter_operands && use_native_property_reads() && use_native_dynamic_dispatch()
+		&& native_shaped_string_reads && native_direct_property_operands && use_direct_property_reads()
+		&& use_wide_property_hints() && use_compact_reference_reads() && use_primitive_property_keys()
+	mut property_activity := &NativeCodeActivity(unsafe { nil })
+	if packed_indices || packed_names {
 		if tier := vm.native_tier {
-			if tier.diagnostics { index_activity = &tier.activity }
+			if tier.diagnostics { property_activity = &tier.activity }
 		}
 	}
 	// run_executable() verified the owner, layout and pointers already.
@@ -41,7 +45,8 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			call_step: if compiler_owned && use_native_call_plans() { voidptr(native_planned_call) } else { nil }
 			operand_slots: slots
 			packed_index_exotic_slots: if packed_indices { empty_exotic_object_slots } else { nil }
-			packed_index_activity: index_activity
+			packed_property_activity: property_activity
+			packed_named_exotic_slots: if packed_names { empty_exotic_object_slots } else { nil }
 		}
 	}
 	stack.native_depth = depth + 1

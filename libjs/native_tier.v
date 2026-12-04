@@ -127,6 +127,7 @@ pub mut:
 	native_literal_definition_steps u64
 	direct_iterator_value_steps u64
 	packed_array_iterator_steps u64
+	native_packed_named_hits u64
 }
 
 pub struct NativeCodeStats {
@@ -153,7 +154,8 @@ struct NativeInvocation {
 	call_step voidptr
 	operand_slots &OperandSlots = unsafe { nil }
 	packed_index_exotic_slots &ObjectExoticSlots = unsafe { nil }
-	packed_index_activity &NativeCodeActivity = unsafe { nil }
+	packed_property_activity &NativeCodeActivity = unsafe { nil }
+	packed_named_exotic_slots &ObjectExoticSlots = unsafe { nil }
 mut:
 	failure ?IError
 	ended   bool
@@ -481,7 +483,10 @@ fn write_native_preamble(mut source strings.Builder, fast_compile bool, whole_fu
 		source.writeln(native_bulk_move_helper)
 		source.writeln(native_bulk_planned_steps)
 		if use_native_combined_helpers { source.writeln(native_combined_helper_steps) }
-		if whole_functions { write_native_bulk_function_runner(mut source) }
+		if whole_functions {
+			source.writeln(native_packed_named_helpers())
+			write_native_bulk_function_runner(mut source)
+		}
 	}
 }
 
