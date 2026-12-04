@@ -9,13 +9,11 @@ const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
-const native_wait_for_cold_keys = os.getenv('VOX_LIBJS_WAIT_FOR_COLD_KEYS') == '1'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
 const native_initial_startup_calls = u64(2)
 const native_eager_startup_calls = u64(16)
-const native_cold_drain_extra_batches = 2
 
 struct NativeStartupCandidate {
 	key string
@@ -127,19 +125,7 @@ fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {
 
 fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 	if tier.resolve_startup_native_cache_keys() { return true }
-	if tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size) { return true }
-	cache := tier.persistent or { return false }
-	return cache.can_compile_hot_during_cold_drain()
-		&& cache.startup_candidates(tier, false, native_eager_startup_calls).len != 0
-}
-
-// Keep most work on the ordinary schedule. While a busy startup is still
-// resolving keys, give already resolved and frequently called bodies up to
-// two more startup batches.
-fn (cache &NativeCodeCache) can_compile_hot_during_cold_drain() bool {
-	return !native_wait_for_cold_keys && !cache.collect_cold_executables
-		&& cache.cold_executables.len > 0 && cache.eager_startup_batches >= native_eager_startup_batch_limit
-		&& cache.eager_startup_batches < native_eager_startup_batch_limit + native_cold_drain_extra_batches
+	return tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
 }
 
 fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {

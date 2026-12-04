@@ -128,8 +128,6 @@ fn test_cold_cache_resolves_hot_functions_before_the_rest_of_the_initial_queue()
 	assert vm.run(mut startup)!.as_i32() == 42
 	assert vm.diagnose_native_code(false)!.entries == 41
 	assert !tier.resolve_background_native_cache_keys()
-	assert vm.native_code_cache_stats().deferred_key_executables > 0
-	assert cache.pending.len >= native_batch_receipt_limit
 	assert tier.resolve_background_native_cache_keys()
 	assert vm.native_code_cache_stats().deferred_key_executables == 0
 	assert cache.pending.len >= cold_native_cache_key_batch_size
@@ -156,7 +154,7 @@ fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
 		defer_keys_for_new_cache: true
 	})!
 	mut cold_source := ''
-	for index in 0 .. 4 * cold_native_cache_key_batch_size + 16 {
+	for index in 0 .. cold_native_cache_key_batch_size + 16 {
 		cold_source += 'function cold${index}(){return ${index}} cold${index}();\n'
 	}
 	mut cold := Script.parse(cold_source, vm.realm(), 'eager-cold.js', unsafe { nil })!
@@ -196,81 +194,7 @@ fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
 		assert vm.run(mut script)!.as_i32() == 40 + index
 		assert vm.diagnose_native_code(false)!.entries == 41
 	}
-	// Only the already resolved, repeatedly called bodies may use an extra
-	// batch. The unrepeated bodies in that same resolution slice keep waiting.
-	for slice in 0 .. native_cold_drain_extra_batches + 1 {
-		expected := slice * cold_native_cache_key_batch_size + 32
-		name := 'cold${expected}'
-		mut repeatedly_called := Script.parse('for(var i=0;i<40;i++) ${name}(); ${name}()',
-			vm.realm(), 'eager-resolved-hot-${slice}.js', unsafe { nil })!
-		assert vm.run(mut repeatedly_called)!.as_i32() == expected
-		before := vm.native_code_cache_stats()
-		vm.start_background_native_cache_batch()!
-		extra_batch := !native_wait_for_cold_keys && slice < native_cold_drain_extra_batches
-		assert vm.has_background_native_cache_batch() == extra_batch
-		after := vm.native_code_cache_stats()
-		assert after.deferred_key_executables == before.deferred_key_executables - cold_native_cache_key_batch_size
-		if !extra_batch { continue }
-		tier := vm.native_tier?
-		cache := tier.persistent?
-		batch := cache.background_batch?
-		assert batch.keys.len == 1
-		assert cache.pending[batch.keys[0]]!.name.str() == name
-		deadline := time.sys_mono_now() + 6 * time.second
-		for time.sys_mono_now() < deadline {
-			platform.pump_native_events(0.01)
-			if vm.poll_background_native_cache_batch()! { break }
-		}
-		assert !vm.has_background_native_cache_batch()
-		assert vm.native_code_cache_stats().compiled_executables == before.compiled_executables + 1
-		vm.diagnose_native_code(true)!
-		assert vm.run(mut repeatedly_called)!.as_i32() == expected
-		assert vm.diagnose_native_code(false)!.entries == 41
-	}
 	vm.close_native_code()!
-}
-
-fn test_background_native_batch_keeps_unrepeated_bodies_behind_the_cold_queue() {
-	directory := os.join_path(os.temp_dir(), 'vox-native-cold-slices-' + rand.uuid_v4())
-	defer { os.rmdir_all(directory) or {} }
-	mut vm := VM.create()
-	create_simple_execution_context(mut vm)
-	vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
-		defer_keys_for_new_cache: true
-	})!
-	defer { vm.close_native_code() or {} }
-	count := 2 * cold_native_cache_key_batch_size + 9
-	mut source := 'var total = 0;'
-	for index in 0 .. count {
-		source += 'function coldSlice${index}(){return ${index}} total += coldSlice${index}();'
-	}
-	source += 'total'
-	mut script := Script.parse(source, vm.realm(), 'cold-slices.js', unsafe { nil })!
-	expected := count * (count - 1) / 2
-	assert vm.run(mut script)!.as_i32() == expected
-	initial := vm.native_code_cache_stats()
-	assert initial.deferred_key_executables == count + 1
-	vm.start_background_native_cache_batch()!
-	assert !vm.has_background_native_cache_batch()
-	assert vm.native_code_cache_stats().deferred_key_executables ==
-		initial.deferred_key_executables - cold_native_cache_key_batch_size
-	vm.start_background_native_cache_batch()!
-	assert !vm.has_background_native_cache_batch()
-	vm.start_background_native_cache_batch()!
-	assert vm.has_background_native_cache_batch()
-	deadline := time.sys_mono_now() + 12 * time.second
-	for time.sys_mono_now() < deadline {
-		platform.pump_native_events(0.01)
-		if vm.poll_background_native_cache_batch()! { break }
-	}
-	assert !vm.has_background_native_cache_batch()
-	installed := vm.native_code_cache_stats()
-	assert installed.compiled_executables == native_batch_receipt_limit
-	assert installed.deferred_key_executables == 0
-	vm.diagnose_native_code(true)!
-	assert vm.run(mut script)!.as_i32() == expected
-	assert vm.diagnose_native_code(false)!.entries == native_batch_receipt_limit
-	assert vm.flush_native_code_cache()!.pending_executables == 0
 }
 
 fn test_eager_startup_default_requires_the_packaged_mapping_path() {
