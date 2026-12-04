@@ -7,6 +7,8 @@ import platform
 
 const keyed_string_hint_slots = 16
 const use_keyed_string_hints = os.getenv('VOX_LIBJS_KEYED_STRING_HINTS') != '0'
+const keyed_collection_index_threshold = 8
+const defer_keyed_collection_index = os.getenv('VOX_LIBJS_DEFER_KEYED_COLLECTION_INDEX') != '0'
 
 struct KeyedStringHints {
 mut:
@@ -86,6 +88,35 @@ fn (collection &KeyedCollection) find_link(key Value, head int) (int, int) {
 	return 0, 0
 }
 
+@[inline]
+fn (collection &KeyedCollection) uses_linear_lookup() bool {
+	return defer_keyed_collection_index && collection.entries.len < keyed_collection_index_threshold
+}
+
+@[direct_array_access]
+fn (collection &KeyedCollection) find_linear(key Value) int {
+	for index in 0 .. collection.entries.len {
+		entry := &collection.entries[index]
+		if entry.active && (entry.key.bits == key.bits || same_value_zero(entry.key, key)) {
+			return index + 1
+		}
+	}
+	return 0
+}
+
+// Entry positions only grow, including across clear(). Build the index once
+// at the threshold and keep it thereafter, so tombstones cannot lengthen the scan.
+@[direct_array_access]
+fn (mut collection KeyedCollection) index_live_entries() {
+	for index in 0 .. collection.entries.len {
+		mut entry := &collection.entries[index]
+		if !entry.active { continue }
+		hash := keyed_collection_hash(entry.key)
+		entry.next = collection.buckets[hash]
+		collection.buckets[hash] = index + 1
+	}
+}
+
 fn (collection &KeyedCollection) find(key Value) int {
 	if collection.string_hints != unsafe { nil } && key.is_string() {
 		// Validate the live entry, so a deleted or colliding position cannot
@@ -96,6 +127,7 @@ fn (collection &KeyedCollection) find(key Value) int {
 			if entry.active && entry.key.bits == key.bits { return link - 1 }
 		}
 	}
+	if collection.uses_linear_lookup() { return collection.find_linear(key) - 1 }
 	link, _ := collection.find_link(key, collection.buckets[keyed_collection_hash(key)])
 	return link - 1
 }
@@ -106,17 +138,37 @@ fn keyed_string_hint_slot(key Value) int {
 	return int(((address >> 4) ^ (address >> 12)) & (keyed_string_hint_slots - 1))
 }
 
-fn (mut collection KeyedCollection) put(key Value, value Value) {
-	hash := keyed_collection_hash(key)
-	head := collection.buckets[hash]
-	link, _ := collection.find_link(key, head)
+fn (mut collection KeyedCollection) put(mut vm VM, key Value, value Value) {
+	linear := collection.uses_linear_lookup()
+	mut hash := u64(0)
+	mut head := 0
+	mut link := 0
+	if linear {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.linear_keyed_collection_puts++ }
+		}
+		link = collection.find_linear(key)
+	} else {
+		hash = keyed_collection_hash(key)
+		head = collection.buckets[hash]
+		link, _ = collection.find_link(key, head)
+	}
 	if link != 0 {
 		collection.entries[link - 1].value = value
 		return
 	}
 	canonical_key := if key.is_number() && key.as_double() == 0 { Value.from_i32(0) } else { key }
 	collection.entries << KeyedCollectionEntry{key: canonical_key, value: value, next: head}
-	collection.buckets[hash] = collection.entries.len
+	if linear {
+		if collection.entries.len == keyed_collection_index_threshold {
+			collection.index_live_entries()
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.keyed_collection_index_builds++ }
+			}
+		}
+	} else {
+		collection.buckets[hash] = collection.entries.len
+	}
 	if use_keyed_string_hints && key.is_string() && key.as_string().length_in_utf16_code_units() >= 16 {
 		if collection.string_hints == unsafe { nil } {
 			persistent := platform.enter_persistent()
@@ -129,6 +181,13 @@ fn (mut collection KeyedCollection) put(key Value, value Value) {
 }
 
 fn (mut collection KeyedCollection) remove(key Value) bool {
+	if collection.uses_linear_lookup() {
+		link := collection.find_linear(key)
+		if link == 0 { return false }
+		collection.entries[link - 1] = KeyedCollectionEntry{active: false}
+		collection.size--
+		return true
+	}
 	hash := keyed_collection_hash(key)
 	link, previous := collection.find_link(key, collection.buckets[hash])
 	if link == 0 { return false }

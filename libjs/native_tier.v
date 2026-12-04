@@ -129,6 +129,8 @@ pub mut:
 	packed_array_iterator_steps u64
 	native_packed_named_hits u64
 	native_packed_computed_name_hits u64
+	linear_keyed_collection_puts u64
+	keyed_collection_index_builds u64
 }
 
 pub struct NativeCodeStats {

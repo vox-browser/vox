@@ -19,7 +19,8 @@ fn initialize_set_intrinsics(mut vm VM, mut realm Realm) {
 	prototype.define_native_accessor(mut vm, realm, PropertyName.from_str('size'), fn (mut vm VM) !Value { return Value.from_f64(f64(keyed_collection_receiver(mut vm, false)!.size)) }, unsafe { nil }, attribute_configurable, realm.function_prototype)
 	install_intrinsic_method(mut vm, realm, mut prototype, 'add', 1, fn (mut vm VM) !Value {
 		mut collection := keyed_collection_receiver(mut vm, false)!
-		collection.put(vm.argument(0), vm.argument(0))
+		value := vm.argument(0)
+		collection.put(mut vm, value, value)
 		return vm.this_value()
 	})
 	install_intrinsic_method(mut vm, realm, mut prototype, 'has', 1, fn (mut vm VM) !Value { return Value.from_bool(keyed_collection_receiver(mut vm, false)!.find(vm.argument(0)) >= 0) })
