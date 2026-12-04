@@ -110,9 +110,12 @@ fn test_compiled_code_and_released_records_round_trip() {
 	mut functions := 0
 	for entry in parsed.function_table.entries {
 		data := entry or { continue }
-		for cached in vm.realm().function_executable_cache[voidptr(data)] or { continue } {
+		mut cached := vm.realm().function_executable_cache[voidptr(data)] or { continue }
+		for {
 			code_cache_round_trip(cached.executable, context, synthesized, mut vm)
 			functions++
+			if cached.alternate == unsafe { nil } { break }
+			cached = *cached.alternate
 		}
 	}
 	assert functions >= 8

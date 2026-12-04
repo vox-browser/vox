@@ -176,8 +176,8 @@ fn (mut function ECMAScriptFunction) compile(mut vm VM) !&Executable {
 fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, exclusions LexicalRegisterExclusions) !&Executable {
 	if function.executable != unsafe { nil } { return function.executable }
 	if cached := function.cached_function_compilation() {
-		function.executable = cached.executable
-		return cached.executable
+		function.executable = cached
+		return cached
 	}
 	stage := processmetrics.begin_thread_instruction_substage('libjs_function_prepare_executable')
 	defer { stage.finish() }

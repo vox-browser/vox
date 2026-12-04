@@ -369,10 +369,13 @@ fn test_syntax_parsed_on_a_worker_is_released_and_parsed_again_here() {
 
 fn released_names(realm &Realm) []string {
 	mut names := []string{}
-	for _, entries in realm.function_executable_cache {
-		for entry in entries {
-			names << entry.name.str() + '/' + entry.executable.name.str() + '/'
+	for _, first in realm.function_executable_cache {
+		mut entry := first
+		for {
+			names << entry.executable.name.str() + '/'
 				+ entry.executable.local_variable_names.map(it.str()).join(',')
+			if entry.alternate == unsafe { nil } { break }
+			entry = *entry.alternate
 		}
 	}
 	names.sort()

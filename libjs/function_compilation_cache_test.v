@@ -50,6 +50,37 @@ fn test_shared_frontend_syntax_keeps_compiled_constants_in_their_owning_realms()
 	assert local.function_compilation_stats().entries > 0 && foreign.function_compilation_stats().entries > 0
 }
 
+fn compiled_named_cache_fixture(mut vm VM, source &Executable, name string) !&Executable {
+	object := create_ecmascript_function(mut vm, source, 0, false, utf16_string(name), true)!
+	value := Value.from_object(object)
+	assert call(mut vm, value, js_undefined(), []Value{})!.as_i32() == 42
+	function := value.as_function()
+	if function is ECMAScriptFunction { return function.executable }
+	return error('Missing compiled function')
+}
+
+fn test_function_cache_separates_names_and_defining_executables() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('() => 42;', vm.realm(), 'same.js', unsafe { nil })!
+	source := script.compile(mut vm)!
+	first := compiled_named_cache_fixture(mut vm, source, 'first')!
+	key := voidptr(script.parsed.function_table.get(FunctionId{id: 0}))
+	entry := vm.realm().function_executable_cache[key] or { panic('Missing compiled cache entry') }
+	assert entry.alternate == unsafe { nil }
+	second := compiled_named_cache_fixture(mut vm, source, 'second')!
+	mut moved := &Script{realm: vm.realm(), filename: 'moved.js', starting_line: 9, parsed: script.parsed}
+	moved_source := moved.compile(mut vm)!
+	third := compiled_named_cache_fixture(mut vm, moved_source, 'first')!
+	assert first.name.str() == 'first' && second.name.str() == 'second'
+	assert first.starting_line == 1 && third.starting_line == 9
+	assert voidptr(first) != voidptr(second) && voidptr(first) != voidptr(third)
+	assert voidptr(compiled_named_cache_fixture(mut vm, source, 'first')!) == voidptr(first)
+	assert voidptr(compiled_named_cache_fixture(mut vm, source, 'second')!) == voidptr(second)
+	assert voidptr(compiled_named_cache_fixture(mut vm, moved_source, 'first')!) == voidptr(third)
+	assert vm.realm().function_compilation_stats().entries == 3
+}
+
 fn test_parser_declarations_preserve_duplicate_and_nested_hoists() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
