@@ -14,6 +14,7 @@ import platform
 
 const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER') == '1'
 const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_INSTRUCTION_COPY') != '0'
+const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') != '0'
 
 struct CodeWriter {
 mut:
@@ -44,6 +45,26 @@ fn (mut w CodeWriter) append_fixed(data &u8, size int) {
 	unsafe {
 		C.memcpy(&u8(w.bytes.data) + w.bytes.len, data, uint(size))
 		w.bytes.len += size
+	}
+}
+
+// The caller supplies bytes owned outside this writer, so an append cannot
+// overlap its destination or invalidate the source when the buffer grows.
+@[inline]
+fn (mut w CodeWriter) append_span(data &u8, size int) {
+	if size == 0 { return }
+	if !code_cache_direct_spans {
+		unsafe { w.bytes.push_many(data, size) }
+		return
+	}
+	start := w.bytes.len
+	unsafe {
+		if size > w.bytes.cap - start {
+			w.bytes.grow_len(size)
+		} else {
+			w.bytes.len = start + size
+		}
+		C.memcpy(&u8(w.bytes.data) + start, data, uint(size))
 	}
 }
 
@@ -78,7 +99,7 @@ fn (mut w CodeWriter) units(text Utf16String) {
 	// Aligned, so that a reader can view the units in a mapped file.
 	w.align()
 	$if little_endian {
-		unsafe { w.bytes.push_many(&u8(units.data), units.len * int(sizeof(u16))) }
+		w.append_span(unsafe { &u8(units.data) }, units.len * int(sizeof(u16)))
 	} $else {
 		for unit in units {
 			w.u8(u8(unit))
@@ -99,12 +120,12 @@ fn (mut w CodeWriter) align_to(size int) {
 // file belongs to this executable, so their layout is the reader's.
 fn (mut w CodeWriter) raw(data voidptr, count int) {
 	w.align_to(8)
-	if count > 0 { unsafe { w.bytes.push_many(&u8(data), count) } }
+	w.append_span(unsafe { &u8(data) }, count)
 }
 
 fn (mut w CodeWriter) string(text string) {
 	w.u32(u32(text.len))
-	unsafe { w.bytes.push_many(text.str, text.len) }
+	w.append_span(text.str, text.len)
 }
 
 fn (mut w CodeWriter) position(position Position) {

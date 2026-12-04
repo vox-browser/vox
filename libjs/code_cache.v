@@ -599,7 +599,7 @@ fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pen
 			if length > remaining - code_cache_executable_header_size {
 				return error('truncated LibJS code cache record')
 			}
-			unsafe { w.bytes.push_many(start, code_cache_executable_header_size + length) }
+			w.append_span(start, code_cache_executable_header_size + length)
 			return
 		}
 		mut r := CodeReader{bytes: source.bytes, offset: offset}
@@ -611,7 +611,7 @@ fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pen
 		return
 	}
 	if pending.len == 0 { return error('LibJS code cache: missing executable') }
-	unsafe { w.bytes.push_many(source.pending + pending.offset, pending.len) }
+	w.append_span(unsafe { source.pending + pending.offset }, pending.len)
 }
 
 struct EncodedCodeCache {
@@ -709,7 +709,8 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 		} else {
 			// Never created: copy it. Its names stay aligned at an even offset.
 			stored := parsed.function_table.stored.span(index) or { continue }
-			w.bytes << parsed.function_table.stored.bytes[stored.offset..stored.offset + stored.len]
+			original := parsed.function_table.stored.bytes
+			w.append_span(unsafe { &u8(original.data) + stored.offset }, stored.len)
 		}
 		w.put_u32(record_table + 4 * index, u32(position))
 	}
@@ -759,14 +760,14 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	}
 	head := w.bytes.len
 	w.put_u32(text_position, u32(w.bytes.len))
-	unsafe { w.bytes.push_many(parsed.source_text.str, parsed.source_text.len) }
+	w.append_span(parsed.source_text.str, parsed.source_text.len)
 	w.u8(0)
 	if units.len > 0 {
 		w.align()
 		result.units_offset = w.bytes.len
 		result.units_count = units.len
 		w.put_u32(units_position, u32(w.bytes.len))
-		unsafe { w.bytes.push_many(&u8(units.data), units.len * 2) }
+		w.append_span(unsafe { &u8(units.data) }, units.len * 2)
 	}
 	result.top_level = w.place(source, source.top_level_offset, source.top_level_pending, top_level_position)!
 	for index in 0 .. count {

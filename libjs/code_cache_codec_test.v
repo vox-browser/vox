@@ -209,3 +209,24 @@ fn test_code_cache_utf16_writes_keep_the_little_endian_layout() {
 	assert reader.units()!.code_units() == [u16(0x0041), 0x0000, 0xd800, 0x0142]
 	assert reader.offset == writer.bytes.len
 }
+
+fn test_code_cache_spans_preserve_a_borrowed_prefix_and_grow_safely() {
+	mut original := [u8(42), 0, 0, 0, 0, 0, 0, 0]
+	mut writer := CodeWriter{bytes: array{
+		data: original.data
+		len: 1
+		cap: original.len
+		element_size: 1
+		flags: .nofree
+	}}
+	writer.append_span(unsafe { nil }, 0)
+	assert writer.bytes.len == 1 && writer.bytes.data == original.data
+	writer.string('AB')
+	assert writer.bytes.data == original.data
+	assert original[..7] == [u8(42), 2, 0, 0, 0, `A`, `B`]
+	payload := [u8(16), 17, 18, 19]
+	writer.raw(payload.data, payload.len)
+	assert writer.bytes.data != original.data
+	assert writer.bytes == [u8(42), 2, 0, 0, 0, `A`, `B`, 0, 16, 17, 18, 19]
+	assert original == [u8(42), 2, 0, 0, 0, `A`, `B`, 0]
+}
