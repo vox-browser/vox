@@ -1,5 +1,196 @@
 # ChatGPT instruction comparison
 
+## LibJS compiled move pairs on December 4, 2026
+
+A cold active replay on production build `ddd59f02d` published
+127 arm64 native-cache images. Their 10,640 function bodies held
+568,933 planned rows, including 34,853 adjacent move pairs and
+24,560 moves followed by a Boolean branch on the moved value.
+The replay matched the content and active 1× pixel reference,
+executed 14,561 native entries, and exited zero with its guard.
+The plan counts describe compiled artifacts rather than dynamic
+instruction frequencies.
+
+Commit `36ed086c3` lowers two adjacent moves or a move and its
+dependent Boolean branch together. Entry at the second row still
+executes that bytecode independently. The existing guards and
+instruction budget apply at both positions. If the second step
+needs the VM, the helper receives that position with the first
+move already committed. `VOX_LIBJS_NATIVE_MOVE_PAIRS=0` disables
+the lowering when generating new code.
+
+### Isolated runner measurement
+
+Seven alternating standalone C pairs used the generated
+production runner and the same Clang `-O2` flags used for the
+packaged runner. Each fixture made 100,000 runner entries.
+Checks compared the result, instruction budget, requested
+entry point, exact fallback position, and helper and direct-step
+counts before measurement. The original and paired runners used
+the same driver.
+
+| Rows | Original median | Paired runner median | Change |
+| --- | ---: | ---: | ---: |
+| Dependent moves | 355,691,109 | 324,914,474 | -8.65% |
+| Move followed by its branch | 306,063,644 | 247,397,698 | -19.17% |
+| Mixed rows | 324,235,825 | 300,685,866 | -7.26% |
+| Single-move control | 327,817,629 | 334,437,042 | +2.02% |
+
+The component and guard exited zero and sampled 69,222,400
+bytes peak RSS. In the repository checks, the bulk-function,
+arm64 mapper, native cache identity, and startup-batch suites
+passed with both policies in default GC, no GC, and poisoned
+production preallocation. The final run passed 12 builds and
+24 test executions. It used V `0.5.2 93c6188` with
+`-memory-limit 10G -enable-globals -cc clang`. The staged
+compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+An initial focused build failed on the V loop declaration and
+was corrected before the final run. The exact AST corpus
+passed 99 of 100 fixtures and exited 1 for the existing
+`classes.js` mismatch.
+
+### Production and live execution
+
+The managed build at `36ed086c3` used 33 parallel C units.
+The executable SHA-256 was
+`e458973fd339822794c6d79ec3be60b55d525fd5dd6aef3b40eafae710c0e35e`,
+the build-input SHA-256 was
+`4792f77740bc5668e71db413737f8826fd9547b121a094b086f9b27084acc301`,
+and the packaged arm64 runner SHA-256 was
+`cce3450e7523dd0230695bd246fc8cfd1b3d3d939d43fe89b772001246e924ca`.
+The LibJS smoke check exited zero.
+
+The active cold replay compiled 10,912 bodies in-process and
+ran 18,495 native entries and 242,750 direct steps. Its content
+and PNG matched. The browser exited zero, and the memory guard
+returned 125 for a remaining child at teardown. A fresh process
+reopened 4,395 native bodies with zero misses and no compiler.
+It ran 391,777 entries and 13,737,822 direct steps. Both the
+revisit and its guard exited zero with exact content and pixels.
+JavaScriptCore remained uninitialized.
+
+Two separate stack samples used the trained cache with Clang
+disabled. For the longer sample, the installed runner's machine
+code matched a symbolized build byte for byte. Four of 1,172
+main-thread samples landed inside the new paired cases,
+including both the second move and branch paths. That replay
+reopened 4,395 bodies without a miss, ran 391,681 native
+entries and 13,742,117 direct steps, and passed its content,
+pixel, browser exit, and memory guard checks. Sampling was
+separate from the timing cohorts.
+
+A fresh live guest browser submitted “Reply with exactly hello”
+using native keyboard input over the configured SOCKS route.
+The layout audit verified the visible prompt and reply. The
+browser ran 581,455 LibJS native entries and 25,122,920 direct
+steps. JavaScriptCore stayed uninitialized. Browser and guard
+exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+The comparison used the original author scripts and references
+from the sealed archive, fresh private profiles and caches,
+a five-second settle, and an unfocused 1024×768 viewport at
+2×. OS filesystem and shader caches were retained. Both
+exclusive coalition counters start at launch. Vox ends at
+completed PNG encoding. Brave brackets PNG capture and CDP
+delivery. Brave was `158.1.100.62`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 28,859,887,550 | 16,888,608,517–16,917,174,219 | 3,734 |
+| 2 | 28,799,753,729 | 16,818,412,568–16,828,501,650 | 3,867 |
+| 3 | 28,487,803,636 | 16,897,090,050–16,901,103,692 | 3,867 |
+| 4 | 29,111,553,018 | 17,028,616,782–17,035,662,246 | 3,736 |
+| 5 | 29,049,565,201 | 16,882,049,938–16,906,818,751 | 3,862 |
+| 6 | 28,882,354,982 | 16,843,058,529–16,875,325,158 | 3,868 |
+| 7 | 29,128,059,098 | 17,070,132,371–17,080,137,462 | 3,990 |
+
+All seven pairs passed the content, exact pixel, ownership, and
+normal exit checks. Vox's median was **28,882,354,982** and
+Brave's lower-bound median was **16,888,608,517**. The highest
+Vox count over the lowest Brave count was **1.7319×**. The
+threshold remains unmet. The guard adopted 53 tasks, sampled
+877,740,032 bytes peak RSS, and returned the comparator's
+threshold exit 1. One-minute host load was 6.27–9.13 on 18 CPUs.
+The first comparison attempt stopped before launching any browser
+because the old pixel tool aborted on its preflight self-check.
+A fresh build of the pixel tool passed that check against the
+unchanged reference.
+
+### Matched cold replays
+
+Four alternating Vox pairs used the same executable and empty
+private caches in each arm. Only the compilation switch
+`VOX_LIBJS_NATIVE_MOVE_PAIRS` differed.
+
+| Pair | Separate rows | Paired rows | Separate / paired compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,144,191,776 | 29,467,293,291 | 4,507 / 4,508 |
+| 2 | 29,748,174,170 | 30,939,680,630 | 5,406 / 6,298 |
+| 3 | 30,992,513,672 | 29,980,842,002 | 6,427 / 6,294 |
+| 4 | 30,184,743,753 | 31,145,337,894 | 6,296 / 6,167 |
+
+The medians were 29,966,458,961.5 for separate rows and
+30,460,261,316 for paired rows, a 1.65% increase. The ranges
+overlapped, the number of compiled bodies varied by launch,
+and only one pair improved. This control did not establish a
+cold-page saving. All eight trials passed content, exact pixels,
+ownership, and normal exit checks. The guard adopted 16
+processes and sampled 763,805,696 bytes peak RSS. Host load
+was 6.67–9.94. The comparator and guard exited 1 at the
+diagnostic threshold.
+
+### Matched compiler-disabled replays
+
+Both policies used the same production bundle with a fresh
+copy of a trained native cache per launch. To hold the saved
+body set fixed, the control restored the ordinary first move
+row in each pair. Its second row was already unchanged. The
+control changed 28,796 move-pair heads and 16,467 move-and-branch
+heads across 127 images and regenerated their SHA-256 receipts.
+Both policies verified their cache inputs before and after launch,
+disabled Clang, the native lookup index and the frontend cache,
+and timed the same unfocused launch-through-PNG scope.
+
+| Pair | Separate rows | Paired rows | Separate / paired bodies reopened |
+| --- | ---: | ---: | ---: |
+| 1 | 23,950,745,415 | 24,156,353,793 | 4,395 / 4,395 |
+| 2 | 23,945,231,214 | 23,894,262,582 | 4,395 / 4,395 |
+| 3 | 24,155,627,976 | 24,994,078,749 | 4,397 / 4,394, nine misses |
+| 4 | 24,123,629,640 | 23,860,511,044 | 4,403 / 4,395 |
+
+All eight browser exits were zero and all captures matched the
+content and pixel references. The candidate in pair 3 failed
+the reuse check after nine cache misses. Among the three pairs
+with zero misses, the paired median was 23,894,262,582 versus
+23,950,745,415 for separate rows. The observed ranges overlapped
+and the number of executed and reopened bodies could differ.
+This diagnostic did not establish a full-page gain. The guard
+adopted 16 processes and sampled 604,979,200 bytes peak RSS.
+The comparator and guard exited 1. One-minute host load was
+9.82–11.33.
+
+### Other runner experiments
+
+A separate V interpreter prototype checked the following
+opcode at runtime. In seven alternating staged production
+component pairs it saved 0.94% on a register-local loop,
+added 0.15% on a logical-branch loop and 5.77% on the
+arithmetic control, and returned the expected values. The
+component and guard exited zero. The interpreter change
+was discarded.
+
+Every planned operand word in the candidate's 10,912 cached
+arm64 bodies fit in 16 bits. A standalone C prototype used
+16-bit rows and widened the operands before VM callbacks.
+Seven pairs per case measured increases of 0.43% for move
+and branch, 1.02% for mixed rows, 2.23% for adjacent moves,
+and 4.44% for the VM-helper fixture. Every result and
+fallback check passed. The component and guard exited zero.
+The prototype was discarded.
+
 ## LibJS register parameter planning on December 4, 2026
 
 Commit `1c587c6da` remembers duplicate formals while the scope
