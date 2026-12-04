@@ -17,6 +17,8 @@ struct NativeEntryCacheSlot {
 	entry NativeEntry = unsafe { nil }
 mut:
 	interpreted_calls u64
+	metered_startup_calls u64
+	metered_startup_work u64
 }
 
 $if test {

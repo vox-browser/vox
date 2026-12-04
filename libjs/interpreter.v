@@ -776,8 +776,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			vm.instruction_budget_active = previous_budget_active
 		}
 	}
+	mut startup_work := NativeStartupWork{}
+	defer {
+		if startup_work.tier != unsafe { nil } {
+			vm.finish_native_startup_work(startup_work, executable)
+		}
+	}
 	if mut tier := vm.native_tier {
-		if entry := vm.native_entry_for_execution(mut tier, executable) {
+		native_entry := vm.native_entry_for_execution(mut tier, executable)
+		startup_work = vm.begin_native_startup_work(tier)
+		if entry := native_entry {
 			mut fast_steps := &u64(unsafe { nil })
 			if tier.diagnostics {
 				tier.activity.entries++

@@ -20,6 +20,7 @@ mut:
 	calls       []u64
 	entries     map[voidptr]NativeEntry
 	entry_cache []NativeEntryCacheSlot
+	startup_accounted_work u64
 	handle      voidptr
 	stats       NativeCodeStats
 	diagnostics bool
@@ -133,6 +134,8 @@ pub mut:
 	keyed_collection_index_builds u64
 	compact_keyed_collection_indexes u64
 	inline_promise_reaction_pairs u64
+	metered_startup_calls u64
+	metered_startup_work u64
 }
 
 pub struct NativeCodeStats {

@@ -12,6 +12,7 @@ const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAG
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
 const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
 const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
+const native_cache_startup_measured_work = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_MEASURED_WORK') != '0'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -46,7 +47,7 @@ fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool, 
 		if deferred != (key == '') { continue }
 		executable := if deferred { slot.executable } else { cache.pending[key] or { continue } }
 		if executable.instructions.len <= native_startup_batch_instructions {
-			score := native_startup_score(slot.interpreted_calls, executable.instructions.len, native_cache_startup_work_score)
+			score := native_startup_candidate_score(slot, executable.instructions.len)
 			candidates << NativeStartupCandidate{key, slot.interpreted_calls, score, executable}
 		}
 	}
