@@ -18,6 +18,15 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 		push_within_capacity(mut stack.native_calls, &NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }})
 	}
 	invocation := stack.native_invocation_at(depth)
+	packed_indices := compiler_owned && native_packed_index_reads && !check_native_property_plans
+		&& !checked_interpreter_operands && use_native_indices() && use_native_property_reads()
+		&& use_direct_property_reads()
+	mut index_activity := &NativeCodeActivity(unsafe { nil })
+	if packed_indices {
+		if tier := vm.native_tier {
+			if tier.diagnostics { index_activity = &tier.activity }
+		}
+	}
 	// run_executable() verified the owner, layout and pointers already.
 	unsafe {
 		*invocation = NativeInvocation{
@@ -30,6 +39,8 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			binding_read_step: native_binding_callback(vm, compiler_owned)
 			call_step: if compiler_owned && use_native_call_plans() { voidptr(native_planned_call) } else { nil }
 			operand_slots: slots
+			packed_index_exotic_slots: if packed_indices { empty_exotic_object_slots } else { nil }
+			packed_index_activity: index_activity
 		}
 	}
 	stack.native_depth = depth + 1

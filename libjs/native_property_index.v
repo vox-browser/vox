@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const native_packed_index_reads = os.getenv('VOX_LIBJS_NATIVE_PACKED_INDEX_READS') != '0'
+
 $if test {
 	__global native_indices_disabled bool
 	pub fn set_native_indices_for_testing(enabled bool) { native_indices_disabled = !enabled }
@@ -10,12 +14,82 @@ fn use_native_indices() bool {
 	return true
 }
 
+struct NativePackedIndexLayout {
+	expected_exotic_slots u64
+	activity             u64
+	exotic_slots         u64
+	shape                u64
+	dense_array          u64
+	length               u64
+	data                 u64
+	index_steps          u64
+	packed_hits          u64
+}
+
+fn native_packed_index_layout() NativePackedIndexLayout {
+	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
+	object := Object{}
+	shape := PropertyShape{cache: unsafe { nil }}
+	activity := NativeCodeActivity{}
+	return NativePackedIndexLayout{
+		expected_exotic_slots: u64(&invocation.packed_index_exotic_slots) - u64(&invocation)
+		activity: u64(&invocation.packed_index_activity) - u64(&invocation)
+		exotic_slots: u64(&object.exotic_slots) - u64(&object)
+		shape: u64(&object.property_shape) - u64(&object)
+		dense_array: u64(&shape.dense_array) - u64(&shape)
+		length: u64(&object.properties.len) - u64(&object)
+		data: u64(&object.properties.data) - u64(&object)
+		index_steps: u64(&activity.native_index_steps) - u64(&activity)
+		packed_hits: u64(&activity.native_packed_index_hits) - u64(&activity)
+	}
+}
+
 fn native_index_helpers() string {
 	sample := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	offset := uint(&sample.property_index_step) - uint(&sample)
+	layout := native_packed_index_layout()
+	// Only a validated compiler-owned invocation supplies the live slot
+	// identity used by this read. The ordinary callback validates other plans.
 	return 'typedef uint8_t (*IndexRead)(void*,void*,void*,void*);
 _Static_assert(sizeof(IndexRead)==${sizeof(voidptr)}, "Index callback size");
+/* A negative result leaves the numeric callback responsible for the read. */
+static inline int packed_property_index(void *state,const uint32_t *plan,const NV *values,NV *out) {
+ const void *expected;
+ memcpy(&expected,(char*)state+${layout.expected_exotic_slots},sizeof(expected));
+ if(!expected) return -1;
+ uintptr_t key=(uintptr_t)values[plan[2]].bits;
+ if(key<NV_DOUBLE_BIAS) return 0;
+ const void *object=values[plan[1]].bits;
+ uintptr_t bits=(uintptr_t)object;
+ if(bits<NV_CELL_MIN || bits>=NV_DOUBLE_BIAS || *(const uint8_t*)object!=${int(ValueTag.object)}) return 0;
+ if(key<NV_I32_TAG) return -1;
+ const void *shape;
+ memcpy(&shape,(const char*)object+${layout.shape},sizeof(shape));
+ if(!shape || !*((const uint8_t*)shape+${layout.dense_array})) return -1;
+ const void *slots;
+ memcpy(&slots,(const char*)object+${layout.exotic_slots},sizeof(slots));
+ if(slots!=expected) return -1;
+ int${sizeof(int) * 8}_t length;
+ memcpy(&length,(const char*)object+${layout.length},sizeof(length));
+ uint32_t index=(uint32_t)key;
+ if(index>=(uint64_t)length) return 0;
+ const char *elements;
+ memcpy(&elements,(const char*)object+${layout.data},sizeof(elements));
+ NV value;
+ memcpy(&value,elements+(size_t)index*sizeof(value),sizeof(value));
+ if(NV_IS_EMPTY(value)) return -1;
+ *out=value;
+ char *activity;
+ memcpy(&activity,(char*)state+${layout.activity},sizeof(activity));
+ if(activity) {
+  ++*(uint64_t*)(activity+${layout.index_steps});
+  ++*(uint64_t*)(activity+${layout.packed_hits});
+ }
+ return 1;
+}
 static int property_index(void *state,void *plan,void *values,NV *out) {
+ int packed=packed_property_index(state,plan,values,out);
+ if(packed>=0) return packed;
  IndexRead fn; memcpy(&fn,(char*)state+${offset},sizeof(fn));
  return fn && fn(state,plan,values,out);
 }'

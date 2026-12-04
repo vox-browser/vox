@@ -19,6 +19,7 @@ fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exoti
 		set_native_indices_for_testing(enabled)
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		index_native_run(mut vm, 'function at(o,k){return o[k]}function zero(o){return o[0]}function safe(o,k){try{return at(o,k)}catch(e){return e}}at([1],0);zero([1]);safe([1],0)')!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
@@ -37,6 +38,8 @@ fn test_native_indices_read_live_data_and_fall_back_for_holes_coercion_and_exoti
 		] { assert index_native_run(mut vm, source)!.to_boolean(), source }
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.native_index_steps > 0) == enabled
+		assert (activity.native_packed_index_hits > 0) == (enabled && native_packed_index_reads
+			&& !keep_dictionary_arrays && !check_native_property_plans && !checked_interpreter_operands)
 		counts << activity
 		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 		vm.close_native_code()!
@@ -56,6 +59,7 @@ fn test_native_indices_keep_exact_budgets_and_compiler_free_fresh_vm_reuse() {
 		set_native_indices_for_testing(true)
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		mut script := Script.parse('function at(o,k){return o[k]}function use(){try{return at([42],0)}finally{}}use()', vm.realm(), 'index-budget.js', unsafe { nil })!
 		assert vm.run(mut script)!.as_double() == 42

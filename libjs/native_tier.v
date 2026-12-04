@@ -104,6 +104,7 @@ pub mut:
 	interpreted_binding_hint_hits u64
 	interpreted_shaped_string_hits u64
 	interpreted_packed_index_hits u64
+	native_packed_index_hits u64
 	interpreted_tagged_strict_equality_steps u64
 }
 
@@ -130,6 +131,8 @@ struct NativeInvocation {
 	binding_read_step voidptr
 	call_step voidptr
 	operand_slots &OperandSlots = unsafe { nil }
+	packed_index_exotic_slots &ObjectExoticSlots = unsafe { nil }
+	packed_index_activity &NativeCodeActivity = unsafe { nil }
 mut:
 	failure ?IError
 	ended   bool
