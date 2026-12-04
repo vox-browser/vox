@@ -1,5 +1,140 @@
 # ChatGPT instruction comparison
 
+## LibJS compiled packed-array reads on December 4, 2026
+
+Commit `8a53ce88d` lowers an owned packed-array read through the
+generated native runner. The invocation supplies the live ordinary
+exotic-slot identity only after the compiler vouches for the body
+and its frame layout. Native code reads the shape, bound and value
+from the current receiver. A nonnumeric key or nonobject base now
+goes straight to the ordinary property fallback. Other numeric
+cases keep the existing V callback. The generated layout identity
+includes the field offsets used by the C runner.
+
+### Guarded compiled component
+
+Five alternating pairs used the same staged 33-unit preallocated
+binary and reopened the same compiled library with
+`/usr/bin/false` for the compiler. Each fixture executed 480,000
+reads. Counters were disabled during timing and JavaScript results
+were verified outside the interval. A separate cold invocation
+built the library and executed eight packed reads in one native
+entry. Untimed probes in fresh processes recorded eight native
+indexed reads in both policies, with eight using the new path
+when enabled and zero when disabled. Source and executable inputs
+and native-cache files had unchanged hashes.
+
+| Fixture | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Packed array, dynamic index | 196,133,950 | 61,124,791 | -68.84% |
+| Packed array, constant index | 196,115,213 | 61,088,092 | -68.85% |
+| Dictionary array | 241,711,205 | 250,282,977 | +3.55% |
+| Hole with inherited element | 567,300,042 | 442,450,834 | -22.01% |
+| Ordinary object, numeric key | 233,111,074 | 242,702,335 | +4.11% |
+| Named property | 311,354,767 | 254,689,474 | -18.20% |
+| Negative index | 726,017,010 | 735,439,801 | +1.30% |
+| Fractional index | 2,593,390,087 | 2,600,088,052 | +0.26% |
+
+The initial compiled prototype only added the packed hit path.
+It used about 71% fewer instructions for the packed reads and
+0.59% more for named reads. The retained version also avoids
+the numeric callback for resolved misses, including nonnumeric
+keys and indices outside the verified packed elements.
+The final component and guard exited zero. The guard sampled
+137,297,920 bytes peak RSS. Host load began at 13.01 on 18 CPUs.
+The component library’s SHA-256 was
+`bdd070108a120cb8879f2df55190b564ff03c5026b659d5ebbb13feea3a6c82b`.
+
+The native-index, bulk-function and invocation-storage tests
+passed with the path enabled and disabled in default GC, no GC
+and production preallocation with arena and retired-heap
+poisoning. The staged generated-code cache suite also passed.
+V was `0.5.2 93c6188` and the staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+Checks used `-memory-limit 10G -enable-globals -cc clang`.
+The exact AST corpus passed 99 of 100 fixtures and exited
+1 for the existing `classes.js` mismatch.
+
+### Production LibJS execution
+
+The managed build at `4dd085193` included `8a53ce88d` in 33
+parallel C units. The executable SHA-256 was
+`fb96c6dba2262b2dd97d3ac57a219baa6beb3e5847eb30149242eff67dbae8be`
+and the source-input SHA-256 was
+`ad3a120bd1034ca4449cd928fa6b29c498a6e0c4d30cd7fe9886abfc8496cd50`.
+
+The active cold replay compiled 10,607 bodies in-process and
+ran 14,218 native entries and 33,859 direct steps. Its packed
+reads ran in the interpreter. The fresh process reopened
+4,395 compiled bodies with Clang disabled, zero misses and no
+new compilation. It ran 391,777 native entries, 13,737,854 direct
+steps and **129,114 packed reads in compiled code**. The smoke,
+active cold and compiler-disabled visits, including the
+disabled cold control, passed their browser, verifier and guard
+checks. Their content and active PNGs matched the reference.
+JavaScriptCore remained uninitialized.
+
+### Cold ChatGPT comparison against Brave
+
+The capture retained the same sealed archive, original author
+scripts, pixels, viewport, private cold caches, unfocused policy,
+and five-second settle as the preceding comparison. The
+exclusive coalition count starts at launch. Vox ends at PNG
+encoding. Brave's interval brackets PNG capture and CDP delivery.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,327,261,119 | 17,353,105,190–17,374,177,314 | 3,735 |
+| 2 | 29,000,664,977 | 16,848,316,008–16,860,002,631 | 3,860 |
+| 3 | 29,918,448,603 | 16,803,688,539–16,819,469,493 | 3,992 |
+| 4 | 28,496,913,980 | 16,803,356,453–16,822,751,983 | 3,868 |
+| 5 | 28,884,821,814 | 16,852,207,723–16,856,276,594 | 3,862 |
+| 6 | 29,103,445,719 | 16,971,990,534–16,995,863,189 | 3,868 |
+| 7 | 29,024,508,145 | 16,827,191,504–16,868,755,406 | 3,751 |
+
+All seven pairs passed content, exact pixels, ownership and
+normal browser exits. The medians were **29,024,508,145** for
+Vox and **16,848,316,008** for Brave's lower bound. Highest Vox
+over lowest Brave lower bound was **1.7805×**. The target remains
+unmet. One-minute host load at launch was 4.87–6.24 on 18 CPUs.
+The guard adopted 52 processes, sampled 872,480,768 bytes peak
+RSS and returned the comparator's threshold exit 1.
+
+### Matched compiler-disabled Vox revisits
+
+Both arms used the same pinned Vox binary and capture scope,
+private empty profiles and HTTP caches, and an independent copy
+of the same trained native cache per launch. Clang, frontend
+cache reuse, bytecode completion and the native lookup index
+were disabled. Only the native packed-read switch differed.
+Execution diagnostics were off in the timed launches.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate reopened bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 24,258,085,766 | 23,853,986,919 | 4,401 / 4,395 |
+| 2 | 24,264,229,368 | 24,080,270,649 | 4,395 / 4,395 |
+| 3 | 24,077,588,357 | 23,929,689,495 | 4,395 / 4,395 |
+| 4 | 23,818,033,671 | 24,196,174,919 | 4,395 / 4,395 |
+
+The medians were **24,167,837,061.5** disabled and
+**24,004,980,072** enabled, a **0.67% reduction**. Three pairs
+improved and the fourth used 378,141,248 more instructions.
+The ranges overlapped. All runs passed content, exact pixels,
+ownership and exit checks and reused compiled code without a
+cache miss or new compilation. The seed hashes stayed fixed.
+Host load at launch was 4.30–5.15. The guard adopted 16 processes,
+sampled 628,473,856 bytes peak RSS and returned the diagnostic
+comparator's exit 1.
+
+### Live guest chat
+
+A fresh LibJS browser submitted “Reply with exactly hello”
+using native keyboard input over the configured SOCKS route.
+The layout audit verified the visible prompt and reply. The run
+recorded 214,860 compiled packed reads, 500,913 native entries
+and 18,638,456 direct native steps. JavaScriptCore remained
+uninitialized. Browser and guard exits were zero.
+
 ## LibJS interpreted packed-array reads on December 4, 2026
 
 Commit `6af864fb9` reads a packed array's own data element from
