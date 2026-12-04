@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const fast_call_argument_access = os.getenv('VOX_LIBJS_FAST_CALL_ARGUMENT_ACCESS') != '0'
+
 // Translated from LibJS/Runtime/ExecutionContext.{h,cpp}. Upstream places the
 // value tail directly after the record in memory; here `values` holds the same
 // [registers | locals | constants | arguments] layout.
@@ -216,7 +220,11 @@ pub fn (context &ExecutionContext) argument(index u32) Value {
 	if index >= context.argument_count {
 		return js_undefined()
 	}
-	return context.values[context.arguments_offset() + int(index)]
+	slot := context.arguments_offset() + int(index)
+	if fast_call_argument_access && slot >= 0 && slot < context.values.len {
+		return unsafe { (&Value(context.values.data))[slot] }
+	}
+	return context.values[slot]
 }
 
 fn (context &ExecutionContext) arguments_offset() int {

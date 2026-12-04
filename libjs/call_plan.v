@@ -211,8 +211,11 @@ fn (plan &FunctionCallPlan) initialize_simple_parameters(mut vm VM, mut frame Ex
 	// New call environments start empty. Their parameter slots are fixed by
 	// first occurrence, and later duplicate parameters overwrite that index.
 	use_environment_indices := !look_up_call_parameters && environment.bindings.len == 0
+	source := unsafe { &Value(arguments.data) }
 	for index, binding in plan.simple_bindings {
-		value := if index < arguments.len { arguments[index] } else { js_undefined() }
+		value := if index >= arguments.len { js_undefined() } else if fast_call_argument_access {
+			unsafe { source[index] }
+		} else { arguments[index] }
 		if binding.slot < 0 {
 			if use_environment_indices {
 				environment.initialize_call_parameter_at(mut vm, binding.name, value, binding.environment_index)!
