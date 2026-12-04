@@ -1,5 +1,225 @@
 # ChatGPT instruction comparison
 
+## LibJS one-hop binding hints on December 4, 2026
+
+The preceding warm stack sample included the native helper
+that identifies declarative scope records. Commit `ceaa08c6d`
+specializes binding hints that reach exactly one outer record.
+After confirming that the first live record is a function or
+declarative scope, it reads that record’s outer environment
+directly. The target slot still checks the live identifier and
+binding state. Longer walks and records with lookup hooks keep
+their existing paths. `VOX_LIBJS_DIRECT_BINDING_HOP=0` selects
+the general walk in the same binary.
+
+Disassembly showed that the general walk copies the interface
+value before the helper call, and the helper makes a second copy.
+The one-hop path omits the helper and its copy. The terminal
+binding lookup is shared by both policies.
+
+The component timed four loops of 480,000 compiled reads each.
+It verified the value from a captured binding, a module local,
+a live import, and a binding two scopes away. It then changed
+the export and verified that the compiled reader saw the new
+value. Separate 12-iteration probes recorded 12 native binding
+reads per loop under either policy. The candidate recorded 12
+direct hops for each eligible loop and zero for the two-hop loop.
+The timed loops ran with counters disabled.
+
+| Pair | Captured control | Captured candidate | Module-local control | Module-local candidate | Import control | Import candidate | Two-hop control | Two-hop candidate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 392,848,755 | 325,340,614 | 389,727,748 | 324,312,451 | 424,836,227 | 360,017,159 | 495,630,208 | 498,763,856 |
+| 2 | 392,759,606 | 325,354,764 | 389,041,166 | 324,937,127 | 424,898,932 | 360,792,390 | 495,821,226 | 499,386,720 |
+| 3 | 393,102,166 | 325,009,822 | 389,159,105 | 324,934,762 | 424,043,666 | 360,725,668 | 497,110,690 | 500,847,291 |
+| 4 | 392,787,529 | 324,753,931 | 389,746,231 | 324,386,967 | 425,293,147 | 360,503,852 | 497,350,598 | 499,184,621 |
+| 5 | 392,826,659 | 324,964,117 | 389,121,202 | 323,848,124 | 424,764,594 | 360,299,932 | 495,605,393 | 501,354,679 |
+
+Median calling-thread instructions fell from 392,826,659 to
+325,009,822 for captured bindings (**17.26%**), from 389,159,105
+to 324,386,967 for module locals (**16.64%**), and from
+424,836,227 to 360,503,852 for live imports (**15.14%**).
+The two-hop loop increased from 495,821,226 to 499,386,720
+in the mixed fixture. In a separate fixture with the two-hop
+loop first and no other timed loops, five alternating pairs gave
+medians of 511,251,440 and 511,653,628, a **0.08% increase**
+with overlapping ranges.
+
+| Pair | Isolated two-hop control | Isolated two-hop candidate |
+| --- | ---: | ---: |
+| 1 | 510,805,650 | 511,746,926 |
+| 2 | 511,992,123 | 511,112,276 |
+| 3 | 511,313,743 | 511,653,628 |
+| 4 | 511,033,515 | 511,650,273 |
+| 5 | 511,251,440 | 511,819,709 |
+
+The component processes and their 3 GiB guards exited zero.
+One-minute host load at the start of the mixed fixture was
+18.25, and it was 12.99 at the start of the isolated fixture,
+on 18 CPUs.
+
+Native binding and module graph suites passed with both policies
+in default GC, `-gc none` and staged production preallocation.
+The tests verified that changed outer records are visible, longer
+walks still resolve bindings, and missing or exotic scopes fall
+through. The preallocation tests used arena and retired-heap
+poisoning. Checks used V `0.5.2 93c6188`,
+`-enable-globals -memory-limit 10G` and 3 GiB guards. The staged
+compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus remained at 99 of 100 with its
+existing `classes.js` mismatch and exit 1.
+
+### Production LibJS execution
+
+The 33-unit parallel production executable SHA-256 was
+`f6fc61c407d488531e267dca72388278a20f87ef0f24331dadaf9d4b4f0da7af`.
+The verified input digest was
+`bfb83f7429af681ad196c03eeb465a71924e827746133c5ba23f6755a0d44ba8`.
+The explicit LibJS headless smoke passed.
+
+The cold active 1× archive replay compiled 11,215 bodies in 128
+in-process batches and recorded 7,968 native entries, 25,257
+direct steps and 626 direct hops. A fresh process reopened 4,395
+compiled bodies with Clang disabled, zero misses and no new
+compilation. That process recorded 391,777 native entries,
+13,737,840 direct steps, 1,668,875 native binding reads and
+955,783 direct hops.
+
+Both captures verified archived content and exact active PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized. Both browsers, verifiers and
+guards exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+Both browsers evaluated the original author scripts from the
+sealed `chatgpt-home-20261104-v2` archive. The comparison used
+fresh private profiles and caches, an unfocused 1024×768 document
+at 2×, the unchanged reference, and five seconds of settlement.
+OS filesystem and shader caches were retained. Exclusive
+coalition counts start at launch. Vox ends at PNG encoding.
+The Brave bounds bracket PNG capture and delivery to CDP.
+
+| Pinned input | SHA-256 |
+| --- | --- |
+| Brave 158.1.100.62 executable | `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` |
+| Brave framework | `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326` |
+| Archive manifest | `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` |
+| Reference PNG | `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e` |
+| Packaged LibJS runner | `e6fc4c7a8389b5e0127f7ab9af71b900eaffd0d2a5f6e3db699bbc0f47acdd48` |
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,207,543,865 | 16,836,536,375–16,851,681,611 | 3,995 | Passed |
+| 2 | 29,236,493,546 | 16,853,290,978–16,876,551,753 | 4,246 | Passed |
+| 3 | 29,437,213,442 | 16,840,920,774–16,844,858,585 | 4,379 | Passed |
+| 4 | 29,549,649,697 | 16,811,819,198–16,851,671,417 | 4,122 | Passed |
+| 5 | 29,169,529,694 | 16,827,178,882–16,849,122,160 | 3,734 | Passed |
+| 6 | 29,229,532,459 | 16,797,657,322–16,812,754,553 | 3,861 | Passed |
+| 7 | 29,236,584,692 | 16,833,257,403–16,834,410,860 | 3,997 | Passed |
+
+All seven pairs passed content, exact pixels, ownership and browser
+exit checks. Median retired instructions were **29,236,493,546**
+for Vox and **16,833,257,403** for Brave’s lower bound. Highest
+Vox divided by lowest Brave lower bound was **1.7592×**. The
+repository’s 90% goal and the comparator’s 95% gate remain unmet.
+LibJS mapped 32–37 batches in-process with zero external compiler
+invocations, and JavaScriptCore remained uninitialized. One-minute
+host loads were 7.39–11.21. The guard adopted 51 processes,
+sampled 861,765,632 bytes peak RSS, and returned the comparator's
+exit 1.
+
+### Matched Vox archive runs
+
+The cold matched pairs changed the scope walk in the same
+production executable. All runs used the same viewport,
+settlement and launch-through-PNG endpoint as the Brave
+comparison, with empty private caches.
+
+| Pair | Control instructions | Candidate instructions | Control / candidate compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,808,071,875 | 29,426,295,761 | 4,133 / 4,123 | Passed |
+| 2 | 29,218,565,485 | 29,386,827,342 | 4,121 / 4,124 | Passed |
+| 3 | 29,391,859,395 | 29,186,110,135 | 3,882 / 3,988 | Passed |
+| 4 | 29,081,371,746 | 29,203,155,714 | 3,869 / 4,141 | Passed |
+
+All four cold pairs passed. Median instructions were
+29,305,212,440 for the control and 29,294,991,528 for the
+candidate, a 0.03% decrease. The ranges overlapped, and native
+compilation varied between visits. Host loads were 6.05–6.89.
+The guard adopted 16 processes, sampled 759,857,152 bytes peak
+RSS, and returned the diagnostic comparator’s exit 1.
+
+Four preparation visits seeded and verified the cache in the
+unfocused 2× capture mode with compilation enabled. Each
+reused 4,395 compiled bodies with zero misses or new compilation.
+Their coalition counts in execution order were 29,004,598,850,
+29,153,951,370, 29,082,037,271 and 29,029,165,386. All four
+passed content, exact pixels, ownership and browser exit checks.
+Host loads were 5.60–6.91. The guard’s peak sampled RSS was
+779,468,800 bytes across eight adopted processes. It returned
+the diagnostic comparator’s exit 1.
+
+Separate active 1× probes disabled Clang, bytecode-file reuse
+and the native lookup index. Both reopened 4,395 bodies from the
+same immutable native seed with zero misses or new compilation.
+Each recorded 1,668,875 native binding reads and 734,229 module
+reads. The candidate used the shortcut 955,783 times. The
+control recorded zero shortcut hits. Both passed archived
+content and exact active pixels without initializing
+JavaScriptCore. Browser, verifier and guard exits were zero.
+
+### Matched Vox warm startup
+
+The timed visits reused one hash-checked native seed with fresh
+profiles and HTTP caches. Both policies disabled Clang,
+bytecode-file reuse, the native lookup index and execution
+diagnostics. The capture scope matched the cold comparison.
+
+| Pair | Control instructions | Candidate instructions | Control / candidate compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,045,522,332 | 28,982,449,247 | 0 / 0 | Passed |
+| 2 | 29,198,028,432 | 28,850,282,132 | 0 / 0 | Passed |
+| 3 | 29,254,535,065 | 28,864,427,293 | 0 / 0 | Passed |
+| 4 | 29,181,779,917 | 29,032,023,868 | 0 / 0 | Passed |
+
+All four pairs passed content, exact pixels, ownership and
+browser exit checks. Median instructions fell from
+**29,189,904,174.5** to **28,923,438,270** (**0.91%**).
+All four candidate counts were below the lowest control, and
+each pair saved at least 63 million instructions. Visits reopened
+4,395–4,401 compiled bodies with zero misses or new compilation.
+Host loads were 3.82–5.02. The guard adopted 16 processes,
+sampled 784,891,904 bytes peak RSS and returned the diagnostic
+comparator’s exit 1. This compares Vox policies with the compiler
+disabled. The Brave result comes from the separate cold cohort.
+
+### Live guest chat
+
+A fresh LibJS browser on the configured SOCKS route submitted
+“Reply with exactly hello” through native keyboard events. The
+layout audit verified visible prompt and reply paragraphs. LibJS
+recorded 541,641 native entries, 20,326,075 direct steps, and
+1,621,137 direct binding hops. JavaScriptCore stayed uninitialized.
+The final audit reported zero native errors. The browser,
+verifier and guard exited zero.
+
+### Warm runtime profile
+
+A separate instrumented active 1× visit recorded 36,720,077,348
+main-thread instructions through PNG encoding. Exclusive stages
+attributed 5,921,087,436 instructions to 519 Promise jobs,
+4,840,579,354 to 42 queued microtasks, and 2,614,081,211 to eight
+collections. These counts include instrumentation overhead.
+
+A one-second wall-stack sample started 0.55 seconds after launch.
+Of 655 main-thread samples, 64 ended in the collector’s mark
+loop, 46 in the compiled bulk runner, and three in the
+declarative binding environment helper. The browser reopened
+4,395 compiled bodies with Clang disabled, zero misses and no
+new compilation. It passed content and exact active pixels.
+The browser, verifier and guard exited zero.
+
 ## LibJS compiler-validated binding reads on December 4, 2026
 
 The preceding warm ChatGPT replay recorded 1,668,875 compiled
