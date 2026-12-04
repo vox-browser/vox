@@ -1,5 +1,196 @@
 # ChatGPT instruction comparison
 
+## Direct argument reads for LibJS calls without native argument plans on December 4, 2026
+
+An early cold stack sample on executable SHA-256
+`de0788b752f23d2c317dfdb8fc734928d2391b5a4a3d415118585eb9552600e7`
+found 463 main-thread samples, including 157 under the HTML microtask
+checkpoint and 299 under LibJS bytecode execution. Of the samples in
+the checkpoint, 22 ended in the bytecode interpreter. A repeated
+call chain included nested calls through the reused argument
+workspace. A second visit sampled later and saw no microtask stacks
+among its 334 samples. A third later visit collected 332 samples
+with no microtask stacks. The first two captures matched the active
+PNG and produced the samples, with verifier and guard exits 1 after
+a race while removing the private native cache. The third verifier
+and guard exited zero. The one-second samples diagnose execution
+paths and include idle time. An early retry retained its scratch files
+and passed browser, verifier, and guard exits. It matched the exact 1×
+PNG and recorded 174 microtask-checkpoint stacks and 175 bytecode
+execution stacks in 533 main-thread samples.
+
+Commit `d410c9c88` reads the two validated frame slots
+directly when the existing native argument plan is absent. It
+borrows adjacent values until the concrete callee copies them.
+It snapshots scattered and repeated slots in argument order.
+Exposed frames, checked-operand mode, and callables that may
+retain argument views use the existing workspace logic.
+`VOX_LIBJS_DIRECT_TWO_CALL_ARGUMENTS=0` selects the same-build
+control without changing the bytecode cache identity.
+
+### Component and runtime checks
+
+A staged production probe with SHA-256
+`755075ec95ccaccb903a7cdb0c067066ec021339fe620fe2e38145bc7edfbd19`
+used five JavaScript loops and checked their results after 120,000
+calls in each fixture. Each loop ran in the interpreter and again
+with native code installed. The compiled loops used the generic
+VM call path. Separate eight-iteration diagnostics recorded 10
+native entries for each compiled probe in both modes. In each
+eligible candidate, all eight calls used the shortcut. The
+four-argument loops and every control recorded zero shortcut hits.
+Native counters were disabled during the measured loops. Seven
+matched pairs alternated order and measured the calling thread.
+
+| Call shape | Interpreter control | Interpreter candidate | Change | Compiled control | Compiled candidate | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scattered locals | 442,843,049 | 437,627,151 | -1.18% | 371,191,938 | 366,069,397 | -1.38% |
+| Repeated local | 393,139,089 | 388,169,671 | -1.26% | 353,410,465 | 348,762,989 | -1.32% |
+| Local and constant | 392,764,687 | 388,116,671 | -1.18% | 352,948,671 | 348,561,418 | -1.24% |
+| Adjacent locals | 411,350,993 | 403,666,968 | -1.87% | 359,501,832 | 352,668,898 | -1.90% |
+| Four-argument control | 424,811,021 | 425,007,715 | +0.05% | 369,043,265 | 369,428,886 | +0.10% |
+
+All checksums and exits matched. The component guard exited zero
+with 1,564,000,256 bytes sampled peak RSS.
+The paired component counts are recorded below.
+
+Interpreter calling-thread instructions, control / candidate.
+
+| Pair | Scattered locals | Repeated local | Local and constant | Adjacent locals | Four-argument control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 443,819,136 / 437,235,576 | 394,107,021 / 387,516,692 | 393,675,573 / 387,270,466 | 412,228,649 / 403,253,052 | 424,399,777 / 425,007,715 |
+| 2 | 441,861,730 / 438,102,547 | 392,300,758 / 388,169,671 | 392,301,212 / 388,116,671 | 411,899,916 / 404,260,887 | 425,639,286 / 425,031,903 |
+| 3 | 442,998,321 / 437,580,463 | 393,314,626 / 387,322,741 | 393,135,067 / 387,261,701 | 411,335,510 / 402,862,502 | 425,942,374 / 425,309,236 |
+| 4 | 442,795,936 / 437,627,151 | 393,139,089 / 388,826,778 | 392,764,687 / 388,356,097 | 411,350,993 / 403,666,968 | 425,466,559 / 425,960,897 |
+| 5 | 444,445,956 / 438,858,429 | 395,037,256 / 391,956,864 | 394,370,380 / 390,319,766 | 412,703,421 / 404,558,832 | 424,475,721 / 424,929,614 |
+| 6 | 442,843,049 / 437,414,242 | 392,268,140 / 387,540,486 | 391,883,343 / 387,520,557 | 410,705,708 / 403,066,539 | 423,869,957 / 424,254,008 |
+| 7 | 442,313,065 / 438,429,292 | 392,437,492 / 389,046,784 | 392,053,570 / 388,508,388 | 410,057,252 / 404,279,932 | 424,811,021 / 424,187,930 |
+
+Compiled calling-thread instructions, control / candidate.
+
+| Pair | Scattered locals | Repeated local | Local and constant | Adjacent locals | Four-argument control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 371,042,601 / 366,790,989 | 353,512,391 / 349,141,502 | 352,948,671 / 348,812,601 | 359,179,542 / 352,944,020 | 368,949,683 / 369,697,982 |
+| 2 | 371,395,620 / 366,128,335 | 353,274,534 / 348,989,697 | 352,943,388 / 348,674,265 | 359,608,746 / 352,801,378 | 368,969,763 / 369,428,886 |
+| 3 | 371,296,115 / 365,954,691 | 353,330,005 / 348,434,866 | 352,899,118 / 348,147,916 | 359,501,832 / 351,856,864 | 369,242,321 / 369,036,146 |
+| 4 | 371,191,938 / 366,028,782 | 353,410,465 / 348,762,989 | 353,026,774 / 347,975,236 | 359,508,166 / 352,375,842 | 369,043,265 / 369,649,648 |
+| 5 | 370,664,931 / 365,952,654 | 353,133,617 / 348,513,587 | 352,908,766 / 348,524,041 | 359,445,940 / 351,976,906 | 369,983,457 / 369,177,228 |
+| 6 | 371,157,751 / 366,069,397 | 353,644,015 / 349,174,726 | 353,121,618 / 348,940,811 | 359,169,592 / 352,668,898 | 368,995,251 / 369,214,728 |
+| 7 | 371,851,200 / 366,197,515 | 353,993,952 / 348,545,747 | 353,225,664 / 348,561,418 | 359,583,640 / 352,833,927 | 369,437,759 / 370,313,972 |
+
+The call workspace, native bulk-function, and bytecode-cache suites
+passed both runtime modes under default GC, `-gc none`, and staged
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`. The workspace
+suite also passed with checked operands. The added tests cover mixed
+operand kinds, reversed and repeated slots, the live receiver, an
+uninitialized operand, and exposed callers. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang`. The staged compiler
+SHA-256 was `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The staged runs used arena and retired-heap poisoning. The focused
+guard exited zero with 1,584,250,880 bytes sampled peak RSS.
+The exact upstream AST comparison passed 99 of 100 and exited 1 on
+the existing `classes.js` mismatch.
+
+### Same-executable cold replay
+
+The available managed build already contained the shortcut. It used
+33 parallel C units. The executable SHA-256 was `f0d9355e90376858ff2b5cc8e9e69a0353de0e6fedd7ed9783ea572e8ede2a10`.
+The managed receipt was requested for `77e3490f4`
+and compiled the work in progress from the shared checkout. The
+executable's configuration symbol, same-build controls, and audit
+counters verified feature inclusion. The production build-input
+SHA-256 was `9fb1b0332cc9049b11af8c2f08182b92dfe6f5ee04e0b9f93b73b37dc670d158`.
+The explicit startup smoke check passed. Cold replays
+kept the original ChatGPT scripts, sealed v2 archive, private empty
+profiles and caches, an unfocused 1024×768 document at 2×, and five
+seconds of settlement. OS filesystem and shader caches were retained.
+The counter starts at exclusive browser resource-coalition creation
+and ends at the encoded document PNG. Owned exited tasks count.
+Both initial comparison drivers exited before launch because the
+existing pixel tool aborted during reference preflight. A guarded
+rebuild of the same comparator passed against the unchanged
+reference and was used throughout the measured cohorts.
+
+| Pair | Control | Candidate | Compiled bodies, control / candidate |
+| --- | ---: | ---: | ---: |
+| 1 | 30,087,120,998 | 30,561,558,824 | 5,792 / 6,297 |
+| 2 | 30,893,906,026 | 29,652,680,197 | 6,295 / 6,297 |
+| 3 | 30,589,730,346 | 28,967,554,300 | 6,043 / 5,673 |
+| 4 | 29,377,534,986 | 29,058,912,282 | 5,402 / 5,018 |
+
+All eight captures passed complete content, exact pixels, ownership,
+and browser exit checks. The median changed from **30,338,425,672.0** to
+**29,355,796,239.5** instructions (-3.24%).
+The ranges overlap and the number of compiled bodies varied. The
+cohort leaves the page-level gain uncertain.
+The four-pair diagnostic returned exit 1 through the comparator and guard. The guard adopted
+16 processes and sampled 759,627,776 bytes peak RSS.
+One-minute launch loads were 9.23–12.95 on 18 logical CPUs.
+
+### Default compiled LibJS against Brave
+
+The seven pairs used the same sealed archive and capture protocol.
+Vox sampled at PNG encoding. The Brave interval brackets encoding
+and CDP delivery. GPU and outside-coalition services are excluded.
+The Brave executable SHA-256 was `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and CDP reported `Chrome/158.0.8127.108`. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`, the pixel reference SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`, and the
+packaged LibJS runner SHA-256 was `3feed7ff0947c8211ef2427c44d85e4070c3d0268d8b658bee1eafc20d5d2c31`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,714,922,550 | 17,502,699,187–17,516,571,186 | 6,167 |
+| 2 | 29,858,368,837 | 17,198,736,938–17,206,303,258 | 6,936 |
+| 3 | 30,641,169,862 | 17,040,751,284–17,047,856,057 | 6,053 |
+| 4 | 29,591,333,432 | 17,018,415,519–17,040,130,848 | 6,178 |
+| 5 | 29,738,021,164 | 17,196,242,137–17,205,599,819 | 5,789 |
+| 6 | 29,527,091,377 | 17,513,370,344–17,521,912,041 | 6,299 |
+| 7 | 29,407,293,625 | 17,252,265,716–17,258,490,993 | 5,142 |
+
+Content, exact pixels, process ownership, and browser exits passed
+in all seven pairs. Vox's median was **29,738,021,164**
+instructions and Brave's median lower bound was **17,198,736,938**.
+The highest Vox count divided by the lowest Brave bound was
+**1.8048×**, above the target.
+The comparison missed the instruction gate and returned exit 1 through the guard. The guard adopted
+57 processes and sampled 878,247,936 bytes peak RSS.
+One-minute launch loads were 8.66–10.74 on 18 logical CPUs.
+
+### Active native compilation and live guest
+
+Both active replays matched the original 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized.
+
+The cold visit compiled 14,145 bodies in 250 in-process
+batches. It used the new path for 136,293 calls and ran
+16,996 native entries and 133,267 direct native steps.
+Browser and guard exits were 0 and 0. The guard sampled
+942,489,600 bytes peak RSS.
+
+A fresh process with the compiler disabled reopened 4,395 compiled
+bodies with zero misses. It ran 391,779 native entries and
+13,737,846 direct native steps. It used 90,901
+planned native argument pairs and 55,269 planned argument spans.
+The shortcut recorded 0 warm hits.
+Browser and guard exits were 0 and 0. The guard sampled
+546,947,072 bytes peak RSS.
+
+The first live guest driver entered 24 characters and sent Return.
+The document showed conversation controls, and the original role
+selectors found no message elements. The browser exited
+0 and the verifier and guard exited 1.
+
+A fresh signed-out process submitted “Reply with exactly hello” using
+native keyboard input. Broader live layout selectors found the
+submitted prompt and visible “hello” reply after streaming.
+LibJS ran 550,760 native entries and 21,885,178 direct
+native steps and used the two-argument shortcut 446,848 times.
+The browser and guard exited zero. The guard sampled
+1,015,382,016 bytes peak RSS.
+The live page logged an initial transport error before the reply.
+
 ## Bulk instruction copies in the LibJS bytecode cache on December 4, 2026
 
 Commit `03fa86353` copies a validated-layout instruction region as
