@@ -42,6 +42,8 @@ mut:
 	batch_identity [7]u64
 	batch_files    map[string]bool
 	batch_records  map[string]NativeCacheRecord
+	individual_empty_identity ?[7]u64
+	individual_records_seen bool
 	stats         NativeCacheStats
 	background_batch ?&NativeCacheBackgroundBatch
 }
@@ -101,6 +103,7 @@ pub mut:
 	deferred_key_executables int
 	cache_hits           u64
 	batch_receipt_hits   u64
+	individual_probes_skipped u64
 	cache_misses         u64
 	invalid_entries      u64
 	compiled_executables u64
@@ -500,7 +503,7 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		return
 	}
 	receipt := cache.batch_receipt_in_lookup(key, mut lookup)
-	if receipt != none || native_cache_record_exists(cache.directory, key) {
+	if receipt != none || cache.individual_record_in_lookup(key, mut lookup.individual) {
 		started := time.sys_mono_now()
 		if entry := cache.load_with_receipt(key, receipt) {
 			cache.stats.load_ms += f64(time.sys_mono_now() - started) / 1e6

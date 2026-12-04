@@ -11,10 +11,18 @@ const native_batch_receipt_limit = 128
 const native_batch_receipt_max_bytes = 16384
 const native_batch_receipts_disabled = os.getenv('VOX_LIBJS_NATIVE_BATCH_RECEIPTS') == '0'
 const native_cache_probe_each_key = os.getenv('VOX_LIBJS_NATIVE_PROBE_EACH_KEY') == '1'
+const native_record_directory_snapshot = os.getenv('VOX_LIBJS_NATIVE_RECORD_DIRECTORY_SNAPSHOT') != '0'
 
 struct NativeBatchReceiptLookup {
 mut:
 	remaining_misses int
+	individual NativeIndividualRecordLookup
+}
+
+struct NativeIndividualRecordLookup {
+mut:
+	remaining_probes int
+	empty_directory bool
 }
 
 $if test {
@@ -65,6 +73,46 @@ fn (mut cache NativeCodeCache) batch_receipt_in_lookup(key string, mut lookup Na
 	}
 	lookup.remaining_misses--
 	return cache.batch_records[key] or { return none }
+}
+
+fn (mut cache NativeCodeCache) individual_record_in_lookup(key string, mut lookup NativeIndividualRecordLookup) bool {
+	$if !windows {
+		if !cache.individual_records_seen && native_record_directory_snapshot
+			&& !native_cache_probe_each_key && use_native_batch_receipts() && key.len == 64 {
+			// A legacy publisher can add a record at any time. Recognize the
+			// new directory state at the next slice or after 128 probes.
+			if lookup.remaining_probes == 0 {
+				lookup.empty_directory = cache.individual_record_directory_is_empty()
+				lookup.remaining_probes = cold_native_cache_key_batch_size
+			}
+			lookup.remaining_probes--
+			if lookup.empty_directory {
+				cache.stats.individual_probes_skipped++
+				return false
+			}
+		}
+	}
+	return native_cache_record_exists(cache.directory, key)
+}
+
+fn (mut cache NativeCodeCache) individual_record_directory_is_empty() bool {
+	$if !windows {
+		path := &char(cache.directory.str)
+		mut before := [7]u64{}
+		if C.vox_libjs_native_file_identity(path, &before[0]) != 0 { return false }
+		if known := cache.individual_empty_identity {
+			if known == before { return true }
+		}
+		result := C.vox_libjs_native_directory_has_records(path)
+		if result == 1 { cache.individual_records_seen = true }
+		if result != 0 { return false }
+		// An enumeration that races publication cannot establish absence.
+		mut after := [7]u64{}
+		if C.vox_libjs_native_file_identity(path, &after[0]) != 0 || before != after { return false }
+		cache.individual_empty_identity = after
+		return true
+	}
+	return false
 }
 
 fn (mut cache NativeCodeCache) refresh_batch_receipts() {

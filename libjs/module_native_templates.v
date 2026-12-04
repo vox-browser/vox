@@ -21,6 +21,7 @@ mut:
 	queued      int
 	unsupported int
 	diagnostics []string
+	individual NativeIndividualRecordLookup
 }
 
 fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cache NativeCodeCache) {
@@ -38,7 +39,7 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	}
 	key := cache.key(executable)
 	if key == '' || key in cache.entries || key in cache.pending
-		|| native_cache_record_exists(cache.directory, key) {
+		|| cache.individual_record_in_lookup(key, mut result.individual) {
 		return
 	}
 	// This body has not executed. Actual invocations still perform their own

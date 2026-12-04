@@ -91,3 +91,35 @@ fn test_individual_native_receipt_lookup_handles_missing_files_and_directories()
 		assert !native_cache_record_exists(directory, alias)
 	}
 }
+
+fn test_empty_individual_record_snapshot_expires_and_detects_sibling_publication() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-legacy-snapshot-' + rand.uuid_v4())
+	os.mkdir_all(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	key := '1'.repeat(64)
+	mut cache := NativeCodeCache{directory: directory}
+	mut lookup := NativeIndividualRecordLookup{}
+	assert !cache.individual_record_in_lookup(key, mut lookup)
+
+	temporary := os.join_path(directory, key + '.tmp')
+	path := os.join_path(directory, key + '.json')
+	os.write_file(temporary, '{}')!
+	os.mv(temporary, path)!
+	if native_record_directory_snapshot && !native_cache_probe_each_key && use_native_batch_receipts() {
+		for _ in 1 .. cold_native_cache_key_batch_size {
+			assert !cache.individual_record_in_lookup(key, mut lookup)
+		}
+		assert cache.stats.individual_probes_skipped == cold_native_cache_key_batch_size
+		mut next_slice := NativeIndividualRecordLookup{}
+		assert cache.individual_record_in_lookup(key, mut next_slice)
+		assert cache.individual_records_seen
+		os.mv(path, os.join_path(directory, key + '.JSON'))!
+		mut uncached := NativeCodeCache{directory: directory}
+		assert !uncached.individual_record_directory_is_empty()
+		assert uncached.individual_records_seen
+		os.mv(os.join_path(directory, key + '.JSON'), path)!
+	} else {
+		assert cache.stats.individual_probes_skipped == 0
+	}
+	assert cache.individual_record_in_lookup(key, mut lookup)
+}
