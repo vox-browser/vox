@@ -12,6 +12,45 @@ fn dynamic_test_run(mut vm VM, source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
 }
 
+fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert dynamic_test_run(mut vm, '
+		function ordinary() { return this; }
+		function strictThis() { "use strict"; return this; }
+		function arrow() { return (() => this)(); }
+		class Base {}
+		class Child extends Base {
+			constructor() {
+				let failed = false;
+				try { this; } catch (error) { failed = error instanceof ReferenceError; }
+				super();
+				this.ready = failed && (() => this)() === this;
+			}
+		}
+		function verifyThis() {
+			const receiver = {ordinary, strictThis, arrow};
+			return receiver.ordinary() === receiver && receiver.strictThis() === receiver &&
+				receiver.arrow() === receiver && ordinary() === globalThis &&
+				strictThis() === undefined && strictThis.call(null) === null && new Child().ready;
+		}
+		verifyThis();')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, 'verifyThis()')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		assert activity.generic_fallbacks.any(it.opcode == 'resolve_this_binding') == native
+		assert (activity.direct_this_binding_reads >= 6) == direct_this_binding
+	}
+}
+
 fn test_native_dynamic_handlers_share_conversion_throw_call_and_constructor_semantics() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }

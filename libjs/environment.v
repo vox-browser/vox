@@ -135,7 +135,11 @@ pub fn get_this_environment(vm &VM) Environment {
 // The environment-returning API above preserves its lifetime for callers.
 fn find_this_environment(vm &VM) Environment {
 	// 1. Let env be the running execution context's LexicalEnvironment.
-	mut environment := vm.current_context().lexical_environment
+	return find_this_environment_from(vm.current_context().lexical_environment)
+}
+
+fn find_this_environment_from(start ?Environment) Environment {
+	mut environment := start
 	// 2. Repeat,
 	for {
 		env := environment or { break }

@@ -1127,8 +1127,30 @@ fn (mut vm VM) resolve_binding_in_frame(name Utf16String, strict bool, environme
 	return vm.identifier_reference(env, name, strict, 0)
 }
 
+const direct_this_binding = os.getenv('VOX_LIBJS_DIRECT_THIS_BINDING') != '0'
+
 // 9.4.4 ResolveThisBinding ( ), https://tc39.es/ecma262/#sec-resolvethisbinding
 pub fn (mut vm VM) resolve_this_binding() !Value {
+	if direct_this_binding {
+		mut environment := vm.current_context().lexical_environment
+		for {
+			record := environment or { break }
+			// Borrow the live record without boxing a copy of the interface.
+			address := environment_identity(record)
+			if record !is FunctionEnvironment { break }
+			function := unsafe { &FunctionEnvironment(address) }
+			if function.this_binding_status == .lexical {
+				environment = function.outer
+				continue
+			}
+			if function.this_binding_status == .uninitialized { return function.get_this_binding(mut vm) }
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_this_binding_reads++ }
+			}
+			return function.this_value
+		}
+		return find_this_environment_from(environment).get_this_binding(mut vm)
+	}
 	// 1. Let envRec be GetThisEnvironment().
 	environment := find_this_environment(vm)
 	// 2. Return ? envRec.GetThisBinding().
