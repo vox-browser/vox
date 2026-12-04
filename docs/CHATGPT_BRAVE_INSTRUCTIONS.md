@@ -1,5 +1,162 @@
 # ChatGPT instruction comparison
 
+## Compiled LibJS argument spans on December 4, 2026
+
+A cold and a compiler-disabled archive revisit used the
+previous parallel production executable
+`041e63ac4a61ea9018bd9f335db3d696ebdf79526429c35fa9ed57be2f2c3f54`.
+Both passed the active 1× content, exact PNG and guard checks.
+The cold process recorded 3,350 native call-plan steps. The
+revisit reopened 4,395 native bodies and recorded 683,096
+native call-plan steps, 172,249 stack argument snapshots,
+391,681 native entries, and 13,742,143 direct steps. A
+separate stack analysis found the argument workspace on
+602 of 1,340 main-thread samples in the cold process and
+663 of 1,297 in the revisit. These counts include callees
+below the workspace and describe elapsed-time samples.
+
+Commit `6e664a699` records the first frame slot of a
+small contiguous argument list in the native call plan.
+The VM checks the live span and values before borrowing
+it. Concrete callees copy the values before executing
+author code. Noncontiguous arguments and exposed frames
+use the existing call paths. The same-binary control
+`VOX_LIBJS_NATIVE_CALL_ARGUMENT_SPANS=0` disables the
+multi-argument shortcut.
+
+### Component and focused checks
+
+Seven alternating staged-production pairs reopened the
+same 13 compiled bodies with Clang disabled. Each fixture
+made 160,000 calls and verified the JavaScript result
+outside the timed interval. Separate eligibility checks
+recorded 160,000 uses of the new span in both adjacent
+fixtures and zero with the switch disabled, for scattered
+arguments, and for the one-argument fixture. Every timed
+adjacent pair improved.
+
+| Arguments per call | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Two adjacent | 818,396,386 | 788,735,533 | -3.62% |
+| Four adjacent | 888,524,492 | 845,638,008 | -4.83% |
+| Four scattered | 960,652,656 | 960,617,443 | -0.004% |
+| One argument | 816,720,565 | 816,718,108 | <0.001% |
+
+All timed processes and the guard exited zero. The guard
+sampled 68,108,288 bytes peak RSS and host load was
+3.82–4.08 on 18 CPUs. The focused bulk-function, dynamic
+dispatch, argument workspace, and native call tests passed
+with both policies in default GC, `-gc none`, and poisoned
+production preallocation. All 12 builds and 24 executions
+passed. Tests used V `0.5.2 93c6188`,
+`-memory-limit 10G -enable-globals -cc clang`, and staged
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The first component driver failed to compile because it
+used the wrong loop keyword. The exact AST corpus passed
+99 of 100 fixtures and exited 1 for the existing
+`classes.js` mismatch.
+
+### Production replay and native execution
+
+The managed build at `6e664a699` used 33 parallel C units.
+The executable SHA-256 was
+`ff2ae7f46af01febf08f69008bffe03dbafbbeafbba36e96661ede3b8792327d`,
+the build-input SHA-256 was
+`dec77bfb233ca0eeb4f957569f7e28ce96d26a2a355f8b0c36e3f26102b491f8`,
+and the arm64 runner library SHA-256 was
+`cce3450e7523dd0230695bd246fc8cfd1b3d3d939d43fe89b772001246e924ca`.
+The smoke test passed. The active cold replay compiled
+10,252 bodies without an external compiler and used 279
+argument spans. A fresh process with Clang disabled
+reopened 4,395 bodies with zero misses and used 55,269
+argument spans. It ran 391,777 native entries and
+13,737,844 direct steps. Both runs matched content and
+exact pixels, left JavaScriptCore uninitialized, and
+exited zero with their guards.
+
+A fresh live guest profile used native keyboard input to
+submit “Reply with exactly hello” over the configured SOCKS
+route. The audit verified the visible prompt and reply.
+The browser recorded 931,666 native entries, 25,686,646
+direct steps, and 124,150 calls through argument spans.
+JavaScriptCore stayed uninitialized. The browser and guard
+exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+The original author bytes and retained references were
+used with a 1024×768 unfocused viewport at 2×, private
+cold profiles and caches, and a five-second settle. OS
+filesystem and shader caches were retained. Both exclusive
+coalition counters start at launch. Vox ends at PNG
+encoding. Brave brackets PNG capture and CDP delivery.
+Brave was `158.1.100.62` with executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 31,300,951,241 | 16,036,817,187–16,043,878,462 | 8,625 |
+| 2 | 29,778,301,801 | 15,921,886,567–15,960,734,503 | 5,529 |
+| 3 | 29,969,390,742 | 15,899,174,688–15,950,985,272 | 5,787 |
+| 4 | 29,858,443,824 | 15,934,175,212–15,944,878,613 | 6,420 |
+| 5 | 29,936,855,630 | 16,059,247,086–16,104,648,373 | 6,680 |
+| 6 | 29,977,047,057 | 16,002,497,617–16,023,825,555 | 5,397 |
+| 7 | 30,124,016,117 | 15,890,449,167–15,932,943,679 | 6,685 |
+
+Every pair passed content, exact pixels, ownership and
+normal exits. The medians were **29,969,390,742** for Vox
+and **15,934,175,212** for Brave's lower bound. Highest Vox
+over lowest Brave was **1.9698×**. The first pair is included.
+Host load was 7.17–12.64. The guard adopted 55 processes,
+sampled 871,956,480 bytes peak RSS, and returned the
+comparator's threshold exit 1.
+
+### Matched cold Vox replay
+
+Four alternating pairs used the same production executable
+and private cold profiles and caches. Only the span switch
+differed. Both arms passed content, exact pixels, ownership
+and normal exit checks in every pair.
+
+| Pair | Disabled | Enabled | Disabled / enabled compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,499,733,794 | 31,076,077,569 | 6,443 / 6,555 |
+| 2 | 29,839,390,472 | 30,203,478,789 | 5,269 / 6,805 |
+| 3 | 29,986,290,393 | 30,111,697,874 | 6,302 / 6,295 |
+| 4 | 30,023,909,312 | 31,063,266,096 | 6,296 / 6,432 |
+
+The median increased 2.09%, from 30,005,099,852.5 to
+30,633,372,442.5. The ranges overlapped, the amount of
+background compilation differed, and focused test jobs
+ran on the same host. No cold-page saving was established.
+One-minute host load was 7.46–8.56 on 18 CPUs. The guard
+adopted 16 processes, sampled 770,424,832 bytes peak RSS,
+and returned the comparator's diagnostic exit 1.
+
+### Matched compiler-disabled Vox replay
+
+Each trial loaded an independent hash-verified copy of the
+same trained native cache. Both arms disabled the compiler,
+lookup index, and frontend cache. Only the span switch
+differed.
+
+| Pair | Disabled | Enabled | Disabled / enabled bodies reopened |
+| --- | ---: | ---: | ---: |
+| 1 | 23,852,675,846 | 23,845,921,729 | 4,395 / 4,395 |
+| 2 | 24,190,141,156 | 24,046,088,719 | 4,395 / 4,395 |
+| 3 | 25,113,431,840 | 24,157,248,226 | 4,394 with nine misses / 4,395 |
+| 4 | 24,054,889,602 | 24,974,618,574 | 4,395 / 4,394 with nine misses |
+
+Every browser exited normally and passed pixels, content,
+and ownership. The two observations with cache misses
+failed the stricter reuse check. The two complete pairs
+had medians of 24,021,408,501 disabled and 23,946,005,224
+enabled. Their 0.31% difference is inconclusive. Host load
+was 7.79–9.33. The guard adopted 16 processes, sampled
+600,031,232 bytes peak RSS, and returned the comparator's
+exit 1.
+
 ## LibJS compiled move pairs on December 4, 2026
 
 A cold active replay on production build `ddd59f02d` published
