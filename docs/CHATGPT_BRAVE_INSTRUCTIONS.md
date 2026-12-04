@@ -1,5 +1,139 @@
 # ChatGPT instruction comparison
 
+## Compiled LibJS two-argument snapshots on December 4, 2026
+
+Commit `c1a8432ac` stores two noncontiguous arguments'
+resolved frame slots in the native call row. The VM checks
+the live slots, snapshots the values in author-specified
+order, and calls through the existing concrete-callee
+path. The fixed slots also cover repeated arguments and
+local/constant pairs. Wider frame slots, exposed frames,
+and calls without a valid pair use the ordinary operand
+path. `VOX_LIBJS_NATIVE_CALL_ARGUMENT_PAIRS=0` provides
+the same-binary control.
+
+### Component and focused checks
+
+Seven alternating pairs reopened the same 16 native
+bodies in staged production executables with Clang
+disabled. Each fixture made 160,000 calls and verified the
+JavaScript result outside the timed interval. Separate
+diagnostics recorded 160,000 planned calls and 160,000 uses
+of the new snapshot for each two-argument candidate
+fixture. The control recorded no new snapshots. Every
+scattered, repeated or local/constant pair improved.
+
+| Arguments | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Two scattered locals | 839,685,015 | 813,709,382 | -3.09% |
+| One slot passed twice | 839,939,121 | 813,588,131 | -3.14% |
+| Local and constant | 839,740,606 | 813,831,312 | -3.09% |
+| Two adjacent locals | 785,846,772 | 785,902,861 | +0.007% |
+| Four scattered locals | 957,740,911 | 958,088,114 | +0.036% |
+
+The component and guard exited zero. Peak sampled RSS was
+68,337,664 bytes and one-minute host load was 8.85–8.86 on
+18 CPUs. The bulk-function, dynamic-dispatch, argument
+workspace, and native-call suites passed in default GC,
+`-gc none`, and poisoned production preallocation with
+both policies. This includes the retained `arguments`
+object after the same callee receives reversed slots.
+All 12 builds and 24 executions passed. The tests used
+V `0.5.2 93c6188`, `-memory-limit 10G -enable-globals -cc clang`,
+and the staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 cases and exited 1
+on the existing `classes.js` mismatch.
+
+### Production replay
+
+The managed build at `22106ced6` included `c1a8432ac`
+in 33 parallel C units. Executable and build-input
+SHA-256 hashes were
+`00063cf501730cba460238f8822e6293934c712e0936ed24cd4979111a365bc5`
+and
+`496d638348c6f98b1b3e0334a86547b44f114a0881d3132794c3d84cd441c5e2`.
+The LibJS smoke passed. The cold active replay compiled
+11,687 bodies in-process and executed 139 two-argument
+snapshots. The fresh Clang-disabled revisit reopened
+4,395 bodies, with zero misses and no new compilation.
+It executed 391,681 native entries, 13,742,197 direct
+steps, 55,259 argument spans, and **90,900 two-argument
+snapshots**. Both runs matched content and exact pixels.
+JavaScriptCore remained uninitialized, and browsers and
+guards exited zero.
+
+The cold archive published 141 arm64 images. Their plans
+contained 40,849 call rows, including 4,378 with the new
+two-slot encoding. These are counts of generated rows.
+
+### Cold ChatGPT comparison against Brave
+
+The original author scripts, sealed archive and exact
+references were unchanged. Seven alternating pairs
+used private cold profiles and caches, a five-second
+settle, and an unfocused 1024×768 viewport at 2×. OS
+filesystem and shader caches were retained. The exclusive
+coalition scope starts at launch. Vox ends at PNG
+encoding. Brave brackets PNG capture and CDP delivery.
+The Brave executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and the packaged runner SHA-256 was
+`cce3450e7523dd0230695bd246fc8cfd1b3d3d939d43fe89b772001246e924ca`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,623,803,279 | 15,902,855,316–15,949,837,816 | 5,146 |
+| 2 | 30,377,792,860 | 15,985,204,671–15,985,222,155 | 5,398 |
+| 3 | 29,710,873,250 | 15,989,301,138–16,002,622,757 | 5,144 |
+| 4 | 30,793,741,111 | 15,961,197,052–15,974,621,605 | 5,530 |
+| 5 | 30,485,101,605 | 15,943,927,329–15,983,037,198 | 5,785 |
+| 6 | 29,792,261,021 | 15,983,199,895–15,999,404,893 | 5,150 |
+| 7 | 29,544,548,231 | 16,125,273,023–16,164,450,964 | 4,888 |
+
+All seven pairs passed content, exact pixel, ownership and
+normal exit checks. Vox's median was **29,792,261,021** and
+Brave's lower-bound median was **15,983,199,895**. Highest
+Vox over lowest Brave was **1.9364×**, above the target.
+Host load was 7.65–11.07 on 18 CPUs. The guard adopted 51
+processes, sampled 856,326,144 bytes peak RSS, and returned
+the comparator's threshold exit 1.
+
+### Matched compiler-disabled Vox replay
+
+Each arm used an independent hash-verified copy of the
+same trained native cache with Clang, frontend cache, and
+lookup index disabled. The training and preflight revisit
+had zero misses at their active capture endpoints and
+exited zero with their guards. Only the two-argument
+snapshot switch differed in the timed replays.
+
+| Pair | Disabled | Enabled | Disabled / enabled bodies reopened |
+| --- | ---: | ---: | ---: |
+| 1 | 24,076,198,080 | 24,214,482,939 | 4,395 / 4,395 |
+| 2 | 24,217,944,847 | 24,968,068,308 | 4,395 / 4,394 with nine misses |
+| 3 | 24,116,297,071 | 24,096,161,672 | 4,395 / 4,395 |
+| 4 | 24,742,939,366 | 24,157,926,432 | 4,394 with nine misses / 4,395 |
+
+Every browser exited normally and passed content, exact
+pixels, and ownership. Two observations failed the reuse
+check. The two complete pairs had medians of
+24,096,247,575.5 disabled and 24,155,322,305.5 enabled,
+a 0.25% increase. This diagnostic did not establish a
+page-level saving. One-minute host load was 6.96–8.86.
+The guard adopted 16 processes and sampled 598,786,048
+bytes peak RSS. It returned the comparator's exit 1.
+
+### Live guest chat
+
+A fresh browser used native keyboard input to submit
+“Reply with exactly hello” over the configured SOCKS
+route and visibly rendered the prompt and reply. The
+audit recorded 747,075 native entries, 27,362,530 direct
+steps, and 221,058 uses of the new two-argument snapshot.
+JavaScriptCore remained uninitialized. The browser and
+guard exited zero.
+
 ## Compiled LibJS argument spans on December 4, 2026
 
 A cold and a compiler-disabled archive revisit used the
