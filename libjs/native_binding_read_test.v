@@ -57,8 +57,43 @@ fn test_bulk_binding_and_value_steps_reuse_compiled_code_and_keep_fallbacks() {
 		activity := vm.diagnose_native_code(false)!
 		assert activity.entries >= 5 && activity.fast_steps > 0 && activity.slow_steps > 0
 		assert activity.native_binding_steps > 0
+		assert activity.native_owned_binding_steps == if recheck_binding_plans || checked_interpreter_operands {
+			u64(0)
+		} else {
+			activity.native_binding_steps
+		}
 		vm.close_native_code()!
 	}
+}
+
+fn test_owned_binding_read_rejects_exposed_or_replaced_frame_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut environment := DeclarativeEnvironment.create(none)
+	name := utf16_string('binding')
+	environment.create_mutable_binding(mut vm, name, false)!
+	environment.initialize_binding(mut vm, name, Value.from_i32(42), .normal)!
+	mut frame := ExecutionContext.create(8, []Value{}, 0)
+	frame.lexical_environment = Environment(environment)
+	vm.push_execution_context(mut frame)
+	defer { vm.pop_execution_context() }
+	instruction := Instruction{op: .get_binding, dst: Operand.register(5), target: static_binding_scope}
+	executable := &Executable{registers_and_locals_count: 8, identifier_table: [name],
+		instructions: [instruction], bytecode_length: 1}
+	executable.validate(0)!
+	plan := native_binding_plan(instruction, executable, 0)?
+	invocation := NativeInvocation{vm: &vm, executable: executable}
+	mut value := js_undefined()
+	assert native_owned_binding_read(&invocation, &plan[0], frame.values.data, &value) == 1
+	assert value.as_i32() == 42
+	previous_values := frame.values.data
+	frame.values = frame.values.clone()
+	value = js_undefined()
+	assert native_owned_binding_read(&invocation, &plan[0], previous_values, &value) == 0
+	assert value.is_undefined()
+	frame.exposed = true
+	assert native_owned_binding_read(&invocation, &plan[0], frame.values.data, &value) == 0
+	assert value.is_undefined()
 }
 
 fn test_native_binding_reads_keep_live_scopes_receivers_and_lookup_hooks() {

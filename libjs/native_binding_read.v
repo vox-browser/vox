@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1'
+
 $if test {
 	__global native_binding_reads_disabled bool
 	__global native_binding_hints_disabled bool
@@ -14,6 +18,16 @@ fn use_native_binding_reads() bool {
 	$if test { if native_binding_reads_disabled { return false } }
 	return use_native_dynamic_dispatch() && use_fast_binding_reads()
 		&& use_compact_reference_reads() && use_direct_declarative_reads()
+}
+
+@[inline]
+fn native_binding_callback(vm &VM, compiler_owned bool) voidptr {
+	if !compiler_owned || !use_native_binding_reads() { return unsafe { nil } }
+	if recheck_binding_plans || checked_interpreter_operands { return voidptr(native_binding_read) }
+	if tier := vm.native_tier {
+		if tier.diagnostics { return voidptr(native_owned_binding_read_diagnostics) }
+	}
+	return voidptr(native_owned_binding_read)
 }
 
 fn native_binding_helpers() string {
@@ -68,6 +82,35 @@ fn native_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr, outp
 	if frame.exposed || frame.values.data != values { return 0 }
 	if unsafe { plan[0] >= u32(executable.instructions.len) || plan[1] >= u32(executable.identifier_table.len)
 		|| plan[2] >= u32(frame.values.len) || (plan[4] != 0 && plan[3] >= u32(frame.values.len)) } { return 0 }
+	return native_binding_read_at(mut vm, executable, frame, plan, output)
+}
+
+// Only a compiler-owned invocation installs this callback. Compilation and
+// entry validation already bounded the instruction, identifier and destination
+// slots. A callback may still have exposed or replaced the running frame.
+fn native_owned_binding_read(opaque voidptr, opaque_plan voidptr, values voidptr, output voidptr) u8 {
+	invocation := unsafe { &NativeInvocation(opaque) }
+	mut vm := invocation.vm
+	frame := vm.current_context()
+	if frame.exposed || frame.values.data != values { return 0 }
+	return native_binding_read_at(mut vm, invocation.executable, frame,
+		unsafe { &u32(opaque_plan) }, output)
+}
+
+fn native_owned_binding_read_diagnostics(opaque voidptr, opaque_plan voidptr, values voidptr, output voidptr) u8 {
+	read := native_owned_binding_read(opaque, opaque_plan, values, output)
+	if read != 0 {
+		invocation := unsafe { &NativeInvocation(opaque) }
+		mut vm := invocation.vm
+		if mut tier := vm.native_tier {
+			tier.activity.native_owned_binding_steps++
+		}
+	}
+	return read
+}
+
+@[inline]
+fn native_binding_read_at(mut vm VM, executable &Executable, frame &ExecutionContext, plan &u32, output voidptr) u8 {
 	pc := unsafe { plan[0] }
 	name := unsafe { &Utf16String(executable.identifier_table.data) + plan[1] }
 	scope := unsafe { (&Instruction(executable.instructions.data))[pc].target }

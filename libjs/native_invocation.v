@@ -27,7 +27,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			property_length_step: voidptr(native_length_read)
 			property_index_step: voidptr(native_index_read)
 			primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { nil }
-			binding_read_step: if compiler_owned && use_native_binding_reads() { voidptr(native_binding_read) } else { nil }
+			binding_read_step: native_binding_callback(vm, compiler_owned)
 			call_step: if compiler_owned && use_native_call_plans() { voidptr(native_planned_call) } else { nil }
 			operand_slots: slots
 		}

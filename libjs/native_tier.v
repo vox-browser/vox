@@ -99,6 +99,7 @@ pub mut:
 	retired_frame_buffer_bytes u64
 	native_shaped_string_steps u64
 	arguments_binding_plan_hits u64
+	native_owned_binding_steps u64
 }
 
 pub struct NativeCodeStats {
