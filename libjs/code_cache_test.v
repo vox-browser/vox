@@ -11,6 +11,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
 		'VOX_LIBJS_SHORT_UTF16_COMPARE',
 		'VOX_LIBJS_SCAN_CALL_ARGUMENT_SUFFIXES',
+		'VOX_LIBJS_COPY_ASSIGNMENT_NODES',
 		'VOX_LIBJS_UTF16_LOOKUP_ARRAY_WALK', 'VOX_LIBJS_INTERPRETED_SHAPED_PROPERTY_WRITES'] {
 		assert_code_cache_control_keeps_identity(flag)
 	}

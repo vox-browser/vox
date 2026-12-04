@@ -4,6 +4,7 @@ import os
 
 // Same-binary control: copy every local read and statement completion again.
 const copy_local_reads = os.getenv('VOX_LIBJS_COPY_LOCAL_READS') != ''
+const copy_assignment_nodes = os.getenv('VOX_LIBJS_COPY_ASSIGNMENT_NODES') == '1'
 
 // codegen.rs returns an uncaptured local's operand instead of copying it into a
 // register. A register binding is never captured by a closure, eval or with, so
@@ -14,7 +15,12 @@ const copy_local_reads = os.getenv('VOX_LIBJS_COPY_LOCAL_READS') != ''
 // codegen.rs::might_contain_assignment_expression, extended to calls: a callee
 // runs other functions' code, which cannot reach this frame's register bindings.
 fn might_contain_assignment(expression &Expression) bool {
-	kind := expression.kind
+	// The caller keeps the parsed tree alive for the entire walk. Borrow its
+	// node so calling the pointer-receiver accessors does not promote a copy.
+	borrowed := unsafe { &expression.kind }
+	kind := if copy_assignment_nodes {
+		copy_assignment_kind(borrowed)
+	} else { borrowed }
 	return match kind.tag {
 		.numeric_literal, .string_literal, .boolean_literal, .null_literal, .identifier_expr,
 		.this_expr, .function_expr {
@@ -48,6 +54,13 @@ fn might_contain_assignment(expression &Expression) bool {
 			true
 		}
 	}
+}
+
+// Preserve the old heap allocation in the control. Keep its allocator setup
+// out of the recursive walk used by the default policy.
+@[noinline]
+fn copy_assignment_kind(kind &ExpressionKind) &ExpressionKind {
+	return unsafe { &ExpressionKind(memdup(kind, int(sizeof(ExpressionKind)))) }
 }
 
 fn arguments_might_contain_assignment(arguments []CallArgument, start int) bool {

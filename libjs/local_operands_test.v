@@ -69,6 +69,8 @@ fn test_local_operands_preserve_left_to_right_reads() {
 		}
 		assert local_operand_string('function f(){var i="5";var j=i++;return typeof j+j+i}f()')! == 'number56'
 		assert local_operand_string('function f(){var i=1,g=function(a,b,c){return ""+a+b+c};return g(i,i+=1,i)}f()')! == '122'
+		assert local_operand_string('function f(i){function C(a,b){this.s=""+a+b}return new C(i,-(i+=2)).s}f(1)')! == '1-3'
+		assert local_operand_string('function f(i){function g(a,b,c){return ""+a+b+c}var o={3:7};return g(i,o[i+=2],i)}f(1)')! == '173'
 		assert local_operand_string('function f(){var a="x";return a+(a="y")+a}f()')! == 'xyy'
 	}
 	set_register_bindings_for_testing(true)
