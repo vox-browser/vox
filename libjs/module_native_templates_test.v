@@ -4,6 +4,43 @@ module libjs
 import os
 import rand
 
+fn test_module_templates_reuse_work_from_observed_executables() {
+	for defer_keys in [false, true] {
+		directory := os.join_path(os.temp_dir(), 'vox-observed-template-' + rand.uuid_v4())
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+			defer_keys_for_new_cache: defer_keys
+		})!
+		mut record := SourceTextModule.parse('globalThis.effects=0; export function called(x){return x+1}
+			export function later(){effects++;return 42}', vm.realm(), 'observed.mjs', unsafe { nil })!
+		record.link(mut vm)!
+		assert record.evaluate(mut vm)!.promise.state == .fulfilled
+		called := record.export_value(mut vm, utf16_string('called'))!
+		later := record.export_value(mut vm, utf16_string('later'))!
+		assert call(mut vm, called, js_undefined(), [Value.from_i32(40)])!.as_i32() == 41
+		assert vm.native_code_cache_stats().deferred_key_executables == if defer_keys { 1 } else { 0 }
+
+		batch := record.prepare_native_function_templates(mut vm, 0, 8)!
+		assert batch.done && batch.prepared == 2 && batch.unsupported == 0
+		assert batch.queued == if defer_keys && !reuse_observed_native_templates { 2 } else { 1 }
+		assert vm.native_code_cache_stats().observed_template_reuses == if reuse_observed_native_templates { u64(1) } else { u64(0) }
+		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
+		stats := vm.flush_native_code_cache()!
+		assert stats.pending_executables == 0 && stats.compiled_executables == 3
+
+		prepared_again := record.prepare_native_function_templates(mut vm, 0, 8)!
+		assert prepared_again.done && prepared_again.queued == 0
+		vm.diagnose_native_code(true)!
+		assert call(mut vm, called, js_undefined(), [Value.from_i32(41)])!.as_i32() == 42
+		assert call(mut vm, later, js_undefined(), [])!.as_i32() == 42
+		assert vm.diagnose_native_code(false)!.entries == 2
+		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 1
+		vm.close_native_code()!
+		os.rmdir_all(directory)!
+	}
+}
+
 fn test_native_templates_complete_the_released_bytecode_cache() {
 	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled || !code_cache_covered_write { return }
 	directory := os.join_path(os.temp_dir(), 'vox-shared-template-bytecode-' + rand.uuid_v4())

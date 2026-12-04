@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') != '0'
+
 pub struct NativeModuleTemplateBatch {
 pub:
 	next_index  int
@@ -21,6 +25,17 @@ mut:
 
 fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cache NativeCodeCache) {
 	result.prepared++
+	if reuse_observed_native_templates {
+		if observed := cache.keys[voidptr(executable)] {
+			// An empty key belongs to the deferred execution queue. The
+			// normal resolver will look up or queue this exact body before
+			// choosing a compiler batch.
+			if observed == '' || observed in cache.pending || observed in cache.entries {
+				cache.stats.observed_template_reuses++
+				return
+			}
+		}
+	}
 	key := cache.key(executable)
 	if key == '' || key in cache.entries || key in cache.pending
 		|| native_cache_record_exists(cache.directory, key) {

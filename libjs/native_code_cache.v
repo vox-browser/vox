@@ -114,6 +114,7 @@ pub mut:
 	accelerated_key_bytes u64
 	in_place_encoded_key_bytes u64
 	filename_digests      int
+	observed_template_reuses u64
 	last_error           string
 }
 
