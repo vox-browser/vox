@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const direct_property_membership = os.getenv('VOX_LIBJS_DIRECT_PROPERTY_MEMBERSHIP') != '0'
+
 // The original nonthrowing Object helpers inspect concrete engine records.
 // Script-visible internal methods use these checked entry points so exotic
 // operations can complete abruptly. Wrappers keep absence distinct from throw.
@@ -48,11 +52,24 @@ pub fn (object &Object) has_property_checked(mut vm VM, key PropertyName) !bool 
 	for {
 		holder := current or { return false }
 		vm.consume_execution_budget()!
-		if proxy := holder.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
-		if array := holder.exotic_object_slots().typed_array {
-			if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
+		if direct_property_membership
+			&& voidptr(holder.exotic_slots) == voidptr(empty_exotic_object_slots) {
+			// Membership needs only the live key. Ordinary accessors count
+			// without materializing their descriptors or calling a getter.
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_property_membership_checks++ }
+			}
+			if (holder.array_object != none && key.is_length_property())
+				|| holder.find_own_property(key) >= 0 {
+				return true
+			}
+		} else {
+			if proxy := holder.exotic_slots.proxy_object { return proxy.has(mut vm, key) }
+			if array := holder.exotic_object_slots().typed_array {
+				if index := typed_array_property_index(key) { return is_valid_integer_index(array, index) }
+			}
+			if holder.get_own_property_checked(mut vm, key)!.descriptor != none { return true }
 		}
-		if holder.get_own_property_checked(mut vm, key)!.descriptor != none { return true }
 		current = holder.prototype
 	}
 	return false

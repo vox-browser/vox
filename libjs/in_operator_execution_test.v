@@ -78,3 +78,46 @@ fn test_in_rejects_non_objects_before_key_coercion_and_preserves_throw_cleanup()
 	assert vm.interpreter_stack().depth() == 0
 	assert execute_in_source(mut vm, '"parseInt" in globalThis;')!.as_bool()
 }
+
+fn test_property_membership_keeps_live_prototypes_and_virtual_own_keys() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	assert execute_in_source(mut vm, '
+		var calls=0, proto=Object.create(null);
+		Object.defineProperty(proto,"live",{get(){throw 11},configurable:true});
+		var object=Object.create(proto), first="live" in object;
+		delete proto.live;
+		var removed=!("live" in object), numeric=[,1];
+		var proxy=new Proxy({}, {has(target,key){calls++;return key==="hook"}});
+		var child=Object.create(proxy), typed=new Uint8Array(1);
+		first&&removed&&!("0" in numeric)&&("1" in numeric)&&("length" in numeric)
+			&&("hook" in child)&&!("missing" in child)&&calls===2
+			&&("0" in typed)&&!("1" in typed)&&("0" in new String("x"))
+	')!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.direct_property_membership_checks > 0) == direct_property_membership
+}
+
+fn test_property_membership_charges_each_ordinary_prototype_lookup() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	key := PropertyName.from_str('inherited')
+	mut prototype := Object.create(vm.realm(), none)
+	prototype.create_data_property(mut vm, key, js_undefined())!
+	object := Object.create(vm.realm(), prototype)
+	vm.instruction_budget_active = true
+	vm.instruction_budget = 2
+	assert object.has_property_checked(mut vm, key)!
+	assert vm.instruction_budget == 0
+	vm.instruction_budget = 2
+	assert !object.has_property_checked(mut vm, PropertyName.from_str('missing'))!
+	assert vm.instruction_budget == 0
+	vm.instruction_budget = 1
+	if _ := object.has_property_checked(mut vm, key) {
+		assert false
+	} else {
+		assert thrown_value(err).as_object().error_message()? == 'LibJS instruction budget exceeded'
+	}
+}
