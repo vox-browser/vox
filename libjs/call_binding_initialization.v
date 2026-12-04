@@ -55,3 +55,18 @@ fn (mut environment FunctionEnvironment) initialize_call_var(mut vm VM, name Utf
 		if direct_call_bindings_diagnostics { direct_call_bindings++ }
 	}
 }
+
+// The caller has proved absence in this fresh environment. No code can run
+// between CreateMutableBinding and InitializeBinding during call setup.
+fn (mut environment FunctionEnvironment) append_initialized_call_var(name Utf16String) {
+	push_within_capacity(mut environment.bindings, DeclarativeBinding{
+		name: name
+		value: js_undefined()
+		mutable_: true
+		initialized: true
+	})
+	environment.serial_number++
+	$if test {
+		if direct_call_bindings_diagnostics { direct_call_bindings++ }
+	}
+}

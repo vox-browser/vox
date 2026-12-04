@@ -320,8 +320,9 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 		environment.bind_this_value(mut vm, bound_this)!
 		frame.this_value = bound_this
 	}
-	if use_simple_parameter_plan && simple_parameters && use_register_call_metadata()
-		&& use_direct_call_bindings() {
+	use_planned_parameters := use_simple_parameter_plan && simple_parameters && use_register_call_metadata()
+		&& use_direct_call_bindings()
+	if use_planned_parameters {
 		call_plan.initialize_simple_parameters(mut vm, mut frame, mut environment, executable.local_index_base, arguments)!
 	} else if !simple_parameters && !keep_call_binding_allocations {
 		// Bytecode evaluates initializers later, after all parameter
@@ -335,7 +336,8 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	} else {
 		initialize_call_parameters(mut vm, mut frame, mut environment, executable, call_plan, function.data.parameter_list(), arguments)!
 	}
-	if function.needs_arguments_binding() {
+	has_arguments := function.needs_arguments_binding()
+	if has_arguments {
 		object := create_arguments_object(mut vm, &function, environment, arguments)!
 		name := arguments_binding_name
 		if function.data.is_strict_mode {
@@ -345,7 +347,15 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	}
 	if simple_parameters {
 		if use_register_call_metadata() {
-			for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
+			if call_plan.environment_vars.len > 0 {
+				// obtain_call_environment starts empty. Planned parameter setup
+				// and the implicit arguments binding are its only earlier writes.
+				if use_planned_parameters && !look_up_call_vars && call_plan.environment_vars.len <= 64 {
+					call_plan.initialize_planned_call_vars(mut environment, has_arguments)
+				} else {
+					for name in call_plan.environment_vars { initialize_function_var(mut vm, mut environment, name)! }
+				}
+			}
 		} else {
 			for binding in executable.global_bindings {
 				if executable.variable_in_register(binding.name) { continue }

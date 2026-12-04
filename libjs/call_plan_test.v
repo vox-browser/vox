@@ -114,3 +114,34 @@ fn test_simple_call_plan_indexes_duplicates_and_keeps_missing_register_values() 
 	assert mapped_plan.first_dense_parameter_slot < 0
 	assert mapped_plan.simple_bindings.map(it.environment_index) == [0, 0, 1]
 }
+
+fn test_simple_call_var_layout_keeps_parameters_and_implicit_arguments() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		function captured(a){var a,x=2,arguments;return (()=>a+x+arguments[0])()}
+		function explicit(arguments){var arguments,x=2;return (()=>arguments+x)()}
+		captured(20)+explicit(40)
+	', vm.realm(), 'simple-call-var-layout.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 84
+	if !use_simple_parameter_plan || look_up_call_vars { return }
+	function := vm.global_object().get(mut vm, PropertyName.from_str('captured'))!.as_function() as ECMAScriptFunction
+	plan := function.executable.call_plan?
+	assert plan.environment_vars.map(it.str()) == ['a', 'x', 'arguments']
+	assert plan.new_environment_var_mask == 0b110
+	assert plan.arguments_var_mask == 0b100
+}
+
+fn test_simple_call_var_layout_handles_the_last_bit_and_wide_fallback() {
+	for count in [64, 65] {
+		mut names := []string{}
+		mut declarations := []string{}
+		for i in 1 .. count + 1 {
+			name := 'v${i}'
+			names << name
+			declarations << '${name}=${i}'
+		}
+		source := 'function f(){var ${declarations.join(',')};return (()=>${names.join('+')})()}f()'
+		assert call_plan_eval(source)!.as_double() == f64(count * (count + 1) / 2)
+	}
+}

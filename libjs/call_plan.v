@@ -1,11 +1,13 @@
 module libjs
 
+import math.bits
 import os
 import platform
 
 const keep_call_binding_allocations = os.getenv('VOX_LIBJS_KEEP_CALL_BINDING_ALLOCATIONS') == '1'
 const use_simple_parameter_plan = os.getenv('VOX_LIBJS_SIMPLE_PARAMETER_PLAN') != '0'
 const look_up_call_parameters = os.getenv('VOX_LIBJS_LOOK_UP_CALL_PARAMETERS') == '1'
+const look_up_call_vars = os.getenv('VOX_LIBJS_LOOK_UP_CALL_VARS') == '1'
 
 struct SimpleCallParameter {
 	slot i64 = -1
@@ -28,6 +30,8 @@ struct FunctionCallPlan {
 	first_dense_parameter_slot i64 = -1
 	parameter_names  []Utf16String
 	environment_vars []Utf16String
+	new_environment_var_mask u64
+	arguments_var_mask u64
 	// JsFunctionData.simple_parameters() of the shared function data.
 	simple_parameters bool
 }
@@ -97,6 +101,18 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	for binding in executable.global_bindings {
 		if !executable.variable_in_register(binding.name) { variables << binding.name }
 	}
+	mut new_vars := u64(0)
+	mut arguments_var := u64(0)
+	if simple && use_simple_parameter_plan && !look_up_call_vars && variables.len <= 64 {
+		for index, name in variables {
+			if simple_bindings.any(it.slot < 0 && it.name == name) || name in variables[..index] {
+				continue
+			}
+			bit := u64(1) << index
+			new_vars |= bit
+			if name == arguments_binding_name { arguments_var = bit }
+		}
+	}
 	mut parameter_names := []Utf16String{}
 	if !simple && function.data.released {
 		parameter_names = function.data.released_bound_names.clone()
@@ -122,6 +138,8 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 		first_dense_parameter_slot: first_dense_parameter_slot
 		parameter_names:  parameter_names
 		environment_vars: variables
+		new_environment_var_mask: new_vars
+		arguments_var_mask: arguments_var
 		simple_parameters: simple
 	}
 	platform.leave_persistent(persistent)
@@ -168,6 +186,19 @@ fn (plan &FunctionCallPlan) initialize_simple_parameters(mut vm VM, mut frame Ex
 		destination := local_index_base + u32(binding.slot)
 		if destination >= u32(frame.values.len) { panic('Parameter register is outside its frame') }
 		unsafe { values[destination] = value }
+	}
+}
+
+// The fresh environment already holds the simple parameters. It may also
+// hold the implicit arguments object before FunctionDeclarationInstantiation
+// adds its var bindings. The plan keeps the remaining names in declaration order.
+fn (plan &FunctionCallPlan) initialize_planned_call_vars(mut environment FunctionEnvironment, has_arguments bool) {
+	mut pending := plan.new_environment_var_mask
+	if has_arguments { pending &= ~plan.arguments_var_mask }
+	for pending != 0 {
+		index := bits.trailing_zeros_64(pending)
+		environment.append_initialized_call_var(plan.environment_vars[index])
+		pending &= pending - 1
 	}
 }
 
