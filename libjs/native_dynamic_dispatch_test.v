@@ -306,5 +306,11 @@ fn test_interpreted_binding_hints_keep_live_tdz_and_callee_receivers() {
 	assert result.to_boolean()
 	activity := vm.diagnose_native_code(false)!
 	assert activity.interpreted_binding_hint_hits > 0
+	if inline_interpreted_binding_hints
+		&& inline_handlers_by_opcode[int(OpCode.get_binding)] == u8(InlineHandler.binding_read) {
+		assert activity.inline_interpreted_binding_hint_hits == activity.interpreted_binding_hint_hits
+	} else {
+		assert activity.inline_interpreted_binding_hint_hits == 0
+	}
 	assert activity.entries == 0 && activity.native_direct_binding_hops == 0
 }

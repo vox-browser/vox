@@ -218,7 +218,21 @@ fn (mut vm VM) interpreted_binding_hint(frame &ExecutionContext, coordinate &u32
 	return binding.value
 }
 
-fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Executable) !Value {
+// The interpreter already has the live frame and instruction index. A bound
+// lexical slot cannot run user code, so its successful read stays in the loop.
+@[inline]
+fn (mut vm VM) inline_interpreted_binding_hint(frame &ExecutionContext, executable &Executable, identifier u32, pc u32) Value {
+	name := unsafe { &Utf16String(executable.identifier_table.data) + identifier }
+	value := vm.interpreted_binding_hint(frame, executable.binding_hint(pc), name)
+	if !value.is_special_empty_value() {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.inline_interpreted_binding_hint_hits++ }
+		}
+	}
+	return value
+}
+
+fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Executable, hint_checked bool) !Value {
 	if instruction.op == .get_binding && instruction.target == global_binding_scope
 		&& use_compact_reference_reads() && use_fast_binding_reads() {
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
@@ -235,8 +249,10 @@ fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Execut
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
 		frame := vm.current_context()
 		coordinate := executable.binding_hint(frame.program_counter)
-		value := vm.interpreted_binding_hint(frame, coordinate, name)
-		if !value.is_special_empty_value() { return value }
+		if !hint_checked {
+			value := vm.interpreted_binding_hint(frame, coordinate, name)
+			if !value.is_special_empty_value() { return value }
+		}
 		resolved, _ := vm.resolve_compact_read_recording(*name, instruction.strict, false, false, coordinate)!
 		return resolved
 	}
@@ -363,7 +379,7 @@ fn (mut vm VM) resolve_compact_read_recording(name Utf16String, strict bool, cal
 	return vm.throw_error_type(.reference_error, .unknown_identifier, name.str())
 }
 
-fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executable) !(Value, Value) {
+fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executable, hint_checked bool) !(Value, Value) {
 	if instruction.target == global_binding_scope && use_compact_reference_reads()
 		&& use_fast_binding_reads() {
 		// An object environment's data binding: the global object is not a with base.
@@ -381,8 +397,10 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
 		frame := vm.current_context()
 		coordinate := executable.binding_hint(frame.program_counter)
-		value := vm.interpreted_binding_hint(frame, coordinate, name)
-		if !value.is_special_empty_value() { return value, js_undefined() }
+		if !hint_checked {
+			value := vm.interpreted_binding_hint(frame, coordinate, name)
+			if !value.is_special_empty_value() { return value, js_undefined() }
+		}
 		return vm.resolve_compact_read_recording(*name, instruction.strict, true, false, coordinate)
 	}
 	name := executable.get_identifier(instruction.identifier)
@@ -403,7 +421,7 @@ fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Exec
 	// run_executable() has already validated these operands. Keep the live
 	// frame bounds check, including the store after a call or getter returns.
 	if instruction.op == .get_callee_and_this {
-		value, receiver := vm.execute_callee_read(instruction, executable)!
+		value, receiver := vm.execute_callee_read(instruction, executable, false)!
 		frame.store_dispatch_value(instruction.dst.validated_slot(executable), value)!
 		frame.store_dispatch_value(instruction.rhs.validated_slot(executable), receiver)!
 		return next
@@ -421,7 +439,7 @@ fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Exec
 	result := match instruction.op {
 		.call, .construct, .super_construct { vm.execute_call_instruction(instruction, executable, left, right)! }
 		.get_property { vm.execute_property_read(left, right, instruction.strict)! }
-		else { vm.execute_binding_read(instruction, executable)! }
+		else { vm.execute_binding_read(instruction, executable, false)! }
 	}
 	frame.store_dispatch_value(instruction.dst.validated_slot(executable), result)!
 	return next

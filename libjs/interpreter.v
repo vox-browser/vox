@@ -94,7 +94,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				executable.property_hint(frame.program_counter))!
 		}
 		.get_binding, .typeof_binding {
-			result = vm.execute_binding_read(instruction, executable)!
+			result = vm.execute_binding_read(instruction, executable, false)!
 		}
 		.put_property {
 			// SlowPaths.cpp::asm_slow_path_put_by_value and PropertyAccess.h's
@@ -113,7 +113,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			vm.execute_property_write(instruction, executable, left, right, source)!
 		}
 		.get_callee_and_this {
-			value, this_value := vm.execute_callee_read(instruction, executable)!
+			value, this_value := vm.execute_callee_read(instruction, executable, false)!
 			if checked_interpreter_operands {
 				frame.values[instruction.dst.slot(executable, frame.argument_count, true)!] = value
 				frame.values[instruction.rhs.slot(executable, frame.argument_count, true)!] = this_value
@@ -700,6 +700,7 @@ const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
+const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -1027,8 +1028,18 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					}
 				}
 				.binding_read {
+					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
+						&& use_compact_reference_reads() && use_fast_binding_reads()
+					if hint_checked {
+						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
+						if !value.is_special_empty_value() {
+							unsafe { values[slot.dst] = value }
+							pc++
+							continue
+						}
+					}
 					frame.program_counter = pc
-					result := vm.execute_binding_read(instruction, executable) or {
+					result := vm.execute_binding_read(instruction, executable, hint_checked) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 							pc = frame.program_counter
@@ -1044,8 +1055,21 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					continue
 				}
 				.callee_read {
+					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope
+						&& use_compact_reference_reads() && use_fast_binding_reads()
+					if hint_checked {
+						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
+						if !value.is_special_empty_value() {
+							unsafe {
+								values[slot.dst] = value
+								values[slot.rhs] = js_undefined()
+							}
+							pc++
+							continue
+						}
+					}
 					frame.program_counter = pc
-					callee, receiver := vm.execute_callee_read(instruction, executable) or {
+					callee, receiver := vm.execute_callee_read(instruction, executable, hint_checked) or {
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 							pc = frame.program_counter

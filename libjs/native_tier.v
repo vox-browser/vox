@@ -144,6 +144,7 @@ pub mut:
 	direct_virtual_lengths u64
 	bulk_async_snapshots u64
 	bulk_async_snapshot_values u64
+	inline_interpreted_binding_hint_hits u64
 }
 
 pub struct NativeCodeStats {
