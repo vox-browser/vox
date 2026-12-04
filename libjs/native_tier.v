@@ -132,6 +132,7 @@ pub mut:
 	linear_keyed_collection_puts u64
 	keyed_collection_index_builds u64
 	compact_keyed_collection_indexes u64
+	inline_promise_reaction_pairs u64
 }
 
 pub struct NativeCodeStats {

@@ -24,8 +24,12 @@ pub mut:
 	result     Value        // [[PromiseResult]]
 	object ?&Object
 	owner_vm ?&VM
-	fulfill_reactions []PromiseReaction
-	reject_reactions []PromiseReaction
+mut:
+	// The first observer requires no backing array. The separate presence
+	// bit also represents a pair with no handlers and no result capability.
+	first_reaction PromiseReactionPair
+	has_first_reaction bool
+	additional_reactions []PromiseReactionPair
 }
 
 pub fn Promise.create(realm &Realm) &Promise {
@@ -40,6 +44,35 @@ pub fn (mut promise Promise) set_is_handled() {
 	promise.is_handled = true
 }
 
+fn (mut promise Promise) append_pending_reaction(mut vm VM, pair PromiseReactionPair) {
+	if promise.has_first_reaction {
+		promise.additional_reactions << pair
+	} else {
+		promise.first_reaction = pair
+		promise.has_first_reaction = true
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.inline_promise_reaction_pairs++ }
+		}
+	}
+}
+
+fn (mut promise Promise) clear_pending_reactions() {
+	promise.first_reaction = PromiseReactionPair{}
+	promise.has_first_reaction = false
+	promise.additional_reactions = []
+}
+
+fn (mut promise Promise) enqueue_pending_reactions(mut vm VM, rejects bool, value Value) {
+	if !promise.has_first_reaction { return }
+	first := promise.first_reaction
+	additional := promise.additional_reactions
+	promise.clear_pending_reactions()
+	enqueue_promise_reaction(mut vm, first.select(rejects), value)
+	for pair in additional {
+		enqueue_promise_reaction(mut vm, pair.select(rejects), value)
+	}
+}
+
 // 27.2.1.4 FulfillPromise ( promise, value ), https://tc39.es/ecma262/#sec-fulfillpromise
 pub fn (mut promise Promise) fulfill(value Value) {
 	// 1. Assert: The value of promise.[[PromiseState]] is pending.
@@ -51,10 +84,10 @@ pub fn (mut promise Promise) fulfill(value Value) {
 	// 6. Set promise.[[PromiseState]] to fulfilled.
 	promise.state = .fulfilled
 	if mut vm := promise.owner_vm {
-		for reaction in promise.fulfill_reactions { enqueue_promise_reaction(mut vm, reaction, value) }
+		promise.enqueue_pending_reactions(mut vm, false, value)
+	} else {
+		promise.clear_pending_reactions()
 	}
-	promise.fulfill_reactions = []
-	promise.reject_reactions = []
 }
 
 // 27.2.1.7 RejectPromise ( promise, reason ), https://tc39.es/ecma262/#sec-rejectpromise
@@ -71,9 +104,7 @@ pub fn (mut promise Promise) reject(mut vm VM, reason Value) {
 	if !promise.is_handled {
 		vm.host_promise_rejection_tracker(mut promise, RejectionOperation.reject)
 	}
-	for reaction in promise.reject_reactions { enqueue_promise_reaction(mut vm, reaction, reason) }
-	promise.fulfill_reactions = []
-	promise.reject_reactions = []
+	promise.enqueue_pending_reactions(mut vm, true, reason)
 }
 
 // 27.2.1.1 PromiseCapability Records, https://tc39.es/ecma262/#sec-promisecapability-records

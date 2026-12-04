@@ -42,6 +42,42 @@ fn test_promise_reactions_are_fifo_jobs_and_chained_values_and_throws_propagate(
 	assert promise_eval(mut vm, 'identity===42&&rejection===7')!.as_bool()
 }
 
+fn test_pending_promise_retains_inline_reaction_without_handlers_or_capability() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	_, mut promise := create_builtin_promise(mut vm, vm.realm().promise_prototype?)
+	perform_promise_then(mut vm, mut promise, js_undefined(), js_undefined(), unsafe { nil })
+	assert promise.has_first_reaction && promise.additional_reactions.len == 0
+	perform_promise_then(mut vm, mut promise, js_undefined(), js_undefined(), unsafe { nil })
+	assert promise.additional_reactions.len == 1
+	promise.fulfill(Value.from_i32(1))
+	assert !promise.has_first_reaction && promise.additional_reactions.len == 0
+	assert vm.promise_job_count() == 2
+	vm.run_queued_promise_jobs()
+	assert vm.take_promise_job_errors().len == 0
+	assert vm.diagnose_native_code(false)!.inline_promise_reaction_pairs == 1
+}
+
+fn test_pending_promise_pairs_select_handlers_in_registration_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	promise_eval(mut vm, '
+		var resolve, reject, seen = [];
+		var fulfills = new Promise(r => { resolve = r; });
+		var rejects = new Promise((_, r) => { reject = r; });
+		fulfills.then(x => seen.push("first " + x), () => seen.push("unexpected"));
+		rejects.then(() => seen.push("unexpected"), x => seen.push("second " + x));
+		fulfills.then(null).then(x => seen.push("fifth " + x));
+		rejects.then(null).catch(x => seen.push("sixth " + x));
+		fulfills.then(x => seen.push("third " + x), () => seen.push("unexpected"));
+		rejects.then(() => seen.push("unexpected"), x => seen.push("fourth " + x));
+		resolve(1); reject(2);
+	')!
+	assert promise_eval(mut vm, 'seen.join(",")')!.as_string().str() == 'first 1,third 1,second 2,fourth 2,fifth 1,sixth 2'
+}
+
 fn test_promise_thenable_getter_is_synchronous_but_call_and_handlers_are_jobs() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -172,7 +208,7 @@ fn test_promise_rejection_tracker_observes_reject_then_handle_once() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	log := &PromiseRejectionLog{}
-	vm.host_promise_rejection_tracker = fn [log] (_ mut Promise, operation RejectionOperation) {
+	vm.host_promise_rejection_tracker = fn [log] (mut _ Promise, operation RejectionOperation) {
 		mut record := unsafe { &PromiseRejectionLog(log) }
 		record.operations << operation
 	}

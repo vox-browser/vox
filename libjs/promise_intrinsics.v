@@ -72,9 +72,24 @@ pub fn (capability &JSPromiseCapability) settle(mut vm VM, rejects bool, value V
 }
 
 struct PromiseReaction {
-	handler ?&JobCallback
+	handler &JobCallback = unsafe { nil }
 	capability &JSPromiseCapability = unsafe { nil }
 	rejects bool
+}
+
+struct PromiseReactionPair {
+	fulfilled &JobCallback = unsafe { nil }
+	rejected &JobCallback = unsafe { nil }
+	capability &JSPromiseCapability = unsafe { nil }
+}
+
+@[inline]
+fn (pair PromiseReactionPair) select(rejects bool) PromiseReaction {
+	return PromiseReaction{
+		handler: if rejects { pair.rejected } else { pair.fulfilled }
+		capability: pair.capability
+		rejects: rejects
+	}
 }
 
 @[heap]
@@ -329,14 +344,15 @@ pub fn observe_module_promise(mut vm VM, promise &Promise, fulfilled Value, reje
 // PerformPromiseThen permits an absent result capability for await's internal
 // reactions. It never reads user-replaced then or @@species properties.
 fn perform_promise_then(mut vm VM, mut promise Promise, fulfilled Value, rejected Value, capability &JSPromiseCapability) {
-	on_fulfilled := PromiseReaction{handler: if fulfilled.is_function() { ?&JobCallback(vm.host_make_job_callback(fulfilled.as_function())) } else { none }, capability: capability}
-	on_rejected := PromiseReaction{handler: if rejected.is_function() { ?&JobCallback(vm.host_make_job_callback(rejected.as_function())) } else { none }, capability: capability, rejects: true}
+	on_fulfilled := if fulfilled.is_function() { vm.host_make_job_callback(fulfilled.as_function()) } else { unsafe { nil } }
+	on_rejected := if rejected.is_function() { vm.host_make_job_callback(rejected.as_function()) } else { unsafe { nil } }
+	pair := PromiseReactionPair{fulfilled: on_fulfilled, rejected: on_rejected, capability: capability}
 	match promise.state {
-		.pending { promise.fulfill_reactions << on_fulfilled; promise.reject_reactions << on_rejected }
-		.fulfilled { enqueue_promise_reaction(mut vm, on_fulfilled, promise.result) }
+		.pending { promise.append_pending_reaction(mut vm, pair) }
+		.fulfilled { enqueue_promise_reaction(mut vm, pair.select(false), promise.result) }
 		.rejected {
 			if !promise.is_handled { vm.host_promise_rejection_tracker(mut promise, .handle) }
-			enqueue_promise_reaction(mut vm, on_rejected, promise.result)
+			enqueue_promise_reaction(mut vm, pair.select(true), promise.result)
 		}
 	}
 	promise.set_is_handled()
@@ -349,8 +365,8 @@ fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value) {
 		vm.consume_execution_budget()!
 		mut result := value
 		mut rejects := reaction.rejects
-		if callback := reaction.handler {
-			mut function := unsafe { &JobCallback(callback) }
+		if reaction.handler != unsafe { nil } {
+			mut function := unsafe { &JobCallback(reaction.handler) }
 			if returned := vm.host_call_job_callback(mut function, js_undefined(), [value]) {
 				result = returned
 				rejects = false
@@ -365,6 +381,6 @@ fn enqueue_promise_reaction(mut vm VM, reaction PromiseReaction, value Value) {
 		}
 		return js_undefined()
 	}
-	realm := if callback := reaction.handler { callback.callback.realm() } else { none }
+	realm := if reaction.handler != unsafe { nil } { reaction.handler.callback.realm() } else { none }
 	vm.host_enqueue_promise_job(job, realm)
 }
