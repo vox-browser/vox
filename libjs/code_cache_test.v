@@ -9,6 +9,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN', 'VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS',
 		'VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS',
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
+		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_SHORT_UTF16_COMPARE',
 		'VOX_LIBJS_SPECIALIZE_LIMITED_RUNNER',
 		'VOX_LIBJS_SCAN_CALL_ARGUMENT_SUFFIXES',
@@ -720,24 +721,27 @@ fn test_pending_records_survive_in_place_writes_growth_and_rollback() {
 	}
 	invalid := &Executable{...small, class_field_initializers: [&JsFunctionData{}]}
 	large := &Executable{...small, instructions: []Instruction{len: 256, init: value}, bytecode_length: 256}
-	first := source.encode_pending(small) or { panic('first record') }
+	first := source.encode_pending(small, true) or { panic('first record') }
 	initial_capacity := source.pending_cap
 	initial_end := source.pending_len
-	invalid_span := source.encode_pending(invalid)
+	invalid_span := source.encode_pending(invalid, false)
 	assert invalid_span == none
 	assert source.pending_len == initial_end
-	second := source.encode_pending(small) or { panic('second record') }
+	second := source.encode_pending(small, false) or { panic('second record') }
 	assert second.offset >= initial_end
 	assert source.pending_cap == initial_capacity
-	third := source.encode_pending(large) or { panic('large record') }
+	third := source.encode_pending(large, true) or { panic('large record') }
 	assert source.pending_cap > initial_capacity
-	fourth := source.encode_pending(small) or { panic('record after growth') }
+	fourth := source.encode_pending(small, true) or { panic('record after growth') }
 	for index, span in [first, second, third, fourth] {
 		mut reference := CodeWriter{}
 		reference.sized_executable(if index == 2 { large } else { small }, map[voidptr]int{})!
 		assert span.len == reference.bytes.len
 		assert unsafe { vmemcmp(source.pending + span.offset, reference.bytes.data, span.len) } == 0
 	}
+	source.drop_pending()
+	assert small.operand_slots == [instruction_operand_slots(&value, small.operand_bases())]
+	assert large.operand_slots == large.compute_operand_slots(large.operand_bases())
 }
 
 fn test_executable_header_bounds_content_and_unaligned_offset() {

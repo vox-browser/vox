@@ -105,6 +105,14 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	assert view.data == unsafe { &u8(writer.bytes.data) + instruction_start }
 	assert reader.u8()! == 99
 	assert reader.offset == writer.bytes.len
+	assert executable.operand_slots.len == 0
+	mut shared := CodeWriter{share_operand_slots: true}
+	shared.u8(42)
+	shared.instructions(executable)
+	shared.u8(99)
+	assert shared.bytes == writer.bytes
+	assert executable.operand_slots == [OperandSlots{7, 9, 11, 5}]
+	assert voidptr(executable.operand_slots_for(executable.operand_bases())) == executable.operand_slots.data
 }
 
 fn test_compiled_code_and_released_records_round_trip() {

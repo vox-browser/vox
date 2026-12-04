@@ -140,6 +140,7 @@ pub mut:
 	packed_apply_calls u64
 	metered_startup_calls u64
 	metered_startup_work u64
+	shared_code_cache_operand_rows u64
 }
 
 pub struct NativeCodeStats {

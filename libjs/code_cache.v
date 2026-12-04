@@ -257,7 +257,7 @@ const code_cache_copy_pending = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_PENDING') =
 // Encode directly into the unused end of the pending buffer when it fits.
 // The cache owns that allocation. If the writer outgrows its borrowed view,
 // the V array moves to scratch and we copy the completed record back.
-fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan {
+fn (mut source CodeCacheSource) encode_pending(executable &Executable, share_operand_slots bool) ?CodeSpan {
 	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_encode')
 	defer { stage.finish() }
 	synthesized := source.synthesized_records()
@@ -268,7 +268,7 @@ fn (mut source CodeCacheSource) encode_pending(executable &Executable) ?CodeSpan
 	} else {
 		(source.pending_len + 7) & ~7
 	}
-	mut w := CodeWriter{}
+	mut w := CodeWriter{share_operand_slots: share_operand_slots}
 	borrow := if !code_cache_copy_pending && offset < source.pending_cap {
 		unsafe { source.pending + offset }
 	} else {
@@ -323,7 +323,7 @@ fn (mut vm VM) note_code_cache_top_level(parsed &ParsedSource, executable &Execu
 	}
 	if source.summary == none { source.summary = summary }
 	if source.failed || source.top_level_offset >= 0 || source.top_level_pending.len > 0 { return }
-	source.top_level_pending = source.encode_pending(executable) or { return }
+	source.top_level_pending = source.encode_pending(executable, false) or { return }
 	source.module_body_start = body_start
 }
 
@@ -348,23 +348,32 @@ fn (function &ECMAScriptFunction) is_class_element() bool {
 }
 
 // `field_name` is the field whose name the initializer's code embeds.
-fn note_code_cache_function(parsed &ParsedSource, data &JsFunctionData, executable &Executable, field_name ?Utf16String) {
+fn (mut vm VM) note_code_cache_function(parsed &ParsedSource, data &JsFunctionData, executable &Executable, field_name ?Utf16String, live_body bool) {
 	mut source := code_cache_entry(parsed) or { return }
 	if source.failed { return }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
+	// Template-only compilation avoids allocating an execution table for an
+	// uncalled function. The interpreter can only use slots for compact frames.
+	share_slots := live_body && code_cache_share_operand_slots && inline_interpreter_dispatch
+		&& u64(executable.registers_and_locals_count) + u64(executable.constants.len) <= compact_operand_slot_count
 	// A stored entry stays: an initializer stored for one field name must not
 	// be replaced by another name's code.
 	if index := source.function_index(parsed, data) {
 		if source.has_function(index) { return }
-		span := source.encode_pending(executable) or { return }
+		span := source.encode_pending(executable, share_slots) or { return }
 		source.function_pending[index] = span
 	} else {
 		index := source.synthesized_records()[voidptr(data)] or { return }
 		if index in source.synthesized_offsets || index in source.synthesized_pending { return }
-		span := source.encode_pending(executable) or { return }
+		span := source.encode_pending(executable, share_slots) or { return }
 		source.synthesized_pending[index] = span
 		if name := field_name { source.synthesized_names[index] = name.clone() } else { source.synthesized_names.delete(index) }
+	}
+	if share_slots {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.shared_code_cache_operand_rows += u64(executable.instructions.len) }
+		}
 	}
 }
 

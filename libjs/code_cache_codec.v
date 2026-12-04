@@ -15,8 +15,10 @@ import platform
 const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER') == '1'
 const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_INSTRUCTION_COPY') != '0'
 const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') != '0'
+const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS') != '0'
 
 struct CodeWriter {
+	share_operand_slots bool
 mut:
 	bytes []u8
 }
@@ -397,6 +399,8 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 	slot_offset := (instruction_bytes + 7) & ~7
 	slot_bytes := count * int(sizeof(OperandSlots))
 	bases := executable.operand_bases()
+	prepared := if w.share_operand_slots { executable.operand_slots_for(bases) }
+		else { unsafe { &OperandSlots(nil) } }
 	unsafe {
 		w.bytes.grow_len(slot_offset + slot_bytes)
 		destination := &u8(w.bytes.data) + start
@@ -404,6 +408,15 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 		slots := &OperandSlots(voidptr(destination + slot_offset))
 		if code_cache_bulk_instruction_copy && code_cache_has_bulk_instruction_layout() {
 			C.memcpy(destination, source, uint(instruction_bytes))
+			if prepared != nil {
+				for index in 0 .. count {
+					padding := destination + index * int(sizeof(Instruction)) + 30
+					padding[0] = 0
+					padding[1] = 0
+				}
+				C.memcpy(slots, prepared, uint(slot_bytes))
+				return
+			}
 			for index in 0 .. count {
 				padding := destination + index * int(sizeof(Instruction)) + 30
 				padding[0] = 0
@@ -428,8 +441,9 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 			record.strict = instruction.strict
 			record.annex_b = instruction.annex_b
 			record.arguments = instruction.arguments
-			slots[index] = instruction_operand_slots(instruction, bases)
+			if prepared == nil { slots[index] = instruction_operand_slots(instruction, bases) }
 		}
+		if prepared != nil { C.memcpy(slots, prepared, uint(slot_bytes)) }
 	}
 }
 

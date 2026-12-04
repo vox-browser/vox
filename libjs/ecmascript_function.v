@@ -276,8 +276,9 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	function.executable = generator.executable
 	function.remember_function_compilation(generator.executable)
 	if code_cacheable && (!field_name_dependent || !function.field_initializer_name.is_symbol()) {
-		note_code_cache_function(function.source.parsed_source, function.data, generator.executable,
-			if field_name_dependent { ?Utf16String(function.field_initializer_name.as_string()) } else { none })
+		vm.note_code_cache_function(function.source.parsed_source, function.data, generator.executable,
+			if field_name_dependent { ?Utf16String(function.field_initializer_name.as_string()) } else { none },
+			function.object != unsafe { nil })
 	}
 	return generator.executable
 }
