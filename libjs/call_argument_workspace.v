@@ -18,6 +18,7 @@ const call_argument_workspace_limit = 64
 const call_argument_workspace_capacity = 8
 const stack_argument_snapshots_enabled = os.getenv('VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS') != '0'
 const single_call_argument_slot_enabled = os.getenv('VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT') != '0'
+const direct_two_call_arguments = os.getenv('VOX_LIBJS_DIRECT_TWO_CALL_ARGUMENTS') != '0'
 
 @[heap]
 struct CallArgumentWorkspace {
@@ -135,6 +136,38 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 				tier.activity.stack_argument_snapshots++
 				tier.activity.native_call_argument_pairs++
 			}
+		}
+		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(snapshot, 2) })
+	}
+	if count == 2 && argument_pair == 0 && direct_two_call_arguments && stack_argument_snapshots_enabled
+		&& !checked_interpreter_operands && !frame.exposed {
+		// Validation already checked the operand list and both frame slots.
+		// These concrete callees copy before user code can expose the frame.
+		operands := unsafe { &Operand(executable.argument_operands.data) + instruction.arguments.offset }
+		first := unsafe { operands[0] }.validated_slot(executable)
+		second := unsafe { operands[1] }.validated_slot(executable)
+		values := unsafe { &Value(frame.values.data) }
+		left, right := unsafe { values[first] }, unsafe { values[second] }
+		if left.is_special_empty_value() || right.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
+		}
+		adjacent := second == first + 1
+		if mut tier := vm.native_tier {
+			if tier.diagnostics {
+				tier.activity.direct_two_call_arguments++
+				if !adjacent {
+					tier.activity.argument_workspace_calls++
+					tier.activity.stack_argument_snapshots++
+				}
+			}
+		}
+		if adjacent {
+			return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(&values[first], 2) })
+		}
+		mut snapshot := unsafe { &Value(C.alloca(2 * uint(sizeof(Value)))) }
+		unsafe {
+			snapshot[0] = left
+			snapshot[1] = right
 		}
 		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(snapshot, 2) })
 	}

@@ -49,6 +49,7 @@ pub mut:
 	argument_workspace_calls u64
 	stack_argument_snapshots u64
 	single_call_arguments_borrowed u64
+	direct_two_call_arguments u64
 	function_environments_allocated u64
 	ecmascript_functions_created u64
 	forwarded_call_slices u64

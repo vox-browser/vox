@@ -189,6 +189,53 @@ fn test_single_call_argument_borrows_any_initialized_slot_from_a_private_frame()
 	}
 }
 
+fn test_two_call_arguments_preserve_order_and_repeated_slots() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	function := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
+		fn (mut vm VM) !Value {
+			return Value.from_i32(vm.this_value().as_i32() + 10 * vm.argument(0).as_i32() + vm.argument(1).as_i32())
+		}, 2, PropertyName.from_str('combine'), none)
+	target := Value.from_object(function.object)
+	executable := &Executable{
+		registers_and_locals_count: 7
+		local_index_base: 6
+		local_variable_names: [utf16_string('local')]
+		constants: [Value.from_i32(3)]
+		argument_operands: [Operand.register(5), Operand.local(0), Operand.argument(0), Operand.constant(0),
+			Operand.local(0), Operand.local(0), Operand.register(5), Operand.register(0)]
+	}
+	mut frame := ExecutionContext.create(7, executable.constants, 1)
+	frame.realm = vm.realm()
+	frame.values[5] = Value.from_i32(1)
+	frame.values[6] = Value.from_i32(2)
+	frame.values[0] = js_special_empty_value()
+	frame.set_argument(0, Value.from_i32(4))
+	vm.push_execution_context_checked(mut frame)!
+	defer { vm.pop_execution_context() }
+	vm.profile_native_code()!
+	for exposed in [false, true] {
+		frame.exposed = exposed
+		vm.diagnose_native_code(true)!
+		for index, expected in [112, 143, 122] {
+			instruction := &Instruction{op: .call, arguments: InstructionArguments{offset: u32(index * 2), len: 2}}
+			result := vm.execute_call_instruction(instruction, executable, target, Value.from_i32(100))!
+			assert result.as_i32() == expected
+		}
+		invalid := &Instruction{op: .call, arguments: InstructionArguments{offset: 6, len: 2}}
+		vm.execute_call_instruction(invalid, executable, target, Value.from_i32(100)) or {
+			assert is_throw_completion(err)
+			assert vm.interpreter_stack().call_argument_depth == 0
+			activity := vm.diagnose_native_code(false)!
+			eligible := !exposed && !checked_interpreter_operands && stack_argument_snapshots_enabled
+				&& direct_two_call_arguments
+			assert activity.direct_two_call_arguments == if eligible { u64(3) } else { u64(0) }
+			continue
+		}
+		assert false, 'Expected the uninitialized second argument to be rejected'
+	}
+}
+
 fn test_call_argument_workspace_pool_is_bounded_and_releases_references() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
