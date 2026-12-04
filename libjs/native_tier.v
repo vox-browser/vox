@@ -97,6 +97,7 @@ pub mut:
 	// Capacity of retired prealloc buffers. Only eligible full pages
 	// inside these buffers can lose their physical backing.
 	retired_frame_buffer_bytes u64
+	native_shaped_string_steps u64
 }
 
 pub struct NativeCodeStats {

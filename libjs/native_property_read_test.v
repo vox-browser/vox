@@ -196,6 +196,42 @@ fn test_native_object_string_reads_respect_conversion_and_reference_controls() {
 	}
 }
 
+fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
+	cache := os.join_path(os.temp_dir(), 'vox-native-shaped-string-' + rand.uuid_v4())
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert property_native_run(mut vm, 'function read(o,k){return o[k]}read({x:42},"x")')!.as_double() == 42
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	vm.diagnose_native_code(true)!
+	assert property_native_run(mut vm, '
+		var o={"résumé":40,"résumè":50};
+		var first=read(o,"résumé")===40 && read(o,"résumé")===40;
+		o["résumé"]=41;
+		var current=read(o,"résumé")===41 && read(o,"résumè")===50;
+		Object.defineProperty(o,"résumè",{get(){return this["résumé"]+1},configurable:true});
+		var getter=read(o,"résumè")===42;
+		delete o["résumè"];
+		Object.setPrototypeOf(o,{"résumè":43});
+		var inherited=read(o,"résumè")===43;
+		var special={x:0,"7":44,length:45,"":undefined};
+		var other=read(special,"7")===44 && read(special,"length")===45 && read(special,"")===undefined;
+		var proxy=new Proxy({x:46},{get(target,key){return target[key]+1}});
+		var trapped=read(proxy,"x")===47;
+		var f=function(){};
+		var prototype=read(f,"prototype");
+		first && current && getter && inherited && other && trapped && prototype.constructor===f;
+	')!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.specialized_object_property_steps == 11
+	assert (activity.native_shaped_string_steps > 0) == (native_shaped_string_reads
+		&& !check_native_property_plans && !checked_interpreter_operands && use_wide_property_hints()
+		&& use_direct_property_reads())
+}
+
 fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 	cache := os.join_path(os.temp_dir(), 'vox-property-reopen-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }

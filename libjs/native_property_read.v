@@ -6,6 +6,7 @@ import os
 // values and callbacks always come from the current invocation, never disk.
 const native_property_plan_words = 11
 const check_native_property_plans = os.getenv('VOX_LIBJS_NATIVE_CHECK_PROPERTY_PLANS') == '1'
+const native_shaped_string_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_STRING_READS') != '0'
 
 $if test {
 	__global native_property_reads_disabled bool
@@ -124,6 +125,33 @@ fn native_property_step_at(mut invocation NativeInvocation, plan &u32, strict bo
 	return pc + 1
 }
 
+// The shaped ordinary object's named key and value share a packed offset.
+// Confirm the live UTF-16 key in place, before constructing a PropertyName.
+// Accessors, lazy prototypes and every ambiguous case use ordinary [[Get]].
+@[inline]
+fn (object &Object) native_shaped_string_value(text &PrimitiveString, position u32) Value {
+	shape := object.property_shape
+	if shape == unsafe { nil } || position >= u32(object.properties.len) || shape.dense_array
+		|| position >= u32(shape.metadata.len) || object.array_object != none
+		|| voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots)
+		|| !use_wide_property_hints() || !use_direct_property_reads() {
+		return js_special_empty_value()
+	}
+	value := unsafe { (&Value(object.properties.data))[position] }
+	if value.is_accessor() || u64(value.bits) == lazy_function_prototype_bits {
+		return js_special_empty_value()
+	}
+	key := unsafe { (&PropertyMetadata(shape.metadata.data))[position].key }
+	// Canonical numeric keys in a shape are number keys. Comparing only a
+	// string entry is exact, without reclassifying the live string as an index.
+	if key.kind != .string_key || key.string_value == unsafe { nil }
+		|| key.string_value.count != text.utf16.count
+		|| !utf16_spans_equal(key.string_value.units, text.utf16.units, text.utf16.count) {
+		return js_special_empty_value()
+	}
+	return value
+}
+
 fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool, compiler_owned bool) ! {
 	mut frame := vm.current_context()
 	left := frame.checked_dispatch_value(unsafe { plan[1] })!
@@ -147,7 +175,20 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		// Keep the position on the executable so compiled reads and interpreter
 		// reads reuse it and still check the live key and receiver shape.
 		hint := executable.property_hint(unsafe { plan[0] })
-		result = left.as_object().hinted_get(mut vm, PropertyName.from_primitive_string(right.as_string()), left, hint)!
+		object := left.as_object()
+		text := right.as_string()
+		if compiler_owned && native_shaped_string_reads {
+			direct := object.native_shaped_string_value(text, unsafe { *hint })
+			if !direct.is_special_empty_value() {
+				$if test { if property_hint_diagnostics { property_hint_hits++ } }
+				record_direct_property_read()
+				if mut tier := vm.native_tier {
+					if tier.diagnostics { tier.activity.native_shaped_string_steps++ }
+				}
+				return frame.store_dispatch_value(unsafe { plan[3] }, direct)
+			}
+		}
+		result = object.hinted_get(mut vm, PropertyName.from_primitive_string(text), left, hint)!
 	} else {
 		result = vm.execute_property_read(left, right, strict)!
 	}
