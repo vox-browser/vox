@@ -1,5 +1,163 @@
 # ChatGPT instruction comparison
 
+## Bulk copying LibJS continuation frames on December 5, 2026
+
+An early cold wall-stack sample recorded 617 main-thread stacks, with
+279 in the HTML microtask checkpoint and 147 in async resume. The wall sample yielded no
+frame-copy stacks. This archived replay used
+executable SHA-256
+`83ca1977dc7a74531be3626c48783543dda93ecf6195b069db6a76f15021013b`.
+LibJS ran the page with zero reported script errors and exact 1× pixels.
+Browser, driver and guard exited zero. Sampled peak RSS including the
+sampler was 1,146,699,776 bytes.
+
+Commit `6f2e435b7` gives initialized execution-context snapshots their own
+value buffer and copies live registers, locals, constants and arguments in
+one operation. Async functions and generators use the shared snapshot.
+Public copies of uninitialized frames continue to copy the reserved
+registers and arguments. The control
+`VOX_LIBJS_BULK_INITIALIZED_FRAME_COPY=0` selects the previous copy loop
+without changing the persistent cache identity.
+
+### Focused measurements and regressions
+
+Each fixture timed 8,000 awaits on the calling thread, in seven
+alternating pairs with diagnostics disabled. Both settings returned the
+expected result and drained the job queue without errors. Names and
+result checks kept the extra locals live across every suspension.
+
+| Execution | Live extra locals | Previous path | Bulk copy | Median change |
+| --- | ---: | ---: | ---: | ---: |
+| Interpreter | 0 | 90,691,690 | 77,334,056 | −14.73% |
+| Interpreter | 32 | 210,354,980 | 138,861,429 | −33.99% |
+| Native | 0 | 91,739,804 | 78,193,715 | −14.77% |
+| Native | 32 | 211,377,831 | 139,825,486 | −33.85% |
+
+The independent activity check observed 35 native entries per native run.
+It recorded 32 bulk snapshots with the feature enabled, copying 608
+values in the small fixture or 3,488 with the extra locals. It recorded
+zero bulk copies with the switch off. The fixture compiled the native
+bodies with `/usr/bin/clang` outside the measured interval. The fixture
+executable SHA-256 was
+`5e7344eb8c16898a4cec55e8b3f937bfc80ff685bc43f96deff652a1a21e8f93`.
+The fixture build, timed run and activity guards exited zero. They
+sampled 2,028,339,200, 37,437,440 and 94,027,776 bytes peak RSS.
+
+Execution context, async execution, generator execution, generator
+creation and bytecode-cache checks passed with both switch settings in
+default GC, no GC and production preallocation with arena and retired
+JS heap poisoning. They exercise independent value ownership, exact
+stack capacity, rejection and resumed scopes, and compiler-disabled
+native reopening. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang`. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with the staged
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The three focused guards exited zero with 964,788,224, 984,498,176
+and 1,603,567,616 bytes peak sampled RSS. The exact AST corpus passed
+99 of 100 with the existing `classes.js` mismatch and guard exit 1.
+
+### Managed browser and capture protocol
+
+The managed 33-unit parallel C build passed the explicit LibJS
+startup smoke. Its executable SHA-256 was
+`7104895354a942779d6034dd76adfc866a71913bf2b0ae5d26240bea0798bcdb`.
+The source receipt recorded existing checkout changes and input SHA-256
+`eb15c2aaef610c9220e6bf961c1e6f44c6dc0a0453541178e3b1ffe7e06dfdd2`.
+The build guard exited zero at 10,672,750,592 bytes peak sampled RSS.
+
+The cold comparisons used the sealed original-origin ChatGPT v2
+archive with author scripts, an unfocused 1024×768 viewport at 2×
+and a five-second settle. Each trial launched a fresh process with
+a private profile and caches. OS filesystem and shader caches were
+retained. Exclusive resource coalitions counted from creation to
+encoded document PNG availability for Vox. Brave bracketed PNG
+encoding and CDP delivery. The counts include exited owned tasks
+and exclude GPU and outside-coalition work. The archive manifest
+and 2× reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Cold comparison with Brave
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,720,054,734 | 17,468,222,850–17,479,958,869 | 6,689 |
+| 2 | 29,207,046,450 | 17,622,745,292–17,646,248,511 | 7,073 |
+| 3 | 28,808,873,142 | 17,121,399,168–17,126,331,049 | 7,338 |
+| 4 | 29,075,955,923 | 17,124,601,406–17,134,991,301 | 6,818 |
+| 5 | 29,171,148,405 | 17,245,731,840–17,255,086,320 | 6,433 |
+| 6 | 28,756,767,261 | 17,312,112,099–17,316,535,416 | 7,077 |
+| 7 | 29,133,096,798 | 17,084,560,510–17,098,145,657 | 6,310 |
+
+All seven pairs passed content, exact pixels, process ownership
+and kernel exit checks. JavaScriptCore stayed uninitialized in Vox.
+The launch medians were **29,075,955,923** for Vox and
+**17,245,731,840** for the Brave lower bound. The highest Vox count
+was **1.7096×** the lowest Brave lower bound. Brave led in each pair,
+and the 0.90 gate remained unmet (292,070,464,500 > 153,761,044,590
+in the integer test). The comparator and guard exited 1.
+The guard adopted 53 processes and sampled 931,315,712 bytes peak
+aggregate RSS. One-minute launch loads ranged from 9.26 to 16.75
+across 18 logical CPUs.
+
+### Same-executable cold control
+
+All eight launches passed content, exact pixels, ownership and kernel
+exit checks.
+
+| Pair | Previous path | Bulk copy | Compiled bodies, previous / bulk |
+| ---: | ---: | ---: | ---: |
+| 1 | 29,279,519,341 | 29,291,041,718 | 7,205 / 6,823 |
+| 2 | 30,084,195,152 | 29,281,622,812 | 7,078 / 7,200 |
+| 3 | 29,161,694,350 | 28,984,719,472 | 6,567 / 6,557 |
+| 4 | 29,972,114,737 | 28,805,021,259 | 5,925 / 5,673 |
+
+Median launch instructions fell from 29,625,817,039 to
+29,133,171,142 (1.66%). The bulk path was lower in three pairs.
+The ranges overlap and the number of compiled bodies varies, so
+attribution of a full-page gain remains uncertain.
+The diagnostic comparator and guard exited 1. The guard adopted 16
+processes and observed a peak aggregate RSS of 806,191,104 bytes.
+One-minute launch loads were 9.09–10.91 across 18 logical CPUs.
+
+### Active archive diagnostics
+
+The guarded 1× cold visit matched the unchanged active reference PNG,
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+LibJS installed 14,145 native bodies in-process, ran 31,986 native
+entries and bulk-copied 12,368 values in 77 async snapshots. The
+fresh-process revisit opened 4,395 cached bodies with zero misses,
+ran 391,775 native entries and 14,118,938 direct steps with
+`/usr/bin/false` as its compiler, and matched the same pixel reference.
+It recorded the same snapshot and value counts. Both visits reported
+zero script errors. Browser, driver and guard exited zero. The guards
+sampled 759,037,952 and 600,784,896 bytes peak RSS.
+
+A separate instrumented cold replay matched the active reference.
+Its main-thread hardware counter attributed 5,144,638,413 exclusive
+instructions to 519 Promise jobs, 3,537,623,168 to 42 queued
+microtasks, and 2,828,135,174 to 11,229 function preparation scopes.
+These counts subtract nested scopes and include tracing overhead.
+This diagnostic inherited a shared coalition, so only its
+calling-thread readings are reported. Browser, driver and guard
+exited zero, with sampled peak RSS of 764,805,120 bytes.
+
+### Live signed-out check
+
+Fresh direct visits to `https://chatgpt.com/` in Vox with LibJS and
+with JavaScriptCore both displayed “Unable to load site.” Neither
+audit found a composer or reported a script error. Both browser
+processes and guards exited zero. A fresh Brave CDP capture displayed
+the same message and its guard exited zero. An earlier Brave DOM-dump
+attempt timed out at 38 seconds with an empty dump and guard exit 1.
+No live prompt-and-reply result was available on this build.
+
 ## Reading virtual property lengths directly in LibJS on December 5, 2026
 
 An early cold wall-stack sample recorded 597 main-thread stacks,
