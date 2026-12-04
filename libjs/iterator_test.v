@@ -161,6 +161,44 @@ fn test_iterator_collection_distinguishes_yielded_undefined_from_done_and_result
 	assert log.index == 5
 }
 
+fn test_builtin_iterator_value_steps_keep_the_captured_method_and_throw_value() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('
+		var failure = {};
+		var target = [undefined, 0, 42];
+		Object.defineProperty(target, "1", {get() { throw failure }});
+		target;
+	', vm.realm(), 'native-iterator-values.js', unsafe { nil })!
+	array := vm.run(mut script)!
+	global := vm.realm().global_object_record()
+	failure := global.get(mut vm, PropertyName.from_str('failure'))!
+	mut record := get_iterator_sync_value(mut vm, array)!
+	mut iterator := record.iterator
+	iterator.define_direct_property(iterator_next_key, js_undefined(), attribute_configurable)
+	context := vm.running_execution_context()
+	vm.diagnose_native_code(true)!
+	first := iterator_step_value(mut vm, mut record)!
+	assert !first.done && !record.done && first.value.is_undefined()
+	if _ := iterator_step_value(mut vm, mut record) {
+		assert false, 'Expected the value getter to throw'
+	} else {
+		assert is_throw_completion(err) && same_value(thrown_value(err), failure)
+	}
+	assert record.done
+	// IteratorNext invokes the captured method even after [[Done]] was set.
+	third := iterator_step_value(mut vm, mut record)!
+	assert !third.done && third.value.as_i32() == 42
+	last := iterator_step_value(mut vm, mut record)!
+	assert last.done && last.value.is_undefined()
+	assert voidptr(vm.running_execution_context()) == voidptr(context)
+	assert vm.interpreter_stack().depth() == 0
+	activity := vm.diagnose_native_code(false)!
+	assert activity.direct_iterator_value_steps == if direct_iterator_value_steps { u64(4) } else { u64(0) }
+}
+
 fn test_iterator_close_observes_return_before_preserving_original_throw_priority() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

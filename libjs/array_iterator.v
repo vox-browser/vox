@@ -37,6 +37,28 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	assert target.is_object()
 	array := target.as_object()
 	index := iterator.index
+	if direct_iterator_value_steps && iterator.iteration_kind == .value
+		&& array.has_dense_array_properties() && use_direct_array_iteration()
+		&& use_direct_property_reads() && voidptr(array.exotic_slots) == voidptr(empty_exotic_object_slots) {
+		if actual := array.array_object {
+			if index >= u64(actual.length) {
+				iterator.array = js_undefined()
+				return IteratorStepValue{done: true, value: js_undefined()}
+			}
+			// The dense shape stores a contiguous prefix of own data properties.
+			// Indices beyond that prefix can still observe prototype properties.
+			if index < u64(array.properties.len) {
+				value := unsafe { (&Value(array.properties.data))[index] }
+				if !value.is_accessor() && !value.is_special_empty_value() {
+					iterator.index++
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.packed_array_iterator_steps++ }
+					}
+					return IteratorStepValue{value: value}
+				}
+			}
+		}
+	}
 	length := if typed_array := array.exotic_object_slots().typed_array {
 		record := make_typed_array_with_buffer_witness_record(typed_array, .seq_cst)
 		if is_typed_array_out_of_bounds(record) {
@@ -53,7 +75,7 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 		return IteratorStepValue{done: true, value: js_undefined()}
 	}
 	// The pinned source increments the current slot after the observable length
-// getter; it does not overwrite a change made by a reentrant next call.
+	// getter; it does not overwrite a change made by a reentrant next call.
 	iterator.index++
 	// Array-like indices can exceed INT32_MAX; keep their exact Number value.
 	index_number := Value.from_f64(f64(index))

@@ -69,6 +69,37 @@ fn test_array_iterators_yield_sparse_inherited_values_and_real_entry_arrays() {
 	}
 }
 
+fn test_packed_array_iterator_reads_live_elements_and_observes_trailing_holes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut parent := Object.create(vm.realm(), none)
+	mut state := &ArrayIteratorTestState{}
+	parent.define_native_accessor(mut vm, vm.realm(), PropertyName.from_number(2),
+		fn [mut state] (mut vm VM) !Value {
+			state.events << 'inherited'
+			return Value.from_i32(17)
+		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
+	mut array := ArrayObject.create_from(mut vm, vm.realm(), [Value.from_i32(5), Value.from_i32(6)], parent)!
+	mut object := array.object
+	assert object.has_dense_array_properties()
+	mut iterator := ArrayIterator.create(vm.realm(), Value.from_object(object), .value, parent)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	assert iterator.next(mut vm, parent)!.value == Value.from_i32(5)
+	assert object.create_data_property(mut vm, PropertyName.from_number(1), js_undefined())!
+	assert array.set_length(mut vm, PropertyDescriptor{value: Value.from_i32(4)})!
+	yielded := iterator.next(mut vm, parent)!
+	assert !yielded.done && yielded.value.is_undefined()
+	assert object.has_dense_array_properties()
+	assert iterator.next(mut vm, parent)!.value == Value.from_i32(17)
+	assert state.events == ['inherited']
+	assert array.set_length(mut vm, PropertyDescriptor{value: Value.from_i32(3)})!
+	assert iterator.next(mut vm, parent)!.done && iterator.array.is_undefined()
+	assert iterator.index == 3
+	activity := vm.diagnose_native_code(false)!
+	assert activity.packed_array_iterator_steps == if direct_iterator_value_steps { u64(2) } else { u64(0) }
+}
+
 fn test_array_iterator_length_is_live_and_exhaustion_releases_target_permanently() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

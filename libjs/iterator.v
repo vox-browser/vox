@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Runtime/Iterator.{h,cpp}: synchronous iterator records, stepping, closing,
 // and collection. Async iterators and Iterator helpers are separate slices.
 
@@ -8,6 +10,7 @@ const iterator_next_key = PropertyName.from_str('next')
 const iterator_done_key = PropertyName.from_str('done')
 const iterator_value_key = PropertyName.from_str('value')
 const iterator_return_key = PropertyName.from_str('return')
+const direct_iterator_value_steps = os.getenv('VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS') != '0'
 
 @[heap]
 pub struct IteratorRecord {
@@ -94,25 +97,16 @@ pub fn iterator_value(mut vm VM, result &Object) !Value {
 }
 
 pub fn iterator_step(mut vm VM, mut record IteratorRecord) !IteratorStep {
-	return iterator_step_impl(mut vm, mut record, false)
+	return iterator_step_impl(mut vm, mut record, false, true)
 }
 
-fn iterator_step_impl(mut vm VM, mut record IteratorRecord, with_value bool) !IteratorStep {
-	if use_native_iterator_steps() && record.next_method.is_function() {
-		mut function := record.next_method.as_function()
-		if mut function is NativeFunction {
-			if function.iterator_step != unsafe { nil } {
-				step := function.step_iterator(mut vm, Value.from_object(record.iterator)) or {
-					record.done = true
-					return err
-				}
-				if step.done {
-					record.done = true
-					return IteratorStep{done: true}
-				}
-				return IteratorStep{result: IterationResult{done: Value.from_bool(false),
-					value: normal_completion(if with_value { step.value } else { js_undefined() })}}
-			}
+fn iterator_step_impl(mut vm VM, mut record IteratorRecord, with_value bool, check_native bool) !IteratorStep {
+	if check_native {
+		if mut function := native_iterator_step_function(record.next_method) {
+			step := record.run_native_iterator_step(mut vm, mut function)!
+			if step.done { return IteratorStep{done: true} }
+			return IteratorStep{result: IterationResult{done: Value.from_bool(false),
+				value: normal_completion(if with_value { step.value } else { js_undefined() })}}
 		}
 	}
 	result := iterator_next(mut vm, mut record, none)!
@@ -132,6 +126,26 @@ fn iterator_step_impl(mut vm VM, mut record IteratorRecord, with_value bool) !It
 		completion_from_error(err)
 	}
 	return IteratorStep{result: IterationResult{done: done, value: value}}
+}
+
+@[inline]
+fn native_iterator_step_function(method Value) ?&NativeFunction {
+	if !use_native_iterator_steps() || !method.is_object() { return none }
+	function := method.as_object().callable() or { return none }
+	if function is NativeFunction && function.iterator_step != unsafe { nil } { return function }
+	return none
+}
+
+fn (mut record IteratorRecord) run_native_iterator_step(mut vm VM, mut function NativeFunction) !IteratorStepValue {
+	step := function.step_iterator(mut vm, Value.from_object(record.iterator)) or {
+		record.done = true
+		return err
+	}
+	if step.done {
+		record.done = true
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	return step
 }
 
 fn use_native_iterator_steps() bool {
@@ -166,7 +180,15 @@ fn (mut function NativeFunction) step_iterator_in_native_frame(mut vm VM, receiv
 }
 
 pub fn iterator_step_value(mut vm VM, mut record IteratorRecord) !IteratorStepValue {
-	step := iterator_step_impl(mut vm, mut record, true)!
+	if direct_iterator_value_steps {
+		if mut function := native_iterator_step_function(record.next_method) {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_iterator_value_steps++ }
+			}
+			return record.run_native_iterator_step(mut vm, mut function)
+		}
+	}
+	step := iterator_step_impl(mut vm, mut record, true, !direct_iterator_value_steps)!
 	if step.done { return IteratorStepValue{done: true, value: js_undefined()} }
 	if step.result.value.is_error() {
 		record.done = true

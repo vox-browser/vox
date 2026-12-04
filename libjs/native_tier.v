@@ -124,6 +124,8 @@ pub mut:
 	interpreted_shaped_property_stores u64
 	reserved_literal_indices u64
 	native_literal_definition_steps u64
+	direct_iterator_value_steps u64
+	packed_array_iterator_steps u64
 }
 
 pub struct NativeCodeStats {
