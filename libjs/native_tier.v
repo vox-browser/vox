@@ -103,6 +103,7 @@ pub mut:
 	native_direct_binding_hops u64
 	interpreted_binding_hint_hits u64
 	interpreted_shaped_string_hits u64
+	interpreted_tagged_strict_equality_steps u64
 }
 
 pub struct NativeCodeStats {

@@ -688,6 +688,7 @@ const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != 
 const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 	&& !checked_interpreter_operands
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
+const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -905,7 +906,14 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if !left.is_special_empty_value() && !right.is_special_empty_value() {
 						mut known := true
 						mut equal := false
-						if left.is_number() && right.is_number() {
+						left_bits, right_bits := u64(left.bits), u64(right.bits)
+						if inline_tagged_strict_equality && (left_bits < value_cell_min
+							|| right_bits < value_cell_min || (left_bits & right_bits) >= value_i32_tag) {
+							equal = left_bits == right_bits
+							if mut tier := vm.native_tier {
+								if tier.diagnostics { tier.activity.interpreted_tagged_strict_equality_steps++ }
+							}
+						} else if left.is_number() && right.is_number() {
 							equal = left.as_double() == right.as_double()
 						} else if left.tag() != right.tag() {
 							equal = false

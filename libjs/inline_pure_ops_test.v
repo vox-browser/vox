@@ -26,3 +26,28 @@ fn test_inline_strict_equality_branches_and_not_match_generic_semantics() {
 		assert inline_pure_eval(source)! == expected, source
 	}
 }
+
+fn test_inline_strict_equality_compares_tagged_values_without_coercion() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('function same(a, b) {return a === b}
+		function different(a, b) {return a !== b}
+		var object = { valueOf() { throw Error("coercion") } };
+		[same(undefined, undefined), same(null, undefined), same(false, 0),
+		 same(object, undefined), same(-2147483648, -2147483648),
+		 different(2147483647, 2147483646), same(0, -0), same(NaN, NaN)].join()',
+		vm.realm(), 'tagged-equality.js', unsafe { nil })!
+	result := vm.run(mut script)!
+	assert result.as_string().str() == 'true,false,false,false,true,true,true,false'
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	if inline_tagged_strict_equality && inline_interpreter_dispatch {
+		assert activity.interpreted_tagged_strict_equality_steps >= 6
+	} else {
+		assert activity.interpreted_tagged_strict_equality_steps == 0
+	}
+}
