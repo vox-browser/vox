@@ -13,6 +13,7 @@ import platform
 // before it runs.
 
 const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER') == '1'
+const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_INSTRUCTION_COPY') != '0'
 
 struct CodeWriter {
 mut:
@@ -349,8 +350,22 @@ struct CodeCacheContext {
 	synthesized   []&JsFunctionData
 }
 
+// On this ABI the only gap is between the two flags and the operand range.
+// Keep the field writer available for a layout with any other padding.
+@[inline]
+fn code_cache_has_bulk_instruction_layout() bool {
+	return sizeof(Instruction) == 40 && sizeof(OpCode) == 4 && sizeof(Operand) == 4
+		&& sizeof(bool) == 1 && sizeof(InstructionArguments) == 8
+		&& __offsetof(Instruction, op) == 0 && __offsetof(Instruction, dst) == 4
+		&& __offsetof(Instruction, lhs) == 8 && __offsetof(Instruction, rhs) == 12
+		&& __offsetof(Instruction, src) == 16 && __offsetof(Instruction, identifier) == 20
+		&& __offsetof(Instruction, target) == 24 && __offsetof(Instruction, strict) == 28
+		&& __offsetof(Instruction, annex_b) == 29 && __offsetof(Instruction, arguments) == 32
+		&& __offsetof(InstructionArguments, offset) == 0 && __offsetof(InstructionArguments, len) == 4
+}
+
 // Instructions and their compact operand slots are separate aligned regions
-// in the file. Reserve both up front and fill them in one pass over bytecode.
+// in the file. Reserve both together before writing their contents.
 fn (mut w CodeWriter) instructions(executable &Executable) {
 	count := executable.instructions.len
 	w.u32(u32(count))
@@ -364,11 +379,21 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 	unsafe {
 		w.bytes.grow_len(slot_offset + slot_bytes)
 		destination := &u8(w.bytes.data) + start
+		source := &Instruction(executable.instructions.data)
+		slots := &OperandSlots(voidptr(destination + slot_offset))
+		if code_cache_bulk_instruction_copy && code_cache_has_bulk_instruction_layout() {
+			C.memcpy(destination, source, uint(instruction_bytes))
+			for index in 0 .. count {
+				padding := destination + index * int(sizeof(Instruction)) + 30
+				padding[0] = 0
+				padding[1] = 0
+				slots[index] = instruction_operand_slots(&source[index], bases)
+			}
+			return
+		}
 		// Clear instruction padding and the gap before the slot table.
 		vmemset(destination, 0, slot_offset)
-		source := &Instruction(executable.instructions.data)
 		stored := &Instruction(voidptr(destination))
-		slots := &OperandSlots(voidptr(destination + slot_offset))
 		for index in 0 .. count {
 			instruction := &source[index]
 			mut record := &stored[index]

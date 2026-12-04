@@ -70,6 +70,13 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 		constants: [js_undefined()]
 		instructions: [call]
 	}
+	if code_cache_has_bulk_instruction_layout() {
+		unsafe {
+			padding := &u8(executable.instructions.data) + 30
+			padding[0] = 0xab
+			padding[1] = 0xcd
+		}
+	}
 	mut writer := CodeWriter{}
 	writer.u8(42)
 	writer.instructions(executable)
@@ -80,6 +87,13 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	assert count == 1
 	instruction_start := reader.raw_start(1, int(sizeof(Instruction)))!
 	assert instruction_start == 8
+	if code_cache_has_bulk_instruction_layout() {
+		assert writer.bytes[instruction_start + 30..instruction_start + 32] == [u8(0), 0]
+		unsafe {
+			original := &u8(executable.instructions.data) + 30
+			assert original[0] == 0xab && original[1] == 0xcd
+		}
+	}
 	assert reader.bytecode_records_at[Instruction](instruction_start, 1) == [call]
 	slot_start := reader.raw_start(1, int(sizeof(OperandSlots)))!
 	assert slot_start % 8 == 0
