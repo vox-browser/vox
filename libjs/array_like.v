@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const borrow_packed_apply_arguments = os.getenv('VOX_LIBJS_BORROW_PACKED_APPLY_ARGUMENTS') != '0'
+
 pub type ArrayLikeValueCheck = fn (mut vm VM, value Value) !
 
 // Runtime/AbstractOperations.cpp::LengthOfArrayLike, ordinary object path.
@@ -17,24 +21,50 @@ pub fn create_list_from_array_like(mut vm VM, value Value, check_value ArrayLike
 
 // Unlike general list conversion, a call can reject an impossible length
 // before reading any element. Read length only once, after receiver validation.
-fn argument_array_like(mut vm VM, value Value) !(&Object, u64) {
-	if !value.is_object() { return vm.throw_error_type(.type_error, .not_an_object, value.str()) }
-	object := value.as_object()
+fn argument_array_like_length(mut vm VM, object &Object) !u64 {
 	length := length_of_array_like(mut vm, object)!
 	if length > maximum_argument_count {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
-	return object, length
+	return length
 }
 
 pub fn create_argument_list_from_array_like(mut vm VM, value Value) ![]Value {
-	object, length := argument_array_like(mut vm, value)!
+	if !value.is_object() { return vm.throw_error_type(.type_error, .not_an_object, value.str()) }
+	object := value.as_object()
+	length := argument_array_like_length(mut vm, object)!
 	return list_from_array_like(mut vm, object, length, unsafe { nil })
 }
 
 @[direct_array_access]
 fn (mut vm VM) call_with_array_like_arguments(target Value, receiver Value, value Value) !Value {
-	object, length := argument_array_like(mut vm, value)!
+	if !value.is_object() { return vm.throw_error_type(.type_error, .not_an_object, value.str()) }
+	object := value.as_object()
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.array_like_apply_calls++
+			if object.is_arguments_object { tier.activity.arguments_object_apply_calls++ }
+		}
+	}
+	if borrow_packed_apply_arguments {
+		if array := object.array_object {
+			count := object.properties.len
+			if count > 0 && u64(count) == u64(array.length) && u64(count) <= maximum_argument_count
+				&& object.has_dense_array_properties() && object.exotic_slots.proxy_object == none
+				&& object.reads_directly() {
+				// The virtual length and every index are own data. The concrete
+				// callee copies this span before any author code can change it.
+				if callable := borrowing_call_target(target) {
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.packed_apply_calls++ }
+					}
+					argument_values := unsafe { borrow_argument_values(&Value(object.properties.data), count) }
+					return call_resolved_function(mut vm, callable, receiver, argument_values)
+				}
+			}
+		}
+	}
+	length := argument_array_like_length(mut vm, object)!
 	if length == 0 { return call(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) }) }
 	mut stack := vm.interpreter_stack()
 	// Keep values visible to the VM's root traversal while getters run.

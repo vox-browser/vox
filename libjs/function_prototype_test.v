@@ -15,6 +15,47 @@ fn function_test_sum(mut vm VM) !Value {
 	return result
 }
 
+fn test_packed_apply_keeps_arguments_when_a_default_initializer_mutates_the_array() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.native_tier = &NativeTier{diagnostics: true}
+	mut script := Script.parse(r'
+		var args = [undefined, 21];
+		function target(first = (args.length = 0, 20), second) {
+			return this.base + first + second + arguments[1] - 21;
+		}
+		var first = target.apply({base: 1}, args);
+		args = [undefined, 21];
+		var second = Reflect.apply(target, {base: 1}, args);
+		first === 42 && second === 42 && args.length === 0;
+	', vm.realm(), 'packed-apply.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100_000})!.as_bool()
+	activity := vm.native_code_activity()?
+	assert activity.array_like_apply_calls == 2
+	if borrow_packed_apply_arguments && !keep_dictionary_arrays && use_direct_property_reads() {
+		assert activity.packed_apply_calls == 2
+	} else {
+		assert activity.packed_apply_calls == 0
+	}
+}
+
+fn test_apply_with_a_hole_reads_the_prototype_and_later_values_in_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.native_tier = &NativeTier{diagnostics: true}
+	mut script := Script.parse(r'
+		var args = [20];
+		args.length = 3;
+		var proto = {get 1() { args[2] = 21; return 1; }};
+		Object.setPrototypeOf(args, proto);
+		function target(a, b, c) { return a + b + c; }
+		target.apply(null, args) === 42;
+	', vm.realm(), 'apply-inherited-index.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100_000})!.as_bool()
+	activity := vm.native_code_activity()?
+	assert activity.array_like_apply_calls == 1 && activity.packed_apply_calls == 0
+}
+
 fn test_function_metadata_preserves_code_units_and_independent_descriptors() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
