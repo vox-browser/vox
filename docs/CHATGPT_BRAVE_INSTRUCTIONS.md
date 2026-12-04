@@ -1,5 +1,145 @@
 # ChatGPT instruction comparison
 
+## LibJS interpreted packed-array reads on December 4, 2026
+
+Commit `6af864fb9` reads a packed array's own data element from
+the interpreter dispatch loop after checking a live dense shape,
+the numeric index and the receiver's ordinary exotic-slot record.
+Hits skip property-key conversion, lookup and hint-table allocation.
+The usual property path handles trailing holes, inherited properties,
+accessors, coercion, proxies and other exotic receivers.
+
+### Focused instruction measurements
+
+The first prototype ran inside the general property helper. It cut
+the packed fixtures by 37%, with increases up to 4.49% on the
+miss fixtures. Keeping the guard in that helper and removing its
+out-of-line packed lookup cut the packed fixtures by about 38%,
+with a largest observed increase of 1.53%. The retained version
+handles a hit before entering the helper or preparing a hint table.
+
+Five alternating pairs in the same staged, 33-unit, preallocated
+production component measured 480,000 reads per fixture. No native
+entries were installed in the component. Results were checked outside
+the hardware counter and input hashes stayed fixed.
+
+| Fixture | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Packed array, dynamic index | 330,690,760 | 167,090,182 | -49.47% |
+| Packed array, constant index | 332,620,616 | 167,008,574 | -49.79% |
+| Dictionary array | 383,957,779 | 391,282,112 | +1.91% |
+| Hole with inherited element | 466,058,539 | 476,742,537 | +2.29% |
+| Ordinary object, numeric key | 311,966,191 | 320,623,698 | +2.78% |
+| Named property | 262,486,833 | 262,518,326 | +0.01% |
+| Negative index | 649,983,701 | 658,782,648 | +1.35% |
+| Fractional index | 2,471,064,377 | 2,468,830,526 | -0.09% |
+
+The native-property, array-element and execution-budget regressions
+passed with both policies in default GC, `-gc none` and staged
+production preallocation with arena and retired-heap poisoning.
+The packed-only function had no property hint table with the shortcut
+enabled. The tests also cover stored undefined, bounds changes,
+negative zero, named numeric keys, receiver-sensitive getters,
+proxies, coercion and typed arrays. They used V `0.5.2 93c6188` and
+the staged production compiler (SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`)
+with `-memory-limit 10G -enable-globals -cc clang`. The exact AST
+corpus passed 99 of 100 fixtures and exited 1 on the existing
+`classes.js` mismatch.
+
+### Baseline profile and production execution
+
+A separate baseline diagnostic used executable
+`095e7d5e0f29842f95e5acf847caf74bc6abc7efeb2da9d34aa3f3934240ea62`
+before the packed-array change. Its main thread retired
+40,778,597,213 instructions through PNG encoding with tracing.
+Exclusive scopes attributed 5,182,075,593 to 519 Promise jobs,
+3,817,844,791 to 42 queued microtasks, 2,339,678,003 to seven
+collections and 2,176,484,259 to 10,885 executable preparations.
+The first trace attempt produced the exact PNG and a normal
+browser exit, but scoped stage tracing was unset. Its parser
+exited 1. The second run enabled both tracing settings and
+passed the browser, verifier, parser and guard checks. The
+inherited coalition reading was excluded from this diagnostic.
+
+The production candidate was `6af864fb9` with 33 parallel C
+units, executable SHA-256
+`5fe0c2a0cefe1ed4f210bad2272ae4db7f1180e67bff32e9d79a42ab4bae95cf`
+and source-input SHA-256
+`7e4fcb48d21bcf12c8307e95b64c34d8e64934cccea4c6985c4397e7f5aef980`.
+The cold active 1× replay used the shortcut **129,114** times
+and made 13,430 native entries with 127,155 direct steps.
+It installed 10,913 bodies in-process. The control recorded zero
+packed reads and made 14,979 native entries. Both passed the
+unchanged active content and PNG checks with JavaScriptCore
+uninitialized. Their browser, verifier and guard exits were zero.
+
+A first fresh-process revisit with Clang disabled passed the
+content, pixels and browser exit checks and reopened 4,394
+bodies. Its verifier and guard returned 1 for nine cache misses
+and the resulting compiler error. After one training visit
+with compilation enabled, the next compiler-disabled process
+reopened 4,395 bodies, ran 391,679 native entries and took
+13,742,139 direct steps. It had zero misses and new compilation.
+Its browser, verifier and guard exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+The unchanged original-author archive used an unfocused
+1024×768 document at 2×, an empty private profile and cache
+for each browser, and five seconds of settlement. OS filesystem
+and shader caches were retained. Both browser coalitions were
+counted from launch. Vox ended at PNG encoding and Brave’s
+interval brackets PNG capture and CDP delivery.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 28,760,202,288 | 17,281,954,537–17,285,362,896 | 3,995 |
+| 2 | 28,945,235,499 | 16,858,051,303–16,882,893,695 | 4,636 |
+| 3 | 29,835,505,103 | 17,073,948,541–17,086,686,728 | 5,024 |
+| 4 | 29,399,151,740 | 16,896,957,634–16,902,458,434 | 4,256 |
+| 5 | 29,083,777,045 | 16,869,597,422–16,887,249,493 | 4,377 |
+| 6 | 29,707,381,974 | 16,934,074,854–16,940,749,875 | 4,381 |
+| 7 | 29,131,896,111 | 16,858,413,345–16,879,647,629 | 4,250 |
+
+All seven pairs passed content, exact pixels, ownership and
+browser exit checks. The medians were **29,131,896,111** for
+Vox and **16,896,957,634** for Brave’s lower bound. The highest
+Vox count over the lowest Brave lower bound was **1.7698×**.
+The threshold remains unmet. Host loads were 6.77–9.93 on
+18 CPUs. The guard adopted 54 processes, sampled 870,514,688
+bytes peak RSS and returned the comparator’s exit 1.
+
+### Matched cold Vox replays
+
+Both arms used the same production binary, private cold caches,
+archive and capture scope. The only policy difference was
+`VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS`.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 31,214,750,411 | 30,032,700,640 | 6,039 / 5,916 |
+| 2 | 30,191,058,088 | 29,835,322,578 | 5,788 / 6,311 |
+| 3 | 30,413,800,855 | 30,120,449,333 | 6,940 / 6,171 |
+| 4 | 29,913,700,996 | 29,350,741,998 | 5,273 / 4,889 |
+
+All four pairs passed content, exact pixels, ownership and
+browser exit checks. The median fell from **30,302,429,471.5**
+to **29,934,011,609**, a **1.22% reduction**. All four pairs
+improved and the ranges overlapped by 206,748,337 instructions.
+The guard adopted 16 processes, sampled 761,970,688 bytes peak
+RSS and returned the diagnostic comparator’s exit 1. Host
+loads were 10.00–12.77.
+
+### Live guest chat
+
+A fresh LibJS browser used the configured SOCKS route and typed
+“Reply with exactly hello” with native key events. The layout
+audit verified visible prompt and reply text. It recorded 233,375
+packed interpreter reads, 1,194,395 compiled entries and
+37,509,410 direct native steps. JavaScriptCore remained
+uninitialized. Browser and guard exits were zero.
+
 ## LibJS compiled strict equality on December 4, 2026
 
 Commit `8be4efee8` classifies strict-equality operands in one
