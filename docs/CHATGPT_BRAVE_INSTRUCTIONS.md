@@ -1,5 +1,165 @@
 # ChatGPT instruction comparison
 
+## Writing LibJS arm64 operand rows directly on December 4, 2026
+
+Commit `efc696a40` lowers each function's arm64 step rows into the
+aligned compiler batch. It reuses the portable row lowering and
+preserves row order, fallback rows, property table offsets and the
+mapped image format. A failed lowering restores the prior logical
+length before returning the compilation error. The same-build
+control is `VOX_LIBJS_NATIVE_DIRECT_TABLE_ROWS=0`.
+
+### Profiling and the table builder
+
+Two active cold samples used the preceding `1c7c51d71` bundle, with
+executable SHA-256
+`f43261a652565d0faa6cb9210d93c2e15a42ebd542fae6861993a9ea02bbc8d9`.
+The 0.85-second and 2.1-second sample offsets caught 4 of 357 and
+13 of 605 main-thread stacks inside background batch preparation.
+The visits installed 10,423 and 10,159 bodies in 110 and 118 mapped
+batches. Both browsers and drivers exited zero and matched the active
+1× reference. Both guards returned 125 during teardown because
+children remained. These wall samples are separate from the timed
+comparisons.
+
+The isolated table builder used 16-body and 128-body fixtures with
+240 preparations per trial. Both modes lowered bytecode from parsed
+JavaScript with numeric, control-flow and property operations. The
+calling-thread counter excludes parsing, executing the fixture, and
+checking the emitted image SHA-256. Seven alternating pairs per size
+produced the same image bytes, directly lowered row counts and JavaScript
+results in both arms.
+
+| Batch size | Copied rows median | Direct rows median | Reduction |
+| --- | ---: | ---: | ---: |
+| 16 bodies | 58,545,834 | 57,106,064 | 2.46% |
+| 128 bodies | 463,019,807 | 451,327,516 | 2.53% |
+
+The 16-body image SHA-256 was
+`0b52901d385a4cb53945015a98bbd5f1de58300f09f575266b633d85f88fb301`
+and the 128-body image SHA-256 was
+`b5fe98965554aa4399a9510fbe213559b95971814df50a81b128df0b445aa831`.
+The staged component executable SHA-256 was
+`f4bf0558faaa9292e344f32a382e23e5a3fc028e85667ac3ee2090fc0e500d76`.
+The guard exited zero at 1,651,458,048 bytes peak sampled RSS.
+
+The arm64 binary-object, mapper and portable bulk-function suites
+passed nine builds and 15 executions in default GC, `-gc none`,
+and staged production preallocation with arena and retired-heap
+poisoning. The regression checks the copied bytes and offsets and
+verifies that an invalid jump leaves preceding rows intact. Runtime
+checks cover exception handling, instruction budgets, resumption and
+both linker fallbacks. The first focused build rejected the V array
+length assignment outside its required unsafe block. The corrected
+guard exited zero at 1,560,477,696 bytes peak sampled RSS.
+
+The checks used V `0.5.2 93c6188`, `-memory-limit 10G`,
+`-enable-globals`, `-cc clang` and `-skip-running`. The staged
+production build used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus exited 1 with 99 of 100 passing and
+the existing `classes.js` mismatch. The VM checks its broader
+limits every 5,000,000 instructions.
+
+### Production measurements
+
+The managed bundle at `efc696a40` used 33 parallel C units. Its
+executable SHA-256 was
+`492eb5ba099095f17dfa8e1602fdabf236f0b32e2c39795bed0576d0a45c6d89`
+and its build-input SHA-256 was
+`cc9c72846746a7b3e7f8f725f73023075e08a304d613c3b245d5231c74011e94`.
+The receipt records existing local changes in the shared checkout.
+The archive, viewport, references and launch counter scope match
+the quiet-compiler comparison below. Vox sampled at encoded PNG
+availability. Brave's bounds bracket encoding and CDP delivery.
+
+Four alternating cold pairs used the same executable and switched
+only the operand-row writer. Native compilation remained enabled.
+
+| Pair | Copied rows | Direct rows | Compiled bodies, copied / direct |
+| --- | ---: | ---: | ---: |
+| 1 | 28,215,194,002 | 28,433,986,086 | 4,261 / 4,757 |
+| 2 | 28,186,522,631 | 28,723,810,733 | 4,119 / 3,994 |
+| 3 | 28,276,723,501 | 28,207,877,168 | 4,508 / 4,126 |
+| 4 | 28,371,555,077 | 28,346,791,104 | 4,374 / 4,377 |
+
+The launch-to-PNG medians were 28,245,958,751.5 and
+28,390,388,595. The direct arm retired fewer instructions in two
+pairs. The runs compiled different numbers of bodies, and the
+cohort shows no clear full-page saving. All eight captures passed
+content, exact pixels, ownership and browser exits. The guard
+adopted 16 processes, sampled 758,808,576 bytes peak RSS and returned
+the diagnostic comparator's exit 1. Launch loads were 10.54–19.68.
+
+### Default LibJS compared with Brave
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 28,653,346,659 | 17,212,018,881–17,245,546,614 | 4,248 |
+| 2 | 28,672,322,605 | 16,900,316,473–16,900,650,239 | 3,740 |
+| 3 | 28,540,140,745 | 16,832,034,931–16,843,608,606 | 3,735 |
+| 4 | 29,275,852,147 | 16,855,469,640–16,875,179,635 | 5,146 |
+| 5 | 28,957,168,362 | 16,865,479,672–16,875,368,556 | 4,121 |
+| 6 | 29,272,836,982 | 16,921,393,901–16,921,435,195 | 5,270 |
+| 7 | 29,120,118,630 | 16,978,777,598–16,978,798,360 | 4,889 |
+
+All seven alternating pairs passed content, exact pixels, process
+ownership and browser exits. The medians were **28,957,168,362**
+for Vox and **16,900,316,473** for Brave's lower bound. The highest
+Vox count divided by the lowest Brave lower bound was **1.7393×**.
+Vox compiled in-process in all trials, with zero external compiler
+invocations and JavaScriptCore uninitialized. Vox compiled fewer
+bodies than in the preceding Brave cohort. The guard adopted 49
+processes, sampled 862,732,288 bytes peak RSS and returned the
+comparator's threshold exit 1. Launch loads ranged from 6.47 to
+9.50 on 18 logical CPUs.
+
+### Active replay and live guest
+
+The cold active replay compiled 14,145 bodies in 246 mapped
+batches and executed 1,233 native entries and 11,300 direct steps.
+A fresh process with its compiler disabled reopened 4,395 bodies
+and executed 391,777 native entries and 13,737,884 direct steps,
+with zero misses and zero new compilation. It passed the reuse
+check at capture and shutdown. Both replays matched the active
+1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both browsers and guards exited zero. The LibJS smoke passed.
+
+A live signed-out visit used the configured SOCKS route and
+native keyboard input to submit “Reply with exactly hello”.
+Both the prompt and “hello” reply were visible. LibJS compiled
+7,062 bodies in 57 in-process batches and executed 819,625
+native entries and 26,797,263 direct steps. JavaScriptCore stayed
+uninitialized. The browser, driver and guard exited zero, and
+the final layout audit listed no native script errors.
+
+### VM fallback dispatch diagnostic
+
+The captured 2.1-second profile's cache had 118 mapped images,
+10,159 bodies and 550,142 step rows. There were 114,165 rows
+assigned to the VM and 58,417 adjacent VM-row pairs. These are
+static table counts. The CPU diagnostic compiled the generated
+runner source from the production bundle. A standalone caller
+executed 2,400 repetitions of 512-row tables with the same
+callback counts, return positions and results.
+
+| Rows | Baseline for all fallbacks | Loop on all fallbacks | Baseline for marked runs | Loop at marked run heads |
+| --- | ---: | ---: | ---: | ---: |
+| Five VM rows then one move | 36,402,526 | 34,358,588 | 36,403,655 | 37,086,301 |
+| Alternating VM and move rows | 35,171,326 | 38,857,726 | 35,252,027 | 35,195,209 |
+| Move rows only | 33,328,126 | 33,328,126 | 33,387,775 | 33,394,950 |
+
+Each column reports the median of seven calling-thread pairs per
+fixture. The broad loop saved instructions on grouped rows and
+added instructions on alternating rows. Marking the start of each
+VM run removed the large alternating penalty, while the grouped
+fixture retired more instructions. Both corrected probes and
+guards exited zero. The first marked probe exited before compilation
+because it expected different whitespace in the generated C.
+Vox keeps the existing dispatch.
+
 ## In-process compilation at the quiet checkpoint on December 4, 2026
 
 Commit `1c7c51d71` makes the quiet scheduler map its first small batch
