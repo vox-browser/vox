@@ -24,6 +24,7 @@ mut:
 	stats       NativeCodeStats
 	diagnostics bool
 	activity    NativeCodeActivity
+	generic_fallbacks [opcode_count]u64
 	persistent ?&NativeCodeCache
 }
 
@@ -61,6 +62,7 @@ pub mut:
 	own_global_binding_reads u64
 	compact_reference_reads u64
 	direct_slow_steps u64
+	generic_fallbacks []NativeFallbackActivity
 	planned_call_steps u64
 	global_binding_hint_hits u64
 	entry_cache_hits u64
@@ -154,7 +156,7 @@ pub fn (mut vm VM) diagnose_native_code(enabled bool) !NativeCodeActivity {
 	}
 	mut tier := vm.native_tier or { return error('Native tier is not initialized') }
 	tier.diagnostics = enabled
-	mut previous := tier.activity
+	mut previous := tier.activity_snapshot()
 	$if test {
 		bindings := diagnose_binding_lookup_for_testing(enabled)
 		previous.binding_lookup_cache_hits = bindings.hits
@@ -176,6 +178,7 @@ pub fn (mut vm VM) diagnose_native_code(enabled bool) !NativeCodeActivity {
 		previous.register_call_metadata_reads = diagnose_register_call_metadata_for_testing(enabled)
 	}
 	tier.activity = NativeCodeActivity{}
+	tier.generic_fallbacks = [opcode_count]u64{}
 	return previous
 }
 
@@ -292,8 +295,12 @@ pub fn (mut vm VM) close_native_code() ! {
 fn native_slow_step(opaque voidptr, pc u32) u32 {
 	mut invocation := unsafe { &NativeInvocation(opaque) }
 	mut vm := invocation.vm
+	mut diagnostic_tier := unsafe { &NativeTier(nil) }
 	if mut tier := vm.native_tier {
-		if tier.diagnostics { tier.activity.slow_steps++ }
+		if tier.diagnostics {
+			diagnostic_tier = tier
+			tier.activity.slow_steps++
+		}
 	}
 	mut frame := vm.current_context()
 	frame.program_counter = pc
@@ -306,11 +313,9 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		&& use_direct_accessor_dispatch() && invocation.operand_slots != unsafe { nil }
 		&& native_write_shaped_property(frame, invocation.executable, pc,
 			unsafe { &invocation.operand_slots[pc] }) {
-		if mut tier := vm.native_tier {
-			if tier.diagnostics {
-				tier.activity.direct_slow_steps++
-				tier.activity.native_shaped_property_stores++
-			}
+		if diagnostic_tier != unsafe { nil } {
+			diagnostic_tier.activity.direct_slow_steps++
+			diagnostic_tier.activity.native_shaped_property_stores++
 		}
 		frame.program_counter = pc + 1
 		return pc + 1
@@ -318,11 +323,14 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
 		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
 			.typeof_binding, .get_callee_and_this]
-	if direct {
-		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.direct_slow_steps++ } }
-	}
-	next := (if direct { vm.execute_native_dynamic(instruction, invocation.executable) }
+	next := (if direct {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.direct_slow_steps++ }
+			vm.execute_native_dynamic(instruction, invocation.executable)
+		}
 		else {
+			if diagnostic_tier != unsafe { nil } {
+				diagnostic_tier.generic_fallbacks[int(instruction.op)]++
+			}
 			slots := if invocation.operand_slots != unsafe { nil } {
 				unsafe { &invocation.operand_slots[pc] }
 			} else { unsafe { &OperandSlots(nil) } }

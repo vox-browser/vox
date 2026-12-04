@@ -34,13 +34,19 @@ fn test_native_dynamic_handlers_share_conversion_throw_call_and_constructor_sema
 			'make(C,42).x===42 && kind()==="undefined"',
 			'var held;invoke({},function(a){held=arguments;return a},42);held[0]===42',
 		] { assert dynamic_test_run(mut vm, source)!.to_boolean(), source }
+		snapshot := vm.native_code_activity() or { panic('native diagnostics unavailable') }
 		activity := vm.diagnose_native_code(false)!
 		assert activity.entries > 0 && activity.slow_steps > 0
+		assert activity.generic_fallbacks == snapshot.generic_fallbacks
+		assert activity.generic_fallbacks.len > 0
+		assert activity.generic_fallbacks.any(it.opcode == 'get_property') == !enabled
+		assert vm.native_code_activity() == none
 		assert (activity.direct_slow_steps > 0) == enabled
 		assert (activity.compact_reference_reads > 0) == enabled
 		assert vm.execution_context_stack().len == 1
 		assert vm.interpreter_stack().depth() == 0
 	}
+	assert vm.diagnose_native_code(false)!.generic_fallbacks.len == 0
 	set_native_dynamic_dispatch_for_testing(true)
 	set_compact_reference_reads_for_testing(true)
 }
