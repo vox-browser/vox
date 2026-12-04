@@ -47,6 +47,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			packed_index_exotic_slots: if packed_indices { empty_exotic_object_slots } else { nil }
 			packed_property_activity: property_activity
 			packed_named_exotic_slots: if packed_names { empty_exotic_object_slots } else { nil }
+			packed_computed_names: packed_names && native_packed_computed_names
 		}
 	}
 	stack.native_depth = depth + 1

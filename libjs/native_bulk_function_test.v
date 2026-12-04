@@ -86,14 +86,10 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 	assert modes[0] == modes[1]
 }
 
-fn test_bulk_packed_named_reads_check_the_live_key_and_preserve_property_semantics() {
+fn test_bulk_computed_reads_check_the_live_key_and_preserve_property_semantics() {
 	if !native_bulk_functions_enabled || !use_native_word_literals() || !use_native_primitive_ops() { return }
 	native_bulk_functions_for_test = true
-	set_native_indices_for_testing(false)
-	defer {
-		native_bulk_functions_for_test = false
-		set_native_indices_for_testing(true)
-	}
+	defer { native_bulk_functions_for_test = false }
 	directory := os.join_path(os.temp_dir(), 'vox-bulk-named-${rand.uuid_v4()}')
 	defer { os.rmdir_all(directory) or {} }
 	mut vm := VM.create()
@@ -120,16 +116,21 @@ fn test_bulk_packed_named_reads_check_the_live_key_and_preserve_property_semanti
 	var inherited=read(item,"résumè").join(":")==="55:55:55";
 	var length=read([1,2,3],"length").join(":")==="3:3:3";
 	var index=read([1,2,3],"0").join(":")==="1:1:1";
+	var numeric=read([1,2,3],1).join(":")==="2:2:2";
+	var conversions=0;
+	var coerced=read({x:57},{toString(){conversions++;return "x"}}).join(":")==="57:57:57" && conversions===3;
 	var proxy=new Proxy({x:60},{get(o,k){return o[k]+1}});
 	var trapped=read(proxy,"x").join(":")==="61:61:61";
 	var f=function(){};
 	var prototypes=read(f,"prototype").every(v=>v.constructor===f);
-	initial && changed && other && empty && reordered && getter && inherited && length && index && trapped && prototypes;',
+	initial && changed && other && empty && reordered && getter && inherited && length && index && numeric && coerced && trapped && prototypes;',
 		vm.realm(), 'bulk-named-property.js', unsafe { nil })!
 	assert vm.run(mut script)!.to_boolean()
 	mut tier := vm.native_tier or { panic('Missing native tier') }
 	selected := tier.observed.filter(it.name.str() == 'read')
 	assert selected.len == 1 && selected[0].instructions.len >= native_bulk_function_minimum
+	plan := native_bulk_function(selected[0], native_bulk_function_minimum)!
+	assert plan.steps.filter(it[0] == native_plan_index).len == 3
 	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
 	compiled := build.load(build.compile()!)!
 	tier.handle = compiled.handle
@@ -139,8 +140,11 @@ fn test_bulk_packed_named_reads_check_the_live_key_and_preserve_property_semanti
 	vm.diagnose_native_code(true)!
 	assert vm.run(mut script)!.to_boolean()
 	activity := vm.diagnose_native_code(false)!
-	assert activity.entries >= 11 && activity.specialized_property_steps > 0
-	assert (activity.native_packed_named_hits > 0) == (native_packed_named_reads && native_shaped_string_reads
+	assert activity.entries >= 13 && activity.specialized_property_steps > 0
+	assert activity.native_index_steps > 0
+	assert activity.native_packed_named_hits == activity.native_packed_computed_name_hits
+	assert (activity.native_packed_computed_name_hits > 0) == (native_packed_computed_names
+		&& native_packed_named_reads && native_shaped_string_reads
 		&& native_direct_property_operands && !check_native_property_plans && !checked_interpreter_operands
 		&& use_native_dynamic_dispatch() && use_wide_property_hints() && use_direct_property_reads()
 		&& use_compact_reference_reads() && use_primitive_property_keys())

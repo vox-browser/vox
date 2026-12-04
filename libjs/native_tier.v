@@ -128,6 +128,7 @@ pub mut:
 	direct_iterator_value_steps u64
 	packed_array_iterator_steps u64
 	native_packed_named_hits u64
+	native_packed_computed_name_hits u64
 }
 
 pub struct NativeCodeStats {
@@ -156,6 +157,7 @@ struct NativeInvocation {
 	packed_index_exotic_slots &ObjectExoticSlots = unsafe { nil }
 	packed_property_activity &NativeCodeActivity = unsafe { nil }
 	packed_named_exotic_slots &ObjectExoticSlots = unsafe { nil }
+	packed_computed_names bool
 mut:
 	failure ?IError
 	ended   bool
