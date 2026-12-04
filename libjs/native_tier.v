@@ -131,6 +131,7 @@ pub mut:
 	native_packed_computed_name_hits u64
 	linear_keyed_collection_puts u64
 	keyed_collection_index_builds u64
+	compact_keyed_collection_indexes u64
 }
 
 pub struct NativeCodeStats {

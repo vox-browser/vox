@@ -35,17 +35,18 @@ fn test_keyed_collection_builds_its_index_from_live_entries() {
 		collection.put(mut vm, Value.from_i32(i32(i + 1)), Value.from_i32(i32(i)))
 	}
 	assert collection.entries.len == keyed_collection_index_threshold - 1
-	assert (collection.buckets.len == 0) == defer_keyed_collection_index
+	assert (collection.bucket_head(keyed_collection_hash(js_undefined())) == 0) == defer_keyed_collection_index
 	assert collection.find(js_undefined()) == 0 && collection.find(tiny) == 1
 	assert collection.find(Value.from_i32(3)) == -1
 	collection.put(mut vm, Value.from_i32(10), Value.from_i32(12))
-	assert collection.buckets.len > 0
+	assert collection.bucket_head(keyed_collection_hash(js_undefined())) > 0
 	assert collection.find(js_undefined()) == 0 && collection.find(tiny) == 1
 	assert collection.remove(tiny) && collection.find(js_undefined()) == 0
 	assert collection.find(Value.from_i32(3)) == -1
 	activity := vm.diagnose_native_code(false)!
 	assert activity.linear_keyed_collection_puts == if defer_keyed_collection_index { u64(keyed_collection_index_threshold) } else { u64(0) }
 	assert activity.keyed_collection_index_builds == if defer_keyed_collection_index { u64(1) } else { u64(0) }
+	assert activity.compact_keyed_collection_indexes == if use_compact_keyed_collection_index { u64(1) } else { u64(0) }
 }
 
 fn test_set_iterator_spans_clear_and_index_creation() {

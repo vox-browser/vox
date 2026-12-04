@@ -9,6 +9,7 @@ const keyed_string_hint_slots = 16
 const use_keyed_string_hints = os.getenv('VOX_LIBJS_KEYED_STRING_HINTS') != '0'
 const keyed_collection_index_threshold = 8
 const defer_keyed_collection_index = os.getenv('VOX_LIBJS_DEFER_KEYED_COLLECTION_INDEX') == '1'
+const use_compact_keyed_collection_index = os.getenv('VOX_LIBJS_COMPACT_KEYED_COLLECTION_INDEX') != '0'
 
 struct KeyedStringHints {
 mut:
@@ -35,6 +36,7 @@ mut:
 	entries []KeyedCollectionEntry
 	// Heads and links are entry indices plus one. Zero ends the chain.
 	buckets map[u64]int
+	compact_index KeyedCollectionIndex
 	string_hints &KeyedStringHints = unsafe { nil }
 	size u64
 }
@@ -104,16 +106,39 @@ fn (collection &KeyedCollection) find_linear(key Value) int {
 	return 0
 }
 
+@[inline]
+fn (collection &KeyedCollection) bucket_head(hash u64) int {
+	return if use_compact_keyed_collection_index { collection.compact_index.get(hash) } else { collection.buckets[hash] }
+}
+
+@[inline]
+fn (mut collection KeyedCollection) set_bucket_head(hash u64, head int) {
+	if use_compact_keyed_collection_index {
+		collection.compact_index.set(hash, head)
+	} else {
+		collection.buckets[hash] = head
+	}
+}
+
+fn (mut collection KeyedCollection) record_index_allocation(mut vm VM) {
+	if use_compact_keyed_collection_index && collection.compact_index.buckets.len == 0 {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.compact_keyed_collection_indexes++ }
+		}
+	}
+}
+
 // Entry positions only grow, including across clear(). Build the index once
 // at the threshold and keep it thereafter, so tombstones cannot lengthen the scan.
 @[direct_array_access]
-fn (mut collection KeyedCollection) index_live_entries() {
+fn (mut collection KeyedCollection) index_live_entries(mut vm VM) {
 	for index in 0 .. collection.entries.len {
 		mut entry := &collection.entries[index]
 		if !entry.active { continue }
 		hash := keyed_collection_hash(entry.key)
-		entry.next = collection.buckets[hash]
-		collection.buckets[hash] = index + 1
+		entry.next = collection.bucket_head(hash)
+		collection.record_index_allocation(mut vm)
+		collection.set_bucket_head(hash, index + 1)
 	}
 }
 
@@ -128,7 +153,7 @@ fn (collection &KeyedCollection) find(key Value) int {
 		}
 	}
 	if collection.uses_linear_lookup() { return collection.find_linear(key) - 1 }
-	link, _ := collection.find_link(key, collection.buckets[keyed_collection_hash(key)])
+	link, _ := collection.find_link(key, collection.bucket_head(keyed_collection_hash(key)))
 	return link - 1
 }
 
@@ -150,7 +175,7 @@ fn (mut collection KeyedCollection) put(mut vm VM, key Value, value Value) {
 		link = collection.find_linear(key)
 	} else {
 		hash = keyed_collection_hash(key)
-		head = collection.buckets[hash]
+		head = collection.bucket_head(hash)
 		link, _ = collection.find_link(key, head)
 	}
 	if link != 0 {
@@ -161,13 +186,14 @@ fn (mut collection KeyedCollection) put(mut vm VM, key Value, value Value) {
 	collection.entries << KeyedCollectionEntry{key: canonical_key, value: value, next: head}
 	if linear {
 		if collection.entries.len == keyed_collection_index_threshold {
-			collection.index_live_entries()
+			collection.index_live_entries(mut vm)
 			if mut tier := vm.native_tier {
 				if tier.diagnostics { tier.activity.keyed_collection_index_builds++ }
 			}
 		}
 	} else {
-		collection.buckets[hash] = collection.entries.len
+		collection.record_index_allocation(mut vm)
+		collection.set_bucket_head(hash, collection.entries.len)
 	}
 	if use_keyed_string_hints && key.is_string() && key.as_string().length_in_utf16_code_units() >= 16 {
 		if collection.string_hints == unsafe { nil } {
@@ -189,13 +215,15 @@ fn (mut collection KeyedCollection) remove(key Value) bool {
 		return true
 	}
 	hash := keyed_collection_hash(key)
-	link, previous := collection.find_link(key, collection.buckets[hash])
+	link, previous := collection.find_link(key, collection.bucket_head(hash))
 	if link == 0 { return false }
 	next := collection.entries[link - 1].next
 	if previous != 0 {
 		collection.entries[previous - 1].next = next
 	} else if next != 0 {
-		collection.buckets[hash] = next
+		collection.set_bucket_head(hash, next)
+	} else if use_compact_keyed_collection_index {
+		collection.compact_index.delete(hash)
 	} else {
 		collection.buckets.delete(hash)
 	}
@@ -206,7 +234,11 @@ fn (mut collection KeyedCollection) remove(key Value) bool {
 
 fn (mut collection KeyedCollection) clear() {
 	for index in 0 .. collection.entries.len { collection.entries[index] = KeyedCollectionEntry{ active: false } }
-	collection.buckets.clear()
+	if use_compact_keyed_collection_index {
+		collection.compact_index.clear()
+	} else {
+		collection.buckets.clear()
+	}
 	collection.size = 0
 }
 
