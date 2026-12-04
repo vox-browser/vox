@@ -73,7 +73,7 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 	set_compact_reference_reads_for_testing(true)
 }
 
-fn test_compiled_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
+fn test_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }
 	mut vm := VM.create()
@@ -84,8 +84,8 @@ fn test_compiled_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 	dynamic_test_run(mut vm, 'function store(o, key, value) { "use strict"; o[key] = value; return value; }
 		var first = { x: 0, y: 0 }; store(first, "x", 1)')!
 	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
-	vm.diagnose_native_code(true)!
-	assert dynamic_test_run(mut vm, '
+	source := '
+		first = { x: 0, y: 0 };
 		var coercions = 0, setterValue = 0, revised = { y: 2, x: 3 };
 		var aliases = { "2": 1, "02": 2 };
 		var key = { toString() { ++coercions; return "x"; } };
@@ -100,15 +100,25 @@ fn test_compiled_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 		threw && first.x === 13 && first.y === 0 && revised.x === 12 && revised.y === 2 &&
 			coercions === 1 && setterValue === 14 && array.length === 1 &&
 			aliases[2] === 21 && aliases["02"] === 22;
-	')!.to_boolean()
-	activity := vm.diagnose_native_code(false)!
-	assert activity.entries > 0
-	if native_shaped_property_writes && !resolve_slow_operands && !checked_interpreter_operands
-		&& use_direct_accessor_dispatch() && vm.realm().global_object_record().get(mut vm,
-			PropertyName.from_str('revised'))!.as_object().property_shape != unsafe { nil } {
-		assert activity.native_shaped_property_stores >= 3
-	} else {
-		assert activity.native_shaped_property_stores == 0
+	'
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, source)!.to_boolean()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		revised := vm.realm().global_object_record().get(mut vm, PropertyName.from_str('revised'))!.as_object()
+		shaped := revised.property_shape != unsafe { nil } && use_direct_accessor_dispatch()
+		if native && shaped && native_shaped_property_writes && !resolve_slow_operands && !checked_interpreter_operands {
+			assert activity.native_shaped_property_stores >= 3
+		} else {
+			assert activity.native_shaped_property_stores == 0
+		}
+		if !native && shaped && inline_interpreter_dispatch && interpreted_shaped_property_writes && !convert_constant_keys {
+			assert activity.interpreted_shaped_property_stores >= 3
+		} else if !native || !interpreted_shaped_property_writes {
+			assert activity.interpreted_shaped_property_stores == 0
+		}
 	}
 }
 

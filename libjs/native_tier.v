@@ -114,6 +114,7 @@ pub mut:
 	native_direct_shaped_steps u64
 	fused_call_parameter_bindings u64
 	native_shaped_property_stores u64
+	interpreted_shaped_property_stores u64
 }
 
 pub struct NativeCodeStats {

@@ -1050,6 +1050,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// Nullish bases, uninitialized operands and non-object bases keep
 					// execute_instruction()'s messages and coercions.
 					if left.is_object() && !right.is_special_empty_value() && !source.is_special_empty_value() {
+						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
+							&& write_shaped_property(executable, pc, unsafe { &Object(left.bits) }, right, source) {
+							$if test { if property_hint_diagnostics { property_hint_hits++ } }
+							if mut tier := vm.native_tier {
+								if tier.diagnostics { tier.activity.interpreted_shaped_property_stores++ }
+							}
+							pc++
+							continue
+						}
 						frame.program_counter = pc
 						vm.execute_property_write(instruction, executable, left, right, source) or {
 							if !is_throw_completion(err) { return err }
