@@ -1,5 +1,16 @@
 module libjs
 
+fn test_lookup_hashes_preserve_raw_utf16_units_and_views() {
+	units := [u16(0x61), 0, 0xd800, 0xe9, 0xdfff, 0xffff]!
+	text := Utf16String{units: unsafe { &units[0] }, count: units.len}
+	view := Utf16String{units: unsafe { &units[1] }, count: units.len - 2}
+	assert utf16_lookup_hash(Utf16String{}) == 0xcbf29ce484222325
+	assert binding_lookup_hash(text) == 0x387d03cdbb9d0a4d
+	assert property_lookup_hash(PropertyName.from_utf16(text)) == 0x387d03cdbb9d0a4d
+	assert binding_lookup_hash(view) == 0xa01e061e5cab62a9
+	assert property_lookup_hash(PropertyName.from_utf16(view)) == 0xa01e061e5cab62a9
+}
+
 fn lookup_test_object() (&VM, &Object) {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

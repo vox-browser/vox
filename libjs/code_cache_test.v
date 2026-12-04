@@ -5,7 +5,8 @@ import hash
 import os
 
 fn test_implementation_controls_keep_the_bytecode_cache_identity() {
-	for flag in ['VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT', 'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN'] {
+	for flag in ['VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT', 'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN',
+		'VOX_LIBJS_UTF16_LOOKUP_ARRAY_WALK'] {
 		assert_code_cache_control_keeps_identity(flag)
 	}
 }

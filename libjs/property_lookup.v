@@ -85,11 +85,8 @@ fn property_lookup_hash(key PropertyName) u64 {
 		.number_key { return u64(key.number) * 1099511628211 + 1 }
 		.symbol_key { return u64(uint(key.as_symbol())) * 1099511628211 + 2 }
 		.string_key {
-			mut hash := u64(14695981039346656037)
-			for unit in if key.string_value == unsafe { nil } { []u16{} } else { key.string_value.as_slice() } {
-				hash = (hash ^ u64(unit)) * 1099511628211
-			}
-			return hash
+			if key.string_value == unsafe { nil } { return utf16_lookup_hash_offset }
+			return utf16_lookup_hash(*key.string_value)
 		}
 	}
 }
