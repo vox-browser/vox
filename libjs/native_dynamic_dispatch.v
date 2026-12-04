@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const interpreted_shaped_string_reads = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_STRING_READS') != '0'
+
 $if test {
 	__global fast_binding_reads_disabled bool
 	pub fn set_fast_binding_reads_for_testing(enabled bool) { fast_binding_reads_disabled = !enabled }
@@ -120,9 +124,34 @@ fn (mut vm VM) execute_property_read(left Value, right Value, strict bool) !Valu
 // execute_property_read() for a get_property instruction with its position hint.
 fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, strict bool, hint &u32) !Value {
 	if left.is_object() && use_compact_reference_reads() {
-		key := vm.operand_property_key(key_operand, right)!
+		object := left.as_object()
+		key := if interpreted_shaped_string_reads && !convert_constant_keys && use_primitive_property_keys() && right.is_string() {
+			text := right.as_string()
+			$if test {
+				if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
+				else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
+			}
+			position := unsafe { *hint }
+			if position < u32(object.properties.len) && object.property_shape != unsafe { nil } {
+				value := object.shaped_string_hint_value(text, position)
+				if !value.is_special_empty_value() {
+					$if test { if property_hint_diagnostics { property_hint_hits++ } }
+					record_direct_property_read()
+					if mut tier := vm.native_tier {
+						if tier.diagnostics {
+							tier.activity.compact_reference_reads++
+							tier.activity.interpreted_shaped_string_hits++
+						}
+					}
+					return value
+				}
+			}
+			PropertyName.from_primitive_string(text)
+		} else {
+			vm.operand_property_key(key_operand, right)!
+		}
 		vm.record_compact_reference_read()
-		return left.as_object().hinted_get(mut vm, key, left, hint)
+		return object.hinted_get(mut vm, key, left, hint)
 	}
 	// A primitive string's own properties are its length and indices; any
 	// other key is String.prototype.[[Get]] with the string as receiver, as

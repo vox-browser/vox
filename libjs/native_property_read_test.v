@@ -232,6 +232,38 @@ fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
 		&& use_direct_property_reads())
 }
 
+fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	assert property_native_run(mut vm, '
+		function read(o,k){return o[k]}
+		var o={"résumé":40,"résumè":50};
+		var first=read(o,"résumé")===40 && read(o,"résumé")===40;
+		o["résumé"]=41;
+		var current=read(o,"résumé")===41 && read(o,"résumè")===50;
+		Object.defineProperty(o,"résumè",{get(){return this["résumé"]+1},configurable:true});
+		var getter=read(o,"résumè")===42;
+		delete o["résumè"];
+		Object.setPrototypeOf(o,{"résumè":43});
+		var inherited=read(o,"résumè")===43;
+		var special={x:0,"7":44,"07":45,"":undefined};
+		var other=read(special,"7")===44 && read(special,"7")===44 && read(special,"07")===45 && read(special,"")===undefined;
+		var proxy=new Proxy({x:46},{get(target,key){return target[key]+1}});
+		var trapped=read(proxy,"x")===47;
+		var calls=0;
+		var coerced=read(o,{toString(){calls++;return "résumé"}})===41 && calls===1;
+		var f=function(){};
+		first && current && getter && inherited && other && trapped && coerced && read(f,"prototype").constructor===f;
+	')!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	assert (activity.interpreted_shaped_string_hits > 0) == (interpreted_shaped_string_reads
+		&& !convert_constant_keys && use_wide_property_hints() && use_direct_property_reads())
+}
+
 fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 	cache := os.join_path(os.temp_dir(), 'vox-property-reopen-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }

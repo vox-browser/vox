@@ -125,11 +125,11 @@ fn native_property_step_at(mut invocation NativeInvocation, plan &u32, strict bo
 	return pc + 1
 }
 
-// The shaped ordinary object's named key and value share a packed offset.
-// Confirm the live UTF-16 key in place, before constructing a PropertyName.
+// A shaped ordinary object's own key and value share a packed offset.
+// Check the live string or canonical index before constructing a PropertyName.
 // Accessors, lazy prototypes and every ambiguous case use ordinary [[Get]].
 @[inline]
-fn (object &Object) native_shaped_string_value(text &PrimitiveString, position u32) Value {
+fn (object &Object) shaped_string_hint_value(text &PrimitiveString, position u32) Value {
 	shape := object.property_shape
 	if shape == unsafe { nil } || position >= u32(object.properties.len) || shape.dense_array
 		|| position >= u32(shape.metadata.len) || object.array_object != none
@@ -137,16 +137,17 @@ fn (object &Object) native_shaped_string_value(text &PrimitiveString, position u
 		|| !use_wide_property_hints() || !use_direct_property_reads() {
 		return js_special_empty_value()
 	}
-	value := unsafe { (&Value(object.properties.data))[position] }
-	if value.is_accessor() || u64(value.bits) == lazy_function_prototype_bits {
-		return js_special_empty_value()
-	}
 	key := unsafe { (&PropertyMetadata(shape.metadata.data))[position].key }
-	// Canonical numeric keys in a shape are number keys. Comparing only a
-	// string entry is exact, without reclassifying the live string as an index.
-	if key.kind != .string_key || key.string_value == unsafe { nil }
+	if key.kind == .number_key {
+		index := property_name_array_index(&text.utf16)
+		if index == 0xffffffff || index != key.number { return js_special_empty_value() }
+	} else if key.kind != .string_key || key.string_value == unsafe { nil }
 		|| key.string_value.count != text.utf16.count
 		|| !utf16_spans_equal(key.string_value.units, text.utf16.units, text.utf16.count) {
+		return js_special_empty_value()
+	}
+	value := unsafe { (&Value(object.properties.data))[position] }
+	if value.is_accessor() || u64(value.bits) == lazy_function_prototype_bits {
 		return js_special_empty_value()
 	}
 	return value
@@ -178,7 +179,7 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		object := left.as_object()
 		text := right.as_string()
 		if compiler_owned && native_shaped_string_reads {
-			direct := object.native_shaped_string_value(text, unsafe { *hint })
+			direct := object.shaped_string_hint_value(text, unsafe { *hint })
 			if !direct.is_special_empty_value() {
 				$if test { if property_hint_diagnostics { property_hint_hits++ } }
 				record_direct_property_read()
