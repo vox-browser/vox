@@ -1,6 +1,27 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+fn test_short_utf16_word_comparisons_preserve_unaligned_span_boundaries() {
+	values := [u16(0), 0xd800, 0x0041, 0x0100, 0xdc00, 0xffff, 0x20, 0x42, 0x1234]
+	for count in 0 .. values.len + 1 {
+		byte_count := count * int(sizeof(u16))
+		mut left := []u8{len: byte_count + 2, init: 0x55}
+		mut right := []u8{len: byte_count + 2, init: 0xaa}
+		unsafe {
+			C.memcpy(&u8(left.data) + 1, values.data, uint(byte_count))
+			C.memcpy(&u8(right.data) + 1, values.data, uint(byte_count))
+		}
+		a := unsafe { &u16(voidptr(&u8(left.data) + 1)) }
+		b := unsafe { &u16(voidptr(&u8(right.data) + 1)) }
+		assert utf16_spans_equal(a, b, count)
+		for byte_index in 1 .. byte_count + 1 {
+			right[byte_index] ^= 0x01
+			assert !utf16_spans_equal(a, b, count)
+			right[byte_index] ^= 0x01
+		}
+	}
+}
+
 fn test_fixed_ascii_spelling_comparison_preserves_exact_units_and_boundaries() {
 	for spelling in ['', 'arguments', 'eval', 'await', 'async', 'yield', '#constructor', 'use strict', '\x00x'] {
 		units := utf16(spelling)

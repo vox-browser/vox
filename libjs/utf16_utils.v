@@ -1,6 +1,9 @@
 module libjs
 
+import os
+
 const max_short_primitive_string_units = int(sizeof(voidptr)) - int(sizeof(u8))
+const short_utf16_compare = os.getenv('VOX_LIBJS_SHORT_UTF16_COMPARE') != '0'
 
 // UTF-16 strings retain a code-unit span. Builders use ordinary V arrays
 // until the final length is known.
@@ -176,6 +179,16 @@ fn utf16_equals(a []u16, b []u16) bool {
 fn utf16_spans_equal(a &u16, b &u16, count int) bool {
 	if count == 0 || voidptr(a) == voidptr(b) { return true }
 	if count == 1 { return unsafe { C.memcmp(a, b, sizeof(u16)) } == 0 }
+	if u64(count) <= 8 && short_utf16_compare {
+		if count == 2 { return unsafe { C.memcmp(a, b, sizeof(u32)) } == 0 }
+		if count == 3 {
+			return unsafe { C.memcmp(a, b, sizeof(u32)) == 0 && C.memcmp(a + 2, b + 2, sizeof(u16)) == 0 }
+		}
+		// The head and tail may overlap. Each comparison stays within
+		// the checked length, including on unaligned mapped views.
+		return unsafe { C.memcmp(a, b, sizeof(u64)) == 0
+			&& (count == 4 || C.memcmp(a + (count - 4), b + (count - 4), sizeof(u64)) == 0) }
+	}
 	return unsafe { C.memcmp(a, b, uint(count) * sizeof(u16)) } == 0
 }
 
@@ -184,6 +197,17 @@ fn utf16_spans_equal(a &u16, b &u16, count int) bool {
 @[inline]
 fn utf16_equals_ascii(units []u16, spelling string) bool {
 	if units.len != spelling.len { return false }
+	if short_utf16_compare {
+		data := unsafe { &u8(units.data) }
+		for index in 0 .. units.len {
+			mut unit := u16(0)
+			byte := unsafe { spelling.str[index] }
+			if byte > 0x7f { return false }
+			unsafe { C.memcpy(&unit, data + index * int(sizeof(u16)), sizeof(u16)) }
+			if unit != u16(byte) { return false }
+		}
+		return true
+	}
 	for index, byte in spelling {
 		if byte > 0x7f || units[index] != u16(byte) { return false }
 	}
