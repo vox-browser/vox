@@ -308,3 +308,23 @@ fn test_native_declarative_scope_projects_the_live_concrete_record() {
 	with_scope := ObjectEnvironment.create(object, true, Environment(function))
 	assert native_declarative_binding_environment(Environment(with_scope)) == unsafe { nil }
 }
+
+fn test_native_hinted_binding_reads_the_current_module_record() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	name := utf16_string('local')
+	mut first := ModuleEnvironment.create(vm.realm())
+	mut second := ModuleEnvironment.create(vm.realm())
+	first.create_mutable_binding(mut vm, name, true)!
+	first.initialize_binding(mut vm, name, Value.from_i32(11), .normal)!
+	second.create_mutable_binding(mut vm, name, true)!
+	second.initialize_binding(mut vm, name, Value.from_i32(13), .normal)!
+	mut inner := FunctionEnvironment.create(Environment(first))
+	mut hint := no_binding_hint
+	assert vm.native_binding_value(&name, &hint, Environment(inner)).as_i32() == 11
+	assert hint == u32(1) << 24
+	inner.outer = Environment(second)
+	assert vm.native_hinted_binding(Environment(inner), hint, &name).value.as_i32() == 13
+	assert second.delete_binding(mut vm, name)!
+	assert vm.native_hinted_binding(Environment(inner), hint, &name) == unsafe { nil }
+}

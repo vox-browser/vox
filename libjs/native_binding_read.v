@@ -261,11 +261,11 @@ fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &U
 	// the running scope. Load that live outer directly after checking that
 	// the first record has no lookup hooks.
 	if hops == 1 && direct_binding_hop {
-		current := environment or { return unsafe { nil } }
-		if current is FunctionEnvironment {
-			environment = current.DeclarativeEnvironment.EnvironmentBase.outer
-		} else if current is DeclarativeEnvironment {
-			environment = current.EnvironmentBase.outer
+		inner := environment or { return unsafe { nil } }
+		if inner is FunctionEnvironment {
+			environment = inner.DeclarativeEnvironment.EnvironmentBase.outer
+		} else if inner is DeclarativeEnvironment {
+			environment = inner.EnvironmentBase.outer
 		} else {
 			return unsafe { nil }
 		}
@@ -274,22 +274,26 @@ fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &U
 		}
 	} else {
 		for _ in 0 .. hops {
-			current := environment or { return unsafe { nil } }
-			declarative := native_declarative_binding_environment(current)
+			ancestor := environment or { return unsafe { nil } }
+			declarative := native_declarative_binding_environment(ancestor)
 			// Lookup hooks always go through the ordinary VM.
 			if declarative == unsafe { nil } { return unsafe { nil } }
 			environment = declarative.outer
 		}
 	}
-	current := environment or { return unsafe { nil } }
+	target := environment or { return unsafe { nil } }
 	index := coordinate & binding_hint_index_mask
-	declarative := native_declarative_binding_environment(current)
+	declarative := native_declarative_binding_environment(target)
 	if declarative != unsafe { nil } { return declarative.hinted_binding(int(index), name) }
-	if use_native_scoped_binding_reads() && current is ModuleEnvironment {
+	// The module lookup borrows the environment itself. Taking the embedded
+	// record's address through the smart cast makes V box the scope reference.
+	address := environment_identity(target)
+	if use_native_scoped_binding_reads() && target is ModuleEnvironment {
+		module_scope := unsafe { &ModuleEnvironment(address) }
 		binding := if index & module_import_hint == 0 {
-			current.DeclarativeEnvironment.hinted_binding(int(index), name)
-		} else if current.hinted_binding_matches(index, name) {
-			current.native_import_binding(int(index & module_import_position_mask))
+			module_scope.DeclarativeEnvironment.hinted_binding(int(index), name)
+		} else if module_scope.hinted_binding_matches(index, name) {
+			module_scope.native_import_binding(int(index & module_import_position_mask))
 		} else { unsafe { &DeclarativeBinding(nil) } }
 		if mut tier := vm.native_tier {
 			if tier.diagnostics && binding != unsafe { nil } && binding.initialized
