@@ -1,5 +1,124 @@
 # ChatGPT instruction comparison
 
+## LibJS parser declaration plans on December 4, 2026
+
+A separate cold diagnostic on production build `590bbd159`
+attributed 2,051,186,059 exclusive main-thread instructions to
+10,179 function preparations. The traced main thread retired
+38,806,548,134 instructions, including 5,173,946,776 in Promise
+jobs, 3,792,653,272 in queued microtasks, and 1,931,144,988 in
+heap collections. The active, 1× replay matched its retained
+PNG and passed LibJS execution and content checks. The browser,
+trace parser, and guard exited zero. The diagnostic traced
+instruction counters and sampled stacks, so its totals are
+separate from the uninstrumented comparisons.
+
+Commit `bb7dd71ef` uses the parser's ordered hoist plan and
+skips the var-declaration walk when the parser lists no var,
+function, or Annex B declarations. The fallback handles bodies
+without parser scope metadata. Seven alternating first-call
+pairs per fixture used the same production-preallocated binary
+and 1,600 initially uncompiled functions per run. Source parsing
+and caller compilation preceded the timed interval. Every pair
+improved and checked the JavaScript result after timing.
+
+| Function body | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| No declarations | 83,091,773 | 76,783,780 | -7.59% |
+| Lexical declarations only | 67,155,982 | 58,487,367 | -12.91% |
+| Ordinary vars | 58,072,442 | 57,250,444 | -1.42% |
+| Duplicate function declarations | 116,779,061 | 105,926,239 | -9.29% |
+| Annex B | 104,537,340 | 102,198,011 | -2.24% |
+
+The test disabled the plan with
+`VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS=0`. The component
+and guard exited zero with 120,995,840 bytes peak sampled RSS.
+Function-compilation-cache, labelled-function, block-function,
+parameter, and bytecode-codec checks passed in both policies
+with default GC, `-gc none`, and poisoned production
+preallocation. All 15 builds and 30 executions exited zero.
+Tests used V `0.5.2 93c6188` with
+`-memory-limit 10G -enable-globals -cc clang`. The preallocated
+compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 cases and exited 1 for
+the existing `classes.js` mismatch.
+
+### Production and live execution
+
+The managed build at `bb7dd71ef` used 33 parallel C units.
+The executable and source-input SHA-256 hashes were
+`cdd53ab3593823a9499b8c2e838d84d99026baae09045bc5575edad44425795c`
+and
+`34b067813a440500f884f094c56a9ba9279ab0e7f42f7746cc8f22786e963e30`.
+The active cold replay compiled 10,904 bodies, ran 14,084 native
+entries and 30,140 direct steps, skipped 10,670 var walks,
+and used 92 parser hoist plans. Both declaration-plan counters
+were zero in the disabled cold control. A fresh process reopened
+4,395 compiled bodies with the compiler disabled, zero misses,
+and no new compilation. It ran 391,777 entries and 13,737,818
+direct steps. The smoke, both cold runs, and revisit passed
+with zero exits. JavaScriptCore remained uninitialized.
+
+A fresh guest browser over the configured SOCKS route submitted
+“Reply with exactly hello” using native keyboard input. The live
+audit verified the visible prompt and reply, 912,147 native
+entries, and 23,180,920 direct steps. Browser and guard exited
+zero, and JavaScriptCore remained uninitialized.
+
+### Cold ChatGPT comparison against Brave
+
+Seven alternating pairs used the original author bytes and
+unchanged pixel references in the sealed archive
+`chatgpt-home-20261104-v2`. The unfocused viewport was
+1024×768 CSS pixels at 2×. Profiles and caches were private
+and cold, the settle period was five seconds, and OS filesystem
+and shader caches were retained. The exclusive coalition count
+starts at launch. Vox ends at PNG encoding. Brave's interval
+brackets PNG capture and CDP delivery. The archive manifest
+SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,358,443,602 | 16,855,602,956–16,895,757,599 | 3,864 |
+| 2 | 28,856,980,863 | 16,990,169,362–16,996,566,530 | 3,864 |
+| 3 | 29,554,219,178 | 16,827,873,972–16,844,956,694 | 3,865 |
+| 4 | 29,090,572,112 | 16,811,058,736–16,839,466,855 | 3,866 |
+| 5 | 28,920,258,842 | 16,797,033,766–16,818,859,534 | 3,868 |
+| 6 | 29,031,671,662 | 16,835,517,005–16,870,265,287 | 4,006 |
+| 7 | 29,047,126,971 | 16,813,608,119–16,828,895,353 | 4,254 |
+
+Every run passed content, exact pixels, ownership, and normal
+browser exits. The medians were **29,047,126,971** for Vox
+and **16,827,873,972** for Brave's lower bound. Highest Vox over
+lowest Brave was **1.7595×**, above the target. One-minute host
+load at launch was 5.62–6.49 on 18 CPUs. The guard adopted 51
+processes, sampled 864,944,128 bytes peak RSS, and returned the
+comparator's threshold exit 1.
+
+### Matched cold Vox replay
+
+Four diagnostic pairs used the same Vox executable, scope, and
+cold-cache policy with the declaration plan enabled or disabled.
+All eight runs passed the content, pixel, ownership, and browser
+exit checks.
+
+| Pair | Disabled | Enabled | Disabled / enabled compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,294,736,713 | 30,156,880,776 | 4,504 / 6,681 |
+| 2 | 30,550,805,032 | 29,655,971,664 | 9,157 / 5,159 |
+| 3 | 30,068,263,153 | 31,112,161,849 | 5,672 / 5,658 |
+| 4 | 29,948,878,085 | 31,259,239,419 | 5,653 / 6,683 |
+
+The median was 30,008,570,619 disabled and 30,634,521,312.5
+enabled, a 2.09% increase. Only the second pair improved. The
+ranges overlapped and the count of compiled bodies varied between
+launches. This cohort did not establish a page-level speedup.
+One-minute host load was 6.25–7.74. The guard adopted 16
+processes, sampled 758,235,136 bytes peak RSS, and returned the
+diagnostic comparator's exit 1.
+
 ## LibJS compiled packed-array reads on December 4, 2026
 
 Commit `8a53ce88d` lowers an owned packed-array read through the
