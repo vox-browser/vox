@@ -468,6 +468,11 @@ fn decode_native_cache_record(text string) !NativeCacheRecord {
 }
 
 fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key bool) {
+	mut lookup := NativeBatchReceiptLookup{}
+	tier.prepare_cached_entry_with_receipts(executable, defer_key, mut lookup)
+}
+
+fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executable, defer_key bool, mut lookup NativeBatchReceiptLookup) {
 	mut cache := tier.persistent or { return }
 	address := voidptr(executable)
 	if _ := tier.entries[address] { return }
@@ -494,7 +499,7 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key 
 		tier.set_native_entry(executable, entry.entry)
 		return
 	}
-	receipt := cache.batch_receipt(key)
+	receipt := cache.batch_receipt_in_lookup(key, mut lookup)
 	if receipt != none || native_cache_record_exists(cache.directory, key) {
 		started := time.sys_mono_now()
 		if entry := cache.load_with_receipt(key, receipt) {
@@ -518,8 +523,8 @@ fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key 
 	cache.pending[key] = executable
 }
 
-// Keep ownership and lookup on the VM thread. A sibling compiler can publish
-// after the directory was created, so resolve through the ordinary record path.
+// Keep ownership and lookup on the VM thread. Check for sibling publications
+// on each idle slice, including after creating a new cache directory.
 fn (mut tier NativeTier) resolve_cold_native_cache_keys(limit int) bool {
 	return tier.resolve_native_cache_key_queue(limit, false)
 }
@@ -532,10 +537,11 @@ fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecti
 	defer { platform.leave_persistent(persistent) }
 	remaining := cache.cold_executables.len - cache.cold_executable_cursor
 	end := if limit < remaining { cache.cold_executable_cursor + limit } else { cache.cold_executables.len }
+	mut lookup := NativeBatchReceiptLookup{}
 	for cache.cold_executable_cursor < end {
 		executable := cache.cold_executables[cache.cold_executable_cursor]
 		cache.keys.delete(voidptr(executable))
-		tier.prepare_cached_entry(executable, false)
+		tier.prepare_cached_entry_with_receipts(executable, false, mut lookup)
 		cache.cold_executable_cursor++
 	}
 	if end < cache.cold_executables.len { return false }
@@ -544,9 +550,16 @@ fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecti
 	return true
 }
 
-// Every executable checks for its record once; the path is temporary (about
-// 1 KB each, 4.6 MB over a GitHub visit in the never-reset arena).
+// Cache directories are already absolute and keys contain only hexadecimal
+// ASCII. On POSIX one stat can check the individual record with no arena.
 fn native_cache_record_exists(directory string, key string) bool {
+	$if !windows {
+		if !native_cache_probe_each_key {
+			result := C.vox_libjs_native_record_exists(&char(directory.str), uint(directory.len),
+				&char(key.str), uint(key.len))
+			if result >= 0 { return result == 1 }
+		}
+	}
 	$if prealloc {
 		scope := unsafe { prealloc_scope_begin() }
 		defer { unsafe { prealloc_scope_free_after(scope) } }

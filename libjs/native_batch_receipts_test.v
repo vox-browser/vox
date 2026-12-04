@@ -18,22 +18,29 @@ fn test_native_batch_receipts_preserve_symbol_order_and_refresh_after_publicatio
 	second := '2'.repeat(64)
 	third := '3'.repeat(64)
 	mut cache := NativeCodeCache{directory: directory, abi: abi}
-	assert cache.batch_receipt(first) == none
+	mut lookup := NativeBatchReceiptLookup{}
+	assert cache.batch_receipt_in_lookup(first, mut lookup) == none
 	publish_native_batch_receipt(directory, abi, library, digest, [second, first])!
-	first_record := cache.batch_receipt(first) or { panic('missing published entry') }
-	second_record := cache.batch_receipt(second) or { panic('missing published entry') }
+	lookup = NativeBatchReceiptLookup{}
+	first_record := cache.batch_receipt_in_lookup(first, mut lookup) or { panic('missing published entry') }
+	second_record := cache.batch_receipt_in_lookup(second, mut lookup) or { panic('missing published entry') }
 	assert first_record.symbol == 1
 	assert second_record.symbol == 0
-	assert cache.batch_receipt(third) == none
+	assert cache.batch_receipt_in_lookup(third, mut lookup) == none
 	publish_native_batch_receipt(directory, abi, library, digest, [third])!
-	third_record := cache.batch_receipt(third) or { panic('missing sibling entry') }
+	if !native_cache_probe_each_key {
+		for lookup.remaining_misses > 0 {
+			assert cache.batch_receipt_in_lookup(third, mut lookup) == none
+		}
+	}
+	third_record := cache.batch_receipt_in_lookup(third, mut lookup) or { panic('missing sibling entry') }
 	assert third_record.symbol == 0
 	assert cache.batch_files.len == 2
 	assert cache.batch_records.len == 3
 	scratch := platform.begin_thread_scratch('overwrite receipt input buffers')
 	_ := []u8{len: 1024 * 1024, init: 0xa5}
 	scratch.finish()
-	restored := cache.batch_receipt(first) or { panic('missing retained entry') }
+	restored := cache.batch_receipt_in_lookup(first, mut lookup) or { panic('missing retained entry') }
 	assert restored.key == first && restored.library == library && restored.library_sha256 == digest
 }
 
@@ -54,9 +61,33 @@ fn test_native_batch_receipts_ignore_truncation_wrong_identity_and_partial_publi
 	os.write_file(os.join_path(root, name + '.tmp'), contents)!
 	os.write_file(os.join_path(root, name), contents[..contents.len - 8])!
 	mut cache := NativeCodeCache{directory: directory, abi: abi}
-	assert cache.batch_receipt(key) == none
-	assert cache.batch_receipt(wrong_key) == none
+	mut lookup := NativeBatchReceiptLookup{}
+	assert cache.batch_receipt_in_lookup(key, mut lookup) == none
+	assert cache.batch_receipt_in_lookup(wrong_key, mut lookup) == none
 	assert cache.batch_records.len == 0
 	publish_native_batch_receipt(directory, abi, library, digest, [key])!
-	assert cache.batch_receipt(key) != none
+	lookup = NativeBatchReceiptLookup{}
+	assert cache.batch_receipt_in_lookup(key, mut lookup) != none
+}
+
+fn test_individual_native_receipt_lookup_handles_missing_files_and_directories() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-individual-' + rand.uuid_v4())
+	os.mkdir_all(directory)!
+	defer { os.rmdir_all(directory) or {} }
+	key := '1'.repeat(64)
+	path := os.join_path(directory, key + '.json')
+	assert !native_cache_record_exists(directory, key)
+	os.mkdir(path)!
+	assert !native_cache_record_exists(directory, key)
+	os.rmdir(path)!
+	os.write_file(path, '{}')!
+	assert native_cache_record_exists(directory, key)
+	assert native_cache_record_exists(directory + os.path_separator, key)
+	$if !windows {
+		alias := '2'.repeat(64)
+		os.symlink(path, os.join_path(directory, alias + '.json'))!
+		assert native_cache_record_exists(directory, alias)
+		os.rm(path)!
+		assert !native_cache_record_exists(directory, alias)
+	}
 }

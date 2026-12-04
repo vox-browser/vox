@@ -10,6 +10,12 @@ const native_batch_receipt_header = 'vox-libjs-native-batch-v1'
 const native_batch_receipt_limit = 128
 const native_batch_receipt_max_bytes = 16384
 const native_batch_receipts_disabled = os.getenv('VOX_LIBJS_NATIVE_BATCH_RECEIPTS') == '0'
+const native_cache_probe_each_key = os.getenv('VOX_LIBJS_NATIVE_PROBE_EACH_KEY') == '1'
+
+struct NativeBatchReceiptLookup {
+mut:
+	remaining_misses int
+}
 
 $if test {
 	__global native_batch_receipts_disabled_for_test bool
@@ -44,11 +50,20 @@ fn publish_native_batch_receipt(directory string, abi string, library string, di
 }
 
 fn (mut cache NativeCodeCache) batch_receipt(key string) ?NativeCacheRecord {
+	mut lookup := NativeBatchReceiptLookup{}
+	return cache.batch_receipt_in_lookup(key, mut lookup)
+}
+
+fn (mut cache NativeCodeCache) batch_receipt_in_lookup(key string, mut lookup NativeBatchReceiptLookup) ?NativeCacheRecord {
 	if !use_native_batch_receipts() { return none }
 	if record := cache.batch_records[key] { return record }
-	// A sibling may publish while this VM runs. Only a miss checks the
-	// batch directory, and only a changed directory adds unseen receipts.
-	cache.refresh_batch_receipts()
+	// Consecutive idle lookups share the directory check. Start each slice
+	// with a fresh lookup and bound even an explicit synchronous flush.
+	if lookup.remaining_misses == 0 || native_cache_probe_each_key {
+		cache.refresh_batch_receipts()
+		lookup.remaining_misses = cold_native_cache_key_batch_size
+	}
+	lookup.remaining_misses--
 	return cache.batch_records[key] or { return none }
 }
 

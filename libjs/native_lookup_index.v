@@ -94,6 +94,7 @@ fn use_native_lookup_index() bool {
 #include "@VMODROOT/libjs/native_lookup_identity.h"
 
 fn C.vox_libjs_native_file_identity(path &char, out &u64) int
+fn C.vox_libjs_native_record_exists(directory &char, directory_length uint, key &char, key_length uint) int
 fn C.vox_libjs_native_executable_identity(out &u64) int
 
 // File identity for the verified-digest shortcut; '' when unavailable, which

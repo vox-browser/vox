@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
-import os
-
 pub struct NativeModuleTemplateBatch {
 pub:
 	next_index  int
@@ -25,7 +23,7 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	result.prepared++
 	key := cache.key(executable)
 	if key == '' || key in cache.entries || key in cache.pending
-		|| os.is_file(os.join_path(cache.directory, key + '.json')) {
+		|| native_cache_record_exists(cache.directory, key) {
 		return
 	}
 	// This body has not executed. Actual invocations still perform their own
