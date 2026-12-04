@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
 import strings
+
+const native_direct_arm64_table_rows = os.getenv('VOX_LIBJS_NATIVE_DIRECT_TABLE_ROWS') != '0'
 
 // NativeEntry passes eight arguments in registers. Darwin arm64 puts the
 // runner's added u32 and two pointers at stack offsets 0, 8 and 16. Each
@@ -48,19 +51,48 @@ fn native_arm64_operand_tables(executables []&Executable, mut tables NativeBulkT
 	mut entries := []NativeArm64BulkEntry{cap: executables.len}
 	mut fast_count := 0
 	for executable in executables {
-		plan := native_bulk_function(executable, 1)!
-		if plan.steps.len == 0 { return error('Invalid native plan length') }
 		steps := tables.data.len
-		tables.append_words(&plan.steps[0][0], plan.steps.len, 6, false)
+		property_rows, lowered := append_native_arm64_step_rows(executable, mut tables)!
 		mut properties := -1
-		if plan.properties.len > 0 {
+		if property_rows.len > 0 {
 			properties = tables.data.len
-			tables.append_words(&plan.properties[0][0], plan.properties.len, native_property_plan_words, false)
+			tables.append_words(&property_rows[0][0], property_rows.len, native_property_plan_words, false)
 		}
-		entries << NativeArm64BulkEntry{length: u32(plan.steps.len), steps_offset: steps, property_offset: properties}
-		fast_count += plan.fast_count
+		entries << NativeArm64BulkEntry{length: u32(executable.instructions.len), steps_offset: steps, property_offset: properties}
+		fast_count += lowered
 	}
 	return entries, fast_count
+}
+
+fn append_native_arm64_step_rows(executable &Executable, mut tables NativeBulkTables) !([][native_property_plan_words]u32, int) {
+	count := executable.instructions.len
+	if count == 0 || count != int(executable.bytecode_length) { return error('Invalid native plan length') }
+	start := tables.data.len
+	row_size := int(sizeof([6]u32))
+	if !native_direct_arm64_table_rows || start % int(sizeof(u32)) != 0 {
+		plan := native_bulk_function(executable, 1)!
+		tables.append_words(&plan.steps[0][0], count, 6, false)
+		return plan.properties, plan.fast_count
+	}
+	if count > (max_int - start) / row_size { return error('Native step table exceeds array capacity') }
+	// The batch owns this aligned byte vector. Fill every new row in place
+	// before an appended property table can move its storage.
+	mut steps := [][6]u32{}
+	unsafe {
+		tables.data.grow_len(count * row_size)
+		steps = array{
+			data: &u8(tables.data.data) + start
+			len: count
+			cap: count
+			element_size: row_size
+		}
+	}
+	plan := lower_native_bulk_function(executable, mut steps) or {
+		unsafe { tables.data.len = start }
+		return err
+	}
+	tables.offsets << start
+	return plan.properties, plan.fast_count
 }
 
 // Both linker fallbacks use the same table bytes and optimized runner.

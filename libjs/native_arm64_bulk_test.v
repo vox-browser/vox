@@ -39,6 +39,23 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		write_native_preamble(mut preamble, true, true)
 		mut tables := NativeBulkTables{binary: true}
 		entries, fast_count := native_arm64_operand_tables(selected, mut tables)!
+		mut copied := NativeBulkTables{binary: true}
+		mut copied_fast_count := 0
+		for index, executable in selected {
+			plan := native_bulk_function(executable, 1)!
+			entry := entries[index]
+			assert entry.length == u32(plan.steps.len) && entry.steps_offset == copied.data.len
+			copied.append_words(&plan.steps[0][0], plan.steps.len, 6, false)
+			if plan.properties.len > 0 {
+				assert entry.property_offset == copied.data.len
+				copied.append_words(&plan.properties[0][0], plan.properties.len, native_property_plan_words, false)
+			} else {
+				assert entry.property_offset == -1
+			}
+			copied_fast_count += plan.fast_count
+		}
+		assert tables.data == copied.data && tables.offsets == copied.offsets
+		assert fast_count == copied_fast_count
 		c_source, assembly := native_arm64_bulk_text(entries, tables.data.len, preamble.str())
 		if fast_count == 0 { panic('Expected directly lowered instructions') }
 		table_file := os.join_path(job, native_table_file)
@@ -129,4 +146,16 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		for index, executable in selected { tier.set_native_entry(executable, linked.entries[index]) }
 		assert vm.run(mut script)!.as_string().str() == expected
 	}
+}
+
+fn test_arm64_operand_tables_leave_previous_rows_intact_on_a_lowering_error() {
+	mut tables := NativeBulkTables{binary: true, data: [u8(1), 2, 3, 4], offsets: [0]}
+	malformed := &Executable{
+		instructions: [Instruction{op: .jump, target: 1}]
+		bytecode_length: 1
+	}
+	if _, _ := native_arm64_operand_tables([malformed], mut tables) {
+		assert false, 'Expected an out-of-range jump to reject native lowering'
+	}
+	assert tables.data == [u8(1), 2, 3, 4] && tables.offsets == [0]
 }

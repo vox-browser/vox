@@ -46,6 +46,11 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 		return NativeBulkFunction{}
 	}
 	mut steps := [][6]u32{len: count}
+	return lower_native_bulk_function(executable, mut steps)
+}
+
+fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !NativeBulkFunction {
+	count := steps.len
 	mut properties := [][native_property_plan_words]u32{}
 	mut fast_count := 0
 	for offset, instruction in executable.instructions {
