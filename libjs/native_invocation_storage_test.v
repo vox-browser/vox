@@ -56,4 +56,10 @@ fn test_native_invocation_records_restore_nested_exception_and_return_state() {
 		assert vm.interpreter_stack().native_depth == 0
 	}
 	assert vm.interpreter_stack().native_calls.len >= 2
+	for invocation in vm.interpreter_stack().native_calls {
+		assert invocation.vm == unsafe { nil }
+		assert invocation.executable == unsafe { nil }
+		assert invocation.operand_slots == unsafe { nil }
+		assert invocation.failure == none && !invocation.ended
+	}
 }

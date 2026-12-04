@@ -114,7 +114,8 @@ fn code_cache_settings_identity() string {
 		// files or switch outputs, not what the compiler emits.
 		// These argument and property controls select runtime paths.
 		if name in ['VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS', 'VOX_LIBJS_HINTED_ACCESSOR_DISPATCH',
-			'VOX_LIBJS_REUSE_SHAPE_APPEND', 'VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT']
+			'VOX_LIBJS_REUSE_SHAPE_APPEND', 'VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT',
+			'VOX_LIBJS_MATCH_LIVE_VALIDATION_SHAPE', 'VOX_LIBJS_DIRECT_NATIVE_INVOCATION']
 			|| name.starts_with('VOX_LIBJS_NATIVE_')
 			|| ['DIAGNOSTIC', 'PATH', 'DIR', 'AUDIT', 'CACHE',
 			'COMPILER', 'REPORT', 'LOG'].any(name.contains(it)) {

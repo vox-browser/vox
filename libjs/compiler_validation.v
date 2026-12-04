@@ -64,7 +64,7 @@ fn (vm &VM) has_compiler_validation(executable &Executable, arguments u32) bool 
 	// Arity zero excludes argument operands. Added arguments need only the
 	// live overflow check. A different token or storage layout requires validation.
 	return voidptr(validation.owner) == voidptr(owner)
-		&& validation.shape == executable.validation_shape(0)
+		&& validation.shape.matches(executable, 0)
 		&& validation.instructions == executable.instructions.data
 		&& validation.handlers == executable.exception_handlers.data
 		&& u64(executable.registers_and_locals_count) + u64(executable.constants.len) + u64(arguments) <= 0xffffffff

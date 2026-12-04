@@ -1,10 +1,23 @@
 module libjs
 
+import os
+
+const direct_native_invocation_records = os.getenv('VOX_LIBJS_DIRECT_NATIVE_INVOCATION') != '0'
+
+// The depth check or growth of the pool bounds both accesses to its records.
+@[inline]
+fn (stack &InterpreterStack) native_invocation_at(index int) &NativeInvocation {
+	if !direct_native_invocation_records { return stack.native_calls[index] }
+	return unsafe { &NativeInvocation((&voidptr(stack.native_calls.data))[index]) }
+}
+
 fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Executable, compiler_owned bool, slots &OperandSlots) &NativeInvocation {
-	if stack.native_depth == stack.native_calls.len {
-		stack.native_calls << &NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
+	depth := stack.native_depth
+	if u64(depth) >= u64(stack.native_calls.len) {
+		if depth != stack.native_calls.len { panic('Native invocation depth is outside its pool') }
+		push_within_capacity(mut stack.native_calls, &NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }})
 	}
-	invocation := stack.native_calls[stack.native_depth]
+	invocation := stack.native_invocation_at(depth)
 	// run_executable() verified the owner, layout and pointers already.
 	unsafe {
 		*invocation = NativeInvocation{
@@ -19,15 +32,16 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			operand_slots: slots
 		}
 	}
-	stack.native_depth++
+	stack.native_depth = depth + 1
 	return invocation
 }
 
 fn (mut stack InterpreterStack) release_native_invocation(invocation &NativeInvocation) {
-	if stack.native_depth <= 0 || voidptr(stack.native_calls[stack.native_depth - 1]) != voidptr(invocation) {
+	index := stack.native_depth - 1
+	if u64(index) >= u64(stack.native_calls.len) || voidptr(stack.native_invocation_at(index)) != voidptr(invocation) {
 		panic('Native invocation records must be released in call order')
 	}
-	stack.native_depth--
+	stack.native_depth = index
 	// Do not keep the last source graph or thrown value alive between calls.
 	unsafe { *invocation = NativeInvocation{ vm: nil, executable: nil } }
 }

@@ -19,6 +19,28 @@ fn warm_validation(executable &Executable) ! {
 	assert executable.validation_snapshot != none
 }
 
+fn test_saved_validation_shape_matches_each_live_layout_field() {
+	executable := validation_fixture()
+	shape := executable.validation_shape(4)
+	assert shape.matches(executable, 4)
+	for changed in [
+		ValidationShape{...shape, arguments: shape.arguments + 1},
+		ValidationShape{...shape, registers: shape.registers + 1},
+		ValidationShape{...shape, local_base: shape.local_base + 1},
+		ValidationShape{...shape, bytecode_length: shape.bytecode_length + 1},
+		ValidationShape{...shape, instructions: shape.instructions + 1},
+		ValidationShape{...shape, constants: shape.constants + 1},
+		ValidationShape{...shape, locals: shape.locals + 1},
+		ValidationShape{...shape, identifiers: shape.identifiers + 1},
+		ValidationShape{...shape, functions: shape.functions + 1},
+		ValidationShape{...shape, class_fields: shape.class_fields + 1},
+		ValidationShape{...shape, classes: shape.classes + 1},
+		ValidationShape{...shape, handlers: shape.handlers + 1},
+	] {
+		assert !changed.matches(executable, 4)
+	}
+}
+
 fn test_validation_cache_reuses_exact_stream_and_detects_instruction_mutation() {
 	defer { diagnose_validation_cache_for_testing(false) }
 	diagnose_validation_cache_for_testing(true)
