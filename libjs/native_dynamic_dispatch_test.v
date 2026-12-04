@@ -12,6 +12,41 @@ fn dynamic_test_run(mut vm VM, source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
 }
 
+fn test_native_fresh_literal_definitions_preserve_holes_and_key_order() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert dynamic_test_run(mut vm, '
+		function literalDefinitions(n) {
+			let order = "";
+			const key = {toString(){order += "k"; return "c"}};
+			const o = {a:n, b:n+1, get b(){return 0}, b:n+2, [key]:(order+="v",n+3)};
+			const packed = [n,n+1,n+2], sparse = [n,,n+2];
+			const d = Object.getOwnPropertyDescriptor(packed,"1");
+			return order === "kv" && Object.keys(o).join() === "a,b,c" && o.b === n+2
+				&& o.c === n+3 && d.value === n+1 && d.writable && d.enumerable && d.configurable
+				&& sparse.length === 3 && !(1 in sparse) && sparse[2] === n+2;
+		}
+		literalDefinitions(39);
+	')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, 'literalDefinitions(39)')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		assert (activity.reserved_literal_indices > 0) == (fast_literal_data_definitions && !keep_dictionary_arrays)
+		specialized := fast_literal_data_definitions && native && !checked_interpreter_operands && !resolve_slow_operands
+		assert (activity.native_literal_definition_steps > 0) == specialized
+		assert activity.generic_fallbacks.any(it.opcode == 'define_property') == (native && !specialized)
+	}
+}
+
 fn test_retained_binding_reference_keeps_scope_and_missing_name_errors_in_native_code() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }

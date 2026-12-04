@@ -122,6 +122,8 @@ pub mut:
 	fused_call_parameter_bindings u64
 	native_shaped_property_stores u64
 	interpreted_shaped_property_stores u64
+	reserved_literal_indices u64
+	native_literal_definition_steps u64
 }
 
 pub struct NativeCodeStats {
@@ -325,10 +327,19 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		frame.program_counter = pc + 1
 		return pc + 1
 	}
+	literal := instruction.op == .define_property && fast_literal_data_definitions
+		&& invocation.operand_slots != unsafe { nil } && use_native_dynamic_dispatch()
 	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
 		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
 			.typeof_binding, .get_callee_and_this]
-	next := (if direct {
+	next := (if literal {
+			if diagnostic_tier != unsafe { nil } {
+				diagnostic_tier.activity.direct_slow_steps++
+				diagnostic_tier.activity.native_literal_definition_steps++
+			}
+			vm.define_native_literal_operand(frame, instruction, unsafe { &invocation.operand_slots[pc] })
+		}
+		else if direct {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.direct_slow_steps++ }
 			vm.execute_native_dynamic(instruction, invocation.executable)
 		}

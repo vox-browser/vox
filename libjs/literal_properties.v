@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const fast_literal_data_definitions = os.getenv('VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS') != '0'
+
 // Object and array literals define each property with CreateDataPropertyOrThrow
 // on the object they just created. For an extensible ordinary object without
 // the key, OrdinaryDefineOwnProperty reduces to appending a data property with
@@ -19,6 +23,57 @@ fn (object &Object) is_ordinary_for_data_definition() bool {
 	return object.extensible && object.exotic_slots.proxy_object == none && object.exotic_object_slots().legacy_platform_object == none
 		&& object.exotic_slots.arguments_object == none && object.exotic_object_slots().typed_array == none
 		&& object.array_object == none && object.exotic_slots.string_object == none
+}
+
+// Both dispatch paths read their operands before entering this operation.
+@[inline]
+fn (mut vm VM) define_literal_operand(instruction &Instruction, base Value, key Value, value Value) ! {
+	mut object := base.as_object()
+	mut append_reserved := fast_literal_data_definitions
+	$if test { if literal_property_fast_path_disabled { append_reserved = false } }
+	if append_reserved && instruction.annex_b && key.is_int32()
+		&& key.as_i32() == object.properties.len && object.append_reserved_literal_index(value) {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.reserved_literal_indices++ }
+		}
+		return
+	}
+	define_literal_property(mut vm, mut object, vm.operand_property_key(instruction.rhs, key)!,
+		value, instruction.annex_b)!
+}
+
+// Capacity came from new_array. The implicit descriptors for every packed
+// index have the default attributes, so no property key or descriptor is
+// needed for the next slot. A hole, full buffer or changed array takes the
+// existing definition path.
+fn (mut object Object) append_reserved_literal_index(value Value) bool {
+	index := object.properties.len
+	if index >= object.properties.cap || !object.has_dense_array_properties() || !object.extensible
+		|| object.slots.indexed_properties != none || value.is_accessor()
+		|| voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots) {
+		return false
+	}
+	mut array := object.array_object or { return false }
+	if !array.length_writable { return false }
+	unsafe { (&Value(object.properties.data))[index] = value }
+	object.properties.len++
+	if u32(index) >= array.length { array.length = u32(index) + 1 }
+	return true
+}
+
+fn (mut vm VM) define_native_literal_operand(frame &ExecutionContext, instruction &Instruction, slots &OperandSlots) !u32 {
+	next := frame.program_counter + 1
+	length := u64(frame.values.len)
+	if u64(slots.lhs) >= length || u64(slots.rhs) >= length || u64(slots.src) >= length {
+		return error('Bytecode frame value index out of range')
+	}
+	values := unsafe { &Value(frame.values.data) }
+	base, key, value := unsafe { values[slots.lhs] }, unsafe { values[slots.rhs] }, unsafe { values[slots.src] }
+	if base.is_special_empty_value() || key.is_special_empty_value() || value.is_special_empty_value() {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	vm.define_literal_operand(instruction, base, key, value)!
+	return next
 }
 
 // `fresh` is the compiler's proof that no earlier definition of this literal

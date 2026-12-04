@@ -159,8 +159,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = Value.from_object(object)
 		}
 		.define_property {
-			mut object := left.as_object()
-			define_literal_property(mut vm, mut object, vm.operand_property_key(instruction.rhs, right)!, source, instruction.annex_b)!
+			vm.define_literal_operand(instruction, left, right, source)!
 		}
 		.new_array {
 			mut array := ArrayObject.create(mut vm, vm.realm(), u64(left.as_double()), vm.realm().array_prototype_record())!
