@@ -111,6 +111,7 @@ pub mut:
 	native_call_argument_spans u64
 	native_call_argument_pairs u64
 	native_owned_length_steps u64
+	native_direct_shaped_steps u64
 }
 
 pub struct NativeCodeStats {

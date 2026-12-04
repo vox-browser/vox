@@ -230,6 +230,11 @@ fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
 	assert (activity.native_shaped_string_steps > 0) == (native_shaped_string_reads
 		&& !check_native_property_plans && !checked_interpreter_operands && use_wide_property_hints()
 		&& use_direct_property_reads())
+	assert activity.native_direct_shaped_steps == if native_direct_property_operands {
+		activity.native_shaped_string_steps
+	} else {
+		u64(0)
+	}
 }
 
 fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
@@ -318,7 +323,12 @@ fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 		assert stats.cache_hit == (index == 1)
 		vm.diagnose_native_code(true)!
 		assert property_native_run(mut vm, 'read({x:"realm-' + index.str() + '"})')!.as_string().str() == 'realm-${index}'
-		assert vm.diagnose_native_code(false)!.specialized_property_steps > 0
+		assert property_native_run(mut vm, 'read({x:7})+read({x:35})')!.as_double() == 42
+		activity := vm.diagnose_native_code(false)!
+		assert activity.specialized_property_steps > 0
+		assert (activity.native_direct_shaped_steps > 0) == (native_direct_property_operands
+			&& native_shaped_string_reads && !check_native_property_plans && !checked_interpreter_operands
+			&& use_wide_property_hints() && use_direct_property_reads())
 		assert vm.interpreter_stack().native_calls[0].property_read_step == unsafe { nil }
 		vm.close_native_code()!
 	}
@@ -375,4 +385,23 @@ fn test_native_property_plan_checks_live_storage_and_post_getter_destination() {
 	invocation.failure = none
 	assert native_owned_property_step(voidptr(&invocation), plan.data) == 0xffffffff
 	assert invocation.failure?.msg().contains('frame value index')
+
+	// Even a current shape hint cannot bypass the live destination bound
+	// when no getter is involved.
+	mut data := Object.create(vm.realm(), vm.realm().object_prototype)
+	data.define_direct_property(PropertyName.from_str('x'), Value.from_i32(42), attribute_writable)
+	frame.values = []Value{len: 6}
+	frame.values[4] = Value.from_object(data)
+	frame.values[5] = Value.from_string(vm.create_string_from_str('x'))
+	hint := executable.property_hint(0)
+	unsafe { *hint = 0 }
+	invocation.failure = none
+	assert native_owned_property_step(voidptr(&invocation), plan.data) == 0xffffffff
+	assert invocation.failure?.msg().contains('frame value index')
+
+	// An empty left operand is diagnosed before an absent right slot.
+	frame.values = []Value{len: 5, init: js_special_empty_value()}
+	invocation.failure = none
+	assert native_owned_property_step(voidptr(&invocation), plan.data) == 0xffffffff
+	assert thrown_value(invocation.failure?).as_object().error_message()?.contains('uninitialized operand')
 }

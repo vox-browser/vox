@@ -7,6 +7,7 @@ import os
 const native_property_plan_words = 11
 const check_native_property_plans = os.getenv('VOX_LIBJS_NATIVE_CHECK_PROPERTY_PLANS') == '1'
 const native_shaped_string_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_STRING_READS') != '0'
+const native_direct_property_operands = os.getenv('VOX_LIBJS_NATIVE_DIRECT_PROPERTY_OPERANDS') != '0'
 
 $if test {
 	__global native_property_reads_disabled bool
@@ -155,12 +156,24 @@ fn (object &Object) shaped_string_hint_value(text &PrimitiveString, position u32
 
 fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool, compiler_owned bool) ! {
 	mut frame := vm.current_context()
-	left := frame.checked_dispatch_value(unsafe { plan[1] })!
-	if left.is_special_empty_value() {
-		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	lhs := unsafe { plan[1] }
+	rhs := unsafe { plan[2] }
+	direct_frame := compiler_owned && native_direct_property_operands
+	length := u64(frame.values.len)
+	mut left := Value{}
+	mut right := Value{}
+	if direct_frame && u64(lhs) < length && u64(rhs) < length {
+		values := unsafe { &Value(frame.values.data) }
+		left = unsafe { values[lhs] }
+		right = unsafe { values[rhs] }
+	} else {
+		left = frame.checked_dispatch_value(lhs)!
+		if left.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
+		right = frame.checked_dispatch_value(rhs)!
 	}
-	right := frame.checked_dispatch_value(unsafe { plan[2] })!
-	if right.is_special_empty_value() {
+	if left.is_special_empty_value() || right.is_special_empty_value() {
 		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 	}
 	mut result := js_undefined()
@@ -176,15 +189,20 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		// Keep the position on the executable so compiled reads and interpreter
 		// reads reuse it and still check the live key and receiver shape.
 		hint := executable.property_hint(unsafe { plan[0] })
-		object := left.as_object()
-		text := right.as_string()
+		// The string and object tags above are sufficient for the borrowed
+		// cells. The checked path keeps the public Value conversions.
+		object := if direct_frame { unsafe { &Object(left.bits) } } else { left.as_object() }
+		text := if direct_frame { unsafe { &PrimitiveString(right.bits) } } else { right.as_string() }
 		if compiler_owned && native_shaped_string_reads {
 			direct := object.shaped_string_hint_value(text, unsafe { *hint })
 			if !direct.is_special_empty_value() {
 				$if test { if property_hint_diagnostics { property_hint_hits++ } }
 				record_direct_property_read()
 				if mut tier := vm.native_tier {
-					if tier.diagnostics { tier.activity.native_shaped_string_steps++ }
+					if tier.diagnostics {
+						tier.activity.native_shaped_string_steps++
+						if direct_frame { tier.activity.native_direct_shaped_steps++ }
+					}
 				}
 				return frame.store_dispatch_value(unsafe { plan[3] }, direct)
 			}
