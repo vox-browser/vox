@@ -1,5 +1,122 @@
 # ChatGPT instruction comparison
 
+## LibJS compiled strict equality on December 4, 2026
+
+Commit `8be4efee8` classifies strict-equality operands in one
+native helper. The helper compares tagged Int32 and immediate
+values directly, decodes other numbers only when both operands
+are numbers, and reads each heap tag once. Two BigInt operands
+still use the VM’s content comparison. Mixed BigInt and Number
+operands compare unequal without a VM callback. Loose equality
+and its coercions keep the existing path.
+
+### Generated runner component
+
+The immediately preceding production binary and the candidate
+emitted their actual bulk-runner C. The sources differed only
+in the strict-equality helper and its two call sites. Both ran
+480,000 steps per fixture using the same driver. Each run
+verified its output and measured the calling thread’s retired
+instructions. Five alternating pairs used `/usr/bin/clang`
+with `-O2 -std=c11 -fno-strict-aliasing`, the production runner’s
+flags. Source and component executable hashes stayed fixed.
+
+| Fixture | Previous median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| Boolean equality | 43,693,781 | 18,241,773 | -58.25% |
+| Int32 equality | 32,648,244 | 20,641,773 | -36.78% |
+| Double equality | 32,646,173 | 30,241,773 | -7.37% |
+| Undefined and symbol | 37,928,363 | 20,641,773 | -45.58% |
+| Symbol identity | 41,298,653 | 26,405,059 | -36.06% |
+| Boolean inequality | 43,201,773 | 18,241,773 | -57.78% |
+| Equal UTF-16 string contents | 57,143,213 | 42,728,161 | -25.23% |
+
+The component and guard exited zero. The guard sampled
+118,652,928 bytes peak RSS. The baseline emitted source SHA-256
+was `024d4a37e56a07339e80aa9b2f8299eed29f62d0807afa714483613a5996de10`.
+The candidate emitted source SHA-256 was
+`0132f6c07fee5ed7602fe3ffd0e9906255b9e7d2544303bf205db0859f4cb0fe`.
+These are component instruction counts.
+
+### Focused and production verification
+
+The native primitive and bulk-function suites passed in default
+GC, `-gc none` and staged production preallocation with arena
+and retired-heap poisoning. The new case confirms the compiled
+entry handles mixed BigInt/Number operands directly and falls
+back for two BigInts. Budget, signed-zero, NaN, string and
+object checks also passed. V was `0.5.2 93c6188` and staged V
+SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+V used `-memory-limit 10G -enable-globals -cc clang`. The
+isolated 3 GiB guard sampled 1,558,380,544 bytes peak RSS. The exact
+AST corpus passed 99 of 100 fixtures and exited 1 on the
+existing `classes.js` mismatch.
+
+The managed build included `8be4efee8` in 33 parallel C units.
+The executable SHA-256 was
+`8713ed91b1c182faf9d799542c60999bede047269d546b8b01336f03e630500e`
+and its pinned source-input digest was
+`d57ce3878d7e83b9012a1fedf40edda2285da445e248df9f18ff682a96ec1a24`.
+The LibJS headless smoke passed.
+
+The active 1× cold replay installed 10,769 compiled bodies in
+process and ran 17,835 native entries and 584,206 direct native
+steps. A separate cold visit with the interpreter equality
+shortcut disabled ran 2,496 native entries and 269,254 direct
+steps. The fresh-process revisit with Clang disabled reopened
+4,395 compiled bodies with zero misses and no new compilation.
+It ran 391,782 native entries and 13,738,171 direct steps.
+JavaScriptCore remained uninitialized. All three active captures
+matched the archived content and PNG, and their browser,
+diagnostic and guard exits were zero.
+
+A one-second stack sample during the cold diagnostic had 622
+main-thread samples. The collector mark loop was the leaf in
+62, interpreter dispatch in 60, V array access in 27 and the
+linear declarative binding scan in 10. Array-access leaves
+spanned several systems, including URL parsing, native frame
+release and property or binding hashing. These are wall-time
+samples from a separate diagnostic.
+
+### Cold ChatGPT comparison against Brave
+
+The browsers used the unchanged author archive, content and
+pixel checks, unfocused 1024×768 at 2×, empty private profiles
+and caches, and a five-second settle. OS filesystem and shader
+caches were retained. Counts use exclusive coalitions from launch
+through PNG encoding, with Brave bracketed by its CDP checkpoint.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,128,688,159 | 16,958,890,682–16,978,388,564 | 3,995 |
+| 2 | 29,155,969,088 | 16,970,913,872–16,980,037,568 | 3,987 |
+| 3 | 29,327,186,557 | 16,925,657,110–16,938,418,577 | 4,249 |
+| 4 | 30,428,989,976 | 16,987,929,943–17,003,709,133 | 6,552 |
+| 5 | 30,048,126,098 | 16,926,925,885–16,942,905,118 | 6,039 |
+| 6 | 29,136,142,171 | 16,995,114,694–17,019,256,602 | 4,760 |
+| 7 | 29,061,880,510 | 16,840,732,358–16,854,763,713 | 3,863 |
+
+All seven pairs passed the content, exact pixel, ownership and
+browser/kernel exit checks. Vox used a median of **29,155,969,088**
+instructions and Brave’s lower-bound median was **16,958,890,682**.
+Highest Vox over lowest Brave lower bound was **1.8069×**. The
+repository target and comparator gate remain unmet. Vox compiled
+in-process in all seven pairs. Launch host loads were 8.25–10.64
+on 18 CPUs. The guard adopted 50 processes, sampled 870,301,696
+bytes peak RSS and returned the comparator’s exit 1. The preceding
+interpreted-equality cohort ran at host loads of 61.57–87.26, so
+cross-build page attribution remains unresolved.
+
+### Live guest chat
+
+A fresh browser used the configured SOCKS route and submitted
+“Reply with exactly hello” through native keyboard input. The
+layout audit verified the visible prompt and reply. LibJS ran
+804,085 native entries and 25,168,997 direct native steps.
+JavaScriptCore remained uninitialized. Browser and guard exits
+were zero.
+
 ## LibJS tagged strict equality on December 4, 2026
 
 The interpreter prototype compares the stored value bits directly
