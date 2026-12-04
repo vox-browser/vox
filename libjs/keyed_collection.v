@@ -8,7 +8,7 @@ import platform
 const keyed_string_hint_slots = 16
 const use_keyed_string_hints = os.getenv('VOX_LIBJS_KEYED_STRING_HINTS') != '0'
 const keyed_collection_index_threshold = 8
-const defer_keyed_collection_index = os.getenv('VOX_LIBJS_DEFER_KEYED_COLLECTION_INDEX') != '0'
+const defer_keyed_collection_index = os.getenv('VOX_LIBJS_DEFER_KEYED_COLLECTION_INDEX') == '1'
 
 struct KeyedStringHints {
 mut:
