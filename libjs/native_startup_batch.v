@@ -10,7 +10,7 @@ const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
-const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') != '0'
+const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
