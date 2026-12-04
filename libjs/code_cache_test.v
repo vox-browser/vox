@@ -4,6 +4,21 @@ module libjs
 import hash
 import os
 
+fn test_single_argument_runtime_control_keeps_the_bytecode_cache_identity() {
+	flag := 'VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT'
+	previous := os.getenv_opt(flag)
+	defer {
+		if value := previous { os.setenv(flag, value, true) }
+		else { os.unsetenv(flag) }
+	}
+	os.unsetenv(flag)
+	identity := code_cache_settings_identity()
+	os.setenv(flag, '0', true)
+	assert code_cache_settings_identity() == identity
+	os.setenv(flag, '1', true)
+	assert code_cache_settings_identity() == identity
+}
+
 fn test_code_cache_scalar_writer_preserves_little_endian_layout_at_unaligned_offsets() {
 	expected := [
 		u8(1), 0xef, 0xcd, 0xab, 0x89,

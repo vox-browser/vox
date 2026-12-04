@@ -71,7 +71,7 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 				}
 				.call {
 					if operands := native_call_plan_operands(instruction, executable) {
-						step = [native_plan_call, operands[0], operands[1], operands[2], u32(0), 0]!
+						step = [native_plan_call, operands[0], operands[1], operands[2], operands[3], u32(0)]!
 					}
 				}
 				.get_property {

@@ -9,11 +9,18 @@ fn use_native_call_plans() bool {
 	return !disable_native_call_plans && !checked_interpreter_operands && use_native_dynamic_dispatch()
 }
 
-fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[3]u32 {
+fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[4]u32 {
 	callee := instruction.lhs.slot(executable, 0, false) or { return none }
 	receiver := instruction.rhs.slot(executable, 0, false) or { return none }
 	dst := instruction.dst.slot(executable, 0, true) or { return none }
-	return [callee, receiver, dst]!
+	// Old compiled rows left this word zero. Zero also covers calls with
+	// no single argument slot that is independent of the actual arity.
+	mut single_slot_plus_one := u32(0)
+	if instruction.arguments.len == 1 && u64(instruction.arguments.offset) < u64(executable.argument_operands.len) {
+		operand := executable.argument_operands[instruction.arguments.offset]
+		if slot := operand.slot(executable, 0, false) { single_slot_plus_one = slot + 1 }
+	}
+	return [callee, receiver, dst, single_slot_plus_one]!
 }
 
 fn native_call_plan_helper() string {
@@ -25,7 +32,7 @@ static PlannedCall planned_call_reader(void *state) {
 }'
 }
 
-// The generated row resolves the three operands of a compiler-owned Call.
+// The generated row resolves the operands of a compiler-owned Call.
 // The ordinary call implementation still owns argument copying and dispatch.
 fn native_planned_call(opaque voidptr, pc u32, operands &u32) u32 {
 	mut invocation := unsafe { &NativeInvocation(opaque) }
@@ -68,6 +75,7 @@ fn (mut vm VM) execute_planned_call(mut frame ExecutionContext, instruction &Ins
 	if receiver.is_special_empty_value() {
 		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 	}
-	result := vm.execute_call_instruction(instruction, executable, callee, receiver)!
+	result := vm.execute_call_instruction_with_argument_slot(instruction, executable, callee, receiver,
+		unsafe { operands[3] })!
 	frame.store_dispatch_value(unsafe { operands[2] }, result)!
 }

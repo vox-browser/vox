@@ -17,6 +17,7 @@ fn use_call_argument_workspaces() bool {
 const call_argument_workspace_limit = 64
 const call_argument_workspace_capacity = 8
 const stack_argument_snapshots_enabled = os.getenv('VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS') != '0'
+const single_call_argument_slot_enabled = os.getenv('VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT') != '0'
 
 @[heap]
 struct CallArgumentWorkspace {
@@ -68,7 +69,7 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 // Concrete callees copy before author code runs. Empty calls need no backing
 // storage, and adjacent registers can be read directly during the copy.
 @[direct_array_access]
-fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value) !Value {
+fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value, single_slot_plus_one u32) !Value {
 	count := int(instruction.arguments.len)
 	if count < 0 || count > call_argument_workspace_capacity {
 		return error('Call argument workspace count out of range')
@@ -77,6 +78,23 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(nil, 0) })
 	}
 	frame := vm.current_context()
+	if single_call_argument_slot_enabled && count == 1 && !checked_interpreter_operands && !frame.exposed {
+		// The caller's live values also root its locals and constants. A
+		// concrete callee copies its argument before it can expose the caller.
+		slot := if single_slot_plus_one == 0 {
+			executable.arguments_of(instruction.arguments)[0].validated_slot(executable)
+		} else {
+			single_slot_plus_one - 1
+		}
+		argument := unsafe { &(&Value(frame.values.data))[slot] }
+		if argument.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
+		}
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.single_call_arguments_borrowed++ }
+		}
+		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(argument, 1) })
+	}
 	operands := executable.arguments_of(instruction.arguments)
 	if arguments := frame.adjacent_call_registers(executable, operands) {
 		return call_resolved_function(mut vm, target, receiver, arguments)

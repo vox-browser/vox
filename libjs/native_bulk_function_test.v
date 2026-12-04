@@ -80,10 +80,10 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	mut script := Script.parse('
-		function method(a,b) { if (a < 0) throw this.reason; return this.base + a + b; }
+		function method(a,b) { if (a < 0) throw this.reason; return this.base + a + (b === undefined ? 2 : b); }
 		function invoke(o,a) {
 			try {
-				var first = o.method(a,2);
+				var first = o.method(a);
 				var second = o.method(a,3);
 				return (first + second + 10) * 2 - 53;
 			}
@@ -98,6 +98,10 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	selected := tier.observed
 	assert selected.any(it.name.str() == 'invoke' && it.instructions.len >= native_bulk_function_minimum
 		&& it.instructions.filter(it.op == .call).len == 2)
+	invoke := selected.filter(it.name.str() == 'invoke')[0]
+	rows := native_bulk_function(invoke, native_bulk_function_minimum)!.steps
+	assert rows.any(it[0] == native_plan_call && it[4] != 0)
+	assert rows.any(it[0] == native_plan_call && it[4] == 0)
 	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
 	compiled := build.load(build.compile()!)!
 	tier.handle = compiled.handle
@@ -106,8 +110,10 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	vm.use_native_code(true)!
 	vm.diagnose_native_code(true)!
 	assert vm.run(mut script)!.to_boolean()
-	calls := vm.diagnose_native_code(false)!.planned_call_steps
+	activity := vm.diagnose_native_code(false)!
+	calls := activity.planned_call_steps
 	assert if use_native_call_plans() { calls >= 4 } else { calls == 0 }, 'planned calls: ${calls}'
+	assert (activity.single_call_arguments_borrowed > 0) == (single_call_argument_slot_enabled && !checked_interpreter_operands)
 	// Existing entries remain callable after compiler ownership is revoked.
 	// They must take the checked dispatcher because operands may be edited.
 	vm.use_immutable_compiler_executables(false)!

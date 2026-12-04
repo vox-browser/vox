@@ -145,6 +145,50 @@ fn test_argumentless_native_calls_skip_workspaces_with_an_exposed_caller() {
 	}
 }
 
+fn test_single_call_argument_borrows_any_initialized_slot_from_a_private_frame() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	function := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
+		fn (mut vm VM) !Value { return vm.argument(0) }, 1, PropertyName.from_str('pass'), none)
+	target := Value.from_object(function.object)
+	executable := &Executable{
+		registers_and_locals_count: 8
+		local_index_base: 6
+		local_variable_names: [utf16_string('local')]
+		constants: [Value.from_i32(43)]
+		argument_operands: [Operand.register(5), Operand.local(0), Operand.constant(0),
+			Operand.argument(0), Operand.register(7)]
+	}
+	mut frame := ExecutionContext.create(8, executable.constants, 1)
+	frame.realm = vm.realm()
+	frame.values[5] = Value.from_i32(41)
+	frame.values[6] = Value.from_i32(42)
+	frame.values[7] = js_special_empty_value()
+	frame.set_argument(0, js_undefined())
+	vm.push_execution_context_checked(mut frame)!
+	defer { vm.pop_execution_context() }
+	vm.profile_native_code()!
+	for exposed in [false, true] {
+		frame.exposed = exposed
+		vm.diagnose_native_code(true)!
+		for index, expected in [Value.from_i32(41), Value.from_i32(42), Value.from_i32(43), js_undefined()] {
+			instruction := &Instruction{op: .call, arguments: InstructionArguments{offset: u32(index), len: 1}}
+			result := vm.execute_call_instruction(instruction, executable, target, js_undefined())!
+			assert same_value(result, expected)
+		}
+		invalid := &Instruction{op: .call, arguments: InstructionArguments{offset: 4, len: 1}}
+		vm.execute_call_instruction(invalid, executable, target, js_undefined()) or {
+			assert is_throw_completion(err)
+			assert vm.interpreter_stack().call_argument_depth == 0
+			activity := vm.diagnose_native_code(false)!
+			want_borrowed := !exposed && single_call_argument_slot_enabled && !checked_interpreter_operands
+			assert activity.single_call_arguments_borrowed == if want_borrowed { u64(4) } else { u64(0) }
+			continue
+		}
+		assert false, 'Expected the single argument slot to reject its uninitialized value'
+	}
+}
+
 fn test_call_argument_workspace_pool_is_bounded_and_releases_references() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
