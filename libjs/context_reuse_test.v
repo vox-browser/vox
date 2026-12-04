@@ -7,6 +7,27 @@ mut:
 	views  [][]Value
 }
 
+fn test_release_body_frame_leaves_the_caller_and_unwinds_extra_frames() {
+	mut stack := InterpreterStack.new()
+	mut caller := stack.allocate(0, [], 1) or { panic('caller') }
+	caller.set_argument(0, Value.from_i32(41))
+	mark := stack.top()
+	mut first := stack.allocate_reusable(6, [], 1) or { panic('single body frame') }
+	first.set_argument(0, Value.from_i32(42))
+	stack.release_body_frame(mut first, mark)
+	assert stack.top() == mark && stack.depth() == 1
+	assert !first.stack_allocated && first.argument(0).is_undefined()
+
+	mut second := stack.allocate_reusable(6, [], 1) or { panic('reused body frame') }
+	assert voidptr(second) == voidptr(first)
+	extra := stack.allocate(0, [], 0) or { panic('extra frame') }
+	stack.release_body_frame(mut second, mark)
+	assert stack.top() == mark && stack.depth() == 1
+	assert !second.stack_allocated && !extra.stack_allocated
+	assert caller.stack_allocated && caller.argument(0).as_double() == 41
+	stack.deallocate(0)
+}
+
 fn test_reused_contexts_reset_layout_values_flags_and_assign_fresh_ids() {
 	set_context_reuse_for_testing(true)
 	mut stack := InterpreterStack.new()

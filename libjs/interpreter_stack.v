@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Translated from LibJS/Runtime/InterpreterStack.{h,cpp}: a bump allocator for
 // execution contexts with an 8 MiB budget. Upstream carves frames out of one
 // mmap'd region; here each frame is a heap record and the stack accounts for
@@ -8,6 +10,7 @@ module libjs
 pub const interpreter_stack_size = uint(8 * 1024 * 1024)
 // Ladybird 82ba30cd14b4: an argument occupies at least one Value in a frame.
 pub const maximum_argument_count = u64(interpreter_stack_size) / u64(sizeof(Value))
+const direct_body_frame_release = os.getenv('VOX_LIBJS_DIRECT_BODY_FRAME_RELEASE') != '0'
 
 pub struct InterpreterStack {
 mut:
@@ -32,6 +35,7 @@ mut:
 	retired_values FrameValuePool
 	reused_frame_records u64
 	retired_frame_buffer_bytes u64
+	direct_body_frame_releases u64
 }
 
 pub fn InterpreterStack.new() InterpreterStack {
@@ -108,6 +112,34 @@ pub fn (mut stack InterpreterStack) deallocate(mark uint) {
 		stack.recycle_context(mut released)
 	}
 	stack.top_ = mark
+}
+
+// Calls normally return with their frame at the top. Keep the generic
+// unwind for a call that left more than one frame at or above its mark.
+@[inline]
+fn (mut stack InterpreterStack) release_top_frame(mut context ExecutionContext, mark uint) bool {
+	last := stack.contexts.len - 1
+	if last < 0 || context.stack_offset != mark { return false }
+	unsafe {
+		mut frames := &voidptr(stack.contexts.data)
+		if frames[last] != voidptr(context) { return false }
+		// A conservative collector can scan the spare capacity.
+		frames[last] = nil
+		stack.contexts.len = last
+	}
+	context.stack_allocated = false
+	stack.top_ = mark
+	return true
+}
+
+@[inline]
+fn (mut stack InterpreterStack) release_body_frame(mut context ExecutionContext, mark uint) {
+	if direct_body_frame_release && stack.release_top_frame(mut context, mark) {
+		if report_frame_pool_activity { stack.direct_body_frame_releases++ }
+		stack.recycle_context(mut context)
+	} else {
+		stack.deallocate(mark)
+	}
 }
 
 pub fn (mut stack InterpreterStack) deallocate_context(context &ExecutionContext) {

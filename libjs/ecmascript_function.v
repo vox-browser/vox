@@ -321,7 +321,7 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	} else { stack.allocate(executable.registers_and_locals_count, executable.constants, u32(arguments.len)) }) or {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
 	}
-	defer { stack.deallocate(mark) }
+	defer { stack.release_body_frame(mut frame, mark) }
 	mut environment := vm.obtain_call_environment(mut frame, function.environment)
 	environment.set_function_object(FunctionObject(&function))
 	environment.set_new_target(new_target)

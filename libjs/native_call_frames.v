@@ -67,15 +67,7 @@ fn (mut stack InterpreterStack) allocate_native_frame(arguments u32) ?&Execution
 // holds it.
 @[inline]
 fn (mut stack InterpreterStack) release_native_frame(mut context ExecutionContext, mark uint) {
-	last := stack.contexts.len - 1
-	if last >= 0 && voidptr(stack.contexts[last]) == voidptr(context) && context.stack_offset == mark {
-		unsafe {
-			stack.contexts[last] = nil
-			stack.contexts.len = last
-		}
-		context.stack_allocated = false
-		stack.top_ = mark
-	} else {
+	if !stack.release_top_frame(mut context, mark) {
 		stack.deallocate(mark)
 	}
 	depth := stack.native_frame_depth - 1
