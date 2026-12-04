@@ -3,7 +3,7 @@ module libjs
 
 import os
 
-const compact_bytecode_binding_references = os.getenv('VOX_LIBJS_COMPACT_BYTECODE_BINDING_REFERENCES') != '0'
+const compact_bytecode_binding_references = os.getenv('VOX_LIBJS_COMPACT_BYTECODE_BINDING_REFERENCES') == '1'
 
 // A retained identifier reference has an environment or an unresolvable
 // base. It holds the selected environment across the RHS, which may call
