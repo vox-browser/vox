@@ -1,5 +1,276 @@
 # ChatGPT instruction comparison
 
+## Specializing the metered LibJS runner on December 4, 2026
+
+Two compiler-disabled ChatGPT profiles on the preceding release ended
+54 of 672 and 41 of 674 main-thread stacks in the shared arm64 native
+runner. The instrumented profiles established where to look.
+Timed runs used the existing launch-to-PNG protocol with counters
+and sampling disabled inside LibJS.
+
+Commit `53e7a158f` adds a packaged runner variant for calls that use
+an instruction budget with native step diagnostics off. The C compiler
+can remove the budget-mode and diagnostics tests inside the loop.
+The specialization still checks and charges individual instructions
+against the live VM budget. If a callback is needed, it receives the
+same bytecode position and budget. Other modes and the portable
+generated C retain the general runner. Set
+`VOX_LIBJS_SPECIALIZE_LIMITED_RUNNER=0` to select the general path
+in the same executable.
+
+### Focused checks
+
+The native bulk, arm64 table, arm64 mapper and slow helper span suites
+passed 24 executions in default GC, no GC and staged production
+preallocation with both settings. They covered the packaged object and
+full-source linker fallback, exact budget exhaustion positions, step
+counts, native and VM paths, and resumed execution. Both poisoning
+flags were enabled for the staged run.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The focused guards exited zero at 1,001,340,928, 987,185,152 and
+1,569,456,128 bytes sampled peak RSS. The exact upstream AST
+comparison passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Packaged runner fixture
+
+Seven alternating pairs used the C emitted by the published browser
+and the same Clang `-O2` flags as the packaged object. Each process
+entered the runner 8,400 times with 289-row tables. Results, remaining
+budget, exact VM fallback positions, and callback and diagnostic counts
+were checked. The interval counted calling-thread instructions and
+excluded process launch. The test called both modes in the same
+standalone executable.
+
+| Fixture | General runner | Specialized runner | Median change |
+| --- | ---: | ---: | ---: |
+| Limited, all direct | 112,479,113 | 100,983,135 | −10.22% |
+| Limited, one VM callback per eight rows | 112,771,746 | 102,200,766 | −9.37% |
+| Limited, alternating VM callbacks and direct rows | 91,906,146 | 84,640,146 | −7.91% |
+| Limited, one planned call per eight rows | 118,229,038 | 105,826,972 | −10.49% |
+| Unlimited, one VM callback per eight rows | 101,277,593 | 101,254,970 | −0.02% |
+| Diagnostics, one VM callback per eight rows | 119,161,839 | 119,171,811 | +0.01% |
+
+The emitted runner C SHA-256 was
+`8c99276e686a5ad9a873e4bc97aaacdd023217223cc04943447b2bb7e2d5a511`.
+The fixture executable SHA-256 was
+`5ecba50f8ac4bed9149ccf0cc8147c63998c3bd9bd86ca7b52925b98244a0c60`.
+The component and guard exited zero. The guard sampled 67,321,856 bytes
+peak RSS. Two preliminary fixture attempts stopped on mismatched
+expected callback counts and numeric return values. Both fixture
+assertions were corrected before timing all policies.
+
+### Managed build and archives
+
+The managed production bundle passed the explicit LibJS headless
+smoke test and used 33 parallel C units. The executable SHA-256 was
+`25ac33dba19b24cc39a8080809369d48de5b71945fe0edce1a945bd2a37f602a`.
+The receipt recorded existing local changes and build-input SHA-256
+`ac46e6546cfe83c042d27dfdcdea39c76f7e6bdcfd69784bbd33d234b9e7daad`.
+
+The sealed ChatGPT v2 archive retained author scripts at their
+original origins. Both engines used empty private profiles and HTTP
+caches, an unfocused 1024×768 document at 2×, and a five-second settle.
+OS filesystem and shader caches were retained. The exclusive resource
+coalition counted from launch through encoded PNG availability for Vox.
+Brave's lower and upper samples bound PNG encoding and CDP delivery.
+Both counts include exited owned tasks and exclude GPU work and
+outside-coalition services.
+
+The packaged arm64 runner dylib SHA-256 was
+`5b3fd4b96b485fab97863689b63025fe133182b30da5ef7ce5154335e7ae76e0`.
+The Clang object grew from 10,896 to 20,252 bytes in `__TEXT`.
+The fixture and shipped objects disassembled identically for the
+runner function.
+
+### First same-executable comparison with a mismatched bytecode cache
+
+| Pair | General | Specialized | Native hits and misses, general / specialized |
+| ---: | ---: | ---: | --- |
+| 1 | 36,254,387,740 | 37,676,779,158 | 4,395 and 0 / 4,394 and 9 |
+| 2 | 37,396,316,601 | 38,289,369,893 | 4,397 and 0 / 4,395 and 9 |
+| 3 | 36,434,803,179 | 36,296,813,112 | 4,401 and 0 / 4,395 and 0 |
+| 4 | 36,921,836,720 | 36,239,177,858 | 4,395 and 0 / 4,401 and 0 |
+
+All eight captures passed the content, pixel and process-ownership
+checks and the browsers exited zero. The ranges overlapped, cache
+work differed, and two candidate visits recorded nine misses and a
+failed compiler fallback. The median rose from 36,678,319,949.5 to
+36,986,796,135 (+0.84%). This cohort leaves the runner's effect unresolved. The runner switch also changed the
+bytecode-cache identity, so both policies missed the seed files. For
+example, both third-pair profiles added 163 new bytecode files totaling
+51,815,814 bytes to their private cache copies. The comparator and guard exited 1. The guard
+adopted 17 processes and sampled 790,036,480 bytes peak RSS.
+One-minute launch loads were 6.16–11.38 on 18 logical CPUs.
+
+A separate active warm sample disabled native diagnostics. It recorded
+two leaf stacks at offset `+10412` in the linked runner, in the loop
+selected for a limited budget with no diagnostics. It reopened
+4,396 compiled bodies, recorded nine misses with compilation disabled,
+matched the 1× reference and exited zero with its guard. The guard
+sampled 539,918,336 bytes peak RSS. This verifies use of the
+specialized path on the archive separately from the timing cohorts.
+
+### Warm comparison with bytecode-file reuse and the lookup index disabled
+
+Both arms used the compiler-disabled archive with
+`VOX_LIBJS_CODE_CACHE=0` and `VOX_LIBJS_NATIVE_LOOKUP_INDEX=0`. An
+unfocused preparation run on a copy of the trained seed reused 4,395
+bodies, with zero misses or new compilation. The preparation captured
+an inactive 1× PNG outside the active reference policy. The four timing
+pairs used the unchanged unfocused 2× reference.
+
+| Pair | General | Specialized | Native hits and misses per arm |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,423,528,756 | 27,232,129,221 | 4,394 and 9 |
+| 2 | 26,897,611,216 | 27,319,607,787 | 4,394 and 9 |
+| 3 | 26,378,358,144 | 26,471,502,515 | 4,395 and 0 |
+| 4 | 26,339,378,703 | 26,428,647,876 | 4,395 and 0 |
+
+All eight captures passed the content, exact pixel and ownership
+checks. The browsers exited zero. Cache hits and misses matched
+within every pair. The candidate median rose from 26,637,984,680 to
+26,851,815,868 (+0.80%), with overlapping ranges. The comparator and
+guard exited 1. The guard adopted 16 processes and sampled 775,094,272
+bytes peak RSS. One-minute launch loads were 5.87–8.02 on 18 logical CPUs.
+
+A separate two-pair diagnostic kept the specialized runner enabled for
+both policies. Retaining the native lookup index and disabling bytecode
+files used 26,244,164,751 and 26,391,984,427 instructions. Retaining
+bytecode files and disabling the native lookup index used 36,653,177,062
+and 37,627,673,876. All four reopened 4,395 native bodies with zero
+misses and passed content, exact pixels, ownership and browser exits.
+The bytecode-file arms again added 163 files to their cache copies.
+This comparison measured the cost of generating bytecode files for the
+wrong identity. The corrected experiment below reuses the seed files. The comparator and guard exited 1. The guard adopted
+eight processes and sampled 781,565,952 bytes peak RSS.
+
+### Corrected bytecode-cache identity
+
+Commit `b5b1212ce` excludes the runner switch from the bytecode-cache
+identity. The focused regression checks the unset, disabled and enabled
+switch against one identity. The bytecode-cache suite passed in all
+three memory modes, including poisoned production preallocation.
+The exact AST corpus still passed 99 of 100 with the `classes.js`
+mismatch.
+
+The updated 33-unit production executable SHA-256 was
+`11131f82b144cc7ad7ffb8c094ba6391424a353ee8c868aed5bc1931c10f4f02`.
+The receipt recorded existing local changes and build-input SHA-256
+`d9d393c4a90a9e6cd6c73a35b5828e014c60bab15c1799c4fb86d2511cfa6347`.
+The explicit LibJS startup smoke passed. Fresh training compiled
+14,145 bodies in 251 in-process batches. The compiler-disabled revisit
+reopened 4,395 bodies with zero misses and executed 391,679 native
+entries and 13,742,107 direct steps. Both active captures matched the
+1× reference, selected LibJS with JavaScriptCore uninitialized and
+exited zero with their guards. Sampled peak RSS was 684,228,608
+and 549,650,432 bytes.
+
+All eight timing visits preserved the 164 seed bytecode files
+byte-for-byte without adding new files. Native compilation was
+disabled. All captures passed content, exact pixels, process ownership
+and browser exits.
+
+| Pair | General | Specialized | Native hits and misses, general / specialized |
+| ---: | ---: | ---: | --- |
+| 1 | 23,122,069,472 | 23,456,012,554 | 4,395 and 0 / 4,395 and 0 |
+| 2 | 23,576,313,584 | 23,202,470,894 | 4,401 and 0 / 4,395 and 0 |
+| 3 | 23,603,881,017 | 24,352,851,360 | 4,395 and 0 / 4,394 and 9 |
+| 4 | 24,514,064,672 | 23,145,960,329 | 4,394 and 9 / 4,395 and 0 |
+
+The general median was 23,590,097,300.5 and the specialized median
+was 23,329,241,724 (−1.11%). Results split two each way, and one
+visit per policy missed nine native records. The comparator and guard
+exited 1. The guard adopted 16 processes and sampled 629,489,664
+bytes peak RSS. One-minute launch loads were 10.99–15.33 on 18
+logical CPUs. The corrected run verifies identical bytecode-cache inputs. The
+runner’s whole-page effect remains unresolved.
+
+### Cold same-executable comparison
+
+Both cold cohorts used the original published runner build at
+`53e7a158f`.
+
+| Pair | General | Specialized | Native bodies compiled, general / specialized |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,053,100,027 | 28,448,188,338 | 3,744 / 4,005 |
+| 2 | 29,880,063,064 | 28,504,273,240 | 5,418 / 5,028 |
+| 3 | 29,661,635,620 | 28,159,871,524 | 4,772 / 4,263 |
+| 4 | 28,206,607,323 | 28,308,272,332 | 4,264 / 4,912 |
+
+All eight captures passed content, exact pixels, ownership and browser
+exits. Both policies mapped batches in-process with no compiler calls.
+The median fell from 28,934,121,471.5 to 28,378,230,335 (−1.92%).
+Results split two each way and the amount of compilation varied.
+The comparator and guard exited 1. The guard adopted 16 processes
+and sampled 760,168,448 bytes peak RSS. One-minute launch loads
+were 4.54–7.01 on 18 logical CPUs.
+
+### Cold comparison with Brave
+
+Brave reported `Chrome/158.0.8127.108`. The executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The 2× reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,129,578,335 | 17,033,284,125–17,046,093,093 | 3,747 |
+| 2 | 30,386,173,490 | 17,197,009,439–17,210,663,159 | 7,080 |
+| 3 | 29,082,768,981 | 17,041,826,580–17,066,099,224 | 6,436 |
+| 4 | 29,042,632,750 | 17,061,774,099–17,067,248,466 | 6,695 |
+| 5 | 28,937,510,679 | 17,259,848,575–17,266,119,404 | 5,282 |
+| 6 | 29,317,185,459 | 17,011,077,949–17,030,665,655 | 6,176 |
+| 7 | 29,214,905,472 | 17,684,474,040–17,705,525,181 | 5,029 |
+
+All seven pairs passed content, exact pixels, process ownership and
+browser exits. Vox used a median of **29,082,768,981** instructions.
+Brave's median lower bound was **17,061,774,099**. The highest Vox
+count was **1.7863×** the lowest Brave lower bound. The comparator
+and guard exited 1 on the performance gate. The guard adopted 57
+processes and sampled 871,481,344 bytes peak RSS. One-minute launch
+loads were 4.42–7.27 on 18 logical CPUs.
+
+### Native-cache reuse and live chat
+
+The active training visit compiled 14,145 bodies in 248 mapped
+batches and ran 25,720 native entries and 572,609 direct steps.
+A fresh process with the compiler set to `/usr/bin/false` reused
+4,395 compiled bodies with zero misses or new compilation, and ran
+391,775 native entries and 13,737,846 direct steps.
+
+Both diagnostic captures matched the 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both used LibJS with JavaScriptCore uninitialized and zero native
+script errors. Both browsers, drivers and guards exited zero.
+Sampled peak RSS was 718,110,720 and 547,389,440 bytes.
+
+A fresh signed-out process sent “Reply with exactly hello” through
+native keyboard input and displayed “hello” with the specialized
+runner enabled and native diagnostics off. LibJS compiled 5,022
+bodies in 42 in-process batches. JavaScriptCore stayed uninitialized
+and the final audit reported zero native script errors. The browser,
+driver and guard exited zero. The guard adopted the browser and
+sampled 1,010,630,656 bytes peak RSS.
+
+The training cache retained 245 arm64 images with 14,142 bodies and
+721,923 step rows. The most common adjacent non-VM pair was a binding
+read followed by a property read, with 27,922 occurrences after
+excluding already fused rows. Those are static row counts.
+
+A second live signed-out check used the fixed cache-identity build and
+again displayed “hello” after native input. LibJS compiled 5,202 bodies
+in 44 mapped batches, with diagnostics off and JavaScriptCore
+uninitialized. The audit reported zero native script errors. The
+browser, driver and guard exited zero, and the guard sampled
+1,058,668,544 bytes peak RSS.
+
 ## Reserving LibJS arm64 operand table storage on December 4, 2026
 
 A five-second cold archive sample collected 3,787 main-thread
