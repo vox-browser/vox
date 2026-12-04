@@ -1,5 +1,160 @@
 # ChatGPT instruction comparison
 
+## LibJS interpreted Int32 arithmetic on December 4, 2026
+
+The interpreter uses signed integer operands directly for
+addition, subtraction, multiplication, comparisons, increment
+and decrement when the values have Int32 tags. Arithmetic
+uses an intermediate wide enough to avoid overflow before
+boxing the JavaScript Number. Fractional numbers, signed zero,
+BigInt, and operands that can run conversion hooks retain
+their JavaScript behavior. The new regression exercises those
+cases and confirms the interpreter runs without native entries
+in the test.
+
+Both policies ran in the same 33-unit V production preallocation
+binary. Five alternating pairs measured 120,000 iterations
+per fixture with no native code installed. Results were checked
+before and after the timed calls.
+
+| Fixture | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Integer addition | 73,687,553 | 53,527,507 | -27.36% |
+| Integer subtraction | 73,947,090 | 53,767,507 | -27.29% |
+| Integer multiplication | 123,494,019 | 103,327,512 | -16.33% |
+| Integer comparison | 85,867,562 | 65,117,473 | -24.17% |
+| Addition past Int32 | 74,047,734 | 56,287,666 | -23.98% |
+| Floating-point control | 77,527,522 | 77,533,976 | +0.01% |
+
+The executable and fixture inputs stayed fixed. The component
+compiler, browser-independent runtime processes and 3 GiB guard
+exited zero. The guard sampled 18,464,768 bytes peak RSS.
+Launch load started at 5.33 on 18 CPUs.
+
+Commit `df0bc634c` passed the Int32 interpreter, execution
+budget and native primitive suites in default GC, `-gc none`
+and staged production preallocation with the Int32 path both
+enabled and disabled. The preallocation native bulk-function
+suite also passed. Checks used arena and retired-heap poisoning
+in production preallocation. Tests used V `0.5.2 93c6188`
+or staged V SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`
+with `-memory-limit 10G -enable-globals -cc clang`.
+The exact AST corpus passed 99 of 100 fixtures and exited 1
+on the existing `classes.js` mismatch.
+
+### Production LibJS execution
+
+Managed production published `c701a89cc` with 33 parallel C
+units. The executable SHA-256 was
+`3054672e91aa97574a1fc5eb403d2b3f6e14a7d444c21622bcc37376afbadea5`.
+The working-tree build inputs were pinned by SHA-256
+`e2e69f3d7ac0ace09217c237847e37c5606d0c6324a748c0f65557fb0e2ebafe`.
+The LibJS headless smoke passed.
+
+The active 1× cold replay recorded **222,075** Int32 interpreter
+steps alongside 126,275 native entries and 2,494,603 direct
+native steps. It installed 11,262 native bodies in-process.
+The cold control recorded zero Int32 shortcut steps and still
+ran 13,681 compiled entries. The compiler-disabled revisit
+reopened 4,395 bodies with zero misses and no new compilation.
+It ran 391,775 native entries and 13,737,854 direct steps.
+Neither policy initialized JavaScriptCore. All three browser
+and verifier exits were zero. All three active PNGs matched
+SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+### Live guest chat
+
+A fresh LibJS browser submitted “Reply with exactly hello”
+using native keyboard input over the configured SOCKS route.
+The layout audit verified the visible prompt and reply. It
+recorded 620,566 interpreter Int32 steps, 938,981 native
+entries and 30,171,703 direct native steps. JavaScriptCore
+remained uninitialized. The browser and guard exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+Both browsers used the original-author archive, the unchanged
+PNG reference, an unfocused 1024×768 document at 2×, empty
+private profiles and caches, and five seconds of settlement.
+The exclusive coalition counter started at launch. Vox ended
+at PNG encoding. Brave’s interval brackets PNG capture and
+CDP delivery. OS filesystem and shader caches were retained.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,977,554,606 | 17,277,185,663–17,294,195,704 | 5,400 |
+| 2 | 30,812,326,518 | 16,922,139,242–16,938,648,618 | 5,018 |
+| 3 | 30,345,863,217 | 16,869,573,918–16,893,779,898 | 4,771 |
+| 4 | 29,250,283,617 | 16,918,259,199–16,924,568,069 | 4,633 |
+| 5 | 29,152,162,636 | 16,932,359,789–16,933,378,218 | 4,500 |
+| 6 | 29,070,298,668 | 16,846,346,769–16,870,554,646 | 3,999 |
+| 7 | 29,011,956,483 | 16,863,489,569–16,875,496,410 | 3,880 |
+
+All seven pairs passed content, exact pixels, ownership and
+browser exit checks. Median instructions were **29,250,283,617**
+for Vox and **16,918,259,199** for Brave’s lower bound.
+Highest Vox over lowest Brave lower bound was **1.8290×**.
+The repository’s 90% goal and the comparator’s 95% gate
+remain unmet. Compiled body counts and host load varied. Launch
+loads were 6.69–9.44. The guard adopted 53 processes, sampled
+870,580,224 bytes peak RSS and returned the comparator's exit 1.
+
+### Matched cold Vox replays
+
+Both arms used the same pinned executable, capture scope and
+native compilation policy. Only the interpreter Int32 switch
+changed. All four pairs passed content, exact pixels, ownership
+and browser exit checks.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,125,234,616 | 30,104,770,718 | 3,867 / 3,864 |
+| 2 | 29,493,225,269 | 29,547,567,718 | 3,861 / 3,875 |
+| 3 | 29,283,686,538 | 29,515,981,553 | 4,122 / 3,992 |
+| 4 | 29,109,993,104 | 29,339,153,747 | 3,993 / 3,993 |
+
+Medians were **29,204,460,577** disabled and **29,531,774,635.5**
+enabled, a **1.12% increase**. Launch loads were 4.91–9.29.
+The guard adopted 16 processes, sampled 771,227,648 bytes peak
+RSS and returned the diagnostic comparator’s exit 1.
+
+An eight-pair repeat used the same pinned executable and protocol.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,097,195,187 | 30,404,161,277 | 6,298 / 6,556 |
+| 2 | 31,408,693,056 | 31,534,390,436 | 6,550 / 6,679 |
+| 3 | 30,151,143,709 | 30,451,318,951 | 6,552 / 6,700 |
+| 4 | 30,062,670,808 | 30,290,333,863 | 5,655 / 6,942 |
+| 5 | 29,859,961,242 | 31,252,483,578 | 6,431 / 6,936 |
+| 6 | 31,381,070,658 | 30,581,593,268 | 6,939 / 6,935 |
+| 7 | 30,258,183,606 | 30,292,133,038 | 6,686 / 6,688 |
+| 8 | 31,292,441,990 | 30,386,113,948 | 7,076 / 6,941 |
+
+All eight pairs passed the same checks. The medians were
+**30,204,663,657.5** disabled and **30,427,740,114** enabled,
+a **0.74% increase**. The shortcut increased instructions in
+six of eight repeat pairs and ten of twelve overall. Host loads
+at launch were 12.97–65.97 on 18 CPUs. The guard adopted 32
+processes, sampled 769,359,872 bytes peak RSS and returned the
+diagnostic comparator’s exit 1. The page cohorts include variation
+in how many native bodies complete by capture. The regression on
+the target workload led to removing the arithmetic shortcut.
+
+### Branch truthiness experiment
+
+A separate prototype bypassed `Value.to_boolean` for low-page
+immediates and Int32 values. The same 33-unit preallocation
+binary ran five alternating pairs. Boolean branches used 3.21%
+more instructions, nullish branches 3.98% more and logical not
+4.05% more. Double, string and object branches each regressed
+by at least 2%. Int32 branches used 0.60% fewer instructions.
+ARM64 disassembly showed that the prototype kept an out-of-line
+helper call in the split build. The focused runtime and component
+checks exited zero. The prototype was discarded.
+
 ## LibJS shaped property reads on December 4, 2026
 
 The interpreter uses the same live shaped-property check as the
