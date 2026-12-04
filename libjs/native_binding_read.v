@@ -3,6 +3,7 @@ module libjs
 import os
 
 const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1'
+const direct_binding_hop = os.getenv('VOX_LIBJS_DIRECT_BINDING_HOP') != '0'
 
 $if test {
 	__global native_binding_reads_disabled bool
@@ -240,13 +241,30 @@ fn native_declarative_binding_environment(environment Environment) &DeclarativeE
 
 fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &Utf16String) &DeclarativeBinding {
 	mut environment := start
-	for _ in 0 .. coordinate >> 24 {
+	hops := coordinate >> 24
+	// A captured binding or module member often sits immediately outside
+	// the running scope. Load that live outer directly after checking that
+	// the first record has no lookup hooks.
+	if hops == 1 && direct_binding_hop {
 		current := environment or { return unsafe { nil } }
-		declarative := native_declarative_binding_environment(current)
-		// Native binding reads must leave a chain that could have lookup hooks
-		// to the ordinary VM, even when a cached coordinate reaches beyond it.
-		if declarative == unsafe { nil } { return unsafe { nil } }
-		environment = declarative.outer
+		if current is FunctionEnvironment {
+			environment = current.DeclarativeEnvironment.EnvironmentBase.outer
+		} else if current is DeclarativeEnvironment {
+			environment = current.EnvironmentBase.outer
+		} else {
+			return unsafe { nil }
+		}
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.native_direct_binding_hops++ }
+		}
+	} else {
+		for _ in 0 .. hops {
+			current := environment or { return unsafe { nil } }
+			declarative := native_declarative_binding_environment(current)
+			// Lookup hooks always go through the ordinary VM.
+			if declarative == unsafe { nil } { return unsafe { nil } }
+			environment = declarative.outer
+		}
 	}
 	current := environment or { return unsafe { nil } }
 	index := coordinate & binding_hint_index_mask

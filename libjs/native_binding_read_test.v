@@ -260,3 +260,29 @@ fn test_native_binding_hint_validates_names_deleted_slots_and_environment_kind()
 	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
 	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).is_special_empty_value()
 }
+
+fn test_native_one_hop_binding_tracks_the_live_function_outer() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	name := utf16_string('captured')
+	mut first := DeclarativeEnvironment.create(none)
+	mut second := DeclarativeEnvironment.create(none)
+	for index, outer in [first, second] {
+		mut record := unsafe { &DeclarativeEnvironment(outer) }
+		record.create_mutable_binding(mut vm, name, true)!
+		record.initialize_binding(mut vm, name, Value.from_i32(i32(index + 1)), .normal)!
+	}
+	mut inner := FunctionEnvironment.create(Environment(first))
+	coordinate := u32(1) << 24
+	assert vm.native_hinted_binding(Environment(inner), coordinate, &name).value.as_i32() == 1
+	inner.outer = Environment(second)
+	assert vm.native_hinted_binding(Environment(inner), coordinate, &name).value.as_i32() == 2
+	block := DeclarativeEnvironment.create(Environment(inner))
+	assert vm.native_hinted_binding(Environment(block), u32(2) << 24, &name).value.as_i32() == 2
+	activity := vm.diagnose_native_code(false)!
+	assert activity.native_direct_binding_hops == u64(if direct_binding_hop { 2 } else { 0 })
+	inner.outer = none
+	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
+}
