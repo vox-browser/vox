@@ -1,5 +1,166 @@
 # ChatGPT instruction comparison
 
+## Publishing retained LibJS arm64 batches without linker directories on December 4, 2026
+
+The cold archive diagnostics used parallel production executable
+`101ab44cd3e25660d62794c0af9cb9698b525532acf47f163c0e390962216639`.
+Both matched the active 1× reference with LibJS executing and
+JavaScriptCore uninitialized. The browser, verifier and guard exited
+zero. The one-second sample at the bulk compilation phase had 682
+main-thread stacks. It caught the compiler preparing a private job
+directory on the origin thread and removing the directory in the
+background after mapping. The samples locate the work and include
+idle time.
+
+Commit `3fb98daa1` keeps the mapped image in memory and atomically
+renames a temporary file beside the final cache image. It reserves a private
+compiler directory when it needs the linker. It writes the receipt
+after the image is available. Mapping failure reconstructs the linker
+inputs and cleans up the job on success or error. `VOX_LIBJS_NATIVE_ARM64_STAGE_MAPPED_JOBS=1`
+selects the prior staging path on the same binary.
+
+### Archived image component
+
+The staged probe reopened and republished twelve images produced by
+the archived ChatGPT workload. They held 1,215 entries in 1,835,824
+bytes. Both policies published byte-identical images with an ordered
+content digest of `790e3cd2284959c8b228c8f4c2861799d26075a09a0777885410a515bb783fd1`.
+The probe SHA-256 was `215d0e4a6645995182648de3ccaca94d7a17aae34c7279690561fc9e8d8e163a`.
+The pinned packaged runner SHA-256 was `3feed7ff0947c8211ef2427c44d85e4070c3d0268d8b658bee1eafc20d5d2c31`.
+
+Seven alternating pairs ran ten mapping and publication passes per
+process. The hardware thread count includes staging, mapping, the
+atomic image write and cleanup. It excludes image lowering, receipt
+publication, and the independent verification pass. Each process
+used a private directory and replaced its files on repeated passes.
+The median fell from **953,979,384** to **768,277,596** instructions
+(**19.47% fewer**). Every program and its guard exited zero.
+The component guard sampled 1,361,772,544 bytes peak RSS
+and launch loads were 12.74–14.77 on 18 logical CPUs.
+
+| Pair | Compiler directory | Direct image publication |
+| --- | ---: | ---: |
+| 1 | 941,355,308 | 760,553,878 |
+| 2 | 962,401,132 | 768,277,596 |
+| 3 | 966,896,752 | 761,805,629 |
+| 4 | 967,052,063 | 767,161,274 |
+| 5 | 953,979,384 | 769,333,881 |
+| 6 | 948,958,151 | 770,932,231 |
+| 7 | 951,318,120 | 778,028,248 |
+
+The first two component launches exited during fixture discovery
+before measuring. The exploratory component after correction passed.
+The first focused run showed that V's rename helper interpreted a
+pre-existing directory as a destination folder. The final code uses
+POSIX rename to the exact destination and removes a failed temporary
+file. The table uses the corrected implementation.
+
+### Focused checks
+
+The startup, mapper and cancellation suites passed nine builds and
+18 executions across both controls and three memory modes. V
+`0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged runs used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` plus arena and retired-heap poisoning. The staged
+compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The tests cover atomic image publication, repeat publication and
+reopen, cleanup after a failed rename, cancellation, and a forced
+Clang fallback that executes the linked function. Focused peak RSS
+by mode was 985,300,992, 966,000,640, and
+1,580,679,168 bytes. The original AST corpus passed 99 of
+100 and exited 1 on the existing `classes.js` mismatch.
+
+### Same-executable cold replay
+
+The managed build was requested at `3fb98daa1` and used
+33 parallel C units. Its executable SHA-256 was
+`7700d71491167e42977c459142298cfd25aded33a96a8eafee2316f4a1396ce6`
+and its managed build-input SHA-256 was
+`70b1abc797b5f03922fba03afff6b24d214ed74d0d168253b3b58ac38a8b0b73`.
+The build receipt records existing local changes in the shared
+checkout. The explicit LibJS startup smoke check passed.
+
+Both modes replayed the sealed ChatGPT v2 homepage and the original
+author scripts with fresh private profiles and caches. They used an
+unfocused 1024×768 document at 2× and a five-second settle. OS filesystem
+and shader caches remained warm. The counter covers the exclusive
+browser resource coalition from browser launch through PNG encoding,
+including owned exited tasks.
+
+| Pair | Compiler directory | Direct publication | Mapped batches, control / candidate | Compiled bodies, control / candidate |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29,780,270,306 | 29,577,626,278 | 54 / 54 | 6,553 / 6,564 |
+| 2 | 29,505,281,164 | 30,587,016,843 | 53 / 55 | 6,428 / 6,686 |
+| 3 | 29,722,504,975 | 29,649,695,670 | 56 / 51 | 6,817 / 6,166 |
+| 4 | 30,896,493,377 | 29,915,902,601 | 54 / 59 | 6,553 / 7,205 |
+
+All eight trials passed content, exact pixels, process ownership and
+browser exits. The medians were **29,751,387,640.5** and **29,782,799,135.5**
+instructions (+0.11%).
+The ranges overlap, and the amount of compilation varied during
+these replays. The full-page effect remains uncertain.
+The comparison and guard returned 1. The guard adopted
+16 processes and sampled 759,185,408 bytes peak RSS.
+One-minute launch loads were 8.12–8.95 on 18 logical CPUs.
+
+### Default compiled LibJS against Brave
+
+The seven alternating pairs used the same cold archive and capture
+conditions. The Vox counter was sampled at PNG encoding and the
+Brave interval brackets encoding and CDP delivery. GPU and
+outside-coalition services are excluded. Brave reported `Chrome/158.0.8127.108`
+over CDP. Its executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+The archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+the 2× reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`,
+and the LibJS runner SHA-256 was `3feed7ff0947c8211ef2427c44d85e4070c3d0268d8b658bee1eafc20d5d2c31`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,810,486,554 | 17,215,610,151–17,228,292,047 | 6,423 |
+| 2 | 30,234,340,630 | 16,893,968,540–16,903,512,810 | 6,952 |
+| 3 | 29,705,917,715 | 16,972,507,135–16,986,673,058 | 6,424 |
+| 4 | 28,813,002,529 | 17,002,135,350–17,019,102,953 | 5,146 |
+| 5 | 29,529,046,491 | 17,077,883,372–17,102,629,212 | 5,400 |
+| 6 | 30,533,088,970 | 16,983,363,213–17,010,929,102 | 5,915 |
+| 7 | 30,203,934,543 | 17,033,274,698–17,043,756,347 | 6,680 |
+
+All seven pairs passed content, exact pixels, ownership and browser
+exits. Vox used a median **30,203,934,543** instructions.
+Brave's median lower bound was **17,002,135,350**. The highest Vox count
+was **1.8238×** the lowest Brave bound. The cohort missed the
+instruction gate.
+The comparison and guard returned 1. The guard adopted
+54 processes and sampled 874,905,600 bytes peak RSS.
+One-minute launch loads were 6.43–8.23 on 18 logical CPUs.
+
+### Active native compilation and live guest
+
+Both clean active 1× replays matched PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized.
+
+The cold visit compiled 14,153 bodies in 247 in-process
+batches. The compiler diagnostics confirmed that every batch used
+the retained-operand mapper. The browser ran 11,011 native entries
+and 356,612 direct native steps.
+Browser and guard exited zero. The guard sampled
+692,912,128 bytes peak RSS.
+
+A fresh process with the compiler disabled reopened 4,403 compiled
+bodies with zero misses. It ran 391,797 native entries and
+13,738,133 direct native steps.
+Browser and guard exited zero. The guard sampled
+530,120,704 bytes peak RSS.
+
+The signed-out live process submitted “Reply with exactly hello”
+using native keyboard input and showed “hello” after streaming.
+LibJS executed 658,584 native entries and 26,159,916 direct
+native steps. The browser and guard exited zero. The guard sampled
+1,016,594,432 bytes peak RSS.
+The live page logged an initial transport error before the reply.
+
 ## Direct argument reads for LibJS calls without native argument plans on December 4, 2026
 
 An early cold stack sample on executable SHA-256
