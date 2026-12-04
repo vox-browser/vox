@@ -63,6 +63,7 @@ pub mut:
 	compact_reference_reads u64
 	direct_slow_steps u64
 	generic_fallbacks []NativeFallbackActivity
+	primitive_string_additions u64
 	planned_call_steps u64
 	global_binding_hint_hits u64
 	entry_cache_hits u64

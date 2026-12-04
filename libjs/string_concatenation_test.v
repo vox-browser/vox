@@ -49,6 +49,20 @@ fn test_short_concatenations_share_cached_strings() {
 	assert voidptr(vm.concatenate_strings(empty, long)) == voidptr(long)
 }
 
+fn test_string_add_keeps_object_coercion_order_and_throws_on_symbols() {
+	assert concatenation_eval('
+		let order = "";
+		let left = { [Symbol.toPrimitive](hint) { order += "L:" + hint; return "x" } };
+		let right = { [Symbol.toPrimitive](hint) { order += "R:" + hint; return 1 } };
+		let result = left + right;
+		let stringLeft = "a" + right;
+		let stringRight = left + "b";
+		try { result += Symbol("x") } catch (error) { order += ":" + error.name }
+		try { Symbol("x") + result } catch (error) { order += ":" + error.name }
+		[result, stringLeft, stringRight, order].join("/")
+	')! == 'x1/a1/xb/L:defaultR:defaultR:defaultL:default:TypeError:TypeError'
+}
+
 @[heap]
 struct ConcatenatedStringSpan {
 	text Utf16String
@@ -165,6 +179,7 @@ fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
 		} else {
 			assert stats.cache_hits >= 2 && stats.compiler_invocations == 0
 			assert activity.entries >= 2 && activity.fast_steps > 0
+			assert (activity.primitive_string_additions >= 410) == direct_string_add
 		}
 		vm.close_native_code()!
 	}

@@ -2,10 +2,13 @@ module libjs
 
 import math
 import math.big
+import os
 import strconv
 
 // Runtime/Value.cpp numeric, string, and equality operations. Object conversions
 // use the ToPrimitive algorithms in value_coercion.v.
+
+const direct_string_add = os.getenv('VOX_LIBJS_DIRECT_STRING_ADD') != '0'
 
 fn is_number_whitespace(character u16) bool {
 	return
@@ -185,6 +188,19 @@ pub fn (value Value) to_i32(mut vm VM) !i32 {
 
 pub fn add(mut vm VM, lhs Value, rhs Value) !Value {
 	if lhs.is_number() && rhs.is_number() { return Value.from_f64(lhs.as_double() + rhs.as_double()) }
+	// The string side's ToPrimitive and ToString are identity operations.
+	// Convert the other side with the default hint before converting it to text.
+	if direct_string_add {
+		if lhs.is_string() {
+			right := if rhs.is_string() { unsafe { &PrimitiveString(rhs.bits) } }
+				else { rhs.to_primitive(mut vm)!.to_primitive_string(mut vm)! }
+			return vm.concatenate_addition_strings(unsafe { &PrimitiveString(lhs.bits) }, right)
+		}
+		if rhs.is_string() {
+			left := lhs.to_primitive(mut vm)!.to_primitive_string(mut vm)!
+			return vm.concatenate_addition_strings(left, unsafe { &PrimitiveString(rhs.bits) })
+		}
+	}
 	left := lhs.to_primitive(mut vm)!
 	right := rhs.to_primitive(mut vm)!
 	if left.is_string() || right.is_string() {
@@ -193,6 +209,14 @@ pub fn add(mut vm VM, lhs Value, rhs Value) !Value {
 		return Value.from_string(vm.concatenate_strings(left_string, right_string))
 	}
 	return numeric_binary_operation(mut vm, left, right, .add)
+}
+
+@[inline]
+fn (mut vm VM) concatenate_addition_strings(left &PrimitiveString, right &PrimitiveString) Value {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.primitive_string_additions++ }
+	}
+	return Value.from_string(vm.concatenate_strings(left, right))
 }
 
 pub fn sub(mut vm VM, lhs Value, rhs Value) !Value {
