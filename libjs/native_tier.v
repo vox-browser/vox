@@ -142,6 +142,8 @@ pub mut:
 	metered_startup_work u64
 	shared_code_cache_operand_rows u64
 	direct_virtual_lengths u64
+	bulk_async_snapshots u64
+	bulk_async_snapshot_values u64
 }
 
 pub struct NativeCodeStats {

@@ -53,6 +53,12 @@ fn (mut execution AsyncExecution) suspend(mut vm VM, mut frame ExecutionContext,
 	frame.frame_initialized = true
 	frame.yield_is_await = true
 	mut saved := frame.copy()
+	if mut tier := vm.native_tier {
+		if tier.diagnostics && frame.uses_bulk_copy() {
+			tier.activity.bulk_async_snapshots++
+			tier.activity.bulk_async_snapshot_values += u64(saved.values.len)
+		}
+	}
 	saved.program_counter = frame.program_counter + 1
 	execution.context = saved
 	if execution.fulfilled.is_undefined() {

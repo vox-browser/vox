@@ -3,6 +3,7 @@ module libjs
 import os
 
 const fast_call_argument_access = os.getenv('VOX_LIBJS_FAST_CALL_ARGUMENT_ACCESS') != '0'
+const bulk_initialized_frame_copy = os.getenv('VOX_LIBJS_BULK_INITIALIZED_FRAME_COPY') != '0'
 
 // Translated from LibJS/Runtime/ExecutionContext.{h,cpp}. Upstream places the
 // value tail directly after the record in memory; here `values` holds the same
@@ -250,11 +251,30 @@ pub fn (context &ExecutionContext) local_variables() []Value {
 	return context.values[start..start + executable.local_variable_names.len]
 }
 
+@[inline]
+fn (context &ExecutionContext) uses_bulk_copy() bool {
+	return bulk_initialized_frame_copy && context.frame_initialized
+		&& u64(context.values.len) <= u64(0xFFFFFFFF)
+		&& u64(context.argument_count) <= u64(context.values.len)
+}
+
 pub fn (context &ExecutionContext) copy() &ExecutionContext {
 	expose_call_environment(context)
 	// NB: The entire non-argument count is passed as registers_and_locals_count with 0 constants.
 	non_argument_count := u32(context.values.len) - context.argument_count
-	mut duplicate := ExecutionContext.create(non_argument_count, []Value{}, context.argument_count)
+	bulk_copy := context.uses_bulk_copy()
+	mut duplicate := if bulk_copy {
+		// Copy only the live values. The source can be an active frame backed
+		// by a reusable buffer with spare capacity.
+		count := context.values.len
+		values := []Value{len: count, cap: context_value_capacity(count)}
+		if count > 0 {
+			unsafe { vmemcpy(values.data, context.values.data, count * int(sizeof(Value))) }
+		}
+		&ExecutionContext{values: values, argument_count: context.argument_count}
+	} else {
+		ExecutionContext.create(non_argument_count, []Value{}, context.argument_count)
+	}
 	duplicate.function = context.function
 	duplicate.realm = context.realm
 	duplicate.script_or_module = context.script_or_module
@@ -280,14 +300,15 @@ pub fn (context &ExecutionContext) copy() &ExecutionContext {
 	duplicate.this_value = context.this_value
 	duplicate.executable = context.executable
 	duplicate.passed_argument_count = context.passed_argument_count
-	for index in 0 .. context.values.len {
-		if !context.frame_initialized && index >= int(reserved_register_count)
-			&& index < int(non_argument_count) {
-			continue
+	if !bulk_copy {
+		for index in 0 .. context.values.len {
+			if !context.frame_initialized && index >= int(reserved_register_count)
+				&& index < int(non_argument_count) {
+				continue
+			}
+			duplicate.values[index] = context.values[index]
 		}
-		duplicate.values[index] = context.values[index]
 	}
-	duplicate.argument_count = context.argument_count
 	return duplicate
 }
 

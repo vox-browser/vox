@@ -53,10 +53,15 @@ fn test_execution_contexts_lay_out_registers_locals_constants_and_arguments() {
 	assert duplicate.argument(1).as_i32() == 3
 	assert duplicate.program_counter == 4
 	assert voidptr(duplicate.executable?) == voidptr(executable)
+	assert duplicate.values.data != context.values.data
+	context.values[5] = Value.from_i32(29)
+	context.set_argument(1, Value.from_i32(7))
+	assert duplicate.values[5].as_i32() == 11
+	assert duplicate.argument(1).as_i32() == 3
 	context.frame_initialized = false
 	partial := context.copy()
 	assert partial.values[5].is_undefined()
-	assert partial.argument(1).as_i32() == 3
+	assert partial.argument(1).as_i32() == 7
 }
 
 fn test_suspended_frame_rejoins_at_the_exact_stack_limit_with_its_values() {
