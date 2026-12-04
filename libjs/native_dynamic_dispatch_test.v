@@ -12,6 +12,41 @@ fn dynamic_test_run(mut vm VM, source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})
 }
 
+fn test_retained_binding_reference_keeps_scope_and_missing_name_errors_in_native_code() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert dynamic_test_run(mut vm, '
+		var value = 100;
+		function verifyReference() {
+			var scope = {value: 2}, failed = false;
+			with (scope) {
+				value += (delete scope.value, 40);
+				try { missingReference += 1; } catch (error) { failed = error instanceof ReferenceError; }
+				newReference = 7;
+			}
+			return failed && scope.value === 42 && value === 100 && globalThis.newReference === 7;
+		}
+		verifyReference();')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, 'delete globalThis.newReference; verifyReference()')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == native
+		if compact_bytecode_binding_references {
+			assert activity.compact_binding_references >= 3
+		} else {
+			assert activity.compact_binding_references == 0
+		}
+	}
+}
+
 fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }

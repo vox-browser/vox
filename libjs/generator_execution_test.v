@@ -79,7 +79,7 @@ fn test_generator_snapshot_keeps_private_records_across_yield() {
 		}
 	}
 	assert seen.len == 3
-	generator_eval(mut vm, 'Object.setPrototypeOf(receiver,replacement);original=null')!
+	generator_eval(mut vm, 'delete target.value;Object.setPrototypeOf(receiver,replacement);original=null')!
 	$if gcboehm ? { C.GC_gcollect() }
 	assert generator_eval(mut vm, '
 		var assigned=binding.next(42),updated=property.next(40);

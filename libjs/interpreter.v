@@ -522,6 +522,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				environment := vm.running_global_environment() or { return error('Missing global environment') }
 				resolved, _ := environment.has_binding(mut vm, name)!
 				result = Value.from_bool(resolved)
+			} else if compact_bytecode_binding_references {
+				result = vm.retain_bytecode_binding_reference(name, instruction.strict)!
 			} else {
 				reference := vm.resolve_binding(name, instruction.strict, none)!
 				result = value_from_cell(voidptr(&Reference{...reference}))
@@ -542,11 +544,20 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				if left.tag() != .binding_reference {
 					return vm.throw_error(.internal_error, 'Invalid binding reference')
 				}
-				reference := unsafe { &Reference(left.cell()) }
-				if instruction.op == .read_binding_reference {
-					result = reference.get_value(mut vm)!
+				if compact_bytecode_binding_references {
+					reference := unsafe { &BytecodeBindingReference(left.bits) }
+					if instruction.op == .read_binding_reference {
+						result = reference.get_value(mut vm)!
+					} else {
+						reference.put_value(mut vm, right)!
+					}
 				} else {
-					reference.put_value(mut vm, right)!
+					reference := unsafe { &Reference(left.cell()) }
+					if instruction.op == .read_binding_reference {
+						result = reference.get_value(mut vm)!
+					} else {
+						reference.put_value(mut vm, right)!
+					}
 				}
 			}
 		}
