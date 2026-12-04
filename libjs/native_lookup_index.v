@@ -232,13 +232,7 @@ fn native_lookup_key_in_workspace(prefix string, filename_digest string, executa
 		bytes.push_many(text.str, text.len)
 	}
 	native_key_words(mut bytes, &header[0], header.len)
-	for instruction in executable.instructions {
-		fields := [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
-			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
-			u32(instruction.strict), u32(instruction.annex_b), instruction.arguments.len]!
-		native_key_words(mut bytes, &fields[0], fields.len)
-		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
-	}
+	append_native_instruction_keys(mut bytes, executable)
 	return native_cache_digest_bytes(bytes)
 }
 

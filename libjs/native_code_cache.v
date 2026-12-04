@@ -113,6 +113,7 @@ pub mut:
 	load_ms              f64
 	accelerated_key_bytes u64
 	in_place_encoded_key_bytes u64
+	packed_key_bytes      u64
 	filename_digests      int
 	observed_template_reuses u64
 	last_error           string
@@ -325,12 +326,8 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 		executable.bytecode_length]!
 	mut bytes := []u8{cap: header.len * 4 + executable.instructions.len * 40}
 	native_key_words(mut bytes, &header[0], header.len)
-	for instruction in executable.instructions {
-		fields := [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
-			instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
-			u32(instruction.strict), u32(instruction.annex_b), u32(instruction.arguments.len)]!
-		native_key_words(mut bytes, &fields[0], fields.len)
-		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
+	if append_native_instruction_keys(mut bytes, executable) {
+		cache.stats.packed_key_bytes += u64(bytes.len - header.len * int(sizeof(u32)))
 	}
 	if use_native_cache_digests() && u64(bytes.len) <= 0xffffffff {
 		cache.stats.accelerated_key_bytes += u64(bytes.len)

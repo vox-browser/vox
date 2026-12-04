@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const native_packed_key_rows = os.getenv('VOX_LIBJS_NATIVE_PACKED_KEY_ROWS') != '0'
+
 $if test {
 	__global native_key_encoding_disabled bool
 	pub fn set_native_key_encoding_for_testing(enabled bool) { native_key_encoding_disabled = !enabled }
@@ -38,5 +42,56 @@ fn native_key_u32(mut bytes []u8, value u32) {
 		}
 	} else {
 		bytes << [u8(value), u8(value >> 8), u8(value >> 16), u8(value >> 24)]
+	}
+}
+
+@[inline]
+fn native_instruction_key_words(instruction &Instruction) [10]u32 {
+	return [u32(instruction.op), instruction.dst.raw, instruction.lhs.raw,
+		instruction.rhs.raw, instruction.src.raw, instruction.identifier, instruction.target,
+		u32(instruction.strict), u32(instruction.annex_b), instruction.arguments.len]!
+}
+
+// Both native caches encode the same records. The range offset and any
+// unused operand storage are deliberately excluded from the key.
+fn append_native_instruction_keys(mut bytes []u8, executable &Executable) bool {
+	$if little_endian {
+		if native_packed_key_rows && use_native_key_encoding() && sizeof(Operand) == sizeof(u32) {
+			append_packed_native_instruction_keys(mut bytes, executable)
+			return true
+		}
+	}
+	for instruction in executable.instructions {
+		fields := native_instruction_key_words(&instruction)
+		native_key_words(mut bytes, &fields[0], fields.len)
+		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
+	}
+	return false
+}
+
+// The caller owns the destination and the executable has validated argument
+// ranges. memcpy also supports text prefixes that leave rows unaligned.
+fn append_packed_native_instruction_keys(mut bytes []u8, executable &Executable) {
+	instructions := unsafe { &Instruction(executable.instructions.data) }
+	operands := unsafe { &Operand(executable.argument_operands.data) }
+	for index in 0 .. executable.instructions.len {
+		instruction := unsafe { instructions + index }
+		fields := native_instruction_key_words(instruction)
+		fixed_size := int(sizeof(fields))
+		count := instruction.arguments.len
+		if u64(count) > u64((max_int - fixed_size) / int(sizeof(u32))) {
+			panic('Native key row exceeds array capacity')
+		}
+		operand_size := int(count) * int(sizeof(u32))
+		size := fixed_size + operand_size
+		start := bytes.len
+		unsafe {
+			if size > bytes.cap - start { bytes.grow_len(size) } else { bytes.len += size }
+			output := &u8(bytes.data) + start
+			C.memcpy(output, &fields[0], sizeof(fields))
+			if operand_size != 0 {
+				C.memcpy(output + fixed_size, operands + instruction.arguments.offset, uint(operand_size))
+			}
+		}
 	}
 }
