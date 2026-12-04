@@ -28,12 +28,14 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 			'same("x\\u0000y","x\\u0000y") && diff("x\\u0000y","x\\u0000z")',
 			'same("\\ud800","\\ud800") && diff("\\ud800","\\ud801") && same("😀","😀")',
 			'!same(NaN,NaN) && same(0,-0) && !diff(42,42.0)',
+			'same(0.25,0.25) && diff(-0.25,0.25) && same(Infinity,Infinity) && diff(Infinity,-Infinity)',
 			'eq(null,undefined) && !same(null,undefined) && diff(null,undefined)',
 			'var cell={};coalesce(null,7)===7 && coalesce(undefined,7)===7 && coalesce(false,7)===false && coalesce(0,7)===0 && coalesce(cell,7)===cell',
 			'var o={};same(o,o) && !same(o,{}) && eq(o,o) && ne(o,{})',
 			'var s=Symbol();same(s,s) && ne(s,Symbol()) && !same(s,"x")',
 			'eq(true,1) && eq(false,"0") && eq("42",42) && !same("42",42)',
 			'eq(42n,42) && same(42n,42n) && ne(42n,43n)',
+			'diff(42n,42) && diff(42,42n) && !same(42n,"42") && diff(42n,43n)',
 			'var n=0;var o={valueOf(){n++;return 42}};eq(o,42) && n===1 && !same(o,42) && n===1',
 			'var threw=false;try{eq({valueOf(){throw 42}},42)}catch(e){threw=e===42}threw',
 			'truth("") && !truth("x") && !truth("\\u0000") && !truth("\\ud800") && truth(0n) && !truth(1n)',
@@ -82,4 +84,28 @@ fn test_native_primitive_operations_preserve_exact_budget_exhaustion() {
 		os.rmdir_all(cache)!
 	}
 	assert results_by_mode[0] == results_by_mode[1] && results_by_mode[1] == results_by_mode[2]
+}
+
+fn test_native_strict_equality_keeps_bigint_content_comparison_in_the_vm() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-strict-equality-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut setup := Script.parse('function same(a,b){return a===b} same(1,1)', vm.realm(),
+		'native-strict-equality-setup.js', unsafe { nil })!
+	vm.run(mut setup)!
+	vm.compile_native_code(directory, '/usr/bin/clang', 1)!
+	for source, slow_steps in {
+		'!same(42n,42) && !same(42,42n)': u64(0)
+		'same(42n,40n+2n) && !same(42n,43n)': u64(2)
+	} {
+		vm.diagnose_native_code(true)!
+		mut script := Script.parse(source, vm.realm(), 'native-strict-equality.js', unsafe { nil })!
+		assert vm.run(mut script)!.to_boolean(), source
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries == 2 && activity.fast_steps > 0
+		assert activity.slow_steps == slow_steps
+	}
 }

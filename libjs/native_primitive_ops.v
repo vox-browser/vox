@@ -89,20 +89,35 @@ static int primitive_equal(NV a,NV b) {
  default: return 0;
  }
 }
+static inline int primitive_strict_equal(NV a,NV b) {
+ uintptr_t x=(uintptr_t)a.bits, y=(uintptr_t)b.bits;
+ if((x&y)>=NV_I32_TAG || x<NV_CELL_MIN || y<NV_CELL_MIN) return x==y;
+ if(x>=NV_DOUBLE_BIAS || y>=NV_DOUBLE_BIAS)
+  return x>=NV_DOUBLE_BIAS && y>=NV_DOUBLE_BIAS && decoded_number(a)==decoded_number(b);
+ uint8_t kind=*(const uint8_t*)a.bits;
+ if(kind!=*(const uint8_t*)b.bits) return 0;
+ switch(kind) {
+ case ${int(ValueTag.bigint)}: return -1;
+ case ${int(ValueTag.string)}: return string_equal(a,b);
+ case ${int(ValueTag.symbol)}: case ${int(ValueTag.object)}: return x==y;
+ default: return 0;
+ }
+}
 '
 }
 
 fn native_primitive_equality(op OpCode, left string, right string, destination string) string {
-	mut code := 'if(NV_IS_EMPTY(${right}) || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n'
-	loose := op in [.loose_equals, .loose_inequals]
-	nullish := '(NV_IS_NULLISH(${left}) && NV_IS_NULLISH(${right}))'
-	if loose {
-		// Cross-type coercion (including author hooks) remains in the VM.
-		code += 'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n'
+	if op in [.strict_equals, .strict_inequals] {
+		negate := if op == .strict_inequals { '!' } else { '' }
+		// The VM compares equal-tag BigInt operands and handles empty slots.
+		return 'if(NV_IS_EMPTY(${right})) goto SLOW;\n{ int equal=primitive_strict_equal(${left},${right}); if(equal<0) goto SLOW; BUDGET ${destination}=boolean(${negate}equal); }'
 	}
-	negate := if op in [.strict_inequals, .loose_inequals] { '!' } else { '' }
-	equal := if loose { '(${nullish} || primitive_equal(${left},${right}))' } else { 'primitive_equal(${left},${right})' }
-	return code + 'BUDGET ${destination}=boolean(${negate}${equal});'
+	nullish := '(NV_IS_NULLISH(${left}) && NV_IS_NULLISH(${right}))'
+	negate := if op == .loose_inequals { '!' } else { '' }
+	// Cross-type coercion (including author hooks) remains in the VM.
+	return 'if(NV_IS_EMPTY(${right}) || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n' +
+		'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n' +
+		'BUDGET ${destination}=boolean(${negate}(${nullish} || primitive_equal(${left},${right})));'
 }
 
 // Created outside execution, then kept fixed and rooted for the VM lifetime.
