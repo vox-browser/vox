@@ -405,6 +405,14 @@ fn test_indexed_module_import_names_preserve_live_bindings_and_exact_lookup() {
 	assert environment.find_import_binding(local) == -1
 	position := environment.find_import_binding(live)
 	assert position >= 0
+	hint := u32(position) | module_import_hint
+	assert environment.hinted_binding_matches(hint, &live)
+	live_copy := utf16_string_from_code_units(live.code_units())
+	assert environment.hinted_binding_matches(hint, &live_copy)
+	wrong_name := utf16_string('lived')
+	assert !environment.hinted_binding_matches(hint, &wrong_name)
+	wrong_unit := utf16_string('lime')
+	assert !environment.hinted_binding_matches(hint, &wrong_unit)
 	other := environment.find_import_binding(utf16_string('c'))
 	assert other >= 0 && other != position
 	// Model colliding names by pointing a populated hash at another import.

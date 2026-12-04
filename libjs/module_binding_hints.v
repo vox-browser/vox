@@ -15,8 +15,7 @@ fn (environment &ModuleEnvironment) hinted_binding_matches(index u32, name &Utf1
 	position := int(index & module_import_position_mask)
 	if position >= environment.imports.len { return false }
 	import_name := unsafe { &environment.imports[position].name }
-	return import_name.len() == name.len()
-		&& (import_name.as_slice().data == name.as_slice().data || utf16_equals(import_name.as_slice(), name.as_slice()))
+	return import_name.count == name.count && utf16_spans_equal(import_name.units, name.units, name.count)
 }
 
 // GetBindingValue for a binding hinted_binding_matches() confirmed.

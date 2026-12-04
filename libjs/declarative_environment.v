@@ -55,7 +55,7 @@ $if test {
 
 @[direct_array_access]
 fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16String) int {
-	length := name.len()
+	length := name.count
 	units := name.units
 	if length == 1 {
 		// A single UTF-16 unit identifies the whole name, including lone
@@ -63,7 +63,7 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 		unit := unsafe { units[0] }
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
-			if !binding.deleted && binding.name.len() == 1 && unsafe { binding.name.units[0] } == unit {
+			if !binding.deleted && binding.name.count == 1 && unsafe { binding.name.units[0] } == unit {
 				return index
 			}
 		}
@@ -84,7 +84,7 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 	if length == 0 {
 		for index in 0 .. environment.bindings.len {
 			binding := &environment.bindings[index]
-			if !binding.deleted && binding.name.len() == 0 { return index }
+			if !binding.deleted && binding.name.count == 0 { return index }
 		}
 		return -1
 	}
@@ -92,7 +92,7 @@ fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16Str
 	last := unsafe { units[length - 1] }
 	for index in 0 .. environment.bindings.len {
 		binding := &environment.bindings[index]
-		if binding.deleted || binding.name.len() != length {
+		if binding.deleted || binding.name.count != length {
 			continue
 		}
 		candidate := binding.name.units

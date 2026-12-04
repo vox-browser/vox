@@ -64,7 +64,7 @@ fn (environment &DeclarativeEnvironment) hinted_binding(index int, name &Utf16St
 	if index < 0 || index >= environment.bindings.len { return unsafe { nil } }
 	mut binding := unsafe { &DeclarativeBinding(environment.bindings.data) + index }
 	// Deleted bindings keep their slots (declarative_environment.v).
-	if binding.deleted || binding.name.len() != name.len() { return unsafe { nil } }
+	if binding.deleted || binding.name.count != name.count { return unsafe { nil } }
 	if voidptr(binding.name.units) == voidptr(name.units) { return binding }
 	if !utf16_spans_equal(binding.name.units, name.units, name.count) { return unsafe { nil } }
 	// Equal code units: let the binding share the identifier's storage so the
