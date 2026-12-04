@@ -1,5 +1,162 @@
 # ChatGPT instruction comparison
 
+## Reading ordinary LibJS property membership directly on December 5, 2026
+
+The separate cold diagnostic recorded 15,106 `in` operations in
+the general VM fallback. That was the most frequent opcode in
+this diagnostic. LibJS compiled 11,771 bodies in the active archive,
+ran 33,927 native entries and reported zero script errors. The 1×
+capture matched the existing reference. The executable SHA-256 was
+`f5ef86bb5706f76d7699ac580755a6cd58225fc779d086bb7745d95096c64c32`.
+Browser, driver and guard exited zero. The guard sampled
+1,422,442,496 bytes peak RSS, including the stack sampler.
+
+The property membership check now tests the live key in ordinary
+property storage. This avoids constructing a descriptor for each
+prototype visited. Ordinary accessors count as present without
+invoking their getter, and arrays still expose virtual `length`.
+Proxy, typed array, string wrapper, arguments and host objects use
+their existing checks. Each ordinary prototype lookup keeps its
+budget charge. `VOX_LIBJS_DIRECT_PROPERTY_MEMBERSHIP=0` selects the
+previous implementation on the same executable and preserves
+persistent cache identity.
+
+### Focused measurements and regressions
+
+Seven alternating pairs per workload timed 90,000 calls to `in`.
+Every trial checked the expected result. The inherited fixture placed
+the accessor two prototype links away. The missing fixture reached
+the end of its chain. The proxy-only control exercised a `has` trap.
+
+| Execution | Key location | Previous path | Direct membership | Median change |
+| --- | --- | ---: | ---: | ---: |
+| Interpreter | Own | 147,057,063 | 135,065,543 | −8.15% |
+| Interpreter | Inherited | 176,516,628 | 153,059,526 | −13.29% |
+| Interpreter | Missing | 154,133,182 | 138,148,084 | −10.37% |
+| Interpreter | Proxy | 468,766,339 | 468,868,176 | +0.02% |
+| Native | Own | 97,969,656 | 86,344,183 | −11.87% |
+| Native | Inherited | 127,458,702 | 105,103,562 | −17.54% |
+| Native | Missing | 124,867,509 | 110,442,388 | −11.55% |
+| Native | Proxy | 450,680,008 | 450,691,618 | +0.003% |
+
+The timed runs had diagnostics off and compiled bodies with
+`/usr/bin/clang` outside the measured interval. Separate
+100-iteration diagnostics verified native entry and one VM fallback
+for each `in` operation. The ordinary, inherited and missing
+workloads made 100, 300 and 400 direct checks, respectively.
+The proxy-only workload made zero direct checks. The fixture
+executable SHA-256 was
+`4cdaf9d163a607031012bca66ca19d2d61f1d777b72231509bad5abce22adc68`.
+The build, activity and timing guards exited zero and sampled
+2,031,681,536, 63,651,840 and 42,827,776 bytes peak RSS.
+
+The `in` operator, proxy execution, legacy named property and code cache
+suites ran with both settings in default GC, no GC and production
+preallocation. The focused regressions cover prototype deletion,
+array holes, virtual array length, typed-array bounds, string
+indices, exact exhaustion and proxy trap calls. V `0.5.2 93c6188`
+used `-enable-globals -memory-limit 10G -cc clang`. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. The staged V compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch. The focused guards exited zero at 1,008,189,440, 958,988,288 and
+1,639,923,712 bytes peak sampled RSS.
+
+### Managed browser and capture protocol
+
+Commit `ed02398fc` passed the explicit LibJS startup smoke on the
+managed 33-unit parallel C build. Its executable SHA-256 was
+`0c8eb0e7978b96f4ba9d15182cfbdf209fa05d7b7cc28689ef634408d56b59ef`.
+The verified input receipt included existing checkout changes and
+build-input SHA-256
+`5b4818783a32070a5026ae5c85a5ea538acdb6bd428729b63056ac6ad5cda048`.
+The build guard exited zero with 10,741,563,392 bytes peak sampled RSS.
+
+Cold comparisons used the sealed original-origin ChatGPT v2
+archive with author scripts, an unfocused 1024×768 document at 2×,
+and a five-second settle. Each trial launched a fresh process with
+a private profile and caches. OS filesystem and shader caches were
+retained. Exclusive resource coalitions count instructions from
+creation to Vox's encoded document PNG. Brave bracketed PNG encoding
+and CDP delivery. The counts include exited owned tasks and exclude
+GPU and outside-coalition work. The archive and unchanged 2× reference
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Cold comparison with Brave
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 29,447,247,097 | 17,026,951,384–17,037,923,429 | 6,948 |
+| 2 | 28,600,803,163 | 16,974,241,922–16,995,919,438 | 5,669 |
+| 3 | 28,760,871,952 | 17,043,816,592–17,067,628,853 | 5,664 |
+| 4 | 28,715,778,740 | 17,080,762,532–17,106,795,141 | 5,922 |
+| 5 | 29,952,332,061 | 17,032,152,573–17,038,821,421 | 6,306 |
+| 6 | 28,713,400,846 | 17,036,633,188–17,045,960,852 | 5,794 |
+| 7 | 28,772,338,955 | 17,210,222,465–17,213,955,468 | 5,670 |
+
+All seven pairs passed content, exact pixels, process ownership and
+kernel exit checks. Vox used **28,760,871,952** median launch
+instructions. Brave's median lower bound was **17,036,633,188**.
+The highest Vox count was **1.7646×** the lowest Brave lower bound.
+The 0.90 gate remained unmet
+(`299,523,320,610 > 152,768,177,298`). The comparator and guard exited
+1. The guard adopted 56 processes and sampled 924,041,216 bytes peak
+RSS. One-minute launch loads ranged from 7.99 to 12.46 on 18 logical CPUs.
+
+### Same-executable cold control
+
+All eight browser launches passed content, exact pixels, ownership and
+kernel exit checks.
+
+| Pair | Previous path | Direct membership | Compiled bodies, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,936,852,424 | 28,916,428,929 | 5,929 / 6,312 |
+| 2 | 29,014,687,007 | 28,950,103,383 | 6,050 / 5,793 |
+| 3 | 29,014,629,625 | 28,825,191,024 | 5,795 / 5,924 |
+| 4 | 28,936,320,527 | 29,038,826,342 | 6,182 / 6,436 |
+
+The median fell from 28,975,741,024.5 to 28,933,266,156 (0.15%).
+The direct path used fewer instructions in three pairs. The ranges
+overlapped and the amount of compiled work varied, leaving the
+page-level effect unresolved. The comparator and guard exited 1.
+The guard adopted 16 processes and sampled 814,628,864 bytes peak
+RSS. One-minute launch loads ranged from 7.70 to 9.82.
+
+### Active archive and compiled-cache revisit
+
+The cold training visit installed 14,145 compiled bodies in-process
+and ran 14,383 native entries. A fresh process with `/usr/bin/false`
+as its compiler reopened 4,395 cached bodies with zero misses and ran
+391,775 native entries and 14,118,944 direct native steps. LibJS used
+the membership shortcut 67,424 times in each visit. Both captures
+matched the unchanged active reference PNG, SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both runs reported zero script errors and kept JavaScriptCore
+uninitialized. Browser, driver and guard exited zero. Peak RSS was
+739,590,144 and 595,296,256 bytes respectively.
+
+### Live signed-out chat
+
+A fresh window over the configured SOCKS route submitted “Reply with
+exactly hello” with native AppKit text input and Return. The live
+document audit and visual inspection of the capture verified the
+submitted prompt and the separate “hello” reply. The resulting
+capture SHA-256 was
+`15b844ee45245acbe8acae8486fbf60d03949c6f4ae80b5abadc6a0cd102f0b3`.
+LibJS ran 1,425,543 native entries, 49,396,597 direct native steps
+and 195,369 direct membership checks. JavaScriptCore stayed
+uninitialized and the browser reported zero script errors.
+The browser, verifier and guard exited zero. The guard adopted the
+browser and sampled 1,213,317,120 bytes peak RSS.
+
 ## Keeping hinted lexical reads in the LibJS interpreter loop on December 5, 2026
 
 A separate archived replay recorded 1,220,688 interpreted lexical
