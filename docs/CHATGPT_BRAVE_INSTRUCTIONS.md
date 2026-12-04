@@ -1,5 +1,168 @@
 # ChatGPT instruction comparison
 
+## Packed LibJS native-cache key rows on December 4, 2026
+
+The native disk cache and its lookup index now share an
+instruction-row encoder. On little-endian hosts it appends
+the fixed-width fields and referenced operands directly to
+the destination buffer. It preserves field order, operand
+order, and byte order, including rows whose prefix is
+unaligned and operands whose ranges overlap. The existing
+scalar writer supports other layouts. The same-binary
+control is `VOX_LIBJS_NATIVE_PACKED_KEY_ROWS=0`.
+
+### Component and focused checks
+
+Seven alternating pairs used one staged production
+executable. The fixtures computed and checked both complete
+cache digests. The smaller fixture encoded 4,096 keys with
+64 instructions each. The larger fixture encoded 96 keys
+with 4,096 instructions each.
+
+| Key and body size | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Disk, 64 instructions | 234,160,458 | 215,703,215 | −7.88% |
+| Disk, 4,096 instructions | 105,965,818 | 73,158,467 | −30.96% |
+| Lookup, 64 instructions | 220,960,381 | 202,746,005 | −8.24% |
+| Lookup, 4,096 instructions | 92,681,946 | 59,799,711 | −35.48% |
+
+All 28 pairs improved. The component and guard exited zero.
+The guard sampled 1,348,157,440 bytes peak RSS including the
+V build. The serialized payload and exact fixture digests match
+both policies. Production native-cache compatibility continues
+to use the build's existing ABI seal, which includes the
+encoder source.
+
+The exact key encoding, lookup index, native disk cache and
+arm64 image suites passed with both policies in default GC,
+`-gc none` and poisoned production preallocation. All 12
+builds and 24 executions passed. They included an unaligned
+prefix, unused operand storage, a reused operand range, exact
+lookup digests and a compiler-disabled native revisit. Tests
+used V `0.5.2 93c6188` with
+`-memory-limit 10G -enable-globals -cc clang` and staged compiler
+SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero and sampled 1,581,383,680 bytes
+peak RSS. The exact AST corpus passed 99 of 100 fixtures and
+exited 1 on the existing `classes.js` mismatch.
+
+### Production replay
+
+The managed build at `3de1cd32e` used 33 parallel C units.
+Executable and build-input SHA-256 hashes were
+`d2d93b0cecb83566528f12a58f8da1caf97425186bbe950f323763ea0de310fc`
+and
+`a7f691849c50b306c76a2f7fcb1aa42886e804c1b59ecc029880f68efb1f0aa8`.
+The receipt records other local source changes in the shared
+checkout. The same-executable controls isolate this change.
+
+The LibJS smoke passed. The cold active replay encoded
+34,396,636 bytes of instruction rows through the new path
+and compiled 11,422 bodies in 139 in-process batches.
+It ran 7,301 native entries and 22,363 direct steps. A fresh
+process with Clang disabled reopened 4,395 bodies with zero
+misses or new compilation. It ran 391,777 native entries and
+13,737,870 direct steps and saved 4,395 lookup-index records
+for the paired warm visits. Both captures matched content
+and exact active 1× pixels. JavaScriptCore stayed uninitialized.
+The browsers and their guards exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+Seven alternating pairs used the original scripts and
+unchanged sealed homepage, fresh private profiles and caches,
+an unfocused 1024×768 document at 2×, and a five-second
+settle. OS filesystem and shader caches were retained. Both
+exclusive coalition counters start at launch. Vox ends at PNG
+encoding. The Brave bounds bracket encoding and CDP delivery.
+
+| Pinned input | SHA-256 |
+| --- | --- |
+| Brave 158.1.100.62 executable | `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` |
+| Brave framework | `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326` |
+| LibJS bulk runner dylib | `cce3450e7523dd0230695bd246fc8cfd1b3d3d939d43fe89b772001246e924ca` |
+| Archive manifest | `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` |
+| Reference PNG | `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e` |
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,795,431,630 | 17,425,612,149–17,443,388,515 | 6,040 |
+| 2 | 29,671,854,281 | 16,826,086,869–16,850,691,990 | 5,400 |
+| 3 | 29,046,577,938 | 17,048,490,910–17,065,443,743 | 4,637 |
+| 4 | 29,735,078,815 | 17,074,511,727–17,081,553,314 | 5,147 |
+| 5 | 29,545,323,360 | 16,957,690,465–16,960,177,571 | 5,273 |
+| 6 | 29,324,015,532 | 16,893,199,585–16,933,025,381 | 5,023 |
+| 7 | 29,542,158,670 | 16,931,755,907–16,956,271,919 | 4,890 |
+
+All seven pairs passed content, exact pixels, process ownership
+and normal exit checks. Vox's median was **29,545,323,360**
+and Brave's lower-bound median was **16,957,690,465**. The
+highest Vox count divided by the lowest Brave lower bound was
+**1.7708×**. LibJS compiled in-process with zero external
+compiler invocations. JavaScriptCore stayed uninitialized.
+Launch loads were 8.23–15.96 on 18 CPUs. The guard adopted
+57 processes, sampled 863,911,936 bytes peak RSS and returned
+the comparator's threshold exit 1.
+
+### Matched same-build Vox cold replay
+
+Four alternating pairs switched only the instruction-row
+encoder on the same production executable. Both arms used the
+same cold-cache capture scope and references.
+
+| Pair | Disabled | Enabled | Disabled / enabled compiled bodies | Packed key bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 28,959,314,792 | 28,856,534,451 | 4,245 / 3,871 | 19,151,840 |
+| 2 | 29,646,733,992 | 28,870,984,514 | 5,015 / 4,248 | 19,378,136 |
+| 3 | 28,864,418,952 | 30,244,965,545 | 4,123 / 9,279 | 25,734,832 |
+| 4 | 29,143,912,817 | 29,188,747,461 | 4,375 / 4,630 | 19,381,224 |
+
+Every run passed content, exact pixels, ownership and browser
+exit checks. The median changed from 29,051,613,804.5 to
+29,029,865,987.5 instructions, a 0.07% decrease. Two enabled
+visits used fewer instructions and two used more. The amount
+of native code compiled through capture varied, and the
+comparison showed no clear cold-start improvement. Launch
+loads were 5.12–7.37 on 18 CPUs. The guard adopted 16
+processes, sampled 771,293,184 bytes peak RSS and returned
+the diagnostic comparator's exit 1.
+
+### Matched same-build Vox warm replay
+
+Both arms used private copies of the same hash-verified native
+cache and lookup index. Clang and bytecode-cache completion
+were disabled, and the lookup index was read-only. Only the
+row-encoder switch differed.
+
+| Pair | Disabled | Enabled | Disabled / enabled bodies reopened | Disabled / enabled lookup keys |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 23,908,071,088 | 23,816,456,278 | 4,395 / 4,395 | 4,411 / 4,411 |
+| 2 | 24,794,309,655 | 23,986,688,607 | 4,394 with nine misses / 4,395 | 4,417 / 4,409 |
+| 3 | 24,057,460,381 | 23,884,546,813 | 4,401 / 4,395 | 4,415 / 4,409 |
+| 4 | 24,873,549,489 | 24,086,365,538 | 4,394 with nine misses / 4,395 | 4,417 / 4,411 |
+
+All eight captures passed content, exact pixels, process
+ownership and browser exit checks. The verifier rejected pairs
+2 and 4 for cache misses. Pair 3 reopened six additional
+bodies in its disabled visit. Pair 1 matched both body and
+lookup counts and used 0.38% fewer instructions with the
+new encoder. One matched pair is insufficient to establish
+a warm page-level saving. Launch loads were 5.54–6.74. The
+guard adopted 16 processes, sampled 607,174,656 bytes peak
+RSS and returned the verifier's exit 1.
+
+### Live guest chat
+
+A fresh Vox process submitted “Reply with exactly hello”
+through native keyboard input using the configured SOCKS route.
+The layout audit found both the prompt and exact reply visible.
+LibJS recorded 1,044,538 native entries and 29,309,936 direct
+steps, and the disk cache used packed encoding for 31,139,904
+bytes of key rows. JavaScriptCore stayed uninitialized. The
+browser and guard exited zero and the audit reported zero
+native errors.
+
 ## Reusing observed LibJS native templates on December 4, 2026
 
 Native template preparation walks module function tables so
