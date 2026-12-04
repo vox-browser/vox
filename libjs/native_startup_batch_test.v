@@ -3,6 +3,7 @@ module libjs
 import os
 import platform
 import rand
+import strings
 import time
 
 fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_work_pending() {
@@ -207,5 +208,63 @@ fn test_eager_startup_default_requires_the_packaged_mapping_path() {
 		defer { native_bulk_functions_for_test = false }
 		assert eager_native_startup_enabled('', 'packaged runner', '/usr/bin/clang') ==
 			(native_arm64_jit_enabled && native_compiler_arm64_object && use_native_arm64_batch_tables())
+	}
+}
+
+fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		directory := os.join_path(os.temp_dir(), 'vox-native-quiet-startup-' + rand.uuid_v4())
+		defer { os.rmdir_all(directory) or {} }
+		os.mkdir_all(directory)!
+		runner_source := os.join_path(directory, 'runner.c')
+		runner := os.join_path(directory, 'runner.dylib')
+		object := os.join_path(directory, 'runner.o')
+		write_native_bulk_runner_source(runner_source)!
+		run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing',
+			'-c', runner_source, '-o', object])!
+		run_native_compiler(['/usr/bin/clang', '-dynamiclib', '-Wl,-exported_symbol,_vox_arm64_bulk_dispatch',
+			object, '-o', runner])!
+		mut preamble := strings.new_builder(16_384)
+		write_native_preamble(mut preamble, true, true)
+
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
+		vm.enable_native_code_cache(directory, '/usr/bin/clang')!
+		defer { vm.close_native_code() or {} }
+		mut tier := vm.native_tier?
+		original := tier.persistent?
+		mut cache := &NativeCodeCache{
+			...*original
+			arm64_runner: runner
+			packaged_compiler: PackagedNativeCompiler{preamble: preamble.str(), object: object, arm64: runner}
+		}
+		tier.persistent = cache
+		mut script := Script.parse('function hot(x) { return x + 1 } hot(1); hot(41);', vm.realm(),
+			'quiet-startup.js', unsafe { nil })!
+		assert vm.run(mut script)!.as_i32() == 42
+		mut storage := platform.new_retained_arena('LibJS quiet startup test')
+		defer { storage.release() }
+		mut scope := storage.enter_nested()
+		batch := cache.prepare_background_batch(vm, tier, storage, 0)!
+		scope.finish()
+		defer { batch.build.discard() }
+		assert batch.keys.len == 1
+		assert cache.pending[batch.keys[0]]!.name.str() == 'hot'
+		expected_mapped := native_cache_map_quiet_startup && !native_regenerate_packaged_preamble
+			&& native_packaged_arm64_batches_enabled(runner, cache.compiler)
+		assert batch.build.optimization == (if expected_mapped { NativeLibraryOptimization.fast_isel } else { .optimized })
+		compiled := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys)!
+		assert (compiled.mapping != unsafe { nil }) == expected_mapped
+		cache.install_batch(mut tier, batch.keys, compiled)!
+		stats := vm.native_code_cache_stats()
+		assert stats.mapped_batches == u64(expected_mapped)
+		assert stats.compiler_invocations == u64(!expected_mapped)
+		vm.diagnose_native_code(true)!
+		assert vm.run(mut script)!.as_i32() == 42
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries == 2 && activity.fast_steps > 0
 	}
 }

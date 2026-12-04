@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 import processmetrics
 
@@ -82,10 +83,13 @@ fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, s
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
 	defer { scratch.finish() }
-	// Eager work must finish while the document can still use it during
-	// load. Keep the optimized first batch for the ordinary quiet path.
+	// The packaged runner can map even a small first batch in-process.
+	// Keep the optimized initial batch for compilers that need C source.
 	fast_compile := minimum_calls > 0 || cache.stats.compiled_executables != 0
 		|| selected.len > native_startup_batch_functions
+		|| (native_cache_map_quiet_startup && !native_regenerate_packaged_preamble
+			&& native_packaged_arm64_batches_enabled(cache.arm64_runner, cache.compiler)
+			&& os.is_file(cache.packaged_compiler.object))
 	build := prepare_native_library_inputs(selected, cache.directory, cache.compiler, fast_compile,
 		native_arm64_lazy_staging, cache.packaged_compiler) or {
 		scratch.leave()

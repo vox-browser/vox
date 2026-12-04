@@ -9,6 +9,7 @@ const native_startup_batch_functions = 16
 const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
+const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -96,13 +97,19 @@ pub fn (vm &VM) has_eager_native_startup_work() bool {
 
 fn eager_native_startup_enabled(setting string, arm64_runner string, compiler string) bool {
 	if setting == '1' { return true }
-	if setting == '0' || arm64_runner == '' || !native_arm64_jit_enabled
-		|| !native_compiler_arm64_object || !use_native_arm64_batch_tables() {
-		return false
-	}
 	// Use the early window by default when a packaged runner can install a
 	// small batch in-process. Other compilers retain the quiet checkpoint.
-	return (os.find_abs_path_of_executable(compiler) or { '' }) == '/usr/bin/clang'
+	return setting != '0' && native_packaged_arm64_batches_enabled(arm64_runner, compiler)
+}
+
+fn native_packaged_arm64_batches_enabled(arm64_runner string, compiler string) bool {
+	$if macos && arm64 {
+		return arm64_runner != '' && native_arm64_jit_enabled && native_compiler_arm64_object
+			&& use_native_arm64_batch_tables()
+			&& (os.find_abs_path_of_executable(compiler) or { '' }) == '/usr/bin/clang'
+	} $else {
+		return false
+	}
 }
 
 fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
