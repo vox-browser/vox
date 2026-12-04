@@ -1253,6 +1253,7 @@ mut:
 	has_function_named_arguments                  bool
 	has_argument_parameter                        bool
 	has_lexically_declared_arguments              bool
+	has_duplicate_parameters                      bool
 	non_local_var_count                           int
 	non_local_var_count_for_parameter_expressions int
 }

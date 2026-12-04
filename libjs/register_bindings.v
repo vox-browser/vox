@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const recheck_register_parameter_names = os.getenv('VOX_LIBJS_RECHECK_REGISTER_PARAMETER_NAMES') == '1'
+
 // Parser scope analysis marks uncaptured bindings that cannot be observed by
 // eval or with. Complex parameter lists stay on their existing environment
 // path; lexical_registers.v describes the let/const bindings. local_operands.v
@@ -93,17 +97,19 @@ fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &Sco
 		hoisted << name.name
 	}
 	for name in scope.annexb_function_names { hoisted << name }
-	// Duplicate parameter names share a binding; leave their ordered overwrite
-	// semantics in the environment path.
-	mut names := []Utf16String{}
-	for parameter in function.data.parameters {
-		if parameter.binding is IdentifierBinding {
-			name := parameter.binding.identifier.name
-			if names.any(it == name) { return }
-			names << name
-		} else {
-			return
+	// Duplicate parameter names share a binding. Keep their ordered
+	// overwrites in the environment even when the arguments object is unused.
+	if recheck_register_parameter_names {
+		mut names := []Utf16String{}
+		for parameter in function.data.parameters {
+			if parameter.binding is IdentifierBinding {
+				name := parameter.binding.identifier.name
+				if names.any(it == name) { return }
+				names << name
+			}
 		}
+	} else if data.has_duplicate_parameters {
+		return
 	}
 	for index, parameter in function.data.parameters {
 		if parameter.binding is IdentifierBinding {

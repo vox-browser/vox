@@ -96,8 +96,9 @@ mut:
 	functions_to_hoist []HoistableFunction
 
 	// Parameter tracking
-	has_function_parameters bool
-	parameter_names         []ParameterName
+	has_function_parameters  bool
+	has_duplicate_parameters bool
+	parameter_names          []ParameterName
 
 	// Flags
 	contains_access_to_arguments_object_in_non_strict_mode bool
@@ -684,6 +685,9 @@ fn (mut sc ScopeCollector) register_parameter_binding(index int, key string, ide
 			sc.records[index].variables[key] = ScopeVariable{flags: flags}
 			return
 		}
+	}
+	if variable.flags & var_flag_parameter_candidate != 0 {
+		sc.records[index].has_duplicate_parameters = true
 	}
 	variable.flags |= flags
 }
@@ -1312,6 +1316,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		has_function_named_arguments:                  arguments_key in seen_function_names
 		has_argument_parameter:                        has_argument_parameter
 		has_lexically_declared_arguments:              has_lexically_declared_arguments
+		has_duplicate_parameters:                      sc.records[index].has_duplicate_parameters
 		non_local_var_count:                           non_local_var_count
 		non_local_var_count_for_parameter_expressions: non_local_var_count_for_parameter_expressions
 	}

@@ -133,6 +133,24 @@ fn global_function_for_test(mut vm VM, script &Script, name string) &ECMAScriptF
 	panic('Not an ECMAScript function')
 }
 
+fn test_register_bindings_use_parser_duplicate_parameter_information() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse(r'
+		function distinct(a, b, c, d) { "use strict"; return a + b + c + d; }
+		function duplicate(a, b, \u0061) { return a + b; }
+		var dynamic = Function("a", "a", "return a;");
+		distinct(1, 2, 3, 4) + duplicate(1, 10, 20) + dynamic(0, 2);
+	', vm.realm(), 'register-parameters.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 42
+	distinct := global_function_for_test(mut vm, script, 'distinct')
+	assert distinct.executable.function_register_bindings.map(it.name.str()) == ['a', 'b', 'c', 'd']
+	for name in ['duplicate', 'dynamic'] {
+		function := global_function_for_test(mut vm, script, name)
+		assert function.executable.function_register_bindings.len == 0
+	}
+}
+
 fn test_register_bindings_cover_arrows_and_functions_with_nested_declarations() {
 	defer { set_register_bindings_legacy_scope_for_testing(false) }
 	for legacy in [true, false] {
