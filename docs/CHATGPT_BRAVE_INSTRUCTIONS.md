@@ -1,5 +1,242 @@
 # ChatGPT instruction comparison
 
+## Returning built-in LibJS iterator values directly on December 4, 2026
+
+The previous build ran 1,604 compiled `sync_iterator_next` callbacks through
+the general VM dispatcher at the cold capture. A compiler-disabled revisit
+recorded 58,042 `sync_iterator_next` and 26,068 `sync_iterator_step_value`
+fallback operations. A second revisit recorded 58,081 and 26,080. The cold
+executable SHA-256 was
+`4b18caec4bd1b7a497f65446eed26c39f52d84b1e9ed45faba78fc125ec0a74e`.
+Both warm diagnostics used executable SHA-256
+`1084ef3aabc8d7d33d28d0a075be444755f1e6b391b9c9407877a3ad889475a1`.
+All three browser exits were zero and their PNGs matched the 1× reference.
+The warm verifier returned 1 for both attempts because each had a cache miss.
+
+Commit `aa8b5a2b2` returns a built-in iterator’s value from its existing native
+call frame directly to `IteratorStepValue`. A packed Array values iterator
+can read a live own element from the dense prefix using the current array
+length. Holes still resolve through the prototype. Accessors, typed arrays,
+proxies, custom iterators and the observable array-like length path keep
+their existing semantics. `VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS=0` selects
+completion wrapping and general element reads with the same bytecode
+cache identity.
+
+### Matched JavaScript fixtures
+
+Seven alternating pairs for each execution mode used staged production
+probe SHA-256
+`fdf9cfe95f722e1434276a876b19f2be0a8b4abfd5469dcfb54997303ab85cd9`.
+Each fixture traversed its input 30,000 times and verified the resulting
+sum. The Array, Set, sparse Array and custom iterator returned 1,650,000,
+630,000, 270,000 and 720,000. An eight-iteration eligibility probe
+confirmed 88, 56, 48 and 0 direct iterator calls and 80 packed reads for
+the dense fixture only. Both compiled variants had the same native entry
+and direct-operation counts. Runtime counters were disabled during timing.
+The hardware thread counter excludes setup and native compilation.
+
+| Fixture | Interpreter control | Interpreter candidate | Change | Compiled control | Compiled candidate | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Packed Array | 489,749,182 | 459,250,364 | -6.23% | 452,730,180 | 422,631,395 | -6.65% |
+| Set | 332,826,590 | 330,785,369 | -0.61% | 309,028,055 | 304,823,695 | -1.36% |
+| Sparse Array | 479,613,242 | 478,056,319 | -0.32% | 431,449,238 | 430,046,132 | -0.33% |
+| Custom iterator | 1,045,111,049 | 1,044,322,679 | -0.08% | 1,060,170,551 | 1,060,903,591 | +0.07% |
+
+Interpreter calling-thread instructions, control / candidate.
+
+| Pair | Packed Array | Set | Sparse Array | Custom iterator |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 490,404,569 / 459,715,943 | 332,826,590 / 331,928,624 | 480,267,375 / 478,056,319 | 1,043,523,558 / 1,044,322,679 |
+| 2 | 489,749,182 / 459,399,152 | 335,684,317 / 339,322,462 | 479,613,242 / 477,977,530 | 1,045,111,049 / 1,045,386,229 |
+| 3 | 489,504,457 / 459,023,058 | 332,000,661 / 330,430,715 | 479,219,000 / 478,146,749 | 1,046,496,991 / 1,043,766,882 |
+| 4 | 490,087,693 / 458,808,709 | 332,831,474 / 329,491,209 | 479,432,147 / 478,220,563 | 1,045,760,170 / 1,047,098,222 |
+| 5 | 489,402,925 / 459,250,364 | 332,710,768 / 330,785,369 | 480,254,827 / 477,807,355 | 1,044,460,936 / 1,043,911,735 |
+| 6 | 489,889,149 / 459,628,674 | 332,025,230 / 339,157,722 | 479,875,402 / 477,970,211 | 1,053,362,445 / 1,044,209,480 |
+| 7 | 489,594,564 / 459,083,967 | 334,246,711 / 329,502,857 | 479,030,095 / 478,293,593 | 1,044,553,171 / 1,048,195,102 |
+
+Compiled calling-thread instructions, control / candidate.
+
+| Pair | Packed Array | Set | Sparse Array | Custom iterator |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 452,720,012 / 422,510,845 | 310,986,106 / 304,823,695 | 431,557,508 / 430,046,132 | 1,062,804,357 / 1,060,961,419 |
+| 2 | 452,531,400 / 422,893,677 | 309,316,913 / 304,209,724 | 431,449,238 / 429,874,892 | 1,061,147,622 / 1,066,253,528 |
+| 3 | 452,730,180 / 422,816,607 | 308,749,327 / 313,538,390 | 431,826,956 / 430,705,733 | 1,061,242,668 / 1,063,343,851 |
+| 4 | 452,892,162 / 423,464,313 | 310,469,420 / 304,598,018 | 431,498,915 / 430,410,347 | 1,059,505,555 / 1,060,903,591 |
+| 5 | 453,482,542 / 422,631,395 | 309,028,055 / 305,388,388 | 431,261,422 / 430,153,492 | 1,060,170,551 / 1,060,285,088 |
+| 6 | 452,813,792 / 422,202,445 | 307,824,563 / 305,001,856 | 431,447,608 / 429,925,747 | 1,059,321,073 / 1,059,665,308 |
+| 7 | 452,152,102 / 422,250,747 | 308,003,600 / 304,771,131 | 431,238,642 / 429,901,301 | 1,059,861,604 / 1,060,385,052 |
+
+The direct-return-only prototype saved 0.90% in the compiled packed
+Array fixture, 0.93% in Set and 0.54% in the sparse Array. The packed
+read shortcut increased the median saving to 6.65% in the compiled
+packed Array fixture. The final compiled custom-iterator control
+rose 0.07%. The component and guard exited zero. Sampled peak RSS was
+1,562,787,840 bytes.
+
+### Focused checks
+
+The iterator, Array iterator, direct Array iteration and bytecode-cache
+suites passed 12 builds and 24 executions across both policies and three
+memory modes. The tests check the captured `next` method and native frame,
+thrown value identity, yielded `undefined`, live length and element changes,
+and inherited getters after the packed prefix. Four additional no-GC suites
+covering iterator intrinsics, strings, spread and destructuring passed with
+both policies.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`. The
+staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The staged runs used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`,
+arena poisoning and retired-heap poisoning. The four focused guards
+exited zero and sampled peaks of 1,018,429,440, 990,887,936,
+1,644,756,992 and 974,323,712 bytes. The exact upstream AST corpus
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production execution
+
+The managed parallel-C build used 33 units. Executable SHA-256 was
+`779689ab6fa25afce56a0e74ca9de7da0cf12e19908ff3a3cf1b0963df37933b`.
+Build-input SHA-256 was
+`4c258961f3d34946cb30f016ce2eca64a039e4897b29756545247fa9706a6d2f`.
+The receipt records existing local changes in the shared checkout.
+The explicit LibJS startup smoke passed.
+
+The active archive cold visit and fresh-process revisit matched 1×
+reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+LibJS executed both visits with JavaScriptCore uninitialized.
+The cold visit compiled 14,145 bodies in 248 in-process batches and
+executed 1,750 native entries and 18,677 direct steps. It recorded
+86,206 direct iterator value steps and 55,726 packed Array reads.
+The revisit used `/usr/bin/false` as the external compiler and reopened
+4,395 compiled bodies with zero misses at capture and shutdown. It
+executed 391,775 native entries and 13,737,810 direct steps and recorded
+86,218 direct iterator value steps and 55,738 packed Array reads.
+Both browsers, drivers and guards exited zero. Sampled peak RSS was
+694,353,920 and 559,874,048 bytes.
+
+### Same-executable cold controls
+
+Four alternating pairs kept the original scripts and responses in the
+sealed ChatGPT v2 archive. Each trial used a fresh private profile and
+caches, an unfocused 1024×768 document at 2×, and five seconds of
+settlement. OS filesystem and shader caches were retained. Exclusive
+resource-coalition instructions count from process launch through
+encoded document PNG availability and include exited owned tasks.
+
+| Pair | Control | Direct iterator values | Compiled bodies, control / candidate |
+| --- | ---: | ---: | ---: |
+| 1 | 29,474,946,658 | 28,910,118,315 | 6,428 / 3,743 |
+| 2 | 29,512,327,106 | 30,315,745,704 | 6,303 / 5,661 |
+| 3 | 29,243,160,735 | 28,726,133,490 | 5,913 / 5,150 |
+| 4 | 29,087,764,869 | 29,153,107,345 | 5,269 / 5,272 |
+
+All eight trials passed exact content and pixels, ownership and browser
+exits. The median went from 29,359,053,696.5 to 29,031,612,830.0
+instructions (-1.12%). Two pairs improved, two regressed, and the
+numbers of compiled bodies varied. The page-level saving remains
+uncertain. The diagnostic comparator and guard returned 1. The guard
+adopted 16 processes and sampled 766,820,352 bytes peak RSS. One-minute
+launch loads were 5.91–9.66 on 18 logical CPUs.
+
+### Cold comparison with Brave
+
+The seven alternating pairs used the same archive, reference and capture
+scope as the cold controls. Vox sampled at PNG encoding. The Brave
+counter readings bracketed encoding and CDP delivery. GPU and
+outside-coalition services are excluded. Brave reported
+`Chrome/158.0.8127.108`. The Brave executable SHA-256 was
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The 2× reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The LibJS runner SHA-256 was
+`3feed7ff0947c8211ef2427c44d85e4070c3d0268d8b658bee1eafc20d5d2c31`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,639,267,322 | 17,011,214,049–17,026,242,038 | 4,134 |
+| 2 | 29,139,698,211 | 16,971,307,138–16,981,719,659 | 5,145 |
+| 3 | 29,255,923,244 | 17,014,396,489–17,021,963,415 | 5,402 |
+| 4 | 29,474,522,950 | 16,833,459,281–16,842,700,737 | 6,427 |
+| 5 | 29,728,371,286 | 17,019,893,865–17,030,492,948 | 6,429 |
+| 6 | 29,576,893,063 | 17,104,153,367–17,128,978,043 | 6,172 |
+| 7 | 30,303,238,894 | 16,984,801,664–17,026,239,009 | 5,012 |
+
+All seven pairs passed exact content and pixels, process ownership and
+browser exits. Vox used a median **29,576,893,063** instructions.
+Brave's median lower bound was **17,011,214,049**. The highest Vox
+count was **1.8002×** the lowest Brave bound. Brave led in every
+pair. The comparator and guard returned 1. The guard adopted 59
+processes and sampled 872,103,936 bytes peak RSS. One-minute launch
+loads were 6.69–9.54 on 18 logical CPUs.
+
+### Same-executable compiler-disabled controls
+
+Each process started with a fresh private profile, an empty HTTP cache,
+and a separately hashed copy of the 659-file trained LibJS cache.
+Its seed manifest SHA-256 was
+`fff5358daad13034eb42ac2fc08d4b2b3a811e6a0fdffabeb28b74489d67e8b4`.
+Both variants used `/usr/bin/false` as the compiler.
+
+| Pair | Control | Direct iterator values | Cache hits, control / candidate | Cache misses, control / candidate |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 23,206,852,607 | 23,541,696,590 | 4,395 / 4,395 | 0 / 0 |
+| 2 | 24,362,482,569 | 24,531,514,974 | 4,395 / 4,394 | 9 / 9 |
+| 3 | 23,459,507,123 | 23,389,847,099 | 4,397 / 4,395 | 0 / 0 |
+| 4 | 23,512,961,529 | 24,529,219,949 | 4,395 / 4,400 | 0 / 9 |
+
+All eight warm captures passed exact content and pixels, process
+ownership and browser exits. Across all visits the median rose from
+23,486,234,326.0 to 24,035,458,269.5 instructions (+2.34%). Only
+pair 1 reopened the same number of bodies with zero misses. In that
+pair the candidate used 1.44% more instructions and ran seven heap
+collections, versus six for the control. The warm comparison leaves the
+iterator change's whole-page effect unresolved. The diagnostic comparator
+and guard returned 1. The guard adopted 16 processes and sampled
+614,776,832 bytes peak RSS. One-minute launch loads were 4.60–5.86 on 18
+logical CPUs.
+
+### Live guest and separate cold profile
+
+A signed-out live visit over the configured SOCKS route entered
+“Reply with exactly hello” with native keyboard input and displayed
+“hello.” The reply audit recorded 1,206,740 native entries,
+36,385,117 direct steps, 576,945 direct iterator value steps and
+356,479 packed Array reads. LibJS executed the page with JavaScriptCore
+uninitialized, and the audit reported zero native script errors. The
+browser, driver and guard exited zero. Sampled peak RSS was
+1,075,937,280 bytes.
+
+A separate cold archive replay used a one-second wall-stack sample
+starting one second after launch. The main-thread trace contained
+717 samples, with 67 leaves in the collector mark loop. The capture
+matched the 1× reference and the browser, driver and guard exited
+zero. Sampled peak RSS was 785,629,184 bytes.
+
+### Idle-collection control
+
+Four more alternating cold pairs used the same executable and the
+same capture protocol. The candidate used `VOX_JS_HEAP_SETTLED=0`
+to disable the scheduled settled-heap collection. Both variants
+used the new iterator path.
+
+| Pair | Standard collection policy | Settled-heap timer disabled | Collections, control / candidate | Compiled bodies, control / candidate |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29,769,176,340 | 28,501,938,920 | 6 / 6 | 6,167 / 4,014 |
+| 2 | 28,612,992,380 | 29,916,315,181 | 6 / 6 | 4,397 / 6,432 |
+| 3 | 29,631,038,970 | 29,487,841,040 | 6 / 6 | 5,275 / 5,398 |
+| 4 | 30,530,861,564 | 29,087,119,519 | 7 / 6 | 5,147 / 4,373 |
+
+All eight visits passed exact content and pixels, process ownership
+and browser exits. Medians were 29,700,107,655.0 and 29,287,480,279.5
+instructions (-1.39%). Only one pair recorded one fewer collection.
+The ranges overlap and the number of compiled bodies varied, leaving
+the timer's page cost unresolved. The diagnostic comparator and guard
+returned 1. The guard adopted 16 processes and sampled 765,427,712 bytes
+peak RSS. One-minute launch loads were 3.28–6.44 on 18 logical CPUs.
+
 ## Defining LibJS literal properties from validated operands on December 4, 2026
 
 Cold training used production executable SHA-256
