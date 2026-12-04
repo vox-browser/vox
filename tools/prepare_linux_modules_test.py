@@ -144,7 +144,7 @@ int main(void) {
             self.assertIn('vox_destroy_image_sampler(image.ssmp)', patched)
             self.assertIn('if !img.simg_ok || buf == unsafe { nil }', patched)
             self.assertIn('gfx.shutdown()\n\tvox_reset_image_samplers()', (target / 'gg.c.v').read_text())
-            self.assertTrue((target / 'vox_linux_image_samplers.v').is_file())
+            self.assertTrue((target / 'vox_image_samplers.v').is_file())
             self.assertEqual((source / 'image.c.v').read_text(), original)
 
     def test_optional_graphics_helpers_follow_their_callers(self):

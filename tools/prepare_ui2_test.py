@@ -28,8 +28,13 @@ class GGGradientCompatibilityTests(unittest.TestCase):
             root = Path(directory).resolve()
             vlib, modules = root / 'vlib', root / 'modules'
             source = vlib / 'gg'
+            upload = '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+            ready = '\timg.simg_ok = true\n'
             contents = {
                 'gg.v': 'module gg\nfn size(n int) uint { return usize(n) }\n',
+                'gg.c.v': 'module gg\nfn cleanup() {\n\tgfx.shutdown()\n}\n',
+                'image.c.v': ('module gg\n' + upload + '\n' + ready + upload + ready
+                              + '\tgfx.destroy_sampler(image.ssmp)\n\tif buf == unsafe { nil } {\n'),
                 'render/context.v': 'module render\nfn size(n int) uint { return usize(n) }\n',
                 'canvas/gpu_gradient.v': 'module canvas\n',
                 'canvas/other.v': 'module canvas\n',
@@ -39,10 +44,23 @@ class GGGradientCompatibilityTests(unittest.TestCase):
                 path = source / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(content)
-            stage_module(source, modules / 'gg', 'gg')
+            modules.mkdir()
+            gg = modules / 'gg'
+            gg.mkdir()
+            legacy = gg / 'vox_linux_image_samplers.v'
+            legacy.write_text('old copy of the sampler helper')
+            staged_image = gg / 'image.c.v'
+            staged_image.symlink_to(source / 'image.c.v')
             for _ in range(2):
                 prepare_gg_gradient(modules, vlib)
+                self.assertFalse(staged_image.is_symlink())
+                self.assertFalse(legacy.exists())
+                self.assertEqual(staged_image.read_text().count('img.vox_finish_image_upload('), 2)
+                self.assertIn('vox_reset_image_samplers()', (gg / 'gg.c.v').read_text())
+                self.assertTrue((gg / 'vox_image_samplers.v').is_file())
+                patched_image = staged_image.read_text()
                 stage_module(source, modules / 'gg', 'gg')
+                self.assertEqual(staged_image.read_text(), patched_image)
                 self.assertIn('uint(n)', (modules / 'gg/render/context.v').read_text())
                 self.assertFalse((modules / 'gg/render').is_symlink())
                 self.assertEqual((modules / 'gg/canvas/shaders/reference.metal').resolve(),

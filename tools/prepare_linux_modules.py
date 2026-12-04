@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from prepare_http_compat import compiler_vlib, remove_unused_private_helper, write_if_changed
+from prepare_ui2 import GG_IMAGE_SAMPLER_MODULE, patch_gg_image_samplers, stage_gg_image_sampler_helper
 
 
 def patch_fontstash_callbacks(source):
@@ -49,24 +50,6 @@ def condition_private_helpers(source, names, condition):
                         + "\n".join("\t" + line for line in match[0].splitlines())
                         + "\n}", source, flags=re.DOTALL)
     return source
-
-
-def replace_once(source, old, new):
-    if source.count(old) != 1:
-        raise RuntimeError(f'Unsupported GG adapter source: expected one {old!r}')
-    return source.replace(old, new, 1)
-
-
-def patch_image_uploads(source):
-    upload = '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
-    ready = '\timg.simg_ok = true\n'
-    finish = '\timg.vox_finish_image_upload(&smp_desc)\n'
-    source = replace_once(source, upload + '\n' + ready, finish)
-    source = replace_once(source, upload + ready, finish)
-    source = replace_once(source, 'gfx.destroy_sampler(image.ssmp)',
-                          'vox_destroy_image_sampler(image.ssmp)')
-    return replace_once(source, 'if buf == unsafe { nil } {',
-                        'if !img.simg_ok || buf == unsafe { nil } {')
 
 
 def patch_module(package, source):
@@ -131,11 +114,8 @@ def stage_module(source, target, package):
             if package == 'gg' and relative == Path('text_rendering.c.v'):
                 text = patch_fontstash_callbacks(text)
                 fontstash_adapter = True
-            if image_samplers and relative == Path('image.c.v'):
-                text = patch_image_uploads(text)
-            if image_samplers and relative == Path('gg.c.v'):
-                text = replace_once(text, '\tgfx.shutdown()\n',
-                                    '\tgfx.shutdown()\n\tvox_reset_image_samplers()\n')
+            if image_samplers and relative.parent == Path('.'):
+                text = patch_gg_image_samplers(relative.name, text)
             write_if_changed(destination, text)
         elif not destination.is_symlink() or destination.resolve() != path.resolve():
             destination.unlink(missing_ok=True)
@@ -149,10 +129,8 @@ def stage_module(source, target, package):
         write_if_changed(destination, Path(__file__).with_name('linux_fontstash_callbacks.h').read_text())
     if package == 'gg':
         if image_samplers:
-            helper = Path('vox_linux_image_samplers.v')
-            expected.add(helper)
-            sampler_source = Path(__file__).with_name('ui2') / 'gg_linux_image_samplers.v'
-            write_if_changed(target / helper, sampler_source.read_text())
+            expected.add(Path(GG_IMAGE_SAMPLER_MODULE))
+            stage_gg_image_sampler_helper(target)
         canvas = target / 'canvas'
         if canvas.is_symlink():
             canvas.unlink()

@@ -39,6 +39,40 @@ def link_directory_files(path, source):
             link_to(path / entry.name, entry)
 
 
+GG_IMAGE_SAMPLER_MODULE = 'vox_image_samplers.v'
+
+
+def patch_gg_image_samplers(name, source):
+    def replace_once(text, old, new):
+        if text.count(old) != 1:
+            raise RuntimeError(f'Unsupported GG sampler source in {name}: expected one {old!r}')
+        return text.replace(old, new, 1)
+
+    if name == 'gg.c.v':
+        shutdown = '\tgfx.shutdown()\n'
+        return replace_once(source, shutdown, shutdown + '\tvox_reset_image_samplers()\n')
+    if name != 'image.c.v':
+        return source
+    upload = '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+    ready = '\timg.simg_ok = true\n'
+    finish = '\timg.vox_finish_image_upload(&smp_desc)\n'
+    source = replace_once(source, upload + '\n' + ready, finish)
+    source = replace_once(source, upload + ready, finish)
+    source = replace_once(source, 'gfx.destroy_sampler(image.ssmp)',
+                          'vox_destroy_image_sampler(image.ssmp)')
+    return replace_once(source, 'if buf == unsafe { nil } {',
+                        'if !img.simg_ok || buf == unsafe { nil } {')
+
+
+def stage_gg_image_sampler_helper(target):
+    (target / 'vox_linux_image_samplers.v').unlink(missing_ok=True)
+    helper = target / GG_IMAGE_SAMPLER_MODULE
+    if helper.is_symlink():
+        helper.unlink()
+    source = Path(__file__).with_name('ui2') / 'gg_image_samplers.v'
+    write_if_changed(helper, source.read_text())
+
+
 def prepare_gg_gradient(modules, vlib):
     """Keep FastC's map-string arithmetic separate from its method receiver."""
     source = vlib / 'gg'
@@ -53,12 +87,21 @@ def prepare_gg_gradient(modules, vlib):
                             "\tbodies_tile := tile_source.replace('_skTemp',")
     target = modules / 'gg'
     target.mkdir(exist_ok=True)
+    image_samplers = (source / 'image.c.v').is_file()
     for entry in source.iterdir():
-        if entry.name != 'canvas':
-            if entry.is_dir():
-                link_directory_files(target / entry.name, entry)
-            else:
-                link_to(target / entry.name, entry)
+        if entry.name == 'canvas':
+            continue
+        output = target / entry.name
+        if entry.is_dir():
+            link_directory_files(output, entry)
+        elif image_samplers and entry.name in {'image.c.v', 'gg.c.v'}:
+            if output.is_symlink():
+                output.unlink()
+            write_if_changed(output, patch_gg_image_samplers(entry.name, entry.read_text()))
+        else:
+            link_to(output, entry)
+    if image_samplers:
+        stage_gg_image_sampler_helper(target)
     canvas = target / 'canvas'
     canvas.mkdir(exist_ok=True)
     for entry in (source / 'canvas').iterdir():

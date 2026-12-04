@@ -45,3 +45,40 @@ fn test_gg_staging_removes_the_retired_msaa_adapter_without_removing_source_modu
 	prepare_gg_gradient(modules, vlib)!
 	assert read(adapter)! == read(owned)!
 }
+
+fn test_gg_staging_keeps_shared_image_samplers_across_linux_and_ui2_preparation() ! {
+	root := temporary(os.temp_dir(), 'vox-gg-image-samplers-')!
+	defer { remove(root) or {} }
+	vlib := join(root, 'vlib')
+	source := join(vlib, 'gg')
+	modules := join(root, 'modules')
+	target := join(modules, 'gg')
+	mkdir(join(source, 'canvas'))!
+	mkdir(target)!
+	os.write_file(join(source, 'canvas/gpu_gradient.v'), 'module canvas\n')!
+	context := 'module gg\nfn cleanup() {\n\tgfx.shutdown()\n}\n'
+	upload := '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+	ready := '\timg.simg_ok = true\n'
+	image := 'module gg\n' + upload + '\n' + ready + upload + ready +
+		'\tgfx.destroy_sampler(image.ssmp)\n\tif buf == unsafe { nil } {\n'
+	os.write_file(join(source, 'gg.c.v'), context)!
+	os.write_file(join(source, 'image.c.v'), image)!
+	legacy := join(target, 'vox_linux_image_samplers.v')
+	os.write_file(legacy, 'old copy of the sampler helper')!
+	link_to(join(target, 'image.c.v'), join(source, 'image.c.v'))!
+	for _ in 0 .. 2 {
+		prepare_gg_gradient(modules, vlib)!
+		assert !exists(legacy)
+		assert !os.is_link(join(target, 'image.c.v'))
+		patched := read(join(target, 'image.c.v'))!
+		assert patched.count('img.vox_finish_image_upload(&smp_desc)') == 2
+		assert patched.contains('vox_destroy_image_sampler(image.ssmp)')
+		assert patched.contains('if !img.simg_ok || buf == unsafe { nil }')
+		assert read(join(target, 'gg.c.v'))!.contains('gfx.shutdown()\n\tvox_reset_image_samplers()')
+		assert read(join(target, gg_image_sampler_module))! == read(join(root_dir(), 'tools/ui2/gg_image_samplers.v'))!
+		stage_linux_module(source, target, 'gg')!
+		assert read(join(target, 'image.c.v'))! == patched
+		assert read(join(source, 'image.c.v'))! == image
+		assert read(join(source, 'gg.c.v'))! == context
+	}
+}

@@ -1,3 +1,4 @@
+@[has_globals]
 module gg
 
 import sokol.gfx

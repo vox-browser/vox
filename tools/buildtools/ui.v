@@ -140,6 +140,29 @@ fn prepare_gg_canvas(canvas string) ! {
 	}
 }
 
+const gg_image_sampler_module = 'vox_image_samplers.v'
+
+fn patch_gg_image_samplers(name string, source string) !string {
+	if name == 'gg.c.v' {
+		shutdown := '\tgfx.shutdown()\n'
+		return replace_once(source, shutdown, shutdown + '\tvox_reset_image_samplers()\n')
+	}
+	if name != 'image.c.v' { return source }
+	upload := '\timg.ssmp = gfx.make_sampler(&smp_desc)\n'
+	ready := '\timg.simg_ok = true\n'
+	finish := '\timg.vox_finish_image_upload(&smp_desc)\n'
+	mut text := replace_once(source, upload + '\n' + ready, finish)!
+	text = replace_once(text, upload + ready, finish)!
+	text = replace_once(text, 'gfx.destroy_sampler(image.ssmp)', 'vox_destroy_image_sampler(image.ssmp)')!
+	return replace_once(text, 'if buf == unsafe { nil } {', 'if !img.simg_ok || buf == unsafe { nil } {')
+}
+
+fn stage_gg_image_sampler_helper(target string) ! {
+	remove(join(target, 'vox_linux_image_samplers.v'))!
+	write_changed(join(target, gg_image_sampler_module),
+		read(join(root_dir(), 'tools/ui2/gg_image_samplers.v'))!)!
+}
+
 fn prepare_gg_gradient(modules string, vlib string) ! {
 	source := join(vlib, 'gg')
 	gradient := join(source, 'canvas/gpu_gradient.v')
@@ -148,14 +171,20 @@ fn prepare_gg_gradient(modules string, vlib string) ! {
 	text := read(gradient)!.replace('bodies_tile := ' + original, "tile_source := snippets['bodies_tile'] + snippets['body_colorize_\${stops}']\n\tbodies_tile := tile_source.replace('_skTemp',")
 	target := join(modules, 'gg')
 	mkdir(target)!
+	image_samplers := os.is_file(join(source, 'image.c.v'))
 	for entry in listing(source)! {
-		if os.file_name(entry) == 'canvas' { continue }
+		name := os.file_name(entry)
+		if name == 'canvas' { continue }
+		output := join(target, name)
 		if os.is_dir(entry) {
-			link_files(join(target, os.file_name(entry)), entry)!
+			link_files(output, entry)!
+		} else if image_samplers && name in ['image.c.v', 'gg.c.v'] {
+			write_changed(output, patch_gg_image_samplers(name, read(entry)!)!)!
 		} else {
-			link_to(join(target, os.file_name(entry)), entry)!
+			link_to(output, entry)!
 		}
 	}
+	if image_samplers { stage_gg_image_sampler_helper(target)! }
 	canvas := join(target, 'canvas')
 	mkdir(canvas)!
 	// The retired MSAA experiment added an adapter outside the source GG tree.
