@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const owned_native_length_reads = os.getenv('VOX_LIBJS_OWNED_NATIVE_LENGTH_READS') != '0'
+
 $if test {
 	__global native_lengths_disabled bool
 	pub fn set_native_lengths_for_testing(enabled bool) { native_lengths_disabled = !enabled }
@@ -8,6 +12,16 @@ $if test {
 fn use_native_lengths() bool {
 	$if test { if native_lengths_disabled { return false } }
 	return true
+}
+
+@[inline]
+fn native_length_callback(compiler_owned bool) voidptr {
+	if compiler_owned && owned_native_length_reads && !check_native_property_plans
+		&& !checked_interpreter_operands && use_native_lengths() && use_native_property_reads()
+		&& use_native_dynamic_dispatch() {
+		return voidptr(native_owned_length_read)
+	}
+	return voidptr(native_length_read)
 }
 
 fn native_length_helpers() string {
@@ -53,26 +67,52 @@ fn native_length_read(opaque voidptr, opaque_plan voidptr, values voidptr, outpu
 		|| instruction.lhs.raw != unsafe { plan[4] }
 		|| instruction.rhs.raw != unsafe { plan[5] }
 		|| instruction.dst.raw != unsafe { plan[6] } { return 0 }
+	return native_length_read_at(invocation, plan, values, output, false)
+}
+
+// The selected native row already matches the compiler-owned instruction.
+// The live frame and the key's value still need checking after VM callbacks.
+fn native_owned_length_read(opaque voidptr, opaque_plan voidptr, values voidptr, output &f64) u8 {
+	$if test { if !use_native_lengths() || !use_native_property_reads() { return 0 } }
+	invocation := unsafe { &NativeInvocation(opaque) }
+	plan := unsafe { &u32(opaque_plan) }
+	return native_length_read_at(invocation, plan, values, output, true)
+}
+
+@[inline]
+fn native_length_read_at(invocation &NativeInvocation, plan &u32, values voidptr, output &f64, compiler_owned bool) u8 {
 	mut vm := invocation.vm
 	frame := vm.current_context()
 	if frame.values.data != values { return 0 }
 	if unsafe { plan[1] >= u32(frame.values.len) || plan[2] >= u32(frame.values.len) || plan[3] >= u32(frame.values.len) } { return 0 }
 	left := unsafe { (&Value(values))[plan[1]] }
 	right := unsafe { (&Value(values))[plan[2]] }
-	if !right.is_string() || !PropertyName.from_primitive_string(right.as_string()).is_length_property() { return 0 }
+	if !right.is_string() { return 0 }
+	if compiler_owned {
+		text := unsafe { &PrimitiveString(right.bits) }
+		key := vm.length_property_key.string_value
+		if key == unsafe { nil } || text.utf16.count != key.count
+			|| !utf16_spans_equal(text.utf16.units, key.units, key.count) { return 0 }
+	} else if !PropertyName.from_primitive_string(right.as_string()).is_length_property() { return 0 }
 	mut length := f64(0)
 	if left.is_string() {
 		length = f64(left.as_string().utf16.len())
 	} else if left.is_object() && use_direct_property_reads() {
 		object := left.as_object()
-		if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none || object.exotic_object_slots().typed_array != none
-			|| object.exotic_slots.string_object != none || object.exotic_slots.arguments_object != none || object.exotic_object_slots().legacy_platform_object != none { return 0 }
+		if !compiler_owned || voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots) {
+			slots := object.exotic_object_slots()
+			if slots.proxy_object != none || slots.host_properties != none || slots.typed_array != none
+				|| slots.string_object != none || slots.arguments_object != none || slots.legacy_platform_object != none { return 0 }
+		}
 		array := object.array_object or { return 0 }
 		length = f64(array.length)
 	} else { return 0 }
 	unsafe { *output = length }
 	if mut tier := vm.native_tier {
-		if tier.diagnostics { tier.activity.native_length_steps++ }
+		if tier.diagnostics {
+			tier.activity.native_length_steps++
+			if compiler_owned { tier.activity.native_owned_length_steps++ }
+		}
 	}
 	return 1
 }

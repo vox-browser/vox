@@ -19,6 +19,7 @@ fn test_native_lengths_keep_live_arrays_utf16_and_exotic_getters() {
 		set_native_lengths_for_testing(enabled)
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
+		vm.use_immutable_compiler_executables(true)!
 		vm.profile_native_code()!
 		length_native_run(mut vm, 'function size(x){return x.length}function safely(x){try{return size(x)}catch(e){return e}}size([]);safely([])')!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
@@ -26,6 +27,7 @@ fn test_native_lengths_keep_live_arrays_utf16_and_exotic_getters() {
 		for source in [
 			'size("")===0&&size("😀")===2&&size("a\\u0000b")===3',
 			'var a=[1];size(a)===1&&(a.length=100,size(a)===100)&&(a.length=0,size(a)===0)',
+			'var a=[];a.length=4294967295;size(a)===4294967295',
 			'var n=0;var p=new Proxy([1,2],{get(t,k,r){n++;return Reflect.get(t,k,r)}});size(p)===2&&n===1',
 			'size(new Uint8Array(3))===3&&size(new String("abc"))===3',
 			'var o={n:42,get length(){return this.n}};size(o)===42&&safely({get length(){throw 7}})===7',
@@ -34,8 +36,14 @@ fn test_native_lengths_keep_live_arrays_utf16_and_exotic_getters() {
 		] { assert length_native_run(mut vm, source)!.to_boolean(), source }
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.native_length_steps > 0) == enabled
+		assert (activity.native_owned_length_steps > 0) == (enabled
+			&& voidptr(native_length_callback(true)) == voidptr(native_owned_length_read))
 		counts << activity
 		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
+		vm.use_immutable_compiler_executables(false)!
+		vm.diagnose_native_code(true)!
+		assert length_native_run(mut vm, 'size("😀")')!.as_i32() == 2
+		assert vm.diagnose_native_code(false)!.native_owned_length_steps == 0
 		vm.close_native_code()!
 	}
 	assert counts[0].entries == counts[1].entries
@@ -100,14 +108,17 @@ fn test_native_length_guard_rejects_changed_keys_layout_storage_without_allocati
 		assert result == 2
 	}
 	$if prealloc { assert platform.thread_arena_usage().used - before < 4096 }
-	frame.values[8] = Value.from_string(vm.create_string_from_str('other'))
+	frame.values[8] = Value.from_string(vm.create_string_from_str('lengtx'))
 	assert native_length_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
+	assert native_owned_length_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
 	frame.values[8] = key
 	executable.local_index_base = 1
 	assert native_length_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
 	executable.local_index_base = 0
 	assert native_length_read(voidptr(&invocation), plan.data, unsafe { nil }, &result) == 0
+	assert native_owned_length_read(voidptr(&invocation), plan.data, unsafe { nil }, &result) == 0
 	frame.values = []Value{len: 4}
 	assert native_length_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
+	assert native_owned_length_read(voidptr(&invocation), plan.data, frame.values.data, &result) == 0
 	assert result == 2
 }
