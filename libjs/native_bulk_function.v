@@ -4,6 +4,7 @@ import os
 import strings
 
 const native_bulk_functions_enabled = os.getenv('VOX_LIBJS_NATIVE_WHOLE_PLANS') != '0'
+const native_move_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_MOVE_PAIRS') != '0'
 const native_bulk_function_minimum = 12
 const native_bulk_function_primitive_base = 32
 const native_plan_move = u32(7)
@@ -16,6 +17,8 @@ const native_plan_property = u32(13)
 const native_plan_length = u32(14)
 const native_plan_index = u32(15)
 const native_plan_call = u32(16)
+const native_plan_move_pair = u32(17)
+const native_plan_move_branch = u32(18)
 const native_bulk_runner_signature = 'uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
 const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
 const native_bulk_runner_external = '__attribute__((visibility("hidden"))) ${native_bulk_runner_signature}'
@@ -99,7 +102,27 @@ fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction
 		if step[0] != 0 && step[0] != native_plan_property && step[0] != native_plan_call { fast_count++ }
 		steps[offset] = step
 	}
+	if native_move_pairs_enabled { combine_native_move_pairs(mut steps) }
 	return NativeBulkFunction{steps: steps, properties: properties, fast_count: fast_count}
+}
+
+// Keep the second row available for an explicit jump or a resumed entry.
+// A fused head runs both rows only if execution arrives at the first one.
+@[direct_array_access]
+fn combine_native_move_pairs(mut steps [][6]u32) {
+	for offset := 0; offset + 1 < steps.len; offset++ {
+		first, second := steps[offset], steps[offset + 1]
+		if first[0] != native_plan_move { continue }
+		if second[0] == native_plan_move {
+			steps[offset] = [native_plan_move_pair, first[1], first[2], second[1], second[2], u32(0)]!
+			offset++
+		} else if second[0] in [native_bulk_jump_true_step, native_bulk_jump_false_step]
+			&& second[1] == first[1] {
+			steps[offset] = [native_plan_move_branch, first[1], first[2], second[2],
+				u32(second[0] == native_bulk_jump_true_step), u32(0)]!
+			offset++
+		}
+	}
 }
 
 // A wrapper supplies immutable per-function operands. Each direct operation
@@ -133,6 +156,23 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
     break;
    }
    case ${native_plan_move}: if(!move_value(v,row[1],row[2],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_plan_move_pair}:
+   case ${native_plan_move_branch}: {
+    NV value=v[row[2]];
+    if(budget_empty(budget,limited) || NV_IS_EMPTY(value)) goto fallback;
+    budget_step(budget,limited,fast_steps);
+    v[row[1]]=value;
+    /* The move has committed. Any fallback now belongs to the second row. */
+    current=next++;
+    if(row[0]==${native_plan_move_pair}) {
+     if(!move_value(v,row[3],row[4],budget,limited,fast_steps)) goto fallback;
+    } else {
+     int truth=branch_truth(value,budget,limited,fast_steps);
+     if(truth<0) goto fallback;
+     if(truth==(int)row[4]) next=row[3];
+    }
+    break;
+   }
    case ${native_plan_end}:
     if(!finish_value(v,row[1],budget,limited,fast_steps)) goto fallback;
     *pc=0xfffffffe; return UINT32_MAX;

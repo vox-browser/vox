@@ -127,6 +127,84 @@ fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {
 	panic('Unexpected VM fallback at ${pc}')
 }
 
+struct NativeMovePairFallback {
+mut:
+	position u32 = 0xffffffff
+}
+
+fn record_native_move_pair_fallback(opaque voidptr, pc u32) u32 {
+	mut fallback := unsafe { &NativeMovePairFallback(opaque) }
+	fallback.position = pc
+	return 0xffffffff
+}
+
+fn test_bulk_move_pairs_preserve_taken_branches_resume_and_budget() {
+	if !native_bulk_functions_enabled || !use_native_word_literals() || !use_native_primitive_ops() { return }
+	native_bulk_functions_for_test = true
+	defer { native_bulk_functions_for_test = false }
+	directory := os.join_path(os.temp_dir(), 'vox-native-move-pairs-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source_slot := Operand.register(5)
+	result_slot := Operand.register(6)
+	instructions := [
+		Instruction{op: .mov, lhs: Operand.constant(0), dst: source_slot},
+		Instruction{op: .mov, lhs: source_slot, dst: result_slot},
+		Instruction{op: .mov, lhs: Operand.constant(1), dst: source_slot},
+		Instruction{op: .jump_if_false, lhs: source_slot, target: 6},
+		Instruction{op: .mov, lhs: Operand.constant(2), dst: result_slot},
+		Instruction{op: .jump, target: 6},
+		Instruction{op: .nop}, Instruction{op: .nop}, Instruction{op: .nop},
+		Instruction{op: .nop}, Instruction{op: .nop},
+		Instruction{op: .end, lhs: result_slot},
+	]
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants:                   [Value.from_bool(true), Value.from_bool(false), Value.from_i32(12)]
+		instructions:                instructions
+		bytecode_length:             u32(instructions.len)
+	}
+	rows := native_bulk_function(executable, native_bulk_function_minimum)!.steps
+	assert rows[0][0] == if native_move_pairs_enabled { native_plan_move_pair } else { native_plan_move }
+	assert rows[1][0] == native_plan_move
+	assert rows[2][0] == if native_move_pairs_enabled { native_plan_move_branch } else { native_plan_move }
+	assert rows[3][0] == native_bulk_jump_false_step
+	build := prepare_native_library([executable], directory, '/usr/bin/clang', true)!
+	defer { build.discard() }
+	compiled := build.load(build.compile()!)!
+	defer { dl.close(compiled.handle) }
+	entry := compiled.entries[0]
+	for start in [u32(0), 1, 3] {
+		mut frame := ExecutionContext.create(7, executable.constants, 0)
+		frame.values[5] = Value.from_bool(start == 3)
+		mut budget := u64(32)
+		mut steps := u64(0)
+		mut pc := start
+		assert entry(unsafe { nil }, frame.values.data, &budget, 1, &pc,
+			unexpected_packaged_runner_step, &steps, 0) == 0xffffffff
+		assert pc == 0xfffffffe && budget + steps == 32
+		value := frame.values[register_return_value]
+		match start {
+			0 { assert value.is_boolean() && value.as_bool() && steps == 10 }
+			1 { assert value.is_boolean() && !value.as_bool() && steps == 9 }
+			else { assert value.as_i32() == 12 && steps == 9 }
+		}
+	}
+	for start in [u32(0), 2] {
+		for available in [u64(0), 1] {
+			mut frame := ExecutionContext.create(7, executable.constants, 0)
+			mut fallback := NativeMovePairFallback{}
+			mut pc := start
+			mut budget := available
+			mut steps := u64(0)
+			assert entry(&fallback, frame.values.data, &budget, 1, &pc,
+				record_native_move_pair_fallback, &steps, 0) == 0xffffffff
+			assert fallback.position == start + u32(available)
+			assert budget == 0 && steps == available
+			if available == 1 { assert frame.values[5].as_bool() == (start == 0) }
+		}
+	}
+}
+
 fn test_packaged_bulk_runner_links_and_invalid_object_uses_full_source() {
 	$if macos && arm64 {
 		if !native_compiler_preamble_enabled || !native_bulk_functions_enabled || !use_native_word_literals() { return }
