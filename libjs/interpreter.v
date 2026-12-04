@@ -688,31 +688,6 @@ const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != 
 const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 	&& !checked_interpreter_operands
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
-const inline_int32_arithmetic = os.getenv('VOX_LIBJS_INLINE_INT32_ARITHMETIC') != '0'
-
-@[inline]
-fn interpreter_wide_integer(value i64) Value {
-	if value >= -2147483648 && value <= 2147483647 { return Value.from_i32(i32(value)) }
-	return Value.from_f64(f64(value))
-}
-
-@[inline]
-fn interpreter_int32_binary(op OpCode, x i32, y i32) Value {
-	return match op {
-		.add { interpreter_wide_integer(i64(x) + i64(y)) }
-		.sub { interpreter_wide_integer(i64(x) - i64(y)) }
-		.mul {
-			product := i64(x) * i64(y)
-			// A product of zero and a negative operand is negative zero.
-			if product == 0 && (x < 0 || y < 0) { Value.from_f64(f64(x) * f64(y)) }
-			else { interpreter_wide_integer(product) }
-		}
-		.less_than { Value.from_bool(x < y) }
-		.less_than_equals { Value.from_bool(x <= y) }
-		.greater_than { Value.from_bool(x > y) }
-		else { Value.from_bool(x >= y) }
-	}
-}
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -892,17 +867,6 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.number_binary {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
-					left_bits := u64(left.bits)
-					right_bits := u64(right.bits)
-					if inline_int32_arithmetic && (left_bits & right_bits) >= value_i32_tag {
-						result := interpreter_int32_binary(instruction.op, i32(u32(left_bits)), i32(u32(right_bits)))
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_int32_steps++ }
-						}
-						unsafe { values[slot.dst] = result }
-						pc++
-						continue
-					}
 					if left.is_number() && right.is_number() {
 						x, y := left.as_double(), right.as_double()
 						result := match instruction.op {
@@ -991,17 +955,6 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.increment {
 					value := unsafe { values[slot.lhs] }
-					bits := u64(value.bits)
-					if inline_int32_arithmetic && bits >= value_i32_tag {
-						step := if instruction.op == .increment { i64(1) } else { i64(-1) }
-						result := interpreter_wide_integer(i64(i32(u32(bits))) + step)
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.interpreted_int32_steps++ }
-						}
-						unsafe { values[slot.dst] = result }
-						pc++
-						continue
-					}
 					if value.is_number() {
 						step := if instruction.op == .increment { 1.0 } else { -1.0 }
 						unsafe {
