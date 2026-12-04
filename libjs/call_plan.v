@@ -5,10 +5,12 @@ import platform
 
 const keep_call_binding_allocations = os.getenv('VOX_LIBJS_KEEP_CALL_BINDING_ALLOCATIONS') == '1'
 const use_simple_parameter_plan = os.getenv('VOX_LIBJS_SIMPLE_PARAMETER_PLAN') != '0'
+const look_up_call_parameters = os.getenv('VOX_LIBJS_LOOK_UP_CALL_PARAMETERS') == '1'
 
 struct SimpleCallParameter {
 	slot i64 = -1
 	name Utf16String
+	environment_index int = -1
 }
 
 // Where call_body() stores each register parameter and which function-scope
@@ -23,6 +25,7 @@ struct FunctionCallPlan {
 	count            int
 	parameter_slots  []i64
 	simple_bindings   []SimpleCallParameter
+	first_dense_parameter_slot i64 = -1
 	parameter_names  []Utf16String
 	environment_vars []Utf16String
 	// JsFunctionData.simple_parameters() of the shared function data.
@@ -54,15 +57,40 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 		if index >= 0 && index < slots.len && slots[index] < 0 { slots[index] = i64(binding.slot) }
 	}
 	mut simple_bindings := []SimpleCallParameter{}
+	mut first_dense_parameter_slot := i64(-1)
 	if use_simple_parameter_plan && simple {
 		simple_bindings = []SimpleCallParameter{cap: parameters.len}
+		mut next_environment_index := 0
+		if !look_up_call_parameters && slots.len > 1 { first_dense_parameter_slot = slots[0] }
 		for index, parameter in parameters {
 			slot := slots[index]
-			simple_bindings << SimpleCallParameter{
-				slot: slot
-				// Environment names must outlive the optional syntax arena.
-				name: if slot < 0 { (parameter.binding as IdentifierBinding).identifier.name.clone() } else { Utf16String.new() }
+			if first_dense_parameter_slot >= 0 && slot != first_dense_parameter_slot + i64(index) {
+				first_dense_parameter_slot = -1
 			}
+			if slot >= 0 {
+				simple_bindings << SimpleCallParameter{slot: slot}
+				continue
+			}
+			name := (parameter.binding as IdentifierBinding).identifier.name
+			mut previous_index := -1
+			if !look_up_call_parameters {
+				for i, previous in simple_bindings {
+					if previous.slot < 0 && previous.name == *name {
+						previous_index = i
+						break
+					}
+				}
+			}
+			if previous_index >= 0 {
+				simple_bindings << simple_bindings[previous_index]
+				continue
+			}
+			simple_bindings << SimpleCallParameter{
+				// Environment names must outlive the optional syntax arena.
+				name: name.clone()
+				environment_index: next_environment_index
+			}
+			next_environment_index++
 		}
 	}
 	mut variables := []Utf16String{}
@@ -91,6 +119,7 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 		count:            executable.function_register_bindings.len
 		parameter_slots:  slots
 		simple_bindings:   simple_bindings
+		first_dense_parameter_slot: first_dense_parameter_slot
 		parameter_names:  parameter_names
 		environment_vars: variables
 		simple_parameters: simple
@@ -104,10 +133,33 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 fn (plan &FunctionCallPlan) initialize_simple_parameters(mut vm VM, mut frame ExecutionContext,
 	mut environment FunctionEnvironment, local_index_base u32, arguments []Value) ! {
 	mut values := unsafe { &Value(frame.values.data) }
+	if !look_up_call_parameters && plan.first_dense_parameter_slot >= 0 {
+		count := plan.simple_bindings.len
+		start := u64(local_index_base) + u64(plan.first_dense_parameter_slot)
+		if start + u64(count) > u64(frame.values.len) { panic('Parameter register is outside its frame') }
+		present := if arguments.len < count { arguments.len } else { count }
+		unsafe {
+			mut target := values + int(start)
+			source := &Value(arguments.data)
+			for i in 0 .. present { target[i] = source[i] }
+			for i in present .. count { target[i] = js_undefined() }
+		}
+		$if test {
+			if register_call_metadata_diagnostics { register_call_metadata_reads += u64(count) }
+		}
+		return
+	}
+	// New call environments start empty. Their parameter slots are fixed by
+	// first occurrence, and later duplicate parameters overwrite that index.
+	use_environment_indices := !look_up_call_parameters && environment.bindings.len == 0
 	for index, binding in plan.simple_bindings {
 		value := if index < arguments.len { arguments[index] } else { js_undefined() }
 		if binding.slot < 0 {
-			environment.initialize_call_parameter(mut vm, binding.name, value)!
+			if use_environment_indices {
+				environment.initialize_call_parameter_at(mut vm, binding.name, value, binding.environment_index)!
+			} else {
+				environment.initialize_call_parameter(mut vm, binding.name, value)!
+			}
 			continue
 		}
 		$if test {

@@ -95,3 +95,22 @@ fn test_complex_call_plan_keeps_nested_names_in_parameter_order() {
 		['read', 'a', 'b', 'tail']
 	}
 }
+
+fn test_simple_call_plan_indexes_duplicates_and_keeps_missing_register_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		function packed(a,b,c){return a+b+(c===undefined?0:c)}
+		function mapped(a,a,b){arguments[1]=40;return arguments[0]===7?a+b:0}
+		packed(40,2,99)+packed(40,2)+mapped(7,1,2)
+	', vm.realm(), 'simple-call-plan-layout.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 225
+	if !use_simple_parameter_plan || look_up_call_parameters { return }
+	packed := vm.global_object().get(mut vm, PropertyName.from_str('packed'))!.as_function() as ECMAScriptFunction
+	mapped := vm.global_object().get(mut vm, PropertyName.from_str('mapped'))!.as_function() as ECMAScriptFunction
+	packed_plan := packed.executable.call_plan?
+	mapped_plan := mapped.executable.call_plan?
+	assert packed_plan.first_dense_parameter_slot >= 0
+	assert mapped_plan.first_dense_parameter_slot < 0
+	assert mapped_plan.simple_bindings.map(it.environment_index) == [0, 0, 1]
+}

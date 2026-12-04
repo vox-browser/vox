@@ -25,8 +25,13 @@ fn use_direct_call_bindings() bool {
 // Simple parameters have already been evaluated by the caller. Resolve the
 // live binding once; duplicate parameter names still overwrite in list order.
 fn (mut environment FunctionEnvironment) initialize_call_parameter(mut vm VM, name Utf16String, value Value) ! {
-	index := environment.find_binding_index(name)
-	if index >= 0 {
+	existing := environment.find_binding_index(name)
+	index := if existing < 0 { environment.bindings.len } else { existing }
+	environment.initialize_call_parameter_at(mut vm, name, value, index)!
+}
+
+fn (mut environment FunctionEnvironment) initialize_call_parameter_at(mut vm VM, name Utf16String, value Value, index int) ! {
+	if index < environment.bindings.len {
 		if environment.bindings[index].initialized {
 			environment.set_mutable_binding_direct(mut vm, index, value, false)!
 		} else {
