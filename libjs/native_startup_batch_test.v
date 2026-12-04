@@ -6,6 +6,47 @@ import rand
 import strings
 import time
 
+fn test_native_startup_work_score_bounds_the_bytecode_length_weight() {
+	assert native_startup_score(100, 10, false) == 100
+	assert native_startup_score(100, 10, true) == 1000
+	assert native_startup_score(100, native_startup_batch_instructions, true) == 100 * native_startup_body_weight_limit
+	assert native_startup_score(~u64(0) - 1, 2, true) == ~u64(0)
+}
+
+fn test_native_startup_score_applies_before_and_after_key_resolution() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut cache := &NativeCodeCache{collect_cold_executables: true}
+	mut tier := &NativeTier{persistent: cache}
+	for index in 0 .. native_startup_batch_functions + 1 {
+		long_body := index == native_startup_batch_functions
+		mut instructions := []Instruction{len: if long_body { 64 } else { 1 }, init: Instruction{op: .nop}}
+		instructions << Instruction{op: .end, lhs: Operand.constant(0)}
+		executable := &Executable{
+			instructions: instructions
+			bytecode_length: u32(instructions.len)
+			registers_and_locals_count: reserved_register_count
+			constants: [Value.from_i32(index)]
+			native_cache_scope: 'startup-${index}'
+		}
+		cache.keys[voidptr(executable)] = ''
+		cache.cold_executables << executable
+		tier.entry_cache << NativeEntryCacheSlot{executable: executable, interpreted_calls: if long_body { u64(8) } else { 40 }}
+	}
+	long_body := tier.entry_cache.last().executable
+	count := cache.prioritize_cold_native_cache_keys(tier, native_initial_startup_calls)
+	assert count == native_startup_batch_functions
+	assert cache.cold_executables[..count].any(voidptr(it) == voidptr(long_body)) == native_cache_startup_work_score
+	for index, executable in cache.cold_executables {
+		key := 'cache-${index}'
+		cache.pending[key] = executable
+		cache.keys[voidptr(executable)] = key
+	}
+	_, selected := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
+	assert selected.len == native_startup_batch_functions
+	assert selected.any(voidptr(it) == voidptr(long_body)) == native_cache_startup_work_score
+}
+
 fn test_first_background_batch_selects_repeatedly_called_code_and_leaves_other_work_pending() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-startup-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
@@ -191,6 +232,8 @@ fn test_eager_batches_compile_later_hot_bodies_before_draining_cold_keys() {
 		after := vm.native_code_cache_stats()
 		assert after.compiled_executables == before.compiled_executables + 1
 		assert after.deferred_key_executables == before.deferred_key_executables - 1
+		assert after.eager_selected_bodies == after.compiled_executables
+		assert after.eager_selected_instructions == after.compiled_instructions
 		vm.diagnose_native_code(true)!
 		assert vm.run(mut script)!.as_i32() == 40 + index
 		assert vm.diagnose_native_code(false)!.entries == 41

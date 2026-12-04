@@ -116,6 +116,8 @@ pub mut:
 	packed_key_bytes      u64
 	filename_digests      int
 	observed_template_reuses u64
+	eager_selected_bodies u64
+	eager_selected_instructions u64
 	last_error           string
 }
 

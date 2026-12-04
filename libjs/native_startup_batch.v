@@ -11,16 +11,29 @@ const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORI
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
 const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
+const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
 const native_initial_startup_calls = u64(2)
 const native_eager_startup_calls = u64(16)
+const native_startup_body_weight_limit = u64(native_startup_batch_instructions / native_startup_batch_functions)
 
 struct NativeStartupCandidate {
 	key string
 	calls u64
+	score u64
 	executable &Executable
+}
+
+// Estimate work from call count and bytecode length. Cap the length weight
+// at one body's share of the batch because static size overestimates work
+// for branches and early returns.
+fn native_startup_score(calls u64, length int, use_work_score bool) u64 {
+	if !use_work_score || length <= 1 { return calls }
+	weight := if u64(length) < native_startup_body_weight_limit { u64(length) } else { native_startup_body_weight_limit }
+	maximum := ~u64(0)
+	return if calls > maximum / weight { maximum } else { calls * weight }
 }
 
 fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool, minimum_calls u64) []NativeStartupCandidate {
@@ -33,13 +46,15 @@ fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool, 
 		if deferred != (key == '') { continue }
 		executable := if deferred { slot.executable } else { cache.pending[key] or { continue } }
 		if executable.instructions.len <= native_startup_batch_instructions {
-			candidates << NativeStartupCandidate{key, slot.interpreted_calls, executable}
+			score := native_startup_score(slot.interpreted_calls, executable.instructions.len, native_cache_startup_work_score)
+			candidates << NativeStartupCandidate{key, slot.interpreted_calls, score, executable}
 		}
 	}
 	return candidates
 }
 
 fn compare_native_startup_candidates(a &NativeStartupCandidate, b &NativeStartupCandidate) int {
+	if a.score != b.score { return if a.score > b.score { -1 } else { 1 } }
 	if a.calls != b.calls { return if a.calls > b.calls { -1 } else { 1 } }
 	if a.key == '' && b.key == '' {
 		return compare_strings(&a.executable.native_cache_scope, &b.executable.native_cache_scope)

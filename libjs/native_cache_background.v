@@ -69,7 +69,11 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		return error('Native compiler requires an event loop')
 	}
 	cache.background_batch = batch
-	if startup_only { cache.eager_startup_batches++ }
+	if startup_only {
+		cache.eager_startup_batches++
+		cache.stats.eager_selected_bodies += u64(batch.keys.len)
+		cache.stats.eager_selected_instructions += u64(batch.build.stats.compiled_instructions)
+	}
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
