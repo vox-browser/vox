@@ -19,6 +19,29 @@ var square = new Square("sq");
 [...counter(2, 9)].join(",") + "/" + square.area() + "/" + square.secret + "/" + shapes({ a: 5 }) + "/" + String(big) + String(neg) + ratio + nothing
 '
 
+fn test_cache_utf16_fields_preserve_empty_lengths_alignment_and_raw_units() {
+	text := utf16_string_from_code_units([u16(0x61), 0, 0xd800, 0xfffe])
+	for capacity in [0, 8, 32] {
+		mut writer := CodeWriter{bytes: []u8{cap: capacity}}
+		writer.units(text)
+		writer.u8(0x42)
+		writer.units(Utf16String{})
+		writer.units(text)
+		writer.u8(0x7f)
+		assert writer.bytes == [
+			u8(4), 0, 0, 0, 0x61, 0, 0, 0, 0, 0xd8, 0xfe, 0xff,
+			0x42, 0, 0, 0, 0,
+			4, 0, 0, 0, 0, 0x61, 0, 0, 0, 0, 0xd8, 0xfe, 0xff, 0x7f,
+		]
+		mut reader := CodeReader{bytes: writer.bytes, views: true}
+		assert reader.units()! == text
+		assert reader.u8()! == 0x42
+		assert reader.units()!.len() == 0
+		assert reader.units()! == text
+		assert reader.u8()! == 0x7f
+	}
+}
+
 fn code_cache_round_trip(executable &Executable, context CodeCacheContext, synthesized map[voidptr]int, mut vm VM) {
 	mut writer := CodeWriter{}
 	writer.executable(executable, synthesized) or { panic(err) }

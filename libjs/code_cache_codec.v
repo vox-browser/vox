@@ -16,6 +16,7 @@ const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCAL
 const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_INSTRUCTION_COPY') != '0'
 const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') != '0'
 const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS') != '0'
+const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
 
 struct CodeWriter {
 	share_operand_slots bool
@@ -95,6 +96,12 @@ fn (mut w CodeWriter) i64(value i64) {
 }
 
 fn (mut w CodeWriter) units(text Utf16String) {
+	$if little_endian {
+		if code_cache_pack_utf16 && code_cache_direct_spans && !code_cache_generic_scalar_writer {
+			w.packed_units(text)
+			return
+		}
+	}
 	units := text.as_slice()
 	w.u32(u32(units.len))
 	if units.len == 0 { return }
@@ -107,6 +114,31 @@ fn (mut w CodeWriter) units(text Utf16String) {
 			w.u8(u8(unit))
 			w.u8(u8(unit >> 8))
 		}
+	}
+}
+
+// The length word is followed by a pad byte only for nonempty strings
+// whose code units would otherwise start at an odd offset.
+fn (mut w CodeWriter) packed_units(text Utf16String) {
+	count := u32(text.len())
+	if count == 0 {
+		w.u32(0)
+		return
+	}
+	start := w.bytes.len
+	unit_bytes := text.len() * 2
+	padding := start & 1
+	size := 4 + padding + unit_bytes
+	unsafe {
+		if size > w.bytes.cap - start {
+			w.bytes.grow_len(size)
+		} else {
+			w.bytes.len = start + size
+		}
+		destination := &u8(w.bytes.data) + start
+		C.memcpy(destination, &count, 4)
+		if padding != 0 { destination[4] = 0 }
+		C.memcpy(destination + 4 + padding, text.units, uint(unit_bytes))
 	}
 }
 
