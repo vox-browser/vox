@@ -4,17 +4,20 @@ import os
 
 const disable_native_call_plans = os.getenv('VOX_LIBJS_NATIVE_CALL_PLANS') == '0'
 const native_call_argument_spans = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_SPANS') != '0'
+const native_call_argument_pairs = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_PAIRS') != '0'
 
 @[inline]
 fn use_native_call_plans() bool {
 	return !disable_native_call_plans && !checked_interpreter_operands && use_native_dynamic_dispatch()
 }
 
-fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[4]u32 {
+fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[5]u32 {
 	callee := instruction.lhs.slot(executable, 0, false) or { return none }
 	receiver := instruction.rhs.slot(executable, 0, false) or { return none }
 	dst := instruction.dst.slot(executable, 0, true) or { return none }
-	return [callee, receiver, dst, native_call_argument_span(instruction.arguments, executable)]!
+	span := native_call_argument_span(instruction.arguments, executable)
+	pair := if span == 0 { native_call_argument_pair(instruction.arguments, executable) } else { u32(0) }
+	return [callee, receiver, dst, span, pair]!
 }
 
 // The compiled row names the first slot of a contiguous small argument list.
@@ -31,6 +34,19 @@ fn native_call_argument_span(arguments InstructionArguments, executable &Executa
 		if u64(slot) != u64(first) + u64(index) { return 0 }
 	}
 	return first + 1
+}
+
+// The spare call-row word holds two independently resolved slots. Encode
+// each slot plus one so zero still selects ordinary operand resolution.
+fn native_call_argument_pair(arguments InstructionArguments, executable &Executable) u32 {
+	if arguments.len != 2 || u64(arguments.offset) + 2 > u64(executable.argument_operands.len) {
+		return 0
+	}
+	operands := executable.arguments_of(arguments)
+	first := operands[0].slot(executable, 0, false) or { return 0 }
+	second := operands[1].slot(executable, 0, false) or { return 0 }
+	if first >= 0xffff || second >= 0xffff { return 0 }
+	return (first + 1) | ((second + 1) << 16)
 }
 
 fn native_call_plan_helper() string {
@@ -86,6 +102,6 @@ fn (mut vm VM) execute_planned_call(mut frame ExecutionContext, instruction &Ins
 		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 	}
 	result := vm.execute_call_instruction_with_argument_slot(instruction, executable, callee, receiver,
-		unsafe { operands[3] })!
+		unsafe { operands[3] }, unsafe { operands[4] })!
 	frame.store_dispatch_value(unsafe { operands[2] }, result)!
 }

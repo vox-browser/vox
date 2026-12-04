@@ -69,7 +69,7 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 // Concrete callees copy before author code runs. Empty calls need no backing
 // storage, and adjacent registers can be read directly during the copy.
 @[direct_array_access]
-fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value, argument_start_plus_one u32) !Value {
+fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable &Executable, target FunctionObject, receiver Value, argument_start_plus_one u32, argument_pair u32) !Value {
 	count := int(instruction.arguments.len)
 	if count < 0 || count > call_argument_workspace_capacity {
 		return error('Call argument workspace count out of range')
@@ -111,6 +111,32 @@ fn (mut vm VM) execute_reused_argument_call(instruction &Instruction, executable
 			if tier.diagnostics { tier.activity.native_call_argument_spans++ }
 		}
 		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(start, count) })
+	}
+	if argument_pair != 0 && count == 2 && native_call_argument_pairs && stack_argument_snapshots_enabled
+		&& !checked_interpreter_operands && !frame.exposed {
+		first := (argument_pair & 0xffff) - 1
+		second := (argument_pair >> 16) - 1
+		if u64(first) >= u64(frame.values.len) || u64(second) >= u64(frame.values.len) {
+			return error('Bytecode frame value index out of range')
+		}
+		values := unsafe { &Value(frame.values.data) }
+		left, right := unsafe { values[first] }, unsafe { values[second] }
+		if left.is_special_empty_value() || right.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
+		}
+		mut snapshot := unsafe { &Value(C.alloca(2 * uint(sizeof(Value)))) }
+		unsafe {
+			snapshot[0] = left
+			snapshot[1] = right
+		}
+		if mut tier := vm.native_tier {
+			if tier.diagnostics {
+				tier.activity.argument_workspace_calls++
+				tier.activity.stack_argument_snapshots++
+				tier.activity.native_call_argument_pairs++
+			}
+		}
+		return call_resolved_function(mut vm, target, receiver, unsafe { borrow_argument_values(snapshot, 2) })
 	}
 	operands := executable.arguments_of(instruction.arguments)
 	if arguments := frame.adjacent_call_registers(executable, operands) {

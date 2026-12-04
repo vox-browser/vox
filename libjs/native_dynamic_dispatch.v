@@ -50,16 +50,16 @@ fn (mut vm VM) own_global_data_binding(environment Environment, name Utf16String
 // all-opcode switch. Budget and exception dispatch stay in native_slow_step.
 @[inline]
 fn (mut vm VM) execute_call_instruction(instruction &Instruction, executable &Executable, left Value, right Value) !Value {
-	return vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, 0)
+	return vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, 0, 0)
 }
 
-fn (mut vm VM) execute_call_instruction_with_argument_slot(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32) !Value {
+fn (mut vm VM) execute_call_instruction_with_argument_slot(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32, argument_pair u32) !Value {
 	resolved := if instruction.op == .call && instruction.arguments.len <= call_argument_workspace_capacity {
 		borrowing_call_target(left)
 	} else { none }
 	if use_call_argument_workspaces() {
 		if target := resolved {
-			return vm.execute_reused_argument_call(instruction, executable, target, right, argument_start_plus_one)
+			return vm.execute_reused_argument_call(instruction, executable, target, right, argument_start_plus_one, argument_pair)
 		}
 	}
 	frame := vm.current_context()

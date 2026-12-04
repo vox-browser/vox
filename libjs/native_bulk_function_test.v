@@ -93,8 +93,8 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 		function collect(a,b) { return arguments }
 		function pass(a,b) {
 			var before = collect(a,b);
-			collect(b,a);
-			if (before.length === 2) return before;
+			var reversed = collect(b,a);
+			if (before.length === 2 && reversed[0] === b && reversed[1] === a) return before;
 			throw 0;
 		}
 		var saved = pass(17,25);
@@ -124,6 +124,8 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	assert if use_native_call_plans() { calls >= 4 } else { calls == 0 }, 'planned calls: ${calls}'
 	assert (activity.single_call_arguments_borrowed > 0) == (single_call_argument_slot_enabled && !checked_interpreter_operands)
 	assert (activity.native_call_argument_spans > 0) == (use_native_call_plans() && native_call_argument_spans)
+	assert (activity.native_call_argument_pairs > 0) == (use_native_call_plans()
+		&& native_call_argument_pairs && stack_argument_snapshots_enabled)
 	// Existing entries remain callable after compiler ownership is revoked.
 	// They must take the checked dispatcher because operands may be edited.
 	vm.use_immutable_compiler_executables(false)!
@@ -152,6 +154,18 @@ fn test_compiled_call_span_requires_adjacent_valid_frame_slots() {
 	assert native_call_argument_span(InstructionArguments{ offset: 0, len: 0 }, executable) == 0
 	scattered := &Executable{...executable, argument_operands: [Operand.register(7), Operand.register(6)]}
 	assert native_call_argument_span(InstructionArguments{ offset: 0, len: 2 }, scattered) == 0
+}
+
+fn test_compiled_call_pair_keeps_slot_order_and_falls_back_for_wide_slots() {
+	executable := &Executable{
+		registers_and_locals_count: 65537
+		argument_operands:         [
+			Operand.register(42), Operand.register(8), Operand.register(65535), Operand.register(6),
+		]
+	}
+	assert native_call_argument_pair(InstructionArguments{ offset: 0, len: 2 }, executable) == 0x9002b
+	assert native_call_argument_pair(InstructionArguments{ offset: 1, len: 2 }, executable) == 0
+	assert native_call_argument_pair(InstructionArguments{ offset: 3, len: 2 }, executable) == 0
 }
 
 fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {

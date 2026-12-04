@@ -109,6 +109,7 @@ pub mut:
 	function_hoist_plans u64
 	interpreted_tagged_strict_equality_steps u64
 	native_call_argument_spans u64
+	native_call_argument_pairs u64
 }
 
 pub struct NativeCodeStats {
