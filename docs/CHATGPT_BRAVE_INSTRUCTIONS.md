@@ -1,5 +1,160 @@
 # ChatGPT instruction comparison
 
+## LibJS shaped property reads on December 4, 2026
+
+The interpreter uses the same live shaped-property check as the
+native tier for string operands. The check verifies the key and
+shape at the remembered position before reading the packed
+value. It accepts canonical index keys on ordinary shaped
+objects. A miss reuses the already classified primitive string
+for normal lookup. Proxies, lazy function prototypes and
+accessors keep their ordinary behavior.
+
+An initial fast-path experiment reduced stable dynamic and
+constant reads by 17.05% and 13.44% in the component. It
+increased alternating own and inherited reads by 4.45%, accessor
+reads by 2.65%, numeric-string reads by 9.57% and dictionary
+reads by 3.56%. The next variant avoided shape probes for absent
+positions and dictionaries, and reused the primitive string on
+a miss. Numeric-string reads still increased by 4.29%, so the
+final shape check also accepts the exact canonical index.
+
+The component executes 120,000 interpreted property reads per
+timed fixture. The same 33-unit V production preallocation
+binary ran with the interpreter shortcut disabled and enabled.
+Five alternating pairs used the calling thread’s hardware
+instruction counter, with no native code installed and no
+instrumentation in the timed region.
+
+| Fixture | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Dynamic string | 114,968,183 | 96,488,174 | -16.07% |
+| Constant string | 109,942,976 | 96,490,359 | -12.24% |
+| Alternating own and inherited | 171,154,444 | 170,848,367 | -0.18% |
+| Own getter | 358,232,024 | 370,003,540 | +3.29% |
+| Numeric-string key on an ordinary object | 109,349,032 | 92,775,155 | -15.16% |
+| Numeric-string key on an array | 114,008,211 | 112,817,810 | -1.04% |
+| Dictionary property | 111,744,921 | 107,538,063 | -3.76% |
+
+The getter fixture retained a measured regression. The
+compiled binary and fixture hashes stayed fixed. Both policies
+returned the expected values. The timed 3 GiB guard exited
+zero and sampled 18,497,536 bytes peak RSS. Launch load began at
+7.01 on 18 CPUs.
+
+Commit `d415e80c2` passed the native property, constant-key and
+dynamic-dispatch suites in default GC, `-gc none` and staged
+production preallocation, with the shortcut both enabled and
+disabled. The native bulk-function and invocation-storage
+suites also passed in production preallocation. Preallocation
+checks used arena and retired-heap poisoning. Tests used V
+`0.5.2 93c6188` or staged V SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`
+with `-memory-limit 10G -enable-globals -cc clang`.
+The exact AST corpus passed 99 of 100 fixtures and exited 1
+on the existing `classes.js` mismatch.
+
+### Production LibJS execution
+
+Managed production published `d415e80c2` with 33 parallel C
+units. The executable SHA-256 was
+`90f31ac879a7b8718acebde58b654f954738f1822fc453f7dccc577e43c6e287`.
+The working-tree build inputs were pinned by SHA-256
+`d7f9b32732897ecbca0277040f9ab86d294ea19168dac44252fa5e5b3b53d8aa`.
+The LibJS headless smoke passed.
+
+In separate guarded active 1× replays, the interpreter fast path
+recorded **383,464** hits with the shortcut enabled and zero with it
+disabled. The candidate cold visit installed 11,071 native bodies
+in-process, ran 26,368 native entries and took 141,541 direct
+steps. The cold control ran 9,382 native entries and took 33,831
+direct steps. Both matched archived content and exact active
+pixels, without initializing JavaScriptCore.
+
+The compiler-disabled revisit reopened 4,397 bodies, ran
+391,863 native entries and took 13,740,417 direct steps, with
+zero misses or new compilation. The second compiler-disabled
+visit also reopened 4,397 bodies and ran 391,882 native entries.
+Both passed the native reuse verifier, content, exact pixels and
+browser exit checks. The diagnostic wrapper originally required
+interpreter shortcut hits even on these warm runs and exited 1.
+The archived audit showed zero interpreter hits and 384,494
+and 384,501 native shaped string hits, respectively. The
+intermediate cache training visit also exited zero in the
+browser and was rejected by the same wrapper assertion.
+All active PNGs matched SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+### Live guest chat
+
+A fresh LibJS browser submitted “Reply with exactly hello”
+over the configured SOCKS route with native keyboard input.
+The layout audit confirmed visible prompt and reply text.
+LibJS ran 1,056,250 native entries, 31,273,896 direct steps,
+1,044,153 native shaped string reads and 991,739 successful
+interpreter shaped string hints. JavaScriptCore remained
+uninitialized. The browser and guard exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+Both browsers used the original-author archive, the unchanged
+PNG reference, an unfocused 1024×768 document at 2×, empty
+private profiles and caches, and five seconds of settlement.
+The exclusive coalition counter started at launch. Vox ended
+at PNG encoding. Brave’s interval brackets PNG capture and
+CDP delivery. OS filesystem and shader caches were retained.
+
+The first comparison and matched-control commands aborted
+before launching browsers. The retained pixel tool received
+SIGABRT while comparing the same file twice. A fresh V build
+of the tool reported exact matches on both identical PNG
+inputs and one changed pixel on the differential fixture.
+The completed cohorts used that verified tool.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,254,645,251 | 17,307,329,678–17,316,620,726 | 3,735 | Passed |
+| 2 | 29,485,181,899 | 16,884,345,414–16,929,303,354 | 3,735 | Passed |
+| 3 | 29,126,187,181 | 16,858,196,184–16,898,351,214 | 3,737 | Passed |
+| 4 | 28,848,122,778 | 17,084,758,481–17,097,887,043 | 3,869 | Passed |
+| 5 | 29,314,469,442 | 16,953,178,455–16,953,445,679 | 3,609 | Passed |
+| 6 | 29,338,732,242 | 17,086,983,843–17,115,838,720 | 3,737 | Passed |
+| 7 | 28,849,304,187 | 16,921,673,401–16,937,216,161 | 3,736 | Passed |
+
+All seven pairs passed content, exact pixels, ownership and
+browser exit checks. Median instructions were **29,254,645,251**
+for Vox and **16,953,178,455** for Brave’s lower bound.
+Highest Vox over lowest Brave lower bound was
+**1.7490×**. The repository’s goal and the comparator’s
+95% gate remain unmet. Host loads at launch were
+4.10–4.87. The guard adopted 56 processes,
+sampled 867,647,488 bytes peak RSS and returned the
+comparator’s exit 1.
+
+### Matched cold Vox replays
+
+Both arms used the same pinned Vox build and retained the cold
+comparison’s original archive, profiles, viewport, settle time
+and capture scope. The arms differed only in the interpreter
+property shortcut switch. Native property handling kept the
+same policy in both arms.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,511,287,014 | 28,728,545,553 | 3,748 / 3,863 |
+| 2 | 29,512,723,986 | 29,356,123,161 | 3,741 / 3,482 |
+| 3 | 29,679,377,738 | 29,390,478,918 | 3,732 / 3,478 |
+| 4 | 29,560,506,591 | 29,606,800,554 | 3,737 / 3,481 |
+
+All four pairs passed content, exact pixels, ownership and browser
+exit checks. The medians were **29,536,615,288.5** with the shortcut
+disabled and **29,373,301,039.5** with it enabled, a **0.55%**
+decrease. Three pairs improved and the fourth increased by
+46,293,963 instructions. Launch host loads were
+4.35–5.27. The guard adopted 16 processes,
+sampled 761,544,704 bytes peak RSS and returned the
+diagnostic comparator’s exit 1.
+
 ## LibJS interpreted binding hints on December 4, 2026
 
 Interpreted lexical reads and callee reads now use the same live
