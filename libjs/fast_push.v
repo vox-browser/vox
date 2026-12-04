@@ -4,6 +4,41 @@ import os
 import platform
 
 const keep_compiler_output_buffers = os.getenv('VOX_LIBJS_KEEP_COMPILER_OUTPUT_BUFFERS') == '1'
+const scan_bytecode_records = os.getenv('VOX_LIBJS_SCAN_BYTECODE_RECORDS') == '1'
+
+// These records consist entirely of integers. Keep their published buffers
+// atomic in the collected heap. Value constants still use scanned storage.
+fn new_bytecode_records[T](count int) []T {
+	$if T is Instruction || T is Operand || T is OperandSlots || T is BytecodeSourcePosition {
+		$if vox_js_heap ? {
+			if count > 0 && !scan_bytecode_records {
+				size := int(sizeof(T))
+				return array{data: unsafe { malloc_noscan(count * size) }, len: count,
+					cap: count, element_size: size}
+			}
+		}
+		return []T{len: count}
+	} $else {
+		$compile_error('Expected a pointer-free LibJS bytecode record')
+	}
+}
+
+fn copy_bytecode_records[T](source voidptr, count int) []T {
+	result := new_bytecode_records[T](count)
+	if count > 0 {
+		unsafe { vmemcpy(result.data, source, count * int(sizeof(T))) }
+	}
+	return result
+}
+
+fn publish_bytecode_records[T](records []T) []T {
+	$if vox_js_heap ? {
+		if !scan_bytecode_records {
+			return copy_bytecode_records[T](records.data, records.len)
+		}
+	}
+	return records[..records.len].clone()
+}
 
 // `array << value` is a helper call that checks capacity and copies the
 // element bytes. Per-call stacks push one small element into existing
@@ -56,11 +91,10 @@ fn (mut generator BytecodeGenerator) publish_compiler_output() {
 			// The suspended scope leaves the final buffers in the caller's
 			// arena. Clone only populated elements before releasing scratch.
 			mut executable := generator.executable
-			executable.instructions = executable.instructions[..executable.instructions.len].clone()
+			executable.instructions = publish_bytecode_records(executable.instructions)
 			executable.constants = executable.constants[..executable.constants.len].clone()
-			executable.argument_operands = executable.argument_operands[..executable.argument_operands.len].clone()
-			executable.bytecode_source_positions =
-				executable.bytecode_source_positions[..executable.bytecode_source_positions.len].clone()
+			executable.argument_operands = publish_bytecode_records(executable.argument_operands)
+			executable.bytecode_source_positions = publish_bytecode_records(executable.bytecode_source_positions)
 			generator.output_storage.finish()
 		}
 	}

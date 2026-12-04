@@ -1,9 +1,18 @@
 module libjs
 
 import strings
+import os
+import platform
 
 $if gcboehm ? {
 	fn C.GC_gcollect()
+}
+
+$if vox_js_heap ? {
+	#include <gc/gc_inline.h>
+	#include <gc/gc_mark.h>
+	fn C.GC_get_kind_and_size(pointer voidptr, size voidptr) i32
+	const C.GC_I_PTRFREE i32
 }
 
 fn executable_with_call_operands() &Executable {
@@ -65,4 +74,40 @@ fn test_compiler_output_survives_repeated_buffer_growth() {
 	assert executable.bytecode_source_positions.any(it.start.line == final_source_line)
 	result := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 500000})!
 	assert result.as_i32() == repetitions * 2
+}
+
+fn test_published_integer_records_are_atomic_and_values_are_scanned() {
+	$if vox_js_heap ? {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		heap := platform.js_heap_enter()
+		assert heap != 0
+		mut script := Script.parse('function echo(a) { return a } echo("alive")', vm.realm(), 'gc-bytecode.js', unsafe { nil })!
+		executable := script.compile(mut vm)!
+		slots := executable.compute_operand_slots(executable.operand_bases())
+		reader := CodeReader{bytes: unsafe { borrow_bytecode_test_bytes(executable.instructions) }}
+		copied := reader.bytecode_records_at[Instruction](0, executable.instructions.len)
+		platform.js_heap_leave(heap)
+		platform.js_heap_collect()
+		if !keep_compiler_output_buffers {
+			pointer_free := !scan_bytecode_records && os.getenv('VOX_JS_HEAP_SCAN_NOSCAN') != '1'
+			assert executable.argument_operands.len > 0
+			for pointer in [executable.instructions.data, executable.argument_operands.data,
+				executable.bytecode_source_positions.data, slots.data, copied.data] {
+				assert platform.js_heap_owns(pointer)
+				assert (C.GC_get_kind_and_size(pointer, unsafe { nil }) == C.GC_I_PTRFREE) == pointer_free
+			}
+		}
+		assert C.GC_get_kind_and_size(executable.constants.data, unsafe { nil }) != C.GC_I_PTRFREE
+		assert copied.data != executable.instructions.data
+		assert copied == executable.instructions
+		assert slots[0] == instruction_operand_slots(&copied[0], executable.operand_bases())
+		assert vm.run(mut script)!.as_string().str() == 'alive'
+	}
+}
+
+@[unsafe]
+fn borrow_bytecode_test_bytes(instructions []Instruction) []u8 {
+	size := instructions.len * int(sizeof(Instruction))
+	return array{data: instructions.data, len: size, cap: size, element_size: 1}
 }

@@ -41,9 +41,8 @@ fn instruction_operand_slots(instruction &Instruction, bases [4]u32) OperandSlot
 
 fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
 	count := executable.instructions.len
-	mut slots := []OperandSlots{cap: count}
+	slots := new_bytecode_records[OperandSlots](count)
 	unsafe {
-		slots.grow_len(count)
 		instructions := &Instruction(executable.instructions.data)
 		output := &OperandSlots(slots.data)
 		for index in 0 .. count {

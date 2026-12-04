@@ -80,10 +80,15 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	assert count == 1
 	instruction_start := reader.raw_start(1, int(sizeof(Instruction)))!
 	assert instruction_start == 8
-	assert reader.instructions_at(instruction_start, 1) == [call]
+	assert reader.bytecode_records_at[Instruction](instruction_start, 1) == [call]
 	slot_start := reader.raw_start(1, int(sizeof(OperandSlots)))!
 	assert slot_start % 8 == 0
-	assert reader.slots_at(slot_start, 1) == [OperandSlots{7, 9, 11, 5}]
+	assert reader.bytecode_records_at[OperandSlots](slot_start, 1) == [OperandSlots{7, 9, 11, 5}]
+	view_reader := CodeReader{bytes: writer.bytes, views: true}
+	assert view_reader.can_view()
+	view := view_reader.bytecode_records_at[Instruction](instruction_start, 1)
+	assert view == [call]
+	assert view.data == unsafe { &u8(writer.bytes.data) + instruction_start }
 	assert reader.u8()! == 99
 	assert reader.offset == writer.bytes.len
 }

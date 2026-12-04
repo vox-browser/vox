@@ -237,50 +237,12 @@ fn (mut r CodeReader) raw_start(count int, size int) !int {
 	return start
 }
 
-// Those bytes: a view of them, or a copy.
-fn (r &CodeReader) raw_data(start int, size int) voidptr {
-	if size == 0 { return unsafe { nil } }
+// View an aligned mapping or keep an independent copy of its integer records.
+fn (r &CodeReader) bytecode_records_at[T](start int, count int) []T {
+	if count == 0 { return array{element_size: int(sizeof(T))} }
 	data := unsafe { &u8(r.bytes.data) + start }
-	if r.can_view() { return voidptr(data) }
-	copied := []u8{len: size}
-	unsafe { vmemcpy(copied.data, data, size) }
-	return copied.data
-}
-
-fn (r &CodeReader) operands_at(start int, count int) []Operand {
-	return array{
-		data: r.raw_data(start, count * int(sizeof(Operand)))
-		len: count
-		cap: count
-		element_size: int(sizeof(Operand))
-	}
-}
-
-fn (r &CodeReader) instructions_at(start int, count int) []Instruction {
-	return array{
-		data: r.raw_data(start, count * int(sizeof(Instruction)))
-		len: count
-		cap: count
-		element_size: int(sizeof(Instruction))
-	}
-}
-
-fn (r &CodeReader) slots_at(start int, count int) []OperandSlots {
-	return array{
-		data: r.raw_data(start, count * int(sizeof(OperandSlots)))
-		len: count
-		cap: count
-		element_size: int(sizeof(OperandSlots))
-	}
-}
-
-fn (r &CodeReader) positions_at(start int, count int) []BytecodeSourcePosition {
-	return array{
-		data: r.raw_data(start, count * int(sizeof(BytecodeSourcePosition)))
-		len: count
-		cap: count
-		element_size: int(sizeof(BytecodeSourcePosition))
-	}
+	if !r.can_view() { return copy_bytecode_records[T](data, count) }
+	return array{data: data, len: count, cap: count, element_size: int(sizeof(T))}
 }
 
 fn (mut r CodeReader) align() ! {
@@ -525,11 +487,11 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 	}
 	bytecode_length := r.u32()!
 	operand_count := r.count(int(sizeof(Operand)))!
-	operands := r.operands_at(r.raw_start(operand_count, int(sizeof(Operand)))!, operand_count)
+	operands := r.bytecode_records_at[Operand](r.raw_start(operand_count, int(sizeof(Operand)))!, operand_count)
 	instruction_count := r.count(int(sizeof(Instruction)))!
-	instructions := r.instructions_at(r.raw_start(instruction_count, int(sizeof(Instruction)))!, instruction_count)
+	instructions := r.bytecode_records_at[Instruction](r.raw_start(instruction_count, int(sizeof(Instruction)))!, instruction_count)
 	// The executable validator checks the decoded opcodes before execution.
-	slots := r.slots_at(r.raw_start(instruction_count, int(sizeof(OperandSlots)))!, instruction_count)
+	slots := r.bytecode_records_at[OperandSlots](r.raw_start(instruction_count, int(sizeof(OperandSlots)))!, instruction_count)
 	mut globals := []GlobalBinding{cap: r.count(7)!}
 	for _ in 0 .. globals.cap {
 		globals << GlobalBinding{name: r.units()!, is_lexical: r.bool()!, is_constant: r.bool()!, is_annex_b: r.bool()!}
@@ -545,7 +507,7 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 	starting_line := r.u32()!
 	scope := r.string()!
 	position_count := r.count(int(sizeof(BytecodeSourcePosition)))!
-	positions := r.positions_at(r.raw_start(position_count, int(sizeof(BytecodeSourcePosition)))!, position_count)
+	positions := r.bytecode_records_at[BytecodeSourcePosition](r.raw_start(position_count, int(sizeof(BytecodeSourcePosition)))!, position_count)
 	mut bindings := []FunctionRegisterBinding{cap: r.count(30)!}
 	for _ in 0 .. bindings.cap {
 		bindings << FunctionRegisterBinding{name: r.units()!, slot: r.u32()!, local_type: int(r.i64()!),
