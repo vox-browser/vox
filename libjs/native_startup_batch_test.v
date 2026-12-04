@@ -299,10 +299,15 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		scope.finish()
 		defer { batch.build.discard() }
 		assert batch.keys.len == 1
-		assert cache.pending[batch.keys[0]]!.name.str() == 'hot'
+		hot := cache.pending[batch.keys[0]]!
+		assert hot.name.str() == 'hot'
 		expected_mapped := native_cache_map_quiet_startup && !native_regenerate_packaged_preamble
 			&& native_packaged_arm64_batches_enabled(runner, cache.compiler)
 		assert batch.build.optimization == (if expected_mapped { NativeLibraryOptimization.fast_isel } else { .optimized })
+		if expected_mapped && native_arm64_lazy_staging {
+			assert batch.build.arm64_image.len > 0
+			assert (batch.build.job != '') == native_arm64_stage_mapped_jobs
+		}
 		compiled := batch.build.compile_and_publish(batch.directory, batch.abi, batch.keys)!
 		assert (compiled.mapping != unsafe { nil }) == expected_mapped
 		cache.install_batch(mut tier, batch.keys, compiled)!
@@ -313,5 +318,24 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		assert vm.run(mut script)!.as_i32() == 42
 		activity := vm.diagnose_native_code(false)!
 		assert activity.entries == 2 && activity.fast_steps > 0
+		if expected_mapped && native_arm64_lazy_staging {
+			fallback := NativeLibraryBuild{
+				...batch.build
+				job: ''
+				arm64_runner: os.join_path(directory, 'missing.dylib')
+				stats: NativeCodeStats{...batch.build.stats, library: os.join_path(cache.directory, 'f'.repeat(64) + '.dylib')}
+			}
+			linked := fallback.compile_and_publish(batch.directory, batch.abi, batch.keys)!
+			assert linked.mapping == unsafe { nil }
+			assert os.is_file(linked.stats.library)
+			assert !os.ls(cache.directory)!.any(it.starts_with('.compile-'))
+			cache.pending[batch.keys[0]] = hot
+			cache.install_batch(mut tier, batch.keys, linked)!
+			assert voidptr(tier.entries[voidptr(hot)]!) == voidptr(linked.entries[0])
+			assert vm.native_code_cache_stats().compiler_invocations == 1
+			vm.diagnose_native_code(true)!
+			assert vm.run(mut script)!.as_i32() == 42
+			assert vm.diagnose_native_code(false)!.entries == 2
+		}
 	}
 }

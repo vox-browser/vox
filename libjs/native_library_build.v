@@ -13,6 +13,11 @@ const native_compiler_shared_runner = os.getenv('VOX_LIBJS_NATIVE_COMPILER_SHARE
 const native_compiler_assembly = os.getenv('VOX_LIBJS_NATIVE_ASSEMBLY') != '0'
 const native_compiler_arm64_object = os.getenv('VOX_LIBJS_NATIVE_ARM64_OBJECT') != '0'
 const native_regenerate_packaged_preamble = os.getenv('VOX_LIBJS_REGENERATE_PACKAGED_PREAMBLE') == '1'
+const native_arm64_stage_mapped_jobs = os.getenv('VOX_LIBJS_NATIVE_ARM64_STAGE_MAPPED_JOBS') == '1'
+
+$if macos && arm64 {
+	fn C.rename(source &char, destination &char) i32
+}
 
 struct NativeLibraryBuild {
 	compiler        string
@@ -149,11 +154,8 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 	if stats.cache_hit {
 		return NativeLibraryBuild{ stats: stats, optimization: optimization }
 	}
-	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
-	os.mkdir(job)!
 	build := NativeLibraryBuild{
 		compiler: executable_path
-		job: job
 		stats: stats
 		optimization: optimization
 		preamble_length: if use_preamble { preamble_length } else { 0 }
@@ -162,7 +164,9 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 		arm64_image: arm64_image
 		arm64_preamble: arm64_preamble
 	}
-	if arm64_image.len > 0 { return build }
+	if arm64_image.len > 0 && !native_arm64_stage_mapped_jobs { return build }
+	job := new_native_compiler_job(root)!
+	if arm64_image.len > 0 { return NativeLibraryBuild{...build, job: job} }
 	if arm64_runner != '' {
 		write_native_arm64_image(os.join_path(job, native_arm64_image_input), arm64_entries, tables.data) or {
 			arm64_runner = ''
@@ -172,8 +176,14 @@ fn prepare_native_library_inputs(selected []&Executable, directory string, compi
 		os.rmdir_all(job) or {}
 		return err
 	}
-	return NativeLibraryBuild{...build, arm64_runner: arm64_runner,
+	return NativeLibraryBuild{...build, job: job, arm64_runner: arm64_runner,
 		assembly: assembly_ready, object_file: object_ready}
+}
+
+fn new_native_compiler_job(root string) !string {
+	job := os.join_path(root, '.compile-' + rand.bytes(16)!.hex())
+	os.mkdir(job)!
+	return job
 }
 
 fn stage_native_library_inputs(job string, source string, assembly string, tables &NativeBulkTables, object []u8) !(bool, bool) {
@@ -209,13 +219,16 @@ fn (build &NativeLibraryBuild) discard() {
 }
 
 fn (build &NativeLibraryBuild) compile() !f64 {
-	if build.job == '' { return 0 }
-	defer { build.discard() }
+	if build.job == '' && build.arm64_image.len == 0 { return 0 }
 	started := time.sys_mono_now()
-	prepared := if build.arm64_image.len > 0 { build.stage_arm64_fallback()! }
-		else { *build }
-	input := os.join_path(build.job, 'code.c')
-	output := os.join_path(build.job, 'code' + dl.dl_ext)
+	// A retained image normally maps without a compiler directory. Keep
+	// the linker inputs private when mapping fails or a caller needs a dylib.
+	job := if build.job == '' { new_native_compiler_job(os.dir(build.stats.library))! } else { build.job }
+	defer { os.rmdir_all(job) or {} }
+	staged := NativeLibraryBuild{...*build, job: job}
+	prepared := if build.arm64_image.len > 0 { staged.stage_arm64_fallback()! } else { staged }
+	input := os.join_path(job, 'code.c')
+	output := os.join_path(job, 'code' + dl.dl_ext)
 	mut args := [build.compiler]
 	match build.optimization {
 		.optimized { args << '-O2' }
@@ -355,7 +368,7 @@ fn (build &NativeLibraryBuild) compile_prepared() !NativeCompiledLibrary {
 
 fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 	started := time.sys_mono_now()
-	input := os.join_path(build.job, native_arm64_image_input)
+	input := if build.job == '' { '' } else { os.join_path(build.job, native_arm64_image_input) }
 	image := if build.arm64_image.len > 0 {
 		map_native_arm64_image(build.arm64_image, '', build.arm64_runner)!
 	} else {
@@ -373,10 +386,12 @@ fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 		entries << native_mapped_entry(image.mapping, index)!
 	}
 	library := build.stats.library.all_before_last(dl.dl_ext) + native_arm64_image_extension
-	if build.arm64_image.len > 0 {
-		os.write_file_array(input, build.arm64_image)!
+	if input == '' {
+		publish_retained_native_image(library, build.arm64_image)!
+	} else {
+		if build.arm64_image.len > 0 { os.write_file_array(input, build.arm64_image)! }
+		os.mv(input, library)!
 	}
-	os.mv(input, library)!
 	keep = true
 	if diagnose_native_compiler_preamble {
 		mode := if build.arm64_image.len > 0 { 'from retained operands' } else { 'from staged file' }
@@ -392,6 +407,28 @@ fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 			library_sha256: image.digest
 			compile_ms: f64(time.sys_mono_now() - started) / 1e6
 		}
+	}
+}
+
+// Write next to the destination so concurrent readers see a complete image
+// even if another process publishes the same batch. Failed writes and
+// renames leave the previous image in place.
+fn publish_retained_native_image(path string, bytes []u8) ! {
+	$if macos && arm64 {
+		temporary := path + '.' + rand.bytes(16)!.hex() + '.tmp'
+		os.write_file_array(temporary, bytes) or {
+			os.rm(temporary) or {}
+			return err
+		}
+		// Rename to this exact path. The V filesystem helper interprets an
+		// existing destination directory as a request to move the file into it.
+		if C.rename(&char(temporary.str), &char(path.str)) != 0 {
+			failure := os.error_posix(msg: 'Could not publish native arm64 image')
+			os.rm(temporary) or {}
+			return failure
+		}
+	} $else {
+		return error('Native arm64 image publication is unsupported on this platform')
 	}
 }
 

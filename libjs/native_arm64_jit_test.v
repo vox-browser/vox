@@ -84,18 +84,24 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 			cache.keys[voidptr(executable)] = keys[index]
 		}
 		mut first_mapping := voidptr(0)
-		for attempt in 0 .. 2 {
-			os.mkdir_all(job)!
+		mut first_digest := ''
+		for attempt in 0 .. 3 {
+			if attempt < 2 { os.mkdir_all(job)! }
 			prepared := if attempt == 0 {
 				write_native_arm64_image(os.join_path(job, native_arm64_image_input), entries, tables.data)!
 				build
 			} else {
-				assert os.ls(job)!.len == 0
-				NativeLibraryBuild{...build, arm64_image: encode_native_arm64_image(entries, tables.data)!}
+				NativeLibraryBuild{...build, job: if attempt == 1 { job } else { '' },
+					arm64_image: encode_native_arm64_image(entries, tables.data)!}
 			}
 			compiled := prepared.compile_and_publish(directory, abi, keys)!
 			assert compiled.mapping != unsafe { nil }
 			assert compiled.mapping != first_mapping
+			if first_digest == '' { first_digest = compiled.stats.library_sha256 }
+			assert compiled.stats.library_sha256 == first_digest
+			assert native_library_digest(compiled.stats.library)! == first_digest
+			assert !os.exists(job)
+			assert !os.ls(directory)!.any(it.ends_with('.tmp'))
 			cache.install_batch(mut tier, keys, compiled)!
 			published := cache.libraries[os.file_name(compiled.stats.library)] or { panic('missing owner') }
 			if first_mapping == unsafe { nil } { first_mapping = published.mapping }
@@ -106,7 +112,7 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 			assert activity.entries >= 1 && activity.fast_steps > 0
 			assert activity.specialized_property_steps > 0
 		}
-		assert cache.stats.mapped_batches == 2 && cache.stats.compiler_invocations == 0
+		assert cache.stats.mapped_batches == 3 && cache.stats.compiler_invocations == 0
 
 		mut revisit := NativeCodeCache{directory: directory, abi: abi, arm64_runner: runner,
 			compiler: '/usr/bin/false'}
@@ -146,4 +152,16 @@ fn test_arm64_mapped_batches_publish_reopen_and_keep_the_installed_mapping() {
 			assert false, 'Expected rejection of an empty step table'
 		}
 	}
+}
+
+fn test_retained_image_publication_cleans_up_after_a_failed_rename() {
+	directory := os.join_path(os.temp_dir(), 'vox native publication ' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	occupied := os.join_path(directory, 'output.voxjit')
+	os.mkdir_all(occupied)!
+	if _ := publish_retained_native_image(occupied, [u8(1), 2, 3]) {
+		assert false, 'Expected a rename over a directory to fail'
+	}
+	assert os.is_dir(occupied)
+	assert os.ls(directory)! == ['output.voxjit']
 }
