@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const fuse_call_parameter_initialization = os.getenv('VOX_LIBJS_FUSE_CALL_PARAMETER_INITIALIZATION') != '0'
+
 $if test {
 	__global direct_call_bindings_disabled bool
 	__global direct_call_bindings_diagnostics bool
@@ -37,6 +41,14 @@ fn (mut environment FunctionEnvironment) initialize_call_parameter_at(mut vm VM,
 		} else {
 			environment.initialize_binding_direct(mut vm, index, value, .normal)!
 		}
+	} else if fuse_call_parameter_initialization && !value.is_special_empty_value() {
+		// The concrete function environment runs no code between creating
+		// this binding and initializing it with the caller's value.
+		environment.append_initialized_call_binding(name, value)
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.fused_call_parameter_bindings++ }
+		}
+		return
 	} else {
 		environment.create_mutable_binding(mut vm, name, false)!
 		environment.initialize_binding_direct(mut vm, environment.bindings.len - 1, value, .normal)!
@@ -59,9 +71,14 @@ fn (mut environment FunctionEnvironment) initialize_call_var(mut vm VM, name Utf
 // The caller has proved absence in this fresh environment. No code can run
 // between CreateMutableBinding and InitializeBinding during call setup.
 fn (mut environment FunctionEnvironment) append_initialized_call_var(name Utf16String) {
+	environment.append_initialized_call_binding(name, js_undefined())
+}
+
+@[inline]
+fn (mut environment FunctionEnvironment) append_initialized_call_binding(name Utf16String, value Value) {
 	push_within_capacity(mut environment.bindings, DeclarativeBinding{
 		name: name
-		value: js_undefined()
+		value: value
 		mutable_: true
 		initialized: true
 	})

@@ -1,5 +1,8 @@
 module libjs
 
+import os
+import rand
+
 fn call_plan_eval(source string) !Value {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -141,6 +144,54 @@ fn test_simple_call_plan_indexes_duplicates_and_keeps_missing_register_values() 
 	assert packed_plan.first_dense_parameter_slot >= 0
 	assert mapped_plan.first_dense_parameter_slot < 0
 	assert mapped_plan.simple_bindings.map(it.environment_index) == [0, 0, 1]
+}
+
+fn test_fused_call_parameter_bindings_keep_flags_order_and_serials() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut environment := FunctionEnvironment.create(none)
+	a := utf16_string('a')
+	b := utf16_string('b')
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	environment.initialize_call_parameter_at(mut vm, a, Value.from_i32(42), 0)!
+	environment.initialize_call_parameter_at(mut vm, a, js_undefined(), 0)!
+	environment.initialize_call_parameter_at(mut vm, b, Value.from_i32(7), 1)!
+	activity := vm.diagnose_native_code(false)!
+	assert activity.fused_call_parameter_bindings == if fuse_call_parameter_initialization { u64(2) } else { u64(0) }
+	assert environment.binding_names() == [a, b]
+	assert environment.serial_number == 2
+	assert environment.bindings[0].value.is_undefined()
+	assert environment.bindings[1].value.as_i32() == 7
+	for binding in environment.bindings {
+		assert binding.mutable_ && binding.initialized && !binding.strict && !binding.can_be_deleted
+	}
+}
+
+fn test_compiled_fused_call_parameters_keep_captures_and_mapped_arguments() {
+	directory := os.join_path(os.temp_dir(), 'vox-fused-parameters-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := '
+		function capture(a,a,b){return ()=>b===undefined ? String(a) : a+b}
+		function mapped(a,a,b){arguments[1]=40;return ()=>a+b}
+		var retained=capture(1,40,2), missing=capture(42), aliases=mapped(7,1,2);
+		retained()===42 && missing()==="undefined" && aliases()===42 && retained()===42;
+	'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.profile_native_code()!
+		mut script := Script.parse(source, vm.realm(), 'fused-parameters.js', unsafe { nil })!
+		assert vm.run(mut script)!.to_boolean()
+		stats := vm.compile_native_code(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' }, 1)!
+		assert stats.cache_hit == (visit != 0)
+		vm.diagnose_native_code(true)!
+		assert vm.run(mut script)!.to_boolean()
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries >= 3
+		assert (activity.fused_call_parameter_bindings > 0) == fuse_call_parameter_initialization
+		vm.close_native_code()!
+	}
 }
 
 fn test_simple_call_var_layout_keeps_parameters_and_implicit_arguments() {
