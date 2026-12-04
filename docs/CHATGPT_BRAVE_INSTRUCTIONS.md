@@ -1,5 +1,179 @@
 # ChatGPT instruction comparison
 
+## Reading virtual property lengths directly in LibJS on December 5, 2026
+
+An early cold wall-stack sample recorded 597 main-thread stacks,
+including 235 in the HTML microtask checkpoint and six in the
+hinted property-read helper. The matching diagnostic run executed
+5,215 compiled constant-length operations. The executable SHA-256
+was `8a06cac26807e0ae0177ccfe42c1e8e308ddb21d91a7d62fd44aa3e5c496683a`.
+LibJS executed the active archive with no script errors and exact
+1× pixels. Browser, driver and guard exited zero. The guard sampled
+1,212,743,680 bytes peak RSS including the sampler.
+
+The interpreter now reads the UTF-16 count for primitive strings and
+the live length for ordinary arrays when the key is the primitive
+string `length`. Shaped-property hits retain their direct route.
+Exotic objects, inherited or ordinary getters and coercible object
+keys use their existing property operations. The shared length-name
+check compares the exact six UTF-16 code units and also reduces work
+for compiled computed-key reads. `VOX_LIBJS_DIRECT_VIRTUAL_LENGTH_READS=0`
+selects the previous paths on the same executable.
+
+### Interpreted and compiled fixtures
+
+Seven alternating pairs per workload timed 120,000 reads on the
+calling thread with diagnostics off. Both settings returned the
+expected result. A separate probe recorded ten new direct reads
+for each eligible interpreted workload. The compiled probes entered
+native code once each. Constant array and string lengths counted
+ten compiled length steps in both settings. The computed-key probe
+used the shared property code from its native entry.
+
+| Execution | Workload | Previous path | Direct length | Median change |
+| --- | --- | ---: | ---: | ---: |
+| Interpreter | Array length | 189,057,931 | 148,847,155 | −21.27% |
+| Interpreter | String length | 161,595,574 | 148,133,279 | −8.33% |
+| Interpreter | Computed array length | 247,368,591 | 207,178,449 | −16.25% |
+| Interpreter | Ordinary named read | 153,561,223 | 153,546,947 | −0.01% |
+| Native | Array length | 99,747,394 | 99,754,127 | +0.01% |
+| Native | String length | 97,218,907 | 97,229,627 | +0.01% |
+| Native | Computed array length | 217,104,047 | 202,470,746 | −6.74% |
+| Native | Ordinary named read | 116,897,987 | 116,909,351 | +0.01% |
+
+The initial prototype also used the new check in the specialized
+compiled constant-length callbacks. It added 3.22% on compiled arrays
+and 3.34% on compiled strings. The final build keeps the original
+specialized callbacks. It runs the new array check after the shaped
+lookup, removing the observed cost in the ordinary named control.
+The compiled fixture used `/usr/bin/clang` before the measurement.
+The final fixture executable SHA-256 was
+`56ca27c55ce5cd45c7dc9a6d33c61ec57fb4b8e152f0f30ae2df090b73573550`.
+The two fixture guards exited zero with 2,058,403,840 and 1,972,076,544
+bytes peak sampled RSS.
+
+### Focused checks
+
+Commit `2c3f7cdb1` passed the builtin key, native length, property read
+and index suites in both settings with default GC, no GC and production
+preallocation. Coverage includes a sparse array of length 4,294,967,295,
+supplementary and lone-surrogate string units, a similar spelling, a
+Symbol key, explicit key coercion and observable proxy and getter calls.
+The focused cache suite verified that the switch preserves cache identity.
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`. The
+staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. The three focused guards exited zero with
+1,019,445,248, 960,053,248 and 1,576,517,632 bytes peak sampled RSS.
+The exact upstream AST suite passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Managed browser and capture protocol
+
+The managed 33-unit parallel C build passed the explicit LibJS headless
+smoke check. Its executable SHA-256 was
+`d6a4f799f6f8fd36141d09505776ccc0ec8a3479c8df0998416f36d0b8a6e0c9`.
+The source receipt recorded existing checkout changes and input SHA-256
+`7d1cad92251d673b1cb740a53dbfcba4c6863b08bb6c337f0761aa1766749604`.
+The build guard exited zero with 10,687,578,112 bytes peak sampled RSS.
+
+The instruction comparisons used the sealed original-origin ChatGPT
+v2 archive with original author scripts, an unfocused 1024×768 viewport
+at 2× and a five-second settle. Each trial used a fresh process with
+private profile and caches. OS filesystem and shader caches were retained.
+The exclusive resource coalitions counted from creation to encoded
+PNG availability for Vox. Brave bracketed PNG encoding and CDP delivery.
+The counts include exited owned tasks and exclude GPU and work outside
+the coalitions. Manifest and 2× reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Same-executable cold control
+
+All eight launches passed exact pixels, content, ownership and browser
+exit checks.
+
+| Pair | Previous path | Direct length | Compiled bodies, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,676,706,324 | 28,825,551,205 | 5,280 / 5,415 |
+| 2 | 29,294,498,560 | 28,905,753,789 | 5,410 / 6,310 |
+| 3 | 28,662,417,757 | 28,128,548,933 | 5,150 / 5,280 |
+| 4 | 29,157,282,679 | 28,798,494,455 | 6,562 / 5,796 |
+
+Median instructions fell from 28,916,994,501.5 to 28,812,022,830
+(0.36%). The direct path finished with fewer instructions in three
+pairs. The ranges overlapped and compiled-body counts varied, leaving
+the full-page effect uncertain. The comparator and guard returned 1
+for the diagnostic cohort. The guard adopted 16 processes and sampled
+747,323,392 bytes peak RSS. One-minute loads ranged from 9.05 to 12.64
+across 18 logical CPUs.
+
+### Cold comparison with Brave
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The packaged LibJS runner SHA-256 was
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,844,414,440 | 16,909,305,296–16,939,271,367 | 5,411 |
+| 2 | 28,059,091,888 | 17,052,784,053–17,093,801,566 | 4,132 |
+| 3 | 28,808,617,324 | 17,000,259,794–17,021,363,849 | 4,386 |
+| 4 | 28,454,767,480 | 16,980,768,429–17,013,726,652 | 4,142 |
+| 5 | 28,025,703,285 | 17,120,285,105–17,128,571,036 | 3,871 |
+| 6 | 28,919,715,642 | 17,022,806,203–17,050,922,529 | 5,665 |
+| 7 | 28,682,386,052 | 16,898,564,058–16,906,411,335 | 5,154 |
+
+All seven pairs passed content, exact pixels, ownership and browser
+exit checks. Vox's median was **28,682,386,052**, versus Brave's
+median lower bound of **17,000,259,794**. The highest Vox count was
+**1.7114×** the lowest Brave lower bound. The comparator and guard
+exited 1 on the driver's 95% gate. The counts also missed the
+repository's 90% gate (`289,197,156,420 > 152,087,076,522`). The guard
+adopted 52 processes and sampled 864,223,232 bytes peak RSS. One-minute
+launch loads ranged from 5.07 to 9.27 on 18 logical CPUs.
+
+### Active archive and compiled-cache reuse
+
+Cold training counted 118,476 direct virtual-length reads and 954
+specialized native length steps. It compiled 14,145 JavaScript bodies
+in 247 mapped batches and executed 28,937 native entries. The first
+compiler-disabled revisit reopened 4,394 bodies, executed 391,785
+native entries and counted 119,430 specialized native length steps.
+It had nine misses and received exit 1 from the strict reuse verifier
+and guard. A compiler-enabled visit to a copy of the original seed
+trained 223 more bodies. All three browser processes exited zero
+with zero script errors and matched the active 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Their guards sampled 693,567,488, 548,519,936 and 549,781,504 bytes
+peak RSS.
+
+A fresh process using a separate copy of the updated cache reopened
+4,395 bodies with `/usr/bin/false` as its compiler and zero misses or
+new compilation. It ran 391,779 native entries, 14,118,954 direct steps
+and 119,430 specialized length steps. Both compiler-disabled visits
+counted zero direct virtual-length reads. The successful revisit used
+LibJS with JavaScriptCore uninitialized, matched the 1× reference and
+recorded zero script errors. Its browser, verifier and guard exited
+zero. The guard sampled 555,745,280 bytes peak RSS.
+
+### Live signed-out check
+
+The preceding executable and current production build each received
+“Unable to load site” before the composer appeared. The browser and
+observer guards exited zero after capturing the service response.
+The guards sampled 182,829,056 and 182,419,456 bytes peak RSS. The
+attempts stopped before prompt submission.
+
+The array object, primitive string, inherited property hint and native
+code cache suites passed both settings under production preallocation
+with heap poisoning. The guard exited zero and sampled 1,646,444,544 bytes
+peak RSS.
+
 ## Sharing LibJS operand slots with the bytecode cache on December 5, 2026
 
 A separate instrumented cold replay on executable SHA-256
