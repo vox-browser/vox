@@ -39,6 +39,36 @@ fn test_instruction_holds_no_pointers() {
 	}
 }
 
+fn test_compiler_output_reservation_does_not_publish_unused_slots() {
+	mut generator := BytecodeGenerator{
+		executable: &Executable{registers_and_locals_count: reserved_register_count}
+	}
+	reserved := generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
+	$if prealloc {
+		assert reserved == (reserve_compiler_output_buffers && !keep_compiler_output_buffers)
+	}
+	if reserved {
+		assert generator.executable.instructions.cap > 0
+		assert generator.executable.constants.cap > 0
+		assert generator.executable.bytecode_source_positions.cap > 0
+		assert generator.executable.argument_operands.cap == 0
+	}
+	generator.emit(Instruction{op: .end, lhs: Operand.register(register_accumulator)})
+	generator.publish_compiler_output()
+	body := generator.executable
+	assert body.instructions.len == 1 && body.instructions[0].op == .end
+	assert body.constants.len == 0 && body.argument_operands.len == 0
+	assert body.bytecode_source_positions.len == 1
+	$if prealloc {
+		if !keep_compiler_output_buffers {
+			assert body.instructions.cap == 1
+			assert body.constants.cap == 0
+			assert body.bytecode_source_positions.cap == 1
+		}
+	}
+}
+
 fn test_compiler_output_survives_repeated_buffer_growth() {
 	repetitions := 10000
 	mut source := strings.new_builder(repetitions * 26 + 80)

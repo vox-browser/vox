@@ -5,6 +5,7 @@ import platform
 
 const keep_compiler_output_buffers = os.getenv('VOX_LIBJS_KEEP_COMPILER_OUTPUT_BUFFERS') == '1'
 const scan_bytecode_records = os.getenv('VOX_LIBJS_SCAN_BYTECODE_RECORDS') == '1'
+const reserve_compiler_output_buffers = os.getenv('VOX_LIBJS_RESERVE_COMPILER_OUTPUT_BUFFERS') != '0'
 
 // These records consist entirely of integers. Keep their published buffers
 // atomic in the collected heap. Value constants still use scanned storage.
@@ -76,13 +77,22 @@ fn push_compiler_output[T](mut values []T, value T, storage platform.ThreadScrat
 	push_within_capacity(mut values, value)
 }
 
-fn (mut generator BytecodeGenerator) begin_compiler_output() {
+fn (mut generator BytecodeGenerator) begin_compiler_output() bool {
 	$if prealloc {
 		if !keep_compiler_output_buffers {
 			generator.output_storage = platform.begin_thread_scratch('LibJS bytecode output')
+			if reserve_compiler_output_buffers {
+				// Start the common buffers together while scratch is active.
+				// Call operands remain lazy because many bodies never need them.
+				generator.executable.instructions = []Instruction{cap: 24}
+				generator.executable.constants = []Value{cap: 8}
+				generator.executable.bytecode_source_positions = []BytecodeSourcePosition{cap: 12}
+			}
 			generator.output_storage.suspend()
+			return reserve_compiler_output_buffers
 		}
 	}
+	return false
 }
 
 fn (mut generator BytecodeGenerator) publish_compiler_output() {

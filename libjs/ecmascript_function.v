@@ -216,7 +216,11 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		generator_function: function.data.kind in [.generator, .async_generator]
 		async_generator_function: function.data.kind == .async_generator
 	}
-	generator.begin_compiler_output()
+	if generator.begin_compiler_output() {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.reserved_compiler_outputs++ }
+		}
+	}
 	defer { generator.output_storage.finish() }
 	function.prepare_register_bindings(mut generator, exclusions)
 	// An anonymous function initializer embeds its field's name.
