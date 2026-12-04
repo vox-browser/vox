@@ -3,7 +3,7 @@ module libjs
 
 import os
 
-const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') != '0'
+const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') == '1'
 
 pub struct NativeModuleTemplateBatch {
 pub:
