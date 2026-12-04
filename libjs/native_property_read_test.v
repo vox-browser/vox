@@ -269,6 +269,34 @@ fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 		&& !convert_constant_keys && use_wide_property_hints() && use_direct_property_reads())
 }
 
+fn test_direct_virtual_lengths_preserve_key_conversion_and_exotic_reads() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse(r'
+		function read(base, key) { return base[key]; }
+		var visits = 0;
+		var sparse = [];
+		sparse.length = 4294967295;
+		var p = new Proxy([1, 2], {get(target, key) { visits++; return Reflect.get(target, key); }});
+		var name = {toString() { visits++; return "length"; }};
+		var inherited = Object.create({get length() { visits++; return 42; }});
+		read(sparse, "length") === 4294967295 && read("𐐀\uD800", "length") === 3
+			&& read(sparse, "lengtx") === undefined && read("abc", Symbol("length")) === undefined
+			&& read("abc", name) === 3 && read(p, "length") === 2 && read(inherited, "length") === 42
+			&& visits === 3;
+	', vm.realm(), 'virtual-length.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100_000})!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	if direct_virtual_length_reads && inline_interpreter_dispatch && use_direct_property_reads()
+		&& use_primitive_property_keys() && use_compact_reference_reads() && !convert_constant_keys {
+		assert activity.direct_virtual_lengths >= 2
+	} else {
+		assert activity.direct_virtual_lengths == 0
+	}
+}
+
 fn test_interpreted_packed_index_reads_keep_property_semantics() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

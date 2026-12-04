@@ -146,6 +146,15 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 					return value
 				}
 			}
+			if direct_virtual_length_reads && use_direct_property_reads() {
+				if array := object.array_object {
+					if voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots)
+						&& matches_builtin_length(&text.utf16) {
+						vm.record_direct_virtual_length(true)
+						return Value.from_f64(f64(array.length))
+					}
+				}
+			}
 			PropertyName.from_primitive_string(text)
 		} else {
 			vm.operand_property_key(key_operand, right)!
@@ -157,6 +166,15 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 	// other key is String.prototype.[[Get]] with the string as receiver, as
 	// GetValue on ToObject(string) does.
 	if left.is_string() && use_compact_reference_reads() {
+		if direct_virtual_length_reads && !convert_constant_keys && use_primitive_property_keys()
+			&& right.is_string() && matches_builtin_length(&right.as_string().utf16) {
+			$if test {
+				if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
+				else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
+			}
+			vm.record_direct_virtual_length(false)
+			return Value.from_f64(f64(left.as_string().utf16.count))
+		}
 		key := vm.operand_property_key(key_operand, right)!
 		if own := left.as_string().get_own_property(mut vm, key) { return own }
 		if direct_primitive_read() {
@@ -169,6 +187,16 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 		return Reference.for_value(left, key, none, strict).get_value(mut vm)
 	}
 	return vm.execute_property_read(left, right, strict)
+}
+
+@[inline]
+fn (mut vm VM) record_direct_virtual_length(array bool) {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.direct_virtual_lengths++
+			if array { tier.activity.compact_reference_reads++ }
+		}
+	}
 }
 
 // A stable lexical hint can return the checked slot directly. Misses and
