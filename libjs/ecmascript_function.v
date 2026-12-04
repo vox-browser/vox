@@ -11,6 +11,7 @@ const default_export_name = utf16_string('default')
 // Same-build memory comparison for ordinary function creation.
 const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
 const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
+const pack_closure_records = os.getenv('VOX_LIBJS_PACK_CLOSURE_RECORDS') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
@@ -36,6 +37,28 @@ mut:
 	has_field_initializer_name bool
 }
 
+@[heap]
+struct ECMAScriptFunctionStorage {
+mut:
+	callable CallableObjectStorage
+	function ECMAScriptFunction
+}
+
+// The object is first so a JavaScript Value retains the whole allocation.
+// FunctionObject and ConstructorFunction may also reach its interior record.
+fn allocate_ecmascript_callable(realm &Realm, prototype ?&Object) (&Object, &ECMAScriptFunction) {
+	padding := if keep_closure_allocation_size { 48 } else { 0 }
+	if pack_closure_records {
+		bytes := object_allocation_size(int(sizeof(ECMAScriptFunctionStorage))) + padding
+		mut storage := unsafe { &ECMAScriptFunctionStorage(vcalloc(bytes)) }
+		object := storage.callable.initialize_callable(realm, prototype, false)
+		return object, &storage.function
+	}
+	object := Object.create_callable(realm, prototype, false)
+	function := unsafe { &ECMAScriptFunction(vcalloc(int(sizeof(ECMAScriptFunction)) + padding)) }
+	return object, function
+}
+
 fn create_ecmascript_function(mut vm VM, source &Executable, index u32, named_expression bool, inferred_name ?Utf16String, ordinary bool) !&Object {
 	data := source.parsed_source.function_table.get(FunctionId{id: index})
 	return create_ecmascript_function_data(mut vm, source, data, named_expression, inferred_name, ordinary)
@@ -56,7 +79,7 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		.generator { realm.generator_function_prototype }
 		.async_generator { realm.async_generator_function_prototype }
 	}
-	mut object := Object.create_callable(realm, function_prototype, false)
+	mut object, mut function := allocate_ecmascript_callable(realm, function_prototype)
 	// length, name and, for constructors and generators, prototype.
 	has_prototype := (ordinary && !data.is_arrow_function && data.kind == .normal)
 		|| data.kind in [.generator, .async_generator]
@@ -71,10 +94,6 @@ fn create_ecmascript_function_in_environment(mut vm VM, source &Executable, data
 		environment = Environment(scope)
 		named = scope
 	}
-	// The memory comparison restores the previous 64-bit record size while
-	// using the same functions, native cache and name handling in both arms.
-	bytes := int(sizeof(ECMAScriptFunction)) + if keep_closure_allocation_size { 48 } else { 0 }
-	mut function := unsafe { &ECMAScriptFunction(vcalloc(bytes)) }
 	// Initialize the allocation directly. V materializes even a by-value
 	// literal of this heap-only type as a second allocation.
 	function.object = object

@@ -87,6 +87,34 @@ fn test_callable_metadata_is_local_to_functions() {
 	assert call(mut vm, Value.from_object(object), js_undefined(), [])!.as_i32() == 42
 }
 
+fn retain_ecmascript_callable(mut vm VM) &Object {
+	mut script := Script.parse('function make(x){return function closure(y){return x+y}}make(39)',
+		vm.realm(), 'retained-closure.js', unsafe { nil }) or { panic(err) }
+	value := vm.run(mut script) or { panic(err) }
+	object := value.as_object()
+	callable := object.callable() or { panic('missing closure') }
+	assert callable is ECMAScriptFunction
+	if pack_closure_records {
+		assert uint(voidptr(callable)) - uint(voidptr(object)) == __offsetof(ECMAScriptFunctionStorage, function)
+	}
+	// The host retains only the FunctionObject interface, without the original
+	// JavaScript object as a property or argument.
+	mut alias := Object.create(vm.realm(), none)
+	alias.set_callable(callable)
+	return alias
+}
+
+fn test_ecmascript_callable_and_captured_environment_survive_collection() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	owner := retain_ecmascript_callable(mut vm)
+	$if gcboehm ? { C.GC_gcollect() }
+	if platform.js_heap_enabled() { platform.js_heap_collect() }
+	callable := owner.callable() or { panic('missing retained closure') }
+	assert callable.name_for_call_stack().str() == 'closure'
+	assert call(mut vm, Value.from_object(owner), js_undefined(), [Value.from_i32(3)])!.as_i32() == 42
+}
+
 fn test_exotic_payloads_belong_to_their_objects() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

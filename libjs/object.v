@@ -363,6 +363,11 @@ pub fn Object.create(realm &Realm, prototype ?&Object) &Object {
 // keep a single allocation and share its lifetime.
 pub fn Object.create_callable(realm &Realm, prototype ?&Object, native_callable bool) &Object {
 	mut storage := unsafe { &CallableObjectStorage(vcalloc(object_allocation_size(int(sizeof(CallableObjectStorage))))) }
+	return storage.initialize_callable(realm, prototype, native_callable)
+}
+
+@[inline]
+fn (mut storage CallableObjectStorage) initialize_callable(realm &Realm, prototype ?&Object, native_callable bool) &Object {
 	mut object := &storage.object
 	object.initialize(realm, prototype)
 	object.class_name = 'Function'
