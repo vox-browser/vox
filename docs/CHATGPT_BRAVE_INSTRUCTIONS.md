@@ -1,5 +1,172 @@
 # ChatGPT instruction comparison
 
+## Starting LibJS batches while cold keys remain queued on December 4, 2026
+
+Commit `844f577c6` lets the browser start a full batch as soon as
+its native keys are resolved. The origin thread processes one bounded key slice per turn
+and the worker publishes at most one batch at a time. The packaged
+arm64 mapper and its native inputs must be available. LibJS
+resolves the selected eager hot bodies before processing the
+ordinary cold queue.
+
+### Cold launch timeline
+
+The initial active diagnostics observed cold launches on the sealed
+v2 archive. Default scheduling used executable SHA-256
+`492eb5ba099095f17dfa8e1602fdabf236f0b32e2c39795bed0576d0a45c6d89`.
+The one-eager-batch and quiet settings used the subsequent report
+build, SHA-256
+`67b218d6d17cbe91a7677c9e2fc73aeea7e3fddb893d3151ba99fa4612f389b8`.
+The audit refreshed at 100 ms intervals. Times are the first observed
+snapshots after launch in seconds. These visits diagnose scheduling
+and use instrumentation.
+
+| Policy | First batch | First direct native steps | At least 128 bodies | At least 1,000 bodies | Cold key queue empty |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Default | 1.02 | 1.02 | 5.01 | 5.42 | 5.01 |
+| One eager batch | 0.87 | 1.01 | 5.17 | 5.57 | 5.07 |
+| Quiet | 3.30 | 5.91 | 5.10 | 5.41 | 5.10 |
+
+All three visits compiled in-process and left JavaScriptCore
+uninitialized. Their final active 1× PNGs had SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browsers, diagnostic drivers and guards exited zero.
+
+### Focused checks
+
+The startup, completion and arm64 mapper suites passed nine builds
+and 12 explicit executions in default GC, `-gc none`, and staged
+production preallocation with arena and retired-heap poisoning.
+The startup suite checks both scheduling policies, a full first
+batch while later keys remain queued, and continued draining when
+the packaged asset becomes unavailable. V `0.5.2 93c6188` used
+`-memory-limit 10G -enable-globals -cc clang -skip-running`.
+The production variant used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero at 1,578,893,312 bytes sampled peak RSS.
+The exact upstream AST corpus passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch. The VM checks its broader limits
+every 5,000,000 instructions.
+
+### Same-build scheduling comparison
+
+The managed production build at `844f577c6` used 33 parallel C
+units. Executable SHA-256 was
+`ae1f103d5d9fc060426cc149398de7fbf3c8c5a21e1c7fb47fbc774df0716886`
+and build-input SHA-256 was
+`ca55274a6933af3a6f5bd921a1a5a0a591e761eca6bc8a91207121aecb65046d`.
+The receipt records existing local changes in the shared checkout.
+
+Four alternating cold pairs ran the sealed ChatGPT v2 homepage
+with original author scripts, private empty profiles and caches,
+the unfocused 1024×768 viewport at 2× and a five-second settle.
+OS filesystem and shader caches were retained. Exclusive coalition
+counts run from browser launch through PNG encoding.
+
+| Pair | Drain all cold keys first | Compile resolved batches | Compiled bodies, drain / compile |
+| --- | ---: | ---: | ---: |
+| 1 | 28,841,905,777 | 31,011,291,955 | 4,763 / 7,716 |
+| 2 | 28,912,903,415 | 29,210,632,522 | 4,887 / 7,016 |
+| 3 | 29,899,722,093 | 29,273,938,790 | 4,885 / 7,080 |
+| 4 | 30,794,997,133 | 31,033,079,551 | 6,683 / 8,126 |
+
+All eight trials passed content, pixels, process ownership and
+browser exits, with zero external compiler invocations. Compiling
+resolved batches retired a median **30,142,615,372.5** instructions.
+The control median was **29,406,312,754**. Compiling resolved
+batches increased the median by **2.50%**.
+The guard adopted 16 processes, sampled 780,238,848 bytes peak RSS
+and returned the diagnostic comparator's exit 1. One-minute loads
+ranged from 7.32 to 8.95 on 18 logical CPUs.
+
+The separate timelines used alternating controls on the same build.
+The times below are the first observed audit samples after launch.
+
+| Pair | Policy | At least 128 bodies | At least 1,000 bodies | Cold key queue empty | Entries at 4 s | Entries at 6 s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | Drain | 5.04 s | 5.43 s | 5.04 s | 12,466 | 12,471 |
+| 1 | Compile resolved batches | 3.30 s | 3.71 s | 5.13 s | 10,233 | 10,244 |
+| 2 | Drain | 5.06 s | 5.46 s | 5.06 s | 1,403 | 1,408 |
+| 2 | Compile resolved batches | 3.36 s | 3.74 s | 5.15 s | 3,287 | 3,298 |
+
+The two early-batch visits installed the first bulk group roughly
+1.7 seconds sooner. Each ran only 11 native entries between the
+four- and six-second snapshots. All four active PNGs matched the
+1× reference and all browser and driver exits were zero. The guard
+exited zero for the first control and returned 125 for the other
+three visits because children remained during teardown. These
+diagnostic samples are separate from the guarded timed pairs.
+
+Commit `8aaf3b0fa` makes the partial-queue policy opt-in with
+`VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS=1`. The default resolves
+the full cold queue before starting its first bulk batch. The final
+startup suite passed in all three memory modes with the default
+environment and with the explicit opt-in. The guard exited zero at
+1,581,236,224 bytes sampled peak RSS.
+
+### Default LibJS compared with Brave
+
+The managed final bundle at `8aaf3b0fa` used 33 parallel C units.
+Executable SHA-256 was
+`d698d7e46f46131a8067105683cdc4953408f0e3c6d462589684c0b3c3a6fff4`
+and build-input SHA-256 was
+`8190b6a0058fd7fea9ae3be1f68d36e96f692e1d8ec82eb86cb45c33ca7e0385`.
+The receipt records existing local changes in the shared checkout.
+The seven alternating cold pairs use the same viewport, scripts,
+settle period and private-cache policy. Vox samples at PNG encoding.
+Brave's bounds bracket encoding and CDP delivery.
+
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The exact 2× reference SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62's executable and framework were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The packaged LibJS runner was
+`cce3450e7523dd0230695bd246fc8cfd1b3d3d939d43fe89b772001246e924ca`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 29,547,970,713 | 16,895,445,129–16,930,253,585 | 6,177 |
+| 2 | 29,278,437,745 | 16,884,475,613–16,899,987,229 | 4,760 |
+| 3 | 29,578,805,322 | 16,863,926,473–16,876,555,309 | 5,274 |
+| 4 | 30,623,640,950 | 16,864,966,501–16,875,195,659 | 5,400 |
+| 5 | 28,902,049,025 | 17,021,714,748–17,038,966,656 | 5,019 |
+| 6 | 28,555,284,154 | 16,774,764,112–16,808,761,913 | 3,864 |
+| 7 | 28,739,959,129 | 16,977,308,597–16,986,960,870 | 4,123 |
+
+All seven pairs passed content, exact pixels, process ownership
+and browser exits. The medians were **29,278,437,745**
+for Vox and **16,884,475,613** for Brave's lower bound. The highest
+Vox count divided by the lowest Brave lower bound was **1.8256×**.
+All Vox visits compiled in-process with zero external compiler
+invocations and JavaScriptCore uninitialized. The guard adopted
+52 processes, sampled 862,420,992 bytes peak RSS and returned
+the comparator's threshold exit 1. One-minute launch loads ranged
+from 8.27 to 14.48 on 18 logical CPUs.
+
+### Active replay and live guest
+
+The final default cold replay compiled 14,145 bodies in 246
+in-process batches and executed 17,675 native entries and 304,581
+direct steps. A fresh browser process with the compiler disabled
+reopened 4,397 bodies and executed 391,865 native entries and
+13,740,441 direct steps. The revisit had zero misses and zero
+new compilation, and the reuse verifier passed at capture and
+shutdown. Both replays matched the active 1× PNG and left
+JavaScriptCore uninitialized. Both browsers and guards exited
+zero. The explicit LibJS startup smoke also passed.
+
+A live signed-out visit used the configured SOCKS route and native
+keyboard input to submit “Reply with exactly hello”. The prompt
+and “hello” reply were visible. LibJS compiled 8,650 bodies in
+81 in-process batches and executed 963,107 native entries and
+31,418,492 direct steps. JavaScriptCore stayed uninitialized.
+The browser, driver and guard exited zero, and the final layout
+audit listed no native script errors.
+
 ## Writing LibJS arm64 operand rows directly on December 4, 2026
 
 Commit `efc696a40` lowers each function's arm64 step rows into the
