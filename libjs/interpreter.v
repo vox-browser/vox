@@ -689,6 +689,7 @@ const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 	&& !checked_interpreter_operands
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
+const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -1065,7 +1066,32 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.property_read {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
-					if (left.is_object() || left.is_string()) && !right.is_special_empty_value() {
+					is_object := left.is_object()
+					if is_object && right.is_int32() && interpreted_packed_index_reads
+						&& use_compact_reference_reads() && use_direct_property_reads() {
+						// Packed elements are contiguous own data properties. The
+						// unsigned bound also rejects negative keys and trailing holes.
+						object := unsafe { &Object(left.bits) }
+						index := u32(u64(right.bits))
+						shape := object.property_shape
+						if shape != unsafe { nil } && shape.dense_array && u64(index) < u64(object.properties.len)
+							&& voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
+							value := unsafe { (&Value(object.properties.data))[index] }
+							if !value.is_special_empty_value() {
+								record_direct_property_read()
+								if mut tier := vm.native_tier {
+									if tier.diagnostics {
+										tier.activity.compact_reference_reads++
+										tier.activity.interpreted_packed_index_hits++
+									}
+								}
+								unsafe { values[slot.dst] = value }
+								pc++
+								continue
+							}
+						}
+					}
+					if (is_object || left.is_string()) && !right.is_special_empty_value() {
 						frame.program_counter = pc
 						result := vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
 							executable.property_hint(pc)) or {

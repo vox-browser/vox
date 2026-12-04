@@ -264,6 +264,47 @@ fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 		&& !convert_constant_keys && use_wide_property_hints() && use_direct_property_reads())
 }
 
+fn test_interpreted_packed_index_reads_keep_property_semantics() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	assert property_native_run(mut vm, '
+		function read(array, index) { return array[index] }
+		function packedOnly(array, index) { return array[index] }
+		var array = [1, undefined, 3];
+		var initial = packedOnly(array, 0) === 1 && packedOnly(array, 1) === undefined;
+		var negativeZero = read(array, -0) === 1;
+		array.length = 1;
+		array.length = 3;
+		Object.setPrototypeOf(array, {2: 8});
+		var inherited = read(array, 2) === 8 && read(array, 1) === undefined;
+		array[1] = 4;
+		var appended = read(array, 1) === 4;
+		Object.defineProperty(array, 1, {get(){return this[0] + 4}});
+		var accessed = read(array, 1) === 5;
+		array[-1] = 6;
+		array[4294967295] = 7;
+		var named = read(array, -1) === 6 && read(array, 4294967295) === 7;
+		var proxy = new Proxy([1], {get(){return 9}});
+		var calls = 0;
+		var coerced = read([10], {toString(){calls++;return "0"}}) === 10 && calls === 1;
+		var typed = read(new Uint8Array([11]), 0) === 11;
+		initial && negativeZero && inherited && appended && accessed && named
+			&& read(proxy, 0) === 9 && coerced && typed;
+	')!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	eligible := interpreted_packed_index_reads && !keep_dictionary_arrays && use_direct_property_reads()
+		&& inline_handlers_by_opcode[int(OpCode.get_property)] == u8(InlineHandler.property_read)
+	assert (activity.interpreted_packed_index_hits > 0) == eligible
+	tier := vm.native_tier or { panic('Expected native profiling') }
+	packed := tier.observed.filter(it.name.str() == 'packedOnly')
+	assert packed.len == 1
+	assert (packed[0].property_hints.len == 0) == eligible
+}
+
 fn test_native_property_library_reopens_with_current_vm_and_no_compiler() {
 	cache := os.join_path(os.temp_dir(), 'vox-property-reopen-' + rand.uuid_v4())
 	defer { os.rmdir_all(cache) or {} }
