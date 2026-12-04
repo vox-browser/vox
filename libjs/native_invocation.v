@@ -3,6 +3,7 @@ module libjs
 import os
 
 const direct_native_invocation_records = os.getenv('VOX_LIBJS_DIRECT_NATIVE_INVOCATION') != '0'
+const specialize_native_limited_runner = os.getenv('VOX_LIBJS_SPECIALIZE_LIMITED_RUNNER') != '0'
 
 // The depth check or growth of the pool bounds both accesses to its records.
 @[inline]
@@ -76,8 +77,16 @@ fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fa
 	// Reenter here for a helper's exceptional transfer or slow branch. This
 	// avoids a synthetic edge from every slow instruction to every entry label.
 	for {
+		mut budget_mode := u8(vm.instruction_budget_active)
+		$if macos && arm64 {
+			if specialize_native_limited_runner && budget_mode != 0 && fast_steps == unsafe { nil } {
+				// Ordinary generated functions use any nonzero mode as a limit.
+				// The packaged runner can also specialize away its step counter.
+				budget_mode = native_limited_without_counters
+			}
+		}
 		next := entry(voidptr(invocation), frame.values.data, &vm.instruction_budget,
-			u8(vm.instruction_budget_active), &frame.program_counter, native_slow_step, fast_steps,
+			budget_mode, &frame.program_counter, native_slow_step, fast_steps,
 			frame.argument_count)
 		if next >= executable.bytecode_length { break }
 		frame.program_counter = next

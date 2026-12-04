@@ -288,15 +288,32 @@ fn test_packaged_bulk_runner_links_and_invalid_object_uses_full_source() {
 			compiled := linked.load(linked.compile()!)!
 			defer { dl.close(compiled.handle) }
 			entry := compiled.entries.last()
+			for mode in [u8(0), 1, native_limited_without_counters] {
+				frame := ExecutionContext.create(6, executable.constants, 0)
+				mut budget := u64(instructions.len)
+				mut pc := u32(0)
+				mut steps := u64(0)
+				counter := if mode == 1 { &steps } else { unsafe { &u64(nil) } }
+				result := entry(unsafe { nil }, frame.values.data, &budget, mode, &pc,
+					unexpected_packaged_runner_step, counter, 0)
+				assert result == 0xffffffff && pc == 0xfffffffe
+				assert budget == if mode == 0 { u64(instructions.len) } else { u64(0) }
+				assert steps == if mode == 1 { u64(instructions.len) } else { u64(0) }
+				assert frame.values[register_return_value].as_i32() == expected.as_i32()
+			}
 			frame := ExecutionContext.create(6, executable.constants, 0)
-			mut budget := u64(instructions.len)
+			mut budget := u64(1)
 			mut pc := u32(0)
-			mut steps := u64(0)
-			result := entry(unsafe { nil }, frame.values.data, &budget, 1, &pc,
-				unexpected_packaged_runner_step, &steps, 0)
-			assert result == 0xffffffff && pc == 0xfffffffe && budget == 0 && steps == instructions.len
-			assert frame.values[register_return_value].as_i32() == expected.as_i32()
+			mut slow_pc := u32(0xffffffff)
+			assert entry(voidptr(&slow_pc), frame.values.data, &budget, native_limited_without_counters,
+				&pc, record_packaged_runner_step, unsafe { nil }, 0) == 0xffffffff
+			assert budget == 0 && slow_pc == 1
 			assert os.is_file(pch) == (index == 0)
 		}
 	}
+}
+
+fn record_packaged_runner_step(state voidptr, pc u32) u32 {
+	unsafe { *(&u32(state)) = pc }
+	return 0xffffffff
 }

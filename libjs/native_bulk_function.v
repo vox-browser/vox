@@ -19,9 +19,18 @@ const native_plan_index = u32(15)
 const native_plan_call = u32(16)
 const native_plan_move_pair = u32(17)
 const native_plan_move_branch = u32(18)
-const native_bulk_runner_signature = 'uint32_t run_bulk_function(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
+const native_bulk_runner_parameters = '(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
+const native_bulk_runner_signature = 'uint32_t run_bulk_function${native_bulk_runner_parameters}'
 const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
 const native_bulk_runner_external = '__attribute__((visibility("hidden"))) ${native_bulk_runner_signature}'
+const native_bulk_runner_inline = 'static inline __attribute__((always_inline)) uint32_t run_bulk_function_impl${native_bulk_runner_parameters} {'
+const native_limited_without_counters = u8(2)
+const native_bulk_runner_packaged_entry = '${native_bulk_runner_external} {
+ if(limited==${native_limited_without_counters} && !fast_steps) {
+  return run_bulk_function_impl(state,v,budget,1,pc,slow,0,argc,length,steps,properties);
+ }
+ return run_bulk_function_impl(state,v,budget,limited,pc,slow,fast_steps,argc,length,steps,properties);
+}'
 
 $if test {
 	__global native_bulk_functions_for_test bool
@@ -239,7 +248,10 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
 }
 
 fn native_bulk_runner_filename(preamble string) string {
-	return 'libjs-bulk-runner-${native_cache_digest_string(preamble)}.o'
+	// The packaged runner adds an optimized entry to the ordinary native C
+	// preamble. Changes to that entry must also identify a new bundle asset.
+	identity := preamble + native_bulk_runner_inline + native_bulk_runner_packaged_entry + native_arm64_packaged_dispatch()
+	return 'libjs-bulk-runner-${native_cache_digest_string(identity)}.o'
 }
 
 // The production packager runs the finished browser to emit an object source
@@ -248,8 +260,8 @@ pub fn write_native_bulk_runner_source(path string) !string {
 	mut source := strings.new_builder(16384)
 	write_native_preamble(mut source, true, true)
 	preamble := source.str()
-	os.write_file(path, preamble.replace_once(native_bulk_runner_definition, '${native_bulk_runner_external} {')
-		+ native_arm64_packaged_dispatch())!
+	os.write_file(path, preamble.replace_once(native_bulk_runner_definition, native_bulk_runner_inline)
+		+ native_bulk_runner_packaged_entry + '\n' + native_arm64_packaged_dispatch())!
 	return native_bulk_runner_filename(preamble)
 }
 
