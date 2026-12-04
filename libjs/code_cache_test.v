@@ -704,6 +704,28 @@ fn test_executable_header_bounds_content_and_unaligned_offset() {
 	}
 }
 
+fn test_copying_stored_code_cache_records_checks_the_mapped_span() {
+	mut encoded := CodeWriter{}
+	encoded.u8(0xaa)
+	encoded.u32(3)
+	encoded.u32(0)
+	encoded.u64(42)
+	encoded.bytes << [u8(1), 2, 3]
+	parsed := parse_source_releasable('0', .script, ParseOptions{})
+	for end in 1 .. encoded.bytes.len {
+		source := CodeCacheSource{parsed: parsed, bytes: encoded.bytes[..end]}
+		mut writer := CodeWriter{}
+		if _ := writer.stored_or_pending(&source, 1, CodeSpan{}) {
+			assert false, 'copied a truncated stored executable'
+		}
+		assert writer.bytes.len == 0
+	}
+	source := CodeCacheSource{parsed: parsed, bytes: encoded.bytes}
+	mut writer := CodeWriter{}
+	writer.stored_or_pending(&source, 1, CodeSpan{})!
+	assert writer.bytes == encoded.bytes[1..]
+}
+
 fn test_cache_prefix_reads_packed_header_at_an_unaligned_offset() {
 	mut writer := CodeWriter{}
 	writer.u8(0xa1)

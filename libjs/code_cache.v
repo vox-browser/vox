@@ -32,6 +32,7 @@ import time
 const code_cache_magic = 'VOXJSCC8'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
+const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FILE_WRITER') == '1'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -49,6 +50,7 @@ struct CodeCacheSource {
 	parsed &ParsedSource
 mut:
 	key       string
+	text_digest string
 	from_file bool
 	// The mapped file, and the offsets of the executables in it.
 	bytes               []u8
@@ -293,9 +295,11 @@ fn (mut vm VM) note_code_cache_top_level(parsed &ParsedSource, executable &Execu
 	defer { platform.leave_persistent(persistent) }
 	mut source := code_cache_entry(parsed) or {
 		if !parsed.syntax_attached { return }
+		digest := code_cache_source_digest(parsed.source_text)
 		created := &CodeCacheSource{
 			parsed: parsed
-			key: code_cache_key(vm.code_cache_abi, parsed.source_text, parsed.syntax_type, parsed.syntax_recursion_depth)
+			key: code_cache_digest_key(vm.code_cache_abi, digest, parsed.syntax_type, parsed.syntax_recursion_depth)
+			text_digest: digest
 		}
 		code_cache_registry[voidptr(parsed)] = created
 		created
@@ -425,7 +429,7 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 }
 
 fn (mut source CodeCacheSource) write_in_workspace(directory string, path string) ! {
-	encoded := encode_code_cache(source.parsed, source)!
+	encoded := encode_code_cache(source)!
 	os.mkdir_all(os.dir(path))!
 	temporary := path + '.${os.getpid()}.tmp'
 	os.write_file_array(temporary, encoded.bytes)!
@@ -575,6 +579,19 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 // Copies an entry from the file, or from what this process encoded.
 fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pending CodeSpan) ! {
 	if offset >= 0 {
+		if !code_cache_legacy_file_writer {
+			remaining := source.bytes.len - offset
+			if remaining < code_cache_executable_header_size {
+				return error('truncated LibJS code cache record')
+			}
+			start := unsafe { &u8(source.bytes.data) + offset }
+			length := int(code_cache_read_u32_le(start))
+			if length > remaining - code_cache_executable_header_size {
+				return error('truncated LibJS code cache record')
+			}
+			unsafe { w.bytes.push_many(start, code_cache_executable_header_size + length) }
+			return
+		}
 		mut r := CodeReader{bytes: source.bytes, offset: offset}
 		length := r.count(1)!
 		r.u32()!
@@ -618,27 +635,51 @@ fn read_code_cache_prefix(mut r CodeReader) !(int, u64, int) {
 }
 
 fn (mut w CodeWriter) put_u32(offset int, value u32) {
+	$if little_endian {
+		if !code_cache_legacy_file_writer && offset >= 0 && offset <= w.bytes.len - 4 {
+			// Callers patch a field already reserved in the output record.
+			unsafe { C.memcpy(&u8(w.bytes.data) + offset, &value, sizeof(value)) }
+			return
+		}
+	}
 	for index in 0 .. 4 { w.bytes[offset + index] = u8(value >> (8 * index)) }
 }
 
 fn (mut w CodeWriter) reserve_table(count int) int {
 	w.align_to(4)
 	start := w.bytes.len
-	for _ in 0 .. count { w.u32(0) }
+	if code_cache_legacy_file_writer {
+		for _ in 0 .. count { w.u32(0) }
+	} else if count > 0 {
+		size := count * 4
+		unsafe {
+			w.bytes.grow_len(size)
+			vmemset(&u8(w.bytes.data) + start, 0, size)
+		}
+	}
 	return start
 }
 
-fn encode_code_cache(parsed &ParsedSource, source &CodeCacheSource) !EncodedCodeCache {
+fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	mut result := EncodedCodeCache{}
+	parsed := source.parsed
 	count := parsed.function_table.entries.len
 	mut w := CodeWriter{}
+	if !code_cache_legacy_file_writer {
+		// Reserve the known data before emitting headers. In the common
+		// first write the text and pending code account for most of the file.
+		w.bytes.ensure_cap(parsed.source_text.len + source.pending_len)
+	}
 	w.string(code_cache_magic)
 	prefix := w.bytes.len
 	w.u32(0)
 	w.u32(0)
 	w.u64(0)
 	start := w.bytes.len
-	w.string(code_cache_source_digest(parsed.source_text))
+	text_digest := if code_cache_legacy_file_writer || source.text_digest == '' {
+		code_cache_source_digest(parsed.source_text)
+	} else { source.text_digest }
+	w.string(text_digest)
 	w.u32(u32(parsed.source_text.len))
 	w.bool(parsed.syntax_type == .module)
 	w.bool(parsed.is_strict_mode)
@@ -878,6 +919,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	return parsed, &CodeCacheSource{
 		parsed: parsed
 		key: key
+		text_digest: digest.clone()
 		from_file: true
 		bytes: bytes
 		top_level_offset: top_offset
