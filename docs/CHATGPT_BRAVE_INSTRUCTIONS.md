@@ -1,5 +1,126 @@
 # ChatGPT instruction comparison
 
+## LibJS tagged strict equality on December 4, 2026
+
+The interpreter prototype compares the stored value bits directly
+when either operand is an immediate or both are Int32. Floating
+point, strings, object identity and BigInt comparisons retain the
+existing checks. The test covers strict equality and inequality,
+including mixed types, signed zero, NaN, the Int32 boundaries and
+an object whose conversion hook would throw if called.
+
+### Focused verification
+
+The same staged 33-unit production preallocation binary ran
+five alternating pairs with execution diagnostics disabled in
+the timed region. Each fixture performed 480,000 strict
+comparisons and verified its JavaScript result. The cold Int32
+arithmetic experiment had already been removed from this build.
+
+| Fixture | Disabled median | Enabled median | Change |
+| --- | ---: | ---: | ---: |
+| Two booleans | 178,968,277 | 143,581,118 | -19.77% |
+| Two Int32 values | 168,242,650 | 146,054,856 | -13.19% |
+| Undefined and object | 149,827,124 | 144,986,770 | -3.23% |
+| Doubles | 173,121,195 | 176,351,122 | +1.87% |
+| Equal string contents | 158,290,695 | 161,505,373 | +2.03% |
+| Object identity | 156,363,065 | 159,513,238 | +2.01% |
+
+The component and its guard exited zero, with 18,448,384
+bytes peak sampled RSS. Launch load began at 74.55 on 18 CPUs.
+The earlier component with the separate arithmetic prototype
+still present had the same direction for all six fixtures.
+
+The inline pure-operation, execution-budget and native
+primitive suites passed with both policies, in default GC,
+`-gc none` and production preallocation with arena and
+retired-heap poisoning. The 3 GiB guard sampled 1,642,250,240
+bytes peak RSS. V was `0.5.2 93c6188`, with the staged
+production compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+Both used `-memory-limit 10G -enable-globals -cc clang`.
+The exact AST corpus passed 99 of 100 fixtures and exited 1
+on the existing `classes.js` mismatch.
+
+### Production execution
+
+The managed 33-unit `-prod -parallel-cc` build at `bb5e9441b`
+contained the working-tree prototype. The executable SHA-256 was
+`4e28594feb8b8336e73e2d2073668027deb878ffe5549872a8e0074e863158b7`
+and the pinned source-input digest was
+`65a32b4f8a9cf00fb9b264cea212fccbfccc2fce285fa39ff603a9be89847a04`.
+The LibJS headless smoke passed.
+
+The active 1× cold replay recorded **950,600** interpreted tagged
+comparisons alongside 11,339 native entries and 113,391 direct
+steps. It installed 10,708 compiled bodies with no external
+compiler invocation. The browser and diagnostic exited zero.
+The memory guard exited 125 on a remaining process during
+teardown. The disabled control recorded zero tagged comparisons
+alongside 1,824 native entries and 261,921 direct steps. The
+compiler-disabled fresh process reopened 4,395 native bodies with
+zero misses or new compilation, ran 391,775 native entries and
+13,737,834 direct steps. Both controls exited zero in the
+browser, diagnostic and guard. JavaScriptCore remained
+uninitialized and each active replay passed the content and
+exact PNG checks. The fresh-cache repeat passed the same
+checks and exited zero in the browser and diagnostic. The guard
+again exited 125 on a remaining process during teardown.
+
+### Cold ChatGPT comparison against Brave
+
+The launch-to-PNG scope, original archive, content and pixel
+gates, 1024×768 viewport at 2×, unfocused capture, private empty
+profiles and caches, five-second settle, and retained OS caches
+were the same as the preceding comparators.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 31,519,546,103 | 17,335,525,528–17,350,889,324 | 6,680 |
+| 2 | 31,531,167,139 | 16,948,856,376–16,980,276,684 | 6,950 |
+| 3 | 31,335,253,271 | 16,826,364,531–16,838,713,835 | 6,809 |
+| 4 | 30,401,136,344 | 16,883,038,594–16,886,540,933 | 6,937 |
+| 5 | 29,648,473,205 | 16,997,075,622–17,010,719,590 | 6,683 |
+| 6 | 31,469,523,568 | 16,793,644,070–16,806,142,252 | 6,934 |
+| 7 | 30,171,991,171 | 17,248,053,168–17,263,945,563 | 6,558 |
+
+All seven pairs passed content, exact pixels, ownership and
+browser exit checks. Vox used a median of **31,335,253,271**
+instructions, and Brave’s lower bound was **16,948,856,376**.
+Highest Vox over lowest Brave lower bound was **1.8776×**.
+The target remains unmet. Launch host loads were 61.57–87.26
+on 18 CPUs. The guard adopted 54 processes, sampled
+872,710,144 bytes peak RSS and returned the comparator’s exit 1.
+
+### Matched cold Vox replays
+
+The only policy change on the same pinned binary was
+`VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY`.
+
+| Pair | Shortcut disabled | Shortcut enabled | Control / candidate compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,357,350,270 | 29,747,707,232 | 7,068 / 6,806 |
+| 2 | 30,478,522,811 | 30,459,765,667 | 6,556 / 6,944 |
+| 3 | 31,585,292,166 | 30,332,366,061 | 6,939 / 6,424 |
+| 4 | 30,326,666,894 | 30,251,098,326 | 6,424 / 6,424 |
+
+All four pairs passed the same checks. The disabled median was
+**30,417,936,540.5** and the enabled median was
+**30,291,732,193.5**, a **0.41% reduction**. The shortcut reduced
+instructions in all four pairs. The page results include scheduling
+variation in native compilation. Launch host loads were 59.64–67.86
+on 18 CPUs. The guard adopted 16 processes, sampled
+749,666,304 bytes peak RSS and returned the comparator’s exit 1.
+
+### Live guest chat
+
+A fresh browser entered “Reply with exactly hello” over the
+configured SOCKS route using native keyboard input. The layout
+audit verified the visible prompt and reply. LibJS recorded
+1,229,287 interpreted tagged comparisons, 1,282,781 native
+entries and 41,313,258 direct native steps. JavaScriptCore
+remained uninitialized. The browser and guard exited zero.
+
 ## LibJS interpreted Int32 arithmetic on December 4, 2026
 
 The interpreter uses signed integer operands directly for
