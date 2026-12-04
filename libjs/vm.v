@@ -1135,6 +1135,8 @@ pub fn (mut vm VM) resolve_this_binding() !Value {
 	return environment.get_this_binding(mut vm)
 }
 
+const indexed_binding_writes = os.getenv('VOX_LIBJS_INDEXED_BINDING_WRITES') != '0'
+
 // set_binding/initialize_binding: ResolveBinding followed by PutValue or
 // InitializeReferencedBinding, walking the same HasBinding chain without a
 // Reference. An environment Reference heap-copies its [[ReferencedName]].
@@ -1144,8 +1146,25 @@ fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, 
 	})
 	for {
 		mut env := current or { break }
-		exists, _ := env.has_binding(mut vm, name)!
+		exists, index := env.has_binding(mut vm, name)!
 		if exists {
+			if indexed_binding_writes {
+				if binding_index := index {
+					// HasBinding returns a slot only for a live local binding.
+					// There is no author code between the lookup and this write.
+					mut declarative := native_declarative_binding_environment(env)
+					if mut env is ModuleEnvironment {
+						declarative = &env.DeclarativeEnvironment
+					}
+					if declarative != unsafe { nil } {
+						if mut tier := vm.native_tier {
+							if tier.diagnostics { tier.activity.indexed_binding_writes++ }
+						}
+						if initialize { return declarative.initialize_binding_direct(mut vm, binding_index, value, .normal) }
+						return declarative.set_mutable_binding_direct(mut vm, binding_index, value, strict)
+					}
+				}
+			}
 			if initialize { return env.initialize_binding(mut vm, name, value, .normal) }
 			return env.set_mutable_binding(mut vm, name, value, strict)
 		}

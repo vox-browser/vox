@@ -76,6 +76,7 @@ pub mut:
 	binding_lookup_cache_misses u64
 	regexp_flag_getter_reads u64
 	direct_declarative_binding_reads u64
+	indexed_binding_writes u64
 	regex_suffix_searches u64
 	regex_suffix_skipped_positions u64
 	regex_suffix_rejections u64
