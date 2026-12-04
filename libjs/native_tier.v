@@ -120,6 +120,7 @@ struct NativeInvocation {
 	property_index_step voidptr
 	binding_read_step voidptr
 	call_step voidptr
+	operand_slots &OperandSlots = unsafe { nil }
 mut:
 	failure ?IError
 	ended   bool
@@ -287,7 +288,12 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		if mut tier := vm.native_tier { if tier.diagnostics { tier.activity.direct_slow_steps++ } }
 	}
 	next := (if direct { vm.execute_native_dynamic(instruction, invocation.executable) }
-		else { vm.execute_instruction(instruction, invocation.executable) }) or {
+		else {
+			slots := if invocation.operand_slots != unsafe { nil } {
+				unsafe { &invocation.operand_slots[pc] }
+			} else { unsafe { &OperandSlots(nil) } }
+			vm.execute_instruction(instruction, invocation.executable, slots)
+		}) or {
 		if is_throw_completion(err) && vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
 			return frame.program_counter
 		}

@@ -5,6 +5,7 @@ import os
 import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
+const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 
 pub struct ExecutionLimits {
 pub:
@@ -42,7 +43,7 @@ fn typeof_value(value Value) string {
 
 // Borrow the executable-owned instruction. A value parameter passed on to
 // reference-taking slow paths makes V heap-copy it on every dispatched step.
-fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executable) !u32 {
+fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executable, slots &OperandSlots) !u32 {
 	mut frame := vm.current_context()
 	mut next := frame.program_counter + 1
 	mut left := Value{}
@@ -67,9 +68,15 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		// directly, including for a callback from the native tier.
 		unsafe {
 			values := &Value(frame.values.data)
-			left = values[instruction.lhs.validated_slot(executable)]
-			if input_count > 1 { right = values[instruction.rhs.validated_slot(executable)] }
-			if input_count > 2 { source = values[instruction.src.validated_slot(executable)] }
+			if slots != nil {
+				left = values[slots.lhs]
+				if input_count > 1 { right = values[slots.rhs] }
+				if input_count > 2 { source = values[slots.src] }
+			} else {
+				left = values[instruction.lhs.validated_slot(executable)]
+				if input_count > 1 { right = values[instruction.rhs.validated_slot(executable)] }
+				if input_count > 2 { source = values[instruction.src.validated_slot(executable)] }
+			}
 		}
 		if left.is_special_empty_value() || right.is_special_empty_value() || source.is_special_empty_value() {
 			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
@@ -113,8 +120,13 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			} else {
 				unsafe {
 					mut values := &Value(frame.values.data)
-					values[instruction.dst.validated_slot(executable)] = value
-					values[instruction.rhs.validated_slot(executable)] = this_value
+					if slots != nil {
+						values[slots.dst] = value
+						values[slots.rhs] = this_value
+					} else {
+						values[instruction.dst.validated_slot(executable)] = value
+						values[instruction.rhs.validated_slot(executable)] = this_value
+					}
 				}
 			}
 			return next
@@ -573,7 +585,8 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		} else {
 			unsafe {
 				mut values := &Value(frame.values.data)
-				values[instruction.dst.validated_slot(executable)] = result
+				destination := if slots != nil { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
+				values[destination] = result
 			}
 		}
 	}
@@ -1068,7 +1081,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			}
 		}
 		frame.program_counter = pc
-		next := vm.execute_instruction(instruction, executable) or {
+		// Share the ready table only for an immutable compiler-owned body.
+		// Public executables retain the slow path's checked layout resolution.
+		fallback_slots := if !resolve_slow_operands && layout_vouched && slots != unsafe { nil } {
+			unsafe { &slots[pc] }
+		} else { unsafe { &OperandSlots(nil) } }
+		next := vm.execute_instruction(instruction, executable, fallback_slots) or {
 			if !is_throw_completion(err) { return err }
 			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 				pc = frame.program_counter

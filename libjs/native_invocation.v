@@ -1,6 +1,6 @@
 module libjs
 
-fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Executable, compiler_owned bool) &NativeInvocation {
+fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Executable, compiler_owned bool, slots &OperandSlots) &NativeInvocation {
 	if stack.native_depth == stack.native_calls.len {
 		stack.native_calls << &NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	}
@@ -16,6 +16,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { nil }
 			binding_read_step: if compiler_owned && use_native_binding_reads() { voidptr(native_binding_read) } else { nil }
 			call_step: if compiler_owned && use_native_call_plans() { voidptr(native_planned_call) } else { nil }
+			operand_slots: slots
 		}
 	}
 	stack.native_depth++
@@ -37,7 +38,14 @@ fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fa
 	// including nested calls and exits at throws/await/yield. Reuse one stable
 	// record per active native depth; nested entries get independent records.
 	mut stack := vm.interpreter_stack()
-	invocation := stack.acquire_native_invocation(&vm, executable, compiler_owned)
+	// Reuse a table the interpreter or cache already prepared. Native entries
+	// without one do not pay to build it for an occasional VM fallback.
+	slots := if !resolve_slow_operands && !checked_interpreter_operands && compiler_owned
+		&& u64(frame.values.len) <= compact_operand_slot_count
+		&& executable.operand_slots.len == executable.instructions.len {
+		unsafe { &OperandSlots(executable.operand_slots.data) }
+	} else { unsafe { &OperandSlots(nil) } }
+	invocation := stack.acquire_native_invocation(&vm, executable, compiler_owned, slots)
 	defer { stack.release_native_invocation(invocation) }
 	// Compiled jumps and sequential helper calls stay inside the native entry.
 	// Reenter here for a helper's exceptional transfer or slow branch. This
