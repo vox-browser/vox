@@ -1,5 +1,158 @@
 # ChatGPT instruction comparison
 
+## LibJS register parameter planning on December 4, 2026
+
+Commit `1c587c6da` remembers duplicate formals while the scope
+collector registers parameter names. The bytecode compiler uses
+that result to plan register parameters. Sloppy duplicates
+continue to share one environment binding and overwrite it in
+declaration order. The regression checks register placement,
+escaped duplicate names, and dynamically constructed functions.
+
+Seven alternating component pairs used a single production
+preallocated executable, 1,600 initially uncompiled functions
+per fixture, and verified the JavaScript result outside the
+interval. Source parsing, scope collection, and caller
+compilation preceded the measurement. Every paired observation
+used fewer instructions with the parser decision.
+`VOX_LIBJS_RECHECK_REGISTER_PARAMETER_NAMES=1` restores the
+compiler's name scan for the control.
+
+| Parameters | Rescan median | Parser decision median | Change |
+| --- | ---: | ---: | ---: |
+| Strict, one | 46,458,476 | 45,913,279 | -1.17% |
+| Strict, four | 54,048,548 | 51,408,812 | -4.88% |
+| Strict, sixteen | 105,437,347 | 84,366,781 | -19.98% |
+| Arrow, four | 48,641,711 | 46,528,968 | -4.34% |
+| Sloppy, one | 43,790,156 | 43,139,661 | -1.49% |
+| Sloppy, four | 50,892,537 | 48,236,739 | -5.22% |
+| Sloppy, four duplicates | 50,339,542 | 49,511,191 | -1.65% |
+
+The component and guard exited zero, with 151,273,472 bytes
+peak sampled RSS and a one-minute host load of 6.48 on 18 CPUs.
+Register-binding, parameter, Function constructor, and bulk
+native function checks passed with both policies in default GC,
+`-gc none`, and poisoned production preallocation. All 12
+builds and 24 executions exited zero. The tests used V
+`0.5.2 93c6188` with `-memory-limit 10G -enable-globals -cc clang`.
+The staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 cases and exited 1 for
+the existing `classes.js` mismatch.
+
+### Production replay and native execution
+
+The managed build at `f0f23b9c7` included `1c587c6da` in 33
+parallel C units. The executable and source-input SHA-256 hashes
+were
+`52bfb403e6eec92d5aa716f3f7d5202b532772e57ae41c046be395d9759326a7`
+and
+`bd9aad5a6c4e8a5cc63a56517a47603363ef7b59855b5910c7338694b7b757db`.
+The active cold replay compiled 11,323 bodies with zero
+external compiler invocations. Before capture it ran 19,877
+native entries and 54,130 direct steps. A fresh process reopened
+4,395 bodies with Clang disabled, zero misses, and no new
+compilation, then ran 391,779 native entries and 13,737,824
+direct steps. Both cold policies, the compiler-disabled revisit,
+and the production smoke test passed. JavaScriptCore remained
+uninitialized. The packaged arm64 runner library SHA-256 was
+`6fafa3844ec71824b46b69d079cd65b134168fba44f94ceb7722a9945df7e4fd`.
+
+### Cold ChatGPT comparison against Brave
+
+The launch-through-PNG comparison used the same sealed archive,
+original author scripts, exact references, five-second settle,
+1024×768 unfocused viewport at 2×, private cold profiles and
+caches, and retained OS caches. The exclusive coalition
+interval ends at Vox's completed PNG encoding. Brave's interval
+brackets PNG capture and CDP delivery. Brave was
+`158.1.100.62`, executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,087,143,493 | 16,809,098,911–16,823,422,625 | 6,554 |
+| 2 | 28,860,710,589 | 16,786,705,861–16,809,958,515 | 4,002 |
+| 3 | 29,183,155,739 | 16,843,192,515–16,858,226,018 | 4,504 |
+| 4 | 30,939,369,693 | 16,838,431,459–16,848,168,666 | 6,424 |
+| 5 | 30,058,552,446 | 16,839,619,558–16,857,603,143 | 6,683 |
+| 6 | 29,817,896,220 | 16,957,020,970–16,989,385,769 | 5,287 |
+| 7 | 29,673,224,903 | 16,859,244,960–16,884,068,066 | 4,886 |
+
+All seven pairs passed the content, exact pixel, ownership,
+and normal exit checks. The medians were **29,817,896,220**
+for Vox and **16,839,619,558** for Brave's lower bound. Highest
+Vox over lowest Brave was **1.8431×**. Vox's median was 2.65%
+higher than the preceding build's median. This cohort had
+higher host load and more bodies compiled by capture. The
+guard adopted 59 processes, sampled 877,477,888 bytes peak RSS,
+and returned the comparator's threshold exit 1. One-minute host
+load was 6.47–12.02 on 18 CPUs.
+
+### Matched cold Vox replay
+
+Four diagnostic pairs used the same Vox executable with a cold
+profile and cache in each arm. Only the duplicate-parameter
+scan switch differed.
+
+| Pair | Rescan | Parser decision | Rescan / parser-decision compiled bodies |
+| --- | ---: | ---: | ---: |
+| 1 | 30,184,067,459 | 30,241,332,403 | 4,889 / 4,887 |
+| 2 | 29,667,046,792 | 30,929,095,552 | 4,503 / 5,784 |
+| 3 | 30,760,896,246 | 29,225,954,194 | 4,774 / 4,886 |
+| 4 | 30,392,380,798 | 29,642,658,661 | 9,282 / 4,512 |
+
+The medians were 30,288,224,128.5 with the scan and
+29,941,995,532 with the parser decision, a 1.14% drop. Two
+pairs improved, the ranges overlapped, and the number of
+compiled bodies varied between launches. The diagnostic did
+not establish a page-level speedup. All eight runs passed
+content, exact pixels, ownership, and browser exits. Host load
+was 6.46–8.97. The guard adopted 16 processes, sampled
+770,080,768 bytes peak RSS, and returned the comparator's
+diagnostic exit 1.
+
+### Live guest chat and runtime sampling
+
+A fresh LibJS browser used native keyboard input to submit
+“Reply with exactly hello” over the configured SOCKS route.
+Both the prompt and the reply were visible. The native audit
+recorded 730,196 entries and 22,729,795 direct steps, with
+JavaScriptCore uninitialized. The browser and guard exited
+zero. The guard sampled 1,040,826,368 bytes peak RSS.
+
+Separate one-second stack samples began about 0.72 seconds
+after launch. The cold run had three main-thread samples in
+native execution and 462 in JavaScript call or execution
+frames out of 719 total. The compiler-disabled revisit had
+425 samples in native execution out of 710. The bulk runner
+was the leaf on 59 of those native stacks. This revisit
+reopened 4,401 bodies with zero misses, ran 391,786 native
+entries and 13,740,105 direct steps by capture, and passed
+the browser, guard, content and pixel checks. A sample
+started at 1.30 seconds also rendered matching pixels and
+exited normally, but its reuse check and guard returned 1
+after nine misses. The stack counts describe elapsed
+sampling time and were collected separately from the
+comparison cohort.
+
+The bulk-runner sample motivated a local-budget prototype
+against the C emitted by this executable. The prototype
+kept the instruction budget local to the compiled runner and
+synchronized it around VM callbacks and exits. Seven
+alternating standalone C pairs per case used Clang `-O2`
+and verified the return slot, exhausted-budget behavior,
+and exact VM-helper and direct-step counts. No case improved.
+The compiler, component, and guard exited zero. The
+prototype was discarded.
+
+| Synthetic runner case | Shared budget median | Local budget median | Change |
+| --- | ---: | ---: | ---: |
+| All direct, limited | 451,860,183 | 452,842,993 | +0.22% |
+| One helper in eight, limited | 446,508,431 | 460,063,668 | +3.04% |
+| Half helpers, limited | 429,177,593 | 483,086,513 | +12.56% |
+| All direct, unlimited | 375,087,802 | 406,528,782 | +8.38% |
+
 ## LibJS parser declaration plans on December 4, 2026
 
 A separate cold diagnostic on production build `590bbd159`
