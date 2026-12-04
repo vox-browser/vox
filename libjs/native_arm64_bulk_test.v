@@ -158,4 +158,17 @@ fn test_arm64_operand_tables_leave_previous_rows_intact_on_a_lowering_error() {
 		assert false, 'Expected an out-of-range jump to reject native lowering'
 	}
 	assert tables.data == [u8(1), 2, 3, 4] && tables.offsets == [0]
+
+	valid := &Executable{
+		instructions: [Instruction{op: .nop}, Instruction{op: .jump, target: 0}]
+		bytecode_length: 2
+	}
+	entries, fast_count := native_arm64_operand_tables([valid, valid], mut tables)!
+	assert fast_count == 4 && entries.len == 2
+	assert entries[0].steps_offset == 4 && entries[1].steps_offset == 4 + 2 * native_arm64_step_row_size
+	assert entries[0].property_offset == -1 && entries[1].property_offset == -1
+	assert tables.offsets == [0, entries[0].steps_offset, entries[1].steps_offset]
+	assert tables.data.len == 4 + 4 * native_arm64_step_row_size
+	assert tables.data[..4] == [u8(1), 2, 3, 4]
+	assert tables.data[entries[0].steps_offset .. entries[1].steps_offset] == tables.data[entries[1].steps_offset..]
 }

@@ -5,6 +5,8 @@ import os
 import strings
 
 const native_direct_arm64_table_rows = os.getenv('VOX_LIBJS_NATIVE_DIRECT_TABLE_ROWS') != '0'
+const native_reserve_arm64_steps = os.getenv('VOX_LIBJS_NATIVE_RESERVE_ARM64_STEPS') != '0'
+const native_arm64_step_row_size = int(sizeof([6]u32))
 
 // NativeEntry passes eight arguments in registers. Darwin arm64 puts the
 // runner's added u32 and two pointers at stack offsets 0, 8 and 16. Each
@@ -48,6 +50,19 @@ fn native_arm64_packaged_dispatch() string {
 }
 
 fn native_arm64_operand_tables(executables []&Executable, mut tables NativeBulkTables) !([]NativeArm64BulkEntry, int) {
+	if native_reserve_arm64_steps && native_direct_arm64_table_rows {
+		mut capacity := tables.data.len
+		for executable in executables {
+			count := executable.instructions.len
+			if count > (max_int - capacity) / native_arm64_step_row_size {
+				return error('Native step table exceeds array capacity')
+			}
+			capacity += count * native_arm64_step_row_size
+		}
+		// All fixed-width step rows are known now. Property rows are
+		// appended only when lowering emits them.
+		tables.data.ensure_cap(capacity)
+	}
 	mut entries := []NativeArm64BulkEntry{cap: executables.len}
 	mut fast_count := 0
 	for executable in executables {
@@ -68,7 +83,7 @@ fn append_native_arm64_step_rows(executable &Executable, mut tables NativeBulkTa
 	count := executable.instructions.len
 	if count == 0 || count != int(executable.bytecode_length) { return error('Invalid native plan length') }
 	start := tables.data.len
-	row_size := int(sizeof([6]u32))
+	row_size := native_arm64_step_row_size
 	if !native_direct_arm64_table_rows || start % int(sizeof(u32)) != 0 {
 		plan := native_bulk_function(executable, 1)!
 		tables.append_words(&plan.steps[0][0], count, 6, false)
