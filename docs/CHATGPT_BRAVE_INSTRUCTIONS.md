@@ -1,5 +1,187 @@
 # ChatGPT instruction comparison
 
+## Borrowing packed LibJS argument arrays on December 5, 2026
+
+A seven-second cold wall-stack sample found 472 of 4,398
+main-thread stacks in the HTML microtask checkpoint. Of 263 queued
+microtask stacks, 40 passed through `Function.prototype.apply`.
+The sample included idle time. The archived page matched the 1×
+reference under LibJS with zero script errors. The browser, observer
+and guard exited zero. The sampled peak RSS, including the sampler,
+was 1,532,919,808 bytes. The browser executable SHA-256 was
+`e9abfb60be76985127eea651f011cd359eb48e84a5f7a26b7c285ffe65d9e79c`.
+
+Commit `d3694d276` lets `Function.prototype.apply` and
+`Reflect.apply` borrow a completely packed array's values until a
+concrete callee copies them to its own frame. The shortcut checks
+that the virtual length equals the full packed span and is within
+the call argument limit. Getters, holes, proxies and other
+array-like inputs keep their existing reads and ordering. The
+same-executable control is `VOX_LIBJS_BORROW_PACKED_APPLY_ARGUMENTS=0`.
+
+### Compiled JavaScript fixtures
+
+Each of seven alternating pairs measured calling-thread instructions
+for 20,000 calls. The loop and its JavaScript target were compiled.
+A separate diagnostic confirmed five native entries and ten direct
+steps for the five-call probe in each mode. Both packed inputs took
+the shortcut on all five probe calls. Timed runs had execution diagnostics disabled and returned the same
+value.
+
+| Argument source | Previous path | Packed borrowing | Median change |
+| --- | ---: | ---: | ---: |
+| Two packed values | 128,380,861 | 114,834,110 | −10.55% |
+| 96 packed values | 592,862,080 | 119,444,584 | −79.85% |
+| Ordinary array-like object | 141,746,993 | 141,805,711 | +0.04% |
+| Mapped `arguments` object | 147,440,057 | 147,446,987 | +0.005% |
+
+The benchmark compiled the two warmed bodies with `/usr/bin/clang`
+before reading the hardware counters. The fixture executable
+SHA-256 was
+`3a35ef11ca8b279f0bdfb763e77ba939d80931b6e3253809367e0560aeb3cdeb`.
+The fixture and guard exited zero. The guard sampled 2,071,117,824
+bytes peak RSS.
+
+### Focused checks
+
+The function prototype, `Reflect` calls, array-like argument limit and
+native tier suites passed both switch settings with default GC, no GC
+and production preallocation. Coverage includes a default initializer
+that truncates the original packed array, and an inherited getter
+that sets a later index in a holey array. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang`. The staged compiler
+SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. The three focused guards exited zero
+with 990,265,344, 961,134,592 and 1,640,120,320 bytes peak sampled RSS.
+The exact upstream AST suite passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Managed browser and capture protocol
+
+The managed 33-unit parallel C build passed the explicit LibJS startup
+smoke check. Its executable SHA-256 was
+`c11e30812a50806b0a4d81259bd9a8e32b7ff2017edc83df563f3bc29271fb24`.
+The verified source receipt recorded existing checkout changes and
+input SHA-256 `fd5eea9093f7e6ee3bf35241c3f979b227cffbb6c801f2a51c9d0161f8d76ce5`.
+
+Cold instruction comparisons used the sealed original-origin ChatGPT
+v2 homepage with author scripts, an unfocused 1024×768 viewport at 2×
+and a five-second settle. Each used a fresh process and private profile
+and caches. OS filesystem and shader caches were retained. The
+exclusive resource coalitions count from creation to encoded document
+PNG availability for Vox. Brave brackets PNG encoding and CDP delivery.
+Counters include exited owned tasks and exclude GPU and work outside
+each coalition. The manifest and 2× reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+The first two comparator invocations stopped in the reference self-check
+when the existing pixel-diff executable aborted with `SIGABRT`. Neither launched a
+browser. Both guards returned 1 and adopted no PIDs. The subsequent
+cohorts use a fresh build of the same repository pixel-diff source and
+the original reference. Its reference self-check found zero differences.
+
+### Active archive and compiled-cache reuse
+
+Cold training and a fresh process with the compiler disabled each
+used packed borrowing for 2,689 of 2,932 array-like `apply` calls.
+Both counted 168 `arguments`-object calls. Cold training compiled
+14,145 bodies in 249 mapped batches and executed 11,548 native entries.
+The revisit reopened 4,395 compiled bodies with zero misses, compiler
+invocations or new compilation. It executed 391,779 native entries and
+14,118,985 direct steps. Both used LibJS with JavaScriptCore uninitialized
+and zero script errors. Their images matched the 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browsers, verifiers and guards exited zero, with 722,845,696 and
+544,178,176 bytes sampled peak RSS.
+
+### Same-executable cold control
+
+Four alternating pairs tested the two settings with the same
+executable. All eight launches passed exact pixels, content, ownership
+and browser exit checks.
+
+| Pair | Previous path | Packed borrowing | Compiled bodies, previous / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,609,536,844 | 28,383,593,692 | 5,406 / 5,538 |
+| 2 | 28,596,250,741 | 30,088,701,607 | 5,152 / 6,687 |
+| 3 | 28,840,817,851 | 30,272,075,611 | 5,664 / 6,945 |
+| 4 | 28,995,775,038 | 29,930,657,570 | 5,413 / 6,054 |
+
+Packed borrowing used 4.47% more median instructions, 30,009,679,588.5
+versus 28,725,177,347.5. It compiled more JavaScript bodies before
+capture in every pair. The comparator and guard both returned 1
+for the diagnostic cohort. The guard adopted 16 processes and sampled
+763,625,472 bytes peak RSS. One-minute loads ranged from 6.19 to 6.69
+on 18 logical CPUs.
+
+### Cold comparison with Brave
+
+Brave reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The packaged LibJS runner SHA-256 was
+`208f793ae66ee3c29f5c9a60761e0bfd37517a87e2eb5a91875c6a45d765124c`.
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 29,646,939,430 | 17,252,687,982–17,258,926,514 | 5,922 |
+| 2 | 28,914,987,873 | 17,053,123,663–17,065,248,779 | 5,666 |
+| 3 | 29,035,985,596 | 17,027,722,927–17,058,172,743 | 5,534 |
+| 4 | 28,088,641,072 | 16,967,851,000–16,998,941,717 | 3,745 |
+| 5 | 29,256,030,446 | 17,123,424,079–17,134,634,626 | 4,254 |
+| 6 | 29,334,118,941 | 17,012,510,429–17,030,278,550 | 6,436 |
+| 7 | 28,909,988,455 | 16,987,229,083–17,003,086,819 | 5,411 |
+
+All seven pairs passed content, exact pixels, ownership and browser
+exits. Vox's median was **29,035,985,596**. Brave's median lower bound
+was **17,027,722,927**. The highest Vox count was **1.7472×** the lowest
+Brave lower bound. The comparator and guard exited 1 on the driver's
+95% gate. The counts also missed the repository's 90% gate
+(`296,469,394,300 > 152,710,659,000`). The guard adopted 51 PIDs and
+sampled 865,009,664 bytes peak RSS. One-minute launch loads ranged
+from 5.32 to 9.36 across 18 logical CPUs.
+
+### Live signed-out check
+
+The initial visit and an enabled retry timed out before the composer
+appeared. The retry and a fresh visit with packed borrowing disabled
+both displayed “Unable to load site.” The three audits reported zero
+array-like `apply` calls. There was no prompt submission this time.
+Each browser exited zero, and the three observers and guards returned
+1. The guards sampled 237,486,080, 251,117,568 and 251,936,768 bytes RSS.
+
+The production-preallocation call argument storage, argument workspace,
+native frame and async execution suites passed both settings with heap
+poisoning. The guard exited zero and sampled 1,579,433,984 bytes
+peak RSS.
+
+### Same-executable warm control
+
+Four alternating pairs launched with private copies of the same trained
+native cache, with the compiler set to `/usr/bin/false`. All eight
+captures passed exact pixels, content, ownership and browser exit checks.
+Each audit recorded zero compilation and zero compiler invocations.
+
+| Pair | Previous path | Packed borrowing | Native misses, previous / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,505,625,736 | 24,435,215,965 | 9 / 9 |
+| 2 | 24,573,241,008 | 23,148,922,900 | 9 / 0 |
+| 3 | 23,520,993,411 | 24,539,558,332 | 0 / 9 |
+| 4 | 24,581,444,447 | 23,475,923,316 | 9 / 0 |
+
+Median instructions fell 2.38%, from 24,539,433,372 to
+23,955,569,640.5. Each capture reopened between 4,394 and 4,398
+compiled bodies. The three largest differences had different miss
+counts. The pair with matching misses fell 0.29%. The cold and warm
+controls leave the whole-page effect of the packed path unresolved.
+The comparator and guard returned 1 for the diagnostic cohort. The
+guard adopted 16 processes and sampled 611,631,104 bytes peak RSS.
+One-minute loads ranged from 5.03 to 7.79 across 18 logical CPUs.
+
 ## Ranking cold LibJS native batches by measured work on December 4, 2026
 
 The startup scheduler ranked candidates by call count and static
