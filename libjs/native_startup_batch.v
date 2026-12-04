@@ -15,6 +15,7 @@ const native_wait_for_cold_keys = os.getenv('VOX_LIBJS_WAIT_FOR_COLD_KEYS') == '
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
 const native_initial_startup_calls = u64(2)
 const native_eager_startup_calls = u64(16)
+const native_cold_drain_extra_batches = 2
 
 struct NativeStartupCandidate {
 	key string
@@ -126,12 +127,19 @@ fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {
 
 fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 	if tier.resolve_startup_native_cache_keys() { return true }
-	done := tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size)
-	if done || native_wait_for_cold_keys { return done }
+	if tier.resolve_cold_native_cache_keys(cold_native_cache_key_batch_size) { return true }
 	cache := tier.persistent or { return false }
-	// A full set of resolved keys can supply the compiler while the
-	// remaining executables wait for another bounded resolution slice.
-	return cache.pending.len >= native_batch_receipt_limit
+	return cache.can_compile_hot_during_cold_drain()
+		&& cache.startup_candidates(tier, false, native_eager_startup_calls).len != 0
+}
+
+// Keep most work on the ordinary schedule. While a busy startup is still
+// resolving keys, give already resolved and frequently called bodies up to
+// two more startup batches.
+fn (cache &NativeCodeCache) can_compile_hot_during_cold_drain() bool {
+	return !native_wait_for_cold_keys && !cache.collect_cold_executables
+		&& cache.cold_executables.len > 0 && cache.eager_startup_batches >= native_eager_startup_batch_limit
+		&& cache.eager_startup_batches < native_eager_startup_batch_limit + native_cold_drain_extra_batches
 }
 
 fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {

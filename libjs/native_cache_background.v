@@ -25,6 +25,7 @@ mut:
 	compiled   ?NativeCompiledLibrary
 	failure    string
 	abandoned  bool
+	hot_during_drain bool
 	on_ready   ?fn ()
 }
 
@@ -46,12 +47,14 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.background_batch != none { return }
-	minimum_calls := if !startup_only { u64(0) }
+	mut minimum_calls := if !startup_only { u64(0) }
 		else if cache.eager_startup_batches == 0 { native_initial_startup_calls }
 		else { native_eager_startup_calls }
 	keys_ready := if startup_only { tier.resolve_hot_native_cache_keys(minimum_calls) }
 		else { tier.resolve_background_native_cache_keys() }
 	if !keys_ready || cache.pending.len == 0 { return }
+	hot_during_drain := !startup_only && cache.can_compile_hot_during_cold_drain()
+	if hot_during_drain { minimum_calls = native_eager_startup_calls }
 
 	mut storage := platform.new_retained_arena('LibJS native compiler batch')
 	mut scope := storage.enter_nested()
@@ -62,6 +65,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		return error(message)
 	}
 	batch.on_ready = options.on_ready
+	batch.hot_during_drain = hot_during_drain
 	scope.finish()
 	invoker := platform.capture_native_deferred_invoker_for_storage(storage) or {
 		batch.build.discard()
@@ -69,7 +73,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		return error('Native compiler requires an event loop')
 	}
 	cache.background_batch = batch
-	if startup_only { cache.eager_startup_batches++ }
+	if startup_only || hot_during_drain { cache.eager_startup_batches++ }
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
@@ -148,7 +152,9 @@ fn run_native_cache_background_batch(batch &NativeCacheBackgroundBatch, invoker 
 		// Installation can retire the batch. Leave its arena and finish all
 		// writes before notifying the embedding runtime.
 		if notify := on_ready {
-			stage := processmetrics.begin_thread_instruction_substage('libjs_native_batch_ready')
+			label := if completed.hot_during_drain { 'libjs_native_resolved_hot_batch_ready' }
+				else { 'libjs_native_batch_ready' }
+			stage := processmetrics.begin_thread_instruction_substage(label)
 			defer { stage.finish() }
 			notify()
 		}
