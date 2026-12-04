@@ -81,6 +81,24 @@ fn test_local_operands_keep_script_completion_and_drop_function_completion() {
 	assert local_operand_eval('function f(){try{1}finally{2}} f()')!.is_undefined()
 }
 
+fn test_call_argument_copies_stop_at_the_last_assignment() {
+	set_register_bindings_for_testing(true)
+	source := 'function f(a) { function pass(x){return x} function sink(a,b,c,d,e,f){return [a,b,c,d,e,f].join("")} return sink(a, pass(a += 1), a, pass(a += 2), a, a) } f(1)'
+	assert local_operand_string(source)! == '122444'
+	executable := local_operand_function(source, 'f')!
+	for instruction in executable.instructions {
+		if instruction.op == .call && instruction.arguments.len == 6 {
+			arguments := executable.arguments_of(instruction.arguments)
+			assert arguments[0].operand_type()! == .register
+			assert arguments[2].operand_type()! == .register
+			assert arguments[4].operand_type()! == .local
+			assert arguments[5].operand_type()! == .local
+			return
+		}
+	}
+	assert false, 'Missing six-argument call'
+}
+
 // A local loop reads its bindings in place and never copies a completion.
 fn test_local_operands_emit_loops_without_copies() {
 	set_register_bindings_for_testing(true)
