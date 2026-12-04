@@ -87,13 +87,3 @@ fn (vm &VM) running_global_environment() ?Environment {
 	global := realm.global_environment or { return none }
 	return Environment(global)
 }
-
-// The environment `hops` outer links above the running lexical environment.
-fn (vm &VM) hinted_binding_environment(coordinate u32) ?Environment {
-	if coordinate == no_binding_hint { return none }
-	mut environment := vm.current_context().lexical_environment or { return none }
-	for _ in 0 .. coordinate >> 24 {
-		environment = environment.outer_environment() or { return none }
-	}
-	return environment
-}

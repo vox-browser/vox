@@ -101,6 +101,7 @@ pub mut:
 	arguments_binding_plan_hits u64
 	native_owned_binding_steps u64
 	native_direct_binding_hops u64
+	interpreted_binding_hint_hits u64
 }
 
 pub struct NativeCodeStats {

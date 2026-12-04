@@ -18,14 +18,6 @@ fn (environment &ModuleEnvironment) hinted_binding_matches(index u32, name &Utf1
 	return import_name.count == name.count && utf16_spans_equal(import_name.units, name.units, name.count)
 }
 
-// GetBindingValue for a binding hinted_binding_matches() confirmed.
-fn (mut environment ModuleEnvironment) hinted_binding_value(mut vm VM, index u32) !Value {
-	if index & module_import_hint == 0 {
-		return environment.DeclarativeEnvironment.get_binding_value_direct(mut vm, int(index))
-	}
-	return environment.import_value(mut vm, int(index & module_import_position_mask))
-}
-
 // GetBindingValue of an indirect binding reads the target module's binding,
 // whose position the import keeps once found.
 fn (mut environment ModuleEnvironment) import_value(mut vm VM, position int) !Value {

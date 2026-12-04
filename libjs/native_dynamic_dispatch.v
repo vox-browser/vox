@@ -142,6 +142,25 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 	return vm.execute_property_read(left, right, strict)
 }
 
+// A stable lexical hint can return the checked slot directly. Misses and
+// uninitialized bindings use the ordinary lookup and exception paths.
+@[inline]
+fn (mut vm VM) interpreted_binding_hint(frame &ExecutionContext, coordinate &u32, name &Utf16String) Value {
+	hint := unsafe { *coordinate }
+	if hint == no_binding_hint { return js_special_empty_value() }
+	binding := vm.hinted_binding_slot[ExecutionContext](frame.lexical_environment, hint, name)
+	if binding == unsafe { nil } || !binding.initialized || binding.value.is_special_empty_value() {
+		return js_special_empty_value()
+	}
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.compact_reference_reads++
+			tier.activity.interpreted_binding_hint_hits++
+		}
+	}
+	return binding.value
+}
+
 fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Executable) !Value {
 	if instruction.op == .get_binding && instruction.target == global_binding_scope
 		&& use_compact_reference_reads() && use_fast_binding_reads() {
@@ -157,28 +176,12 @@ fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Execut
 		&& use_compact_reference_reads() && use_fast_binding_reads() {
 		// Executable.validate() bounds every binding identifier.
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
-		coordinate := executable.binding_hint(vm.current_context().program_counter)
-		if mut environment := vm.hinted_binding_environment(unsafe { *coordinate }) {
-			index := int(unsafe { *coordinate } & binding_hint_index_mask)
-			if mut environment is FunctionEnvironment {
-				if environment.DeclarativeEnvironment.hinted_binding_matches(index, name) {
-					vm.record_compact_reference_read()
-					return environment.get_binding_value_direct(mut vm, index)
-				}
-			} else if mut environment is DeclarativeEnvironment {
-				if environment.hinted_binding_matches(index, name) {
-					vm.record_compact_reference_read()
-					return environment.get_binding_value_direct(mut vm, index)
-				}
-			} else if mut environment is ModuleEnvironment {
-				if environment.hinted_binding_matches(u32(index), name) {
-					vm.record_compact_reference_read()
-					return environment.hinted_binding_value(mut vm, u32(index))
-				}
-			}
-		}
-		value, _ := vm.resolve_compact_read_recording(*name, instruction.strict, false, false, coordinate)!
-		return value
+		frame := vm.current_context()
+		coordinate := executable.binding_hint(frame.program_counter)
+		value := vm.interpreted_binding_hint(frame, coordinate, name)
+		if !value.is_special_empty_value() { return value }
+		resolved, _ := vm.resolve_compact_read_recording(*name, instruction.strict, false, false, coordinate)!
+		return resolved
 	}
 	if use_compact_reference_reads() {
 		value, _ := vm.resolve_compact_read(executable.get_identifier(instruction.identifier), instruction.strict, false, instruction.op == .typeof_binding)!
@@ -319,26 +322,10 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 		&& use_fast_binding_reads() {
 		// A declarative binding has no with-base receiver.
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
-		coordinate := executable.binding_hint(vm.current_context().program_counter)
-		if mut environment := vm.hinted_binding_environment(unsafe { *coordinate }) {
-			index := int(unsafe { *coordinate } & binding_hint_index_mask)
-			if mut environment is FunctionEnvironment {
-				if environment.DeclarativeEnvironment.hinted_binding_matches(index, name) {
-					vm.record_compact_reference_read()
-					return environment.get_binding_value_direct(mut vm, index)!, js_undefined()
-				}
-			} else if mut environment is DeclarativeEnvironment {
-				if environment.hinted_binding_matches(index, name) {
-					vm.record_compact_reference_read()
-					return environment.get_binding_value_direct(mut vm, index)!, js_undefined()
-				}
-			} else if mut environment is ModuleEnvironment {
-				if environment.hinted_binding_matches(u32(index), name) {
-					vm.record_compact_reference_read()
-					return environment.hinted_binding_value(mut vm, u32(index))!, js_undefined()
-				}
-			}
-		}
+		frame := vm.current_context()
+		coordinate := executable.binding_hint(frame.program_counter)
+		value := vm.interpreted_binding_hint(frame, coordinate, name)
+		if !value.is_special_empty_value() { return value, js_undefined() }
 		return vm.resolve_compact_read_recording(*name, instruction.strict, true, false, coordinate)
 	}
 	name := executable.get_identifier(instruction.identifier)

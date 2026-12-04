@@ -252,12 +252,12 @@ fn test_native_binding_hint_validates_names_deleted_slots_and_environment_kind()
 	outer.set_mutable_binding_direct(mut vm, 0, js_undefined(), true)!
 	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).is_undefined()
 	unrelated := utf16_string('unrelated')
-	assert vm.native_hinted_binding(Environment(inner), coordinate, &unrelated) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &unrelated) == unsafe { nil }
 	object := Object.create(vm.realm(), none)
 	with_scope := ObjectEnvironment.create(object, true, Environment(outer))
-	assert vm.native_hinted_binding(Environment(with_scope), coordinate, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(with_scope), coordinate, &name) == unsafe { nil }
 	assert outer.delete_binding(mut vm, name)!
-	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &name) == unsafe { nil }
 	assert vm.native_binding_value(&name, &coordinate, Environment(inner)).is_special_empty_value()
 }
 
@@ -276,15 +276,15 @@ fn test_native_one_hop_binding_tracks_the_live_function_outer() {
 	}
 	mut inner := FunctionEnvironment.create(Environment(first))
 	coordinate := u32(1) << 24
-	assert vm.native_hinted_binding(Environment(inner), coordinate, &name).value.as_i32() == 1
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &name).value.as_i32() == 1
 	inner.outer = Environment(second)
-	assert vm.native_hinted_binding(Environment(inner), coordinate, &name).value.as_i32() == 2
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &name).value.as_i32() == 2
 	block := DeclarativeEnvironment.create(Environment(inner))
-	assert vm.native_hinted_binding(Environment(block), u32(2) << 24, &name).value.as_i32() == 2
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(block), u32(2) << 24, &name).value.as_i32() == 2
 	activity := vm.diagnose_native_code(false)!
 	assert activity.native_direct_binding_hops == u64(if direct_binding_hop { 2 } else { 0 })
 	inner.outer = none
-	assert vm.native_hinted_binding(Environment(inner), coordinate, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &name) == unsafe { nil }
 }
 
 fn test_native_declarative_scope_projects_the_live_concrete_record() {
@@ -324,7 +324,7 @@ fn test_native_hinted_binding_reads_the_current_module_record() {
 	assert vm.native_binding_value(&name, &hint, Environment(inner)).as_i32() == 11
 	assert hint == u32(1) << 24
 	inner.outer = Environment(second)
-	assert vm.native_hinted_binding(Environment(inner), hint, &name).value.as_i32() == 13
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), hint, &name).value.as_i32() == 13
 	assert second.delete_binding(mut vm, name)!
-	assert vm.native_hinted_binding(Environment(inner), hint, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), hint, &name) == unsafe { nil }
 }

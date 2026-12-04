@@ -163,7 +163,7 @@ fn (mut vm VM) native_binding_value(name &Utf16String, coordinate &u32, start ?E
 	if coordinate != unsafe { nil } {
 		hint := unsafe { *coordinate }
 		if hint != no_binding_hint {
-			binding := vm.native_hinted_binding(start, hint, name)
+			binding := vm.hinted_binding_slot[NativeInvocation](start, hint, name)
 			if binding != unsafe { nil } {
 				return vm.native_binding_slot_value(binding, true)
 			}
@@ -254,7 +254,9 @@ fn native_copied_declarative_binding_environment(environment Environment) &Decla
 	return unsafe { nil }
 }
 
-fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &Utf16String) &DeclarativeBinding {
+// Specialize the shared walk so native and interpreter reads keep their own
+// eligibility and diagnostics without a mode branch on each lookup.
+fn (mut vm VM) hinted_binding_slot[T](start ?Environment, coordinate u32, name &Utf16String) &DeclarativeBinding {
 	mut environment := start
 	hops := coordinate >> 24
 	// A captured binding or module member often sits immediately outside
@@ -269,8 +271,10 @@ fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &U
 		} else {
 			return unsafe { nil }
 		}
-		if mut tier := vm.native_tier {
-			if tier.diagnostics { tier.activity.native_direct_binding_hops++ }
+		$if T is NativeInvocation {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.native_direct_binding_hops++ }
+			}
 		}
 	} else {
 		for _ in 0 .. hops {
@@ -288,16 +292,19 @@ fn (mut vm VM) native_hinted_binding(start ?Environment, coordinate u32, name &U
 	// The module lookup borrows the environment itself. Taking the embedded
 	// record's address through the smart cast makes V box the scope reference.
 	address := environment_identity(target)
-	if use_native_scoped_binding_reads() && target is ModuleEnvironment {
+	allow_module := $if T is NativeInvocation { use_native_scoped_binding_reads() } $else { true }
+	if allow_module && target is ModuleEnvironment {
 		module_scope := unsafe { &ModuleEnvironment(address) }
 		binding := if index & module_import_hint == 0 {
 			module_scope.DeclarativeEnvironment.hinted_binding(int(index), name)
 		} else if module_scope.hinted_binding_matches(index, name) {
 			module_scope.native_import_binding(int(index & module_import_position_mask))
 		} else { unsafe { &DeclarativeBinding(nil) } }
-		if mut tier := vm.native_tier {
-			if tier.diagnostics && binding != unsafe { nil } && binding.initialized
-				&& !binding.value.is_special_empty_value() { tier.activity.native_module_binding_steps++ }
+		$if T is NativeInvocation {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics && binding != unsafe { nil } && binding.initialized
+					&& !binding.value.is_special_empty_value() { tier.activity.native_module_binding_steps++ }
+			}
 		}
 		return binding
 	}

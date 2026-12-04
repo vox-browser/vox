@@ -117,3 +117,30 @@ fn test_compact_binding_reads_preserve_with_proxy_receiver_and_tdz() {
 	else { assert thrown_value(err).as_object().error_kind()? == .reference_error }
 	frame.lexical_environment = outer
 }
+
+fn test_interpreted_binding_hints_keep_live_tdz_and_callee_receivers() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	result := dynamic_test_run(mut vm, '
+		function scope(early) {
+			function read() { return value }
+			function target() { "use strict"; return this === undefined }
+			function callTarget() { return target() }
+			if (early) {
+				try { return read() } catch (e) { return e.name }
+			}
+			let value = 42;
+			return read() === 42 && callTarget();
+		}
+		function scopedCall(object) { with (object) return method() }
+		var receiver = {method: function () { return this === receiver }};
+		scope(false) && scope(false) && scope(true) === "ReferenceError" && scopedCall(receiver)
+	')!
+	assert result.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.interpreted_binding_hint_hits > 0
+	assert activity.entries == 0 && activity.native_direct_binding_hops == 0
+}
