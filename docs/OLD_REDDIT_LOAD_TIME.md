@@ -3,6 +3,60 @@
 The target is `https://old.reddit.com/r/UkraineRussiaReport/` with scripting
 and normal request filtering enabled. Live Brave parity remains unverified.
 
+## Selective telemetry suppression
+
+Commit `91fc26ce1` suppresses two startup telemetry entry points after
+the reviewed Old Reddit core bundle runs. It leaves the callable analytics
+API available and prevents the cookie-name monitor from starting. It
+requires an HTTPS `old.reddit.com` subreddit listing, enabled adblocking,
+the exact `reddit.en.nBLA_HYpm1I.js` URL, and exact SHA-256
+`6c85e8559258a34ccd04121ebbf4cde2de609d37a3c47aa89a5ec69faf3c4f3e`.
+The original bytes still use ordinary fetch, preload, parse, and cache
+paths. All five external bundles remain available, including the video
+player, spoiler widget, and consent code. The legacy event path and
+voting transport keep their existing behavior. Both archived telemetry
+collectors name `/api/vote`, so a rule against that URL would also risk
+blocking votes. `VOX_DISABLE_OLD_REDDIT_LISTING_TELEMETRY_POLICY=1`
+restores the original collectors on a fresh launch.
+
+Focused preallocation tests passed in LibJS and JavaScriptCore with V
+`a140ebf0`, `-enable-globals`, and `-memory-limit 10G`. The 33-unit C
+production build and smoke passed in receipt `20261204-040549-0f28ca72`.
+The executable SHA-256 was
+`683d37865204f4846672e6233c6b7f09e397f889748133a20d012bbeb8b33ab3`.
+Two separate diagnostic pairs confirmed one policy activation per enabled
+load and zero with the control. Their enabled/control times were
+1404.042/1948.305 and 1416.061/1520.750 ms. A separate interaction probe
+called the actual analytics method on the archived listing. It observed
+zero writes to the event array and zero calls to the downstream transport
+stub with the policy, compared with one of each in the control. Both arms
+retained all 25 posts, an existing post-link destination, and callable access and
+spoiler setup, with zero JavaScript diagnostics. The two guards exited
+zero at 755,679,232 and 411,500,544 bytes respectively.
+
+| Pair | Enabled (ms) | Control (ms) | Repeat enabled (ms) | Repeat control (ms) | Vox (ms) | Brave (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1323.261 | 1279.448 | 1822.118 | 1795.964 | 1472.741 | 1813.373 |
+| 2 | 1377.318 | 1809.342 | 1496.391 | 1653.237 | 1517.197 | 1867.268 |
+| 3 | 1394.690 | 1471.509 | 1651.905 | 1510.745 | 1534.439 | 1809.417 |
+| 4 | 1274.721 | 1353.154 | 1507.564 | 1887.199 | 1514.831 | 1793.947 |
+| 5 | 1819.189 | 1430.092 | 1418.091 | 1393.351 | 1503.263 | 1660.361 |
+| 6 | 1439.705 | 1415.814 | 1568.515 | 1518.235 | 1617.614 | 1696.077 |
+| 7 | 1432.186 | 1420.951 | 1465.183 | 1578.214 | 1492.388 | 2059.244 |
+
+Both same-binary cohorts won three of seven pairs with the policy. The
+median paired delays were 11.235 and 24.740 ms. The timings give
+no repeatable speedup from suppressing telemetry. The full build won all
+seven Brave pairs, with a paired median ratio of 0.844 and 15.56% less
+elapsed time. It was 79.674 ms short of the 20% target at the paired median.
+All captures passed the same 148-response replay, exact original RGBA
+references, script hashes, LibJS and archived content checks. One-minute
+launch loads were 15.16–16.74, 15.77–17.67, and 14.13–18.36 in table order
+on the 18-CPU host. All browser and guard exits were zero. The guards
+peaked at 760,840,192, 760,102,912, and 1,202,536,448 bytes. The Brave
+guard adopted all seven roots. A fresh direct live request redirected to
+Reddit sign-in and returned HTTP 403.
+
 ## Tokenizing speculative resource scans
 
 Commit `db437774b` lets resource lookahead omit tokenizer source positions.

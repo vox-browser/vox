@@ -15,6 +15,11 @@ Unknown versioned URLs fall back to the original site code. Navigation, code-vie
 repository actions, Codespaces and accessibility/theme initialization remain in
 the original factories.
 
+`old_reddit_telemetry.v` suppresses V2 analytics and cookie-name monitoring
+after the exact reviewed core script executes on an Old Reddit subreddit
+listing. It uses the original script and its existing preload and compile
+caches. See [the archived verification](../docs/OLD_REDDIT_LOAD_TIME.md#selective-telemetry-suppression).
+
 Regenerate and verify the bundled policies from the canonical checkout:
 
 ```sh
