@@ -1,5 +1,243 @@
 # ChatGPT instruction comparison
 
+## LibJS bytecode record allocation on December 4, 2026
+
+The preceding compiler-disabled active archive profile recorded
+3,017,568,159 exclusive main-thread instructions in nine heap
+collections. The collector's mark routine was the leaf in 74 of
+498 main-thread samples. LibJS's published instructions, call
+operands, bytecode source positions, and resolved operand slots
+contain only integers. The candidate puts those buffers in atomic
+collected allocations, including the copy path for unaligned or
+unmapped bytecode-cache files. Aligned cache views still refer to the
+original mapped bytes. Constants use scanned storage, so a JavaScript
+value can retain its referent. `VOX_LIBJS_SCAN_BYTECODE_RECORDS=1`
+selects the same-binary control.
+
+The component compiled and evaluated twelve scripts in a fresh VM for
+each process. Every script verified the same result of 12,000. The
+fixture retained 360,084 instructions and ran five explicit collections
+after setup. Heap live bytes before timing were about 72 MB in both
+policies. Control and candidate used the same staged production binary
+and alternated order across five pairs.
+
+| Pair | Scanned process | Atomic process | Scanned main thread | Atomic main thread |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 640,635,821 | 512,395,417 | 7,658,195 | 12,526,072 |
+| 2 | 640,586,639 | 524,405,336 | 16,056,274 | 6,825,277 |
+| 3 | 637,644,125 | 521,285,432 | 5,204,979 | 9,724,618 |
+| 4 | 632,811,552 | 524,636,107 | 63,431,062 | 12,730,049 |
+| 5 | 638,586,776 | 518,920,889 | 50,327,033 | 7,225,564 |
+
+Median retired process instructions fell from **638,586,776** to
+**521,285,432**, an **18.37% reduction**. The process-count ranges were disjoint. The main-thread ranges overlapped under
+parallel marking. One-minute host load was 188.29 on 18 logical CPUs.
+Both arms and their 3 GiB guard exited zero.
+
+A separate five-pair diagnostic used one collector marker to check
+the effect independently of parallel work distribution. The component
+and measured collection interval were identical.
+
+| Pair | Scanned process | Atomic process | Scanned main thread | Atomic main thread |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 616,188,178 | 499,021,636 | 616,179,812 | 499,013,295 |
+| 2 | 611,663,600 | 495,153,090 | 611,655,159 | 495,144,673 |
+| 3 | 612,848,816 | 500,997,086 | 612,840,400 | 500,988,770 |
+| 4 | 614,800,168 | 495,423,631 | 614,791,884 | 495,415,198 |
+| 5 | 614,919,931 | 499,800,183 | 614,911,588 | 499,791,766 |
+
+The process medians were **614,800,168** and **499,021,636**, an
+**18.83% reduction**. Main-thread counts moved by the same proportion.
+One-minute host load was 140.56 on 18 logical CPUs. All measured
+processes and their guard exited zero. These results isolate
+collection of retained bytecode data.
+
+Commit `b3a0b267d` passed the instruction storage, cache codec and
+operand-slot regressions in default GC, `-gc none` and production
+preallocation. Both allocation policies ran with arena and retired
+heap poisoning in the production configuration. The allocation
+kind check distinguished atomic integer records from scanned
+constants after an explicit collection and verified execution.
+The copied and aligned-view cache paths returned identical
+instructions. A separate instruction storage run passed with
+4 MiB task and allocation collection thresholds.
+
+The compiler was V `0.5.2 93c6188`. The staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+Checks used `-enable-globals -memory-limit 10G` and 3 GiB guards.
+The exact upstream AST corpus exited 1 with 99 of 100 passing and
+the existing `classes.js` mismatch.
+
+### Production bundle
+
+The canonical bundle used 33 parallel C units and executable SHA-256
+`a0a90860558e60ac560a710c92675eaab645cd4e0e1d66c94ff2398cc087fa6a`.
+Its verified production input digest
+`326a59b12f2e3e5cb1066b6f9e2fd3e97917523f4abf1f432c30141f5668cb2c`
+matched the digest recomputed from the canonical checkout’s production
+inputs after the commit. The managed build that produced this bundle captured the
+implementation in the working tree before the commit. The benchmark
+held a shared publication lease for that executable.
+
+The explicit LibJS smoke passed. The cold active 1× archive replay
+compiled 11,286 bodies, mapped 126 in-process batches, and executed
+1,748 native entries and 18,220 direct steps. The first
+compiler-disabled revisit matched content and pixels and exited zero,
+but its native reuse gate reported nine cache misses and an
+unavailable compiler. Its verifier and guard exited 1. An additional
+training visit with compilation enabled compiled 223 bodies. A fresh
+process then reopened 4,404 compiled bodies with zero misses or new
+compilation. It executed 391,699 native entries and 13,742,445 direct
+steps with the compiler disabled.
+
+The successful active captures verified the original content and
+exact PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+LibJS executed the page with JavaScriptCore uninitialized. Those
+browsers and guards exited zero.
+
+### Cold ChatGPT comparison against Brave
+
+Both browsers used fresh profiles and caches, original author scripts
+from the sealed `chatgpt-home-20261104-v2` archive, an unfocused
+1024×768 document at 2×, the unchanged reference and five seconds
+of settlement. OS filesystem and shader caches were retained.
+The same exclusive coalition backend measured from launch. Vox ends
+at PNG encoding. The Brave interval brackets PNG capture and delivery
+to CDP.
+
+| Pinned input | SHA-256 |
+| --- | --- |
+| Brave executable | `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` |
+| Brave framework 158.1.100.62 | `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326` |
+| Archive manifest | `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` |
+| Reference PNG | `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e` |
+| Packaged LibJS runner | `e6fc4c7a8389b5e0127f7ab9af71b900eaffd0d2a5f6e3db699bbc0f47acdd48` |
+| Pixel comparator | `80a76e7e03eaaa29e1bb539516109a82d5bb4600003a1c457d9ef9c83e814a66` |
+
+| Pair | Vox | Brave lower–upper | Vox compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 31,524,542,607 | 17,484,167,051–17,490,811,342 | 5,274 | Passed |
+| 2 | 31,375,084,854 | 16,905,039,123–16,909,650,497 | 6,550 | Passed |
+| 3 | 31,432,460,308 | 16,997,012,218–17,010,976,729 | 6,552 | Passed |
+| 4 | 30,397,952,761 | 17,135,783,171–17,143,716,445 | 6,303 | Passed |
+| 5 | 31,686,451,934 | 16,944,717,222–16,989,972,762 | 8,480 | Passed |
+| 6 | 30,927,869,376 | 16,930,130,563–16,975,125,632 | 6,551 | Passed |
+| 7 | 30,460,770,037 | 17,031,890,439–17,042,969,838 | 6,808 | Passed |
+
+All seven planned pairs passed complete content, exact pixels,
+process ownership and browser exit checks. Median retired instructions
+were **31,375,084,854** for Vox and **16,997,012,218** for Brave's
+lower bound. The ratio of highest Vox count to lowest Brave lower
+bound was **1.8744×**. The cohort failed the repository’s 90% goal
+and the comparator’s 95% gate. LibJS mapped 44–78 in-process batches
+with zero external compiler invocations and JavaScriptCore
+uninitialized. The guard adopted 59 processes and sampled 875,839,488
+bytes of peak RSS. The comparator and guard exited 1.
+
+One-minute host loads ranged from 53.74 to 193.34 on 18 logical CPUs.
+Vox compiled 5,274–8,480 bodies by capture. Those cold counts include
+variable compilation and more host contention than the preceding
+comparison. The same-binary experiments isolate the allocation policy.
+
+### Matched Vox archive runs
+
+The two policies used the same executable, archive, display,
+settlement, and launch-to-PNG interval. Each cold trial started
+with private empty caches.
+
+| Pair | Scanned instructions | Atomic instructions | Scanned / atomic compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 31,151,967,702 | 30,182,323,986 | 9,104 / 5,270 | Passed |
+| 2 | 30,400,944,225 | 30,149,620,981 | 5,401 / 5,655 | Passed |
+| 3 | 30,241,740,527 | 31,244,652,224 | 5,400 / 5,534 | Passed |
+| 4 | 30,298,938,548 | 31,157,196,199 | 5,401 / 6,168 | Passed |
+
+All four cold pairs passed. Median instructions were
+30,349,941,386.5 for scanned records and 30,669,760,092.5 for atomic
+records, a 1.05% increase. Counts overlapped, and native compilation
+volumes differed. One-minute load was 19.67–43.43. The guard adopted
+16 processes, sampled 778,010,624 bytes peak RSS and returned the
+diagnostic comparator’s exit 1.
+
+### Compiler-disabled runtime profile
+
+Four private unfocused 2× preparation visits reused the trained
+native cache with zero misses or compilation. Their coalition counts
+in execution order were 29,272,614,462, 29,230,395,594,
+29,363,059,594 and 29,391,308,462. All passed content, exact pixels,
+ownership and browser exit checks. One-minute host loads were
+14.48–17.88. The preparation comparator and guard exited 1 under
+the diagnostic minimum-pair rule.
+
+Two separate active 1× visits captured main-thread stages through PNG
+encoding. They reused the same hash-checked native seed with Clang,
+bytecode-file reuse and the native lookup index disabled. Both passed
+the content and exact active pixel checks, with JavaScriptCore
+uninitialized, zero native misses, and zero browser and guard exits.
+
+| Active profile | Scanned records | Atomic records |
+| --- | ---: | ---: |
+| Main-thread instructions | 37,119,385,422 | 39,454,109,712 |
+| Collection instructions (nine calls each) | 2,943,113,415 | 2,849,142,093 |
+| Exclusive Promise job instructions | 5,957,687,451 | 5,956,862,941 |
+| Exclusive queued microtask instructions | 4,982,520,192 | 4,973,165,845 |
+| Native cache hits | 4,395 | 4,403 |
+| Native entries | 391,683 | 391,699 |
+| Direct native steps | 13,742,125 | 13,742,660 |
+
+The traced collection stages used 3.19% fewer instructions in the
+atomic visit. It also ran an extra absolute-positioned layout pass
+and more style work. The trace includes instrumentation and the
+longer active settlement, so the timed cohort uses its own
+unprofiled measurement.
+
+### Matched Vox warm startup
+
+The timed visits used the same unfocused 2× capture scope as the cold
+comparison. Each launched a fresh process with a new profile and HTTP
+cache. Both policies used the same native seed, hash-checked around
+each launch. Clang, bytecode-file reuse, the native lookup index and
+execution diagnostics were disabled.
+
+| Pair | Scanned instructions | Atomic instructions | Scanned / atomic compiled bodies | Checks |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 29,185,196,367 | 29,144,460,607 | 0 / 0 | Passed |
+| 2 | 29,352,331,324 | 29,245,336,685 | 0 / 0 | Passed |
+| 3 | 29,316,600,081 | 29,206,122,671 | 0 / 0 | Passed |
+| 4 | 29,298,102,855 | 29,243,636,977 | 0 / 0 | Passed |
+
+All four pairs passed the content, exact pixel, ownership and browser
+exit checks. Each process reused 4,395 compiled bodies with zero
+misses or new compilation. Median instructions were
+**29,307,351,468** for scanned records and **29,224,879,824** for
+atomic records, a **0.28% decrease**. The reduction was 40.7–110.5
+million within each pair. The arm ranges overlapped, so this cohort
+leaves the conservative whole-page gain unresolved. Host load was
+9.39–10.91. The guard adopted 16 processes, sampled 785,203,200 bytes
+peak RSS and returned the diagnostic comparator’s exit 1.
+
+### Live guest chat
+
+A fresh browser over the configured SOCKS connection typed
+“Reply with exactly hello” through native keyboard events. The
+layout audit confirmed the prompt and the separate visible “hello”
+reply. LibJS mapped 68 in-process batches and executed 1,079,490
+native entries and 32,568,743 direct steps. JavaScriptCore stayed
+uninitialized. The final audit reported zero native errors. The
+browser, verifier and guard exited zero.
+
+### Broader regression checks
+
+The individual warm pairs each saved more than five million
+instructions. The wider production-preallocation suite passed
+the full bytecode cache, bulk native function, module graph,
+asynchronous execution, and collected-heap tests with both allocation
+policies. All five compilers and ten executions exited zero under a
+3 GiB guard, with arena and retired heap poisoning. The archived
+replays also passed the unchanged reference and the live layout
+audit passed.
+
 ## LibJS shaped string property reads on December 4, 2026
 
 The previous compiler-disabled ChatGPT replay ran 1,731,484
