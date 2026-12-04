@@ -4,8 +4,13 @@ module libjs
 import hash
 import os
 
-fn test_single_argument_runtime_control_keeps_the_bytecode_cache_identity() {
-	flag := 'VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT'
+fn test_implementation_controls_keep_the_bytecode_cache_identity() {
+	for flag in ['VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT', 'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN'] {
+		assert_code_cache_control_keeps_identity(flag)
+	}
+}
+
+fn assert_code_cache_control_keeps_identity(flag string) {
 	previous := os.getenv_opt(flag)
 	defer {
 		if value := previous { os.setenv(flag, value, true) }
@@ -660,6 +665,38 @@ fn test_a_rewrite_copies_records_that_were_never_created() {
 	entry.write(directory, path)!
 	assert code_cache_records(parsed) == 0
 	assert os.read_bytes(path)! == before
+}
+
+fn test_unicode_source_units_round_trip_through_a_mapped_file_rewrite() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-units-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	source := 'var greeting = "hé𐐀"; greeting; /*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut first := VM.create()
+	create_simple_execution_context(mut first)
+	first.enable_code_cache(directory)!
+	parsed := parse_source_releasable(source, .script, ParseOptions{})
+	mut script := &Script{realm: first.realm(), filename: '/unicode.js', starting_line: 1, parsed: parsed}
+	assert first.run(mut script)!.as_string().str() == 'hé𐐀'
+	assert code_cache_release(mut first) >= 1
+	path := code_cache_file(directory)
+	before := os.read_bytes(path)!
+	mut written := code_cache_entry(parsed) or { panic('entry') }
+	assert written.mapped_source_units().as_slice() == utf16(source)
+	written.write(directory, path)!
+	assert os.read_bytes(path)! == before
+
+	mut later := VM.create()
+	create_simple_execution_context(mut later)
+	later.enable_code_cache(directory)!
+	loaded := later.load_code_cache(source, .script, ParseOptions{}) or { panic('load') }
+	mut mapped := code_cache_entry(loaded) or { panic('entry') }
+	assert mapped.mapped_source_units().as_slice() == utf16(source)
+	mapped.write(directory, path)!
+	assert os.read_bytes(path)! == before
+	mut revisit := &Script{realm: later.realm(), filename: '/unicode.js', starting_line: 1, parsed: loaded}
+	assert later.run(mut revisit)!.as_string().str() == 'hé𐐀'
+	assert loaded.syntax_is_released()
 }
 
 fn test_pending_records_survive_in_place_writes_growth_and_rollback() {

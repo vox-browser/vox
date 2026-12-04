@@ -58,6 +58,7 @@ mut:
 	// The UTF-16 units of a source that is not ASCII; none otherwise.
 	units_offset        int
 	units_count         int
+	units_hash          u64
 	// Offset of the file's table of executable offsets, by function index; 0
 	// where it has none. Entries found unusable are dropped here.
 	code_table          int = -1
@@ -112,10 +113,11 @@ fn code_cache_settings_identity() string {
 		if !name.starts_with('VOX_LIBJS_') { continue }
 		// The native tier works from bytecode; paths, caches and reports name
 		// files or switch outputs, not what the compiler emits.
-		// These argument and property controls select runtime paths.
+		// These controls change implementation paths without changing output.
 		if name in ['VOX_LIBJS_STACK_ARGUMENT_SNAPSHOTS', 'VOX_LIBJS_HINTED_ACCESSOR_DISPATCH',
 			'VOX_LIBJS_REUSE_SHAPE_APPEND', 'VOX_LIBJS_SINGLE_CALL_ARGUMENT_SLOT',
-			'VOX_LIBJS_MATCH_LIVE_VALIDATION_SHAPE', 'VOX_LIBJS_DIRECT_NATIVE_INVOCATION']
+			'VOX_LIBJS_MATCH_LIVE_VALIDATION_SHAPE', 'VOX_LIBJS_DIRECT_NATIVE_INVOCATION',
+			'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN']
 			|| name.starts_with('VOX_LIBJS_NATIVE_')
 			|| ['DIAGNOSTIC', 'PATH', 'DIR', 'AUDIT', 'CACHE',
 			'COMPILER', 'REPORT', 'LOG'].any(name.contains(it)) {
@@ -452,6 +454,7 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 		source.code_table = encoded.code_table
 		source.units_offset = encoded.units_offset
 		source.units_count = encoded.units_count
+		source.units_hash = encoded.units_hash
 		source.dropped.clear()
 		for index, offset in encoded.synthesized { source.synthesized_offsets[index] = offset }
 		source.drop_pending()
@@ -612,6 +615,7 @@ mut:
 	code_table  int
 	units_offset int
 	units_count  int
+	units_hash   u64
 	synthesized map[int]int
 }
 
@@ -714,12 +718,23 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	w.u32(0)
 	text_position := w.bytes.len
 	w.u32(0)
-	is_ascii := code_cache_text_is_ascii(parsed.source_text)
-	units := if is_ascii { []u16{} } else { utf16_string(parsed.source_text).as_slice() }
+	// The mapping is retained and its source text and unit hash were checked
+	// when it loaded. A rewrite can copy those units directly into the new file.
+	use_mapped_units := !source_text_byte_scan && source.bytes.len > 0
+	units := if use_mapped_units {
+		source.mapped_source_units().as_slice()
+	} else if source_text_is_ascii(parsed.source_text) {
+		[]u16{}
+	} else {
+		utf16_string(parsed.source_text).as_slice()
+	}
+	result.units_hash = if use_mapped_units { source.units_hash } else {
+		hash.wyhash_c(&u8(units.data), u64(units.len) * 2, code_cache_hash_seed)
+	}
 	units_position := w.bytes.len
 	w.u32(0)
 	w.u32(u32(units.len))
-	w.u64(hash.wyhash_c(&u8(units.data), u64(units.len) * 2, code_cache_hash_seed))
+	w.u64(result.units_hash)
 	mut class_elements := source.synthesized_offsets.keys()
 	class_elements << source.synthesized_pending.keys()
 	class_elements.sort()
@@ -926,6 +941,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 		top_level_offset: top_offset
 		units_offset: units_offset
 		units_count: units_count
+		units_hash: units_hash
 		module_body_start: body_start
 		code_table: code_table
 		complete: complete
@@ -936,19 +952,17 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	}
 }
 
-fn code_cache_text_is_ascii(text string) bool {
-	for index in 0 .. text.len {
-		if text[index] >= 0x80 { return false }
-	}
-	return true
+fn (source &CodeCacheSource) mapped_source_units() Utf16String {
+	if source.units_count == 0 { return Utf16String{} }
+	units := unsafe { &u16(voidptr(&u8(source.bytes.data) + source.units_offset)) }
+	return Utf16String{units: units, count: source.units_count}
 }
 
 // Shared by every executable of a loaded source, as compiling shares the
 // defining executable's: an ASCII source's text, or its mapped UTF-16 units.
 fn (source &CodeCacheSource) source_code(filename Utf16String) &SourceCode {
 	if source.units_count == 0 { return &SourceCode{filename: filename, ascii_text: source.parsed.source_text} }
-	units := unsafe { &u16(voidptr(&u8(source.bytes.data) + source.units_offset)) }
-	return SourceCode.create(filename, Utf16String{units: units, count: source.units_count})
+	return SourceCode.create(filename, source.mapped_source_units())
 }
 
 fn read_code_cache_executable_payload(bytes []u8, offset int) ?[]u8 {
