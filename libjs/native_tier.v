@@ -160,6 +160,7 @@ pub mut:
 	rest_argument_spans u64
 	rest_argument_span_values u64
 	map_stack_argument_calls u64
+	interpreted_cached_value_frames u64
 }
 
 pub struct NativeCodeStats {

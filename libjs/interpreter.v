@@ -821,6 +821,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// A running bytecode frame prevents reentrant entries from installing a
 	// different budget. Its remaining count stays live for native callbacks.
 	budget_active := vm.instruction_budget_active
+	// Direct handlers do not expose the frame or replace its value storage.
+	// Reload after a call, slow instruction, or handled exception before
+	// dispatch resumes. Hosts can replace the buffer through an exposed frame.
+	mut values := unsafe { &Value(frame.values.data) }
+	if slots != unsafe { nil } {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.interpreted_cached_value_frames++ }
+		}
+	}
 	mut pc := entry_point
 	for pc < bytecode_length {
 		// consume_execution_budget(), with its call only for an exhausted budget.
@@ -840,7 +849,6 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		// skipped only for these steps.
 		handler := unsafe { InlineHandler(handlers[int(instruction.op)]) }
 		if handler != .slow {
-			values := unsafe { &Value(frame.values.data) }
 			slot := unsafe { &slots[pc] }
 			match handler {
 				.mov {
@@ -1039,13 +1047,14 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
 								continue
 							}
 							return err
 						}
-						current := unsafe { &Value(frame.values.data) }
+						values = unsafe { &Value(frame.values.data) }
 						unsafe {
-							current[slot.dst] = result
+							values[slot.dst] = result
 						}
 						pc = frame.program_counter + 1
 						continue
@@ -1067,13 +1076,14 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
 							continue
 						}
 						return err
 					}
-					current := unsafe { &Value(frame.values.data) }
+					values = unsafe { &Value(frame.values.data) }
 					unsafe {
-						current[slot.dst] = result
+						values[slot.dst] = result
 					}
 					pc = frame.program_counter + 1
 					continue
@@ -1097,14 +1107,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if !is_throw_completion(err) { return err }
 						if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
 							continue
 						}
 						return err
 					}
-					current := unsafe { &Value(frame.values.data) }
+					values = unsafe { &Value(frame.values.data) }
 					unsafe {
-						current[slot.dst] = callee
-						current[slot.rhs] = receiver
+						values[slot.dst] = callee
+						values[slot.rhs] = receiver
 					}
 					pc = frame.program_counter + 1
 					continue
@@ -1130,10 +1141,12 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
 								continue
 							}
 							return err
 						}
+						values = unsafe { &Value(frame.values.data) }
 						pc = frame.program_counter + 1
 						continue
 					}
@@ -1187,14 +1200,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
 								continue
 							}
 							return err
 						}
 						// A getter may have replaced this frame's value storage.
-						current := unsafe { &Value(frame.values.data) }
+						values = unsafe { &Value(frame.values.data) }
 						unsafe {
-							current[slot.dst] = result
+							values[slot.dst] = result
 						}
 						pc = frame.program_counter + 1
 						continue
@@ -1213,6 +1227,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			if !is_throw_completion(err) { return err }
 			if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 				pc = frame.program_counter
+				values = unsafe { &Value(frame.values.data) }
 				continue
 			}
 			return err
@@ -1221,6 +1236,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			frame.program_counter = next
 			return vm.reg(register_return_value)
 		}
+		values = unsafe { &Value(frame.values.data) }
 		pc = next
 	}
 	frame.program_counter = pc

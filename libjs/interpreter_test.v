@@ -64,6 +64,57 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 	}
 }
 
+fn test_interpreter_reads_replaced_register_storage_after_callbacks() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	key := PropertyName.from_str('replaceRegisters')
+	for throws in [false, true] {
+		callback := NativeFunction.create(mut vm, vm.realm(), none, fn [throws] (mut vm VM) !Value {
+			stack := vm.execution_context_stack()
+			mut caller := unsafe { &ExecutionContext(stack[stack.len - 2]) }
+			records := caller.values.clone()
+			assert records.data != caller.values.data
+			caller.values = records
+			caller.values[5] = Value.from_i32(42)
+			if throws { return throw_completion(Value.from_i32(17)) }
+			return Value.from_i32(1)
+		}, 0, key, none)
+		mut holder := Object.create(vm.realm(), none)
+		holder.define_direct_accessor(key, callback.object, callback.object, attribute_configurable)
+		mut global := vm.get_global_object()
+		global.define_direct_accessor(key, callback.object, none, attribute_configurable)
+		for operation in [
+			Instruction{op: .call, lhs: Operand.constant(0), rhs: Operand.constant(1), dst: Operand.register(7)},
+			Instruction{op: .get_binding, dst: Operand.register(7)},
+			Instruction{op: .get_callee_and_this, dst: Operand.register(7), rhs: Operand.register(8)},
+			Instruction{op: .get_property, lhs: Operand.constant(2), rhs: Operand.constant(3), dst: Operand.register(7)},
+			Instruction{op: .put_property, lhs: Operand.constant(2), rhs: Operand.constant(3), src: Operand.constant(4)},
+			Instruction{op: .typeof_binding, dst: Operand.register(7)},
+		] {
+			executable := &Executable{
+				registers_and_locals_count: 9
+				constants: [Value.from_object(callback.object), js_undefined(), Value.from_object(holder),
+					Value.from_string(vm.create_string_from_str('replaceRegisters')), Value.from_i32(19)]
+				identifier_table: [utf16_string('replaceRegisters')]
+				instructions: [
+					Instruction{op: .mov, lhs: Operand.constant(4), dst: Operand.register(5)}
+					operation
+					Instruction{op: .jump, target: 4}
+					Instruction{op: .catch_op, dst: Operand.register(8)}
+					Instruction{op: .mov, lhs: Operand.register(5), dst: Operand.register(6)}
+					Instruction{op: .end, lhs: Operand.register(6)}
+				]
+				bytecode_length: 6
+				exception_handlers: [ExceptionHandlers{start_offset: 1, end_offset: 2, handler_offset: 3, catches_exception: true}]
+			}
+			mut frame := bytecode_frame(mut vm, executable, [])
+			assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 100})!.as_i32() == 42
+			assert frame.values[6].as_i32() == 42
+			if throws { assert frame.values[8].as_i32() == 17 }
+		}
+	}
+}
+
 fn test_inline_dispatch_publishes_call_sites_and_resumes_at_catch() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
