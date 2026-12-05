@@ -1,8 +1,12 @@
 module libjs
 
+import os
+
+const borrow_bound_call_arguments = os.getenv('VOX_LIBJS_BORROW_BOUND_CALL_ARGUMENTS') != '0'
+
 // Runtime/BoundFunction.{h,cpp}: BoundFunctionCreate, [[Call]] and [[Construct]]. The native
-// target owns callee-frame allocation in this port; forwarding therefore builds
-// the concatenated argument list rather than shifting a shared frame in place.
+// target owns callee-frame allocation in this port. Only targets that copy
+// their arguments can borrow the prefix or a temporary concatenation.
 @[heap]
 pub struct BoundFunction {
 pub:
@@ -42,9 +46,30 @@ pub fn (function &BoundFunction) name_for_call_stack() Utf16String {
 }
 
 pub fn (mut function BoundFunction) internal_call(mut vm VM, this_value Value, arguments []Value) !Value {
+	object := function.bound_target_function
+	mut target := Value.from_object(object).as_function()
+	if borrow_bound_call_arguments && object.exotic_slots.proxy_object == none {
+		prefix := function.bound_arguments
+		count := u64(prefix.len) + u64(arguments.len)
+		if (prefix.len == 0 || arguments.len == 0
+			|| (stack_argument_snapshots_enabled && count <= call_argument_workspace_capacity))
+			&& callable_copies_arguments(target) {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.borrowed_bound_call_arguments++ }
+			}
+			if prefix.len == 0 { return target.internal_call(mut vm, function.bound_this, arguments) }
+			if arguments.len == 0 { return target.internal_call(mut vm, function.bound_this, prefix) }
+			snapshot := unsafe { &Value(C.alloca(uint(count) * uint(sizeof(Value)))) }
+			unsafe {
+				vmemcpy(snapshot, prefix.data, prefix.len * int(sizeof(Value)))
+				vmemcpy(snapshot + prefix.len, arguments.data, arguments.len * int(sizeof(Value)))
+			}
+			return target.internal_call(mut vm, function.bound_this,
+				unsafe { borrow_argument_values(snapshot, int(count)) })
+		}
+	}
 	mut combined := function.bound_arguments.clone()
 	combined << arguments
-	mut target := Value.from_object(function.bound_target_function).as_function()
 	return target.internal_call(mut vm, function.bound_this, combined)
 }
 

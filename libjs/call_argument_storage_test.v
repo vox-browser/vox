@@ -35,6 +35,19 @@ fn (mut keeper ArgumentSliceKeeper) internal_call(mut vm VM, receiver Value, arg
 	return js_undefined()
 }
 
+fn test_bound_custom_calls_keep_owned_arguments() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut keeper := &ArgumentSliceKeeper{}
+	mut object := Object.create(vm.realm(), vm.realm().function_prototype)
+	object.set_callable(FunctionObject(keeper))
+	mut incoming := [Value.from_i32(42)]
+	bound := BoundFunction.create(vm.realm(), object, js_undefined(), []Value{})
+	call(mut vm, Value.from_object(bound.object), js_null(), incoming)!
+	incoming[0] = Value.from_i32(99)
+	assert keeper.retained.len == 1 && keeper.retained[0].as_i32() == 42
+}
+
 fn test_custom_callables_keep_owning_slices_and_native_views_keep_frames() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

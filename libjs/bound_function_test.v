@@ -1,5 +1,30 @@
 module libjs
 
+fn test_bound_calls_borrow_only_when_the_target_copies() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function save(a, b) { return [this.value, arguments]; }
+		const receiver = {value: 7};
+		const prefix = save.bind(receiver, 1, 2);
+		const suffix = save.bind(receiver);
+		const mixed = save.bind(receiver, 3);
+		const before = prefix();
+		const after = suffix(4, 5);
+		const both = mixed(6);
+		before[1][0] = 99;
+		prefix()[1][0] === 1 && before[0] === 7 && before[1][1] === 2 &&
+			after[1][0] === 4 && after[1][1] === 5 && both[1][0] === 3 && both[1][1] === 6;
+	', vm.realm(), 'bound-arguments.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	want := if borrow_bound_call_arguments { u64(if stack_argument_snapshots_enabled { 4 } else { 3 }) } else { u64(0) }
+	assert activity.borrowed_bound_call_arguments == want
+}
+
 fn test_bound_functions_capture_arguments_receiver_and_target_prototype() {
 	mut vm := VM.create()
 	base := create_simple_execution_context(mut vm)

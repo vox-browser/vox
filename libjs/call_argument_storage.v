@@ -20,16 +20,22 @@ fn can_borrow_call_arguments(value Value) bool {
 // Resolve the target before borrowing argument storage. The caller can use
 // this same function record when reading the arguments has no author hooks.
 fn borrowing_call_target(value Value) ?FunctionObject {
-	$if test { if borrowed_call_arguments_disabled { return none } }
 	if !value.is_object() { return none }
 	object := unsafe { &Object(value.bits) }
 	if object.exotic_slots.proxy_object != none { return none }
 	callable := object.callable() or { return none }
+	return if callable_copies_arguments(callable) { ?FunctionObject(callable) } else { none }
+}
+
+// Only these callees copy into their own frames before running author code.
+@[inline]
+fn callable_copies_arguments(callable FunctionObject) bool {
+	$if test { if borrowed_call_arguments_disabled { return false } }
 	eligible := if callable is NativeFunction { true }
 		else if callable is ECMAScriptFunction { callable.data.kind == .normal }
 		else { false }
 	$if test { if eligible && borrowed_call_arguments_diagnostic { borrowed_call_arguments_count++ } }
-	return if eligible { ?FunctionObject(callable) } else { none }
+	return eligible
 }
 
 // The caller owns and bounds the stack storage for the entire synchronous call.
