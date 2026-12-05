@@ -1,5 +1,156 @@
 # ChatGPT instruction comparison
 
+## LibJS interpreter budget dispatch on December 5, 2026
+
+The interpreter now reads the budget-enabled flag once per executing frame.
+Nested JavaScript, native callbacks and host algorithms still share the live
+remaining count. The exhaustion path publishes the failing bytecode position
+before raising the existing error.
+
+A four-second wall sample started 0.65 seconds into an active cold replay on
+executable SHA-256
+`2f8b899fec9880aec4d60a6c70f93efa60539a5e208d908db557ba1569f22773`.
+Of 2,101 main-thread samples, 166 ended in the LibJS interpreter loop,
+93 in Boehm marking and 82 in LibJS arena-root marking. The same replay
+executed 21,155 native entries and counted 522,719 directly lowered native
+steps. The browser and diagnostic driver exited zero, the input hashes
+held, and the active 1× PNG matched the reference. The memory guard
+reported a remaining child after teardown and sampled 1,476,132,864 bytes
+peak RSS. This was a diagnostic run.
+
+### Interpreter fixtures
+
+The production-preallocation fixtures executed source compiled to LibJS
+bytecode, with the native tier disabled to isolate interpreter dispatch.
+Each timed invocation ran 120,000 loop iterations and checked a result of
+320,000. One script used branches and arithmetic. The other included
+JavaScript calls, property reads and a native builtin. Each workload ran
+seven alternating control and candidate pairs in separate binaries from
+the canonical checkout, each built with the same V and parallel-C mode.
+
+| Fixture | Budget | Control median | Candidate median | Change |
+| --- | --- | ---: | ---: | ---: |
+| Arithmetic and branches | 100,000,000 | 167,168,246 | 163,914,639 | −1.95% |
+| Arithmetic and branches | Unlimited | 159,123,255 | 155,962,941 | −1.99% |
+| JavaScript calls and native builtin | 100,000,000 | 676,918,557 | 672,219,172 | −0.69% |
+| JavaScript calls and native builtin | Unlimited | 664,286,773 | 659,352,174 | −0.74% |
+
+| Pair | Arithmetic, limited | Arithmetic, unlimited | Mixed, limited | Mixed, unlimited |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 167,127,656 / 163,915,104 | 159,130,374 / 155,932,473 | 676,883,652 / 672,145,586 | 664,227,877 / 659,313,577 |
+| 2 | 167,168,246 / 163,914,639 | 159,113,354 / 155,924,438 | 676,895,930 / 672,092,485 | 664,270,466 / 659,325,509 |
+| 3 | 167,356,805 / 164,079,699 | 159,111,420 / 155,962,941 | 677,071,456 / 672,380,016 | 664,286,773 / 659,352,174 |
+| 4 | 167,225,707 / 163,907,257 | 159,131,171 / 156,054,519 | 677,010,938 / 672,378,733 | 664,288,981 / 659,667,451 |
+| 5 | 167,204,754 / 163,900,919 | 159,123,255 / 155,987,315 | 676,918,557 / 672,219,172 | 664,219,310 / 659,430,722 |
+| 6 | 167,167,877 / 163,953,544 | 159,133,014 / 155,914,590 | 677,125,152 / 672,382,328 | 664,436,122 / 659,684,202 |
+| 7 | 167,130,376 / 163,903,985 | 159,099,684 / 156,044,258 | 676,876,717 / 672,125,740 | 664,457,871 / 659,311,666 |
+
+The control and candidate binary SHA-256 values were
+`fe61cb6e9411432b6aa1eb041a409e0ccfcc79a44e820d7f596a66a21bd745e4`
+and `3dcc207641485336654c5532bd00846605a7dd9d805a6ef66ba59370c04a67e1`.
+The fixture SHA-256 was
+`648372dec88d467046962d78a7aa5da0129d9c5d09e316764224625833ad96b1`.
+Both compilers, all fixture processes and the guards exited zero.
+Peak fixture RSS was 34,439,168 bytes. Host one-minute load was
+25.63 at the end on 18 logical CPUs.
+
+A second series of seven alternating groups per workload also tested
+a variant that checks the remaining count first. It saved 3.77% and
+1.51% on the limited workloads, while the unlimited workloads used
+0.01% and 0.07% more. The chosen version saved 0.72–1.98% across
+these four workloads. All processes and the guard exited zero.
+
+### Focused checks
+
+Commit `dc0d82706` passed the interpreter, Promise-job limits,
+native-tier and call-argument suites in default GC, `-gc none`,
+and poisoned production preallocation. These cover exact instruction
+limits, including native execution, budget errors in host callbacks,
+and restoration of the execution state after unwinding. The three
+guards exited zero with peak sampled RSS of 973,504,512,
+989,364,224 and 1,641,365,504 bytes.
+
+The V checkout reported `0.5.2 93c6188`. All tests compiled and ran
+with `-enable-globals -memory-limit 10G -cc clang`. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`, the arena
+and retired-heap poisoning switches, and staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Cold launch through PNG capture
+
+The verified managed build used 33 parallel production C units and
+included the existing local checkout changes. Build inputs had SHA-256
+`632e3d53b8094c0b8aa11752de76971fca9fe40aa67a1e3ed4f86d2cda07cff7`.
+Vox executable SHA-256 was
+`f6168ffafb4131590cd91f90eeb357b141244f1c559e67a14e941de4dffa2882`.
+The build guard exited zero at 10,711,367,680 bytes peak sampled RSS.
+The headless smoke process and guard exited zero.
+
+Both browsers used fresh processes, private profiles, empty browser
+caches and unmodified archived author scripts. They captured an
+unfocused 1024×768 viewport at 2× after a five-second settle. The
+archive manifest and pixel reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+OS filesystem and shader caches were retained.
+
+Exclusive coalition counters include exited owned helpers. Vox ends at
+PNG encoding, and Brave’s interval brackets the capture and CDP delivery.
+The counts exclude GPU and outside-coalition services. The audits and
+teardown follow capture. Brave used version `158.1.100.62`, executable
+SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The renderer, resources and executable identities held across the cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,506,325,149 | 17,102,134,448–17,102,756,037 | 5,292 | 6 |
+| 2 | 27,862,002,504 | 17,005,253,753–17,007,691,413 | 5,285 | 6 |
+| 3 | 27,752,469,784 | 17,079,112,001–17,118,555,466 | 4,900 | 6 |
+| 4 | 27,212,821,258 | 16,904,243,788–16,917,930,967 | 4,512 | 6 |
+| 5 | 27,845,542,230 | 16,908,892,226–16,931,470,331 | 5,157 | 6 |
+| 6 | 27,285,345,906 | 16,915,001,620–16,943,036,180 | 4,646 | 6 |
+| 7 | 27,906,704,342 | 17,136,369,594–17,137,750,882 | 5,410 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership and
+kernel exit checks. Every Vox capture selected LibJS with JavaScriptCore
+uninitialized. Vox used a median 27,752,469,784 instructions, 63.20%
+above Brave’s median lower bound of 17,005,253,753. The conservative
+ratio was 1.6509×, and the 10% gate remained unmet
+(`279,067,043,420 > 152,138,194,092`). The comparator and guard
+exited 1 under the faster-browser gate. The guard adopted 56 processes
+and sampled 873,791,488 bytes peak RSS. One-minute launch loads
+ranged from 12.70 to 27.10 on 18 logical CPUs.
+
+The preceding cohort used a different build and ranged from six to seven
+collections. This cohort ran six in every Vox capture. The difference
+between cohort medians does not isolate the effect of budget dispatch.
+
+### Native code reopening and live chat
+
+An active archive training visit compiled 14,145 JavaScript bodies
+without an external compiler call and executed 36,918 native entries.
+A fresh process reopened 4,401 bodies and ran 391,786 native entries
+and 14,119,406 direct steps with `/usr/bin/false` as its compiler,
+zero cache misses and zero new compilations. Both visits used LibJS
+with JavaScriptCore uninitialized and matched the active 1× reference
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Input identities held. Both browsers, drivers and guards exited zero at
+681,885,696 and 541,130,752 bytes peak sampled RSS.
+
+A fresh signed-out live visit sent “Reply with exactly hello” through the
+native composer and displayed a separate “hello” reply. LibJS compiled
+32,759 bodies in-process and counted 1,207,868 native entries and
+40,772,673 direct steps by shutdown. JavaScriptCore stayed uninitialized.
+The page recovered from an initial lightweight transport error.
+The final window screenshot had SHA-256
+`b4fde3124fba43c4ad1214862da2cd8aa4a17ddf362255e2fb994989a24bb326`.
+The browser, driver and guard exited zero at 1,123,352,576 bytes peak
+sampled RSS.
+
 ## Borrowing LibJS bound-call arguments on December 5, 2026
 
 The baseline replay used executable SHA-256
