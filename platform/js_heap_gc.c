@@ -149,8 +149,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
     if (sizeof(ptr_t) == sizeof(uint64_t) && ALIGNMENT == sizeof(ptr_t) && GC_DS_TAGS < ALIGNMENT) {
         const char *setting = getenv("VOX_JS_HEAP_COALESCE_ARENA_ALIASES");
         vox_js_heap_trace_arena_aliases = getenv("VOX_ARENA_BLOCKS_AT") != NULL;
-        vox_js_heap_arena_root_proc = GC_new_proc(setting && strcmp(setting, "0") == 0
-            ? vox_js_heap_mark_arena_range : vox_js_heap_mark_arena_range_with_aliases);
+        vox_js_heap_arena_root_proc = GC_new_proc(setting && strcmp(setting, "1") == 0
+            ? vox_js_heap_mark_arena_range_with_aliases : vox_js_heap_mark_arena_range);
     }
 #endif
 }

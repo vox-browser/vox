@@ -78,7 +78,7 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		// Repeating an interior pointer across lanes and scan groups must
 		// retain it. Distinct following pointers must still be marked.
 		unsafe {
-			if offset > 0 && offset - 1 !in offsets {
+			if offset > offsets[0] && offset - 1 !in offsets {
 				roots[offset - 1] = voidptr(interior)
 			}
 			roots[offset] = voidptr(interior)
