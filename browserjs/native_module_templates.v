@@ -5,7 +5,7 @@ import libjs
 import os
 import time
 
-const prioritize_held_native_templates = os.getenv('VOX_LIBJS_NATIVE_PRIORITIZE_HELD_TEMPLATES') != '0'
+const prioritize_held_native_templates = os.getenv('VOX_LIBJS_NATIVE_PRIORITIZE_HELD_TEMPLATES') == '1'
 const report_native_template_order = os.getenv('VOX_LIBJS_SYNTAX_DIAGNOSTICS') == '1'
 const native_template_priority_burst = 4
 
