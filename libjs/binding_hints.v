@@ -20,7 +20,7 @@ const no_instruction_hint = u32(0xffffffff)
 const no_binding_hint = no_instruction_hint
 const binding_hint_index_mask = u32(0xffffff)
 const scan_instruction_hints = os.getenv('VOX_LIBJS_SCAN_INSTRUCTION_HINTS') == '1'
-const inline_binding_hint_slots = os.getenv('VOX_LIBJS_INLINE_BINDING_HINT_SLOTS') != '0'
+const inline_binding_hint_slots = os.getenv('VOX_LIBJS_INLINE_BINDING_HINT_SLOTS') == '1'
 
 // Per-instruction hints are fixed-size integer arrays for the lifetime of
 // this instruction stream. Keep their backing bytes out of the GC mark scan.
