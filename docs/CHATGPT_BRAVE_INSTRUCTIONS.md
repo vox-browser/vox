@@ -1,5 +1,227 @@
 # ChatGPT instruction comparison
 
+## Prioritizing LibJS template syntax reservations on December 5, 2026
+
+The earlier syntax-retention policy assigned its 64 MiB budget
+as modules joined the native template queue. A cold archive trace
+on executable SHA-256
+`45e0e8d4ef74b72787841929367b33d0a257322dc9c748507f744d822855d186`
+logged 46 reparses before capture, including the 387,957-byte
+module. The 621,280-byte module reached template completion
+without a reparse in that visit. The preceding retained-policy
+trace logged a reparse of the 621,280-byte module. The active PNG matched the reference. The browser and driver exited zero.
+The guard flagged a remaining child after teardown at
+781,451,264 bytes peak sampled RSS. A separate instrumented
+pilot had 66,872,176 bytes reserved when the 387,957-byte module
+needed 18,087,936 bytes. Reconstructing the allocation from the
+pilot log showed that replacing smaller sources first would
+displace 434,371 source bytes. Ranking by source bytes per arena byte
+reduced that replacement to 280,788 source bytes for enough capacity.
+
+A new reservation can reclaim still-unused space from smaller
+sources when their combined source text is shorter than the
+incoming source. It selects the least source text per arena byte
+first to favor freeing memory with less later parsing. Syntax held
+after an idle deadline keeps its reservation. The existing 64 MiB limit, three-second grace
+period and cache completion handoff still apply.
+`VOX_LIBJS_CODE_CACHE_PRIORITIZE_TEMPLATE_SYNTAX=0` selects
+the arrival-order policy on the same executable.
+
+### Native-template fixture with the two largest archived modules
+
+The fixture prepared 200 small synthetic modules followed by the
+two pristine archived JavaScript responses measuring 621,280 and
+387,957 bytes. Each trial used a fresh process and empty cache.
+The timed interval covered reservation, idle cleanup, compiling
+all function templates to bytecode and writing persistent cache
+files. The fixture ran no author code. Both policies prepared
+4,634 bodies with zero unsupported bodies and wrote 202 complete
+cache files. The combined output SHA-256 was
+`b8d16317bffd76f317262b6efca22bd80d1939d3dd6d77cf862ace43c6330b1c`.
+
+Arrival order reserved 56,623,104 bytes for small modules and
+released both archived modules at the first idle pass. Priority
+reserved 67,040,736 bytes including both archived modules. It
+released 111 small modules at the first idle pass. Every
+matched pair favored retaining the larger modules.
+
+| Pair | Arrival order | Larger sources prioritized |
+| ---: | ---: | ---: |
+| 1 | 1,825,373,148 | 1,325,411,637 |
+| 2 | 1,818,198,528 | 1,322,950,113 |
+| 3 | 1,832,023,718 | 1,335,222,056 |
+| 4 | 1,837,260,897 | 1,314,928,896 |
+| 5 | 1,854,037,538 | 1,319,130,508 |
+| 6 | 1,817,403,556 | 1,331,454,377 |
+| 7 | 1,820,741,132 | 1,330,319,597 |
+
+Median instructions fell from 1,825,373,148 to 1,325,411,637,
+a 27.39% reduction. The production-preallocation fixture SHA-256
+was `45bc4bfa818b7dd0aa96d535322cd71277f9d9040e724bee75757c9dae7663c1`.
+The archived response hashes were
+`383fd5b292ac5b52815b1242d8ab2eba7576035ccc71c8f3ab6651641f25b3f2`
+and `f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`.
+The successful compiler and fixture guards exited zero at
+2,107,654,144 and 181,813,248 bytes peak sampled RSS. The first
+fixture build exited 1 on a V map-access check. The timed run
+began at a one-minute host load of 22.80 on 18 logical CPUs.
+
+The initial pilot preceded a lifetime correction. V can grow a map
+when replacing an existing entry, so the corrected reservation
+updates use persistent allocation. The pilot ended before the
+Brave comparison, which uses the final executable.
+
+### Focused checks
+
+The final implementation passed the native module template, syntax
+release and persistent cache suites in default GC, `-gc none`
+and production preallocation. Each suite ran under both
+reservation policies. The regression verifies that a failed
+reclamation leaves every reservation intact, a reservation
+already held past idle remains eligible for its grace interval,
+completed reclamation returns the expected capacity, map storage
+survives scratch retirement around growth boundaries, and ranking
+by source per arena byte can reclaim space without evicting more
+source text than the incoming reservation represents.
+The three guards exited zero at 936,345,600, 993,574,912 and
+1,610,727,424 bytes peak sampled RSS.
+
+Tests used V `0.5.2 93c6188` with `-memory-limit 10G -enable-globals
+-cc clang`. Production used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` with arena and retired heap poisoning and V
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus passed 99 of 100 and exited 1 on
+the existing `classes.js` mismatch.
+
+### Production replay diagnostics
+
+Managed receipt `20261205-093841-a6067da7` published commit
+`98bb8955c` with 33 production C units. The executable SHA-256
+was `33dd9b57ee516be503680897bbbce4cf76e89bbff624691996689fed7965e4fa`.
+The verified input SHA-256, including existing local changes,
+was `6d1b6c01495e245cf0a41a94069075c6e87a9c4d3120492c9a46ead8f864eca8`.
+The build guard exited zero at 10,738,745,344 bytes peak sampled
+RSS, and the headless startup check passed.
+
+Arrival order left the 387,957-byte module unreserved when its
+arena needed 18,863,888 bytes. The final priority policy reserved
+that module's full 17,825,824-byte arena in its visit while also
+reserving the 621,280-byte module. The maximum total reservation
+was 66,872,176 bytes under arrival order and 66,872,240 under
+priority. Actual arena capacities differed slightly between the
+two otherwise matched diagnostic visits.
+
+The prioritized 387,957-byte module reached the three-second
+grace deadline before its native template job could use its
+syntax. Its reparse used 336,184,682 instructions before PNG
+encoding. The arrival-order visit reparsed that module after
+capture. Before capture, arrival order recorded 60 main-thread
+reparses using 408,304,894 instructions and priority recorded
+69 using 706,535,719. By shutdown the visits had compiled
+10,813 and 11,808 bodies respectively. They ran 26,435 and
+89,415 native entries. The differing work and tracing overhead
+limit browser-level attribution.
+
+Both diagnostics executed LibJS and matched the active 1× PNG
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized. Browser, driver and guard
+exits were zero at peaks of 683,884,544 and 702,119,936 sampled
+RSS bytes. The per-thread counters exclude inherited host
+coalition work.
+
+### Cold launch through PNG capture
+
+Both browsers ran the original archived author scripts in fresh
+processes and private profiles with empty browser caches. The
+replay used an unfocused 1024×768 viewport at 2× and a five-second
+settle. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The unchanged reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The pixel verifier detected zero changes on identical inputs and
+one changed pixel on its one-pixel fixture.
+
+OS filesystem and shader caches were retained. Exclusive coalition
+counts start at creation and include exited owned helpers. Vox
+ends at PNG encoding. Brave’s bounds bracket capture and CDP
+delivery. Content audits and teardown follow capture. GPU and
+outside-coalition work are excluded.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Executable, native-library, verifier and archive identities held
+throughout the measured cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,748,667,546 | 17,574,266,046–17,580,465,383 | 4,000 | 6 |
+| 2 | 26,874,299,289 | 17,385,393,386–17,423,058,181 | 3,877 | 6 |
+| 3 | 27,495,866,415 | 17,017,141,564–17,036,025,438 | 4,002 | 7 |
+| 4 | 27,089,881,958 | 16,992,339,959–17,004,260,327 | 3,999 | 6 |
+| 5 | 27,093,759,170 | 16,961,719,745–16,975,978,885 | 5,033 | 6 |
+| 6 | 27,063,978,822 | 17,014,211,424–17,045,319,236 | 5,022 | 6 |
+| 7 | 27,233,268,564 | 16,964,649,887–16,995,332,850 | 5,158 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. Vox used a median 27,089,881,958
+instructions, 59.22% above Brave’s lower-bound median of
+17,014,211,424. The conservative ratio was 1.6211×. The 10%
+gate remained unmet (`274,958,664,150 > 152,655,477,705`).
+The driver and guard exited 1 for the unmet performance gate.
+The driver used its 0.95 threshold. The guard adopted 53 processes
+and sampled 865,353,728 bytes peak RSS. One-minute launch
+loads ranged from 7.26 to 9.97 on 18 logical CPUs.
+
+### Same-executable comparison
+
+Four alternating Vox pairs used the final priority or earlier
+arrival-order policy in the same executable, with the same
+archive, capture boundary and pixel reference.
+
+| Pair | Priority | Arrival order | Compiled bodies, priority / arrival | Collections, priority / arrival |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,943,218,823 | 26,932,240,045 | 4,518 / 4,259 | 7 / 6 |
+| 2 | 27,075,101,773 | 26,976,868,721 | 3,875 / 3,876 | 6 / 6 |
+| 3 | 26,854,399,424 | 27,090,409,789 | 3,876 / 3,883 | 6 / 6 |
+| 4 | 26,903,904,313 | 27,057,263,330 | 3,742 / 3,879 | 6 / 6 |
+
+Priority used a median 26,989,503,043 instructions and arrival
+order used 27,017,066,025.5, a 0.10% median decrease. Priority
+was lower in two pairs. The ranges overlapped, and both near-matched
+compilation pairs pointed in different directions. The runs leave
+the whole-page effect uncertain. Every capture passed content,
+pixel, ownership and kernel exit checks under LibJS. The diagnostic
+driver and guard exited 1 for the unmet gate. The guard adopted
+16 processes and sampled 775,684,096 bytes peak RSS. One-minute
+load ranged from 6.19 to 7.27 on 18 logical CPUs.
+
+### Native compilation and live guest chat
+
+The cold archive visit compiled 14,145 bodies in-process and
+ran 31,231 native entries. A fresh browser process reopened
+the trained cache with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`.
+Strict reuse verification recorded 4,395 native-cache hits,
+zero misses or new native compilations, 391,775 native entries
+and 14,118,949 fast steps. Both visits matched the active 1×
+PNG SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized. Browser, driver and guard
+exited zero at 691,978,240 and 562,397,184 bytes peak sampled
+RSS.
+
+The live signed-out browser focused the ChatGPT composer using
+native input, submitted “reply with exactly hello” and displayed
+“hello” as a separate reply. The initial lightweight transport
+reported an error before the successful interaction. LibJS
+compiled 32,760 bodies in-process and recorded 951,085 native
+entries and 31,576,540 fast steps. JavaScriptCore stayed
+uninitialized. The screenshot SHA-256 was
+`999bf0cf274949eec50482ced85894961e7e38e44014f51ec6437ed212e8e220`.
+Browser, driver and guard exited zero at 1,089,798,144 bytes
+peak sampled RSS.
+
 ## Retaining idle LibJS syntax for native templates on December 5, 2026
 
 The cold diagnostic on executable SHA-256
