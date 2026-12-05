@@ -112,6 +112,39 @@ fn test_string_key_scan_reads_current_shape_and_dictionary_records() {
 	assert object.find_own_string_property(first.string_value) == 3
 }
 
+fn test_shaped_string_filter_preserves_collisions_prototypes_and_shape_transitions() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	mut parent := Object.create(realm, none)
+	mut first := Object.create(realm, parent)
+	mut sibling := Object.create(realm, parent)
+	owned := PropertyName.from_str('abcd')
+	collision := PropertyName.from_str('abed')
+	inherited := PropertyName.from_str('inheritedMarker')
+	for key in [owned, PropertyName.from_str(''), PropertyName.from_str('Ω'),
+		PropertyName.from_utf16(utf16_string_from_code_units([u16(0xd800), 0]))] {
+		first.define_direct_property(key, Value.from_i32(7), 7)
+		sibling.define_direct_property(key, Value.from_i32(7), 7)
+	}
+	parent.define_direct_property(inherited, Value.from_i32(42), 7)
+	assert voidptr(first.property_shape) == voidptr(sibling.property_shape)
+	assert shaped_string_key_bit(owned.string_value) == shaped_string_key_bit(collision.string_value)
+	if filter_shaped_string_lookups {
+		assert first.property_shape.string_key_filter & shaped_string_key_bit(inherited.string_value) == 0
+	}
+	assert first.find_own_string_property(collision.string_value) == -1
+	assert first.get(mut vm, owned)!.as_i32() == 7
+	assert first.get(mut vm, inherited)!.as_i32() == 42
+	first.define_direct_property(owned, Value.from_i32(11), attribute_configurable)
+	first.define_direct_property(inherited, Value.from_i32(9), 7)
+	assert first.get(mut vm, owned)!.as_i32() == 11
+	assert first.get(mut vm, inherited)!.as_i32() == 9
+	assert sibling.get(mut vm, inherited)!.as_i32() == 42
+	assert first.internal_delete(inherited)
+	assert first.get(mut vm, inherited)!.as_i32() == 42
+}
+
 fn test_scratch_mutation_does_not_move_durable_property_storage_into_scratch() {
 	$if prealloc {
 		mut vm := VM.create()

@@ -18,7 +18,7 @@ const shape_key_length_limit = 128
 const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1' { 2048 } else { 16384 }
 const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
 const reuse_shape_append = os.getenv('VOX_LIBJS_REUSE_SHAPE_APPEND') != '0'
-const count_shape_appends = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
+const shape_diagnostics = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const shape_accessor = u8(8)
 
 @[heap]
@@ -27,6 +27,7 @@ struct PropertyShape {
 	metadata []PropertyMetadata
 	hash u64 = 14695981039346656037
 	dense_array bool
+	string_key_filter u64
 mut:
 	// A child appended its key in this shape's metadata buffer.
 	extended bool
@@ -40,6 +41,7 @@ mut:
 	transitions map[u64]WeakCellReference
 	swept_epoch u64
 	append_hits u64
+	filtered_string_lookups u64
 }
 
 fn new_empty_property_shape() &PropertyShape {
@@ -57,6 +59,11 @@ fn (shape &PropertyShape) uses_current_allocation_owner() bool {
 pub fn (realm &Realm) shape_append_hits() u64 {
 	if realm.empty_property_shape == unsafe { nil } { return 0 }
 	return realm.empty_property_shape.cache.append_hits
+}
+
+pub fn (realm &Realm) shape_filtered_string_lookups() u64 {
+	if realm.empty_property_shape == unsafe { nil } { return 0 }
+	return realm.empty_property_shape.cache.filtered_string_lookups
 }
 
 // The cache owns no live shapes or symbol keys. A live object owns its
@@ -77,7 +84,7 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 			// This link was installed after checking the immutable prefix.
 			// Only the appended key and descriptor flags can differ here.
 			if property_metadata_equal(candidate.metadata[offset], metadata) {
-				if count_shape_appends { cache.append_hits++ }
+				if shape_diagnostics { cache.append_hits++ }
 				return candidate
 			}
 		}
@@ -137,7 +144,14 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	} else {
 		descriptors[offset] = PropertyMetadata{key: descriptors[offset].key, attributes: metadata.attributes}
 	}
-	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash}
+	// An attribute transition keeps the same keys. An append creates a new
+	// mask even when the parent and child share the metadata backing array.
+	mut string_key_filter := shape.string_key_filter
+	if filter_shaped_string_lookups && adding && key.is_string() {
+		string_key_filter |= shaped_string_key_bit(key.string_value)
+	}
+	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash,
+		string_key_filter: string_key_filter}
 	weak := WeakCellReference.create(voidptr(next)) or { return none }
 	cache.transitions[hash] = weak
 	if adding && reuse_shape_append { shape.remember_append(weak) }

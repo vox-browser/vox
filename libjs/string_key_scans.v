@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const filter_shaped_string_lookups = os.getenv('VOX_LIBJS_FILTER_SHAPED_STRING_LOOKUPS') != '0'
+
 $if test {
 	__global string_key_scans_disabled bool
 	__global string_key_scans_diagnostics bool
@@ -21,9 +25,9 @@ fn use_string_key_scans() bool {
 	return true
 }
 
-// Read the authoritative keys on every lookup. Length and identity reject
-// most candidates without copying a property or dispatching a union comparison.
-// No key, descriptor, absence or property-vector version is cached here.
+// Use a shape's filter for definite misses. The remaining lookups scan the
+// authoritative keys without copying properties or dispatching comparisons
+// on other key types.
 fn (object &Object) find_own_string_property(key &Utf16String) int {
 	$if test {
 		if string_key_scans_diagnostics { string_key_scans++ }
@@ -34,7 +38,25 @@ fn (object &Object) find_own_string_property(key &Utf16String) int {
 	}
 	if shape.dense_array { return -1 }
 	$if test { assert shape.metadata.len == object.properties.len }
+	if filter_shaped_string_lookups && shape.metadata.len >= 4
+		&& shape.string_key_filter & shaped_string_key_bit(key) == 0 {
+		if shape_diagnostics {
+			mut cache := shape.cache
+			cache.filtered_string_lookups++
+		}
+		return -1
+	}
 	return find_string_key_in(shape.metadata, key)
+}
+
+// The filter can reject a key only when its bit is clear. Colliding names
+// still use the ordered, full UTF-16 comparison.
+@[inline]
+fn shaped_string_key_bit(key &Utf16String) u64 {
+	if key == unsafe { nil } || key.count == 0 { return 1 }
+	prefix := u64(unsafe { key.units[0] })
+	suffix := u64(unsafe { key.units[key.count - 1] })
+	return u64(1) << ((prefix ^ (suffix << 1) ^ (u64(key.count) * 13)) & 63)
 }
 
 // Both storage layouts keep a key in each record. Select the layout once
