@@ -4,6 +4,40 @@ module libjs
 import os
 import rand
 
+fn test_template_syntax_priority_reclaims_only_less_expensive_unheld_reservations() {
+	quarter := native_template_syntax_limit / 4
+	small := &ParsedSource{source_text: 'a'.repeat(1000)}
+	medium := &ParsedSource{source_text: 'b'.repeat(3000)}
+	held := &ParsedSource{source_text: 'c'.repeat(1000)}
+	large := &ParsedSource{source_text: 'd'.repeat(10000)}
+	mut cache := NativeCodeCache{template_syntax_reserved: native_template_syntax_limit}
+	cache.module_bytecode_jobs[voidptr(small)] = NativeTemplateBytecodeJob{parsed: small, syntax_capacity: quarter}
+	cache.module_bytecode_jobs[voidptr(medium)] = NativeTemplateBytecodeJob{parsed: medium, syntax_capacity: quarter}
+	cache.module_bytecode_jobs[voidptr(held)] = NativeTemplateBytecodeJob{
+		parsed: held
+		syntax_capacity: quarter
+		syntax_held_until_ns: 1
+	}
+	cache.module_bytecode_jobs[voidptr(large)] = NativeTemplateBytecodeJob{parsed: large, syntax_capacity: quarter}
+	assert !cache.reclaim_template_syntax_capacity(3500, 2 * quarter)
+	assert !cache.reclaim_template_syntax_capacity(5000, 3 * quarter)
+	assert cache.template_syntax_reserved == native_template_syntax_limit
+	for _, job in cache.module_bytecode_jobs {
+		assert job.syntax_capacity == quarter
+	}
+
+	assert cache.reclaim_template_syntax_capacity(5000, 2 * quarter)
+	assert cache.module_bytecode_jobs.len == 4
+	for key, job in cache.module_bytecode_jobs {
+		assert job.syntax_capacity == if key == voidptr(held) || key == voidptr(large) {
+			quarter
+		} else {
+			0
+		}
+	}
+	assert cache.template_syntax_reserved == 2 * quarter
+}
+
 fn test_template_syntax_grace_publishes_bytecode_after_finish_cancel_or_expiry() {
 	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled
 		|| !retain_native_template_syntax {

@@ -22,6 +22,7 @@ const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE'
 const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
 const share_native_template_bytecode = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE') != '0'
 const retain_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_RETAIN_TEMPLATE_SYNTAX') != '0'
+const prioritize_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_PRIORITIZE_TEMPLATE_SYNTAX') != '0'
 const native_template_syntax_limit = i64(64 << 20)
 const native_template_syntax_grace_ns = i64(3 * time.second)
 
@@ -30,6 +31,12 @@ struct NativeTemplateBytecodeJob {
 mut:
 	syntax_capacity i64
 	syntax_held_until_ns i64
+}
+
+struct NativeTemplateSyntaxReservation {
+	key          voidptr
+	source_bytes int
+	capacity     i64
 }
 
 fn code_cache_jobs_directory(directory string) string {
@@ -87,14 +94,58 @@ pub fn (mut vm VM) reserve_native_template_bytecode(parsed &ParsedSource) {
 			// size with a floor so many tiny sources cannot fill the queue.
 			capacity = i64(parsed.source_text.len) * 32 + (256 << 10)
 		}
-		if capacity <= native_template_syntax_limit - cache.template_syntax_reserved {
+		needed := capacity - (native_template_syntax_limit - cache.template_syntax_reserved)
+		if needed <= 0 || (prioritize_native_template_syntax && capacity <= native_template_syntax_limit
+			&& cache.reclaim_template_syntax_capacity(parsed.source_text.len, needed)) {
 			job.syntax_capacity = capacity
 			cache.template_syntax_reserved += capacity
+		}
+		if report_syntax_release {
+			eprintln('LibJS template syntax: ${parsed.source_text.len} source bytes, ${job.syntax_capacity}/${capacity} arena bytes reserved, ${cache.template_syntax_reserved} total')
 		}
 	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
 	cache.module_bytecode_jobs[key] = job
+}
+
+// Before their idle deadlines, reservations can move to a source whose
+// reparse would span more input. Already-held syntax keeps its deadline.
+fn (mut cache NativeCodeCache) reclaim_template_syntax_capacity(source_bytes int, needed i64) bool {
+	mut scratch := platform.begin_thread_scratch('LibJS template syntax reservations')
+	defer { scratch.finish() }
+	mut available := []NativeTemplateSyntaxReservation{}
+	mut available_bytes := i64(0)
+	for key, job in cache.module_bytecode_jobs {
+		length := job.parsed.source_text.len
+		if job.syntax_capacity == 0 || job.syntax_held_until_ns != 0 || length >= source_bytes {
+			continue
+		}
+		available << NativeTemplateSyntaxReservation{key, length, job.syntax_capacity}
+		available_bytes += job.syntax_capacity
+	}
+	if available_bytes < needed { return false }
+	available.sort(a.source_bytes < b.source_bytes)
+	mut reclaimed := i64(0)
+	mut displaced_source_bytes := 0
+	mut number := 0
+	for reservation in available {
+		displaced_source_bytes += reservation.source_bytes
+		if displaced_source_bytes >= source_bytes { return false }
+		reclaimed += reservation.capacity
+		number++
+		if reclaimed >= needed { break }
+	}
+	for index in 0 .. number {
+		reservation := available[index]
+		mut job := cache.module_bytecode_jobs[reservation.key] or {
+			panic('A selected template syntax reservation vanished')
+		}
+		job.syntax_capacity = 0
+		cache.module_bytecode_jobs[reservation.key] = job
+	}
+	cache.template_syntax_reserved -= reclaimed
+	return true
 }
 
 fn (vm &VM) native_templates_own_bytecode(parsed &ParsedSource) bool {
@@ -129,6 +180,9 @@ fn (mut vm VM) defer_native_template_syntax_release(parsed &ParsedSource, idle_d
 	if job.syntax_capacity == 0 { return false }
 	deadline := job.syntax_grace_deadline(idle_deadline)
 	if now_ns >= deadline {
+		if report_syntax_release {
+			eprintln('LibJS template syntax expired: ${parsed.source_text.len} source bytes')
+		}
 		cache.template_syntax_reserved -= job.syntax_capacity
 		job.syntax_capacity = 0
 		cache.module_bytecode_jobs[key] = job
