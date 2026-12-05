@@ -6,6 +6,10 @@ module layout
 
 import css
 import dom
+import os
+
+const reuse_typed_absolute_insets = os.getenv('VOX_REUSE_TYPED_ABSOLUTE_INSETS') != '0'
+const report_typed_absolute_insets = os.getenv('VOX_DIAGNOSTIC_TYPED_ABSOLUTE_INSETS') == '1'
 
 struct AnchorElementLookupContext {
 	name string
@@ -413,6 +417,18 @@ fn resolved_inset_with_anchors(state &LayoutState, box &Node, containing_box &No
 	if value is css.CalculatedStyleValue {
 		return resolve_calculated_anchor_inset(state, box, containing_box, containing_state,
 			containing_start, basis, value, is_from_end, is_horizontal_axis)
+	}
+	if reuse_typed_absolute_insets {
+		// The retained style value already identifies an ordinary inset.
+		// Keep resolve_layout_size's percentage basis and rounding rules.
+		if value is css.KeywordStyleValue && value.keyword() == .auto {
+			if report_typed_absolute_insets { eprintln('Vox typed absolute inset: auto') }
+			return none
+		}
+		if value is css.LengthStyleValue || value is css.PercentageStyleValue {
+			if report_typed_absolute_insets { eprintln('Vox typed absolute inset: length or percentage') }
+			return resolve_layout_size(box, css.Size.from_style_value(value), basis)
+		}
 	}
 	if property_is_auto(computed, property_id) {
 		return none
