@@ -10,6 +10,7 @@ const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
+const native_cache_quiet_hot_batch = os.getenv('VOX_LIBJS_NATIVE_CACHE_QUIET_HOT_BATCH') != '0'
 const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
 const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
 const native_cache_startup_measured_work = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_MEASURED_WORK') != '0'
@@ -140,6 +141,22 @@ fn (mut tier NativeTier) resolve_startup_native_cache_keys() bool {
 	if !native_cache_prioritize_startup || !cache.collect_cold_executables
 		|| cache.stats.compiled_executables != 0 { return false }
 	return tier.resolve_hot_native_cache_keys(native_initial_startup_calls)
+}
+
+// The eager window may have compiled code before the most active callbacks
+// run. Give the quiet checkpoint one bounded batch of the newly hot bodies
+// before the ordinary resolver stops collecting startup work.
+fn (mut tier NativeTier) resolve_quiet_hot_native_batch() bool {
+	mut cache := tier.persistent or { return false }
+	if !native_cache_quiet_hot_batch || !native_cache_map_quiet_startup || !native_cache_prioritize_startup
+		|| !cache.collect_cold_executables
+		|| cache.quiet_hot_batch_attempted || cache.eager_startup_batches == 0
+		|| cache.stats.compiled_executables == 0 || !cache.can_map_packaged_batches() {
+		return false
+	}
+	cache.quiet_hot_batch_attempted = true
+	return tier.resolve_hot_native_cache_keys(native_eager_startup_calls)
+		|| cache.startup_candidates(tier, false, native_eager_startup_calls).len != 0
 }
 
 fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {

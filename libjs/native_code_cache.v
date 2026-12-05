@@ -39,6 +39,7 @@ mut:
 	collect_cold_executables bool
 	eager_startup_candidate bool
 	eager_startup_batches int
+	quiet_hot_batch_attempted bool
 	cold_executables []&Executable
 	cold_executable_cursor int
 	entries       map[string]NativeCachedEntry
@@ -127,6 +128,8 @@ pub mut:
 	reused_template_disk_keys u64
 	eager_selected_bodies u64
 	eager_selected_instructions u64
+	quiet_hot_selected_bodies u64
+	quiet_hot_selected_instructions u64
 	last_error           string
 	encoded_disk_keys    u64
 	disk_keys_with_buffer_growth u64

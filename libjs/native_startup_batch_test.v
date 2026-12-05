@@ -254,6 +254,56 @@ fn test_eager_startup_default_requires_the_packaged_mapping_path() {
 	}
 }
 
+fn test_quiet_hot_batch_promotes_later_calls_once_before_draining() {
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		directory := os.join_path(os.temp_dir(), 'vox-native-quiet-hot-' + rand.uuid_v4())
+		defer { os.rmdir_all(directory) or {} }
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+			defer_keys_for_new_cache: true
+		})!
+		defer { vm.close_native_code() or {} }
+		mut tier := vm.native_tier?
+		original := tier.persistent?
+		asset := os.join_path(directory, 'packaged-runner')
+		os.write_file(asset, '')!
+		mut cache := &NativeCodeCache{
+			...*original
+			arm64_runner: asset
+			packaged_compiler: PackagedNativeCompiler{object: asset}
+		}
+		tier.persistent = cache
+		mut source := strings.new_builder(24_000)
+		for index in 0 .. 2 * cold_native_cache_key_batch_size + 16 {
+			source.writeln('function nextBody${index}(){return ${index}} nextBody${index}();')
+		}
+		source.writeln('function laterHot(x){return x+2} for(var i=0;i<60;i++) laterHot(i); laterHot(40)')
+		mut script := Script.parse(source.str(), vm.realm(), 'quiet-hot-batch.js', unsafe { nil })!
+		assert vm.run(mut script)!.as_i32() == 42
+		before := vm.native_code_cache_stats().deferred_key_executables
+		assert before > 2 * cold_native_cache_key_batch_size
+		assert !tier.resolve_quiet_hot_native_batch()
+		cache.eager_startup_batches = 1
+		cache.stats.compiled_executables = 1
+		expected := native_cache_quiet_hot_batch && native_cache_map_quiet_startup
+			&& native_cache_prioritize_startup && cache.can_map_packaged_batches()
+		assert tier.resolve_quiet_hot_native_batch() == expected
+		assert cache.collect_cold_executables
+		assert vm.native_code_cache_stats().deferred_key_executables == before - int(expected)
+		if expected {
+			_, selected := cache.select_hot_native_cache_batch(vm, tier, native_eager_startup_calls)!
+			assert selected.len == 1 && selected[0].name.str() == 'laterHot'
+		}
+		assert !tier.resolve_quiet_hot_native_batch()
+		assert !tier.resolve_background_native_cache_keys()
+		assert !cache.collect_cold_executables
+		assert vm.native_code_cache_stats().deferred_key_executables == before - int(expected) - cold_native_cache_key_batch_size
+	}
+}
+
 fn test_packaged_compiler_can_start_a_full_batch_before_resolving_later_keys() {
 	$if macos && arm64 {
 		native_bulk_functions_for_test = true

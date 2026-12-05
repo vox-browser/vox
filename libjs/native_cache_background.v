@@ -46,10 +46,12 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.background_batch != none { return }
-	minimum_calls := if !startup_only { u64(0) }
+	quiet_hot_batch := !startup_only && tier.resolve_quiet_hot_native_batch()
+	minimum_calls := if quiet_hot_batch { native_eager_startup_calls }
+		else if !startup_only { u64(0) }
 		else if cache.eager_startup_batches == 0 { native_initial_startup_calls }
 		else { native_eager_startup_calls }
-	keys_ready := if startup_only { tier.resolve_hot_native_cache_keys(minimum_calls) }
+	keys_ready := quiet_hot_batch || if startup_only { tier.resolve_hot_native_cache_keys(minimum_calls) }
 		else { tier.resolve_background_native_cache_keys() }
 	if !keys_ready || cache.pending.len == 0 { return }
 
@@ -73,6 +75,9 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		cache.eager_startup_batches++
 		cache.stats.eager_selected_bodies += u64(batch.keys.len)
 		cache.stats.eager_selected_instructions += u64(batch.build.stats.compiled_instructions)
+	} else if quiet_hot_batch {
+		cache.stats.quiet_hot_selected_bodies += u64(batch.keys.len)
+		cache.stats.quiet_hot_selected_instructions += u64(batch.build.stats.compiled_instructions)
 	}
 	spawn run_native_cache_background_batch(batch, invoker)
 }
