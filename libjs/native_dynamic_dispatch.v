@@ -121,30 +121,58 @@ fn (mut vm VM) execute_property_read(left Value, right Value, strict bool) !Valu
 	return Reference.for_value(left, key, none, strict).get_value(mut vm)
 }
 
+@[inline]
+fn record_interpreted_property_string_key(key_operand Operand) {
+	$if test {
+		if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
+		else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
+	}
+}
+
+// These reads only touch live shape metadata and data slots. They cannot call
+// a getter, coerce a key, or change the frame's value storage.
+@[inline]
+fn (mut vm VM) interpreted_shaped_read(object &Object, text &PrimitiveString, position u32, in_loop bool) Value {
+	inherited := position & inherited_property_hint != 0
+	value := if inherited {
+		// With own properties, checking the string filter before delegating
+		// can repeat receiver lookup work on a collision.
+		if !in_loop || object.properties.len != 0 { return js_special_empty_value() }
+		object.shaped_inherited_string_hint_value(text, position)
+	} else {
+		object.shaped_string_hint_value(text, position)
+	}
+	if value.is_special_empty_value() { return value }
+	$if test {
+		if property_hint_diagnostics {
+			if inherited { inherited_property_hint_hits++ }
+			else { property_hint_hits++ }
+		}
+	}
+	record_direct_property_read()
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.compact_reference_reads++
+			if inherited { tier.activity.interpreted_shaped_inherited_hits++ }
+			else { tier.activity.interpreted_shaped_string_hits++ }
+			if in_loop { tier.activity.inline_interpreted_shaped_hits++ }
+		}
+	}
+	return value
+}
+
 // execute_property_read() for a get_property instruction with its position hint.
-fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, strict bool, hint &u32) !Value {
-	if left.is_object() && use_compact_reference_reads() {
+// A loop that checked a shaped hint already classified both operands.
+fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, strict bool, hint &u32, shaped_hint_checked bool) !Value {
+	if shaped_hint_checked || (left.is_object() && use_compact_reference_reads()) {
 		object := unsafe { &Object(left.bits) }
-		key := if interpreted_shaped_string_reads && !convert_constant_keys && use_primitive_property_keys() && right.is_string() {
+		key := if shaped_hint_checked || (interpreted_shaped_string_reads && !convert_constant_keys
+			&& use_primitive_property_keys() && right.is_string()) {
 			text := unsafe { &PrimitiveString(right.bits) }
-			$if test {
-				if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
-				else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
-			}
-			position := unsafe { *hint }
-			if position < u32(object.properties.len) && object.property_shape != unsafe { nil } {
-				value := object.shaped_string_hint_value(text, position)
-				if !value.is_special_empty_value() {
-					$if test { if property_hint_diagnostics { property_hint_hits++ } }
-					record_direct_property_read()
-					if mut tier := vm.native_tier {
-						if tier.diagnostics {
-							tier.activity.compact_reference_reads++
-							tier.activity.interpreted_shaped_string_hits++
-						}
-					}
-					return value
-				}
+			record_interpreted_property_string_key(key_operand)
+			if !shaped_hint_checked {
+				value := vm.interpreted_shaped_read(object, text, unsafe { *hint }, false)
+				if !value.is_special_empty_value() { return value }
 			}
 			if direct_virtual_length_reads && use_direct_property_reads() {
 				if array := object.array_object {

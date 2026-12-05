@@ -97,7 +97,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		}
 		.get_property {
 			result = vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
-				executable.property_hint(frame.program_counter))!
+				executable.property_hint(frame.program_counter), false)!
 		}
 		.get_binding, .typeof_binding {
 			result = vm.execute_binding_read(instruction, executable, false)!
@@ -707,6 +707,7 @@ const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == 
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
+const inline_interpreted_shaped_reads = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_SHAPED_READS') != '0'
 const interpreted_call_argument_spans = os.getenv('VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS') != '0'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
@@ -1171,9 +1172,23 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						}
 					}
 					if (is_object || left.is_string()) && !right.is_special_empty_value() {
+						hint := executable.property_hint(pc)
+						shaped_hint_checked := inline_interpreted_shaped_reads && is_object
+							&& interpreted_shaped_string_reads && !convert_constant_keys
+							&& use_compact_reference_reads() && use_primitive_property_keys() && right.is_string()
+						if shaped_hint_checked {
+							value := vm.interpreted_shaped_read(unsafe { &Object(left.bits) },
+								unsafe { &PrimitiveString(right.bits) }, unsafe { *hint }, true)
+							if !value.is_special_empty_value() {
+								record_interpreted_property_string_key(instruction.rhs)
+								unsafe { values[slot.dst] = value }
+								pc++
+								continue
+							}
+						}
 						frame.program_counter = pc
 						result := vm.execute_property_read_at(left, right, instruction.rhs, instruction.strict,
-							executable.property_hint(pc)) or {
+							hint, shaped_hint_checked) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter

@@ -309,6 +309,44 @@ fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 		&& !convert_constant_keys && use_wide_property_hints() && use_direct_property_reads())
 }
 
+fn test_inline_interpreted_shape_reads_check_shadowing_and_leave_getters_and_coercion_to_vm() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	assert property_native_run(mut vm, '
+		function read(o,k){try{return o[k]}catch(e){return e}}
+		var parent={inheritedMarker:40,"7":20};
+		var object=Object.create(parent);
+		var first=read(object,"inheritedMarker")===40 && read(object,"inheritedMarker")===40;
+		parent.inheritedMarker=41;
+		var updated=read(object,"inheritedMarker")===41;
+		object.inheritedMarker=42;
+		var shadow=read(object,"inheritedMarker")===42 && read(object,"inheritedMarker")===42;
+		delete object.inheritedMarker;
+		Object.setPrototypeOf(object,{inheritedMarker:43,"7":44});
+		var changed=read(object,"inheritedMarker")===43 && read(object,"inheritedMarker")===43;
+		var numeric=read(object,"7")===44 && read(object,"7")===44;
+		var seen="";
+		var key={toString(){seen+="k";return "inheritedMarker"}};
+		Object.defineProperty(Object.getPrototypeOf(object),"inheritedMarker",{
+			get(){seen+="g";throw this}
+		});
+		var caught=read(object,key)===object && seen==="kg";
+		var proxy=new Proxy({inheritedMarker:45},{get(target,key){return target[key]+1}});
+		first && updated && shadow && changed && numeric && caught && read(proxy,"inheritedMarker")===46;
+	')!.to_boolean()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	expected := inline_interpreted_shaped_reads && inline_interpreter_dispatch
+		&& os.getenv('VOX_LIBJS_SLOW_CALLING_DISPATCH') == '' && interpreted_shaped_string_reads
+		&& !convert_constant_keys && use_wide_property_hints() && use_direct_property_reads()
+		&& use_compact_reference_reads() && use_primitive_property_keys()
+	assert (activity.interpreted_shaped_inherited_hits > 0) == expected
+	assert (activity.inline_interpreted_shaped_hits > activity.interpreted_shaped_inherited_hits) == expected
+}
+
 fn test_direct_virtual_lengths_preserve_key_conversion_and_exotic_reads() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
