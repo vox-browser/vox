@@ -18,7 +18,7 @@ const shape_key_length_limit = 128
 const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1' { 2048 } else { 16384 }
 const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
 const reuse_shape_append = os.getenv('VOX_LIBJS_REUSE_SHAPE_APPEND') != '0'
-const reuse_two_shape_appends = os.getenv('VOX_LIBJS_REUSE_TWO_SHAPE_APPENDS') != '0'
+const reuse_two_shape_appends = os.getenv('VOX_LIBJS_REUSE_TWO_SHAPE_APPENDS') == '1'
 const shape_diagnostics = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const shape_accessor = u8(8)
 
