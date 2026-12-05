@@ -3,6 +3,7 @@ module libjs
 import os
 
 const native_packed_key_rows = os.getenv('VOX_LIBJS_NATIVE_PACKED_KEY_ROWS') != '0'
+const native_instruction_key_row_bytes = 10 * int(sizeof(u32))
 
 $if test {
 	__global native_key_encoding_disabled bool

@@ -1,5 +1,6 @@
 module libjs
 
+import crypto.sha256
 import platform
 
 fn test_native_key_encoding_preserves_word_order_endianness_and_existing_prefix() {
@@ -63,5 +64,29 @@ fn test_native_instruction_key_rows_keep_relative_operands_and_unaligned_prefix(
 			assert !packed
 		}
 		assert bytes == expected
+	}
+}
+
+fn test_disk_native_key_reserves_argument_space_and_can_grow_for_reused_ranges() {
+	for reused in [false, true] {
+		mut executable := &Executable{native_cache_scope: 'scope'}
+		for index in 0 .. 32 {
+			executable.instructions << Instruction{op: .call, arguments: InstructionArguments{
+				offset: if reused { u32(0) } else { u32(index) }
+				len: 1
+			}}
+			if !reused || index == 0 { executable.argument_operands << Operand.local(3) }
+		}
+		executable.bytecode_length = u32(executable.instructions.len)
+		mut expected_bytes := []u8{}
+		for value in [u32(0), 0, 0, 0, executable.bytecode_length] {
+			native_key_u32(mut expected_bytes, value)
+		}
+		append_native_instruction_keys(mut expected_bytes, executable)
+		expected := sha256.hexhash('abi:source:file:scope:' + sha256.sum(expected_bytes).hex())
+		mut cache := NativeCodeCache{abi: 'abi'}
+		assert cache.encoded_key_in_workspace('source', 'file', executable) == expected
+		assert cache.stats.encoded_disk_keys == 1
+		assert cache.stats.disk_keys_with_buffer_growth == u64(if reused || !reserve_native_key_operands { 1 } else { 0 })
 	}
 }

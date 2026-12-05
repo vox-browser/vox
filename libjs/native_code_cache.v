@@ -10,6 +10,7 @@ import platform
 import time
 
 const native_sort_all_pending_keys = os.getenv('VOX_LIBJS_NATIVE_SORT_ALL_PENDING') == '1'
+const reserve_native_key_operands = os.getenv('VOX_LIBJS_NATIVE_RESERVE_KEY_OPERANDS') != '0'
 
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
 // a new VM can attach code before an executable's first instruction runs.
@@ -123,6 +124,8 @@ pub mut:
 	eager_selected_bodies u64
 	eager_selected_instructions u64
 	last_error           string
+	encoded_disk_keys    u64
+	disk_keys_with_buffer_growth u64
 }
 
 fn native_cache_binary_abi(executable string) !string {
@@ -335,7 +338,13 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 	header := [executable.registers_and_locals_count, executable.local_index_base,
 		u32(executable.constants.len), u32(executable.local_variable_names.len),
 		executable.bytecode_length]!
-	mut bytes := []u8{cap: header.len * 4 + executable.instructions.len * 40}
+	mut capacity := header.len * int(sizeof(u32)) + executable.instructions.len * native_instruction_key_row_bytes
+	// Compiler-produced calls normally reference disjoint ranges. Reused
+	// ranges can still append more bytes than this reservation covers.
+	if reserve_native_key_operands && executable.argument_operands.len <= (max_int - capacity) / int(sizeof(u32)) {
+		capacity += executable.argument_operands.len * int(sizeof(u32))
+	}
+	mut bytes := []u8{cap: capacity}
 	native_key_words(mut bytes, &header[0], header.len)
 	if append_native_instruction_keys(mut bytes, executable) {
 		cache.stats.packed_key_bytes += u64(bytes.len - header.len * int(sizeof(u32)))
@@ -344,6 +353,8 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 		cache.stats.accelerated_key_bytes += u64(bytes.len)
 	}
 	if use_native_key_encoding() { cache.stats.in_place_encoded_key_bytes += u64(bytes.len) }
+	cache.stats.encoded_disk_keys++
+	if bytes.cap > capacity { cache.stats.disk_keys_with_buffer_growth++ }
 	return native_cache_digest_string(cache.abi + ':' + source_hash + ':' +
 		filename_digest + ':' + executable.native_cache_scope + ':' +
 		native_cache_digest_bytes(bytes))
