@@ -12,6 +12,10 @@ import dom
 import encoding
 import fetch
 import http
+import os
+import processmetrics
+
+const scan_module_request_lines_in_words = os.getenv('VOX_HTML_MODULE_REQUEST_WORD_SCAN') != '0'
 
 pub enum TopLevelModule {
 	no
@@ -1013,18 +1017,24 @@ fn module_type_attribute(source string, start int) []ModuleRequestAttribute {
 	return [ModuleRequestAttribute{ key: 'type', value: value.value }]
 }
 
+fn module_request_line_end(source string, start int) int {
+	if scan_module_request_lines_in_words { return encoding.ascii_line_end(source, start) }
+	mut end := start
+	for end < source.len && source[end] !in [`\r`, `\n`] { end++ }
+	return end
+}
+
 // Runtime-neutral extraction of the static module requests needed to drive
 // graph fetching. Full syntax validation stays at the parser host boundary.
 pub fn parse_module_requests(source string) []ModuleRequest {
+	stage := processmetrics.begin_thread_instruction_substage('html_module_requests')
+	defer { stage.finish() }
 	mut requests := []ModuleRequest{}
 	mut next := 0
 	for next < source.len {
 		mut start := next
-		for next < source.len && source[next] !in [`\r`, `\n`] {
-			next++
-		}
-		mut end := next
-		next++
+		mut end := module_request_line_end(source, next)
+		next = end + 1
 		for start < end && source[start] in [` `, `\t`, `\v`, `\f`] { start++ }
 		for end > start && source[end - 1] in [` `, `\t`, `\v`, `\f`] { end-- }
 		// Only the matched specifiers escape this scan, as owned substrings.
