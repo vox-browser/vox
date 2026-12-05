@@ -320,12 +320,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.initialize_empty_static_fields { initialize_empty_static_fields(mut vm, left)! }
 		.get_argument { result = frame.argument(instruction.identifier) }
 		.get_rest_arguments {
-			mut values := []Value{}
-			for index := instruction.identifier; index < frame.passed_argument_count; index++ {
-				vm.consume_execution_budget()!
-				values << frame.argument(index)
-			}
-			result = Value.from_object(ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object)
+			result = Value.from_object(vm.create_rest_arguments(frame, instruction.identifier)!.object)
 		}
 		.enter_function_body { enter_function_body(mut vm, mut frame, executable)! }
 		.sync_iterator_step_value, .sync_iterator_elide, .sync_iterator_to_array {

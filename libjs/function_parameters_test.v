@@ -44,6 +44,42 @@ fn test_rest_parameters_make_fresh_arrays_without_mapping_arguments() {
 	assert parameters_eval(mut vm, 'function f(a=()=>arguments){var arguments=42;return typeof a()==="object"&&arguments===42};f()')!.as_bool()
 }
 
+fn test_rest_argument_copy_preserves_frame_bounds_and_budget() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut frame := ExecutionContext.create(reserved_register_count, []Value{}, 3)
+	frame.passed_argument_count = 3
+	frame.set_argument(1, Value.from_i32(41))
+	frame.set_argument(2, Value.from_i32(42))
+	vm.instruction_budget_active = true
+	vm.instruction_budget = 2
+	mut rest := vm.create_rest_arguments(frame, 1)!.object
+	assert vm.instruction_budget == 0
+	assert rest.array_object?.length == 2
+	frame.set_argument(1, Value.from_i32(99))
+	assert rest.get(mut vm, PropertyName.from_number(0))!.as_i32() == 41
+	assert rest.get(mut vm, PropertyName.from_number(1))!.as_i32() == 42
+
+	vm.instruction_budget = 1
+	if _ := vm.create_rest_arguments(frame, 1) {
+		assert false, 'The second argument must exhaust the budget'
+	} else {
+		assert is_throw_completion(err)
+		assert thrown_value(err).as_object().error_message()? == 'LibJS instruction budget exceeded'
+		assert vm.instruction_budget == 0
+	}
+
+	// Embedding-created frames can report passed arguments beyond their
+	// reserved slots. They still produce explicit undefined elements.
+	frame.passed_argument_count = 4
+	vm.instruction_budget_active = false
+	extended := vm.create_rest_arguments(frame, 1)!
+	assert extended.length == 3 && extended.object.has_own_property(PropertyName.from_number(2))
+	mut object := extended.object
+	assert object.get(mut vm, PropertyName.from_number(2))!.is_undefined()
+	assert vm.create_rest_arguments(frame, 4)!.length == 0
+}
+
 fn test_parameter_patterns_defaults_rest_and_iterator_closing() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -72,6 +108,9 @@ fn test_non_simple_parameters_reuse_native_code_in_a_fresh_vm() {
 		vm.diagnose_native_code(true)!
 		assert parameters_eval(mut vm, 'function f({a=1}={},...rest){return a+rest[0]};f(undefined,41)')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
+		expected_spans := if borrow_rest_argument_spans && use_fresh_array_storage() { u64(1) } else { u64(0) }
+		assert activity.rest_argument_spans == expected_spans
+		assert activity.rest_argument_span_values == expected_spans
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
 		vm.close_native_code()!

@@ -1,6 +1,51 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const borrow_rest_argument_spans = os.getenv('VOX_LIBJS_BORROW_REST_ARGUMENT_SPANS') != '0'
+
+// With actual arguments backed by the current frame, CreateArrayFromList
+// can copy them directly into its own property storage. No author code runs
+// during that copy, so the view is only needed while the frame is live.
+fn (mut vm VM) create_rest_arguments(frame &ExecutionContext, first u32) !&ArrayObject {
+	end := frame.passed_argument_count
+	if first < end && borrow_rest_argument_spans && use_fresh_array_storage()
+		&& end <= frame.argument_count && u64(frame.argument_count) <= u64(frame.values.len) {
+		count := end - first
+		// Match the existing per-argument charges. Keep its error path when
+		// the budget would run out before all arguments have been processed.
+		if !vm.instruction_budget_active || vm.instruction_budget >= u64(count) {
+			if vm.instruction_budget_active { vm.instruction_budget -= u64(count) }
+			offset := frame.arguments_offset() + int(first)
+			values := unsafe {
+				array{
+					data: &Value(frame.values.data) + offset
+					len: int(count)
+					cap: int(count)
+					element_size: int(sizeof(Value))
+					flags: .nofree | .nogrow
+				}
+			}
+			if mut tier := vm.native_tier {
+				if tier.diagnostics {
+					tier.activity.rest_argument_spans++
+					tier.activity.rest_argument_span_values += u64(count)
+				}
+			}
+			realm := vm.realm()
+			return ArrayObject.create_from(mut vm, realm, values, realm.array_prototype_record())
+		}
+	}
+	mut values := []Value{}
+	for index := first; index < end; index++ {
+		vm.consume_execution_budget()!
+		values << frame.argument(index)
+	}
+	realm := vm.realm()
+	return ArrayObject.create_from(mut vm, realm, values, realm.array_prototype_record())
+}
+
 // ECMAScriptFunctionObject.cpp::FunctionDeclarationInstantiation and the
 // upstream bytecode parameter initialization. Non-simple lists initialize in
 // order with all names initially in the TDZ. A separate body environment keeps

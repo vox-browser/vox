@@ -157,6 +157,8 @@ pub mut:
 	borrowed_bound_call_arguments u64
 	interpreted_direct_strict_equality_steps u64
 	compact_dense_parameter_plans u64
+	rest_argument_spans u64
+	rest_argument_span_values u64
 }
 
 pub struct NativeCodeStats {
