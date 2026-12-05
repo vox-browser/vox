@@ -194,6 +194,32 @@ fn test_a_rewrite_keeps_the_functions_this_process_did_not_use() {
 	assert third.parsed.is_from_code_cache() && third.parsed.syntax_is_released()
 }
 
+fn test_reusing_written_function_records_preserves_a_growing_cache() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-record-reuse-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm, main := code_cache_visit(directory, ['a'])
+	vm.syntax_idle_ns = 0
+	assert vm.release_idle_syntax(i64(1) << 62) >= 1
+	parsed := main.parsed
+	mut entry := code_cache_entry(parsed) or { panic('missing cache entry') }
+	assert entry.function_records_end > entry.code_table + 4 * parsed.function_table.entries.len
+	assert code_cache_call(mut vm, main, 'b', []) == 'b'
+	assert code_cache_field_function_name(mut vm, main, 'réponse') == 'réponse'
+	assert !parsed.syntax_is_released()
+	parsed.release_syntax()
+	assert entry.is_dirty()
+	// Compare the mapped metadata path against regenerating every record,
+	// including newly discovered class elements and newly compiled bodies.
+	regenerate := CodeCacheSource{...*entry, function_records_end: 0}
+	expected := encode_code_cache(&regenerate)!
+	entry.write(directory, code_cache_file(directory))!
+	assert entry.bytes == expected.bytes
+	mut reopened, cached := code_cache_visit(directory, ['a', 'b'])
+	assert code_cache_field_function_name(mut reopened, cached, 'réponse') == 'réponse'
+	assert cached.parsed.is_from_code_cache() && cached.parsed.syntax_is_released()
+}
+
 // The name of the anonymous function in the field that `name` computes.
 fn code_cache_field_function_name(mut vm VM, module_record &SourceTextModule, name string) string {
 	return code_cache_call(mut vm, module_record, 'field', [Value.from_string(vm.create_string_from_str(name))])

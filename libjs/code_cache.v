@@ -33,6 +33,7 @@ const code_cache_magic = 'VOXJSCC9'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
 const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FILE_WRITER') == '1'
+const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -62,6 +63,8 @@ mut:
 	// Offset of the file's table of executable offsets, by function index; 0
 	// where it has none. Entries found unusable are dropped here.
 	code_table          int = -1
+	// End of the ordinary function records written and mapped by this process.
+	function_records_end int
 	dropped             map[int]bool
 	// Every function that can be stored is (code_cache_completion.v).
 	complete            bool
@@ -488,6 +491,12 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 		source.bytes = mapped
 		source.top_level_offset = encoded.top_level
 		source.code_table = encoded.code_table
+		// Another process may have replaced the path after our rename. Only
+		// reuse our layout if the mapped header matches the one we wrote.
+		prefix_size := 4 + code_cache_magic.len + 16
+		source.function_records_end = if unsafe {
+			vmemcmp(mapped.data, encoded.bytes.data, prefix_size) == 0
+		} { encoded.function_records_end } else { 0 }
 		source.units_offset = encoded.units_offset
 		source.units_count = encoded.units_count
 		source.units_hash = encoded.units_hash
@@ -649,6 +658,7 @@ mut:
 	bytes       []u8
 	top_level   int
 	code_table  int
+	function_records_end int
 	units_offset int
 	units_count  int
 	units_hash   u64
@@ -729,21 +739,8 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	w.u32(u32(count))
 	record_table := w.reserve_table(count)
 	result.code_table = w.reserve_table(count)
-	for index in 0 .. count {
-		w.align()
-		position := w.bytes.len
-		if record := parsed.function_table.entries[index] {
-			w.function_record(record)!
-		} else if parsed.function_table.stored == unsafe { nil } {
-			continue
-		} else {
-			// Never created: copy it. Its names stay aligned at an even offset.
-			stored := parsed.function_table.stored.span(index) or { continue }
-			original := parsed.function_table.stored.bytes
-			w.append_span(unsafe { &u8(original.data) + stored.offset }, stored.len)
-		}
-		w.put_u32(record_table + 4 * index, u32(position))
-	}
+	w.write_function_records(source, record_table, result.code_table)!
+	result.function_records_end = w.bytes.len
 	w.u32(u32(parsed.synthesized_records.len))
 	for record in parsed.synthesized_records { w.function_record(record)! }
 	if parsed.syntax_type == .module {
@@ -817,6 +814,40 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	w.put_u32(prefix + 12, u32(digest >> 32))
 	result.bytes = w.bytes
 	return result
+}
+
+fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_table int, code_table int) ! {
+	start := w.bytes.len
+	end := source.function_records_end
+	// The same source and parser options fix ordinary function metadata and
+	// its offsets. Later writes add code or synthesized class elements.
+	if code_cache_reuse_function_records && !code_cache_legacy_file_writer
+		&& code_table == source.code_table && end > start && end <= source.bytes.len {
+		previous := &u8(source.bytes.data)
+		unsafe {
+			C.memcpy(&u8(w.bytes.data) + record_table, previous + record_table, code_table - record_table)
+			w.append_span(previous + start, end - start)
+		}
+		if report_syntax_release {
+			eprintln('LibJS code cache: reused ${end - start} B of function records for ${source.parsed.source_text.len} B of source')
+		}
+		return
+	}
+	table := &source.parsed.function_table
+	for index in 0 .. table.entries.len {
+		w.align()
+		position := w.bytes.len
+		if record := table.entries[index] {
+			w.function_record(record)!
+		} else if table.stored == unsafe { nil } {
+			continue
+		} else {
+			// Never created: copy it. Its names stay aligned at an even offset.
+			stored := table.stored.span(index) or { continue }
+			w.append_span(unsafe { &u8(table.stored.bytes.data) + stored.offset }, stored.len)
+		}
+		w.put_u32(record_table + 4 * index, u32(position))
+	}
 }
 
 // Appends an executable and records where in the head's table.
