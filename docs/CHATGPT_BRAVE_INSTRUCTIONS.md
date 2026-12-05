@@ -1,5 +1,179 @@
 # ChatGPT instruction comparison
 
+## Borrowing LibJS bound-call arguments on December 5, 2026
+
+The baseline replay used executable SHA-256
+`72741d93a6ef8c81a1aeafdc612cc668ca5942d89b18e83367590cdfa592898d`.
+The warm process reopened 4,395 bodies, recorded one cache miss
+and compiled zero bodies with the compiler disabled. The replay
+recorded 683,214 native planned calls, 391,776 native entries and
+14,118,909 direct steps. The separate wall sample recorded 298
+main-thread observations. The cold training and warm observation
+matched the retained 1× capture. Browser, driver and guard exited
+zero in each at 685,670,400 and 648,232,960 bytes peak sampled RSS.
+The warm visit was diagnostic because of its miss.
+
+Bound calls now pass an existing argument slice directly when
+only one side supplies arguments and the concrete callee copies
+them before executing code. When both sides supply a short list,
+LibJS puts the prefix and incoming arguments in one stack
+snapshot. Custom targets, proxies and longer concatenations
+keep owned lists. Bound construction keeps its existing
+argument preparation. `VOX_LIBJS_BORROW_BOUND_CALL_ARGUMENTS=0`
+selects the earlier call path.
+
+### Compiled-call fixtures
+
+Each process reopened the same three compiled bodies with
+`/usr/bin/false` as its compiler. An untimed eligibility check
+verified direct native steps, planned calls and zero cache misses.
+The timed region made 180,000 calls through compiled JavaScript
+with native diagnostics disabled and verified the result sum.
+Each workload used seven alternating pairs.
+
+| Bound arguments | Owning list | Borrowed list or stack copy | Median change |
+| --- | ---: | ---: | ---: |
+| Saved arguments only | 1,691,379,221 | 1,640,970,137 | −2.98% |
+| Incoming arguments only | 1,821,310,134 | 1,760,332,863 | −3.35% |
+| Saved and incoming arguments | 1,790,016,706 | 1,748,453,769 | −2.32% |
+| Wide owning-list control | 2,054,055,895 | 2,057,469,941 | +0.17% |
+
+| Pair | Saved, control / candidate | Incoming | Mixed | Wide |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1,692,701,552 / 1,641,596,802 | 1,822,656,312 / 1,762,888,180 | 1,790,898,038 / 1,748,453,769 | 2,054,898,533 / 2,062,768,846 |
+| 2 | 1,691,379,221 / 1,641,596,878 | 1,821,310,134 / 1,760,263,286 | 1,790,307,367 / 1,748,771,887 | 2,054,055,895 / 2,057,469,941 |
+| 3 | 1,691,375,839 / 1,640,970,137 | 1,820,434,292 / 1,760,816,883 | 1,790,016,706 / 1,747,235,864 | 2,051,545,806 / 2,056,013,308 |
+| 4 | 1,690,778,674 / 1,640,915,002 | 1,821,225,401 / 1,760,332,863 | 1,790,431,699 / 1,747,696,948 | 2,057,790,820 / 2,056,068,038 |
+| 5 | 1,690,910,040 / 1,640,568,608 | 1,821,460,177 / 1,760,123,982 | 1,788,290,652 / 1,752,671,089 | 2,055,257,998 / 2,056,790,852 |
+| 6 | 1,693,008,338 / 1,641,087,973 | 1,821,358,191 / 1,760,030,140 | 1,788,161,452 / 1,748,381,282 | 2,051,474,827 / 2,059,719,119 |
+| 7 | 1,691,409,959 / 1,640,821,889 | 1,821,189,022 / 1,760,972,335 | 1,786,550,347 / 1,750,793,655 | 2,052,836,810 / 2,058,461,783 |
+
+The fixture executable SHA-256 was
+`66c84732e7b3d875e395b564b34501065aff6de9fbd73a3a82543885bb5fccc8`.
+The build and fixture guard exited zero at 2,037,628,928
+bytes peak sampled RSS.
+
+Two discarded call prototypes had smaller effects. Encoding three
+or four scattered slots, including a variant with one frame-length
+check, changed fixture medians by less than 0.1%. A separate
+zero-argument dispatch shortcut saved 0.39% on the JavaScript
+fixture and 1.11% on the builtin fixture. Its one-argument and
+four-argument controls rose 0.15% and 0.04%.
+
+### Focused checks
+
+Bound calls, bound construction, retained argument storage,
+argument forwarding and native cache reopening passed under both
+switch settings. The tests cover mapped arguments, native
+argument views, direct receivers, nested bound calls, custom
+callables that retain their slices and restored frames after
+errors. Default GC, no GC and poisoned production preallocation
+guards exited zero at 985,563,136, 995,065,856 and 1,652,539,392
+bytes peak sampled RSS.
+
+Tests used V `0.5.2 93c6188` with
+`-enable-globals -memory-limit 10G -cc clang`. Production
+used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+and staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST comparison passed 99 of 100 and exited 1 for
+the existing `classes.js` mismatch.
+
+### Cold launch through PNG capture
+
+Managed commit `7efb203a3` used 33 parallel C units and
+passed the headless smoke check. The executable SHA-256 was
+`2f8b899fec9880aec4d60a6c70f93efa60539a5e208d908db557ba1569f22773`.
+The verified build input included the existing checkout changes
+and had SHA-256
+`ad8cbcae0fe265f713a57482362ab0441321ea36331dc091d8034c3b570623c0`.
+The managed guard exited zero at 10,730,881,024 bytes peak sampled RSS.
+
+Both browsers used fresh processes, private profiles and empty
+browser caches. The archive retained the original scripts and
+unchanged 1024×768 2× pixel reference, with an unfocused document
+and a five-second settle. OS filesystem and shader caches were
+retained. Exclusive coalition counts start at creation and include
+exited owned helpers. Vox ends at PNG encoding. Brave’s interval
+brackets encoding and CDP delivery. GPU work and outside-coalition
+services are excluded. Content audit and teardown follow capture.
+
+Brave application version was `158.1.100.62`. The pinned Brave
+executable and framework and the Vox LibJS runner and AVIF library
+hashes match the preceding cohort. The archive manifest and
+2× pixel reference hashes also match.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,168,999,386 | 17,348,160,766–17,377,169,145 | 6,052 | 6 |
+| 2 | 28,347,928,229 | 16,928,000,523–16,932,103,819 | 5,031 | 7 |
+| 3 | 28,840,741,896 | 16,870,462,039–16,882,137,454 | 5,284 | 7 |
+| 4 | 28,076,989,389 | 16,932,021,964–16,962,238,314 | 5,794 | 6 |
+| 5 | 28,860,842,695 | 16,856,324,875–16,862,771,123 | 5,408 | 7 |
+| 6 | 29,063,384,357 | 16,903,768,426–16,904,241,392 | 6,175 | 7 |
+| 7 | 28,262,009,937 | 17,128,499,030–17,129,873,620 | 6,692 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. The Vox median was 28,347,928,229, 67.46%
+above Brave’s median lower bound of 16,928,000,523. The conservative
+ratio was 1.7242×. The 10% gate remained unmet
+(`290,633,843,570 > 151,706,923,875`).
+One-minute host load ranged from 11.93 to 21.59 on the
+18-CPU host. The guard adopted 51 processes and sampled
+871,153,664 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Same-executable cold control
+
+Both arms used the pinned Vox executable and cold private profiles.
+The control built the owning argument list for each bound call.
+
+| Pair | Borrowed arguments | Owning list | Compiled bodies, borrowed / owning | Collections, borrowed / owning |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,984,254,563 | 27,848,842,302 | 5,924 / 5,291 | 6 / 6 |
+| 2 | 28,017,303,641 | 28,070,036,892 | 6,181 / 6,307 | 6 / 6 |
+| 3 | 29,033,189,100 | 27,474,292,183 | 5,544 / 5,539 | 7 / 6 |
+| 4 | 27,447,261,381 | 27,541,030,065 | 5,030 / 5,156 | 6 / 6 |
+
+All eight launches passed content, exact-pixel, ownership and
+kernel exit checks. The median rose 1.10%.
+Two enabled visits used fewer instructions. The third enabled
+visit ran one extra heap collection, while both arms compiled
+about 5,540 bodies. The ranges overlapped.
+The whole-page effect remains uncertain.
+One-minute host load ranged from 10.84 to 12.46 on the
+18-CPU host. The guard adopted 16 processes and sampled
+768,081,920 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Native cache reopening and live guest chat
+
+The active cold visit compiled 10,941 bodies and recorded 26,619
+native entries. The longer cold visit compiled 14,145 bodies.
+A fresh process selected `/usr/bin/false` as its compiler, reopened
+4,397 bodies and ran 391,773 native entries and 14,125,816 direct
+steps with zero misses, new compilations or compiler calls.
+The cold, training and compiler-disabled visits each used the
+bound-call shortcut 35 times. This workload exercised the
+shortcut infrequently.
+
+All three visits matched the retained active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+with JavaScriptCore uninitialized and no reported script errors.
+Browsers, drivers and guards exited zero at 690,634,752,
+680,280,064 and 545,865,728 bytes peak sampled RSS.
+
+A fresh signed-out session submitted “Reply with exactly hello”
+over the configured SOCKS route using native keyboard input.
+The paint audit and final PNG showed the prompt and a separate
+“hello” reply. The page logged an initial lightweight transport
+error and completed the conversation. LibJS ran 1,223,223 native
+entries, 40,704,909 direct steps and 243 bound-call shortcuts
+with JavaScriptCore uninitialized. Browser, driver and guard
+exited zero at 1,081,049,088 bytes peak sampled RSS. The window
+PNG SHA-256 was
+`bf08d3080454b995bbe8965d1ae65f31629085c53105cb88fb648a0a5a5f193d`.
+
 ## Reusing LibJS call-environment cleanup decisions on December 5, 2026
 
 A warm replay on executable SHA-256
