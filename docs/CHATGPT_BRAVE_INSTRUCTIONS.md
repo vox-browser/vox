@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## Retaining idle LibJS syntax for native templates on December 5, 2026
+
+The cold diagnostic on executable SHA-256
+`ea88414b063f478deeb4f42bea379d113702d634517c71955b0d7752435bdecd`
+logged 58 reparses of released JavaScript sources covering
+1,725,080 input bytes before PNG encoding. By shutdown it logged
+142 reparses covering 2,459,654 input bytes. Browser, driver and
+guard exited zero at 793,608,192 bytes sampled peak RSS. The native template scheduler can encounter
+a source after idle cleanup releases its syntax and writes a partial
+file. Preparing the remaining uncalled functions then reparses
+the source.
+
+A queued native template job can now retain the syntax after an
+ordinary idle deadline, for up to three additional seconds. Each
+VM reserves up to 64 MiB of detached syntax arenas for this
+purpose. The GC builds charge an estimate based on source size.
+Completion writes compiled bytecode and releases held syntax.
+Expiry writes the normal partial file. Cancellation while the VM
+is idle publishes a deferred partial file and hands remaining work
+to the existing completion helper. `VOX_LIBJS_CODE_CACHE_RETAIN_TEMPLATE_SYNTAX=0`
+selects the previous release policy on the same executable.
+
+### Template preparation fixture
+
+The fixture defined 64 distinct JavaScript modules with 16 functions
+each. It ran a checked call in each before timing. The timed interval
+began with idle cleanup and ended when the native template pass had
+prepared the remaining bodies and written the code-cache files.
+Both policies produced 1,024 prepared bodies and 64 complete files.
+The original policy released all 64 sources at the first deadline.
+The new policy reserved 20,971,520 bytes of syntax and held all 64
+until completion. Each trial used a fresh process and empty profile.
+
+| Pair | Earlier release | Retained syntax |
+| ---: | ---: | ---: |
+| 1 | 471,059,693 | 223,501,938 |
+| 2 | 472,817,531 | 223,412,485 |
+| 3 | 474,565,076 | 226,349,644 |
+| 4 | 471,366,750 | 223,792,388 |
+| 5 | 471,594,828 | 225,050,363 |
+| 6 | 473,073,273 | 225,027,136 |
+| 7 | 473,427,212 | 224,610,825 |
+
+The median fell from 472,817,531 to 224,610,825 calling-thread
+instructions, a 52.50% reduction. The production-preallocation
+fixture executable SHA-256 was
+`77c526e05c983b5b0be94c5c8a6c03469423b9ee11a6f56320f51dd55b202b33`.
+The source and driver SHA-256 values were
+`1d3c0d79aa130b8519fa853faf39c445573bbaad711cd534fc429073b0da879b`
+and `506bb1cc76d1bac84d75d3675eca34e8c1755620550926dbdcaa37b2e8939de2`.
+The compiler and runtime guards exited zero at 2,082,373,632
+and 59,998,208 bytes peak sampled RSS.
+The one-minute host load began at 12.00 on 18 logical CPUs.
+
+### Focused checks
+
+Commit `6c5014877` passed the native module template, syntax release
+and persistent cache suites under both policies in default GC,
+`-gc none` and production preallocation with arena and retired-heap
+poisoning. The regression covers duplicate reservation, completion
+while held, deadline expiry, shutdown handoff and a successful
+completion-helper reopen. The tests used V `0.5.2 93c6188` with
+`-memory-limit 10G -enable-globals -cc clang`. Production added
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with compiler
+SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+The three focused guards exited zero at 990,937,088, 923,369,472
+and 1,604,255,744 bytes peak sampled RSS.
+
+### Production replay diagnostics
+
+Managed receipt `20261205-091854-7df2a9b8` published a build with 33
+parallel production C units. Its executable SHA-256 was
+`45e0e8d4ef74b72787841929367b33d0a257322dc9c748507f744d822855d186`
+and the verified input SHA-256, including existing local changes,
+was `0756c2b8e21de9b88602d24342334652285cd6ecf0fdc31d6578664eb623b8f8`.
+The build guard exited zero at 10,726,342,656 bytes peak sampled
+RSS. The headless startup check passed.
+
+Both instrumented 1× visits used this executable. The earlier
+policy counted 70 main-thread reparses and 1,240,511,557 exclusive
+instructions in them before PNG encoding. The retained-syntax
+policy counted 52 reparses and 739,634,665 instructions. The same
+visits performed 227 and 210 bytecode-cache writes respectively.
+They compiled 11,700 and 10,518 bodies by browser shutdown. Their
+different compilation totals and the cost of instrumentation
+limit attribution. The traced reparses covered 1,684,613 and
+1,080,896 input bytes. Both visits reparsed a 621,280-byte
+module for about 459 million instructions. The earlier visit
+also spent 335,975,967 instructions reparsing a 387,957-byte module
+that the retained visit did not reparse before capture. The coalition totals are excluded because the
+diagnostics inherited a host coalition.
+
+Both diagnostics executed LibJS and matched the active PNG
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exited zero at 670,662,656 and
+681,852,928 bytes peak RSS. JavaScriptCore stayed uninitialized.
+
+### Cold launch through PNG capture
+
+Both browsers used fresh processes, private profiles and empty
+browser caches. The replay preserved the original archived
+author scripts, used an unfocused 1024×768 viewport at 2× and
+settled for five seconds. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the retained reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The locally compiled verifier reported zero changed pixels for
+identical inputs and one for the one-pixel control.
+
+OS filesystem and shader caches were retained. Exclusive
+coalition counts start at creation and include exited owned
+helpers. Vox ends at PNG encoding. Brave’s bounds bracket
+capture and CDP delivery. Content audits and teardown follow
+capture. GPU and outside-coalition work are excluded.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Executable, native-library, tool and replay identities held for all
+measured trials.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,980,606,928 | 16,962,669,669–16,978,924,601 | 4,391 | 6 |
+| 2 | 26,951,211,822 | 16,958,340,659–16,972,152,135 | 4,387 | 6 |
+| 3 | 27,056,109,814 | 17,090,174,162–17,116,396,308 | 4,640 | 6 |
+| 4 | 26,826,401,509 | 16,942,070,041–16,958,765,557 | 4,002 | 6 |
+| 5 | 27,079,437,077 | 17,138,621,038–17,153,569,849 | 4,263 | 6 |
+| 6 | 27,008,022,903 | 16,945,303,194–16,976,977,324 | 4,258 | 6 |
+| 7 | 27,314,132,707 | 17,010,169,468–17,010,481,024 | 5,925 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. Vox used a median 27,008,022,903
+instructions, 59.22% above Brave’s lower-bound median of
+16,962,669,669. The conservative ratio was 1.6122×. The 10%
+gate remained unmet (`273,141,327,070 > 152,478,630,369`). The
+driver used its 0.95 threshold. It and the guard exited 1 for
+the unmet performance gate. The guard adopted 52 processes and
+sampled 876,462,080 bytes peak RSS. One-minute launch loads ranged
+from 5.58 to 10.23 on 18 logical CPUs.
+
+### Same-executable comparison
+
+Four alternating fresh Vox pairs selected retention or earlier
+release using the same production executable, archive, capture
+endpoint and pixel reference.
+
+| Pair | Retained syntax | Earlier release | Compiled bodies, retained / earlier | Collections, retained / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,757,254,243 | 27,312,608,419 | 3,747 / 3,744 | 6 / 6 |
+| 2 | 27,509,104,052 | 27,033,142,013 | 4,142 / 3,873 | 7 / 6 |
+| 3 | 26,941,458,700 | 27,551,883,099 | 4,515 / 4,131 | 6 / 6 |
+| 4 | 28,172,518,452 | 27,195,158,495 | 8,969 / 4,389 | 6 / 6 |
+
+The retained policy’s median was 27,225,281,376, compared with
+27,253,883,457 for the earlier policy, a 0.10% decrease. Retention
+was lower in two pairs. One retained visit compiled 8,969 bodies,
+roughly twice the largest earlier-policy count. The ranges overlap
+and the result leaves the whole-page effect uncertain. Every capture
+passed content, pixel, ownership and kernel exit checks under LibJS.
+The driver and guard returned 1 for the missed comparison gate.
+The guard adopted 16 processes and sampled 772,538,368 bytes peak
+RSS. One-minute load ranged from 5.22 to 5.80 on 18 logical CPUs.
+
+### Native compilation and live guest chat
+
+The cold training visit compiled 14,145 JavaScript bodies
+in-process and ran 36,851 native entries. A fresh process reopened
+the trained cache with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`
+and strict reuse verification. LibJS recorded 4,395 native-cache
+hits, zero misses or new compilations, 391,782 native entries
+and 14,119,028 fast steps. Both visits matched the retained
+active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized. Browser, driver and guard
+exits were zero. The respective peak sampled RSS values were
+689,012,736 and 554,778,624 bytes.
+
+A fresh signed-out window focused the live ChatGPT composer with
+native input, submitted “reply with exactly hello” and displayed
+“hello” as the separate response. The initial lightweight transport
+reported an error before the successful interaction. LibJS stayed
+active with JavaScriptCore uninitialized and recorded 32,760
+compiled bodies and 858,457 native entries. The window capture
+SHA-256 was
+`6e240a429cf59e8479599af56edc8c723127a878c6c1f142ce5d3af14db91d2d`.
+Browser, driver and memory guard exited zero at 1,121,337,344
+bytes peak sampled RSS.
+
 ## Packing LibJS function metadata on December 5, 2026
 
 The diagnostic cold trace on executable SHA-256
