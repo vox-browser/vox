@@ -336,7 +336,7 @@ fn (mut function ECMAScriptFunction) call_with_new_target(mut vm VM, this_value 
 fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, arguments []Value, new_target Value, class_constructor ?&BaseClassFunction, async_execution ?&AsyncExecution) !Value {
 	// compile() returns an existing body before considering a new compilation.
 	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
-	call_plan := function.call_plan(executable)
+	call_plan := function.call_plan(mut vm, executable)
 	simple_parameters := call_plan.simple_parameters
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()

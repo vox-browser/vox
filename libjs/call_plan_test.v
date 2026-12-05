@@ -89,13 +89,13 @@ fn test_call_plan_is_shared_by_closures_and_rebuilt_for_new_metadata() {
 	plan := first.call_plan or { panic('Missing call plan') }
 	assert plan.parameter_slots.len == 1 && plan.parameter_slots[0] >= 0
 	assert plan.environment_vars.len == 0
-	assert voidptr(functions[0].call_plan(first)) == voidptr(plan)
+	assert voidptr(functions[0].call_plan(mut vm, first)) == voidptr(plan)
 	// Replacement register metadata (a reloaded body) gets its own plan.
 	changed := &Executable{
 		...*second
 		function_register_bindings: second.function_register_bindings.clone()
 	}
-	rebuilt := functions[1].call_plan(changed)
+	rebuilt := functions[1].call_plan(mut vm, changed)
 	assert voidptr(rebuilt) != voidptr(plan) && rebuilt.parameter_slots == plan.parameter_slots
 	assert voidptr(first.call_plan?) == voidptr(plan)
 }
@@ -130,20 +130,33 @@ fn test_complex_call_plan_keeps_nested_names_in_parameter_order() {
 fn test_simple_call_plan_indexes_duplicates_and_keeps_missing_register_values() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	defer { vm.close_native_code() or {} }
 	mut script := Script.parse('
 		function packed(a,b,c){return a+b+(c===undefined?0:c)}
+		function single(a){return a===undefined ? 9 : a}
 		function mapped(a,a,b){arguments[1]=40;return arguments[0]===7?a+b:0}
-		packed(40,2,99)+packed(40,2)+mapped(7,1,2)
+		packed(40,2,99)+packed(40,2)+mapped(7,1,2)+single(5,88)+single()
 	', vm.realm(), 'simple-call-plan-layout.js', unsafe { nil })!
-	assert vm.run(mut script)!.as_double() == 225
+	assert vm.run(mut script)!.as_double() == 239
 	if !use_simple_parameter_plan || look_up_call_parameters { return }
 	packed := vm.global_object().get(mut vm, PropertyName.from_str('packed'))!.as_function() as ECMAScriptFunction
+	single := vm.global_object().get(mut vm, PropertyName.from_str('single'))!.as_function() as ECMAScriptFunction
 	mapped := vm.global_object().get(mut vm, PropertyName.from_str('mapped'))!.as_function() as ECMAScriptFunction
 	packed_plan := packed.executable.call_plan?
+	single_plan := single.executable.call_plan?
 	mapped_plan := mapped.executable.call_plan?
 	assert packed_plan.first_dense_parameter_slot >= 0
+	assert packed_plan.parameter_slots.len == 3
+	assert packed_plan.simple_bindings.len == if compact_dense_parameter_plans { 0 } else { 3 }
+	assert single_plan.parameter_slots.len == 1
+	assert (single_plan.first_dense_parameter_slot >= 0) == compact_dense_parameter_plans
+	assert single_plan.simple_bindings.len == if compact_dense_parameter_plans { 0 } else { 1 }
 	assert mapped_plan.first_dense_parameter_slot < 0
 	assert mapped_plan.simple_bindings.map(it.environment_index) == [0, 0, 1]
+	activity := vm.diagnose_native_code(false)!
+	assert activity.compact_dense_parameter_plans == if compact_dense_parameter_plans { u64(2) } else { u64(0) }
 }
 
 fn test_fused_call_parameter_bindings_keep_flags_order_and_serials() {
@@ -172,10 +185,11 @@ fn test_compiled_fused_call_parameters_keep_captures_and_mapped_arguments() {
 	directory := os.join_path(os.temp_dir(), 'vox-fused-parameters-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	source := '
+		function dense(a,b){return b===undefined?a:a+b}
 		function capture(a,a,b){return ()=>b===undefined ? String(a) : a+b}
 		function mapped(a,a,b){arguments[1]=40;return ()=>a+b}
 		var retained=capture(1,40,2), missing=capture(42), aliases=mapped(7,1,2);
-		retained()===42 && missing()==="undefined" && aliases()===42 && retained()===42;
+		retained()===42 && missing()==="undefined" && aliases()===42 && retained()===42 && dense(40,2,33)===42 && dense(42)===42;
 	'
 	for visit in 0 .. 2 {
 		mut vm := VM.create()

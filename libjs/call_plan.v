@@ -9,6 +9,7 @@ const use_simple_parameter_plan = os.getenv('VOX_LIBJS_SIMPLE_PARAMETER_PLAN') !
 const look_up_call_parameters = os.getenv('VOX_LIBJS_LOOK_UP_CALL_PARAMETERS') == '1'
 const look_up_call_vars = os.getenv('VOX_LIBJS_LOOK_UP_CALL_VARS') == '1'
 const cache_arguments_binding = os.getenv('VOX_LIBJS_CACHE_ARGUMENTS_BINDING') != '0'
+const compact_dense_parameter_plans = os.getenv('VOX_LIBJS_COMPACT_DENSE_PARAMETER_PLANS') != '0'
 
 enum PlannedArgumentsBinding {
 	unknown
@@ -45,7 +46,7 @@ struct FunctionCallPlan {
 }
 
 @[inline]
-fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCallPlan {
+fn (function &ECMAScriptFunction) call_plan(mut vm VM, executable &Executable) &FunctionCallPlan {
 	if plan := executable.call_plan {
 		if plan.bindings == executable.function_register_bindings.data
 			&& plan.count == executable.function_register_bindings.len
@@ -55,10 +56,20 @@ fn (function &ECMAScriptFunction) call_plan(executable &Executable) &FunctionCal
 			return plan
 		}
 	}
-	return function.build_call_plan(executable)
+	return function.build_call_plan(mut vm, executable)
 }
 
-fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &FunctionCallPlan {
+@[direct_array_access]
+fn dense_parameter_range_start(slots []i64) i64 {
+	if slots.len == 0 || slots[0] < 0 { return -1 }
+	first := slots[0]
+	for index in 1 .. slots.len {
+		if slots[index] != first + i64(index) { return -1 }
+	}
+	return first
+}
+
+fn (function &ECMAScriptFunction) build_call_plan(mut vm VM, executable &Executable) &FunctionCallPlan {
 	persistent := platform.enter_persistent()
 	simple := function.data.simple_parameters()
 	parameters := function.data.parameter_list()
@@ -71,38 +82,15 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	mut simple_bindings := []SimpleCallParameter{}
 	mut first_dense_parameter_slot := i64(-1)
 	if use_simple_parameter_plan && simple {
-		simple_bindings = []SimpleCallParameter{cap: parameters.len}
-		mut next_environment_index := 0
-		if !look_up_call_parameters && slots.len > 1 { first_dense_parameter_slot = slots[0] }
-		for index, parameter in parameters {
-			slot := slots[index]
-			if first_dense_parameter_slot >= 0 && slot != first_dense_parameter_slot + i64(index) {
-				first_dense_parameter_slot = -1
-			}
-			if slot >= 0 {
-				simple_bindings << SimpleCallParameter{slot: slot}
-				continue
-			}
-			name := (parameter.binding as IdentifierBinding).identifier.name
-			mut previous_index := -1
-			if !look_up_call_parameters {
-				for i, previous in simple_bindings {
-					if previous.slot < 0 && previous.name == *name {
-						previous_index = i
-						break
-					}
-				}
-			}
-			if previous_index >= 0 {
-				simple_bindings << simple_bindings[previous_index]
-				continue
-			}
-			simple_bindings << SimpleCallParameter{
-				// Environment names must outlive the optional syntax arena.
-				name: name.clone()
-				environment_index: next_environment_index
-			}
-			next_environment_index++
+		if compact_dense_parameter_plans && !look_up_call_parameters {
+			first_dense_parameter_slot = dense_parameter_range_start(slots)
+		}
+		if first_dense_parameter_slot < 0 {
+			// Sparse layouts and environment parameters need one record per
+			// formal. A dense layout only uses the first slot and parameter count.
+			simple_bindings, first_dense_parameter_slot = build_simple_call_bindings(parameters, slots)
+		} else if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.compact_dense_parameter_plans++ }
 		}
 	}
 	mut variables := []Utf16String{}
@@ -157,6 +145,48 @@ fn (function &ECMAScriptFunction) build_call_plan(executable &Executable) &Funct
 	return plan
 }
 
+fn build_simple_call_bindings(parameters []FunctionParameter, slots []i64) ([]SimpleCallParameter, i64) {
+	mut first_dense_parameter_slot := i64(-1)
+	mut simple_bindings := []SimpleCallParameter{cap: parameters.len}
+	mut next_environment_index := 0
+	// The comparison policy retains the original dense detection while it
+	// builds the per-parameter records. The new policy already checked it.
+	if !compact_dense_parameter_plans && !look_up_call_parameters && slots.len > 1 {
+		first_dense_parameter_slot = slots[0]
+	}
+	for index, parameter in parameters {
+		slot := slots[index]
+		if first_dense_parameter_slot >= 0 && slot != first_dense_parameter_slot + i64(index) {
+			first_dense_parameter_slot = -1
+		}
+		if slot >= 0 {
+			simple_bindings << SimpleCallParameter{slot: slot}
+			continue
+		}
+		name := (parameter.binding as IdentifierBinding).identifier.name
+		mut previous_index := -1
+		if !look_up_call_parameters {
+			for i, previous in simple_bindings {
+				if previous.slot < 0 && previous.name == *name {
+					previous_index = i
+					break
+				}
+			}
+		}
+		if previous_index >= 0 {
+			simple_bindings << simple_bindings[previous_index]
+			continue
+		}
+		simple_bindings << SimpleCallParameter{
+			// Environment names must outlive the optional syntax arena.
+			name: name.clone()
+			environment_index: next_environment_index
+		}
+		next_environment_index++
+	}
+	return simple_bindings, first_dense_parameter_slot
+}
+
 fn (function &ECMAScriptFunction) plan_arguments_binding() PlannedArgumentsBinding {
 	if !cache_arguments_binding || !use_simple_parameter_plan || function.data.released
 		|| function.source == unsafe { nil } || function.source.parsed_source == unsafe { nil } {
@@ -193,7 +223,7 @@ fn (plan &FunctionCallPlan) initialize_simple_parameters(mut vm VM, mut frame Ex
 	mut environment FunctionEnvironment, local_index_base u32, arguments []Value) ! {
 	mut values := unsafe { &Value(frame.values.data) }
 	if !look_up_call_parameters && plan.first_dense_parameter_slot >= 0 {
-		count := plan.simple_bindings.len
+		count := plan.parameter_slots.len
 		start := u64(local_index_base) + u64(plan.first_dense_parameter_slot)
 		if start + u64(count) > u64(frame.values.len) { panic('Parameter register is outside its frame') }
 		present := if arguments.len < count { arguments.len } else { count }

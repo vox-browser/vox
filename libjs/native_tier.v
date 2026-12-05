@@ -154,6 +154,7 @@ pub mut:
 	json_direct_data_properties u64
 	borrowed_bound_call_arguments u64
 	interpreted_direct_strict_equality_steps u64
+	compact_dense_parameter_plans u64
 }
 
 pub struct NativeCodeStats {
