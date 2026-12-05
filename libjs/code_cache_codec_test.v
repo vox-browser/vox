@@ -2,6 +2,7 @@
 module libjs
 
 import hash
+import math
 
 const code_cache_probe_source = '
 var big = 12345678901234567890123n, neg = -big, ratio = 0.125, flag = true, nothing = null;
@@ -39,6 +40,31 @@ fn test_cache_utf16_fields_preserve_empty_lengths_alignment_and_raw_units() {
 		assert reader.units()!.len() == 0
 		assert reader.units()! == text
 		assert reader.u8()! == 0x7f
+	}
+}
+
+fn test_cache_direct_constants_keep_serialized_tags_and_payload_bits() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	text := utf16_string_from_code_units([u16(0x61), 0, 0xd800, 0xfffe])
+	integer := string_to_bigint(utf16_string('-18446744073709551617'))?
+	values := [js_undefined(), js_special_empty_value(), js_null(), Value.from_bool(false),
+		Value.from_bool(true), Value.from_i32(-2147483647 - 1), Value.from_i32(2147483647),
+		Value.from_f64(-0.0), Value.from_f64(0.125), Value.from_f64(math.nan()),
+		Value.from_f64(math.inf(-1)), Value.from_string(vm.create_string(text)), Value.from_bigint(integer)]
+	for capacity in [0, 7, 128] {
+		mut writer := CodeWriter{bytes: []u8{cap: capacity}}
+		writer.u8(0x42)
+		for value in values { writer.value(value)! }
+		assert writer.bytes[1..16] == [u8(0), 7, 1, 2, 0, 2, 1, 3, 0, 0, 0, 128, 3, 255, 255]
+		mut reader := CodeReader{bytes: writer.bytes, offset: 1}
+		for value in values { assert same_value(reader.value(mut vm)!, value) }
+		assert reader.offset == writer.bytes.len
+		before := writer.bytes.len
+		if _ := writer.value(Value.from_object(vm.global_object())) {
+			assert false, 'an object was accepted as a persistent constant'
+		}
+		assert writer.bytes.len == before
 	}
 }
 

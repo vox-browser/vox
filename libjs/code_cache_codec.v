@@ -17,6 +17,7 @@ const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_IN
 const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') != '0'
 const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS') != '0'
 const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
+const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
 
 struct CodeWriter {
 	share_operand_slots bool
@@ -345,6 +346,9 @@ fn (mut vm VM) create_stored_string(text Utf16String, mapped bool) &PrimitiveStr
 }
 
 fn (mut w CodeWriter) value(value Value) ! {
+	if code_cache_direct_constants && !code_cache_generic_scalar_writer {
+		return w.direct_constant(value)
+	}
 	if value.is_special_empty_value() {
 		w.u8(code_value_empty)
 	} else if value.is_undefined() {
@@ -372,6 +376,69 @@ fn (mut w CodeWriter) value(value Value) ! {
 		for byte in bytes { w.u8(byte) }
 	} else {
 		return error('LibJS code cache cannot store this constant')
+	}
+}
+
+// Keep the serialized tag and its little-endian payload in one append. The
+// destination can have any alignment, including when it is a borrowed view.
+@[inline]
+fn (mut w CodeWriter) constant_payload(tag u8, bits u64, size int) {
+	$if little_endian {
+		start := w.bytes.len
+		length := 1 + size
+		unsafe {
+			if length > w.bytes.cap - start {
+				w.bytes.grow_len(length)
+			} else {
+				w.bytes.len = start + length
+			}
+			destination := &u8(w.bytes.data) + start
+			destination[0] = tag
+			C.memcpy(destination + 1, &bits, uint(size))
+		}
+	} $else {
+		w.u8(tag)
+		if size == 4 { w.u32(u32(bits)) } else { w.u64(bits) }
+	}
+}
+
+fn (mut w CodeWriter) direct_constant(value Value) ! {
+	bits := u64(value.bits)
+	if bits >= value_i32_tag {
+		w.constant_payload(code_value_int32, bits, 4)
+		return
+	}
+	if bits >= value_double_bias {
+		w.constant_payload(code_value_double, bits - value_double_bias, 8)
+		return
+	}
+	if bits < value_cell_min {
+		match bits {
+			0 { w.u8(code_value_undefined) }
+			value_empty_bits { w.u8(code_value_empty) }
+			value_null_bits { w.u8(code_value_null) }
+			value_false_bits, value_true_bits {
+				encoded := [code_value_bool, u8(bits - value_false_bits)]!
+				w.append_fixed(&encoded[0], encoded.len)
+			}
+			else { return error('LibJS code cache cannot store this constant') }
+		}
+		return
+	}
+	match unsafe { *(&ValueTag(value.bits)) } {
+		.string {
+			w.u8(code_value_string)
+			w.units(unsafe { (&PrimitiveString(value.bits)).utf16 })
+		}
+		.bigint {
+			integer := unsafe { (&BigInt(value.bits)).big_integer }
+			bytes, _ := integer.bytes()
+			w.u8(code_value_bigint)
+			w.u8(u8(integer.signum + 1))
+			w.u32(u32(bytes.len))
+			w.append_span(unsafe { &u8(bytes.data) }, bytes.len)
+		}
+		else { return error('LibJS code cache cannot store this constant') }
 	}
 }
 
