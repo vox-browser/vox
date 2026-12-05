@@ -44,32 +44,28 @@ static uint64_t vox_js_heap_arena_root_trimmed_bytes;
 static uint64_t vox_js_heap_arena_root_vector_bytes;
 
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
-enum { vox_root_group_bytes = 64, vox_root_scan_chunk_bytes = 512 };
+/* Amortize the mark dispatch and header-cache initialization across a
+ * bounded scan. Each call still pushes at most one continuation. */
+enum { vox_root_group_bytes = 64, vox_root_scan_chunk_bytes = 2048 };
 static unsigned vox_js_heap_arena_root_proc;
 
-static inline int vox_js_heap_root_group_has_candidate(const unsigned char *group,
-                                                       uint64x2_t first, uint64x2_t span) {
-    uint64x2_t any = vdupq_n_u64(0);
-    for (size_t offset = 0; offset < vox_root_group_bytes; offset += 16) {
-        uint64x2_t words = vreinterpretq_u64_u8(vld1q_u8(group + offset));
-        any = vorrq_u64(any, vcltq_u64(vsubq_u64(words, first), span));
-    }
-    return (vgetq_lane_u64(any, 0) | vgetq_lane_u64(any, 1)) != 0;
-}
-
-static inline uint64_t vox_js_heap_root_group_candidates(const unsigned char *group,
-                                                          uint64x2_t first, uint64x2_t span) {
+static inline uint64_t vox_js_heap_root_group_flags(const unsigned char *group,
+                                                    uint64x2_t first, uint64x2_t span) {
     uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(group));
     uint64x2_t b = vreinterpretq_u64_u8(vld1q_u8(group + 16));
     uint64x2_t c = vreinterpretq_u64_u8(vld1q_u8(group + 32));
     uint64x2_t d = vreinterpretq_u64_u8(vld1q_u8(group + 48));
-    uint32x4_t first_four = vmovn_high_u64(vmovn_u64(vcltq_u64(vsubq_u64(a, first), span)),
-                                          vcltq_u64(vsubq_u64(b, first), span));
-    uint32x4_t last_four = vmovn_high_u64(vmovn_u64(vcltq_u64(vsubq_u64(c, first), span)),
-                                         vcltq_u64(vsubq_u64(d, first), span));
-    uint8x8_t flags = vmovn_u16(vmovn_high_u32(vmovn_u32(first_four), last_four));
-    /* One flag bit per pointer. Its byte boundary is the pointer's offset. */
-    return vget_lane_u64(vreinterpret_u64_u8(flags), 0) & UINT64_C(0x8080808080808080);
+    /* Comparisons fill each lane with identical bits. Keep one byte from
+     * each lane in address order. */
+    uint8x16x4_t matches = {{
+        vreinterpretq_u8_u64(vcltq_u64(vsubq_u64(a, first), span)),
+        vreinterpretq_u8_u64(vcltq_u64(vsubq_u64(b, first), span)),
+        vreinterpretq_u8_u64(vcltq_u64(vsubq_u64(c, first), span)),
+        vreinterpretq_u8_u64(vcltq_u64(vsubq_u64(d, first), span)),
+    }};
+    const uint8x8_t lane_starts = {0, 8, 16, 24, 32, 40, 48, 56};
+    uint8x8_t flags = vqtbl4_u8(matches, lane_starts);
+    return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
 static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
@@ -95,9 +91,11 @@ vox_js_heap_mark_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
      * blocks stay fixed while the world is stopped, including when a
      * parallel marker reads the words selected by the vector scan. */
     for (; end - cursor >= vox_root_group_bytes; cursor += vox_root_group_bytes) {
-        uint64_t candidates = vox_js_heap_root_group_candidates((const unsigned char *)cursor, first, span);
+        /* Each low bit directly names the pointer's byte offset. */
+        uint64_t candidates = vox_js_heap_root_group_flags((const unsigned char *)cursor, first, span)
+                              & UINT64_C(0x0101010101010101);
         for (; candidates; candidates &= candidates - 1) {
-            ptr_t source = cursor + (__builtin_ctzll(candidates) & ~7u);
+            ptr_t source = cursor + __builtin_ctzll(candidates);
             ptr_t candidate = *(ptr_t *)source;
             PUSH_CONTENTS(candidate, mark_stack_top, mark_stack_limit, source);
         }
@@ -136,11 +134,11 @@ void vox_js_heap_push_arena_range(void *start, void *end, int trim) {
         uint64x2_t first = vdupq_n_u64(low + 1);
         uint64x2_t span = vdupq_n_u64(high - low - 1);
         while ((size_t)(top - bottom) >= vox_root_group_bytes
-               && !vox_js_heap_root_group_has_candidate(bottom, first, span)) {
+               && !vox_js_heap_root_group_flags(bottom, first, span)) {
             bottom += vox_root_group_bytes;
         }
         while ((size_t)(top - bottom) >= vox_root_group_bytes
-               && !vox_js_heap_root_group_has_candidate(top - vox_root_group_bytes, first, span)) {
+               && !vox_js_heap_root_group_flags(top - vox_root_group_bytes, first, span)) {
             top -= vox_root_group_bytes;
         }
     }
