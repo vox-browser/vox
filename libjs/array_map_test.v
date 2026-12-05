@@ -78,6 +78,60 @@ fn test_map_sparse_array_likes_consume_the_shared_execution_budget() {
 	assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 }
 
+fn test_map_borrowed_arguments_survive_nested_mapping_and_retention() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	assert map_eval(mut vm, '
+		var saved=[], source=[10,20], inner=[2,3];
+		var mapped=source.map(function(v,i,o){
+			saved[i]=arguments;
+			return inner.map(x=>v+x)[i];
+		});
+		mapped.join() === "12,23" && saved[0] !== saved[1]
+			&& saved[0][0] === 10 && saved[0][1] === 0 && saved[0][2] === source
+			&& saved[1][0] === 20 && saved[1][1] === 1 && saved[1][2] === source
+	')!.as_bool()
+	assert vm.diagnose_native_code(false)!.map_stack_argument_calls == if array_map_stack_arguments { u64(6) } else { u64(0) }
+}
+
+@[heap]
+struct MapArgumentRetainer {
+mut:
+	retained [][]Value
+}
+
+fn (retainer &MapArgumentRetainer) name_for_call_stack() Utf16String { return utf16_string('map callback') }
+fn (retainer &MapArgumentRetainer) realm() ?&Realm { return none }
+fn (mut retainer MapArgumentRetainer) internal_call(mut vm VM, receiver Value, arguments []Value) !Value {
+	retainer.retained << arguments
+	return arguments[0]
+}
+
+fn test_map_resolves_live_host_callbacks_and_gives_custom_callables_owned_arguments() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	original := NativeFunction.create(mut vm, realm, realm.function_prototype,
+		fn (mut vm VM) !Value { return Value.from_i32(-1) }, 0, PropertyName.from_str('oldCallback'), none)
+	mut callback := Object.create(realm, realm.function_prototype)
+	callback.set_callable(FunctionObject(original))
+	retainer := &MapArgumentRetainer{}
+	replace := NativeFunction.create(mut vm, realm, realm.function_prototype, fn [mut callback, retainer] (mut vm VM) !Value {
+		callback.set_callable(FunctionObject(retainer))
+		return Value.from_i32(7)
+	}, 0, PropertyName.from_str('replaceCallback'), none)
+	mut global := vm.get_global_object()
+	global.define_direct_property(PropertyName.from_str('callback'), Value.from_object(callback), 7)
+	global.define_direct_property(PropertyName.from_str('replaceCallback'), Value.from_object(replace.object), 7)
+	assert map_eval(mut vm, 'var original=[1,9]; Object.defineProperty(original,"0", {get:replaceCallback}); original.map(callback).join() === "7,9"')!.as_bool()
+	assert retainer.retained.len == 2
+	assert retainer.retained[0][0].as_i32() == 7 && retainer.retained[0][1].as_i32() == 0
+	assert retainer.retained[1][0].as_i32() == 9 && retainer.retained[1][1].as_i32() == 1
+	assert retainer.retained[0][2] == retainer.retained[1][2]
+}
+
 fn test_map_executes_persisted_native_code_in_a_fresh_vm_without_a_compiler() {
 	directory := os.join_path(os.temp_dir(), 'vox-map-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

@@ -159,6 +159,7 @@ pub mut:
 	compact_dense_parameter_plans u64
 	rest_argument_spans u64
 	rest_argument_span_values u64
+	map_stack_argument_calls u64
 }
 
 pub struct NativeCodeStats {
