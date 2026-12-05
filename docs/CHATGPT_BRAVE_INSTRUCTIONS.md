@@ -1,5 +1,166 @@
 # ChatGPT instruction comparison
 
+## Indexing pending LibJS compiler keys on December 6, 2026
+
+A cold reference diagnostic on executable SHA-256
+`6441337c624c2544ef2062f93e6253cee348e6b3732bcbf37e6fc0f71cfb11e1` compiled 14,142
+bodies in 246 in-process batches and ran
+10,907 native entries. The archived
+visit selected LibJS with JavaScriptCore uninitialized and matched the
+active 1× PNG. Browser, observer and guard exited zero. The guard
+sampled 703,217,664 bytes peak RSS.
+
+Commit `957c367e9` groups pending cache keys by their first byte once
+the queue exceeds 256 keys. Each batch visits the buckets in lexical
+order, sorting changed buckets only when it reaches them. Inserting
+work during background compilation preserves that order. Selection
+keeps every key pending until installation succeeds. Hot batches can
+remove a key from anywhere in the order. The legacy selector remains
+available through `VOX_LIBJS_NATIVE_INDEX_PENDING_KEYS=0`.
+
+### Queue and batch-selection instructions
+
+The 246 receipt files and their verified arm64 images supplied 14,142
+exact cache keys and 721,750 instruction lengths. The extracted fixture
+SHA-256 was `4368b0a230163f030f3c28e954cd9d6a8ff0183ae1317229af0bca1dfbbe26fc`.
+The staged production-preallocation probe took those input sizes through
+the real queue, validator contract, batch selector and removal path.
+The counted interval included enqueueing. Executable construction
+and machine-code compilation were outside the interval. The
+interleaved case started with 4,096 entries and submitted up to 128
+more after selecting each batch. The small control used 192 keys.
+
+| Fixture | Previous median | Indexed median | Change |
+| --- | ---: | ---: | ---: |
+| Small control | 443,226 | 445,539 | +0.52% |
+| Sealed archive keys | 165,052,467 | 37,181,262 | -77.47% |
+| Interleaved queue | 95,390,918 | 42,007,431 | -55.96% |
+
+| Pair | Small, previous / indexed | Sealed, previous / indexed | Interleaved, previous / indexed |
+| ---: | ---: | ---: | ---: |
+| 1 | 443,226 / 445,826 | 164,961,892 / 37,183,095 | 95,548,768 / 42,003,186 |
+| 2 | 443,227 / 445,165 | 165,084,632 / 37,168,444 | 95,334,647 / 41,985,355 |
+| 3 | 442,870 / 445,579 | 165,165,093 / 37,225,669 | 95,390,918 / 42,010,877 |
+| 4 | 481,625 / 445,465 | 165,028,075 / 37,169,548 | 95,492,400 / 42,007,431 |
+| 5 | 479,682 / 445,539 | 165,052,467 / 37,181,262 | 95,424,594 / 42,022,890 |
+| 6 | 442,934 / 445,539 | 164,886,980 / 37,193,584 | 95,362,300 / 42,008,527 |
+| 7 | 443,226 / 482,715 | 165,107,132 / 37,172,778 | 95,336,744 / 41,979,619 |
+
+Both policies selected the same keys and batch boundaries. Each
+14,142-body fixture produced 111 batches. The sealed and interleaved
+sequence SHA-256 values were
+`b50b4eae865f1bacc708eefa13a666341f38b1cbabba8ac21148e73166678cb1` and
+`b286feeecc5e70ac8feaf05e6d65501e3e1a598f1b002f442e5656b672f86c2e`.
+The probe SHA-256 was `940715c522c12720c5b1e82a36768fbda97751748b702fd49dbfb14b66987336`.
+All 42 timed processes and the guard exited zero at
+60,964,864 bytes peak sampled RSS.
+
+Thirty focused runs passed in default GC, no GC and poisoned production
+preallocation. They covered sorted output across retries, interleaved
+insertions, hot removal, replacement under an existing key, startup
+batches, receipt loading, module templates, and site warmup.
+A 301-body script crossed the indexing threshold and reopened every
+body in a fresh VM with the compiler disabled. The focused guard
+exited zero at 1,788,362,752 bytes peak RSS.
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`
+and `-skip-running`. The poisoned production checks used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and compiler
+SHA-256 `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100, with exit 1 at the existing
+`classes.js` mismatch.
+
+### Production browser comparison
+
+The managed 33-unit parallel C executable
+passed explicit LibJS headless smoke. Its SHA-256 was
+`c35a855a1509c8afe9107f27439a6db87954aa77a0dfc2b46366643a7adfbe5d` and the verified build-input SHA-256
+was `cbe8159e2ff88219b4a930d8322328a29f31143d107a76e2ee3f6f18fa981ee5`.
+The build guard exited zero at 10,713,563,136 bytes
+peak RSS.
+
+The original sealed scripts ran at their archived origin. Every trial
+used a fresh browser, profile and cache, an unfocused 1024×768 viewport
+at 2× and five seconds of settlement. OS filesystem and shader caches
+were retained. The manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Exclusive coalitions count from creation, including startup,
+window and target setup, and exited owned tasks. Vox sampled
+after PNG encoding. Brave bracketed PNG encoding and CDP delivery.
+GPU work and outside-coalition services are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,393,761,273 | 17,416,063,675–17,416,984,957 | 3,871 |
+| 2 | 26,303,984,180 | 16,875,839,504–16,912,643,145 | 3,878 |
+| 3 | 26,072,152,932 | 16,846,379,699–16,856,537,998 | 3,867 |
+| 4 | 26,107,983,461 | 16,829,856,558–16,864,579,474 | 3,999 |
+| 5 | 26,439,109,861 | 17,099,366,536–17,121,803,588 | 4,131 |
+| 6 | 26,563,134,320 | 16,854,051,388–16,861,378,937 | 3,879 |
+| 7 | 26,804,721,901 | 16,997,763,901–17,005,743,369 | 4,001 |
+
+All seven pairs passed exact pixels, content, ownership and normal
+browser exits. Vox used **26,393,761,273** median instructions.
+Brave's median lower bound was **16,875,839,504**. The highest Vox
+count divided by the lowest Brave bound was **1.5927**.
+The guard adopted 51 processes, sampled
+870,301,696 bytes peak RSS and returned
+1 at the comparison gate after 118.5 seconds.
+Trial-start one-minute host load ranged from 8.61 to 12.57.
+
+### Matched selector comparison
+
+| Pair | Previous / indexed instructions | Previous / indexed compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,384,976,037 / 26,583,326,037 | 3,877 / 4,131 |
+| 2 | 27,402,817,024 / 26,369,261,644 | 4,005 / 3,744 |
+| 3 | 26,606,473,751 / 26,322,088,341 | 3,874 / 3,753 |
+| 4 | 26,450,381,238 / 26,400,948,428 | 3,876 / 3,876 |
+
+All four same-executable pairs passed exact pixels, content, ownership
+and normal exits. The median changed from 26,528,427,494.5 to
+26,385,105,036.0 instructions
+(-0.54%).
+The indexed selector used fewer instructions in three of four captures.
+The guard sampled 775,815,168 bytes peak RSS
+and returned 1 for the four-pair diagnostic.
+
+The two largest decreases also compiled 261 and 121 fewer bodies.
+The sole increase compiled 254 more. The fourth pair compiled 3,876
+bodies in each visit and used 49,432,810 fewer instructions with the
+index. Variation across the other pairs leaves the whole-page effect
+unresolved and the 5,000,000-instruction broad-check checkpoint open.
+
+### Native compilation and live prompt
+
+The cold archive diagnostic first indexed 257 pending keys.
+It compiled 14,142 bodies in
+247 in-process batches, made zero external
+compiler calls and ran 32,534 native
+entries. The fresh process reopened 4,395
+bodies with `/usr/bin/false` configured as compiler, zero cache misses
+and 391,775 native entries. The driver
+verified reuse through capture and shutdown. Both captures matched
+the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser and guard exited zero for both visits, with
+710,950,912 and 546,291,712 bytes peak RSS.
+The existing native-source fingerprint creates a fresh cache
+partition for this build.
+
+A fresh signed-out process submitted the prompt with native keyboard
+events and displayed “hello.” The audit verified geometry for both
+messages, 1,328,864 native entries and
+42,639,642 directly lowered steps, with JavaScriptCore
+uninitialized. The browser and guard exited zero at
+1,003,487,232 bytes peak RSS.
+The live page also logged an initial transport error.
+
 ## Reusing computed absolute insets on December 6, 2026
 
 The preceding ChatGPT trace counted 1,310,958,547 exclusive main-thread
