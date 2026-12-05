@@ -1,5 +1,237 @@
 # ChatGPT instruction comparison
 
+## Prioritizing held LibJS template work on December 5, 2026
+
+The FIFO diagnostic on executable SHA-256
+`901e6fc42332946b7ed948680e3cb2c90af694d4c2da953cee78c086982d0d47`
+held the 387,957-byte archived module until its grace period
+expired. Its template work reparsed the source after PNG encoding.
+The active capture matched the retained PNG. Browser, driver
+and guard exited zero at 711,688,192 bytes peak sampled RSS.
+
+The browser now selects the largest module whose syntax is in
+its retained grace period for the next bounded template batch.
+It serves the arrival-order head after four consecutive priority
+batches. Each slice still covers up to 128 function table entries,
+uses the ordinary idle checkpoint and carries forward its module
+cursor. The memory cap and grace period remain 64 MiB and three
+seconds. After the matched launch trials, FIFO returned as the
+default. `VOX_LIBJS_NATIVE_PRIORITIZE_HELD_TEMPLATES=1` enables
+the priority scheduler.
+
+### Focused checks
+
+The regression exercises largest-held selection, exclusion of larger
+unreserved sources, FIFO progress between bursts, and expiry.
+The LibJS regression separately checks that the live grace query
+tracks the first idle deferral, completion, expiry and cancellation.
+The native module template, syntax release and persistent
+bytecode-cache suites passed in default GC, `-gc none` and
+poisoned production preallocation, under both settings.
+
+The normal browser test compiler exceeded the 3 GiB runtime guard.
+The first split-C build exceeded the 12 GiB build guard at full
+compiler parallelism. The single-test build with three parallel
+C jobs also hit the 12 GiB cap. A small harness then compiled the
+scheduler method and regression verbatim with the real LibJS VM
+and minimal browser fixture fields. It ran successfully in all
+three memory modes. The production bundle was used to check the
+normal browser entry point. Tests used V `0.5.2 93c6188` with `-memory-limit 10G -enable-globals
+-cc clang`. Production used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus passed 99 of
+100 and exited 1 on the existing `classes.js` mismatch.
+
+The isolated harness SHA-256 was
+`91506e80e642ef7811ee5fc2e27e508cafd2b2fadf90f0aac6bf5ad285ec84cc`.
+The three LibJS runtime guards exited zero at 551,403,520, 667,074,560
+and 641,253,376 bytes peak sampled RSS. The isolated queue
+harness guards exited zero at 928,727,040, 938,868,736 and
+1,563,410,432 bytes.
+
+### Production replay diagnostics
+
+Managed receipt `20261205-095507-ffb8b67a` published commit
+`5aeb77728` with 33 production C units. The executable SHA-256
+was `67edb55d2d9014d1734f80d4b04b942c17d98ebe6c134b1a2703dc5855b7e00c`.
+The verified input SHA-256, including existing local changes,
+was `ab6f8d642fd4b5ad829b621423af82a500cdefcf47ba997e498dda73744c1d8b`.
+The build guard exited zero at 10,731,208,704 bytes peak sampled
+RSS, and the headless startup check passed.
+
+In two active instrumented replays on that executable, both
+policies completed the templates for the 621,280-byte and
+387,957-byte modules before PNG encoding. The FIFO run let
+the smaller of the two expire and reparsed it before capture.
+The priority run gave these modules 20 and 15 priority slices,
+respectively, and recorded zero reparses of either through
+shutdown. The 43 priority slices also included four smaller
+sources. Main-thread reparse counts were 61 and 54, with
+668,490,877 and 266,300,073 exclusive instructions respectively.
+The runs compiled 11,116 and 11,588 native bodies by shutdown.
+These traced totals include instrumentation overhead and
+differing native work.
+
+Both visits used LibJS with JavaScriptCore uninitialized and
+matched the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exited zero. Peak sampled RSS was
+691,748,864 and 709,754,880 bytes. The stage diagnostics use
+main-thread counters because the diagnostic launches inherit
+a host coalition.
+
+### Priority-enabled cold launch through PNG capture
+
+Both browsers ran the original archived author scripts in fresh
+processes, with private profiles and empty browser caches.
+The viewport was unfocused at 1024×768 and 2× with a five-second
+settle. The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The retained reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The pixel verifier distinguished the exact and one-pixel controls.
+
+OS filesystem and shader caches were retained. Exclusive coalition
+counts include exited owned helpers and start at coalition creation.
+Vox ends at PNG encoding. Brave’s bounds bracket capture and CDP
+delivery. Content audits and teardown follow capture. GPU and
+outside-coalition work are excluded.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Executable, native-library, verifier and archive identities held
+throughout the cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,050,510,525 | 17,324,769,830–17,337,513,984 | 3,997 | 6 |
+| 2 | 26,998,153,842 | 16,906,168,914–16,912,965,700 | 3,754 | 6 |
+| 3 | 26,975,357,158 | 16,906,069,364–16,937,919,165 | 3,880 | 6 |
+| 4 | 27,053,507,558 | 16,916,662,032–16,945,689,909 | 3,876 | 6 |
+| 5 | 26,991,444,294 | 17,014,817,353–17,044,511,033 | 3,871 | 6 |
+| 6 | 27,085,998,191 | 16,970,569,699–16,991,720,280 | 3,876 | 6 |
+| 7 | 28,066,044,188 | 17,036,029,344–17,037,089,816 | 4,141 | 7 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. Vox's median was 27,050,510,525
+instructions. Brave's median lower bound was 16,970,569,699.
+The conservative ratio was 1.6601×. The repository's 10% gate
+remained unmet (`280,660,441,880 > 152,154,624,276`). The
+driver used its 0.95 threshold and exited 1 for the missed
+performance gate. The guard returned the same status, adopted
+49 processes and sampled 871,776,256 bytes peak RSS. One-minute
+load at launch ranged from 5.95 to 15.99 on 18 logical CPUs.
+
+### Same-executable comparison
+
+Four alternating Vox pairs selected the held-syntax priority
+policy or FIFO on the same production executable. All visits
+used the same archive, capture boundary and reference.
+
+| Pair | Held-syntax priority | FIFO | Compiled bodies, priority / FIFO | Collections, priority / FIFO |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,021,548,651 | 26,909,293,596 | 3,498 / 3,875 | 6 / 6 |
+| 2 | 27,208,495,366 | 27,096,345,772 | 3,876 / 4,132 | 6 / 6 |
+| 3 | 27,624,859,352 | 27,147,075,374 | 4,136 / 4,135 | 7 / 6 |
+| 4 | 28,148,992,753 | 27,189,294,126 | 4,774 / 4,268 | 7 / 6 |
+
+Priority used 27,416,677,359 median instructions and FIFO used
+27,121,710,573, a 1.09% increase. The priority arm used more
+instructions in every pair. Collection and compilation counts
+varied between visits. Both arms passed all capture and process
+checks. The comparison and guard returned 1 for the unmet gate.
+The guard adopted 16 processes and sampled 772,947,968 bytes peak
+RSS. One-minute launch load ranged from 10.38 to 17.94 on 18
+logical CPUs. The whole-page result is the reason FIFO remains
+the default.
+
+### Priority-enabled native compilation and live guest chat
+
+A fresh archive visit with priority compiled 14,145 bodies in-process
+and executed 38,903 native entries. A separate process reopened
+4,395 compiled bodies with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`,
+zero misses or new native bodies and 391,686 native entries.
+Strict reuse verification passed. Both active captures matched
+the 1× reference and used LibJS with JavaScriptCore uninitialized.
+The browser, driver and guard exited zero at peaks of 708,329,472
+and 548,093,952 bytes sampled RSS.
+
+The signed-out live visit submitted “reply with exactly hello” and
+displayed “hello” after an initial lightweight transport error.
+It compiled 32,760 bodies in-process and ran 953,112 native entries.
+Browser, driver and guard exited zero at 1,070,252,032 sampled
+RSS bytes. Its window PNG SHA-256 was
+`bdb5e183ec842d4402b2f9382ad2de2c096e34d76669f11c739c46a9d14ec572`.
+
+### Restored FIFO default
+
+Commit `b79dfd543` made priority opt-in. The isolated scheduler
+harness passed with the setting cleared, explicitly disabled and
+explicitly enabled in each of the three memory modes.
+
+Managed receipt `20261205-100128-9221b3f1` published the final
+FIFO-default executable with 33 production C units. Its SHA-256
+was `52b4365bfcabec0dfafda5f5ca250abbe17fc5ef4017fd3fa35471d61fce5412`.
+The verified input SHA-256 was
+`402a3433b86335111193e4f92178a6fc17131751c19450db81aff58a56a8bdc2`,
+including existing local changes. The build guard exited zero
+at 10,746,527,744 bytes peak sampled RSS. The headless startup
+check passed.
+
+An active diagnostic with the policy unset recorded no priority
+slices. It ran under LibJS and captured the same active 1× PNG.
+The browser compiled 10,449 native bodies and recorded 31,173
+native entries. Browser, driver and guard exited zero at
+720,240,640 bytes peak sampled RSS.
+
+The seven final cold launch comparisons used the same sealed
+archive, original scripts, five-second settle, window placement
+and capture endpoints as the priority-enabled cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,648,509,271 | 17,511,321,306–17,511,753,005 | 3,873 | 5 |
+| 2 | 27,123,091,220 | 17,012,969,284–17,040,167,965 | 4,007 | 6 |
+| 3 | 27,169,284,184 | 17,023,114,468–17,031,539,972 | 4,133 | 6 |
+| 4 | 26,996,138,200 | 17,112,164,765–17,120,622,172 | 4,769 | 6 |
+| 5 | 27,098,370,297 | 17,010,663,617–17,027,803,903 | 5,157 | 6 |
+| 6 | 27,168,238,076 | 17,060,929,273–17,087,424,798 | 4,261 | 6 |
+| 7 | 26,925,291,819 | 17,080,170,166–17,093,810,005 | 3,868 | 6 |
+
+All seven pairs passed content, exact-pixel, ownership and kernel
+exit checks. Vox used 27,098,370,297 median instructions. Brave
+used 17,060,929,273 median lower-bound instructions. The
+conservative ratio was 1.5972×. The 10% gate remained unmet
+(`271,692,841,840 > 153,095,972,553`). The same driver
+threshold and exit 1 apply. The guard adopted 58 processes and
+sampled 877,166,592 bytes peak RSS. One-minute launch loads
+ranged from 6.10 to 8.81 on 18 logical CPUs.
+
+### Final native compilation and live guest chat
+
+The final FIFO build compiled 14,145 bodies in a cold visit
+and recorded 38,853 native entries. A fresh process reopened
+4,395 compiled bodies with the compiler disabled, zero misses
+or new native compilations, 391,775 native entries and 14,118,936
+fast steps. The strict reuse check passed. Both visits used
+LibJS without a JavaScriptCore context and matched the retained
+active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exits were zero for both visits.
+Peak sampled RSS was 722,173,952 and 554,024,960 bytes.
+
+The final default build submitted “reply with exactly hello” in
+a fresh signed-out window and rendered “hello” after the initial
+lightweight transport error. LibJS compiled 32,760 bodies in-process,
+ran 936,397 native entries and executed 30,632,951 fast steps.
+JavaScriptCore remained uninitialized. The screenshot SHA-256
+was `6349d1e870397750a70d5da32af63e426c4e1f5d0e5a659b1e18cc5eed97e5c7`.
+Browser, driver and memory guard exited zero at 1,128,693,760
+bytes peak sampled RSS.
+
 ## Prioritizing LibJS template syntax reservations on December 5, 2026
 
 The earlier syntax-retention policy assigned its 64 MiB budget
