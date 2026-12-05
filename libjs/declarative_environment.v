@@ -195,10 +195,29 @@ pub fn (mut environment DeclarativeEnvironment) initialize_binding(mut vm VM, na
 	return environment.initialize_binding_direct(mut vm, index, value, hint)
 }
 
+@[inline]
+fn (environment &DeclarativeEnvironment) binding_slot(index int) &DeclarativeBinding {
+	if u64(index) >= u64(environment.bindings.len) {
+		panic('Declarative binding index is outside the environment')
+	}
+	return unsafe { &DeclarativeBinding(environment.bindings.data) + index }
+}
+
+@[noinline]
+fn binding_not_initialized_error(mut vm VM, name Utf16String) IError {
+	return vm.throw_error_type(.reference_error, .binding_not_initialized, name.str())
+}
+
+@[noinline]
+fn binding_immutable_error(mut vm VM) IError {
+	return vm.throw_error_type(.type_error, .invalid_assign_to_const)
+}
+
 pub fn (mut environment DeclarativeEnvironment) initialize_binding_direct(mut vm VM, index int, value Value, hint InitializeBindingHint) ! {
 	// 1. Assert: envRec must have an uninitialized binding for N.
-	if environment.bindings[index].initialized {
-		panic('InitializeBinding: binding ${environment.bindings[index].name.str()} is already initialized')
+	mut binding := environment.binding_slot(index)
+	if binding.initialized {
+		panic('InitializeBinding: binding ${binding.name.str()} is already initialized')
 	}
 	if value.is_special_empty_value() {
 		panic('InitializeBinding: the special empty value cannot initialize a binding')
@@ -208,8 +227,8 @@ pub fn (mut environment DeclarativeEnvironment) initialize_binding_direct(mut vm
 		return vm.throw_error(.internal_error, 'Disposable bindings require the explicit resource management translation')
 	}
 	// 3. Set the bound value for N in envRec to V.
-	environment.bindings[index].value = value
-	environment.bindings[index].initialized = true
+	binding.value = value
+	binding.initialized = true
 	// 5. Return unused.
 }
 
@@ -235,22 +254,17 @@ pub fn (mut environment DeclarativeEnvironment) set_mutable_binding(mut vm VM, n
 }
 
 pub fn (mut environment DeclarativeEnvironment) set_mutable_binding_direct(mut vm VM, index int, value Value, strict_argument bool) ! {
-	mut strict := strict_argument
-	binding := environment.bindings[index]
-	// 2. If the binding for N in envRec is a strict binding, set S to true.
-	if binding.strict {
-		strict = true
-	}
+	mut binding := environment.binding_slot(index)
 	// 3. If the binding for N in envRec has not yet been initialized, throw a ReferenceError exception.
 	if !binding.initialized {
-		return vm.throw_error_type(.reference_error, .binding_not_initialized, binding.name.str())
+		return binding_not_initialized_error(mut vm, binding.name)
 	}
 	// 4. Else if the binding for N in envRec is a mutable binding, change its bound value to V.
 	if binding.mutable_ {
-		environment.bindings[index].value = value
-	} else if strict {
-		// 5. Else, if S is true, throw a TypeError exception.
-		return vm.throw_error_type(.type_error, .invalid_assign_to_const)
+		binding.value = value
+	} else if strict_argument || binding.strict {
+		// 2, 5. The binding's strictness also makes this assignment throw.
+		return binding_immutable_error(mut vm)
 	}
 }
 
@@ -266,10 +280,10 @@ pub fn (mut environment DeclarativeEnvironment) get_binding_value(mut vm VM, nam
 }
 
 pub fn (environment &DeclarativeEnvironment) get_binding_value_direct(mut vm VM, index int) !Value {
-	binding := unsafe { &environment.bindings[index] }
+	binding := environment.binding_slot(index)
 	// 2. If the binding for N in envRec is an uninitialized binding, throw a ReferenceError exception.
 	if !binding.initialized {
-		return vm.throw_error_type(.reference_error, .binding_not_initialized, binding.name.str())
+		return binding_not_initialized_error(mut vm, binding.name)
 	}
 	// 3. Return the value currently bound to N in envRec.
 	return binding.value

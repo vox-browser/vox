@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import rand
+
 fn binding_write_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'binding-writes.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 1000000}) or {
@@ -65,4 +68,41 @@ fn test_immediate_binding_writes_reuse_live_indices() {
 	}
 	activity := vm.diagnose_native_code(false)!
 	assert activity.indexed_binding_writes == (if indexed_binding_writes { u64(6) } else { u64(0) })
+}
+
+fn test_native_binding_writes_preserve_initialization_and_assignment_errors() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-binding-writes-${rand.uuid_v4()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('function bindingWrites() {
+		let slot = 13;
+		const immutable = 17;
+		function read() { return slot + immutable; }
+		let passed = false;
+		try { immutable = 0; } catch (error) { passed = error instanceof TypeError; }
+		slot = 25;
+		try { later = 1; } catch (error) { passed = passed && error instanceof ReferenceError; }
+		let later = 4;
+		return passed ? read() + later : -1;
+	} bindingWrites();', vm.realm(), 'native-binding-writes.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_i32() == 46
+	mut tier := vm.native_tier or { panic('Missing native tier') }
+	selected := tier.observed.filter(it.name.str() == 'bindingWrites')
+	assert selected.len == 1
+	assert selected[0].instructions.any(it.op == .initialize_binding)
+	assert selected[0].instructions.any(it.op == .set_binding)
+	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	tier.handle = compiled.handle
+	tier.profiling = false
+	tier.set_native_entry(selected[0], compiled.entries[0])
+	vm.use_native_code(true)!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.as_i32() == 46
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 1
+	assert activity.indexed_binding_writes > 0 || !indexed_binding_writes || reference_binding_writes
 }
