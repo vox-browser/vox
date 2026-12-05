@@ -1,5 +1,207 @@
 # ChatGPT instruction comparison
 
+## Compact LibJS call plans for contiguous parameter registers on December 5, 2026
+
+The LibJS call plan previously built one record per simple
+parameter, even when every parameter used consecutive registers.
+The existing dense initializer needed only the starting slot
+and the number of formals. It now uses the parameter-slot
+count and never reads per-parameter records for this layout.
+The change also uses that initializer for a single register
+parameter. Sparse layouts, duplicate formals and parameters
+held in an environment keep their existing records.
+
+`VOX_LIBJS_COMPACT_DENSE_PARAMETER_PLANS=0` selects the earlier
+paths in the same executable. Both policies share bytecode and
+native-cache identities.
+
+### Call fixtures
+
+The first-call fixtures parsed and compiled 1,600 distinct
+JavaScript function bodies before entering the measured interval.
+The interval covered their first calls, including call plan
+creation. The fixture checked the sum after timing. The dense fixtures
+used one, four or sixteen parameters. Two controls exercised a
+captured parameter in the middle and mapped `arguments`.
+The cold probe verified an empty plan before each first call.
+All 16 calls in each short dense probe built a compact plan.
+The captured and mapped controls built none.
+
+The repeated-call fixtures trained three native bodies. Each
+fresh process reopened them with `/usr/bin/false` configured as
+the compiler and zero misses. The native loop invoked its callee
+160,000 times, alternating between extra and missing arguments.
+The short probes observed 83 native entries in each setting.
+Their directly lowered steps matched at 898, 1,858 and 5,698.
+Timed regions disabled diagnostics and measured calling-thread
+instructions. Each workload used seven alternating pairs.
+
+The preliminary fixture build rejected an Option propagation
+operator in a Result-returning helper. The corrected build
+checked counter availability explicitly and passed.
+
+| Workload | Earlier median | Compact median | Change |
+| --- | ---: | ---: | ---: |
+| First call, one register | 6,646,744 | 6,215,100 | -6.494% |
+| First call, four registers | 9,452,996 | 8,649,693 | -8.498% |
+| First call, sixteen registers | 20,912,883 | 18,495,793 | -11.558% |
+| First call, captured parameter | 39,065,970 | 39,094,475 | +0.073% |
+| First call, mapped arguments | 29,823,337 | 29,868,616 | +0.152% |
+| Compiled calls, one register | 432,985,850 | 431,804,269 | -0.273% |
+| Compiled calls, four registers | 489,373,275 | 489,415,234 | +0.009% |
+| Compiled calls, sixteen registers | 905,929,078 | 906,051,204 | +0.013% |
+
+| Workload | Earlier instructions in pair order | Compact instructions in pair order |
+| --- | --- | --- |
+| First call, one register | 6,650,996 / 6,663,366 / 6,607,619 / 6,608,106 / 6,652,421 / 6,646,744 / 6,603,437 | 6,187,739 / 6,211,502 / 6,223,785 / 6,176,316 / 6,215,100 / 6,231,373 / 6,220,114 |
+| First call, four registers | 9,452,996 / 9,465,871 / 9,460,335 / 9,439,496 / 9,427,138 / 9,454,090 / 9,448,227 | 8,654,696 / 8,649,693 / 8,682,768 / 8,689,169 / 8,618,118 / 8,621,899 / 8,621,561 |
+| First call, sixteen registers | 20,934,479 / 20,958,738 / 20,895,641 / 20,912,422 / 20,875,064 / 21,039,789 / 20,912,883 | 18,481,441 / 18,511,575 / 18,506,532 / 18,483,232 / 18,495,793 / 18,548,276 / 18,490,630 |
+| First call, captured parameter | 39,060,674 / 39,065,970 / 39,103,957 / 39,141,792 / 39,099,366 / 38,811,137 / 39,049,088 | 38,994,271 / 39,090,968 / 39,107,268 / 39,127,709 / 39,176,494 / 39,094,475 / 39,075,914 |
+| First call, mapped arguments | 29,862,406 / 29,812,787 / 29,811,418 / 29,823,337 / 29,821,489 / 29,843,432 / 29,871,905 | 29,843,986 / 29,868,877 / 29,840,063 / 29,879,937 / 29,843,294 / 29,868,616 / 29,869,106 |
+| Compiled calls, one register | 432,961,413 / 432,983,625 / 432,991,649 / 433,118,272 / 432,985,850 / 432,973,240 / 433,124,881 | 431,804,269 / 431,723,436 / 431,814,502 / 431,784,006 / 431,916,011 / 431,701,169 / 431,873,998 |
+| Compiled calls, four registers | 489,570,034 / 490,219,718 / 489,373,275 / 489,442,532 / 489,322,058 / 489,347,952 / 489,323,097 | 489,415,234 / 489,642,171 / 489,312,676 / 489,502,787 / 489,361,103 / 489,335,908 / 489,456,484 |
+| Compiled calls, sixteen registers | 905,964,113 / 905,838,904 / 905,929,078 / 905,677,375 / 905,844,755 / 907,206,950 / 905,937,562 | 906,051,204 / 906,178,172 / 905,964,504 / 906,990,950 / 906,166,268 / 905,996,902 / 905,567,778 |
+
+Fixture source SHA-256 was
+`0f16c69c11be7ebf9fefdcfee46344090c76e7344268c7e872e0fcda5a906ac7`.
+Fixture executable SHA-256 was
+`ad771c6d9ff22674a7a19f29994f4e79ca085d72c651ba4d1e1a9015acaaa5d4`.
+The fixture build and timing guards exited zero at 1,579,237,376
+and 103,448,576 bytes peak sampled RSS.
+
+### Focused checks
+
+Call plans, register bindings, syntax release, function parameters
+and bytecode cache tests passed under both policies in default GC,
+no GC and poisoned production preallocation. The expanded tests
+cover missing and extra arguments, mapped argument aliases, plan
+sharing, and a fresh process reopening compiled bodies.
+
+V `0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The default-GC, no-GC and production guards exited zero at
+1,016,266,752, 988,774,400 and 1,613,594,624 bytes peak RSS. The exact AST
+corpus passed 99 of 100 fixtures and exited 1 on the existing
+`classes.js` mismatch at 965,836,800 bytes peak RSS. The guarded
+pixel verifier identified zero differences in an identical pair
+and one difference in the one-pixel control.
+
+### Production build and capture protocol
+
+Managed receipt `20261205-123043-651458e3` published
+`a27966af0` with 33 parallel production C units. Executable
+SHA-256 was
+`3cad8a780d7a31ff08d5875029cb42c63f91a18b0e751ed8fc61d3fe7915c1e5`.
+The verified build-input SHA-256, including existing local
+source changes, was
+`be9c918bc424a2af89580574fa001d316475c67e5b5b03b783b7f624a275810b`.
+The build guard exited zero at 10,695,475,200 bytes peak RSS,
+and the published executable passed guarded headless startup.
+
+The sealed original-origin archive kept its author JavaScript.
+Its manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The retained 2× reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Both comparisons used fresh processes and empty private profiles
+and caches, an unfocused 1024×768 document at 2×, and a
+five-second settle. Successful trials removed their disposable
+profiles and browser caches. OS filesystem and shader caches
+were retained.
+
+Exclusive coalition counters start at coalition creation and
+include exited owned helpers. Vox ends at completed document
+PNG encoding. Brave's interval brackets capture and CDP delivery.
+Audits and teardown follow capture. GPU and outside-coalition
+work are excluded. Brave `158.1.100.62` used executable and
+framework SHA-256 values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable comparison
+
+| Pair | Compact instructions | Earlier instructions | Compiled bodies, compact / earlier | Heap collections, compact / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,094,191,878 | 27,075,163,566 | 4,127 / 4,254 | 6 / 6 |
+| 2 | 29,242,234,477 | 26,961,045,212 | 8,871 / 4,266 | 6 / 6 |
+| 3 | 27,174,011,592 | 27,721,945,104 | 4,127 / 4,128 | 6 / 7 |
+| 4 | 27,104,083,250 | 26,925,190,363 | 3,750 / 3,870 | 6 / 6 |
+
+All eight runs passed content, exact pixels, backend, process
+ownership, input identity and normal exit checks. The median was
+27,139,047,421 with the compact plan and 27,018,104,389 with
+the earlier plan, a 0.45% increase. The ranges overlap. Pair 2
+compiled more than twice as many bodies with the new policy
+before capture. The compact policy ran one fewer heap collection
+in pair 3, its only faster pair. The page measurements do not
+establish an effect attributable to the compact plan. It remains
+enabled for the repeatable first-call savings.
+
+The comparator and guard returned 1 under the comparator's
+gate, which requires seven pairs. The guard adopted 16 processes
+and sampled 769,835,008 bytes peak RSS. The cohort spanned 75.9
+seconds, with trial-start one-minute loads from 7.09 to 8.53 on
+18 logical CPUs.
+
+### Cold launch comparison with Brave
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox heap collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,888,630,588 | 17,996,578,317–18,007,929,095 | 3,108 | 6 |
+| 2 | 28,299,750,955 | 18,041,210,883–18,076,769,126 | 4,769 | 6 |
+| 3 | 28,780,075,298 | 17,738,119,626–17,751,476,557 | 5,539 | 6 |
+| 4 | 28,437,685,210 | 17,591,475,389–17,608,809,753 | 5,029 | 6 |
+| 5 | 27,487,949,996 | 17,431,814,463–17,439,113,105 | 4,257 | 6 |
+| 6 | 27,890,269,399 | 17,169,979,345–17,192,441,589 | 4,260 | 6 |
+| 7 | 28,467,782,878 | 17,379,158,208–17,416,658,469 | 5,020 | 6 |
+
+All seven alternating pairs passed exact pixels, content, process
+ownership, input identity and normal exit checks. Vox ran LibJS
+with JavaScriptCore uninitialized. Vox's median was 28,299,750,955
+instructions and Brave's median lower bound was 17,591,475,389.
+The conservative ratio was 1.6762. The repository's 10% gate
+failed (`287,800,752,980 > 154,529,814,105`). The comparator and
+guard returned 1 on the comparator's 5% target. The guard adopted
+55 processes and sampled 864,337,920 bytes peak RSS. Trial-start
+one-minute loads ranged from 6.57 to 12.62 on 18 logical CPUs
+over 136.4 seconds.
+
+### Active archive and native-cache checks
+
+Separate cold active diagnostics counted 2,026 compact call
+plans with the policy enabled and zero with it disabled. The
+visits compiled 9,925 and 10,059 native bodies in-process and
+ran 24,235 and 23,795 native entries. Both used LibJS with
+JavaScriptCore uninitialized and matched the active 1× PNG
+SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browsers, drivers and guards exited zero at 700,514,304 and
+710,443,008 bytes peak sampled RSS. These instrumented runs
+establish that the page used the compact plan.
+
+The cold training visit compiled 14,142 bodies in-process.
+A fresh process with `/usr/bin/false` configured as the
+compiler reopened 4,395 compiled bodies with zero misses,
+new bodies or compiler calls. It ran 391,777 native entries
+and 14,118,928 directly lowered steps. The revisit built 2,026
+compact call plans. Both visits used LibJS with JavaScriptCore
+uninitialized and matched the active 1× reference. Browsers,
+drivers and guards exited zero at 690,601,984 and 540,082,176
+bytes peak RSS.
+
+A fresh signed-out live window submitted “reply with exactly
+hello” and displayed “hello” after the initial lightweight
+transport warning. LibJS built 3,241 compact plans, compiled
+20,486 JavaScript bodies in-process and ran 571,498 native
+entries with 17,866,853 directly lowered steps. JavaScriptCore
+stayed uninitialized. The browser, driver and guard exited zero
+at 1,058,111,488 bytes peak sampled RSS. The window PNG SHA-256
+was
+`836346851b0dcf24f9eac0cf06dac48545d8deb45a8b03cbccde9fb12023fcf4`.
+
 ## Comparing LibJS strict equality operands directly on December 5, 2026
 
 The cold profile preceding this change found 80 main-thread
