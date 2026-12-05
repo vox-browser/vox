@@ -12,6 +12,7 @@ import time
 const native_sort_all_pending_keys = os.getenv('VOX_LIBJS_NATIVE_SORT_ALL_PENDING') == '1'
 const native_refine_pending_key_prefix = os.getenv('VOX_LIBJS_NATIVE_REFINE_PENDING_KEY_PREFIX') != '0'
 const reserve_native_key_operands = os.getenv('VOX_LIBJS_NATIVE_RESERVE_KEY_OPERANDS') != '0'
+const native_update_deferred_cache_keys = os.getenv('VOX_LIBJS_UPDATE_DEFERRED_CACHE_KEYS') != '0'
 
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
 // a new VM can attach code before an executable's first instruction runs.
@@ -135,6 +136,9 @@ pub mut:
 	last_error           string
 	encoded_disk_keys    u64
 	disk_keys_with_buffer_growth u64
+	// Counted only when native execution diagnostics are enabled.
+	updated_deferred_keys u64
+	pending_identity_reuses u64
 }
 
 fn native_cache_binary_abi(executable string) !string {
@@ -498,15 +502,20 @@ fn decode_native_cache_record(text string) !NativeCacheRecord {
 
 fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key bool) {
 	mut lookup := NativeBatchReceiptLookup{}
-	tier.prepare_cached_entry_with_receipts(executable, defer_key, '', mut lookup)
+	tier.prepare_cached_entry_with_receipts(executable, defer_key, false, '', mut lookup)
 }
 
 fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executable, defer_key bool,
-	template_key string, mut lookup NativeBatchReceiptLookup) {
+	resolving_deferred bool, template_key string, mut lookup NativeBatchReceiptLookup) {
 	mut cache := tier.persistent or { return }
 	address := voidptr(executable)
-	if _ := tier.entries[address] { return }
-	if _ := cache.keys[address] { return }
+	if _ := tier.entries[address] {
+		if resolving_deferred { cache.keys.delete(address) }
+		return
+	}
+	if !resolving_deferred {
+		if _ := cache.keys[address] { return }
+	}
 	// Completed module bodies retain bytecode only once their cache key
 	// registers them for compilation.
 	if defer_key && cache.collect_cold_executables && executable.native_cache_scope != 'module' {
@@ -520,12 +529,16 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		return
 	}
 	key := if template_key != '' { template_key } else { cache.key(executable) }
-	if key == '' { return }
+	if key == '' {
+		if resolving_deferred { cache.keys.delete(address) }
+		return
+	}
 	if template_key != '' { cache.stats.reused_template_disk_keys++ }
 	// Keep the executable and its ParsedSource alive while their addresses are
 	// used as VM-local keys, including otherwise transient closure instances.
 	cache.checked << executable
 	cache.keys[address] = key
+	if resolving_deferred && tier.diagnostics { cache.stats.updated_deferred_keys++ }
 	if entry := cache.entries[key] {
 		tier.set_native_entry(executable, entry.entry)
 		return
@@ -547,6 +560,12 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 	}
 	cache.stats.cache_misses++
 	if previous := cache.pending[key] {
+		// An observed body may already have been queued by its own
+		// template. Installation only needs distinct executable owners.
+		if native_update_deferred_cache_keys && voidptr(previous) == address {
+			if tier.diagnostics { cache.stats.pending_identity_reuses++ }
+			return
+		}
 		mut aliases := cache.pending_aliases[key] or { []&Executable{} }
 		aliases << previous
 		cache.pending_aliases[key] = aliases
@@ -572,7 +591,9 @@ fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecti
 	for cache.cold_executable_cursor < end {
 		executable := cache.cold_executables[cache.cold_executable_cursor]
 		address := voidptr(executable)
-		cache.keys.delete(address)
+		// The queue owns the unresolved marker. Replace its value in
+		// place unless lookup cannot keep a valid key for this body.
+		if !native_update_deferred_cache_keys { cache.keys.delete(address) }
 		mut template_key := ''
 		if cache.deferred_template_keys.len != 0 {
 			if key := cache.deferred_template_keys[address] {
@@ -580,7 +601,8 @@ fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecti
 				cache.deferred_template_keys.delete(address)
 			}
 		}
-		tier.prepare_cached_entry_with_receipts(executable, false, template_key, mut lookup)
+		tier.prepare_cached_entry_with_receipts(executable, false, native_update_deferred_cache_keys,
+			template_key, mut lookup)
 		cache.cold_executable_cursor++
 	}
 	if end < cache.cold_executables.len { return false }

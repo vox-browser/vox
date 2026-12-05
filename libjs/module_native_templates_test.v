@@ -243,8 +243,11 @@ fn test_module_templates_reuse_work_from_observed_executables() {
 		assert batch.queued == if defer_keys && !reuse_observed_native_templates { 2 } else { 1 }
 		assert vm.native_code_cache_stats().observed_template_reuses == if reuse_observed_native_templates { u64(1) } else { u64(0) }
 		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
+		vm.diagnose_native_code(true)!
 		stats := vm.flush_native_code_cache()!
 		assert stats.pending_executables == 0 && stats.compiled_executables == 3
+		expected_reuse := native_update_deferred_cache_keys && defer_keys && !reuse_observed_native_templates
+		assert stats.pending_identity_reuses == u64(expected_reuse)
 		enabled := share_native_template_disk_keys && !reuse_observed_native_templates
 		assert stats.reused_template_disk_keys == if enabled { u64(1) } else { u64(0) }
 		mut expected_encodings := u64(1) // The uncalled function.

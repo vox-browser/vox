@@ -96,6 +96,7 @@ fn test_cold_native_keys_resolve_in_batches_and_reuse_published_code() {
 	mut first := VM.create()
 	create_simple_execution_context(mut first)
 	first.enable_native_code_cache_with_options(directory, '/usr/bin/false', options)!
+	first.diagnose_native_code(true)!
 	assert revisit_script(mut first, revisit_source)!.as_double() == 42
 	stats := first.native_code_cache_stats()
 	assert stats.pending_executables == 3 && stats.deferred_key_executables == 3
@@ -118,10 +119,23 @@ fn test_cold_native_keys_resolve_in_batches_and_reuse_published_code() {
 	resolved := first.native_code_cache_stats()
 	assert resolved.deferred_key_executables == 0
 	assert resolved.cache_hits == 2 && resolved.pending_executables == 1
+	assert resolved.updated_deferred_keys == if native_update_deferred_cache_keys { u64(3) } else { u64(0) }
 	first.diagnose_native_code(true)!
 	assert revisit_script(mut first, 'inc(41)')!.as_double() == 42
 	assert first.diagnose_native_code(false)!.entries > 0
 	first.close_native_code()!
+}
+
+fn test_resolving_an_ineligible_deferred_key_removes_its_marker() {
+	executable := &Executable{}
+	mut cache := &NativeCodeCache{
+		cold_executables: [executable]
+	}
+	cache.keys[voidptr(executable)] = ''
+	mut tier := NativeTier{persistent: cache}
+	assert tier.resolve_cold_native_cache_keys(1)
+	assert voidptr(executable) !in cache.keys
+	assert cache.pending.len == 0 && cache.cold_executables.len == 0
 }
 
 fn test_abandoning_cold_native_keys_releases_pending_registrations() {
