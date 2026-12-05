@@ -6,6 +6,7 @@ import platform
 
 const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') == '1'
 const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
+const native_template_syntax_on_demand = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND') != '0'
 
 pub struct NativeModuleTemplateBatch {
 pub:
@@ -89,6 +90,11 @@ fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache 
 		function.has_field_initializer_name = true
 	}
 	executable := function.compile(mut vm) or {
+		// Failure to restore the source affects the entire batch. Ordinary
+		// bytecode failures after syntax attaches remain local to one body.
+		if parsed := function.parsed_source() {
+			if parsed.syntax_released && data.released { return err }
+		}
 		result.unsupported++
 		if result.diagnostics.len < 16 {
 			result.diagnostics << '${filename}:${data.source_text_start}: ${err.msg()}'
@@ -136,15 +142,23 @@ pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mu
 
 fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source &Executable,
 	filename string, start int, limit int) !NativeModuleTemplateBatch {
-	if source.parsed_source != unsafe { nil } { source.parsed_source.ensure_syntax()! }
-	table := source.parsed_source.function_table
+	parsed := source.parsed_source
+	if parsed == unsafe { nil } { return error('Native template preparation requires a parsed source') }
+	released := parsed.syntax_released
+	if !native_template_syntax_on_demand { parsed.ensure_syntax()! }
+	table := &parsed.function_table
 	count := table.entries.len
 	end := if limit > count - start { count } else { start + limit }
 	mut result := NativeTemplatePreparation{}
 	if start == 0 { result.prepare_initializers(mut vm, mut cache, source, filename)! }
 	for index in start .. end {
-		data := table.entries[index] or { continue }
+		// Released sources still own their function records. Compilation can
+		// use a cached executable or restore syntax on the first cache miss.
+		data := table.entries[index] or { table.record(index) or { continue } }
 		result.prepare_function(mut vm, mut cache, source, data, filename, none)!
+	}
+	if report_syntax_release && released && parsed.syntax_released && result.prepared != 0 {
+		eprintln('LibJS native templates: reused ${result.prepared} bodies with syntax released for ${parsed.source_text.len} source bytes')
 	}
 	return NativeModuleTemplateBatch{ next_index: end, done: end >= count, prepared: result.prepared, queued: result.queued, unsupported: result.unsupported, diagnostics: result.diagnostics }
 }

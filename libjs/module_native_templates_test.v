@@ -4,6 +4,83 @@ module libjs
 import os
 import rand
 
+fn test_native_templates_restore_syntax_only_when_a_body_needs_it() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-templates-released-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'globalThis.effects=0;export function warm(){return 42}
+		export function late(){effects++;return 9}/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache(directory, '/usr/bin/false')!
+	defer { vm.close_native_code() or {} }
+	mut record := SourceTextModule.parse(source, vm.realm(), 'released.mjs', unsafe { nil })!
+	record.link(mut vm)!
+	assert record.evaluate(mut vm)!.promise.state == .fulfilled
+	warm := record.export_value(mut vm, utf16_string('warm'))!
+	assert call(mut vm, warm, js_undefined(), [])!.as_i32() == 42
+	record.parsed.release_syntax()
+	assert record.parsed.syntax_is_released()
+	before := vm.realm().function_compilation_stats()
+	first := record.prepare_native_function_templates(mut vm, 0, 1)!
+	assert !first.done && first.prepared == 1 && first.unsupported == 0
+	assert vm.realm().function_compilation_stats().compiled == before.compiled
+	assert record.parsed.syntax_is_released() == native_template_syntax_on_demand
+
+	// An inconsistent released record should stop the batch at the first
+	// failed restoration rather than treating all remaining bodies as bad.
+	record.parsed.release_syntax()
+	mut late := record.parsed.function_table.record(first.next_index) or { panic('missing late template') }
+	end := late.source_text_end
+	late.source_text_end--
+	if _ := record.prepare_native_function_templates(mut vm, first.next_index, 1) {
+		assert false, 'an inconsistent released record entered the native template batch'
+	} else {
+		assert err.msg() == 'LibJS function ranges changed when parsing a released source'
+	}
+	assert record.parsed.syntax_is_released()
+	late.source_text_end = end
+	second := record.prepare_native_function_templates(mut vm, first.next_index, 1)!
+	assert second.done && second.prepared == 1 && second.unsupported == 0
+	assert !record.parsed.syntax_is_released()
+	assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
+}
+
+fn test_native_templates_visit_unmaterialized_records_in_a_complete_bytecode_cache() {
+	if keep_parse_syntax || code_cache_disabled { return }
+	directory := os.join_path(os.temp_dir(), 'vox-templates-stored-records-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	bytecode := os.join_path(directory, 'bytecode')
+	source := 'export function outer(){return function nested(){return 42}}/*'
+		+ 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut seed := VM.create()
+	create_simple_execution_context(mut seed)
+	seed.enable_code_cache(bytecode)!
+	seed.enable_native_code_cache(os.join_path(directory, 'seed-native'), '/usr/bin/false')!
+	mut original := SourceTextModule.parse(source, seed.realm(), 'stored.mjs', unsafe { nil })!
+	original.link(mut seed)!
+	assert original.prepare_native_function_templates(mut seed, 0, 8)!.prepared == 2
+	assert seed.release_idle_syntax(i64(1) << 62) >= 1
+	seed.close_native_code()!
+
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(bytecode)!
+	vm.enable_native_code_cache(os.join_path(directory, 'reopen-native'), '/usr/bin/false')!
+	defer { vm.close_native_code() or {} }
+	parsed := vm.load_code_cache(source, .module, ParseOptions{}) or {
+		panic('missing compiled module cache')
+	}
+	mut loaded := &SourceTextModule{module_realm: vm.realm(), module_filename: 'stored.mjs', parsed: parsed}
+	loaded.link(mut vm)!
+	assert parsed.syntax_is_released()
+	assert parsed.function_table.entries.any(it == none)
+	batch := loaded.prepare_native_function_templates(mut vm, 0, 8)!
+	assert batch.done && batch.prepared == 2 && batch.unsupported == 0
+	assert parsed.syntax_is_released() == native_template_syntax_on_demand
+	assert parsed.function_table.entries.all(it != none)
+}
+
 fn test_template_syntax_priority_reclaims_only_less_expensive_unheld_reservations() {
 	quarter := native_template_syntax_limit / 4
 	small := &ParsedSource{source_text: 'a'.repeat(1000)}
