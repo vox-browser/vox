@@ -1,5 +1,188 @@
 # ChatGPT instruction comparison
 
+## Reserving LibJS native disk-key argument bytes on December 5, 2026
+
+An instrumented cold archive replay used executable SHA-256
+`fa20a501a2b4101d28827fced703fbc68c54c619cca98c7ba80644afa97a57db`.
+LibJS encoded 25,663,580 native disk-key bytes, including
+25,443,800 bytes of packed instruction rows, and installed
+8,488 native bodies. This was a separate 1× diagnostic capture.
+The document passed the readiness check and reported zero script
+errors. The browser, driver and guard exited zero at
+1,081,475,072 bytes peak RSS including the stack sampler.
+
+The disk-key encoder now reserves space for the executable’s
+argument operand array along with the instruction rows. Calls
+with overlapping ranges can still grow the buffer. The encoder
+hashes the same bytes in the same order.
+`VOX_LIBJS_NATIVE_RESERVE_KEY_OPERANDS=0` selects the previous
+reservation on the same binary.
+
+### Disk-key encoding fixtures
+
+Five original ChatGPT modules supplied the archive fixture.
+Their body SHA-256 values matched the sealed manifest. Before
+timing, LibJS prepared 4,481 bodies and queued 4,475 without
+evaluating the modules. The timed interval comprised eight
+passes through those bodies, with 220,941 instructions and
+21,599 stored argument operands per pass. Two synthetic controls
+used 1,400 one-call functions and 160 functions with 54 calls
+each.
+
+| Workload | Disk keys | Keys that grew, control / reserved | Median instructions, control / reserved | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Five archived modules | 35,800 | 25,984 / 0 | 441,627,568 / 426,219,174 | −3.49% |
+| One call per function | 11,200 | 11,200 / 0 | 92,767,999 / 87,737,780 | −5.42% |
+| 54 calls per function | 1,280 | 1,280 / 0 | 52,066,668 / 49,244,388 | −5.42% |
+
+| Pair | Archive, control / reserved | One call, control / reserved | 54 calls, control / reserved |
+| ---: | ---: | ---: | ---: |
+| 1 | 442,245,746 / 426,762,670 | 93,536,949 / 87,675,521 | 51,892,020 / 49,170,066 |
+| 2 | 441,433,987 / 424,123,653 | 90,215,405 / 90,273,969 | 52,066,668 / 49,172,430 |
+| 3 | 440,765,948 / 426,583,446 | 92,767,999 / 86,886,836 | 52,100,733 / 49,355,832 |
+| 4 | 442,767,864 / 426,219,174 | 92,810,553 / 90,244,127 | 52,184,639 / 49,385,600 |
+| 5 | 441,627,568 / 426,154,391 | 92,885,409 / 90,201,294 | 52,025,966 / 49,244,388 |
+| 6 | 442,717,168 / 425,981,992 | 92,751,132 / 87,737,780 | 52,015,808 / 49,382,976 |
+| 7 | 440,696,449 / 426,552,813 | 90,288,180 / 86,878,863 | 52,220,317 / 49,146,493 |
+
+The archive encoded 72,108,288 bytes over eight passes. The
+ordered key digests matched across all seven alternating pairs
+for each workload. SHA-256 for the archived, one-call and 54-call
+key lists was
+`0cc15d6a9397e198fb8886b3b55a78c3a15e9944c02674135b6182ee973a89f7`,
+`200772291d74a1af919f733c691d4b678c6cc22bc1bcdee4c291003e8437ef4c`,
+and `ad7eb0d2ab3951544a5afd41314d2b183b6b33195719fc8ca05ca1b2cd1a3156`.
+The fixture executable SHA-256 was
+`363255935b6caeba27dcc4659011af21ab8bcc45b93b52e7a85884c3cae2a863`.
+The build and timing guards exited zero at 1,542,160,384
+and 94,076,928 bytes peak RSS.
+
+### Focused checks
+
+Native key encoding, the persistent native cache, the lookup
+index, and native module templates passed 24 executions under
+both policies in default GC, `-gc none`, and
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`. The new
+test compares exact key digests and checks that a reused operand
+range can still grow a reserved buffer. Production enabled arena
+and retired-heap poisoning.
+
+The focused commands used V `0.5.2 93c6188` with
+`-enable-globals -memory-limit 10G -cc clang`. The staged
+compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+All focused guards exited zero, sampling 963,100,672,
+966,672,384 and 1,591,984,128 bytes peak RSS. The exact AST
+corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production launch comparison
+
+Commit `2d23942c0` ran on the managed 33-unit parallel C build.
+The executable SHA-256 was
+`995b48d17db30e23e2ece3f89cde7fb9c413cb148e8e15b66c8b028a322fd82b`.
+The verified build-input SHA-256 was
+`0297777da9b386a1af4e44eef7fe37ec3221b3fa2241b3090ac10413d4705daf`.
+It includes existing checkout changes. The build guard exited
+zero at 10,728,587,264 bytes peak RSS.
+The bundled LibJS runner and AVIF library SHA-256 values were
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`
+and `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+Each launch used a fresh process, private profile and empty
+browser caches, with the original scripts from the original-origin
+sealed ChatGPT v2 replay. Both browsers used an unfocused 1024×768
+viewport at 2× and a five-second settle. OS filesystem and
+shader caches were retained. The exclusive coalition counts
+start from creation and include exited owned tasks. They end
+at completed Vox PNG encoding and Brave’s bracket around
+encoding and CDP delivery. GPU and outside-coalition work
+are excluded.
+
+Archive manifest and 2× reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`, with executable and
+framework SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox disk keys |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,008,100,735 | 16,950,664,993–16,957,566,356 | 4,512 | 8,110 |
+| 2 | 28,400,789,842 | 17,066,951,090–17,103,009,152 | 4,647 | 8,241 |
+| 3 | 28,512,414,642 | 16,840,502,690–16,872,786,606 | 5,279 | 9,039 |
+| 4 | 28,489,983,118 | 16,875,269,197–16,902,766,290 | 5,409 | 9,098 |
+| 5 | 29,639,143,485 | 16,902,590,758–16,917,309,113 | 5,546 | 9,384 |
+| 6 | 28,693,307,591 | 16,865,915,634–16,871,887,667 | 6,182 | 10,011 |
+| 7 | 28,921,677,596 | 17,013,695,489–17,046,259,859 | 6,945 | 10,278 |
+
+All seven alternating pairs passed document, exact-pixel and
+process-ownership checks. Every browser exited zero. Vox had no
+disk-key buffer growth in these runs. The Vox median was
+28,512,414,642 instructions, 68.69% above Brave’s median lower
+bound of 16,902,590,758. The conservative ratio was 1.760×.
+At the 10% threshold, 296,391,434,850 exceeded 151,564,524,210.
+The guard adopted 53 registered processes and sampled
+861,716,480 bytes peak RSS with no adoption error. The driver
+and enclosing guard returned 1 because the performance gate
+failed. The 18-CPU host’s one-minute load at launch ranged
+from 7.57 to 9.47.
+
+### Cold same-binary control
+
+Four additional alternating pairs used the same Vox executable,
+archive and capture conditions, with reservation disabled on
+the control side. Every capture passed the same document,
+pixel and ownership checks.
+
+| Pair | Control / reserved instructions | Control / reserved compiled bodies | Control / reserved disk keys | Control / reserved keys that grew |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,514,170,035 / 29,575,295,780 | 5,923 / 5,537 | 9,388 / 9,420 | 6,764 / 0 |
+| 2 | 29,708,794,635 / 28,355,057,061 | 6,184 / 5,541 | 10,143 / 8,989 | 7,371 / 0 |
+| 3 | 28,374,801,014 / 28,727,078,267 | 5,283 / 6,178 | 8,767 / 9,987 | 6,258 / 0 |
+| 4 | 29,713,315,387 / 28,220,910,051 | 6,305 / 5,790 | 9,491 / 8,628 | 6,802 / 0 |
+
+Median instructions fell from 29,111,482,335 to 28,541,067,664
+(−1.96%). Two pairs went each way, and every pair compiled
+different numbers of bodies, leaving the whole-page effect
+uncertain. The guard adopted 16 registered processes and
+sampled 757,006,336 bytes peak RSS with no adoption error. All
+browsers exited zero. The driver and enclosing guard returned
+1 because its performance gate requires seven pairs. Launch
+load ranged from 8.25 to 10.75.
+
+### Active archive and compiled-cache revisit
+
+The production executable passed the explicit LibJS headless
+smoke. The cold active archive replay installed 14,145 native
+bodies without launching Clang and ran 40,120 native entries.
+It encoded 18,107 disk keys without buffer growth.
+
+A fresh process reopened 4,395 compiled bodies with the external
+compiler set to `/usr/bin/false`. It ran 391,775 native entries
+and 14,118,936 direct steps with zero native-cache misses, new
+compilations, or external compiler calls. The JavaScriptCore
+context stayed uninitialized in both replays. Both passed
+the document readiness check with zero script errors and
+matched the 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The smoke, replay and revisit exited zero under their guards.
+The two windowed guards sampled 715,898,880 and 542,900,224
+bytes peak RSS.
+
+### Live signed-out conversation
+
+A fresh private profile reached chatgpt.com through the
+configured SOCKS route. Test-only AppKit input submitted
+“Reply with exactly hello.” The live document and screenshot
+showed the prompt and the reply “hello.” LibJS ran 1,553,452
+native entries and 52,221,410 direct steps with zero reported
+script errors. The JavaScriptCore context stayed uninitialized.
+The browser, driver and guard exited zero at 1,090,469,888 bytes
+sampled peak RSS. The screenshot SHA-256 was
+`15b844ee45245acbe8acae8486fbf60d03949c6f4ae80b5abadc6a0cd102f0b3`.
+
 ## Reducing LibJS lexical register preparation on December 5, 2026
 
 A cold, instrumented replay on executable SHA-256
