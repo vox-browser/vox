@@ -20,6 +20,7 @@ const no_instruction_hint = u32(0xffffffff)
 const no_binding_hint = no_instruction_hint
 const binding_hint_index_mask = u32(0xffffff)
 const scan_instruction_hints = os.getenv('VOX_LIBJS_SCAN_INSTRUCTION_HINTS') == '1'
+const inline_binding_hint_slots = os.getenv('VOX_LIBJS_INLINE_BINDING_HINT_SLOTS') != '0'
 
 // Per-instruction hints are fixed-size integer arrays for the lifetime of
 // this instruction stream. Keep their backing bytes out of the GC mark scan.
@@ -60,12 +61,30 @@ fn record_binding_coordinate(coordinate &u32, declarative_path bool, hops u32, i
 	}
 }
 
+@[inline]
 fn (environment &DeclarativeEnvironment) hinted_binding(index int, name &Utf16String) &DeclarativeBinding {
-	if index < 0 || index >= environment.bindings.len { return unsafe { nil } }
-	mut binding := unsafe { &DeclarativeBinding(environment.bindings.data) + index }
+	if !inline_binding_hint_slots { return environment.hinted_binding_reference(index, name) }
+	return environment.check_hinted_binding_slot(index, name)
+}
+
+@[noinline]
+fn (environment &DeclarativeEnvironment) hinted_binding_reference(index int, name &Utf16String) &DeclarativeBinding {
+	return environment.check_hinted_binding_slot(index, name)
+}
+
+@[inline]
+fn (environment &DeclarativeEnvironment) check_hinted_binding_slot(index int, name &Utf16String) &DeclarativeBinding {
+	if u64(index) >= u64(environment.bindings.len) { return unsafe { nil } }
+	binding := unsafe { &DeclarativeBinding(environment.bindings.data) + index }
 	// Deleted bindings keep their slots (declarative_environment.v).
 	if binding.deleted || binding.name.count != name.count { return unsafe { nil } }
 	if voidptr(binding.name.units) == voidptr(name.units) { return binding }
+	return match_distinct_hinted_binding_name(binding, name)
+}
+
+@[noinline]
+fn match_distinct_hinted_binding_name(slot &DeclarativeBinding, name &Utf16String) &DeclarativeBinding {
+	mut binding := unsafe { &DeclarativeBinding(slot) }
 	if !utf16_spans_equal(binding.name.units, name.units, name.count) { return unsafe { nil } }
 	// Equal code units: let the binding share the identifier's storage so the
 	// next check from this site matches by pointer. Plain code-unit strings

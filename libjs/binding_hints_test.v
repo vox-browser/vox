@@ -21,7 +21,11 @@ fn test_binding_hints_compare_distinct_utf16_storage() {
 		bindings: [DeclarativeBinding{name: original, initialized: true}]
 	}
 	assert env.hinted_binding_matches(0, &copy)
+	assert voidptr(env.bindings[0].name.units) == voidptr(copy.units)
+	assert env.hinted_binding_matches(0, &copy)
 	assert !env.hinted_binding_matches(0, &other)
+	assert !env.hinted_binding_matches(-1, &copy)
+	assert !env.hinted_binding_matches(1, &copy)
 	env.bindings[0].deleted = true
 	assert !env.hinted_binding_matches(0, &copy)
 }
