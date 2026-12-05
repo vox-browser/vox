@@ -36,14 +36,16 @@
 #if defined(__aarch64__) && defined(__ARM_NEON) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ \
     && !defined(NEED_FIXUP_POINTER) && !defined(CHERI_PURECAP)
 #  include <arm_neon.h>
-#  define VOX_JS_HEAP_VECTOR_ROOT_TRIM 1
+#  define VOX_JS_HEAP_VECTOR_ROOTS 1
 #endif
 
 static uint64_t vox_js_heap_arena_root_bytes;
 static uint64_t vox_js_heap_arena_root_trimmed_bytes;
+static uint64_t vox_js_heap_arena_root_vector_bytes;
 
-#ifdef VOX_JS_HEAP_VECTOR_ROOT_TRIM
-enum { vox_root_group_bytes = 64 };
+#ifdef VOX_JS_HEAP_VECTOR_ROOTS
+enum { vox_root_group_bytes = 64, vox_root_scan_chunk_bytes = 512 };
+static unsigned vox_js_heap_arena_root_proc;
 
 static inline int vox_js_heap_root_group_has_candidate(const unsigned char *group,
                                                        uint64x2_t first, uint64x2_t span) {
@@ -54,20 +56,82 @@ static inline int vox_js_heap_root_group_has_candidate(const unsigned char *grou
     }
     return (vgetq_lane_u64(any, 0) | vgetq_lane_u64(any, 1)) != 0;
 }
+
+static inline uint64_t vox_js_heap_root_group_candidates(const unsigned char *group,
+                                                          uint64x2_t first, uint64x2_t span) {
+    uint64x2_t a = vreinterpretq_u64_u8(vld1q_u8(group));
+    uint64x2_t b = vreinterpretq_u64_u8(vld1q_u8(group + 16));
+    uint64x2_t c = vreinterpretq_u64_u8(vld1q_u8(group + 32));
+    uint64x2_t d = vreinterpretq_u64_u8(vld1q_u8(group + 48));
+    uint32x4_t first_four = vmovn_high_u64(vmovn_u64(vcltq_u64(vsubq_u64(a, first), span)),
+                                          vcltq_u64(vsubq_u64(b, first), span));
+    uint32x4_t last_four = vmovn_high_u64(vmovn_u64(vcltq_u64(vsubq_u64(c, first), span)),
+                                         vcltq_u64(vsubq_u64(d, first), span));
+    uint8x8_t flags = vmovn_u16(vmovn_high_u32(vmovn_u32(first_four), last_four));
+    /* One flag bit per pointer. Its byte boundary is the pointer's offset. */
+    return vget_lane_u64(vreinterpret_u64_u8(flags), 0) & UINT64_C(0x8080808080808080);
+}
+
+static GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *GC_CALLBACK
+vox_js_heap_mark_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_limit, word bytes) {
+    ptr_t cursor = (ptr_t)start;
+    ptr_t end = cursor + bytes;
+    if (bytes > vox_root_scan_chunk_bytes) {
+        end = cursor + vox_root_scan_chunk_bytes;
+        /* Reuse the popped entry for the remainder before marking can push
+         * more work. If the stack overflows, Boehm rescans the roots. */
+        mark_stack_top = GC_custom_push_proc(
+            GC_MAKE_PROC(vox_js_heap_arena_root_proc, bytes - vox_root_scan_chunk_bytes),
+            end, mark_stack_top, mark_stack_limit);
+    }
+
+    uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
+    uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
+    uint64x2_t first = vdupq_n_u64(low + 1);
+    uint64x2_t span = vdupq_n_u64(high - low - 1);
+    DECLARE_HDR_CACHE;
+    INIT_HDR_CACHE;
+    /* Scan the same aligned words as a Boehm length descriptor. Arena
+     * blocks stay fixed while the world is stopped, including when a
+     * parallel marker reads the words selected by the vector scan. */
+    for (; end - cursor >= vox_root_group_bytes; cursor += vox_root_group_bytes) {
+        uint64_t candidates = vox_js_heap_root_group_candidates((const unsigned char *)cursor, first, span);
+        for (; candidates; candidates &= candidates - 1) {
+            ptr_t source = cursor + (__builtin_ctzll(candidates) & ~7u);
+            ptr_t candidate = *(ptr_t *)source;
+            PUSH_CONTENTS(candidate, mark_stack_top, mark_stack_limit, source);
+        }
+    }
+    for (; cursor < end; cursor += sizeof(ptr_t)) {
+        ptr_t candidate = *(ptr_t *)cursor;
+        if (ADDR_LT((ptr_t)low, candidate) && ADDR_LT(candidate, (ptr_t)high)) {
+            PUSH_CONTENTS(candidate, mark_stack_top, mark_stack_limit, cursor);
+        }
+    }
+    return mark_stack_top;
+}
 #endif
 
+void vox_js_heap_enable_arena_root_scan(void) {
+#ifdef VOX_JS_HEAP_VECTOR_ROOTS
+    if (sizeof(ptr_t) == sizeof(uint64_t) && ALIGNMENT == sizeof(ptr_t) && GC_DS_TAGS < ALIGNMENT) {
+        vox_js_heap_arena_root_proc = GC_new_proc(vox_js_heap_mark_arena_range);
+    }
+#endif
+}
+
 /* Use the collector's alignment and its strict plausible-heap bounds.
- * Remove only whole groups at the ends of a range. One ordinary mark-stack
- * entry covers every remaining candidate. */
+ * A range needs at most one initial mark-stack entry. */
 void vox_js_heap_push_arena_range(void *start, void *end, int trim) {
     unsigned char *bottom = (unsigned char *)PTR_ALIGN_UP(start, ALIGNMENT);
     unsigned char *top = (unsigned char *)PTR_ALIGN_DOWN(end, ALIGNMENT);
     if ((uintptr_t)top <= (uintptr_t)bottom) return;
     size_t bytes = (size_t)(top - bottom);
-#ifdef VOX_JS_HEAP_VECTOR_ROOT_TRIM
+    vox_js_heap_arena_root_bytes += bytes;
+#ifdef VOX_JS_HEAP_VECTOR_ROOTS
     uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
     uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
-    if (trim && ALIGNMENT == sizeof(uint64_t) && GC_DS_TAGS < ALIGNMENT
+    if (trim && sizeof(ptr_t) == sizeof(uint64_t) && ALIGNMENT == sizeof(ptr_t) && GC_DS_TAGS < ALIGNMENT
         && bytes >= 4 * vox_root_group_bytes && high > low && high - low > 1) {
         uint64x2_t first = vdupq_n_u64(low + 1);
         uint64x2_t span = vdupq_n_u64(high - low - 1);
@@ -83,9 +147,17 @@ void vox_js_heap_push_arena_range(void *start, void *end, int trim) {
 #else
     (void)trim;
 #endif
-    vox_js_heap_arena_root_bytes += bytes;
-    vox_js_heap_arena_root_trimmed_bytes += bytes - (size_t)(top - bottom);
-    if (top > bottom) GC_push_all(bottom, top);
+    size_t remaining = (size_t)(top - bottom);
+    vox_js_heap_arena_root_trimmed_bytes += bytes - remaining;
+#ifdef VOX_JS_HEAP_VECTOR_ROOTS
+    if (trim && vox_js_heap_arena_root_proc && remaining >= 4 * vox_root_group_bytes && remaining <= MAX_ENV
+        && high > low && high - low > 1) {
+        vox_js_heap_arena_root_vector_bytes += remaining;
+        GC_push_proc(GC_MAKE_PROC(vox_js_heap_arena_root_proc, remaining), bottom);
+        return;
+    }
+#endif
+    if (remaining) GC_push_all(bottom, top);
 }
 
 /* The census reports all ownership passes and the ordinary cleanup subset. */
@@ -130,6 +202,7 @@ void vox_js_heap_dump_census(FILE *out) {
     size_t fast_owner_passes = vox_js_heap_fast_owner_passes;
     uint64_t arena_root_bytes = vox_js_heap_arena_root_bytes;
     uint64_t arena_root_trimmed_bytes = vox_js_heap_arena_root_trimmed_bytes;
+    uint64_t arena_root_vector_bytes = vox_js_heap_arena_root_vector_bytes;
     UNLOCK();
     for (size_t granules = 1; granules <= MAXOBJGRANULES; granules++) {
         VoxHeapClass *entry = &census.classes[granules];
@@ -148,6 +221,7 @@ void vox_js_heap_dump_census(FILE *out) {
     fprintf(out, "gcowners %zu %zu\n", owner_passes, fast_owner_passes);
     fprintf(out, "gcarena_roots %llu %llu\n",
             (unsigned long long)arena_root_bytes, (unsigned long long)arena_root_trimmed_bytes);
+    fprintf(out, "gcarena_vector_roots %llu\n", (unsigned long long)arena_root_vector_bytes);
 }
 
 /* Diagnostic: VOX_JS_HEAP_OBJECTS=PATH makes vox_js_heap_dump_blocks() also

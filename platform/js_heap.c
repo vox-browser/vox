@@ -40,6 +40,7 @@ static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALL
 void vox_js_heap_set_owner(void *base, int owner);
 int vox_js_heap_owner(void *base);
 void vox_js_heap_clear_owners(unsigned retired, int poison, int skip_unowned);
+void vox_js_heap_enable_arena_root_scan(void);
 void vox_js_heap_push_arena_range(void *start, void *end, int trim);
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
@@ -228,6 +229,10 @@ static int vox_js_heap_ready(void) {
         vox_js_heap_skip_unowned = !skip_unowned || strcmp(skip_unowned, "0") != 0;
         const char *trim_roots = getenv("VOX_JS_HEAP_TRIM_ARENA_ROOTS");
         vox_js_heap_trim_arena_roots = !trim_roots || strcmp(trim_roots, "0") != 0;
+        const char *vector_roots = getenv("VOX_JS_HEAP_VECTOR_ARENA_ROOTS");
+        if (vox_js_heap_trim_arena_roots && (!vector_roots || strcmp(vector_roots, "0") != 0)) {
+            vox_js_heap_enable_arena_root_scan();
+        }
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");

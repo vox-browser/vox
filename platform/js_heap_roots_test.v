@@ -63,24 +63,27 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 	unsafe { vmemset(roots, 0, 1024 * int(sizeof(voidptr))) }
 	arena.leave(entry)
 
-	mut weak := []voidptr{cap: 3}
-	for index, offset in [8, 512, 1015] {
+	offsets := [8, 63, 64, 71, 72, 129, 138, 147, 156, 165, 174, 512, 959, 1015]
+	mut weak := []voidptr{cap: offsets.len}
+	for index, offset in offsets {
 		entered := js_heap_enter()
-		object := unsafe { &u64(malloc_noscan(512)) }
-		unsafe { *object = 392 + u64(index) }
+		object := unsafe { &u64(malloc_noscan(128 * 1024)) }
+		// Keep the object alive using only its interior address.
+		interior := unsafe { object + 8193 }
+		unsafe { *interior = 392 + u64(index) }
 		js_heap_leave(entered)
-		unsafe { roots[offset] = voidptr(object) }
-		weak << js_heap_weak_cell_new(voidptr(object))
+		unsafe { roots[offset] = voidptr(interior) }
+		weak << js_heap_weak_cell_new(voidptr(interior))
 	}
 	return weak
 }
 
-fn test_heap_candidates_survive_at_both_edges_of_an_arena_root_range() {
+fn test_interior_heap_pointers_survive_across_arena_root_scan_boundaries() {
 	$if vox_js_heap ? {
 		entered := js_heap_enter()
 		js_heap_leave(entered)
 		if !js_heap_enabled() { return }
-		mut arena := new_arena('arena root range edges')
+		mut arena := new_arena('arena root scan boundaries')
 		defer { arena.release() }
 		weak := js_heap_roots_test_store_arena_candidates(mut arena)
 		assert js_heap_roots_test_clear_stack(40) > 0
