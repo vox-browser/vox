@@ -2,6 +2,7 @@ module libjs
 
 import os
 import platform
+import processmetrics
 import time
 
 // Releasable syntax. A large source's syntax trees live in an arena of their
@@ -177,6 +178,8 @@ pub fn (source &ParsedSource) release_syntax() {
 // Parses a released source again and attaches the bodies to its records.
 pub fn (source &ParsedSource) ensure_syntax() ! {
 	if !source.syntax_released { return }
+	stage := processmetrics.begin_thread_instruction_substage('libjs_syntax_reparse')
+	defer { stage.finish() }
 	if report_syntax_release { eprintln('LibJS syntax: parsing a released source again (${source.source_text.len} B)') }
 	mut owner := unsafe { &ParsedSource(source) }
 	parsed, scope := parse_syntax_scope(source.source_text, source.syntax_type,
@@ -280,7 +283,8 @@ pub fn (mut vm VM) release_idle_syntax(now_ns i64) int {
 	mut recent := 0
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		if now_ns - source.syntax_last_use < vm.syntax_idle_ns {
+		idle_deadline := source.syntax_last_use + vm.syntax_idle_ns
+		if now_ns < idle_deadline || vm.defer_native_template_syntax_release(source, idle_deadline, now_ns) {
 			recent++
 			continue
 		}
@@ -315,7 +319,7 @@ fn (vm &VM) earliest_idle_syntax_release_ns() ?i64 {
 	mut found := false
 	for source in vm.syntax_sources {
 		if source.syntax_released || !source.syntax_attached { continue }
-		due := source.syntax_last_use + vm.syntax_idle_ns
+		due := vm.native_template_syntax_deadline(source, source.syntax_last_use + vm.syntax_idle_ns)
 		if !found || due < next {
 			next = due
 			found = true

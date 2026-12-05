@@ -4,6 +4,67 @@ module libjs
 import os
 import rand
 
+fn test_template_syntax_grace_publishes_bytecode_after_finish_cancel_or_expiry() {
+	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled
+		|| !retain_native_template_syntax {
+		return
+	}
+	for action in ['finish', 'cancel', 'expire'] {
+		check_template_syntax_grace(action)!
+	}
+}
+
+fn check_template_syntax_grace(action string) ! {
+	directory := os.join_path(os.temp_dir(), 'vox-template-syntax-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	bytecode := os.join_path(directory, 'bytecode')
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_code_cache(bytecode)!
+	vm.enable_native_code_cache_with_options(os.join_path(directory, 'native'), '/usr/bin/false',
+		NativeCodeCacheOptions{defer_keys_for_new_cache: true})!
+	vm.host_wants_code_cache_completion = fn () {}
+	source := 'export function parked(){return 42}\n/*' + 'x'.repeat(syntax_arena_minimum_bytes) + '*/'
+	mut record := SourceTextModule.parse(source, vm.realm(), 'parked.mjs', unsafe { nil })!
+	vm.reserve_native_template_bytecode(record.parsed)
+	tier := vm.native_tier or { return error('missing native tier') }
+	cache := tier.persistent or { return error('missing native cache') }
+	reserved := cache.template_syntax_reserved
+	vm.reserve_native_template_bytecode(record.parsed)
+	assert reserved > 0 && reserved == cache.template_syntax_reserved
+	record.link(mut vm)!
+	assert record.evaluate(mut vm)!.promise.state == .fulfilled
+	entry := code_cache_entry(record.parsed) or { return error('missing bytecode cache entry') }
+	path := vm.code_cache_path(entry.key)
+	due := vm.next_idle_syntax_release_ns() or { return error('missing idle deadline') }
+	assert due == record.parsed.syntax_last_use + vm.syntax_idle_ns
+	assert vm.release_idle_syntax(due) == 0
+	assert record.parsed.syntax_attached && !os.is_file(path)
+	grace := vm.next_idle_syntax_release_ns() or { return error('missing grace deadline') }
+	assert grace == due + native_template_syntax_grace_ns
+	assert vm.release_idle_syntax(grace - 1) == 0
+
+	if action == 'finish' {
+		batch := record.prepare_native_function_templates(mut vm, 0, 8)!
+		assert batch.done && batch.prepared == 1
+		vm.finish_native_template_bytecode(record.parsed)
+		assert code_cache_file_is_complete(path) && !code_cache_completion_has_jobs(bytecode)
+	} else {
+		if action == 'expire' {
+			assert vm.release_idle_syntax(grace) == 1
+			assert cache.template_syntax_reserved == 0
+			assert !code_cache_completion_has_jobs(bytecode)
+		}
+		vm.cancel_native_template_bytecode()
+		assert os.is_file(path) && !code_cache_file_is_complete(path)
+		assert code_cache_completion_has_jobs(bytecode)
+		assert complete_next_code_cache_job(bytecode)!
+		assert code_cache_file_is_complete(path)
+	}
+	assert record.parsed.syntax_is_released() && cache.template_syntax_reserved == 0
+	vm.close_native_code()!
+}
+
 fn test_module_templates_reuse_work_from_observed_executables() {
 	for defer_keys in [false, true] {
 		directory := os.join_path(os.temp_dir(), 'vox-observed-template-' + rand.uuid_v4())

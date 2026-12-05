@@ -21,6 +21,16 @@ const code_cache_job_retry_seconds = 24 * 3600
 const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
 const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
 const share_native_template_bytecode = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE') != '0'
+const retain_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_RETAIN_TEMPLATE_SYNTAX') != '0'
+const native_template_syntax_limit = i64(64 << 20)
+const native_template_syntax_grace_ns = i64(3 * time.second)
+
+struct NativeTemplateBytecodeJob {
+	parsed &ParsedSource
+mut:
+	syntax_capacity i64
+	syntax_held_until_ns i64
+}
 
 fn code_cache_jobs_directory(directory string) string {
 	return os.join_path(directory, 'jobs')
@@ -67,9 +77,24 @@ pub fn (mut vm VM) reserve_native_template_bytecode(parsed &ParsedSource) {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if !cache.collect_cold_executables && cache.stats.cache_misses == 0 { return }
+	key := voidptr(parsed)
+	if key in cache.module_bytecode_jobs { return }
+	mut job := NativeTemplateBytecodeJob{parsed: parsed}
+	if retain_native_template_syntax && parsed.syntax_attached {
+		mut capacity := parsed.syntax_scope.capacity()
+		if capacity == 0 {
+			// GC builds have no detached arena to measure. Charge by input
+			// size with a floor so many tiny sources cannot fill the queue.
+			capacity = i64(parsed.source_text.len) * 32 + (256 << 10)
+		}
+		if capacity <= native_template_syntax_limit - cache.template_syntax_reserved {
+			job.syntax_capacity = capacity
+			cache.template_syntax_reserved += capacity
+		}
+	}
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	cache.module_bytecode_jobs[voidptr(parsed)] = true
+	cache.module_bytecode_jobs[key] = job
 }
 
 fn (vm &VM) native_templates_own_bytecode(parsed &ParsedSource) bool {
@@ -78,15 +103,55 @@ fn (vm &VM) native_templates_own_bytecode(parsed &ParsedSource) bool {
 	return voidptr(parsed) in cache.module_bytecode_jobs
 }
 
+fn (job &NativeTemplateBytecodeJob) syntax_grace_deadline(idle_deadline i64) i64 {
+	if job.syntax_capacity == 0 { return idle_deadline }
+	if job.syntax_held_until_ns == 0 { return idle_deadline + native_template_syntax_grace_ns }
+	return if idle_deadline > job.syntax_held_until_ns { idle_deadline } else { job.syntax_held_until_ns }
+}
+
+fn (vm &VM) native_template_syntax_deadline(parsed &ParsedSource, idle_deadline i64) i64 {
+	if !retain_native_template_syntax { return idle_deadline }
+	tier := vm.native_tier or { return idle_deadline }
+	cache := tier.persistent or { return idle_deadline }
+	job := cache.module_bytecode_jobs[voidptr(parsed)] or { return idle_deadline }
+	// Visit the original deadline once so cancellation can distinguish syntax
+	// whose first cache write was deferred from syntax that was still in use.
+	if job.syntax_held_until_ns == 0 { return idle_deadline }
+	return job.syntax_grace_deadline(idle_deadline)
+}
+
+fn (mut vm VM) defer_native_template_syntax_release(parsed &ParsedSource, idle_deadline i64, now_ns i64) bool {
+	if !retain_native_template_syntax { return false }
+	mut tier := vm.native_tier or { return false }
+	mut cache := tier.persistent or { return false }
+	key := voidptr(parsed)
+	mut job := cache.module_bytecode_jobs[key] or { return false }
+	if job.syntax_capacity == 0 { return false }
+	deadline := job.syntax_grace_deadline(idle_deadline)
+	if now_ns >= deadline {
+		cache.template_syntax_reserved -= job.syntax_capacity
+		job.syntax_capacity = 0
+		cache.module_bytecode_jobs[key] = job
+		return false
+	}
+	if job.syntax_held_until_ns == 0 {
+		job.syntax_held_until_ns = deadline
+		cache.module_bytecode_jobs[key] = job
+	}
+	return true
+}
+
 pub fn (mut vm VM) finish_native_template_bytecode(parsed &ParsedSource) {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
-	if voidptr(parsed) !in cache.module_bytecode_jobs { return }
+	job := cache.module_bytecode_jobs[voidptr(parsed)] or { return }
+	cache.template_syntax_reserved -= job.syntax_capacity
 	cache.module_bytecode_jobs.delete(voidptr(parsed))
 	if source := code_cache_entry(parsed) {
-		if vm.code_cache_incomplete.any(voidptr(it) == voidptr(source)) && source.is_dirty() {
-			// This source had already released its syntax once. Publish the
-			// new bytecode before letting a helper claim the earlier partial file.
+		if (job.syntax_held_until_ns != 0 || vm.code_cache_incomplete.any(voidptr(it) == voidptr(source)))
+			&& source.is_dirty() {
+			// Write the completed templates before the helper sees a partial
+			// file or a source whose first cache write was deferred.
 			parsed.release_syntax()
 			vm.write_code_cache(parsed)
 			if report_syntax_release && source.complete_written {
@@ -103,7 +168,16 @@ pub fn (mut vm VM) cancel_native_template_bytecode() {
 	mut tier := vm.native_tier or { return }
 	mut cache := tier.persistent or { return }
 	if cache.module_bytecode_jobs.len == 0 { return }
+	if vm.native_code_cache_is_idle() {
+		for _, job in cache.module_bytecode_jobs {
+			if job.syntax_held_until_ns != 0 && job.parsed.syntax_attached {
+				job.parsed.release_syntax()
+				vm.write_code_cache(job.parsed)
+			}
+		}
+	}
 	cache.module_bytecode_jobs.clear()
+	cache.template_syntax_reserved = 0
 	vm.request_code_cache_completion()
 }
 
