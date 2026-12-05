@@ -1,5 +1,153 @@
 # ChatGPT instruction comparison
 
+## Reusing the register-storage pointer during LibJS interpretation on December 5, 2026
+
+An early archive sample attached 0.22 seconds after launch to executable
+SHA-256 `e685c89531b7088133bb8bdd63950c5954847b6d214bcb9ae02a539df872a34f`.
+The interpreter loop accounted for 82 main-thread leaf observations,
+the most of any function in that sample. The symbol disassembly showed
+a reload of the register-storage pointer in the inline dispatch.
+LibJS ran the replay and the active 1× PNG matched the reference.
+Browser, observer and guard exited zero at 1,360,363,520 bytes peak
+sampled RSS. The stack sample ran separately from the uninstrumented
+comparisons.
+
+Commit `209152f65` keeps the register-storage pointer across inline
+operations that cannot enter another frame or invoke author code.
+After calls, property and binding callbacks, generic dispatch and
+handled exceptions, the loop reloads the live pointer before using
+the register slots again. The regression replaces a frame's storage
+from a host callback on each of those paths and checks the new
+register contents on ordinary and caught-exception returns.
+
+### Focused measurements
+
+A runtime-switch prototype looked faster against its control in one
+executable. Against the previous source build, its arithmetic, call
+and getter medians instead changed by +1.67%,
++1.27% and +0.90%
+respectively. The switch added work to the dispatch loop. The final
+build removes the per-step switch. The previous-source and final probes
+used the same staged production-preallocation compiler and parallel C
+mode. Both ran seven alternating fresh-process pairs per workload.
+Results were identical within each workload.
+
+The arithmetic fixture ran 480,000 iterations. The call and getter
+fixtures ran 120,000 each, and the fully compiled control reopened
+its native bodies with `/usr/bin/false` configured as compiler.
+Timing counted retired instructions on the calling thread after setup.
+A separate diagnostic verified that the candidate retained the pointer
+in one arithmetic frame and 33 call or getter frames. The compiled
+control recorded 33 native entries and zero interpreter frames using
+the pointer fast path under either build.
+
+| Fixture | Previous median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| Interpreted arithmetic | 455,073,421 | 438,776,927 | -3.58% |
+| Interpreted function calls | 368,068,708 | 364,828,210 | -0.88% |
+| Interpreted getters | 641,136,759 | 637,156,839 | -0.62% |
+| Compiled function calls | 354,920,810 | 354,915,346 | -0.002% |
+
+| Pair | Arithmetic, previous / candidate | Calls, previous / candidate | Getters, previous / candidate | Compiled, previous / candidate |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 455,073,421 / 438,806,701 | 368,076,085 / 364,820,945 | 641,070,088 / 637,128,642 | 354,925,308 / 354,911,983 |
+| 2 | 455,069,838 / 438,743,673 | 368,060,267 / 364,811,844 | 641,115,062 / 637,156,839 | 354,923,806 / 354,915,884 |
+| 3 | 455,139,365 / 438,779,994 | 368,069,815 / 364,828,210 | 641,275,597 / 637,235,039 | 354,917,629 / 354,925,136 |
+| 4 | 455,055,334 / 438,743,434 | 368,125,681 / 364,819,959 | 641,191,589 / 637,171,925 | 354,920,810 / 354,901,888 |
+| 5 | 455,085,224 / 438,776,927 | 368,051,782 / 364,837,561 | 641,062,912 / 637,149,829 | 354,968,263 / 354,915,346 |
+| 6 | 455,065,778 / 438,782,565 | 368,056,336 / 364,897,479 | 641,136,759 / 637,202,709 | 354,914,267 / 354,897,041 |
+| 7 | 455,075,261 / 438,748,839 | 368,068,708 / 364,848,894 | 641,140,036 / 637,152,772 | 354,906,827 / 354,917,659 |
+
+Previous-source and candidate probe SHA-256 values were
+`a7ae637a667b8ea940a5235a87f307d4f5793e8f73c58aaacc933079f7486705` and
+`efbf75a56e9990e818949a9dec021cda45336416b3c285151649a3d1afece035`.
+All 56 measured processes and the guard exited zero at 1,574,240,256
+bytes peak RSS.
+
+The interpreter, native-call and bytecode-cache suites passed in default
+GC, no GC and poisoned production preallocation. V `0.5.2 93c6188`
+used `-memory-limit 10G -enable-globals -cc clang -skip-running`. The
+production runs used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The final focused guard exited zero at 1,650,016,256 bytes peak RSS.
+The interpreter suite also passed with `VOX_LIBJS_SLOW_CALLING_DISPATCH=1`.
+The strict AST corpus passed 99 of 100 and exited 1 at the existing
+`classes.js` mismatch. Its guard sampled 906,248,192 bytes peak RSS.
+
+### Production comparison
+
+The managed production executable used 33 parallel C units.
+Its SHA-256 was `de1438e2e458013c7b286da77affbbc2ea52304c1a5b7bdffb9f542fcb6afb60` and the verified build-input
+SHA-256 was `ab9a593e8debfbaf46f97ab31d2169115c6b33917e30da0aed562fef469b4834`.
+LibJS passed the headless DOM mutation and click smoke. The pixel
+verifier detected zero changed pixels in the identical control and
+one in the changed control.
+
+The seven alternating trials used original scripts on the sealed
+ChatGPT archive at its original origin. The 1024×768 viewport was
+unfocused and captured at 2× after a five-second settle. Each trial
+used a fresh private profile and caches. The comparison used
+`tools/chatgpt_browser_instructions.py` with `--unfocused --vox-js-engine
+libjs --settle-seconds 5 --repeat 7 --timeout 75`. OS filesystem and shader
+caches were retained. The manifest and reference PNG SHA-256 values
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The counters start at exclusive resource-coalition creation and
+include startup and window and target setup. Vox reads its counter
+after PNG encoding. Brave's interval brackets encoding and CDP
+delivery. The count includes aggregate exited owned tasks.
+GPU and outside-coalition work are excluded.
+
+| Pair | Vox launch instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,645,449,238 | 16,686,323,182–16,712,405,110 | 4,638 |
+| 2 | 27,534,425,110 | 16,452,989,820–16,459,286,925 | 4,261 |
+| 3 | 26,444,564,546 | 16,309,150,436–16,330,210,598 | 3,876 |
+| 4 | 26,456,899,568 | 16,286,358,119–16,293,337,818 | 4,006 |
+| 5 | 26,459,333,943 | 16,303,899,574–16,310,442,576 | 4,004 |
+| 6 | 27,481,920,594 | 16,278,883,939–16,286,284,251 | 4,130 |
+| 7 | 26,531,233,448 | 16,338,052,865–16,364,513,777 | 4,007 |
+
+Every pair passed the exact pixel, content, ownership and normal-exit
+checks. Vox used LibJS with JavaScriptCore uninitialized. The medians
+were **26,531,233,448** for Vox and **16,309,150,436** for Brave's
+lower bound. Highest Vox divided by lowest Brave was
+**1.6914**. Vox still trails Brave.
+
+The driver and guard exited 1 at the performance gate. The guard
+adopted 53 PID identities and sampled 867,188,736 bytes peak RSS.
+Trial-start one-minute host load ranged from 8.32 to
+16.31 on 18 logical CPUs over 120.2 seconds.
+The fixture trials isolate the register-pointer change. This browser
+cohort measures the full build and does not assign a page-level gain
+to that change.
+
+### Native-cache and live verification
+
+The cold active replay compiled 14,142
+bodies in-process, ran 34,569 native entries, and
+reused the register-storage pointer in
+357,202 interpreted frame entries.
+A fresh process configured with `/usr/bin/false` as compiler reopened
+4,401 bodies with zero cache misses, compilations or
+compiler calls. It ran 391,786 native entries and
+14,119,456 direct steps. Both active 1× PNGs matched
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, observer and guard exited zero at 709,492,736 and
+553,893,888 bytes peak RSS.
+
+The live signed-out session submitted “reply with exactly hello” and displayed
+“hello” under LibJS. It compiled 32,928 bodies
+and ran 827,268 native entries. JavaScriptCore remained
+uninitialized. The status bar showed the initial lightweight transport warning.
+Browser, observer and guard exited zero at 1,087,356,928 bytes peak RSS.
+The screenshot SHA-256 was `ac543c4af02cf2793d793c31c0688489d741b84251f8366c03a75ef4e1904ac7`.
+
 ## Reusing LibJS Array.map callback arguments on December 5, 2026
 
 The preceding ChatGPT startup sample included the Array.map builtin
