@@ -3,6 +3,7 @@ module libjs
 import os
 
 const keep_dictionary_arrays = os.getenv('VOX_LIBJS_KEEP_DICTIONARY_ARRAYS') != ''
+const pack_array_records = os.getenv('VOX_LIBJS_PACK_ARRAY_RECORDS') != '0'
 const dense_array_attributes = attribute_writable | attribute_enumerable | attribute_configurable
 
 // Runtime/Array.{h,cpp}: ArrayCreate, CreateArrayFromList and the array exotic
@@ -21,9 +22,32 @@ pub mut:
 	named_properties u32
 }
 
+@[heap]
+struct ArrayObjectStorage {
+mut:
+	object Object
+	array  ArrayObject
+}
+
+// The array and its object always reference each other. Keep the object at
+// the start so JavaScript Values retain the allocation by its base address.
+fn allocate_array_object(realm &Realm, length u32, prototype &Object) &ArrayObject {
+	if pack_array_records {
+		bytes := object_allocation_size(int(sizeof(ArrayObjectStorage)))
+		mut storage := unsafe { &ArrayObjectStorage(vcalloc(bytes)) }
+		mut object := &storage.object
+		object.initialize(realm, prototype)
+		object.function_slots = empty_function_slots
+		storage.array = ArrayObject{object: object, realm: realm, length: length}
+		return &storage.array
+	}
+	return &ArrayObject{object: Object.create(realm, prototype), realm: realm, length: length}
+}
+
 pub fn ArrayObject.create(mut vm VM, realm &Realm, length u64, prototype &Object) !&ArrayObject {
 	if length > 0xffffffff { return vm.throw_error_type(.range_error, .invalid_length, 'array') }
-	mut object := Object.create(realm, prototype)
+	array := allocate_array_object(realm, u32(length), prototype)
+	mut object := array.object
 	if !keep_dictionary_arrays && object.property_shape != unsafe { nil } {
 		object.property_shape = realm.dense_array_property_shape
 		if mut tier := vm.native_tier {
@@ -33,12 +57,6 @@ pub fn ArrayObject.create(mut vm VM, realm &Realm, length u64, prototype &Object
 		object.use_dictionary_properties(0)
 	}
 	object.class_name = 'Array'
-	// The fresh array's virtual length descriptor reads these initialized slots.
-	array := &ArrayObject{
-		object: object
-		realm:  realm
-		length: u32(length)
-	}
 	object.array_object = array
 	return array
 }
