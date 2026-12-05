@@ -1,5 +1,156 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS function lexical-declaration metadata on December 5, 2026
+
+A cold archived replay from executable SHA-256
+`16966cc05a62d737504cd1c022fccd04479bdd2316d91b5e33c4340ad5a6e9f6` matched the active reference and ran
+LibJS. A one-second stack sample starting 0.30 seconds after launch
+captured function compilation. Browser, driver and guard exited zero
+at 796,688,384 bytes peak RSS. Stack samples
+describe where work ran.
+
+The first experiment skipped a var declaration walk when parser metadata
+identified one strict function-level binding. It saved 7.52% in the
+synthetic single-var fixture and took that path zero times in the sealed
+modules. That prototype was removed.
+
+Commit `99094a757` records during scope analysis whether a function body
+contains a direct `let`, `const` or class declaration. The compiler uses
+that record to skip an empty declaration scan. Blocks, case clauses and
+functions whose parsed metadata is unavailable use their existing logic.
+The regression checks nested bindings, destructuring, class bindings and
+the temporal dead zone.
+
+### Focused preparation instructions
+
+The twelve largest original JavaScript responses supplied
+2,178,045 bytes. The measured intervals started after parsing and
+covered bytecode compilation, cache encoding and registration for
+native compilation. They finished before running author code or
+compiling machine code. Both arms used the same executable with
+`VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS` set to 0 or 1. Scope analysis
+collected the same metadata in both arms.
+
+Both policies prepared 8,032 bodies and
+registered 8,020 distinct cache keys. The
+sorted-key SHA-256 was `c874569d3be7815cdd3881041ff02b7f2ddf91648a1cded3ff75c742f3f8f3c5`.
+The sorted bytecode digest was `921fac0efc2592d84839aa4608a9e27095bd99901a668c5445c6d05d6124bfba`.
+The same bytecode and keys also matched in each synthetic fixture.
+An untimed archive pass recorded 4,903 skipped
+scans. The synthetic no-declaration control skipped all 512 scans.
+The synthetic fixture with a direct declaration skipped zero.
+
+| Fixture | Previous median | Metadata median | Change |
+| --- | ---: | ---: | ---: |
+| Sealed modules | 542,220,385 | 538,514,909 | -0.68% |
+| No body-level lexical declarations | 110,708,149 | 110,282,944 | -0.38% |
+| Body-level lexical declarations | 115,365,300 | 115,139,724 | -0.20% |
+
+| Pair | Sealed modules, previous / metadata | No body lexicals, previous / metadata | Body lexicals, previous / metadata |
+| ---: | ---: | ---: | ---: |
+| 1 | 535,283,208 / 535,847,280 | 109,854,799 / 109,375,103 | 113,878,870 / 115,237,883 |
+| 2 | 541,804,965 / 540,796,734 | 111,869,604 / 110,370,838 | 115,119,905 / 115,458,370 |
+| 3 | 542,312,413 / 540,548,046 | 111,403,282 / 111,153,638 | 115,875,600 / 115,431,481 |
+| 4 | 542,578,392 / 538,514,909 | 110,503,419 / 110,131,869 | 115,409,600 / 114,789,625 |
+| 5 | 541,288,226 / 536,214,980 | 110,708,149 / 109,706,419 | 114,428,570 / 114,774,858 |
+| 6 | 543,756,957 / 541,074,021 | 111,041,959 / 110,282,944 | 115,365,300 / 114,980,029 |
+| 7 | 542,220,385 / 536,197,513 | 110,001,171 / 112,090,773 | 115,493,758 / 115,139,724 |
+
+The probe SHA-256 was `84ef02f46b9d1e052949e38dfa99fdfa417d937503a51fbb9abbb5fb8f59c019`. The guard exited zero
+at 1,568,702,464 bytes peak RSS.
+The archive input body hashes are pinned in its manifest.
+
+The function-compilation, parameter, bytecode-cache and module-template
+suites passed both switch settings in default GC, no GC and poisoned
+production preallocation. The function tests also passed with parser
+declaration plans disabled. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang -skip-running`.
+Production checks used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard sampled 1,611,956,224 bytes
+peak RSS and exited zero. The AST corpus passed 99 of 100 and exited 1
+at the existing `classes.js` mismatch.
+
+### Production browser comparison
+
+The 33-unit managed production browser passed
+its explicit LibJS headless smoke. The executable SHA-256 was
+`1ced870404e666b94f05d15af9f438017746962aca8f94e4dc9ebc93b0a6d06a` and the verified build-input SHA-256
+was `071720ddd6ee77b7ebd01d69111b7424757e383f8825fb2212e974ea274f460b`.
+
+Seven alternating pairs used original scripts at the archived origin.
+Both browsers captured unfocused 1024×768 documents at 2× after five
+seconds of settlement. Browser profiles and caches started empty. OS
+filesystem and shader caches were retained. The archive manifest and
+reference PNG SHA-256 values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The launch counters include startup, window and target setup, and
+exited owned tasks. Vox sampled after PNG encoding. Brave's interval
+brackets encoding and CDP delivery. GPU and outside-coalition work
+are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,419,114,983 | 17,268,179,690–17,272,659,150 | 3,874 |
+| 2 | 26,455,647,458 | 16,845,533,098–16,861,279,533 | 3,873 |
+| 3 | 26,437,319,926 | 16,858,996,039–16,876,797,029 | 3,877 |
+| 4 | 26,435,853,397 | 17,051,689,976–17,083,596,265 | 3,752 |
+| 5 | 26,353,709,339 | 16,836,780,745–16,841,865,728 | 3,874 |
+| 6 | 26,458,432,841 | 17,013,818,947–17,042,217,877 | 4,003 |
+| 7 | 27,682,145,649 | 16,958,030,049–16,987,098,564 | 4,131 |
+
+All seven pairs passed exact pixels, content, ownership and normal
+browser exits. Vox used **26,437,319,926** median instructions. Brave's
+median lower bound was **16,958,030,049**. The highest Vox count divided
+by the lowest Brave lower bound was **1.6441**. The guard
+adopted 55 processes, sampled
+860,897,280 bytes peak RSS, and returned 1 at
+the performance gate after 119.0 seconds.
+Trial-start one-minute load ranged from 6.81 to 9.04.
+
+### Matched compiler switch comparison
+
+| Pair | Full scan / metadata instructions | Full scan / metadata compiled bodies | Scans skipped with metadata |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,692,151,216 / 26,732,593,714 | 4,007 / 4,004 | 4,108 |
+| 2 | 26,794,620,739 / 26,787,412,168 | 4,007 / 4,004 | 4,215 |
+| 3 | 26,483,114,325 / 27,625,280,497 | 3,877 / 4,128 | 4,110 |
+| 4 | 26,602,207,258 / 26,814,998,217 | 4,005 / 4,258 | 4,148 |
+
+Four additional cold pairs used the same immediately published Vox
+executable and fresh caches on both arms. All passed content, exact
+pixels and ownership. The median changed from 26,647,179,237.0
+to 26,801,205,192.5 retired instructions (+0.58%).
+The guard observed 776,323,072 bytes peak RSS and
+returned 1. The two arms share the parser metadata collection pass.
+The largest two instruction increases also compiled 251 and 253 more
+bodies at capture. In the other two pairs, both enabled visits compiled
+three fewer bodies and retired within 0.16% of the control.
+
+### Native-cache and live verification
+
+The active cold replay skipped 9,228 declaration scans and compiled
+14,142 bodies in-process and ran 31,250 native entries. The active
+document PNG matched the 1× reference SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, observer and guard exited zero at 719,355,904 bytes peak RSS.
+
+A fresh process configured with `/usr/bin/false` as compiler
+reopened 4,395 bodies with zero misses or compiler
+calls. It ran 391,775 native entries and
+14,118,993 direct steps. Browser, observer and guard
+exited zero at 535,969,792 bytes peak RSS.
+
+Live signed-out ChatGPT displayed “hello” after native
+keyboard submission with LibJS. It ran 1,397,484 native entries.
+The status bar showed the initial lightweight transport warning.
+Browser, observer and guard exited zero at 1,072,185,344 bytes peak RSS.
+The live PNG SHA-256 was `2e9eacb87ec33006f5ec615a58b94ff0221d3a6016c7bc9eedf223784a98ae6f`.
+
 ## Reusing cached LibJS native templates on December 5, 2026
 
 The template queue skipped individual cache records. Most compiled
