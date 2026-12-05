@@ -26,6 +26,8 @@ struct NativeCodeCache {
 mut:
 	checked       []&Executable
 	keys          map[voidptr]string
+	// These entries are owned by cold_executables until registration or abandonment.
+	deferred_template_keys map[voidptr]string
 	source_hashes map[voidptr]string
 	filename_digests map[voidptr]NativeFilenameDigest
 	pending       map[string]&Executable
@@ -121,6 +123,7 @@ pub mut:
 	packed_key_bytes      u64
 	filename_digests      int
 	observed_template_reuses u64
+	reused_template_disk_keys u64
 	eager_selected_bodies u64
 	eager_selected_instructions u64
 	last_error           string
@@ -489,10 +492,11 @@ fn decode_native_cache_record(text string) !NativeCacheRecord {
 
 fn (mut tier NativeTier) prepare_cached_entry(executable &Executable, defer_key bool) {
 	mut lookup := NativeBatchReceiptLookup{}
-	tier.prepare_cached_entry_with_receipts(executable, defer_key, mut lookup)
+	tier.prepare_cached_entry_with_receipts(executable, defer_key, '', mut lookup)
 }
 
-fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executable, defer_key bool, mut lookup NativeBatchReceiptLookup) {
+fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executable, defer_key bool,
+	template_key string, mut lookup NativeBatchReceiptLookup) {
 	mut cache := tier.persistent or { return }
 	address := voidptr(executable)
 	if _ := tier.entries[address] { return }
@@ -509,8 +513,9 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		cache.cold_executables << executable
 		return
 	}
-	key := cache.key(executable)
+	key := if template_key != '' { template_key } else { cache.key(executable) }
 	if key == '' { return }
+	if template_key != '' { cache.stats.reused_template_disk_keys++ }
 	// Keep the executable and its ParsedSource alive while their addresses are
 	// used as VM-local keys, including otherwise transient closure instances.
 	cache.checked << executable
@@ -560,8 +565,16 @@ fn (mut tier NativeTier) resolve_native_cache_key_queue(limit int, keep_collecti
 	mut lookup := NativeBatchReceiptLookup{}
 	for cache.cold_executable_cursor < end {
 		executable := cache.cold_executables[cache.cold_executable_cursor]
-		cache.keys.delete(voidptr(executable))
-		tier.prepare_cached_entry_with_receipts(executable, false, mut lookup)
+		address := voidptr(executable)
+		cache.keys.delete(address)
+		mut template_key := ''
+		if cache.deferred_template_keys.len != 0 {
+			if key := cache.deferred_template_keys[address] {
+				template_key = key
+				cache.deferred_template_keys.delete(address)
+			}
+		}
+		tier.prepare_cached_entry_with_receipts(executable, false, template_key, mut lookup)
 		cache.cold_executable_cursor++
 	}
 	if end < cache.cold_executables.len { return false }

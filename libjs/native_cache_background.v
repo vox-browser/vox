@@ -209,6 +209,7 @@ pub fn (mut vm VM) discard_pending_native_cache_work() {
 	}
 	cache.cold_executables = []
 	cache.cold_executable_cursor = 0
+	cache.deferred_template_keys.clear()
 	cache.collect_cold_executables = false
 	if cache.pending.len == 0 { return }
 	for _, mut bodies in cache.completed_module_bodies {

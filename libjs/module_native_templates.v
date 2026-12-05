@@ -2,8 +2,10 @@
 module libjs
 
 import os
+import platform
 
 const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') == '1'
+const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
 
 pub struct NativeModuleTemplateBatch {
 pub:
@@ -26,18 +28,24 @@ mut:
 
 fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cache NativeCodeCache) {
 	result.prepared++
+	share_key := share_native_template_disk_keys && !cache.generated_code_identity
+	observed := if reuse_observed_native_templates || share_key {
+		if key := cache.keys[voidptr(executable)] { ?string(key) } else { none }
+	} else {
+		none
+	}
 	if reuse_observed_native_templates {
-		if observed := cache.keys[voidptr(executable)] {
+		if key := observed {
 			// An empty key belongs to the deferred execution queue. The
 			// normal resolver will look up or queue this exact body before
 			// choosing a compiler batch.
-			if observed == '' || observed in cache.pending || observed in cache.entries {
+			if key == '' || key in cache.pending || key in cache.entries {
 				cache.stats.observed_template_reuses++
 				return
 			}
 		}
 	}
-	key := cache.key(executable)
+	key := if share_key { cache.template_disk_key(executable, observed) } else { cache.key(executable) }
 	if key == '' || key in cache.entries || key in cache.pending
 		|| cache.individual_record_in_lookup(key, mut result.individual) {
 		return
@@ -46,6 +54,23 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	// checked attachment without changing observed hit/miss counts here.
 	cache.pending[key] = executable
 	result.queued++
+}
+
+fn (mut cache NativeCodeCache) template_disk_key(executable &Executable, observed ?string) string {
+	checked_key := observed or { return cache.key(executable) }
+	address := voidptr(executable)
+	key := if checked_key != '' { checked_key } else { cache.deferred_template_keys[address] or { '' } }
+	if key != '' {
+		cache.stats.reused_template_disk_keys++
+		return key
+	}
+	// The deferred queue still owns the executable and controls when
+	// execution can attach an entry. Share only the encoded disk key.
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	encoded := cache.key(executable)
+	if encoded != '' { cache.deferred_template_keys[address] = encoded }
+	return encoded
 }
 
 fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache NativeCodeCache,

@@ -21,6 +21,7 @@ fn test_module_templates_reuse_work_from_observed_executables() {
 		assert call(mut vm, called, js_undefined(), [Value.from_i32(40)])!.as_i32() == 41
 		assert vm.native_code_cache_stats().deferred_key_executables == if defer_keys { 1 } else { 0 }
 
+		before := vm.native_code_cache_stats()
 		batch := record.prepare_native_function_templates(mut vm, 0, 8)!
 		assert batch.done && batch.prepared == 2 && batch.unsupported == 0
 		assert batch.queued == if defer_keys && !reuse_observed_native_templates { 2 } else { 1 }
@@ -28,6 +29,17 @@ fn test_module_templates_reuse_work_from_observed_executables() {
 		assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
 		stats := vm.flush_native_code_cache()!
 		assert stats.pending_executables == 0 && stats.compiled_executables == 3
+		enabled := share_native_template_disk_keys && !reuse_observed_native_templates
+		assert stats.reused_template_disk_keys == if enabled { u64(1) } else { u64(0) }
+		mut expected_encodings := u64(1) // The uncalled function.
+		if defer_keys { expected_encodings++ }
+		if !share_native_template_disk_keys && !reuse_observed_native_templates {
+			expected_encodings++
+		}
+		assert stats.encoded_disk_keys - before.encoded_disk_keys == expected_encodings
+		tier := vm.native_tier or { panic('missing tier') }
+		cache := tier.persistent or { panic('missing cache') }
+		assert cache.deferred_template_keys.len == 0
 
 		prepared_again := record.prepare_native_function_templates(mut vm, 0, 8)!
 		assert prepared_again.done && prepared_again.queued == 0
@@ -39,6 +51,36 @@ fn test_module_templates_reuse_work_from_observed_executables() {
 		vm.close_native_code()!
 		os.rmdir_all(directory)!
 	}
+}
+
+fn test_discarded_template_key_is_removed_with_its_deferred_executable() {
+	if !share_native_template_disk_keys || reuse_observed_native_templates { return }
+	directory := os.join_path(os.temp_dir(), 'vox-discarded-template-key-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/false', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	defer { vm.close_native_code() or { panic(err) } }
+	mut record := SourceTextModule.parse('export function called(x){return x+1}', vm.realm(),
+		'discard-template.mjs', unsafe { nil })!
+	record.link(mut vm)!
+	assert record.evaluate(mut vm)!.promise.state == .fulfilled
+	called := record.export_value(mut vm, utf16_string('called'))!
+	assert call(mut vm, called, js_undefined(), [Value.from_i32(40)])!.as_i32() == 41
+	assert record.prepare_native_function_templates(mut vm, 0, 1)!.queued == 1
+	tier := vm.native_tier or { panic('missing tier') }
+	cache := tier.persistent or { panic('missing cache') }
+	assert cache.deferred_template_keys.len == 1
+	vm.discard_pending_native_cache_work()
+	assert cache.cold_executables.len == 0 && cache.deferred_template_keys.len == 0
+	before := vm.native_code_cache_stats()
+	assert record.prepare_native_function_templates(mut vm, 0, 1)!.queued == 1
+	assert call(mut vm, called, js_undefined(), [Value.from_i32(41)])!.as_i32() == 42
+	after := vm.native_code_cache_stats()
+	assert after.encoded_disk_keys == before.encoded_disk_keys + 1
+	assert after.reused_template_disk_keys == before.reused_template_disk_keys
 }
 
 fn test_native_templates_complete_the_released_bytecode_cache() {
