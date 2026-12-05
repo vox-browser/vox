@@ -10,8 +10,7 @@ fn inline_pure_eval(source string) !string {
 }
 
 // Inline strict equality, ToBoolean branches and logical not agree with the
-// generic operations for every value kind; BigInts, equal-length strings at
-// different addresses and uninitialized operands keep execute_instruction().
+// generic operations for every value kind, including uninitialized operands.
 fn test_inline_strict_equality_branches_and_not_match_generic_semantics() {
 	for source, expected in {
 		'(function(){var o={},p={},s=Symbol(),t=Symbol(),u,n=null;return [o===o,o===p,s===s,s===t,u===undefined,n===null,u===n,n!==u,true===true,true===false,1===1.0,NaN===NaN,0===-0,1==="1",o!==o].join()})()': 'true,false,true,false,true,true,false,true,true,false,true,false,true,false,false'
@@ -39,15 +38,24 @@ fn test_inline_strict_equality_compares_tagged_values_without_coercion() {
 		var object = { valueOf() { throw Error("coercion") } };
 		[same(undefined, undefined), same(null, undefined), same(false, 0),
 		 same(object, undefined), same(-2147483648, -2147483648),
-		 different(2147483647, 2147483646), same(0, -0), same(NaN, NaN)].join()',
+		 different(2147483647, 2147483646), same(0, -0), same(NaN, NaN),
+		 same(String.fromCharCode(55296, 97), String.fromCharCode(55296, 97)),
+		 different(String.fromCharCode(55296, 97), String.fromCharCode(56320, 97)),
+		 same(BigInt("9007199254740993"), BigInt("9007199254740993")),
+		 different(BigInt("9007199254740993"), BigInt("9007199254740992"))].join()',
 		vm.realm(), 'tagged-equality.js', unsafe { nil })!
 	result := vm.run(mut script)!
-	assert result.as_string().str() == 'true,false,false,false,true,true,true,false'
+	assert result.as_string().str() == 'true,false,false,false,true,true,true,false,true,true,true,true'
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries == 0
 	if inline_tagged_strict_equality && inline_interpreter_dispatch {
 		assert activity.interpreted_tagged_strict_equality_steps >= 6
 	} else {
 		assert activity.interpreted_tagged_strict_equality_steps == 0
+	}
+	if direct_strict_value_equality && inline_tagged_strict_equality && inline_interpreter_dispatch {
+		assert activity.interpreted_direct_strict_equality_steps >= 6
+	} else {
+		assert activity.interpreted_direct_strict_equality_steps == 0
 	}
 }

@@ -153,6 +153,7 @@ pub mut:
 	json_values_without_source_records u64
 	json_direct_data_properties u64
 	borrowed_bound_call_arguments u64
+	interpreted_direct_strict_equality_steps u64
 }
 
 pub struct NativeCodeStats {

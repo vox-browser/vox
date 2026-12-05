@@ -932,8 +932,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.strict_equality {
 					// 7.2.15 IsStrictlyEqual: Numbers by value, different types
 					// unequal, and undefined, null, Booleans, Symbols and Objects
-					// by payload. Strings of equal length at different addresses
-					// and BigInts compare their contents in execute_instruction().
+					// by payload. Strings and BigInts compare their contents.
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
 					if !left.is_special_empty_value() && !right.is_special_empty_value() {
@@ -945,6 +944,11 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							equal = left_bits == right_bits
 							if mut tier := vm.native_tier {
 								if tier.diagnostics { tier.activity.interpreted_tagged_strict_equality_steps++ }
+							}
+						} else if direct_strict_value_equality && inline_tagged_strict_equality {
+							equal = strict_equal_cells_or_numbers(left, right)
+							if mut tier := vm.native_tier {
+								if tier.diagnostics { tier.activity.interpreted_direct_strict_equality_steps++ }
 							}
 						} else if left.is_number() && right.is_number() {
 							equal = left.as_double() == right.as_double()

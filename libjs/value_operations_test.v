@@ -67,6 +67,8 @@ fn test_string_addition_comparisons_and_equality_keep_utf16_content() {
 		utf16: first.as_string().utf16.clone()
 	}))
 	assert is_strictly_equal(Value.from_i32(0), Value.from_f64(-0.0))
+	assert is_strictly_equal(Value.from_i32(42), value_from_double(42.0))
+	assert !is_strictly_equal(js_special_empty_value(), js_special_empty_value())
 	assert !is_strictly_equal(Value.from_f64(math.nan()), Value.from_f64(math.nan()))
 	assert !is_strictly_equal(one, Value.from_i32(1))
 	assert is_loosely_equal(mut vm, one, Value.from_bool(true))!

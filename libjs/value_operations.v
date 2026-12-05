@@ -9,6 +9,7 @@ import strconv
 // use the ToPrimitive algorithms in value_coercion.v.
 
 const direct_string_add = os.getenv('VOX_LIBJS_DIRECT_STRING_ADD') != '0'
+const direct_strict_value_equality = os.getenv('VOX_LIBJS_DIRECT_STRICT_VALUE_EQUALITY') != '0'
 
 fn is_number_whitespace(character u16) bool {
 	return
@@ -475,6 +476,14 @@ pub fn unsigned_right_shift(mut vm VM, lhs Value, rhs Value) !Value {
 
 // 7.2.15 IsStrictlyEqual: string content, number equality, and cell identity.
 pub fn is_strictly_equal(lhs Value, rhs Value) bool {
+	if direct_strict_value_equality {
+		left, right := u64(lhs.bits), u64(rhs.bits)
+		if left < value_cell_min || right < value_cell_min {
+			return left == right && left != value_empty_bits
+		}
+		if (left & right) >= value_i32_tag { return left == right }
+		return strict_equal_cells_or_numbers(lhs, rhs)
+	}
 	if lhs.is_number() && rhs.is_number() { return lhs.as_double() == rhs.as_double() }
 	if lhs.tag() != rhs.tag() { return false }
 	return match lhs.tag() {
@@ -484,6 +493,33 @@ pub fn is_strictly_equal(lhs Value, rhs Value) bool {
 		.bigint { lhs.as_bigint().big_integer == rhs.as_bigint().big_integer }
 		.symbol, .object { lhs.cell() == rhs.cell() }
 		else { false }
+	}
+}
+
+// The caller has excluded immediates and pairs of Int32 values. Read a
+// heap tag only after both operands are known to be cells.
+@[inline]
+fn strict_equal_cells_or_numbers(lhs Value, rhs Value) bool {
+	left, right := u64(lhs.bits), u64(rhs.bits)
+	if left >= value_double_bias || right >= value_double_bias {
+		if left < value_double_bias || right < value_double_bias { return false }
+		// Decode only after the number checks. IEEE comparison still handles
+		// NaN, both zeroes, and equality across the two storage representations.
+		x := if left >= value_i32_tag { f64(i32(u32(left))) } else { math.f64_from_bits(left - value_double_bias) }
+		y := if right >= value_i32_tag { f64(i32(u32(right))) } else { math.f64_from_bits(right - value_double_bias) }
+		return x == y
+	}
+	return unsafe {
+		left_tag := *(&ValueTag(lhs.bits))
+		if left_tag != *(&ValueTag(rhs.bits)) { false }
+		else {
+			match left_tag {
+				.string { left == right || (&PrimitiveString(lhs.bits)).utf16 == (&PrimitiveString(rhs.bits)).utf16 }
+				.bigint { left == right || (&BigInt(lhs.bits)).big_integer == (&BigInt(rhs.bits)).big_integer }
+				.symbol, .object { left == right }
+				else { false }
+			}
+		}
 	}
 }
 
