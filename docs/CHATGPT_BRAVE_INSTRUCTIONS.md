@@ -1,5 +1,142 @@
 # ChatGPT instruction comparison
 
+## Reusing computed absolute insets on December 6, 2026
+
+The preceding ChatGPT trace counted 1,310,958,547 exclusive main-thread
+instructions across six positioned-layout passes. Commit `52324f795`
+reuses the computed length or percentage that the absolute inset resolver
+already looked up. It returns early for the computed `auto` keyword.
+Anchors and calculated values retain their existing resolution paths,
+including the existing percentage bases and pixel rounding.
+Set `VOX_REUSE_TYPED_ABSOLUTE_INSETS=0` to use the comparison path.
+
+### Focused browser regression
+
+A local loopback fixture used 1,024 absolute tiles and checked exact
+bounding boxes for lengths, percentages, `auto`, `calc()` and anchors.
+Author JavaScript ran under LibJS. Every recorded fixture pair returned the
+same geometry with no native script errors. The document PNG SHA-256
+was `208b3af0cc788e689a3148cfaccbb41441a136a091d6310de5ea73c9aca88fdd`.
+The fixture source SHA-256 was
+`f29802d10aa94716d9ca5c88ab6fdc5bf20651367ca4da26a384cc377fef4d37`.
+
+Both settings used managed production executable SHA-256
+`b8e99273a117272e5cb4df4b2288dc8fedfa51bdca5bfbe92b3f953c6d983b6a`.
+These counts are exclusive calling-main-thread instructions in the one
+positioned layout pass per fixture, including profiling overhead.
+
+| Pair | Previous instructions | Typed inset instructions |
+| ---: | ---: | ---: |
+| 1 | 34,612,731 | 34,026,897 |
+| 2 | 34,291,756 | 33,775,907 |
+| 3 | 34,289,851 | 33,736,367 |
+| 4 | 34,622,511 | 34,065,168 |
+| 5 | 34,333,277 | 34,027,198 |
+| 6 | 34,475,399 | 33,937,475 |
+| 7 | 34,289,317 | 33,773,818 |
+
+The median fell from 34,333,277 to 33,937,475 instructions
+(-1.15%), with all 7 pairs lower. The peak guard
+reading was 187,973,632 bytes. All 14 fixture visits, drivers and guards
+exited zero. The resumed pairs used the same executable and checks.
+One interrupted attempt had a normal browser exit and an incomplete
+guard receipt. Earlier setup runs exposed a CSS selector specificity
+error in the fixture. The anchor measured 28 pixels wide instead of
+the intended 20. After correcting the selector, both policies returned
+the expected anchor-dependent box.
+
+The standalone `absolute_alignment_test.v` compile exceeded the
+memory guard even with two compiler workers and the staged production
+flags. The last attempt sampled 13,083,590,656 bytes against the
+12,884,901,888-byte guard and exited 137. The independent browser
+fixture executed the regression's numeric assertions with both policies.
+
+### Production browser comparison
+
+The managed 33-unit parallel C build passed
+explicit LibJS headless smoke. Its executable SHA-256 was
+`abc3cd88036dae5272c1b9b8d8f9207772d04dab6653ea7634958f7a870cc784` and its verified build-input SHA-256 was
+`862adf56c98968fe16b3be2cacafe4c1d1c905e17527bfcde277539b77ee017c`.
+The build guard exited zero at 10,709,696,512 bytes
+peak RSS.
+
+Both engines loaded the original author scripts at the sealed archived
+origin. Each trial used a fresh process, profile and cache, an
+unfocused 1024×768 viewport at 2× and five seconds of settlement.
+OS filesystem and shader caches were retained. The archive manifest
+and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Exclusive browser coalitions count from creation and include startup,
+window and target setup, and exited owned tasks. Vox sampled after
+PNG encoding. Brave bracketed PNG encoding and CDP delivery. GPU and
+work outside the coalitions are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,428,448,980 | 17,331,626,709–17,355,552,119 | 4,004 |
+| 2 | 26,564,674,805 | 16,820,967,405–16,837,873,237 | 3,999 |
+| 3 | 26,432,199,450 | 17,010,310,692–17,026,001,858 | 3,877 |
+| 4 | 26,413,576,053 | 16,877,520,973–16,888,325,320 | 3,878 |
+| 5 | 26,070,316,860 | 17,032,887,193–17,047,370,046 | 3,869 |
+| 6 | 26,374,465,667 | 16,896,890,972–16,916,207,546 | 3,881 |
+| 7 | 26,422,710,581 | 16,849,697,070–16,858,736,930 | 3,877 |
+
+All seven pairs passed exact pixels, content, ownership and normal exits.
+Vox used **26,422,710,581** median instructions. Brave's median lower
+bound was **16,896,890,972**. The highest Vox count divided by
+the lowest Brave lower bound was **1.5793**.
+The guard adopted 55 processes, sampled
+874,823,680 bytes peak RSS, and returned
+1 at the comparison gate after 119.0 seconds.
+Trial-start one-minute host load ranged from 19.17 to 26.48.
+
+### Matched policy comparison
+
+| Pair | Previous / typed inset instructions | Previous / typed inset compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,272,946,376 / 26,461,215,936 | 3,116 / 4,004 |
+| 2 | 26,069,619,589 / 26,462,402,570 | 3,749 / 3,874 |
+| 3 | 26,384,306,250 / 26,398,763,471 | 3,872 / 3,877 |
+| 4 | 26,622,001,237 / 26,332,590,484 | 4,004 / 4,005 |
+
+All four same-executable pairs passed exact pixels, content, ownership
+and normal exits. The median changed from 26,328,626,313.0 to
+26,429,989,703.5 retired instructions
+(+0.38%). One of four typed inset captures used fewer instructions. The guard
+sampled 776,355,840 bytes peak RSS and returned
+1 for the four-pair diagnostic.
+
+The two largest increases also compiled 888 and 125 more bodies at
+capture. The two pairs with nearly equal compile counts went in
+opposite directions. The launch effect remains unresolved, so this
+cohort leaves the 5,000,000-instruction broad-check checkpoint open.
+
+### Active archive and live prompt
+
+A separate diagnostic counted 193 typed `auto` insets and 168
+typed lengths or percentages on the archived page. The cold run
+reported 14,142 compilations and
+35,172 native entries. The fresh process
+reopened 4,395 bodies with `/usr/bin/false` as
+compiler, with zero misses and 391,775 native
+entries. Both captures matched the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`. Browser and guard exited zero on both
+visits, with 711,852,032 and
+552,878,080 bytes peak sampled RSS.
+
+A fresh signed-out window submitted the prompt through native keyboard
+events and displayed “hello.” The audit recorded visible geometry for
+both messages, 1,393,611 compiled entries and
+46,620,241 directly lowered steps. JavaScriptCore was
+uninitialized. Browser and guard exited zero at
+1,055,670,272 bytes peak sampled RSS.
+The live page also logged an initial transport error.
+
 ## Removing recycled LibJS frames directly on December 5, 2026
 
 Two diagnostic replays used the preceding executable SHA-256
