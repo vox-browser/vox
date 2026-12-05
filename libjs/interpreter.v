@@ -813,10 +813,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// Pure handlers keep their position here. Publish it before any action
 	// that can reenter the VM or inspect the frame, including a budget error.
 	bytecode_length := executable.bytecode_length
+	// A running bytecode frame prevents reentrant entries from installing a
+	// different budget. Its remaining count stays live for native callbacks.
+	budget_active := vm.instruction_budget_active
 	mut pc := entry_point
 	for pc < bytecode_length {
 		// consume_execution_budget(), with its call only for an exhausted budget.
-		if vm.instruction_budget_active {
+		if budget_active {
 			if vm.instruction_budget != 0 {
 				vm.instruction_budget--
 			} else {
