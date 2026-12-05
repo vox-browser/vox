@@ -6,6 +6,10 @@
 module layout
 
 import css
+import os
+
+const share_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_SPLIT_COLUMN_FLEX_INTRINSIC_HEIGHTS') != '1'
+const verify_column_flex_intrinsic_heights = os.getenv('VOX_LAYOUT_VERIFY_COLUMN_FLEX_INTRINSIC_HEIGHTS') == '1'
 
 enum IntrinsicSizeDimension {
 	width
@@ -1132,6 +1136,17 @@ fn calculate_min_content_height(mut state LayoutState, box &Box, width CSSPixels
 	if (node.is_block_container() && node.computed_values().writing_mode() == .horizontal_tb) || node.display().is_table_inside() {
 		return calculate_max_content_height(mut state, box, width)
 	}
+	if share_column_flex_intrinsic_heights && column_flex_shares_intrinsic_heights(node, box) {
+		// With a definite width, the unwrapped physical column uses the same
+		// unconstrained main size and the same intrinsic layout mode for both
+		// requests. The max-content cache can answer either one.
+		height := calculate_max_content_height(mut state, box, width)
+		if verify_column_flex_intrinsic_heights {
+			control := calculate_content_height_with_constraint(mut state, box, width, .min_content)
+			eprintln('Vox column flex intrinsic height: width=${width.raw_value()} shared=${height.raw_value()} separate=${control.raw_value()}')
+		}
+		return height
+	}
 	if auto_size := box.auto_content_box_size().height {
 		if ratio := box.auto_content_box_size().aspect_ratio {
 			return width.divided_by_fraction(ratio)
@@ -1151,6 +1166,17 @@ fn calculate_min_content_height(mut state LayoutState, box &Box, width CSSPixels
 	cache = mutable_box.cached_intrinsic_sizes()
 	cache.cache_content_height(true, key, result)
 	return result
+}
+
+fn column_flex_shares_intrinsic_heights(node &Node, box &Box) bool {
+	display := node.display()
+	if !display.is_flex_inside() || display.is_webkit_box_inside() || node.is_replaced_box()
+		|| node.is_fieldset_box() || node.is_svg_svg_box() || box.has_preferred_aspect_ratio() {
+		return false
+	}
+	computed := node.computed_values()
+	return computed.writing_mode() == .horizontal_tb && computed.flex_wrap() == .nowrap
+		&& computed.effective_flex_direction() in [.column, .column_reverse]
 }
 
 fn calculate_max_content_height(mut state LayoutState, box &Box, width CSSPixels) CSSPixels {
