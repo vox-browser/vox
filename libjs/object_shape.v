@@ -18,6 +18,7 @@ const shape_key_length_limit = 128
 const shape_transition_limit = if os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1' { 2048 } else { 16384 }
 const copy_shape_metadata = os.getenv('VOX_LIBJS_SMALL_SHAPE_CACHE') == '1'
 const reuse_shape_append = os.getenv('VOX_LIBJS_REUSE_SHAPE_APPEND') != '0'
+const reuse_two_shape_appends = os.getenv('VOX_LIBJS_REUSE_TWO_SHAPE_APPENDS') != '0'
 const shape_diagnostics = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 const shape_accessor = u8(8)
 
@@ -31,7 +32,9 @@ struct PropertyShape {
 mut:
 	// A child appended its key in this shape's metadata buffer.
 	extended bool
+	many_appends bool
 	last_append WeakCellReference
+	previous_append WeakCellReference
 }
 
 @[heap]
@@ -41,6 +44,7 @@ mut:
 	transitions map[u64]WeakCellReference
 	swept_epoch u64
 	append_hits u64
+	previous_append_hits u64
 	filtered_string_lookups u64
 }
 
@@ -61,6 +65,11 @@ pub fn (realm &Realm) shape_append_hits() u64 {
 	return realm.empty_property_shape.cache.append_hits
 }
 
+pub fn (realm &Realm) shape_previous_append_hits() u64 {
+	if realm.empty_property_shape == unsafe { nil } { return 0 }
+	return realm.empty_property_shape.cache.previous_append_hits
+}
+
 pub fn (realm &Realm) shape_filtered_string_lookups() u64 {
 	if realm.empty_property_shape == unsafe { nil } { return 0 }
 	return realm.empty_property_shape.cache.filtered_string_lookups
@@ -78,14 +87,29 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	if adding && key.is_string() && key.as_string().len() > shape_key_length_limit { return none }
 	mut cache := shape.cache
 	if adding && reuse_shape_append {
-		cell := shape.last_append.cell()
-		if cell != unsafe { nil } {
-			candidate := unsafe { &PropertyShape(cell) }
-			// This link was installed after checking the immutable prefix.
-			// Only the appended key and descriptor flags can differ here.
-			if property_metadata_equal(candidate.metadata[offset], metadata) {
-				if shape_diagnostics { cache.append_hits++ }
-				return candidate
+		candidate := matching_shape_append(shape.last_append.cell(), offset, metadata)
+		if candidate != unsafe { nil } {
+			if shape_diagnostics { cache.append_hits++ }
+			return candidate
+		}
+		if reuse_two_shape_appends && !shape.many_appends {
+			previous := shape.previous_append
+			cell := previous.cell()
+			alternate := matching_shape_append(cell, offset, metadata)
+			if alternate != unsafe { nil } {
+				shape.remember_append(previous)
+				if shape_diagnostics {
+					cache.append_hits++
+					cache.previous_append_hits++
+				}
+				return alternate
+			}
+			if cell != unsafe { nil } {
+				// A third layout would keep evicting an append hint. Keep
+				// the ordinary single hint and use the full cache on misses.
+				mut parent := unsafe { &PropertyShape(shape) }
+				parent.many_appends = true
+				parent.previous_append = WeakCellReference{}
 			}
 		}
 	}
@@ -159,8 +183,19 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 }
 
 @[inline]
+fn matching_shape_append(cell voidptr, offset int, metadata PropertyMetadata) &PropertyShape {
+	if cell == unsafe { nil } { return unsafe { nil } }
+	candidate := unsafe { &PropertyShape(cell) }
+	// The transition cache verified the immutable prefix before retaining
+	// this weak reference. Only the appended key and attributes can differ.
+	if property_metadata_equal(candidate.metadata[offset], metadata) { return candidate }
+	return unsafe { nil }
+}
+
+@[inline]
 fn (shape &PropertyShape) remember_append(weak WeakCellReference) {
 	mut owner := unsafe { &PropertyShape(shape) }
+	if reuse_two_shape_appends && !shape.many_appends { owner.previous_append = shape.last_append }
 	owner.last_append = weak
 }
 

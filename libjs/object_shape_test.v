@@ -225,6 +225,9 @@ fn test_append_hint_keeps_branched_and_reconfigured_shapes_distinct() {
 	first.define_direct_property(PropertyName.from_str('child'), Value.from_i32(2), 0)
 	branch.define_direct_property(PropertyName.from_str('child'), Value.from_i32(3), 7)
 	assert voidptr(first.property_shape) != voidptr(branch.property_shape)
+	if reuse_shape_append && reuse_two_shape_appends {
+		assert parent.previous_append.cell() == voidptr(first.property_shape)
+	}
 	second.define_direct_property(PropertyName.from_str('child'), Value.from_i32(4), 0)
 	assert voidptr(first.property_shape) == voidptr(second.property_shape)
 	assert first.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 2
@@ -232,9 +235,31 @@ fn test_append_hint_keeps_branched_and_reconfigured_shapes_distinct() {
 	assert branch.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 3
 	if reuse_shape_append {
 		assert parent.last_append.cell() == voidptr(second.property_shape)
+		if reuse_two_shape_appends {
+			assert parent.previous_append.cell() == voidptr(branch.property_shape)
+		}
 	} else {
 		assert parent.last_append.cell() == unsafe { nil }
 	}
+
+	for attributes in [u8(7), 0, 7, 0] {
+		mut object := Object.create(vm.realm(), none)
+		object.define_direct_property(prefix, Value.from_i32(1), 7)
+		object.define_direct_property(PropertyName.from_str('child'), Value.from_i32(42), attributes)
+		expected := if attributes == 0 { first.property_shape } else { branch.property_shape }
+		assert voidptr(object.property_shape) == voidptr(expected)
+		assert object.get(mut vm, PropertyName.from_str('child'))!.as_i32() == 42
+		if reuse_shape_append && reuse_two_shape_appends {
+			assert parent.last_append.cell() == voidptr(expected)
+		}
+	}
+	mut third := Object.create(vm.realm(), none)
+	third.define_direct_property(prefix, Value.from_i32(1), 7)
+	third.define_direct_property(PropertyName.from_str('third'), Value.from_i32(3), 7)
+	assert third.own_property_keys().map(it.str()) == ['prefix', 'third']
+	assert third.get(mut vm, PropertyName.from_str('child'))!.is_undefined()
+	assert parent.many_appends == (reuse_shape_append && reuse_two_shape_appends)
+	assert parent.previous_append.cell() == unsafe { nil }
 }
 
 fn test_many_distinct_layouts_keep_shapes() {
