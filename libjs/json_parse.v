@@ -4,6 +4,8 @@ module libjs
 import os
 
 const bulk_json_string_scans = os.getenv('VOX_LIBJS_BULK_JSON_STRING_SCANS') != '0'
+const skip_unused_json_source_records = os.getenv('VOX_LIBJS_SKIP_UNUSED_JSON_SOURCE_RECORDS') != '0'
+const direct_json_data_properties = os.getenv('VOX_LIBJS_DIRECT_JSON_DATA_PROPERTIES') != '0'
 
 // Runtime/JSONObject.cpp::parse/parse_json/InternalizeJSONProperty. The native
 // simdjson dependency is replaced by a strict UTF-16 JSON grammar; JavaScript
@@ -26,6 +28,11 @@ struct JSONParseRecord {
 	children map[string]&JSONParseRecord
 }
 
+struct JSONParsedValue {
+	value  Value
+	source ?&JSONParseRecord
+}
+
 struct JSONPropertyKeyCacheEntry {
 	start int
 	end_  int
@@ -44,6 +51,8 @@ struct JSONTextParser {
 mut:
 	position      int
 	plain_string_units u64
+	values_without_source_records u64
+	direct_data_properties u64
 	property_keys &JSONPropertyKeyCache = unsafe { nil }
 }
 
@@ -228,7 +237,7 @@ fn (mut parser JSONTextParser) number_value(mut vm VM) !Value {
 	return Value.from_f64(string_to_number(utf16_string_from_code_units(parser.text[start..parser.position])))
 }
 
-fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
+fn (mut parser JSONTextParser) value(mut vm VM, depth int) !JSONParsedValue {
 	vm.consume_execution_budget()!
 	if depth > 512 || parser.stack.size_free() < 512 * 1024 {
 		return vm.throw_error(.range_error, 'JSON nesting limit exceeded')
@@ -263,8 +272,18 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
 					name
 				}
 				child := parser.value(mut vm, depth + 1)!
-				object.create_data_property_or_throw(mut vm, key, child.value)!
-				if parser.record_source { children[key.str()] = child }
+				if direct_json_data_properties {
+					// The parser still owns this new object. It only adds
+					// ordinary data keys or sequential array elements.
+					object.define_direct_property(key, child.value,
+						attribute_writable | attribute_enumerable | attribute_configurable)
+					parser.direct_data_properties++
+				} else {
+					object.create_data_property_or_throw(mut vm, key, child.value)!
+				}
+				if parser.record_source {
+					children[key.str()] = child.source or { panic('Missing JSON reviver source record') }
+				}
 				index++
 				parser.whitespace(mut vm)!
 				if parser.at(close) { break }
@@ -293,7 +312,14 @@ fn (mut parser JSONTextParser) value(mut vm VM, depth int) !&JSONParseRecord {
 	} else {
 		result = parser.number_value(mut vm)!
 	}
-	return &JSONParseRecord{ value: result, start: start, end_: parser.position, children: children }
+	if skip_unused_json_source_records && !parser.record_source {
+		parser.values_without_source_records++
+		return JSONParsedValue{value: result}
+	}
+	return JSONParsedValue{
+		value: result
+		source: &JSONParseRecord{value: result, start: start, end_: parser.position, children: children}
+	}
 }
 
 fn json_parse(mut vm VM) !Value {
@@ -303,7 +329,11 @@ fn json_parse(mut vm VM) !Value {
 	mut parser := JSONTextParser{ text: text.as_slice(), record_source: reviver.is_function(), stack: stack }
 	defer {
 		if mut tier := vm.native_tier {
-			if tier.diagnostics { tier.activity.json_plain_string_units += parser.plain_string_units }
+			if tier.diagnostics {
+				tier.activity.json_plain_string_units += parser.plain_string_units
+				tier.activity.json_values_without_source_records += parser.values_without_source_records
+				tier.activity.json_direct_data_properties += parser.direct_data_properties
+			}
 		}
 	}
 	record := parser.value(mut vm, 0)!
@@ -315,7 +345,7 @@ fn json_parse(mut vm VM) !Value {
 	mut root := Object.create(vm.realm(), vm.realm().object_prototype)
 	key := PropertyName.from_str('')
 	root.create_data_property_or_throw(mut vm, key, record.value)!
-	return internalize_json_property(mut vm, root, key, reviver, record, text, stack, 0)
+	return internalize_json_property(mut vm, root, key, reviver, record.source, text, stack, 0)
 }
 
 fn internalize_json_property(mut vm VM, holder &Object, key PropertyName, reviver Value, record ?&JSONParseRecord, text Utf16String, stack StackInfo, depth int) !Value {

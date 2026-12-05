@@ -85,6 +85,56 @@ fn test_json_parse_reviver_context_tracks_exact_unchanged_primitive_source() {
 	}
 }
 
+fn test_json_parse_records_nested_source_only_for_the_reviver() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	text := utf16_string(' {"data":[{"n":1,"n":2e1},false,null]} ')
+	for record_source in [false, true] {
+		mut parser := JSONTextParser{text: text.as_slice(), record_source: record_source, stack: StackInfo.new()}
+		parsed := parser.value(mut vm, 0)!
+		obj := parsed.value.as_object()
+		elements := obj.get(mut vm, PropertyName.from_str('data'))!.as_object()
+		first_value := elements.get(mut vm, PropertyName.from_number(0))!
+		first := first_value.as_object()
+		second_value := elements.get(mut vm, PropertyName.from_number(1))!
+		third_value := elements.get(mut vm, PropertyName.from_number(2))!
+		assert first.get(mut vm, PropertyName.from_str('n'))!.as_double() == 20
+		assert !second_value.as_bool()
+		assert third_value.is_null()
+
+		if record_source {
+			root := parsed.source?
+			child := root.children['data'] or { panic('Missing array source') }
+			entry := child.children['0'] or { panic('Missing object source') }
+			number := entry.children['n'] or { panic('Missing duplicate key source') }
+			assert text.as_slice()[number.start..number.end_] == [u16(`2`), `e`, `1`]
+			assert parser.values_without_source_records == 0
+		} else if skip_unused_json_source_records {
+			assert parsed.source == none
+			assert parser.values_without_source_records == 7
+		} else {
+			assert parsed.source?.children.len == 0
+			assert parser.values_without_source_records == 0
+		}
+	}
+}
+
+fn test_json_parse_defines_own_properties_with_default_attributes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	program := "let calls=0;Object.defineProperty(Object.prototype,'x',{set(){calls++}});
+	Object.defineProperty(Array.prototype,'0',{set(){calls++},configurable:true});
+	const result=JSON.parse('{\"x\":1,\"array\":[3,4],\"x\":2,\"__proto__\":5}');
+	const own=Object.getOwnPropertyDescriptor(result,'x');
+	const item=Object.getOwnPropertyDescriptor(result.array,'0');
+	delete Array.prototype[0];
+	calls===0&&own.value===2&&own.writable&&own.enumerable&&own.configurable&&
+	item.value===3&&item.writable&&item.enumerable&&item.configurable&&
+	result.array.length===2&&Object.keys(result).join(',')==='x,array,__proto__'&&
+	result.__proto__===5&&Object.getPrototypeOf(result)===Object.prototype"
+	assert json_parse_eval(mut vm, program)!.as_bool()
+}
+
 fn test_json_parse_nesting_and_token_work_share_the_execution_budget() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

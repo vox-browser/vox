@@ -150,6 +150,8 @@ pub mut:
 	interpreted_call_argument_plans u64
 	native_shaped_inherited_hits u64
 	json_plain_string_units u64
+	json_values_without_source_records u64
+	json_direct_data_properties u64
 }
 
 pub struct NativeCodeStats {
