@@ -1,5 +1,202 @@
 # ChatGPT instruction comparison
 
+## Packing LibJS function metadata on December 5, 2026
+
+The diagnostic cold trace on executable SHA-256
+`233e7494d0599bf159b9454bd924f40bbb3e3639627267cf0d344b1fbd61e8d8`
+recorded 1,058,038,574 exclusive main-thread instructions across 231
+bytecode-cache file writes. Function preparation used 2,183,359,421
+exclusive instructions and bytecode-cache record encoding used
+909,290,660. The trace ran under LibJS with JavaScriptCore
+uninitialized and matched the retained active PNG. Browser, driver and
+guard exited zero. The guard sampled 699,187,200 bytes peak RSS.
+The trace includes instrumentation overhead. Its launch inherited a
+coalition, so the reported coalition aggregate is unsuitable for a
+launch comparison.
+
+On little-endian systems, the code-cache writer now appends each
+fixed identifier and function descriptor in one write using the
+existing cache layout.
+`VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS=0` selects the previous
+field-by-field writer with the same cache identity.
+
+### Archived JavaScript component
+
+The fixture verified all 293 archived JavaScript responses. It
+compiled the top level of the 190 sources large enough to enter
+the releasable syntax cache, collected 15,045 released function
+records and ran no author code. One fixture wrote all function
+records. The other wrote the complete partial-cache format,
+including those records, source bytes and compiled top levels.
+There were eight timed iterations per invocation after a priming
+iteration, with seven alternating pairs per fixture and identical
+output digests for both policies. The timings cover CPU instructions
+for encoding in memory.
+
+| Fixture | Previous median | Packed median | Change |
+| --- | ---: | ---: | ---: |
+| Released function records | 107,620,563 | 72,325,332 | −32.80% |
+| Complete partial-cache files | 301,385,914 | 266,099,583 | −11.71% |
+
+| Pair | Function records, previous / packed | Partial files, previous / packed |
+| ---: | ---: | ---: |
+| 1 | 107,620,563 / 72,333,671 | 301,381,497 / 266,081,467 |
+| 2 | 107,617,088 / 72,323,203 | 301,464,768 / 266,095,480 |
+| 3 | 107,617,097 / 72,344,504 | 301,385,914 / 266,100,658 |
+| 4 | 107,644,433 / 72,318,848 | 301,399,517 / 266,099,583 |
+| 5 | 107,617,079 / 72,334,104 | 301,378,359 / 266,126,630 |
+| 6 | 107,623,599 / 72,319,876 | 301,408,492 / 266,106,565 |
+| 7 | 107,623,913 / 72,325,332 | 301,381,070 / 266,098,409 |
+
+One iteration of function records wrote 1,190,039 bytes with SHA-256
+`9a72745903e54eb68b9fe5c6cbbc22865bb71eb5829e748a006a77d06b567658`.
+The complete partial files wrote 12,833,416 bytes with SHA-256
+`e48dae0ef1910e5911aac743a8a534631cbfb19d97930c92740c0e8fe4d078c8`.
+The fixture binary SHA-256 was
+`104cb8170e0b5a168a965c09fdfeea0bb142bdcb145ccedc21eb6ac5558427b2`.
+The ordered source list SHA-256 was
+`d4f2ba89aabe85f26d26a262eba98af41839575a91b7bde1d96659ccd589999e`.
+The measured process started at a one-minute load of 23.20 on 18
+logical CPUs. Build and timing guards exited zero at 2,103,984,128 and
+117,211,136 bytes peak sampled RSS. The earlier
+driver attempts exited 1 while calling a private digest method
+and creating a realm without pushing its context. Neither attempt
+reached the measurement loop.
+
+### Focused checks
+
+Commit `6501633e1` passed the bytecode codec and persistent cache
+suites in default GC, `-gc none` and production preallocation.
+Both writer policies ran in each mode, and production also ran
+the generic scalar path with the arena and retired-heap poison
+checks. The focused regression verifies fixed field offsets, raw
+Unicode units, the flag order and writes from several capacities.
+Tests used V `0.5.2 93c6188`, with `-memory-limit 10G -enable-globals
+-cc clang`. Production used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch. The three focused guards exited zero
+at 930,381,824, 959,397,888 and 1,601,208,320 bytes peak sampled RSS.
+
+### Cold launch through PNG capture
+
+The managed build used 33 parallel production C units and passed
+headless startup. The executable SHA-256 was
+`9a2c6b2b965be10e31c966e0f7541ad24f45811e59fd31ce15bd60d5a081973e`,
+with verified inputs SHA-256
+`3151377e9f787dd333712133a904a0f6a4bad404b5f61eab8b39dad511ad2ef2`,
+including existing local changes. The build guard exited zero at
+10,688,266,240 bytes peak sampled RSS. The first two comparison commands
+exited 1 during reference preflight because the shared pixel tool
+referenced a missing `libgc.dylib`. No browser was launched. The rebuilt canonical pixel
+verifier reported zero changed pixels for identical inputs and one
+changed pixel for the distinct-pixel fixture before the reruns.
+
+Both browsers ran the original archived author scripts in fresh
+processes with private profiles and empty browser caches. They used
+an unfocused 1024×768 viewport at 2× and a five-second settle. The
+archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the unchanged reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+OS filesystem and shader caches were retained. Exclusive coalition
+counts include exited owned helpers and start at creation. Vox ends
+at PNG encoding. Brave’s lower and upper bounds bracket capture
+and CDP delivery. Content audits and teardown follow capture. GPU
+and outside-coalition work are excluded.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Browser, native library, references, tools and replay input
+identities stayed pinned for the full rerun.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,252,012,310 | 17,321,105,624–17,337,138,024 | 4,006 | 6 |
+| 2 | 27,691,274,473 | 16,994,618,032–17,008,556,138 | 4,125 | 6 |
+| 3 | 27,292,685,225 | 17,001,282,740–17,023,222,863 | 4,005 | 6 |
+| 4 | 27,620,205,676 | 16,948,390,560–16,984,355,119 | 4,383 | 6 |
+| 5 | 27,121,346,979 | 16,950,915,400–16,982,412,647 | 4,010 | 6 |
+| 6 | 26,878,746,743 | 16,967,815,161–16,995,119,924 | 3,884 | 5 |
+| 7 | 27,177,418,459 | 17,072,729,743–17,110,752,009 | 4,008 | 6 |
+
+All seven alternating pairs passed content, exact-pixel,
+process-ownership and browser exit checks. Vox stayed on LibJS with
+JavaScriptCore uninitialized. Its median was 27,252,012,310
+instructions, 60.36% above Brave’s median lower bound of
+16,994,618,032. The conservative ratio was 1.6339×, and the 10%
+gate remained unmet (`276,912,744,730 > 152,535,515,040`). The
+driver used its 0.95 threshold and exited 1 on the performance
+gate. The memory guard returned the same status, adopted 53
+processes and sampled 868,024,320 bytes peak RSS. One-minute launch
+loads ranged from 5.60 to 7.07 on 18 logical CPUs. The previous
+cohort used more native compilations before capture in every Vox
+visit and ran under higher host load.
+
+### Same-executable control
+
+Four alternating cold pairs set the packed and earlier writer
+policies in the same production executable. Both policies used
+the same replay, references, cache state and launch interval.
+
+| Pair | Packed writer | Earlier writer | Compiled bodies, packed / earlier | Collections, packed / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,969,136,927 | 26,953,782,051 | 3,875 / 3,874 | 6 / 6 |
+| 2 | 28,040,554,117 | 27,377,448,251 | 4,005 / 3,883 | 7 / 6 |
+| 3 | 27,037,379,750 | 27,081,365,663 | 3,880 / 4,389 | 6 / 6 |
+| 4 | 27,339,694,855 | 27,225,846,601 | 4,268 / 4,262 | 6 / 6 |
+
+The packed writer’s median was 27,188,537,302.5 compared with
+27,153,606,132 for the earlier writer, a 0.13% increase. The ranges
+overlapped and the packed writer was lower in one pair. Native
+compilation and collection counts varied between visits. The pairs
+establish no clear whole-page saving. All captures passed their
+content, pixel, ownership and kernel exit checks under LibJS. The
+four-pair diagnostic driver and guard exited 1 for the unmet gate.
+The guard adopted 16 processes and sampled 764,706,816 bytes peak
+RSS. One-minute launch loads ranged from 5.37 to 6.33 on 18
+logical CPUs.
+
+A separate active replay exercised the packed writer in production.
+The earlier policy ran 227 file-write scopes and counted
+943,620,958 exclusive main-thread instructions in those scopes.
+The packed policy ran 230 writes and counted 1,204,780,685.
+Both left 164 bytecode-cache files, ran under LibJS and matched
+the active 1× reference. Native entries differed between visits
+at 35,134 and 20,824. Each policy ran once with instrumentation,
+so the write totals provide eligibility evidence without isolating
+the writer’s effect. Browser, driver and guard exits were zero for
+both runs. Peak sampled RSS was 715,505,664 and 689,782,784 bytes.
+
+
+### Native compilation and live guest chat
+
+The cold archive training visit compiled 14,145 bodies in-process
+and ran 18,467 native entries. A fresh browser process reopened
+the trained cache with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`
+and the strict reuse check. It used 4,395 compiled bodies with zero
+misses or new compilations, ran 391,775 native entries and executed
+14,118,925 fast steps. Both visits produced the active 1× PNG
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore remained uninitialized. Browser, driver and guard
+exits were zero for both visits, with peak sampled RSS of 717,488,128 and
+546,160,640 bytes.
+
+A fresh signed-out window focused the live ChatGPT composer using
+native AppKit events, submitted “reply with exactly hello” and
+displayed the separate response “hello” after an initial lightweight
+transport error. LibJS compiled 32,760 bodies in-process and
+recorded 1,069,884 native entries and 33,809,256 fast steps.
+JavaScriptCore remained uninitialized. The screenshot SHA-256 was
+`5858f0921c6986d27a3433e79959ba59bbe1a951bdf6ee4016c0d02479b54f3d`.
+Browser, driver and memory guard exited zero. The guard sampled
+1,084,194,816 bytes peak RSS. The outer shell returned 2 after
+the successful guard because its script was edited while running.
+The captured response and guarded exit were recorded independently.
+
 ## LibJS bytecode-cache constants on December 5, 2026
 
 The active cold trace on executable SHA-256
