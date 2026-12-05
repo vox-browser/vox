@@ -1,5 +1,217 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS function metadata on cache rewrites on December 5, 2026
+
+The preceding active ChatGPT profile attributed 1,376,748,222
+exclusive main-thread instructions to bytecode-cache writes and
+1,254,541,433 more to bytecode-cache encoding. When a source gains
+compiled code, the cache writer now copies its ordinary function
+records and offset table from the last file this process wrote.
+The source and parser settings fix those records. Synthetic class
+elements, bytecode offsets and cache coverage can still
+change as the source compiles. A rewrite continues to emit them
+normally. The file format is unchanged. The mapped header must
+match the one just emitted before the writer can reuse its layout.
+`VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS=0` selects the same
+executable’s earlier writer.
+
+### Archived module fixture
+
+The four largest sealed JavaScript responses were 621,280, 387,957,
+276,779 and 153,921 bytes. The fixture compiled their top levels
+and selected functions without running author code. Their archived
+SHA-256 digests were
+`383fd5b292ac5b52815b1242d8ab2eba7576035ccc71c8f3ab6651641f25b3f2`,
+`f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`,
+`096a4d4062deed28b75ed94c301e08ca92036671daa29e649695bd8932549d63`
+and `8813e6f3717991951f92ca6cf85a049281584877d60ae1b811af79e5c8913edd`.
+The first writes produced 6,145 ordinary table entries and 385
+stored bodies.
+Timed work comprised eight encodes of each previously written
+source. The fixture checked byte equality with freshly regenerated
+records before timing, and every trial produced the same four digests.
+One run encoded 57,670,272 bytes. A preliminary fixture stopped
+before measuring because its fixed range of functions did not
+always add another storable body. A separate regression tests
+rewriting a file after adding new bodies.
+
+| Pair | Regenerate metadata | Copy mapped metadata |
+| ---: | ---: | ---: |
+| 1 | 56,589,784 | 27,097,475 |
+| 2 | 56,344,928 | 27,077,522 |
+| 3 | 56,541,913 | 28,267,803 |
+| 4 | 56,433,681 | 27,641,630 |
+| 5 | 56,338,163 | 27,077,498 |
+| 6 | 56,345,520 | 27,104,766 |
+| 7 | 56,362,590 | 27,095,103 |
+
+Median calling-thread instructions fell from 56,362,590 to
+27,097,475 over seven alternating pairs, a 51.92% decrease.
+The fixture executable SHA-256 was
+`80bdb2cb9cfef13ea87b21c38025e294e6f21400442e61a435731ef87e2fc6bc`.
+Build and runtime guards exited zero at 1,546,371,072 and
+112,541,696 bytes peak sampled RSS. The host began at a
+one-minute load of 6.99 on 18 logical CPUs.
+
+### Focused checks
+
+Commit `b8e13d3ec` passed the bytecode cache, codec, native module
+template and site warmup suites with both settings in all three
+memory modes. The regression adds ordinary and synthesized
+compiled bodies after the first write, checks the entire file
+against fresh serialization and loads the new bodies from disk
+with syntax released.
+
+Tests used V `0.5.2 93c6188` and `-memory-limit 10G -enable-globals
+-cc clang`. The production tests used `-prod -parallel-cc -prealloc
+-gc none -d vox_js_heap` with arena and retired-heap poisoning and
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The default-GC, no-GC and production guards exited zero with
+peak sampled RSS of 999,768,064, 998,047,744 and 1,618,116,608
+bytes. The exact AST corpus passed 99 of 100 and exited 1 on
+the existing `classes.js` mismatch.
+
+### Production replay diagnostics
+
+Managed receipt `20261205-102905-65396d57` published 33
+parallel production C units and passed headless startup. The
+executable SHA-256 was
+`63bd5687da7c8614c5eea5ff026862b67f3f1b4de39050bcc06d71feb0677b6c`.
+Verified build inputs, including existing local changes, had
+SHA-256 `82488a097e518b8ffda80e69800e5c6eafaef9827e14053c8ced8217bde4269c`.
+The build guard exited zero at 10,737,057,792 bytes peak RSS.
+
+The trace with metadata reuse copied 391,511 bytes of ordinary function
+metadata across 55 writes before PNG encoding. The two policies
+logged 226 and 221 writes before capture, producing 53,011,618
+and 59,542,710 bytes respectively. The main-thread trace attributed
+864,139,169 and 1,775,253,848 instructions to write scopes in those
+visits. The instrumentation and different file volumes and compile
+work limit direct comparison. The traces establish path use.
+
+Both visits matched the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+with LibJS executing and JavaScriptCore uninitialized. Browser,
+driver and guard exited zero. Peak RSS was 696,123,392 and
+675,463,168 bytes.
+
+### Cold launch through PNG capture
+
+The original-URL archive retained the author-script bytes.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+and the retained 2× reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Each trial launched a fresh process with an empty private
+profile and browser cache. The viewport was unfocused 1024×768
+at 2× with a five-second settle. The rebuilt verifier passed
+the equal and one-pixel controls.
+
+The comparison retained OS filesystem and shader caches.
+Exclusive coalition counts start at coalition creation and
+include exited owned helpers. Vox ends at PNG encoding and
+Brave’s bounds bracket capture and CDP delivery. The counts
+exclude GPU and outside-coalition work. Content audits and
+teardown follow capture.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,980,235,290 | 17,392,082,992–17,414,009,279 | 4,644 | 6 |
+| 2 | 27,035,730,645 | 17,125,731,520–17,143,151,190 | 3,875 | 6 |
+| 3 | 27,028,198,744 | 17,014,539,449–17,044,705,702 | 3,871 | 6 |
+| 4 | 27,121,250,169 | 17,004,465,769–17,013,896,943 | 3,879 | 6 |
+| 5 | 27,127,819,633 | 17,015,866,743–17,039,312,282 | 3,875 | 6 |
+| 6 | 27,192,591,393 | 17,121,873,340–17,141,205,617 | 4,129 | 6 |
+| 7 | 27,066,723,379 | 16,929,237,183–16,953,584,680 | 3,879 | 6 |
+
+All seven alternating pairs passed content, exact pixel,
+process-ownership and kernel exit checks. Vox executed LibJS
+and kept its JavaScriptCore context uninitialized. The
+executable, native library, reference and archive identities
+held throughout the cohort.
+
+Vox used 27,066,723,379 median instructions. Brave’s median
+lower bound was 17,015,866,743. The highest Vox count divided
+by the lowest Brave lower bound was 1.6063. The 10% gate
+failed (`271,925,913,930 > 152,363,134,647`). The driver and
+guard returned 1 on the driver’s 5% gate. The guard adopted
+53 processes and sampled 863,338,496 bytes peak RSS. The
+120.5-second cohort began its trials at one-minute loads of
+5.43 to 7.52 on 18 logical CPUs.
+
+### Same-executable control
+
+Four alternating pairs compared the two policies on the same
+production executable, within the same cold launch and capture
+contract.
+
+| Pair | Copy mapped metadata | Regenerate metadata | Compiled bodies | Collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,127,479,945 | 27,045,268,019 | 4,516 / 4,639 | 6 / 6 |
+| 2 | 27,193,081,640 | 27,045,512,665 | 5,284 / 4,518 | 6 / 6 |
+| 3 | 27,035,151,857 | 27,178,190,275 | 4,645 / 5,282 | 6 / 6 |
+| 4 | 27,038,382,381 | 26,997,709,151 | 4,515 / 4,512 | 6 / 6 |
+
+All four pairs passed exact content, pixels and ownership.
+The copying median was 27,082,931,163 instructions versus
+27,045,390,342 for regeneration, a 0.14% increase. The ranges
+overlapped and the copying policy was lower in one pair.
+The visits compiled different numbers of bodies before capture.
+The trials show no clear whole-page effect.
+
+All browser and kernel exits were zero. The driver and guard
+returned 1 on the comparison threshold. The guard adopted 16
+processes and sampled 750,288,896 bytes peak RSS. Trial-start
+one-minute load ranged from 5.71 to 7.11 on 18 logical CPUs
+during the 77.2-second cohort.
+
+### Native compilation and live guest chat
+
+The cold training visit compiled 14,142 native bodies and ran
+40,200 native entries. Its first compiler-disabled reopen used
+4,394 cached bodies and reported nine misses, an outcome seen
+in earlier archived visits. The browser exited zero and matched
+the active reference. The strict driver and guard exited 1.
+
+A follow-up visit with compilation available reopened 4,395
+bodies without compiling new ones. A separate process then
+reused 4,395 bodies with the compiler disabled, zero misses, zero
+new compilation, 391,777 native entries and 14,118,935 fast steps.
+The latter visit passed the strict check. All four archive captures
+used LibJS with JavaScriptCore uninitialized and matched the
+active 1× reference. The four guards sampled 714,883,072,
+551,272,448, 557,121,536 and 540,917,760 bytes peak RSS.
+
+The direct live connection reached Vox’s “Unable to load site”
+page. Its browser exited zero and the driver and guard exited 1
+at 209,174,528 bytes peak sampled RSS. A fresh signed-out visit
+over the configured SOCKS route loaded the composer, submitted
+“reply with exactly hello” through native input and displayed
+“hello” after the initial lightweight transport error. It
+compiled 32,747 bodies in-process, ran 1,026,979 native entries
+and executed 36,474,468 fast steps. JavaScriptCore stayed
+uninitialized. Browser, driver and guard exited zero at
+1,124,794,368 bytes peak RSS. The screenshot SHA-256 was
+`eb93c808dcd98c6878fc7dcb2b03a3a4bfcdb876bea0c1ecf5f5971c1f2f11f7`.
+
+### Follow-up stack samples
+
+Two fresh active archive diagnostics ran one-second macOS
+stack samples at 1.4 seconds and 0.2 seconds after launch.
+The late window captured 475 main-thread wait frames in
+531 samples. The earlier window captured 512 main-thread
+samples, with 32 leaves in the LibJS bytecode runner, 25 in
+the Boehm marker and 18 in the LibJS arena-range marker. These
+are stack observations. Both captures matched the active
+reference and the browser, driver and guard exited zero.
+Peak sampled RSS was 784,416,768 and 855,687,168 bytes.
+
 ## Restoring LibJS native-template syntax on demand on December 5, 2026
 
 The previous FIFO build restored a released module's syntax
