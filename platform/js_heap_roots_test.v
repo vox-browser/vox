@@ -75,7 +75,14 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 		interior := unsafe { object + 8193 }
 		unsafe { *interior = 392 + u64(index) }
 		js_heap_leave(entered)
-		unsafe { roots[offset] = voidptr(interior) }
+		// Repeating an interior pointer across lanes and scan groups must
+		// retain it. Distinct following pointers must still be marked.
+		unsafe {
+			if offset > 0 && offset - 1 !in offsets {
+				roots[offset - 1] = voidptr(interior)
+			}
+			roots[offset] = voidptr(interior)
+		}
 		weak << js_heap_weak_cell_new(voidptr(interior))
 	}
 	return weak
