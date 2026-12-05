@@ -1,5 +1,149 @@
 # ChatGPT instruction comparison
 
+## Reusing cached LibJS native templates on December 5, 2026
+
+The template queue skipped individual cache records. Most compiled
+batches publish one receipt for multiple bodies. Commit `c03428cae`
+checks that receipt and verifies the library and symbol through the
+ordinary loader before skipping any template. A missing library still
+queues the affected body. Preparing templates runs no author code.
+Later calls attach native entries and count execution-cache hits
+through the ordinary lookup. The receipt format and cache identity
+stay compatible with existing native caches.
+
+### Partially trained archived module
+
+The unmodified archived `a-BalXqa4Y.js` had SHA-256 `f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`.
+A separate process compiled 404 bodies. Both policies started each
+trial with identical private copies of that cache and prepared the same
+532 bodies. Receipt reuse verified all 404 cached bodies and compiled 128
+in one batch. The control compiled all 532 in five batches.
+
+Seven alternating fresh-process pairs used the same executable and
+`VOX_LIBJS_NATIVE_REUSE_TEMPLATE_RECEIPTS`. Parsing was outside the
+interval. Instructions covered the calling thread. Elapsed time also
+included external Clang, and focused checks ran on the host during
+part of this experiment.
+
+| Median | Control | Receipt reuse | Change |
+| --- | ---: | ---: | ---: |
+| Preparation instructions | 41,096,816 | 65,303,614 | +58.90% |
+| Preparation through compilation instructions | 288,190,723 | 114,082,885 | -60.41% |
+| Elapsed time | 15.49 s | 3.03 s | -80.46% |
+
+| Pair | Preparation instructions, control / reuse | Total instructions, control / reuse | Elapsed seconds, control / reuse |
+| ---: | ---: | ---: | ---: |
+| 1 | 42,093,405 / 66,697,043 | 298,530,045 / 116,003,742 | 18.303 / 3.135 |
+| 2 | 40,865,300 / 65,079,125 | 296,678,937 / 114,082,885 | 16.152 / 3.026 |
+| 3 | 41,014,744 / 65,352,761 | 296,658,261 / 114,101,187 | 15.486 / 3.043 |
+| 4 | 41,159,423 / 65,310,811 | 288,190,723 / 114,510,434 | 16.412 / 3.259 |
+| 5 | 41,096,816 / 65,303,614 | 285,762,361 / 113,852,020 | 14.823 / 2.767 |
+| 6 | 41,142,599 / 65,010,368 | 287,112,662 / 112,991,420 | 14.845 / 2.749 |
+| 7 | 41,080,492 / 65,018,684 | 285,867,016 / 113,610,727 | 14.824 / 2.993 |
+
+The probe SHA-256 was `fafe73b971c71009125bbe99e804fc55f4a797c819c589ee052f46ef136fee4b`. The guard exited zero at
+1,584,136,192 bytes peak RSS.
+
+Module-template, batch-receipt, native-cache and site-warmup suites
+passed both switch settings in default GC, no GC and poisoned
+production preallocation. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang`. The production runs
+used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and
+compiler SHA-256 `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero at 1,620,508,672
+bytes peak RSS. The exact AST corpus passed 99 of 100 and exited 1
+at the existing `classes.js` mismatch.
+
+### Cold production comparison
+
+The 33-unit production bundle passed the
+explicit LibJS headless smoke. Executable SHA-256 was
+`e55744e85df318cbfae6c4a30af2540f3a39d3bfd9d974dd57c62fb1f7c30227`.
+The verified build-input SHA-256 was `62fc469cf0fdd73062885479fbbfccc1fb7169857ecc03f654a8359524f66c84`.
+
+Seven alternating pairs used the original archived scripts and origin,
+unfocused 1024×768 documents at 2×, a five-second settle and fresh
+private profiles and caches. OS filesystem and shader caches were
+retained. The manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Counters start at exclusive resource-coalition creation and include
+startup, window setup and exited owned tasks. Vox reads after PNG
+encoding. Brave brackets encoding and CDP delivery. GPU and
+outside-coalition work are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,451,565,812 | 17,178,143,622–17,217,155,858 | 3,876 |
+| 2 | 26,467,586,889 | 16,829,315,706–16,856,075,423 | 3,875 |
+| 3 | 26,459,677,615 | 16,986,549,924–16,989,298,293 | 3,747 |
+| 4 | 27,058,625,316 | 16,808,458,100–16,820,983,255 | 3,880 |
+| 5 | 27,637,076,950 | 16,762,967,769–16,800,320,485 | 4,008 |
+| 6 | 26,569,088,043 | 16,884,355,280–16,884,819,032 | 3,870 |
+| 7 | 27,520,734,736 | 16,825,581,380–16,854,716,246 | 4,000 |
+
+All seven pairs passed exact pixels, content, ownership and normal
+browser exits. Vox used **26,569,088,043** median instructions.
+Brave's median lower bound was **16,829,315,706**. Highest Vox divided
+by lowest Brave was **1.6487**. The driver and guard
+returned 1 at the performance gate after 118.5s.
+The guard adopted 57 processes and sampled
+870,596,608 bytes peak RSS. Trial-start one-minute
+load ranged from 8.55 to 14.37.
+The cold cohort measures the full production build.
+
+### Native cache and live verification
+
+The cold replay compiled 14,142 bodies in-process and
+ran 39,717 native entries. Each compiler-disabled attempt
+matched the reference PNG. The failed reuse checks reached zero template
+receipt reuses.
+
+| Compiler-disabled visit | Reopened bodies | Misses | Observer and guard exit |
+| --- | ---: | ---: | ---: |
+| 1 | 4,394 | 9 | 1 |
+| 2 | 4,433 | 7 | 1 |
+| 3 | 4,395 | 0 | 0 |
+
+After two further compiler-enabled visits, a fresh process with
+`/usr/bin/false` as compiler reopened 4,395 bodies
+with zero misses or compiler calls. It ran 391,777 native
+entries and 14,118,919 direct steps. Both active 1× PNGs
+matched SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`. Both browsers, observers and guards
+exited zero at 715,767,808 and 560,742,400 bytes peak RSS.
+
+Live signed-out ChatGPT displayed “hello” after native keyboard
+submission under LibJS and recorded 1,391,050 native entries.
+The status bar showed the initial lightweight transport warning.
+Browser, observer and guard exited zero at 1,085,980,672 bytes peak RSS.
+The live PNG SHA-256 was `1b204a95db5f91eff2628f90b983be2b41deecbfa9aeb32f6ec4894b23e744a1`.
+
+### Matched partial-cache comparison
+
+Both arms used identical copies of the trained cache, with the learned
+index and earliest batch receipt removed from the seed. The removed
+receipt covered 12 bodies and had SHA-256
+`0ac5832345e6704c794d0b88e0fbf8d98bb2ab9bd10340994e4e5f9bc65b42c0`. Each trial started with empty HTTP state.
+The partial-cache comparison otherwise retained the cold capture protocol and
+used the same LibJS executable in both arms.
+
+| Pair | Control / reuse instructions | Control / reuse bodies compiled before capture | Templates reused from receipts |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,349,757,838 / 22,978,474,674 | 203 / 12 | 144 |
+| 2 | 24,031,429,167 / 22,951,990,675 | 170 / 21 | 143 |
+| 3 | 23,274,192,800 / 22,797,652,774 | 152 / 12 | 161 |
+| 4 | 23,126,849,683 / 22,765,455,588 | 135 / 12 | 141 |
+
+All four pairs passed content, exact pixels and ownership and used fewer
+instructions with receipt reuse. Median instructions were 23,652,810,983.5 under control and 22,874,821,724.5 with reuse
+(-3.29%). The guard sampled 628,113,408
+bytes peak RSS and returned 1. These four pairs measure the
+partial-cache diagnostic.
+
 ## Reducing LibJS declarative binding slot work on December 5, 2026
 
 Two archived startup profiles ran LibJS from the previous executable
