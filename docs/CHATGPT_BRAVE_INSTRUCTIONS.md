@@ -1,5 +1,166 @@
 # ChatGPT instruction comparison
 
+## Vectorized LibJS arena marking on December 5, 2026
+
+Commit `d363173ad` scans groups of eight aligned words with NEON on
+supported arm64 builds and passes each plausible pointer to Boehm’s
+ordinary conservative marker. Large arena ranges enter the mark stack
+once. The marker advances in bounded chunks and preserves the original
+address of each reference. The previous edge trimming still runs.
+`VOX_JS_HEAP_VECTOR_ARENA_ROOTS=0` selects the edge-trimming control.
+Pointer-fixup configurations keep the ordinary full-range scan.
+
+### Collector and focused checks
+
+The fixture ran six full collections per observation over 128 arena
+ranges totaling 64 MiB. The populated layouts stored 16,384 interior
+references and verified the surviving objects and payloads. The islands
+layout concentrated references in four groups spread across each range.
+The spaced layout placed references throughout each range. The dense
+layout filled the remaining words with aliases to the same objects.
+Each layout used seven alternating pairs in one binary with one marker.
+
+| Layout | Edge-trim median | Vector-scan median | Change |
+| --- | ---: | ---: | ---: |
+| Empty | 140,368,982 | 140,446,139 | +0.06% |
+| Islands | 396,022,728 | 234,461,104 | -40.80% |
+| Spaced | 405,876,217 | 235,983,006 | -41.86% |
+| Dense | 1,981,411,211 | 2,016,574,622 | +1.77% |
+
+| Pair | Empty, control / vector | Islands | Spaced | Dense |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 140,296,372 / 140,282,636 | 396,267,567 / 234,404,862 | 405,922,162 / 235,889,632 | 1,981,578,157 / 2,016,574,622 |
+| 2 | 140,366,308 / 140,446,139 | 396,022,728 / 234,474,887 | 405,876,217 / 236,192,707 | 1,981,411,211 / 2,016,217,623 |
+| 3 | 140,412,265 / 140,359,853 | 395,734,618 / 234,507,525 | 405,681,383 / 235,983,006 | 1,981,272,112 / 2,016,418,955 |
+| 4 | 140,368,982 / 140,588,031 | 395,994,701 / 234,242,394 | 405,940,123 / 235,958,112 | 1,981,144,635 / 2,017,038,233 |
+| 5 | 140,445,234 / 140,567,646 | 396,118,580 / 234,478,411 | 405,642,696 / 235,987,209 | 1,982,031,035 / 2,017,497,433 |
+| 6 | 140,389,845 / 140,493,252 | 395,822,123 / 234,291,992 | 406,005,518 / 236,014,709 | 1,981,179,877 / 2,016,703,692 |
+| 7 | 140,343,576 / 140,324,735 | 396,025,126 / 234,461,104 | 405,678,145 / 235,892,400 | 1,982,362,964 / 2,016,245,910 |
+
+The fixture SHA-256 was
+`26096261f7136f14584555692d0eccb963675d6b6b7eb9f1d543cfac4a3decc4`.
+The measurement guard exited zero at 126,451,712 bytes peak
+sampled RSS. The collector also preserved the references with four
+active marker threads and in an arm64 build using `-DPOINTER_SHIFT=0`.
+
+Heap allocation, retirement, weak references, ownership and Promise
+limits passed in both switch settings with default GC and `-gc none`.
+The poisoned production mode also exercised arena roots, including
+large objects referenced only by interior addresses across scan
+boundaries, with one and four markers. The guards exited zero at
+990,429,184, 973,078,528 and 1,536,196,608 bytes peak sampled RSS.
+Tests used V `0.5.2 93c6188` with
+`-enable-globals -memory-limit 10G -cc clang`. The production checks used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and staged
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 fixtures and exited 1 for
+the existing `classes.js` mismatch.
+
+### Cold launch through PNG capture
+
+The managed 33-unit parallel C build for `d363173ad` passed the
+headless smoke check. The executable SHA-256 was
+`fb82d8f0736df875a8117d835c79b280278c8884e691e9e85525bf0f3e2e69bc`.
+The verified input SHA-256 included existing checkout changes and was
+`041049aae868c03a8578e45ef9f9287bcc9b9e5fd5666b78761274cc99eb2f30`.
+The build guard exited zero at 10,780,327,936 bytes peak sampled RSS.
+
+The cohort used fresh processes, private profiles and empty browser
+caches. Both browsers replayed the original archived scripts in an
+unfocused 1024×768 document at 2×, with a five-second settle.
+The archive and unchanged PNG hashes match the preceding comparison.
+OS filesystem and shader caches were retained. Exclusive coalition
+counts begin at creation and include exited owned helpers. Vox ends
+at PNG encoding. Brave’s bounds bracket encoding and CDP delivery.
+GPU and outside-coalition work are excluded. Content audits and
+teardown follow the measured endpoint.
+
+The Brave executable and framework, LibJS runner and AVIF library
+hashes match the preceding cohort. Brave application version was
+`158.1.100.62`. The packaged LibJS runner object SHA-256 was
+`3f63b3550b0b29c9ef12bff1c9611a1923c66dc00a7850fc5895bb1d94c6a030`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,967,614,154 | 17,271,996,003–17,290,891,007 | 5,795 | 6 |
+| 2 | 27,885,741,283 | 16,901,838,229–16,917,614,557 | 5,154 | 6 |
+| 3 | 27,394,760,873 | 16,926,829,232–16,945,767,685 | 5,415 | 6 |
+| 4 | 29,088,788,707 | 16,877,959,038–16,898,854,881 | 6,055 | 7 |
+| 5 | 27,870,302,461 | 16,867,591,408–16,902,367,910 | 5,283 | 6 |
+| 6 | 27,828,835,088 | 16,859,108,091–16,876,151,931 | 5,028 | 6 |
+| 7 | 27,274,802,350 | 16,817,528,204–16,833,075,290 | 5,026 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. Vox’s median was 27,870,302,461, 65.13%
+above Brave’s lower-bound median of 16,877,959,038. The conservative
+ratio was 1.7297×. The 10% gate remained unmet
+(`290,887,887,070 > 151,357,753,836`). One-minute host load ranged from
+10.15 to 12.34 on the 18-CPU host. The guard adopted
+53 processes and sampled 872,054,784 bytes peak RSS.
+The comparator and guard exited 1 under the faster-browser gate.
+
+### Cold same-executable control
+
+Both arms used the pinned Vox build, fresh profiles and empty
+cache directories. The control used edge trimming alone.
+
+| Pair | Vector scan | Edge trim | Compiled bodies, vector / control | Collections, vector / control |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,121,936,589 | 28,566,432,994 | 5,668 / 6,823 | 6 / 6 |
+| 2 | 28,268,065,357 | 29,782,534,813 | 6,947 / 7,330 | 6 / 7 |
+| 3 | 29,301,150,244 | 29,424,275,267 | 6,820 / 5,926 | 7 / 7 |
+| 4 | 29,146,328,140 | 28,256,659,804 | 5,917 / 5,405 | 7 / 6 |
+
+All eight launches passed content, exact-pixel, ownership and
+kernel exit checks. Three pairs improved and one regressed.
+The median decreased 0.99%, with overlapping ranges and variation
+in compilation and collection counts. The page-level saving
+remains uncertain. One-minute host load ranged from 12.15 to
+23.39. The guard adopted 16 processes and sampled
+756,269,056 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Active archive, cache and live conversation
+
+Separate instrumented cold replays showed that the marked arena
+ranges reached the vector scanner. Each replay ran seven heap
+collections with JavaScriptCore uninitialized and zero reported
+script errors. The root byte counts include all seven collections.
+
+| Policy | Aligned root bytes | Bytes trimmed at edges | Bytes passed to vector marker | Exclusive main-thread collection instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Vector scan | 756,085,648 | 7,918,272 | 748,164,752 | 1,841,962,268 |
+| Edge trim | 758,098,000 | 9,035,840 | 0 | 2,219,362,862 |
+
+Both browsers and drivers exited zero. Both guards exited 125
+because a child remained after browser exit. The exact capture
+matched the retained 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+A repeat with tracing disabled matched those pixels, sent
+739,465,144 bytes to the vector marker, and compiled 10,925 bodies
+by shutdown. Its browser, driver and guard exited zero at
+676,675,584 bytes peak sampled RSS.
+
+The longer cold replay compiled 14,145 bodies. The fresh process
+reopened 4,395 with `/usr/bin/false` selected as the compiler.
+It ran 391,779 native entries and 14,118,930 direct steps with zero
+cache misses, new compilations or external compiler calls. Both
+visits reached the readiness marker, matched the retained 1× PNG
+and recorded zero script errors. The browsers, drivers and guards
+exited zero at 686,489,600 and 545,128,448 bytes peak sampled RSS.
+
+The live signed-out visit used a fresh profile and the configured
+SOCKS route. Native keyboard input submitted “Reply with exactly
+hello” after the audit verified the complete composer text. The
+final paint audit and window PNG showed the prompt and the separate
+“hello” reply. ChatGPT logged an initial lightweight transport error
+and completed the conversation. LibJS ran 1,322,433 native entries
+and 43,691,856 direct steps. JavaScriptCore remained uninitialized.
+The browser, driver and guard exited zero at 1,072,758,784 bytes
+peak sampled RSS. The window PNG SHA-256 was
+`d451aeefcff707d0748bd78f74660efd846f0e420af574d8ccfd8cb235685fd9`.
+
 ## Trimming LibJS arena root ranges on December 5, 2026
 
 An instrumented cold archive replay attributed 2,020,064,645
