@@ -13,6 +13,7 @@ const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES
 const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
 const pack_closure_records = os.getenv('VOX_LIBJS_PACK_CLOSURE_RECORDS') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
+const use_parser_function_lexicals = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS') != '0'
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
@@ -272,7 +273,15 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 			generator.collect_vars(&function.data.body)!
 		}
 		if !function.data.simple_parameters() { generator.initialize_function_parameters(mut vm, function.data)! }
-		generator.lexical_declarations(scope.children, false)!
+		// Scope analysis visits these statements while collecting hoisted
+		// functions. Blocks and case clauses still initialize their own names.
+		needs_lexicals := if data := declarations { data.has_body_lexical_declarations } else { true }
+		if !use_parser_function_lexicals || needs_lexicals {
+			generator.lexical_declarations(scope.children, false)!
+		} else {
+			mut realm := unsafe { &Realm(function.realm_) }
+			realm.function_compilation_activity.lexical_declaration_walks_skipped++
+		}
 		if data := declarations {
 			if data.functions_to_initialize.len != 0 {
 				generator.initialize_scoped_functions(scope.children, data.functions_to_initialize)

@@ -18,6 +18,7 @@ pub mut:
 	compiled u64
 	reused   u64
 	entries  u64
+	lexical_declaration_walks_skipped u64
 }
 
 pub fn (realm &Realm) function_compilation_stats() FunctionCompilationActivity {

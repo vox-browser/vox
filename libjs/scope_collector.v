@@ -1239,13 +1239,23 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	// function declarations wrapped in one or more labels.
 	workspace := sc.enter_workspace()
 	mut seen_function_names := map[string]int{}
+	mut has_body_lexical_declarations := false
 	child_items := scope_data.children
 	for i in 0 .. child_items.len {
 		child := unsafe { &child_items[i] }
-		if function := child.function_declaration_for_labelled_item() {
-			if name := function.kind.func_name() {
-				seen_function_names[name.name_string()] = i
+		match child.kind.tag {
+			.class_declaration { has_body_lexical_declarations = true }
+			.variable_declaration {
+				if child.kind.decl_kind != .var_kind { has_body_lexical_declarations = true }
 			}
+			.function_declaration, .labelled {
+				if function := child.function_declaration_for_labelled_item() {
+					if name := function.kind.func_name() {
+						seen_function_names[name.name_string()] = i
+					}
+				}
+			}
+			else {}
 		}
 	}
 	mut last_declarations := []int{cap: seen_function_names.len}
@@ -1313,6 +1323,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	fsd := &FunctionScopeData{
 		functions_to_initialize:                       functions_to_initialize
 		vars_to_initialize:                            vars_to_initialize
+		has_body_lexical_declarations:                  has_body_lexical_declarations
 		has_function_named_arguments:                  arguments_key in seen_function_names
 		has_argument_parameter:                        has_argument_parameter
 		has_lexically_declared_arguments:              has_lexically_declared_arguments

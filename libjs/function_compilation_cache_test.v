@@ -112,3 +112,37 @@ fn test_parser_declarations_preserve_duplicate_and_nested_hoists() {
 	assert (activity.function_var_walks_skipped > 0) == use_parser_function_declarations
 	assert (activity.function_hoist_plans > 0) == use_parser_function_declarations
 }
+
+fn test_function_lexical_plan_preserves_body_and_nested_bindings() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		"use strict";
+		function blockOnly(n) { { let value = n; return value + 1; } }
+		function constant(before) { if (before) return value; const value = 17; return value; }
+		function classBinding(before) {
+			if (before) return C;
+			class C { static answer() { return 23; } }
+			return C.answer();
+		}
+		function pattern() { let {value} = {value: 31}; return value; }
+		let constantTDZ, classTDZ;
+		try { constant(true); } catch (error) { constantTDZ = error instanceof ReferenceError; }
+		try { classBinding(true); } catch (error) { classTDZ = error instanceof ReferenceError; }
+		blockOnly(4) === 5 && constant(false) === 17 && classBinding(false) === 23 && pattern() === 31
+			&& constantTDZ && classTDZ;
+	', vm.realm(), 'function-lexicals.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_bool()
+	mut plans := map[string]bool{}
+	for entry in script.parsed.function_table.entries {
+		data := entry or { continue }
+		name := data.name or { continue }
+		scope := data.body.kind.scope() or { continue }
+		metadata := scope.function_scope_data or { continue }
+		plans[name.name_string()] = metadata.has_body_lexical_declarations
+	}
+	assert 'blockOnly' in plans && !plans['blockOnly']
+	assert plans['constant'] && plans['classBinding'] && plans['pattern']
+	stats := vm.realm().function_compilation_stats()
+	assert (stats.lexical_declaration_walks_skipped > 0) == (use_parser_function_declarations && use_parser_function_lexicals)
+}
