@@ -49,9 +49,32 @@ fn test_register_bindings_keep_captures_arguments_eval_and_complex_parameters() 
 		'function f(a=42){return a}f()',
 		'function f({a}){return a}f({a:42})',
 		'function f(a){function a(){return 42}return a()}f(0)',
+		'const limit=3; function f(a,b,c,d){const keep=()=>b;d+=limit;return a+c+d+keep()}f(6,10,12,11)',
 	] {
 		assert register_eval(source)!.as_double() == 42, source
 	}
+}
+
+fn test_parameter_register_lookup_preserves_sparse_positions_and_names() {
+	first := utf16_string('first')
+	third := utf16_string('third')
+	variable := utf16_string('variable')
+	generator := BytecodeGenerator{
+		executable: &Executable{}
+		register_bindings: [
+			FunctionRegisterBinding{name: first, local_type: 1, local_index: 0},
+			FunctionRegisterBinding{name: third, local_type: 1, local_index: 2},
+			FunctionRegisterBinding{name: variable, local_type: 2, local_index: 1},
+		]
+		variable_positions: [-1, 2]
+	}
+	assert generator.identifier_register_position(&Identifier{name: &first, local_type: 1})? == 0
+	assert generator.identifier_register_position(&Identifier{name: &third, local_type: 1, local_index: 2})? == 1
+	assert generator.identifier_register_position(&Identifier{name: &variable, local_type: 2, local_index: 1})? == 2
+	assert generator.identifier_register_position(&Identifier{name: &first, local_type: 1, local_index: 1}) == none
+	assert generator.identifier_register_position(&Identifier{name: &first, local_type: 1, local_index: 2}) == none
+	assert generator.identifier_register_position(&Identifier{name: &first}) == none
+	assert generator.identifier_register_position(&Identifier{name: &first, local_type: 1, is_inside_scope_with_eval: true}) == none
 }
 
 fn test_register_bindings_emit_native_eligible_local_moves() {

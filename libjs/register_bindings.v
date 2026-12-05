@@ -3,6 +3,7 @@ module libjs
 import os
 
 const recheck_register_parameter_names = os.getenv('VOX_LIBJS_RECHECK_REGISTER_PARAMETER_NAMES') == '1'
+const direct_compiler_parameter_lookup = os.getenv('VOX_LIBJS_DIRECT_COMPILER_PARAMETER_LOOKUP') != '0'
 
 // Parser scope analysis marks uncaptured bindings that cannot be observed by
 // eval or with. Complex parameter lists stay on their existing environment
@@ -184,11 +185,38 @@ fn (generator &BytecodeGenerator) identifier_register_position(identifier &Ident
 		if position < 0 || generator.register_bindings[position].name != identifier.name { return none }
 		return position
 	}
+	if direct_compiler_parameter_lookup {
+		if identifier.local_type == 0 { return none }
+		if identifier.local_type == 1 {
+			return generator.parameter_register_position(identifier)
+		}
+	}
 	for position, binding in generator.register_bindings {
 		if identifier.local_type == binding.local_type && identifier.local_index == binding.local_index
 			&& identifier.name == binding.name {
 			return position
 		}
+	}
+	return none
+}
+
+fn (generator &BytecodeGenerator) parameter_register_position(identifier &Identifier) ?int {
+	bindings := generator.register_bindings
+	items := unsafe { &FunctionRegisterBinding(bindings.data) }
+	index := identifier.local_index
+	// Register parameters are a prefix in declaration order. The parameter's
+	// own index addresses the common case where every preceding parameter is
+	// in a register. Captured parameters can leave gaps in that prefix.
+	if index < u32(bindings.len) {
+		binding := unsafe { items + index }
+		if binding.local_type == 1 && binding.local_index == index && binding.name == identifier.name {
+			return int(index)
+		}
+	}
+	for position in 0 .. bindings.len {
+		binding := unsafe { items + position }
+		if binding.local_type != 1 || binding.local_index > index { break }
+		if binding.local_index == index && binding.name == identifier.name { return position }
 	}
 	return none
 }
