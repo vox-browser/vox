@@ -41,6 +41,7 @@ void vox_js_heap_set_owner(void *base, int owner);
 int vox_js_heap_owner(void *base);
 void vox_js_heap_clear_owners(unsigned retired, int poison, int skip_unowned);
 void vox_js_heap_enable_arena_root_scan(void);
+void vox_js_heap_prepare_arena_root_scan(void);
 void vox_js_heap_push_arena_range(void *start, void *end, int trim);
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
@@ -138,6 +139,7 @@ void vox_js_heap_remove_block(void *block) {
  * vox_js_heap_collection_event()): every allocated byte of every arena block can point
  * into the collected heap. */
 static void vox_js_heap_push_arena_roots(void) {
+    vox_js_heap_prepare_arena_root_scan();
     for (size_t index = 0; index < vox_js_heap_block_slots; index++) {
         VoxArenaBlockView *block = vox_js_heap_blocks[index];
         if (!block || block == VOX_JS_HEAP_TOMBSTONE) continue;

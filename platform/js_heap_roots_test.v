@@ -70,9 +70,11 @@ fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
 	mut weak := []voidptr{cap: offsets.len}
 	for index, offset in offsets {
 		entered := js_heap_enter()
-		object := unsafe { &u64(malloc_noscan(128 * 1024)) }
-		// Keep the object alive using only its interior address.
-		interior := unsafe { object + 8193 }
+		bytes := if index == 0 { 2 * 1024 * 1024 } else { 128 * 1024 }
+		object := unsafe { &u64(malloc_noscan(bytes)) }
+		// Keep the object alive through an interior address in a later heap block.
+		// The first reference also crosses a heap-section filter bucket.
+		interior := unsafe { object + bytes / int(sizeof(u64)) - 7 }
 		unsafe { *interior = 392 + u64(index) }
 		js_heap_leave(entered)
 		// Repeating an interior pointer across lanes and scan groups must
