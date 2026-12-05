@@ -124,9 +124,9 @@ fn (mut vm VM) execute_property_read(left Value, right Value, strict bool) !Valu
 // execute_property_read() for a get_property instruction with its position hint.
 fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Operand, strict bool, hint &u32) !Value {
 	if left.is_object() && use_compact_reference_reads() {
-		object := left.as_object()
+		object := unsafe { &Object(left.bits) }
 		key := if interpreted_shaped_string_reads && !convert_constant_keys && use_primitive_property_keys() && right.is_string() {
-			text := right.as_string()
+			text := unsafe { &PrimitiveString(right.bits) }
 			$if test {
 				if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
 				else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
@@ -166,17 +166,21 @@ fn (mut vm VM) execute_property_read_at(left Value, right Value, key_operand Ope
 	// other key is String.prototype.[[Get]] with the string as receiver, as
 	// GetValue on ToObject(string) does.
 	if left.is_string() && use_compact_reference_reads() {
+		text := unsafe { &PrimitiveString(left.bits) }
 		if direct_virtual_length_reads && !convert_constant_keys && use_primitive_property_keys()
-			&& right.is_string() && matches_builtin_length(&right.as_string().utf16) {
-			$if test {
-				if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
-				else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
+			&& right.is_string() {
+			name := unsafe { &PrimitiveString(right.bits) }
+			if matches_builtin_length(&name.utf16) {
+				$if test {
+					if key_operand.raw >> 29 == u32(OperandType.constant) { constant_key_hits++ }
+					else if primitive_property_keys_diagnostic { primitive_property_keys_strings++ }
+				}
+				vm.record_direct_virtual_length(false)
+				return Value.from_f64(f64(text.utf16.count))
 			}
-			vm.record_direct_virtual_length(false)
-			return Value.from_f64(f64(left.as_string().utf16.count))
 		}
 		key := vm.operand_property_key(key_operand, right)!
-		if own := left.as_string().get_own_property(mut vm, key) { return own }
+		if own := text.get_own_property(mut vm, key) { return own }
 		if direct_primitive_read() {
 			if prototype := vm.realm().string_prototype {
 				vm.record_compact_reference_read()
