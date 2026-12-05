@@ -1,5 +1,184 @@
 # ChatGPT instruction comparison
 
+## Scanning module request lines in words on December 5, 2026
+
+Two startup samples at 3.25 and 4.65 seconds used executable SHA-256
+`2b118769313e001bcce76db4a1d3ae2935bb604cb6cc1358164a5b07a431aaec`.
+Three at 0.22, 1.20 and 2.20 seconds used executable SHA-256
+`769a1b3c83ff84b8dde2a11c83834d189a8c60cd9fc51df60f5add162c0e9fc1`.
+The 0.22-second sample counted 172 main-thread observations under LibJS
+Promise jobs and identified per-byte string reads in the HTML module
+request scanner. Each replay ran LibJS and matched the active 1×
+reference. Browser, observer and guard exited zero for all five.
+
+Commit `16d5f58c6` scans eight bytes at a time to find candidate
+CR and LF positions. It checks the last bytes and the first matching
+word individually. The scan respects bounded strings, embedded zero
+bytes, unaligned starts and non-ASCII source. The request parser keeps
+its existing line, specifier and import-attribute behavior.
+`VOX_HTML_MODULE_REQUEST_WORD_SCAN=0` selects the earlier scanner.
+
+### Line scan
+
+Seven alternating pairs per workload measured the calling thread on
+one production-preallocation executable. Each process scanned each
+fixture seven times. The timed interval covered line-separator
+detection and writing the offsets, with loading and digesting outside
+the interval. The short control used 124,000 bytes with mixed CR, LF
+and CRLF. The archive fixture used 3,610,389 bytes from 289 unique
+JavaScript responses whose bytes matched the sealed manifest.
+
+| Fixture | Byte scan median | Word scan median | Change |
+| --- | ---: | ---: | ---: |
+| Short lines | 10,243,622 | 6,251,821 | -38.97% |
+| Archived JavaScript | 231,258,088 | 44,897,450 | -80.59% |
+
+| Pair | Short, byte / word | Archive, byte / word |
+| ---: | ---: | ---: |
+| 1 | 10,242,276 / 6,242,005 | 231,276,631 / 44,939,425 |
+| 2 | 10,243,622 / 6,237,753 | 231,258,088 / 44,897,450 |
+| 3 | 10,226,463 / 6,242,180 | 231,244,445 / 44,896,737 |
+| 4 | 10,258,580 / 6,252,204 | 231,250,677 / 44,896,874 |
+| 5 | 10,217,877 / 6,294,156 | 231,235,329 / 44,896,744 |
+| 6 | 10,244,563 / 6,287,423 | 231,261,344 / 44,898,252 |
+| 7 | 10,254,218 / 6,251,821 | 231,354,373 / 44,902,441 |
+
+The short fixture emitted 16,000 matching line ends with SHA-256
+`8ab7bb2cdc729a142b37813722965678e80084550e701ea471dec0c39fc23620`.
+
+The archive fixture emitted 305 matching line ends with SHA-256
+`52654efd2567bfc44fe13377379ab1bb59d98411b2b32f545fa510801d7b66d2`.
+
+The ordered manifest-input list SHA-256 was
+`dabea79a0062c7974267504de2aba3bd053457dc66b06ee19caad5c311168e00`.
+The probe executable SHA-256 was
+`8914e46945639ed2c994e81b855348173ecae8580475ff67c75240594fb759f8`.
+The compile and timing guards exited zero at 1,420,689,408 and
+18,251,776 bytes peak RSS respectively. All 28 timed processes
+exited zero.
+
+The focused line-boundary test passed both environment settings in
+default GC, no GC and poisoned production preallocation. V
+`0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang
+-w -n -nocache -skip-running`. The no-GC run added `-gc none`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+and staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+Building the standalone HTML request-storage and fetch tests exceeded
+the unchanged 12 GiB process-tree cap in each mode. The larger
+full-parser component probe hit the same cap. These HTML test binaries
+did not run. The strict LibJS AST corpus passed 99 of 100 and retained
+the existing `classes.js` failure. Its guard exited 1 with
+977,453,056 bytes peak RSS.
+
+### Production verification
+
+The managed `-prod` build published 33 parallel C units. Executable
+SHA-256 was `308ecd8c8367e717e10ceee86b7c70f4b91785533e4d9c1410ab7fca3dfe246c`, and verified build-input SHA-256 was
+`213a0677d71f5ab42753022b6514bfd3be8066ee38c10ab90e422f4a32c7d1a3`.
+The LibJS headless DOM mutation and click smoke passed. The initial
+comparison commands stopped before launching either browser because
+the shared pixel verifier referenced an unavailable LibGC path.
+A private no-GC verifier built from the canonical source reported
+zero differences on the identical control and one on the changed
+control. Its SHA-256 was `69ab041bb7c6ffb181db822170b2b479e6924201b24cdc596894bcf8a9e16e3b`.
+
+Two separate instrumented active replays used the same executable.
+Each counted 262 calls to the scanner. The byte scan used
+**176,765,022** and the word scan **23,087,897** exclusive
+main-thread instructions (-86.94%). Their main threads
+retired 35,666,002,085 and 35,568,079,338 total instructions
+through PNG encoding. Both matched the active reference. Browser,
+observer and guard exited zero at 710,148,096 and 709,541,888
+bytes peak RSS. The inherited coalition was shared, so this stage result
+uses only the calling-thread readings.
+
+### Comparison with Brave
+
+Seven alternating pairs used the sealed original-origin archive,
+original scripts, unfocused 1024×768 windows, 2× captures and a
+five-second settle. Browser profiles and caches were fresh. OS
+filesystem and shader caches were retained. The archive manifest
+and 2× reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The exclusive resource-coalition counters start at creation and
+include browser startup and window and target setup. Vox reads the
+counter after PNG encoding. Brave's interval brackets encoding and
+CDP delivery. Aggregate exited owned helper work is included.
+GPU and outside-coalition work are excluded.
+
+| Pair | Vox launch instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,623,800,972 | 17,337,723,804–17,356,559,613 | 4,769 |
+| 2 | 27,630,041,838 | 16,971,814,751–16,999,758,251 | 9,160 |
+| 3 | 26,560,219,788 | 17,236,698,801–17,248,488,728 | 4,770 |
+| 4 | 26,583,522,563 | 17,126,438,090–17,164,329,913 | 4,390 |
+| 5 | 26,899,917,488 | 17,202,644,943–17,206,651,885 | 5,025 |
+| 6 | 26,890,740,348 | 16,929,527,322–16,938,248,175 | 5,543 |
+| 7 | 26,798,637,225 | 17,143,792,791–17,155,744,123 | 5,666 |
+
+Every capture passed the content, exact pixel, process ownership and
+normal-exit checks. Vox ran LibJS with JavaScriptCore uninitialized.
+The median was **26,890,740,348** for Vox and
+**17,143,792,791** for Brave's lower bound. The highest Vox
+count divided by the lowest Brave bound was **1.6321**. Vox still
+trails Brave.
+
+The driver and guard exited 1 under the comparison gate. The guard
+recorded 57 PID identities and 871,825,408 bytes peak RSS over
+131.7 seconds. One-minute trial-start load ranged from
+10.29 to 11.99 on 18 logical CPUs.
+
+### Same-executable comparison
+
+Four alternating pairs used the same executable, native cache
+identity and replay with the byte or word scan selected at startup.
+
+| Pair | Word scan | Byte scan | Compiled bodies, word / byte | Collections, word / byte |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,597,491,209 | 26,670,084,715 | 4,898 / 4,124 | 6 / 6 |
+| 2 | 26,514,608,109 | 26,705,072,012 | 4,386 / 4,002 | 6 / 6 |
+| 3 | 26,381,335,375 | 26,735,448,873 | 3,877 / 3,747 | 6 / 6 |
+| 4 | 26,660,377,762 | 26,793,250,600 | 3,996 / 3,877 | 6 / 6 |
+
+All four pairs passed content, exact pixel, ownership and exit checks.
+The word scan median was **26,556,049,659** versus **26,720,260,442.5**
+(-0.61%). The word scan retired fewer instructions and compiled
+more bodies in every pair. Every capture made six collections.
+The different compilation counts leave the size of the whole-page
+effect uncertain.
+
+The driver and guard exited 1 under the comparison gate. The guard
+recorded 16 PID identities and 772,718,592 bytes peak RSS over
+74.5 seconds. One-minute trial-start load ranged from
+6.33 to 10.27 on 18 logical CPUs.
+
+### Native cache and live behavior
+
+The active cold replay compiled 14,142
+bodies in-process and ran 29,473 native entries. A fresh process
+using `/usr/bin/false` as compiler reopened 4,395 bodies with zero
+misses, new compilation or compiler calls. It ran 391,775 native
+entries and 14,118,962 direct steps. Both matched the 1×
+reference SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, observer and guard exited zero at
+706,543,616 and 591,937,536 bytes peak RSS.
+
+A fresh signed-out live session over the configured SOCKS route
+submitted “reply with exactly hello” and displayed “hello”. LibJS
+compiled 32,928 bodies and ran 1,142,788 native entries with
+JavaScriptCore uninitialized. The browser still showed the initial
+lightweight transport warning.
+Browser, observer and guard exited zero at 1,099,169,792 bytes
+peak RSS. The window PNG SHA-256 was
+`23b64294705fc6fdaa739715201209464c969b6c05e404e646b35c608ce9c7ef`.
+
 ## Narrowing LibJS native batch selection on December 5, 2026
 
 The earlier selector sorted every key in the first-byte bucket that
