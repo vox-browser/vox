@@ -1,5 +1,208 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS call-environment cleanup decisions on December 5, 2026
+
+A warm replay on executable SHA-256
+`d6789c093a8e618e03ff3da451e59b7be540ca2fc5662bb75eb55ba7f3d7534b`
+reopened 4,396 bodies with the compiler disabled and zero misses.
+It ran 391,685 native entries and 14,123,184 direct steps. It reused
+312,492 private call environments and allocated 78,542. A separate
+one-second wall sample recorded 506 main-thread observations.
+Twelve leaves were under LibJS, including one in bytecode frame
+allocation and one in frame value clearing. Both the cold training
+and warm replay matched the retained 1× capture. The browsers,
+drivers and guards exited zero at 690,651,136 and 583,237,632 bytes
+peak sampled RSS.
+
+When LibJS releases a private frame, it decides whether the call
+environment can stay in the pool. The same decision now determines
+both the storage charge and cleanup. An empty, unallocated managed
+binding array needs no reset. A populated array still clears its
+stored references. The normal array clear still handles allocated
+arrays and views. `VOX_LIBJS_REUSE_CALL_ENVIRONMENT_RECYCLE_DECISION=0`
+selects the repeated check and previous clearing path.
+
+### Compiled-call fixtures
+
+Each observation made 200,000 calls into a compiled JavaScript
+function and checked the result sum. The fixtures called no builtin,
+one builtin with one argument, or two builtins with six arguments
+and one argument. Every process reopened the prepared native
+cache with `/usr/bin/false` as the compiler. An untimed eligibility
+check verified native entries, direct steps and zero misses.
+The measurement counted calling-thread instructions with native
+diagnostics disabled. Each workload used seven alternating pairs.
+
+| Workload | Earlier cleanup | Reused decision | Median change |
+| --- | ---: | ---: | ---: |
+| Arithmetic | 566,604,163 | 557,653,837 | −1.58% |
+| One builtin | 1,029,058,597 | 1,019,777,372 | −0.90% |
+| Two builtins | 1,773,405,715 | 1,764,524,414 | −0.50% |
+
+| Pair | Arithmetic, earlier / reused | One builtin | Two builtins |
+| ---: | ---: | ---: | ---: |
+| 1 | 566,641,837 / 557,653,837 | 1,028,765,314 / 1,019,455,149 | 1,773,324,304 / 1,764,539,081 |
+| 2 | 566,560,068 / 557,352,817 | 1,029,196,565 / 1,020,024,514 | 1,773,343,653 / 1,764,416,467 |
+| 3 | 566,661,012 / 557,566,577 | 1,029,447,838 / 1,019,597,593 | 1,773,360,076 / 1,764,360,368 |
+| 4 | 566,604,163 / 557,870,759 | 1,028,754,592 / 1,019,924,540 | 1,773,405,715 / 1,764,532,649 |
+| 5 | 566,616,637 / 557,601,100 | 1,029,231,806 / 1,019,628,545 | 1,773,683,257 / 1,764,466,682 |
+| 6 | 566,460,188 / 557,699,617 | 1,028,464,935 / 1,020,084,793 | 1,773,471,186 / 1,764,524,414 |
+| 7 | 566,574,509 / 557,700,753 | 1,029,058,597 / 1,019,777,372 | 1,773,605,655 / 1,764,573,359 |
+
+The final fixture executable SHA-256 was
+`8c52e5931970d0a15137ccbf12748137d5189e2304efed84105b44b0bd61413f`.
+Its build and measurement guard exited zero at 2,072,444,928
+bytes peak sampled RSS.
+
+A discarded prototype copied the entire empty frame record and
+cleared native arguments in bulk. It raised fixture medians by
+2.55%, 3.54% and 3.14%, respectively.
+
+### Focused checks
+
+The call-environment, frame reuse, clearing, native frame and
+native disk cache tests passed under both switch settings.
+The tests cover retaining already captured environments, clearing
+stored references, retaining stack counts and allocating the first
+binding after a frame is recycled. Default GC, no GC and poisoned
+production preallocation guards exited zero at 970,080,256,
+1,010,155,520 and 1,585,102,848 bytes peak sampled RSS.
+
+The tests used V `0.5.2 93c6188` with
+`-enable-globals -memory-limit 10G -cc clang`. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and
+the staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST suite passed 99 of 100 and exited 1 for the
+existing `classes.js` mismatch.
+
+### Cold launch through PNG capture
+
+Managed commit `bccbe8125` used 33 parallel C units and
+executable SHA-256
+`72741d93a6ef8c81a1aeafdc612cc668ca5942d89b18e83367590cdfa592898d`.
+The separately verified build-input SHA-256 included existing
+checkout changes and was
+`3c433dae3d740a2a423e008fb74ed4ffae9a7ad060c1dddee51740f9d76fe9a0`.
+The build guard exited zero at 10,697,261,056 bytes peak sampled RSS.
+
+Both browsers replayed the unchanged sealed ChatGPT archive in a
+fresh process with empty private profiles and caches, an unfocused
+1024×768 document at 2×, and a five-second settle. The archive and
+PNG reference hashes match the preceding cohort. OS filesystem
+and shader caches were retained. Exclusive coalition instructions
+include startup and exited owned helpers. Vox ends at PNG encoding.
+Brave’s bounds bracket encoding and CDP delivery. GPU and
+outside-coalition work are excluded. Audit and teardown follow the
+measured endpoint.
+
+The production bundle passed its headless smoke check. Brave app
+version was `158.1.100.62`. The pinned Brave executable and framework
+hashes and the Vox LibJS runner and AVIF library hashes match
+the preceding cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 29,118,279,110 | 17,287,134,047–17,304,608,316 | 5,797 | 7 |
+| 2 | 27,630,945,070 | 17,059,654,866–17,067,921,147 | 5,156 | 6 |
+| 3 | 27,854,790,454 | 16,933,114,624–16,939,456,831 | 4,510 | 6 |
+| 4 | 27,414,529,744 | 17,000,264,692–17,001,659,258 | 5,024 | 6 |
+| 5 | 27,990,430,629 | 16,924,106,653–16,932,304,365 | 4,639 | 7 |
+| 6 | 28,000,495,663 | 16,898,365,043–16,899,485,163 | 4,895 | 6 |
+| 7 | 27,957,763,669 | 17,022,381,961–17,039,693,321 | 5,410 | 6 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. The Vox median was 27,957,763,669, 64.45%
+above Brave’s median lower bound of 17,000,264,692. The conservative
+ratio was 1.7231×. The 10% gate remained unmet
+(`291,182,791,100 > 152,085,285,387`).
+One-minute host load ranged from 9.19 to 14.07 on the
+18-CPU host. The guard adopted 51 processes and sampled
+881,278,976 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Same-executable cold control
+
+Both arms used the same Vox executable and cold private profiles.
+The control repeated the eligibility check and cleared empty arrays.
+
+| Pair | Reused decision | Earlier cleanup | Compiled bodies, reused / earlier | Collections, reused / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,905,038,272 | 28,134,680,540 | 4,893 / 5,154 | 7 / 6 |
+| 2 | 28,794,129,957 | 28,408,586,845 | 4,898 / 6,820 | 7 / 6 |
+| 3 | 28,945,518,868 | 27,311,198,067 | 5,408 / 4,902 | 7 / 6 |
+| 4 | 27,922,804,472 | 27,339,155,147 | 5,277 / 4,518 | 6 / 6 |
+
+All eight launches passed content, exact-pixel, ownership and
+kernel exit checks. The median rose 4.01%.
+The new path retired more instructions in all four pairs. Three
+enabled launches ran seven collections, and all four controls ran
+six. The fourth pair ran six collections in both arms and the
+enabled launch compiled 759 more bodies. The instruction ranges
+overlapped.
+One-minute host load ranged from 8.46 to 9.68 on the
+18-CPU host. The guard adopted 16 processes and sampled
+760,168,448 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Same-executable repeat
+
+Both arms used the same Vox executable and cold private profiles.
+The control repeated the eligibility check and cleared empty arrays.
+
+| Pair | Reused decision | Earlier cleanup | Compiled bodies, reused / earlier | Collections, reused / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,563,144,783 | 27,968,684,218 | 6,435 / 5,416 | 6 / 6 |
+| 2 | 27,839,781,862 | 28,487,218,366 | 6,053 / 5,541 | 6 / 7 |
+| 3 | 28,010,123,220 | 27,856,891,939 | 6,305 / 5,930 | 6 / 6 |
+| 4 | 28,156,071,634 | 27,558,229,794 | 5,794 / 5,153 | 6 / 6 |
+
+All eight launches passed content, exact-pixel, ownership and
+kernel exit checks. The median rose 0.04%.
+Two enabled visits used fewer instructions. All four compiled
+more bodies. One control ran an extra collection. The ranges
+overlapped, and the first cohort’s increase did not recur.
+One-minute host load ranged from 10.29 to 14.28 on the
+18-CPU host. The guard adopted 16 processes and sampled
+758,300,672 bytes peak RSS. The comparator and guard exited
+1 under the faster-browser gate.
+
+### Native cache reopening and live guest chat
+
+The cold candidate compiled 11,388 bodies and ran 16,745 native
+entries, and reused 312,484 call environments. A longer cold
+visit compiled 14,145 bodies. Both
+matched the active reference PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+JavaScriptCore stayed uninitialized, and the browsers, drivers and
+guards exited zero at 682,229,760 and 690,241,536 bytes peak sampled
+RSS.
+
+The first fresh compiler-disabled visit reopened 4,394 bodies and
+ran 391,781 native entries. It recorded nine cache misses and an
+error from `/usr/bin/false`. The browser exited zero and matched the
+active reference, while the strict check and guard exited 1 at
+551,763,968 bytes peak sampled RSS.
+
+A warm observation reused 4,395 bodies with zero misses and no
+new compilations. A fresh process with the compiler disabled passed
+the strict reuse check on a copy of that cache. It reopened 4,395
+bodies and ran 391,778 native entries and 14,118,970 direct steps
+with zero cache misses, new compilations or external compiler calls.
+Both visits matched the active reference and had zero script errors.
+Browser, driver and guard exited zero at 543,588,352 and 540,491,776
+bytes peak sampled RSS.
+
+A live signed-out session submitted “Reply with exactly hello”
+over the configured SOCKS route by native keyboard input. The
+paint audit and final PNG showed the prompt and a separate
+“hello” reply. The page logged an initial lightweight transport
+error and completed the conversation. LibJS ran 1,257,238 native
+entries and 40,459,921 direct steps with JavaScriptCore
+uninitialized. Browser, driver and guard exited zero at
+1,098,088,448 bytes peak sampled RSS. The window PNG SHA-256 was
+`e4dfe87f0d5d4e5b46fad73ef65968ded2afd69c1929ca6a782ef2671b5d3454`.
+
 ## Checking encoded LibJS operand limits on December 5, 2026
 
 A cold active replay counted 2,170,558,778 exclusive main-thread
