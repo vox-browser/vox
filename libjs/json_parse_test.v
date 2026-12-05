@@ -105,3 +105,44 @@ fn test_json_parse_nesting_and_token_work_share_the_execution_budget() {
 	}
 	assert false, 'Deep JSON must stop before native stack exhaustion'
 }
+
+struct JSONStringScanBudgetCase {
+	text string
+	cost int
+	position int
+	valid bool
+}
+
+fn test_json_string_scan_preserves_budget_exhaustion_and_syntax_error_order() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	for sample in [
+		JSONStringScanBudgetCase{'"abcdef"', 8, 8, true},
+		JSONStringScanBudgetCase{'"é😀"', 5, 5, true},
+		JSONStringScanBudgetCase{r'"a\nb"', 6, 6, true},
+		JSONStringScanBudgetCase{r'"a\u12xz"', 7, 7, false},
+		JSONStringScanBudgetCase{'"ab\ncd"', 4, 4, false},
+		JSONStringScanBudgetCase{'"abc', 5, 4, false},
+	] {
+		text := utf16_string(sample.text)
+		for budget in 0 .. sample.cost + 2 {
+			mut parser := JSONTextParser{text: text.as_slice()}
+			vm.instruction_budget_active = true
+			vm.instruction_budget = u64(budget)
+			vm.instruction_budget_error = none
+			if token := parser.string_token(mut vm) {
+				assert sample.valid && budget >= sample.cost
+				assert token.start == 1 && token.end_ == sample.position - 1
+			} else {
+				kind := thrown_value(err).as_object().error_kind()?
+				if budget < sample.cost {
+					assert kind == .internal_error
+				} else {
+					assert !sample.valid && kind == .syntax_error
+				}
+			}
+			assert parser.position == if budget < sample.cost { budget } else { sample.position }
+			assert vm.instruction_budget == u64(if budget > sample.cost { budget - sample.cost } else { 0 })
+		}
+	}
+}

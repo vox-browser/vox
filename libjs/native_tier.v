@@ -149,6 +149,7 @@ pub mut:
 	reserved_compiler_outputs u64
 	interpreted_call_argument_plans u64
 	native_shaped_inherited_hits u64
+	json_plain_string_units u64
 }
 
 pub struct NativeCodeStats {

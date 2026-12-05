@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const bulk_json_string_scans = os.getenv('VOX_LIBJS_BULK_JSON_STRING_SCANS') != '0'
+
 // Runtime/JSONObject.cpp::parse/parse_json/InternalizeJSONProperty. The native
 // simdjson dependency is replaced by a strict UTF-16 JSON grammar; JavaScript
 // conversion, ordinary property creation and reviver semantics stay in the VM.
@@ -39,6 +43,7 @@ struct JSONTextParser {
 	stack         StackInfo
 mut:
 	position      int
+	plain_string_units u64
 	property_keys &JSONPropertyKeyCache = unsafe { nil }
 }
 
@@ -75,12 +80,35 @@ fn json_hex_digit(character u16) int {
 	return -1
 }
 
+// Scan only the ordinary characters the caller could consume one at a time.
+// The next take() still handles quotes, escapes, controls, EOF and exhaustion.
+fn (mut parser JSONTextParser) skip_plain_string_units(mut vm VM) {
+	start := parser.position
+	mut end := parser.text.len
+	limited := vm.instruction_budget_active
+	if limited && vm.instruction_budget < u64(end - start) {
+		end = start + int(vm.instruction_budget)
+	}
+	units := unsafe { &u16(parser.text.data) }
+	mut position := start
+	for position < end {
+		unit := unsafe { units[position] }
+		if unit < 0x20 || unit == `"` || unit == `\\` { break }
+		position++
+	}
+	count := u64(position - start)
+	if limited { vm.instruction_budget -= count }
+	parser.position = position
+	parser.plain_string_units += count
+}
+
 // Validate each source code unit once, retaining its range rather than growing
 // a temporary UTF-16 array for the common unescaped string case.
 fn (mut parser JSONTextParser) string_token(mut vm VM) !JSONStringToken {
 	if parser.take(mut vm)! != `"` { return vm.throw_error_type(.syntax_error, .json_malformed) }
 	start := parser.position
 	mut has_escapes := false
+	if bulk_json_string_scans { parser.skip_plain_string_units(mut vm) }
 	for {
 		character := parser.take(mut vm)!
 		if character == `"` {
@@ -100,6 +128,7 @@ fn (mut parser JSONTextParser) string_token(mut vm VM) !JSONStringToken {
 			}
 			else { return vm.throw_error_type(.syntax_error, .json_malformed) }
 		}
+		if bulk_json_string_scans { parser.skip_plain_string_units(mut vm) }
 	}
 	return error('Unreachable JSON string parser')
 }
@@ -272,6 +301,11 @@ fn json_parse(mut vm VM) !Value {
 	reviver := vm.argument(1)
 	stack := StackInfo.new()
 	mut parser := JSONTextParser{ text: text.as_slice(), record_source: reviver.is_function(), stack: stack }
+	defer {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.json_plain_string_units += parser.plain_string_units }
+		}
+	}
 	record := parser.value(mut vm, 0)!
 	parser.whitespace(mut vm)!
 	if parser.position != parser.text.len {
