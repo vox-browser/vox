@@ -15,6 +15,20 @@ fn lexical_function_for_test(mut vm VM, script &Script, name string) &ECMAScript
 	panic('Not an ECMAScript function')
 }
 
+fn test_lexical_register_candidates_cover_multiple_index_words() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut declarations := []string{cap: 132}
+	for index in 0 .. 131 { declarations << 'let local${index}=${index};' }
+	declarations << 'const [tail]=[local130];'
+	mut script := Script.parse('function f(){' + declarations.join('') +
+		'{let tail=2;local0+=tail}return local0+local63+local64+tail}f()', vm.realm(),
+		'many-lexical-registers.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_i32() == 259
+	function := lexical_function_for_test(mut vm, script, 'f')
+	assert function.executable.local_variable_names.len == 133
+}
+
 fn test_lexical_registers_preserve_block_loop_and_destructuring_semantics() {
 	defer { set_lexical_registers_for_testing(true) }
 	for enabled in [false, true] {
