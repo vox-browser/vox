@@ -112,10 +112,13 @@ fn check_template_syntax_grace(action string) ! {
 	path := vm.code_cache_path(entry.key)
 	due := vm.next_idle_syntax_release_ns() or { return error('missing idle deadline') }
 	assert due == record.parsed.syntax_last_use + vm.syntax_idle_ns
+	assert !vm.native_template_syntax_is_held(record.parsed, due)
 	assert vm.release_idle_syntax(due) == 0
 	assert record.parsed.syntax_attached && !os.is_file(path)
 	grace := vm.next_idle_syntax_release_ns() or { return error('missing grace deadline') }
 	assert grace == due + native_template_syntax_grace_ns
+	assert vm.native_template_syntax_is_held(record.parsed, grace - 1)
+	assert !vm.native_template_syntax_is_held(record.parsed, grace)
 	assert vm.release_idle_syntax(grace - 1) == 0
 
 	if action == 'finish' {
@@ -136,6 +139,7 @@ fn check_template_syntax_grace(action string) ! {
 		assert code_cache_file_is_complete(path)
 	}
 	assert record.parsed.syntax_is_released() && cache.template_syntax_reserved == 0
+	assert !vm.native_template_syntax_is_held(record.parsed, due)
 	vm.close_native_code()!
 }
 

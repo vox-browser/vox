@@ -182,6 +182,17 @@ fn (vm &VM) native_template_syntax_deadline(parsed &ParsedSource, idle_deadline 
 	return job.syntax_grace_deadline(idle_deadline)
 }
 
+// The host uses the existing grace period to select its next bounded
+// template batch. A queued reservation has no deadline until idle cleanup
+// actually defers releasing its source.
+pub fn (vm &VM) native_template_syntax_is_held(parsed &ParsedSource, now_ns i64) bool {
+	if !parsed.syntax_attached { return false }
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	job := cache.module_bytecode_jobs[voidptr(parsed)] or { return false }
+	return job.syntax_capacity > 0 && now_ns < job.syntax_held_until_ns
+}
+
 fn (mut vm VM) defer_native_template_syntax_release(parsed &ParsedSource, idle_deadline i64, now_ns i64) bool {
 	if !retain_native_template_syntax { return false }
 	mut tier := vm.native_tier or { return false }
