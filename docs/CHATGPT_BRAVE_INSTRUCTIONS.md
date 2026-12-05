@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## Filling LibJS compact operand tables in a single pass on December 5, 2026
+
+The previous production executable called the row builder for each
+instruction and copied the call-argument array descriptor along that
+path. Disassembly also showed fixed-array bounds checks after the
+existing operand tag check. A first component experiment removed only
+the redundant check. The five archived modules were effectively flat
+at +0.012%. The batched version moved the work into one row loop.
+
+Commit `ba5c1e736` lets the interpreter and the bytecode-cache writer fill the already allocated
+slot table in one loop. The loop reuses the frame layout and reads the
+argument list only for a call. The cache writer also clears the two
+padding bytes in the supported packed instruction layout. Both paths preserve
+the invalid-tag sentinel, contiguous call span, instruction bytes and cache
+identity. `VOX_LIBJS_BATCH_COMPACT_OPERAND_SLOTS=0` selects the previous
+row writer.
+
+### Focused instruction counts
+
+Seven alternating pairs measured retired instructions on the calling
+thread in each fixture. The row-only fixture resolved 524,288 mixed
+instruction rows. The second fixture prepared 2,201 synthetic functions.
+The archived inputs were `a-BalXqa4Y.js`, `octane-shell-shared-E0Rom1b6.js`,
+`native-bottom-sheet-B1G1dNPq.js`, `conversation-followup-dom-controller-BrM_dd7u.js`,
+and `octane-signals-engine-B5VWQaSx.js`. Input hashes matched the sealed
+manifest. The fixture prepared 4,481 bodies and queued 4,475 for native
+compilation. Both compilation fixtures used parsed source, checked equal
+counts and ran no author code. All 42 timed runs and their guard exited zero.
+
+| Fixture | Previous median | Batched median | Change |
+| --- | ---: | ---: | ---: |
+| Operand rows | 27,790,651 | 25,278,988 | -9.04% |
+| Synthetic functions | 124,082,337 | 122,749,807 | -1.07% |
+| Sealed ChatGPT modules | 349,897,835 | 348,337,049 | -0.45% |
+
+| Pair | Operand rows, previous / batch | Synthetic functions, previous / batch | Archived modules, previous / batch |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,277,359 / 25,409,317 | 124,723,082 / 122,587,438 | 349,974,333 / 348,283,141 |
+| 2 | 28,032,195 / 25,373,282 | 124,354,750 / 122,960,990 | 349,897,835 / 348,020,790 |
+| 3 | 27,742,479 / 25,278,988 | 124,082,337 / 122,600,496 | 349,179,749 / 348,114,915 |
+| 4 | 27,790,651 / 25,569,501 | 124,123,967 / 122,749,807 | 352,996,075 / 348,337,049 |
+| 5 | 27,800,366 / 25,215,221 | 123,953,190 / 122,850,143 | 353,684,040 / 353,671,245 |
+| 6 | 27,715,843 / 25,193,151 | 123,000,535 / 122,948,485 | 349,464,004 / 353,571,649 |
+| 7 | 27,677,626 / 25,050,902 | 122,821,999 / 122,695,301 | 349,141,601 / 349,350,479 |
+
+The slot table SHA-256 was
+`eb3d899360580e6da4cc76d6ef47c7cb5dd15b2f9f18bbd38d1392e38af3e6d3`
+with both paths. Each synthetic cache was byte-identical at 4,799,748
+bytes and all five archived cache files matched at 17,616,060 total
+bytes, with the same cache keys. The staged probe executable SHA-256
+was `79ed39e32ec19a0358854e68c097f8f31a92dceeee185c16a1092d821e5ddca3`. The guard sampled 1,581,547,520 bytes peak RSS.
+An earlier batch run matched the slot digest and synthetic record bytes.
+Its equality check also compared filenames, which differed until the
+switch was excluded from the cache identity. The final run checked both
+keys and bytes in every pair.
+
+The compact operand, bytecode cache, and instruction storage suites
+passed all 18 runs with the switch on and off in default GC,
+`-gc none`, and poisoned production preallocation. They verify the
+four operand kinds, invalid tags, contiguous call spans, persisted
+bytecode, and cache identity. V `0.5.2 93c6188` used
+`-memory-limit 10G -enable-globals -cc clang -skip-running`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero at 1,616,134,144 bytes peak RSS. The
+upstream AST check passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production replay
+
+The automatic build ran out of disk space while producing C object
+files. The managed retry used RAM for compiler scratch and published
+a 33-unit parallel C `-prod` build. Its executable SHA-256 was
+`aed7f5d2d54c7861b01d6d25dd9b7b049322e1f68c51b30644903479f828a20c`
+and its verified working-tree input SHA-256 was
+`3a384b3e24e8798cf7a56f8a104887bd738f2c3748f56fe9904c61398c6f3ca2`.
+Headless LibJS smoke, DOM mutation and click dispatch passed.
+
+Each launch used the original scripts on the sealed archive, an
+unfocused 1024×768 viewport captured at 2× after a five-second settle,
+and a fresh private profile and caches. OS filesystem and shader
+caches were retained. The archive manifest and exact 2× reference
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The pixel tool reported zero and one differences on the identical and
+changed one-pixel controls. Vox's exclusive resource-coalition counter
+ends at PNG encoding. Brave's interval includes window and CDP target
+setup and brackets encoding through CDP delivery. Both start at
+coalition creation, include exited owned tasks where supported, and
+exclude GPU and work outside the covered coalitions.
+
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver pinned both bundles, native libraries, archive responses,
+references and tools and used freshly launched processes in every trial.
+
+### Comparison with Brave
+
+| Pair | Vox launch instructions | Brave launch interval | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,016,604,770 | 17,131,901,174–17,148,919,828 | 3,743 |
+| 2 | 26,924,970,312 | 16,988,936,810–17,004,714,624 | 3,877 |
+| 3 | 27,029,727,629 | 17,167,108,028–17,196,868,315 | 4,003 |
+| 4 | 26,643,522,594 | 16,939,432,966–16,951,572,690 | 3,871 |
+| 5 | 26,692,249,996 | 17,087,244,577–17,104,194,483 | 3,881 |
+| 6 | 27,324,578,094 | 16,985,146,546–16,996,877,638 | 3,748 |
+| 7 | 27,008,879,729 | 17,035,947,986–17,064,266,567 | 3,622 |
+
+All seven pairs passed content, exact pixels, process ownership and
+kernel exit checks. Vox used LibJS with JavaScriptCore uninitialized
+in every trial. The medians were **27,008,879,729** for Vox and
+**17,035,947,986** for the Brave lower bound. Highest Vox over lowest Brave
+was **1.6131**. The speed target remains open. The comparator and
+memory guard exited 1 under the speed gate.
+The guard sampled 872,267,776 bytes peak RSS and adopted
+55 PID identities. One-minute trial-start load ranged from
+5.54 to 9.53 on 18 logical CPUs over 120.4 seconds.
+
+### Same-executable comparison
+
+Four alternating pairs used the enabled and disabled slot writer on
+the same Vox executable with a shared native cache identity and
+fresh private caches. Every capture passed the content, exact
+pixel, normal exit and process-ownership checks.
+
+| Pair | Batched | Previous | Compiled bodies, batched / previous | Heap collections, batched / previous |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,181,560,155 | 27,367,656,681 | 3,744 / 3,749 | 6 / 5 |
+| 2 | 28,244,609,816 | 28,342,419,164 | 3,868 / 3,614 | 6 / 6 |
+| 3 | 27,821,493,635 | 29,174,547,676 | 4,132 / 4,259 | 6 / 7 |
+| 4 | 27,855,539,159 | 28,014,608,762 | 3,878 / 3,878 | 6 / 6 |
+
+The median changed from **28,178,513,963** to **27,838,516,397** (-1.21%).
+All four pairs used fewer instructions with batching. The number of
+compiled bodies or collections differed in three pairs, so the
+row writer's contribution to the launch savings remains uncertain. The four-pair diagnostic and guard exited 1 under the
+comparator's acceptance gate.
+
+The guard sampled 777,158,656 bytes peak RSS and adopted
+16 PID identities. One-minute trial-start load ranged from
+5.08 to 7.11 on 18 logical CPUs over 77.2 seconds.
+
+### Active cache and execution checks
+
+The active cold replay compiled 14,142 bodies in 247 in-process
+batches. It ran 23,580 native entries and shared 281,161 operand
+rows with the bytecode cache. A fresh process with `/usr/bin/false`
+as compiler reopened 4,395 bodies with zero cache misses and no new
+compilation. It ran 391,775 native entries and 14,118,956 directly
+lowered steps. Both documents executed LibJS with JavaScriptCore
+uninitialized and reported zero script errors. The active 1×
+PNGs matched reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exited zero at peak sampled RSS of
+714,162,176 and 557,350,912 bytes for cold and revisit respectively.
+
+### Live signed-out chat
+
+A fresh signed-out window accepted “reply with exactly hello”
+through native keyboard input and displayed a separate “hello” reply.
+The status bar showed the initial lightweight transport warning.
+LibJS compiled 32,778 native bodies in 475 in-process batches and ran
+1,229,644 native entries and 41,173,648 directly lowered steps.
+It shared 373,039 compact operand rows with the bytecode cache.
+JavaScriptCore stayed uninitialized. Browser, driver and guard
+exited zero at 1,098,956,800 bytes peak sampled RSS.
+The window PNG SHA-256 was
+`2b0dae862f29501f70911d6c0e84df3f372a8eee0b613ba57c6771b32c9eac23`.
+
+### Separate cold profile
+
+An instrumented run of the production candidate matched the active
+1× reference and passed the browser, diagnostic and guard checks.
+The main thread retired 37,991,599,125 instructions through PNG
+encoding. Exclusive scopes attributed 4,837,953,128 instructions to
+519 Promise jobs, 3,362,483,844 to 42 queued microtasks,
+2,156,354,610 to 8,687 function preparations, and 1,252,921,525 to
+8,307 bytecode cache encodes. The guard sampled 796,753,920 bytes
+peak RSS. These counts cover the calling main thread in an
+instrumented run. The launcher's inherited coalition is excluded
+from this diagnostic.
+
+During baseline sampling a documentation rebuild changed the outer
+executable pin on the first run. The retry held its executable pin,
+and its stage summarizer reported unbalanced nesting. Both active
+screenshots matched the reference. Only the candidate profile
+supplies the stage counts above.
+
 ## Compiling LibJS comparisons with nullish literals on December 5, 2026
 
 A fresh archived visit on the previous build, executable SHA-256
