@@ -1,5 +1,229 @@
 # ChatGPT instruction comparison
 
+## Restoring LibJS native-template syntax on demand on December 5, 2026
+
+The previous FIFO build restored a released module's syntax
+before each template batch. The existing function compiler can
+reuse a realm-local or persisted executable without reading
+the function body. Native template preparation now uses that
+lookup first and restores syntax when a body needs it. A failed
+source restoration still ends the batch with the original
+error. Individual compilation failures after restoration
+retain their per-function diagnostics.
+`VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND=0` selects eager
+restoration on the same executable.
+
+The baseline active archive on executable SHA-256
+`84be2edfddf0bafa52189b8db64e38f1cced0c147a67f3c66bdf8578937cf061`
+counted 64 reparses and 367,556,709 exclusive main-thread
+reparse instructions before PNG encoding. It matched the
+active reference with the configured LibJS backend.
+Browser, driver and guard exited zero at 680,165,376 bytes
+peak sampled RSS.
+
+### Archived native-template fixture
+
+A fresh production-preallocation process parsed and precompiled
+slices of the two largest unmodified archived modules. Their sizes
+were 621,280 and 387,957 bytes, with SHA-256 values
+`383fd5b292ac5b52815b1242d8ab2eba7576035ccc71c8f3ab6651641f25b3f2`
+and `f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`.
+The measured region began after precompilation and syntax
+release and covered 128 template visits per process. The
+cached fixture compiled no new bodies. The mixed fixture
+compiled the same 16 missing bodies in both policies.
+No author code ran. The fixture compared seven alternating
+pairs per workload.
+
+| Pair | Cached, eager / on demand | Mixed, eager / on demand |
+| ---: | ---: | ---: |
+| 1 | 762,580,012 / 1,858,065 | 764,571,694 / 764,703,310 |
+| 2 | 762,693,202 / 1,858,916 | 763,742,987 / 763,826,771 |
+| 3 | 762,789,793 / 1,858,594 | 764,251,407 / 763,892,953 |
+| 4 | 762,798,890 / 1,858,062 | 763,928,852 / 763,954,143 |
+| 5 | 762,897,677 / 1,867,297 | 763,924,652 / 764,073,990 |
+| 6 | 762,724,034 / 1,867,340 | 764,015,150 / 763,888,124 |
+| 7 | 762,509,472 / 1,871,022 | 763,851,176 / 763,845,944 |
+
+The cached median fell from 762,724,034 to 1,858,916
+instructions, a 99.76% reduction. Both sources kept their
+syntax released in each on-demand cached trial. Mixed
+medians were 763,928,852 and 763,892,953 instructions, a
+0.005% decrease. Both policies restored both mixed sources.
+
+The fixture executable SHA-256 was
+`c02c720bf64afa12ca479eef0b7c75e5ca3ddf598eddb47be9ffae068f48ccf2`.
+Compiler and runtime guards exited zero at 2,031,583,232
+and 113,328,128 bytes peak sampled RSS. The component run
+began at a one-minute host load of 14.21 on 18 logical CPUs.
+
+### Focused checks
+
+Commit `5ab1df942` passed module templates, class field
+templates, site warmup, code cache and syntax release under
+both settings in default GC, `-gc none` and poisoned production
+preallocation. The regression checks realm-local reuse, a
+cached module whose nested record has yet to materialize,
+a genuine missing body and the fatal restoration error.
+The focused guards exited zero at 1,011,597,312, 986,415,104
+and 1,608,204,288 bytes peak sampled RSS.
+
+Tests used V `0.5.2 93c6188`, `-memory-limit 10G -enable-globals
+-cc clang` and, for production, `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap`. The production compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST corpus passed 99 of 100 and exited 1
+on the existing `classes.js` mismatch.
+
+### Production replay diagnostics
+
+Managed receipt `20261205-101321-479fa780` published commit
+`5ab1df942` with 33 production C units. Executable SHA-256 was
+`cddaa1cf205417ce0c61434e3a7f4f46d3ea352b53a61447966c2cfa56330373`.
+The verified build-input SHA-256, including existing local changes, was
+`71019b45c8f46fd84ecd7fb39e9b2ac25d58dfceab16ac19b866d37bb785ba97`.
+The build guard exited zero at 10,696,540,160 bytes peak sampled
+RSS, and headless startup passed.
+
+In the active cold replay, on-demand preparation recorded three
+batches that reused seven compiled bodies while keeping syntax released.
+It still restored the 387,957-byte module before capture. The two
+largest modules completed template preparation before capture under
+both settings. The eagerly restored run recorded 63 visible
+reparse notices before PNG encoding, and the on-demand run recorded
+62. A restart can change native compilation and collection timing.
+The on-demand run measured 60 main-thread reparse scopes and
+664,826,815 exclusive reparse instructions. A separate check matched the eager trace’s 61 reparse scope
+beginnings and endings, totaling 701,101,434 instructions, with
+no child scopes. The eager trace had one unmatched event outside
+those scopes, so the full attribution did not reconcile.
+
+Both captures matched the active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+with LibJS executing and the JavaScriptCore context uninitialized.
+Both browsers and replay drivers exited zero. The on-demand guard
+exited zero at 677,281,792 bytes peak sampled RSS. The eager guard
+exited 125 at 667,598,848 bytes after reporting a remaining child.
+An independent eager repeat matched the active reference, counted 58
+main-thread reparse scopes with 679,567,167 exclusive instructions
+and exited zero in the browser, driver and guard at 684,916,736 bytes
+peak sampled RSS. These instrumented runs provide path coverage
+separately from the cold launch comparison.
+
+### Cold launch through PNG capture
+
+Both browsers ran the same archived author scripts in fresh processes
+with private profiles and empty browser caches. Capture used the
+unfocused 1024×768 viewport at 2× and a five-second settle.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The retained PNG reference SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The pixel verifier distinguished the exact and one-pixel controls.
+
+The comparison retained OS filesystem and shader caches. Exclusive
+coalition counts begin at coalition creation and include exited owned
+helpers. Vox ends at PNG encoding. Brave’s bounds bracket capture
+and CDP delivery. Content audits and teardown follow capture. The
+counts exclude GPU and outside-coalition work.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,129,362,003 | 17,516,337,183–17,525,007,734 | 4,643 | 6 |
+| 2 | 26,923,871,082 | 17,138,520,955–17,162,526,573 | 3,870 | 6 |
+| 3 | 26,937,252,434 | 16,933,680,350–16,947,545,896 | 3,882 | 6 |
+| 4 | 26,945,053,801 | 17,021,491,991–17,059,413,013 | 3,998 | 6 |
+| 5 | 27,047,531,828 | 17,163,199,521–17,192,414,320 | 3,998 | 6 |
+| 6 | 27,288,172,200 | 17,002,431,221–17,030,543,287 | 4,780 | 6 |
+| 7 | 27,070,398,612 | 17,047,965,733–17,065,974,735 | 5,026 | 6 |
+
+All seven alternating pairs passed content, exact pixel and
+process-ownership checks. Each Vox visit executed LibJS in the
+pinned production bundle. Executable, native-library, pixel verifier
+and archive hashes held for the cohort.
+
+Vox’s median was 27,047,531,828 instructions. Brave’s median lower
+bound was 17,047,965,733. The highest Vox count divided by the
+lowest Brave lower bound was 1.6115. The 10% gate failed
+(`272,881,722,000 > 152,403,123,150`). All browser and kernel exits
+were zero. The driver and guard returned 1 for the failed
+performance threshold. The guard adopted 51 processes and
+sampled 862,535,680 bytes peak RSS. The 117.6-second cohort began
+its individual trials at one-minute host loads from 8.21 to 15.63
+on 18 logical CPUs.
+
+### Matched same-executable comparison
+
+Four alternating pairs used the same unprofiled production
+executable and capture contract. Each visit began with a fresh
+profile and native cache. The switch forced on-demand or eager
+restoration.
+
+| Pair | On demand | Eager | Compiled bodies | Collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,117,627,560 | 27,400,491,657 | 4,516 / 4,895 | 6 / 6 |
+| 2 | 27,128,388,427 | 27,174,516,276 | 4,382 / 4,644 | 6 / 6 |
+| 3 | 27,136,355,299 | 27,245,545,057 | 4,513 / 5,030 | 6 / 6 |
+| 4 | 27,131,525,973 | 27,280,668,251 | 4,513 / 4,769 | 6 / 6 |
+
+All four pairs passed exact content, pixels and ownership.
+On-demand restoration used fewer instructions in every pair.
+The median fell from 27,263,106,654 to 27,129,957,200,
+a 133,149,454-instruction or 0.49% decrease. The ranges were
+27,117,627,560–27,136,355,299 and 27,174,516,276–27,400,491,657
+respectively. Every on-demand visit compiled fewer native bodies
+before capture. The comparison cannot isolate how much of the
+difference came from skipping syntax restoration.
+
+The guard adopted 16 processes and sampled 756,416,512 bytes peak
+RSS. All browser and kernel exits were zero. Driver and guard
+exited 1 because the same-browser comparison did not meet that
+driver’s 5% gate. The cohort took 68.5 seconds, with one-minute
+trial-start load from 7.91 to 10.01 on 18 logical CPUs.
+
+### Native compilation and live guest chat
+
+The cold active archive visit compiled 14,142 bodies and ran
+36,507 native entries. A fresh process reopened 4,395 compiled
+bodies with the compiler disabled. The revisit ran 391,775 native
+entries and 14,119,216 fast steps, with zero native cache misses,
+new native bodies or compiler calls. Both matched the active PNG
+above and executed LibJS with the JavaScriptCore context
+uninitialized. Browser, driver and guard exited zero. The guards
+sampled 721,305,600 and 538,476,544 bytes peak RSS.
+
+A fresh signed-out live window submitted “reply with exactly hello”
+and rendered “hello” after the initial lightweight transport error.
+LibJS compiled 32,757 bodies in-process and ran 926,644 native entries
+and 31,881,134 fast steps. The JavaScriptCore context stayed
+uninitialized. Browser, driver and guard exited zero. Peak sampled
+RSS was 1,089,552,384 bytes. The screenshot SHA-256 was
+`842de040c8a9b3e4b68b7f49b9feb8ced737b889311418d3155b4338a1b087f4`.
+
+The active on-demand trace still recorded 4,858,697,744 main-thread
+instructions exclusive to Promise jobs, 3,369,807,512 to queued
+microtasks and 2,852,934,915 to function executable preparation.
+Bytecode cache encoding and writing together accounted for another
+2,631,289,655 exclusive instructions in that traced visit.
+
+### Broader screenshot checks
+
+The same pinned production bundle ran the eleven standard screenshot
+cases and nine SVG mutation reftests through the memory guard. All
+nine SVG checks and seven standard cases were exact. `canvas-text`
+passed its existing sparse allowance. The same three standard cases
+failed with the previously recorded differing-pixel totals.
+`inline-node` differed at 6,106 pixels, `ordered-list` at 2,345 and
+`text-decorations` at 9,976. The references and limits were unchanged.
+The standard comparison and guard exited 1 at 167,575,552 bytes peak
+sampled RSS. The SVG comparison and guard exited zero at 160,284,672
+bytes.
+
 ## Prioritizing held LibJS template work on December 5, 2026
 
 The FIFO diagnostic on executable SHA-256
