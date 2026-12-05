@@ -38,6 +38,27 @@ fn test_template_syntax_priority_reclaims_only_less_expensive_unheld_reservation
 	assert cache.template_syntax_reserved == 2 * quarter
 }
 
+fn test_template_syntax_reservations_survive_reclaim_scratch_at_map_growth_boundaries() {
+	for count in 2 .. 48 {
+		mut cache := NativeCodeCache{template_syntax_reserved: i64(count)}
+		for _ in 0 .. count {
+			parsed := &ParsedSource{source_text: 'x'}
+			cache.module_bytecode_jobs[voidptr(parsed)] = NativeTemplateBytecodeJob{
+				parsed: parsed
+				syntax_capacity: 1
+			}
+		}
+		assert cache.reclaim_template_syntax_capacity(2, 1)
+		assert cache.module_bytecode_jobs.len == count
+		for key, job in cache.module_bytecode_jobs {
+			assert key == voidptr(job.parsed)
+			stored := cache.module_bytecode_jobs[key] or { panic('missing retained reservation') }
+			assert stored.syntax_capacity == job.syntax_capacity
+		}
+		assert cache.template_syntax_reserved == count - 1
+	}
+}
+
 fn test_template_syntax_grace_publishes_bytecode_after_finish_cancel_or_expiry() {
 	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled
 		|| !retain_native_template_syntax {

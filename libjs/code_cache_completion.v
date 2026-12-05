@@ -136,6 +136,10 @@ fn (mut cache NativeCodeCache) reclaim_template_syntax_capacity(source_bytes int
 		number++
 		if reclaimed >= needed { break }
 	}
+	// An update to an existing map entry can grow the map. Its backing
+	// storage outlives the scratch list of reservations.
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
 	for index in 0 .. number {
 		reservation := available[index]
 		mut job := cache.module_bytecode_jobs[reservation.key] or {
@@ -179,20 +183,22 @@ fn (mut vm VM) defer_native_template_syntax_release(parsed &ParsedSource, idle_d
 	mut job := cache.module_bytecode_jobs[key] or { return false }
 	if job.syntax_capacity == 0 { return false }
 	deadline := job.syntax_grace_deadline(idle_deadline)
-	if now_ns >= deadline {
+	keep := now_ns < deadline
+	if !keep {
 		if report_syntax_release {
 			eprintln('LibJS template syntax expired: ${parsed.source_text.len} source bytes')
 		}
 		cache.template_syntax_reserved -= job.syntax_capacity
 		job.syntax_capacity = 0
-		cache.module_bytecode_jobs[key] = job
-		return false
-	}
-	if job.syntax_held_until_ns == 0 {
+	} else if job.syntax_held_until_ns == 0 {
 		job.syntax_held_until_ns = deadline
-		cache.module_bytecode_jobs[key] = job
+	} else {
+		return true
 	}
-	return true
+	persistent := platform.enter_persistent()
+	cache.module_bytecode_jobs[key] = job
+	platform.leave_persistent(persistent)
+	return keep
 }
 
 pub fn (mut vm VM) finish_native_template_bytecode(parsed &ParsedSource) {
