@@ -19,6 +19,7 @@ const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPE
 const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
 const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
 const code_cache_pack_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS') != '0'
+const code_cache_instruction_padding = 30
 
 struct CodeWriter {
 	share_operand_slots bool
@@ -510,15 +511,19 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 			C.memcpy(destination, source, uint(instruction_bytes))
 			if prepared != nil {
 				for index in 0 .. count {
-					padding := destination + index * int(sizeof(Instruction)) + 30
+					padding := destination + index * int(sizeof(Instruction)) + code_cache_instruction_padding
 					padding[0] = 0
 					padding[1] = 0
 				}
 				C.memcpy(slots, prepared, uint(slot_bytes))
 				return
 			}
+			if batch_compact_operand_slots {
+				executable.fill_compact_operand_slots(bases, slots, destination)
+				return
+			}
 			for index in 0 .. count {
-				padding := destination + index * int(sizeof(Instruction)) + 30
+				padding := destination + index * int(sizeof(Instruction)) + code_cache_instruction_padding
 				padding[0] = 0
 				padding[1] = 0
 				slots[index] = instruction_operand_slots(&source[index], bases, executable.argument_operands)

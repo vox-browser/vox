@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
@@ -7,6 +8,7 @@ import platform
 // slots are resolved when the inline interpreter first needs them. All
 // inline operands are validated and must fit in the compact frame range.
 const compact_operand_slot_count = u64(1) << 16
+const batch_compact_operand_slots = os.getenv('VOX_LIBJS_BATCH_COMPACT_OPERAND_SLOTS') != '0'
 
 struct OperandSlots {
 	dst u16
@@ -55,9 +57,50 @@ fn compact_call_argument_span(arguments InstructionArguments, bases [4]u32, oper
 	return u16(first + 1)
 }
 
+@[inline]
+fn compact_operand_slot(operand Operand, bases &u32) u16 {
+	kind := operand.raw >> 29
+	if kind > 3 { return 0xffff }
+	// The tag check bounds the four-base table, and only the low bits of
+	// the encoded index survive when writing a compact slot.
+	return u16(unsafe { bases[kind] } + operand.raw)
+}
+
+// Both callers reserve an aligned slot row for each source instruction. The
+// cache writer can also clear padding in its already-copied 40-byte records.
+fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
+	count := executable.instructions.len
+	unsafe {
+		instructions := &Instruction(executable.instructions.data)
+		for index in 0 .. count {
+			instruction := instructions + index
+			src := if instruction.op == .call {
+				compact_call_argument_span(instruction.arguments, bases, executable.argument_operands)
+			} else {
+				compact_operand_slot(instruction.src, &bases[0])
+			}
+			output[index] = OperandSlots{
+				dst: compact_operand_slot(instruction.dst, &bases[0])
+				lhs: compact_operand_slot(instruction.lhs, &bases[0])
+				rhs: compact_operand_slot(instruction.rhs, &bases[0])
+				src: src
+			}
+			if copied_instructions != nil {
+				padding := copied_instructions + index * int(sizeof(Instruction)) + code_cache_instruction_padding
+				padding[0] = 0
+				padding[1] = 0
+			}
+		}
+	}
+}
+
 fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
 	count := executable.instructions.len
 	slots := new_bytecode_records[OperandSlots](count)
+	if batch_compact_operand_slots {
+		executable.fill_compact_operand_slots(bases, unsafe { &OperandSlots(slots.data) }, unsafe { nil })
+		return slots
+	}
 	unsafe {
 		instructions := &Instruction(executable.instructions.data)
 		output := &OperandSlots(slots.data)

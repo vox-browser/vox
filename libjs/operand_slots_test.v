@@ -1,5 +1,18 @@
 module libjs
 
+fn test_compact_operand_slot_checks_the_tag_before_reading_a_base() {
+	bases := [u32(0), 12, 40, 60]!
+	assert compact_operand_slot(Operand.register(7), &bases[0]) == 7
+	assert compact_operand_slot(Operand.local(7), &bases[0]) == 19
+	assert compact_operand_slot(Operand.constant(7), &bases[0]) == 47
+	assert compact_operand_slot(Operand.argument(7), &bases[0]) == 67
+	assert compact_operand_slot(Operand.argument(0xffff), &bases[0]) == 59
+	for tag in u32(4) .. u32(8) {
+		assert compact_operand_slot(Operand{raw: tag << 29}, &bases[0]) == 0xffff
+		assert compact_operand_slot(Operand{raw: (tag << 29) | 0x1fffffff}, &bases[0]) == 0xffff
+	}
+}
+
 fn operand_slots_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'operand-slots.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 500000 })
