@@ -102,6 +102,28 @@ fn test_inline_dispatch_publishes_call_sites_and_resumes_at_catch() {
 	assert frame.program_counter == executable.bytecode_length
 }
 
+fn test_a_slow_instruction_at_the_end_of_bytecode_does_not_complete_the_frame() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	executable := &Executable{
+		registers_and_locals_count: 6
+		constants: [Value.from_i32(42)]
+		instructions: [
+			Instruction{op: .typeof_op, dst: Operand.register(5), lhs: Operand.constant(0)},
+		]
+		bytecode_length: 1
+	}
+	mut frame := bytecode_frame(mut vm, executable, [])
+	if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{}) {
+		assert false, 'falling off the end cannot complete a bytecode frame'
+	} else {
+		assert is_throw_completion(err)
+		assert (thrown_value(err).as_object().error_message() or { '' }) == 'Bytecode fell off the end without End'
+	}
+	assert frame.values[5].as_string().str() == 'number'
+	assert frame.program_counter == executable.bytecode_length
+}
+
 fn test_inline_truthiness_branches_and_negation_keep_uninitialized_operand_errors() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

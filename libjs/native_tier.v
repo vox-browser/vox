@@ -390,7 +390,8 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		return 0xffffffff
 	}
 	frame.program_counter = next
-	if instruction.op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result] {
+	if (!filter_bytecode_completion_checks || next == invocation.executable.bytecode_length)
+		&& instruction.op.completes_bytecode_frame() {
 		// These instructions return control to the caller even when their saved
 		// resume PC is inside the executable. Returning that PC to generated C
 		// would continue past await/yield before the VM has resumed the frame.

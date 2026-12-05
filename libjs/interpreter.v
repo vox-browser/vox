@@ -6,6 +6,12 @@ import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
+const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
+
+@[inline]
+fn (op OpCode) completes_bytecode_frame() bool {
+	return op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result]
+}
 
 pub struct ExecutionLimits {
 pub:
@@ -813,6 +819,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// Pure handlers keep their position here. Publish it before any action
 	// that can reenter the VM or inspect the frame, including a budget error.
 	bytecode_length := executable.bytecode_length
+	// Frame completion returns the bytecode length, even when it saves a
+	// different resume PC. Only inspect the opcode at that boundary.
+	completion_boundary := if filter_bytecode_completion_checks { bytecode_length } else { u32(0) }
 	// A running bytecode frame prevents reentrant entries from installing a
 	// different budget. Its remaining count stays live for native callbacks.
 	budget_active := vm.instruction_budget_active
@@ -1194,7 +1203,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			}
 			return err
 		}
-		if instruction.op in [.end, .await_value, .generator_start, .yield_value, .yield_iterator_result] {
+		if next >= completion_boundary && instruction.op.completes_bytecode_frame() {
 			frame.program_counter = next
 			return vm.reg(register_return_value)
 		}
