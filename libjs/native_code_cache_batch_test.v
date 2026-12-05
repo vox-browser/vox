@@ -41,11 +41,48 @@ fn test_native_batch_candidates_refine_only_the_border_bucket() {
 	}
 }
 
+fn test_pending_native_index_preserves_order_across_insertion_removal_and_retry() {
+	mut cache := NativeCodeCache{}
+	executable := &Executable{}
+	for i in 0 .. 512 {
+		cache.set_pending_executable(native_cache_digest_string(i.str()), executable)
+	}
+	assert (cache.pending_key_index != unsafe { nil }) == (index_native_pending_keys && !native_sort_all_pending_keys)
+	for i in 0 .. 13 {
+		expected := cache.pending.keys().sorted()
+		count := if expected.len < native_batch_receipt_limit { expected.len } else { native_batch_receipt_limit }
+		candidates := cache.pending_batch_candidates()
+		assert candidates[..count] == expected[..count]
+		assert cache.pending_batch_candidates() == candidates
+		if count == 0 { break }
+
+		// A hot batch can remove a key beyond the regular prefix. Requeue
+		// it along with a key preceding the remainder of the prefix.
+		hot := expected.last()
+		cache.remove_pending_executable(hot)
+		cache.set_pending_executable(hot, executable)
+		replacement := &Executable{bytecode_length: u32(i + 1)}
+		cache.set_pending_executable(hot, replacement)
+		assert voidptr(cache.pending[hot]!) == voidptr(replacement)
+		for key in expected[..count] {
+			cache.remove_pending_executable(key)
+		}
+		if i < 4 {
+			cache.set_pending_executable('0-${i}', executable)
+			for offset in 0 .. 60 {
+				cache.set_pending_executable(native_cache_digest_string('${i}:${offset}'), executable)
+			}
+		}
+	}
+	assert cache.pending.len == 0
+	assert cache.pending_batch_candidates().len == 0
+}
+
 fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finishes_them() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-batches-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	mut source := ''
-	for i in 0 .. 140 { source += 'function f${i}(){return ${i}};f${i}();' }
+	for i in 0 .. 300 { source += 'function f${i}(){return ${i}};f${i}();' }
 	for visit in 0 .. 2 {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
@@ -55,15 +92,15 @@ fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finish
 			'/usr/bin/false'
 		})!
 		mut script := Script.parse(source, vm.realm(), 'batched.js', unsafe { nil })!
-		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 139
+		assert vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!.as_double() == 299
 		if visit == 0 {
 			first := vm.flush_native_code_cache_batch()!
-			assert first.compiler_invocations == 1 && first.compiled_executables == 128 && first.pending_executables == 13
+			assert first.compiler_invocations == 1 && first.compiled_executables == 128 && first.pending_executables == 173
 			last := vm.flush_native_code_cache()!
-			assert last.compiler_invocations == 2 && last.compiled_executables == 141 && last.pending_executables == 0
+			assert last.compiler_invocations == 3 && last.compiled_executables == 301 && last.pending_executables == 0
 		} else {
 			stats := vm.flush_native_code_cache()!
-			assert stats.cache_hits == 141 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && stats.pending_executables == 0
+			assert stats.cache_hits == 301 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && stats.pending_executables == 0
 		}
 		vm.close_native_code()!
 	}

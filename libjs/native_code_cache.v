@@ -32,6 +32,7 @@ mut:
 	source_hashes map[voidptr]string
 	filename_digests map[voidptr]NativeFilenameDigest
 	pending       map[string]&Executable
+	pending_key_index &NativePendingKeyIndex = unsafe { nil }
 	// Multiple executable instances can share one pending disk record.
 	pending_aliases map[string][]&Executable
 	completed_module_bodies map[string][]&Executable
@@ -550,7 +551,7 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		aliases << previous
 		cache.pending_aliases[key] = aliases
 	}
-	cache.pending[key] = executable
+	cache.set_pending_executable(key, executable)
 }
 
 // Keep ownership and lookup on the VM thread. Check for sibling publications
@@ -644,11 +645,11 @@ pub fn (mut vm VM) flush_native_code_cache_batch() !NativeCacheStats {
 	return vm.native_code_cache_stats()
 }
 
-fn (cache &NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
+fn (mut cache NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 	mut keys := []string{}
 	mut selected := []&Executable{}
 	mut instructions := u64(0)
-	for key in native_pending_batch_candidates(cache.pending.keys()) {
+	for key in cache.pending_batch_candidates() {
 		executable := cache.pending[key] or { return error('Missing pending native executable') }
 		if selected.len > 0 && (selected.len >= native_batch_receipt_limit || instructions + u64(executable.instructions.len) > 32768) { break }
 		vm.validate_native_candidate(executable)!
@@ -788,7 +789,7 @@ fn (mut cache NativeCodeCache) install_batch(mut tier NativeTier, keys []string,
 			}
 			cache.pending_aliases.delete(key)
 		}
-		cache.pending.delete(key)
+		cache.remove_pending_executable(key)
 		if mut bodies := cache.completed_module_bodies[key] {
 			for mut body in bodies {
 				body.release_module_bytecode()

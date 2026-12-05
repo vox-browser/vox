@@ -68,7 +68,7 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 	}
 	// This body has not executed. Actual invocations still perform their own
 	// checked attachment without changing observed hit/miss counts here.
-	cache.pending[key] = executable
+	cache.set_pending_executable(key, executable)
 	result.queued++
 }
 

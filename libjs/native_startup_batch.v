@@ -181,7 +181,7 @@ fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 		&& cache.can_map_packaged_batches()
 }
 
-fn (cache &NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
+fn (mut cache NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
 	if cache.stats.compiled_executables != 0 { return cache.select_batch(vm) }
 	keys, selected := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
 	if keys.len == 0 { return cache.select_batch(vm) }

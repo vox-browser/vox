@@ -82,7 +82,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
-fn (cache &NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena, minimum_calls u64) !&NativeCacheBackgroundBatch {
+fn (mut cache NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena, minimum_calls u64) !&NativeCacheBackgroundBatch {
 	keys, selected := if minimum_calls > 0 {
 		cache.select_hot_native_cache_batch(vm, tier, minimum_calls)!
 	} else {
@@ -216,6 +216,7 @@ pub fn (mut vm VM) discard_pending_native_cache_work() {
 	cache.cold_executable_cursor = 0
 	cache.deferred_template_keys.clear()
 	cache.collect_cold_executables = false
+	cache.pending_key_index = unsafe { nil }
 	if cache.pending.len == 0 { return }
 	for _, mut bodies in cache.completed_module_bodies {
 		for mut body in bodies {

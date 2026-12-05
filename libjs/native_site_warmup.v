@@ -232,7 +232,7 @@ fn compile_native_site_group_in_workspace(root string, compiler string, options 
 	for cache.pending.len > 0 {
 		batch_keys, selected := cache.select_batch(vm)!
 		cache.publish_native_site_batch(batch_keys, selected, fast_compile)!
-		for key in batch_keys { cache.pending.delete(key) }
+		for key in batch_keys { cache.remove_pending_executable(key) }
 		if cache.pending.len > 0 && progress.callback != none {
 			// The observer can retain data beyond the lifetime of this group.
 			work.suspend()
@@ -296,7 +296,7 @@ fn prepare_site_program(mut vm VM, mut cache NativeCodeCache, realm &Realm, sour
 		os.is_file(os.join_path(cache.directory, receipt.library))
 	} else { native_site_program_exists(cache.directory, key) }
 	if !exists {
-		cache.pending[key] = executable
+		cache.set_pending_executable(key, executable)
 	}
 	mut index := 0
 	for {
