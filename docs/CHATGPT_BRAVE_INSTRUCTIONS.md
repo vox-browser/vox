@@ -1,5 +1,207 @@
 # ChatGPT instruction comparison
 
+## Direct LibJS compilation of single-name declarations on December 5, 2026
+
+The LibJS bytecode compiler used temporary name or identifier
+lists even for a declaration with one identifier. It now emits
+that declaration directly. A simple `var` checks whether the
+binding already exists and copies the name only when recording
+a new binding. A simple `let` or `const` either records its top-level
+binding or emits the existing local lexical instruction.
+Destructuring still walks its binding pattern, and the binding
+order, TDZ handling and Annex B checks are unchanged.
+`VOX_LIBJS_DIRECT_SIMPLE_BYTECODE_DECLARATIONS=0` selects the
+list-based path in the same executable. Both settings use the
+same bytecode-cache identity.
+
+### Compilation fixtures
+
+The archive fixture compiled the top levels and up to 128
+functions in each of the four largest sealed JavaScript
+responses. It produced 389 executables without running author
+code. The synthetic fixture compiled a module and one function
+with 1,500 single-name declarations. Both fixtures measured
+the main-thread instruction interval around code generation,
+after parsing and before hashing the serialized bytecode.
+Each workload used seven alternating fresh-process pairs.
+All output hashes were identical within each workload.
+
+| Workload | Earlier median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| Archived declarations and other body code | 58,594,585 | 56,790,129 | −3.08% |
+| Synthetic declarations | 18,437,342 | 17,958,760 | −2.60% |
+
+| Pair | Archived, earlier / direct | Synthetic, earlier / direct |
+| ---: | ---: | ---: |
+| 1 | 58,899,005 / 56,406,221 | 18,449,848 / 17,941,280 |
+| 2 | 58,045,974 / 56,503,516 | 18,437,342 / 17,964,570 |
+| 3 | 58,571,484 / 58,256,250 | 18,401,359 / 17,983,808 |
+| 4 | 58,953,233 / 56,799,923 | 18,440,495 / 17,940,523 |
+| 5 | 58,594,585 / 56,790,129 | 18,529,368 / 18,221,213 |
+| 6 | 57,683,361 / 57,279,985 | 18,398,764 / 17,958,760 |
+| 7 | 58,821,828 / 56,550,487 | 18,396,565 / 17,950,539 |
+
+The archived and synthetic bytecode receipt SHA-256 values were
+`50f55d2e2f4f51c145ed295c5d89bb2862a9aca9b1fd621a5a39e1ca88dcb6ed` and
+`85bb3e9c1002ce252d20bd99f2b126f731abcbdd09914b684a6f967f450c1207`.
+The fixture executable SHA-256 was
+`47fb22bc6f5738b266e54a8feb8ea8be76557a93314eb7406b077613f390ac2a`.
+The fixture source SHA-256 was
+`417c0db76de984b71178952728d22509e286f623addb5a63bc53d23ce2ff20fd`.
+The fixture build and timing guards exited zero at 1,540,898,816
+and 145,801,216 bytes peak sampled RSS.
+
+### Focused checks
+
+Destructuring declarations, lexical registers, register bindings,
+bytecode caching and native module templates passed under both
+settings in default GC, no GC and poisoned production preallocation.
+The new regression checks Unicode names, duplicate var declarations,
+binding order and values captured by nested closures.
+
+V `0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The default, no-GC and production guards exited zero at 973,717,504,
+997,769,216 and 1,616,166,912 bytes peak sampled RSS. The guarded exact
+AST corpus passed 99 of 100 and exited 1 on the existing `classes.js`
+mismatch. The PNG verifier identified zero changed pixels in the
+identical control and exactly one in its modified control.
+
+### Production and measurement scope
+
+Managed receipt `20261205-112836-5fbffc3e` published commit
+`0a0654b9d` with 33 parallel production C units. Its executable
+SHA-256 was
+`3cda87a942c6768cd83612dbe34c55b8f804c0c6ffcb5bda855550dd8b0f5e73`.
+The verified build-input SHA-256, including pre-existing local
+source changes, was
+`553745cf53b60e02f4fec91ecc57c4a25711c7a4ea7792811be7218672733465`.
+The build guard exited zero at 10,614,784,000 bytes peak sampled
+RSS. The published executable also passed a guarded headless run.
+
+The sealed original-origin archive retained author JavaScript.
+Its manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The retained 2× document PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Both comparisons used fresh processes and empty private profiles
+and caches, an unfocused 1024×768 document at 2× and a five-second
+settle. Each trial removed its disposable profile and cache after
+normal exit. OS filesystem and shader caches were retained.
+
+Exclusive resource-coalition counters include exited owned helpers
+and start at coalition creation. Vox ends at completed PNG encoding.
+Brave’s interval brackets capture and CDP delivery. Audits and
+teardown follow capture. GPU and outside-coalition work are excluded.
+Brave version `158.1.100.62` used executable and framework SHA-256
+values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable comparison
+
+The four alternating pairs used the same executable with the direct
+declaration path enabled or disabled.
+
+| Pair | Direct instructions | Earlier instructions | Compiled bodies, direct / earlier | Heap collections, direct / earlier |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,530,505,727 | 27,628,485,175 | 6,441 / 7,076 | 6 / 6 |
+| 2 | 27,416,279,026 | 27,487,034,510 | 7,074 / 6,949 | 6 / 6 |
+| 3 | 27,731,696,458 | 28,371,718,663 | 6,945 / 7,071 | 6 / 7 |
+| 4 | 27,749,429,832 | 27,416,945,546 | 7,076 / 6,951 | 6 / 6 |
+
+All eight browsers exited zero and passed content, exact pixels,
+LibJS execution, ownership and input identity checks. Direct
+emission used fewer instructions in three pairs, but its median
+was 0.27% higher at 27,631,101,092.5 versus 27,557,759,842.5.
+Ranges overlapped, and the compiler finished different numbers
+of bodies before capture. The browser cohort establishes no clear
+whole-page effect. Direct emission remains enabled for its
+measured savings during bytecode generation.
+
+Driver and guard returned 1 for the comparator's acceptance gate,
+which requires seven pairs. The guard adopted 16 processes with
+751,353,856 bytes peak sampled RSS. The cohort ran 109.4 seconds.
+One-minute loads at trial start ranged from 49.40 to 64.13 on
+18 logical CPUs while other work ran on the host.
+
+### Cold launch comparison with Brave
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox heap collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,767,352,442 | 17,722,474,898–17,738,122,019 | 6,946 | 6 |
+| 2 | 27,459,512,059 | 17,122,319,350–17,134,601,676 | 6,946 | 6 |
+| 3 | 27,654,778,677 | 17,109,990,489–17,120,352,198 | 6,946 | 6 |
+| 4 | 27,368,104,802 | 17,061,792,080–17,078,031,513 | 6,689 | 6 |
+| 5 | 27,203,860,402 | 17,101,043,796–17,101,063,725 | 6,564 | 6 |
+| 6 | 28,348,348,350 | 17,027,098,196–17,033,179,959 | 7,082 | 7 |
+| 7 | 28,490,164,985 | 17,248,472,927–17,248,472,927 | 7,071 | 7 |
+
+All seven alternating pairs passed exact pixel, content, ownership,
+normal exit and input identity checks. Vox executed the page with
+LibJS and kept JavaScriptCore uninitialized. Its median was
+27,654,778,677 instructions. Brave's median lower bound was
+17,109,990,489. Vox used 61.63% more against that lower bound.
+The conservative ratio was 1.6732. The repository's 10% gate
+failed (`284,901,649,850 > 153,243,883,764`). The comparator and
+guard returned 1 on the comparator's 5% target. The guard adopted
+55 processes and sampled 866,680,832 bytes peak RSS. The cohort
+spanned 166.6 seconds, with one-minute loads from 35.09 to 53.94
+at trial starts on 18 logical CPUs.
+
+### Native compilation, cache reopening and live guest chat
+
+The cold active archive visit compiled 14,142 bodies in-process
+and ran 129,494 native entries. A fresh process reopened 4,395
+bodies with `/usr/bin/false` configured as the compiler. It ran
+391,778 native entries and 14,119,085 directly lowered steps,
+with zero cache misses, new bodies or compiler calls. Both
+visits used LibJS, left JavaScriptCore uninitialized and
+matched the active 1× document PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both browser, driver and guard combinations exited zero. The
+guards sampled 700,874,752 and 543,784,960 bytes peak RSS.
+
+A fresh signed-out live session submitted “reply with exactly hello”
+through the native composer. The audit and final window capture
+showed a separate “hello” response after an initial lightweight
+transport error. LibJS compiled 32,747 bodies in-process and
+ran 471,496 native entries with 15,849,947 directly lowered steps.
+JavaScriptCore stayed uninitialized. Browser, driver and guard
+exited zero at 1,128,415,232 bytes peak sampled RSS. The window
+PNG SHA-256 was
+`2d799f95741f2f6a7d9beed107b6e520a38625e98b20939c3511ea135b99e6b0`.
+
+### Separate startup profile
+
+An instrumented active cold replay through PNG encoding used
+`VOX_PROFILE_INSTRUCTIONS=1`, `VOX_DIAGNOSTIC_LOAD_STAGES=1`,
+and `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1`. The profile matched the
+active 1× PNG, executed LibJS and kept JavaScriptCore uninitialized.
+The main thread retired 41,642,457,663 instructions, including
+instrumentation. The inherited coalition was shared, so this
+diagnostic uses only the main-thread counters.
+
+| Measured scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise job | 519 | 5,018,531,151 |
+| Author-queued microtask | 42 | 3,455,431,900 |
+| Function executable preparation | 10,206 | 2,485,033,592 |
+| LibJS heap collection | 7 | 1,656,547,768 |
+| Bytecode cache write | 208 | 1,782,738,726 |
+| Bytecode cache encoding | 9,744 | 1,094,616,412 |
+
+The first profile's driver and guard exited 1 when a cache
+directory changed during scratch cleanup. Retaining those private
+directories let the second browser and driver exit zero, but its
+guard returned 125 for a remaining child. The third run waited
+three seconds after the driver completed. Browser, driver and
+guard exited zero at 686,948,352 bytes peak sampled RSS. All three
+captures had the same active PNG digest. These profiles ran outside
+the uninstrumented comparisons.
+
 ## Coalescing repeated LibJS arena roots on December 5, 2026
 
 The NEON marker scans eight candidate words at a time. The first
