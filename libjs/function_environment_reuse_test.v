@@ -29,6 +29,24 @@ fn test_empty_function_environment_reuse_clears_old_references_and_reports_roots
 	stack.deallocate(0)
 }
 
+fn test_empty_call_environment_can_allocate_its_first_binding_after_reuse() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut stack := InterpreterStack.new()
+	mut frame := stack.allocate_reusable(5, [], 0)?
+	environment := vm.obtain_call_environment(mut frame, none)
+	assert environment.bindings.len == 0 && environment.bindings.data == unsafe { nil }
+	stack.deallocate(0)
+	mut next := stack.allocate_reusable(5, [], 0)?
+	mut reused := vm.obtain_call_environment(mut next, none)
+	assert voidptr(reused) == voidptr(environment)
+	name := utf16_string('first')
+	reused.create_mutable_binding(mut vm, name, false)!
+	reused.initialize_binding(mut vm, name, Value.from_i32(42), .normal)!
+	assert reused.get_binding_value(mut vm, name, true)!.as_double() == 42
+	stack.deallocate(0)
+}
+
 fn test_small_private_function_environment_reuses_clean_binding_storage() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

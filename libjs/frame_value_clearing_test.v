@@ -14,7 +14,7 @@ fn test_direct_frame_clearing_preserves_array_alias_and_reset_semantics() {
 				argument_count:  u32(length)
 			}
 			alias := context.values[..]
-			context.clear_for_reuse()
+			context.clear_for_reuse(context.recyclable_call_environment())
 			assert context.frame_id == 0 && context.program_counter == 0 && context.argument_count == 0
 			assert context.reusable && context.function == none && context.realm == none
 			for value in context.values {
@@ -38,7 +38,7 @@ fn test_bulk_frame_clearing_preserves_and_releases_held_constant_spans() {
 			count: 2
 			storage: context.values.data
 		}
-		context.clear_for_reuse()
+	context.clear_for_reuse(context.recyclable_call_environment())
 		assert context.held.count == 2
 		for index, value in context.values {
 			if index == start || index == start + 1 {

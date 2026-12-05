@@ -175,7 +175,7 @@ fn (mut context ExecutionContext) release_held_constants() {
 }
 
 @[direct_array_access]
-fn (mut context ExecutionContext) clear_for_reuse() {
+fn (mut context ExecutionContext) clear_for_reuse(recyclable_environment ?&FunctionEnvironment) {
 	// The loop is bounded by this array's own length; no user code runs here.
 	mut held := context.held
 	if held.storage != context.values.data || u64(held.start) + u64(held.count) > u64(context.values.len) {
@@ -188,7 +188,11 @@ fn (mut context ExecutionContext) clear_for_reuse() {
 		held = HeldConstants{}
 	}
 	values := context.values
-	environment := context.recycle_call_environment()
+	environment := recycle_call_environment(if reuse_call_environment_recycle_decision {
+		recyclable_environment
+	} else {
+		context.recyclable_call_environment()
+	})
 	unsafe { *context = ExecutionContext{ values: values, reusable: true, cached_call_environment: environment, held: held } }
 }
 
@@ -336,7 +340,11 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	if context.async_execution != none || context.generator_execution != none || context.caller_frame != none {
 		return
 	}
-	size := frame_size_in_bytes(u64(context.values.cap)) + context.recyclable_environment_bytes()
+	// Frame release runs no script between budgeting storage and clearing it.
+	// Both steps can use the same decision about the cached environment.
+	recyclable_environment := context.recyclable_call_environment()
+	environment_bytes := if environment := recyclable_environment { environment.call_environment_bytes() } else { uint(0) }
+	size := frame_size_in_bytes(u64(context.values.cap)) + environment_bytes
 	if size > reusable_context_bytes_limit {
 		stack.retire_private_frame(mut context)
 		return
@@ -348,7 +356,7 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 			mut parked := stack.parked
 			slot := parked_frame_slot(owner)
 			displaced := parked.frames[slot]
-			context.clear_for_reuse()
+			context.clear_for_reuse(recyclable_environment)
 			parked.frames[slot] = voidptr(&context)
 			parked.owners[slot] = voidptr(owner)
 			if displaced != unsafe { nil } {
@@ -363,7 +371,7 @@ fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 		|| stack.recycled_bytes + size > reusable_context_bytes_limit {
 		stack.evict_recycled_context()
 	}
-	context.clear_for_reuse()
+	context.clear_for_reuse(recyclable_environment)
 	push_within_capacity(mut stack.recycled, &context)
 	stack.recycled_bytes += size
 }

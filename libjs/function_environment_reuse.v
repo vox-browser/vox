@@ -3,6 +3,7 @@ module libjs
 import os
 
 const retain_bound_call_environments = os.getenv('VOX_LIBJS_RETAIN_BOUND_CALL_ENVIRONMENTS') == '1'
+const reuse_call_environment_recycle_decision = os.getenv('VOX_LIBJS_REUSE_CALL_ENVIRONMENT_RECYCLE_DECISION') != '0'
 const reusable_call_binding_capacity = binding_lookup_hint_minimum
 
 $if test {
@@ -77,13 +78,13 @@ fn (environment &FunctionEnvironment) can_recycle_call_environment() bool {
 	return environment.bindings.cap <= reusable_call_binding_capacity
 }
 
-fn (context &ExecutionContext) recyclable_environment_bytes() uint {
+fn (context &ExecutionContext) recyclable_call_environment() ?&FunctionEnvironment {
 	if use_function_environment_reuse() {
 		if cached := context.cached_call_environment {
-			if cached.can_recycle_call_environment() { return cached.call_environment_bytes() }
+			if cached.can_recycle_call_environment() { return cached }
 		}
 	}
-	return 0
+	return none
 }
 
 fn (context &ExecutionContext) recycled_context_bytes() uint {
@@ -92,19 +93,23 @@ fn (context &ExecutionContext) recycled_context_bytes() uint {
 	return size
 }
 
-fn (context &ExecutionContext) recycle_call_environment() ?&FunctionEnvironment {
-	if !use_function_environment_reuse() { return none }
-	if cached := context.cached_call_environment {
-		if cached.can_recycle_call_environment() {
-			mut environment := unsafe { &FunctionEnvironment(cached) }
-			// Park an empty vector, clearing live pointers even though the
-			// collector can scan the backing capacity beyond its logical length.
+fn recycle_call_environment(cached ?&FunctionEnvironment) ?&FunctionEnvironment {
+	if cache := cached {
+		mut environment := unsafe { &FunctionEnvironment(cache) }
+		// Park an empty vector, clearing live pointers even though the
+		// collector can scan the backing capacity beyond its logical length.
+		if reuse_call_environment_recycle_decision && environment.bindings.len == 0 {
+			// The ordinary empty array has no storage or views to detach.
+			if environment.bindings.data != unsafe { nil } || environment.bindings.flags != .managed {
+				environment.bindings.clear()
+			}
+		} else {
 			unsafe { environment.bindings.reset() }
 			environment.bindings.clear()
-			bindings := environment.bindings
-			unsafe { *environment = FunctionEnvironment{kind: .function, declarative: true, bindings: bindings} }
-			return environment
 		}
+		bindings := environment.bindings
+		unsafe { *environment = FunctionEnvironment{kind: .function, declarative: true, bindings: bindings} }
+		return environment
 	}
 	return none
 }
