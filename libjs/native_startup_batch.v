@@ -10,7 +10,7 @@ const native_startup_batch_instructions = 1024
 const native_cache_prioritize_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_PRIORITIZE_STARTUP') != '0'
 const native_cache_eager_startup_setting = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_STARTUP')
 const native_cache_map_quiet_startup = os.getenv('VOX_LIBJS_NATIVE_CACHE_MAP_QUIET_STARTUP') != '0'
-const native_cache_quiet_hot_batch = os.getenv('VOX_LIBJS_NATIVE_CACHE_QUIET_HOT_BATCH') != '0'
+const native_cache_quiet_hot_batch = os.getenv('VOX_LIBJS_NATIVE_CACHE_QUIET_HOT_BATCH') == '1'
 const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
 const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
 const native_cache_startup_measured_work = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_MEASURED_WORK') != '0'

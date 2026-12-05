@@ -288,7 +288,7 @@ fn test_quiet_hot_batch_promotes_later_calls_once_before_draining() {
 		assert !tier.resolve_quiet_hot_native_batch()
 		cache.eager_startup_batches = 1
 		cache.stats.compiled_executables = 1
-		expected := native_cache_quiet_hot_batch && native_cache_map_quiet_startup
+		expected := os.getenv('VOX_LIBJS_NATIVE_CACHE_QUIET_HOT_BATCH') == '1' && native_cache_map_quiet_startup
 			&& native_cache_prioritize_startup && cache.can_map_packaged_batches()
 		assert tier.resolve_quiet_hot_native_batch() == expected
 		assert cache.collect_cold_executables
