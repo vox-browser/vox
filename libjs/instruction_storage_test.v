@@ -11,6 +11,7 @@ $if gcboehm ? {
 $if vox_js_heap ? {
 	#include <gc/gc_inline.h>
 	#include <gc/gc_mark.h>
+	fn C.GC_base(pointer voidptr) voidptr
 	fn C.GC_get_kind_and_size(pointer voidptr, size voidptr) i32
 	const C.GC_I_PTRFREE i32
 }
@@ -67,6 +68,36 @@ fn test_compiler_output_reservation_does_not_publish_unused_slots() {
 			assert body.bytecode_source_positions.cap == 1
 		}
 	}
+}
+
+fn test_compiler_output_reservations_grow_independently() {
+	mut generator := BytecodeGenerator{
+		executable: &Executable{registers_and_locals_count: reserved_register_count}
+	}
+	generator.begin_compiler_output()
+	defer { generator.output_storage.finish() }
+	generator.constant(Value.from_i32(41))
+	generator.range.start = Position{line: 7}
+	for _ in 0 .. initial_instruction_capacity + 1 {
+		generator.emit(Instruction{op: .nop})
+	}
+	for index in 0 .. initial_constant_capacity {
+		generator.constant(Value.from_i32(i32(index)))
+	}
+	for index in 0 .. initial_source_position_capacity {
+		generator.range.start = Position{line: u32(index + 10)}
+		generator.emit(Instruction{op: .nop})
+	}
+	generator.publish_compiler_output()
+	body := generator.executable
+	assert body.instructions.len == initial_instruction_capacity + 1 + initial_source_position_capacity
+	assert body.instructions.all(it.op == .nop)
+	assert body.constants.len == initial_constant_capacity + 1
+	assert body.constants.first().as_i32() == 41
+	assert body.constants.last().as_i32() == initial_constant_capacity - 1
+	assert body.bytecode_source_positions.len == initial_source_position_capacity + 1
+	assert body.bytecode_source_positions.first().start.line == 7
+	assert body.bytecode_source_positions.last().start.line == initial_source_position_capacity + 9
 }
 
 fn test_compiler_output_survives_repeated_buffer_growth() {
@@ -126,6 +157,10 @@ fn test_published_integer_records_are_atomic_and_values_are_scanned() {
 				executable.bytecode_source_positions.data, slots.data, copied.data] {
 				assert platform.js_heap_owns(pointer)
 				assert (C.GC_get_kind_and_size(pointer, unsafe { nil }) == C.GC_I_PTRFREE) == pointer_free
+			}
+			if group_compiler_output_buffers && !scan_bytecode_records {
+				assert C.GC_base(executable.bytecode_source_positions.data) == executable.instructions.data
+				assert C.GC_base(executable.argument_operands.data) == executable.instructions.data
 			}
 		}
 		assert C.GC_get_kind_and_size(executable.constants.data, unsafe { nil }) != C.GC_I_PTRFREE
