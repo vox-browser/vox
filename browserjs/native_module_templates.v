@@ -24,6 +24,7 @@ pub mut:
 	pending_modules       int
 	prepared_functions    int
 	queued_functions      int
+	reused_batch_receipts int
 	unsupported_functions int
 	diagnostics           []string
 }
@@ -101,6 +102,7 @@ fn (mut runtime Runtime) prepare_native_module_templates_batch() {
 	job.index = result.next_index
 	runtime.libjs_native_template_audit_.prepared_functions += result.prepared
 	runtime.libjs_native_template_audit_.queued_functions += result.queued
+	runtime.libjs_native_template_audit_.reused_batch_receipts += result.reused_batch_receipts
 	runtime.libjs_native_template_audit_.unsupported_functions += result.unsupported
 	for message in result.diagnostics {
 		if runtime.libjs_native_template_audit_.diagnostics.len < 16 {

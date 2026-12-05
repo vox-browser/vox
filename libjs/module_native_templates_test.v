@@ -443,6 +443,15 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 			vm.flush_native_code_cache()!
 		} else {
 			assert module_record.module_executable?.instructions.cap == 0
+			if reuse_native_template_receipts && use_native_batch_receipts() {
+				before := vm.native_code_cache_stats()
+				prepared := module_record.prepare_native_function_templates(mut vm, 0, 128)!
+				assert prepared.done && prepared.prepared == 2 && prepared.queued == 0
+				assert prepared.reused_batch_receipts == 2
+				after := vm.native_code_cache_stats()
+				assert after.cache_hits == before.cache_hits && after.cache_misses == before.cache_misses
+				assert vm.global_object().get(mut vm, PropertyName.from_str('effects'))!.as_i32() == 0
+			}
 			factory := module_record.export_value(mut vm, utf16_string('factory'))!
 			nested := call(mut vm, factory, js_undefined(), [])!
 			assert call(mut vm, nested, js_undefined(), [])!.as_double() == 42
@@ -453,6 +462,51 @@ fn test_lazy_module_templates_compile_without_author_side_effects_and_cover_late
 		assert module_record.module_executable?.instructions.cap == 0
 		vm.close_native_code()!
 	}
+}
+
+fn test_template_batch_receipts_queue_a_missing_library_and_reuse_an_intact_one() {
+	if !use_native_batch_receipts() { return }
+	directory := os.join_path(os.temp_dir(), 'vox-module-template-partial-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'export function first(){return 20} export function second(n){return n*11}'
+	mut seed := VM.create()
+	create_simple_execution_context(mut seed)
+	seed.enable_native_code_cache(directory, '/usr/bin/clang')!
+	mut original := SourceTextModule.parse(source, seed.realm(), 'partial.mjs', unsafe { nil })!
+	original.link(mut seed)!
+	baseline := seed.flush_native_code_cache()!.compiled_executables
+	tier := seed.native_tier or { panic('missing seed cache') }
+	cache := tier.persistent or { panic('missing seed cache') }
+	assert original.prepare_native_function_templates(mut seed, 0, 1)!.queued == 1
+	intact_key := cache.pending.keys()[0]
+	assert seed.flush_native_code_cache()!.compiled_executables == baseline + 1
+	assert original.prepare_native_function_templates(mut seed, 1, 1)!.queued == 1
+	missing_key := cache.pending.keys()[0]
+	assert seed.flush_native_code_cache()!.compiled_executables == baseline + 2
+	assert cache.entries[missing_key].library != cache.entries[intact_key].library
+	missing_library := os.join_path(cache.directory, cache.entries[missing_key].library)
+	seed.close_native_code()!
+	os.rm(missing_library)!
+
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache(directory, '/usr/bin/clang')!
+	defer { vm.close_native_code() or {} }
+	mut record := SourceTextModule.parse(source, vm.realm(), 'partial.mjs', unsafe { nil })!
+	record.link(mut vm)!
+	result := record.prepare_native_function_templates(mut vm, 0, 2)!
+	assert result.done && result.prepared == 2 && result.unsupported == 0
+	expected_queued := if reuse_native_template_receipts { 1 } else { 2 }
+	assert result.queued == expected_queued
+	assert result.reused_batch_receipts == 2 - expected_queued
+	assert vm.flush_native_code_cache()!.compiled_executables == u64(expected_queued)
+	assert record.evaluate(mut vm)!.promise.state == .fulfilled
+	first := record.export_value(mut vm, utf16_string('first'))!
+	second := record.export_value(mut vm, utf16_string('second'))!
+	vm.diagnose_native_code(true)!
+	assert call(mut vm, first, js_undefined(), [])!.as_i32() == 20
+	assert call(mut vm, second, js_undefined(), [Value.from_i32(2)])!.as_i32() == 22
+	assert vm.diagnose_native_code(false)!.entries == 2
 }
 
 fn test_generated_module_templates_keep_live_closure_arguments_and_metadata() {

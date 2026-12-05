@@ -5,6 +5,7 @@ import os
 import platform
 
 const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERVED_TEMPLATES') == '1'
+const reuse_native_template_receipts = os.getenv('VOX_LIBJS_NATIVE_REUSE_TEMPLATE_RECEIPTS') != '0'
 const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
 const native_template_syntax_on_demand = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND') != '0'
 
@@ -14,6 +15,7 @@ pub:
 	done        bool
 	prepared    int
 	queued      int
+	reused_batch_receipts int
 	unsupported int
 	diagnostics []string
 }
@@ -22,9 +24,10 @@ struct NativeTemplatePreparation {
 mut:
 	prepared    int
 	queued      int
+	reused_batch_receipts int
 	unsupported int
 	diagnostics []string
-	individual NativeIndividualRecordLookup
+	lookup      NativeBatchReceiptLookup
 }
 
 fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cache NativeCodeCache) {
@@ -47,8 +50,20 @@ fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cach
 		}
 	}
 	key := if share_key { cache.template_disk_key(executable, observed) } else { cache.key(executable) }
-	if key == '' || key in cache.entries || key in cache.pending
-		|| cache.individual_record_in_lookup(key, mut result.individual) {
+	if key == '' || key in cache.entries || key in cache.pending { return }
+	receipt := if reuse_native_template_receipts {
+		cache.batch_receipt_in_lookup(key, mut result.lookup)
+	} else {
+		none
+	}
+	if receipt != none {
+		// Confirm the library and symbol through the ordinary load path.
+		// Calls still attach the executable and account for their own hits.
+		if _ := cache.load_with_receipt(key, receipt) {
+			result.reused_batch_receipts++
+			return
+		}
+	} else if cache.individual_record_in_lookup(key, mut result.lookup.individual) {
 		return
 	}
 	// This body has not executed. Actual invocations still perform their own
@@ -160,5 +175,13 @@ fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source 
 	if report_syntax_release && released && parsed.syntax_released && result.prepared != 0 {
 		eprintln('LibJS native templates: reused ${result.prepared} bodies with syntax released for ${parsed.source_text.len} source bytes')
 	}
-	return NativeModuleTemplateBatch{ next_index: end, done: end >= count, prepared: result.prepared, queued: result.queued, unsupported: result.unsupported, diagnostics: result.diagnostics }
+	return NativeModuleTemplateBatch{
+		next_index: end
+		done: end >= count
+		prepared: result.prepared
+		queued: result.queued
+		reused_batch_receipts: result.reused_batch_receipts
+		unsupported: result.unsupported
+		diagnostics: result.diagnostics
+	}
 }
