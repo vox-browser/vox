@@ -1,8 +1,10 @@
 module libjs
 
+import os
 import platform
 
 const empty_identifier_name = &Utf16String{}
+const parser_name_array_walk = os.getenv('VOX_LIBJS_PARSER_NAME_ARRAY_WALK') == '1'
 
 // Identifier names interned per parse. Every occurrence of a name shares one
 // copy of its code units and its UTF-8 key for the scope collector's maps, so
@@ -22,11 +24,14 @@ mut:
 
 @[direct_array_access]
 fn parser_name_hash(units []u16) u64 {
-	mut hash := u64(14695981039346656037)
-	for unit in units {
-		hash = (hash ^ u64(unit)) * 1099511628211
+	if parser_name_array_walk {
+		mut hash := utf16_lookup_hash_offset
+		for unit in units {
+			hash = (hash ^ u64(unit)) * 1099511628211
+		}
+		return hash
 	}
-	return hash
+	return utf16_fnv1a(unsafe { &u16(units.data) }, units.len)
 }
 
 // The entry by value: a later intern() may reallocate the entry list.

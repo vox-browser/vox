@@ -44,11 +44,16 @@ fn test_binding_patterns_outlive_nested_parser_lists() {
 fn test_identifier_names_survive_growth_of_the_parser_name_table() {
 	mut names := ParserNames{}
 	first := names.intern(utf16('shared'))
+	units := [u16(55), 0xd800, 0, 0x00e9, 56]
+	spanning := names.intern(units[1..4])
 	identifier := Identifier.with_name(SourceRange{}, first.text)
 	for index in 0 .. 1024 { names.intern(utf16('other${index}')) }
 	again := names.intern(utf16('shared'))
 	assert voidptr(identifier.name) == voidptr(again.text)
 	assert identifier.name_string() == 'shared'
+	copied := [u16(0xd800), 0, 0x00e9]
+	assert voidptr(spanning.text) == voidptr(names.intern(copied).text)
+	assert spanning.text.code_units() == copied
 }
 
 fn test_large_syntax_lists_remain_usable_after_parser_scratch_is_released() {
