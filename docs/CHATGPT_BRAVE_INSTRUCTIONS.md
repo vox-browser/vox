@@ -1,5 +1,218 @@
 # ChatGPT instruction comparison
 
+## Skipping unowned heap slots after marking on December 5, 2026
+
+A cold active replay counted 2,392,844,170 exclusive main-thread
+instructions in eight LibJS heap collections. A separate wall
+sample within that replay found 65 main-thread leaves inside
+collection, including 59 in marking and two in ownership
+cleanup. The replay includes tracing overhead. Its document
+matched the 1× reference and the browser, driver and guard
+exited zero at 855,490,560 bytes peak sampled RSS. The pinned
+executable SHA-256 was
+`ee532aa78d31bc1d7abdad9c0922105f93698b1fbc80b96c172432df0b2ab302`.
+
+In collections without a retired document scope, owner cleanup
+clears the byte array for fully unmarked heap blocks and skips
+groups of slots with no owners. It checks the mark of each
+remaining owned slot. Mark removal, poisoning and the mark
+count update still use the retirement path. The comparison
+uses `VOX_JS_HEAP_SKIP_UNOWNED=0`.
+
+### Ownership cleanup fixture
+
+The component used the production collector configuration
+with 480,000 allocated slots in 1,875 blocks. It checked the
+mixed marked and unmarked slots before timing 64 steady-state
+ownership passes per process. It then retired a scope and
+checked owners, marks and poison bytes. The timing interval
+covers the ownership routine. Whole-heap marking and
+retirement ran outside it.
+
+| Layout | Owned and marked slots | Previous median | New median | Change |
+| --- | ---: | ---: | ---: | ---: |
+| sparse | 34,752 | 572,042,964 | 103,867,996 | -81.84% |
+| dense | 451,764 | 652,102,253 | 324,580,065 | -50.23% |
+| empty | 0 | 652,139,843 | 9,887,284 | -98.48% |
+
+| Pair | Sparse, previous / new | Dense | Empty |
+| ---: | ---: | ---: | ---: |
+| 1 | 572,129,217 / 103,858,468 | 651,975,286 / 324,632,037 | 652,030,274 / 9,887,134 |
+| 2 | 572,174,077 / 103,826,692 | 652,063,470 / 324,547,499 | 651,994,189 / 9,919,669 |
+| 3 | 571,722,583 / 103,913,887 | 652,305,662 / 324,570,713 | 652,132,078 / 9,887,284 |
+| 4 | 571,948,017 / 103,832,910 | 651,991,558 / 324,791,364 | 652,300,944 / 9,911,272 |
+| 5 | 572,359,221 / 103,937,892 | 652,611,824 / 324,522,050 | 652,153,819 / 9,887,184 |
+| 6 | 571,842,264 / 103,867,996 | 652,102,253 / 324,782,459 | 652,139,843 / 9,887,159 |
+| 7 | 572,042,964 / 104,044,032 | 652,112,621 / 324,580,065 | 652,272,424 / 9,915,711 |
+
+All seven alternating pairs per layout passed. The fixture
+executable SHA-256 was
+`03dd9c36a09dde62d791ee33861025d5642d495f4181a9cd6ba6d4d7175931f0`.
+The build and timing guards exited zero at 119,570,432 and
+57,622,528 bytes peak sampled RSS.
+
+### Complete collector fixture
+
+A second fixture ran six `GC_gcollect_and_unmap` calls per
+observation. It held 240,000 records live out of 360,000
+allocations and checked live bytes, mark bits, ownership and
+event counts after each measured interval. The fixture printed
+six fast passes for each enabled observation. It verified the
+same live record counts with both policies.
+
+| Layout | Previous median | New median | Change |
+| --- | ---: | ---: | ---: |
+| sparse | 104,352,708 | 68,575,963 | -34.28% |
+| dense | 108,378,164 | 81,239,512 | -25.04% |
+
+| Pair | Sparse, previous / new | Dense |
+| ---: | ---: | ---: |
+| 1 | 104,356,678 / 68,677,674 | 108,624,983 / 81,141,565 |
+| 2 | 104,176,547 / 68,521,630 | 108,561,885 / 81,224,844 |
+| 3 | 104,623,540 / 68,575,963 | 108,121,262 / 81,357,957 |
+| 4 | 104,230,034 / 68,556,384 | 108,138,093 / 81,288,788 |
+| 5 | 104,352,708 / 68,596,391 | 108,378,164 / 81,398,293 |
+| 6 | 104,285,242 / 68,539,040 | 108,405,354 / 81,239,512 |
+| 7 | 104,481,171 / 68,689,913 | 108,304,521 / 81,224,504 |
+
+The fixture executable SHA-256 was
+`23d8d33e95ff75baf561b45cea10b94d2c7f27c91d36c00ea3859b4af3eb9ee7`.
+The build and measurement guards exited zero at 120,750,080
+and 54,312,960 bytes peak sampled RSS.
+
+### Focused checks
+
+Heap scopes, collection triggers, heap ownership, weak
+references and Promise limits passed in default GC and
+`-gc none`. Production preallocation with the LibJS heap
+also ran the root suite, both cleanup policies, and two
+additional root checks with 4 MiB collection triggers. It
+used arena and retired-heap poisoning. The mixed-block
+regression checks that a collection clears weak links for
+dropped records and preserves the live owners until their
+scope retires.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The staged compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The three focused guards exited zero at 965,935,104,
+1,003,192,320 and 1,576,861,696 bytes peak sampled RSS.
+The exact AST corpus passed 99 of 100 fixtures and exited 1
+for the existing `classes.js` mismatch.
+
+### Production launch comparison
+
+The managed 33-unit parallel C build for `e80a98a91` used
+executable SHA-256
+`2b71842e44b464a8c745f54fc9c65aa81d20f2c1d7252c512503436f72b9e8f3`.
+Its verified input SHA-256 included existing checkout changes
+and was
+`bf390a62d51ad4462551f356a9f4818114ec7a98731532f029d12081fc60b067`.
+The managed guard exited zero at 10,742,120,448 bytes
+peak sampled RSS.
+
+Both browsers launched fresh processes with private profiles
+and empty browser caches. They executed the original archived
+scripts in an unfocused 1024×768 document at 2× with a
+five-second settle. OS filesystem and shader caches were
+retained. Exclusive resource-coalition counts begin at
+creation and include exited owned helpers. Vox ends at PNG
+encoding. Brave’s bounds bracket encoding and CDP delivery.
+GPU and outside-coalition work are excluded. The audits and
+teardown follow the measured endpoint.
+
+The archive manifest and retained 2× PNG hashes were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The bundled LibJS runner and AVIF library SHA-256 values were
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`
+and
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 29,832,361,033 | 17,082,689,536–17,082,781,363 | 9,302 | 7 |
+| 2 | 28,789,369,296 | 17,097,505,130–17,104,836,617 | 4,387 | 7 |
+| 3 | 27,912,109,537 | 16,859,854,508–16,875,326,016 | 4,001 | 7 |
+| 4 | 27,771,506,741 | 16,949,666,431–16,976,506,055 | 4,003 | 6 |
+| 5 | 27,692,433,570 | 16,752,225,376–16,779,945,845 | 4,266 | 6 |
+| 6 | 27,749,575,084 | 17,051,961,084–17,060,044,070 | 4,382 | 6 |
+| 7 | 29,201,638,103 | 16,856,679,386–16,872,320,079 | 4,518 | 7 |
+
+All seven alternating pairs passed content, exact-pixel,
+process ownership and kernel exit checks. Vox used a median
+27,912,109,537 instructions, 64.68% above Brave’s median lower
+bound of 16,949,666,431. The conservative ratio was 1.7808×.
+The 10% gate remained unmet
+(`298,323,610,330 > 150,770,028,384`). One-minute host load
+ranged from 6.07 to 9.79 on the 18-CPU host. The guard adopted
+53 processes and sampled 884,359,168 bytes peak RSS. The
+comparator and guard exited 1 under the faster-browser gate.
+
+### Cold same-executable control
+
+Both arms launched the pinned Vox build with fresh profiles
+and empty caches. The control selected the previous ownership
+pass on the same executable.
+
+| Pair | New instructions | Previous instructions | Compiled bodies, new / previous | Collections, new / previous |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,332,382,985 | 29,427,140,419 | 5,279 / 5,030 | 6 / 7 |
+| 2 | 28,383,227,514 | 28,351,106,553 | 4,640 / 4,770 | 6 / 7 |
+| 3 | 29,385,992,787 | 28,242,741,830 | 5,030 / 5,028 | 7 / 6 |
+| 4 | 28,313,434,257 | 28,424,343,756 | 5,416 / 5,412 | 6 / 6 |
+
+All eight launches passed content, exact-pixel,
+process-ownership and kernel exit checks. The first three
+pairs differed in collection count. The fourth pair ran six
+collections in each arm and retired 110,909,499 fewer
+instructions with the new path. Two pairs improved and two
+regressed. The new median was 0.10% lower with overlapping
+ranges, leaving the whole-page effect unresolved. One-minute
+host load ranged from 10.47 to 14.28. The guard adopted 16
+processes and sampled 745,603,072 bytes peak RSS. The
+comparator and guard exited 1 under the faster-browser gate.
+
+### Active replay and cache reopening
+
+The headless production smoke passed. The active cold replay
+recorded seven owner-cleanup passes, all on the new path. It
+compiled 10,381 bodies in process and executed 20,864 native
+entries and 622,343 direct steps. A longer visit trained 14,145
+compiled bodies. A fresh process reopened 4,395 bodies when
+the compiler was set to `/usr/bin/false`. It executed 391,779
+native entries and 14,119,180 direct steps with zero misses,
+new compilations or external compiler calls.
+
+All three replays reached the readiness marker with zero
+script errors and an uninitialized JavaScriptCore context.
+Their 1× PNGs matched reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browsers, drivers and guards exited zero and sampled
+715,096,064, 696,483,840 and 544,014,336 bytes peak RSS.
+
+### Live signed-out conversation
+
+A fresh process reached ChatGPT through the configured SOCKS
+route. The observer verified the full composer text “Reply
+with exactly hello” before submitting via native keyboard
+input. The paint audit and window PNG showed the prompt and
+the separate “hello” reply. ChatGPT logged an initial
+lightweight transport error before the conversation succeeded.
+
+LibJS recorded 1,271,926 native entries and 41,830,475 direct
+steps, with the JavaScriptCore context uninitialized. The
+browser, driver and guard exited zero at 1,124,106,240 bytes
+peak sampled RSS. The window PNG SHA-256 was
+`a58a649a2487fc04fe1d6b06e9b86976d96d388fbf3544f23fd29ce5fdee012f`.
+
 ## Building LibJS JSON trees on December 5, 2026
 
 A guarded cold replay sampled JSON value parsing inside a
