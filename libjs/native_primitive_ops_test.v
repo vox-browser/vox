@@ -13,7 +13,10 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
-		mut setup := Script.parse('function eq(a,b){return a==b}function ne(a,b){return a!=b}function same(a,b){return a===b}function diff(a,b){return a!==b}function type(a){return typeof a}function truth(a){if(a)return !a;return !a}function coalesce(a,b){return a??b}type(1);eq(1,1);ne(1,1);same(1,1);diff(1,1);truth(1);coalesce(1,2)', vm.realm(), 'native-primitives.js', unsafe { nil })!
+		mut setup := Script.parse('function eq(a,b){return a==b}function ne(a,b){return a!=b}function same(a,b){return a===b}function diff(a,b){return a!==b}function type(a){return typeof a}function truth(a){if(a)return !a;return !a}function coalesce(a,b){return a??b}
+		function isNullish(a){return null==a}function notNullish(a){return a!=null}
+		function shadow(a,undefined){return a==undefined}
+		type(1);eq(1,1);ne(1,1);same(1,1);diff(1,1);truth(1);coalesce(1,2);isNullish(1);notNullish(1);shadow(1,1)', vm.realm(), 'native-primitives.js', unsafe { nil })!
 		vm.run(mut setup)!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		assert vm.native_type_names.len == 7
@@ -30,6 +33,8 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 			'!same(NaN,NaN) && same(0,-0) && !diff(42,42.0)',
 			'same(0.25,0.25) && diff(-0.25,0.25) && same(Infinity,Infinity) && diff(Infinity,-Infinity)',
 			'eq(null,undefined) && !same(null,undefined) && diff(null,undefined)',
+			'isNullish(null) && isNullish(undefined) && !notNullish(null) && !notNullish(undefined) && !isNullish(false) && !isNullish(0) && !isNullish(0n) && !isNullish("") && notNullish(Symbol())',
+			'var obj={valueOf(){throw 42}}; !isNullish(obj) && notNullish(obj) && shadow(1,"1") && !shadow(null,0) && shadow(null,void 0)',
 			'var cell={};coalesce(null,7)===7 && coalesce(undefined,7)===7 && coalesce(false,7)===false && coalesce(0,7)===0 && coalesce(cell,7)===cell',
 			'var o={};same(o,o) && !same(o,{}) && eq(o,o) && ne(o,{})',
 			'var s=Symbol();same(s,s) && ne(s,Symbol()) && !same(s,"x")',
@@ -64,7 +69,7 @@ fn test_native_primitive_operations_preserve_exact_budget_exhaustion() {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
-		mut script := Script.parse('function check(a,b){if(a){return typeof a==="string" && a==b && a===b}return a!=b}check("class name","class name")', vm.realm(), 'native-primitives-budget.js', unsafe { nil })!
+		mut script := Script.parse('function check(a,b){if(null!=a){return typeof a==="string" && a==b && a===b}return null==a}check("class name","class name") && check(null,0)', vm.realm(), 'native-primitives-budget.js', unsafe { nil })!
 		assert vm.run(mut script)!.to_boolean()
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		vm.use_native_code(mode != 0)!

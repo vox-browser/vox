@@ -21,6 +21,7 @@ const native_plan_call = u32(16)
 const native_plan_move_pair = u32(17)
 const native_plan_move_branch = u32(18)
 const native_plan_binding_property = u32(19)
+const native_plan_nullish_equality = u32(20)
 const native_bulk_runner_parameters = '(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
 const native_bulk_runner_signature = 'uint32_t run_bulk_function${native_bulk_runner_parameters}'
 const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
@@ -112,10 +113,16 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !Nativ
 				else {
 					binary := op in native_primitive_binary_ops
 					if binary || op in native_primitive_unary_ops {
-						right := if binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
-						step = [native_bulk_function_primitive_base + u32(op),
-							native_slot(instruction.lhs, executable)!, right,
-							native_slot(instruction.dst, executable)!, u32(0), 0]!
+						if slots := native_nullish_literal_operands(instruction, executable) {
+							step = [native_plan_nullish_equality, native_slot(slots[0], executable)!,
+								native_slot(slots[1], executable)!, native_slot(instruction.dst, executable)!,
+								u32(op == .loose_inequals), 0]!
+						} else {
+							right := if binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
+							step = [native_bulk_function_primitive_base + u32(op),
+								native_slot(instruction.lhs, executable)!, right,
+								native_slot(instruction.dst, executable)!, u32(0), 0]!
+						}
 					}
 				}
 			}
@@ -219,6 +226,13 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
     if(nullish && row[0]==${native_plan_coercible}) goto fallback;
     budget_step(budget,limited,fast_steps);
     if(nullish) next=row[2];
+    break;
+   }
+   case ${native_plan_nullish_equality}: {
+    NV value=v[row[1]];
+    if(budget_empty(budget,limited) || NV_IS_EMPTY(value) || !NV_IS_NULLISH(v[row[2]])) goto fallback;
+    budget_step(budget,limited,fast_steps);
+    v[row[3]]=boolean(NV_IS_NULLISH(value) ^ row[4]);
     break;
    }
    case ${native_plan_property}: {

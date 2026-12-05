@@ -841,6 +841,12 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 		left := 'v[${native_slot(instruction.lhs, executable)!}]'
 		right := if binary { 'v[${native_slot(instruction.rhs, executable)!}]' } else { '' }
 		dst := 'v[${native_slot(instruction.dst, executable)!}]'
+		if slots := native_nullish_literal_operands(instruction, executable) {
+			value := 'v[${native_slot(slots[0], executable)!}]'
+			literal := 'v[${native_slot(slots[1], executable)!}]'
+			negate := if op == .loose_inequals { '!' } else { '' }
+			return 'if(NV_IS_EMPTY(${value}) || !NV_IS_NULLISH(${literal})) goto SLOW;\nBUDGET ${dst}=boolean(${negate}NV_IS_NULLISH(${value}));'
+		}
 		return native_primitive_step_source(op, left, right, dst)
 	}
 	if op !in [.mov, .end, .jump_if_true, .jump_if_false, .jump_if_nullish, .not_op, .require_object_coercible] {

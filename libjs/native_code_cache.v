@@ -136,7 +136,7 @@ pub mut:
 }
 
 fn native_cache_binary_abi(executable string) !string {
-	return sha256.hexhash('native-disk-binary-v1:${os.user_os()}:${os.uname().machine}:' +
+	return sha256.hexhash('native-disk-binary-v1:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:' +
 		os.read_file(executable)!)
 }
 
@@ -151,7 +151,7 @@ fn native_cache_abi() !string {
 	} $else {
 		// Invalidate machine code when the ABI or generated fast-path semantics
 		// change, without invalidating it for unrelated browser/docs commits.
-		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_primitive_layout_identity()}:' +
+		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_primitive_layout_identity()}:' +
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string() +
 			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string() +

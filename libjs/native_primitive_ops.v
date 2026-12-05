@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const native_nullish_literal_equality = os.getenv('VOX_LIBJS_NATIVE_NULLISH_LITERAL_EQUALITY') != '0'
+
 $if test {
 	__global native_primitive_ops_disabled bool
 	pub fn set_native_primitive_ops_for_testing(enabled bool) { native_primitive_ops_disabled = !enabled }
@@ -16,6 +20,26 @@ fn native_primitive_layout_identity() string {
 	sample := PrimitiveString{}
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}:${native_packed_index_layout()}:${native_packed_named_layout()}'
+}
+
+// Identify the literal side without treating a binding named `undefined` as
+// a constant. Cache keys describe the slots rather than their contents, so
+// generated code must check that the live literal side is still nullish.
+@[inline]
+fn native_nullish_literal(operand Operand, executable &Executable) bool {
+	if operand.raw >> 29 != u32(OperandType.constant) { return false }
+	index := operand.index()
+	return index < u32(executable.constants.len) && executable.constants[index].is_nullish()
+}
+
+@[inline]
+fn native_nullish_literal_operands(instruction Instruction, executable &Executable) ?[2]Operand {
+	if !native_nullish_literal_equality || instruction.op !in [.loose_equals, .loose_inequals] {
+		return none
+	}
+	if native_nullish_literal(instruction.rhs, executable) { return [instruction.lhs, instruction.rhs]! }
+	if native_nullish_literal(instruction.lhs, executable) { return [instruction.rhs, instruction.lhs]! }
+	return none
 }
 
 // Generated code reads immutable UTF-16 storage using offsets from this exact
