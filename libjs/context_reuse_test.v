@@ -175,6 +175,36 @@ fn test_context_pool_admits_new_layouts_after_saturation() {
 	assert stack.recycled.len <= reusable_context_count_limit && stack.recycled_bytes <= reusable_context_bytes_limit
 }
 
+fn test_context_pool_removal_keeps_reuse_and_eviction_order() {
+	mut stack := InterpreterStack.new()
+	mut frames := []&ExecutionContext{}
+	// Two equal capacities surround a different layout. Take the newest
+	// exact match first, then remove the older match from the middle.
+	for count in [u32(30), 20, 10, 20, 6] {
+		frames << (stack.allocate_reusable(count, [], 0) or { panic('frame') })
+	}
+	stack.deallocate(0)
+	first := stack.allocate_reusable(20, [], 0) or { panic('first reuse') }
+	second := stack.allocate_reusable(20, [], 0) or { panic('second reuse') }
+	assert voidptr(first) == voidptr(frames[1]) && voidptr(second) == voidptr(frames[3])
+	assert stack.recycled.len == 3
+	assert voidptr(stack.recycled[0]) == voidptr(frames[4])
+	assert voidptr(stack.recycled[1]) == voidptr(frames[2])
+	assert voidptr(stack.recycled[2]) == voidptr(frames[0])
+	assert stack.recycled_bytes == frame_size_in_bytes(6) + frame_size_in_bytes(10) + frame_size_in_bytes(30)
+	stack.evict_recycled_context()
+	assert stack.recycled.len == 2
+	assert voidptr(stack.recycled[0]) == voidptr(frames[2])
+	assert voidptr(stack.recycled[1]) == voidptr(frames[0])
+	assert stack.recycled_bytes == frame_size_in_bytes(10) + frame_size_in_bytes(30)
+	if direct_recycled_frame_removal {
+		unsafe {
+			pointers := &voidptr(stack.recycled.data)
+			for index in stack.recycled.len .. frames.len { assert pointers[index] == nil }
+		}
+	}
+}
+
 fn test_evicted_frame_record_accepts_a_new_layout_without_reusing_exposed_values() {
 	mut stack := InterpreterStack.new()
 	for _ in 0 .. reusable_context_count_limit {

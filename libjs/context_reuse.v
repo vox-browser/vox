@@ -16,6 +16,7 @@ const parked_frame_bytes_limit = uint(64 * 1024)
 // Same-binary control: every frame goes through the general pool.
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
 const drop_evicted_frame_records = os.getenv('VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS') != ''
+const direct_recycled_frame_removal = os.getenv('VOX_LIBJS_DIRECT_RECYCLED_FRAME_REMOVAL') != '0'
 const report_frame_pool_activity = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 
 @[inline]
@@ -204,14 +205,7 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 	if new_top > stack.limit { return none }
 	index := stack.find_recycled_context(count)
 	if index >= 0 {
-		// The newest record is the usual match; take it without array.delete().
-		mut context := if index == stack.recycled.len - 1 {
-			pop_last(mut stack.recycled, 'empty context pool')
-		} else {
-			taken := stack.recycled[index]
-			stack.recycled.delete(index)
-			taken
-		}
+		mut context := stack.take_recycled_context(index)
 		stack.recycled_bytes -= context.recycled_context_bytes()
 		unsafe { context.values.len = int(count) }
 		context.argument_count = arguments
@@ -327,6 +321,30 @@ fn (stack &InterpreterStack) find_recycled_context(count u64) int {
 	return best
 }
 
+// The private pool is never sliced. Both the lookup and the eviction caller
+// provide a live index. Shift the suffix to preserve newest-first selection
+// and oldest-first eviction, and clear the pointer in the spare capacity.
+@[inline]
+fn (mut stack InterpreterStack) take_recycled_context(index int) &ExecutionContext {
+	last := stack.recycled.len - 1
+	if !direct_recycled_frame_removal {
+		if index == last { return pop_last(mut stack.recycled, 'empty context pool') }
+		context := stack.recycled[index]
+		stack.recycled.delete(index)
+		return context
+	}
+	unsafe {
+		mut frames := &voidptr(stack.recycled.data)
+		context := &ExecutionContext(frames[index])
+		if index < last {
+			vmemmove(frames + index, frames + index + 1, (last - index) * int(sizeof(voidptr)))
+		}
+		frames[last] = nil
+		stack.recycled.len = last
+		return context
+	}
+}
+
 fn (mut stack InterpreterStack) recycle_context(mut context ExecutionContext) {
 	if !use_context_reuse() || !context.reusable { return }
 	if context.exposed {
@@ -389,9 +407,8 @@ fn (mut stack InterpreterStack) pool_cleared_context(mut context ExecutionContex
 
 @[inline]
 fn (mut stack InterpreterStack) evict_recycled_context() {
-	mut oldest := stack.recycled[0]
+	mut oldest := stack.take_recycled_context(0)
 	stack.recycled_bytes -= oldest.recycled_context_bytes()
-	stack.recycled.delete(0)
 	stack.retire_private_frame(mut oldest)
 }
 
