@@ -34,6 +34,7 @@ const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
 const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FILE_WRITER') == '1'
 const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS') != '0'
+const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -723,7 +724,16 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	if !code_cache_legacy_file_writer {
 		// Reserve the known data before emitting headers. In the common
 		// first write the text and pending code account for most of the file.
-		w.bytes.ensure_cap(parsed.source_text.len + source.pending_len)
+		mut base := parsed.source_text.len
+		if code_cache_compact_rewrite && source.dropped.len == 0 && source.bytes.len > base
+			&& source.bytes.len <= 0x7fffffff - source.pending_len {
+			// A growing file also carries its stored records and metadata.
+			base = source.bytes.len
+			if report_syntax_release {
+				eprintln('LibJS code cache: reserved ${base + source.pending_len} B for rewrite')
+			}
+		}
+		w.bytes.ensure_cap(base + source.pending_len)
 	}
 	w.string(code_cache_magic)
 	prefix := w.bytes.len
@@ -801,10 +811,7 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 		w.append_span(unsafe { &u8(units.data) }, units.len * 2)
 	}
 	result.top_level = w.place(source, source.top_level_offset, source.top_level_pending, top_level_position)!
-	for index in 0 .. count {
-		if !source.has_function(index) { continue }
-		w.place(source, source.function_offset(index), source.function_pending[index] or { CodeSpan{} }, result.code_table + 4 * index)!
-	}
+	w.write_function_executables(source, result.code_table, count)!
 	for position, index in class_elements {
 		result.synthesized[index] = w.place(source, source.synthesized_offsets[index] or { -1 },
 			source.synthesized_pending[index] or { CodeSpan{} }, element_positions[position])!
@@ -818,6 +825,27 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 	w.put_u32(prefix + 12, u32(digest >> 32))
 	result.bytes = w.bytes
 	return result
+}
+
+fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table int, count int) ! {
+	if !code_cache_compact_rewrite || code_cache_legacy_file_writer {
+		for index in 0 .. count {
+			if !source.has_function(index) { continue }
+			w.place(source, source.function_offset(index), source.function_pending[index] or { CodeSpan{} }, table + 4 * index)!
+		}
+		return
+	}
+	for index in 0 .. count {
+		// A stored body is authoritative until its offset is dropped. Only
+		// a missing body needs the pending map, including during a rewrite.
+		offset := source.function_offset(index)
+		position := table + 4 * index
+		if offset >= 0 {
+			w.place(source, offset, CodeSpan{}, position)!
+		} else if pending := source.function_pending[index] {
+			w.place(source, -1, pending, position)!
+		}
+	}
 }
 
 fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_table int, code_table int) ! {

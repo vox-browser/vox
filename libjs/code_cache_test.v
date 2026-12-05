@@ -10,6 +10,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN', 'VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS',
 		'VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS',
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
+		'VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE',
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_CODE_CACHE_PACK_UTF16',
 		'VOX_LIBJS_DIRECT_VIRTUAL_LENGTH_READS',
@@ -197,6 +198,29 @@ fn test_a_rewrite_keeps_the_functions_this_process_did_not_use() {
 	assert second.release_idle_syntax(i64(1) << 62) >= 1
 	_, third := code_cache_visit(directory, ['a', 'b', 'c'])
 	assert third.parsed.is_from_code_cache() && third.parsed.syntax_is_released()
+}
+
+fn test_cache_rewrite_keeps_stored_and_pending_bodies_but_drops_invalid_offsets() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-rewrite-dropped-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm, main := code_cache_visit(directory, ['a', 'b'])
+	vm.syntax_idle_ns = 0
+	assert vm.release_idle_syntax(i64(1) << 62) >= 1
+	mut entry := code_cache_entry(main.parsed) or { panic('stored entry') }
+	b := main.export_value(mut vm, utf16_string('b'))!.as_function() as ECMAScriptFunction
+	index := int(b.data.table_index)
+	assert entry.function_offset(index) >= 0
+	assert code_cache_call(mut vm, main, 'c', []) == 'c'
+	entry.dropped[index] = true
+	assert entry.is_dirty()
+	main.parsed.release_syntax()
+	entry.write(directory, code_cache_file(directory))!
+	assert entry.function_offset(index) == -1
+	mut reopened, cached := code_cache_visit(directory, ['a', 'c'])
+	assert cached.parsed.is_from_code_cache() && cached.parsed.syntax_is_released()
+	assert code_cache_call(mut reopened, cached, 'b', []) == 'b'
+	assert !cached.parsed.syntax_is_released()
 }
 
 fn test_reusing_written_function_records_preserves_a_growing_cache() {
