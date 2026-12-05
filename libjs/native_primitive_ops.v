@@ -2,7 +2,7 @@ module libjs
 
 import os
 
-const native_nullish_literal_equality = os.getenv('VOX_LIBJS_NATIVE_NULLISH_LITERAL_EQUALITY') != '0'
+const native_nullish_literal_equality = os.getenv('VOX_LIBJS_NATIVE_NULLISH_LITERAL_EQUALITY') == '1'
 
 $if test {
 	__global native_primitive_ops_disabled bool
