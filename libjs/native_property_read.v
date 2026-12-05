@@ -7,6 +7,7 @@ import os
 const native_property_plan_words = 11
 const check_native_property_plans = os.getenv('VOX_LIBJS_NATIVE_CHECK_PROPERTY_PLANS') == '1'
 const native_shaped_string_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_STRING_READS') != '0'
+const native_shaped_inherited_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_INHERITED_READS') != '0'
 const native_direct_property_operands = os.getenv('VOX_LIBJS_NATIVE_DIRECT_PROPERTY_OPERANDS') != '0'
 
 $if test {
@@ -158,6 +159,35 @@ fn shaped_string_key_matches(key PropertyName, text &PrimitiveString) bool {
 		&& utf16_spans_equal(key.string_value.units, text.utf16.units, text.utf16.count)
 }
 
+// An inherited hint identifies an offset, while the live shape and prototype
+// still establish absence on the receiver and identity on the holder.
+@[inline]
+fn (object &Object) shaped_inherited_string_hint_value(text &PrimitiveString, position u32) Value {
+	// Flipping the high bit also puts own-property offsets out of range.
+	held := position ^ inherited_property_hint
+	if held >= shape_property_limit {
+		return js_special_empty_value()
+	}
+	// Index-like text may normalize to a numeric key, which the filter
+	// does not describe.
+	if text.utf16.count > 0 && u32(unsafe { text.utf16.units[0] }) - u32(`0`) <= 9 {
+		return js_special_empty_value()
+	}
+	shape := object.property_shape
+	if shape == unsafe { nil } || shape.dense_array {
+		return js_special_empty_value()
+	}
+	if shape.metadata.len != 0 && (!filter_shaped_string_lookups
+		|| shape.string_key_filter & shaped_string_key_bit(&text.utf16) != 0) {
+		return js_special_empty_value()
+	}
+	if object.array_object != none || voidptr(object.exotic_slots) != voidptr(empty_exotic_object_slots) {
+		return js_special_empty_value()
+	}
+	parent := object.prototype or { return js_special_empty_value() }
+	return parent.shaped_string_hint_value(text, held)
+}
+
 fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, strict bool, compiler_owned bool) ! {
 	mut frame := vm.current_context()
 	lhs := unsafe { plan[1] }
@@ -198,7 +228,8 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 		object := if direct_frame { unsafe { &Object(left.bits) } } else { left.as_object() }
 		text := if direct_frame { unsafe { &PrimitiveString(right.bits) } } else { right.as_string() }
 		if compiler_owned && native_shaped_string_reads {
-			direct := object.shaped_string_hint_value(text, unsafe { *hint })
+			position := unsafe { *hint }
+			direct := object.shaped_string_hint_value(text, position)
 			if !direct.is_special_empty_value() {
 				$if test { if property_hint_diagnostics { property_hint_hits++ } }
 				record_direct_property_read()
@@ -209,6 +240,17 @@ fn (mut vm VM) execute_planned_property(executable &Executable, plan &u32, stric
 					}
 				}
 				return frame.store_dispatch_value(unsafe { plan[3] }, direct)
+			}
+			if native_shaped_inherited_reads {
+				inherited := object.shaped_inherited_string_hint_value(text, position)
+				if !inherited.is_special_empty_value() {
+					$if test { if property_hint_diagnostics { inherited_property_hint_hits++ } }
+					record_direct_property_read()
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.native_shaped_inherited_hits++ }
+					}
+					return frame.store_dispatch_value(unsafe { plan[3] }, inherited)
+				}
 			}
 		}
 		result = object.hinted_get(mut vm, PropertyName.from_primitive_string(text), left, hint)!

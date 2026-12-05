@@ -237,6 +237,46 @@ fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
 	}
 }
 
+fn test_compiled_inherited_shape_reads_check_shadowing_and_live_prototype() {
+	cache := os.join_path(os.temp_dir(), 'vox-native-inherited-string-' + rand.uuid_v4())
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert property_native_run(mut vm, 'function read(o,k){return o[k]}read({x:42},"x")')!.as_double() == 42
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	vm.diagnose_native_code(true)!
+	assert property_native_run(mut vm, '
+		var parent={inheritedMarker:40,"7":20};
+		var o={__proto__:parent,a:1,b:2,c:3,d:4};
+		var first=read(o,"inheritedMarker")===40 && read(o,"inheritedMarker")===40;
+		parent.inheritedMarker=41;
+		var updated=read(o,"inheritedMarker")===41;
+		var sibling={__proto__:parent,a:1,b:2,c:3,d:4};
+		o.inheritedMarker=42;
+		var shadow=read(o,"inheritedMarker")===42 && read(sibling,"inheritedMarker")===41;
+		var collision={__proto__:parent,inheritXdMarker:17,a:1,b:2,c:3};
+		var collided=read(collision,"inheritedMarker")===41;
+		Object.setPrototypeOf(sibling,{inheritedMarker:43});
+		var changed=read(sibling,"inheritedMarker")===43;
+		Object.defineProperty(Object.getPrototypeOf(sibling),"inheritedMarker",{get(){return this.b+42}});
+		var getter=read(sibling,"inheritedMarker")===44;
+		Object.setPrototypeOf(sibling,new Proxy({inheritedMarker:45},{get(target,key){return target[key]+1}}));
+		var proxy=read(sibling,"inheritedMarker")===46;
+		var indexed={__proto__:parent,"7":47,a:1,b:2,c:3};
+		var numeric=read(o,"7")===20 && read(indexed,"7")===47;
+		first && updated && shadow && collided && changed && getter && proxy && numeric;
+	')!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries > 0
+	assert (activity.native_shaped_inherited_hits > 0) == (native_shaped_inherited_reads
+		&& native_shaped_string_reads && filter_shaped_string_lookups && !check_native_property_plans
+		&& !checked_interpreter_operands && use_wide_property_hints() && use_direct_property_reads()
+		&& use_native_dynamic_dispatch() && use_compact_reference_reads() && use_primitive_property_keys())
+}
+
 fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
