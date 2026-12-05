@@ -31,6 +31,12 @@
  * The collector maps whole blocks, so what a class's blocks hold beyond its
  * marked objects is memory nothing uses. */
 #include <stdio.h>
+#include <string.h>
+
+/* The census reports all ownership passes and the ordinary cleanup subset. */
+static size_t vox_js_heap_fast_owner_passes;
+static size_t vox_js_heap_owner_passes;
+
 typedef struct {
     size_t blocks, objects, marked;
 } VoxHeapClass;
@@ -65,6 +71,8 @@ void vox_js_heap_dump_census(FILE *out) {
     BZERO(&census, sizeof(census));
     LOCK();
     GC_apply_to_all_blocks(vox_js_heap_census_block, &census);
+    size_t owner_passes = vox_js_heap_owner_passes;
+    size_t fast_owner_passes = vox_js_heap_fast_owner_passes;
     UNLOCK();
     for (size_t granules = 1; granules <= MAXOBJGRANULES; granules++) {
         VoxHeapClass *entry = &census.classes[granules];
@@ -80,6 +88,7 @@ void vox_js_heap_dump_census(FILE *out) {
     }
     fprintf(out, "gctotals %zu %zu %zu %zu\n", GC_get_heap_size(), GC_get_free_bytes(), GC_get_unmapped_bytes(),
             (size_t)GC_our_mem_bytes);
+    fprintf(out, "gcowners %zu %zu\n", owner_passes, fast_owner_passes);
 }
 
 /* Diagnostic: VOX_JS_HEAP_OBJECTS=PATH makes vox_js_heap_dump_blocks() also
@@ -197,9 +206,38 @@ int vox_js_heap_owner(void *base) {
     return entry->owners[entry->count == 1 ? 0 : (size_t)((char *)base - (char *)block) / size];
 }
 
+static inline void vox_js_heap_clear_dead_owner_range(unsigned char *owners, const hdr *header,
+                                                      size_t first, size_t end) {
+    size_t size = header->hb_sz;
+    for (size_t index = first; index < end; index++) {
+        if (owners[index] && !mark_bit_from_hdr(header, MARK_BIT_NO(index * size, size))) {
+            owners[index] = 0;
+        }
+    }
+}
+
+static void vox_js_heap_clear_dead_owners(VoxHeapOwners *entry, const hdr *header) {
+    if (GC_block_empty(header)) {
+        memset(entry->owners, 0, entry->count);
+        return;
+    }
+    size_t index = 0;
+    for (; entry->count - index >= sizeof(size_t); index += sizeof(size_t)) {
+        size_t owners;
+        memcpy(&owners, entry->owners + index, sizeof(owners));
+        if (owners) {
+            vox_js_heap_clear_dead_owner_range(entry->owners, header, index, index + sizeof(owners));
+        }
+    }
+    vox_js_heap_clear_dead_owner_range(entry->owners, header, index, entry->count);
+}
+
 /* Within a collection, after marking: forget the owners of objects about to be
  * swept, and the marks of those whose owner is in `retired` (a bit per slot). */
-void vox_js_heap_clear_owners(unsigned retired, int poison) {
+void vox_js_heap_clear_owners(unsigned retired, int poison, int skip_unowned) {
+    int clear_dead_only = !retired && skip_unowned;
+    vox_js_heap_owner_passes++;
+    vox_js_heap_fast_owner_passes += clear_dead_only;
     for (size_t slot = 0; slot < vox_heap_owner_slots; slot++) {
         VoxHeapOwners *entry = &vox_heap_owners[slot];
         if (!entry->block) continue;
@@ -207,6 +245,10 @@ void vox_js_heap_clear_owners(unsigned retired, int poison) {
         if (IS_FORWARDING_ADDR_OR_NIL(header) || HBLK_IS_FREE(header)
             || vox_js_heap_block_objects(header->hb_sz) != entry->count) {
             memset(entry->owners, 0, entry->count);
+            continue;
+        }
+        if (clear_dead_only) {
+            vox_js_heap_clear_dead_owners(entry, header);
             continue;
         }
         size_t size = header->hb_sz, marked = 0;

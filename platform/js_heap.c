@@ -39,7 +39,7 @@ static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALL
 /* js_heap_gc.c */
 void vox_js_heap_set_owner(void *base, int owner);
 int vox_js_heap_owner(void *base);
-void vox_js_heap_clear_owners(unsigned retired, int poison);
+void vox_js_heap_clear_owners(unsigned retired, int poison, int skip_unowned);
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
 typedef struct {
@@ -60,6 +60,7 @@ static size_t vox_js_heap_block_used; /* live + tombstones */
 
 static int vox_js_heap_state; /* 0 unset, 1 enabled, 2 disabled */
 static int vox_js_heap_scan_noscan;
+static int vox_js_heap_skip_unowned;
 static int64_t vox_js_heap_collection_count;
 static uint64_t (*vox_js_heap_trace_begin)(void);
 static void (*vox_js_heap_trace_finish)(uint64_t);
@@ -160,7 +161,7 @@ static void vox_js_heap_clear_retired(void) {
         const char *setting = getenv("VOX_JS_HEAP_POISON_RETIRED");
         poison = setting && strcmp(setting, "1") == 0;
     }
-    vox_js_heap_clear_owners(vox_js_heap_retired_scopes, poison);
+    vox_js_heap_clear_owners(vox_js_heap_retired_scopes, poison, vox_js_heap_skip_unowned);
 }
 
 /* Other threads neither map nor unmap arena blocks while a collection marks
@@ -221,6 +222,8 @@ static int vox_js_heap_ready(void) {
         GC_set_on_collection_event(vox_js_heap_collection_event);
         const char *scan = getenv("VOX_JS_HEAP_SCAN_NOSCAN");
         vox_js_heap_scan_noscan = scan && strcmp(scan, "1") == 0;
+        const char *skip_unowned = getenv("VOX_JS_HEAP_SKIP_UNOWNED");
+        vox_js_heap_skip_unowned = !skip_unowned || strcmp(skip_unowned, "0") != 0;
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");

@@ -59,7 +59,6 @@ fn js_heap_scope_open() &RetainedArena {
 	return storage
 }
 
-// First: the lists other tests leave behind hold addresses that get reused.
 // Sets a record's next to a JavaScript object that nothing else refers to.
 @[noinline]
 fn js_heap_scope_set_next(pointer voidptr) {
@@ -95,6 +94,52 @@ fn js_heap_scope_clear_stack(depth int) u64 {
 	mut words := [512]u64{}
 	words[depth % 512] = u64(depth)
 	return if depth == 0 { words[0] } else { words[depth % 512] + js_heap_scope_clear_stack(depth - 1) }
+}
+
+@[noinline]
+fn js_heap_scope_mixed_records(storage &RetainedArena) (&JsHeapScopeRoots, []voidptr) {
+	persistent := enter_persistent()
+	mut roots := &JsHeapScopeRoots{records: []voidptr{cap: 2048}}
+	mut dropped := []voidptr{cap: 2048}
+	leave_persistent(persistent)
+	mut owner := unsafe { &RetainedArena(storage) }
+	mut scope := owner.enter_nested()
+	for index in 0 .. 4096 {
+		mut record := &JsHeapScopeRecord{}
+		record.words[0] = 700 + u64(index)
+		if index % 2 == 0 {
+			roots.records << voidptr(record)
+		} else {
+			dropped << js_heap_weak_cell_new(voidptr(record))
+		}
+	}
+	scope.finish()
+	return roots, dropped
+}
+
+fn test_normal_collection_preserves_live_owners_in_partially_marked_blocks() {
+	if !js_heap_scopes_enabled() { return }
+	mut storage := js_heap_scope_open()
+	roots, dropped := js_heap_scope_mixed_records(storage)
+	first_live := js_heap_weak_cell_new(roots.records[0])
+	assert !js_heap_has_retired()
+	assert js_heap_scope_clear_stack(40) > 0
+	js_heap_collect()
+	assert js_heap_scope_live(dropped) < 32
+	for index, pointer in roots.records {
+		assert storage.arena.contains(pointer)
+		assert unsafe { (&JsHeapScopeRecord(pointer)).words[0] } == 700 + 2 * u64(index)
+	}
+	objects := js_heap_scope_js_fill(4096, 900)
+	js_heap_scope_js_check(objects, 900, storage)
+	storage.release()
+	js_heap_collect()
+	assert js_heap_weak_cell_read(first_live) == unsafe { nil }
+	js_heap_scope_js_check(objects, 900, storage)
+	// Other tests may reuse these addresses.
+	for kept in [roots, objects] {
+		unsafe { vmemset(kept.records.data, 0, kept.records.len * int(sizeof(voidptr))) }
+	}
 }
 
 fn test_weak_references_and_dependents_go_with_the_scope() {
