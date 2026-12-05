@@ -1,5 +1,154 @@
 # ChatGPT instruction comparison
 
+## Removing recycled LibJS frames directly on December 5, 2026
+
+Two diagnostic replays used the preceding executable SHA-256
+`795fcbf46225dd2aeb22106111e3d2b18798c59fff88d09c9b12d310e8d19e10`.
+The thread trace attributed 4,733,501,248 exclusive
+main-thread instructions to Promise jobs, 3,336,666,273
+to author-queued microtasks and 1,310,958,547
+to six positioned layout passes, including trace overhead. A separate
+one-second stack sample starting 0.42 seconds after launch observed
+generic V array deletion during the reuse of JavaScript call frames.
+Both archives ran LibJS and matched the active 1× reference. The
+browser, observer and guard exited zero in both runs. The guards
+sampled 736,821,248 and
+1,148,518,400 bytes peak RSS.
+
+Commit `30403389b` removes an entry from the private frame pool
+with a bounded move of its suffix. This preserves newest-first reuse
+and oldest-first eviction. It clears the pointer in the unused slot
+so a collector scanning the backing capacity cannot keep the frame
+alive through a stale pointer. Set
+`VOX_LIBJS_DIRECT_RECYCLED_FRAME_REMOVAL=0` for the control path.
+
+### Focused results
+
+The frame-only probes each acquired and released a frame 400,000 times.
+The middle-removal probe restored the exact match to the same pool
+index on every iteration. The compiled probe reopened the trained cache
+with `/usr/bin/false` as compiler and made 240,000 nested JavaScript
+calls. The call probe ran with the ordinary pool isolated and with the
+default policy, which lets recently used bodies park a frame separately.
+The result matched in each pair and the short untimed eligibility runs
+recorded 2,561 native entries in each arm. Timing counted calling-thread
+hardware instructions after setup.
+
+| Pair | Middle, previous / direct | Newest, previous / direct | Compiled, ordinary pool | Compiled, default policy |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 509,736,054 / 472,576,709 | 224,422,798 / 224,449,540 | 1,169,936,605 / 1,149,853,403 | 1,089,072,584 / 1,084,844,197 |
+| 2 | 509,738,059 / 472,651,464 | 224,474,814 / 224,596,597 | 1,168,108,085 / 1,149,748,927 | 1,096,005,123 / 1,096,494,590 |
+| 3 | 509,691,245 / 472,646,279 | 224,490,025 / 224,526,633 | 1,168,435,968 / 1,149,294,187 | 1,091,600,605 / 1,097,193,153 |
+| 4 | 510,075,026 / 472,837,598 | 224,405,266 / 224,479,728 | 1,168,047,748 / 1,149,859,874 | 1,096,227,404 / 1,096,617,256 |
+| 5 | 509,726,775 / 472,451,884 | 224,528,663 / 224,524,813 | 1,168,634,245 / 1,150,207,153 | 1,097,869,452 / 1,090,237,060 |
+| 6 | 509,815,638 / 472,530,534 | 224,535,870 / 224,502,781 | 1,170,676,000 / 1,150,126,147 | 1,089,221,290 / 1,091,936,010 |
+| 7 | 509,708,677 / 472,498,825 | 224,586,594 / 224,492,665 | 1,168,632,757 / 1,149,741,859 | 1,100,763,984 / 1,093,297,589 |
+
+Median instructions fell 7.29% for removal from the middle and 1.61%
+for the compiled workload using only the ordinary pool. The newest
+workload changed by +0.006%. The compiled workload under the default
+policy changed by −0.25% with overlapping ranges and three of seven
+pairs lower. The production-preallocation probe SHA-256 was
+`ef04ce9ce6fca44e928e7e5f248f530422b3b9f2f9bfac441c12102135417cd4`.
+Both probe guards exited zero, with
+1,560,166,400 and 23,330,816
+bytes sampled peak RSS.
+
+The context-reuse, held-constants, frame-buffer, call-argument,
+native-frame and async suites passed with both policies in default GC,
+no GC and poisoned production preallocation. The focused guard exited
+zero at 1,591,951,360 bytes peak RSS. V `0.5.2 93c6188`
+used `-enable-globals -memory-limit 10G -cc clang -skip-running`.
+The staged production compiler SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production browser comparison
+
+The first managed build detected a source-inventory change when the
+transient `v run` AST binary disappeared. A fresh managed request
+completed and passed explicit LibJS headless smoke. The 33-unit
+parallel build had executable SHA-256
+`5d87184fde81cc06be05f0898eeb40f69f0bfc4948149d10bd08aef00640ae0b` and verified input SHA-256
+`217e80e59d457b65c93120e69a854e05f21faea9cbd4a2fb18fb327d3426e73d`.
+The successful build guard exited zero at
+11,007,066,112 bytes peak sampled RSS.
+
+Both engines loaded the sealed original scripts at the archived origin
+with a fresh browser, profile and cache for each trial. The unfocused
+viewport was 1024×768 at 2×, with five seconds of settlement.
+OS filesystem and shader caches were retained. The archive manifest and
+reference PNG had SHA-256 values `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`. Brave 158.1.100.62
+used executable SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Launch counters include startup, target and window setup, and exited
+owned tasks. Vox sampled after PNG encoding. Brave bracketed PNG encoding
+and CDP delivery. GPU and outside-coalition work are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,957,662,780 | 17,383,344,085–17,389,870,802 | 4,129 |
+| 2 | 26,720,001,767 | 17,149,272,165–17,174,214,971 | 4,130 |
+| 3 | 26,599,773,409 | 17,001,056,445–17,010,483,498 | 4,128 |
+| 4 | 26,438,393,986 | 16,951,131,684–16,978,565,970 | 4,002 |
+| 5 | 26,517,243,009 | 16,896,514,081–16,937,157,847 | 4,011 |
+| 6 | 26,687,079,657 | 17,019,386,694–17,034,258,309 | 4,004 |
+| 7 | 26,525,739,877 | 16,879,583,302–16,911,356,820 | 4,007 |
+
+All seven pairs passed exact pixels, content, ownership and normal browser
+exits. Vox used **26,599,773,409** median instructions. Brave's
+median lower bound was **17,001,056,445**. The conservative
+highest-Vox to lowest-Brave ratio was **1.5971**.
+The guard adopted 50 processes, sampled
+864,174,080 bytes peak RSS and returned
+1 at the comparison gate after 119.2 seconds.
+Trial-start one-minute load ranged from 9.93 to 14.70.
+
+### Matched policy comparison
+
+| Pair | Previous / direct instructions | Previous / direct compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,908,266,327 / 26,556,799,623 | 4,260 / 3,998 |
+| 2 | 26,684,448,906 / 26,583,245,065 | 4,006 / 4,002 |
+| 3 | 26,632,856,292 / 26,718,555,844 | 3,871 / 3,875 |
+| 4 | 26,715,586,547 / 26,762,930,079 | 4,127 / 4,002 |
+
+Four additional cold pairs used the same executable with both switch settings.
+All passed exact pixels, content, ownership and normal exits. The median
+changed from 26,700,017,726.5 to 26,650,900,454.5 instructions (-0.18%),
+with 2 of 4 direct captures using fewer
+instructions. The guard sampled 780,632,064 bytes
+peak RSS and returned 1 for the four-pair diagnostic.
+
+The largest decrease also compiled 262 fewer bodies. The four pairs
+leave the launch effect unresolved and do not advance the
+5,000,000-instruction broad-check checkpoint.
+
+### Native compilation and live prompt
+
+A cold archive visit compiled 14,142 bodies and
+executed 31,670 native entries with 615,288 directly
+lowered steps. A fresh process reopened 4,395 bodies with
+`/usr/bin/false` as compiler, zero misses and 391,773 native
+entries. Capture and shutdown both verified reuse. Both active visits
+matched the 1× reference PNG SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browser and guard exited zero in both visits, with
+705,789,952 and 552,189,952 bytes peak sampled RSS.
+
+A fresh signed-out session submitted the test prompt through native
+keyboard events and displayed “hello” in the assistant message.
+The audit found nonzero layout dimensions for both messages. LibJS
+recorded 1,358,357 native entries and 45,721,308 direct steps,
+with JavaScriptCore uninitialized. Browser and guard exited zero.
+The guard sampled 1,068,564,480 bytes peak RSS.
+The live page also logged an initial transport error.
+The first live capture showed the composer, and the input probe
+missed its selector. The second attempt clicked the visible composer.
+
 ## Reusing LibJS function lexical-declaration metadata on December 5, 2026
 
 A cold archived replay from executable SHA-256
