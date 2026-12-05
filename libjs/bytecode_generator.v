@@ -1,5 +1,6 @@
 module libjs
 
+import os
 import platform
 
 // Selected paths from Rust/src/bytecode/{generator,codegen}.rs.
@@ -748,24 +749,34 @@ fn declaration_bound_names(declaration VariableDeclarator) []Utf16String {
     return names
 }
 
+const direct_simple_bytecode_declarations = os.getenv('VOX_LIBJS_DIRECT_SIMPLE_BYTECODE_DECLARATIONS') != '0'
+
+@[inline]
+fn (mut generator BytecodeGenerator) declare_var_name(name Utf16String) {
+	if !generator.has_var_binding(name) {
+		generator.executable.global_bindings << GlobalBinding{name: name.clone()}
+	}
+}
+
 fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 	kind := statement.kind
 	if kind.tag == .function_declaration {
 		name := kind.func_name() or { return error('Missing function declaration name') }
-		if !generator.has_var_binding(name.name) {
-			generator.executable.global_bindings << GlobalBinding{name: name.name.clone()}
-		}
+		generator.declare_var_name(name.name)
 		return
 	}
 	if kind.tag == .variable_declaration && kind.decl_kind == .var_kind {
-        for declaration in kind.declarations() {
-            for name in declaration_bound_names(declaration) {
-                if !generator.has_var_binding(name) {
-                    generator.executable.global_bindings << GlobalBinding{name:name.clone()}
-                }
-            }
-        }
-    }
+		for declaration in kind.declarations() {
+			target := declaration.target
+			if direct_simple_bytecode_declarations && target is IdentifierVarTarget {
+				generator.declare_var_name(target.identifier.name)
+				continue
+			}
+			for name in declaration_bound_names(declaration) {
+				generator.declare_var_name(name)
+			}
+		}
+	}
 	if kind.tag in [.program, .block, .function_body] {
 		scope := if kind.tag == .program { (kind.program_data() or { return error('Missing program') }).scope } else { kind.scope() or {
 				return error('Missing block')} }
@@ -813,6 +824,15 @@ fn (mut generator BytecodeGenerator) collect_vars(statement &Statement) ! {
 	}
 }
 
+@[inline]
+fn (mut generator BytecodeGenerator) declare_local_lexical(identifier &Identifier, constant bool) {
+	if generator.lexical_register_position(identifier) != none { return }
+	generator.emit(Instruction{
+		op: if constant { OpCode.create_immutable_binding } else { OpCode.create_mutable_binding }
+		identifier: generator.identifier(identifier.name)
+	})
+}
+
 fn (mut generator BytecodeGenerator) lexical_declarations(children []Statement, global bool) ! {
 	child_items := children
 	for child_index in 0 .. child_items.len {
@@ -824,23 +844,30 @@ fn (mut generator BytecodeGenerator) lexical_declarations(children []Statement, 
 			else { generator.emit(Instruction{ op: .create_mutable_binding, identifier: generator.identifier(name.name) }) }
 			continue
 		}
-		if child.kind.tag != .variable_declaration || child.kind.decl_kind == .var_kind { continue
-		 }
-        for declaration in child.kind.declarations() {
-            constant := child.kind.decl_kind==.const_kind
-            if global {
-                for name in declaration_bound_names(declaration) {
-                    generator.executable.global_bindings << GlobalBinding{name:name.clone(),is_lexical:true,is_constant:constant}
-                }
-                continue
-            }
-            mut identifiers := []&Identifier{}
-            collect_declarator_identifiers(declaration.target, mut identifiers)
-            for identifier in identifiers {
-                if generator.lexical_register_position(identifier) != none { continue }
-                generator.emit(Instruction{op:if constant { OpCode.create_immutable_binding } else { OpCode.create_mutable_binding },identifier:generator.identifier(identifier.name)})
-            }
-        }
+		if child.kind.tag != .variable_declaration || child.kind.decl_kind == .var_kind { continue }
+		constant := child.kind.decl_kind == .const_kind
+		for declaration in child.kind.declarations() {
+			target := declaration.target
+			if direct_simple_bytecode_declarations && target is IdentifierVarTarget {
+				if global {
+					generator.executable.global_bindings << GlobalBinding{name: target.identifier.name.clone(), is_lexical: true, is_constant: constant}
+				} else {
+					generator.declare_local_lexical(target.identifier, constant)
+				}
+				continue
+			}
+			if global {
+				for name in declaration_bound_names(declaration) {
+					generator.executable.global_bindings << GlobalBinding{name: name.clone(), is_lexical: true, is_constant: constant}
+				}
+				continue
+			}
+			mut identifiers := []&Identifier{}
+			collect_declarator_identifiers(target, mut identifiers)
+			for identifier in identifiers {
+				generator.declare_local_lexical(identifier, constant)
+			}
+		}
 	}
 }
 
