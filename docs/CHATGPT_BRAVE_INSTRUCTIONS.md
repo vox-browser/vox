@@ -1,5 +1,163 @@
 # ChatGPT instruction comparison
 
+## Reusing checked LibJS property receiver and key tags on December 5, 2026
+
+The property-read helper now loads the object or string pointer
+from the value whose tag it has already checked. A primitive
+string receiver uses the same pointer for the length check and
+for its own-property lookup. The shared helper retains key
+coercion, prototype lookup and accessor dispatch.
+
+An earlier prototype kept shaped own-property hits in the
+interpreter loop. Its revised fallback reused the key type on
+misses and improved the same-binary control. Compared with
+the unchanged implementation, inherited reads still cost
+1.71% more, mixed receivers 1.15% more and primitive string
+length 2.69% more. The direct tag reuse below replaced that
+prototype.
+
+### Interpreter component
+
+Every timed fixture performed 180,000 reads at one site and
+returned 1,260,000. Setup and an untimed preparatory execution
+preceded the count. Separate diagnostics verified shaped hint
+hits and zero native entries. Each row uses seven alternating
+observations of standalone baseline and candidate executables
+with the same production compiler and parallel C flags.
+
+| Fixture | Baseline median | Direct loads median | Change |
+| --- | ---: | ---: | ---: |
+| Constant own key | 226,706,479 | 223,421,113 | −1.45% |
+| Dynamic Unicode own key | 310,913,511 | 307,756,511 | −1.02% |
+| Getter with own read | 730,855,282 | 724,313,850 | −0.90% |
+| Inherited key | 282,846,047 | 279,955,239 | −1.02% |
+| Alternating own and inherited receivers | 421,476,693 | 418,628,645 | −0.68% |
+| Packed array index | 273,810,538 | 273,824,720 | +0.01% |
+| Own Symbol key | 337,367,982 | 334,552,566 | −0.83% |
+| Primitive string length | 220,575,159 | 213,361,643 | −3.27% |
+
+| Fixture | Baseline observations | Direct load observations |
+| --- | --- | --- |
+| Constant own key | 226,752,969 · 226,738,049 · 226,689,260 · 226,706,479 · 226,668,170 · 226,745,775 · 226,661,091 | 223,394,297 · 223,431,762 · 223,431,268 · 223,415,414 · 223,612,418 · 223,421,113 · 223,418,965 |
+| Dynamic Unicode own key | 310,913,511 · 310,897,129 · 310,971,949 · 310,952,557 · 310,923,044 · 310,867,861 · 310,909,418 | 307,756,511 · 307,709,788 · 307,771,197 · 307,720,115 · 307,837,703 · 307,634,350 · 307,758,871 |
+| Getter with own read | 730,836,682 · 731,154,832 · 730,686,968 · 730,847,968 · 730,855,485 · 730,855,282 · 730,878,343 | 724,201,489 · 724,401,282 · 724,332,610 · 724,313,850 · 724,426,049 · 724,167,740 · 724,292,056 |
+| Inherited key | 282,792,254 · 282,854,739 · 282,846,047 · 282,827,569 · 282,907,961 · 282,815,384 · 282,889,762 | 279,964,928 · 279,955,239 · 279,989,861 · 279,913,562 · 279,975,669 · 279,940,080 · 279,914,294 |
+| Alternating own and inherited receivers | 421,623,615 · 421,416,491 · 421,559,819 · 421,476,693 · 421,446,963 · 421,583,600 · 421,428,646 | 418,559,282 · 418,709,294 · 418,628,645 · 418,647,195 · 418,565,189 · 418,574,876 · 418,695,024 |
+| Packed array index | 273,810,538 · 273,803,432 · 273,807,217 · 273,824,474 · 273,834,662 · 273,832,443 · 273,806,893 | 273,794,408 · 273,797,612 · 273,926,438 · 273,824,720 · 273,842,944 · 273,802,371 · 273,920,350 |
+| Own Symbol key | 337,358,430 · 337,363,825 · 337,469,827 · 337,355,589 · 337,367,982 · 337,472,498 · 337,531,502 | 334,562,037 · 334,555,813 · 334,547,500 · 334,548,021 · 334,552,566 · 334,572,496 · 334,523,436 |
+| Primitive string length | 220,642,381 · 220,555,970 · 220,631,466 · 220,575,159 · 220,703,259 · 220,534,563 · 220,528,951 | 213,338,582 · 213,419,836 · 213,381,134 · 213,568,349 · 213,342,042 · 213,361,643 · 213,327,761 |
+
+The baseline and candidate executables had SHA-256
+`93732490c24634aa5baef89adab1cdb4727193facae179c3ddb4d04f13f9c45b`
+and `ff2b100022ae2324046a6bb450578aa52cfda5a751b902e21c2797864bf47bc9`.
+The sampled build guards exited zero at 2,034,302,976 and
+1,969,651,712 bytes peak RSS, respectively. The timing guard
+exited zero at 65,388,544 bytes peak RSS.
+
+### Focused checks
+
+Native property reads, native dynamic dispatch, interpreter
+semantics and constant property keys passed in default GC,
+`-gc none` and staged `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` with arena and retired-heap poisoning in the
+production checks. The commands used V `0.5.2 93c6188` and
+`-memory-limit 10G -enable-globals -cc clang`. The staged V
+SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The runtime guards exited zero at 964,345,856, 992,444,416
+and 1,645,969,408 bytes peak RSS. The exact AST corpus passed
+99 of 100, with the existing `classes.js` mismatch.
+
+### Production launch comparison
+
+The managed 33-unit parallel C production build for
+`007e89ba5` had executable SHA-256
+`8f638f385321c17a83d2747d6e70577140aa38890a4722693d9d9278707eb8a7`.
+Its verified build-input SHA-256 includes existing checkout
+changes and was
+`fe5ec240af5bf5ca7bebc68a511b059fba54f1a53d7826cb33deef784e47d04b`.
+The managed build guard exited zero at 10,713,956,352 bytes
+peak RSS. The bundled LibJS runner and AVIF library SHA-256
+values were
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`
+and `ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+Each launch used a fresh process, private profile, empty
+browser caches, original archived scripts and a five-second
+settle in an unfocused 1024×768 viewport at 2×. OS filesystem
+and shader caches were retained. Exclusive resource-coalition
+counts start at coalition creation and include exited owned
+tasks. Vox ends at completed PNG encoding. Brave’s interval
+brackets encoding and CDP delivery. GPU and outside-coalition
+work are excluded.
+
+The sealed archive manifest and 2× reference SHA-256 values
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,799,149,704 | 16,947,697,112–16,974,462,727 | 4,639 |
+| 2 | 27,986,724,560 | 17,005,295,095–17,027,998,581 | 5,156 |
+| 3 | 28,154,657,845 | 17,076,320,038–17,113,870,505 | 5,406 |
+| 4 | 27,806,729,616 | 16,934,515,883–16,937,753,853 | 4,897 |
+| 5 | 27,863,843,546 | 16,962,072,953–16,986,636,193 | 5,161 |
+| 6 | 28,445,730,809 | 16,981,124,201–16,981,985,754 | 4,638 |
+| 7 | 27,958,515,606 | 16,914,802,103–16,945,151,466 | 4,644 |
+
+All seven alternating pairs passed document, exact-pixel,
+process-ownership and kernel exit checks. Vox’s median was
+27,958,515,606 instructions versus Brave’s median lower bound of
+16,962,072,953, or 64.83% more. The conservative ratio
+was 1.6817×. The 10% gate remained
+unmet (`284,457,308,090 > 152,233,218,927`).
+The driver and guard returned 1 for
+the missed threshold. The guard adopted 54 registered
+processes and sampled 868,237,312
+bytes peak RSS. The 18-CPU host’s one-minute launch load
+ranged from 6.59 to 11.39. This comparison
+measures the remaining gap. The matched component trials
+isolate the effect of the direct loads.
+
+### Active archive and native compilation
+
+The explicit LibJS headless smoke passed. A separate cold active
+archive replay installed 14,145 native bodies with zero external
+compiler calls. It ran 34,376 native entries, 373,241 interpreted
+shaped string reads and 113,261 direct virtual length reads.
+
+A fresh process reopened 4,395 compiled bodies with
+`/usr/bin/false` as the external compiler. It ran 391,686
+native entries and 14,123,293 direct steps with zero native
+cache misses, new compilations or external compiler calls.
+Both active captures matched the 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The JavaScriptCore context stayed uninitialized. The browsers,
+drivers and guards exited zero with no reported script errors.
+The two windowed guards sampled 687,079,424 and 548,012,032
+bytes peak RSS.
+
+### Live signed-out conversation
+
+The first live check used separate synthetic key events at
+25 ms intervals. ChatGPT received only the final character.
+The browser exited zero and the reply check and guard
+returned 1 at 1,079,443,456 bytes peak RSS.
+
+A second fresh process received the full input in one native
+event and sent it with Return. The live document and viewport
+showed “Reply with exactly hello” and the reply “hello.”
+LibJS ran 894,313 native entries and 33,697,888 direct native
+steps. JavaScriptCore stayed uninitialized and the browser
+reported zero script errors. The browser, driver and guard
+exited zero at 1,093,976,064 bytes peak RSS. The screenshot
+SHA-256 was
+`15b844ee45245acbe8acae8486fbf60d03949c6f4ae80b5abadc6a0cd102f0b3`.
+
 ## Reserving LibJS native disk-key argument bytes on December 5, 2026
 
 An instrumented cold archive replay used executable SHA-256
