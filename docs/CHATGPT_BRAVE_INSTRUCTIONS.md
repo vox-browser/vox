@@ -1,5 +1,302 @@
 # ChatGPT instruction comparison
 
+## Coalescing repeated LibJS arena roots on December 5, 2026
+
+The NEON marker scans eight candidate words at a time. The first
+plausible pointer in a group still goes through Boehm’s header
+and mark-bit checks. Later candidates use those checks unless
+they repeat the exact preceding candidate address. An identical
+address reaches the same mark bit while the world is stopped.
+The marker keeps the original location of the first reference.
+It resets the comparison at every group boundary and continues
+to scan the remaining scalar words as before. Non-NEON builds
+keep their existing marker. After the matched browser trials,
+`VOX_JS_HEAP_COALESCE_ARENA_ALIASES=1` became the opt-in. The
+ordinary marker is the production default.
+
+### Collector fixture
+
+Each trial performed six full collections over 128 arena ranges
+totaling 64 MiB. Populated cases retained 16,384 distinct objects
+through interior addresses. Consecutive groups allocated one,
+eight or 512 slots for each pointer. The timed region excluded
+allocation and payload validation. Every populated trial checked
+all payloads and object mark bits afterwards. Seven alternating
+pairs per workload used the same `clang -O3` executable.
+
+The preliminary variant compared every candidate with the
+previous one across group boundaries. It increased the sparse
+median from 150,198,078 to 164,250,248 instructions with one
+marker. It was replaced by the group-local variant before the
+production comparison.
+
+| Copies per pointer | Markers | Original median | Coalescing median | Change |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 149,508,408 | 149,371,360 | -0.09% |
+| 1 | 1 | 152,049,623 | 149,690,765 | -1.55% |
+| 8 | 1 | 176,753,467 | 158,944,136 | -10.08% |
+| 512 | 1 | 1,854,124,989 | 854,174,589 | -53.93% |
+| 1 | 4 | 153,182,305 | 150,887,698 | -1.50% |
+| 8 | 4 | 176,724,026 | 157,932,563 | -10.63% |
+| 512 | 4 | 1,868,649,909 | 861,336,970 | -53.91% |
+
+| Copies per pointer | Markers | Original instructions by pair | Coalescing instructions by pair |
+| ---: | ---: | --- | --- |
+| 0 | 1 | 150,897,967 / 149,508,408 / 149,440,621 / 149,744,790 / 149,898,090 / 144,711,651 / 144,763,881 | 149,865,508 / 149,371,360 / 150,123,493 / 150,277,167 / 149,131,587 / 148,574,097 / 144,588,432 |
+| 1 | 1 | 150,234,962 / 157,552,676 / 153,796,483 / 151,800,798 / 152,210,863 / 152,049,623 / 152,000,262 | 148,313,332 / 148,026,135 / 149,690,765 / 149,286,876 / 150,466,331 / 150,351,636 / 150,780,372 |
+| 8 | 1 | 177,690,981 / 175,848,243 / 175,872,204 / 176,753,467 / 176,666,357 / 179,383,009 / 176,897,699 | 158,291,395 / 159,397,224 / 158,944,136 / 158,821,710 / 159,090,559 / 162,213,378 / 158,818,866 |
+| 512 | 1 | 1,857,514,545 / 1,859,690,110 / 1,854,124,989 / 1,854,107,349 / 1,854,080,052 / 1,854,338,875 / 1,854,114,687 | 857,316,887 / 859,649,609 / 854,046,130 / 854,211,845 / 854,089,050 / 854,174,589 / 854,071,444 |
+| 1 | 4 | 153,545,513 / 154,697,295 / 152,477,189 / 152,767,566 / 152,503,839 / 154,522,132 / 153,182,305 | 150,887,698 / 151,163,027 / 150,809,957 / 152,197,267 / 150,265,966 / 153,389,755 / 149,740,754 |
+| 8 | 4 | 176,724,026 / 176,645,132 / 177,822,261 / 177,100,674 / 175,339,314 / 177,224,494 / 176,718,881 | 158,365,859 / 158,459,842 / 157,782,738 / 157,932,563 / 157,647,320 / 159,728,219 / 157,864,262 |
+| 512 | 4 | 1,868,046,322 / 1,861,780,281 / 1,873,452,100 / 1,864,857,095 / 1,868,649,909 / 1,871,489,456 / 1,873,861,266 | 858,966,737 / 860,253,941 / 861,393,265 / 859,005,594 / 861,336,970 / 865,209,521 / 862,139,505 |
+
+The fixture executable SHA-256 was
+`1f44367514aa0540a306d862552bba0a70704c713b8a1f8f0353e1173459bf92`.
+Its source SHA-256 was
+`19aaeddf996b724f1ad10df15fac9ae11df3bb942ebc674d94f3b1f7fa811d62`.
+The compiler and timing guards exited zero at 136,445,952
+and 95,567,872 bytes peak sampled RSS.
+The four-marker diagnostic confirmed four active markers and
+695,296 coalesced references. A scalar build with `-DPOINTER_SHIFT=0`
+kept every tested interior reference and payload. Its guard exited
+zero at 32,768 bytes peak sampled RSS.
+
+### Focused checks
+
+WeakRef and Promise-limit suites passed under both settings in
+default GC, no GC and poisoned production preallocation. The
+production arena-root, scope and trigger suites passed with one
+and four markers. The arena-root suite also passed with the scalar
+marker. It exercises repeated interior pointers and distinct
+pointers across group and chunk boundaries.
+
+V `0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang`.
+Poisoned production tests used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The default, no-GC and production guards exited zero at 1,005,862,912,
+969,932,800 and 1,591,148,544 bytes peak sampled RSS. The exact AST corpus
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production collector diagnostics
+
+Managed receipt `20261205-105802-99b5a85b` published commit
+`6d05995d6` with 33 parallel production C units. Executable
+SHA-256 was
+`6fc4b79f2c0f76f442cb3c9143d4f563e2cf9d5b84ae8dac1013c3aa7a1a4a2e`.
+Verified build-input SHA-256, including existing local changes,
+was `78e8e72fe20a6022279412ff4e3054b1b97b596b304a1f89dcb3f235464c1d5f`.
+The build guard exited zero at 10,727,260,160 bytes peak RSS
+and headless startup passed.
+
+Two active instrumented cold replays compared the original and
+coalescing markers. The eight-second diagnostic with coalescing
+recorded 25,472 repeated candidates in 853,950,880 vector-scanned
+bytes. The original marker recorded no coalescing and scanned
+827,761,920 vector bytes by that point. Both had one active
+marker. Seven collector scopes through PNG encoding accounted
+for 1,676,410,035 and 1,941,639,000 main-thread instructions
+respectively. Different root volumes, native work and tracing
+limit attribution. The traces establish that the new path ran.
+
+Both visits ran LibJS and matched the unchanged active 1× PNG
+SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exited zero at 697,024,512 and
+694,403,072 bytes peak RSS.
+
+### Cold launch with coalescing enabled through PNG capture
+
+The original-URL archive retained its author JavaScript. The
+manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The retained 2× reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Both browsers launched fresh processes with private empty
+profiles and browser caches. The viewport was unfocused at
+1024×768 and 2× with a five-second settle. The rebuilt verifier
+distinguished identical captures from the one-pixel control.
+
+The comparison retained OS filesystem and shader caches.
+Exclusive coalition counts start at coalition creation and
+include exited owned helpers. Vox ends at PNG encoding. Brave’s
+bounds bracket PNG capture and CDP delivery. Content audits and
+teardown follow capture. GPU and outside-coalition work are
+excluded.
+
+Brave version `158.1.100.62` used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,007,076,255 | 17,576,691,279–17,588,076,119 | 3,743 | 6 |
+| 2 | 28,318,150,201 | 17,692,980,247–17,700,508,704 | 3,878 | 6 |
+| 3 | 28,534,531,982 | 17,561,806,521–17,582,994,538 | 3,873 | 6 |
+| 4 | 27,887,412,055 | 17,838,883,858–17,849,930,212 | 3,628 | 6 |
+| 5 | 28,256,353,272 | 17,689,002,741–17,715,350,951 | 3,880 | 6 |
+| 6 | 28,081,637,395 | 17,747,180,214–17,747,468,148 | 3,876 | 6 |
+| 7 | 28,087,664,391 | 17,568,750,334–17,584,160,635 | 3,496 | 6 |
+
+All seven alternating pairs passed content, exact pixels,
+process ownership and normal exit checks. Vox used LibJS and
+kept JavaScriptCore uninitialized. The executable, runtime
+libraries, archive and references retained their hashes.
+
+Vox used 28,087,664,391 median instructions. Brave’s median
+lower bound was 17,689,002,741. The conservative ratio was
+1.6248. The repository’s 10% gate failed
+(`285,345,319,820 > 158,056,258,689`). Driver and guard
+returned 1 on the comparator’s 5% threshold. The guard adopted
+53 processes and sampled 863,109,120 bytes peak RSS. The
+121.3-second cohort began its trials at one-minute loads
+from 3.61 to 6.41 on 18 logical CPUs.
+
+### Matched same-executable comparison
+
+The first four alternating pairs used the same executable,
+cold profiles and caches, and launch-through-PNG contract.
+
+| Pair | Coalescing | Original marker | Compiled bodies | Collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,658,493,325 | 27,775,656,413 | 4,005 / 4,001 | 6 / 6 |
+| 2 | 28,439,897,273 | 27,636,529,913 | 3,877 / 4,003 | 6 / 6 |
+| 3 | 27,699,222,822 | 28,025,837,476 | 3,877 / 3,615 | 6 / 6 |
+| 4 | 28,703,820,448 | 27,473,005,629 | 4,262 / 3,745 | 6 / 6 |
+
+The first coalescing median was 28,069,560,047.5 instructions.
+The original marker’s median was 27,706,093,163, a 1.31%
+increase with coalescing. Two pairs went each way. The ranges
+overlapped and native compilation varied. All captures passed
+content, exact pixels, ownership and normal-exit checks. Driver
+and guard exited 1 on the comparison threshold. The guard
+adopted 16 processes and sampled 767,016,960 bytes peak RSS.
+Trial-start one-minute loads ranged from 6.83 to 10.62 on
+18 logical CPUs during the 73.8-second cohort.
+
+The planned repeat stopped during its third pair with a full
+data volume. Its first two complete pairs passed content and
+pixels and both browsers exited zero. Their coalescing and
+control counts were 28,534,717,057 / 28,324,173,379 and
+28,447,397,778 / 27,841,687,990. The incomplete cohort was
+retained. After freeing disposable profiles and caches from
+finished visits, a new four-pair cohort removed only its own
+disposable profile and HTTP cache after each completed visit.
+Its logs, PNGs, counters and ownership receipts were retained.
+
+The complete repeat on the same executable retained all four
+alternating pairs.
+
+| Pair | Coalescing | Original marker | Compiled bodies | Collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,433,133,699 | 27,061,715,592 | 4,387 / 4,133 | 6 / 6 |
+| 2 | 27,393,848,861 | 27,080,929,446 | 4,136 / 4,264 | 6 / 6 |
+| 3 | 27,363,205,437 | 27,079,017,030 | 4,253 / 4,135 | 6 / 6 |
+| 4 | 27,131,528,322 | 27,018,058,852 | 4,003 / 4,007 | 6 / 6 |
+
+The repeat used more instructions with coalescing in all four
+pairs. The median increased from 27,070,366,311 to
+27,378,527,149, or 1.14%. The instruction ranges were
+27,018,058,852–27,080,929,446 and 27,131,528,322–27,443,133,699
+respectively. Every pair passed content, exact pixels, ownership
+and browser exit checks. The driver and guard returned 1 on
+the comparison threshold. Across 73.3 seconds, the guard adopted
+16 processes and sampled 764,641,280 bytes peak RSS. Trial-start
+one-minute load ranged from 5.01 to 5.87 on 18 logical CPUs.
+
+### Native compilation and live guest chat
+
+The cold active archive visit compiled 14,142 native bodies
+and ran 30,748 native entries. A fresh process reopened 4,397
+bodies with the compiler disabled, zero misses and zero new
+compilation. It ran 391,869 native entries and 14,121,645 fast
+steps. Both visits used LibJS with JavaScriptCore uninitialized
+and matched the active 1× reference. Browser, driver and guard
+exited zero. The guards sampled 718,389,248 and 548,634,624 bytes
+peak RSS respectively.
+
+In a fresh signed-out window over the configured SOCKS route,
+native input submitted “reply with exactly hello” and the page
+displayed “hello” after its initial lightweight transport error.
+LibJS compiled 32,747 bodies in-process and ran 908,236 native
+entries and 29,569,581 fast steps. JavaScriptCore stayed
+uninitialized. The browser, driver and guard exited zero at
+1,141,997,568 bytes peak RSS. The screenshot SHA-256 was
+`f39cf0483e66ada41f12fa7bd87b950ecde6367a0e576c2f67df0dcf23dadfc3`.
+
+### Restored default
+
+Commit `ed8a85a2c` restored the original marker as the default
+and retained coalescing behind `VOX_JS_HEAP_COALESCE_ARENA_ALIASES=1`.
+The arena-root fixture preserves its leading empty group while
+adding duplicate interior pointers to later groups. It passed the
+unset, enabled, disabled and scalar settings under poisoned
+production preallocation. The focused guard exited zero at
+453,967,872 bytes peak RSS.
+
+Managed receipt `20261205-110825-90f2e7a9` published 33 parallel
+production C units. Executable SHA-256 was
+`dd0a2d049643ebf9c467eea7145c59aba0c4ba271e2fdb07b702e8fd2718f602`.
+Verified build-input SHA-256 was
+`8963025fceb7af5b678d2f5214d13dc625adb5475a5c7af31e493a48e5d435d7`.
+The build guard exited zero at 10,801,266,688 bytes peak RSS.
+The final headless startup check passed.
+
+The final cohort used the same archive, engines, reference,
+viewport and launch-through-PNG scope as the enabled cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,529,160,399 | 17,051,454,014–17,061,197,373 | 4,131 | 7 |
+| 2 | 27,064,795,458 | 16,951,671,927–16,969,474,921 | 4,130 | 6 |
+| 3 | 27,257,335,979 | 17,369,391,989–17,385,345,187 | 4,129 | 6 |
+| 4 | 27,095,418,876 | 17,440,725,405–17,466,528,718 | 4,001 | 6 |
+| 5 | 27,593,154,750 | 17,315,563,612–17,341,619,278 | 4,004 | 6 |
+| 6 | 27,146,797,663 | 17,636,380,488–17,672,761,296 | 4,134 | 6 |
+| 7 | 28,057,935,949 | 18,334,098,487–18,364,633,984 | 4,003 | 6 |
+
+All seven restored-default pairs passed content, exact pixels,
+ownership and browser normal-exit checks. The comparison pinned
+the executable, libraries, archive and unchanged references.
+Vox ran LibJS and kept JavaScriptCore uninitialized.
+
+Vox’s median was 27,257,335,979 instructions. Brave’s median
+lower bound was 17,369,391,989. The conservative ratio was
+1.6552, and the 10% gate failed
+(`280,579,359,490 > 152,565,047,343`). The driver and guard
+exited 1 on the driver’s 5% threshold. The guard adopted 53
+processes and sampled 872,218,624 bytes peak RSS. One-minute
+trial-start loads ranged from 4.86 to 6.18 on 18 logical CPUs.
+The cohort took 120.2 seconds.
+
+The restored-default cold active visit compiled 14,142 native
+bodies and ran 24,760 native entries. A fresh process reopened
+4,395 bodies with the compiler disabled, zero misses and zero
+new compilation. It ran 391,779 native entries and 14,118,926
+fast steps. Both visits matched the active reference and ran
+LibJS with JavaScriptCore uninitialized. Browser, driver and
+guard exited zero at 702,218,240 and 559,218,688 bytes peak
+sampled RSS.
+
+The first restored-default signed-out visit over the configured
+SOCKS route submitted “reply with exactly hello” and displayed
+“hello.” The final capture also showed an “Unable to connect”
+notice. LibJS compiled 32,718 bodies in-process, ran 938,487
+native entries and executed 29,083,349 fast steps. JavaScriptCore
+stayed uninitialized. The browser, driver and guard exited zero
+at 1,094,303,744 bytes peak RSS. The capture SHA-256 was
+`a69058c3946e3937ade02f57e1385b7044d57f0e385f00f212ce85bd5f3f6b3a`.
+
+A second fresh window over the same route displayed “hello”
+without the reconnect notice in the final capture. The audit
+still recorded the initial lightweight transport warning. LibJS
+compiled 32,747 bodies in-process, ran 1,033,732 native entries
+and executed 32,186,539 fast steps. JavaScriptCore stayed
+uninitialized. Browser, driver and guard exited zero at
+1,084,817,408 bytes peak RSS. The screenshot SHA-256 was
+`93d4e498e782b75d0ae815825990853da8448c78d9487538e964024f09b7b331`.
+
 ## LibJS bytecode completion checks on December 5, 2026
 
 The previous cold startup sample placed 32 of 512 main-thread
