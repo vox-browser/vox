@@ -18,6 +18,7 @@ const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') !
 const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS') != '0'
 const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
 const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
+const code_cache_pack_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS') != '0'
 
 struct CodeWriter {
 	share_operand_slots bool
@@ -703,6 +704,21 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 
 fn (mut w CodeWriter) identifier(identifier &Identifier) {
 	w.units(*identifier.name)
+	$if little_endian {
+		if code_cache_pack_function_records && !code_cache_generic_scalar_writer {
+			position := identifier.position
+			words := [position.line, position.column, position.offset, identifier.local_index]!
+			flags := [identifier.local_type, identifier.declaration_kind, u8(identifier.is_global),
+				u8(identifier.is_inside_scope_with_eval), u8(identifier.is_inside_with)]!
+			mut fields := [21]u8{}
+			unsafe {
+				C.memcpy(&fields[0], &words[0], sizeof(words))
+				C.memcpy(&fields[16], &flags[0], sizeof(flags))
+			}
+			w.append_fixed(&fields[0], fields.len)
+			return
+		}
+	}
 	w.position(identifier.position)
 	w.u32(identifier.local_index)
 	w.u8(identifier.local_type)
@@ -750,11 +766,35 @@ fn (mut w CodeWriter) function_record(data &JsFunctionData) ! {
 		w.bool(parameter.is_rest)
 	}
 	w.put_u32(length, u32(w.bytes.len - length - 4))
+	w.function_record_flags(data)
+	for name in data.released_bound_names { w.units(name) }
+}
+
+fn (mut w CodeWriter) function_record_flags(data &JsFunctionData) {
+	insights := data.parsing_insights
+	$if little_endian {
+		if code_cache_pack_function_records && !code_cache_generic_scalar_writer {
+			length := i64(data.function_length)
+			count := u32(data.released_bound_names.len)
+			flags := [u8(int(data.kind)), u8(data.is_strict_mode), u8(data.is_arrow_function),
+				u8(insights.uses_this), u8(insights.uses_this_from_environment),
+				u8(insights.contains_direct_call_to_eval), u8(insights.might_need_arguments_object),
+				u8(data.released_simple_parameters), u8(data.released_needs_arguments),
+				u8(data.released_field_initializer)]!
+			mut fields := [22]u8{}
+			unsafe {
+				C.memcpy(&fields[0], &length, sizeof(length))
+				C.memcpy(&fields[8], &flags[0], sizeof(flags))
+				C.memcpy(&fields[18], &count, sizeof(count))
+			}
+			w.append_fixed(&fields[0], fields.len)
+			return
+		}
+	}
 	w.i64(data.function_length)
 	w.u8(u8(int(data.kind)))
 	w.bool(data.is_strict_mode)
 	w.bool(data.is_arrow_function)
-	insights := data.parsing_insights
 	w.bool(insights.uses_this)
 	w.bool(insights.uses_this_from_environment)
 	w.bool(insights.contains_direct_call_to_eval)
@@ -763,7 +803,6 @@ fn (mut w CodeWriter) function_record(data &JsFunctionData) ! {
 	w.bool(data.released_needs_arguments)
 	w.bool(data.released_field_initializer)
 	w.u32(u32(data.released_bound_names.len))
-	for name in data.released_bound_names { w.units(name) }
 }
 
 fn (mut r CodeReader) parameters() ![]FunctionParameter {

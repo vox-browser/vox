@@ -68,6 +68,56 @@ fn test_cache_direct_constants_keep_serialized_tags_and_payload_bits() {
 	}
 }
 
+fn test_cache_function_metadata_keeps_field_order_and_alignment() {
+	name := utf16_string_from_code_units([u16(0x03bb), 0xd800])
+	identifier := &Identifier{
+		name: &name
+		position: Position{line: 0x01020304, column: 0x11121314, offset: 0x21222324}
+		local_index: 0x31323334
+		local_type: 2
+		declaration_kind: 1
+		is_global: true
+		is_inside_with: true
+	}
+	record := &JsFunctionData{
+		source_text_start: 0x41424344
+		source_text_end: 0x51525354
+		function_length: 0x0102030405060708
+		kind: .async_generator
+		is_strict_mode: true
+		parsing_insights: FunctionParsingInsights{uses_this: true, contains_direct_call_to_eval: true}
+		released: true
+		released_needs_arguments: true
+		released_bound_names: [name]
+	}
+	for capacity in [0, 17, 128] {
+		mut writer := CodeWriter{bytes: []u8{cap: capacity}}
+		writer.u8(0x7f)
+		writer.identifier(identifier)
+		record_offset := writer.bytes.len
+		writer.function_record(record)!
+		assert writer.bytes[1..record_offset] == [
+			u8(2), 0, 0, 0, 0, 0xbb, 0x03, 0, 0xd8,
+			4, 3, 2, 1, 0x14, 0x13, 0x12, 0x11, 0x24, 0x23, 0x22, 0x21,
+			0x34, 0x33, 0x32, 0x31, 2, 1, 1, 0, 1,
+		]
+		assert writer.bytes[record_offset..record_offset + 39] == [
+			u8(0), 0x44, 0x43, 0x42, 0x41, 0x54, 0x53, 0x52, 0x51, 0, 0, 0, 0, 0, 0, 0, 0,
+			8, 7, 6, 5, 4, 3, 2, 1, u8(int(FunctionKind.async_generator)), 1, 0,
+			1, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0,
+		]
+		mut reader := CodeReader{bytes: writer.bytes, offset: 1}
+		decoded_identifier := reader.identifier()!
+		assert *decoded_identifier.name == name
+		assert decoded_identifier.position == identifier.position
+		assert reader.offset == record_offset
+		decoded := reader.function_record()!
+		assert decoded.function_length == record.function_length
+		assert decoded.released_bound_names == [name]
+		assert reader.offset == writer.bytes.len
+	}
+}
+
 fn code_cache_round_trip(executable &Executable, context CodeCacheContext, synthesized map[voidptr]int, mut vm VM) {
 	mut writer := CodeWriter{}
 	writer.executable(executable, synthesized) or { panic(err) }
