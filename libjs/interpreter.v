@@ -701,6 +701,7 @@ const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == 
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
+const interpreted_call_argument_spans = os.getenv('VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS') != '0'
 
 // Interpreter/Interpreter.cpp::VM::run_executable, with a V dispatch loop in
 // place of the generated assembly interpreter. Ordinary calls allocate their
@@ -1011,7 +1012,18 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					right := unsafe { values[slot.rhs] }
 					if !left.is_special_empty_value() && !right.is_special_empty_value() {
 						frame.program_counter = pc
-						result := vm.execute_call_instruction(instruction, executable, left, right) or {
+						// A mutable executable can change the argument vector without
+						// invalidating its ordinary slots. Only use cached call spans
+						// for bytecode covered by the compiler's ownership contract.
+						span := if interpreted_call_argument_spans && layout_vouched && u64(slot.src) <= required {
+							u32(slot.src)
+						} else { u32(0) }
+						if span != 0 {
+							if mut tier := vm.native_tier {
+								if tier.diagnostics { tier.activity.interpreted_call_argument_plans++ }
+							}
+						}
+						result := vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, span, 0) or {
 							if !is_throw_completion(err) { return err }
 							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
 								pc = frame.program_counter

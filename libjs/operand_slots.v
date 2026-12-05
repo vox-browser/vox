@@ -12,7 +12,7 @@ struct OperandSlots {
 	dst u16
 	lhs u16
 	rhs u16
-	src u16
+	src u16 // Call uses this field for the first contiguous argument slot plus one.
 }
 
 // Operand.validated_slot()'s per-type bases, indexed by the operand tag.
@@ -30,13 +30,29 @@ fn operand_slot(operand Operand, bases [4]u32) u32 {
 }
 
 @[inline]
-fn instruction_operand_slots(instruction &Instruction, bases [4]u32) OperandSlots {
+fn instruction_operand_slots(instruction &Instruction, bases [4]u32, operands []Operand) OperandSlots {
 	return OperandSlots{
 		dst: u16(operand_slot(instruction.dst, bases))
 		lhs: u16(operand_slot(instruction.lhs, bases))
 		rhs: u16(operand_slot(instruction.rhs, bases))
-		src: u16(operand_slot(instruction.src, bases))
+		src: if instruction.op == .call { compact_call_argument_span(instruction.arguments, bases, operands) }
+		else { u16(operand_slot(instruction.src, bases)) }
 	}
+}
+
+// Call has no src operand. A nonzero entry names a contiguous slice of
+// pre-argument frame slots, with zero selecting ordinary argument resolution.
+fn compact_call_argument_span(arguments InstructionArguments, bases [4]u32, operands []Operand) u16 {
+	count := arguments.len
+	if count == 0 || count > call_argument_workspace_capacity
+		|| u64(arguments.offset) + count > u64(operands.len) { return 0 }
+	start := unsafe { &Operand(operands.data) + arguments.offset }
+	first := operand_slot(unsafe { start[0] }, bases)
+	if first >= 0xffff || u64(first) + count > u64(bases[3]) { return 0 }
+	for index in u32(1) .. count {
+		if operand_slot(unsafe { start[index] }, bases) != first + index { return 0 }
+	}
+	return u16(first + 1)
 }
 
 fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
@@ -46,7 +62,7 @@ fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
 		instructions := &Instruction(executable.instructions.data)
 		output := &OperandSlots(slots.data)
 		for index in 0 .. count {
-			output[index] = instruction_operand_slots(&instructions[index], bases)
+			output[index] = instruction_operand_slots(&instructions[index], bases, executable.argument_operands)
 		}
 	}
 	return slots

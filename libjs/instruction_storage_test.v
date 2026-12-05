@@ -131,7 +131,7 @@ fn test_published_integer_records_are_atomic_and_values_are_scanned() {
 		assert C.GC_get_kind_and_size(executable.constants.data, unsafe { nil }) != C.GC_I_PTRFREE
 		assert copied.data != executable.instructions.data
 		assert copied == executable.instructions
-		assert slots[0] == instruction_operand_slots(&copied[0], executable.operand_bases())
+		assert slots[0] == instruction_operand_slots(&copied[0], executable.operand_bases(), executable.argument_operands)
 		assert vm.run(mut script)!.as_string().str() == 'alive'
 	}
 }

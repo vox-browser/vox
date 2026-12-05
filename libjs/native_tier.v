@@ -147,6 +147,7 @@ pub mut:
 	inline_interpreted_binding_hint_hits u64
 	direct_property_membership_checks u64
 	reserved_compiler_outputs u64
+	interpreted_call_argument_plans u64
 }
 
 pub struct NativeCodeStats {

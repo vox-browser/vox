@@ -29,7 +29,7 @@ import time
 // its environment. VOX_LIBJS_CODE_CACHE=0 disables the cache;
 // VOX_LIBJS_CODE_CACHE_LIMIT_MB bounds its directory, oldest use first.
 
-const code_cache_magic = 'VOXJSCC8'
+const code_cache_magic = 'VOXJSCC9'
 const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
 const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FILE_WRITER') == '1'
@@ -125,6 +125,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_DIRECT_PROPERTY_MEMBERSHIP',
 			'VOX_LIBJS_RESERVE_COMPILER_OUTPUT_BUFFERS',
 			'VOX_LIBJS_PACK_CLOSURE_RECORDS',
+			'VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS',
 			'VOX_LIBJS_MATCH_LIVE_VALIDATION_SHAPE', 'VOX_LIBJS_DIRECT_NATIVE_INVOCATION',
 			'VOX_LIBJS_SPECIALIZE_LIMITED_RUNNER',
 			'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN', 'VOX_LIBJS_UTF16_LOOKUP_ARRAY_WALK',

@@ -453,7 +453,7 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 				padding := destination + index * int(sizeof(Instruction)) + 30
 				padding[0] = 0
 				padding[1] = 0
-				slots[index] = instruction_operand_slots(&source[index], bases)
+				slots[index] = instruction_operand_slots(&source[index], bases, executable.argument_operands)
 			}
 			return
 		}
@@ -473,7 +473,7 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 			record.strict = instruction.strict
 			record.annex_b = instruction.annex_b
 			record.arguments = instruction.arguments
-			if prepared == nil { slots[index] = instruction_operand_slots(instruction, bases) }
+			if prepared == nil { slots[index] = instruction_operand_slots(instruction, bases, executable.argument_operands) }
 		}
 		if prepared != nil { C.memcpy(slots, prepared, uint(slot_bytes)) }
 	}

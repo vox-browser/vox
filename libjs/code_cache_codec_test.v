@@ -92,6 +92,7 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 		local_index_base: 7
 		constants: [js_undefined()]
 		instructions: [call]
+		argument_operands: [Operand.register(4), Operand.register(5), Operand.local(0)]
 	}
 	if code_cache_has_bulk_instruction_layout() {
 		unsafe {
@@ -120,7 +121,7 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	assert reader.bytecode_records_at[Instruction](instruction_start, 1) == [call]
 	slot_start := reader.raw_start(1, int(sizeof(OperandSlots)))!
 	assert slot_start % 8 == 0
-	assert reader.bytecode_records_at[OperandSlots](slot_start, 1) == [OperandSlots{7, 9, 11, 5}]
+	assert reader.bytecode_records_at[OperandSlots](slot_start, 1) == [OperandSlots{7, 9, 11, 8}]
 	view_reader := CodeReader{bytes: writer.bytes, views: true}
 	assert view_reader.can_view()
 	view := view_reader.bytecode_records_at[Instruction](instruction_start, 1)
@@ -134,7 +135,7 @@ fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	shared.instructions(executable)
 	shared.u8(99)
 	assert shared.bytes == writer.bytes
-	assert executable.operand_slots == [OperandSlots{7, 9, 11, 5}]
+	assert executable.operand_slots == [OperandSlots{7, 9, 11, 8}]
 	assert voidptr(executable.operand_slots_for(executable.operand_bases())) == executable.operand_slots.data
 }
 

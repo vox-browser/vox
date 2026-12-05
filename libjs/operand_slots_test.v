@@ -29,12 +29,62 @@ fn test_operand_slots_address_every_operand_kind() {
 				assert slots.dst == u16(operand_slot(instruction.dst, bases))
 				assert slots.lhs == u16(operand_slot(instruction.lhs, bases))
 				assert slots.rhs == u16(operand_slot(instruction.rhs, bases))
-				assert slots.src == u16(operand_slot(instruction.src, bases))
+				if instruction.op != .call { assert slots.src == u16(operand_slot(instruction.src, bases)) }
 			}
 		} else {
 			assert false
 		}
 	}
+}
+
+fn test_compact_call_arguments_record_only_contiguous_slots() {
+	bases := [u32(0), 5, 12, 18]!
+	operands := [Operand.local(5), Operand.register(11), Operand.constant(0), Operand.local(0), Operand.argument(0)]
+	assert compact_call_argument_span(InstructionArguments{0, 3}, bases, operands) == 11
+	assert compact_call_argument_span(InstructionArguments{0, 4}, bases, operands) == 0
+	assert compact_call_argument_span(InstructionArguments{4, 1}, bases, operands) == 0
+	assert compact_call_argument_span(InstructionArguments{4, 2}, bases, operands) == 0
+	assert compact_call_argument_span(InstructionArguments{0, 0}, bases, operands) == 0
+	assert compact_call_argument_span(InstructionArguments{1, 1}, bases, operands) == 12
+}
+
+fn test_compact_call_spans_follow_the_compiler_ownership_contract() {
+	for immutable in [false, true] {
+		mut vm := VM.create()
+		vm.use_immutable_compiler_executables(immutable)!
+		create_simple_execution_context(mut vm)
+		vm.profile_native_code()!
+		defer { vm.close_native_code() or {} }
+		vm.diagnose_native_code(true)!
+		assert operand_slots_eval(mut vm, 'function n(x){return x+1}function f(x){return n(x)}f(40)+f(0)')!.as_i32() == 42
+		activity := vm.diagnose_native_code(false)!
+		if immutable && interpreted_call_argument_spans && inline_interpreter_dispatch {
+			assert activity.interpreted_call_argument_plans == 4
+		} else {
+			assert activity.interpreted_call_argument_plans == 0
+		}
+	}
+}
+
+fn test_call_with_changed_arguments_reads_the_current_operands() {
+	mut vm := VM.create()
+	vm.use_immutable_compiler_executables(true)!
+	create_simple_execution_context(mut vm)
+	assert operand_slots_eval(mut vm, 'function g(x){return x}function f(){return g(1)+3}f()')!.as_i32() == 4
+	function := vm.global_object().get(mut vm, PropertyName.from_str('f'))!
+	callable := function.as_function()
+	assert callable is ECMAScriptFunction
+	mut executable := callable.executable
+	constant := executable.constants.index(Value.from_i32(3))
+	assert constant >= 0
+	vm.use_immutable_compiler_executables(false)!
+	for instruction in executable.instructions {
+		if instruction.op == .call {
+			executable.argument_operands[instruction.arguments.offset] = Operand.constant(u32(constant))
+			break
+		}
+	}
+	assert call(mut vm, function, js_undefined(), [])!.as_i32() == 6
 }
 
 fn test_compact_operand_slots_keep_the_full_u16_range_and_use_wide_execution_after_it() {

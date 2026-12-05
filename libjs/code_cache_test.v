@@ -17,6 +17,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_DIRECT_PROPERTY_MEMBERSHIP',
 		'VOX_LIBJS_RESERVE_COMPILER_OUTPUT_BUFFERS',
 		'VOX_LIBJS_PACK_CLOSURE_RECORDS',
+		'VOX_LIBJS_INTERPRETED_CALL_ARGUMENT_SPANS',
 		'VOX_LIBJS_SHORT_UTF16_COMPARE',
 		'VOX_LIBJS_SPECIALIZE_LIMITED_RUNNER',
 		'VOX_LIBJS_SCAN_CALL_ARGUMENT_SUFFIXES',
@@ -747,7 +748,7 @@ fn test_pending_records_survive_in_place_writes_growth_and_rollback() {
 		assert unsafe { vmemcmp(source.pending + span.offset, reference.bytes.data, span.len) } == 0
 	}
 	source.drop_pending()
-	assert small.operand_slots == [instruction_operand_slots(&value, small.operand_bases())]
+	assert small.operand_slots == [instruction_operand_slots(&value, small.operand_bases(), small.argument_operands)]
 	assert large.operand_slots == large.compute_operand_slots(large.operand_bases())
 }
 
