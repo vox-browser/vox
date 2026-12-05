@@ -1,5 +1,249 @@
 # ChatGPT instruction comparison
 
+## Prioritizing later hot LibJS functions at the quiet checkpoint on December 5, 2026
+
+A cold timeline on the previous production executable
+`06fc1abe7e972a7588a28f949cca150bfd59c36ff021e3ae1bf9bc42b2481fcc`
+first observed 32 mapped eager bodies at 2.72 seconds.
+The next large burst increased the interpreted call count
+from 13,911 at 3.35 seconds to 271,886 at 4.63 seconds.
+At least 128 bodies were first observed at 7.11 seconds.
+The archive loaded under LibJS with JavaScriptCore
+uninitialized. Timeline entries are first observations
+from periodic audits with load-stage instrumentation.
+The observer and guard exited zero at 734,461,952 bytes
+peak sampled RSS.
+
+The quiet checkpoint can now select one small hot batch after
+earlier eager batches have installed code and before ordinary
+cold-key draining. It uses the existing hot ranking and
+16-body and 1,024-bytecode-instruction limits. It requires
+the packaged macOS arm64 mapping path. The same background
+worker installs or publishes the batch, and the next
+checkpoint resumes the ordinary queue.
+The quiet hot scheduler is available through
+`VOX_LIBJS_NATIVE_CACHE_QUIET_HOT_BATCH=1` and is opt-in.
+The two policies use the same cache identity in one executable.
+
+### Compiled startup fixture
+
+Both policies installed a first eager body from a fresh
+cache with the packaged runner. The fixture then called a
+later arithmetic function repeatedly and entered the
+ordinary checkpoint with more than 256 deferred keys.
+The quiet hot policy mapped the 17-instruction function
+without an external compiler. The previous scheduler
+resolved its first ordinary slice. The measured region
+ran 4,000 subsequent calls and checked the sum. It excludes
+compilation and runs with execution diagnostics disabled.
+An untimed eligibility check recorded 32 native entries
+and 56,544 directly lowered steps with the feature enabled
+and zero with it disabled. A fresh VM reused the later body
+with `/usr/bin/false` configured as its compiler.
+
+| Pair | Earlier scheduler | Quiet hot batch |
+| ---: | ---: | ---: |
+| 1 | 529,533,998 | 344,241,000 |
+| 2 | 529,522,548 | 344,563,493 |
+| 3 | 530,421,902 | 344,377,675 |
+| 4 | 530,120,232 | 344,455,545 |
+| 5 | 530,580,739 | 344,633,575 |
+| 6 | 529,522,150 | 344,434,377 |
+| 7 | 529,342,132 | 344,331,088 |
+
+The median through those calls went from 529,533,998 to
+344,434,377 instructions, down 34.96%. The fixture's
+source SHA-256 was
+`66227380aa992eeed1e9a6614d84fd3f66afd7bffbb6b5d922e06c2b11a7634c`.
+Fixture executable and packaged runner SHA-256 were
+`b023901bf4c1abe8ad685f3a87bc457fb5c1bc7dac5cca1b8ff202569f5f8176`
+and
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`.
+The component build and timing guards exited zero at
+1,584,889,856 and 76,152,832 bytes peak RSS.
+The first fixture build mixed optional propagation with a
+result-returning function. Its first runtime retry also
+lacked the explicit packaged runner needed by the separate
+test VM. The reported run supplies that runner and passes
+both checks.
+
+### Focused checks
+
+The startup batch, startup work, arm64 mapper, and native cache
+completion suites passed with both policies in default GC,
+no GC and poisoned production preallocation. The scheduler
+regression checks the one-time promotion after an eager batch,
+preservation of the deferred queue, and continuation into
+ordinary key resolution.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G
+-cc clang`. Production preallocation used `-prod -parallel-cc
+-prealloc -gc none -d vox_js_heap` with staged compiler
+SHA-256 `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The three focused guards exited zero at peaks of
+1,020,379,136, 1,035,223,040 and 1,621,000,192 bytes RSS.
+The exact AST suite passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch at 962,904,064 bytes RSS.
+The guarded pixel verifier reported zero differences on the
+identical one-pixel control and one on the changed control.
+
+### Production capture protocol
+
+Both comparisons used the sealed original-origin archive
+with original author scripts, fresh private profiles and caches,
+an unfocused 1024×768 viewport at 2×, and a five-second settle.
+OS filesystem and shader caches were retained. The archive
+manifest and 2× reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Exclusive Apple resource coalition counters include aggregate
+work of owned helpers that have exited. They start at coalition
+creation. Vox ends at completed PNG encoding. Brave brackets
+PNG capture and CDP delivery. Audits and teardown follow the
+capture. GPU and outside-coalition work is excluded. Brave
+`158.1.100.62` used executable and framework SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The experimental control build receipt `20261205-132740-b6b8eb45` published
+`98a647b3c` with 33 parallel production C units. Executable
+SHA-256 was
+`7bdcbc44400b7907cd9d693db29780a0bddce80de9176d164b0c22e15617a6f2`.
+The verified input SHA-256, which includes existing local
+source changes, was
+`362a5b189450e5c7e279d1ea7351b11af68b7322dd64618852cef601ee9e884a`.
+The build guard exited zero at 10,775,691,264 bytes peak
+sampled RSS. The explicit LibJS headless smoke check passed.
+
+### Same-executable scheduling comparison
+
+| Pair | Quiet hot instructions | Earlier instructions | Compiled bodies, quiet / earlier | Quiet hot bodies | Heap collections, quiet / earlier |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,186,604,395 | 26,889,227,168 | 5,287 / 4,897 | 9 | 6 / 6 |
+| 2 | 26,810,563,295 | 26,769,879,590 | 3,753 / 4,008 | 5 | 6 / 5 |
+| 3 | 27,931,917,519 | 27,464,886,931 | 3,764 / 3,994 | 11 | 7 / 7 |
+| 4 | 26,669,233,369 | 26,951,840,550 | 3,898 / 3,877 | 16 | 5 / 6 |
+
+All eight observations passed exact pixels, content, backend,
+input identity, process ownership and normal exits. The quiet
+hot median was 26,998,583,845 versus 26,920,533,859
+instructions, a 0.29% increase. Ranges overlap and both
+collection count and native compilation varied. The results
+leave the page-level effect uncertain. The feature remains
+opt-in.
+
+The comparator and guard exited 1 under the comparator's
+gate. The four-pair control is diagnostic-only. The guard
+adopted 16 processes and sampled 770,113,536 bytes peak RSS.
+Trial-start one-minute loads ranged from 19.14 to 50.48 on
+18 logical CPUs over 74.0 seconds.
+
+### Instrumented scheduling timeline
+
+The enabled diagnostic first observed 12 quiet hot bodies
+installed at 3.31 seconds. The cold keys drained and at
+least 128 compiled bodies appeared at 5.15 seconds when
+enabled and 4.93 seconds with the earlier policy. At
+3.31 seconds, the enabled run had already recorded 357,076
+metered interpreted calls and 29,770 native entries. That
+entry count stayed flat until the first ordinary bulk
+batches arrived. Eager bodies also varied, at 37 and 33.
+The periodic samples establish the extra installation
+before the bulk drain. They leave its page-level execution
+benefit unresolved.
+
+Both diagnostics ran LibJS with JavaScriptCore uninitialized,
+zero external compiler invocations and zero reported script
+errors. Browser, driver and guard exits were zero at
+716,554,240 and 753,745,920 bytes peak RSS.
+
+The timeline window captures differed by 397 pixels within
+the native status bar. The 65×11 difference bounds started
+at (923, 863) in the 1024×880 window.
+
+### Default policy verification
+
+The scheduling switch defaults to off. The startup batch
+suite passed with the switch unset in all three memory
+modes. Guard peaks were 999,211,008, 980,303,872 and
+1,610,170,368 bytes RSS. The exact AST rerun again passed
+99 of 100 and exited 1 on `classes.js` at 900,546,560
+bytes peak RSS.
+
+Managed receipt `20261205-133401-6092d548` published
+default policy commit `6d60214f9` with 33 parallel
+production C units. Executable SHA-256 was
+`808a0f0929fee15700401310064085cbbf5d0f5f660df90f3d90fe6c55e7f3b4`.
+Verified inputs, including existing local source changes,
+had SHA-256
+`527bf55d822b33a65e9ba057dd8cdd3e66ab80366912e924454239c708451f78`.
+The build guard exited zero at 10,754,293,760 bytes peak
+sampled RSS. The explicit LibJS headless smoke passed.
+
+### Cold launch comparison with Brave
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,993,879,918 | 17,377,189,550–17,400,190,963 | 4,131 |
+| 2 | 26,931,026,602 | 16,940,144,338–16,945,361,259 | 4,388 |
+| 3 | 27,177,781,541 | 16,966,933,376–16,978,440,364 | 3,998 |
+| 4 | 27,070,469,324 | 17,106,331,418–17,116,863,428 | 4,124 |
+| 5 | 27,240,985,606 | 17,021,548,108–17,055,252,487 | 4,134 |
+| 6 | 27,266,194,033 | 16,948,297,993–16,971,002,553 | 4,002 |
+| 7 | 27,003,505,611 | 16,995,162,712–17,023,177,724 | 4,383 |
+
+All seven alternating pairs passed content, exact pixels,
+process ownership, input identity and normal exits. Vox
+ran LibJS with JavaScriptCore uninitialized. Each Vox
+trial counted six collections and zero quiet hot bodies.
+Vox's median was 27,070,469,324 instructions. Brave's
+median lower bound was 16,995,162,712. The conservative
+ratio was 1.6096. The repository's 10% gate failed
+(`272,661,940,330 > 152,461,299,042`).
+The comparator and guard exited 1 under the comparator's
+5% gate. The guard adopted 51 processes and sampled
+860,405,760 bytes peak RSS. Trial-start one-minute loads
+ranged from 6.69 to 9.96 on 18 logical CPUs over
+123.4 seconds.
+
+### Active archive and native-cache checks
+
+Both final-build cold diagnostics matched the active 1×
+reference PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The opt-in visit selected eight quiet hot bodies spanning
+1,024 bytecode instructions. The default visit selected zero.
+LibJS compiled 10,007 and 9,949 total native bodies and ran
+26,868 and 27,148 native entries, respectively. Both visits
+kept JavaScriptCore uninitialized, made zero external
+compiler calls, and reported zero script errors. The browser,
+driver and guard exited zero at 704,774,144 and 710,049,792
+bytes peak RSS.
+
+The default cold training visit compiled 14,142 bodies.
+A fresh process reopened 4,397 compiled bodies with
+`/usr/bin/false` configured as the compiler, zero cache
+misses, zero new bodies and zero compiler calls. It ran
+391,865 native entries and 14,121,550 directly lowered
+steps. Both visits matched the active reference and
+used LibJS with JavaScriptCore uninitialized. The
+browser, driver and guard exited zero at 715,145,216
+and 538,001,408 bytes peak RSS.
+
+### Live signed-out prompt
+
+A fresh window submitted “reply with exactly hello” and
+displayed a separate “hello” after an initial lightweight
+transport warning. LibJS compiled 32,747 bodies in-process
+and executed 695,202 native entries and 26,529,855 directly
+lowered steps. JavaScriptCore stayed uninitialized. Browser,
+driver and guard exited zero at 1,156,513,792 bytes peak
+sampled RSS. The window PNG SHA-256 was
+`15d10ecfa3af38405fab034997ed894d69dadfcc5f47e2ba9a8c5760af58d06e`.
+
 ## Reading shaped properties in the LibJS interpreter loop on December 5, 2026
 
 A seven-second wall-stack sample of the archived page started
