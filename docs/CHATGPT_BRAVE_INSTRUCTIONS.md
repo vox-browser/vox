@@ -1,5 +1,192 @@
 # ChatGPT instruction comparison
 
+## Sharing column flex intrinsic heights on December 5, 2026
+
+An active cold archive trace on executable SHA-256
+`a0cfa523c34b11bda1c3cc240fbefcdb9be9c471c46f6849a73034f72fe25a2b`
+counted 1,429,968,302 exclusive main-thread instructions in six
+absolute-positioned layout scopes. It matched the active 1× capture
+and kept JavaScriptCore uninitialized. The browser, driver and guard
+exited zero at 809,943,040 bytes peak sampled RSS. In a four-second
+wall sample starting 0.7 seconds after launch, 43 of the 44 main-thread
+observations under the positioned walk were inside the positioned
+box’s formatting context. Grid block contributions and nested column
+flex layout dominated those stacks. The trace includes instrumentation.
+
+At a definite width, the horizontal single-line column flex algorithm
+uses the same unconstrained main size and intrinsic layout mode for
+min-content and max-content height. The min-content request now uses
+the max-content cache for eligible boxes. The path keeps separate
+measurements for other flex modes, replaced boxes, specialized roots
+and preferred aspect ratios. `VOX_LAYOUT_SPLIT_COLUMN_FLEX_INTRINSIC_HEIGHTS=1`
+uses separate measurements. `VOX_LAYOUT_VERIFY_COLUMN_FLEX_INTRINSIC_HEIGHTS=1`
+records both answers in a diagnostic visit.
+
+### Layout fixtures
+
+A positioned grid with nested flex items ran ten fresh document layouts
+per trial. Both policies returned identical geometry signatures in
+seven alternating pairs. The targeted audit compared 190 shared
+height requests against separate min-content measurements and found
+zero differences. A fixture with row flex containers exercised the
+unchanged branch.
+
+| Fixture | Separate median | Shared median | Change |
+| --- | ---: | ---: | ---: |
+| Positioned grid with column flex | 311,049,604 | 306,926,694 | −1.33% |
+| Positioned grid with row flex | 418,595,403 | 418,685,514 | +0.02% |
+
+| Pair | Column, separate / shared | Row, separate / shared |
+| ---: | ---: | ---: |
+| 1 | 310,588,041 / 306,892,093 | 418,595,403 / 418,371,504 |
+| 2 | 310,419,401 / 306,396,937 | 418,728,971 / 418,828,957 |
+| 3 | 311,049,604 / 307,507,326 | 419,198,548 / 419,908,102 |
+| 4 | 311,673,799 / 306,926,694 | 418,940,472 / 418,685,514 |
+| 5 | 311,266,957 / 307,776,962 | 418,263,293 / 416,998,423 |
+| 6 | 311,370,708 / 307,618,747 | 418,004,790 / 418,370,696 |
+| 7 | 310,780,396 / 306,479,688 | 417,929,855 / 419,897,405 |
+
+The production-preallocation fixture executable SHA-256 was
+`2dd64959e1460d862d134d9bc7a2da5ae262877a93841e7abd4fa0dcceb07b2c`.
+The fixtures’ SHA-256 values were
+`1dfcb5c595ccdb997ce5a9f4b721f2eb53d7f14e4c6e52b514d782742c47e42e`
+and `d06cf476b92dd89b1ac1185990463a4a8ea6bd83b721e0424472634244addcdb`.
+The fixture build and timed guard exited zero at 6,285,033,472 and
+161,579,008 bytes peak sampled RSS. Host one-minute load began at
+20.91 on 18 logical CPUs.
+
+### Focused checks
+
+Commit `cdb66b960` exercised the two new intrinsic-height tests,
+three absolute-positioning tests and the grid block-height oracle.
+Both policies ran in default GC, `-gc none` and production preallocation
+with retired-heap and arena poisoning, for 36 test-function executions.
+The normal V test build exceeded the memory guard. A temporary
+parallel-C runner compiled the same assertions as explicit failure
+checks and verified that deliberate failures remained enabled. The
+compile and runtime guards exited zero under that runner. Peak
+sampled runtime RSS was 101,122,048, 42,696,704 and 90,390,528 bytes.
+
+The V checkout reported `0.5.2 93c6188`. The guarded runner and fixture
+used `-enable-globals -memory-limit 10G -cc clang -prod -parallel-cc`
+and compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+Production storage used `-prealloc -gc none -d vox_js_heap`. The
+exact LibJS AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Cold launch through PNG capture
+
+The managed build used 33 C units and passed the headless smoke.
+The executable SHA-256 was
+`9ac6e513f1be842e7d2f93992328868636da5a97b4ee28858a74d98f5f4a3970`.
+The verified input SHA-256
+`2dfe8832744c4ce981f7cf55d4df2e8d4cd2a1178529296642f6c13e422c8b8e`
+included existing local changes. The build guard exited zero at
+10,756,636,672 bytes peak sampled RSS.
+
+An instrumented active archive visit compared all 130 shared
+height answers against separate measurements. Every result matched,
+as did the retained active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+LibJS compiled 11,447 bodies in-process and ran 32,124 native entries.
+JavaScriptCore stayed uninitialized. The browser, driver and guard
+exited zero at 687,620,096 bytes peak sampled RSS.
+
+The uninstrumented Brave cohort used fresh processes, private profiles
+and empty browser caches. Both browsers ran the original archived
+scripts and captured an unfocused 1024×768 viewport at 2× after a
+five-second settle. Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+OS filesystem and shader caches were retained. Exclusive coalition
+counts include exited owned helpers. Vox ends at PNG encoding. Brave’s
+bounds bracket capture and CDP delivery. The counts exclude GPU and
+outside-coalition work. Audits and teardown follow capture.
+
+Brave app version was `158.1.100.62`, with executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The browser, native-library, tool and archive identities held
+during the cohort.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,947,983,832 | 17,326,640,940–17,334,821,956 | 6,565 | 6 |
+| 2 | 27,667,313,891 | 16,861,940,508–16,904,963,654 | 6,944 | 6 |
+| 3 | 28,158,349,245 | 16,958,260,717–16,968,777,912 | 6,826 | 6 |
+| 4 | 28,242,707,733 | 17,139,010,940–17,147,789,286 | 6,822 | 6 |
+| 5 | 28,052,422,012 | 16,995,992,849–17,003,227,333 | 6,946 | 6 |
+| 6 | 27,764,661,690 | 16,974,748,169–16,983,040,290 | 6,437 | 6 |
+| 7 | 28,847,532,500 | 16,988,473,947–16,996,315,444 | 6,950 | 7 |
+
+All seven alternating pairs passed content, exact-pixel, ownership
+and kernel exit checks. Vox stayed on LibJS with JavaScriptCore
+uninitialized. Its median was 28,052,422,012 instructions, 65.13%
+above Brave’s median lower bound of 16,988,473,947. The conservative
+ratio was 1.7108×. The 10% gate remained unmet
+(`288,475,325,000 > 151,757,464,572`). The comparator and guard
+exited 1 under the faster-browser gate. The guard adopted 56
+processes and sampled 899,301,376 bytes peak RSS. One-minute launch
+loads ranged from 26.46 to 57.51 on 18 logical CPUs.
+
+### Same-executable control
+
+The four alternating cold pairs used the same Vox executable with
+the shared height cache enabled or disabled. Both arms used the
+same archive, content and pixel references and launch endpoint.
+
+| Pair | Shared | Separate | Compiled bodies, shared / separate | Collections, shared / separate |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 28,181,018,064 | 27,574,538,145 | 6,821 / 6,946 | 6 / 6 |
+| 2 | 28,068,856,588 | 28,138,889,474 | 6,817 / 6,562 | 6 / 6 |
+| 3 | 28,236,474,008 | 28,725,692,990 | 6,693 / 6,950 | 6 / 7 |
+| 4 | 28,167,344,349 | 28,340,523,050 | 6,690 / 7,210 | 6 / 6 |
+
+The shared median was 0.23% lower. The ranges overlapped, and the
+third separate visit performed an extra heap collection. One-minute
+launch loads ranged from 31.11 to 117.93 on 18 logical CPUs. These
+visits showed no clear whole-page gain.
+
+All eight launches passed content, exact-pixel, ownership and
+kernel exit checks. The guard adopted 16 processes and sampled
+747,028,480 bytes peak RSS. The comparison summary remained
+diagnostic. The temporary Python wrapper dropped the comparator’s
+diagnostic exit status, so the wrapper and guard logged exit zero.
+The per-launch and summary receipts were checked directly.
+
+### Native compilation and live chat
+
+An active archive training visit compiled 14,145 bodies in-process
+and executed 41,757 native entries. A fresh process reopened 4,395
+bodies with `/usr/bin/false` selected as its compiler. It executed
+391,777 native entries and 14,118,983 direct steps with zero misses
+and zero new compilations. Both visits selected LibJS with
+JavaScriptCore uninitialized and matched the retained active 1×
+reference. Input identities held. Both browsers, drivers and guards
+exited zero at 688,750,592 and 530,595,840 bytes peak sampled RSS.
+
+A fresh signed-out live process submitted “Reply with exactly hello”
+using the native composer and displayed a separate “hello” reply.
+The runtime used LibJS with JavaScriptCore uninitialized, compiled
+25,677 bodies in-process and executed 968,802 native entries. The
+page recovered from an initial lightweight transport error. The PNG
+SHA-256 was `7afa06e8c06bd1700a9dac5b45d9ac54287c0bb0fca2c22a02fc4b48cbba6feb`.
+The browser and driver exited zero. The guard flagged a remaining
+child after teardown and returned 125 at 1,067,319,296 bytes peak
+sampled RSS.
+
+A second fresh signed-out process repeated the successful exchange,
+compiled 32,759 bodies in-process and executed 1,200,281 native
+entries and 39,304,194 direct steps. JavaScriptCore remained
+uninitialized. Its PNG SHA-256 was
+`7eafa3c16ece63f13bade5eabfef0297ca1cc930aa73b57761c3ff9a6a163c04`.
+The driver continued under the guard for two seconds after the
+browser exited. The browser, driver and guard exited zero at
+1,134,673,920 bytes peak sampled RSS.
+
 ## LibJS arena root marking overhead on December 5, 2026
 
 Commit `aebb0b8fc` uses one NEON table lookup to gather the eight
