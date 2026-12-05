@@ -40,6 +40,7 @@ static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALL
 void vox_js_heap_set_owner(void *base, int owner);
 int vox_js_heap_owner(void *base);
 void vox_js_heap_clear_owners(unsigned retired, int poison, int skip_unowned);
+void vox_js_heap_push_arena_range(void *start, void *end, int trim);
 
 /* Mirrors the first fields of the runtime's VMemoryBlock. */
 typedef struct {
@@ -61,6 +62,7 @@ static size_t vox_js_heap_block_used; /* live + tombstones */
 static int vox_js_heap_state; /* 0 unset, 1 enabled, 2 disabled */
 static int vox_js_heap_scan_noscan;
 static int vox_js_heap_skip_unowned;
+static int vox_js_heap_trim_arena_roots;
 static int64_t vox_js_heap_collection_count;
 static uint64_t (*vox_js_heap_trace_begin)(void);
 static void (*vox_js_heap_trace_finish)(uint64_t);
@@ -145,7 +147,7 @@ static void vox_js_heap_push_arena_roots(void) {
          * treat stale words from before a reset as references. */
         if (!start || end == start) continue;
         if (end < start || end > block->stop) end = block->stop;
-        GC_push_all(start, end);
+        vox_js_heap_push_arena_range(start, end, vox_js_heap_trim_arena_roots);
     }
 }
 
@@ -224,6 +226,8 @@ static int vox_js_heap_ready(void) {
         vox_js_heap_scan_noscan = scan && strcmp(scan, "1") == 0;
         const char *skip_unowned = getenv("VOX_JS_HEAP_SKIP_UNOWNED");
         vox_js_heap_skip_unowned = !skip_unowned || strcmp(skip_unowned, "0") != 0;
+        const char *trim_roots = getenv("VOX_JS_HEAP_TRIM_ARENA_ROOTS");
+        vox_js_heap_trim_arena_roots = !trim_roots || strcmp(trim_roots, "0") != 0;
         vox_js_heap_override_trigger(&vox_js_heap_task_trigger, getenv("VOX_JS_HEAP_TASK_BYTES"));
         const char *alloc = getenv("VOX_JS_HEAP_STRESS_BYTES");
         if (!alloc || !*alloc) alloc = getenv("VOX_JS_HEAP_ALLOC_BYTES");

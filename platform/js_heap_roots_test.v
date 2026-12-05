@@ -55,3 +55,40 @@ fn test_this_programs_static_data_is_still_scanned() {
 		assert unsafe { *(&u64(kept)) } == 0x1234567890abcdef
 	}
 }
+
+@[noinline]
+fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
+	entry := arena.enter()
+	roots := unsafe { &voidptr(malloc(1024 * int(sizeof(voidptr)))) }
+	unsafe { vmemset(roots, 0, 1024 * int(sizeof(voidptr))) }
+	arena.leave(entry)
+
+	mut weak := []voidptr{cap: 3}
+	for index, offset in [8, 512, 1015] {
+		entered := js_heap_enter()
+		object := unsafe { &u64(malloc_noscan(512)) }
+		unsafe { *object = 392 + u64(index) }
+		js_heap_leave(entered)
+		unsafe { roots[offset] = voidptr(object) }
+		weak << js_heap_weak_cell_new(voidptr(object))
+	}
+	return weak
+}
+
+fn test_heap_candidates_survive_at_both_edges_of_an_arena_root_range() {
+	$if vox_js_heap ? {
+		entered := js_heap_enter()
+		js_heap_leave(entered)
+		if !js_heap_enabled() { return }
+		mut arena := new_arena('arena root range edges')
+		defer { arena.release() }
+		weak := js_heap_roots_test_store_arena_candidates(mut arena)
+		assert js_heap_roots_test_clear_stack(40) > 0
+		js_heap_collect()
+		for index, cell in weak {
+			object := js_heap_weak_cell_read(cell)
+			assert object != unsafe { nil }
+			assert unsafe { *(&u64(object)) } == 392 + u64(index)
+		}
+	}
+}

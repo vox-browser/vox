@@ -33,6 +33,61 @@
 #include <stdio.h>
 #include <string.h>
 
+#if defined(__aarch64__) && defined(__ARM_NEON) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ \
+    && !defined(NEED_FIXUP_POINTER) && !defined(CHERI_PURECAP)
+#  include <arm_neon.h>
+#  define VOX_JS_HEAP_VECTOR_ROOT_TRIM 1
+#endif
+
+static uint64_t vox_js_heap_arena_root_bytes;
+static uint64_t vox_js_heap_arena_root_trimmed_bytes;
+
+#ifdef VOX_JS_HEAP_VECTOR_ROOT_TRIM
+enum { vox_root_group_bytes = 64 };
+
+static inline int vox_js_heap_root_group_has_candidate(const unsigned char *group,
+                                                       uint64x2_t first, uint64x2_t span) {
+    uint64x2_t any = vdupq_n_u64(0);
+    for (size_t offset = 0; offset < vox_root_group_bytes; offset += 16) {
+        uint64x2_t words = vreinterpretq_u64_u8(vld1q_u8(group + offset));
+        any = vorrq_u64(any, vcltq_u64(vsubq_u64(words, first), span));
+    }
+    return (vgetq_lane_u64(any, 0) | vgetq_lane_u64(any, 1)) != 0;
+}
+#endif
+
+/* Use the collector's alignment and its strict plausible-heap bounds.
+ * Remove only whole groups at the ends of a range. One ordinary mark-stack
+ * entry covers every remaining candidate. */
+void vox_js_heap_push_arena_range(void *start, void *end, int trim) {
+    unsigned char *bottom = (unsigned char *)PTR_ALIGN_UP(start, ALIGNMENT);
+    unsigned char *top = (unsigned char *)PTR_ALIGN_DOWN(end, ALIGNMENT);
+    if ((uintptr_t)top <= (uintptr_t)bottom) return;
+    size_t bytes = (size_t)(top - bottom);
+#ifdef VOX_JS_HEAP_VECTOR_ROOT_TRIM
+    uintptr_t low = (uintptr_t)GC_least_plausible_heap_addr;
+    uintptr_t high = (uintptr_t)GC_greatest_plausible_heap_addr;
+    if (trim && ALIGNMENT == sizeof(uint64_t) && GC_DS_TAGS < ALIGNMENT
+        && bytes >= 4 * vox_root_group_bytes && high > low && high - low > 1) {
+        uint64x2_t first = vdupq_n_u64(low + 1);
+        uint64x2_t span = vdupq_n_u64(high - low - 1);
+        while ((size_t)(top - bottom) >= vox_root_group_bytes
+               && !vox_js_heap_root_group_has_candidate(bottom, first, span)) {
+            bottom += vox_root_group_bytes;
+        }
+        while ((size_t)(top - bottom) >= vox_root_group_bytes
+               && !vox_js_heap_root_group_has_candidate(top - vox_root_group_bytes, first, span)) {
+            top -= vox_root_group_bytes;
+        }
+    }
+#else
+    (void)trim;
+#endif
+    vox_js_heap_arena_root_bytes += bytes;
+    vox_js_heap_arena_root_trimmed_bytes += bytes - (size_t)(top - bottom);
+    if (top > bottom) GC_push_all(bottom, top);
+}
+
 /* The census reports all ownership passes and the ordinary cleanup subset. */
 static size_t vox_js_heap_fast_owner_passes;
 static size_t vox_js_heap_owner_passes;
@@ -73,6 +128,8 @@ void vox_js_heap_dump_census(FILE *out) {
     GC_apply_to_all_blocks(vox_js_heap_census_block, &census);
     size_t owner_passes = vox_js_heap_owner_passes;
     size_t fast_owner_passes = vox_js_heap_fast_owner_passes;
+    uint64_t arena_root_bytes = vox_js_heap_arena_root_bytes;
+    uint64_t arena_root_trimmed_bytes = vox_js_heap_arena_root_trimmed_bytes;
     UNLOCK();
     for (size_t granules = 1; granules <= MAXOBJGRANULES; granules++) {
         VoxHeapClass *entry = &census.classes[granules];
@@ -89,6 +146,8 @@ void vox_js_heap_dump_census(FILE *out) {
     fprintf(out, "gctotals %zu %zu %zu %zu\n", GC_get_heap_size(), GC_get_free_bytes(), GC_get_unmapped_bytes(),
             (size_t)GC_our_mem_bytes);
     fprintf(out, "gcowners %zu %zu\n", owner_passes, fast_owner_passes);
+    fprintf(out, "gcarena_roots %llu %llu\n",
+            (unsigned long long)arena_root_bytes, (unsigned long long)arena_root_trimmed_bytes);
 }
 
 /* Diagnostic: VOX_JS_HEAP_OBJECTS=PATH makes vox_js_heap_dump_blocks() also
