@@ -1,5 +1,6 @@
 module libjs
 
+import math
 import os
 
 // Selected handlers from Interpreter/interpreter.flap. Environment operations
@@ -288,6 +289,7 @@ fn (instruction Instruction) writes_operand() bool {
 }
 
 const validate_operands_with_slots = os.getenv('VOX_LIBJS_VALIDATE_OPERANDS_WITH_SLOTS') == '1'
+const validate_encoded_operand_limits = os.getenv('VOX_LIBJS_VALIDATE_ENCODED_OPERAND_LIMITS') != '0'
 
 @[inline]
 fn operand_fits_validation_bounds(operand Operand, bounds &u32, writing bool) bool {
@@ -295,6 +297,20 @@ fn operand_fits_validation_bounds(operand Operand, bounds &u32, writing bool) bo
 	tag := operand.raw >> 29
 	return tag <= u32(OperandType.argument) && (!writing || tag != u32(OperandType.constant))
 		&& operand.index() < unsafe { bounds[tag] }
+}
+
+// Limit each valid tag to the operand index it can encode. A separate write
+// limit for constants and zero limits for invalid tags reject all such values.
+fn encoded_operand_validation_limits(registers u32, locals u32, constants u32, arguments u32) [8]u32 {
+	index_count := u32(1) << 29
+	return [math.min(registers, index_count), index_count + math.min(locals, index_count),
+		2 * index_count + math.min(constants, index_count), 3 * index_count + math.min(arguments, index_count),
+		u32(0), 0, 0, 0]!
+}
+
+@[inline]
+fn operand_fits_validation_limits(operand Operand, limits &u32) bool {
+	return operand.raw < unsafe { limits[operand.raw >> 29] }
 }
 
 pub fn (executable &Executable) validate(arguments_count u32) ! {
@@ -319,6 +335,14 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 	// invalid bytecode keeps the same error and validation order.
 	bounds := [executable.registers_and_locals_count, u32(executable.local_variable_names.len),
 		u32(executable.constants.len), arguments_count]!
+	use_encoded_limits := validate_encoded_operand_limits && !validate_operands_with_slots
+	mut read_limits := [8]u32{}
+	mut write_limits := [8]u32{}
+	if use_encoded_limits {
+		read_limits = encoded_operand_validation_limits(bounds[0], bounds[1], bounds[2], bounds[3])
+		write_limits = read_limits
+		write_limits[u32(OperandType.constant)] = 0
+	}
 	for index in 0 .. executable.instructions.len {
 		instruction := unsafe { &Instruction(executable.instructions.data) + index }
 		opcode := int(instruction.op)
@@ -329,24 +353,40 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		if instruction.op == .new_class_field_initializer && instruction.identifier >= u32(executable.class_field_initializers.len) {
 			return error('Class field initializer index out of range')
 		}
-		for input_index in 0 .. instruction.dispatch_input_count() {
-			operand := instruction.input_operand(input_index)
-			if !operand_fits_validation_bounds(operand, &bounds[0], false) {
-				operand.slot(executable, arguments_count, false)!
+		if use_encoded_limits {
+			input_count := instruction.dispatch_input_count()
+			if input_count >= 1 && !operand_fits_validation_limits(instruction.lhs, &read_limits[0]) {
+				instruction.lhs.slot(executable, arguments_count, false)!
+			}
+			if input_count >= 2 && !operand_fits_validation_limits(instruction.rhs, &read_limits[0]) {
+				instruction.rhs.slot(executable, arguments_count, false)!
+			}
+			if input_count >= 3 && !operand_fits_validation_limits(instruction.src, &read_limits[0]) {
+				instruction.src.slot(executable, arguments_count, false)!
+			}
+		} else {
+			for input_index in 0 .. instruction.dispatch_input_count() {
+				operand := instruction.input_operand(input_index)
+				if !operand_fits_validation_bounds(operand, &bounds[0], false) {
+					operand.slot(executable, arguments_count, false)!
+				}
 			}
 		}
 		if instruction.dispatch_writes_operand()
-			&& !operand_fits_validation_bounds(instruction.dst, &bounds[0], true) {
+			&& !(if use_encoded_limits { operand_fits_validation_limits(instruction.dst, &write_limits[0]) }
+				else { operand_fits_validation_bounds(instruction.dst, &bounds[0], true) }) {
 			instruction.dst.slot(executable, arguments_count, true)!
 		}
 		if instruction.op == .get_callee_and_this
-			&& !operand_fits_validation_bounds(instruction.rhs, &bounds[0], true) {
+			&& !(if use_encoded_limits { operand_fits_validation_limits(instruction.rhs, &write_limits[0]) }
+				else { operand_fits_validation_bounds(instruction.rhs, &bounds[0], true) }) {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
 		checks := unsafe { opcode_operand_facts.validation[opcode] }
 		if checks & opcode_check_arguments != 0 {
 			for argument in executable.arguments_of(instruction.arguments) {
-				if !operand_fits_validation_bounds(argument, &bounds[0], false) {
+				if !(if use_encoded_limits { operand_fits_validation_limits(argument, &read_limits[0]) }
+					else { operand_fits_validation_bounds(argument, &bounds[0], false) }) {
 					argument.slot(executable, arguments_count, false)!
 				}
 			}

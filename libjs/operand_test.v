@@ -73,3 +73,36 @@ fn test_opcode_operand_tables_match_instruction_definitions() {
 		assert instruction.dispatch_writes_operand() == instruction.writes_operand()
 	}
 }
+
+fn test_encoded_operand_limits_reject_empty_and_invalid_tags() {
+	limits := encoded_operand_validation_limits(8, 0, 1, 0x20000001)
+	assert operand_fits_validation_limits(Operand.register(7), &limits[0])
+	assert !operand_fits_validation_limits(Operand.register(8), &limits[0])
+	assert !operand_fits_validation_limits(Operand.local(0), &limits[0])
+	assert operand_fits_validation_limits(Operand.constant(0), &limits[0])
+	assert !operand_fits_validation_limits(Operand.constant(1), &limits[0])
+	assert operand_fits_validation_limits(Operand.argument(0x1fffffff), &limits[0])
+	assert !operand_fits_validation_limits(Operand{raw: u32(4) << 29}, &limits[0])
+	assert !operand_fits_validation_limits(Operand{}, &limits[0])
+}
+
+fn test_executable_validates_sources_before_destination() {
+	mut executable := &Executable{
+		registers_and_locals_count: reserved_register_count + 2
+		bytecode_length: 1
+		instructions: [Instruction{op: .add, dst: Operand.constant(0), lhs: Operand.argument(0),
+			rhs: Operand.register(0)}]
+	}
+	if _ := executable.validate(0) {
+		assert false, 'The first instruction has no argument slot'
+	} else {
+		assert err.msg() == 'Argument out of range'
+	}
+	if _ := executable.validate(1) {
+		assert false, 'The destination cannot be a constant'
+	} else {
+		assert err.msg() == 'Cannot write to a constant operand'
+	}
+	executable.instructions[0].dst = Operand.register(0)
+	executable.validate(1)!
+}
