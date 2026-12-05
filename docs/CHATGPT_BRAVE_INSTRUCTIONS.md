@@ -1,5 +1,211 @@
 # ChatGPT instruction comparison
 
+## Building LibJS JSON trees on December 5, 2026
+
+A guarded cold replay sampled JSON value parsing inside a
+Promise job. The one-second wall sample also found 59 collector
+mark leaves under Promise jobs. Tracing attributed 4,787,919,747
+exclusive main-thread instructions to 519 Promise jobs and
+3,406,076,498 to 42 queued microtasks. The browser, driver and
+guard exited zero at 916,373,504 bytes peak sampled RSS. The
+active 1× PNG matched the reference and the executable SHA-256
+was `37e788e882508270b79a906fcb993e2fb187b04b04c03fdf1cd0cbfe57b06f87`.
+
+The parser creates source records when a callable reviver
+can observe them. Direct property writes use the parser’s
+newly created objects and arrays before any author code
+can observe them. Duplicate properties replace the previous
+value and source span. Arrays grow their length as elements
+arrive. This follows Ladybird `963d46a829f` in
+`Libraries/LibJS/Runtime/JSONObject.cpp`.
+
+The same-executable controls are
+`VOX_LIBJS_SKIP_UNUSED_JSON_SOURCE_RECORDS=0` and
+`VOX_LIBJS_DIRECT_JSON_DATA_PROPERTIES=0`.
+
+### Compiled JSON.parse fixtures
+
+The production-preallocated component trained three bodies
+and reopened them with `/usr/bin/false`. Seven alternating
+observations per policy called JSON.parse through compiled
+code. The timed loop performed 700 flat-array parses, 450
+nested parses or 180 reviver parses. All measurements checked
+the JavaScript result and cache counts. The reviver verified
+the original `4.2e1` spelling. Each two-parse counters-only
+probe read 322 values without source records and made 320
+direct writes on the flat workload. It read 514 such values
+and made 512 direct writes on the nested workload. The
+reviver used its source records and made 192 direct writes.
+
+| Payload | Both disabled median | Source records only when needed | Direct writes only | Both enabled median | Combined change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| flat | 574,450,960 | 550,535,235 | 533,031,144 | 508,837,458 | -11.42% |
+| nested | 508,463,676 | 483,723,647 | 458,592,564 | 434,598,861 | -14.53% |
+| reviver | 242,353,389 | 242,955,504 | 235,018,344 | 234,895,899 | -3.08% |
+
+| Payload | Pair | Both disabled | Source records as needed | Direct writes only | Both enabled |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| flat | 1 | 575,495,717 | 550,632,191 | 533,855,358 | 509,378,025 |
+| flat | 2 | 575,848,994 | 550,776,634 | 533,093,098 | 508,837,458 |
+| flat | 3 | 574,450,960 | 550,754,975 | 533,031,144 | 510,720,099 |
+| flat | 4 | 573,825,228 | 549,948,804 | 532,022,715 | 508,560,247 |
+| flat | 5 | 573,865,531 | 550,050,615 | 531,606,698 | 507,948,858 |
+| flat | 6 | 575,420,028 | 549,610,362 | 533,090,920 | 508,728,762 |
+| flat | 7 | 574,328,210 | 550,535,235 | 533,029,953 | 509,955,385 |
+| nested | 1 | 509,308,246 | 483,935,363 | 457,922,514 | 434,684,218 |
+| nested | 2 | 508,578,345 | 483,723,647 | 457,673,223 | 433,406,836 |
+| nested | 3 | 508,422,564 | 483,933,455 | 459,000,826 | 434,598,861 |
+| nested | 4 | 508,463,676 | 483,668,901 | 459,840,939 | 434,940,856 |
+| nested | 5 | 509,478,772 | 483,869,591 | 459,340,075 | 434,924,483 |
+| nested | 6 | 507,847,093 | 482,667,950 | 457,829,043 | 433,593,921 |
+| nested | 7 | 505,988,914 | 482,213,016 | 458,592,564 | 434,128,629 |
+| reviver | 1 | 242,009,087 | 243,127,729 | 234,391,384 | 234,895,899 |
+| reviver | 2 | 242,353,389 | 242,441,897 | 234,801,409 | 234,849,351 |
+| reviver | 3 | 242,686,578 | 242,955,504 | 235,868,407 | 235,043,489 |
+| reviver | 4 | 242,609,369 | 243,337,017 | 235,617,946 | 235,292,460 |
+| reviver | 5 | 242,456,362 | 243,252,151 | 235,504,935 | 235,246,024 |
+| reviver | 6 | 242,134,846 | 241,629,864 | 234,104,860 | 234,661,198 |
+| reviver | 7 | 241,974,523 | 242,492,416 | 235,018,344 | 234,252,560 |
+
+The fixture executable SHA-256 was
+`479caeab008b1c5e8809a9b4112dd0e05e33e9c7081793538b375dab1a585bdd`.
+The fixture build, cache training and timing guards exited
+zero at 2,104,131,584, 84,852,736 and 79,101,952 bytes peak
+sampled RSS.
+
+### Focused checks
+
+JSON parsing and stringification, Promise budgets and native
+calls passed with both changes enabled and disabled. Default
+GC, `-gc none` and poisoned production preallocation each
+ran four suites in both policies and one dictionary-array
+JSON check. The JSON tests covered inherited setters,
+duplicate keys, array length, default descriptors, budget
+exhaustion and the exact reviver source span.
+
+The tests used V `0.5.2 93c6188` with
+`-enable-globals -memory-limit 10G -cc clang`. Production
+used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+and staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The three focused guards exited zero at 990,822,400,
+991,199,232 and 1,570,537,472 bytes sampled peak RSS. The
+exact AST corpus passed 99 of 100 and exited 1 for the
+existing `classes.js` mismatch.
+
+### Production launch comparison
+
+The managed 33-unit parallel C build for `9364dc930` used
+executable SHA-256
+`ee532aa78d31bc1d7abdad9c0922105f93698b1fbc80b96c172432df0b2ab302`.
+Its verified input SHA-256 included existing checkout changes
+and was
+`9bec1b946cfef5a6e380eb51a7f868126ccbe2cd31db973126b258f2ba4e1c32`.
+The managed build guard exited zero at 10,735,763,456 bytes
+peak sampled RSS.
+
+Both browsers used fresh processes, private profiles and empty
+browser caches. They replayed the original archived scripts
+in an unfocused 1024×768 document at 2× with a five-second
+settle. OS filesystem and shader caches were retained.
+Exclusive resource-coalition counters begin at creation and
+include exited owned helpers. Vox ends at PNG encoding.
+Brave’s bounds bracket encoding and CDP delivery. GPU and
+outside-coalition work are excluded. Content audits and
+teardown follow the measured endpoint.
+
+The sealed archive manifest and retained 2× PNG SHA-256 values
+were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The bundled LibJS runner and AVIF library SHA-256 values were
+`6a9573f06a8210d90ec5cc41d0f1bd7b134c1229e8456bd60d8ea69725713add`
+and
+`ebde1494c5aebaa69ebe6edab9f4e3333020cb4b2949d96fa1fbb35f19d6a202`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,650,638,673 | 17,021,989,163–17,029,073,032 | 6,555 |
+| 2 | 27,856,915,663 | 17,142,289,810–17,149,577,276 | 4,394 |
+| 3 | 27,600,992,885 | 16,932,537,753–16,953,301,653 | 4,132 |
+| 4 | 28,297,858,252 | 16,949,150,973–16,964,676,851 | 5,413 |
+| 5 | 28,318,374,892 | 17,021,867,110–17,035,230,235 | 5,535 |
+| 6 | 28,289,698,678 | 17,087,063,919–17,102,737,419 | 5,798 |
+| 7 | 28,387,016,047 | 16,983,813,091–16,997,905,580 | 6,057 |
+
+All seven alternating pairs passed content, exact-pixel,
+process ownership and kernel exit checks. Vox’s median was
+28,297,858,252 instructions, 66.24% above Brave’s lower-bound
+median of 17,021,867,110. The conservative ratio was 1.6920×.
+The 10% gate remained unmet
+(`286,506,386,730 > 152,392,839,777`). One-minute host load
+ranged from 9.67 to 12.37 on the 18-CPU host. The guard adopted
+58 processes and sampled 881,737,728 bytes peak RSS. The
+comparator and guard exited 1 under the faster-browser gate.
+
+### Cold same-executable control
+
+Both arms launched the pinned Vox executable with fresh
+profiles and empty caches. The control disabled both JSON
+tree changes.
+
+| Pair | Enabled instructions | Control instructions | Compiled bodies, enabled / control |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,810,979,828 | 27,853,308,504 | 4,137 / 4,134 |
+| 2 | 28,458,226,237 | 27,793,070,626 | 5,663 / 4,517 |
+| 3 | 27,757,172,838 | 28,095,316,843 | 5,284 / 4,390 |
+| 4 | 28,353,619,767 | 28,387,705,143 | 5,672 / 4,902 |
+
+All eight launches passed content, exact-pixel, process
+ownership and kernel exit checks. Three enabled launches
+retired fewer instructions than their controls. The enabled
+median rose 0.39%, with more bodies compiled in every enabled
+launch, leaving the whole-page effect unresolved. One-minute
+host loads ranged from 7.18 to 16.47. The guard adopted 16
+processes with 757,301,248 bytes peak sampled RSS. The
+comparator and guard exited 1 under the faster-browser gate.
+
+### Active replay and cache reopening
+
+The headless production smoke passed. The active cold replay
+skipped 18,063 source records and made 17,934 direct property
+writes. It compiled 11,697 bodies in process and executed
+28,001 native entries and 392,186 direct steps. A longer visit
+trained 14,145 compiled bodies. A fresh process reopened
+4,401 bodies with `/usr/bin/false` selected as the compiler.
+It recorded 391,786 native entries and 14,121,155 direct steps
+with zero cache misses, new compilations or external compiler
+calls.
+
+All three captures matched the active 1× reference SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+They reached the readiness marker with an uninitialized
+JavaScriptCore context and zero reported script errors. The
+browsers, drivers and guards exited zero at 686,587,904,
+724,303,872 and 541,278,208 bytes peak sampled RSS.
+
+### Live signed-out conversation
+
+A fresh process reached ChatGPT over the configured SOCKS
+route. The probe verified the complete composer text before
+submitting “Reply with exactly hello” through native keyboard
+input. The paint audit and window PNG showed the prompt and
+the reply “hello.” ChatGPT logged an initial lightweight
+transport error before the conversation succeeded.
+
+LibJS executed 1,271,352 native entries and 41,952,956 direct
+steps. It skipped 34,303 source records and wrote 33,680
+properties directly. JavaScriptCore stayed uninitialized.
+The browser, driver and guard exited zero at 1,094,549,504
+bytes peak sampled RSS. The window PNG SHA-256 was
+`c2eb96d600937ab5c3b84a90a688d127676bcc9b66b30d75237ea02701bfc894`.
+
 ## Scanning LibJS JSON string spans on December 5, 2026
 
 A separate guarded cold replay sampled JSON string decoding
