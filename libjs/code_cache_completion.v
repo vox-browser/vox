@@ -125,7 +125,14 @@ fn (mut cache NativeCodeCache) reclaim_template_syntax_capacity(source_bytes int
 		available_bytes += job.syntax_capacity
 	}
 	if available_bytes < needed { return false }
-	available.sort(a.source_bytes < b.source_bytes)
+	// Evict the least source text per arena byte first. A small source in
+	// a small arena can cost more to reparse per byte freed than a larger
+	// source whose syntax took disproportionately more space.
+	available.sort_with_compare(fn (a &NativeTemplateSyntaxReservation, b &NativeTemplateSyntaxReservation) int {
+		left := i64(a.source_bytes) * b.capacity
+		right := i64(b.source_bytes) * a.capacity
+		return if left < right { -1 } else if left > right { 1 } else { 0 }
+	})
 	mut reclaimed := i64(0)
 	mut displaced_source_bytes := 0
 	mut number := 0

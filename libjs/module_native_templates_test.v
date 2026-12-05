@@ -59,6 +59,25 @@ fn test_template_syntax_reservations_survive_reclaim_scratch_at_map_growth_bound
 	}
 }
 
+fn test_template_syntax_priority_frees_space_with_less_source_to_reparse() {
+	small := &ParsedSource{source_text: 'x'.repeat(2000)}
+	medium := &ParsedSource{source_text: 'y'.repeat(3000)}
+	large_arena := &ParsedSource{source_text: 'z'.repeat(4500)}
+	mut cache := NativeCodeCache{template_syntax_reserved: 3 << 20}
+	for parsed in [small, medium, large_arena] {
+		capacity := if voidptr(parsed) == voidptr(large_arena) { i64(2 << 20) } else { i64(512 << 10) }
+		cache.module_bytecode_jobs[voidptr(parsed)] = NativeTemplateBytecodeJob{
+			parsed: parsed
+			syntax_capacity: capacity
+		}
+	}
+	assert cache.reclaim_template_syntax_capacity(4800, 2 << 20)
+	assert cache.template_syntax_reserved == 1 << 20
+	for key, job in cache.module_bytecode_jobs {
+		assert job.syntax_capacity == if key == voidptr(large_arena) { 0 } else { 512 << 10 }
+	}
+}
+
 fn test_template_syntax_grace_publishes_bytecode_after_finish_cancel_or_expiry() {
 	if keep_parse_syntax || !share_native_template_bytecode || code_cache_completion_disabled
 		|| !retain_native_template_syntax {
