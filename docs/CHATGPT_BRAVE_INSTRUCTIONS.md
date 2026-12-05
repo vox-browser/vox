@@ -1,5 +1,142 @@
 # ChatGPT instruction comparison
 
+## Reducing LibJS declarative binding slot work on December 5, 2026
+
+Two archived startup profiles ran LibJS from the previous executable
+with SHA-256 `b6abf9591f1b8d7ebf21f6444c0ece59ae3dfaeebcd2f71ff0c672211fcbcb3e`. Their exclusive main-thread
+counts run through PNG encoding and include trace overhead. Both captures
+matched the reference pixels.
+
+| Scope | First run | Second run |
+| --- | ---: | ---: |
+| Promise jobs | 4,719,721,214 in 520 calls | 4,708,510,019 in 520 calls |
+| Author-queued microtasks | 3,321,063,962 in 42 calls | 3,317,631,230 in 42 calls |
+| Executable preparation | 1,481,889,827 in 8,015 calls | 1,354,566,706 in 7,208 calls |
+| LibJS heap collection | 1,236,927,756 in 6 calls | 1,305,575,812 in 6 calls |
+
+A separate wall-stack sample observed a generic array access in the
+declarative assignment helper. The production component disassembly
+also showed a whole-slot copy on the mutable write path. Commit
+`0269c194b` reads the live slot address after one bounds check and uses
+it for reading, initialization and assignment. Uninitialized and
+immutable-assignment error construction lives in cold helpers. The
+compiled regression checks caught errors and the value read after
+assignment. The environment regression checks the exact error messages.
+
+### Focused measurements
+
+The matched builds used the same production preallocation compiler and
+parallel C mode. The probes each made 400,000 writes. The direct probe
+updated one slot. The JavaScript probe called a function that wrote four
+times to captured bindings per iteration. The compiled arm loaded the
+bodies before measurement. A separate two-iteration check observed three
+native entries in the compiled arm and zero in the interpreter arm.
+The intervals counted retired calling-thread instructions and every
+result matched within its fixture.
+
+| Fixture | Previous median | Candidate median | Change | Candidate lower in |
+| --- | ---: | ---: | ---: | ---: |
+| Direct declarative slot writes | 16,401,781 | 14,801,758 | -9.76% | 7/7 pairs |
+| Interpreted captured-binding writes | 989,904,264 | 988,369,216 | -0.16% | 7/7 pairs |
+| Compiled captured-binding writes | 1,172,000,345 | 1,169,863,654 | -0.18% | 6/7 pairs |
+
+| Pair | Direct, previous / candidate | Interpreter, previous / candidate | Compiled, previous / candidate |
+| ---: | ---: | ---: | ---: |
+| 1 | 16,401,772 / 14,801,749 | 989,904,264 / 988,369,216 | 1,172,000,345 / 1,168,225,140 |
+| 2 | 16,410,448 / 14,801,758 | 989,657,833 / 988,407,525 | 1,170,463,682 / 1,169,282,581 |
+| 3 | 16,401,772 / 14,805,194 | 985,307,528 / 985,244,467 | 1,171,308,339 / 1,168,826,165 |
+| 4 | 16,401,781 / 14,805,211 | 989,689,996 / 987,627,294 | 1,171,309,867 / 1,169,863,654 |
+| 5 | 16,407,128 / 14,801,758 | 991,017,140 / 988,508,163 | 1,176,046,426 / 1,177,378,018 |
+| 6 | 16,405,067 / 14,801,758 | 990,341,693 / 988,235,166 | 1,174,470,231 / 1,169,918,563 |
+| 7 | 16,401,781 / 14,806,377 | 990,293,469 / 988,662,267 | 1,176,501,058 / 1,173,618,014 |
+
+The previous and candidate probe SHA-256 values were
+`d2f9005bc0330dfa46f31ed0ef4812f63ab25082e686dd74376c493898a0515d` and
+`900bf8268cc81c45fdc372f814678f54eea8721b30ccbf7168eac2d125bf5051`. The guard observed 105,005,056
+bytes peak RSS and all 42 fixture executions completed normally.
+
+The environment, binding-write, binding-lookup and native-call suites
+passed in default GC, no GC and poisoned production preallocation.
+The test compiler was V `0.5.2 93c6188`, with
+`-memory-limit 10G -enable-globals -cc clang -skip-running`.
+The production executions additionally used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and compiler
+SHA-256 `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`. The focused guard exited zero
+at 1,584,250,880 bytes peak RSS. The binding-write
+suite also passed with indexed writes disabled and with the retained-reference
+write path forced. The exact AST corpus passed 99 of 100 and exited 1 at the
+existing `classes.js` mismatch.
+
+### Production comparison
+
+The managed build used 33 parallel C units.
+The executable SHA-256 was `2100eb36ff8e98142b2bc160955aa20e0809b4522f53dccc0d51df930bc6510f`
+and the verified build-input SHA-256 was
+`7366db1d1e07d8cd45397eeeb4604d5fe260d6dd366ce8ffd54a9f4eedef812d`.
+The explicit LibJS headless smoke passed.
+
+Seven pairs alternated fresh browsers at the original archived origin
+with original author scripts, unfocused 1024×768 documents at 2×,
+a five-second settle and private profiles and caches. The OS filesystem
+and shader caches were retained. The archive manifest and reference
+SHA-256 values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Both instruction intervals start at exclusive resource-coalition
+creation and include startup, window and target setup, and aggregate
+exited owned tasks. Vox samples after PNG encoding. Brave's interval
+brackets encoding and CDP delivery. GPU and outside-coalition work
+are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,333,872,460 | 17,224,720,204–17,235,256,320 | 3,872 |
+| 2 | 26,408,397,757 | 16,812,942,665–16,838,268,490 | 4,003 |
+| 3 | 26,439,938,903 | 16,900,733,110–16,913,063,895 | 4,130 |
+| 4 | 26,508,742,714 | 17,035,818,295–17,045,579,515 | 4,128 |
+| 5 | 26,478,072,087 | 16,885,038,168–16,892,553,454 | 3,883 |
+| 6 | 26,455,348,733 | 16,913,732,200–16,947,736,148 | 4,128 |
+| 7 | 26,684,400,309 | 16,836,370,491–16,848,064,264 | 3,996 |
+
+Every pair passed exact pixels, content, ownership and normal browser
+exits. Vox used **26,455,348,733** median instructions. Brave's
+median lower bound was **16,900,733,110**. The highest Vox count
+divided by the lowest Brave lower bound was **1.5871**.
+The driver and guard exited 1 at the performance gate. The guard
+adopted 54 process identities, observed
+860,749,824 bytes peak RSS and ran for
+119.3 seconds. Trial-start one-minute load
+ranged from 6.15 to 7.76.
+The workload ran through `tools/chatgpt_browser_instructions.py`
+with `--unfocused --vox-js-engine libjs --repeat 7 --settle-seconds 5`.
+These browser pairs compare full-build costs against Brave. The focused
+comparisons measure the binding change in isolation.
+
+### Native cache and live verification
+
+The cold active replay compiled 14,142 bodies in-process and ran
+32,748 native entries.
+The fresh process reopened 4,395 bodies with
+`/usr/bin/false` as the compiler, zero misses and zero compiler calls.
+It ran 391,775 native entries and 14,119,218 direct steps. The cold and
+fresh replays recorded 180,685 and 180,722 indexed binding writes.
+Both active 1× PNGs matched SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`. Browser, driver
+and guard exited zero at 702,021,632 and 543,342,592 bytes
+sampled peak RSS.
+
+An initial live check focused the composer without observing a prompt
+or reply. The browser exited zero and the observer and guard exited 1.
+A fresh session waited 13 seconds and sent paced native keystrokes. Live
+signed-out ChatGPT submitted “reply with exactly hello” and displayed
+“hello” under LibJS. It ran 1,398,076 native
+entries. JavaScriptCore remained uninitialized.
+The status bar showed the initial lightweight transport warning.
+Browser, driver and guard exited zero at 1,058,078,720 bytes peak
+RSS. The live PNG SHA-256 was `23671b9f27ba1ac1f87e0db1533b7bf48cf1ee73ff024730e3f88b3393f977a7`.
+
 ## Reusing the register-storage pointer during LibJS interpretation on December 5, 2026
 
 An early archive sample attached 0.22 seconds after launch to executable
