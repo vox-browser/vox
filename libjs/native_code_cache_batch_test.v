@@ -26,6 +26,21 @@ fn test_native_batch_candidates_keep_the_same_sorted_prefix() {
 	}
 }
 
+fn test_native_batch_candidates_refine_only_the_border_bucket() {
+	mut pending := map[string]u8{}
+	for key in ['', 'a', 'aa', 'b', 'b\x00', 'b\x00z', 'b😀'] { pending[key] = 1 }
+	for index in 0 .. 300 { pending['ba${index}'] = 1 }
+	for index in 0 .. 600 { pending['bz${index}'] = 1 }
+	for index in 0 .. 300 { pending['c${index}'] = 1 }
+	expected := pending.keys().sorted()
+	selected := native_pending_batch_candidates(pending.keys())
+	assert selected[..native_batch_receipt_limit] == expected[..native_batch_receipt_limit]
+	if !native_sort_all_pending_keys && native_refine_pending_key_prefix {
+		assert selected.len == 306
+		assert selected.last().starts_with('ba')
+	}
+}
+
 fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finishes_them() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-batches-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

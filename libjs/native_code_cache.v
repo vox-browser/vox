@@ -10,6 +10,7 @@ import platform
 import time
 
 const native_sort_all_pending_keys = os.getenv('VOX_LIBJS_NATIVE_SORT_ALL_PENDING') == '1'
+const native_refine_pending_key_prefix = os.getenv('VOX_LIBJS_NATIVE_REFINE_PENDING_KEY_PREFIX') != '0'
 const reserve_native_key_operands = os.getenv('VOX_LIBJS_NATIVE_RESERVE_KEY_OPERANDS') != '0'
 
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
@@ -663,9 +664,46 @@ fn native_batch_key_prefix(key string) int {
 	return if key.len == 0 { 0 } else { int(unsafe { key.str[0] }) + 1 }
 }
 
-// Retain the entire bucket containing the last key that could fit. Sorting
-// these candidates gives the same prefix as sorting the whole map, including
-// when the instruction budget stops the batch before it reaches its count cap.
+@[inline]
+fn native_batch_key_second_byte(key string) int {
+	return if key.len < 2 { 0 } else { int(unsafe { key.str[1] }) + 1 }
+}
+
+// Earlier first-byte buckets already fit. Refine only the border bucket,
+// retaining every key up to and including the last needed second-byte bucket.
+fn refine_native_pending_key_prefix(mut candidates []string, first_cutoff int, needed int) {
+	mut counts := [257]int{}
+	unsafe {
+		keys := &string(candidates.data)
+		for index in 0 .. candidates.len {
+			key := keys[index]
+			if native_batch_key_prefix(key) == first_cutoff {
+				counts[native_batch_key_second_byte(key)]++
+			}
+		}
+		mut remaining := needed
+		mut second_cutoff := 0
+		for prefix, size in counts {
+			if size >= remaining {
+				second_cutoff = prefix
+				break
+			}
+			remaining -= size
+		}
+		mut kept := 0
+		for index in 0 .. candidates.len {
+			key := keys[index]
+			if native_batch_key_prefix(key) < first_cutoff || native_batch_key_second_byte(key) <= second_cutoff {
+				keys[kept] = key
+				kept++
+			}
+		}
+		candidates.len = kept
+	}
+}
+
+// Sorting the retained buckets gives the same prefix as sorting the whole
+// map, even when the instruction budget stops before the function count cap.
 fn native_pending_batch_candidates(pending []string) []string {
 	if native_sort_all_pending_keys { return pending.sorted() }
 	mut candidates := unsafe { pending }
@@ -692,6 +730,12 @@ fn native_pending_batch_candidates(pending []string) []string {
 				}
 			}
 			candidates.len = kept
+			if native_refine_pending_key_prefix && bucket_sizes[cutoff] - needed >= native_batch_receipt_limit / 2 {
+				refine_native_pending_key_prefix(mut candidates, cutoff, needed)
+				if diagnose_native_compiler_preamble && candidates.len < kept {
+					eprintln('LibJS native compiler: narrowed pending batch from ${kept} to ${candidates.len} candidates')
+				}
+			}
 		}
 	}
 	candidates.sort()
