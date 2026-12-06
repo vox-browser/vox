@@ -1,6 +1,7 @@
 module libjs
 
 import dl
+import os
 import strings
 
 // An experimental baseline compiler, explicitly driven by the embedder after
@@ -353,6 +354,56 @@ pub fn (mut vm VM) close_native_code() ! {
 	vm.native_tier = none
 }
 
+enum NativeSlowHandler as u8 {
+	generic
+	property_write
+	literal
+	binding_write
+	this_read
+	property_membership
+	dynamic
+}
+
+const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
+// Only compact compiler-owned invocations can use shaped stores, literal
+// definitions and membership checks. The wide/checked table keeps their VM paths.
+const native_slow_handlers_with_slots = build_native_slow_handlers(true)
+const native_slow_handlers_without_slots = build_native_slow_handlers(false)
+
+@[inline]
+fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
+	return match op {
+		.put_property {
+			if has_slots && native_shaped_property_writes { NativeSlowHandler.property_write } else { .generic }
+		}
+		.define_property {
+			if has_slots && fast_literal_data_definitions { NativeSlowHandler.literal } else { .generic }
+		}
+		.set_binding, .initialize_binding {
+			if !checked_interpreter_operands && direct_binding_write_dispatch { NativeSlowHandler.binding_write } else { .generic }
+		}
+		.resolve_this_binding {
+			if !checked_interpreter_operands && direct_this_dispatch { NativeSlowHandler.this_read } else { .generic }
+		}
+		.in_op {
+			if !checked_interpreter_operands && has_slots && direct_in_dispatch { NativeSlowHandler.property_membership } else { .generic }
+		}
+		.call, .construct, .super_construct, .get_property, .get_binding,
+		.typeof_binding, .get_callee_and_this {
+			if !checked_interpreter_operands { NativeSlowHandler.dynamic } else { .generic }
+		}
+		else { NativeSlowHandler.generic }
+	}
+}
+
+fn build_native_slow_handlers(has_slots bool) [opcode_count]u8 {
+	mut handlers := [opcode_count]u8{}
+	for index in 0 .. opcode_count {
+		handlers[index] = u8(classify_native_slow_handler(unsafe { OpCode(index) }, has_slots))
+	}
+	return handlers
+}
+
 fn native_slow_step(opaque voidptr, pc u32) u32 {
 	mut invocation := unsafe { &NativeInvocation(opaque) }
 	mut vm := invocation.vm
@@ -369,77 +420,67 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		invocation.failure = err
 		return 0xffffffff
 	}
-	instruction := &invocation.executable.instructions[pc]
-	if instruction.op == .put_property && native_shaped_property_writes && use_native_dynamic_dispatch()
-		&& use_direct_accessor_dispatch() && invocation.operand_slots != unsafe { nil }
-		&& native_write_shaped_property(frame, invocation.executable, pc,
-			unsafe { &invocation.operand_slots[pc] }) {
-		if diagnostic_tier != unsafe { nil } {
-			diagnostic_tier.activity.direct_slow_steps++
-			diagnostic_tier.activity.native_shaped_property_stores++
-		}
-		frame.program_counter = pc + 1
-		return pc + 1
+	instructions := invocation.executable.instructions
+	if u64(pc) >= u64(instructions.len) { panic('Native fallback PC is outside the instruction stream') }
+	instruction := unsafe { &(&Instruction(instructions.data))[pc] }
+	has_slots := invocation.operand_slots != unsafe { nil }
+	mut handler := if use_native_slow_handler_table {
+		entries := if has_slots { &native_slow_handlers_with_slots[0] } else { &native_slow_handlers_without_slots[0] }
+		unsafe { NativeSlowHandler(entries[int(instruction.op)]) }
+	} else {
+		classify_native_slow_handler(instruction.op, has_slots)
 	}
-	literal := instruction.op == .define_property && fast_literal_data_definitions
-		&& invocation.operand_slots != unsafe { nil } && use_native_dynamic_dispatch()
-	binding_write := instruction.op in [.set_binding, .initialize_binding] && direct_binding_write_dispatch
-		&& !checked_interpreter_operands && use_native_dynamic_dispatch()
-	this_read := instruction.op == .resolve_this_binding && direct_this_dispatch
-		&& !checked_interpreter_operands && use_native_dynamic_dispatch()
-	property_membership := instruction.op == .in_op && direct_in_dispatch
-		&& !checked_interpreter_operands && invocation.operand_slots != unsafe { nil }
-		&& use_native_dynamic_dispatch()
-	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
-		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
-			.typeof_binding, .get_callee_and_this]
-	next := (if literal {
+	$if test {
+		if !use_native_dynamic_dispatch() { handler = .generic }
+	}
+	if handler == .property_write {
+		if use_direct_accessor_dispatch() && native_write_shaped_property(frame, invocation.executable,
+			pc, unsafe { &invocation.operand_slots[pc] }) {
 			if diagnostic_tier != unsafe { nil } {
 				diagnostic_tier.activity.direct_slow_steps++
-				diagnostic_tier.activity.native_literal_definition_steps++
+				diagnostic_tier.activity.native_shaped_property_stores++
 			}
+			frame.program_counter = pc + 1
+			return pc + 1
+		}
+		handler = .generic
+	}
+	if diagnostic_tier != unsafe { nil } {
+		if handler == .generic {
+			diagnostic_tier.generic_fallbacks[int(instruction.op)]++
+		} else {
+			diagnostic_tier.activity.direct_slow_steps++
+		}
+	}
+	next := (if handler == .literal {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_literal_definition_steps++ }
 			vm.define_native_literal_operand(frame, instruction, unsafe { &invocation.operand_slots[pc] })
 		}
-		else if binding_write {
-			if diagnostic_tier != unsafe { nil } {
-				diagnostic_tier.activity.direct_slow_steps++
-				diagnostic_tier.activity.native_binding_write_steps++
-			}
-			argument_slot := if invocation.operand_slots != unsafe { nil } {
+		else if handler == .binding_write {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_write_steps++ }
+			argument_slot := if has_slots {
 				unsafe { u32(invocation.operand_slots[pc].lhs) }
 			} else {
 				instruction.lhs.validated_slot(invocation.executable)
 			}
 			vm.execute_native_binding_write(frame, instruction, invocation.executable, argument_slot, pc)
 		}
-		else if this_read {
-			if diagnostic_tier != unsafe { nil } {
-				diagnostic_tier.activity.direct_slow_steps++
-				diagnostic_tier.activity.native_this_read_steps++
-			}
-			destination := if invocation.operand_slots != unsafe { nil } {
+		else if handler == .this_read {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_this_read_steps++ }
+			destination := if has_slots {
 				unsafe { u32(invocation.operand_slots[pc].dst) }
 			} else {
 				instruction.dst.validated_slot(invocation.executable)
 			}
 			vm.execute_native_this_read(mut frame, destination, pc)
 		}
-		else if property_membership {
-			if diagnostic_tier != unsafe { nil } {
-				diagnostic_tier.activity.direct_slow_steps++
-				diagnostic_tier.activity.native_in_steps++
-			}
+		else if handler == .property_membership {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_in_steps++ }
 			vm.execute_native_in(mut frame, unsafe { &invocation.operand_slots[pc] }, pc)
 		}
-		else if direct {
-			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.direct_slow_steps++ }
-			vm.execute_native_dynamic(instruction, invocation.executable)
-		}
+		else if handler == .dynamic { vm.execute_native_dynamic(instruction, invocation.executable) }
 		else {
-			if diagnostic_tier != unsafe { nil } {
-				diagnostic_tier.generic_fallbacks[int(instruction.op)]++
-			}
-			slots := if invocation.operand_slots != unsafe { nil } {
+			slots := if has_slots {
 				unsafe { &invocation.operand_slots[pc] }
 			} else { unsafe { &OperandSlots(nil) } }
 			vm.execute_instruction(instruction, invocation.executable, slots)
