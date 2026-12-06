@@ -24,6 +24,8 @@ mut:
 	// Identifier-table positions by name hash once the table is large
 	// (identifier()); every identifier use looked its name up.
 	identifier_positions PositionTable
+	constant_operand_indices [16]u32
+	undefined_operand_index u32
 	register_bindings []FunctionRegisterBinding
 	// Per register binding: a lexical binding's initialization has been emitted.
 	lexical_initialized []bool
@@ -92,8 +94,29 @@ fn (mut generator BytecodeGenerator) temporary() Operand {
 	return Operand.register(index)
 }
 
+const reuse_constant_operands = os.getenv('VOX_LIBJS_REUSE_CONSTANT_OPERANDS') != '0'
+
 fn (mut generator BytecodeGenerator) constant(value Value) Operand {
 	index := u32(generator.executable.constants.len)
+	bits := u64(value.bits)
+	// Immediate bits are stable across VMs and processes. Operand layouts
+	// participate in the persistent native-code key.
+	if reuse_constant_operands && (bits < value_cell_min || bits >= value_double_bias) {
+		// Keep undefined separate: implicit receivers and returns use it often.
+		mut cached := &generator.undefined_operand_index
+		if bits != 0 {
+			bucket := (bits ^ (bits >> 4) ^ (bits >> 32)) & 15
+			cached = unsafe { &(&u32(&generator.constant_operand_indices[0]))[bucket] }
+		}
+		previous := *cached
+		if previous != 0 {
+			constants := unsafe { &Value(generator.executable.constants.data) }
+			if unsafe { constants[previous - 1].bits } == value.bits {
+				return Operand.constant(previous - 1)
+			}
+		}
+		unsafe { *cached = index + 1 }
+	}
 	push_compiler_output(mut generator.executable.constants, value, generator.output_storage)
 	return Operand.constant(index)
 }

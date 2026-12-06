@@ -18,6 +18,9 @@ pub mut:
 	compiled u64
 	reused   u64
 	entries  u64
+	// Layout totals for the same bodies counted by compiled.
+	constant_slots u64
+	instruction_rows u64
 	lexical_declaration_walks_skipped u64
 }
 
@@ -62,6 +65,8 @@ fn (function &ECMAScriptFunction) cached_function_compilation() ?&Executable {
 fn (function &ECMAScriptFunction) remember_function_compilation(executable &Executable) {
 	mut realm := unsafe { &Realm(function.realm_) }
 	realm.function_compilation_activity.compiled++
+	realm.function_compilation_activity.constant_slots += u64(executable.constants.len)
+	realm.function_compilation_activity.instruction_rows += u64(executable.instructions.len)
 	if !function.can_share_function_compilation() || function.source.source_code == none { return }
 	key := voidptr(function.data)
 	mut entry := FunctionExecutableCacheEntry{
