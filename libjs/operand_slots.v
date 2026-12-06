@@ -3,12 +3,17 @@ module libjs
 import os
 import platform
 
+#include "@VMODROOT/libjs/compact_operand_rows.h"
+
+fn C.vox_compact_operand_row(&u8, &u32, &u8)
+
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand
 // slots are resolved when the inline interpreter first needs them. All
 // inline operands are validated and must fit in the compact frame range.
 const compact_operand_slot_count = u64(1) << 16
 const batch_compact_operand_slots = os.getenv('VOX_LIBJS_BATCH_COMPACT_OPERAND_SLOTS') != '0'
+const vector_compact_operand_slots = os.getenv('VOX_LIBJS_VECTOR_COMPACT_OPERAND_SLOTS') != '0'
 
 struct OperandSlots {
 	dst u16
@@ -70,6 +75,15 @@ fn compact_operand_slot(operand Operand, bases &u32) u16 {
 // cache writer can also clear padding in its already-copied 40-byte records.
 fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
 	count := executable.instructions.len
+	$if arm64 && little_endian {
+		if vector_compact_operand_slots && code_cache_has_bulk_instruction_layout()
+			&& __offsetof(Operand, raw) == 0 && sizeof(OperandSlots) == 8
+			&& __offsetof(OperandSlots, dst) == 0 && __offsetof(OperandSlots, lhs) == 2
+			&& __offsetof(OperandSlots, rhs) == 4 && __offsetof(OperandSlots, src) == 6 {
+			executable.fill_vector_operand_slots(bases, output, copied_instructions)
+			return
+		}
+	}
 	unsafe {
 		instructions := &Instruction(executable.instructions.data)
 		for index in 0 .. count {
@@ -84,6 +98,26 @@ fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &Ope
 				lhs: compact_operand_slot(instruction.lhs, &bases[0])
 				rhs: compact_operand_slot(instruction.rhs, &bases[0])
 				src: src
+			}
+			if copied_instructions != nil {
+				padding := copied_instructions + index * int(sizeof(Instruction)) + code_cache_instruction_padding
+				padding[0] = 0
+				padding[1] = 0
+			}
+		}
+	}
+}
+
+fn (executable &Executable) fill_vector_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
+	count := executable.instructions.len
+	unsafe {
+		instructions := &Instruction(executable.instructions.data)
+		for index in 0 .. count {
+			instruction := instructions + index
+			mut row := output + index
+			C.vox_compact_operand_row(&u8(voidptr(&instruction.dst)), &bases[0], &u8(voidptr(row)))
+			if instruction.op == .call {
+				row.src = compact_call_argument_span(instruction.arguments, bases, executable.argument_operands)
 			}
 			if copied_instructions != nil {
 				padding := copied_instructions + index * int(sizeof(Instruction)) + code_cache_instruction_padding

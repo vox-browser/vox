@@ -1,5 +1,28 @@
 module libjs
 
+fn test_compact_operand_rows_preserve_invalid_tags_and_call_spans() {
+	bases := [u32(0), 5, 12, 18]!
+	executable := &Executable{
+		argument_operands: [Operand.local(5), Operand.register(11), Operand.constant(0)]
+		instructions: [
+			Instruction{op: .mov, dst: Operand.register(0xffff), lhs: Operand.local(7),
+				rhs: Operand.constant(2), src: Operand.argument(0xffff)},
+			Instruction{op: .mov, dst: Operand{raw: 0x80000123}, lhs: Operand{raw: 0xa0004321},
+				rhs: Operand{raw: 0xc0020abc}, src: Operand{raw: 0xe00d003f}},
+			Instruction{op: .call, dst: Operand.local(2), lhs: Operand.register(4),
+				rhs: Operand.constant(0), arguments: InstructionArguments{0, 3}},
+			Instruction{op: .call, dst: Operand.local(2), lhs: Operand.register(4),
+				rhs: Operand.constant(0), arguments: InstructionArguments{2, 2}},
+		]
+	}
+	slots := executable.compute_operand_slots(bases)
+	assert slots[2].src == 11
+	assert slots[3].src == 0
+	for index, instruction in executable.instructions {
+		assert slots[index] == instruction_operand_slots(&instruction, bases, executable.argument_operands)
+	}
+}
+
 fn test_compact_operand_slot_checks_the_tag_before_reading_a_base() {
 	bases := [u32(0), 12, 40, 60]!
 	assert compact_operand_slot(Operand.register(7), &bases[0]) == 7
