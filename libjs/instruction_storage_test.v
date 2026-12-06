@@ -78,8 +78,9 @@ fn test_compiler_output_reservations_grow_independently() {
 	defer { generator.output_storage.finish() }
 	generator.constant(Value.from_i32(41))
 	generator.range.start = Position{line: 7}
-	for _ in 0 .. initial_instruction_capacity + 1 {
-		generator.emit(Instruction{op: .nop})
+	for index in 0 .. initial_instruction_capacity + 1 {
+		generator.emit(Instruction{op: .mov, dst: Operand.register(u32(index + 1)),
+			lhs: Operand.constant(0), strict: index % 2 == 0})
 	}
 	for index in 0 .. initial_constant_capacity {
 		generator.constant(Value.from_i32(i32(index)))
@@ -91,7 +92,12 @@ fn test_compiler_output_reservations_grow_independently() {
 	generator.publish_compiler_output()
 	body := generator.executable
 	assert body.instructions.len == initial_instruction_capacity + 1 + initial_source_position_capacity
-	assert body.instructions.all(it.op == .nop)
+	for index in 0 .. initial_instruction_capacity + 1 {
+		instruction := body.instructions[index]
+		assert instruction.op == .mov && instruction.dst == Operand.register(u32(index + 1))
+		assert instruction.lhs == Operand.constant(0) && instruction.strict == (index % 2 == 0)
+	}
+	assert body.instructions.last().op == .nop
 	assert body.constants.len == initial_constant_capacity + 1
 	assert body.constants.first().as_i32() == 41
 	assert body.constants.last().as_i32() == initial_constant_capacity - 1

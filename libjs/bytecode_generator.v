@@ -59,12 +59,26 @@ fn (mut generator BytecodeGenerator) check_compile_stack() ! {
 	}
 }
 
+const inline_instruction_append = os.getenv('VOX_LIBJS_INLINE_INSTRUCTION_APPEND') != '0'
+
 @[direct_array_access]
 fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
-	index := u32(generator.executable.instructions.len)
+	mut instructions := &generator.executable.instructions
+	length := instructions.len
+	index := u32(length)
 	mut start := generator.range.start
 	if start.line > 0 { start.line += generator.starting_line - 1 }
-	push_compiler_output(mut generator.executable.instructions, instruction, generator.output_storage)
+	// Keep the reserved-buffer write here so split C builds do not pass a
+	// second copy of the instruction to the generic append function.
+	if inline_instruction_append && length < instructions.cap {
+		unsafe {
+			mut records := &Instruction(instructions.data)
+			records[length] = instruction
+			instructions.len = length + 1
+		}
+	} else {
+		push_compiler_output(mut instructions, instruction, generator.output_storage)
+	}
 	generator.record_source_position(index, start)
 	return index
 }
