@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const omit_fixed_assignment_references = os.getenv('VOX_LIBJS_OMIT_FIXED_ASSIGNMENT_REFERENCES') != '0'
+
 // DestructuringAssignmentEvaluation / Rust codegen.rs binding-pattern assignment
 // mode. Resolve references before GetV/IteratorStepValue, then retain them across
 // getters and default expressions. A declaration's InitializeBinding is distinct.
@@ -31,6 +35,11 @@ fn (mut generator BytecodeGenerator) prepare_identifier_assignment_if_needed(ide
 	}
 	// A strict global-looking name can still be unresolvable at this point.
 	if identifier.is_local() || (identifier.is_global && !generator.strict) {
+		return none
+	}
+	if omit_fixed_assignment_references && generator.strict && identifier.has_fixed_declarative_binding {
+		// Reentry and suspension can change the value but cannot redirect
+		// a nondeletable declarative binding. Load and store separately.
 		return none
 	}
 	scope := if identifier.is_global && !identifier.is_inside_scope_with_eval { global_binding_scope } else { u32(0) }

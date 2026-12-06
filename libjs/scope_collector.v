@@ -1096,6 +1096,24 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			continue
 		}
 
+		// These declarations install nondeletable bindings before executing
+		// their scope. Child resolution propagates any intervening with or
+		// eval context along with the identifier.
+		scope_type := sc.records[index].scope_type
+		module_binding := scope_type == .program_scope
+			&& sc.records[index].scope_level == .module_top_level
+			&& var_flags & (var_flag_var | var_flag_lexical | var_flag_function) != 0
+		local_lexical := scope_type in [.function_scope, .block_scope, .for_loop_scope]
+			&& var_flags & var_flag_lexical != 0
+		if (module_binding || local_lexical) && !initiated_by_eval
+			&& !group.used_inside_with_statement && !sc.records[index].poisoned_by_eval_in_scope_chain {
+			for id in group.identifiers {
+				unsafe {
+					id.has_fixed_declarative_binding = !id.is_inside_scope_with_eval
+				}
+			}
+		}
+
 		if sc.records[index].scope_type == .program_scope {
 			// Module declarations live in the module environment, not the global one.
 			is_module_declaration := sc.records[index].scope_level == .module_top_level

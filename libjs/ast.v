@@ -193,6 +193,7 @@ mut:
 	is_global                 bool
 	is_inside_scope_with_eval bool
 	is_inside_with            bool
+	has_fixed_declarative_binding bool
 }
 
 fn Identifier.new(range SourceRange, name Utf16String) &Identifier {
