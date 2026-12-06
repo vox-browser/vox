@@ -167,15 +167,17 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	defer { vm.close_native_code() or {} }
 	mut script := Script.parse('
 		function method(a,b) { if (a < 0) throw this.reason; return this.base + a + (b === undefined ? 2 : b); }
+		function empty() { if (this.fail) throw this.reason; return this.base; }
 		function invoke(o,a) {
 			try {
+				var firstWithoutArguments = o.empty();
 				var first = o.method(a);
 				var second = o.method(a,3);
-				return (first + second + 10) * 2 - 53;
+				return (first + second + firstWithoutArguments) * 2 - 53;
 			}
 			catch (e) { return e; }
 		}
-		var o = {base:10, reason:{}, method:method};
+		var o = {base:10, reason:{}, method:method, empty:empty};
 		function collect(a,b) { return arguments }
 		function pass(a,b) {
 			var before = collect(a,b);
@@ -185,14 +187,15 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 		}
 		var saved = pass(17,25);
 		invoke(o,4) === 33 && invoke(o,-1) === o.reason &&
-			invoke({method:0},4) instanceof TypeError &&
+			invoke({empty:empty, method:0},4) instanceof TypeError &&
+			invoke({empty:empty, method:method, reason:o.reason, fail:true},4) === o.reason &&
 			saved[0] === 17 && saved[1] === 25;
 	', vm.realm(), 'planned-native-call.js', unsafe { nil })!
 	assert vm.run(mut script)!.to_boolean()
 	mut tier := vm.native_tier or { panic('Missing native tier') }
 	selected := tier.observed
 	assert selected.any(it.name.str() == 'invoke' && it.instructions.len >= native_bulk_function_minimum
-		&& it.instructions.filter(it.op == .call).len == 2)
+		&& it.instructions.filter(it.op == .call).len == 3)
 	invoke := selected.filter(it.name.str() == 'invoke')[0]
 	rows := native_bulk_function(invoke, native_bulk_function_minimum)!.steps
 	assert rows.any(it[0] == native_plan_call && it[4] != 0)

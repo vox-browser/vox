@@ -3,6 +3,7 @@ module libjs
 import os
 
 const interpreted_shaped_string_reads = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_STRING_READS') != '0'
+const compact_call_dispatch = os.getenv('VOX_LIBJS_COMPACT_CALL_DISPATCH') != '0'
 
 $if test {
 	__global fast_binding_reads_disabled bool
@@ -53,7 +54,36 @@ fn (mut vm VM) execute_call_instruction(instruction &Instruction, executable &Ex
 	return vm.execute_call_instruction_with_argument_slot(instruction, executable, left, right, 0, 0)
 }
 
+@[inline]
 fn (mut vm VM) execute_call_instruction_with_argument_slot(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32, argument_pair u32) !Value {
+	if compact_call_dispatch && instruction.arguments.len <= 1 && instruction.op == .call {
+		return vm.dispatch_short_call(instruction, executable, left, right, argument_start_plus_one)
+	}
+	return vm.dispatch_general_call(instruction, executable, left, right,
+		argument_start_plus_one, argument_pair)
+}
+
+fn (mut vm VM) dispatch_short_call(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32) !Value {
+	resolved := borrowing_call_target(left)
+	if use_call_argument_workspaces() {
+		if target := resolved {
+			if instruction.arguments.len == 0 {
+				return call_resolved_function(mut vm, target, right, unsafe { borrow_argument_values(nil, 0) })
+			}
+			if single_call_argument_slot_enabled && !checked_interpreter_operands {
+				frame := vm.current_context()
+				if !frame.exposed {
+					return vm.execute_borrowed_single_argument(frame, instruction, executable, target,
+						right, argument_start_plus_one)
+				}
+			}
+			return vm.execute_reused_argument_call(instruction, executable, target, right, argument_start_plus_one, 0)
+		}
+	}
+	return vm.dispatch_call_with_copied_arguments(instruction, executable, left, right, resolved)
+}
+
+fn (mut vm VM) dispatch_general_call(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32, argument_pair u32) !Value {
 	resolved := if instruction.op == .call && instruction.arguments.len <= call_argument_workspace_capacity {
 		borrowing_call_target(left)
 	} else { none }
@@ -62,6 +92,19 @@ fn (mut vm VM) execute_call_instruction_with_argument_slot(instruction &Instruct
 			return vm.execute_reused_argument_call(instruction, executable, target, right, argument_start_plus_one, argument_pair)
 		}
 	}
+	return vm.copy_and_dispatch_call(instruction, executable, left, right, resolved)
+}
+
+// Keep the local array and the owning-list path out of the common dispatch
+// frame. Constructors, exposed argument storage and custom targets retain
+// the original argument preparation and error ordering.
+@[noinline]
+fn (mut vm VM) dispatch_call_with_copied_arguments(instruction &Instruction, executable &Executable, left Value, right Value, resolved ?FunctionObject) !Value {
+	return vm.copy_and_dispatch_call(instruction, executable, left, right, resolved)
+}
+
+@[inline]
+fn (mut vm VM) copy_and_dispatch_call(instruction &Instruction, executable &Executable, left Value, right Value, resolved ?FunctionObject) !Value {
 	frame := vm.current_context()
 	// These concrete callees copy their arguments into owned frames before
 	// executing user code. Custom callables and constructors may retain
