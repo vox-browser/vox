@@ -1,5 +1,183 @@
 # ChatGPT instruction comparison
 
+## Skipping empty LibJS parameter initialization on December 6, 2026
+
+LibJS skips the planned formal-parameter initializer when there are
+no formal parameters. It still saves passed values in the call frame,
+including extra values that the JavaScript `arguments` object can
+expose. `VOX_LIBJS_SKIP_EMPTY_PARAMETER_INITIALIZATION=0` selects
+the previous setup in the same executable and shares its persisted
+compilation cache.
+
+### Compiled call fixtures
+
+Seven alternating pairs per case used the calling-thread hardware counter
+over 60,000 calls per case with production preallocation. The timed processes reopened three native
+bodies each with `/usr/bin/false`, with zero misses and compiler calls.
+The diagnostic zero-parameter fixture recorded 256 skipped initializations
+and matched native entries, directly lowered steps and helper steps between
+policies. Each case checked its returned value. Prototype shortcuts for
+one and two dense parameters moved the median by +0.003% and −0.069%,
+so the final implementation only skips empty plans.
+
+| Formal parameters | Previous setup | Skip empty setup | Median change |
+| --- | ---: | ---: | ---: |
+| None | 173,870,015 | 170,988,624 | −1.66% |
+| One | 224,590,931 | 224,703,351 | +0.05% |
+| Two | 274,592,748 | 274,694,986 | +0.04% |
+| Four | 213,744,493 | 213,844,483 | +0.05% |
+| Mapped `arguments` | 944,247,516 | 944,009,668 | −0.03% |
+
+The fixture source and executable SHA-256 values were
+`5b5a7c7ac04acfdc24e0380fc25c89759a7fd6ff5f3de17e1aac85ac09f89731`
+and `10c5e6fb7a1619658c180e9333c74e0ac823e2db9faeb81e82d8431aff0efdaf`.
+Build and timing guards exited zero at 2,212,528,128 and 112,476,160
+bytes peak sampled RSS.
+
+### Runtime verification
+
+Eight suites passed under both settings in each of default GC, no GC and
+poisoned production preallocation, for 48 executions. The focused regression
+checks passed, omitted and extra arguments through a zero-parameter function
+that reads `arguments`. The other checks cover simple and mapped parameters,
+arguments scope, register bindings, function-environment reuse, released
+syntax and persistent code cache identity.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The production tests used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. All three guards exited zero at
+1,054,048,256, 1,045,692,416 and 1,672,249,344 bytes peak sampled RSS.
+The exact AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production build and archive protocol
+
+Commit `76f513f52` ran in the managed 33-unit C build with literal V
+`-prod -parallel-cc`. The executable SHA-256 was
+`5ab44f4d216ad98a8a53500bcc189e57dfe07d4018f52d6edc6dfc81e3982bf7`.
+The verified input seal
+`a579dbac8c846cd4b83377e93c9cbe862e8ab12697b2ad2be46bb0d8156361a6`
+includes preexisting checkout edits. The build guard exited zero at
+10,843,340,800 bytes peak sampled RSS. The managed headless smoke
+passed DOM mutation, click dispatch and wheel routing.
+
+Both cohorts used the archived, unmodified author scripts, replayed at
+their original origins. The document was unfocused, 1024×768 at 2×, with
+a five-second settle. Launches retained OS filesystem and shader caches
+and used empty private browser profiles and caches. The benchmark checked
+the bounds of each window on the physical built-in Color LCD. The
+exclusive resource-coalition counters include startup, window setup and
+exited owned helpers. Vox ends at document PNG encoding. Brave brackets
+CDP PNG delivery and excludes the later content audit. Work outside the
+coalitions is excluded.
+
+### Same-executable cold controls
+
+| Pair | Previous setup | Skip empty setup | Native bodies compiled, previous / skip |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,948,828,754 | 26,138,342,479 | 3,495 / 4,127 |
+| 2 | 27,678,084,465 | 26,543,048,996 | 3,875 / 3,626 |
+| 3 | 25,936,113,539 | 29,689,414,249 | 3,750 / 8,983 |
+| 4 | 26,882,736,569 | 26,866,278,817 | 5,925 / 3,882 |
+
+The medians were 26,415,782,661.5 with the previous setup and
+26,704,663,906.5 with the new path, a 1.09% increase.
+The new path used fewer instructions in two of four pairs.
+Native compilation varied across runs. The tests leave the
+whole-page effect uncertain.
+
+All eight browser exits were zero. The captures passed exact pixels,
+content and process ownership. The observer and guard exited zero. The guard adopted all eight
+browser roots and 20 processes overall at 768,081,920 bytes peak sampled RSS.
+Launches started at 15:37:41–15:38:47 UTC, with one-minute loads of
+5.23–8.32 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The comparison used `tools/chatgpt_browser_instructions.py` with
+`--repeat 7 --vox-js-engine libjs --unfocused`, alternating the launch
+order and sharing the private PID registry with the memory guard.
+It verified 1,411 pinned files throughout the run. Archive manifest
+SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Brave executable
+SHA-256 was `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+Framework SHA-256 was `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Vox native bodies compiled | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,549,741,059 | 3,237 | 17,401,731,626–17,417,272,422 |
+| 2 | 26,581,015,236 | 3,874 | 17,680,538,220–17,708,491,826 |
+| 3 | 25,611,694,266 | 3,882 | 16,696,042,850–16,948,819,181 |
+| 4 | 26,108,380,808 | 3,876 | 16,859,911,916–16,960,545,319 |
+| 5 | 25,893,611,654 | 3,877 | 16,747,997,289–16,912,790,976 |
+| 6 | 25,596,602,904 | 3,747 | 16,883,287,670–16,924,091,281 |
+| 7 | 25,620,484,610 | 3,751 | 17,267,078,109–17,382,978,445 |
+
+Vox's median was 25,893,611,654. Brave's lower-bound median was
+16,883,287,670. The ratio of the highest Vox count to the lowest Brave
+bound was 1.5921. The result failed the driver's 0.95 gate and the
+repository’s 0.90 integer check.
+
+All 14 browser exits were zero. The captures passed exact pixels,
+content and process ownership. The observer and guard exited 1 on
+the instruction gate. The guard adopted all 14 browser roots and
+60 processes overall at 866,369,536 bytes peak sampled RSS.
+Launches started at 15:39:01–15:40:56 UTC, with one-minute loads of
+4.47–6.65 on 18 logical CPUs.
+
+### Native cache and live guest verification
+
+The cold training process compiled 11,985 bodies across 151 in-process
+batches with zero external compiler calls. It made 29,183 native entries.
+A fresh profile with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false` reopened
+4,395 bodies and made 391,777 native entries, with zero misses, new
+compilations or compiler calls. LibJS skipped 51,806 empty parameter
+initializations on both visits. The figures count calls through the
+shared LibJS prologue, including calls made under the interpreter.
+Both captures matched the reference and passed the content audit with
+zero script errors and JavaScriptCore uninitialized. Both browser and
+guard exits were zero at 728,825,856 and 575,569,920 bytes peak sampled RSS.
+
+Live signed-out ChatGPT submitted “reply with exactly hello” through the
+native input view and displayed “hello” with LibJS on Color LCD. The
+fresh process recorded 6,780 compiled bodies, 921,024 native entries,
+zero script errors and JavaScriptCore uninitialized. Browser, checker
+and guard exited zero at 1,007,845,376 bytes peak sampled RSS.
+
+A separate cold diagnostic with the switch disabled recorded zero skipped
+initializations and 26,159 native entries. With the switch enabled the
+replay recorded 51,806 skipped initializations and 21,595 native entries.
+Both passed the content and exact-pixel checks on Color LCD. The browsers
+and checks exited zero. The guards recorded 733,757,440 and 733,855,744
+bytes peak sampled RSS.
+
+### Separate startup profiles
+
+An eight-second cold diagnostic used `VOX_PROFILE_INSTRUCTIONS=1`,
+`VOX_DIAGNOSTIC_LOAD_STAGES=1` and `VOX_DIAGNOSTIC_THREAD_LOAD_STAGES=1`.
+It recorded 39,310,186,094 calling-main-thread instructions including trace
+overhead. The direct launch shared the observer's coalition. Only the
+calling-thread total is included here. The capture matched the reference,
+reported zero script errors and recorded 21,400 native entries. The browser,
+observer and guard exited zero, with 730,415,104 bytes peak sampled RSS.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| LibJS Promise jobs | 520 | 4,712,191,715 |
+| Author-queued microtasks | 42 | 3,071,401,924 |
+| Style construction | 8,572 | 2,340,697,683 |
+| LibJS bytecode-cache writes | 179 | 2,049,796,779 |
+| LibJS function executable preparation | 6,737 | 1,734,298,986 |
+| LibJS heap collection | 5 | 1,057,373,270 |
+
+A second cold visit used `/usr/bin/sample` for six seconds at a requested
+1 ms interval. Of 3,768 main-thread wall samples, 165 were within Promise
+jobs and 90 were within author-queued microtasks. Seventeen of the latter
+landed in the bytecode interpreter loop. The sample included idle time.
+The browser, sampler and guard exited zero at 1,147,748,352 bytes peak
+sampled RSS. Both profiles ran on the built-in display.
+
 ## Specializing ordinary LibJS function calls on December 6, 2026
 
 The previous ChatGPT cold profiles put ordinary JavaScript calls
