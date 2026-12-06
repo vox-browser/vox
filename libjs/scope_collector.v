@@ -7,6 +7,8 @@ module libjs
 import os
 import platform
 
+const omit_fixed_function_var_references = os.getenv('VOX_LIBJS_OMIT_FIXED_FUNCTION_VAR_REFERENCES') != '0'
+
 // Scope analysis for the parser — translated from scope_collector.rs.
 
 // === Enums ===
@@ -1105,7 +1107,13 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			&& var_flags & (var_flag_var | var_flag_lexical | var_flag_function) != 0
 		local_lexical := scope_type in [.function_scope, .block_scope, .for_loop_scope]
 			&& var_flags & var_flag_lexical != 0
-		if (module_binding || local_lexical) && !initiated_by_eval
+		// FunctionDeclarationInstantiation creates ordinary var bindings with
+		// CanBeDeleted=false. Parameter expressions may use a separate scope.
+		function_var := omit_fixed_function_var_references && scope_type == .function_scope
+			&& !sc.records[index].has_parameter_expressions
+			&& var_flags & var_flag_var != 0
+			&& var_flags & (var_flag_function_declaration | var_flag_forbidden_lexical) == 0
+		if (module_binding || local_lexical || function_var) && !initiated_by_eval
 			&& !group.used_inside_with_statement && !sc.records[index].poisoned_by_eval_in_scope_chain {
 			for id in group.identifiers {
 				unsafe {
