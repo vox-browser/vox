@@ -4,6 +4,7 @@ import os
 
 const fast_literal_data_definitions = os.getenv('VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS') != '0'
 const direct_literal_allocations = os.getenv('VOX_LIBJS_DIRECT_LITERAL_ALLOCATIONS') != '0'
+const direct_function_allocations = os.getenv('VOX_LIBJS_DIRECT_FUNCTION_ALLOCATIONS') != '0'
 
 fn (vm &VM) allocate_object_literal(reservation u32) Value {
 	realm := vm.realm()
@@ -22,6 +23,15 @@ fn (mut vm VM) allocate_array_literal(length f64) !Value {
 	return Value.from_object(array.object)
 }
 
+fn (mut vm VM) allocate_function_literal(instruction &Instruction, executable &Executable, key Value) !Value {
+	inferred := if instruction.op == .new_function_with_name {
+		?Utf16String(make_function_name(key.to_property_key(mut vm)!, none))
+	} else { none }
+	function := create_ecmascript_function(mut vm, executable, instruction.identifier,
+		instruction.strict, inferred, true)!
+	return Value.from_object(function)
+}
+
 // The caller has published the current PC and charged this instruction.
 // Compiled bodies can have full-width operands without a compact slot table.
 fn (mut vm VM) execute_literal_allocation(mut frame ExecutionContext, instruction &Instruction,
@@ -29,16 +39,21 @@ fn (mut vm VM) execute_literal_allocation(mut frame ExecutionContext, instructio
 	next := frame.program_counter + 1
 	compact := slots != unsafe { nil }
 	destination := if compact { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
-	result := if instruction.op == .new_object {
-		vm.allocate_object_literal(instruction.identifier)
-	} else {
-		argument := if compact { u32(slots.lhs) } else { instruction.lhs.validated_slot(executable) }
-		length := frame.checked_dispatch_value(argument)!
-		if length.is_special_empty_value() {
-			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	result := match instruction.op {
+		.new_object { vm.allocate_object_literal(instruction.identifier) }
+		.new_function { vm.allocate_function_literal(instruction, executable, Value{})! }
+		else {
+			argument := if compact { u32(slots.lhs) } else { instruction.lhs.validated_slot(executable) }
+			value := frame.checked_dispatch_value(argument)!
+			if value.is_special_empty_value() {
+				return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+			}
+			if instruction.op == .new_array { vm.allocate_array_literal(value.as_double())! }
+			else { vm.allocate_function_literal(instruction, executable, value)! }
 		}
-		vm.allocate_array_literal(length.as_double())!
 	}
+	// An inferred name can coerce a property key and reenter the VM. Store
+	// through the live frame after that callback returns.
 	frame.store_dispatch_value(destination, result)!
 	return next
 }

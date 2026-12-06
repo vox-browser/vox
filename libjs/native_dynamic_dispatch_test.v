@@ -51,6 +51,45 @@ fn test_native_fresh_literal_definitions_preserve_holes_and_key_order() {
 	}
 }
 
+fn test_function_literal_dispatch_keeps_closure_identity_and_inferred_field_names() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert dynamic_test_run(mut vm, '
+		var keyReads = 0, field = Symbol("field");
+		function makeFunction(n) { return function named(x) { return x ? named(x - 1) : n; }; }
+		class FunctionHolder { [(++keyReads, field)] = () => this; }
+		function checkFunctions() {
+			const first = makeFunction(40), second = makeFunction(2);
+			const a = new FunctionHolder(), b = new FunctionHolder();
+			return first !== second && first.name === "named" && first(2) + second(2) === 42
+				&& keyReads === 1 && a[field] !== b[field] && a[field].name === "[field]"
+				&& a[field]() === a && b[field]() === b;
+		}
+		checkFunctions();
+	')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, 'checkFunctions()')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		specialized := native && direct_function_allocations && !checked_interpreter_operands
+		assert (activity.native_function_allocation_steps > 0) == specialized
+		assert (activity.interpreted_function_allocation_steps > 0)
+			== (!native && direct_function_allocations && inline_interpreter_dispatch)
+		for opcode in ['new_function', 'new_function_with_name'] {
+			assert activity.generic_fallbacks.any(it.opcode == opcode) == (native && !specialized)
+		}
+		assert vm.interpreter_stack().depth() == 0
+	}
+}
+
 fn test_retained_binding_reference_keeps_scope_and_missing_name_errors_in_native_code() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }

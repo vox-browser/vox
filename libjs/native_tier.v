@@ -155,6 +155,8 @@ pub mut:
 	native_literal_definition_steps u64
 	native_literal_allocation_steps u64
 	interpreted_literal_allocation_steps u64
+	native_function_allocation_steps u64
+	interpreted_function_allocation_steps u64
 	direct_iterator_value_steps u64
 	packed_array_iterator_steps u64
 	packed_array_iterator_frame_elisions u64
@@ -409,6 +411,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		.new_object, .new_array {
 			if direct_literal_allocations && !checked_interpreter_operands { NativeSlowHandler.literal_allocation } else { .generic }
 		}
+		.new_function, .new_function_with_name {
+			if direct_function_allocations && !checked_interpreter_operands { NativeSlowHandler.literal_allocation } else { .generic }
+		}
 		.set_binding, .initialize_binding {
 			if !checked_interpreter_operands && direct_binding_write_dispatch { NativeSlowHandler.binding_write } else { .generic }
 		}
@@ -535,7 +540,13 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			vm.execute_native_property_write(frame, instruction, invocation.executable, slots, pc)
 		}
 		else if handler == .literal_allocation {
-			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_literal_allocation_steps++ }
+			if diagnostic_tier != unsafe { nil } {
+				if instruction.op in [.new_function, .new_function_with_name] {
+					diagnostic_tier.activity.native_function_allocation_steps++
+				} else {
+					diagnostic_tier.activity.native_literal_allocation_steps++
+				}
+			}
 			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
 			vm.execute_literal_allocation(mut frame, instruction, invocation.executable, slots)
 		}

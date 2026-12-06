@@ -187,8 +187,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			frame.leave_lexical_scope()!
 		}
 		.new_function, .new_function_with_name {
-			inferred := if instruction.op == .new_function_with_name { ?Utf16String(make_function_name(left.to_property_key(mut vm)!, none)) } else { none }
-			result = Value.from_object(create_ecmascript_function(mut vm, executable, instruction.identifier, instruction.strict, inferred, true)!)
+			result = vm.allocate_function_literal(instruction, executable, left)!
 		}
 		.mov {
 			result = left
@@ -628,6 +627,9 @@ fn compute_inline_handlers() []u8 {
 			.to_numeric { InlineHandler.to_numeric }
 			.nop { InlineHandler.nop }
 			.new_object, .new_array { if direct_literal_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow } }
+			.new_function, .new_function_with_name {
+				if direct_function_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow }
+			}
 			.get_property { InlineHandler.property_read }
 			.call { InlineHandler.call }
 			.get_binding { InlineHandler.binding_read }
@@ -1074,7 +1076,13 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.literal_allocation {
 					frame.program_counter = pc
 					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.interpreted_literal_allocation_steps++ }
+						if tier.diagnostics {
+							if instruction.op in [.new_function, .new_function_with_name] {
+								tier.activity.interpreted_function_allocation_steps++
+							} else {
+								tier.activity.interpreted_literal_allocation_steps++
+							}
+						}
 					}
 					vm.execute_literal_allocation(mut frame, instruction, executable, slot) or {
 						if !is_throw_completion(err) { return err }
