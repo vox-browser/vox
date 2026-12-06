@@ -1,5 +1,7 @@
 module libjs
 
+import os
+
 // Translated from LibJS/Runtime/DeclarativeEnvironment.{h,cpp}. The upstream
 // environment-shape cache and parallel binding vectors are folded into one
 // binding list; deleted bindings keep their slot so indices stay stable.
@@ -53,8 +55,33 @@ $if test {
 	pub fn set_binding_scan_prefilter_for_testing(enabled bool) { binding_scan_prefilter_disabled = !enabled }
 }
 
-@[direct_array_access]
+const leaf_single_unit_binding_scan = os.getenv('VOX_LIBJS_LEAF_SINGLE_UNIT_BINDING_SCAN') != '0'
+
+// Keep the one-unit scan in a leaf function. It compares the whole name
+// without saving the registers used by the general scan's memcmp call.
+@[noinline]
+fn (environment &DeclarativeEnvironment) find_single_unit_binding_index(unit u16) int {
+	bindings := unsafe { &DeclarativeBinding(environment.bindings.data) }
+	for index in 0 .. environment.bindings.len {
+		binding := unsafe { &bindings[index] }
+		if !binding.deleted && binding.name.count == 1 && unsafe { binding.name.units[0] } == unit {
+			return index
+		}
+	}
+	return -1
+}
+
+@[inline]
 fn (environment &DeclarativeEnvironment) find_binding_index_linear(name Utf16String) int {
+	if leaf_single_unit_binding_scan && name.count == 1 {
+		return environment.find_single_unit_binding_index(unsafe { name.units[0] })
+	}
+	return environment.find_binding_index_linear_general(name)
+}
+
+@[noinline]
+@[direct_array_access]
+fn (environment &DeclarativeEnvironment) find_binding_index_linear_general(name Utf16String) int {
 	length := name.count
 	units := name.units
 	if length == 1 {

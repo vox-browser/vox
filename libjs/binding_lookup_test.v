@@ -27,6 +27,25 @@ fn test_linear_binding_lookup_matches_live_utf16_names_in_slot_order() {
 	assert env.find_binding_index_linear(lone) == -1
 }
 
+fn test_single_unit_lookup_uses_exact_live_slot_names() {
+	mut environment := DeclarativeEnvironment.create(none)
+	zero := utf16_string_from_code_units([u16(0)])
+	environment.bindings = [
+		DeclarativeBinding{},
+		DeclarativeBinding{name: utf16_string_from_code_units([u16(0), 0])},
+		DeclarativeBinding{name: zero, deleted: true},
+		DeclarativeBinding{name: zero},
+	]
+	assert environment.find_binding_index_linear(utf16_string_from_code_units([u16(0)])) == 3
+	assert environment.find_binding_index_linear(utf16_string('')) == 0
+	environment.bindings[1].name = utf16_string_from_code_units([u16(0)])
+	assert environment.find_binding_index_linear(zero) == 1
+	environment.bindings[1].deleted = true
+	environment.bindings[3].name = utf16_string_from_code_units([u16(0xdc00)])
+	assert environment.find_binding_index_linear(zero) == -1
+	assert environment.find_binding_index_linear(utf16_string_from_code_units([u16(0xdc00)])) == 3
+}
+
 fn binding_lookup_fixture(mut vm VM) !&DeclarativeEnvironment {
 	mut env := DeclarativeEnvironment.create(none)
 	for index in 0 .. 96 {
