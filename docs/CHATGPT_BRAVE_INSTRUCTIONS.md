@@ -1,5 +1,185 @@
 # ChatGPT instruction comparison
 
+## Reducing LibJS recycled frame capacity comparisons on December 6, 2026
+
+The cold profile used executable SHA-256
+`636a2cf4e1cb1542181934bbd99f33906e31a9c8f4e786f2b740b776b68377d5`.
+Its traced main thread recorded 4,714,628,809 exclusive instructions
+in Promise jobs, 3,296,736,016 in author-queued microtasks,
+and 2,079,481,582 in executable preparation.
+These counts include tracing overhead. A separate five-second
+stack sample in that diagnostic had 3,253 main-thread observations,
+including eight leaves in reusable frame allocation. The active
+archive executed LibJS and matched PNG SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browser, driver and guard exited zero with 1,084,375,040
+bytes peak sampled RSS including the sampler.
+
+LibJS scans recycled frames from newest to oldest. The best match is
+the smallest capacity that fits the request with at most one quarter
+spare. Subtracting the request as an unsigned value lets one comparison
+reject undersized and oversized frames and rank acceptable fits.
+An exact match still returns immediately. The test covers best-fit
+selection, equal capacities, the spare-capacity limit and oldest-first
+eviction. Set `VOX_LIBJS_RECYCLED_CAPACITY_DISTANCE=0` for the original
+comparisons on the same executable.
+
+### Focused frame and compiled call measurements
+
+The lookup fixtures each performed 400,000 searches in a five- or
+64-entry pool. The acquire-and-release fixture ran 240,000 iterations.
+Each compiled workload made 108,000 JavaScript calls after opening
+its 302 cached bodies with `/usr/bin/false` as compiler. An untimed
+check confirmed the same 601 native entries, 8,387 directly lowered
+steps and observable results with both settings. The ordinary-pool
+fixture disables body-specific frame parking. The default-policy
+fixture keeps it. Timing covered calling-thread instructions after
+setup.
+
+| Workload | Original median | Distance comparison median | Change |
+| --- | ---: | ---: | ---: |
+| Long scan with an eligible frame | 176,300,924 | 125,294,148 | -28.93% |
+| Five-entry scan | 33,215,307 | 26,211,266 | -21.09% |
+| Long scan without a fit | 341,798,118 | 239,768,749 | -29.85% |
+| Frame acquire and release | 142,366,340 | 142,322,122 | -0.03% |
+| Compiled JS, ordinary pool | 372,789,117 | 369,914,796 | -0.77% |
+| Compiled JS, default policy | 363,788,226 | 362,990,088 | -0.22% |
+
+| Pair | Long fit, original / distance | Short, original / distance | Long miss, original / distance | Acquire/release | Compiled ordinary pool | Compiled default |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 176,251,657 / 125,280,946 | 33,215,213 / 26,211,266 | 342,544,828 / 239,770,008 | 142,366,340 / 142,354,841 | 372,674,611 / 369,569,477 | 363,452,962 / 364,231,835 |
+| 2 | 176,300,924 / 125,221,628 | 33,269,184 / 26,202,878 | 341,710,581 / 239,870,501 | 142,331,170 / 142,322,122 | 370,007,003 / 369,848,846 | 367,053,044 / 364,630,578 |
+| 3 | 176,214,849 / 125,294,148 | 33,414,525 / 26,232,612 | 341,776,224 / 239,697,248 | 142,325,698 / 142,322,122 | 372,789,117 / 370,920,362 | 365,882,649 / 362,990,088 |
+| 4 | 176,415,025 / 125,380,481 | 33,314,930 / 26,201,744 | 341,951,663 / 239,657,212 | 142,398,427 / 142,322,113 | 373,034,175 / 370,801,666 | 364,996,618 / 361,402,066 |
+| 5 | 176,506,425 / 125,261,536 | 33,215,307 / 26,211,605 | 341,724,646 / 240,097,361 | 142,374,833 / 142,322,113 | 372,401,592 / 369,901,100 | 363,788,226 / 360,465,907 |
+| 6 | 176,612,348 / 125,318,679 | 33,201,745 / 26,211,256 | 341,801,155 / 239,768,749 | 142,322,242 / 142,322,113 | 373,439,940 / 369,914,796 | 359,227,021 / 364,065,005 |
+| 7 | 176,274,824 / 125,327,257 | 33,211,964 / 26,229,293 | 341,798,118 / 239,764,156 | 142,386,214 / 142,347,104 | 372,839,966 / 369,947,662 | 360,906,141 / 362,496,105 |
+
+All 84 focused observations and their guard exited zero. The
+fixture source and executable SHA-256 values were
+`a56f5172c53522fbe5dd9584d1bc8358b825bad3a83a46efe2dd7037a98e4602` and
+`469e1555ceec45c05e4c8e669b2a04b32247344b19524a6aefeca7b741d08db0`.
+Build and runtime guards sampled 1,764,769,792 and
+305,070,080 bytes peak RSS. A compact parallel capacity
+array prototype raised median lookup instructions by 6.38–8.23%.
+Adding the distance comparison to that prototype improved its
+long scans. The version that reads the existing frame capacity
+used fewer instructions on both long scans and both compiled
+workloads.
+
+The context-reuse, held-constants, frame-buffer and bytecode-cache
+suites passed both settings under default GC, no GC and poisoned
+production preallocation. All 24 executions completed within the
+guard, which exited zero at 1,778,565,120 bytes peak RSS.
+V `0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang`.
+Production added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production build and capture protocol
+
+Receipt `20261206-051631-86ce3af6` published commit `8f93362a7`
+with 33 parallel C units. The executable SHA-256 was
+`da0eb5e23c8675ba8804ed871d3d9656cadac398860e696042f3cb95792090ed`
+and the verified build-input SHA-256 was
+`557f2009ba8fbd25f3f0387f183d588ee7fb0e8c1b8ef92bfee90e15417146dd`.
+Production build and explicit LibJS headless smoke exited zero.
+The build guard sampled 10,719,182,848 bytes peak RSS.
+
+Both browsers loaded the sealed author scripts and resources at the
+original origin in an unfocused 1024×768 viewport at 2×. Each visit
+used a fresh profile and cache and five seconds of settlement.
+OS filesystem and shader caches were retained. The archive
+manifest and exact PNG reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The exclusive coalition count begins at browser launch. Vox ends
+at PNG encoding. Brave brackets capture and CDP delivery with
+ownership auditing. Both counts include exited coalition helpers
+and exclude GPU work and outside-coalition services.
+
+### Same-executable cold replay
+
+Both arms used Vox with LibJS on the same executable and archive.
+
+| Pair | Original instructions | Distance comparison instructions | Original / distance native bodies at capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,108,502,039 | 26,469,344,971 | 3,882 / 3,873 |
+| 2 | 26,397,198,223 | 26,398,435,330 | 3,867 / 3,997 |
+| 3 | 26,651,756,638 | 26,612,192,279 | 4,385 / 4,131 |
+| 4 | 26,715,279,915 | 26,531,395,275 | 4,775 / 4,514 |
+| 5 | 26,736,165,206 | 27,479,598,633 | 4,780 / 6,178 |
+| 6 | 27,852,511,545 | 26,489,749,518 | 9,181 / 4,134 |
+| 7 | 26,493,593,286 | 26,408,974,967 | 4,136 / 3,873 |
+
+All seven pairs passed exact pixels, content, input identity,
+process ownership and kernel exit checks. Median instructions
+were 26,489,749,518 for Vox and 26,651,756,638 for the comparison
+lower bound.
+The distance arm led in 4 of seven pairs and its median changed by
+-0.61%. Ranges overlapped and compilation counts varied. The full-page
+effect remains unresolved, leaving the 5,000,000-instruction broad-
+check checkpoint open.
+The driver and memory guard exited 1.
+The guard adopted 35 processes
+and sampled 782,680,064 bytes peak RSS. One-minute
+launch loads on the 18-CPU host ranged from 7.11
+to 15.08.
+
+### Cold comparison with Brave
+
+| Pair | Vox instructions | Brave lower–upper | Vox native bodies at capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,325,319,863 | 17,202,605,816–17,207,622,101 | 3,879 |
+| 2 | 26,297,780,169 | 16,908,503,025–16,929,948,548 | 4,130 |
+| 3 | 26,388,594,878 | 16,941,989,156–16,956,369,262 | 4,256 |
+| 4 | 26,419,418,650 | 16,876,774,800–16,882,324,356 | 3,997 |
+| 5 | 26,631,527,304 | 16,977,097,835–16,992,212,672 | 4,128 |
+| 6 | 26,562,553,669 | 17,093,645,481–17,123,059,307 | 4,132 |
+| 7 | 27,585,933,167 | 16,962,468,603–16,969,274,679 | 4,513 |
+
+All seven pairs passed exact pixels, content, input identity,
+process ownership and kernel exit checks. Median instructions
+were 26,419,418,650 for Vox and 16,962,468,603 for the comparison
+lower bound.
+The highest Vox to lowest Brave ratio was 1.6346.
+The driver and memory guard exited 1.
+The guard adopted 58 processes
+and sampled 873,005,056 bytes peak RSS. One-minute
+launch loads on the 18-CPU host ranged from 7.94
+to 10.47.
+
+### Active archive and live chat
+
+The cold active archive compiled 14,142 JavaScript bodies
+in 248 mapped batches, made zero external compiler calls
+and ran 28,855 native entries. The recycled-frame pool
+matched 90,971 of 100,739 lookups. The pool held an average
+of 52.06 frames when it received a lookup.
+
+A fresh process with `/usr/bin/false` as compiler reopened
+4,395 native bodies with zero misses or recompilations.
+It ran 391,775 native entries and 14,119,157 directly
+lowered steps. The recycled-frame pool matched 64,183
+of 73,426 lookups. Both visits matched the active
+1× PNG reference. Browser, driver and memory guard exited zero on
+both qualifying visits. Peak sampled RSS was 686,637,056 bytes
+cold and 595,607,552 bytes on the compiler-disabled revisit.
+
+A fresh signed-out browser submitted “reply with exactly hello”
+and displayed “hello” with both messages visible at nonzero
+text geometry. LibJS compiled 9,378 bodies, ran
+1,397,561 native entries and executed 45,559,499 directly
+lowered steps. JavaScriptCore stayed uninitialized in the archive
+and live diagnostics. The live browser, driver and guard exited
+zero at 1,027,457,024 bytes peak sampled RSS. Its window
+PNG SHA-256 was `dc32bc8f131badb760c3f8e91071e0f2750bc5366ec5e00d62d0b25ecfe8a95a`.
+
 ## Reusing retained LibJS binding slots on December 6, 2026
 
 The baseline production executable had SHA-256
