@@ -28,6 +28,7 @@ mut:
 const eager_promise_resolving_functions = os.getenv('VOX_LIBJS_EAGER_PROMISE_RESOLVERS') == '1'
 const defer_promise_resolution_state = os.getenv('VOX_LIBJS_DEFER_PROMISE_RESOLUTION_STATE') != '0'
 const reuse_promise_property_reads = os.getenv('VOX_LIBJS_REUSE_PROMISE_PROPERTY_READS') != '0'
+const pack_promise_records = os.getenv('VOX_LIBJS_PACK_PROMISE_RECORDS') != '0'
 const promise_then_key = PropertyName.from_str('then')
 
 pub fn JSPromiseCapability.new(promise Value, resolve Value, reject Value) &JSPromiseCapability {
@@ -266,7 +267,35 @@ fn (state &PromiseCapabilityExecutor) finish(mut vm VM, object &Object) !&JSProm
 	return JSPromiseCapability.new(Value.from_object(object), state.resolve, state.reject)
 }
 
+@[heap]
+struct BuiltinPromiseStorage {
+mut:
+	object Object
+	slots ObjectExoticSlots
+	promise Promise
+}
+
 fn create_builtin_promise(mut vm VM, prototype &Object) (&Object, &Promise) {
+	if pack_promise_records {
+		// Keep the Object at the base address used by JavaScript Values.
+		// Resolvers may keep only the interior Promise pointer alive.
+		bytes := object_allocation_size(int(sizeof(BuiltinPromiseStorage)))
+		mut storage := unsafe { &BuiltinPromiseStorage(vcalloc(bytes)) }
+		mut object := &storage.object
+		object.initialize(vm.realm(), prototype)
+		object.function_slots = empty_function_slots
+		object.class_name = 'Promise'
+		object.exotic_slots = &storage.slots
+		mut promise := &storage.promise
+		promise.object = object
+		promise.owner_vm = &vm
+		promise.additional_reactions = []PromiseReactionPair{}
+		storage.slots = ObjectExoticSlots{promise_record: promise}
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.packed_promise_records++ }
+		}
+		return object, promise
+	}
 	mut object := Object.create(vm.realm(), prototype)
 	object.class_name = 'Promise'
 	mut promise := Promise.create(vm.realm())

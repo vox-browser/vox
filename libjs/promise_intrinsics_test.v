@@ -2,6 +2,7 @@
 module libjs
 
 import os
+import platform
 import rand
 
 @[heap]
@@ -58,6 +59,40 @@ fn test_pending_promise_retains_inline_reaction_without_handlers_or_capability()
 	vm.run_queued_promise_jobs()
 	assert vm.take_promise_job_errors().len == 0
 	assert vm.diagnose_native_code(false)!.inline_promise_reaction_pairs == 1
+}
+
+fn test_builtin_promise_storage_retains_live_slots_and_own_properties() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	prototype := vm.realm().promise_prototype?
+	mut object, promise := create_builtin_promise(mut vm, prototype)
+	assert voidptr(promise.object?) == voidptr(object)
+	assert voidptr(object.exotic_slots.promise_record?) == voidptr(promise)
+	assert voidptr(object.prototype?) == voidptr(prototype)
+	assert !Value.from_object(object).is_function()
+	object.define_direct_property(PropertyName.from_str('marker'), Value.from_i32(42), attribute_writable)
+	assert object.get(mut vm, PropertyName.from_str('marker'))!.as_i32() == 42
+	activity := vm.diagnose_native_code(false)!
+	assert activity.packed_promise_records == if pack_promise_records { u64(1) } else { u64(0) }
+}
+
+fn test_promise_resolver_keeps_pending_reactions_live_across_collection() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	promise_eval(mut vm, '
+		var resolve, answer = 0;
+		(function () {
+			const pending = new Promise(r => { resolve = r; });
+			pending.then(value => { answer = value + 1; });
+		})();
+		void 0;
+	')!
+	platform.js_heap_collect()
+	promise_eval(mut vm, 'resolve(41); resolve(5);')!
+	assert promise_eval(mut vm, 'answer')!.as_i32() == 42
+	assert vm.promise_job_count() == 0
 }
 
 fn test_pending_promise_pairs_select_handlers_in_registration_order() {
