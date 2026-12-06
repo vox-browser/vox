@@ -1,5 +1,190 @@
 # ChatGPT instruction comparison
 
+## Looking up LibJS dataset properties directly on December 6, 2026
+
+A seven-second sample of a cold archived ChatGPT launch recorded
+4,708 main-thread samples. Twenty-seven showed garbage collection
+under a single allocation in one `DOMStringMap` named-property check.
+The host had built the full array of data-attribute names and values
+to check whether one property existed. The diagnostic used baseline
+executable `97a2191ff1252a4c3ac6483431c78423c4248a7621b42b3738b2ae0faefaa892`
+and ran LibJS on Color LCD. Its browser exited zero. The original
+pixel verifier aborted. A fresh guarded build of `tools/pixel_diff.v`
+matched the original capture exactly and passed the pinned-reference
+preflight. The initial diagnostic guard recorded exit 1.
+
+LibJS now asks the DOMStringMap to compare the requested key to the
+live attribute names. It applies HTML's ASCII name conversion as it
+compares and reads the first matching attribute's current value.
+There is no intermediate list or converted name per attribute.
+Enumeration still uses the existing name order. The lookup sees
+changes made through attributes and through `dataset`. The same
+executable can use the list path with `VOX_DIRECT_DATASET_NAMED_LOOKUP=0`.
+Both settings convert the LibJS name to UTF-8 once per lookup.
+
+### Compiled dataset fixtures
+
+Seven alternating pairs ran 50,000 reads at each of two property
+access sites inside a compiled JavaScript loop. The fixtures covered
+present and missing keys on the same native DOMStringMap and a
+plain-object control. All timed processes reopened two compiled
+bodies with `/usr/bin/false`, zero cache misses and zero compiler
+calls. Timed runs checked the JavaScript result and the empty
+interpreter stack with engine diagnostics disabled. Short diagnostics
+observed equal native entry, fast step and helper step counts.
+
+| Fixture | Lists | Direct lookup | Change |
+| --- | ---: | ---: | ---: |
+| Existing dataset keys | 5,001,226,361 | 559,859,167 | −88.81% |
+| Missing dataset keys | 2,766,977,751 | 503,027,862 | −81.82% |
+| Ordinary object keys | 149,501,124 | 149,496,763 | −0.003% |
+
+The fixture source SHA-256 was
+`4c7289827fdfe10ed45a365c54f57a134bcf2d3b7fd07a4b69ce2002a6694089`.
+The production-preallocation fixture executable SHA-256 was
+`4a1af9a7bf95ad98857a7e0fb0af8f0cd1f29b3cbdb4380d1e5a4b149d37f3d8`.
+Build and timing guards exited zero with 6,379,307,008 and
+140,984,320 bytes peak sampled RSS. The ordinary object control
+had no measurable instruction change.
+
+### Correctness checks
+
+The direct test-file attempts for the broad HTML module reached the
+memory guard during compilation. A standalone runner built the same
+seven DOMStringMap and LibJS binding test bodies against the public
+modules. All 42 executions passed with both settings in default GC,
+no GC and poisoned production preallocation. They cover empty and
+non-ASCII names, dash conversion, case-sensitive filtering, duplicate
+qualified names, mutation and deletion, named descriptors, and a fresh
+VM reopening compiled code with the compiler disabled. The original
+LibJS named-property and setter suites also passed together in all
+three memory modes. The three dataset runtime guards exited zero at
+113,704,960, 103,792,640 and 47,923,200 bytes peak sampled RSS.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`
+with `-prod -parallel-cc` for standalone checks. The production
+memory mode added `-prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. The exact upstream AST corpus passed
+99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Managed build and archive protocol
+
+Commit `d5957061d` ran in the managed 33-unit parallel C build
+with literal `-prod -parallel-cc`. Its executable SHA-256 was
+`0b7f43b377d9224bf4df16e09a3c956270b86420b559a061458e834f5dbbe854`.
+The verified source input seal
+`3829ef725cd00c050f33a9e1182e943d2d103dff49c0e4fe2e636f72157a28d4`
+includes preexisting local checkout edits. The build guard exited
+zero at 10,844,340,224 bytes peak sampled RSS. The packaged LibJS
+runner library SHA-256 was
+`21bf12879fbcaa9d2cb71dd85ed40e8307abd53ab51658501b3c57e132825bb2`.
+
+The pairs used unmodified original-origin archive scripts, the
+same unfocused 1024×768 viewport at 2× with a five-second settle,
+and private empty browser profiles and caches. OS filesystem and
+shader caches were retained. Every window stayed within the
+physical built-in Color LCD. Counts start with creation of each
+browser's exclusive resource coalition, include exited owned
+helpers, and exclude work outside each coalition. Vox ended when
+the document PNG was encoded. Brave included CDP window and
+target setup, with a bracket around PNG delivery.
+
+### Same-executable archive pairs
+
+| Pair | Lists | Direct lookup | Native bodies compiled, lists / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,648,958,197 | 26,018,351,014 | 4,000 / 4,015 |
+| 2 | 25,689,137,377 | 25,664,783,210 | 3,868 / 3,881 |
+| 3 | 25,662,582,796 | 25,631,877,313 | 4,132 / 3,874 |
+| 4 | 25,678,661,473 | 26,051,871,130 | 3,749 / 3,876 |
+
+Direct lookup raised the median from 25,670,622,134.5 to
+25,841,567,112, a 0.67% increase. Two pairs went in each
+direction, the ranges overlap, and native compilation varied.
+The page comparison shows no clear saving. The direct lookup
+remains enabled on the strength of the narrower compiled
+dataset measurements and the identical live property results.
+
+All eight captures passed pixels, content and process ownership.
+The browser, observer and guard exits were zero. The guard adopted
+all eight roots and 21 processes overall at 763,510,784 bytes peak
+sampled RSS. Launches started at 14:30:53–14:32:04 UTC, with
+one-minute loads of 6.85–16.41 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The comparison used `tools/chatgpt_browser_instructions.py` with
+`--repeat 7 --vox-js-engine libjs --unfocused`, alternating launch
+order and sharing its private PID registry with the memory guard.
+It pinned 1,411 paths, including both app bundles and the replay
+inputs. Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used Chromium 158.0.8127.108. Its executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Vox native bodies compiled | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,700,815,536 | 4,002 | 16,765,611,393–16,923,611,559 |
+| 2 | 26,246,889,384 | 4,134 | 16,899,326,683–16,918,490,841 |
+| 3 | 25,970,808,285 | 3,881 | 17,008,164,145–17,056,681,461 |
+| 4 | 29,805,488,402 | 6,296 | 20,168,678,039–20,169,126,476 |
+| 5 | 29,716,457,047 | 9,568 | 16,792,403,285–16,905,553,488 |
+| 6 | 26,394,838,764 | 4,643 | 17,062,468,385–17,094,269,187 |
+| 7 | 26,781,788,881 | 4,003 | 16,924,397,856–16,933,965,823 |
+
+Vox's median was 26,700,815,536 and Brave's lower-bound median
+was 16,924,397,856. The highest Vox count divided by the lowest
+Brave bound was 1.7778. This failed the driver's 0.95 gate and
+the repository's stricter 0.90 integer check. Peak comparison
+host load and native compilation varied, with more compiled
+bodies before capture in pairs 4 and 5.
+
+All 14 browser exits were zero. All captures passed exact pixels,
+content and process ownership. The comparator and guard exited
+1 for the instruction gate. The guard adopted all 14 browser
+roots and 58 processes overall at 879,673,344 bytes peak sampled
+RSS. Launches started between 14:32:18 and 14:35:14 UTC, with
+one-minute loads of 9.84–33.29 on 18 logical CPUs.
+
+The guard summaries in this report were read and validated at
+completion. The launchd job later restarted the finished observer.
+The second invocation stopped at the existing output directories
+before it could launch a browser. It replaced the scratch guard
+reports but left the original trial receipts, counters, window
+checks and PID registries intact.
+
+### Native cache replay and live ChatGPT on Color LCD
+
+The cold training visit compiled 11,111 bodies in 147 in-process
+batches, with 8,514 native entries and zero external compiler
+calls. The first compiler-disabled revisit reopened 4,396
+bodies and used 391,757 native entries with nine cache misses,
+zero new compilations and zero compiler calls. Its browser
+exited zero and its pixels and content matched. The observer
+and guard exited 1 because of those nine misses.
+
+A compiler-enabled replay of the closed cache used 4,395
+bodies without misses or additional compilation. A fresh
+process then reopened those 4,395 bodies and made 391,775
+native entries with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`,
+zero cache misses, zero new compiled bodies and zero compiler
+calls. The nine misses from the earlier revisit did not recur.
+Both captures matched exactly with zero script errors and
+JavaScriptCore uninitialized. Their guards exited zero at
+572,653,568 and 567,934,976 bytes peak sampled RSS respectively.
+
+Live signed-out ChatGPT accepted the prompt and displayed
+“hello” from LibJS in a fresh private profile on Color LCD.
+The audit recorded 5,005 compiled bodies, 634,662 native entries,
+zero script errors and JavaScriptCore uninitialized. The
+browser, observer and guard exited zero at 979,107,840 bytes
+peak sampled RSS. The live check used the guest verifier's
+`--built-in-display` path.
+
 ## Caching the LibJS compiler's minimum stack address on December 6, 2026
 
 The prior cold trace recorded about 1.66 billion exclusive
