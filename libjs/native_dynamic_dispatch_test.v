@@ -82,6 +82,83 @@ fn test_retained_binding_reference_keeps_scope_and_missing_name_errors_in_native
 	}
 }
 
+fn test_retained_declarative_slots_in_interpreted_and_compiled_assignments() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert dynamic_test_run(mut vm, '
+		function verifyCapturedBindings() {
+			let captured = 2;
+			const fixed = 13;
+			const update = () => captured += (captured = 100, 40);
+			const assignConst = () => fixed += 1;
+			const writeBeforeInit = () => later = 0;
+			let readonly = false, tdz = false;
+			try { assignConst(); } catch (error) { readonly = error instanceof TypeError; }
+			try { writeBeforeInit(); } catch (error) { tdz = error instanceof ReferenceError; }
+			let later = 5;
+			return update() === 42 && captured === 42 && fixed === 13 && later === 5 && readonly && tdz;
+		}
+		verifyCapturedBindings();')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert dynamic_test_run(mut vm, 'verifyCapturedBindings()')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		assert (activity.retained_binding_slot_reads > 0) == (retained_binding_slots && !compact_bytecode_binding_references)
+		assert (activity.retained_binding_slot_writes > 0) == (retained_binding_slots && !compact_bytecode_binding_references)
+	}
+}
+
+fn test_retained_slot_checks_for_a_deleted_and_recreated_binding() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut environment := DeclarativeEnvironment.create(none)
+	name := utf16_string('replaced')
+	environment.create_mutable_binding(mut vm, name, true)!
+	environment.initialize_binding(mut vm, name, Value.from_i32(1), .normal)!
+	reference := vm.get_identifier_reference(Environment(environment), name, true, 0)!
+	assert reference.retained_declarative_binding() != unsafe { nil }
+	assert environment.delete_binding(mut vm, name)!
+	environment.create_mutable_binding(mut vm, name, true)!
+	environment.initialize_binding(mut vm, name, Value.from_i32(2), .normal)!
+	assert reference.retained_declarative_binding() == unsafe { nil }
+	assert reference.read_retained_binding(mut vm)!.as_i32() == 2
+	reference.write_retained_binding(mut vm, Value.from_i32(42))!
+	assert environment.get_binding_value(mut vm, name, true)!.as_i32() == 42
+}
+
+fn test_retained_slot_uses_module_storage_for_own_bindings_and_import_hooks_for_aliases() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut target := SourceTextModule.parse('export let live = 7', vm.realm(), 'retained-slots.mjs', unsafe { nil })!
+	target.link(mut vm)!
+	assert target.evaluate(mut vm)!.promise.state == .fulfilled
+	mut scope := ModuleEnvironment.create(vm.realm())
+	local := utf16_string('local')
+	alias := utf16_string('alias')
+	scope.create_mutable_binding(mut vm, local, false)!
+	scope.initialize_binding(mut vm, local, Value.from_i32(1), .normal)!
+	scope.imports << ModuleImportBinding{name: alias, target: target, target_name: utf16_string('live')}
+	local_reference := vm.get_identifier_reference(Environment(scope), local, true, 0)!
+	assert local_reference.retained_declarative_binding() != unsafe { nil }
+	local_reference.write_retained_binding(mut vm, Value.from_i32(42))!
+	assert local_reference.read_retained_binding(mut vm)!.as_i32() == 42
+	alias_reference := vm.get_identifier_reference(Environment(scope), alias, true, 0)!
+	assert alias_reference.retained_declarative_binding() == unsafe { nil }
+	assert alias_reference.read_retained_binding(mut vm)!.as_i32() == 7
+	alias_reference.write_retained_binding(mut vm, Value.from_i32(42)) or {
+		assert is_throw_completion(err)
+		return
+	}
+	assert false, 'assignment to an import succeeded'
+}
+
 fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }

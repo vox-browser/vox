@@ -554,9 +554,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				} else {
 					reference := unsafe { &Reference(left.cell()) }
 					if instruction.op == .read_binding_reference {
-						result = reference.get_value(mut vm)!
+						result = reference.read_retained_binding(mut vm)!
 					} else {
-						reference.put_value(mut vm, right)!
+						reference.write_retained_binding(mut vm, right)!
 					}
 				}
 			}
