@@ -212,44 +212,61 @@ fn (instruction Instruction) input_count() int {
 struct OpcodeOperandFacts {
 	input_counts []u8
 	writes       []bool
-	validation   []u8
+	validation   []u16
 }
 
 const opcode_operand_facts = compute_opcode_operand_facts()
-const opcode_check_arguments = u8(1)
-const opcode_check_function = u8(2)
-const opcode_check_identifier = u8(4)
-const opcode_check_jump = u8(8)
+const opcode_validation_input_mask = u16(3)
+const opcode_check_destination = u16(1) << 2
+const opcode_check_secondary_destination = u16(1) << 3
+const opcode_check_field_initializer = u16(1) << 4
+const opcode_check_arguments = u16(1) << 5
+const opcode_check_function = u16(1) << 6
+const opcode_check_identifier = u16(1) << 7
+const opcode_check_jump = u16(1) << 8
+const opcode_check_class_metadata = u16(1) << 9
+const opcode_check_binding_reference = u16(1) << 10
+const validate_packed_opcode_facts = os.getenv('VOX_LIBJS_VALIDATE_PACKED_OPCODE_FACTS') != '0'
 
-fn (op OpCode) validation_flags() u8 {
+fn (op OpCode) validation_flags() u16 {
 	return match op {
 		.call, .construct, .super_construct, .copy_object_excluding_keys, .enter_class_private_environment {
 			opcode_check_arguments
 		}
 		.new_function, .new_function_with_name, .new_class_method { opcode_check_function }
-		.get_binding, .get_binding_reference, .get_callee_and_this, .typeof_binding, .delete_binding,
+		.get_binding, .typeof_binding, .delete_binding,
 		.set_binding, .set_variable, .initialize_binding, .create_mutable_binding, .create_immutable_binding {
 			opcode_check_identifier
+		}
+		.get_callee_and_this { opcode_check_identifier | opcode_check_secondary_destination }
+		.get_binding_reference { opcode_check_identifier | opcode_check_binding_reference }
+		.put_binding_reference { opcode_check_binding_reference }
+		.new_class_field_initializer { opcode_check_field_initializer }
+		.new_class, .define_class_method, .record_empty_class_field, .record_private_class_method {
+			opcode_check_class_metadata
 		}
 		.jump, .jump_if_true, .jump_if_false, .jump_if_nullish, .property_name_iterator_next,
 		.sync_iterator_next {
 			opcode_check_jump
 		}
-		else { u8(0) }
+		else { u16(0) }
 	}
 }
 
 fn compute_opcode_operand_facts() OpcodeOperandFacts {
 	mut input_counts := []u8{len: opcode_count}
 	mut writes := []bool{len: opcode_count}
-	mut validation := []u8{len: opcode_count}
+	mut validation := []u16{len: opcode_count}
 	for index in 0 .. opcode_count {
 		instruction := Instruction{
 			op: unsafe { OpCode(index) }
 		}
-		input_counts[index] = u8(instruction.input_count())
-		writes[index] = instruction.writes_operand()
-		validation[index] = instruction.op.validation_flags()
+		input_count := u8(instruction.input_count())
+		writes_operand := instruction.writes_operand()
+		input_counts[index] = input_count
+		writes[index] = writes_operand
+		validation[index] = instruction.op.validation_flags() | u16(input_count) |
+			(if writes_operand { opcode_check_destination } else { u16(0) })
 	}
 	return OpcodeOperandFacts{
 		input_counts: input_counts
@@ -330,6 +347,29 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		|| u64(executable.local_index_base) + u64(executable.local_variable_names.len) > executable.registers_and_locals_count) {
 		return error('Executable has an invalid local layout')
 	}
+	if validate_packed_opcode_facts {
+		executable.validate_instruction_stream[PackedOpcodeValidation](arguments_count)!
+	} else {
+		executable.validate_instruction_stream[SeparateOpcodeValidation](arguments_count)!
+	}
+	mut previous_end := u32(0)
+	for handler in executable.exception_handlers {
+		if handler.start_offset < previous_end || handler.start_offset >= handler.end_offset
+			|| handler.end_offset > executable.bytecode_length
+			|| handler.handler_offset >= executable.bytecode_length {
+			return error('Invalid exception handler range')
+		}
+		previous_end = handler.end_offset
+	}
+	executable.remember_validation(arguments_count)
+}
+
+struct PackedOpcodeValidation {}
+struct SeparateOpcodeValidation {}
+
+// Specialize the loop once per validation policy. Keep the scalar form as a
+// same-executable benchmark control without a policy branch on every row.
+fn (executable &Executable) validate_instruction_stream[P](arguments_count u32) ! {
 	// The frame layout is already checked. Valid operands only need a tag
 	// and index check here. Use the checked slot resolver on failure so
 	// invalid bytecode keeps the same error and validation order.
@@ -350,11 +390,21 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 		if u64(instruction.arguments.offset) + u64(instruction.arguments.len) > u64(executable.argument_operands.len) {
 			return error('Instruction arguments out of range')
 		}
-		if instruction.op == .new_class_field_initializer && instruction.identifier >= u32(executable.class_field_initializers.len) {
+		checks := unsafe { opcode_operand_facts.validation[opcode] }
+		field_initializer := $if P is PackedOpcodeValidation {
+			checks & opcode_check_field_initializer != 0
+		} $else {
+			instruction.op == .new_class_field_initializer
+		}
+		if field_initializer && instruction.identifier >= u32(executable.class_field_initializers.len) {
 			return error('Class field initializer index out of range')
 		}
+		input_count := $if P is PackedOpcodeValidation {
+			int(checks & opcode_validation_input_mask)
+		} $else {
+			instruction.dispatch_input_count()
+		}
 		if use_encoded_limits {
-			input_count := instruction.dispatch_input_count()
 			if input_count >= 1 && !operand_fits_validation_limits(instruction.lhs, &read_limits[0]) {
 				instruction.lhs.slot(executable, arguments_count, false)!
 			}
@@ -365,24 +415,33 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 				instruction.src.slot(executable, arguments_count, false)!
 			}
 		} else {
-			for input_index in 0 .. instruction.dispatch_input_count() {
+			for input_index in 0 .. input_count {
 				operand := instruction.input_operand(input_index)
 				if !operand_fits_validation_bounds(operand, &bounds[0], false) {
 					operand.slot(executable, arguments_count, false)!
 				}
 			}
 		}
-		if instruction.dispatch_writes_operand()
+		writes_destination := $if P is PackedOpcodeValidation {
+			checks & opcode_check_destination != 0
+		} $else {
+			instruction.dispatch_writes_operand()
+		}
+		if writes_destination
 			&& !(if use_encoded_limits { operand_fits_validation_limits(instruction.dst, &write_limits[0]) }
 				else { operand_fits_validation_bounds(instruction.dst, &bounds[0], true) }) {
 			instruction.dst.slot(executable, arguments_count, true)!
 		}
-		if instruction.op == .get_callee_and_this
+		writes_secondary := $if P is PackedOpcodeValidation {
+			checks & opcode_check_secondary_destination != 0
+		} $else {
+			instruction.op == .get_callee_and_this
+		}
+		if writes_secondary
 			&& !(if use_encoded_limits { operand_fits_validation_limits(instruction.rhs, &write_limits[0]) }
 				else { operand_fits_validation_bounds(instruction.rhs, &bounds[0], true) }) {
 			instruction.rhs.slot(executable, arguments_count, true)!
 		}
-		checks := unsafe { opcode_operand_facts.validation[opcode] }
 		if checks & opcode_check_arguments != 0 {
 			for argument in executable.arguments_of(instruction.arguments) {
 				if !(if use_encoded_limits { operand_fits_validation_limits(argument, &read_limits[0]) }
@@ -395,13 +454,24 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 			|| instruction.identifier >= u32(executable.parsed_source.function_table.entries.len)) {
 			return error('Function index out of range')
 		}
-		if instruction.op == .new_class && instruction.identifier >= u32(executable.class_source_spans.len) { return error('Class source index out of range') }
-		if instruction.op == .define_class_method && instruction.identifier > 2 { return error('Invalid class method kind') }
-		if instruction.op == .record_empty_class_field && instruction.identifier > 1 { return error('Invalid class field kind') }
-		if instruction.op == .record_private_class_method && (instruction.identifier > 2 || instruction.target > 1) { return error('Invalid private class method kind') }
-		global_reference_write := instruction.op == .put_binding_reference && instruction.target == global_binding_scope
-		if (global_reference_write || (instruction.op == .get_binding_reference && instruction.target == global_binding_scope)) && !instruction.strict {
-			return error('Global binding reference requires strict mode')
+		has_class_metadata := $if P is PackedOpcodeValidation {
+			checks & opcode_check_class_metadata != 0
+		} $else { true }
+		if has_class_metadata {
+			if instruction.op == .new_class && instruction.identifier >= u32(executable.class_source_spans.len) { return error('Class source index out of range') }
+			if instruction.op == .define_class_method && instruction.identifier > 2 { return error('Invalid class method kind') }
+			if instruction.op == .record_empty_class_field && instruction.identifier > 1 { return error('Invalid class field kind') }
+			if instruction.op == .record_private_class_method && (instruction.identifier > 2 || instruction.target > 1) { return error('Invalid private class method kind') }
+		}
+		mut global_reference_write := false
+		check_binding_reference := $if P is PackedOpcodeValidation {
+			checks & opcode_check_binding_reference != 0
+		} $else { true }
+		if check_binding_reference {
+			global_reference_write = instruction.op == .put_binding_reference && instruction.target == global_binding_scope
+			if (global_reference_write || (instruction.op == .get_binding_reference && instruction.target == global_binding_scope)) && !instruction.strict {
+				return error('Global binding reference requires strict mode')
+			}
 		}
 		if (global_reference_write || checks & opcode_check_identifier != 0)
 			&& instruction.identifier >= u32(executable.identifier_table.len) {
@@ -411,14 +481,4 @@ pub fn (executable &Executable) validate(arguments_count u32) ! {
 			return error('Jump target out of range')
 		}
 	}
-	mut previous_end := u32(0)
-	for handler in executable.exception_handlers {
-		if handler.start_offset < previous_end || handler.start_offset >= handler.end_offset
-			|| handler.end_offset > executable.bytecode_length
-			|| handler.handler_offset >= executable.bytecode_length {
-			return error('Invalid exception handler range')
-		}
-		previous_end = handler.end_offset
-	}
-	executable.remember_validation(arguments_count)
 }

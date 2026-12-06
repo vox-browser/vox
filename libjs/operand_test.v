@@ -71,6 +71,33 @@ fn test_opcode_operand_tables_match_instruction_definitions() {
 		}
 		assert instruction.dispatch_input_count() == instruction.input_count()
 		assert instruction.dispatch_writes_operand() == instruction.writes_operand()
+		checks := opcode_operand_facts.validation[index]
+		assert int(checks & opcode_validation_input_mask) == instruction.input_count()
+		assert (checks & opcode_check_destination != 0) == instruction.writes_operand()
+	}
+}
+
+fn test_global_reference_checks_strict_mode_before_identifier_bounds() {
+	for op in [OpCode.get_binding_reference, .put_binding_reference] {
+		mut executable := &Executable{
+			registers_and_locals_count: reserved_register_count
+			bytecode_length: 1
+			instructions: [Instruction{op: op, target: global_binding_scope,
+				dst: Operand.register(0), lhs: Operand.register(0), rhs: Operand.register(0)}]
+		}
+		if _ := executable.validate(0) {
+			assert false, 'a global reference requires strict code'
+		} else {
+			assert err.msg() == 'Global binding reference requires strict mode'
+		}
+		executable.instructions[0].strict = true
+		if _ := executable.validate(0) {
+			assert false, 'the global name is outside the identifier table'
+		} else {
+			assert err.msg() == 'Identifier out of range'
+		}
+		executable.identifier_table = [utf16_string('value')]
+		executable.validate(0)!
 	}
 }
 
