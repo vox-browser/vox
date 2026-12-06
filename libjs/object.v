@@ -308,6 +308,7 @@ pub fn (mut object Object) mut_exotic_slots() &ObjectExoticSlots {
 // Host functions may use their own implementations of [[Call]].
 pub fn (mut object Object) set_callable(callable FunctionObject) {
 	object.mut_function_slots().callable = callable
+	object.has_call = true
 }
 
 @[heap]
@@ -324,6 +325,10 @@ pub mut:
 	is_arguments_object bool // Also brands ordinary strict/unmapped arguments.
 	// slots.indexed_properties is set; every own-property lookup tests this.
 	has_indexed_properties bool
+mut:
+	// Generated code can test [[Call]] without decoding a V interface option.
+	has_call bool
+pub mut:
 	// Rare internal slots, shared read-only while empty; write them through mut_slots().
 	slots &ObjectSlots = empty_object_slots
 	prototype  ?&Object

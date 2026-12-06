@@ -20,16 +20,20 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		defer { vm.close_native_code() or {} }
 		mut script := Script.parse('function small(a) { return a; }
 		function read(o, a, b, c, d, e, f, g, h) {
-		  try { return small(a) + b + c + d + e + f + g + h + o.length + o[0] + o.x; }
+		  try {
+		    if (typeof o !== "object") throw 88;
+		    return small(a) + b + c + d + e + f + g + h + o.length + o[0] + o.x;
+		  }
 		  catch (reason) { return reason; }
 		}
 		function* sequence(o) { var x = o[0] + 2; yield x; return x + 1; }
 		var array = [2]; array.x = 3;
 		var iterator = sequence(array);
 		[read(array,1,2,3,4,5,6,7,8),read({get length(){throw 77}},1,2,3,4,5,6,7,8),
+		 read(new Proxy(small, {}),1,2,3,4,5,6,7,8),
 		 iterator.next().value,iterator.next().value].join(":");', vm.realm(), 'arm64-bulk.js', unsafe { nil })!
 		expected := vm.run(mut script)!.as_string().str()
-		if expected != '42:77:4:5' { panic('Unexpected interpreter result: ${expected}') }
+		if expected != '42:77:88:4:5' { panic('Unexpected interpreter result: ${expected}') }
 		mut tier := vm.native_tier or { panic('missing native tier') }
 		selected := tier.observed
 		if !selected.any(it.instructions.len < native_bulk_function_minimum) {
@@ -103,6 +107,7 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 			if (activity.fast_steps > 20 && activity.specialized_property_steps > 0) != enabled {
 				panic('Unexpected native activity with native=${enabled}')
 			}
+			assert activity.generic_fallbacks.any(it.opcode == 'typeof_op') == (enabled && !native_object_typeof)
 		}
 		if results[0] != results[1] { panic('The native object and interpreter produced different bounded results') }
 		os.write_file(object_file, 'invalid object')!

@@ -19,8 +19,10 @@ fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truth
 		type(1);eq(1,1);ne(1,1);same(1,1);diff(1,1);truth(1);coalesce(1,2);isNullish(1);notNullish(1);shadow(1,1)', vm.realm(), 'native-primitives.js', unsafe { nil })!
 		vm.run(mut setup)!
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
-		assert vm.native_type_names.len == 7
-		for name in vm.native_type_names { assert vm.heap_roots().contains(voidptr(name)) }
+		assert vm.native_type_names.len == native_type_name_count
+		for name in vm.native_type_names {
+			if name != unsafe { nil } { assert vm.heap_roots().contains(voidptr(name)) }
+		}
 		vm.diagnose_native_code(true)!
 		for source in [
 			'type(undefined)==="undefined" && type(null)==="object" && type(false)==="boolean" && type(42)==="number" && type("x")==="string" && type(Symbol())==="symbol" && type(1n)==="bigint"',

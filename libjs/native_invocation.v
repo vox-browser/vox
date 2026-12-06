@@ -87,7 +87,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			property_read_step: policy.property_read_step
 			property_length_step: policy.property_length_step
 			property_index_step: voidptr(native_index_read)
-			primitive_type_names: if vm.native_type_names.len == 7 { vm.native_type_names.data } else { nil }
+			primitive_type_names: if vm.native_type_names.len == native_type_name_count { vm.native_type_names.data } else { nil }
 			binding_read_step: policy.binding_read_step
 			call_step: policy.call_step
 			operand_slots: slots

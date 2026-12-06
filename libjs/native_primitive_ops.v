@@ -3,6 +3,8 @@ module libjs
 import os
 
 const native_nullish_literal_equality = os.getenv('VOX_LIBJS_NATIVE_NULLISH_LITERAL_EQUALITY') == '1'
+const native_object_typeof = os.getenv('VOX_LIBJS_NATIVE_OBJECT_TYPEOF') != '0'
+const native_type_name_count = 8
 
 $if test {
 	__global native_primitive_ops_disabled bool
@@ -19,7 +21,8 @@ fn use_native_primitive_ops() bool {
 fn native_primitive_layout_identity() string {
 	sample := PrimitiveString{}
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
-	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}:${native_packed_index_layout()}:${native_packed_named_layout()}'
+	object := Object{}
+	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}:${uint(&object.has_call) - uint(&object)}:${native_packed_index_layout()}:${native_packed_named_layout()}'
 }
 
 // Identify the literal side without treating a binding named `undefined` as
@@ -51,6 +54,8 @@ fn native_primitive_helpers() string {
 	data_offset := uint(&sample.utf16.units) - uint(&sample)
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	types_offset := uint(&invocation.primitive_type_names) - uint(&invocation)
+	object := Object{}
+	call_offset := uint(&object.has_call) - uint(&object)
 	return '
 #include <string.h>
 static int${sizeof(int) * 8}_t string_length(NV v) {
@@ -99,6 +104,9 @@ static void *primitive_typeof(void *state,NV v) {
  case ${int(ValueTag.string)}: return names[4];
  case ${int(ValueTag.symbol)}: return names[5];
  case ${int(ValueTag.bigint)}: return names[6];
+ case ${int(ValueTag.object)}:
+  if(!names[7]) return 0;
+  return *((const uint8_t*)v.bits+${call_offset}) ? names[7] : names[1];
  default: return 0;
  }
 }
@@ -148,10 +156,13 @@ fn native_primitive_equality(op OpCode, left string, right string, destination s
 // Native libraries obtain current-VM cells through invocation state, never
 // through addresses retained from compilation or another realm/process.
 fn (mut vm VM) ensure_native_type_names() {
-	if vm.native_type_names.len == 7 { return }
-	mut names := []&PrimitiveString{cap: 7}
+	if vm.native_type_names.len == native_type_name_count { return }
+	mut names := []&PrimitiveString{cap: native_type_name_count}
 	for spelling in ['undefined', 'object', 'boolean', 'number', 'string', 'symbol', 'bigint'] {
 		names << vm.create_string_from_str(spelling)
 	}
+	// A null function entry keeps object operands in the VM while the
+	// same compiled body continues to handle the primitive types.
+	names << if native_object_typeof { vm.cached_strings.function } else { unsafe { nil } }
 	vm.native_type_names = names
 }

@@ -89,7 +89,7 @@ fn test_bound_construction_compares_new_target_identity_even_when_host_records_s
 	bound := BoundFunction.create(realm, target.object, js_null(), []Value{})
 	mut distinct := Object.create(realm, bound.object.prototype)
 	distinct.class_name = bound.object.class_name
-	distinct.mut_function_slots().callable = bound.object.callable()
+	distinct.set_callable(bound.object.callable() or { panic('Bound target must be callable') })
 	distinct.mut_function_slots().constructor = bound.object.constructor()
 	distinct.mut_slots().bound_function = bound.object.slots.bound_function
 	assert voidptr(distinct) != voidptr(bound.object)
