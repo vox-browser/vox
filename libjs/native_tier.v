@@ -102,6 +102,7 @@ pub mut:
 	interpreted_iterator_advance_steps u64
 	native_function_body_entries u64
 	interpreted_function_body_entries u64
+	fused_function_body_bindings u64
 	direct_this_binding_reads u64
 	compact_binding_references u64
 	retained_binding_slot_reads u64

@@ -56,6 +56,33 @@ fn test_body_entry_keeps_the_parameter_environment_if_copying_a_binding_throws()
 	}
 }
 
+fn test_body_entry_preserves_initialized_slots_and_the_outer_parameter_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut parameters := FunctionEnvironment.create(none)
+	copied := utf16_string('copied')
+	absent := utf16_string('absent')
+	parameters.create_mutable_binding(mut vm, copied, false)!
+	parameters.initialize_binding(mut vm, copied, Value.from_i32(42), .normal)!
+	mut frame := ExecutionContext.create(reserved_register_count, []Value{}, 0)
+	frame.lexical_environment = Environment(parameters)
+	executable := &Executable{global_bindings: [GlobalBinding{name: copied}, GlobalBinding{name: absent}]}
+	enter_function_body(mut vm, mut frame, executable, true)!
+	mut body := native_declarative_binding_environment(frame.lexical_environment?)
+	assert body != unsafe { nil }
+	assert environment_identity(frame.variable_environment?) == voidptr(body)
+	assert environment_identity(body.outer?) == voidptr(parameters)
+	assert body.serial_number == 2
+	assert body.bindings.len == 2 && body.bindings[0].name == copied && body.bindings[1].name == absent
+	for binding in body.bindings {
+		assert binding.initialized && binding.mutable_ && !binding.can_be_deleted && !binding.strict
+	}
+	assert body.get_binding_value(mut vm, copied, false)!.as_i32() == 42
+	assert body.get_binding_value(mut vm, absent, false)!.is_undefined()
+	body.set_mutable_binding(mut vm, copied, Value.from_i32(7), false)!
+	assert parameters.get_binding_value(mut vm, copied, false)!.as_i32() == 42
+}
+
 fn test_rest_parameters_make_fresh_arrays_without_mapping_arguments() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -141,6 +168,10 @@ fn test_non_simple_parameters_reuse_native_code_in_a_fresh_vm() {
 			assert stats.cache_hits == 2 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && activity.entries >= 2
 			assert activity.native_function_body_entries == if direct_function_body_entry && !checked_interpreter_operands { u64(1) } else { u64(0) }
 		}
+		expected_fused := if fuse_function_body_bindings {
+			2 * (activity.interpreted_function_body_entries + activity.native_function_body_entries)
+		} else { u64(0) }
+		assert activity.fused_function_body_bindings == expected_fused
 		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 		vm.close_native_code()!
 	}

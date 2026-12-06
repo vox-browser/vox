@@ -76,13 +76,7 @@ fn (mut environment FunctionEnvironment) append_initialized_call_var(name Utf16S
 
 @[inline]
 fn (mut environment FunctionEnvironment) append_initialized_call_binding(name Utf16String, value Value) {
-	push_within_capacity(mut environment.bindings, DeclarativeBinding{
-		name: name
-		value: value
-		mutable_: true
-		initialized: true
-	})
-	environment.serial_number++
+	environment.append_initialized_mutable_binding(name, value)
 	$if test {
 		if direct_call_bindings_diagnostics { direct_call_bindings++ }
 	}

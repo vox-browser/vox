@@ -201,6 +201,19 @@ pub fn (mut environment DeclarativeEnvironment) create_mutable_binding(mut vm VM
 	// 3. Return unused.
 }
 
+// The caller has established that the name is absent and that the value
+// can initialize a binding. The intermediate uninitialized slot is private.
+@[inline]
+fn (mut environment DeclarativeEnvironment) append_initialized_mutable_binding(name Utf16String, value Value) {
+	push_within_capacity(mut environment.bindings, DeclarativeBinding{
+		name: name
+		value: value
+		mutable_: true
+		initialized: true
+	})
+	environment.serial_number++
+}
+
 // 9.1.1.1.3 CreateImmutableBinding ( N, S ), https://tc39.es/ecma262/#sec-declarative-environment-records-createimmutablebinding-n-s
 pub fn (mut environment DeclarativeEnvironment) create_immutable_binding(mut vm VM, name Utf16String, strict bool) ! {
 	// 2. Create an immutable binding in envRec for N and record that it is uninitialized.

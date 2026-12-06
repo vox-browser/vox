@@ -5,6 +5,7 @@ import os
 
 const borrow_rest_argument_spans = os.getenv('VOX_LIBJS_BORROW_REST_ARGUMENT_SPANS') != '0'
 const direct_function_body_entry = os.getenv('VOX_LIBJS_DIRECT_FUNCTION_BODY_ENTRY') != '0'
+const fuse_function_body_bindings = os.getenv('VOX_LIBJS_FUSE_FUNCTION_BODY_BINDINGS') != '0'
 
 // With actual arguments backed by the current frame, CreateArrayFromList
 // can copy them directly into its own property storage. No author code runs
@@ -112,6 +113,14 @@ fn enter_function_body(mut vm VM, mut frame ExecutionContext, executable &Execut
 		} else {
 			has, _ := parameters.has_binding(mut vm, binding.name)!
 			if has { value = parameters.get_binding_value(mut vm, binding.name, false)! }
+		}
+		if use_parameter_slot && fuse_function_body_bindings && !value.is_special_empty_value()
+			&& (body.bindings.len == 0 || body.find_binding_index(binding.name) < 0) {
+			body.append_initialized_mutable_binding(binding.name, value)
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.fused_function_body_bindings++ }
+			}
+			continue
 		}
 		body.create_mutable_binding(mut vm, binding.name, false)!
 		body.initialize_binding(mut vm, binding.name, value, .normal)!
