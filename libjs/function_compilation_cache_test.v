@@ -111,6 +111,40 @@ fn test_parser_declarations_preserve_duplicate_and_nested_hoists() {
 	activity := vm.diagnose_native_code(false)!
 	assert (activity.function_var_walks_skipped > 0) == use_parser_function_declarations
 	assert (activity.function_hoist_plans > 0) == use_parser_function_declarations
+	assert (activity.function_hoist_walks_skipped > 0) == (use_parser_function_declarations
+		&& use_complete_function_hoist_plan)
+}
+
+fn test_complete_hoist_plan_covers_empty_and_unique_plans_but_not_duplicates() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse('
+		function plain() { if (true) { let local = 5; return local; } }
+		function unique() {
+			var value = first() * second();
+			labelled: function first() { return 3 }
+			function second() { return 4 }
+			return value;
+		}
+		function duplicate() {
+			var value = earlier();
+			function earlier() { return 1 }
+			label: function earlier() { return 7 }
+			return value;
+		}
+		plain() + unique() + duplicate();
+	', vm.realm(), 'full-hoist-plan.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 24
+	mut plans := map[string]bool{}
+	for entry in script.parsed.function_table.entries {
+		data := entry or { continue }
+		name := data.name or { continue }
+		scope := data.body.kind.scope() or { continue }
+		metadata := scope.function_scope_data or { continue }
+		plans[name.name_string()] = metadata.complete_function_hoist_plan
+	}
+	assert plans['plain'] && plans['unique']
+	assert 'duplicate' in plans && !plans['duplicate']
 }
 
 fn test_function_lexical_plan_preserves_body_and_nested_bindings() {

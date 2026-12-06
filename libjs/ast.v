@@ -1252,6 +1252,7 @@ mut:
 	functions_to_initialize                       []FunctionToInit
 	vars_to_initialize                            []VarToInit
 	has_body_lexical_declarations                  bool
+	complete_function_hoist_plan                   bool
 	has_function_named_arguments                  bool
 	has_argument_parameter                        bool
 	has_lexically_declared_arguments              bool

@@ -16,6 +16,7 @@ const direct_call_this_initialization = os.getenv('VOX_LIBJS_DIRECT_CALL_THIS_IN
 const specialize_ordinary_function_calls = os.getenv('VOX_LIBJS_SPECIALIZE_ORDINARY_FUNCTION_CALLS') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 const use_parser_function_lexicals = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS') != '0'
+const use_complete_function_hoist_plan = os.getenv('VOX_LIBJS_USE_COMPLETE_FUNCTION_HOIST_PLAN') != '0'
 
 // Runtime/ECMAScriptFunctionObject.cpp: ordinary calls retain their defining
 // environment and allocate an independent interpreter frame. Executables use
@@ -285,10 +286,17 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 			realm.function_compilation_activity.lexical_declaration_walks_skipped++
 		}
 		if data := declarations {
+			skip_hoist_walk := use_complete_function_hoist_plan && data.complete_function_hoist_plan
 			if data.functions_to_initialize.len != 0 {
-				generator.initialize_scoped_functions(scope.children, data.functions_to_initialize)
-				if mut tier := vm.native_tier {
-					if tier.diagnostics { tier.activity.function_hoist_plans++ }
+				generator.initialize_scoped_functions(scope.children, data.functions_to_initialize,
+					!skip_hoist_walk)
+			} else if !skip_hoist_walk {
+				generator.initialize_functions(scope.children)
+			}
+			if mut tier := vm.native_tier {
+				if tier.diagnostics {
+					if data.functions_to_initialize.len != 0 { tier.activity.function_hoist_plans++ }
+					if skip_hoist_walk { tier.activity.function_hoist_walks_skipped++ }
 				}
 			}
 		} else {
@@ -317,18 +325,23 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	return generator.executable
 }
 
-// The parser has already chosen each name's last declaration in source order.
-// The body emitter still needs the earlier declarations marked as initialized.
-fn (mut generator BytecodeGenerator) initialize_scoped_functions(children []Statement, functions []FunctionToInit) {
-	for child_index in 0 .. children.len {
-		child := unsafe { &children[child_index] }
-		declaration := child.function_declaration_for_labelled_item() or { continue }
-		generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
+// The parser chose each name's last declaration in source order. If there are
+// earlier declarations, the body emitter needs their IDs marked as well.
+fn (mut generator BytecodeGenerator) initialize_scoped_functions(children []Statement, functions []FunctionToInit, scan_shadowed bool) {
+	if scan_shadowed {
+		for child_index in 0 .. children.len {
+			child := unsafe { &children[child_index] }
+			declaration := child.function_declaration_for_labelled_item() or { continue }
+			generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
+		}
 	}
 	for function_ in functions {
 		child := &children[function_.child_index]
 		declaration := child.function_declaration_for_labelled_item() or { continue }
 		name := declaration.kind.func_name() or { continue }
+		if !scan_shadowed {
+			generator.initialized_functions.set(u64(declaration.kind.function_id.id), 0)
+		}
 		dst := generator.temporary()
 		generator.emit(Instruction{op: .new_function, dst: dst, identifier: declaration.kind.function_id.id})
 		generator.emit(Instruction{op: .set_variable, lhs: dst, identifier: generator.identifier(name.name), strict: generator.strict})

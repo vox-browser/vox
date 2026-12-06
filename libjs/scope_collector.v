@@ -1258,6 +1258,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 	workspace := sc.enter_workspace()
 	mut seen_function_names := map[string]int{}
 	mut has_body_lexical_declarations := false
+	mut body_function_count := 0
 	child_items := scope_data.children
 	for i in 0 .. child_items.len {
 		child := unsafe { &child_items[i] }
@@ -1268,6 +1269,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 			}
 			.function_declaration, .labelled {
 				if function := child.function_declaration_for_labelled_item() {
+					body_function_count++
 					if name := function.kind.func_name() {
 						seen_function_names[name.name_string()] = i
 					}
@@ -1342,6 +1344,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		functions_to_initialize:                       functions_to_initialize
 		vars_to_initialize:                            vars_to_initialize
 		has_body_lexical_declarations:                  has_body_lexical_declarations
+		complete_function_hoist_plan:                   body_function_count == functions_to_initialize.len
 		has_function_named_arguments:                  arguments_key in seen_function_names
 		has_argument_parameter:                        has_argument_parameter
 		has_lexically_declared_arguments:              has_lexically_declared_arguments
