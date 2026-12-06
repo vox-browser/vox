@@ -78,9 +78,34 @@ fn test_seed_visits_match_general_hoisted_chains_and_copy_current_source_values(
 	assert first.get(outside).content_width() == CSSPixels.new(150)
 	assert first.get(outside).has_definite_height()
 	if !disable_intrinsic_seed_visits {
-		assert source.measurement_chunk_pool_.intrinsic_seed_epoch_ == 3
+		assert source.measurement_chunk_pool_.intrinsic_seed_epoch_ == if retain_intrinsic_seed_walk { u32(3) } else { u32(1) }
 		assert source.measurement_chunk_pool_.intrinsic_seed_stamps_.len == boxes.len
 	}
+}
+
+fn test_seed_paths_survive_probe_retirement_and_stop_at_containing_block_rebuild() {
+	mut document, boxes := seed_visits_fixture()
+	defer { document.finalize() }
+	mut source := seed_visits_source(boxes)
+	defer { source.release_measurement_chunk_pool() }
+	$if prealloc {
+		source.measurement_chunk_pool_.scratch_enabled_ = true
+	}
+	root := unsafe { &Node(boxes[2]) }
+	seed_visits_assert_matches_general(mut source, root, boxes)
+	seed_visits_assert_matches_general(mut source, root, boxes)
+	if !disable_intrinsic_seed_visits && !retain_intrinsic_seed_walk {
+		assert source.measurement_chunk_pool_.intrinsic_seed_epoch_ == 1
+		assert source.measurement_chunk_pool_.intrinsic_seed_paths_.len == 1
+	}
+	// This changes containing-block membership even with the tree order intact.
+	recompute_containing_blocks(root)
+	assert root.tree_order_.valid
+	mut next := source.new_measurement_for_subtree(unsafe { &NodeWithStyle(boxes[2]) })
+	defer { next.release_measurement() }
+	populate_intrinsic_external_containing_blocks(mut next, mut source, root, root)
+	assert next.try_get(unsafe { &NodeWithStyle(boxes[1]) }) == none
+	seed_visits_assert_matches_general(mut source, root, boxes)
 }
 
 fn test_seed_visits_wrap_clears_old_epochs_before_visiting_again() {

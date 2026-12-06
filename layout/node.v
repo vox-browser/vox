@@ -1125,6 +1125,7 @@ fn (mut n Node) recompute_inline_abspos_containing_block(lookup &InlineContainin
 
 // Node::recompute_containing_block().
 pub fn (mut n Node) recompute_containing_block() {
+	n.note_containing_block_change()
 	n.recompute_containing_block_with_inline_lookup(unsafe { nil })
 }
 
@@ -1188,6 +1189,7 @@ pub fn (n &Node) non_anonymous_containing_block() ?&Box {
 }
 
 pub fn recompute_containing_blocks(root &Node) {
+	root.note_containing_block_change()
 	// DOM-side layout handles are attached after geometry is computed, so
 	// upstream's direct DOM-to-inline lookup is not available during a rebuild.
 	// Index the current tree once instead of searching it for every ancestor.
