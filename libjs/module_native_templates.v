@@ -8,6 +8,72 @@ const reuse_observed_native_templates = os.getenv('VOX_LIBJS_NATIVE_REUSE_OBSERV
 const reuse_native_template_receipts = os.getenv('VOX_LIBJS_NATIVE_REUSE_TEMPLATE_RECEIPTS') != '0'
 const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
 const native_template_syntax_on_demand = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND') != '0'
+const scope_revisit_native_templates = os.getenv('VOX_LIBJS_NATIVE_SCOPE_REVISIT_TEMPLATES') != '0'
+
+struct NativeModuleTemplateSource {
+mut:
+	queued bool
+	missed bool
+}
+
+// The browser keeps one module record per URL, but identical responses can
+// share a ParsedSource. Record misses against the module URL.
+fn (mut cache NativeCodeCache) note_module_template_source_miss(filename Utf16String) {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	key := filename.str()
+	mut source := cache.module_template_sources[key] or { NativeModuleTemplateSource{} }
+	if source.missed { return }
+	source.missed = true
+	if source.queued { cache.ready_module_template_sources++ }
+	cache.module_template_sources[key] = source
+}
+
+pub fn (mut vm VM) register_native_module_template_source(module_record &SourceTextModule) {
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if !cache.scope_revisit_templates { return }
+	key := module_record.module_filename
+	mut source := cache.module_template_sources[key] or { NativeModuleTemplateSource{} }
+	if source.queued { return }
+	source.queued = true
+	if source.missed { cache.ready_module_template_sources++ }
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	cache.module_template_sources[key] = source
+}
+
+pub fn (mut vm VM) finish_native_module_template_source(module_record &SourceTextModule) {
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	key := module_record.module_filename
+	if source := cache.module_template_sources[key] {
+		if source.queued && source.missed { cache.ready_module_template_sources-- }
+		cache.module_template_sources.delete(key)
+	}
+	vm.finish_native_template_bytecode(module_record.parsed)
+}
+
+pub fn (vm &VM) ready_native_module_template_sources(queued int) int {
+	if queued == 0 { return 0 }
+	tier := vm.native_tier or { return 0 }
+	cache := tier.persistent or { return 0 }
+	if !cache.scope_revisit_templates || cache.stats.cache_hits == 0 {
+		// A pre-existing directory can still be empty after an interrupted visit.
+		return if cache.stats.cache_misses > 0 { queued } else { 0 }
+	}
+	return cache.ready_module_template_sources
+}
+
+pub fn (vm &VM) native_module_template_is_ready(module_record &SourceTextModule) bool {
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	if !cache.scope_revisit_templates || cache.stats.cache_hits == 0 {
+		return cache.stats.cache_misses > 0
+	}
+	source := cache.module_template_sources[module_record.module_filename] or { return false }
+	return source.missed
+}
 
 pub struct NativeModuleTemplateBatch {
 pub:

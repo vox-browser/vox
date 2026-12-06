@@ -545,3 +545,57 @@ fn test_generated_module_templates_keep_live_closure_arguments_and_metadata() {
 		vm.close_native_code()!
 	}
 }
+
+fn test_native_template_revisit_prepares_sources_that_missed() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-template-revisit-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'export const base = 40; export function answer() { return base + 2; }'
+	mut seed := VM.create()
+	create_simple_execution_context(mut seed)
+	seed.enable_native_code_cache(directory, '/usr/bin/clang')!
+	mut cached := SourceTextModule.parse(source, seed.realm(), 'cached.mjs', unsafe { nil })!
+	cached.link(mut seed)!
+	assert cached.evaluate(mut seed)!.promise.state == .fulfilled
+	assert seed.flush_native_code_cache()!.compiled_executables > 0
+	seed.close_native_code()!
+
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/false',
+		NativeCodeCacheOptions{defer_keys_for_new_cache: true})!
+	defer { vm.close_native_code() or {} }
+	mut covered := SourceTextModule.parse(source, vm.realm(), 'cached.mjs', unsafe { nil })!
+	vm.register_native_module_template_source(covered)
+	covered.link(mut vm)!
+	assert covered.evaluate(mut vm)!.promise.state == .fulfilled
+	assert vm.native_code_cache_stats().cache_hits > 0
+	assert vm.ready_native_module_template_sources(1) == 0
+
+	// The module host can share syntax across distinct URLs with identical bytes.
+	mut different := &SourceTextModule{
+		module_realm: vm.realm()
+		module_filename: 'new.mjs'
+		parsed: covered.parsed
+	}
+	different.link(mut vm)!
+	assert different.evaluate(mut vm)!.promise.state == .fulfilled
+	assert vm.native_code_cache_stats().cache_misses > 0
+	vm.register_native_module_template_source(different)
+	scoped := scope_revisit_native_templates
+	assert vm.ready_native_module_template_sources(2) == (if scoped { 1 } else { 2 })
+	assert vm.native_module_template_is_ready(different)
+	assert vm.native_module_template_is_ready(covered) == !scoped
+	prepared := different.prepare_native_function_templates(mut vm, 0, 128)!
+	assert prepared.done && prepared.prepared == 1
+	vm.finish_native_module_template_source(different)
+	assert vm.ready_native_module_template_sources(1) == (if scoped { 0 } else { 1 })
+
+	// A later call into the remaining module can wake its deferred templates.
+	answer := covered.export_value(mut vm, utf16_string('answer'))!
+	assert call(mut vm, answer, js_undefined(), [])!.as_i32() == 42
+	assert vm.native_module_template_is_ready(covered)
+	assert vm.ready_native_module_template_sources(1) == 1
+	covered.prepare_native_function_templates(mut vm, 0, 128)!
+	vm.finish_native_module_template_source(covered)
+	assert vm.ready_native_module_template_sources(0) == 0
+}

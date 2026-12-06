@@ -46,11 +46,7 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		date_clock_epoch_ms:        runtime.agent_vm.date_clock_epoch_milliseconds()
 		module_preparation:         NativeModulePreparationAudit{
 			...runtime.libjs_native_template_audit_
-			pending_modules: if runtime.has_pending_native_module_templates() {
-				runtime.libjs_native_template_jobs_.len
-			} else {
-				0
-			}
+			pending_modules: runtime.pending_native_module_template_count()
 		}
 	}
 }

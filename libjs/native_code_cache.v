@@ -25,6 +25,7 @@ struct NativeCodeCache {
 	packaged_compiler PackagedNativeCompiler
 	measure_startup_work bool
 	generated_code_identity bool
+	scope_revisit_templates bool
 mut:
 	checked       []&Executable
 	keys          map[voidptr]string
@@ -39,6 +40,8 @@ mut:
 	completed_module_bodies map[string][]&Executable
 	module_bytecode_jobs map[voidptr]NativeTemplateBytecodeJob
 	template_syntax_reserved i64
+	module_template_sources map[string]NativeModuleTemplateSource
+	ready_module_template_sources int
 	collect_cold_executables bool
 	eager_startup_candidate bool
 	eager_startup_batches int
@@ -272,6 +275,7 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 				&& native_packaged_arm64_batches_enabled(arm64_runner, compiler) && os.is_file(packaged.object)
 			abi: abi
 			generated_code_identity: options.generated_code_identity
+			scope_revisit_templates: scope_revisit_native_templates && options.defer_keys_for_new_cache && !created
 			collect_cold_executables: created
 		}
 	}
@@ -560,6 +564,9 @@ fn (mut tier NativeTier) prepare_cached_entry_with_receipts(executable &Executab
 		}
 	}
 	cache.stats.cache_misses++
+	if cache.scope_revisit_templates && executable.parsed_source.syntax_type == .module {
+		if source := executable.source_code { cache.note_module_template_source_miss(source.filename) }
+	}
 	if previous := cache.pending[key] {
 		// An observed body may already have been queued by its own
 		// template. Installation only needs distinct executable owners.

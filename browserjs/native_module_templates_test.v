@@ -33,13 +33,13 @@ fn test_native_template_queue_prioritizes_large_held_sources_and_keeps_fifo_prog
 		runtime.libjs_native_template_jobs_ << &NativeModulePreparationJob{module_record: record}
 	}
 	now := i64(time.sys_mono_now()) + vm.syntax_idle_ns
-	assert runtime.next_native_module_template_job(now) == 0
+	assert runtime.next_native_module_template_job(now, true)? == 0
 	assert vm.release_idle_syntax(now) == 2
 	for _ in 0 .. native_template_priority_burst {
-		assert runtime.next_native_module_template_job(now) == 2
+		assert runtime.next_native_module_template_job(now, true)? == 2
 	}
-	assert runtime.next_native_module_template_job(now) == 0
+	assert runtime.next_native_module_template_job(now, true)? == 0
 	assert runtime.libjs_native_template_jobs_.len == 4
-	assert runtime.next_native_module_template_job(now) == 2
-	assert runtime.next_native_module_template_job(now + i64(4 * time.second)) == 0
+	assert runtime.next_native_module_template_job(now, true)? == 2
+	assert runtime.next_native_module_template_job(now + i64(4 * time.second), true)? == 0
 }

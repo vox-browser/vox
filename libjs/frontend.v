@@ -84,6 +84,7 @@ pub fn parse_source_with_options(source string, source_type SourceType, options 
 		is_strict_mode:          data.is_strict_mode
 		has_top_level_await:     data.has_top_level_await
 		reached_recursion_limit: parser.recursion_limit_reached
+		syntax_type:             source_type
 	}
 }
 
