@@ -5555,6 +5555,7 @@ pub mut:
 	media_element_controls_attribute_changed_hook_ ?MediaElementControlsAttributeChangedHook
 	media_element_inserted_hook_                   ?MediaElementInsertedHook
 	layout_engine_handle_                         voidptr = unsafe { nil }
+	may_have_position_try_layout_state_            bool
 	// Rendering-update generations that tell the CSS animation sampler when
 	// none of its retained sample storage can be reached any longer (see
 	// css/animation_samples.v). Layout publishes the scene numbers.
@@ -8121,6 +8122,14 @@ pub fn (d &Document) snapshot_scroll_state_queries(new_containers_only bool) boo
 pub fn (d &Document) record_last_successful_position_options() {
 	hook := d.layout_update_hook_ or { return }
 	if hook.commit_position_options != unsafe { nil } { hook.commit_position_options(hook.target,d) }
+}
+
+pub fn (mut d Document) note_position_try_layout_state() {
+	d.may_have_position_try_layout_state_ = true
+}
+
+pub fn (d &Document) may_have_position_try_layout_state() bool {
+	return d.may_have_position_try_layout_state_
 }
 
 pub fn (mut d Document) set_rendered_text_hook(hook DocumentRenderedTextHook) {
