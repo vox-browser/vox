@@ -58,15 +58,16 @@ fn test_this_programs_static_data_is_still_scanned() {
 
 @[noinline]
 fn js_heap_roots_test_store_arena_candidates(mut arena Arena) []voidptr {
+	word_count := 1021
 	entry := arena.enter()
-	roots := unsafe { &voidptr(malloc(1024 * int(sizeof(voidptr)))) }
-	unsafe { vmemset(roots, 0, 1024 * int(sizeof(voidptr))) }
+	roots := unsafe { &voidptr(malloc(word_count * int(sizeof(voidptr)))) }
+	unsafe { vmemset(roots, 0, word_count * int(sizeof(voidptr))) }
 	arena.leave(entry)
 
-	// Mix occupied and empty lanes within a group and straddle the first two
-	// scan chunks after trimming the empty group at the start.
-	offsets := [8, 9, 11, 12, 14, 15, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156, 165,
-		174, 263, 264, 511, 512, 519, 520, 959, 1015]
+	// After the leading empty group, exercise both halves of a pair on their
+	// own and together, the scan chunk boundaries, and a partial final group.
+	offsets := [8, 9, 11, 12, 14, 15, 32, 39, 63, 64, 65, 68, 71, 72, 129, 138, 147, 156,
+		165, 174, 255, 263, 264, 271, 511, 512, 519, 520, 959, 1015, 1020]
 	mut weak := []voidptr{cap: offsets.len}
 	for index, offset in offsets {
 		entered := js_heap_enter()

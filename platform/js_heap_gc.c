@@ -54,6 +54,7 @@ enum {
 };
 static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
+static int vox_js_heap_pair_arena_scan;
 static int vox_js_heap_trace_arena_scan;
 static uint64_t vox_js_heap_arena_aliases;
 static uint64_t vox_js_heap_arena_section_rejections;
@@ -113,6 +114,18 @@ static inline uint64_t vox_js_heap_root_group_flags(const unsigned char *group,
     return vget_lane_u64(vreinterpret_u64_u8(flags), 0);
 }
 
+static inline __attribute__((always_inline)) mse *
+vox_js_heap_mark_arena_group(ptr_t group, uint64_t candidates, mse *top, mse *limit,
+                            hdr_cache_entry *hdr_cache, int filter_sections,
+                            uint64_t *section_rejections) {
+    for (; candidates; candidates &= candidates - 1) {
+        ptr_t source = group + __builtin_ctzll(candidates);
+        top = vox_js_heap_push_arena_candidate(*(ptr_t *)source, top, limit, source,
+                                              hdr_cache, filter_sections, section_rejections);
+    }
+    return top;
+}
+
 static inline __attribute__((always_inline)) GC_ATTR_NO_SANITIZE_ADDR_MEM_THREAD mse *
 vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_limit,
                             word bytes, int coalesce_aliases, int filter_sections) {
@@ -138,6 +151,21 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
     /* Scan the same aligned words as a Boehm length descriptor. Arena
      * blocks stay fixed while the world is stopped, including when a
      * parallel marker reads the words selected by the vector scan. */
+    if (!coalesce_aliases && vox_js_heap_pair_arena_scan) {
+        /* Test both groups for emptiness together, then visit candidates
+         * in the original address order with their reference locations. */
+        const uint64_t lane_bits = UINT64_C(0x0101010101010101);
+        for (; end - cursor >= 2 * vox_root_group_bytes; cursor += 2 * vox_root_group_bytes) {
+            ptr_t next = cursor + vox_root_group_bytes;
+            uint64_t left = vox_js_heap_root_group_flags((const unsigned char *)cursor, first, span);
+            uint64_t right = vox_js_heap_root_group_flags((const unsigned char *)next, first, span);
+            if (!(left | right)) continue;
+            mark_stack_top = vox_js_heap_mark_arena_group(cursor, left & lane_bits, mark_stack_top,
+                mark_stack_limit, hdr_cache, filter_sections, &section_rejections);
+            mark_stack_top = vox_js_heap_mark_arena_group(next, right & lane_bits, mark_stack_top,
+                mark_stack_limit, hdr_cache, filter_sections, &section_rejections);
+        }
+    }
     for (; end - cursor >= vox_root_group_bytes; cursor += vox_root_group_bytes) {
         /* Each low bit directly names the pointer's byte offset. */
         uint64_t candidates = vox_js_heap_root_group_flags((const unsigned char *)cursor, first, span)
@@ -210,6 +238,8 @@ void vox_js_heap_enable_arena_root_scan(void) {
         int coalesce = setting && strcmp(setting, "1") == 0;
         const char *sections = getenv("VOX_JS_HEAP_FILTER_ARENA_SECTIONS");
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
+        const char *paired = getenv("VOX_JS_HEAP_PAIR_ARENA_SCAN");
+        vox_js_heap_pair_arena_scan = !paired || strcmp(paired, "0") != 0;
         vox_js_heap_trace_arena_scan = getenv("VOX_ARENA_BLOCKS_AT") != NULL;
         vox_js_heap_arena_root_proc = GC_new_proc(vox_js_heap_filter_arena_sections
             ? (coalesce ? vox_js_heap_mark_arena_range_with_sections_and_aliases
