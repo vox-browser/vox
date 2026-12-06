@@ -1,5 +1,195 @@
 # ChatGPT instruction comparison
 
+## Mapping LibJS cache reads from the open file on December 6, 2026
+
+Commit `e0a39a4f0` keeps the metadata-only check for cache misses on
+macOS and Linux. On a hit LibJS opens the file once, validates
+the opened inode, and maps it read-only. If mapping fails, it
+reads that same descriptor. A rejected cache releases its
+mapping or buffer. After a valid load the eviction timestamp
+updates the inode that was read, even if another writer has
+replaced the path. `VOX_LIBJS_CODE_CACHE_MAP_OPEN_FILE=0`
+selects the prior path-based reader on the same executable.
+
+### Focused lookups
+
+Seven alternating production-preallocation pairs measured
+calling-thread instructions. The miss fixture used all 190
+distinct original JavaScript response bodies at least 1,024
+bytes in the sealed archive, totaling 3,566,490 bytes. Each
+observation checked those sources four times in an empty cache.
+The hit fixture used five passes over 72 seeded classic scripts.
+Each fresh process reopened all 360 records, and execution
+outside the timed interval verified every script's result.
+Both policies read the same files, whose contents remained
+unchanged. Seeded files totaled 9,039,104 bytes.
+
+| Scope | Path-based lookup | Descriptor-based lookup | Median change |
+| --- | ---: | ---: | ---: |
+| 760 archived misses | 86,838,271 | 84,792,703 | -2.36% |
+| 360 bytecode hits | 250,809,453 | 221,835,842 | -11.55% |
+
+The exact paired counts list the path-based lookup first.
+
+- Misses 89,534,570 / 88,672,474, 86,842,775 / 83,859,008,
+  86,838,271 / 84,341,384, 90,249,054 / 92,430,031,
+  80,694,355 / 86,527,290, 83,557,201 / 83,933,279,
+  85,933,900 / 84,792,703.
+- Hits 263,206,942 / 221,808,175, 250,809,453 / 228,330,881,
+  252,362,550 / 221,551,964, 249,276,746 / 221,835,842,
+  250,109,311 / 222,557,188, 249,790,034 / 221,470,397,
+  251,403,916 / 222,061,229.
+
+The prototype used `open` on misses and raised their median from
+81,198,327 to 82,739,428 (+1.90%). Its hit median fell from
+249,997,043 to 216,777,275 (-13.29%). The final version kept the
+metadata-only miss path. Its miss ranges still overlapped.
+
+The archive response-digest list SHA-256 was
+`019aecc9d26611cd8670609c12e1054839a6ab5fec1d4fb8fd38b88385b47470`.
+The seeded file-list and content seal was
+`00de0b4d3ceeff1b3538c40582e3a7f6af407b2088112867d572cdec2f8b9560`.
+The fixture source and production-preallocation executable SHA-256
+values were
+`1bf778e09e3889889d9bbcd7874fa43fddb2eab4c575e171915e61d90a7e48a2`
+and `e70cef820e30cf2aa25e09eee7fe7867ff21a635827e0466e9e0f9f6050fe925`.
+The build and measurement guards exited zero at 2,287,616,000
+and 94,896,128 bytes peak sampled RSS.
+
+The bytecode cache and module-template suites passed 12
+executions across both policies in default GC, no GC, and poisoned
+production preallocation. The rotation regression verifies that
+the mapped bytes and timestamp stay attached to the opened file.
+It also checks missing, empty, and directory paths. The exact AST
+corpus passed 99 of 100 with the existing `classes.js` mismatch.
+V `93c6188c1f` used `-enable-globals -memory-limit 10G`.
+
+### Production archive replays on Color LCD
+
+The managed browser used 33 parallel C units. Executable SHA-256
+was `c51e44ddb70f775f0f01270578a0a18c0984467728314003afab83669494469c`.
+The build-input seal
+`10afbad6994f90fc315e6c16dc86760e47ab69fc1ad59bc45698711ec7ced2dc`
+includes the existing local checkout edits. The production
+build guard exited zero at 10,866,835,456 bytes peak sampled RSS.
+
+The cold visit compiled 10,845 native bodies in 149 in-process
+batches and ran 16,352 native entries. The trained profile held
+164 bytecode-cache files. A fresh process reopened all 164,
+reused 4,394 native bodies and ran 391,776 native entries with
+`/usr/bin/false` as the compiler. It recorded one native cache miss
+and compiled zero new bodies. Both visits passed the full content
+audit and exact pixel check, with LibJS active and JavaScriptCore
+uninitialized. Browser, observer and guard exited zero. The replay
+guard sampled 728,596,480 bytes peak RSS.
+
+### Cold launch against Brave
+
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The shared PNG reference and pixel checker SHA-256 values were
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`
+and `fb36bd152de30eb2ab6e00e9c0cacc3f4a6ceff0db5e837d4f6d105bd0153ad9`.
+
+The seven alternating pairs used original scripts, unfocused
+1,024 × 768 documents at 2×, and a five-second settle. Each fresh
+process had a private, empty profile and caches. OS filesystem
+and shader caches were retained. The exclusive resource-coalition
+counter starts at launch and ends just after Vox finishes PNG
+encoding. The Brave bracket surrounds PNG capture and CDP
+delivery. GPU and outside-coalition work are excluded. Window
+placement was checked against the laptop's built-in display.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,033,261,058 | 16,991,192,502–17,030,151,867 | 3,751 |
+| 2 | 26,450,952,033 | 16,943,445,732–17,047,767,250 | 3,745 |
+| 3 | 26,554,812,423 | 17,035,142,022–17,079,673,211 | 4,125 |
+| 4 | 26,210,550,511 | 16,962,463,555–17,030,739,344 | 3,869 |
+| 5 | 25,905,433,878 | 16,883,461,848–16,883,461,848 | 3,872 |
+| 6 | 26,017,534,197 | 16,817,512,592–16,827,543,285 | 3,871 |
+| 7 | 27,599,961,894 | 16,841,848,442–16,918,531,412 | 8,994 |
+
+All seven pairs passed content, exact-pixel, display, ownership
+and clean browser-exit checks. Vox's median was **26,210,550,511**
+instructions and Brave's median lower bound was **16,943,445,732**.
+The highest Vox count divided by the lowest Brave bound was
+**1.6411**. The result missed the 90% gate
+(`275,999,618,940 > 151,357,613,328`).
+
+The observer and guard exited 1 on the performance gate. The
+guard adopted all 14 browser roots and 61 processes overall at
+864,681,984 bytes peak sampled RSS. Trials started between
+12:16:07 and 12:18:05 UTC on the 18-CPU host. One-minute
+launch load ranged from 7.96 to 20.61.
+
+### Same-executable cold controls
+
+All eight captures passed the same content, pixel, process-ownership,
+and placement checks. Both arms used the managed Vox executable and
+the same compiled LibJS policy.
+
+| Pair | Path-based lookup | Descriptor-based lookup | Bodies compiled, path / descriptor |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,752,668,738 | 27,436,725,781 | 6,183 / 4,645 |
+| 2 | 26,348,021,344 | 26,620,020,062 | 4,134 / 4,385 |
+| 3 | 26,499,280,258 | 26,567,706,303 | 4,514 / 4,379 |
+| 4 | 26,357,492,481 | 26,313,564,896 | 4,637 / 5,409 |
+
+The new reader used fewer instructions in one pair. The median
+rose from 26,428,386,370 to 26,593,863,182 (+0.63%). The ranges
+overlapped and compilation counts varied. The whole-page cold
+effect remains unresolved.
+
+The observer and guard exited zero. The guard adopted all eight
+browser roots and 21 processes overall, with 762,118,144 bytes
+peak sampled RSS. Trials started between 12:18:19 and 12:19:31
+UTC on the 18-CPU host. One-minute launch loads ranged
+from 6.08 to 8.07.
+
+### Live signed-out chat on Color LCD
+
+A fresh private-profile process submitted “reply with exactly hello”
+through native input and displayed “hello”. Its audit recorded
+608,430 compiled LibJS entries, 5,365 compiled bodies, and zero
+script errors with JavaScriptCore uninitialized. Browser, checker,
+and guard exited zero at 1,066,090,496 bytes peak sampled RSS.
+
+The browser comparison used `tools/chatgpt_browser_instructions.py`
+with `--vox-js-engine libjs --unfocused --repeat 7`, the pinned
+archive and reference, the pixel comparison executable, and the
+private memory-guard PID registry. The same-executable cold control
+used four alternating pairs. Live validation used
+`tools/test_chatgpt_libjs_guest.py --built-in-display`.
+
+### Separate main-thread lookup traces
+
+Four instrumented visits used an eight-second settle and passed
+content and exact pixels on the laptop display. Each trained
+visit used a fresh copy of the same cold visit's cache and
+`/usr/bin/false` as the native compiler. The lookup scope covers
+cache loads and source verification. The instruction totals
+include the tracing overhead from the calling thread.
+
+| Visit | Lookup calls | Exclusive instructions in lookup | Main-thread total |
+| --- | ---: | ---: | ---: |
+| Cold, path-based | 13 | 2,050,777 | 37,839,475,685 |
+| Cold, descriptor-based | 13 | 2,113,142 | 37,544,703,132 |
+| Trained, path-based | 175 | 108,079,928 | 34,486,610,975 |
+| Trained, descriptor-based | 175 | 95,660,452 | 34,277,314,961 |
+
+The trained lookup scope used 11.49% fewer instructions. It
+represented a small fraction of the measured launch. The trained
+visits reused 4,397 and 4,399 native bodies, each with one miss and
+zero compilation. The cold visits compiled 2,974 and 2,718 bodies.
+In the cold descriptor-based trace, 519 Promise jobs took
+4,787,340,405 exclusive main-thread instructions and 42 queued
+microtasks took 3,209,387,688. Browser, observer and guard exits
+were zero. The trace guard sampled 804,175,872 bytes peak RSS.
+
 ## Publishing LibJS bytecode caches from the open file on December 6, 2026
 
 A separate cold sample on the built-in display found 70 main-thread
