@@ -30,6 +30,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS',
 		'VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH',
 		'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
+		'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
 		'VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES',
 		'VOX_LIBJS_DIRECT_THIS_DISPATCH',
 		'VOX_LIBJS_DIRECT_IN_DISPATCH',
@@ -274,7 +275,7 @@ fn test_reusing_written_function_records_preserves_a_growing_cache() {
 	if keep_parse_syntax { return }
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-record-reuse-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
-	mut vm, main := code_cache_visit(directory, ['a'])
+	mut vm, main := code_cache_visit(directory, ['a', 'c'])
 	vm.syntax_idle_ns = 0
 	assert vm.release_idle_syntax(i64(1) << 62) >= 1
 	parsed := main.parsed
@@ -287,11 +288,11 @@ fn test_reusing_written_function_records_preserves_a_growing_cache() {
 	assert entry.is_dirty()
 	// Compare the mapped metadata path against regenerating every record,
 	// including newly discovered class elements and newly compiled bodies.
-	regenerate := CodeCacheSource{...*entry, function_records_end: 0}
+	regenerate := CodeCacheSource{...*entry, function_records_end: 0, own_function_layout: false}
 	expected := encode_code_cache(&regenerate)!
 	entry.write(directory, code_cache_file(directory))!
 	assert entry.bytes == expected.bytes
-	mut reopened, cached := code_cache_visit(directory, ['a', 'b'])
+	mut reopened, cached := code_cache_visit(directory, ['a', 'b', 'c'])
 	assert code_cache_field_function_name(mut reopened, cached, 'réponse') == 'réponse'
 	assert cached.parsed.is_from_code_cache() && cached.parsed.syntax_is_released()
 }

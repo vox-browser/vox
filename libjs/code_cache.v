@@ -36,6 +36,7 @@ const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FIL
 const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS') != '0'
 const code_cache_reuse_loaded_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS') != '0'
 const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
+const code_cache_copy_function_spans = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -65,6 +66,9 @@ mut:
 	// Offset of the file's table of executable offsets, by function index; 0
 	// where it has none. Entries found unusable are dropped here.
 	code_table          int = -1
+	// The mapped publication path retains the exact bytes and order we wrote.
+	// A file reopened by name has no such guarantee.
+	own_function_layout bool
 	// End of the ordinary function records in the current cache mapping.
 	function_records_end int
 	dropped             map[int]bool
@@ -132,6 +136,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS', 'VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS',
 			'VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH',
 			'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
+			'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
 			'VOX_LIBJS_DIRECT_SYNC_ITERATOR_DISPATCH',
 			'VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES',
 			'VOX_LIBJS_DIRECT_THIS_DISPATCH',
@@ -549,6 +554,7 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 		source.bytes = mapped
 		source.top_level_offset = encoded.top_level
 		source.code_table = encoded.code_table
+		source.own_function_layout = publish_mapped
 		// Direct publication maps our own file. The reopen path still needs
 		// its header check in case another writer replaced the path.
 		prefix_size := 4 + code_cache_magic.len + 16
@@ -699,16 +705,8 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pending CodeSpan) ! {
 	if offset >= 0 {
 		if !code_cache_legacy_file_writer {
-			remaining := source.bytes.len - offset
-			if remaining < code_cache_executable_header_size {
-				return error('truncated LibJS code cache record')
-			}
-			start := unsafe { &u8(source.bytes.data) + offset }
-			length := int(code_cache_read_u32_le(start))
-			if length > remaining - code_cache_executable_header_size {
-				return error('truncated LibJS code cache record')
-			}
-			w.append_span(start, code_cache_executable_header_size + length)
+			end := stored_executable_end(source.bytes, offset)!
+			w.append_span(unsafe { &u8(source.bytes.data) + offset }, end - offset)
 			return
 		}
 		mut r := CodeReader{bytes: source.bytes, offset: offset}
@@ -900,6 +898,9 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 		}
 		return
 	}
+	if code_cache_copy_function_spans && source.own_function_layout && source.dropped.len == 0 {
+		return w.write_function_spans(source, table, count)
+	}
 	for index in 0 .. count {
 		// A stored body is authoritative until its offset is dropped. Only
 		// a missing body needs the pending map, including during a rewrite.
@@ -911,6 +912,64 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 			w.place(source, -1, pending, position)!
 		}
 	}
+}
+
+// The previous publication wrote bodies in index order with zero padding.
+// Copy a run up to the last record's end. A new body splits the run and is
+// aligned separately, even if its index had no bytes in the previous file.
+fn (mut w CodeWriter) write_function_spans(source &CodeCacheSource, table int, count int) ! {
+	mut first := -1
+	mut last := -1
+	mut displacement := 0
+	mut copied := 0
+	for index in 0 .. count {
+		offset := code_table_entry(source.bytes, source.code_table, index)
+		position := table + 4 * index
+		if offset > 0 {
+			if first < 0 {
+				w.align_to(8)
+				first = offset
+				displacement = w.bytes.len - offset
+			}
+			last = offset
+			w.put_u32(position, u32(offset + displacement))
+		} else if pending := source.function_pending[index] {
+			if first >= 0 {
+				w.append_function_span(source.bytes, first, last)!
+				first = -1
+				copied++
+			}
+			w.place(source, -1, pending, position)!
+		}
+	}
+	if first >= 0 {
+		w.append_function_span(source.bytes, first, last)!
+		copied++
+	}
+	if report_syntax_release && copied > 0 {
+		eprintln('LibJS code cache: copied function executables in ${copied} spans')
+	}
+}
+
+fn (mut w CodeWriter) append_function_span(bytes []u8, first int, last int) ! {
+	if first > last {
+		return error('truncated LibJS code cache record')
+	}
+	end := stored_executable_end(bytes, last)!
+	w.append_span(unsafe { &u8(bytes.data) + first }, end - first)
+}
+
+@[inline]
+fn stored_executable_end(bytes []u8, offset int) !int {
+	remaining := bytes.len - offset
+	if remaining < code_cache_executable_header_size {
+		return error('truncated LibJS code cache record')
+	}
+	length := int(code_cache_read_u32_le(unsafe { &u8(bytes.data) + offset }))
+	if length > remaining - code_cache_executable_header_size {
+		return error('truncated LibJS code cache record')
+	}
+	return offset + code_cache_executable_header_size + length
 }
 
 fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_table int, code_table int) ! {
