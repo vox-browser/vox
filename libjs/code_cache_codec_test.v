@@ -43,6 +43,65 @@ fn test_cache_utf16_fields_preserve_empty_lengths_alignment_and_raw_units() {
 	}
 }
 
+fn test_cache_reader_copies_unaligned_utf16_without_borrowing_storage() {
+	text := utf16_string_from_code_units([u16(0x61), 0, 0xd800, 0xfffe])
+	mut writer := CodeWriter{}
+	writer.u8(0x42)
+	writer.units(text)
+	mut prefixed := [u8(0x7f)]
+	prefixed << writer.bytes
+	bytes := unsafe { prefixed[1..] }
+	mut reader := CodeReader{bytes: bytes, offset: 1, views: true}
+	decoded := reader.units()!
+	assert reader.offset == bytes.len
+	assert decoded == text
+	prefixed[7] = 0x62
+	assert decoded == text
+	assert bytes[6] == 0x62
+}
+
+fn test_cache_reader_rejects_truncated_alignment_and_binding_fields() {
+	for offset in 0 .. 8 {
+		for end in offset .. 13 {
+			mut reader := CodeReader{bytes: []u8{len: end}, offset: offset}
+			aligned := if offset == 0 { 0 } else { 8 }
+			if start := reader.raw_start(1, 4) {
+				assert end >= aligned + 4 && start == aligned
+				assert reader.offset == start + 4
+			} else {
+				assert end < aligned + 4
+				assert err.msg() == 'truncated LibJS code cache record'
+			}
+		}
+	}
+	binding := FunctionRegisterBinding{name: utf16_string('λ'), slot: 12, local_type: 2,
+		local_index: 9, parameter_index: -1, lexical: true}
+	mut writer := CodeWriter{}
+	writer.u8(0x7f)
+	writer.function_register_binding(binding)
+	mut reader := CodeReader{bytes: writer.bytes, offset: 1}
+	assert reader.function_register_binding()! == binding
+	assert reader.offset == writer.bytes.len
+	for end in 1 .. writer.bytes.len {
+		mut truncated := CodeReader{bytes: writer.bytes[..end], offset: 1}
+		if _ := truncated.function_register_binding() {
+			assert false, 'accepted a truncated register binding'
+		} else {
+			assert err.msg() == 'truncated LibJS code cache record'
+		}
+	}
+	for offset in [writer.bytes.len - 2, writer.bytes.len - 1] {
+		mut invalid := writer.bytes.clone()
+		invalid[offset] = 2
+		mut bad_flag := CodeReader{bytes: invalid, offset: 1}
+		if _ := bad_flag.function_register_binding() {
+			assert false, 'accepted a non-Boolean register binding flag'
+		} else {
+			assert err.msg() == 'invalid LibJS code cache flag'
+		}
+	}
+}
+
 fn test_cache_direct_constants_keep_serialized_tags_and_payload_bits() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

@@ -20,7 +20,9 @@ const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0
 const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
 const code_cache_pack_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS') != '0'
 const code_cache_pack_executable_fields = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS') != '0'
+const code_cache_read_spans = os.getenv('VOX_LIBJS_CODE_CACHE_READ_SPANS') != '0'
 const code_cache_instruction_padding = 30
+const code_cache_register_binding_fields = 26
 
 struct CodeWriter {
 	share_operand_slots bool
@@ -272,15 +274,31 @@ fn (mut r CodeReader) count(minimum int) !int {
 }
 
 fn (mut r CodeReader) units() !Utf16String {
-	count := r.count(2)!
+	count := int(r.u32()!)
 	if count == 0 { return Utf16String{} }
-	r.align()!
-	r.need(count * 2)!
+	byte_count := count * int(sizeof(u16))
+	if code_cache_read_spans {
+		padding := r.offset & 1
+		r.need(padding + byte_count)!
+		r.offset += padding
+	} else {
+		r.need(byte_count)!
+		r.align()!
+		r.need(byte_count)!
+	}
 	if r.can_view() {
 		$if little_endian {
 			view := Utf16String{units: unsafe { &u16(voidptr(&u8(r.bytes.data) + r.offset)) }, count: count}
-			r.offset += count * 2
+			r.offset += byte_count
 			return view
+		}
+	}
+	$if little_endian {
+		if code_cache_read_spans {
+			units := alloc_utf16_units(count)
+			unsafe { C.memcpy(units, &u8(r.bytes.data) + r.offset, uint(byte_count)) }
+			r.offset += byte_count
+			return Utf16String{units: units, count: count}
 		}
 	}
 	mut units := []u16{len: count}
@@ -297,13 +315,21 @@ fn (r &CodeReader) can_view() bool {
 
 // Skips `count` records of `size` bytes written by raw(); where they start.
 fn (mut r CodeReader) raw_start(count int, size int) !int {
+	byte_count := count * size
+	if code_cache_read_spans && byte_count >= 0 {
+		padding := (8 - (r.offset & 7)) & 7
+		r.need(padding + byte_count)!
+		start := r.offset + padding
+		r.offset = start + byte_count
+		return start
+	}
 	for r.offset % 8 != 0 {
 		r.need(1)!
 		r.offset++
 	}
-	r.need(count * size)!
+	r.need(byte_count)!
 	start := r.offset
-	r.offset += count * size
+	r.offset += byte_count
 	return start
 }
 
@@ -339,6 +365,14 @@ fn (mut r CodeReader) string_matches(expected string) !bool {
 }
 
 fn (mut r CodeReader) position() !Position {
+	if code_cache_read_spans {
+		r.need(12)!
+		fields := unsafe { &u8(r.bytes.data) + r.offset }
+		r.offset += 12
+		return Position{line: code_cache_read_u32_le(fields),
+			column: code_cache_read_u32_le(unsafe { fields + 4 }),
+			offset: code_cache_read_u32_le(unsafe { fields + 8 })}
+	}
 	return Position{line: r.u32()!, column: r.u32()!, offset: r.u32()!}
 }
 
@@ -630,7 +664,7 @@ fn (mut w CodeWriter) function_register_binding(binding FunctionRegisterBinding)
 	w.units(binding.name)
 	$if little_endian {
 		if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer {
-			mut fields := [26]u8{}
+			mut fields := [code_cache_register_binding_fields]u8{}
 			slot := binding.slot
 			local_type := i64(binding.local_type)
 			local_index := binding.local_index
@@ -653,6 +687,28 @@ fn (mut w CodeWriter) function_register_binding(binding FunctionRegisterBinding)
 	w.i64(binding.parameter_index)
 	w.bool(binding.lexical)
 	w.bool(binding.constant)
+}
+
+fn (mut r CodeReader) function_register_binding() !FunctionRegisterBinding {
+	name := r.units()!
+	if code_cache_read_spans {
+		r.need(code_cache_register_binding_fields)!
+		fields := unsafe { &u8(r.bytes.data) + r.offset }
+		lexical, constant := unsafe { fields[24] }, unsafe { fields[25] }
+		if (lexical | constant) > 1 { return error('invalid LibJS code cache flag') }
+		r.offset += code_cache_register_binding_fields
+		return FunctionRegisterBinding{
+			name: name
+			slot: code_cache_read_u32_le(fields)
+			local_type: int(i64(code_cache_read_u64_le(unsafe { fields + 4 })))
+			local_index: code_cache_read_u32_le(unsafe { fields + 12 })
+			parameter_index: int(i64(code_cache_read_u64_le(unsafe { fields + 16 })))
+			lexical: lexical == 1
+			constant: constant == 1
+		}
+	}
+	return FunctionRegisterBinding{name: name, slot: r.u32()!, local_type: int(r.i64()!),
+		local_index: r.u32()!, parameter_index: int(r.i64()!), lexical: r.bool()!, constant: r.bool()!}
 }
 
 fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executable {
@@ -708,10 +764,9 @@ fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executab
 	scope := r.string()!
 	position_count := r.count(int(sizeof(BytecodeSourcePosition)))!
 	positions := r.bytecode_records_at[BytecodeSourcePosition](r.raw_start(position_count, int(sizeof(BytecodeSourcePosition)))!, position_count)
-	mut bindings := []FunctionRegisterBinding{cap: r.count(30)!}
+	mut bindings := []FunctionRegisterBinding{cap: r.count(4 + code_cache_register_binding_fields)!}
 	for _ in 0 .. bindings.cap {
-		bindings << FunctionRegisterBinding{name: r.units()!, slot: r.u32()!, local_type: int(r.i64()!),
-			local_index: r.u32()!, parameter_index: int(r.i64()!), lexical: r.bool()!, constant: r.bool()!}
+		bindings << r.function_register_binding()!
 	}
 	mut executable := &Executable{
 		name: name
