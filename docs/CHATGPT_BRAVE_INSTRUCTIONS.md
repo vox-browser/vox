@@ -1,5 +1,208 @@
 # ChatGPT instruction comparison
 
+## Omitting LibJS retained references for captured function vars on December 6, 2026
+
+The preceding cold trace counted 7,814,253,379 exclusive main-thread
+instructions in Promise jobs and queued microtasks. An earlier
+compiler-disabled archive run counted 145,749 compiled lookups of
+retained binding references and 144,128 writes through those references.
+The compiler already omitted these operations for certain fixed strict
+assignments to lexical or module bindings.
+
+Scope analysis now includes ordinary function-scoped `var` declarations
+in that proof. Function instantiation creates their bindings before the
+body runs and prevents deletion. A strict assignment that can only
+resolve to such a binding can use an ordinary read and write while
+preserving right-hand-side order. The proof keeps its existing exclusions
+for possible direct eval, `with` scopes and eval-initiated parsing. The
+extension excludes function declarations, formal parameters and function
+scopes with parameter expressions.
+`VOX_LIBJS_OMIT_FIXED_FUNCTION_VAR_REFERENCES=0` restores the previous
+proof and receives its own bytecode cache identity.
+
+### Compiled fixtures
+
+The production-preallocation fixture ran 60,000 iterations for each of
+seven alternating pairs per workload. The compound function assigns
+before performing its compound assignment. Each timed process reopened
+four native bodies with the compiler disabled and checked the value
+and balanced execution-context depth. The calling-thread instruction
+interval covers execution with diagnostics disabled.
+
+| Fixture | Previous median | Extended proof median | Change |
+| --- | ---: | ---: | ---: |
+| Simple captured-var assignment | 359,408,489 | 271,457,521 | -24.47% |
+| Compound captured-var assignment | 480,578,867 | 311,391,180 | -35.20% |
+| Captured-let control | 271,637,594 | 271,336,346 | -0.11% |
+
+| Pair | Simple var, previous / new | Compound var, previous / new | Lexical, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 359,264,484 / 271,703,476 | 478,844,449 / 311,423,701 | 271,269,535 / 272,440,161 |
+| 2 | 357,695,214 / 271,457,521 | 481,094,170 / 311,391,180 | 272,206,386 / 271,213,964 |
+| 3 | 360,120,354 / 271,759,472 | 478,694,577 / 311,109,682 | 271,524,072 / 272,380,983 |
+| 4 | 359,408,489 / 271,543,132 | 482,310,948 / 311,972,062 | 272,035,588 / 272,654,266 |
+| 5 | 370,172,359 / 270,994,245 | 480,578,867 / 310,849,474 | 271,222,591 / 271,074,370 |
+| 6 | 368,633,115 / 271,015,446 | 478,766,483 / 311,314,534 | 271,800,863 / 271,336,346 |
+| 7 | 357,941,307 / 271,041,637 | 481,069,295 / 311,593,450 | 271,637,594 / 270,999,944 |
+
+Separate 64-iteration diagnostics made 65 native entries in every
+case. Previous simple and compound code executed 64 and 128 retained
+reference lookups. The extended proof removed all of those lookups,
+and the lexical control made zero under both policies. Direct-step
+counts matched for each workload.
+Trials began at 18:13:26–18:13:30 UTC with one-minute loads
+of 41.45–43.10 on 18 logical CPUs while focused test jobs
+shared the host. The build and measurement guards exited zero at
+1,643,905,024 and 93,765,632 bytes peak sampled RSS.
+Fixture source and executable SHA-256 values were
+`3115c5da0ba37a256fdb400da6d3799c0a810191b51813c50721ae6d54771210`
+and `3d2010bd8d988579af1cefea055a597aa5171213b239b4beeb855cf88bb5e3ee`.
+
+### Archived JavaScript compilation
+
+A guarded compiler-only run prepared function templates from the
+12 largest original JavaScript responses in the sealed archive.
+Each setting prepared 8,032 bodies and queued 8,022 distinct native
+cache entries, with every body supported. The previous setting
+emitted 161 retained-reference lookups and 161 writes. The extended
+proof lowered both counts to 51 across the queued bodies. The
+retained-reference read count remained one, and total bytecode
+instructions fell from 435,633 to 435,523. The guard exited zero at
+1,017,446,400 bytes peak sampled RSS. These counts cover generated
+bytecode before author execution.
+
+### Focused verification
+
+The fixed-binding, with-scope, generator, module and arguments-scope
+suites passed with both compiler settings in default GC, no GC and
+poisoned production preallocation. The fixed-binding suite also used
+the original retained-reference path in each mode, for 33 passing
+executions. These tests cover simple and compound writes, reentry,
+parameter expressions and selecting a binding through a `with`
+scope. The eval-related case checks conservatism when the parser
+sees a possible direct eval call. It uses an ordinary callable named
+`eval` because the standalone VM lacks the intrinsic.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The production suite used the staged compiler with
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with arena
+and retired-heap poisoning. The suite guards exited zero at
+1,075,871,744, 1,044,578,304 and 1,663,778,816 bytes peak sampled RSS.
+The exact upstream AST corpus passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch. The guard sampled 772,374,528 bytes peak RSS.
+
+### Managed browser and capture protocol
+
+The production bundle ran commit `424c832c9` in a 33-unit C
+`-prod -parallel-cc` build. Its executable SHA-256 was
+`3f58064ff5dab55630249f61977d0c42517910fab6f8b8539c8c3208a578aab5`.
+The verified build input seal
+`f39687aa3dea111c25c2e8dc221a6c533ac240807d3881f326b920ec4ab14b1d`
+includes preexisting checkout edits. The packaged native runner SHA-256 was
+`e67102b62d05a1a525e5062bd5022e6545e374c746582e37f2b680bdbc3098d5`.
+The managed build and smoke guards exited zero at 10,854,957,056 and 76,562,432 bytes peak sampled RSS.
+
+The two comparisons used the sealed archive at its original
+origins with unmodified author code. Each launch used an empty
+private profile and cache, an unfocused 1024×768 document at 2×
+and a five-second settle. OS filesystem and shader caches were
+retained. The observer verified window bounds on the laptop's
+physical built-in display. Both browsers used exclusive resource
+coalition counters that started at creation and included exited
+owned work. Vox sampled completed PNG encoding. Brave bracketed
+CDP delivery. Audits and teardown followed those boundaries.
+Outside services and GPU work were excluded. The measurement
+driver and memory guard shared a private PID registry for each cohort.
+
+### Same-executable cold controls
+
+Four alternating pairs compared this scope proof with the previous
+compiler setting in the same production executable.
+
+| Pair | Previous instructions | With captured function vars | Native bodies, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,775,185,355 | 27,552,097,867 | 7,333 / 7,075 |
+| 2 | 27,158,780,366 | 26,927,031,063 | 6,825 / 7,072 |
+| 3 | 26,793,552,822 | 27,647,083,477 | 7,592 / 9,075 |
+| 4 | 27,076,774,368 | 27,070,760,836 | 6,696 / 7,464 |
+
+The new policy used fewer instructions in 2 of 4 valid pairs.
+The previous and new medians were 26,935,163,595 and
+27,311,429,351.5 instructions (+1.40%).
+The number of compiled bodies before capture varied. The pairs
+show no clear whole-page improvement.
+The observer and guard exited 0. The guard adopted 16
+processes at 740,392,960 bytes peak sampled RSS. Launches began at
+18:23:09–18:24:50 UTC with one-minute loads of 14.39–24.92 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The driver verified 1,411 inputs. Brave 158.1.100.62
+reported Chromium 158.0.8127.108. Its executable and framework
+SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The sealed archive manifest and retained reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,859,301,964 | 5,671 | 16,981,825,880–16,982,913,131 |
+| 2 | 27,378,319,610 | 6,434 | 17,113,616,924–17,153,413,556 |
+| 3 | 26,971,748,674 | 6,693 | 16,999,994,697–17,089,701,115 |
+| 4 | 26,294,829,789 | 7,075 | 17,000,660,854–17,000,660,854 |
+| 5 | 26,435,889,258 | 7,337 | 17,018,929,784–17,034,071,429 |
+| 6 | 26,564,147,182 | 7,206 | 16,985,085,841–17,067,116,771 |
+| 7 | 27,288,587,190 | 7,459 | 17,077,369,366–17,118,142,084 |
+
+Vox's median was 26,564,147,182 instructions. Brave's median
+lower bound was 17,000,660,854. The highest Vox upper bound
+divided by the lowest Brave lower bound was 1.6122. The 0.90
+integer gate failed. All 14 browser launches passed exact pixels,
+content, process ownership and kernel exits.
+The observer exited 1 at its 0.95 performance gate, and the guard
+completed with that status. The guard adopted 55
+processes at 866,549,760 bytes peak sampled RSS. Launches began at
+18:25:13–18:27:46 UTC with one-minute loads of 9.90–14.13 on 18 logical CPUs.
+
+### Native cache and live verification
+
+Each diagnostic checked exact pixels and content on the built-in
+display with LibJS active and JavaScriptCore uninitialized.
+The two eight-second cold diagnostics used empty private profiles.
+Training used 27 seconds. Each revisit reused a private copy of
+its own policy's cache with the external compiler disabled.
+
+| Visit | New compiled bodies | Cache hits / misses | Native entries | Compiled retained-reference lookups / writes |
+| --- | ---: | ---: | ---: | ---: |
+| Previous cold | 6,917 | 0 / 4,418 | 25,611 | 376 / 376 |
+| Extended proof cold | 3,360 | 0 / 4,421 | 30,634 | 376 / 376 |
+| Extended proof training | 12,069 | 0 / 4,415 | 31,350 | 376 / 376 |
+| Extended proof compiler-disabled revisit | 0 | 4,395 / 0 | 391,779 | 1,603 / 1,537 |
+| Previous policy training | 11,859 | 0 / 4,409 | 26,259 | 0 / 0 |
+| Previous policy compiler-disabled revisit | 0 | 4,395 / 0 | 391,778 | 1,604 / 1,538 |
+
+All archived diagnostics made zero external compiler calls.
+The browser, checker and guard exited zero for each visit. In table
+order the guard peaks were 705,413,120, 725,024,768, 700,137,472,
+590,413,824, 709,197,824 and 608,813,056 bytes sampled RSS. The cold
+diagnostics recorded the same number of compiled reference operations.
+The two warm visits differed by one lookup and one write.
+
+The extended-proof revisit recorded 14,147,802 directly lowered steps
+and 3,619,710 VM helper calls. Of the 548,260 calls that still
+used general dispatch, the most frequent were property writes (128,291),
+synchronous iterator advances (57,944), variable writes (52,933)
+and mutable-binding creation (32,851).
+
+Live signed-out ChatGPT submitted “reply with exactly hello” through the
+native input view and displayed “hello” on the laptop. The process
+compiled 6,929 bodies, made 827,122 native entries and
+reported zero script errors with JavaScriptCore uninitialized.
+The browser, checker and guard exited zero at 948,715,520 bytes peak
+sampled RSS.
+
 ## Reusing complete LibJS function hoist plans on December 6, 2026
 
 A preceding cold ChatGPT trace assigned 1,784,820,528 exclusive
