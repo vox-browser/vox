@@ -1,5 +1,180 @@
 # ChatGPT instruction comparison
 
+## Reusing immediate constants in LibJS on December 6, 2026
+
+A cold wall-stack sample on the preceding production executable
+`4ac034388810768b6b3d301b43d441902f87ca3d3d2537925c2a503f83355dce`
+sampled the interpreter and nested JavaScript calls. Its active
+document PNG matched the reference. The replay compiled 12,457
+native bodies without external compiler calls and ran 32,689 native
+entries. The browser and observer exited zero. The guard detected
+remaining children and reported 125 after sampling 803,438,592 bytes
+peak RSS. This profile was separate from the instruction comparisons.
+
+Commit `85dda3297` reuses a bytecode constant slot when a function
+emits the same immediate value again. A dedicated undefined entry
+handles the common implicit receiver and return values. Other
+immediates use a bounded table with an exact encoded-value check.
+Positive and negative zero preserve their distinct encodings. Heap
+cells retain their original allocation and have no effect on table
+indices, so process-specific addresses cannot change the emitted
+operand layout. Set `VOX_LIBJS_REUSE_CONSTANT_OPERANDS=0` for the
+same-executable control.
+
+### Focused measurements
+
+The three-pair pilot used heap identity as well as immediate bits and
+cut the archived template instructions by 0.66%. Heap address changes
+could change table collisions, so the final seven-pair fixture uses the
+immediate policy and a stable emitted layout.
+
+The split-C component timed cold bytecode compilation for two classic
+scripts and detached function-template preparation for five sealed
+ChatGPT modules. Parsing and author execution were outside the timed
+interval. Both module policies prepared 4,481 bodies, queued 4,475
+native keys and emitted 220,976 function instruction rows. The
+scripts’ JavaScript checksums also matched.
+
+| Workload | Append median | Reuse median | Change | Constant slots, append / reuse |
+| --- | ---: | ---: | ---: | ---: |
+| Repeated literals, calls and reads | 24,991,657 | 24,898,336 | −0.37% | 12,004 / 6,005 |
+| Distinct integer literals | 8,757,876 | 8,848,318 | +1.03% | 3,004 / 3,002 |
+| Five archived modules | 360,828,588 | 358,918,989 | −0.53% | 86,758 / 48,731 |
+
+Each observation below lists append followed by immediate reuse.
+
+| Pair | Repeated | Distinct | Sealed modules |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,193,606 / 24,901,977 | 8,754,933 / 8,808,762 | 357,764,962 / 357,362,228 |
+| 2 | 25,002,235 / 24,941,483 | 8,757,876 / 8,848,318 | 359,935,796 / 358,073,405 |
+| 3 | 24,977,576 / 24,989,045 | 8,745,565 / 8,823,322 | 360,828,588 / 357,797,246 |
+| 4 | 25,013,023 / 24,894,601 | 8,758,415 / 8,894,166 | 361,677,382 / 358,918,989 |
+| 5 | 24,984,961 / 24,891,216 | 8,769,580 / 8,976,089 | 358,003,436 / 361,014,460 |
+| 6 | 24,987,406 / 24,898,336 | 8,740,878 / 8,976,641 | 363,771,278 / 360,862,899 |
+| 7 | 24,991,657 / 24,868,953 | 8,937,975 / 8,813,893 | 362,206,938 / 362,105,457 |
+
+The component prepared templates from the unchanged
+`a-BalXqa4Y.js`, `octane-shell-shared-E0Rom1b6.js`,
+`native-bottom-sheet-B1G1dNPq.js`,
+`conversation-followup-dom-controller-BrM_dd7u.js` and
+`octane-signals-engine-B5VWQaSx.js`. Each asset’s SHA-256 matched
+the archive manifest. The component source and executable SHA-256
+values were `62c5c57dabecfe315fba43acc211a2f89e81bd5c479cdd9edddcb82787a54e56`
+and `154a3210d9958c0ed9d81afc006e6204691ac1164eefaa7720bec0ce24802db0`.
+Build and observation guards exited zero.
+
+Both switches passed the operand, bytecode-cache and native-cache
+tests in default GC, no GC and poisoned production preallocation.
+The module-template tests passed in default GC and production
+preallocation. The regressions cover bucket collisions, signed zero,
+heap identity and real JavaScript calls. V revision `93c6188c1f`
+used `-enable-globals -memory-limit 10G`. Production tests add
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99 of 100 with the existing
+`classes.js` mismatch.
+
+### Production launch comparison
+
+Managed receipt `20261206-102548-54924137` built 33 parallel
+production C units and passed headless smoke. The executable
+SHA-256 was `768fb50cc2f492f0e9ad9a0028126b6a22ca1fbc87750719175335a2306a260b`.
+The verified build input seal was
+`354e53dcbbb37b169415855c1482046c6dd46b121f0fc1bc07b42715c4ac7097`
+and includes pre-existing checkout edits. The production build
+guard sampled 7,096,942,592 bytes peak RSS.
+
+The sealed v2 archive ran its original scripts at the original
+origin. Both browsers used fresh private profiles and caches, an
+unfocused 1,024 × 768 CSS-pixel viewport at scale two and five
+seconds of settling. OS filesystem and shader caches were retained.
+The launch interval starts at exclusive resource coalition creation
+and ends at encoded document PNG in Vox. Brave includes window
+and CDP setup and brackets capture and CDP delivery. GPU and
+outside-coalition work are excluded. The driver requires seven
+alternating pairs and a highest-Vox to lowest-Brave ratio of 0.95
+or less.
+
+The pinned archive manifest, reference audit and reference PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Brave 158.1.100.62’s executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver verified 1,411 input identities throughout the cohort.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox native bodies compiled before capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,385,331,184 | 17,270,336,549–17,282,548,381 | 6,954 |
+| 2 | 27,897,673,695 | 17,081,002,272–17,082,255,278 | 5,795 |
+| 3 | 26,588,074,908 | 17,059,855,645–17,067,928,941 | 5,538 |
+| 4 | 26,568,272,767 | 17,038,598,553–17,048,651,290 | 5,540 |
+| 5 | 26,948,372,364 | 17,039,573,692–17,070,962,100 | 5,793 |
+| 6 | 26,730,821,264 | 17,040,249,818–17,044,395,672 | 5,021 |
+| 7 | 28,500,273,689 | 17,595,506,515–17,599,478,341 | 6,691 |
+
+Vox used a median **26,948,372,364** instructions. Brave’s median
+lower bound was **17,059,855,645**. The highest Vox count divided
+by the lowest Brave lower bound was **1.6727**. All seven pairs
+passed content, exact pixels, process ownership and kernel exit
+checks. The comparison and guard exited 1 at the configured
+performance gate. The guard adopted 55 processes and sampled
+868,204,544 bytes peak RSS. Trial-start one-minute load ranged
+from 9.77 to 12.54 on 18 logical CPUs.
+
+### Same-executable cold controls
+
+Both policies used Vox with LibJS, fresh private profiles and the
+same launch-to-PNG endpoint. The four pairs passed content, exact
+pixels, input identity, ownership and browser exit checks.
+
+| Pair | Append instructions | Reuse instructions | Native bodies, append / reuse | Audited slots, append / reuse | Function bytecode rows, append / reuse |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,322,319,485 | 26,691,279,546 | 5,789 / 6,300 | 168,872 / 107,188 | 394,816 / 421,663 |
+| 2 | 27,654,131,163 | 28,584,815,415 | 5,541 / 4,516 | 179,995 / 96,327 | 414,927 / 381,856 |
+| 3 | 26,906,194,816 | 26,923,448,149 | 5,409 / 6,438 | 178,112 / 113,210 | 411,843 / 435,783 |
+| 4 | 26,786,654,660 | 26,625,065,025 | 4,773 / 4,767 | 174,466 / 95,602 | 404,756 / 378,000 |
+
+The reuse median was 1.13% lower. Each policy led twice, ranges
+overlapped and compiler work varied, leaving the whole-page
+effect unresolved. Trial-start one-minute load ranged from 9.96
+to 10.47. The guard adopted 19 processes and sampled 749,502,464
+bytes peak RSS. The driver and guard exited 1 under the
+seven-pair performance rule.
+
+### Active compiled execution
+
+The separate cold diagnostics on the production executable matched
+the active reference PNG. With reuse disabled the capture recorded
+280,603 constant slots over 645,530 function instruction rows.
+The default policy recorded 166,943 slots over 644,621 rows, a
+40.4% reduction in slots per row. The two launches compiled
+different numbers of native bodies, so their timings cannot
+isolate compilation savings.
+
+| Replay | Audited function slots | New native bodies | Native cache hits / misses | Native entries | Peak sampled RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Append, cold | 280,603 | 13,284 | 0 / 4,418 | 37,749 | 691,290,112 |
+| Reuse, cold | 166,943 | 13,253 | 0 / 4,404 | 25,405 | 671,678,464 |
+| Reuse, cache completion | 75,303 | 27 | 4,394 / 9 | 391,687 | 537,477,120 |
+| Reuse, compiler disabled | 74,054 | 0 | 4,403 / 0 | 391,797 | 544,980,992 |
+
+All four replays selected LibJS, made zero external compiler calls,
+and matched the active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, observer and guard exits were zero. The final replay set
+the compiler to `/usr/bin/false`.
+
+The live signed-out window used native input to submit “reply with
+exactly hello”. The rendered prompt and “hello” had positive bounds.
+LibJS ran 381,143 native entries. JavaScriptCore stayed uninitialized
+and the audit reported zero native script errors. Browser, observer
+and guard exited zero, with 1,124,204,544 bytes peak sampled RSS.
+The window PNG SHA-256 was
+`29a2a6af59f8f7c6515ae0acccbb549c35cb23c46d0b0ec47d87134e854638d7`.
+
 ## Reading compiled LibJS call operands together on December 6, 2026
 
 A separate active archive replay selected LibJS and its document PNG
