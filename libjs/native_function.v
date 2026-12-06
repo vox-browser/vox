@@ -204,7 +204,7 @@ fn (mut function NativeFunction) push_call_frame(mut vm VM, mut stack Interprete
 @[inline]
 fn (mut function NativeFunction) enter_call_frame(mut vm VM, mut callee ExecutionContext, this_value Value, arguments []Value) ! {
 	caller := vm.current_context()
-	callee.copy_call_arguments(arguments)
+	callee.copy_prepared_call_arguments(arguments)
 	callee.passed_argument_count = u32(arguments.len)
 	callee.function = FunctionObject(&function)
 	callee.realm = function.realm_
@@ -213,7 +213,7 @@ fn (mut function NativeFunction) enter_call_frame(mut vm VM, mut callee Executio
 	callee.lexical_environment = caller.lexical_environment
 	callee.variable_environment = caller.variable_environment
 	callee.private_environment = caller.private_environment
-	vm.push_execution_context_checked(mut callee)!
+	vm.push_prepared_call_context(mut callee)!
 }
 
 // 7.3.14 Call, AbstractOperations.cpp. Only callable objects have [[Call]].

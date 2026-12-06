@@ -165,3 +165,38 @@ fn test_native_call_errors_restore_frames_and_reject_non_callable_values() {
 	assert voidptr(vm.running_execution_context()) == voidptr(base)
 	assert vm.interpreter_stack().depth() == 0
 }
+
+fn test_reentrant_native_call_restores_its_context_after_a_javascript_throw() {
+	mut vm := VM.create()
+	base := create_simple_execution_context(mut vm)
+	host := NativeFunction.create(mut vm, vm.realm(), none, fn (mut vm VM) !Value {
+		frame := vm.current_context()
+		assert frame.call_environment != none
+		callback := vm.argument(0)
+		result := call(mut vm, callback, js_undefined(), []) or {
+			assert voidptr(vm.current_context()) == voidptr(frame)
+			return err
+		}
+		assert voidptr(vm.current_context()) == voidptr(frame)
+		return result
+	}, 1, PropertyName.from_str('hostCall'), none)
+	mut global := vm.global_object()
+	global.define_direct_property(PropertyName.from_str('hostCall'), Value.from_object(host.object), attribute_configurable)
+	mut script := Script.parse('
+		function outer(value, throws) {
+			try {
+				return hostCall(function() {
+					if (throws) throw value;
+					return value;
+				});
+			} catch (error) {
+				return error;
+			}
+		}
+		outer(21, true) + outer(21, false);
+	', vm.realm(), 'reentrant-native-call.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 42
+	assert voidptr(vm.current_context()) == voidptr(base)
+	assert vm.execution_context_stack().len == 1
+	assert vm.interpreter_stack().depth() == 0
+}

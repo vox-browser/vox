@@ -383,8 +383,8 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 			} else { none }
 		}
 	}
-	frame.copy_call_arguments(arguments)
-	vm.push_execution_context_checked(mut frame)!
+	frame.copy_prepared_call_arguments(arguments)
+	vm.push_prepared_call_context(mut frame)!
 	defer { vm.pop_current_context() }
 	if function.data.is_arrow_function {
 		environment.set_this_binding_status(.lexical)
