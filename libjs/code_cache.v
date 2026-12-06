@@ -34,6 +34,7 @@ const code_cache_disabled = os.getenv('VOX_LIBJS_CODE_CACHE') == '0'
 const code_cache_covered_write = os.getenv('VOX_LIBJS_CODE_CACHE_COVERED_WRITE') != '0'
 const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FILE_WRITER') == '1'
 const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS') != '0'
+const code_cache_reuse_loaded_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS') != '0'
 const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
@@ -64,7 +65,7 @@ mut:
 	// Offset of the file's table of executable offsets, by function index; 0
 	// where it has none. Entries found unusable are dropped here.
 	code_table          int = -1
-	// End of the ordinary function records written and mapped by this process.
+	// End of the ordinary function records in the current cache mapping.
 	function_records_end int
 	dropped             map[int]bool
 	// Every function that can be stored is (code_cache_completion.v).
@@ -173,6 +174,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_FILTER_SHAPED_STRING_LOOKUPS',
 			'VOX_LIBJS_SHAPED_HINT_ACCESSOR_METADATA',
 			'VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS',
+			'VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS',
 			'VOX_LIBJS_NATIVE_CACHE_EAGER_AT_SCRIPT_BOUNDARY',
 			'VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS',
 			'VOX_LIBJS_INTERPRETED_SHAPED_PROPERTY_WRITES', 'VOX_LIBJS_FAST_CALL_ARGUMENT_ACCESS',
@@ -905,10 +907,12 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_table int, code_table int) ! {
 	start := w.bytes.len
 	end := source.function_records_end
+	table := &source.parsed.function_table
 	// The same source and parser options fix ordinary function metadata and
 	// its offsets. Later writes add code or synthesized class elements.
 	if code_cache_reuse_function_records && !code_cache_legacy_file_writer
-		&& code_table == source.code_table && end > start && end <= source.bytes.len {
+		&& code_table == source.code_table && end > start && end <= source.bytes.len
+		&& (!source.from_file || table.stored.has_ordered_offsets(source.bytes, start, end, table.entries.len)) {
 		previous := &u8(source.bytes.data)
 		unsafe {
 			C.memcpy(&u8(w.bytes.data) + record_table, previous + record_table, code_table - record_table)
@@ -919,7 +923,6 @@ fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_tab
 		}
 		return
 	}
-	table := &source.parsed.function_table
 	for index in 0 .. table.entries.len {
 		w.align()
 		position := w.bytes.len
@@ -954,6 +957,21 @@ struct StoredFunctionRecords {
 
 fn (stored &StoredFunctionRecords) offset(index int) int {
 	return code_table_entry(stored.bytes, stored.table, index)
+}
+
+// The head checksum protects the bytes. Check the loaded table's layout
+// before transferring its offsets as a block. Record decoding on use still
+// performs the usual field and length checks.
+fn (stored &StoredFunctionRecords) has_ordered_offsets(bytes []u8, start int, end int, count int) bool {
+	if stored == unsafe { nil } { return false }
+	mut previous := start - 1
+	for index in 0 .. count {
+		offset := code_table_entry(bytes, stored.table, index)
+		if offset == 0 { continue }
+		if offset <= previous || offset >= end || offset & 1 != 0 { return false }
+		previous = offset
+	}
+	return previous >= start
 }
 
 // The head's hash was checked when the file loaded, so this decodes.
@@ -1110,6 +1128,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 		units_hash: units_hash
 		module_body_start: body_start
 		code_table: code_table
+		function_records_end: if code_cache_reuse_loaded_function_records { last } else { 0 }
 		complete: complete
 		complete_written: complete
 		synthesized_offsets: class_element_offsets

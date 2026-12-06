@@ -17,6 +17,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_CODE_CACHE_PACK_UTF16',
 		'VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS',
+		'VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS',
 		'VOX_LIBJS_CODE_CACHE_READ_SPANS',
 		'VOX_LIBJS_VALIDATE_PACKED_OPCODE_FACTS',
 		'VOX_LIBJS_COMPACT_CALL_DISPATCH',
@@ -284,6 +285,47 @@ fn test_reusing_written_function_records_preserves_a_growing_cache() {
 	mut reopened, cached := code_cache_visit(directory, ['a', 'b'])
 	assert code_cache_field_function_name(mut reopened, cached, 'réponse') == 'réponse'
 	assert cached.parsed.is_from_code_cache() && cached.parsed.syntax_is_released()
+}
+
+fn test_reusing_loaded_function_records_preserves_a_growing_cache() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-loaded-records-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut first, _ := code_cache_visit(directory, ['a'])
+	assert code_cache_release(mut first) >= 1
+	mut later, main := code_cache_visit(directory, ['b'])
+	parsed := main.parsed
+	mut entry := code_cache_entry(parsed) or { panic('missing loaded cache entry') }
+	assert entry.from_file
+	start := entry.code_table + 4 * parsed.function_table.entries.len
+	if code_cache_reuse_loaded_function_records {
+		assert entry.function_records_end > start
+		assert parsed.function_table.stored.has_ordered_offsets(entry.bytes, start,
+			entry.function_records_end, parsed.function_table.entries.len)
+	} else {
+		assert entry.function_records_end == 0
+	}
+	assert code_cache_field_function_name(mut later, main, 'réponse') == 'réponse'
+	parsed.release_syntax()
+	regenerate := CodeCacheSource{...*entry, function_records_end: 0}
+	expected := encode_code_cache(&regenerate)!
+	entry.write(directory, code_cache_file(directory))!
+	assert entry.bytes == expected.bytes
+	mut revisit, cached := code_cache_visit(directory, ['a', 'b'])
+	assert code_cache_field_function_name(mut revisit, cached, 'réponse') == 'réponse'
+	assert cached.parsed.is_from_code_cache() && cached.parsed.syntax_is_released()
+}
+
+fn test_loaded_function_record_offsets_must_be_ordered_in_the_record_region() {
+	mut writer := CodeWriter{bytes: []u8{len: 64}}
+	stored := StoredFunctionRecords{table: 4}
+	writer.put_u32(4, 24)
+	writer.put_u32(12, 40)
+	assert stored.has_ordered_offsets(writer.bytes, 24, 48, 3)
+	for invalid in [u32(22), 24, 39, 48] {
+		writer.put_u32(12, invalid)
+		assert !stored.has_ordered_offsets(writer.bytes, 24, 48, 3)
+	}
 }
 
 // The name of the anonymous function in the field that `name` computes.
