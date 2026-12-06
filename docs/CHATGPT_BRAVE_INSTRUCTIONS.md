@@ -1,5 +1,252 @@
 # ChatGPT instruction comparison
 
+## Limiting LibJS module template work on revisits on December 6, 2026
+
+Commit `7e83a217a` makes a cache miss on a revisit wake
+native template preparation for its own module URL.
+Modules sharing identical parsed syntax under different
+URLs retain independent eligibility. A deferred module
+can become eligible when a later callback misses. New
+caches and pre-existing caches without a successful
+lookup use the existing full queue. The same executable
+selects the earlier behavior with
+`VOX_LIBJS_NATIVE_SCOPE_REVISIT_TEMPLATES=0`.
+The native cache implementation participates in the
+production ABI seal. Both arms used caches trained on
+the new executable.
+
+The module-template and abandonment suites passed 12
+executions across both switch settings and default GC,
+no GC and poisoned production preallocation. They used
+V `93c6188c1f`, `-enable-globals -memory-limit 10G`
+and a 3 GiB guard for each focused runtime execution.
+The maximum sampled runtime RSS was 319,815,680 bytes.
+The separate full browserjs test executable reached the
+12 GiB build guard and a type-check retry reached V's
+10 GiB limit. The browser integration was exercised in
+the managed production executable instead. The exact
+AST corpus passed 99 of 100 cases with the existing
+`classes.js` mismatch.
+
+The managed build and headless smoke exited zero at
+10,882,301,952 and 34,488,320 bytes peak sampled RSS.
+The original pixel tool aborted during the first cold
+capture's comparison and the Brave comparison's
+preflight. The cold window had already captured on the
+built-in display. Rebuilding the unchanged comparator
+made that capture compare pixel-exact. The completed
+cohorts below used the rebuilt tool with the same archive
+and reference. The rebuilt comparator SHA-256 was
+`69ab041bb7c6ffb181db822170b2b479e6924201b24cdc596894bcf8a9e16e3b`.
+
+### Cold native training
+
+A fresh LibJS process ran the original archive on Color
+LCD, waited 27 seconds and matched the unchanged 2×
+reference pixel for pixel. It compiled 12,047
+bodies in 157 in-process batches and ran
+25,356 native entries. There were no external
+compiler calls or logged compiler errors. Module
+preparation covered 149 modules and
+10,978 function bodies through the capture.
+The browser, observer and guard exited zero at
+730,054,656 bytes peak sampled RSS.
+
+### Fresh processes with the same trained native cache
+
+Each arm used a fresh profile with the same 479-file native
+cache copied in. Its relative-path fingerprint was
+`d8102c6abc73ee14aa07486b15f61fb606232318c6c30d49e93529d9b943cf9b`.
+The runs used the same executable, a seven-second settle,
+`/usr/bin/false` as the compiler and the same encoded-PNG
+endpoint. The general policy let one miss wake any module.
+The scoped policy let a miss wake its own module.
+
+| Pair | General instructions | Scoped instructions | General hits / misses / completed / ready / prepared / compiled | Scoped hits / misses / completed / ready / prepared / compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 22,345,872,771 | 22,655,301,650 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,397 / 0 / 0 / 0 / 0 / 0 |
+| 2 | 22,614,282,117 | 22,618,549,891 | 4,397 / 0 / 0 / 0 / 0 / 0 | 4,397 / 0 / 0 / 0 / 0 / 0 |
+| 3 | 22,479,269,512 | 22,629,142,616 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,397 / 0 / 0 / 0 / 0 / 0 |
+| 4 | 22,535,762,477 | 22,632,810,238 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,395 / 0 / 0 / 0 / 0 / 0 |
+| 5 | 22,667,548,862 | 22,362,613,678 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,395 / 0 / 0 / 0 / 0 / 0 |
+| 6 | 22,470,586,231 | 22,616,933,659 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,397 / 0 / 0 / 0 / 0 / 0 |
+| 7 | 22,620,386,170 | 22,624,129,709 | 4,395 / 0 / 0 / 0 / 0 / 0 | 4,395 / 0 / 0 / 0 / 0 / 0 |
+
+The scoped policy used fewer instructions in 1 of 7
+pairs and changed the median from 22,535,762,477.0 to
+22,624,129,709.0 (+0.39%). All 14 captures matched
+the unchanged reference on the built-in display.
+
+Every launch reused native code with zero cache misses. Neither policy
+ran module template preparation in this cohort.
+
+The guard adopted 28 processes and sampled
+627,458,048 bytes peak RSS.
+The 18-CPU host ran trials from 09:47:59 to
+09:50:30 UTC. Trial-start one-minute load ranged
+from 6.13 to 9.84. Driver exit was
+0 and guard exit was 0.
+
+### Revisits with one deliberately omitted native batch
+
+The diagnostic omitted the first full batch in the training
+order, with 128 records and library SHA-256
+`250c5ba9497c233f1e93826b957950b000bb7aa3ede19c337ad0a028a5325181`.
+
+Each arm used a fresh profile with the same 477-file native
+cache copied in. Its relative-path fingerprint was
+`98b22bcd330a81fdcc991f3ccab0d637da996eb257ba73f5338f2101c3618a85`.
+The runs used the same executable, a seven-second settle,
+`/usr/bin/false` as the compiler and the same encoded-PNG
+endpoint. The general policy let one miss wake any module.
+The scoped policy let a miss wake its own module.
+
+| Pair | General instructions | Scoped instructions | General hits / misses / completed / ready / prepared / compiled | Scoped hits / misses / completed / ready / prepared / compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 23,234,779,833 | 23,691,721,280 | 4,312 / 83 / 1 / 88 / 0 / 0 | 4,311 / 92 / 1 / 3 / 8 / 0 |
+| 2 | 22,725,313,927 | 23,670,271,541 | 4,312 / 83 / 1 / 98 / 0 / 0 | 4,311 / 92 / 1 / 3 / 8 / 0 |
+| 3 | 30,664,638,564 | 22,845,140,982 | 4,311 / 106 / 1 / 15 / 0 / 0 | 4,312 / 83 / 1 / 3 / 8 / 0 |
+| 4 | 22,803,674,549 | 22,767,398,084 | 4,314 / 83 / 1 / 88 / 0 / 0 | 4,312 / 83 / 1 / 3 / 8 / 0 |
+
+The scoped policy used fewer instructions in 2 of 4
+pairs and changed the median from 23,019,227,191.0 to
+23,257,706,261.5 (+1.04%). All 8 captures matched
+the unchanged reference on the built-in display.
+
+Cache misses occurred in 8 launches. The disabled compiler logged 8
+failed attempts. Every launch reused native code and compiled no new bodies.
+
+The guard adopted 16 processes and sampled
+596,934,656 bytes peak RSS.
+The 18-CPU host ran trials from 09:54:33 to
+09:57:02 UTC. Trial-start one-minute load ranged
+from 55.42 to 80.12. Driver exit was
+0 and guard exit was 0.
+
+### Repairing the partial native cache during revisits
+
+The diagnostic omitted the first full batch in the training
+order, with 128 records and library SHA-256
+`250c5ba9497c233f1e93826b957950b000bb7aa3ede19c337ad0a028a5325181`.
+
+Each arm used a fresh profile with the same 477-file native
+cache copied in. Its relative-path fingerprint was
+`98b22bcd330a81fdcc991f3ccab0d637da996eb257ba73f5338f2101c3618a85`.
+The runs used the same executable, a seven-second settle,
+ordinary LibJS native compilation and the same encoded-PNG
+endpoint. The general policy let one miss wake any module.
+The scoped policy let a miss wake its own module.
+
+| Pair | General instructions | Scoped instructions | General hits / misses / completed / ready / prepared / compiled | Scoped hits / misses / completed / ready / prepared / compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 23,018,334,413 | 23,726,485,321 | 4,312 / 83 / 101 / 0 / 307 / 185 | 4,314 / 83 / 4 / 0 / 19 / 83 |
+| 2 | 25,150,565,309 | 23,318,264,928 | 4,311 / 92 / 101 / 0 / 307 / 194 | 4,312 / 83 / 4 / 0 / 19 / 83 |
+| 3 | 22,741,983,385 | 23,505,707,036 | 4,312 / 83 / 101 / 0 / 307 / 185 | 4,311 / 92 / 4 / 0 / 19 / 92 |
+| 4 | 23,760,517,968 | 23,486,071,105 | 4,316 / 93 / 101 / 0 / 307 / 195 | 4,313 / 92 / 4 / 0 / 19 / 92 |
+
+The scoped policy used fewer instructions in 2 of 4
+pairs and changed the median from 23,389,426,190.5 to
+23,495,889,070.5 (+0.46%). All 8 captures matched
+the unchanged reference on the built-in display.
+
+All eight launches repaired missing entries in-process
+with zero external compiler calls and no compiler errors.
+Each scoped visit prepared 19 function templates across
+four modules. Each general visit prepared 307 across 101
+modules. The ranges overlapped and the cohorts varied in
+cache misses and host load. The counts establish reduced
+template preparation during cache repair without a clear
+whole-page instruction saving.
+
+The guard adopted 16 processes and sampled
+618,135,552 bytes peak RSS.
+The 18-CPU host ran trials from 09:58:20 to
+10:00:26 UTC. Trial-start one-minute load ranged
+from 38.70 to 69.84. Driver exit was
+0 and guard exit was 0.
+
+### Cold Vox and Brave on the laptop display
+
+The managed build used 33 parallel C units and
+executable SHA-256 `6e725bd0554ec71515616093e7db7a0e058f6500de2a335fb37cc958678f2f50`.
+Its input seal `6d39fc90d3633c912b55a15fdfa7d5d9b9c491a4cbedd746898c0cb45e84c6a2`
+includes pre-existing checkout edits. Brave 158.1.100.62
+used executable SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and the unchanged reference PNG was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Both engines launched fresh profiles and ran the original
+archived ChatGPT author scripts at their original origin.
+Each launch used the unfocused 1,024 × 768 viewport at 2×
+and a five-second settle. OS filesystem and shader caches
+were retained. The resource coalition includes CPU work
+from exited helpers and excludes GPU and outside-coalition
+work. Vox ends at encoded PNG and Brave brackets encoding
+and CDP delivery. The driver verified 1,411 input files.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Native bodies compiled by Vox |
+| ---: | ---: | ---: | ---: |
+| 1 | No stable owned Vox task set matches the native PNG endpoint | 16,820,300,138–16,918,720,747 | Unavailable |
+| 2 | 27,541,109,517 | 16,811,753,429–16,838,882,768 | 5411 |
+| 3 | 28,298,292,103 | 16,920,218,570–16,973,831,816 | 8885 |
+| 4 | 27,311,058,320 | 16,944,141,758–16,956,948,625 | 7330 |
+| 5 | 27,726,095,114 | 17,139,694,908–17,140,685,985 | 7461 |
+| 6 | 27,395,502,687 | 16,823,107,112–16,910,395,115 | 7591 |
+| 7 | 27,074,151,926 | 17,070,888,867–17,071,044,125 | 7206 |
+
+6 of 7 pairs passed the capture checks.
+
+The verified pairs span 27,074,151,926–28,298,292,103
+observed Vox instructions and 16,811,753,429–17,139,694,908
+for Brave's lower bracket. The cohort is incomplete.
+
+The rejected Vox launch in pair 1 emitted a
+raw endpoint marker of 47,428,878,399 and compiled
+14,162 bodies. Its kernel exit was 0.
+Ownership could not be reconciled at that marker, so
+the raw value remains outside the verified range.
+A separate pixel-tool comparison of that PNG matched the
+reference and did not change the ownership verdict.
+
+The guard adopted 55 processes and sampled
+874,823,680 bytes peak RSS.
+The 18-CPU host ran trials from 09:50:37 to
+09:53:56 UTC. Trial-start one-minute load ranged
+from 20.64 to 58.66. Driver exit was
+1 and guard exit was 1.
+
+### Executing native code from a fresh process
+
+A separate seven-second archived visit started a fresh
+process with `/usr/bin/false` as its compiler and the
+intact trained cache. It reopened 4,191
+compiled bodies, with 0 misses, no external
+compiler calls and no newly compiled bodies. LibJS ran
+374,717 native entries and 13,595,883 fast steps,
+which include helper-backed paths. The capture matched
+the unchanged 2× PNG on the laptop display. The browser,
+observer and guard exited zero at
+579,551,232 bytes peak sampled RSS.
+
+### Live signed-out composer
+
+The live guest page rendered a visible composer on Color
+LCD. The capture recorded 1,615 LibJS native
+entries and 569 compiled
+bodies, with JavaScriptCore uninitialized and zero native
+script or compiler errors. The browser and observer
+exited zero. The guard sampled 351,076,352
+bytes peak RSS and exited 125 after flagging a remaining
+child at teardown. The live document PNG SHA-256 was
+`8fb3c4f58a4356b3b9c0b07bf31da8eee6f46bceafe5d9d10ae1e0dd9c557a7f`.
+
+The first interaction attempt missed the mobile composer
+selector. Subsequent attempts found the visible editor
+but did not populate it through automated native input.
+This build's live verification reached the composer.
+Guest prompt submission and reply remain unverified.
+
 ## Dispatching LibJS binding writes directly on December 6, 2026
 
 The lexical-write dispatch and ordinary environment lookup are in commit `922bbd5d6`.
