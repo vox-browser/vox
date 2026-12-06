@@ -5,6 +5,22 @@ import os
 import platform
 import rand
 
+fn test_cached_invocation_policy_uses_current_ownership_and_diagnostics() {
+	mut tier := &NativeTier{}
+	checked := build_native_invocation_policy(false, false)
+	owned := build_native_invocation_policy(true, false)
+	traced := build_native_invocation_policy(true, true)
+	assert tier.cached_invocation_policy(false) == checked
+	assert tier.cached_invocation_policy(true) == owned
+	tier.diagnostics = true
+	assert tier.cached_invocation_policy(false) == checked
+	assert tier.cached_invocation_policy(true) == traced
+	assert tier.activity.cached_native_invocation_policies == 2
+	tier.diagnostics = false
+	assert tier.cached_invocation_policy(true) == owned
+	assert tier.activity.cached_native_invocation_policies == 2
+}
+
 fn test_native_entry_callback_state_does_not_accumulate_per_function_call() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-invocation-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

@@ -23,12 +23,10 @@ fn use_native_binding_reads() bool {
 }
 
 @[inline]
-fn native_binding_callback(vm &VM, compiler_owned bool) voidptr {
+fn native_binding_callback(compiler_owned bool, diagnostics bool) voidptr {
 	if !compiler_owned || !use_native_binding_reads() { return unsafe { nil } }
 	if recheck_binding_plans || checked_interpreter_operands { return voidptr(native_binding_read) }
-	if tier := vm.native_tier {
-		if tier.diagnostics { return voidptr(native_owned_binding_read_diagnostics) }
-	}
+	if diagnostics { return voidptr(native_owned_binding_read_diagnostics) }
 	return voidptr(native_owned_binding_read)
 }
 

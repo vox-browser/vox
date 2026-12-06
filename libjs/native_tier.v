@@ -27,6 +27,8 @@ mut:
 	activity    NativeCodeActivity
 	generic_fallbacks [opcode_count]u64
 	persistent ?&NativeCodeCache
+	invocation_policies [3]NativeInvocationPolicy
+	invocation_policies_ready bool
 }
 
 struct NativeCompiledLibrary {
@@ -164,6 +166,7 @@ pub mut:
 	map_stack_argument_calls u64
 	interpreted_cached_value_frames u64
 	direct_call_this_initializations u64
+	cached_native_invocation_policies u64
 }
 
 pub struct NativeCodeStats {
