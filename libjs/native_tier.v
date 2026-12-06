@@ -74,6 +74,7 @@ pub mut:
 	native_addition_steps u64
 	native_property_write_fallback_steps u64
 	interpreted_addition_steps u64
+	interpreted_tagged_integer_steps u64
 	fused_short_ascii_fly_scans u64
 	reused_string_constant_operands u64
 	planned_call_steps u64

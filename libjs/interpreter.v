@@ -697,6 +697,7 @@ const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
 const direct_executable_entry = os.getenv('VOX_LIBJS_DIRECT_EXECUTABLE_ENTRY') != '0'
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
+const interpreted_tagged_integer_arithmetic = os.getenv('VOX_LIBJS_INTERPRETED_TAGGED_INTEGER_ARITHMETIC') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
 const inline_interpreted_shaped_reads = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_SHAPED_READS') != '0'
@@ -931,6 +932,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.number_binary {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
+					if interpreted_tagged_integer_arithmetic
+						&& (u64(left.bits) & u64(right.bits)) >= value_i32_tag {
+						result := tagged_integer_binary(i32(u32(u64(left.bits))), i32(u32(u64(right.bits))),
+							instruction.op)
+						record_interpreted_tagged_integer(mut vm)
+						unsafe { values[slot.dst] = result }
+						pc++
+						continue
+					}
 					if left.is_number() && right.is_number() {
 						x, y := left.as_double(), right.as_double()
 						result := match instruction.op {
@@ -1050,6 +1060,14 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.increment {
 					value := unsafe { values[slot.lhs] }
+					if interpreted_tagged_integer_arithmetic && value.is_int32() {
+						step := if instruction.op == .increment { i64(1) } else { i64(-1) }
+						result := value_from_exact_integer(i64(i32(u32(u64(value.bits)))) + step)
+						record_interpreted_tagged_integer(mut vm)
+						unsafe { values[slot.dst] = result }
+						pc++
+						continue
+					}
 					if value.is_number() {
 						step := if instruction.op == .increment { 1.0 } else { -1.0 }
 						unsafe {
