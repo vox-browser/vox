@@ -175,11 +175,11 @@ fn test_a_slow_instruction_at_the_end_of_bytecode_does_not_complete_the_frame() 
 	assert frame.program_counter == executable.bytecode_length
 }
 
-fn test_inline_truthiness_branches_and_negation_keep_uninitialized_operand_errors() {
+fn test_inline_moves_branches_and_negation_keep_uninitialized_operand_errors() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
 	reg := Operand.register(5)
-	for op in [OpCode.jump_if_true, .jump_if_false, .not_op] {
+	for op in [OpCode.mov, .jump_if_true, .jump_if_false, .not_op] {
 		executable := &Executable{
 			registers_and_locals_count: 6
 			instructions: [

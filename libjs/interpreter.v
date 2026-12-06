@@ -693,6 +693,8 @@ fn (mut vm VM) execute_property_write(instruction &Instruction, executable &Exec
 
 // Same-binary control: check every operand slot again while dispatching.
 const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != ''
+const direct_interpreted_moves = os.getenv('VOX_LIBJS_DIRECT_INTERPRETED_MOVES') != '0'
+	&& !checked_interpreter_operands
 
 // Same-binary control `VOX_LIBJS_SLOW_DISPATCH`: send every instruction
 // through execute_instruction(). Checked operands always take that path.
@@ -843,6 +845,17 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		}
 		// The loop condition and the check above bound the index.
 		instruction := unsafe { &instructions[pc] }
+		if instruction.op == .mov && direct_interpreted_moves && slots != unsafe { nil } {
+			// A move touches only frame storage. Dispatch it without reading the
+			// handler table. Empty operands still use the VM's error path.
+			slot := unsafe { &slots[pc] }
+			value := unsafe { values[slot.lhs] }
+			if !value.is_special_empty_value() {
+				unsafe { values[slot.dst] = value }
+				pc++
+				continue
+			}
+		}
 		// AsmInterpreter handlers for operations that cannot throw or call out.
 		// execute_instruction() still handles every other case, including an
 		// uninitialized operand, so its prologue and long opcode chain are
