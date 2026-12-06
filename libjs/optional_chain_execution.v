@@ -71,7 +71,7 @@ fn (mut generator BytecodeGenerator) optional_chain_reference(mut vm VM, express
 			key := match reference {
 				OptionalChainComputedRef { generator.expression(mut vm, &reference.expression)! }
 				OptionalChainMemberRef {
-					generator.constant(Value.from_string(vm.create_string(reference.identifier.name)))
+					generator.string_constant(mut vm, reference.identifier.name, true)
 				}
 				OptionalChainPrivateMemberRef { generator.constant(Value.from_string(vm.create_string(reference.private_identifier.name))) }
 				else { return generator.unsupported('optional-chain reference') }

@@ -25,6 +25,8 @@ mut:
 	// (identifier()); every identifier use looked its name up.
 	identifier_positions PositionTable
 	constant_operand_indices [16]u32
+	string_operand_indices [16]u32
+	string_operands_started bool
 	undefined_operand_index u32
 	register_bindings []FunctionRegisterBinding
 	// Per register binding: a lexical binding's initialization has been emitted.
@@ -272,7 +274,7 @@ fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expres
 	key := if kind.computed {
 		if retained { generator.expression(mut vm, property)! } else { generator.immediate_value(mut vm, property)! }
 	} else {
-		generator.constant(Value.from_string(vm.create_string(name)))
+		generator.string_constant(mut vm, name, true)
 	}
 	if object.kind.tag == .super_expr {
 		receiver := base
@@ -469,7 +471,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 			return generator.constant(Value.from_bigint(integer))
 		}
 		.string_literal {
-			return generator.constant(Value.from_string(vm.create_string(kind.literal_string())))
+			return generator.string_constant(mut vm, kind.literal_string(), false)
 		}
 		.boolean_literal {
 			return generator.constant(Value.from_bool(kind.bool_value))

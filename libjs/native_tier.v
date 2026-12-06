@@ -69,6 +69,7 @@ pub mut:
 	generic_fallbacks []NativeFallbackActivity
 	primitive_string_additions u64
 	fused_short_ascii_fly_scans u64
+	reused_string_constant_operands u64
 	planned_call_steps u64
 	global_binding_hint_hits u64
 	entry_cache_hits u64

@@ -30,7 +30,7 @@ fn (mut generator BytecodeGenerator) object_literal(mut vm VM, properties []Obje
 		fresh_name := !dynamic_names && if name := constant_name { !defined_names.any(it == name) } else { false }
 		if name := constant_name { defined_names << name } else { dynamic_names = true }
 		raw_key := if !property.is_computed && property.key.kind.tag == .identifier_expr {
-			generator.constant(Value.from_string(vm.create_string(identifier_name(&property.key)!)))
+			generator.string_constant(mut vm, identifier_name(&property.key)!, true)
 		} else {
 			generator.expression(mut vm, &property.key)!
 		}
