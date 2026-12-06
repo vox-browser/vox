@@ -29,16 +29,23 @@ fn use_direct_frame_clears() bool {
 // A zeroed Value represents JavaScript undefined. Callers bound the span
 // against the frame's live length or retained allocation.
 @[inline]
-fn clear_frame_value_span(values []Value, start int, count int) {
+fn clear_frame_value_span(data voidptr, start int, count int) {
 	if count == 0 { return }
 	unsafe {
-		mut target := &Value(values.data) + start
+		mut target := &Value(data) + start
 		if inline_short_frame_clears && count <= 8 {
 			if count >= 4 {
 				// The first and last four values cover the span. These
 				// constant-sized stores may overlap within it.
-				vmemset(target, 0, 4 * int(sizeof(Value)))
-				vmemset(target + count - 4, 0, 4 * int(sizeof(Value)))
+				mut tail := target + count - 4
+				target[0] = Value{}
+				target[1] = Value{}
+				target[2] = Value{}
+				target[3] = Value{}
+				tail[0] = Value{}
+				tail[1] = Value{}
+				tail[2] = Value{}
+				tail[3] = Value{}
 			} else {
 				target[0] = Value{}
 				if count > 1 {
@@ -58,9 +65,9 @@ fn (mut context ExecutionContext) clear_reused_values_around(held HeldConstants)
 		context.clear_reused_values()
 		return
 	}
-	clear_frame_value_span(context.values, 0, int(held.start))
+	clear_frame_value_span(context.values.data, 0, int(held.start))
 	end := int(held.start) + int(held.count)
-	clear_frame_value_span(context.values, end, context.values.len - end)
+	clear_frame_value_span(context.values.data, end, context.values.len - end)
 	$if test {
 		if direct_frame_clears_diagnostics { direct_frame_clears++ }
 	}
@@ -71,7 +78,7 @@ fn (mut context ExecutionContext) clear_reused_values() {
 	// Retain the ordinary first write, including V's storage uniqueness check.
 	// No callback or array mutation occurs before the remaining bounded stores.
 	context.values[0] = Value{}
-	clear_frame_value_span(context.values, 1, context.values.len - 1)
+	clear_frame_value_span(context.values.data, 1, context.values.len - 1)
 	$if test {
 		if direct_frame_clears_diagnostics { direct_frame_clears++ }
 	}

@@ -170,7 +170,7 @@ fn (mut context ExecutionContext) release_held_constants() {
 	held := context.held
 	if held.count != 0 && held.storage == context.values.data
 		&& u64(held.start) + u64(held.count) <= u64(context.values.cap) {
-		clear_frame_value_span(context.values, int(held.start), int(held.count))
+		clear_frame_value_span(context.values.data, int(held.start), int(held.count))
 	}
 	context.held = HeldConstants{}
 }
