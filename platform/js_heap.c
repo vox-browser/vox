@@ -35,6 +35,7 @@ typedef struct {
 
 static VoxHeapCollectionTrigger vox_js_heap_task_trigger = {VOX_JS_HEAP_MIN_TASK_BYTES, 0};
 static VoxHeapCollectionTrigger vox_js_heap_alloc_trigger = {VOX_JS_HEAP_MIN_ALLOC_BYTES, 0};
+static int vox_js_heap_retain_allocation_pages;
 
 /* js_heap_gc.c */
 void vox_js_heap_set_owner(void *base, int owner);
@@ -225,6 +226,8 @@ static int vox_js_heap_ready(void) {
         vox_js_heap_previous_push = GC_get_push_other_roots();
         GC_set_push_other_roots(vox_js_heap_push_roots);
         GC_set_on_collection_event(vox_js_heap_collection_event);
+        const char *retain_pages = getenv("VOX_JS_HEAP_RETAIN_ALLOCATION_PAGES");
+        vox_js_heap_retain_allocation_pages = !retain_pages || strcmp(retain_pages, "0") != 0;
         const char *scan = getenv("VOX_JS_HEAP_SCAN_NOSCAN");
         vox_js_heap_scan_noscan = scan && strcmp(scan, "1") == 0;
         const char *skip_unowned = getenv("VOX_JS_HEAP_SKIP_UNOWNED");
@@ -319,14 +322,14 @@ int vox_js_heap_enter(void) {
 static int64_t vox_js_heap_since_collection;
 static int64_t vox_js_heap_collected_total; /* routed before the last collection */
 
-static void vox_js_heap_collect_locked(void);
+static void vox_js_heap_collect_locked(int release_pages);
 
 void vox_js_heap_leave(int entered) {
     if (!entered || vox_js_heap_depth <= 0) return;
     vox_js_heap_depth--;
     if (vox_js_heap_depth != 0) return;
     if (vox_js_heap_task_trigger.bytes > 0 && vox_js_heap_since_collection >= vox_js_heap_task_trigger.bytes) {
-        vox_js_heap_collect_locked();
+        vox_js_heap_collect_locked(1);
     }
 }
 
@@ -345,13 +348,20 @@ static void vox_js_heap_adjust_triggers(void) {
 }
 
 /* The collection event callback holds the block lock while marking. */
-static void vox_js_heap_collect_locked(void) {
+static void vox_js_heap_collect_locked(int release_pages) {
     uint64_t trace = vox_js_heap_trace_begin ? vox_js_heap_trace_begin() : 0;
     vox_js_heap_collected_total += vox_js_heap_since_collection;
     vox_js_heap_since_collection = 0;
     unsigned retired = vox_js_heap_retired_scopes;
     GC_enable();
-    GC_gcollect_and_unmap();
+    if (release_pages || retired) {
+        GC_gcollect_and_unmap();
+    } else {
+        /* The allocation that triggered this collection can reuse swept pages.
+         * Leave eager page release to the task, idle and retirement paths. */
+        if (trace) fputs("Vox LibJS heap collection retained pages for allocation\n", stderr);
+        GC_gcollect();
+    }
     vox_js_heap_retired_scopes &= ~retired;
     /* What only a retired document kept alive was still marked. */
     if (retired) GC_gcollect_and_unmap();
@@ -377,7 +387,7 @@ static inline void *vox_js_heap_allocate(int64_t size, int scan) {
 
 static inline void *vox_js_heap_malloc_tracked(int64_t size, int scan) {
     if (vox_js_heap_alloc_trigger.bytes > 0 && vox_js_heap_since_collection >= vox_js_heap_alloc_trigger.bytes) {
-        vox_js_heap_collect_locked();
+        vox_js_heap_collect_locked(!vox_js_heap_retain_allocation_pages);
     }
     vox_js_heap_since_collection += size;
     return vox_js_heap_allocate(size, scan);
@@ -446,7 +456,7 @@ static inline void *vox_js_heap_malloc_in_scope(int64_t size, int scan) {
         vox_js_heap_stress_since += size;
         if (vox_js_heap_stress_since >= vox_js_heap_stress_interval) {
             vox_js_heap_stress_since = 0;
-            vox_js_heap_collect_locked();
+            vox_js_heap_collect_locked(1);
         }
     }
     void *result = vox_js_heap_allocate(size, scan);
@@ -460,7 +470,7 @@ void *vox_js_heap_malloc_untracked_atomic(int64_t size) { return vox_js_heap_mal
 int64_t vox_js_heap_collect(void) {
     if (vox_js_heap_state != 1 || !vox_js_heap_is_main_thread() || vox_js_heap_depth != 0) return 0;
     /* Blocks are neither mapped nor unmapped by other threads while marking. */
-    vox_js_heap_collect_locked();
+    vox_js_heap_collect_locked(1);
     return vox_js_heap_bytes();
 }
 

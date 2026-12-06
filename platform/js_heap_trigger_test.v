@@ -9,8 +9,10 @@ $if vox_js_heap ? {
 }
 
 fn C.GC_get_heap_size() uint
+fn C.GC_get_free_bytes() uint
 fn C.GC_get_unmapped_bytes() uint
 fn C.GC_get_kind_and_size(pointer voidptr, size voidptr) i32
+fn C.GC_free(voidptr)
 const C.GC_I_PTRFREE i32
 
 fn test_pointer_free_buffers_keep_their_allocation_kind_in_the_collected_heap() {
@@ -87,5 +89,35 @@ fn test_js_heap_mapped_size_includes_allocated_pages_after_unmapping() {
 		assert C.GC_get_unmapped_bytes() > 0
 		assert js_heap_mapped_bytes() == i64(C.GC_get_heap_size())
 		assert js_heap_mapped_bytes() >= js_heap_bytes()
+	}
+}
+
+fn test_allocation_collection_can_reuse_pages_before_explicit_release() {
+	$if vox_js_heap ? {
+		if os.getenv('VOX_JS_HEAP_ALLOC_BYTES') != '' || os.getenv('VOX_JS_HEAP_TASK_BYTES') != ''
+			|| os.getenv('VOX_JS_HEAP_STRESS_BYTES') != '' || os.getenv('GC_UNMAP_THRESHOLD') != ''
+			|| os.getenv('GC_FORCE_UNMAP_ON_GCOLLECT') != '' { return }
+		mib := 1024 * 1024
+		// Exceed the largest automatic threshold with one allocation. Free it
+		// explicitly so the state of its pages cannot depend on stack roots.
+		js_heap_collect()
+		entered := js_heap_enter()
+		assert entered != 0
+		block := unsafe { malloc_noscan(136 * mib) }
+		assert js_heap_owns(block)
+		C.GC_free(block)
+		before := js_heap_collections()
+		kept := unsafe { malloc_noscan(1) }
+		unsafe { kept[0] = 42 }
+		assert js_heap_collections() == before + 1
+		if os.getenv('VOX_JS_HEAP_RETAIN_ALLOCATION_PAGES') != '0' {
+			assert C.GC_get_free_bytes() >= 135 * mib
+		} else {
+			assert C.GC_get_unmapped_bytes() >= 135 * mib
+		}
+		js_heap_leave(entered)
+		js_heap_collect()
+		assert C.GC_get_unmapped_bytes() >= 135 * mib
+		assert unsafe { kept[0] } == 42
 	}
 }
