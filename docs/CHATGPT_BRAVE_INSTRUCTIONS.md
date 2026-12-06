@@ -1,5 +1,248 @@
 # ChatGPT instruction comparison
 
+## Clearing short LibJS frame spans inline on December 6, 2026
+
+A five-second cold archive sample attached 0.58 seconds after
+launch to production executable SHA-256
+`de1da147304d6e2b35ed5d77d482c02b336675b5ad6e0a708d85c52b2d7a340c`.
+Its 2,792 main-thread observations included eight leaves in
+`memset` under clearing a recycled frame around retained
+constants. The LibJS visit compiled
+11,987 bodies,
+matched the active reference PNG
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`
+and exited normally. The driver and guard exited zero at
+1,265,025,024 bytes peak RSS including the sampler.
+
+The short-span path clears one to eight values with inline
+stores. For four to eight values it writes the first and last
+four slots, with any overlap confined to the span. Held
+constants, values outside the span and the general large-span
+clearing path are preserved. The same-executable control is
+`VOX_LIBJS_INLINE_SHORT_FRAME_CLEARS=0`. Both settings share
+bytecode and native cache identities.
+
+### Focused frame clearing and call measurements
+
+The fixture measured calling-thread retired hardware instructions
+in seven alternating pairs per workload. Each direct case cleared
+500,000 spans with adjacent sentinels. The JavaScript cases each
+made 120,000 calls and verified 7,200,420,000. The narrow callee
+received two values and the wide callee received twelve. The
+compiled cases reopened their library with `/usr/bin/false`
+configured as the compiler. Separate nine-entry probes verified
+identical native execution counts and directly lowered steps with
+both policies. Diagnostics were off in the timed regions.
+
+| Workload | Previous median | Inline median | Median change |
+| --- | ---: | ---: | ---: |
+| Span of 1 value | 63,056,247 | 54,051,940 | -14.280% |
+| Span of 3 values | 66,033,994 | 55,013,945 | -16.688% |
+| Span of 5 values | 69,042,452 | 58,016,264 | -15.970% |
+| Span of 8 values | 66,017,468 | 58,013,937 | -12.123% |
+| Span of 16 values | 66,527,579 | 66,517,368 | -0.015% |
+| Interpreted narrow calls | 331,227,946 | 329,183,637 | -0.617% |
+| Interpreted wide calls | 512,462,865 | 512,366,143 | -0.019% |
+| Compiled narrow calls | 347,126,864 | 345,090,868 | -0.587% |
+| Compiled wide calls | 527,647,329 | 527,870,272 | +0.042% |
+
+| Pair | Interpreted narrow, previous / inline | Compiled narrow, previous / inline | Interpreted wide, previous / inline | Compiled wide, previous / inline |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 331,529,605 / 329,169,697 | 347,113,385 / 345,055,221 | 512,142,734 / 512,658,979 | 527,640,695 / 527,704,955 |
+| 2 | 331,207,808 / 329,172,234 | 347,161,196 / 345,041,215 | 512,188,435 / 513,892,475 | 527,639,857 / 527,870,272 |
+| 3 | 331,227,946 / 329,242,901 | 347,139,721 / 345,033,562 | 512,404,209 / 512,279,734 | 527,647,329 / 528,037,236 |
+| 4 | 331,221,227 / 329,298,930 | 347,095,710 / 345,155,830 | 512,462,865 / 512,548,843 | 527,951,746 / 529,096,563 |
+| 5 | 331,233,878 / 329,257,963 | 347,126,864 / 345,090,868 | 512,497,582 / 512,199,803 | 527,570,766 / 529,275,969 |
+| 6 | 331,204,749 / 329,183,637 | 347,136,061 / 345,177,281 | 513,558,255 / 512,153,738 | 527,838,894 / 527,488,057 |
+| 7 | 331,317,059 / 329,156,542 | 347,116,473 / 345,098,242 | 513,549,113 / 512,366,143 | 527,704,388 / 527,750,737 |
+
+The fixture source SHA-256 was
+`1e4c34ef83aa1e86bf12c7eca17ac09996c2d5b99863da931529d47b4db8d84f`.
+The staged production fixture executable SHA-256 was
+`4797aeb003b9bb59ba2db12445ba91a69ce277a561f805363a1a308bcf066e5b`.
+All 126 timed observations and both native seed visits passed.
+The build and runtime guards exited zero at
+1,718,403,072 and 83,197,952 bytes peak RSS.
+
+Twenty-four focused suite runs passed across default GC, no GC
+and poisoned production preallocation. They covered clear span
+boundaries, aliases, held constants, frame reuse, the frame
+value pool and the unchanged bytecode-cache identity.
+The focused guard exited zero at 1,773,060,096 bytes peak RSS.
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G
+-cc clang -skip-running`. Production checks added `-prod
+-parallel-cc -prealloc -gc none -d vox_js_heap` with compiler
+SHA-256 `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact AST corpus passed 99 of 100 and exited 1 at the
+existing `classes.js` mismatch.
+
+The change and focused regressions are in commit `731e9264c`.
+
+### Initial production build
+
+The first managed executable had SHA-256
+`b302f8da0262fbd901061caff1c4b8ddf88b6bede019c7832c8cb1dc567ec779`.
+Disassembly showed that the parallel C build emitted two calls
+to the runtime memory-clear routine for four-to-eight-value
+spans. The focused fixture had inlined those calls. This build
+completed the full cold Brave cohort already underway. Its
+follow-up controls used the corrected executable.
+
+| Pair | Initial Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,944,960,441 | 16,979,019,104–16,992,004,306 | 5,666 |
+| 2 | 26,820,717,819 | 16,975,491,770–17,003,887,794 | 5,795 |
+| 3 | 26,747,677,840 | 16,945,906,688–16,949,666,073 | 4,900 |
+| 4 | 26,791,707,334 | 16,920,481,804–16,927,114,556 | 4,005 |
+| 5 | 26,686,011,790 | 17,068,377,688–17,068,903,584 | 4,385 |
+| 6 | 27,941,597,513 | 16,809,416,644–16,833,280,964 | 6,562 |
+| 7 | 28,066,378,441 | 16,930,569,489–16,942,369,265 | 6,569 |
+
+All seven pairs passed content, exact pixels, ownership and kernel
+exit checks. The median was 26,820,717,819 instructions for Vox and
+16,945,906,688 for Brave's lower bound. The highest Vox to lowest
+Brave ratio was 1.6697. The guard sampled 861,782,016 bytes peak RSS
+and exited 1 because Brave led. These observations describe the
+initial build.
+
+### Direct stores on the corrected path
+
+The revised code uses explicit value stores at both ends of a
+four-to-eight-value span and passes only the backing address to
+the clear routine. The caller retains responsibility for bounding
+the span. The same-switch measurements below compare inline
+clearing with the general clear routine. Both arms pass the
+backing address.
+
+| Workload | General median | Inline median | Median change |
+| --- | ---: | ---: | ---: |
+| Span of 1 value | 63,152,902 | 54,162,241 | -14.236% |
+| Span of 3 values | 66,112,895 | 55,078,468 | -16.690% |
+| Span of 5 values | 69,081,115 | 55,060,863 | -20.295% |
+| Span of 8 values | 66,072,969 | 55,013,962 | -16.738% |
+| Span of 16 values | 66,533,652 | 66,545,697 | +0.018% |
+| Interpreted narrow calls | 331,485,200 | 329,505,348 | -0.597% |
+| Interpreted wide calls | 514,252,086 | 513,545,868 | -0.137% |
+| Compiled narrow calls | 347,404,239 | 345,343,265 | -0.593% |
+| Compiled wide calls | 529,001,821 | 528,985,022 | -0.003% |
+
+| Pair | Interpreted narrow, general / inline | Compiled narrow, general / inline | Interpreted wide, general / inline | Compiled wide, general / inline |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 331,485,200 / 329,649,653 | 347,536,811 / 345,049,226 | 513,555,609 / 512,380,796 | 527,832,505 / 529,852,043 |
+| 2 | 331,332,640 / 329,564,648 | 347,494,558 / 345,427,833 | 512,332,519 / 513,545,868 | 528,910,938 / 528,361,421 |
+| 3 | 331,540,539 / 329,505,348 | 347,563,714 / 345,641,558 | 512,719,087 / 513,123,778 | 529,456,660 / 529,382,822 |
+| 4 | 331,373,567 / 329,139,010 | 347,300,859 / 345,343,265 | 514,252,086 / 513,874,648 | 528,279,099 / 528,985,022 |
+| 5 | 331,551,338 / 329,391,527 | 347,404,239 / 345,075,996 | 514,319,740 / 512,960,876 | 530,939,611 / 528,831,068 |
+| 6 | 331,221,517 / 329,174,079 | 347,195,105 / 345,062,775 | 515,061,668 / 514,127,023 | 529,284,524 / 528,632,002 |
+| 7 | 331,556,386 / 329,579,745 | 347,286,235 / 345,352,195 | 514,679,176 / 513,750,007 | 529,001,821 / 529,889,156 |
+
+The revised source and fixture executable SHA-256 values were
+`8de39ff64dfa1b4212b535dcefe5bb9f964cf42172bb37aa159cf2b6ebc73695`
+and `0ff21ac7bc6f13537bd661f32fa022636a88ca2aea27c1b23670427beb4208e0`.
+Both native seed visits and all 126 timed observations passed.
+The fixture build and runtime guards exited zero at
+1,729,495,040 and 70,434,816 bytes peak RSS.
+
+Commit `26afe6c68` adds the direct stores and backing-address
+interface. The frame-clearing, frame-reuse and value-pool suites
+passed 18 further runs across default GC, no GC and poisoned
+production preallocation with both switch settings. The guard
+exited zero at 1,717,977,088 bytes peak RSS.
+The repeated exact AST corpus again passed 99 of 100.
+
+### Corrected production build
+
+The 33-unit parallel C executable passed explicit LibJS headless
+smoke. Its SHA-256 was
+`034093042fd69709c49799b0d6c104a2a5822e9246e607f607fefb62cae9047f`
+and its verified build-input SHA-256 was
+`39af97b33cabe4bc10092e08640cb164971ef5bfc7f1da6f1d9f0e1385360787`.
+The build guard exited zero at 10,771,005,440 bytes peak RSS.
+Disassembly showed two paired vector stores for four-to-eight-value
+spans and direct scalar stores for the shorter spans.
+
+Both browsers used the sealed author scripts at the original
+origin, an unfocused 1024×768 viewport at 2×, five seconds of
+settlement and fresh profiles and caches. Filesystem and shader
+caches were retained. The archive manifest and reference PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Exclusive browser coalitions count from creation and cover window
+and target setup and exited owned tasks. Vox sampled after PNG
+encoding. Brave bracketed encoding and CDP delivery. GPU and
+outside-coalition services are excluded.
+
+| Pair | Corrected Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,759,776,985 | 16,842,230,133–16,868,489,781 | 5,671 |
+| 2 | 26,502,875,814 | 16,852,308,209–16,868,469,708 | 4,003 |
+| 3 | 26,425,666,115 | 16,857,563,160–16,880,328,461 | 4,000 |
+| 4 | 26,580,196,088 | 16,865,790,042–16,903,534,009 | 3,873 |
+| 5 | 26,396,415,594 | 16,869,567,298–16,877,380,986 | 3,879 |
+| 6 | 26,391,856,837 | 16,885,842,586–16,918,289,222 | 3,877 |
+| 7 | 26,571,267,699 | 16,819,778,479–16,854,720,598 | 4,132 |
+
+All seven pairs passed exact pixels, content, process ownership
+and kernel exit checks. Vox's median was 26,502,875,814 retired
+instructions and Brave's lower-bound median was 16,857,563,160.
+The highest Vox to lowest Brave ratio was 1.6504. The driver
+and guard exited 1 because Brave led. The guard adopted 59
+processes and sampled 863,191,040 bytes peak RSS. The 18-CPU
+host's one-minute loads ranged from 8.23 to 14.00 before launch.
+
+### Matched corrected-build frame-clearing control
+
+| Pair | General / inline instructions | General / inline compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,486,823,309 / 27,671,866,391 | 4,516 / 4,904 |
+| 2 | 26,833,211,938 / 26,666,431,159 | 5,032 / 5,412 |
+| 3 | 26,781,916,185 / 26,661,728,291 | 4,903 / 4,771 |
+| 4 | 26,529,531,686 / 26,747,481,024 | 4,519 / 5,026 |
+
+All four same-executable pairs passed pixel, content, ownership
+and kernel exit checks. Each setting led twice. The inline
+median was 0.19% higher, with overlapping ranges and different
+compilation workloads. The whole-page effect remains unresolved,
+and the 5,000,000-instruction broad-check checkpoint stays open.
+The host's one-minute loads ranged from 7.90 to 10.71. The driver
+and guard exited 1 for the four-pair diagnostic. The guard adopted
+20 processes and sampled 754,122,752 bytes peak RSS.
+
+### Native compilation and frame diagnostics
+
+A fresh active cold visit compiled 14,142 JavaScript bodies in
+274 in-process batches and made zero external compiler calls.
+It recorded 129,811 native entries and 391,037 direct frame
+releases. A separate five-second stack sample on that diagnostic
+visit recorded two observations at the entry to the production
+span-clear routine among 3,016 main-thread observations. These
+entry addresses leave the branch taken during the replay
+unresolved. The browser, driver and guard exited zero at
+1,409,662,976 bytes peak RSS including the sampler.
+
+A fresh process reopened 4,395 compiled bodies with
+`/usr/bin/false` configured as the compiler. It recorded zero
+misses, zero new compilations and zero external compiler calls,
+and executed 391,775 native entries and 14,118,936 directly
+lowered steps. Both visits matched the retained active 1× PNG
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both selected LibJS with JavaScriptCore uninitialized. The warm
+browser and guard exited zero at 535,986,176 bytes peak RSS.
+
+A fresh signed-out window submitted “reply with exactly hello” and
+displayed “hello.” Both message elements had nonzero text geometry.
+LibJS compiled 12,376 bodies in 220 in-process batches, ran
+1,403,203 native entries and executed 46,999,763 directly lowered
+steps with JavaScriptCore uninitialized. The browser and guard
+exited zero at 1,024,950,272 bytes peak RSS. The window PNG SHA-256
+was `44ad8aa157f9b5e963ded27976bd9e558647c765f92c8bbc46f1d3ca8b17cc2e`.
+
 ## Reusing bytecode-cache helpers across job arrivals on December 6, 2026
 
 A three-second cold archive sample started 0.35 seconds after
