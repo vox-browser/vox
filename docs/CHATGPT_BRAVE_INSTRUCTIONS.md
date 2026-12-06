@@ -1,5 +1,209 @@
 # ChatGPT instruction comparison
 
+## Reading compiled LibJS call operands together on December 6, 2026
+
+A separate active archive replay selected LibJS and its document PNG
+matched the reference. The installed baseline
+`34a6a6bd3201d3943cc3aacf130ba5ab5fa6770beb2c24193498fe6c53ff0c0b`
+reopened 4,395 native bodies with the compiler disabled. It recorded
+391,692 native entries, 683,107 planned calls and nine cache misses.
+The browser, observer and guard exited zero.
+
+Commit `119578b51` reads both operands of a compiled call from the
+current frame buffer after checking their slot bounds. Invalid frames
+continue through the checked lookups in callee-first order. The call
+still writes its result through the checked destination after invoking
+the target, which may replace the frame buffer. The same-executable
+control sets `VOX_LIBJS_NATIVE_DIRECT_CALL_OPERANDS=0`.
+
+### Focused measurements
+
+The split-C fixture reopened six compiled bodies per trial with
+`/usr/bin/false` as the compiler, zero cache misses and no compiler
+invocations. Separate diagnostic runs under both policies recorded
+150,000 planned calls across 150,001 native entries in the call loop,
+and 1,802 planned calls across 5,402 native entries in the Promise
+fixture. The timed runs used the calling-thread hardware counter
+with diagnostics off. The call loop and the 1,800-link Promise chain
+verified their JavaScript results after the counter endpoint.
+
+| Fixture | Checked median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| Compiled calls | 953,640,007 | 946,558,688 | −0.74% |
+| Promise chain | 50,215,891 | 50,156,984 | −0.12% |
+
+Each cell lists checked followed by direct operand reads.
+
+| Pair | Compiled calls | Promise chain |
+| ---: | ---: | ---: |
+| 1 | 953,640,007 / 946,512,902 | 50,189,788 / 50,247,838 |
+| 2 | 953,485,427 / 946,504,813 | 50,346,030 / 50,237,780 |
+| 3 | 953,518,618 / 946,558,688 | 50,263,576 / 50,086,743 |
+| 4 | 953,655,211 / 946,574,582 | 50,186,132 / 50,083,386 |
+| 5 | 953,703,704 / 946,444,301 | 50,173,595 / 50,117,703 |
+| 6 | 953,735,451 / 946,614,251 | 50,215,891 / 50,234,974 |
+| 7 | 953,529,278 / 946,561,618 | 50,221,351 / 50,156,984 |
+
+The component source SHA-256 was
+`e7db6e352bf82edb9b6188a138f7462b4c68d86c52e4b9360fbb4eb7c9c16b7e`.
+The executable SHA-256 was
+`411f7e355295f25ff13c8709255ddd7de6f2d15c8338f610842d146827ac3672`.
+The final component build, diagnostics and timing guards exited zero.
+
+Both switches passed the native whole-function tests under default GC,
+no GC and poisoned production preallocation. Production runs also
+passed the native dynamic-dispatch and Promise intrinsic suites under
+both switches. The regression covers an empty callee with a missing
+receiver, a valid callee with a missing receiver and a native callback
+that replaces the caller’s values while running. V revision
+`93c6188c1f` used `-enable-globals -memory-limit 10G`. Production adds
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`. The exact AST
+corpus passed 99 of 100 with the existing `classes.js` mismatch.
+
+### Production launch comparison
+
+Managed receipt `20261206-100558-7fd36194` built 33 parallel
+production C units and passed headless smoke. The executable SHA-256
+was `4ac034388810768b6b3d301b43d441902f87ca3d3d2537925c2a503f83355dce`.
+The verified build input seal was
+`1d1c85c15cd4fb9908be46086d36bd05cfc4093dc867c489398ee49181142beb`
+and includes pre-existing checkout edits. The build guard peaked at
+10,807,984,128 sampled bytes. Brave 158.1.100.62 and its framework
+were pinned alongside both browsers’ native libraries and the
+retained inputs.
+
+The sealed v2 archive ran original author scripts at the original
+origin. Both browsers used fresh private profiles and caches, an
+unfocused 1,024 × 768 CSS-pixel viewport at scale two and five seconds
+of settling. OS filesystem and shader caches were retained. Counts
+cover exclusive resource coalition creation through document PNG
+encoding in Vox. Brave includes window and CDP target setup and
+brackets capture and CDP delivery. Both totals exclude GPU and
+outside-coalition work. The driver uses seven alternating pairs
+and a highest-Vox to lowest-Brave limit of 0.95.
+
+The archive manifest, reference audit and reference PNG SHA-256 values
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Brave’s executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver verified 1,411 input identities throughout the cohort.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox compiled bodies before capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,002,943,671 | 17,038,021,332–17,043,251,642 | 5,415 |
+| 2 | 26,960,906,139 | 16,969,839,995–16,983,796,363 | 4,512 |
+| 3 | 27,181,343,909 | 17,046,426,720–17,046,966,221 | 5,542 |
+| 4 | 27,136,653,295 | 17,013,663,183–17,037,699,032 | 5,289 |
+| 5 | 28,298,970,428 | 17,045,790,068–17,089,391,918 | 6,304 |
+| 6 | 28,414,328,582 | 17,069,363,113–17,082,885,249 | 6,441 |
+| 7 | 27,097,736,944 | 16,998,239,723–17,009,101,706 | 5,919 |
+
+Vox used a median **27,181,343,909** instructions. Brave’s median
+lower bound was **17,038,021,332**. The highest Vox count divided
+by the lowest Brave lower bound was **1.6744**. All seven pairs
+passed content, exact pixels, process ownership and kernel exit
+checks. The comparison and guard exited 1 at the configured
+performance gate. The guard adopted 54 processes and sampled
+866,615,296 bytes peak RSS. Trial-start one-minute load ranged
+from 5.25 to 10.07 on 18 logical CPUs.
+
+### Same-executable cold controls
+
+| Pair | Checked instructions | Direct instructions | Compiled bodies, checked / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,273,116,808 | 26,952,145,258 | 6,565 / 5,542 |
+| 2 | 27,037,976,830 | 28,179,133,982 | 5,671 / 6,057 |
+| 3 | 26,875,473,275 | 28,105,506,900 | 5,162 / 5,794 |
+| 4 | 27,223,811,593 | 27,043,486,544 | 5,288 / 4,779 |
+
+Both sets used the same sealed pixels, executable and fresh private
+profiles. Each policy led twice. The direct median was 1.64% higher.
+The faster trial in every pair also compiled fewer bodies, leaving
+the whole-page cold effect unresolved. The guard adopted 17 processes
+and sampled 744,865,792 bytes peak RSS. Trial-start load ranged from
+9.83 to 14.15. All audit checks and browser exits passed. The driver
+and guard exited 1 under the seven-pair performance rule.
+
+### Same-executable warm controls
+
+The first attempt shared its seed between the two arms. The first
+trial used 23,680,463,036 instructions and passed its capture checks,
+then the controller detected writes to the shared cache and stopped
+before the second arm. The driver and guard exited 1. The guard sampled
+589,152,256 bytes peak RSS.
+
+The completed control starts each trial from a private byte-identical
+copy of the same 611 cache files. The sorted relative-path-to-digest
+map SHA-256 was
+`9d88ab550e3c6248b830d4d2af74c7b22d7038df0894af03e04c4ad64906ec03`.
+Both arms used `/usr/bin/false`. The eight launches all recorded zero
+native-cache misses, zero compiled bodies and zero compiler invocations.
+They passed content, pixel, input-identity and ownership checks.
+
+| Pair | Checked instructions | Direct instructions | Reused bodies, checked / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 23,083,906,096 | 22,770,228,551 | 4,396 / 4,402 |
+| 2 | 22,866,465,792 | 22,895,918,554 | 4,402 / 4,396 |
+| 3 | 22,539,994,647 | 22,624,387,486 | 4,396 / 4,395 |
+| 4 | 22,420,372,240 | 22,659,326,127 | 4,395 / 4,395 |
+
+The direct median was 0.05% higher and the ranges overlapped. The
+four pairs show no clear warm whole-page gain. Trial-start load
+ranged from 15.25 to 21.36. The guard adopted 16 processes and
+sampled 609,959,936 bytes peak RSS. The driver and guard exited 1
+under the seven-pair performance rule.
+
+### Compiled execution and live guest chat
+
+An active cold replay compiled 13,375 bodies and made zero external
+compiler calls. It ran 29,977 native entries and 4,149 planned calls.
+A fresh process using the trained cache and the normal compiler
+configuration reopened 4,395 bodies with zero misses. It ran
+391,777 native entries and 683,213 planned calls. The next process
+used `/usr/bin/false` as compiler and reopened 4,395 bodies with zero
+misses, zero new compilations and zero compiler calls. It ran
+391,771 native entries and 683,208 planned calls. All three selected
+LibJS and matched active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The browser, observer and guard exited zero in each run. Peak sampled
+RSS was 707,084,288, 547,045,376 and 543,539,200 bytes respectively.
+
+A fresh signed-out window typed and submitted “reply with exactly
+hello” through native input. It displayed “hello”, and both messages
+had positive rendered bounds. LibJS ran 1,031,434 native entries and
+1,693,446 planned calls. JavaScriptCore stayed uninitialized and the
+audit reported zero native script errors. The browser, observer and
+guard exited zero. The guard adopted the browser PID and sampled peak
+RSS of 1,108,033,536 bytes. The saved window PNG SHA-256 was
+`3d4a79051d33eea96486776e0160bbb73ddbc87e16af646f000d8073d98c8571`.
+
+### Separate startup trace
+
+The active cold trace matched the active reference PNG. The browser
+and observer exited zero. The memory guard detected a remaining child
+after browser exit and returned 125 at 686,260,224 bytes peak sampled
+RSS. The stage parser reconciled the browser’s main-thread records
+using its explicit PID. The inherited coalition was shared, so this
+diagnostic uses the main-thread count only.
+
+The main thread retired 48,126,983,328 instructions through encoded
+PNG, including instrumentation. The scopes below subtract their
+measured nested stages. They diagnose startup and are separate from
+the uninstrumented comparisons.
+
+| Stage | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 520 | 4,911,370,602 |
+| Queued microtasks | 42 | 3,411,494,851 |
+| Function executable preparation | 11,900 | 2,839,286,622 |
+| Heap collection | 7 | 1,578,271,817 |
+| Bytecode cache encoding | 11,334 | 1,244,940,780 |
+| Bytecode cache writing | 257 | 975,830,378 |
+
 ## Reusing pages after LibJS allocation collections on December 6, 2026
 
 The separate traced replay ran executable `3ef71b2ea34e80d92c9b1ec53113a0bc6f952b528e788356a889a59696ff33d3`.
