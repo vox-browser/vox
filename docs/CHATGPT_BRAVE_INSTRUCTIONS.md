@@ -1,5 +1,210 @@
 # ChatGPT instruction comparison
 
+## Allocating LibJS Promise records together on December 6, 2026
+
+A preceding archived cold trace assigned 4,698,830,531 exclusive
+main-thread instructions to 520 Promise jobs and 3,040,491,678
+to 42 queued author microtasks. The Promise object, its exotic slots
+and its state used separate allocations. The factory now allocates
+those records together. The object is at the allocation base.
+A retained resolver can keep the allocation live through its interior
+Promise pointer. Module-only records keep the existing factory, and
+observable property and resolver behavior stays on the existing paths.
+`VOX_LIBJS_PACK_PROMISE_RECORDS=0` restores separate allocations on the
+same executable and retains the same bytecode and native cache identity.
+
+### Compiled Promise fixtures
+
+Seven alternating fresh-process trials per policy executed 6,000
+source iterations with diagnostics off and production preallocation.
+Both policies reopened the fixture's common native cache with the
+compiler set to `/usr/bin/false`. Every run checked the reaction sum,
+thenable getter count, empty job queue and balanced stacks.
+Separate 64-iteration diagnostics verified that native entry and
+direct native step counts matched under both policies.
+
+| Fixture | Separate median | Combined median | Change | Reused bodies | Packed records in diagnostic |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Settled Promise reactions | 139,130,750 | 134,803,764 | -3.11% | 3 | 128 |
+| Thenable returned by reaction | 510,170,732 | 503,167,839 | -1.37% | 6 | 192 |
+| Async and await | 339,790,910 | 333,418,562 | -1.88% | 4 | 192 |
+| Promise subclass | 409,785,061 | 405,447,737 | -1.06% | 4 | 128 |
+
+| Pair | Settled, separate / combined | Thenable, separate / combined | Async, separate / combined | Subclass, separate / combined |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 139,250,416 / 134,810,269 | 510,428,633 / 503,542,823 | 340,099,363 / 333,418,562 | 408,980,641 / 405,447,737 |
+| 2 | 139,101,108 / 134,771,933 | 508,798,415 / 505,995,466 | 341,515,147 / 332,618,835 | 409,890,025 / 405,555,659 |
+| 3 | 139,232,608 / 134,905,421 | 510,551,595 / 502,776,014 | 341,981,955 / 333,890,550 | 409,785,061 / 404,866,691 |
+| 4 | 139,145,771 / 134,942,152 | 510,170,732 / 503,038,672 | 339,354,097 / 333,163,755 | 409,303,347 / 405,709,799 |
+| 5 | 139,130,750 / 134,772,242 | 507,839,925 / 503,064,380 | 339,498,342 / 333,358,796 | 410,072,218 / 405,230,015 |
+| 6 | 139,065,617 / 134,803,764 | 511,403,429 / 504,808,498 | 339,591,347 / 336,834,361 | 409,804,132 / 404,972,237 |
+| 7 | 139,123,990 / 134,781,346 | 509,229,199 / 503,167,839 | 339,790,910 / 333,867,823 | 408,962,388 / 405,510,539 |
+
+The timed interval used calling-thread retired instructions and included
+execution and the drained Promise jobs. Total JavaScript allocation
+payload bytes reported by the heap matched across policies.
+Native code compiled during training only. The build and timing guards
+exited zero at 2,213,543,936 and
+122,372,096 bytes peak sampled RSS.
+Trials finished at 19:42:20–19:42:23 UTC with one-minute
+loads of 5.47–5.51 on 18 logical CPUs.
+The fixture and executable SHA-256 values were
+`58567dde52de25148e60094494a2be52d249de1cb659e4740ee5e43109707ea3`
+and `20e17f50d08b48730093149191ba7c594d83d35cd0445ad90900d39dee7eb9b8`.
+
+### Focused checks
+
+The suites ran with both allocators under default GC, no GC and
+poisoned production preallocation. There were 42 passing executions
+across the Promise intrinsics, native observation, job budgets,
+Promise.all, async execution and bytecode cache suites, including
+six runs with eagerly materialized resolvers.
+The new checks cover slot and prototype identity, own property
+writes, and a resolver that keeps pending reactions live across
+a collection.
+
+All six host checkpoint suite executions hit the same preexisting
+assertion at `promise_host_checkpoint_test.v:40`. It expects an
+unsupported error from an async generator callback. That case
+also fails with separate allocations. The other assertions in the
+suite passed. The first bytecode-cache run also caught that the
+allocator flag changed the cache identity. Excluding the layout-only
+flag fixed the identity, and all six cache-suite reruns passed.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged production checks added
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with arena
+and retired-heap poisoning. The three guards sampled 1,046,478,848, 1,033,142,272, 1,666,859,008
+bytes peak RSS. The exact upstream AST corpus matched 99 of 100
+fixtures and exited 1 on the existing `classes.js` mismatch.
+The AST guard sampled 963,985,408 bytes peak RSS.
+
+### Managed browser and archived performance
+
+Commit `46f384caf` ran with 33 C units
+under `-prod -parallel-cc`. The executable SHA-256 was
+`127e53c4a58a1401a2db3eeb41d1936dbabf96b8a00ad7d0c5d6c864fb098314`.
+The managed input seal
+`4a31b2613f4a60f4e9abf949fb50269a2840fa4eb09a64ecdfb200f4585de5e7`
+included existing checkout edits from other work.
+The build and headless smoke guards exited zero at 10,862,706,688 and
+29,327,360 bytes peak sampled RSS.
+
+The original author scripts ran at their sealed origins. Each trial
+used a fresh private profile and cache, an unfocused 1024×768 viewport
+at 2×, and a five-second settle. OS caches were retained. Native
+window bounds stayed within the laptop's built-in display.
+The exclusive resource coalition includes exited owned tasks.
+Vox's endpoint is completed document PNG encoding. Brave's interval
+brackets CDP delivery. Content audits and teardown follow capture.
+Outside services and GPU work are excluded. The observers shared
+their private browser PID registries with the memory guard.
+
+The verifier pinned 1,411 inputs. Archive manifest and unchanged
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable cold controls
+
+| Pair | Separate instructions | Combined instructions | Compiled bodies, separate / combined |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,054,824,665 | 26,126,687,346 | 4,898 / 4,771 |
+| 2 | 27,071,055,438 | 25,857,174,062 | 9,257 / 5,409 |
+| 3 | 25,761,052,398 | 25,721,134,645 | 3,743 / 3,749 |
+| 4 | 26,097,446,111 | 25,834,437,271 | 3,869 / 3,750 |
+
+The combined allocation used fewer instructions in 3 of 4 pairs.
+The separate and combined medians were 26,076,135,388 and
+25,845,805,666.5 instructions (-0.88%).
+Native compilation before capture varied across runs. The comparison
+leaves the whole-page saving from this allocation change uncertain.
+The observer exited 0. Guard status was `completed` with
+20 adopted processes and 778,551,296 bytes peak sampled RSS.
+Launches began at 19:44:04–19:45:11 UTC with one-minute
+loads of 4.95–8.30 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+Brave reported `Chrome/158.0.8127.108`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,728,412,016 | 3,752 | 16,917,911,528–16,930,748,266 |
+| 2 | 25,619,438,003 | 3,743 | 16,900,301,104–16,915,852,326 |
+| 3 | 25,645,734,207 | 3,618 | 16,880,610,071–16,896,200,116 |
+| 4 | 25,619,878,405 | 3,753 | 17,049,848,018–17,058,887,979 |
+| 5 | 25,604,746,907 | 3,623 | 17,011,632,402–17,021,761,027 |
+| 6 | 25,951,216,390 | 3,879 | 16,912,129,004–16,926,808,621 |
+| 7 | 25,595,288,374 | 3,875 | 16,940,547,455–16,941,216,981 |
+
+Vox used 25,619,878,405 median instructions. Brave’s median lower
+bound was 16,917,911,528. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.5373. The 0.90 integer
+gate failed. All 14 browser launches exited zero
+and passed content, exact-pixel and ownership checks.
+The 0.95 speed threshold also failed.
+The observer exited 1. Guard status was `completed` with
+60 adopted processes and 881,852,416 bytes peak sampled RSS.
+Launches began at 19:45:25–19:47:17 UTC with one-minute
+loads of 3.34–4.68 on 18 logical CPUs.
+
+### Cache reuse and live guest chat
+
+Archive diagnostics verified the built-in display, full content and
+the exact reference PNG. Cache training settled for 27 seconds.
+The cold control, the traced cold capture and the compiler-disabled
+revisits settled for eight seconds. Each revisit used a fresh process
+and a private copy of the closed trained native cache.
+
+| Run | New native bodies | Hits / misses | Native entries | Packed Promise records | Browser / observer exit | Guard peak RSS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Separate cold | 9,650 | 0 / 4,405 | 28,852 | 0 | 0 / 0 | 760,463,360 |
+| Combined training | 14,145 | 0 / 4,405 | 22,977 | 606 | 0 / 0 | 748,371,968 |
+| Fresh combined revisit | 0 | 4,395 / 0 | 391,782 | 606 | 0 / 0 | 591,970,304 |
+| Cold profile | 9,345 | 0 / 4,407 | 24,211 | 608 | 0 / 0 | 754,974,720 |
+
+Live signed-out ChatGPT submitted “reply with exactly hello”
+through native input and displayed “hello” in LibJS on the laptop.
+The process compiled 10,334 bodies, made 1,155,703
+native entries and reported zero script errors with JavaScriptCore
+uninitialized. The verifier and browser exited zero. The guard
+sampled 1,007,910,912 bytes peak RSS.
+
+### Separate cold profile
+
+The traced capture matched the archived reference. Retired main-thread
+instructions through PNG encoding totaled 39,483,270,538,
+including stage tracing overhead. The direct process shares its
+observer's coalition. These measurements use the thread counter.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 520 | 4,682,658,671 |
+| `libjs_queued_microtask` | 42 | 3,045,658,319 |
+| `style_construction` | 8,572 | 2,196,232,787 |
+| `libjs_function_prepare_executable` | 9,341 | 2,171,005,388 |
+| `libjs_heap_collection` | 7 | 1,624,644,762 |
+| `absolute_positioned_layout` | 5 | 1,321,503,527 |
+
+A separate five-second wall-stack sample on the same executable
+passed the content and pixel checks. It recorded 1,778
+main-thread observations and 460 after excluding waiting
+leaves. The browser and observer exited zero with
+890,814,464 bytes peak sampled RSS.
+
+| Sampled main-thread leaf | Busy observations |
+| --- | ---: |
+| `GC_mark_from [Vox]` | 32 |
+| `libjs__VM__run_executable [Vox]` | 28 |
+| `vox_js_heap_mark_arena_range_with_sections [Vox]` | 16 |
+| `_platform_memmove [libsystem_platform.dylib]` | 13 |
+| `array__get [Vox]` | 13 |
+| `libjs__utf16_spans_equal [Vox]` | 8 |
+
 ## Checking LibJS block scopes in one pass on December 6, 2026
 
 An earlier cold ChatGPT trace assigned 1,710,524,364 exclusive
