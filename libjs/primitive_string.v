@@ -1,6 +1,7 @@
 module libjs
 
 import math
+import os
 
 // Translated from LibJS/Runtime/PrimitiveString.{h,cpp}: the string cell and the
 // VM-owned creation caches. Rope and substring representations are not translated;
@@ -44,6 +45,7 @@ pub const fly_string_cache_size = 1024
 pub const numeric_string_cache_size = 1000
 pub const large_numeric_string_cache_size = 1024
 pub const string_to_atom_cache_size = 2
+const fuse_short_ascii_fly_scan = os.getenv('VOX_LIBJS_FUSE_SHORT_ASCII_FLY_SCAN') != '0'
 
 pub fn utf16_string(text string) Utf16String {
 	// utf16() returns new storage; it needs no further copy.
@@ -68,6 +70,20 @@ fn fly_string_cache_hash(text Utf16String) u32 {
 		hash = fly_string_hash_code_unit(hash, code_unit)
 	}
 	return hash
+}
+
+// Ordinary short strings can check ASCII storage and compute the same
+// cache slot together. Explicit IPC and unchecked byte storage keep their
+// own eligibility rules, including ASCII bytes with non-ASCII projections.
+@[inline]
+fn short_ascii_fly_slot(text Utf16String) int {
+	mut hash := u32(2166136261)
+	for index in 0 .. text.count {
+		unit := unsafe { text.units[index] }
+		if unit >= 0x80 { return -1 }
+		hash = fly_string_hash_code_unit(hash, unit)
+	}
+	return int(hash & u32(fly_string_cache_size - 1))
 }
 
 fn (mut vm VM) create_single_code_unit_string(unit u16) &PrimitiveString {
@@ -107,7 +123,12 @@ pub fn (mut vm VM) create_string(text Utf16String) &PrimitiveString {
 			return vm.single_ascii_character_string(u8(code_unit))
 		}
 	}
-	if has_short_ascii_storage(text) {
+	if fuse_short_ascii_fly_scan && text.storage_ == unsafe { nil } {
+		if text.count <= max_short_primitive_string_units {
+			slot := short_ascii_fly_slot(text)
+			if slot >= 0 { return vm.cache_short_ascii_fly_string(text, slot, false) }
+		}
+	} else if has_short_ascii_storage(text) {
 		return vm.create_fly_string(text)
 	}
 	return &PrimitiveString{
@@ -165,17 +186,7 @@ pub fn (mut vm VM) create_fly_string(text Utf16String) &PrimitiveString {
 			return vm.single_ascii_character_string(u8(code_unit))
 		}
 	}
-	cache_index := int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1))
-	if cached := vm.fly_string_cache[cache_index] {
-		if cached.utf16 == text {
-			return cached
-		}
-	}
-	new_string := &PrimitiveString{
-		utf16: text.clone()
-	}
-	vm.fly_string_cache[cache_index] = new_string
-	return new_string
+	return vm.cache_fly_string(text, int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1)), false)
 }
 
 // Decimal digits of an integer, written back to front into exactly sized
@@ -202,18 +213,37 @@ fn (mut vm VM) create_decimal_integer_string(magnitude u64, negative bool) &Prim
 fn (mut vm VM) adopt_string(text Utf16String) &PrimitiveString {
 	if text.is_empty() { return vm.empty_string() }
 	if text.len() == 1 && text.as_slice()[0] < 0x80 { return vm.single_ascii_character_string(u8(text.as_slice()[0])) }
-	if has_short_ascii_storage(text) { return vm.adopt_fly_string(text) }
+	if fuse_short_ascii_fly_scan && text.storage_ == unsafe { nil } {
+		if text.count <= max_short_primitive_string_units {
+			slot := short_ascii_fly_slot(text)
+			if slot >= 0 { return vm.cache_short_ascii_fly_string(text, slot, true) }
+		}
+	} else if has_short_ascii_storage(text) {
+		return vm.adopt_fly_string(text)
+	}
 	return &PrimitiveString{utf16: text}
 }
 
 fn (mut vm VM) adopt_fly_string(text Utf16String) &PrimitiveString {
 	if text.is_empty() { return vm.empty_string() }
 	if text.len() == 1 && text.as_slice()[0] < 0x80 { return vm.single_ascii_character_string(u8(text.as_slice()[0])) }
-	cache_index := int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1))
+	return vm.cache_fly_string(text, int(fly_string_cache_hash(text) & u32(fly_string_cache_size - 1)), true)
+}
+
+@[inline]
+fn (mut vm VM) cache_short_ascii_fly_string(text Utf16String, cache_index int, adopt bool) &PrimitiveString {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.fused_short_ascii_fly_scans++ }
+	}
+	return vm.cache_fly_string(text, cache_index, adopt)
+}
+
+@[inline]
+fn (mut vm VM) cache_fly_string(text Utf16String, cache_index int, adopt bool) &PrimitiveString {
 	if cached := vm.fly_string_cache[cache_index] {
 		if cached.utf16 == text { return cached }
 	}
-	new_string := &PrimitiveString{utf16: text}
+	new_string := &PrimitiveString{utf16: if adopt { text } else { text.clone() }}
 	vm.fly_string_cache[cache_index] = new_string
 	return new_string
 }
