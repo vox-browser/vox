@@ -37,27 +37,8 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	assert target.is_object()
 	array := target.as_object()
 	index := iterator.index
-	if direct_iterator_value_steps && iterator.iteration_kind == .value
-		&& array.has_dense_array_properties() && use_direct_array_iteration()
-		&& use_direct_property_reads() && voidptr(array.exotic_slots) == voidptr(empty_exotic_object_slots) {
-		if actual := array.array_object {
-			if index >= u64(actual.length) {
-				iterator.array = js_undefined()
-				return IteratorStepValue{done: true, value: js_undefined()}
-			}
-			// The dense shape stores a contiguous prefix of own data properties.
-			// Indices beyond that prefix can still observe prototype properties.
-			if index < u64(array.properties.len) {
-				value := unsafe { (&Value(array.properties.data))[index] }
-				if !value.is_accessor() && !value.is_special_empty_value() {
-					iterator.index++
-					if mut tier := vm.native_tier {
-						if tier.diagnostics { tier.activity.packed_array_iterator_steps++ }
-					}
-					return IteratorStepValue{value: value}
-				}
-			}
-		}
+	if direct_iterator_value_steps && iterator.iteration_kind == .value {
+		if step := iterator.step_packed_array_value(mut vm, array, false) { return step }
 	}
 	length := if typed_array := array.exotic_object_slots().typed_array {
 		record := make_typed_array_with_buffer_witness_record(typed_array, .seq_cst)
@@ -84,6 +65,33 @@ pub fn (mut iterator ArrayIterator) next(mut vm VM, array_prototype &Object) !It
 	if iterator.iteration_kind == .value { return IteratorStepValue{value: element} }
 	pair := ArrayObject.create_from(mut vm, vm.realm(), [index_number, element], array_prototype)!
 	return IteratorStepValue{value: Value.from_object(pair.object)}
+}
+
+// A dense Array's live length and contiguous own data prefix are observable
+// without creating an iterator-result object or executing author code.
+@[inline]
+fn (mut iterator ArrayIterator) step_packed_array_value(mut vm VM, array &Object, check_call_space bool) ?IteratorStepValue {
+	if !array.has_dense_array_properties() || !use_direct_array_iteration()
+		|| !use_direct_property_reads() || voidptr(array.exotic_slots) != voidptr(empty_exotic_object_slots) {
+		return none
+	}
+	actual := array.array_object or { return none }
+	index := iterator.index
+	if index >= u64(actual.length) {
+		if check_call_space && !vm.has_space_for_iterator_frame() { return none }
+		iterator.array = js_undefined()
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	// A hole beyond the packed prefix can still observe the prototype.
+	if index >= u64(array.properties.len) { return none }
+	value := unsafe { (&Value(array.properties.data))[index] }
+	if value.is_accessor() || value.is_special_empty_value() { return none }
+	if check_call_space && !vm.has_space_for_iterator_frame() { return none }
+	iterator.index++
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.packed_array_iterator_steps++ }
+	}
+	return IteratorStepValue{value: value}
 }
 
 // The Array record of an ordinary Array exotic object (not a Proxy, host or

@@ -11,6 +11,8 @@ const iterator_done_key = PropertyName.from_str('done')
 const iterator_value_key = PropertyName.from_str('value')
 const iterator_return_key = PropertyName.from_str('return')
 const direct_iterator_value_steps = os.getenv('VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS') != '0'
+const packed_array_iterator_without_frame = direct_iterator_value_steps
+	&& os.getenv('VOX_LIBJS_PACKED_ARRAY_ITERATOR_WITHOUT_FRAME') != '0'
 
 @[heap]
 pub struct IteratorRecord {
@@ -22,6 +24,7 @@ pub mut:
 	done bool
 mut:
 	async_from_sync bool
+	packed_array_next bool
 	async_delegate_result AsyncDelegateResult
 }
 
@@ -56,7 +59,21 @@ type NativeIteratorStep = fn (mut vm VM) !IteratorStepValue
 
 pub fn get_iterator_direct(mut vm VM, object &Object) !&IteratorRecord {
 	next_method := object.get(mut vm, iterator_next_key)!
-	return &IteratorRecord{iterator: object, next_method: next_method}
+	mut packed_array_next := false
+	// Qualify the method selected by GetIterator, which may outlive later
+	// replacements of the prototype property.
+	if packed_array_iterator_without_frame {
+		if iterator := object.exotic_slots.array_iterator {
+			target := iterator.array
+			if iterator.iteration_kind == .value && target.is_object()
+				&& target.as_object().has_dense_array_properties() {
+				if function := native_iterator_step_function(next_method) {
+					packed_array_next = function.intrinsic_array_iterator_next
+				}
+			}
+		}
+	}
+	return &IteratorRecord{iterator: object, next_method: next_method, packed_array_next: packed_array_next}
 }
 
 pub fn get_iterator_from_method(mut vm VM, value Value, method Value) !&IteratorRecord {
@@ -180,6 +197,18 @@ fn (mut function NativeFunction) step_iterator_in_native_frame(mut vm VM, receiv
 }
 
 pub fn iterator_step_value(mut vm VM, mut record IteratorRecord) !IteratorStepValue {
+	if packed_array_iterator_without_frame && record.packed_array_next && use_native_iterator_steps() {
+		if step := record.step_packed_array_without_frame(mut vm) {
+			if step.done { record.done = true }
+			if mut tier := vm.native_tier {
+				if tier.diagnostics {
+					tier.activity.direct_iterator_value_steps++
+					tier.activity.packed_array_iterator_frame_elisions++
+				}
+			}
+			return step
+		}
+	}
 	if direct_iterator_value_steps {
 		if mut function := native_iterator_step_function(record.next_method) {
 			if mut tier := vm.native_tier {
@@ -195,6 +224,25 @@ pub fn iterator_step_value(mut vm VM, mut record IteratorRecord) !IteratorStepVa
 		return step.result.value.release_error()
 	}
 	return IteratorStepValue{value: step.result.value.value}
+}
+
+fn (mut record IteratorRecord) step_packed_array_without_frame(mut vm VM) ?IteratorStepValue {
+	mut iterator := record.iterator.exotic_slots.array_iterator or { return none }
+	if iterator.iteration_kind != .value { return none }
+	target := iterator.array
+	if target.is_undefined() {
+		if !vm.has_space_for_iterator_frame() { return none }
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	if !target.is_object() { return none }
+	return iterator.step_packed_array_value(mut vm, target.as_object(), true)
+}
+
+// Limit failures use the ordinary call path before the iterator advances.
+@[inline]
+fn (vm &VM) has_space_for_iterator_frame() bool {
+	return vm.interpreter_stack_.top_ + frame_size_in_bytes(0) <= vm.interpreter_stack_.limit
+		&& !vm.did_reach_stack_space_limit()
 }
 
 pub fn iterator_close(mut vm VM, record &IteratorRecord, completion Completion) Completion {

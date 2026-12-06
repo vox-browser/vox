@@ -100,6 +100,74 @@ fn test_packed_array_iterator_reads_live_elements_and_observes_trailing_holes() 
 	assert activity.packed_array_iterator_steps == if direct_iterator_value_steps { u64(2) } else { u64(0) }
 }
 
+fn test_packed_iterator_records_keep_the_cached_next_and_frame_for_holes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut parent := Object.create(vm.realm(), none)
+	mut prototype := ArrayIteratorPrototype.create(mut vm, vm.realm(), parent, parent, parent).object
+	identity := function_object_identity(prototype.get(mut vm, iterator_next_key)!.as_function())
+	mut state := &ArrayIteratorTestState{}
+	parent.define_native_accessor(mut vm, vm.realm(), PropertyName.from_number(2),
+		fn [mut state, identity] (mut vm VM) !Value {
+			frames := vm.execution_contexts_top_to_bottom()
+			function := frames[1].function or { panic('Missing iterator call frame') }
+			assert function_object_identity(function) == identity
+			state.events << 'inherited'
+			return Value.from_i32(17)
+		}, unsafe { nil }, attribute_configurable, vm.realm().function_prototype)
+	mut array := ArrayObject.create_from(mut vm, vm.realm(), [js_undefined(), Value.from_i32(5)], parent)!
+	mut object := array.object
+	iterator := ArrayIterator.create(vm.realm(), Value.from_object(object), .value, prototype)
+	mut record := get_iterator_direct(mut vm, iterator.object)!
+	assert record.packed_array_next == packed_array_iterator_without_frame
+	finished := create_iterator_result_object(vm.realm(), js_undefined(), true, parent)
+	custom := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
+		fn [finished] (mut vm VM) !Value { return Value.from_object(finished) }, 0, iterator_next_key, none)
+	prototype.define_direct_property(iterator_next_key, Value.from_object(custom.object), 7)
+	mut replacement_record := get_iterator_direct(mut vm, iterator.object)!
+	assert !replacement_record.packed_array_next
+	assert iterator_step_value(mut vm, mut replacement_record)!.done
+	assert iterator.index == 0
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	first := iterator_step_value(mut vm, mut record)!
+	assert !first.done && first.value.is_undefined()
+	assert object.create_data_property(mut vm, PropertyName.from_number(1), Value.from_i32(9))!
+	assert array.set_length(mut vm, PropertyDescriptor{value: Value.from_i32(3)})!
+	assert iterator_step_value(mut vm, mut record)!.value == Value.from_i32(9)
+	assert iterator_step_value(mut vm, mut record)!.value == Value.from_i32(17)
+	assert state.events == ['inherited']
+	assert iterator_step_value(mut vm, mut record)!.done
+	assert record.done && iterator.array.is_undefined() && iterator.index == 3
+	assert vm.interpreter_stack().depth() == 0
+	activity := vm.diagnose_native_code(false)!
+	assert activity.packed_array_iterator_frame_elisions == if packed_array_iterator_without_frame { u64(3) } else { u64(0) }
+}
+
+fn test_packed_iterator_record_preserves_call_stack_exhaustion() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	parent := vm.realm().object_prototype_record()
+	prototype := ArrayIteratorPrototype.create(mut vm, vm.realm(), parent, parent, parent)
+	array := ArrayObject.create_from(mut vm, vm.realm(), [Value.from_i32(5)], parent)!
+	iterator := ArrayIterator.create(vm.realm(), Value.from_object(array.object), .value, prototype.object)
+	mut record := get_iterator_direct(mut vm, iterator.object)!
+	mut stack := vm.interpreter_stack()
+	limit := stack.limit
+	stack.limit = stack.top_ + frame_size_in_bytes(0) - 1
+	if _ := iterator_step_value(mut vm, mut record) {
+		assert false, 'A packed iterator must respect the exhausted call stack'
+	} else {
+		assert is_throw_completion(err)
+		assert thrown_value(err).as_object().error_message()?.str() == 'Call stack size limit exceeded'
+	}
+	stack.limit = limit
+	assert record.done && iterator.index == 0 && !iterator.array.is_undefined()
+	assert iterator_step_value(mut vm, mut record)!.value == Value.from_i32(5)
+	assert iterator.index == 1 && vm.interpreter_stack().depth() == 0
+}
+
 fn test_array_iterator_length_is_live_and_exhaustion_releases_target_permanently() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

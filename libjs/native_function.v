@@ -19,6 +19,7 @@ mut:
 	iterator_step NativeIteratorStep = unsafe { nil }
 	intrinsic_regexp_flag ?RegExpFlags
 	intrinsic_regexp_exec bool
+	intrinsic_array_iterator_next bool
 }
 
 pub type NativeConstructPointer = fn (mut vm VM, new_target &Object) !&Object

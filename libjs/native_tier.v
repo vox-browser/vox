@@ -148,6 +148,7 @@ pub mut:
 	native_literal_definition_steps u64
 	direct_iterator_value_steps u64
 	packed_array_iterator_steps u64
+	packed_array_iterator_frame_elisions u64
 	native_packed_named_hits u64
 	native_packed_computed_name_hits u64
 	linear_keyed_collection_puts u64

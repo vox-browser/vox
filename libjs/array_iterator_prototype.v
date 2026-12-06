@@ -26,6 +26,7 @@ pub fn ArrayIteratorPrototype.create(mut vm VM, realm &Realm, iterator_prototype
 			result.done, result_prototype))
 	}, 0, PropertyName.from_str('next'), none)
 	next.iterator_step = step
+	next.intrinsic_array_iterator_next = true
 	object.define_direct_property(PropertyName.from_str('next'), Value.from_object(next.object),
 		attribute_writable | attribute_configurable)
 	object.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()),
