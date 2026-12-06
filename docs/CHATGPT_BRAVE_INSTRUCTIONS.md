@@ -1,5 +1,206 @@
 # ChatGPT instruction comparison
 
+## Publishing LibJS bytecode caches from the open file on December 6, 2026
+
+A separate cold sample on the built-in display found 70 main-thread
+stacks under the bytecode writer and 52 under idle syntax release.
+The categories overlap. The six-second sample had 4,460 main-thread
+stacks and spent most of its window waiting. It identifies work to
+test separately from the launch instruction comparison. The sample
+used executable SHA-256
+`c34e027896334771c041745a97587cbbced5001ce616ea9680499985d7b3c170`.
+The first pixel tool aborted. A rebuilt tool verified that the
+original capture matched the exact reference without a relaunch.
+
+LibJS now writes to a unique temporary file, maps that same file
+read-only, and publishes it with an atomic rename on macOS and Linux.
+A later publication by a different process leaves the first writer's
+mapping intact. This lets the writer use the exact published bytes
+with their matching offsets. If mapping fails, it retains a private
+copy of those bytes. `VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED=0` keeps
+the existing writer as a same-executable control.
+
+### Focused cache publication
+
+Seven alternating production-preallocation pairs per fixture measured
+the calling thread while 72 independent scripts released syntax and
+published bytecode. Preparation and reopen verification were outside
+the timed interval. A fresh VM reopened every file, returned all
+expected results and kept the syntax released. File names and bytes
+were identical under both writer policies.
+
+| File contents | Reopen by path | Map from write descriptor | Median change |
+| --- | ---: | ---: | ---: |
+| ASCII source | 227,924,810 | 198,054,885 | -13.11% |
+| Unicode source | 390,963,288 | 369,529,606 | -5.48% |
+
+Each pair lists reopen by path followed by mapping the write descriptor.
+
+- ASCII 226,549,293 / 197,234,826, 228,624,359 / 198,054,885,
+  218,929,390 / 196,380,360, 230,729,317 / 204,285,997,
+  227,924,810 / 197,465,037, 225,028,550 / 198,451,259,
+  236,540,985 / 200,028,332.
+- Unicode 387,146,752 / 361,360,149, 395,618,328 / 369,529,606,
+  393,240,952 / 372,705,823, 388,972,614 / 364,527,134,
+  399,427,912 / 361,595,368, 390,568,172 / 372,018,770,
+  390,963,288 / 370,924,305.
+
+Each visit wrote 4,285,312 ASCII-cache bytes or 13,792,896
+Unicode-cache bytes. The ordered file-name and content digests were
+`f3bb66d487c9f0f02ebab5bf18a8707bf21a5d1442b6b4b22a6d074ebc67d0cf`
+and `15c2979a922ed2a8caac500e82951f06176e46231f2807437eabfd5758475acd`.
+The fixture source and executable SHA-256 values were
+`109f6a5c02e6f6a03308833e174beb0941733808584f2a4cdc0b8998a47b2a8e`
+and `3f509e1c583a458c1f323b38a9f2ffff51aac1a6d6562c8dabd0f7e1c6a73b31`.
+The build and timing guards exited zero at 2,221,113,344 and
+114,409,472 bytes peak sampled RSS. The first production fixture
+put the release operation inside an assertion, which this build
+removes. The final fixture calls release explicitly and checks its
+result.
+
+The bytecode cache and module-template suites cover both policies
+in default GC, no GC and poisoned production preallocation.
+The new regression verifies that replacement and unlink preserve
+live views and that a failed publish removes its temporary file.
+The native-template failure test blocks the cache shard and
+restores its partial file before checking the background helper's
+recovery. It originally blocked the old writer's temporary name.
+The exact AST corpus passed 99 of 100 with the existing
+`classes.js` mismatch. V `93c6188c1f` used `-enable-globals
+-memory-limit 10G`.
+
+### Archive and comparison setup on Color LCD
+
+Commit `b0204c98d` ran in the managed 33-unit parallel C
+build with executable SHA-256
+`6f78f8c25ceee3084d0e9d647be07ad9356b3f01ec322e057f6080fa2579b417`.
+The build-input seal
+`d991848b3ce3fd8c3648bd5f04d6b7a57cf9ca8e516b2dd4f9cbc1c37ee51c7a`
+includes the existing local edits. The production build guard
+exited zero at 10,837,327,872 bytes peak sampled RSS.
+
+The cold archive replay published 164 bytecode-cache files
+and compiled 11,777 native bodies in 155 batches with zero
+external compiler calls. It recorded 21,374 native entries.
+A fresh process reopened 4,395 native bodies from the trained
+cache with the compiler set to `/usr/bin/false`. It recorded
+zero misses, zero compilation, and 391,777 native entries.
+Both visits passed the content and exact-pixel checks with
+LibJS executing and JavaScriptCore uninitialized. The browsers,
+checker and guard exited zero. The guard sampled 731,709,440
+bytes peak RSS.
+
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The shared PNG reference and pixel checker SHA-256 values were
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`
+and `fb36bd152de30eb2ab6e00e9c0cacc3f4a6ceff0db5e837d4f6d105bd0153ad9`.
+
+Each fresh process replayed the original scripts at an unfocused
+1,024 × 768 document viewport and 2× with a five-second settle.
+Profiles and caches started empty. OS filesystem and shader caches
+were retained. The exclusive resource-coalition interval starts
+at launch and ends after Vox PNG encoding, or brackets Brave PNG
+capture and CDP delivery. GPU and outside-coalition work are excluded.
+The driver verified each native window was on the laptop display.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,096,072,431 | 16,874,578,251–16,922,023,868 | 3,870 |
+| 2 | 26,107,947,377 | 16,737,973,341–16,880,156,924 | 4,130 |
+| 3 | 27,315,625,940 | 16,792,261,758–16,896,743,424 | 4,647 |
+| 4 | 25,954,094,639 | 16,769,486,995–16,944,039,342 | 3,750 |
+| 5 | 25,927,267,776 | 16,772,040,169–16,869,182,868 | 4,001 |
+| 6 | 26,236,067,034 | 16,869,452,224–16,869,469,708 | 3,866 |
+| 7 | 26,313,937,566 | 16,917,301,727–16,986,207,513 | 4,001 |
+
+All seven pairs passed content, exact pixels, process ownership,
+placement, and clean browser exits. Vox used a median
+**26,107,947,377** retired instructions. Brave's median
+lower bound was **16,792,261,758**. The highest Vox count was
+**1.6320×** the lowest Brave bound. The run missed the
+repository's 90% gate (`273,156,259,400 > 150,641,760,069`).
+
+The observer and guard exited 1 on the performance gate. The
+guard adopted all 14 browser roots and 54 processes overall.
+Peak sampled RSS was 868,728,832 bytes. Trials started between
+12:02:19 and 12:04:13 UTC on the 18-CPU host. One-minute load
+at launch ranged from 6.68 to 10.59.
+
+### Same-executable cold launches
+
+The two Vox arms used the same executable, archive, capture,
+and ownership protocol. All eight observations passed. Each cell
+listing bodies compiled uses the same order as the instruction
+columns.
+
+| Pair | Reopen by path | Map from write descriptor | Bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,529,379,944 | 26,500,585,544 | 4,262 / 4,256 |
+| 2 | 26,681,638,076 | 26,423,867,652 | 4,771 / 3,876 |
+| 3 | 27,052,213,326 | 26,287,675,460 | 7,333 / 3,870 |
+| 4 | 27,459,166,351 | 27,619,638,012 | 9,194 / 5,279 |
+
+The shared executable with the new writer used fewer instructions
+in three of four pairs. The median fell from 26,866,925,701 to
+26,462,226,598 (-1.51%). The ranges overlapped and the new writer's
+arm compiled fewer bodies in every pair. These runs leave the
+whole-page effect of the new writer unresolved.
+
+The observer and guard exited zero. The guard adopted all eight
+browser roots and 21 processes overall, with 774,275,072 bytes peak
+sampled RSS. Trials started from 12:04:28 to 12:05:38 UTC on the
+18-CPU host. One-minute launch loads ranged from 6.28 to 8.07.
+
+### Live signed-out chat on Color LCD
+
+A fresh private-profile process submitted “reply with exactly hello”
+through the native input view and displayed “hello”. LibJS ran
+642,008 native entries, compiled 5,918 bodies, and reported zero
+script errors with JavaScriptCore uninitialized. The browser,
+checker, and guard exited zero. The guard sampled 1,006,125,056
+bytes peak RSS.
+
+The browser comparison used `tools/chatgpt_browser_instructions.py`
+with `--vox-js-engine libjs --unfocused --repeat 7` and the
+pinned archive, reference, pixel checker, and private PID registry.
+The same-executable control used four alternating pairs. Live
+validation used `tools/test_chatgpt_libjs_guest.py --built-in-display`.
+
+### Separate instruction traces
+
+Both instrumented cold visits used an eight-second settle and
+matched the content and exact reference on the built-in display.
+The counts use the calling main thread. The direct launches
+inherited the observer's coalition. The writer scope includes
+encoding and filesystem work.
+
+| Scope | Reopen by path | Map from write descriptor |
+| --- | ---: | ---: |
+| Bytecode cache writes | 681,302,098 across 179 writes | 618,009,503 across 172 writes |
+| LibJS Promise jobs | 5,048,717,229 across 519 jobs | 4,796,187,089 across 519 jobs |
+| Author-queued microtasks | 3,283,638,888 across 42 callbacks | 3,209,420,169 across 42 callbacks |
+| Function executable preparation | 1,874,290,783 across 7,751 preparations | 1,611,737,427 across 6,413 preparations |
+
+The arms compiled 7,800 and 2,080 bodies before capture.
+The main thread counted 39,333,332,153 and 34,896,134,766
+instructions, including tracing overhead. Browser, observer
+and guard exits were zero. The guard sampled 819,625,984
+bytes peak RSS.
+
+A separate candidate sample recorded 3,586 main-thread stacks,
+including 96 under the mapped publisher and 75 ending in a
+file write. The five-second sampler mostly observed the idle
+run loop. The content and exact PNG matched on the built-in
+display. An earlier attach before window creation failed.
+The retry delayed attachment briefly and pinned the same
+candidate executable. The sampler, browser, and guard exited
+zero on the retry, with 993,558,528 bytes peak sampled RSS.
+
 ## Sharing the LibJS native cache ABI on December 6, 2026
 
 Commit `f2c867139` computes the production native-cache ABI
