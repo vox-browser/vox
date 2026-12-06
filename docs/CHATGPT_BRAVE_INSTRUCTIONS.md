@@ -1,5 +1,92 @@
 # ChatGPT instruction comparison
 
+## Verifying the native ChatGPT composer on December 6, 2026
+
+A fresh signed-out window on executable SHA-256
+`18ba3b1fc8252beba78476692f7898ec333634ded1c7cfe399c144fffdc77e61`
+used LibJS and the configured SOCKS route. Native input entered
+the test prompt and clicked Send. The rendered audit contained
+“reply with exactly hello” and “hello”, both with positive bounds.
+The conversation requests completed with HTTP 200 and the page
+still emitted `lightweight_web_app_entry_transport_failed initial transport_error`.
+The first harness opened a private settings file that bypassed
+the proxy and showed a navigation error. The corrected harness
+rendered the reply. Its close watchdog fired before the scheduled
+capture and returned exit −15, so that run supplies rendered content
+evidence only.
+
+The opt-in capture audit now reports the current native value and
+UTF-16 selection offsets of a textarea whose model already exists.
+The default text and the editable value remain distinct. The audit
+also keeps the original input snapshot behavior. It leaves untouched
+textarea models uninitialized. The regression compares the two
+snapshots and covers CRLF normalization, selection over a surrogate
+pair, serialization and the opt-out.
+
+Both focused audit checks passed on V `0.5.2 93c6188`, with
+`-enable-globals -memory-limit 10G -prod -parallel-cc -prealloc
+-gc none -d vox_js_heap`, the managed module paths, and arena
+poisoning during execution. The aggregate compile guard peaked at
+10,907,123,712 bytes and exited zero. An initial compile omitted
+the staged canvas dependencies. A subsequent run exposed the test's
+missing document selector hook, which the committed test installs.
+
+The production browser also passed a local fixture that read the
+textarea value and offsets 1–3, entered the prompt through native
+input, submitted exactly one HTTP request with that body and
+rendered “hello”. The fixture's first synthetic click missed focus.
+The final fixture used the textarea's autofocus and verified focus
+before entering text. The browser, observer and guard exited zero
+at 243,662,848 bytes sampled peak RSS.
+
+### Production browser and live conversation
+
+Commit `f0b81a4e7` published through managed receipt
+`20261206-083620-39073040`. The build used 33 parallel production C
+units. Its executable and verified input SHA-256 values were
+`18d43694becf7e222d92f8409a62bb18308bbd1ee9983fd80b68491d4ead5490`
+and `bdcf4edbf128be97af76cb67048e476caab090d5e06a4f3796a881caa2073d5d`.
+The input hash includes existing local changes. Build and headless
+smoke exited zero. The build guard sampled 10,838,163,456 bytes
+peak RSS.
+
+A fresh signed-out window on that executable verified the complete
+native textarea value “reply with exactly hello” before the Send
+click. The conversation rendered the submitted prompt and “hello”
+with positive text bounds. The startup transport diagnostic recurred
+and the native script error count was zero. LibJS compiled 4,887
+bodies in 41 mapped batches without external compiler invocations.
+It ran 504,486 native entries and 17,525,228 directly lowered steps.
+JavaScriptCore stayed uninitialized. Browser, observer and guard
+exited zero at 1,066,745,856 bytes sampled peak RSS. The window PNG
+SHA-256 was
+`32a142a40c084df934ef5e64e74cb20b33eadf7b6c6961da7fa182a0986e6916`.
+
+### Archived execution and startup profile
+
+A separate instrumented 6.5-second replay matched the retained active
+archive pixels. It compiled 4,639 bodies and ran 13,351 native entries.
+Exclusive main-thread scopes counted 4,878,423,382 instructions in
+519 Promise jobs, 3,681,367,563 in 42 queued microtasks and
+2,265,487,898 in 8,604 style construction scopes. The separate
+wall-stack sample contained 335 main-thread observations, including
+waiting and trace writes. It sampled LibJS function dispatch, function
+preparation and native-template preparation. The browser and observer
+exited zero. The guard reported a remaining child and exited 125 at
+811,286,528 bytes sampled peak RSS. These diagnostic counts include
+tracing overhead and describe the replay. The preceding seven-pair
+cold Brave comparison remains the latest launch measurement below.
+
+The separate cold training replay compiled 12,389 bodies in 184
+in-process batches and ran 11,988 native entries. A fresh process
+with `/usr/bin/false` reopened 4,395 compiled bodies with zero
+misses, external compiler calls or new compilations. It ran 391,775
+native entries and 14,118,923 directly lowered steps. Both browsers,
+observers and guards exited zero. The guards sampled peak RSS of
+681,345,024 and 543,571,968 bytes. Both PNGs matched the retained
+active SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
 ## Building compact LibJS operand rows with ARM vectors on December 6, 2026
 
 The active 15-second archived replay used executable SHA-256
