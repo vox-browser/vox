@@ -7,6 +7,7 @@ import platform
 
 const keyed_string_hint_slots = 16
 const use_keyed_string_hints = os.getenv('VOX_LIBJS_KEYED_STRING_HINTS') != '0'
+const use_keyed_string_query_cache = os.getenv('VOX_LIBJS_KEYED_STRING_QUERY_CACHE') != '0'
 const keyed_collection_index_threshold = 8
 const defer_keyed_collection_index = os.getenv('VOX_LIBJS_DEFER_KEYED_COLLECTION_INDEX') == '1'
 const use_compact_keyed_collection_index = os.getenv('VOX_LIBJS_COMPACT_KEYED_COLLECTION_INDEX') != '0'
@@ -14,6 +15,8 @@ const use_compact_keyed_collection_index = os.getenv('VOX_LIBJS_COMPACT_KEYED_CO
 struct KeyedStringHints {
 mut:
 	links [keyed_string_hint_slots]int
+	last_query &PrimitiveString = unsafe { nil }
+	last_query_link int
 }
 
 // Runtime/Set.cpp and Map.cpp. Deleted entries retain their positions so a
@@ -143,6 +146,7 @@ fn (mut collection KeyedCollection) index_live_entries(mut vm VM) {
 }
 
 fn (collection &KeyedCollection) find(key Value) int {
+	mut query := unsafe { &PrimitiveString(nil) }
 	if collection.string_hints != unsafe { nil } && key.is_string() {
 		// Validate the live entry, so a deleted or colliding position cannot
 		// hide an equal string that reaches the usual hash lookup.
@@ -151,9 +155,22 @@ fn (collection &KeyedCollection) find(key Value) int {
 			entry := unsafe { &KeyedCollectionEntry(collection.entries.data) + (link - 1) }
 			if entry.active && entry.key.bits == key.bits { return link - 1 }
 		}
+		if use_keyed_string_query_cache {
+			query = key.as_string()
+			if voidptr(collection.string_hints.last_query) == voidptr(query) {
+				return collection.string_hints.last_query_link - 1
+			}
+		}
 	}
 	if collection.uses_linear_lookup() { return collection.find_linear(key) - 1 }
 	link, _ := collection.find_link(key, collection.bucket_head(keyed_collection_hash(key)))
+	if link != 0 && query != unsafe { nil } {
+		// Retain the matching query cell. A live entry's key and position are
+		// stable until remove or clear, even if its value is replaced.
+		mut hints := unsafe { &KeyedStringHints(collection.string_hints) }
+		hints.last_query = query
+		hints.last_query_link = link
+	}
 	return link - 1
 }
 
@@ -227,6 +244,10 @@ fn (mut collection KeyedCollection) remove(key Value) bool {
 	} else {
 		collection.buckets.delete(hash)
 	}
+	if collection.string_hints != unsafe { nil } && collection.string_hints.last_query_link == link {
+		collection.string_hints.last_query = unsafe { nil }
+		collection.string_hints.last_query_link = 0
+	}
 	collection.entries[link - 1] = KeyedCollectionEntry{active: false}
 	collection.size--
 	return true
@@ -238,6 +259,10 @@ fn (mut collection KeyedCollection) clear() {
 		collection.compact_index.clear()
 	} else {
 		collection.buckets.clear()
+	}
+	if collection.string_hints != unsafe { nil } {
+		collection.string_hints.last_query = unsafe { nil }
+		collection.string_hints.last_query_link = 0
 	}
 	collection.size = 0
 }

@@ -97,6 +97,49 @@ fn test_map_string_hints_check_live_entries_and_preserve_string_equality() {
 	assert collection.find(other) == -1
 }
 
+fn test_map_reuses_a_matching_string_query_until_its_entry_is_removed() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut collection := &KeyedCollection{object: Object.create(vm.realm(), none), is_map: true}
+	mut units := utf16('a long Map query')
+	units << [u16(0), u16(0xd800)]
+	key := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	query := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	units[units.len - 1] = 0xd801
+	missing := Value.from_string(&PrimitiveString{utf16: utf16_string_from_code_units(units)})
+	assert key.bits != query.bits
+	for index in 0 .. keyed_collection_index_threshold {
+		collection.put(mut vm, Value.from_i32(i32(index)), js_undefined())
+	}
+	collection.put(mut vm, key, Value.from_i32(7))
+	assert collection.find(query) == keyed_collection_index_threshold
+	assert collection.find(query) == keyed_collection_index_threshold
+	if use_keyed_string_hints && use_keyed_string_query_cache {
+		assert voidptr(collection.string_hints.last_query) == voidptr(query.as_string())
+		assert collection.string_hints.last_query_link == keyed_collection_index_threshold + 1
+	}
+	assert collection.find(missing) == -1
+	assert collection.find(missing) == -1
+	if use_keyed_string_hints && use_keyed_string_query_cache {
+		assert voidptr(collection.string_hints.last_query) == voidptr(query.as_string())
+		assert collection.string_hints.last_query_link == keyed_collection_index_threshold + 1
+	}
+	collection.put(mut vm, query, Value.from_i32(9))
+	assert collection.entries[collection.find(query)].value.as_i32() == 9
+	assert collection.remove(query)
+	if use_keyed_string_hints {
+		assert collection.string_hints.last_query == unsafe { nil }
+	}
+	assert collection.find(query) == -1
+	collection.put(mut vm, key, Value.from_i32(8))
+	assert collection.find(query) == keyed_collection_index_threshold + 1
+	collection.clear()
+	if use_keyed_string_hints {
+		assert collection.string_hints.last_query == unsafe { nil }
+	}
+	assert collection.find(query) == -1
+}
+
 fn test_keyed_iterator_steps_keep_the_captured_method_and_receiver_brand() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
