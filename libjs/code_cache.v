@@ -984,24 +984,36 @@ pub fn (mut vm VM) load_code_cache(source string, kind SourceType, options Parse
 // from the same digest.
 fn (mut vm VM) load_code_cache_for_key(source string, kind SourceType, options ParseOptions, job_key string) ?&ParsedSource {
 	if !vm.code_cache_enabled() || keep_parse_syntax || source.len < syntax_arena_minimum_bytes { return none }
+	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_lookup')
+	defer { stage.finish() }
 	depth := options.max_recursion_depth
 	digest := code_cache_source_digest(source)
 	key := code_cache_digest_key(vm.code_cache_abi, digest, kind, depth)
 	if job_key != '' && job_key != key { return none }
 	path := vm.code_cache_path(key)
-	if !os.is_file(path) { return none }
+	map_open_file := $if macos || linux { code_cache_map_open_file } $else { false }
+	if !map_open_file && !os.is_file(path) { return none }
+	mut view := if map_open_file { open_code_cache_view(path) or { return none } } else { CodeCacheReadView{} }
 	persistent := platform.enter_persistent()
 	defer { platform.leave_persistent(persistent) }
-	bytes := map_code_cache_file(path) or { return none }
-	parsed, entry := decode_code_cache(bytes, source, digest, kind, depth, key) or {
+	if !map_open_file {
+		view = CodeCacheReadView{bytes: map_code_cache_file(path) or { return none }}
+	}
+	defer { view.close() }
+	parsed, entry := decode_code_cache(view.bytes, source, digest, kind, depth, key) or {
+		view.discard()
 		if report_syntax_release { eprintln('LibJS code cache: rejected: ${err.msg()}') }
 		return none
 	}
 	code_cache_registry[voidptr(parsed)] = entry
 	vm.note_incomplete_code_cache(entry)
 	// Eviction deletes the files used longest ago.
-	now := int(time.now().unix())
-	os.utime(path, now, now) or {}
+	if map_open_file {
+		view.touch()
+	} else {
+		now := int(time.now().unix())
+		os.utime(path, now, now) or {}
+	}
 	if report_syntax_release {
 		eprintln('LibJS code cache: loaded ${entry.stored_count()} functions for ${source.len} B of source')
 	}

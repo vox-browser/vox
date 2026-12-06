@@ -11,6 +11,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN', 'VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS',
 		'VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS',
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
+		'VOX_LIBJS_CODE_CACHE_MAP_OPEN_FILE',
 		'VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED',
 		'VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE',
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
@@ -399,6 +400,36 @@ fn test_mapped_cache_publication_keeps_the_written_bytes_after_replacement() {
 		assert os.is_dir(path)
 		assert os.ls(directory)! == ['record.jscc']
 		assert first == [u8(1), 2, 3] && second == [u8(4), 5]
+	}
+}
+
+fn test_code_cache_view_reads_and_updates_the_open_file_after_rename() {
+	$if macos || linux {
+		directory := os.join_path(os.temp_dir(), 'vox-code-cache-view-${os.getpid()}')
+		os.mkdir_all(directory)!
+		defer { os.rmdir_all(directory) or {} }
+		path := os.join_path(directory, 'current.jscc')
+		old_path := os.join_path(directory, 'older.jscc')
+		assert open_code_cache_view(directory) == none
+		assert open_code_cache_view(path) == none
+		os.write_file(path, '')!
+		assert open_code_cache_view(path) == none
+
+		initial_time := 1_600_000_000
+		os.write_file(path, 'older bytes')!
+		os.utime(path, initial_time, initial_time)!
+		view := open_code_cache_view(path) or { panic('cannot open the cache file') }
+		defer {
+			view.discard()
+			view.close()
+		}
+		os.rename(path, old_path)!
+		os.write_file(path, 'new bytes')!
+		os.utime(path, initial_time, initial_time)!
+		view.touch()
+		assert view.bytes == 'older bytes'.bytes()
+		assert os.stat(old_path)!.mtime > initial_time
+		assert os.stat(path)!.mtime == initial_time
 	}
 }
 
