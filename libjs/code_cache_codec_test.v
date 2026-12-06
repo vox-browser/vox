@@ -153,6 +153,41 @@ fn test_sized_executable_rolls_back_an_unregistered_initializer() {
 	assert writer.bytes == [u8(42)]
 }
 
+fn test_executable_fields_clear_borrowed_padding_and_keep_the_record_layout() {
+	for alignment in [4, 8] {
+		for prefix in 0 .. alignment {
+			for capacity in [prefix, 48] {
+				buffer := []u8{len: 48, init: 0xff}
+				mut writer := CodeWriter{bytes: array{data: buffer.data, len: prefix, cap: capacity,
+					element_size: 1, flags: .nofree}}
+				writer.align_to(alignment)
+				assert writer.bytes.len == if prefix == 0 { 0 } else { alignment }
+				assert writer.bytes[..prefix].all(it == 0xff)
+				assert writer.bytes[prefix..].all(it == 0)
+			}
+		}
+	}
+	binding := FunctionRegisterBinding{
+		name: utf16_string('λ')
+		slot: 0x04030201
+		local_type: 2
+		local_index: 0x14131211
+		parameter_index: -1
+		lexical: true
+		constant: false
+	}
+	for capacity in [0, 48] {
+		mut writer := CodeWriter{bytes: []u8{cap: capacity}}
+		writer.u8(0x7f)
+		writer.function_register_binding(binding)
+		assert writer.bytes == [
+			u8(0x7f), 1, 0, 0, 0, 0, 0xbb, 0x03,
+			1, 2, 3, 4, 2, 0, 0, 0, 0, 0, 0, 0, 0x11, 0x12, 0x13, 0x14,
+			0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 0,
+		]
+	}
+}
+
 fn test_cached_instruction_and_slot_regions_keep_their_alignment() {
 	call := Instruction{
 		op: .call

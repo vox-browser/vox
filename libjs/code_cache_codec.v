@@ -19,6 +19,7 @@ const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPE
 const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
 const code_cache_direct_constants = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_CONSTANTS') != '0'
 const code_cache_pack_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_FUNCTION_RECORDS') != '0'
+const code_cache_pack_executable_fields = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS') != '0'
 const code_cache_instruction_padding = 30
 
 struct CodeWriter {
@@ -149,7 +150,17 @@ fn (mut w CodeWriter) align() {
 	if w.bytes.len & 1 == 1 { w.u8(0) }
 }
 
+@[inline]
 fn (mut w CodeWriter) align_to(size int) {
+	if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer
+		&& (size == 4 || size == 8) {
+		padding := (-w.bytes.len) & (size - 1)
+		if padding != 0 {
+			zeros := u64(0)
+			w.append_fixed(unsafe { &u8(voidptr(&zeros)) }, padding)
+		}
+		return
+	}
 	for w.bytes.len % size != 0 { w.u8(0) }
 }
 
@@ -610,14 +621,38 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	w.raw(executable.bytecode_source_positions.data, executable.bytecode_source_positions.len * int(sizeof(BytecodeSourcePosition)))
 	w.u32(u32(executable.function_register_bindings.len))
 	for binding in executable.function_register_bindings {
-		w.units(binding.name)
-		w.u32(binding.slot)
-		w.i64(binding.local_type)
-		w.u32(binding.local_index)
-		w.i64(binding.parameter_index)
-		w.bool(binding.lexical)
-		w.bool(binding.constant)
+		w.function_register_binding(binding)
 	}
+}
+
+@[inline]
+fn (mut w CodeWriter) function_register_binding(binding FunctionRegisterBinding) {
+	w.units(binding.name)
+	$if little_endian {
+		if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer {
+			mut fields := [26]u8{}
+			slot := binding.slot
+			local_type := i64(binding.local_type)
+			local_index := binding.local_index
+			parameter_index := i64(binding.parameter_index)
+			unsafe {
+				C.memcpy(&fields[0], &slot, sizeof(slot))
+				C.memcpy(&fields[4], &local_type, sizeof(local_type))
+				C.memcpy(&fields[12], &local_index, sizeof(local_index))
+				C.memcpy(&fields[16], &parameter_index, sizeof(parameter_index))
+			}
+			fields[24] = u8(binding.lexical)
+			fields[25] = u8(binding.constant)
+			w.append_fixed(&fields[0], fields.len)
+			return
+		}
+	}
+	w.u32(binding.slot)
+	w.i64(binding.local_type)
+	w.u32(binding.local_index)
+	w.i64(binding.parameter_index)
+	w.bool(binding.lexical)
+	w.bool(binding.constant)
 }
 
 fn (mut r CodeReader) executable(mut vm VM, context CodeCacheContext) !&Executable {

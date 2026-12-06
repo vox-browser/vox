@@ -152,6 +152,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_PARSER_NAME_ARRAY_WALK', 'VOX_LIBJS_KEYWORDS_BY_INITIAL',
 			'VOX_LIBJS_FILTER_SHAPED_STRING_LOOKUPS',
 			'VOX_LIBJS_SHAPED_HINT_ACCESSOR_METADATA',
+			'VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS',
 			'VOX_LIBJS_INTERPRETED_SHAPED_PROPERTY_WRITES', 'VOX_LIBJS_FAST_CALL_ARGUMENT_ACCESS',
 			'VOX_LIBJS_DIRECT_STRING_ADD', 'VOX_LIBJS_DIRECT_THIS_BINDING',
 			'VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS',
@@ -623,9 +624,14 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 	original_length := w.bytes.len
 	w.align_to(8)
 	header := w.bytes.len
-	w.u32(0)
-	w.u32(0)
-	w.u64(0)
+	if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer {
+		zeros := [code_cache_executable_header_size]u8{}
+		w.append_fixed(&zeros[0], zeros.len)
+	} else {
+		w.u32(0)
+		w.u32(0)
+		w.u64(0)
+	}
 	// The header's 16 bytes keep what follows aligned like the entry itself.
 	start := w.bytes.len
 	w.executable(executable, synthesized) or {
@@ -634,6 +640,13 @@ fn (mut w CodeWriter) sized_executable(executable &Executable, synthesized map[v
 	}
 	length := w.bytes.len - start
 	digest := hash.wyhash_c(unsafe { &u8(w.bytes.data) + start }, u64(length), code_cache_hash_seed)
+	$if little_endian {
+		if code_cache_pack_executable_fields && !code_cache_generic_scalar_writer && !code_cache_legacy_file_writer {
+			fields := [u32(length), 0, u32(digest), u32(digest >> 32)]!
+			unsafe { C.memcpy(&u8(w.bytes.data) + header, &fields[0], sizeof(fields)) }
+			return
+		}
+	}
 	w.put_u32(header, u32(length))
 	w.put_u32(header + 8, u32(digest))
 	w.put_u32(header + 12, u32(digest >> 32))
