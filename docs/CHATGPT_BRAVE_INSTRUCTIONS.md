@@ -1,5 +1,203 @@
 # ChatGPT instruction comparison
 
+## Preparing LibJS function call frames directly on December 6, 2026
+
+The ordinary JavaScript and native builtin call paths start with a
+new or cleared execution context. LibJS now enters these frames
+through the checked stack push while retaining their established
+call environment and empty inline linkage. It also initializes one
+or two arguments directly in the just-allocated frame. The generic
+context entry and argument preparation remain available to their
+other callers. `VOX_LIBJS_DIRECT_CALL_CONTEXT_PUSH=0` restores the
+prior setup for these calls on the same executable.
+
+### Compiled call fixtures
+
+Seven alternating production-preallocation pairs ran 120,000
+iterations per observation. The fixtures call an ordinary
+JavaScript function, a native builtin, or a native host function
+that calls back into JavaScript. A separate seed run compiled
+two, one, and two bodies respectively. Each timed process
+reopened the same bodies with `/usr/bin/false`, zero misses and
+zero new compilation. A 64-iteration diagnostic confirmed the
+same native entry and direct step counts across policies. It
+counted 64, 64, and 128 prepared pushes respectively. Each
+timed observation checked its result and the empty interpreter
+stack. Timing used the calling-thread hardware counter with
+diagnostics off.
+
+| Fixture | Generic frame preparation | Prepared frame path | Median change |
+| --- | ---: | ---: | ---: |
+| Ordinary JavaScript call | 1,445,358,281 | 1,439,687,018 | -0.39% |
+| Native builtin call | 1,367,830,624 | 1,363,118,158 | -0.34% |
+| Native call back into JavaScript | 1,665,983,367 | 1,653,877,716 | -0.73% |
+
+Pairs list generic preparation first.
+
+- JavaScript 1,445,043,312 / 1,439,049,342, 1,445,358,281 /
+  1,439,193,242, 1,445,420,126 / 1,441,724,194, 1,445,200,626 /
+  1,441,621,240, 1,446,717,858 / 1,439,687,018, 1,445,105,654 /
+  1,439,161,018, 1,446,300,872 / 1,441,699,153.
+- Native builtin 1,367,911,971 / 1,363,118,158, 1,368,207,421 /
+  1,363,178,528, 1,367,372,519 / 1,362,119,031, 1,367,443,956 /
+  1,362,959,119, 1,366,766,942 / 1,363,129,855, 1,368,043,769 /
+  1,363,125,250, 1,367,830,624 / 1,362,803,503.
+- Reentrant host 1,665,293,054 / 1,653,877,716, 1,666,235,711 /
+  1,654,072,604, 1,667,856,810 / 1,658,068,923, 1,665,983,367 /
+  1,655,000,577, 1,676,768,128 / 1,653,407,665, 1,663,758,354 /
+  1,653,208,024, 1,665,184,762 / 1,653,747,297.
+
+The initial prototype changed only the push and reduced the
+three medians by 0.11%, 0.07%, and 0.24%. The final prototype
+includes direct initialization for short argument lists.
+
+The fixture source and final production-preallocation binary
+SHA-256 values were
+`8cd465e94cb7cddb9696de1f9a90bd06f665159d0c1ba10df5e5699b0d16b984`
+and `5bf75d3e17c4b05ea21fa915ccda8ae7461e7f5a650a224203a70883bf69977f`.
+Build and timing guards exited zero at 2,227,535,872 and
+89,767,936 bytes peak sampled RSS.
+
+### Focused verification
+
+The argument initialization, native function, context reuse, native
+frame and execution, construction, async, generator, and bytecode
+cache suites passed 54 executions across both policies in default
+GC, no GC, and poisoned production preallocation. The added
+regression checks that a native callback regains its execution
+context after nested JavaScript both returns and throws. The
+existing native and context-reuse checks cover call environments,
+attached argument storage, exposed frames, and the interpreter
+stack limit.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G`. The
+production checks used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap`. The exact upstream AST corpus passed 99 of 100
+and exited 1 on the existing `classes.js` mismatch.
+
+### Managed build on Color LCD
+
+Commit `f484345b1` ran in the managed 33-unit parallel C build.
+Executable SHA-256 was
+`05a5472503c95d40d8290a2475ddddd8dee06eafa261e459b20e3950e2f88bfe`.
+Its verified input seal
+`7e3bea08d6d1a8a1bc8453b013ac4fcd848ff489bb115a1f8d6bd6061ad43020`
+includes the existing local checkout edits. The build guard
+exited zero at 10,858,905,600 bytes peak sampled RSS.
+
+The cold replay compiled 11,946 bodies in 153 in-process batches,
+ran 30,564 native entries, and counted 937,152 prepared frame
+pushes. A fresh process reopened 4,395 native bodies with the
+compiler set to `/usr/bin/false`, zero cache misses, and zero
+compiler calls. It ran 391,773 native entries and counted
+937,138 prepared pushes. Both captures matched the reference
+exactly and passed the content audit with LibJS executing and
+JavaScriptCore uninitialized. Both browsers, the observer,
+and guard exited zero at 731,840,512 bytes peak sampled RSS.
+
+### Cold comparison against Brave
+
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest, shared reference PNG, and pixel comparison
+tool SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`,
+and `fb36bd152de30eb2ab6e00e9c0cacc3f4a6ceff0db5e837d4f6d105bd0153ad9`.
+
+The seven alternating pairs used original archived scripts,
+unfocused 1,024 × 768 viewports at 2×, and a five-second settle.
+Each trial used a fresh process and empty private profile and
+caches. OS filesystem and shader caches were retained. The
+exclusive resource-coalition count begins at launch and ends
+after PNG encoding in Vox. Brave's bracket surrounds PNG
+capture and CDP delivery. GPU and outside-coalition work are
+excluded. Each observation checked laptop display placement.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,350,393,909 | 16,860,056,701–16,970,555,702 | 4,388 |
+| 2 | 26,220,232,551 | 16,920,093,414–17,041,558,807 | 4,255 |
+| 3 | 28,126,878,535 | 17,152,331,893–17,153,492,124 | 3,852 |
+| 4 | 26,038,515,563 | 16,991,837,380–17,080,662,071 | 3,751 |
+| 5 | 26,038,765,804 | 16,793,358,556–16,904,457,951 | 3,747 |
+| 6 | 26,229,946,153 | 17,727,772,549–17,847,226,704 | 3,873 |
+| 7 | 26,474,391,672 | 16,775,337,225–16,909,413,098 | 3,876 |
+
+All seven pairs passed content, exact pixels, placement, ownership
+and clean browser exits. Vox's median was **26,229,946,153**
+retired instructions. Brave's median lower bound was
+**16,920,093,414**. The highest Vox count was **1.6767×** the
+lowest Brave bound. The cohort missed the 90% gate
+(`281,268,785,350 > 150,978,035,025`).
+
+The observer and guard exited 1 on the performance gate. The
+guard adopted all 14 browser roots and 58 processes overall at
+867,844,096 bytes peak sampled RSS. Trials started between
+12:49:35 and 12:51:45 UTC on the 18-CPU host. One-minute load
+at launch ranged from 8.58 to 18.28.
+
+### Same-executable cold controls
+
+Both arms used the same compiled LibJS browser. All eight
+observations passed the full content, exact-pixel, placement,
+and process-ownership checks.
+
+| Pair | Generic frame preparation | Prepared frame path | Bodies compiled, generic / prepared |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,075,565,075 | 26,017,540,978 | 3,872 / 3,870 |
+| 2 | 26,365,258,481 | 26,284,934,409 | 4,003 / 3,745 |
+| 3 | 26,263,663,860 | 25,975,163,185 | 3,999 / 3,874 |
+| 4 | 26,612,074,255 | 26,530,839,787 | 4,003 / 4,002 |
+
+The prepared-frame arm used fewer instructions in all four
+pairs. The median fell from 26,314,461,170 to 26,151,237,694
+(-0.62%). Pairs 1 and 4 compiled nearly the same number of
+bodies and used 58,024,097 and 81,234,468 fewer instructions.
+The middle two pairs had differing compilation counts. The
+ranges overlap across pairs.
+
+The observer and guard exited 0. The guard adopted all eight
+browser roots and 23 processes overall, at 765,149,184 bytes
+peak sampled RSS. Trials started between 12:51:58 and 12:53:03
+UTC on 18 logical CPUs. One-minute load at launch ranged
+from 6.22 to 8.35.
+
+### Live signed-out chat on Color LCD
+
+The tested executable opened a fresh private profile and
+submitted “reply with exactly hello” through the native input
+view. ChatGPT displayed “hello” with LibJS active. The audit
+recorded 907,111 native entries, 7,630 compiled bodies and zero
+script errors with JavaScriptCore uninitialized. Browser, checker
+and guard exited zero at 976,158,720 bytes peak sampled RSS.
+
+The cold comparison used `tools/chatgpt_browser_instructions.py`
+with `--vox-js-engine libjs --unfocused --repeat 7` and the
+pinned archive, PNG reference, pixel checker, and private PID
+registry. The same-executable control used four alternating
+pairs. Live validation used `tools/test_chatgpt_libjs_guest.py
+--built-in-display`.
+
+### Separate cold main-thread traces
+
+Both instrumented visits used an eight-second settle and passed
+content and exact pixels on the built-in display. The direct
+launches inherited the observer's coalition, so these figures
+use the calling main thread. The counts include tracing overhead.
+
+| Measure | Generic frame preparation | Prepared frame path |
+| --- | ---: | ---: |
+| Prepared pushes | 0 | 936,940 |
+| Promise jobs | 4,866,435,811 across 521 jobs | 4,820,494,461 across 519 jobs |
+| Author-queued microtasks | 3,275,510,982 across 42 callbacks | 3,232,750,192 across 42 callbacks |
+| Main-thread retired instructions through PNG | 38,124,226,090 | 38,166,724,730 |
+| Bodies compiled | 3,106 | 3,368 |
+
+Both browsers, the observer, and guard exited zero. The guard
+sampled 817,987,584 bytes peak RSS.
+
 ## Reusing LibJS Promise property reads on December 6, 2026
 
 A cold startup trace on the preceding build attributed 4.79
