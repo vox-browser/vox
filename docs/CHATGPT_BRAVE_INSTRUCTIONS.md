@@ -185,6 +185,15 @@ attempts. The cache activity varied even though every
 visit started from identical native cache files. These
 observed counts cannot isolate a whole-page dispatch gain.
 
+All five nine-miss visits reported one completed module
+preparation and 100 pending modules. They used
+23,370,707,603–23,446,292,783 instructions. The nine
+zero-miss visits reported zero completed or pending module
+preparations and used 22,309,935,323–22,655,733,281
+instructions. These groups include both dispatch policies.
+The audit establishes an association with optional module
+preparation without isolating its cost.
+
 The guard adopted all 14 browser roots and
 sampled 639,696,896 bytes peak RSS.
 This ran at 09:27:46–09:30:27 UTC on 18 logical CPUs. Trial-start
