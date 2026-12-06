@@ -1,5 +1,190 @@
 # ChatGPT instruction comparison
 
+## Reusing pages after LibJS allocation collections on December 6, 2026
+
+The separate traced replay ran executable `3ef71b2ea34e80d92c9b1ec53113a0bc6f952b528e788356a889a59696ff33d3`.
+Six paired collection scopes counted 1,180,959,217 main-thread
+instructions in total. The raw trace joined a compiler message and a
+stage record. Separating their existing text restored a full main-thread
+summary. The active PNG matched the reference. The
+browser and observer exited zero under the guard at 692,715,520
+bytes peak sampled RSS. The trace remains separate from timed trials.
+
+Commit `ac4a7a02c` lets an allocation-triggered sweep reuse mapped free
+pages. The task-boundary, idle, document-retirement and stress
+collections call the collector’s eager page release. The control sets
+`VOX_JS_HEAP_RETAIN_ALLOCATION_PAGES=0`.
+
+### Focused measurements
+
+The initial prototype also retained pages at task boundaries. Seven
+paired observations per case found a 4.55% increase for large
+task-boundary churn, a 1.31% increase for the small case and a
+2.65% reduction for allocation-triggered churn. The final policy
+keeps eager release at task boundaries. The final seven pairs per case
+measure the calling thread over 32 rounds of eight touched blocks.
+Each trial verifies its checksum, retained data, collection count,
+routed bytes and post-idle page release.
+
+| Case | Eager median | Allocation reuse median | Change |
+| --- | ---: | ---: | ---: |
+| Task, 4 MiB blocks | 90,227,474 | 90,004,381 | -0.25% |
+| Task, 128 KiB blocks | 7,213,942 | 7,113,311 | -1.39% |
+| Allocation, 4 MiB blocks | 91,736,232 | 89,977,304 | -1.92% |
+
+Each cell lists eager release followed by allocation-page reuse.
+
+| Pair | Task, 4 MiB | Task, 128 KiB | Allocation, 4 MiB |
+| ---: | ---: | ---: | ---: |
+| 1 | 90,837,133 / 89,926,589 | 7,034,844 / 7,069,169 | 91,425,582 / 89,759,235 |
+| 2 | 89,899,408 / 89,401,133 | 7,213,942 / 7,044,094 | 91,607,224 / 90,462,338 |
+| 3 | 89,990,136 / 90,004,381 | 7,242,002 / 7,113,311 | 92,392,408 / 90,128,416 |
+| 4 | 90,227,474 / 90,265,191 | 7,262,881 / 6,971,882 | 91,753,010 / 90,125,830 |
+| 5 | 89,817,206 / 90,669,147 | 7,326,005 / 7,171,287 | 91,736,232 / 89,977,304 |
+| 6 | 90,710,991 / 89,959,832 | 6,977,382 / 7,165,620 | 91,457,994 / 89,838,029 |
+| 7 | 90,833,380 / 90,786,022 | 7,114,465 / 7,177,251 | 92,331,170 / 89,027,133 |
+
+Both allocation-mode arms collected 31 times. Maximum mapped heap at
+the end of the timed interval was 38,797,312 bytes with eager release
+and 35,258,368 bytes with reuse. The component source and executable
+SHA-256 values were
+`0f5adfc24869692d192803a268b86b3958282cf740e5dff81e6e15d8704ad9d6`
+and `e7b65de0491491f10fff859a9aaeb723a917a9e308a8e2454ceaf30f13c27903`. The compiler used `clang -O2`.
+The build and timing guards exited zero.
+
+Focused heap trigger, scope, JavaScript collection and weak-reference
+checks passed under default GC, no GC and poisoned production
+preallocation. Native heap roots passed under both production policies
+and with 4 MiB stress triggers. The new regression verifies page reuse,
+explicit page release and live data across both collections.
+V revision `93c6188c1f` ran with `-enable-globals -memory-limit 10G`.
+Production adds `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99 of 100 with the existing `classes.js`
+mismatch.
+
+### Production launch comparison
+
+Managed receipt `20261206-094357-0820579f` built 33 parallel production C
+units and passed headless smoke. The executable and verified inputs were
+`3d776ae5e48955588055160f97bd2e1d4d6ae0dae99202139541e864b1c514ab` and
+`75dc1b82ba30137c98ce26b779f7b6f8a44e2d916144bfee0fc05b5e3ef55c66`.
+The input seal includes pre-existing local changes. The build guard
+sampled 10,887,675,904 bytes peak RSS.
+
+The sealed v2 archive ran its author scripts at the original origin.
+Both browsers used fresh private profiles and caches, an unfocused
+1024×768 viewport at scale two and five seconds of settling. OS
+filesystem and shader caches were retained. Counters cover exclusive
+coalition creation through document PNG encoding in Vox and bracket
+capture and CDP delivery in Brave. GPU and outside-coalition work
+are excluded. The driver requires the highest Vox upper bound within
+95% of the lowest Brave lower bound over seven pairs.
+
+The driver pinned 1,411 inputs. The archive manifest, reference audit,
+and PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`.
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox installed bodies | Vox collections |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,000,131,327 | 17,147,313,559–17,160,322,880 | 5,929 | 6 |
+| 2 | 26,921,624,748 | 17,184,202,988–17,200,232,519 | 7,203 | 6 |
+| 3 | 27,328,982,626 | 17,042,835,833–17,057,157,095 | 7,593 | 6 |
+| 4 | 26,493,690,230 | 17,153,379,129–17,164,494,184 | 5,536 | 5 |
+| 5 | 26,936,305,734 | 17,302,994,099–17,310,164,800 | 4,776 | 6 |
+| 6 | 26,759,406,325 | 17,016,337,055–17,031,032,477 | 4,641 | 6 |
+| 7 | 26,844,309,722 | 17,001,947,900–17,011,908,617 | 5,032 | 6 |
+
+Vox’s median was **26,921,624,748** and Brave’s lower-bound
+median was **17,147,313,559**. The conservative ratio was **1.6074**.
+All pairs passed content, exact pixels, ownership and kernel exit checks.
+The comparison and guard exited 1 at the configured gate.
+The guard adopted 55 processes and measured 942,538,752 bytes peak RSS.
+On 18 logical CPUs the trial-start load ranged from 15.07 to 27.14.
+
+### Same-executable allocation collection control
+
+| Pair | Eager release | Page reuse | Compiled bodies, eager / reuse | Collections, eager / reuse |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,323,492,736 | 26,647,596,721 | 4,133 / 4,634 | 5 / 6 |
+| 2 | 27,708,043,072 | 26,766,691,727 | 4,515 / 4,254 | 7 / 6 |
+| 3 | 26,587,826,898 | 26,669,334,673 | 5,668 / 4,641 | 5 / 6 |
+| 4 | 28,276,131,097 | 27,301,881,406 | 7,075 / 7,075 | 7 / 6 |
+| 5 | 28,113,874,657 | 28,543,952,273 | 6,695 / 6,819 | 7 / 7 |
+| 6 | 26,982,893,631 | 27,183,673,181 | 6,436 / 6,944 | 6 / 6 |
+| 7 | 27,016,026,307 | 28,227,933,163 | 6,303 / 6,952 | 6 / 7 |
+
+Medians were 27,016,026,307 with eager release and 27,183,673,181
+with reuse (+0.62%). Reuse was lower in
+2 of seven pairs.
+Collection and compilation activity varied, and the ranges
+overlapped. The whole-page effect remains unresolved.
+Median mapped heap at capture was 222,101,504 bytes with eager release
+and 221,413,376 with reuse.
+All pairs passed content, exact pixels, ownership and kernel exit checks.
+The comparison and guard exited 1 at the configured gate.
+The guard adopted 31 processes and measured 764,084,224 bytes peak RSS.
+On 18 logical CPUs the trial-start load ranged from 10.78 to 19.63.
+
+### Compiled replay and live guest chat
+
+The separate traced production replay recorded 1 allocation reuse
+event across 7 completed collections. The reuse event took
+302,965,085 main-thread instructions during style computation. It ran with
+LibJS. It installed 12,064 bodies in that cold cache and
+matched the active reference. The observer and browser
+exited 0 and 0, respectively. The guard reason was
+`remaining_children` at 674,349,056 sampled bytes. The guard exited 125.
+
+- `train` installed 0 bodies, reopened 4,396,
+  reported 0 misses and made 0 external compiler calls.
+  It ran 391,681 native entries and 14,123,194 directly lowered steps.
+  The browser exited zero. Observer exit 0, guard reason
+  `completed` and 525,664,256 bytes sampled RSS.
+- `reuse` installed 0 bodies, reopened 4,395,
+  reported 0 misses and made 0 external compiler calls.
+  It ran 391,681 native entries and 14,123,230 directly lowered steps.
+  The browser exited zero. Observer exit 0, guard reason
+  `completed` and 536,707,072 bytes sampled RSS.
+
+The fresh-context revisit selected `/usr/bin/false` as compiler. The
+replays’ active PNG matched `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+In a fresh guest session, native typing submitted the test prompt.
+The rendered prompt and “hello” reply had positive text bounds.
+LibJS ran 926,189 native entries and the observer reported
+0 native script errors. JavaScriptCore stayed uninitialized.
+The browser, observer and guard exited zero at 1,113,800,704
+bytes peak sampled RSS. The window PNG SHA-256 was `da6edf848201ffc9d4a65603f3a0860beffce9e12d0a431a474fc3e355c49124`.
+
+### Compiler diagnostics and instruction trace
+
+Commit `f21f9fa94` writes a compiler diagnostic and its newline
+together. In the earlier trace, the compiler worker’s partial record
+and a main-thread stage begin arrived on one line. The native startup
+suite passed with compiler diagnostics enabled in default GC, no GC
+and poisoned production preallocation.
+
+A fresh traced replay on executable
+`f40fdad37315643377060e3ff449275ed0bed345fc6cc5d2042de9456c98ccc6`
+wrote 139 complete compiler lines. The standard thread-stage parser
+reconciled the raw log without editing it. The main-thread capture
+checkpoint counted 44,896,200,062 retired instructions.
+The values below subtract nested stages. Profiling overhead remains
+included, and this diagnostic uses the main-thread endpoint because the
+launch inherited a resource coalition. The capture matched its active
+reference. The browser and observer exited zero, and the memory guard
+flagged remaining children and exited 125 at 700,989,440 bytes
+sampled peak RSS.
+
+| Stage | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 521 | 4,901,958,953 |
+| Queued microtasks | 42 | 3,423,849,215 |
+| Executable preparation | 11,726 | 2,803,528,771 |
+| Heap collection | 6 | 1,147,740,185 |
+
 ## Dispatching LibJS register moves directly on December 6, 2026
 
 A separate cold replay on executable SHA-256 `8efde5c4701575e08b982a78a54d34a4f12071b8b0087efd1789bb6c1aadac31`
