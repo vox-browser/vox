@@ -3,6 +3,7 @@ module libjs
 import os
 
 const disable_native_call_plans = os.getenv('VOX_LIBJS_NATIVE_CALL_PLANS') == '0'
+const direct_native_call_operands = os.getenv('VOX_LIBJS_NATIVE_DIRECT_CALL_OPERANDS') != '0'
 const native_call_argument_spans = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_SPANS') != '0'
 const native_call_argument_pairs = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_PAIRS') != '0'
 
@@ -93,15 +94,31 @@ fn native_planned_call(opaque voidptr, pc u32, operands &u32) u32 {
 
 @[inline]
 fn (mut vm VM) execute_planned_call(mut frame ExecutionContext, instruction &Instruction, executable &Executable, operands &u32) ! {
-	callee := frame.checked_dispatch_value(unsafe { operands[0] })!
-	if callee.is_special_empty_value() {
-		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
-	}
-	receiver := frame.checked_dispatch_value(unsafe { operands[1] })!
-	if receiver.is_special_empty_value() {
-		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	callee_slot := unsafe { operands[0] }
+	receiver_slot := unsafe { operands[1] }
+	length := u64(frame.values.len)
+	mut callee := Value{}
+	mut receiver := Value{}
+	if direct_native_call_operands && u64(callee_slot) < length && u64(receiver_slot) < length {
+		values := unsafe { &Value(frame.values.data) }
+		callee = unsafe { values[callee_slot] }
+		receiver = unsafe { values[receiver_slot] }
+		if u64(callee.bits) == value_empty_bits || u64(receiver.bits) == value_empty_bits {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
+	} else {
+		// An empty callee takes precedence over a missing receiver slot.
+		callee = frame.checked_dispatch_value(callee_slot)!
+		if callee.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
+		receiver = frame.checked_dispatch_value(receiver_slot)!
+		if receiver.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
 	}
 	result := vm.execute_call_instruction_with_argument_slot(instruction, executable, callee, receiver,
 		unsafe { operands[3] }, unsafe { operands[4] })!
+	// An embedder callback can replace the live frame buffer while calling.
 	frame.store_dispatch_value(unsafe { operands[2] }, result)!
 }

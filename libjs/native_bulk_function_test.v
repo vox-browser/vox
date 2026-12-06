@@ -224,6 +224,38 @@ fn test_bulk_call_operands_preserve_receivers_and_exception_targets() {
 	assert vm.interpreter_stack().native_depth == 0
 }
 
+fn test_planned_call_preserves_operand_errors_and_uses_live_destination() {
+	mut vm := VM.create()
+	mut frame := create_simple_execution_context(mut vm)
+	callback := NativeFunction.create(mut vm, vm.realm(), none, fn (mut vm VM) !Value {
+		stack := vm.execution_context_stack()
+		mut caller := unsafe { &ExecutionContext(stack[stack.len - 2]) }
+		caller.values = caller.values.clone()
+		return Value.from_i32(42)
+	}, 0, PropertyName.from_str('replaceRegisters'), none)
+	frame.values = [js_special_empty_value(), js_undefined(), js_special_empty_value()]
+	instruction := &Instruction{op: .call}
+	executable := &Executable{}
+	invalid_receiver := [u32(0), 3, 2, 0, 0]!
+	if _ := vm.execute_planned_call(mut frame, instruction, executable, &invalid_receiver[0]) {
+		assert false, 'an uninitialized callee must fail before looking up the receiver'
+	} else {
+		assert is_throw_completion(err)
+		assert (thrown_value(err).as_object().error_message() or { '' }) == 'Bytecode read an uninitialized operand'
+	}
+	frame.values[0] = Value.from_object(callback.object)
+	if _ := vm.execute_planned_call(mut frame, instruction, executable, &invalid_receiver[0]) {
+		assert false, 'a receiver outside the current frame must fail'
+	} else {
+		assert err.msg() == 'Bytecode frame value index out of range'
+	}
+	operands := [u32(0), 1, 2, 0, 0]!
+	previous := frame.values.data
+	vm.execute_planned_call(mut frame, instruction, executable, &operands[0])!
+	assert frame.values.data != previous
+	assert frame.values[2].as_i32() == 42
+}
+
 fn test_compiled_call_span_requires_adjacent_valid_frame_slots() {
 	executable := &Executable{
 		registers_and_locals_count: 10
