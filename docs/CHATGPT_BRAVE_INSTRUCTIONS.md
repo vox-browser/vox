@@ -1,5 +1,174 @@
 # ChatGPT instruction comparison
 
+## Reusing form-control associations in LibJS named lookups on December 6, 2026
+
+A cold wall-stack sample on the preceding executable recorded 2,694
+main-thread observations, including idle time. Five were inside HTML
+collection traversal. Three of those came from checking a form’s supported
+named properties. Those checks forced the form’s control collection to
+update even after unrelated attribute changes. The sample capture matched
+the reference and reported 28,954 native entries. The browser, sampler and
+guard exited zero at 1,154,596,864 bytes peak sampled RSS. The executable
+SHA-256 was `c25a5c4cf91b47299334eb5816d92d803badbda595f2d096cffd8ed8cb86be50`.
+
+For the named property check, LibJS now reuses discovered control
+associations while the form root, owning document, tree generation and
+`id` and `form` attribute generation stay current. Name and input-type
+checks still read the control’s current values. Indexed reads and successful
+named lookups still use the live form collection and preserve past names.
+`VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS=0` uses the previous
+collection refresh and shares the same compiled cache.
+
+### Focused verification
+
+The DOM live-collection suite passed. Its regression verifies that `name`
+and `class` updates leave the association generation alone, while `form`
+and `id` updates invalidate it. The LibJS bytecode-cache suite passed in
+all three memory modes on V `93c6188c1f` with
+`-enable-globals -memory-limit 10G -cc clang`. The production mode added
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with arena and
+retired-heap poisoning. The three LibJS guards exited zero at
+1,083,080,704, 1,191,051,264 and 1,667,612,672 bytes peak sampled RSS.
+The AST corpus passed 99 of 100 and exited 1 on the existing `classes.js`
+mismatch. The standalone HTML suite’s compile exceeded the aggregate RSS
+guard before execution.
+
+### Production archive protocol
+
+Commit `b063cfdeb` ran in the managed 33-unit C `-prod -parallel-cc` build.
+The executable SHA-256 was
+`dce7023422cc8d534c712f683054cf70e92bf94749e004f066f57714540339c1`.
+The verified input seal
+`313cc6a3f34181fef51b8166f203a4e8e59323e29bc831626d8d607c18c8572c`
+includes preexisting checkout edits. The build guard exited zero at
+10,818,584,576 bytes peak sampled RSS. The managed headless smoke passed.
+
+The archived replays used original author scripts at their original
+origins, an unfocused 1024×768 document at 2× and a five-second settle.
+Every launch used fresh private profiles and caches. OS filesystem and
+shader caches were retained. Window bounds were checked against the
+built-in Color LCD. Retired-instruction counts start at exclusive
+resource-coalition creation and include exited owned helpers. Vox ends at
+PNG encoding. Brave brackets CDP PNG delivery, includes window and target
+setup and excludes the later content audit. The observer and memory guard
+shared a private PID registry for each cohort.
+
+### Same-executable cold controls
+
+| Pair | Earlier lookup | Association reuse | Native bodies, earlier / reuse |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,050,276,755 | 27,299,675,608 | 4,001 / 9,250 |
+| 2 | 25,642,093,918 | 25,716,647,885 | 4,134 / 4,265 |
+| 3 | 26,158,536,059 | 26,611,343,346 | 4,778 / 4,641 |
+| 4 | 26,376,184,350 | 26,978,413,311 | 5,537 / 5,418 |
+
+The medians were 26,104,406,407 with the earlier lookup and 26,794,878,328.5
+with association reuse (+2.65%). The new path used fewer
+instructions in 0 of four pairs. Native compilation varied across runs.
+
+All 8 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 0. The guard
+adopted every browser root and 20 processes overall, at
+774,324,224 bytes peak sampled RSS. Launches began at
+16:13:33–16:14:46 UTC with one-minute loads of 5.56–12.96
+on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The comparison used `tools/chatgpt_browser_instructions.py` with
+`--repeat 7 --vox-js-engine libjs --unfocused` and association reuse
+enabled. The observer verified 1,411 pinned paths throughout. Archive
+manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,945,254,265 | 4,129 | 16,932,226,970–17,057,389,319 |
+| 2 | 26,837,331,799 | 4,003 | 18,026,912,414–18,135,588,379 |
+| 3 | 27,963,818,692 | 4,007 | 17,940,441,221–18,037,461,412 |
+| 4 | 26,618,084,977 | 3,741 | 17,860,674,465–17,989,859,902 |
+| 5 | 27,298,247,783 | 3,744 | 17,712,576,146–17,810,927,699 |
+| 6 | 27,461,977,235 | 5,029 | 17,273,848,042–17,312,098,465 |
+| 7 | 29,498,503,892 | 9,047 | 17,140,980,746–17,255,045,723 |
+
+Vox’s median was 27,298,247,783. Brave’s median lower bound was
+17,712,576,146. The highest Vox observation divided by the lowest
+Brave bound was 1.7422. The result failed the repository’s
+0.90 integer check.
+
+All 14 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 1. The guard
+adopted every browser root and 56 processes overall, at
+876,904,448 bytes peak sampled RSS. Launches began at
+16:15:01–16:17:04 UTC with one-minute loads of 6.94–12.17
+on 18 logical CPUs.
+
+### Native cache and live verification
+
+The cold archived training run compiled 11,257 bodies in 146 in-process
+batches and entered compiled code 31,243 times with zero external compiler
+calls. A fresh process using `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`
+reopened 4,397 compiled bodies, entered native code 391,752 times and
+recorded zero misses or new compilation. Both captures passed content and
+exact-pixel checks with LibJS and JavaScriptCore uninitialized. Both browsers
+and guards exited zero at 739,704,832 and 580,878,336 bytes peak sampled RSS.
+
+Live signed-out ChatGPT displayed “hello” after submitting the test prompt
+through the native input view. It ran on Color LCD with 6,814 compiled
+bodies, 778,778 native entries, zero script errors and JavaScriptCore
+uninitialized. Browser, observer and guard exited zero at 1,005,453,312
+bytes peak sampled RSS.
+
+### Compiled local form fixture
+
+The local document changed an unrelated attribute and checked an absent
+form property 1,000 times against a tree containing 2,048 irrelevant
+nodes. It also verified a newly associated external input shadowing
+`action`, input-type exclusion and a live name change. The first fixture
+exposed existing stale form-name behavior after removing the external
+input’s `form` attribute, which the earlier lookup reproduced. The timed
+fixture exercises the association and name changes covered by the shortcut.
+Its SHA-256 was `6237c79f5e015b04f9fc3fddbf09f533aa0f9b3d252c868e8010855e526d19b1`.
+
+Every timed run matched the seed PNG and returned the checksum 27,000. The
+fresh timed processes reopened five compiled bodies with `/usr/bin/false`,
+zero misses and no compiler invocations. Both diagnostic probes recorded
+five native entries and 18,549 directly lowered steps. Counts in the
+seven timed pairs use the browser process counter through PNG encoding.
+The direct launches share an observer coalition and use only the browser
+process counter. Native diagnostics were disabled during timing.
+
+| Pair | Earlier lookup | Association reuse |
+| ---: | ---: | ---: |
+| 1 | 2,584,497,471 | 1,901,275,120 |
+| 2 | 2,599,058,135 | 1,899,018,779 |
+| 3 | 2,585,235,515 | 1,902,940,044 |
+| 4 | 2,585,456,850 | 1,902,380,977 |
+| 5 | 2,591,079,956 | 1,901,624,243 |
+| 6 | 2,593,948,181 | 1,914,886,865 |
+| 7 | 2,583,958,487 | 1,900,831,190 |
+
+The medians were 2,585,456,850 and 1,901,624,243 instructions (-26.45%).
+The guard exited zero at 165,576,704 bytes peak sampled RSS.
+
+The shortcut is opt-in after the archive comparison. Commit `b82878691` enables it only with `VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS=1`.
+
+The managed opt-in build published with executable SHA-256
+`c7d89b62776429e73dae977966a9e3ef21e1fbd2ccec8e2c07231ee70952e7cf`
+and verified input seal
+`770ea0c4447d0ff4f8f6221f86094c9e1618f5d1b94a28c4485db902ed238a00`.
+Its 33-unit build and headless smoke exited zero. A fresh default-policy
+archive replay on Color LCD passed content and exact-pixel checks and
+recorded 2,723 compiled bodies, 14,939 native entries and zero external
+compiler calls. Its browser and guard exited zero at 737,329,152 bytes
+peak sampled RSS.
+
 ## Mapping eager LibJS batches at script boundaries on December 6, 2026
 
 LibJS’s normal eager cache scheduler uses a timer and passes compilation
