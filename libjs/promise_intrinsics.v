@@ -17,14 +17,16 @@ mut:
 	reject_  Value
 	// A capability of the unmodified intrinsic %Promise% defers its resolving
 	// functions (two native functions, ~1.4 KB) until a caller needs them as
-	// values. settle() runs their steps directly with the same shared
-	// [[AlreadyResolved]] record the functions receive when they are created.
+	// values. Keep [[AlreadyResolved]] on the capability until the functions
+	// need a shared record that can outlive it.
 	deferred_promise &Promise               = unsafe { nil }
 	deferred_state   &PromiseResolvingState = unsafe { nil }
 	deferred_realm   &Realm                 = unsafe { nil }
+	deferred_already_resolved bool
 }
 
 const eager_promise_resolving_functions = os.getenv('VOX_LIBJS_EAGER_PROMISE_RESOLVERS') == '1'
+const defer_promise_resolution_state = os.getenv('VOX_LIBJS_DEFER_PROMISE_RESOLUTION_STATE') != '0'
 const reuse_promise_property_reads = os.getenv('VOX_LIBJS_REUSE_PROMISE_PROPERTY_READS') != '0'
 const promise_then_key = PropertyName.from_str('then')
 
@@ -46,8 +48,11 @@ pub fn (capability &JSPromiseCapability) reject_function(mut vm VM) Value {
 fn (capability &JSPromiseCapability) materialize_resolving_functions(mut vm VM) {
 	if capability.deferred_promise == unsafe { nil } || !capability.resolve_.is_undefined() { return }
 	mut owner := unsafe { &JSPromiseCapability(capability) }
+	if owner.deferred_state == unsafe { nil } {
+		owner.deferred_state = &PromiseResolvingState{already_resolved: owner.deferred_already_resolved}
+	}
 	owner.resolve_, owner.reject_ = create_promise_resolving_functions_in(mut vm, capability.deferred_realm,
-		capability.deferred_promise, capability.deferred_state)
+		capability.deferred_promise, owner.deferred_state)
 }
 
 // settle() for callers that return the call's completion value.
@@ -60,8 +65,15 @@ pub fn (capability &JSPromiseCapability) settle_value(mut vm VM, rejects bool, v
 pub fn (capability &JSPromiseCapability) settle(mut vm VM, rejects bool, value Value) ! {
 	if capability.deferred_promise != unsafe { nil } {
 		mut state := capability.deferred_state
-		if state.already_resolved { return }
-		state.already_resolved = true
+		if state == unsafe { nil } {
+			mut owner := unsafe { &JSPromiseCapability(capability) }
+			if owner.deferred_already_resolved { return }
+			// Publish before reading then, which can expose and call either resolver.
+			owner.deferred_already_resolved = true
+		} else {
+			if state.already_resolved { return }
+			state.already_resolved = true
+		}
 		if rejects {
 			mut target := capability.deferred_promise
 			target.reject(mut vm, value)
@@ -209,10 +221,18 @@ fn new_intrinsic_promise_capability(mut vm VM, constructor Value, own_prototype 
 			get_prototype_from_constructor(mut vm, constructor.as_object(), fn (realm &Realm) &Object { return realm.promise_prototype or { panic('Missing Promise prototype') } })!
 		}
 		object, promise := create_builtin_promise(mut vm, prototype)
+		state := if defer_promise_resolution_state {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.inline_promise_resolution_states++ }
+			}
+			unsafe { &PromiseResolvingState(nil) }
+		} else {
+			&PromiseResolvingState{}
+		}
 		return &JSPromiseCapability{
 			promise:          Value.from_object(object)
 			deferred_promise: promise
-			deferred_state:   &PromiseResolvingState{}
+			deferred_state:   state
 			deferred_realm:   vm.realm()
 		}
 	}

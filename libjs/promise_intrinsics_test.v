@@ -176,6 +176,33 @@ fn test_deferred_resolving_functions_share_already_resolved_with_settle() {
 	assert fourth_record.state == .fulfilled && fourth_record.result.as_i32() == 1
 }
 
+fn test_then_getter_can_materialize_resolvers_during_settlement() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	capability := new_promise_capability(mut vm, Value.from_object(vm.realm().promise_constructor_record()))!
+	record := capability.promise.as_object().exotic_object_slots().promise_record?
+	if defer_promise_resolution_state && !eager_promise_resolving_functions {
+		assert capability.deferred_state == unsafe { nil }
+	}
+	mut thenable := Object.create(vm.realm(), vm.realm().object_prototype)
+	getter := NativeFunction.create(mut vm, vm.realm(), vm.realm().function_prototype,
+		fn [capability, record] (mut vm VM) !Value {
+			assert record.state == .pending
+			reject := capability.reject_function(mut vm)
+			call(mut vm, reject, js_undefined(), [Value.from_i32(42)])!
+			assert record.state == .pending
+			return js_undefined()
+		}, 0, PropertyName.from_str('get then'), none).object
+	thenable.define_direct_accessor(promise_then_key, getter, none, 0)
+	value := Value.from_object(thenable)
+	capability.settle(mut vm, false, value)!
+	assert record.state == .fulfilled && same_value(record.result, value)
+	if !eager_promise_resolving_functions {
+		assert capability.deferred_state != unsafe { nil }
+		assert capability.deferred_state.already_resolved
+	}
+}
+
 fn test_host_installed_promise_prototype_getter_uses_the_generic_executor() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

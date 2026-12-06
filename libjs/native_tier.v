@@ -149,6 +149,7 @@ pub mut:
 	keyed_collection_index_builds u64
 	compact_keyed_collection_indexes u64
 	inline_promise_reaction_pairs u64
+	inline_promise_resolution_states u64
 	reused_promise_prototype_reads u64
 	prepared_call_context_pushes u64
 	array_like_apply_calls u64
