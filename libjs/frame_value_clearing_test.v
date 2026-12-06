@@ -55,3 +55,17 @@ fn test_bulk_frame_clearing_preserves_and_releases_held_constant_spans() {
 		assert unsafe { backing[start].is_undefined() && backing[start + 1].is_undefined() }
 	}
 }
+
+fn test_frame_value_span_leaves_adjacent_slots_untouched() {
+	for count in 0 .. 18 {
+		mut values := []Value{len: 24, init: Value.from_i32(i32(index + 1))}
+		clear_frame_value_span(values, 3, count)
+		for index, value in values {
+			if index >= 3 && index < 3 + count {
+				assert value.is_undefined()
+			} else {
+				assert value.as_double() == index + 1
+			}
+		}
+	}
+}

@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const inline_short_frame_clears = os.getenv('VOX_LIBJS_INLINE_SHORT_FRAME_CLEARS') != '0'
+
 $if test {
 	__global direct_frame_clears_disabled bool
 	__global direct_frame_clears_diagnostics bool
@@ -27,7 +31,25 @@ fn use_direct_frame_clears() bool {
 @[inline]
 fn clear_frame_value_span(values []Value, start int, count int) {
 	if count == 0 { return }
-	unsafe { vmemset(&Value(values.data) + start, 0, count * int(sizeof(Value))) }
+	unsafe {
+		mut target := &Value(values.data) + start
+		if inline_short_frame_clears && count <= 8 {
+			if count >= 4 {
+				// The first and last four values cover the span. These
+				// constant-sized stores may overlap within it.
+				vmemset(target, 0, 4 * int(sizeof(Value)))
+				vmemset(target + count - 4, 0, 4 * int(sizeof(Value)))
+			} else {
+				target[0] = Value{}
+				if count > 1 {
+					target[1] = Value{}
+					target[count - 1] = Value{}
+				}
+			}
+		} else {
+			vmemset(target, 0, count * int(sizeof(Value)))
+		}
+	}
 }
 
 // clear_reused_values() except the constants the frame keeps.
