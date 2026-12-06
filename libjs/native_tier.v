@@ -83,6 +83,8 @@ pub mut:
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
 	native_binding_write_steps u64
+	native_this_read_steps u64
+	interpreted_this_read_steps u64
 	direct_this_binding_reads u64
 	compact_binding_references u64
 	retained_binding_slot_reads u64
@@ -377,6 +379,8 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		&& invocation.operand_slots != unsafe { nil } && use_native_dynamic_dispatch()
 	binding_write := instruction.op in [.set_binding, .initialize_binding] && direct_binding_write_dispatch
 		&& !checked_interpreter_operands && use_native_dynamic_dispatch()
+	this_read := instruction.op == .resolve_this_binding && direct_this_dispatch
+		&& !checked_interpreter_operands && use_native_dynamic_dispatch()
 	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
 		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
 			.typeof_binding, .get_callee_and_this]
@@ -398,6 +402,18 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 				instruction.lhs.validated_slot(invocation.executable)
 			}
 			vm.execute_native_binding_write(frame, instruction, invocation.executable, argument_slot, pc)
+		}
+		else if this_read {
+			if diagnostic_tier != unsafe { nil } {
+				diagnostic_tier.activity.direct_slow_steps++
+				diagnostic_tier.activity.native_this_read_steps++
+			}
+			destination := if invocation.operand_slots != unsafe { nil } {
+				unsafe { u32(invocation.operand_slots[pc].dst) }
+			} else {
+				instruction.dst.validated_slot(invocation.executable)
+			}
+			vm.execute_native_this_read(mut frame, destination, pc)
 		}
 		else if direct {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.direct_slow_steps++ }

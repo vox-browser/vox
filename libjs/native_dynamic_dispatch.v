@@ -514,6 +514,12 @@ fn (mut vm VM) execute_native_binding_write(frame &ExecutionContext, instruction
 	return pc + 1
 }
 
+fn (mut vm VM) execute_native_this_read(mut frame ExecutionContext, destination u32, pc u32) !u32 {
+	value := vm.resolve_this_binding()!
+	frame.store_dispatch_value(destination, value)!
+	return pc + 1
+}
+
 fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	next := frame.program_counter + 1

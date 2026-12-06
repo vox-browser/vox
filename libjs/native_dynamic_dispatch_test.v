@@ -170,6 +170,10 @@ fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
 		function ordinary() { return this; }
 		function strictThis() { "use strict"; return this; }
 		function arrow() { return (() => this)(); }
+		function scopedArrow() {
+			const outer = this;
+			with ({ ignored: true }) { return (() => this)() === outer; }
+		}
 		class Base {}
 		class Child extends Base {
 			constructor() {
@@ -180,9 +184,9 @@ fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
 			}
 		}
 		function verifyThis() {
-			const receiver = {ordinary, strictThis, arrow};
+			const receiver = {ordinary, strictThis, arrow, scopedArrow};
 			return receiver.ordinary() === receiver && receiver.strictThis() === receiver &&
-				receiver.arrow() === receiver && ordinary() === globalThis &&
+				receiver.arrow() === receiver && receiver.scopedArrow() && ordinary() === globalThis &&
 				strictThis() === undefined && strictThis.call(null) === null && new Child().ready;
 		}
 		verifyThis();')!.as_bool()
@@ -193,7 +197,14 @@ fn test_native_this_reads_preserve_receivers_and_uninitialized_derived_this() {
 		assert dynamic_test_run(mut vm, 'verifyThis()')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.entries > 0) == native
-		assert activity.generic_fallbacks.any(it.opcode == 'resolve_this_binding') == native
+		assert activity.generic_fallbacks.any(it.opcode == 'resolve_this_binding') ==
+			(native && (!direct_this_dispatch || checked_interpreter_operands))
+		assert (activity.native_this_read_steps > 0) ==
+			(native && direct_this_dispatch && !checked_interpreter_operands)
+		if !native {
+			assert (activity.interpreted_this_read_steps > 0) ==
+				(direct_this_dispatch && inline_interpreter_dispatch && os.getenv('VOX_LIBJS_SLOW_CALLING_DISPATCH') == '')
+		}
 		assert (activity.direct_this_binding_reads >= 6) == direct_this_binding
 	}
 }
