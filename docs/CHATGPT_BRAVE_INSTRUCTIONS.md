@@ -1,5 +1,178 @@
 # ChatGPT instruction comparison
 
+## Reusing retained LibJS binding slots on December 6, 2026
+
+The baseline production executable had SHA-256
+`e725312b05a88d01014de604023a2438632c600c71949db8d64aaf99ff5e380d`.
+Its active archive revisit reopened 4,395 compiled
+bodies with the compiler disabled. It counted 145,779
+retained binding resolutions, 1,962 retained reads
+and 144,155 writes dispatched from compiled code.
+The cold and warm visits matched their active 1× PNG reference, and the
+browsers, drivers and guards exited zero. The guard sampled 694,894,592
+and 563,101,696 bytes respectively.
+
+A retained reference already records the chosen environment and the
+resolved declarative slot. LibJS now checks that the slot is live and
+still has the requested UTF-16 name before reading its value or writing
+to an initialized mutable binding. This works after reentry and
+suspension because the check reads the current binding storage. The
+normal environment methods handle module imports, object scopes,
+deleted bindings, uninitialized values and read-only writes.
+`VOX_LIBJS_RETAINED_BINDING_SLOTS=0` selects the ordinary lookup in
+the same executable. The switch preserves bytecode and native cache
+identity.
+
+### Compiled fixtures
+
+Each fixture ran 120,000 iterations and checked the result 540,000.
+The measured calling thread reopened two or three native bodies
+with `/usr/bin/false` as its compiler. Reopening and verification
+were outside the interval. An untimed invocation confirmed equal
+native entries and directly lowered steps in both policies. The
+enabled closure fixtures counted 16 successful slot reads and 33
+writes in that invocation. The `with` workload used the object
+environment for its target and counted 16 reads and 17 writes for
+its declarative loop counter. An initial fixture expected the
+`with` workload to have zero declarative accesses. The retained
+fixture checks the actual mix.
+
+| Workload | Name lookup median | Slot lookup median | Change |
+| --- | ---: | ---: | ---: |
+| One captured binding | 640,884,172 | 609,208,698 | -4.94% |
+| Closure with 40 additional bindings | 728,159,090 | 643,205,369 | -11.67% |
+| Object scope with a declarative loop counter | 2,376,025,124 | 2,359,096,847 | -0.71% |
+
+| Pair | One binding, name / slot | Forty additional bindings, name / slot | Object scope, name / slot |
+| ---: | ---: | ---: | ---: |
+| 1 | 640,650,008 / 609,208,698 | 729,805,142 / 643,217,766 | 2,376,279,736 / 2,359,154,822 |
+| 2 | 640,884,172 / 608,478,171 | 728,336,398 / 643,286,818 | 2,384,500,595 / 2,359,096,847 |
+| 3 | 640,948,187 / 609,226,728 | 727,944,255 / 642,883,769 | 2,372,972,323 / 2,365,403,587 |
+| 4 | 641,083,142 / 609,263,390 | 728,511,482 / 643,205,369 | 2,380,566,161 / 2,354,055,938 |
+| 5 | 641,806,394 / 607,966,797 | 727,541,880 / 643,151,397 | 2,373,272,652 / 2,364,263,032 |
+| 6 | 640,826,601 / 608,255,156 | 727,789,111 / 643,051,120 | 2,376,025,124 / 2,356,484,864 |
+| 7 | 640,808,633 / 609,271,923 | 728,159,090 / 644,289,037 | 2,373,678,704 / 2,353,941,502 |
+
+Fixture source and executable SHA-256 were
+`37f8f54512926cfc45a9b268ca85fe6d08e93d4ac373c17ad7d919a79d905ee0` and
+`ac27f80ec9b40e71096a7f371b0e426022a0320ed1acc867017933872e39fff0`. The component build and all 42
+timed observations exited zero. The build guard sampled
+2,064,138,240 bytes, and the fixture guard sampled
+134,430,720 bytes. Focused compiler jobs shared the host
+during the fixture measurements.
+
+Native dispatch, `with`, generator execution and code-cache
+tests passed in default GC, no GC and poisoned production
+preallocation. Twenty-seven executions covered both slot policies
+and the separately selected compact-reference representation.
+Regressions checked a binding deleted and recreated in its selected
+environment, module imports, compound assignment order, read-only
+bindings and temporal dead zones. V `0.5.2 93c6188` used
+`-memory-limit 10G -enable-globals -cc clang`. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with staged
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero at 1,769,439,232 bytes.
+The exact AST corpus passed 99 of 100 and exited 1 with the existing
+`classes.js` mismatch.
+
+### Production build and capture scope
+
+Production receipt `20261206-045856-abbd4021` published commit
+`4ddaa86ed` with
+33 parallel C units. Executable SHA-256 was
+`398dce5d2ed84ae0a5a7293e1df5986541dce267ce0b3958674ede22379b5783`.
+Verified build-input SHA-256 was
+`18d72f7260668a869d1114d870074b72f2e3e78c44e9c2de09ff52d32aec6782`.
+The build and explicit LibJS headless smoke passed. Build guard
+peak sampled RSS was 10,769,170,432 bytes.
+
+Both browsers loaded the sealed author scripts at their original
+origin with an unfocused 1024×768 viewport at 2×, five seconds
+of settlement and fresh profiles and caches. OS filesystem and
+shader caches were retained. The manifest and reference PNG
+SHA-256 values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The exclusive coalition interval begins at launch. Vox ends at
+PNG encoding, and the Brave interval brackets capture and CDP
+delivery with ownership auditing. Both include exited coalition
+helpers and exclude GPU and outside-coalition services.
+
+### Same-executable cold replay
+
+Both arms used the same LibJS-enabled Vox executable and the
+same capture scope.
+
+| Pair | Name lookup instructions | Slot lookup instructions | Name / slot bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,463,814,648 | 26,434,568,317 | 3,874 / 3,742 |
+| 2 | 26,548,716,199 | 26,455,310,663 | 3,747 / 3,747 |
+| 3 | 26,538,485,700 | 26,366,327,992 | 3,747 / 3,747 |
+| 4 | 26,435,547,474 | 26,439,942,536 | 3,880 / 3,873 |
+| 5 | 26,671,359,698 | 27,192,662,312 | 3,745 / 4,006 |
+| 6 | 26,441,410,719 | 26,388,927,485 | 3,741 / 3,873 |
+| 7 | 26,379,651,164 | 26,587,088,581 | 3,871 / 3,744 |
+
+All seven pairs passed exact pixels, content, input identity,
+process ownership and kernel exit checks. Vox with slot lookup used a median of 26,439,942,536 instructions and the comparison median lower
+bound was 26,463,814,648. The slot arm led in 4 of seven pairs and its median was -0.09%
+relative to the name-lookup arm. The ranges overlapped and compilation
+counts varied, so the whole-page effect remains unresolved. This
+cohort leaves the 5,000,000-instruction broad-check checkpoint open.
+The browser guard adopted 42 processes
+and sampled 786,972,672 bytes peak RSS. The comparator and
+guard exited 1. One-minute launch loads on the
+18-CPU host ranged from 8.42 to 16.94.
+
+### Cold comparison with Brave
+
+| Pair | Vox instructions | Brave lower–upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,431,848,426 | 17,266,691,524–17,273,932,903 | 3,877 |
+| 2 | 26,288,062,304 | 16,783,372,422–16,804,176,097 | 3,744 |
+| 3 | 26,445,385,902 | 16,780,214,452–16,806,970,139 | 4,001 |
+| 4 | 26,564,688,283 | 16,870,822,196–16,877,915,165 | 3,878 |
+| 5 | 26,757,861,134 | 16,822,537,887–16,833,457,662 | 3,881 |
+| 6 | 26,417,451,403 | 16,805,916,008–16,844,301,587 | 3,997 |
+| 7 | 26,578,435,399 | 16,838,264,809–16,868,699,733 | 3,869 |
+
+All seven pairs passed exact pixels, content, input identity,
+process ownership and kernel exit checks. Vox with slot lookup used a median of 26,445,385,902 instructions and the comparison median lower
+bound was 16,822,537,887. The highest Vox to lowest Brave ratio was 1.5946.
+The browser guard adopted 60 processes
+and sampled 871,383,040 bytes peak RSS. The comparator and
+guard exited 1. One-minute launch loads on the
+18-CPU host ranged from 8.47 to 12.24.
+
+### Active archived and live checks
+
+The active cold archive compiled 14,142 bodies in
+247 mapped batches, made zero external compiler calls and
+ran 26,779 native entries. The slot path recorded
+1,962 reads and 144,155
+writes, including interpreter use. A fresh process with
+`/usr/bin/false` as the compiler reopened 4,395 bodies with
+zero cache misses and ran 391,775 native entries and
+14,118,913 directly lowered steps. It recorded
+1,962 slot reads and
+144,155 slot writes. Both visits matched
+the active 1× PNG reference. Browser, driver and guard exited zero
+on both qualifying visits. The corresponding peak sampled RSS
+values were 713,097,216 and 559,661,056 bytes.
+
+A fresh signed-out browser submitted “reply with exactly hello”
+and displayed “hello,” both with nonzero text geometry. LibJS
+compiled 12,021 bodies, reached 1,329,973
+native entries and executed 45,000,740 directly lowered
+steps. JavaScriptCore stayed uninitialized in every diagnostic.
+Live browser, driver and guard exited zero with 1,063,714,816
+bytes peak sampled RSS. The live window PNG SHA-256 was
+`48ca50d00c38dfa95cf067a978611ca1d2e06bf88d89fb782ac3de1d8197cf48`.
+
 ## Writing LibJS instructions into reserved buffers on December 6, 2026
 
 An instrumented active cold replay used executable SHA-256
