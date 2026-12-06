@@ -75,7 +75,12 @@ fn test_cached_annex_b_block_functions_copy_fresh_closures_without_a_compiler() 
 		assert block_function_eval(mut vm, 'function outer(){var saved=[];for(let n=0;n<3;n++){saved.push(f);function f(){return n+40}}return saved[0]()===40&&saved[2]()===42&&f()===42&&saved[0]!==saved[2]}outer()')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
-		if visit==1 { assert stats.cache_hits>0&&stats.cache_misses==0&&stats.compiler_invocations==0&&activity.entries>0 }
+		if visit==1 {
+			assert stats.cache_hits>0&&stats.cache_misses==0&&stats.compiler_invocations==0&&activity.entries>0
+			assert (activity.direct_variable_write_steps > 0) == (direct_variable_write_dispatch && !checked_interpreter_operands)
+			assert activity.generic_fallbacks.any(it.opcode == 'set_variable')
+				== (!direct_variable_write_dispatch || checked_interpreter_operands)
+		}
 		vm.close_native_code()!
 	}
 }

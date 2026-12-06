@@ -92,6 +92,8 @@ pub mut:
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
 	native_binding_write_steps u64
+	direct_variable_write_steps u64
+	variable_write_hint_hits u64
 	native_this_read_steps u64
 	interpreted_this_read_steps u64
 	native_in_steps u64
@@ -403,6 +405,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		.set_binding, .initialize_binding {
 			if !checked_interpreter_operands && direct_binding_write_dispatch { NativeSlowHandler.binding_write } else { .generic }
 		}
+		.set_variable {
+			if !checked_interpreter_operands && direct_variable_write_dispatch { NativeSlowHandler.binding_write } else { .generic }
+		}
 		.resolve_this_binding {
 			if !checked_interpreter_operands && direct_this_dispatch { NativeSlowHandler.this_read } else { .generic }
 		}
@@ -482,7 +487,9 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			vm.define_native_literal_operand(frame, instruction, unsafe { &invocation.operand_slots[pc] })
 		}
 		else if handler == .binding_write {
-			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_write_steps++ }
+			if diagnostic_tier != unsafe { nil } && instruction.op != .set_variable {
+				diagnostic_tier.activity.native_binding_write_steps++
+			}
 			argument_slot := if has_slots {
 				unsafe { u32(invocation.operand_slots[pc].lhs) }
 			} else {

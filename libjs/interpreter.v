@@ -6,6 +6,7 @@ import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
 const direct_binding_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH') != '0'
+const direct_variable_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH') != '0'
 const direct_this_dispatch = os.getenv('VOX_LIBJS_DIRECT_THIS_DISPATCH') != '0'
 const direct_in_dispatch = os.getenv('VOX_LIBJS_DIRECT_IN_DISPATCH') != '0'
 const direct_addition_dispatch = os.getenv('VOX_LIBJS_DIRECT_ADDITION_DISPATCH') != '0'
@@ -165,17 +166,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			vm.execute_binding_write(instruction, executable, left)!
 		}
 		.set_variable {
-			name := executable.get_identifier(instruction.identifier)
-			mut environment := frame.variable_environment or {
-				return error('Frame has no variable environment')
-			}
-			if instruction.annex_b && environment.is_global_environment() {
-				global := unsafe { &GlobalEnvironment(environment_identity(environment)) }
-				if global.has_lexical_declaration(name) || !global.can_declare_global_function(name) {
-					return next
-				}
-			}
-			environment.set_mutable_binding(mut vm, name, left, instruction.strict)!
+			vm.execute_variable_write(frame, instruction, executable, left, false)!
 		}
 		.not_op {
 			result = Value.from_bool(!left.to_boolean())
@@ -645,6 +636,7 @@ fn compute_inline_handlers() []u8 {
 			.put_property { InlineHandler.property_write }
 			.get_callee_and_this { InlineHandler.callee_read }
 			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
+			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
 			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
 			else { InlineHandler.slow }

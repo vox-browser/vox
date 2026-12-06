@@ -24,6 +24,43 @@ fn test_binding_writes_resolve_captured_global_and_object_scopes() {
 	assert binding_write_eval(mut vm, 'function s(){undeclared_sloppy=4}s();globalThis.undeclared_sloppy')!.as_double() == 4
 }
 
+fn test_variable_write_hints_follow_the_live_own_variable_binding() {
+	mut vm := VM.create()
+	mut frame := create_simple_execution_context(mut vm)
+	mut variables := FunctionEnvironment.create(none)
+	mut lexicals := DeclarativeEnvironment.create(Environment(variables))
+	name := utf16_string('target')
+	decoy := utf16_string('decoy')
+	variables.create_mutable_binding(mut vm, decoy, false)!
+	variables.initialize_binding(mut vm, decoy, Value.from_i32(8), .normal)!
+	variables.create_mutable_binding(mut vm, name, true)!
+	variables.initialize_binding(mut vm, name, Value.from_i32(1), .normal)!
+	lexicals.create_mutable_binding(mut vm, name, false)!
+	lexicals.initialize_binding(mut vm, name, Value.from_i32(7), .normal)!
+	frame.variable_environment = Environment(variables)
+	frame.lexical_environment = Environment(lexicals)
+	instruction := Instruction{op: .set_variable, strict: true}
+	executable := &Executable{identifier_table: [name], instructions: [instruction], binding_hints: [u32(0)]}
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	vm.execute_variable_write(frame, &instruction, executable, Value.from_i32(42), true)!
+	vm.execute_variable_write(frame, &instruction, executable, Value.from_i32(43), true)!
+	assert executable.binding_hints[0] == 1
+	assert variables.get_binding_value(mut vm, name, true)!.as_i32() == 43
+	assert variables.get_binding_value(mut vm, decoy, true)!.as_i32() == 8
+	assert lexicals.get_binding_value(mut vm, name, true)!.as_i32() == 7
+	assert variables.delete_binding(mut vm, name)!
+	variables.create_immutable_binding(mut vm, name, true)!
+	variables.initialize_binding(mut vm, name, Value.from_i32(9), .normal)!
+	if _ := vm.execute_variable_write(frame, &instruction, executable, Value.from_i32(44), true) {
+		assert false, 'A stale hint must not bypass assignment to an immutable binding'
+	} else {
+		assert is_throw_completion(err) && thrown_value(err).as_object().error_kind()? == .type_error
+	}
+	assert variables.get_binding_value(mut vm, name, true)!.as_i32() == 9
+	assert vm.diagnose_native_code(false)!.variable_write_hint_hits == 1
+}
+
 fn test_binding_writes_keep_reference_and_type_errors() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

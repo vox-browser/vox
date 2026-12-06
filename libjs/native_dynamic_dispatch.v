@@ -493,6 +493,12 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 }
 
 fn (mut vm VM) execute_binding_write(instruction &Instruction, executable &Executable, value Value) ! {
+	if instruction.op == .set_variable {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.direct_variable_write_steps++ }
+		}
+		return vm.execute_variable_write(vm.current_context(), instruction, executable, value, true)
+	}
 	name := executable.get_identifier(instruction.identifier)
 	initialize := instruction.op == .initialize_binding
 	if retain_bound_call_environments { vm.expose_current_call_environment() }
@@ -504,6 +510,42 @@ fn (mut vm VM) execute_binding_write(instruction &Instruction, executable &Execu
 		return reference.initialize_referenced_binding(mut vm, value, .normal)
 	}
 	return reference.put_value(mut vm, value)
+}
+
+fn (mut vm VM) execute_variable_write(frame &ExecutionContext, instruction &Instruction,
+	executable &Executable, value Value, use_hint bool) ! {
+	name := &executable.identifier_table[instruction.identifier]
+	mut environment := frame.variable_environment or { return error('Frame has no variable environment') }
+	if use_hint && executable.binding_hints.len == executable.instructions.len {
+		// Hoists write to the variable environment even when the current
+		// lexical environment differs. Share the existing instruction table
+		// when reads already allocated it, and validate the live own binding.
+		mut declarative := native_declarative_binding_environment(environment)
+		if declarative != unsafe { nil } && !declarative.permanently_screwed_by_eval {
+			coordinate := executable.binding_hint(frame.program_counter)
+			index := unsafe { *coordinate }
+			if index <= binding_hint_index_mask {
+				mut binding := declarative.hinted_binding(int(index), name)
+				if binding != unsafe { nil } && binding.initialized && binding.mutable_ {
+					binding.value = value
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.variable_write_hint_hits++ }
+					}
+					return
+				}
+			}
+			resolved := declarative.find_binding_index(*name)
+			if resolved >= 0 {
+				record_binding_coordinate(coordinate, true, 0, resolved)
+				return declarative.set_mutable_binding_direct(mut vm, resolved, value, instruction.strict)
+			}
+		}
+	}
+	if instruction.annex_b && environment.is_global_environment() {
+		global := unsafe { &GlobalEnvironment(environment_identity(environment)) }
+		if global.has_lexical_declaration(*name) || !global.can_declare_global_function(*name) { return }
+	}
+	return environment.set_mutable_binding(mut vm, *name, value, instruction.strict)
 }
 
 fn (mut vm VM) execute_native_binding_write(frame &ExecutionContext, instruction &Instruction,
