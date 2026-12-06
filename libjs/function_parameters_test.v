@@ -34,6 +34,28 @@ fn test_default_parameter_tdz_and_body_environment_separation() {
 	assert parameters_eval(mut vm, 'function f(a=1){try{throw 2}catch(e){return a+e}};f(40)===42')!.as_bool()
 }
 
+fn test_body_entry_keeps_the_parameter_environment_if_copying_a_binding_throws() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut parameters := FunctionEnvironment.create(none)
+	name := utf16_string('stillPending')
+	parameters.create_mutable_binding(mut vm, name, false)!
+	mut frame := ExecutionContext.create(reserved_register_count, []Value{}, 0)
+	frame.lexical_environment = Environment(parameters)
+	frame.variable_environment = Environment(parameters)
+	executable := &Executable{global_bindings: [GlobalBinding{name: name}]}
+	for use_slot in [false, true] {
+		if _ := enter_function_body(mut vm, mut frame, executable, use_slot) {
+			assert false, 'An uninitialized parameter cannot enter the function body'
+		} else {
+			assert is_throw_completion(err)
+			assert thrown_value(err).as_object().error_message()?.contains('stillPending')
+		}
+		assert environment_identity(frame.lexical_environment?) == voidptr(parameters)
+		assert environment_identity(frame.variable_environment?) == voidptr(parameters)
+	}
+}
+
 fn test_rest_parameters_make_fresh_arrays_without_mapping_arguments() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -106,13 +128,20 @@ fn test_non_simple_parameters_reuse_native_code_in_a_fresh_vm() {
 		create_simple_execution_context(mut vm)
 		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
 		vm.diagnose_native_code(true)!
-		assert parameters_eval(mut vm, 'function f({a=1}={},...rest){return a+rest[0]};f(undefined,41)')!.as_double() == 42
+		assert parameters_eval(mut vm, 'function f({a=1}={},...rest){var a;var missing;if(missing!==undefined)throw 0;return a+rest[0]};f(undefined,41)')!.as_double() == 42
 		activity := vm.diagnose_native_code(false)!
 		expected_spans := if borrow_rest_argument_spans && use_fresh_array_storage() { u64(1) } else { u64(0) }
 		assert activity.rest_argument_spans == expected_spans
 		assert activity.rest_argument_span_values == expected_spans
 		stats := vm.flush_native_code_cache()!
-		if visit == 1 { assert stats.cache_hits == 2 && stats.compiler_invocations == 0 && activity.entries >= 2 }
+		handler := unsafe { InlineHandler(inline_handlers_by_opcode[int(OpCode.enter_function_body)]) }
+		if visit == 0 {
+			assert activity.interpreted_function_body_entries == if handler == .function_body_entry { u64(1) } else { u64(0) }
+		} else {
+			assert stats.cache_hits == 2 && stats.cache_misses == 0 && stats.compiler_invocations == 0 && activity.entries >= 2
+			assert activity.native_function_body_entries == if direct_function_body_entry && !checked_interpreter_operands { u64(1) } else { u64(0) }
+		}
+		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
 		vm.close_native_code()!
 	}
 }

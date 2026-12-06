@@ -287,7 +287,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 		.get_rest_arguments {
 			result = Value.from_object(vm.create_rest_arguments(frame, instruction.identifier)!.object)
 		}
-		.enter_function_body { enter_function_body(mut vm, mut frame, executable)! }
+		.enter_function_body { enter_function_body(mut vm, mut frame, executable, false)! }
 		.sync_iterator_next, .sync_iterator_step_value {
 			branch_on_done := instruction.op == .sync_iterator_next
 			step := vm.step_sync_iterator(left, branch_on_done)!
@@ -592,6 +592,7 @@ enum InlineHandler as u8 {
 	return_value
 	literal_allocation
 	sync_iterator_advance
+	function_body_entry
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -638,6 +639,9 @@ fn compute_inline_handlers() []u8 {
 			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
 			.sync_iterator_next, .sync_iterator_step_value {
 				if direct_sync_iterator_dispatch && !slow_calling_dispatch { InlineHandler.sync_iterator_advance } else { InlineHandler.slow }
+			}
+			.enter_function_body {
+				if direct_function_body_entry && !slow_calling_dispatch { InlineHandler.function_body_entry } else { InlineHandler.slow }
 			}
 			else { InlineHandler.slow }
 		})
@@ -1100,6 +1104,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						return err
 					}
 					values = unsafe { &Value(frame.values.data) }
+					continue
+				}
+				.function_body_entry {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_function_body_entries++ }
+					}
+					enter_function_body(mut vm, mut frame, executable, true) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
+					pc++
 					continue
 				}
 				.call {

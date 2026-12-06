@@ -4,6 +4,7 @@ module libjs
 import os
 
 const borrow_rest_argument_spans = os.getenv('VOX_LIBJS_BORROW_REST_ARGUMENT_SPANS') != '0'
+const direct_function_body_entry = os.getenv('VOX_LIBJS_DIRECT_FUNCTION_BODY_ENTRY') != '0'
 
 // With actual arguments backed by the current frame, CreateArrayFromList
 // can copy them directly into its own property storage. No author code runs
@@ -92,19 +93,34 @@ fn (mut generator BytecodeGenerator) initialize_function_parameters(mut vm VM, d
 	generator.emit(Instruction{op: .enter_function_body})
 }
 
-fn enter_function_body(mut vm VM, mut frame ExecutionContext, executable &Executable) ! {
+fn enter_function_body(mut vm VM, mut frame ExecutionContext, executable &Executable, use_parameter_slot bool) ! {
 	mut parameters := frame.lexical_environment or { return error('Missing parameter environment') }
 	mut body := DeclarativeEnvironment.create(parameters)
 	if !keep_call_binding_allocations && executable.global_bindings.len > 0 {
 		body.bindings = []DeclarativeBinding{cap: executable.global_bindings.len}
 	}
+	parameter_record := if use_parameter_slot && executable.global_bindings.len > 0 {
+		native_declarative_binding_environment(parameters)
+	} else { unsafe { &DeclarativeEnvironment(nil) } }
 	for binding in executable.global_bindings {
 		mut value := js_undefined()
-		has, _ := parameters.has_binding(mut vm, binding.name)!
-		if has { value = parameters.get_binding_value(mut vm, binding.name, false)! }
+		if parameter_record != unsafe { nil } {
+			// No author callback separates the declarative lookup from the read.
+			// Read the live slot so an uninitialized binding still throws.
+			index := parameter_record.find_binding_index(binding.name)
+			if index >= 0 { value = parameter_record.get_binding_value_direct(mut vm, index)! }
+		} else {
+			has, _ := parameters.has_binding(mut vm, binding.name)!
+			if has { value = parameters.get_binding_value(mut vm, binding.name, false)! }
+		}
 		body.create_mutable_binding(mut vm, binding.name, false)!
 		body.initialize_binding(mut vm, binding.name, value, .normal)!
 	}
 	frame.lexical_environment = Environment(body)
 	frame.variable_environment = Environment(body)
+}
+
+fn (mut vm VM) execute_native_function_body_entry(mut frame ExecutionContext, executable &Executable, pc u32) !u32 {
+	enter_function_body(mut vm, mut frame, executable, true)!
+	return pc + 1
 }
