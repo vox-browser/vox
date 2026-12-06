@@ -1,5 +1,191 @@
 # ChatGPT instruction comparison
 
+## Avoiding retained references for fixed LibJS assignments on December 6, 2026
+
+The preceding warm profile recorded 145,749 compiled
+`get_binding_reference` fallbacks and 144,128
+`put_binding_reference` fallbacks. Commit `2c2baa075` lets the
+bytecode compiler emit ordinary reads and writes when scope
+analysis proves that a strict identifier assignment resolves to
+a nondeletable declarative binding. Object scopes, possible eval
+shadowing and unresolved or global names retain their existing
+paths. The optimization reuses existing opcodes. The code-cache
+identity incorporates emitter settings, including the control
+`VOX_LIBJS_OMIT_FIXED_ASSIGNMENT_REFERENCES=0`.
+
+### Focused compiled execution
+
+Both 33-unit production-preallocation fixtures ran 60,000
+assignments to a captured lexical binding and verified the
+result. They reopened four compiled bodies per fresh process
+using `/usr/bin/false` with zero misses or compiler calls.
+Separate diagnostics counted 60,003 native entries on each arm
+and 60,000 binding-reference lookups on each control. The
+optimized bodies recorded zero binding-reference lookups.
+The timed observations used the calling-thread counter with
+diagnostics off.
+
+| Workload | Retained-reference median | Fixed-binding median | Change |
+| --- | ---: | ---: | ---: |
+| Simple assignment | 404,293,825 | 333,351,168 | −17.55% |
+| Compound assignment | 410,197,379 | 333,309,248 | −18.74% |
+
+Each cell lists retained references followed by fixed-binding code.
+
+| Pair | Simple assignment | Compound assignment |
+| ---: | ---: | ---: |
+| 1 | 404,593,387 / 333,351,168 | 410,089,829 / 333,312,525 |
+| 2 | 404,293,825 / 333,616,801 | 409,458,247 / 333,203,517 |
+| 3 | 404,032,624 / 333,263,565 | 409,749,079 / 333,241,239 |
+| 4 | 404,162,608 / 333,225,323 | 410,393,871 / 333,362,292 |
+| 5 | 404,911,129 / 333,302,883 | 410,500,004 / 333,600,229 |
+| 6 | 404,216,280 / 333,435,925 | 410,197,379 / 333,295,314 |
+| 7 | 404,664,262 / 333,568,686 | 410,205,616 / 333,309,248 |
+
+The fixture source SHA-256 was
+`0268f061e3b06ca1a0fe7c2922e452d472cc1bd377034683b7ba36178116214f`.
+The executable SHA-256 was
+`4e1ee778a8c06b588e2f60feebf50c697551f88fb87f58627491c659996c17b4`.
+The fixture build and measurement guards exited zero. Their
+peak sampled RSS values were 2,209,415,168 and 78,594,048 bytes.
+
+The fixed-binding, with-scope, generator and module execution
+suites passed under both policies in default GC, no GC and
+poisoned production preallocation. The tests cover compound
+assignment with reentry, assignment to a const, a temporal
+dead zone, suspension across a module assignment and a strict
+function retaining a with scope. The first with-scope test
+expected a deleted property to be recreated under strict mode.
+The corrected test verifies the required ReferenceError and
+an unchanged outer binding. V revision `93c6188c1f` ran with
+`-enable-globals -memory-limit 10G`. Production test flags also
+included `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+All three final focused guards exited zero. The exact upstream
+AST check was 99 of 100 with the existing `classes.js` mismatch.
+
+### Production launch comparison
+
+The managed production executable was SHA-256
+`6de561f8d265b45b1afdb4a9c73002893f36852c9a872190d492f56c6aac6936`.
+It used 33 parallel production C units and passed headless
+smoke. The build guard exited zero at 9,997,123,584 bytes
+peak sampled RSS. Its build input seal was
+`ad300ea361b0f4289abc6daebefc4f2ace00c98dcaee31e251f27db9939574d5`
+and includes pre-existing checkout edits. The production
+compile receipt used V compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+
+The benchmark kept the original author scripts and the v2
+archive at its original origin. Both browsers used fresh private
+profiles and caches, an unfocused 1,024 × 768 viewport at 2× and
+a five-second settle. OS filesystem and shader caches were
+retained. The exclusive-coalition counts start at launch. Vox
+ends at encoded document PNG. Brave brackets PNG encoding and
+CDP delivery. GPU and outside-coalition work are excluded.
+
+The archive manifest, reference audit and PNG SHA-256 values
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`, respectively.
+The installed Brave bundle was version `158.1.100.62` and
+CDP reported Chrome `158.0.8127.108`.
+The driver verified 1,411 pinned files throughout the cohort.
+The first attempt stopped in preflight because the existing pixel
+tool referenced a removed dynamic library. A guarded rebuild of
+that tool with `-gc none` passed an exact comparison of the
+unchanged input and was used for the cohort.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,143,719,977 | 17,211,654,362–17,218,950,941 | 6,312 |
+| 2 | 27,011,324,621 | 17,333,980,703–17,353,097,950 | 4,388 |
+| 3 | 27,074,804,347 | 17,710,580,777–17,726,478,440 | 4,902 |
+| 4 | 26,889,092,027 | 17,298,297,801–17,311,897,262 | 6,942 |
+| 5 | 27,129,132,291 | 16,970,498,265–16,975,837,301 | 6,948 |
+| 6 | 27,360,656,264 | 17,001,439,396–17,011,844,065 | 7,074 |
+| 7 | 28,248,539,922 | 17,168,834,444–17,176,472,285 | 6,943 |
+
+The seven pairs passed content, exact pixels, ownership and
+kernel exit checks. Vox used a median **27,129,132,291** instructions
+and Brave’s median lower bound was **17,211,654,362**. The highest
+Vox count divided by the lowest Brave lower bound was **1.6646**.
+The driver and guard exited 1 at the 0.95
+performance gate. The guard adopted 61 processes and sampled
+873,463,808 bytes peak RSS. Trial-start one-minute load ranged
+from 8.82 to 41.39 on 18 logical CPUs.
+
+### Same-executable cold controls
+
+These four pairs used the same executable, archive and capture
+boundary. Both arms began with private empty caches and passed
+content, exact pixels, input identity, ownership and exit checks.
+
+| Pair | Retained-reference instructions | Fixed-binding instructions | Compiled bodies, retained / fixed |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,698,647,520 | 28,006,271,705 | 7,581 / 7,457 |
+| 2 | 29,286,799,784 | 29,267,881,319 | 8,949 / 6,053 |
+| 3 | 28,297,525,753 | 29,379,878,055 | 6,947 / 8,681 |
+| 4 | 27,131,190,387 | 27,660,090,357 | 7,456 / 6,563 |
+
+The fixed-binding policy used fewer instructions in two of four
+pairs. Medians were 28,498,086,636.5 with retained references
+and 28,637,076,512 with the optimization (+0.49%).
+The optimized run compiled 6,053–8,681
+bodies before capture. The control compiled
+6,947–8,949.
+The instruction ranges overlapped, and the number of bodies
+compiled before capture varied. The runs establish no clear
+whole-page gain. Neither policy launched an external compiler. The driver and guard
+exited zero. The guard sampled 789,069,824 bytes peak RSS and adopted
+16 processes. Trial-start one-minute load ranged from 22.84 to 33.39.
+
+### Compiled archive execution and live guest chat
+
+The first 1× active replay passed content and LibJS checks.
+Its encoded PNG digest was
+`dadb67afcb6cf5e141d0badd39cda13aef1d0666f5e405b6edc0ded3537e3fa8`,
+different from the retained active digest. That diagnostic
+exited 1. The follow-up runs used the unchanged unfocused 2×
+reference. All four matched its pixels, passed the content
+audit, ran LibJS with JavaScriptCore uninitialized and had
+normal browser exits. The Vox PNG SHA-256 was
+`409a3fc3752fafef8f4c6b00327a9f6fbbf7e73bb7ae49f0e45853edafa48a0a`.
+
+| Replay | New native bodies | Cache hits | Cache misses | Native entries |
+| --- | ---: | ---: | ---: | ---: |
+| Cold | 14,153 | 0 | 4,415 | 30,654 |
+| First compiler-disabled revisit | 0 | 4,394 | 1 | 391,778 |
+| Compiler available | 0 | 4,403 | 0 | 391,797 |
+| Second compiler-disabled revisit | 0 | 4,400 | 1 | 391,785 |
+
+Both compiler-disabled visits used `/usr/bin/false` and
+reopened about 4,400 native bodies. In each visit, one body
+missed the cache and the disabled compiler returned an error
+without publishing code. Both diagnostic drivers and guards
+returned 1 because their assertions required zero misses.
+The two 2× guards sampled 723,402,752 and 591,560,704 bytes
+peak RSS. The second disabled visit recorded 1,604 compiled
+binding-reference lookups and 1,538 retained-reference writes.
+Those counts describe the current executable and its cache.
+
+Direct live connections showed no composer. The first run over
+the configured SOCKS route reached the guest composer and sent
+native key events. Its audit showed no posted conversation. A
+fresh private window on the same route used an explicit native
+click to focus the composer, typed “reply with exactly hello,”
+and displayed “hello.” Both messages had positive paint bounds.
+LibJS recorded 1,313,653 native entries with JavaScriptCore
+uninitialized. The browser exited normally. The audit had no
+native script errors and did record an initial web-app transport
+diagnostic. The browser log also recorded a missing pending
+native cache entry. The observer and guard returned 1 because
+the observer required an empty diagnostic list. Peak sampled
+RSS was 921,223,168 bytes. The live PNG SHA-256 was
+`bb682516644799d8ec28e7af0a2d163bb34278fd308f856dc6cc36f5ec8f5de8`.
+
 ## Caching LibJS native-entry helper selection on December 6, 2026
 
 The production baseline executable
