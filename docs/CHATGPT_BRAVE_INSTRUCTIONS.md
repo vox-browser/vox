@@ -1,5 +1,181 @@
 # ChatGPT instruction comparison
 
+## Initializing fresh LibJS call receivers directly on December 6, 2026
+
+The preceding production executable
+`768fb50cc2f492f0e9ad9a0028126b6a22ca1fbc87750719175335a2306a260b`
+called the general `BindThisValue` helper from its call prologue.
+A separate warm archive profile reopened 4,403 compiled bodies
+with the compiler disabled and recorded zero misses, 391,701
+native entries and 312,536 call-environment reuses. The active
+PNG matched the reference. The browser, observer and warm guard
+exited zero at 567,754,752 bytes peak sampled RSS. The separate
+cold sample had a normal browser and observer exit, and its
+guard detected remaining children and exited 125 at 770,179,072
+sampled bytes.
+
+The new prologue initializes an uninitialized concrete receiver
+directly and stores a valid encoded `new.target` in that call’s
+environment. Other binding states use the checked path. Derived
+constructors still initialize `this` through `super()`, and arrow
+functions retain lexical `this`. Set
+`VOX_LIBJS_DIRECT_CALL_THIS_INITIALIZATION=0` for the same-build
+control. The switch preserves the bytecode-cache identity.
+
+### Focused compiled execution
+
+The staged 33-unit preallocation executable reopened seven bodies
+per observation with `/usr/bin/false`, zero misses and zero compiler
+invocations. Each timed run summed 60,000 leaf results and matched the
+expected JavaScript result. Separate diagnostic runs recorded
+60,001 native entries on each arm. The enabled strict and sloppy
+fixtures each recorded 60,000 direct `this` initializations. The
+arrow fixture recorded zero and exercised the `new.target` store.
+The timed runs used the calling-thread counter with diagnostics off.
+
+| Fixture | Checked median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| Strict receiver | 262,279,639 | 259,903,908 | −0.91% |
+| Sloppy default receiver | 253,788,445 | 251,412,034 | −0.94% |
+| Lexical arrow receiver | 199,062,219 | 197,865,590 | −0.60% |
+
+Each cell lists the checked path followed by direct initialization.
+
+| Pair | Strict receiver | Sloppy default receiver | Lexical arrow receiver |
+| ---: | ---: | ---: | ---: |
+| 1 | 262,168,921 / 259,903,908 | 253,752,478 / 251,470,262 | 198,975,165 / 197,919,870 |
+| 2 | 262,239,789 / 259,815,342 | 253,853,689 / 251,400,120 | 199,250,966 / 197,919,440 |
+| 3 | 262,156,435 / 259,828,061 | 253,751,180 / 251,350,341 | 199,159,516 / 197,865,507 |
+| 4 | 262,339,657 / 259,862,744 | 253,788,445 / 251,443,178 | 199,068,821 / 197,874,738 |
+| 5 | 262,319,838 / 259,922,862 | 253,714,449 / 251,617,137 | 198,945,935 / 197,761,000 |
+| 6 | 262,279,639 / 259,914,862 | 253,818,113 / 251,407,751 | 198,944,320 / 197,865,590 |
+| 7 | 262,361,276 / 260,058,982 | 253,813,109 / 251,412,034 | 199,062,219 / 197,704,218 |
+
+The source SHA-256 was
+`255751069ad0c7354604489b0d0e0d308135755fa8219ef3f2a684a3000dfe10`.
+The executable SHA-256 was
+`9f5101cc0b68dfb2ca4f3fa9b470bb47f113e021eee0d4b8c1f63a293f520715`.
+The component guard exited zero.
+
+Both switches passed the function-environment reuse, class heritage
+and environment suites in default GC, no GC and poisoned production
+preallocation. The regressions cover retained receivers, sloppy
+boxing, strict null and undefined, ordinary and derived construction,
+lexical closures and the pre-`super()` exception. The bytecode-cache
+identity suite passed under both switches. V revision
+`93c6188c1f` used `-enable-globals -memory-limit 10G`. Production
+adds `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The exact AST corpus passed 99 of 100 fixtures. The existing
+`classes.js` mismatch remains.
+
+### Production launch comparison
+
+Commit `04f309f6b` published under managed receipt
+`20261206-104224-321e27ea` with 33 parallel production C units.
+The managed build and headless smoke passed. The executable SHA-256
+was `7a952c7904cc4f3a92452b9f9b84c93b0b0c935459b8a1bd85f8ae7dab44c9d0`.
+The verified build input seal was
+`d9de191a302a3d350127a0b8771d81a90d3d9f37669b1c573491f272f6e24353`
+and includes pre-existing checkout edits. The build guard sampled
+10,429,022,208 bytes peak RSS.
+
+The sealed v2 archive ran its original scripts at the original
+origin. Both browsers used fresh private profiles and caches, an
+unfocused 1,024 × 768 CSS-pixel viewport at scale two and five
+seconds of settling. OS filesystem and shader caches were retained.
+Counting starts at exclusive resource coalition creation and ends
+at encoded document PNG in Vox. Brave includes window and CDP
+target setup and brackets capture and CDP delivery. GPU and
+outside-coalition work are excluded. The driver requires seven
+alternating pairs and a highest-Vox to lowest-Brave ratio of 0.95
+or less.
+
+The pinned archive manifest, reference audit and reference PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Brave 158.1.100.62’s executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver verified 1,411 pinned inputs throughout the cohort.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Native bodies compiled before Vox capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,239,653,251 | 17,390,675,158–17,394,513,365 | 6,825 |
+| 2 | 27,051,727,894 | 17,535,555,201–17,535,574,651 | 6,057 |
+| 3 | 26,762,997,494 | 17,161,133,138–17,174,300,861 | 5,666 |
+| 4 | 27,126,776,887 | 17,056,215,037–17,071,658,399 | 6,181 |
+| 5 | 27,055,770,625 | 16,910,916,006–16,933,052,777 | 7,077 |
+| 6 | 27,265,028,110 | 17,098,422,349–17,141,726,084 | 6,821 |
+| 7 | 27,121,180,179 | 17,037,708,200–17,042,244,370 | 6,822 |
+
+Vox used a median **27,121,180,179** instructions. Brave’s median
+lower bound was **17,098,422,349**. The highest Vox count divided
+by the lowest Brave lower bound was **1.6699**. All seven pairs
+passed content, exact pixels, process ownership and kernel exit
+checks. The driver and guard returned 1 at the performance gate.
+The guard adopted 59 processes and sampled 881,950,720 bytes peak
+RSS. Trial-start one-minute load ranged from 15.86 to 26.51 on
+18 logical CPUs.
+
+### Same-executable cold controls
+
+Both arms used Vox with LibJS, fresh private profiles and caches,
+and the same launch-to-PNG endpoint. All four pairs passed
+content, exact pixels, input identities, ownership and browser
+exit checks.
+
+| Pair | Checked instructions | Direct instructions | Native bodies compiled, checked / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,160,228,857 | 27,013,206,188 | 6,558 / 6,560 |
+| 2 | 27,260,610,618 | 27,296,330,797 | 6,820 / 6,689 |
+| 3 | 27,135,846,426 | 27,394,651,033 | 6,183 / 6,692 |
+| 4 | 27,314,499,544 | 27,095,871,006 | 6,692 / 6,309 |
+
+The direct median was 0.05% lower and each policy led twice.
+Ranges overlapped and compilation counts varied, leaving the
+whole-page effect unresolved. Trial-start one-minute load ranged
+from 23.46 to 32.99. The guard adopted 16 processes and sampled
+760,250,368 bytes peak RSS. The driver and guard returned 1
+under the seven-pair performance rule.
+
+### Compiled execution and live guest chat
+
+The production cold replay initialized 352,969 receivers directly,
+compiled 14,069 bodies in-process and ran 125,285 native entries.
+The following active revisit recorded 4,395 hits, zero misses and
+391,779 native entries. The initial explicit compiler-disabled
+run reopened 4,396 compiled bodies and recorded nine misses.
+It ran 415,131 native entries and 374,790 direct receiver
+initializations. Its browser exited zero and its pixels matched.
+The reuse observer and guard returned 1 because the test requires
+zero misses. That attempt is retained separately from the timed
+browser comparison.
+
+The follow-up compiler-enabled replay logged zero misses and
+added zero native bodies. Its fresh compiler-disabled successor
+reopened 4,395 bodies with zero misses and ran 391,779 native
+entries and 352,969 direct receiver initializations. Both
+follow-up observers and guards exited zero, with RSS peaks of
+537,214,976 and 537,018,368 bytes. The original cold, first
+active revisit and initial disabled runs sampled 712,441,856,
+536,215,552 and 550,076,416 bytes respectively.
+
+All five replays selected LibJS, made zero external compiler calls
+and matched the active document PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+A fresh signed-out window typed and submitted “reply with exactly
+hello”. Both texts had positive rendered bounds. LibJS ran 765,968
+native entries and performed 1,457,622 direct receiver initializations.
+JavaScriptCore stayed uninitialized and the audit reported zero
+native script errors. The browser, observer and guard exited zero
+at 962,543,616 bytes peak sampled RSS. The saved window PNG
+SHA-256 was
+`ee5bb3879a3591bbb122a94d29dfcd13dcf0168a996c00a0ac188d31d9fcef24`.
+
 ## Reusing immediate constants in LibJS on December 6, 2026
 
 A cold wall-stack sample on the preceding production executable
