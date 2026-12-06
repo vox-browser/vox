@@ -535,6 +535,29 @@ fn (mut vm VM) execute_native_in(mut frame ExecutionContext, slots &OperandSlots
 	return pc + 1
 }
 
+fn (mut vm VM) execute_native_addition(mut frame ExecutionContext, instruction &Instruction,
+	executable &Executable, slots &OperandSlots, pc u32) !u32 {
+	left_slot, right_slot, destination := if slots != unsafe { nil } {
+		u32(slots.lhs), u32(slots.rhs), u32(slots.dst)
+	} else {
+		instruction.lhs.validated_slot(executable), instruction.rhs.validated_slot(executable),
+			instruction.dst.validated_slot(executable)
+	}
+	length := u64(frame.values.len)
+	if u64(left_slot) >= length || u64(right_slot) >= length {
+		return error('Bytecode frame value index out of range')
+	}
+	values := unsafe { &Value(frame.values.data) }
+	left, right := unsafe { values[left_slot] }, unsafe { values[right_slot] }
+	if u64(left.bits) == value_empty_bits || u64(right.bits) == value_empty_bits {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	result := add(mut vm, left, right)!
+	// Either ToPrimitive call can reenter the VM and replace frame storage.
+	frame.store_dispatch_value(destination, result)!
+	return pc + 1
+}
+
 fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	next := frame.program_counter + 1

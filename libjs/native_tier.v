@@ -69,6 +69,8 @@ pub mut:
 	direct_slow_steps u64
 	generic_fallbacks []NativeFallbackActivity
 	primitive_string_additions u64
+	native_addition_steps u64
+	interpreted_addition_steps u64
 	fused_short_ascii_fly_scans u64
 	reused_string_constant_operands u64
 	planned_call_steps u64
@@ -362,6 +364,7 @@ enum NativeSlowHandler as u8 {
 	this_read
 	property_membership
 	dynamic
+	addition
 }
 
 const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
@@ -387,6 +390,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		}
 		.in_op {
 			if !checked_interpreter_operands && has_slots && direct_in_dispatch { NativeSlowHandler.property_membership } else { .generic }
+		}
+		.add {
+			if !checked_interpreter_operands && direct_addition_dispatch { NativeSlowHandler.addition } else { .generic }
 		}
 		.call, .construct, .super_construct, .get_property, .get_binding,
 		.typeof_binding, .get_callee_and_this {
@@ -479,6 +485,11 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			vm.execute_native_in(mut frame, unsafe { &invocation.operand_slots[pc] }, pc)
 		}
 		else if handler == .dynamic { vm.execute_native_dynamic(instruction, invocation.executable) }
+		else if handler == .addition {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_addition_steps++ }
+			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
+			vm.execute_native_addition(mut frame, instruction, invocation.executable, slots, pc)
+		}
 		else {
 			slots := if has_slots {
 				unsafe { &invocation.operand_slots[pc] }

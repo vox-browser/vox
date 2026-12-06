@@ -8,6 +8,7 @@ const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES')
 const direct_binding_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH') != '0'
 const direct_this_dispatch = os.getenv('VOX_LIBJS_DIRECT_THIS_DISPATCH') != '0'
 const direct_in_dispatch = os.getenv('VOX_LIBJS_DIRECT_IN_DISPATCH') != '0'
+const direct_addition_dispatch = os.getenv('VOX_LIBJS_DIRECT_ADDITION_DISPATCH') != '0'
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
 
@@ -934,6 +935,26 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						unsafe {
 							values[slot.dst] = result
 						}
+						pc++
+						continue
+					}
+					if direct_addition_dispatch && instruction.op == .add
+						&& u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
+						frame.program_counter = pc
+						if mut tier := vm.native_tier {
+							if tier.diagnostics { tier.activity.interpreted_addition_steps++ }
+						}
+						result := add(mut vm, left, right) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						unsafe { values[slot.dst] = result }
 						pc++
 						continue
 					}

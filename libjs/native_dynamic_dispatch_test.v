@@ -276,6 +276,77 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 	set_compact_reference_reads_for_testing(true)
 }
 
+fn test_addition_dispatch_preserves_coercion_errors_and_live_frame_values() {
+	cache := dynamic_test_cache()
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	name := PropertyName.from_str('replaceValues')
+	callback := NativeFunction.create_raw(mut vm, vm.realm(), none, fn (mut vm VM) !Value {
+		stack := vm.execution_context_stack()
+		mut caller := unsafe { &ExecutionContext(stack[stack.len - 2]) }
+		replacement := caller.values.clone()
+		assert replacement.data != caller.values.data
+		caller.values = replacement
+		return Value.from_i32(42)
+	}, 0, name, none)
+	mut global := vm.get_global_object()
+	global.define_direct_property(name, Value.from_object(callback.object), 7)
+	dynamic_test_run(mut vm, 'function sum(a,b) {return a+b}
+		function caught(a,b) {try{return a+b}catch(err){return err.name||err}}
+		sum("x",1);caught("x",Symbol())')!
+	setup := '
+		var order="";
+		var left={valueOf(){order+="l";return "piece"}};
+		var right={valueOf(){order+="r";return 7}};'
+	for compiled in [false, true] {
+		if compiled { vm.compile_native_code(cache, '/usr/bin/clang', 1)! }
+		vm.diagnose_native_code(true)!
+		dynamic_test_run(mut vm, setup)!
+		for source in ['sum(left,right)==="piece7" && order==="lr"',
+			'sum(20n,22n)===42n && caught(1n,2)==="TypeError"',
+			'caught("x",Symbol())==="TypeError"', 'caught({valueOf(){throw 29}},"x")===29'] {
+			assert dynamic_test_run(mut vm, source)!.as_bool(), source
+		}
+		if !compiled {
+			assert dynamic_test_run(mut vm, 'sum("x",{valueOf:replaceValues})==="x42"')!.as_bool()
+		}
+		activity := vm.diagnose_native_code(false)!
+		if compiled {
+			assert activity.entries > 0
+			assert (activity.native_addition_steps > 0) == (direct_addition_dispatch && !checked_interpreter_operands)
+		} else {
+			assert activity.entries == 0
+			assert (activity.interpreted_addition_steps > 0) == (direct_addition_dispatch && inline_interpreter_dispatch)
+		}
+		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
+	}
+	// Exercise a host that replaces the current frame during ToPrimitive. The
+	// helper must write the result into the live buffer for both operand layouts.
+	mut frame := ExecutionContext.create(reserved_register_count + 3, [], 0)
+	frame.realm = vm.realm()
+	vm.push_execution_context_checked(mut frame)!
+	defer { vm.pop_execution_context() }
+	mut object := Object.create(vm.realm(), none)
+	object.define_direct_property(PropertyName.from_str('valueOf'), Value.from_object(callback.object), 7)
+	frame.values[reserved_register_count] = Value.from_string(vm.create_string_from_str('x'))
+	frame.values[reserved_register_count + 1] = Value.from_object(object)
+	instruction := &Instruction{op: .add, lhs: Operand.register(reserved_register_count),
+		rhs: Operand.register(reserved_register_count + 1), dst: Operand.register(reserved_register_count + 2)}
+	executable := &Executable{}
+	slots := &OperandSlots{lhs: u16(reserved_register_count), rhs: u16(reserved_register_count + 1),
+		dst: u16(reserved_register_count + 2)}
+	for layout in [slots, unsafe { &OperandSlots(nil) }] {
+		before := frame.values.data
+		assert vm.execute_native_addition(mut frame, instruction, executable, layout, 0)! == 1
+		assert frame.values.data != before
+		assert frame.values[reserved_register_count + 2].as_string().str() == 'x42'
+	}
+}
+
 fn test_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 	cache := dynamic_test_cache()
 	defer { os.rmdir_all(cache) or {} }
