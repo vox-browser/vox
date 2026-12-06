@@ -1,9 +1,12 @@
 module libjs
 
 import os
+import platform
 
 const recheck_register_parameter_names = os.getenv('VOX_LIBJS_RECHECK_REGISTER_PARAMETER_NAMES') == '1'
 const direct_compiler_parameter_lookup = os.getenv('VOX_LIBJS_DIRECT_COMPILER_PARAMETER_LOOKUP') != '0'
+const index_function_var_names = os.getenv('VOX_LIBJS_INDEX_FUNCTION_VAR_NAMES') != '0'
+const function_var_index_minimum = 16
 
 // Parser scope analysis marks uncaptured bindings that cannot be observed by
 // eval or with. Complex parameter lists stay on their existing environment
@@ -126,11 +129,26 @@ fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &Sco
 			}
 		}
 	}
-	for index, variable in scope.local_variables {
+	mut var_names := PositionTable{}
+	mut scratch := platform.ThreadScratchScope{}
+	if index_function_var_names && data.vars_to_initialize.len >= function_var_index_minimum
+		&& scope.local_variables.len >= function_var_index_minimum {
+		mut candidates := 0
+		for variable in scope.local_variables { if variable.kind == .var_kind { candidates++ } }
+		if candidates >= function_var_index_minimum {
+			scratch = platform.begin_thread_scratch('LibJS function var name index')
+			var_names = function_var_name_index(data.vars_to_initialize)
+			scratch.leave()
+			if report_syntax_release { eprintln('LibJS compiler: indexed function var names for ${candidates} locals') }
+		}
+	}
+	defer { if var_names.keys.len > 0 { scratch.finish() } }
+	for index in 0 .. scope.local_variables.len {
+		variable := unsafe { &scope.local_variables[index] }
 		if variable.kind != .var_kind { continue }
 		// A var initialization must name a function-scope declaration, rather
 		// than a nested lexical/catch binding with the same spelling.
-		if !data.vars_to_initialize.any(it.name == variable.name && !it.is_function_name) {
+		if !is_function_var_name(data.vars_to_initialize, var_names, &variable.name) {
 			continue
 		}
 		if hoisted.any(it == variable.name) { continue }
@@ -141,6 +159,36 @@ fn (function &ECMAScriptFunction) prepare_parameter_and_var_registers(scope &Sco
 			local_index: u32(index)
 		}
 	}
+}
+
+fn function_var_name_index(declarations []VarToInit) PositionTable {
+	mut names := PositionTable{}
+	names.reset_for_entries(declarations.len)
+	for index, declaration in declarations {
+		if !declaration.is_function_name {
+			names.set(utf16_lookup_hash(declaration.name), index)
+		}
+	}
+	return names
+}
+
+@[inline]
+fn is_function_var_name(declarations []VarToInit, names &PositionTable, name &Utf16String) bool {
+	if !index_function_var_names {
+		return declarations.any(it.name == *name && !it.is_function_name)
+	}
+	if names.count > 0 {
+		index := names.get(utf16_lookup_hash(*name)) or { return false }
+		if declarations[index].name == *name { return true }
+		// The index stores only one declaration per hash. With a collision,
+		// resolve membership by comparing the original names.
+	}
+	items := unsafe { &VarToInit(declarations.data) }
+	for index in 0 .. declarations.len {
+		item := unsafe { &items[index] }
+		if !item.is_function_name && item.name == *name { return true }
+	}
+	return false
 }
 
 fn (executable &Executable) parameter_in_register(index int) bool {

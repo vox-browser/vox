@@ -97,6 +97,38 @@ fn test_register_bindings_emit_native_eligible_local_moves() {
 	}
 }
 
+fn test_function_var_name_index_compares_the_original_declarations() {
+	alpha := utf16_string('α')
+	other := utf16_string('β')
+	function_name := utf16_string('nested')
+	declarations := [VarToInit{name: alpha}, VarToInit{name: other},
+		VarToInit{name: function_name, is_function_name: true}]
+	mut indexed := function_var_name_index(declarations)
+	assert is_function_var_name(declarations, indexed, &alpha)
+	assert !is_function_var_name(declarations, indexed, &function_name)
+	// Model two distinct names resolving to the same index key.
+	indexed.set(utf16_lookup_hash(alpha), 1)
+	assert is_function_var_name(declarations, indexed, &alpha)
+	indexed.set(utf16_lookup_hash(function_name), 1)
+	assert !is_function_var_name(declarations, indexed, &function_name)
+}
+
+fn test_large_function_var_plan_preserves_slot_order_and_shadowing() {
+	mut source := 'function f(input){var α=input;'
+	for index in 0 .. 24 { source += 'var slot${index}=${index};' }
+	source += 'var α;function hoisted(){return 2}{let α=100;α++}' +
+		'try{throw 1}catch(slot0){slot0++}return α+slot0+slot23+hoisted()}f(17)'
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut script := Script.parse(source, vm.realm(), 'large-var-plan.js', unsafe { nil })!
+	assert vm.run(mut script)!.as_double() == 42
+	function := global_function_for_test(mut vm, script, 'f')
+	bindings := function.executable.function_register_bindings.map(it.name.str())
+	assert bindings.len == 26 && bindings[0] == 'input'
+	assert bindings.contains('α') && bindings.contains('slot0') && bindings.contains('slot23')
+	assert !bindings.contains('hoisted')
+}
+
 fn test_register_bindings_native_cache_revisit_preserves_values_and_frame_cleanup() {
 	directory := os.join_path(os.temp_dir(), 'vox-register-bindings-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
