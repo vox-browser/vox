@@ -1,5 +1,202 @@
 # ChatGPT instruction comparison
 
+## Dispatching LibJS property membership on December 6, 2026
+
+The initial trace of the sealed ChatGPT homepage on Color LCD
+recorded 15,106 compiled `in` operations in the general VM
+dispatcher. It matched the reference pixels and compiled
+12,180 bodies. Its executable SHA-256 was
+`a644b51682197c3a319b3ca117876b54e7cf4bb011d295432d5b68381bcd203b`. The separate statistical
+sample mostly observed the main thread waiting for events.
+
+Commit `dd0ed8913` lets the interpreter and compiled code dispatch
+`in` directly when their compact operand slots are available.
+Both paths call the existing membership implementation. The checks
+cover right-operand validation before key coercion, nested proxy
+traps, inherited accessors, exact budget charges and exceptions.
+`VOX_LIBJS_DIRECT_IN_DISPATCH=0` selects the general dispatcher
+in the same executable and preserves bytecode cache identity.
+
+### Focused retired instructions
+
+The production-preallocation probe measured seven alternating
+pairs per fixture, with 160,000 membership expressions per run.
+The neutral fixture replaced the membership check with
+`instanceof`. All results matched. Every process reopened the
+same compiled bodies with `/usr/bin/false` as the compiler. The
+interpreter observations disabled native entry after reopening.
+Standalone diagnostics recorded 19 direct membership operations
+in each applicable 19-iteration fixture.
+
+| Fixture | Generic dispatch median | Direct dispatch median | Change |
+| --- | ---: | ---: | ---: |
+| Native own | 137,773,005 | 121,279,826 | -11.97% |
+| Interpreted own | 196,540,232 | 169,348,145 | -13.84% |
+| Native inherited | 158,405,414 | 141,928,307 | -10.40% |
+| Interpreted inherited | 217,203,189 | 189,995,429 | -12.53% |
+| Native proxy | 740,782,514 | 724,131,286 | -2.25% |
+| Interpreted proxy | 767,798,385 | 740,391,020 | -3.57% |
+| Native neutral | 568,060,338 | 568,087,733 | +0.00% |
+| Interpreted neutral | 627,508,181 | 627,467,345 | -0.01% |
+
+Each observed pair lists generic dispatch followed by direct.
+
+- Native own 137,773,547 / 121,272,376, 137,804,113 / 121,283,819, 137,753,345 /
+  121,275,837, 137,753,049 / 121,293,920, 137,752,562 / 121,272,624, 137,773,005 /
+  121,279,826, 137,791,330 / 121,304,038.
+- Interpreted own 196,578,918 / 169,336,189, 196,537,759 / 169,336,780, 196,537,835 /
+  169,336,011, 196,536,581 / 169,348,145, 196,540,232 / 169,360,476, 196,573,999 /
+  169,351,653, 196,570,856 / 169,395,615.
+- Native inherited 158,404,301 / 141,916,436, 158,394,629 / 141,924,318, 158,405,414 /
+  141,928,307, 158,436,398 / 141,916,420, 158,395,577 / 141,931,423, 158,487,152 /
+  141,951,172, 158,415,323 / 141,987,477.
+- Interpreted inherited 217,334,951 / 190,013,403, 217,184,379 / 189,986,228,
+  217,225,124 / 189,983,331, 217,183,345 / 189,989,706, 217,203,189 / 189,997,811,
+  217,195,722 / 189,995,429, 217,221,823 / 190,026,211.
+- Native proxy 740,454,867 / 724,049,730, 740,841,211 / 724,154,330, 740,782,514 /
+  724,221,707, 741,812,349 / 724,112,296, 740,225,782 / 724,713,689, 742,116,470 /
+  724,131,286, 740,494,000 / 724,111,562.
+- Interpreted proxy 767,701,946 / 740,391,020, 767,798,385 / 740,244,234, 767,553,313
+  / 741,839,372, 767,655,507 / 740,554,267, 768,984,366 / 740,564,877, 768,642,176 /
+  740,389,217, 768,512,818 / 740,139,719.
+- Native neutral 568,060,338 / 568,050,770, 568,067,635 / 568,090,304, 568,038,502 /
+  569,374,190, 568,083,502 / 568,131,055, 568,076,574 / 568,040,511, 568,034,962 /
+  568,087,733, 568,046,910 / 568,041,687.
+- Interpreted neutral 627,509,758 / 628,722,894, 627,446,450 / 627,444,006,
+  628,735,963 / 627,487,104, 627,508,181 / 627,443,188, 627,463,321 / 627,474,261,
+  627,443,985 / 627,467,345, 627,585,158 / 627,448,946.
+
+The probe executable SHA-256 was `afaaa9cd0508897c883998eedbf9ad50f783593a36cb825fc46e39955ff7aeb4`.
+The fixture source SHA-256 was
+`70d84f1d95bf7b837e05637c85599b63451bf4c31018c275ef4e890bbe15ce7e`.
+The build and timing guards exited zero at sampled peaks of
+2,216,984,576 and 93,372,416 bytes RSS.
+
+The membership, native dispatch and bytecode-cache suites passed
+18 executions across default GC, no GC and poisoned production
+preallocation. Each mode tested both dispatch policies with
+V `93c6188c1f`, `-enable-globals -memory-limit 10G` and the
+3 GiB focused-runtime guard. The exact AST corpus passed 99 of
+100 cases with the existing `classes.js` mismatch.
+
+### Separate compiled archive replays on Color LCD
+
+The cold replay waited 27 seconds. Each new revisit process
+opened a copy of the trained native cache with a seven-second
+settle and `/usr/bin/false` as the compiler.
+
+| Visit | Hits / misses | Bodies compiled | Native entries | Direct interpreted / compiled `in` | Compiled VM fallbacks |
+| --- | ---: | ---: | ---: | ---: | ---:
+| cold | 0 / 4,409 | 10,732 | 6,933 | 22,797 / 2,347 | 0 |
+| revisit | 4,395 / 0 | 0 | 391,779 | 0 / 24,565 | 579 |
+| control | 4,397 / 0 | 0 | 391,848 | 0 / 0 | 25,144 |
+
+Cold training used 142 batches, 0 external compiler calls and 0 reported errors.
+The three recorded captures matched the reference pixels and passed content checks.
+The first exact revisit reported 24,565 direct compiled checks and 579 generic fallbacks. The verification driver had required zero generic fallbacks and stopped before its control arm.
+Both revisit arms ran again from the same trained cache. Driver and guard exits were 0 and 0. Peak sampled RSS was 567,443,456 bytes.
+The replay driver and guard exited 1 and 1.
+The guard sampled 725,630,976 bytes peak RSS.
+
+### Cold launch against Brave on Color LCD
+
+The managed Vox executable used 33
+parallel C units and SHA-256
+`bf0e54a6d3076d3af6e36d39a132181d747f78cf55bf44d4a3015baf5ab8593e`.
+The build-input SHA-256 was
+`6c34671a88eec22d6dc48fe0ce9a0155a373bc4146bd505903cd1907a548f6e9`,
+including existing local checkout edits. The build guard exited zero
+at 10,830,528,512 bytes peak sampled RSS. Brave 158.1.100.62
+used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework
+SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The shared reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Each browser ran the unchanged archived author scripts with an
+unfocused 1,024 × 768 viewport at 2× and a five-second settle.
+Private profiles and caches started empty. OS filesystem and
+shader caches were retained. Exclusive resource-coalition counts
+begin at launch and end at Vox's encoded document PNG or bracket
+Brave's encoding and CDP delivery. GPU work and work outside the
+coalitions are excluded.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---:
+| 1 | 25,990,113,298 | 16,683,057,932–16,809,303,905 | 4,134 |
+| 2 | 26,360,326,835 | 16,765,145,329–16,796,525,059 | 4,260 |
+| 3 | 26,437,329,383 | 16,648,263,452–16,786,398,056 | 4,906 |
+| 4 | 26,352,308,426 | 16,716,981,212–16,836,883,378 | 4,131 |
+| 5 | 27,371,358,961 | 16,836,224,985–16,869,890,898 | 4,518 |
+| 6 | 26,035,296,357 | 16,650,332,221–16,812,311,638 | 4,124 |
+| 7 | 26,565,150,798 | 16,728,742,090–16,871,988,508 | 4,393 |
+
+All seven pairs passed content, pixel, placement, ownership and
+exit checks. Vox's median was **26,360,326,835**. Brave's median
+lower bound was **16,716,981,212**. The highest Vox count
+divided by the lowest Brave lower bound was **1.6441**.
+
+The guard adopted 14 browser roots and 58 processes overall.
+Trials began from 11:01:21 to 11:03:18 UTC on the 18-CPU host.
+Trial-start one-minute load ranged from 6.17 to 10.86.
+Driver and guard exits were 1 and 1. The guard
+sampled 869,515,264 bytes peak RSS.
+
+### Same-executable cold controls
+
+Both arms used the same executable, empty private profiles,
+and the same capture and ownership checks.
+
+| Pair | Generic dispatch | Direct dispatch | Bodies compiled, generic / direct |
+| ---: | ---: | ---: | ---:
+| 1 | 26,335,134,477 | 26,178,259,852 | 4,257 / 4,393 |
+| 2 | 26,365,788,175 | 26,334,196,481 | 4,646 / 4,392 |
+| 3 | 26,302,817,802 | 26,335,814,511 | 3,875 / 4,129 |
+| 4 | 26,190,396,785 | 25,995,572,227 | 3,871 / 4,004 |
+
+Direct dispatch used fewer instructions in three of four pairs.
+The median changed from 26,318,976,139.5 to 26,256,228,166.5
+(-0.24%). The ranges overlapped and each pair differed in the number
+of bodies compiled through capture. The full-page effect remains unresolved.
+
+The guard adopted 8 browser roots and 21 processes overall.
+Trials began from 11:03:31 to 11:04:37 UTC on the 18-CPU host.
+Trial-start one-minute load ranged from 5.90 to 6.94.
+Driver and guard exits were 0 and 0. The guard
+sampled 752,975,872 bytes peak RSS.
+
+### Live signed-out chat on Color LCD
+
+A fresh signed-out process submitted “reply with exactly hello”
+and displayed “hello”. LibJS ran 285,066 native entries,
+compiled 3,467 bodies and reported zero script errors.
+JavaScriptCore stayed uninitialized.
+Browser, checker and guard exits were 0, 0 and 0.
+The guard sampled 1,048,903,680 bytes peak RSS.
+
+### Separate main-thread instruction trace
+
+The trace driver and guard exited zero. The stage summarizer used
+the recorded browser PID to distinguish its stream from helper records.
+The cold capture matched the reference on the built-in display.
+The main thread counted 38,124,517,668 instructions through PNG
+encoding, including instrumentation. The direct launch inherited
+a resource coalition. The table uses only the calling thread.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 519 | 4,896,818,062 |
+| `browser_main` | 1 | 3,987,974,827 |
+| `libjs_queued_microtask` | 42 | 3,234,116,442 |
+| `platform_timer_delivery` | 3,537 | 1,908,542,222 |
+| `libjs_function_prepare_executable` | 9,334 | 1,712,614,923 |
+| `style_construction` | 8,572 | 1,643,920,542 |
+
+The statistical sampler recorded 1,019 main-thread stacks. Of these,
+35 ended in the JavaScript interpreter loop, 29 in Boehm marking and
+16 in arena-root marking. Stack samples include trace overhead and
+waiting. The guard sampled 1,082,884,096 bytes peak RSS.
+
 ## Compiling LibJS object `typeof` on December 6, 2026
 
 A separate cold trace of the sealed homepage recorded 9,937
