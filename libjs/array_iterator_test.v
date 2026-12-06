@@ -8,6 +8,74 @@ mut:
 	nested bool
 }
 
+fn test_intrinsic_values_acquisition_keeps_live_iterator_and_next_getters() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	method := realm.array_prototype_values
+	mut prototype := realm.array_iterator_prototype?
+	original_next := prototype.get(mut vm, iterator_next_key)!
+	mut state := &ArrayIteratorTestState{}
+	prototype.define_native_accessor(mut vm, realm, iterator_next_key,
+		fn [mut state, original_next] (mut vm VM) !Value {
+			assert vm.this_value().as_object().exotic_slots.array_iterator != none
+			state.events << 'get next'
+			return original_next
+		}, unsafe { nil }, attribute_configurable, realm.function_prototype)
+	array := ArrayObject.create_from(mut vm, realm, [Value.from_i32(42)], realm.array_prototype_record())!
+	mut object := array.object
+	object.define_native_accessor(mut vm, realm,
+		PropertyName.from_symbol(vm.well_known_symbol_iterator()), fn [mut state, method, object] (mut vm VM) !Value {
+			assert voidptr(vm.this_value().as_object()) == voidptr(object)
+			state.events << 'get iterator'
+			return method
+		}, unsafe { nil }, attribute_configurable, realm.function_prototype)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut record := get_iterator_sync_value(mut vm, Value.from_object(object))!
+	assert state.events == ['get iterator', 'get next']
+	prototype.define_direct_property(iterator_next_key, js_undefined(), 7)
+	assert iterator_step_value(mut vm, mut record)!.value == Value.from_i32(42)
+	assert iterator_step_value(mut vm, mut record)!.done
+	assert state.events == ['get iterator', 'get next']
+	activity := vm.diagnose_native_code(false)!
+	assert activity.direct_array_iterator_acquisitions == if direct_array_iterator_acquisition { u64(1) } else { u64(0) }
+}
+
+fn test_intrinsic_values_acquisition_preserves_primitive_and_foreign_realm_calls() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	foreign := vm.realm()
+	create_simple_execution_context(mut vm)
+	realm := vm.realm()
+	array := ArrayObject.create_from(mut vm, realm, [Value.from_i32(42)], realm.array_prototype_record())!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut record := get_iterator_from_method(mut vm, Value.from_object(array.object),
+		foreign.array_prototype_values)!
+	assert voidptr(record.iterator.prototype?) == voidptr(foreign.array_iterator_prototype?)
+	assert iterator_step_value(mut vm, mut record)!.value == Value.from_i32(42)
+	text := Value.from_string(vm.create_string(utf16_string('xy')))
+	mut characters := get_iterator_from_method(mut vm, text, realm.array_prototype_values)!
+	assert iterator_step_value(mut vm, mut characters)!.value.as_string().str() == 'x'
+	assert iterator_step_value(mut vm, mut characters)!.value.as_string().str() == 'y'
+	assert iterator_step_value(mut vm, mut characters)!.done
+	mut stack := vm.interpreter_stack()
+	limit := stack.limit
+	stack.limit = stack.top_ + frame_size_in_bytes(0) - 1
+	if _ := get_iterator_from_method(mut vm, Value.from_object(array.object), realm.array_prototype_values) {
+		assert false, 'Iterator acquisition must respect the exhausted call stack'
+	} else {
+		assert is_throw_completion(err)
+		assert thrown_value(err).as_object().error_message()?.str() == 'Call stack size limit exceeded'
+	}
+	stack.limit = limit
+	assert vm.interpreter_stack().depth() == 0
+	assert vm.diagnose_native_code(false)!.direct_array_iterator_acquisitions == 0
+}
+
 fn test_internal_array_step_keeps_the_captured_native_frame() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

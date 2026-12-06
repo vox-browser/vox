@@ -12,6 +12,7 @@ const iterator_value_key = PropertyName.from_str('value')
 const iterator_return_key = PropertyName.from_str('return')
 const direct_iterator_value_steps = os.getenv('VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS') != '0'
 const direct_sync_iterator_dispatch = os.getenv('VOX_LIBJS_DIRECT_SYNC_ITERATOR_DISPATCH') != '0'
+const direct_array_iterator_acquisition = os.getenv('VOX_LIBJS_DIRECT_ARRAY_ITERATOR_ACQUISITION') != '0'
 const packed_array_iterator_without_frame = direct_iterator_value_steps
 	&& os.getenv('VOX_LIBJS_PACKED_ARRAY_ITERATOR_WITHOUT_FRAME') != '0'
 
@@ -104,6 +105,19 @@ pub fn get_iterator_direct(mut vm VM, object &Object) !&IteratorRecord {
 }
 
 pub fn get_iterator_from_method(mut vm VM, value Value, method Value) !&IteratorRecord {
+	if direct_array_iterator_acquisition && value.is_object() {
+		realm := vm.realm()
+		// GetMethod has already run. The realm's original values function
+		// only allocates for an object receiver, so it needs no call frame.
+		if method.bits == realm.array_prototype_values.bits && method.is_object()
+			&& vm.has_space_for_iterator_frame() {
+			iterator := create_array_iterator_for_object(realm, value, .value)
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_array_iterator_acquisitions++ }
+			}
+			return get_iterator_direct(mut vm, iterator.object)
+		}
+	}
 	iterator := call(mut vm, method, value, []Value{})!
 	if !iterator.is_object() { return vm.throw_error_type(.type_error, .not_iterable, value.str()) }
 	return get_iterator_direct(mut vm, iterator.as_object())
