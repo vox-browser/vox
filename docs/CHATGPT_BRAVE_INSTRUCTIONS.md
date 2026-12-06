@@ -1,5 +1,204 @@
 # ChatGPT instruction comparison
 
+## Checking LibJS block scopes in one pass on December 6, 2026
+
+An earlier cold ChatGPT trace assigned 1,710,524,364 exclusive
+main-thread instructions to 7,032 function preparation scopes.
+The bytecode generator used to scan for lexical register eligibility
+and then scan the same block for declarations that require a runtime
+environment. It now checks both conditions in one pass. It checks
+binding patterns in place, including nested aliases, with the same
+register lookup and exclusions. The existing eval and Annex B guards
+still disable scope elision.
+Classes, function declarations and non-register bindings keep their
+environments.
+The instruction budget and executable layout are unchanged by the
+scope decision. `VOX_LIBJS_SCAN_BLOCK_BINDINGS_ONCE=0` selects the
+previous scans on the same executable.
+
+### Compiling native templates without executing author code
+
+Seven alternating fresh-process pairs per fixture compiled bytecode
+and encoded pending native keys after parsing. The compiler was
+set to `/usr/bin/false`. The three synthetic modules use repeated
+plain blocks, lexical and destructured locals, and blocks with
+captured bindings and classes. The page workload consists of all
+289 unmodified JavaScript asset responses under `/unauth-mweb/assets/`.
+Counters cover the calling thread and exclude parsing and setup.
+
+| Fixture | Prior scans median | Single scan median | Change |
+| --- | ---: | ---: | ---: |
+| Plain blocks | 24,841,067 | 23,782,265 | -4.26% |
+| Lexical and destructuring blocks | 27,976,598 | 26,935,963 | -3.72% |
+| Captured bindings and classes | 54,015,963 | 53,757,278 | -0.48% |
+| Sealed ChatGPT assets | 1,145,225,840 | 1,138,166,428 | -0.62% |
+
+| Pair | Plain, prior / single | Lexical, prior / single | Mixed, prior / single | ChatGPT, prior / single |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,343,498 / 23,783,347 | 27,944,142 / 26,961,439 | 54,001,728 / 53,701,102 | 1,145,432,048 / 1,138,000,598 |
+| 2 | 24,841,067 / 23,753,563 | 27,976,598 / 26,921,100 | 54,035,225 / 53,832,021 | 1,145,502,319 / 1,138,166,428 |
+| 3 | 24,820,061 / 23,806,842 | 27,944,890 / 26,876,165 | 54,015,388 / 53,722,185 | 1,145,223,397 / 1,137,998,267 |
+| 4 | 24,892,995 / 23,771,279 | 28,037,967 / 26,966,625 | 54,015,963 / 53,998,514 | 1,145,050,363 / 1,139,268,203 |
+| 5 | 24,900,762 / 23,809,869 | 28,067,953 / 26,965,429 | 54,105,258 / 53,993,506 | 1,146,322,703 / 1,138,144,335 |
+| 6 | 24,816,445 / 23,761,751 | 27,939,866 / 26,935,963 | 54,024,189 / 53,711,983 | 1,144,971,310 / 1,138,592,672 |
+| 7 | 24,762,749 / 23,782,265 | 27,981,042 / 26,854,355 | 53,977,258 / 53,757,278 | 1,145,225,840 / 1,138,167,184 |
+
+Both policies prepared 14,941 function bodies, 726,306 instruction rows
+and 159,579 constant slots from the page assets. The sorted 14,918
+pending native keys had the same SHA-256 in every trial,
+`c52afeeefd82e8391a89c69fee9070824d078d53525a3e5fcc84884b7a219f83`.
+Each synthetic fixture also matched its own instruction and constant
+counts and native key digest. The build and measurement guards
+exited zero with 2,207,465,472 and
+310,771,712 bytes peak sampled RSS.
+Trials ran at 19:16:09–19:16:13 UTC with one-minute
+loads of 5.74–5.80 on 18 logical CPUs.
+The probe source and executable SHA-256 values were
+`7dba2de44a0f7ac4ac69bec73e12c6f233534fa5a0f56e252c17f02182c68bcf`
+and `cf6c7f2a58b34323a3464ccb0ffbf5d695d8d0c98e99189cd2885bfebbb94cc0`.
+
+### Focused checks
+
+The empty-scope, lexical-register, loop environment, for-in, for-of,
+labelled scope metadata, function compilation cache and bytecode cache
+suites passed both scan settings in default GC, no GC and production
+preallocation with arena and retired-heap poisoning. The 48 executions
+exercised mixed register and environment bindings, labelled
+functions, destructuring, loop scope and instruction budget behavior.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged production compiler also used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The three focused guards exited zero at
+1,071,333,376, 1,032,978,432, 1,682,538,496
+bytes peak sampled RSS.
+The exact upstream AST corpus matched 99 of 100 fixtures. The existing
+`classes.js` mismatch made the AST command exit 1.
+The AST guard sampled 1,013,497,856 bytes peak RSS.
+
+### Managed browser and archive protocol
+
+The managed browser ran commit `af75ca82b` with
+33 C units under `-prod -parallel-cc`. Its executable
+SHA-256 was `6ff0569bbe8634c30ce627406c5f3d351275513aa39e053f58a6fe595dbeffc0`.
+The production input seal
+`54c0b37695fe28eaafc75f12145acf6faf40eb8516cc76140d1833ad16948970`
+included existing checkout edits from other work. The build and
+headless smoke guards exited zero at 10,840,768,512 and
+35,946,496 bytes peak sampled RSS. The packaged
+arm64 native runner SHA-256 was
+`e422d406ef6e25ad221f20c4e3f0fab67dd618222217b486af8b49bfa02ef334`.
+
+Both comparisons kept the sealed author scripts, original origins,
+unfocused 1024×768 viewport at 2×, and five-second settle.
+Private browser profiles and caches were fresh. The OS filesystem
+and shader caches were retained. Window bounds were checked against
+the physical built-in laptop display. The exclusive coalition counters
+start at creation and include exited owned tasks. Vox's endpoint is
+completed document PNG encoding. Brave's interval brackets CDP
+delivery. Content and pixel checks follow capture. The measurement
+excludes outside services and GPU work. Each cohort shares a private
+PID registry with its memory guard.
+
+The verifier pinned 1,411 inputs. The archive manifest and
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable cold controls
+
+| Pair | Previous scans | Single scan | Compiled bodies, previous / single |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,108,147,341 | 26,048,719,769 | 5,149 / 4,903 |
+| 2 | 27,238,757,613 | 26,098,979,867 | 5,288 / 5,158 |
+| 3 | 26,083,054,005 | 26,995,205,258 | 5,278 / 6,051 |
+| 4 | 27,242,399,395 | 25,751,884,197 | 5,538 / 5,413 |
+
+The single scan used fewer instructions in 3 of 4 valid pairs. The
+medians were 26,673,452,477 for the previous scans and
+26,073,849,818 for the single scan (-2.25%).
+Native bodies compiled before capture varied between settings. The single
+scan compiled fewer bodies in its faster runs, so these totals leave the
+page-level effect of the scan uncertain.
+The observer exited 0. The guard status was `completed`. It adopted 21
+processes at 762,118,144 bytes peak sampled RSS.
+Launches began at 19:26:37–19:27:51 UTC with one-minute loads of
+6.07–7.18 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+Brave reported `Chrome/158.0.8127.108`.
+
+| Pair | Vox instructions | Vox compiled bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,142,428,878 | 6,954 | 17,139,984,526–17,149,386,036 |
+| 2 | 25,827,838,009 | 5,285 | 16,917,016,322–16,917,705,999 |
+| 3 | 26,169,012,581 | 6,944 | 17,065,185,198–17,075,256,709 |
+| 4 | 25,582,150,021 | 3,623 | 17,110,470,493–17,126,174,143 |
+| 5 | 25,630,626,127 | 3,879 | 16,842,752,547–16,875,726,493 |
+| 6 | 25,916,000,524 | 3,875 | 17,017,937,883–17,044,749,332 |
+| 7 | 25,760,963,456 | 3,998 | 17,063,118,587–17,069,589,181 |
+
+Vox used 25,827,838,009 median instructions. Brave’s median lower
+bound was 17,063,118,587. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.5537. The 0.90 integer
+gate failed. All 14 browser exits were zero and all
+captures passed content, ownership and exact-pixel checks.
+The observer missed its 0.95 instruction threshold.
+The observer exited 1. The guard status was `completed`. It adopted 57
+processes at 862,273,536 bytes peak sampled RSS.
+Launches began at 19:28:07–19:30:11 UTC with one-minute loads of
+4.71–6.09 on 18 logical CPUs.
+
+### Native cache and live verification
+
+Separate original-origin archive diagnostics checked content and exact
+reference pixels on the laptop. Cache training used a 27-second settle.
+Fresh cache revisits used an eight-second settle and copied the closed
+cache into private profiles with the compiler set to `/usr/bin/false`.
+
+The first two timed cohort preflights stopped before any browser launch.
+The existing pixel tool's linked library was no longer available.
+The replacement built from `tools/pixel_diff.v` passed exact-match and
+single-pixel fixture checks. Initial direct diagnostics added a visible
+caret at the focus location. Their archived PNGs differed by 40 pixels
+in a 1×40 region. Those attempts were rejected. The corrected diagnostic
+captures use the retained reference's unfocused setting.
+
+| Run | Native bodies compiled | Cache hits / misses | Native entries | Browser / observer exit | Guard peak sampled RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Training | 14,145 | 0 / 4,331 | 118,330 | 0 / 0 | 753,008,640 |
+| Fresh revisit | 0 | 4,395 / 0 | 391,775 | 0 / 0 | 576,880,640 |
+| Cold profile | 10,497 | 0 / 4,407 | 20,727 | 0 / 0 | 741,654,528 |
+
+Live signed-out ChatGPT submitted “reply with exactly hello” through
+native input and displayed “hello” with LibJS on the built-in
+display. The browser compiled 9,958 bodies and
+made 1,061,770 native entries. The check verified zero script
+errors with JavaScriptCore uninitialized. The browser and observer
+exited zero and the guard sampled 1,012,645,888
+bytes peak RSS.
+
+### Separate instrumented profile
+
+The archived cold profile passed content and exact pixels. It measured
+40,548,360,813 calling-main-thread instructions through
+PNG encoding with stage tracing enabled. A direct launch shares its
+observer's coalition, so the profile uses the thread counter.
+The tracing overhead remains included.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 520 | 4,698,830,531 |
+| `libjs_queued_microtask` | 42 | 3,040,491,678 |
+| `libjs_function_prepare_executable` | 10,625 | 2,491,020,626 |
+| `style_construction` | 8,572 | 2,254,444,772 |
+| `libjs_heap_collection` | 6 | 1,362,603,495 |
+| `absolute_positioned_layout` | 5 | 1,321,922,080 |
+
 ## Skipping native frames for packed LibJS Array iterator steps on December 6, 2026
 
 The preceding compiler-disabled ChatGPT revisit recorded 57,935
