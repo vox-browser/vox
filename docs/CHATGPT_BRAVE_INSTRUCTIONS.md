@@ -1,5 +1,162 @@
 # ChatGPT instruction comparison
 
+## Mapping eager LibJS batches at script boundaries on December 6, 2026
+
+LibJS’s normal eager cache scheduler uses a timer and passes compilation
+to a worker. The timer and the worker’s completion can wait while the HTML
+event loop drains ready Promise jobs and author microtasks. An opt-in path
+attempts one bounded packaged arm64 batch when a callback leaves the VM idle.
+It shares the existing hot ranking, startup deadline, maximum of three eager
+batches, and per-batch limits of 16 bodies and 1,024 bytecode instructions.
+It invokes the in-process mapper, publishes the ordinary disk records and
+installs the entries before the next callback. A mapping failure leaves the
+resolved work in the normal queue for background compilation.
+
+`VOX_LIBJS_NATIVE_CACHE_EAGER_AT_SCRIPT_BOUNDARY=1` enables the experiment.
+Both policies share the same cache identity in one executable.
+
+### Focused verification
+
+The startup batch, startup metering, arm64 mapping, cache completion and
+bytecode-cache suites passed in default GC, no GC and poisoned production
+preallocation. The new regression heats one function among 144 deferred
+bodies. It verifies compiled execution on the next entry without a timer
+pump, reuse in a fresh VM with `/usr/bin/false`, and continued interpreted
+execution with the hot work still queued when the runner cannot be mapped.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The production tests added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. All three guards exited zero at
+1,043,496,960, 997,163,008 and 1,675,296,768 bytes peak sampled RSS. The exact
+AST corpus passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+The standalone browser scheduler test did not reach execution. Its
+compiler exceeded the aggregate RSS guard in the default and split attempts.
+The managed build and sealed browser replays exercised both policies.
+
+### Production build and replay protocol
+
+Commit `06ad2f192` ran in the managed 33-unit C `-prod -parallel-cc` build.
+The executable SHA-256 was
+`41e770b0f468619d06cd3e48b20336b576eefb934a3cc6a08f75d682aca85d04`.
+The verified input seal
+`180a5b68ea47c3e86a700480f3c866d885bb1a64469424a70291ca93e3ce1c00`
+includes preexisting checkout edits. The build guard exited zero at
+10,873,552,896 bytes peak sampled RSS, and the managed headless smoke passed.
+
+The timed cohorts used an unfocused 1024×768 document at 2×, original
+archived author scripts replayed at their original origins, a five-second
+settle, and fresh private profiles and caches. OS filesystem and shader
+caches were retained. The observer checked that every test window stayed
+within the built-in Color LCD. Counting began at exclusive resource-coalition
+creation and included startup and exited owned helpers. Vox used its document
+PNG encoding boundary. Brave bracketed CDP PNG delivery. Brave window and
+target setup are inside its interval and the later content audit is outside it.
+The observer and memory guard shared a private PID registry for each cohort.
+
+### Same-executable cold controls
+
+| Pair | Existing timer | Boundary mapping | Native bodies, timer / boundary |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,496,462,418 | 25,877,223,180 | 3,747 / 3,739 |
+| 2 | 26,090,174,963 | 25,580,878,029 | 4,004 / 3,746 |
+| 3 | 25,542,496,576 | 25,836,722,009 | 3,754 / 3,873 |
+| 4 | 26,281,643,194 | 26,973,979,512 | 3,869 / 3,995 |
+
+The timer median was 25,816,335,769.5 and the boundary median was
+25,856,972,594.5 (+0.16%).
+The boundary path used fewer instructions in 1 of the four pairs.
+Native compilation varied across runs.
+
+All 8 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 0. The guard
+adopted every browser root and 23 processes overall, at
+764,133,376 bytes peak sampled RSS.
+Launches started at 15:53:45–15:54:49 UTC at one-minute
+loads of 4.03–5.44 on 18 logical CPUs.
+
+The experiment remains opt-in after the matched results.
+
+Each candidate launch installed three boundary batches. The candidates
+selected 27–34 eager bodies and made zero external compiler calls.
+
+### Early-batch trace
+
+A separate traced cold pair observed the boundary batches after Promise jobs
+5, 6 and 7. The timer run’s first three worker notifications occurred after
+jobs 6, 34 and 85. No author-queued microtask had started at those points.
+The tracing overhead is included in these calling-main-thread figures.
+
+| Scope | Timer | Boundary mapping |
+| --- | ---: | ---: |
+| Promise jobs, exclusive | 4,723,117,440 across 520 | 4,697,107,220 across 519 |
+| Author-queued microtasks, exclusive | 3,075,519,574 across 42 | 3,068,281,362 across 42 |
+| Boundary mapping, exclusive | 0 | 18,505,093 across 3 |
+| Main thread through PNG encoding | 38,072,746,952 | 39,111,494,270 |
+
+The timer replay recorded 35,924 native entries and 558,356 directly
+lowered steps. The boundary replay recorded 37,262 entries and 488,778
+steps. Both matched the exact reference, passed content checks and had
+zero script errors and external compiler invocations. Browser, observer
+and guard exits were zero at 722,944,000 and 729,874,432 bytes peak sampled
+RSS. The direct-launch procedures shared the observer’s coalition, so the
+trace reports only the calling main thread.
+
+### Seven cold pairs against Brave
+
+The comparison used `tools/chatgpt_browser_instructions.py` with
+`--repeat 7 --vox-js-engine libjs --unfocused` and default timer scheduling.
+Both bundles, the archived resources and references were pinned throughout
+across 1,411 paths. Archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+Reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,617,902,971 | 3,876 | 17,147,176,773–17,314,113,372 |
+| 2 | 27,096,920,082 | 3,749 | 17,415,113,161–17,479,656,721 |
+| 3 | 27,032,351,557 | 3,490 | 17,411,069,767–17,551,746,877 |
+| 4 | 26,270,405,486 | 1,054 | 17,121,242,218–17,169,389,460 |
+| 5 | 27,638,133,681 | 4,257 | 17,189,776,781–17,300,070,575 |
+| 6 | 25,895,473,347 | 4,129 | 17,461,635,465–17,473,579,455 |
+| 7 | 25,810,838,364 | 4,385 | 17,104,318,858–17,189,488,611 |
+
+Vox’s median was 26,617,902,971. Brave’s median lower bound was
+17,189,776,781. The ratio of the highest Vox count to the lowest Brave
+bound was 1.6159. The result failed the tool’s 0.95 gate and the
+repository’s 0.90 integer check.
+
+All 14 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 1. The guard
+adopted every browser root and 53 processes overall, at
+870,678,528 bytes peak sampled RSS.
+Launches started at 15:56:17–15:58:14 UTC at one-minute
+loads of 5.41–7.27 on 18 logical CPUs.
+
+### Native cache and live checks
+
+The opt-in cold training run compiled 11,072 bodies in 145 in-process
+batches, including three boundary batches that selected 34 hot bodies.
+It invoked no external compiler and recorded 18,214 native entries.
+A fresh process with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false` reopened
+4,395 native bodies with zero misses, new compilations or compiler calls.
+It recorded 391,679 native entries and 14,152,271 directly lowered steps.
+Both matched the reference, passed content checks and ran with LibJS,
+JavaScriptCore uninitialized and zero script errors. The browser and guard
+exits were zero at 738,213,888 and 572,735,488 bytes peak sampled RSS.
+
+Live signed-out ChatGPT, with the boundary policy enabled, submitted
+“reply with exactly hello” through the native input view and displayed
+“hello” on Color LCD. The fresh LibJS process recorded 7,541 compiled
+bodies, 907,379 native entries and zero script errors with JavaScriptCore
+uninitialized. Browser, checker and guard exited zero at 1,083,244,544
+bytes peak sampled RSS.
+
 ## Skipping empty LibJS parameter initialization on December 6, 2026
 
 LibJS skips the planned formal-parameter initializer when there are
