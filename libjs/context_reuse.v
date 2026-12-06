@@ -17,6 +17,7 @@ const parked_frame_bytes_limit = uint(64 * 1024)
 const pooled_frames_only = os.getenv('VOX_LIBJS_POOLED_FRAMES_ONLY') != ''
 const drop_evicted_frame_records = os.getenv('VOX_LIBJS_DROP_EVICTED_FRAME_RECORDS') != ''
 const direct_recycled_frame_removal = os.getenv('VOX_LIBJS_DIRECT_RECYCLED_FRAME_REMOVAL') != '0'
+const recycled_capacity_distance = os.getenv('VOX_LIBJS_RECYCLED_CAPACITY_DISTANCE') != '0'
 const report_frame_pool_activity = os.getenv('VOX_LIBJS_NATIVE_DIAGNOSTICS') == '1'
 
 @[inline]
@@ -204,6 +205,11 @@ fn (mut stack InterpreterStack) allocate_reusable(registers u32, constants []Val
 	new_top := stack.top_ + size
 	if new_top > stack.limit { return none }
 	index := stack.find_recycled_context(count)
+	if report_frame_pool_activity {
+		stack.recycled_pool_lookups++
+		stack.recycled_pool_slots_offered += u64(stack.recycled.len)
+		if index >= 0 { stack.recycled_pool_hits++ }
+	}
 	if index >= 0 {
 		mut context := stack.take_recycled_context(index)
 		stack.recycled_bytes -= context.recycled_context_bytes()
@@ -309,6 +315,20 @@ fn (mut stack InterpreterStack) allocate_body_frame(executable &Executable, argu
 fn (stack &InterpreterStack) find_recycled_context(count u64) int {
 	mut best := -1
 	// Allow up to 25% spare capacity so small calls leave larger frames available.
+	if recycled_capacity_distance {
+		mut best_excess := count / 4 + 1
+		for index := stack.recycled.len - 1; index >= 0; index-- {
+			// Unsigned subtraction wraps undersized frames past the allowed
+			// excess. One comparison checks both bounds and ranks fits.
+			excess := u64(stack.recycled[index].values.cap) - count
+			if excess == 0 { return index }
+			if excess < best_excess {
+				best = index
+				best_excess = excess
+			}
+		}
+		return best
+	}
 	mut best_capacity := count + count / 4 + 1
 	for index := stack.recycled.len - 1; index >= 0; index-- {
 		capacity := u64(stack.recycled[index].values.cap)

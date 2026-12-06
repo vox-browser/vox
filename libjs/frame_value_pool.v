@@ -135,6 +135,9 @@ pub struct FrameValuePoolActivity {
 pub:
 	reuses       u64
 	reused_bytes u64
+	recycled_lookups u64
+	recycled_hits u64
+	recycled_slots_offered u64
 }
 
 pub fn (vm &VM) frame_value_pool_activity() ?FrameValuePoolActivity {
@@ -143,5 +146,8 @@ pub fn (vm &VM) frame_value_pool_activity() ?FrameValuePoolActivity {
 	return FrameValuePoolActivity{
 		reuses: pool.reuses
 		reused_bytes: pool.reused_bytes
+		recycled_lookups: vm.interpreter_stack_.recycled_pool_lookups
+		recycled_hits: vm.interpreter_stack_.recycled_pool_hits
+		recycled_slots_offered: vm.interpreter_stack_.recycled_pool_slots_offered
 	}
 }

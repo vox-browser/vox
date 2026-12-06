@@ -205,6 +205,29 @@ fn test_context_pool_removal_keeps_reuse_and_eviction_order() {
 	}
 }
 
+fn test_context_pool_capacity_lookup_preserves_best_fit_and_ties() {
+	mut stack := InterpreterStack.new()
+	mut frames := []&ExecutionContext{}
+	for count in [u32(18), 20, 18, 22, 6] {
+		frames << (stack.allocate_reusable(count, [], 0) or { panic('frame') })
+	}
+	stack.deallocate(0)
+	assert stack.find_recycled_context(24) == -1
+	assert stack.find_recycled_context(11) == -1
+	first := stack.allocate_reusable(16, [], 0) or { panic('first best fit') }
+	second := stack.allocate_reusable(16, [], 0) or { panic('second best fit') }
+	assert voidptr(first) == voidptr(frames[0])
+	assert voidptr(second) == voidptr(frames[2])
+	stack.evict_recycled_context()
+	assert stack.find_recycled_context(6) == -1
+	third := stack.allocate_reusable(17, [], 0) or { panic('third best fit') }
+	assert voidptr(third) == voidptr(frames[1])
+	assert stack.find_recycled_context(17) == -1
+	stack.deallocate(0)
+	assert stack.recycled.len == 4
+	assert voidptr(stack.recycled[stack.find_recycled_context(16)]) == voidptr(frames[0])
+}
+
 fn test_evicted_frame_record_accepts_a_new_layout_without_reusing_exposed_values() {
 	mut stack := InterpreterStack.new()
 	for _ in 0 .. reusable_context_count_limit {
