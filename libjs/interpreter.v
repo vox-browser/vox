@@ -701,6 +701,7 @@ const direct_interpreted_moves = os.getenv('VOX_LIBJS_DIRECT_INTERPRETED_MOVES')
 const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 	&& !checked_interpreter_operands
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
+const direct_executable_entry = os.getenv('VOX_LIBJS_DIRECT_EXECUTABLE_ENTRY') != '0'
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
@@ -720,8 +721,16 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 		return error('Frame does not match executable value layout')
 	}
 	if frame.caller_frame != none { return error('Inline calls are not translated yet') }
-	if vm.execution_context_stack_.len == 0
-		|| voidptr(vm.execution_context_stack_.last()) != voidptr(&frame) {
+	context_count := vm.execution_context_stack_.len
+	top := if context_count == 0 {
+		unsafe { nil }
+	} else if direct_executable_entry {
+		// The stack is owned by this VM and the last index is in bounds.
+		unsafe { (&voidptr(vm.execution_context_stack_.data))[context_count - 1] }
+	} else {
+		voidptr(vm.execution_context_stack_.last())
+	}
+	if top != voidptr(&frame) {
 		return error('Executable frame must be pushed on the VM context stack')
 	}
 	previous_context := vm.running_execution_context_
@@ -752,10 +761,17 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	if frame.values.len >= int(reserved_register_count) {
 		unsafe {
 			mut registers := &Value(frame.values.data)
-			registers[register_exception] = js_special_empty_value()
-			registers[register_return_value] = js_special_empty_value()
-			if registers[register_this_value].is_special_empty_value() {
-				registers[register_this_value] = frame.this_value or { js_special_empty_value() }
+			empty := if direct_executable_entry { Value{bits: voidptr(value_empty_bits)} }
+				else { js_special_empty_value() }
+			registers[register_exception] = empty
+			registers[register_return_value] = empty
+			uninitialized_this := if direct_executable_entry {
+				u64(registers[register_this_value].bits) == value_empty_bits
+			} else {
+				registers[register_this_value].is_special_empty_value()
+			}
+			if uninitialized_this {
+				registers[register_this_value] = frame.this_value or { empty }
 			}
 		}
 	} else {

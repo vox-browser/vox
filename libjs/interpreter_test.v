@@ -264,6 +264,36 @@ fn test_instruction_loop_uses_locals_constants_arguments_and_restores_vm_state()
 	assert checkpoint.numbers == [1]
 }
 
+fn test_executable_entry_requires_top_frame_and_initializes_reserved_registers() {
+	mut vm := VM.create()
+	base := create_simple_execution_context(mut vm)
+	executable := &Executable{
+		registers_and_locals_count: reserved_register_count
+		instructions: [Instruction{op: .end, lhs: Operand.register(register_this_value)}]
+		bytecode_length: 1
+	}
+	mut frame := bytecode_frame(mut vm, executable, [])
+	frame.this_value = js_null()
+	// A temporary running context is distinct from the top of the base stack.
+	vm.set_running_execution_context(frame)
+	if _ := vm.run_executable(mut frame, executable, 0, ExecutionLimits{}) {
+		assert false
+	} else {
+		assert err.msg() == 'Executable frame must be pushed on the VM context stack'
+	}
+	vm.set_running_execution_context(base)
+
+	frame.values[register_exception] = Value.from_i32(42)
+	frame.values[register_return_value] = Value.from_i32(42)
+	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.is_null()
+	assert frame.values[register_exception].is_special_empty_value()
+
+	// A previously supplied this register, even undefined, is kept on reentry.
+	frame.values[register_this_value] = js_undefined()
+	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{})!.is_undefined()
+	assert vm.running_execution_context() == base
+}
+
 fn test_instruction_throw_dispatches_to_catch_and_uncaught_throw_stays_a_value() {
 	mut vm := VM.create()
 	base := create_simple_execution_context(mut vm)
