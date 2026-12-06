@@ -191,6 +191,24 @@ fn test_host_installed_promise_prototype_getter_uses_the_generic_executor() {
 	assert voidptr(capability.promise.as_object().internal_get_prototype_of()?) == voidptr(prototype)
 }
 
+fn test_intrinsic_promise_capability_uses_the_live_data_prototype() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	realm := vm.realm()
+	mut constructor := realm.promise_constructor_record()
+	original := realm.promise_prototype?
+	first := new_promise_capability(mut vm, Value.from_object(constructor))!
+	replacement := Object.create(realm, original)
+	constructor.define_direct_property(function_prototype_key, Value.from_object(replacement), 0)
+	second := new_promise_capability(mut vm, Value.from_object(constructor))!
+	assert voidptr(first.promise.as_object().internal_get_prototype_of()?) == voidptr(original)
+	assert voidptr(second.promise.as_object().internal_get_prototype_of()?) == voidptr(replacement)
+	activity := vm.diagnose_native_code(false)!
+	assert activity.reused_promise_prototype_reads == if reuse_promise_property_reads && !eager_promise_resolving_functions { u64(2) } else { u64(0) }
+}
+
 fn test_external_promise_checkpoint_finishes_each_reaction_before_the_next_job() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

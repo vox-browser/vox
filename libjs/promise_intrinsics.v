@@ -25,6 +25,8 @@ mut:
 }
 
 const eager_promise_resolving_functions = os.getenv('VOX_LIBJS_EAGER_PROMISE_RESOLVERS') == '1'
+const reuse_promise_property_reads = os.getenv('VOX_LIBJS_REUSE_PROMISE_PROPERTY_READS') != '0'
+const promise_then_key = PropertyName.from_str('then')
 
 pub fn JSPromiseCapability.new(promise Value, resolve Value, reject Value) &JSPromiseCapability {
 	return &JSPromiseCapability{promise: promise, resolve_: resolve, reject_: reject}
@@ -135,7 +137,8 @@ fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 	install_intrinsic_method(mut vm, &realm, mut prototype, 'finally', 1, promise_prototype_finally)
 	install_intrinsic_method(mut vm, &realm, mut prototype, 'catch', 1, fn (mut vm VM) !Value {
 		receiver := vm.this_value()
-		method := receiver.get_with_prototypes(mut vm, PropertyName.from_str('then'), realm_primitive_prototypes())!
+		key := if reuse_promise_property_reads { promise_then_key } else { PropertyName.from_str('then') }
+		method := receiver.get_with_prototypes(mut vm, key, realm_primitive_prototypes())!
 		return call(mut vm, method, receiver, [js_undefined(), vm.argument(0)])
 	})
 }
@@ -158,9 +161,10 @@ fn promise_constructor_construct(mut vm VM, new_target &Object) !&Object {
 pub fn new_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapability {
 	if !constructor.is_constructor() { return vm.throw_error(.type_error, 'Promise capability requires a constructor') }
 	if intrinsic := vm.realm().promise_constructor {
-		if voidptr(constructor.as_object()) == voidptr(intrinsic)
-			&& intrinsic.has_intrinsic_promise_constructor() {
-			return new_intrinsic_promise_capability(mut vm, constructor)
+		if voidptr(constructor.as_object()) == voidptr(intrinsic) {
+			if prototype := intrinsic.intrinsic_promise_prototype() {
+				return new_intrinsic_promise_capability(mut vm, constructor, prototype)
+			}
 		}
 	}
 	mut state := &PromiseCapabilityExecutor{}
@@ -175,24 +179,35 @@ pub fn new_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapabilit
 // The ordinary builtin reads an own data prototype and invokes its executor
 // synchronously. Custom constructors and prototype hooks use a fresh executor
 // because they can keep the callback supplied to the constructor.
-fn (object &Object) has_intrinsic_promise_constructor() bool {
+fn (object &Object) intrinsic_promise_prototype() ?&Object {
 	if object.exotic_slots.proxy_object != none || object.exotic_object_slots().host_properties != none
 		|| object.exotic_object_slots().legacy_platform_object != none {
-		return false
+		return none
 	}
 	index := object.find_own_property(function_prototype_key)
-	if index < 0 || !object.stored_own_value(index).is_object() { return false }
-	implementation := object.constructor() or { return false }
-	return implementation is NativeFunction
-		&& voidptr(implementation.construct_behaviour) == voidptr(promise_constructor_construct)
+	if index < 0 { return none }
+	value := object.stored_own_value(index)
+	if !value.is_object() { return none }
+	implementation := object.constructor() or { return none }
+	if implementation is NativeFunction
+		&& voidptr(implementation.construct_behaviour) == voidptr(promise_constructor_construct) {
+		return value.as_object()
+	}
+	return none
 }
 
-fn new_intrinsic_promise_capability(mut vm VM, constructor Value) !&JSPromiseCapability {
+fn new_intrinsic_promise_capability(mut vm VM, constructor Value, own_prototype &Object) !&JSPromiseCapability {
 	if !eager_promise_resolving_functions {
-		// promise_constructor_construct() with the shared executor, which only
-		// stores the resolving functions; has_intrinsic_promise_constructor()
-		// verified that reading the own data prototype has no side effects.
-		prototype := get_prototype_from_constructor(mut vm, constructor.as_object(), fn (realm &Realm) &Object { return realm.promise_prototype or { panic('Missing Promise prototype') } })!
+		// The guard already fetched the own data property from the live
+		// constructor. No author code ran between that lookup and this use.
+		prototype := if reuse_promise_property_reads {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.reused_promise_prototype_reads++ }
+			}
+			own_prototype
+		} else {
+			get_prototype_from_constructor(mut vm, constructor.as_object(), fn (realm &Realm) &Object { return realm.promise_prototype or { panic('Missing Promise prototype') } })!
+		}
 		object, promise := create_builtin_promise(mut vm, prototype)
 		return &JSPromiseCapability{
 			promise:          Value.from_object(object)
@@ -278,7 +293,8 @@ fn resolve_builtin_promise_in(mut vm VM, realm &Realm, promise &Promise, value V
 		}
 	}
 	if !value.is_object() { target.fulfill(value); return }
-	then := value.as_object().get(mut vm, PropertyName.from_str('then')) or {
+	key := if reuse_promise_property_reads { promise_then_key } else { PropertyName.from_str('then') }
+	then := value.as_object().get(mut vm, key) or {
 		if !is_throw_completion(err) { return err }
 		target.reject(mut vm, thrown_value(err))
 		return
@@ -304,7 +320,8 @@ pub fn promise_resolve(mut vm VM, constructor Value, value Value) !Value {
 	if !constructor.is_object() { return vm.throw_error(.type_error, 'Promise resolve requires an object constructor') }
 	if value.is_object() {
 		if value.as_object().exotic_object_slots().promise_record != none {
-			actual := value.as_object().get(mut vm, PropertyName.from_str('constructor'))!
+			key := if reuse_promise_property_reads { function_constructor_key } else { PropertyName.from_str('constructor') }
+			actual := value.as_object().get(mut vm, key)!
 			if is_strictly_equal(actual, constructor) { return value }
 		}
 	}
