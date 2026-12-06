@@ -14,9 +14,8 @@ struct FormElementProperties {
 
 fn (properties &FormElementProperties) native() &html.HTMLFormElementModel {
 	mut native := html.HTMLFormElementModel.create(unsafe { &dom.HTMLFormElement(properties.element) })
-	// Model creation and owner association are lazy. Discover untouched controls
-	// before observing the form's supported names or indexed view.
-	native.elements().length()
+	mut controls := native.elements()
+	controls.refresh_named_property_controls()
 	return native
 }
 

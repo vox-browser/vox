@@ -53,6 +53,12 @@ fn test_form_named_properties_override_builtins_while_setters_keep_idl_behavior(
 	assert stream_eval(mut vm, 'var f=document.createElement("form"),a=document.createElement("input"),b=document.createElement("input"),c=document.createElement("input");a.name="action";b.name="elements";c.name="submit";f.append(a,b,c);document.body.appendChild(f);var getter=Object.getOwnPropertyDescriptor(HTMLFormElement.prototype,"elements").get;f.action="/changed";f.action===a&&f.elements===b&&f.submit===c&&f.getAttribute("action")==="/changed"&&getter.call(f).length===3&&!Reflect.deleteProperty(f,"action")&&!Reflect.defineProperty(f,"action",{value:7})')!.as_bool()
 }
 
+fn test_form_named_lookup_observes_unmaterialized_associations_after_an_attribute_change() {
+	mut host, mut vm := text_encoding_fixture()!
+	defer { host.close() }
+	assert stream_eval(mut vm, 'var f=document.createElement("form"),outside=document.createElement("input");f.id="start";outside.setAttribute("name","action");outside.setAttribute("form","end");document.body.append(outside,f);var builtin=f.action;f.setAttribute("class","ready");var before=typeof builtin==="string"&&f.action===builtin;f.id="end";outside.setAttribute("type","image");var excluded=typeof f.action==="string";outside.setAttribute("type","text");var owned=f.action===outside;outside.removeAttribute("form");before&&excluded&&owned&&typeof f.action==="string"&&f.elements.length===0')!.as_bool()
+}
+
 fn test_form_past_names_survive_rename_but_leave_with_the_control_owner() {
 	mut host, mut vm := text_encoding_fixture()!
 	defer { host.close() }

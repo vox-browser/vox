@@ -6,6 +6,9 @@
 module html
 
 import dom
+import os
+
+const reuse_form_named_control_associations = os.getenv('VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS') != '0'
 
 fn form_collection_never_sort(_ &dom.Element, _ &dom.Element) bool {
 	return false
@@ -141,6 +144,8 @@ pub struct HTMLFormControlsCollection {
 mut:
 	collection &dom.HTMLCollection
 	form_owner_ ?&HTMLFormElementModel
+	named_control_tree_version_ ?u64
+	named_control_attribute_version_ u64
 }
 
 pub fn HTMLFormControlsCollection.create(root &dom.ParentNode, scope dom.HTMLCollectionScope, filter fn (&dom.Element) bool) &HTMLFormControlsCollection {
@@ -152,6 +157,28 @@ pub fn HTMLFormControlsCollection.create(root &dom.ParentNode, scope dom.HTMLCol
 pub fn (collection &HTMLFormControlsCollection) length() int {
 	collection.refresh_form_root()
 	return collection.collection.length()
+}
+
+// The named-property algorithms read names and control types live. They
+// only need to rediscover untouched controls when ownership can change.
+pub fn (mut collection HTMLFormControlsCollection) refresh_named_property_controls() {
+	if !reuse_form_named_control_associations {
+		collection.length()
+		return
+	}
+	collection.refresh_form_root()
+	native := collection.collection
+	document := native.root.as_node().document()
+	attributes := document.form_association_attribute_version()
+	if native.cached_document_identity == voidptr(document)
+		&& collection.named_control_tree_version_ == ?u64(document.dom_tree_version())
+		&& collection.named_control_attribute_version_ == attributes {
+		return
+	}
+	native.length()
+	// Discovery can associate controls and increment the tree version.
+	collection.named_control_tree_version_ = document.dom_tree_version()
+	collection.named_control_attribute_version_ = attributes
 }
 
 pub fn (collection &HTMLFormControlsCollection) html_collection() &dom.HTMLCollection {
@@ -207,6 +234,8 @@ fn (collection &HTMLFormControlsCollection) refresh_form_root() {
 		if voidptr(native.root) != voidptr(root) {
 			native.root = root
 			native.cache_initialized = false
+			mut owner := unsafe { &HTMLFormControlsCollection(collection) }
+			owner.named_control_tree_version_ = none
 		}
 	}
 }

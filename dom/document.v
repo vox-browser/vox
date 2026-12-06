@@ -5445,6 +5445,7 @@ pub mut:
 	light_dom_element_version_                u64
 	script_element_tree_version_              u64
 	attribute_version_                       u64
+	form_association_attribute_version_      u64
 	// Local names are immutable. Keep a conservative history without retaining
 	// elements, so an absent tag can rule out document-wide selector walks.
 	seen_element_local_names_                map[string]u64
@@ -6293,6 +6294,12 @@ pub fn (mut d Document) dom_tree_version_cell() &u64 {
 // from both inputs must observe this version as well as dom_tree_version().
 pub fn (d &Document) attribute_version() u64 {
 	return d.attribute_version_
+}
+
+// ID and form attributes can associate an untouched control with a form
+// without changing the tree or notifying a materialized control record.
+pub fn (d &Document) form_association_attribute_version() u64 {
+	return d.form_association_attribute_version_
 }
 
 // Connected light-DOM token consumers need not rescan for unrelated

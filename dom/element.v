@@ -208,7 +208,9 @@ pub fn (a &Attr_) handle_attribute_changes(element &Element, old_value ?string, 
 	if element.document() != unsafe { nil } {
 		mut owner := unsafe { &Document(element.document()) }
 		owner.bump_attribute_version()
-		if a.local_name_.to_lower() in ['id', 'class'] && element.as_node().root().is_document() {
+		local_name := a.local_name_.to_lower()
+		if local_name in ['id', 'form'] { owner.form_association_attribute_version_++ }
+		if local_name in ['id', 'class'] && element.as_node().root().is_document() {
 			owner.bump_light_dom_id_class_attribute_version()
 		}
 	}

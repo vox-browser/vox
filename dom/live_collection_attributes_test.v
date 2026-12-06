@@ -1,5 +1,19 @@
 module dom
 
+fn test_form_association_attribute_version_tracks_owner_selectors() {
+	mut document := Document.create(url_about_blank())
+	defer { document.finalize() }
+	mut input := document.create_element('input')!
+	before := document.form_association_attribute_version()
+	input.set_attribute_value('class', 'unrelated')
+	input.set_attribute_value('name', 'field')
+	assert document.form_association_attribute_version() == before
+	input.set_attribute_value('form', 'owner')
+	input.set_attribute_value('id', 'first')
+	input.remove_attribute('form')
+	assert document.form_association_attribute_version() == before + 3
+}
+
 fn test_live_html_collection_rechecks_attribute_filters_without_tree_mutation() {
 	mut document := Document.create(url_about_blank())
 	defer { document.finalize() }
