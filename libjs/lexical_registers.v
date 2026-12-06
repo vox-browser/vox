@@ -222,10 +222,30 @@ fn (generator &BytecodeGenerator) lexical_register_position(identifier &Identifi
 // Whether every binding of a let/const declaration statement is a register.
 fn (generator &BytecodeGenerator) declaration_in_registers(declaration &Statement) bool {
 	for declarator in declaration.kind.declarations() {
+		target := declarator.target
+		if scan_block_bindings_once {
+			in_registers := match target {
+				IdentifierVarTarget { generator.lexical_register_position(target.identifier) != none }
+				BindingPatternVarTarget { generator.binding_pattern_in_registers(target.pattern) }
+			}
+			if !in_registers { return false }
+			continue
+		}
 		mut identifiers := []&Identifier{}
-		collect_declarator_identifiers(declarator.target, mut identifiers)
+		collect_declarator_identifiers(target, mut identifiers)
 		for identifier in identifiers {
 			if generator.lexical_register_position(identifier) == none { return false }
+		}
+	}
+	return true
+}
+
+fn (generator &BytecodeGenerator) binding_pattern_in_registers(pattern BindingPattern) bool {
+	for entry in pattern.entries {
+		if identifier := binding_entry_identifier(entry) {
+			if generator.lexical_register_position(identifier) == none { return false }
+		} else if nested := entry.alias.binding_pattern {
+			if !generator.binding_pattern_in_registers(nested) { return false }
 		}
 	}
 	return true

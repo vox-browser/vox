@@ -63,3 +63,22 @@ fn test_empty_scope_noops_preserve_loop_instruction_budget_and_cleanup() {
 		assert completed[0] == completed[1], 'budget ${budget}'
 	}
 }
+
+fn test_block_scope_scan_handles_mixed_local_and_environment_bindings() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert empty_scope_eval(mut vm, 'function f(){var value=0;
+		{let plain=1;const [item]=[2];value+=plain+item}
+		{let plain=4;const read=()=>plain;value+=read()}
+		{class Reader{read(){return 35}}value+=new Reader().read()}
+		return value}f()')!.as_i32() == 42
+	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
+
+	parsed := parse_source('{label: function read(){}}', .script)
+	assert !parsed.has_errors()
+	program := parsed.program.kind.program_data() or { panic('Missing program') }
+	generator := BytecodeGenerator{executable: &Executable{}}
+	block := program.scope.children[0].kind.scope() or { panic('Missing block') }
+	assert !generator.elide_empty_block(block)
+	assert !generator.elide_empty_block(&ScopeData{contains_direct_call_to_eval: true})
+}

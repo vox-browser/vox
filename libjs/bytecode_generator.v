@@ -1026,7 +1026,7 @@ fn (mut generator BytecodeGenerator) statement(mut vm VM, statement &Statement) 
 		}
 		.block {
 			scope := kind.scope() or { return error('Missing block scope') }
-			if elide_empty_block(scope, generator.lexicals_in_registers(scope.children)) {
+			if generator.elide_empty_block(scope) {
 				// Keep budgeted boundary operations, without allocating an empty
 				// environment or changing the actual lexical-depth metadata.
 				generator.emit(Instruction{op: .nop})
