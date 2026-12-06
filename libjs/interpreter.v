@@ -7,6 +7,7 @@ import platform
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
 const direct_binding_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH') != '0'
 const direct_this_dispatch = os.getenv('VOX_LIBJS_DIRECT_THIS_DISPATCH') != '0'
+const direct_in_dispatch = os.getenv('VOX_LIBJS_DIRECT_IN_DISPATCH') != '0'
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
 
@@ -613,6 +614,7 @@ enum InlineHandler as u8 {
 	callee_read
 	binding_write
 	this_read
+	property_membership
 	strict_equality
 	logical_not
 	argument
@@ -659,6 +661,7 @@ fn compute_inline_handlers() []u8 {
 			.get_callee_and_this { InlineHandler.callee_read }
 			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
+			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
 			else { InlineHandler.slow }
 		})
 		if slow_calling_dispatch && handlers[index] >= u8(InlineHandler.property_read)
@@ -1131,6 +1134,28 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					unsafe { values[slot.dst] = result }
 					pc++
 					continue
+				}
+				.property_membership {
+					left, right := unsafe { values[slot.lhs] }, unsafe { values[slot.rhs] }
+					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+						frame.program_counter = pc
+						if mut tier := vm.native_tier {
+							if tier.diagnostics { tier.activity.interpreted_in_steps++ }
+						}
+						result := in_operator(mut vm, left, right) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						unsafe { values[slot.dst] = result }
+						pc++
+						continue
+					}
 				}
 				.callee_read {
 					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope

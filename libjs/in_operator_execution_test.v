@@ -1,5 +1,8 @@
 module libjs
 
+import os
+import rand
+
 fn execute_in_source(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'in.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 10000 })
@@ -119,5 +122,56 @@ fn test_property_membership_charges_each_ordinary_prototype_lookup() {
 		assert false
 	} else {
 		assert thrown_value(err).as_object().error_message()? == 'LibJS instruction budget exceeded'
+	}
+}
+
+fn test_compiled_membership_dispatch_preserves_reentry_and_errors() {
+	cache := os.join_path(os.temp_dir(), 'vox-native-in-' + rand.uuid_v4())
+	defer { os.rmdir_all(cache) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	assert execute_in_source(mut vm, '
+		function check(key, object) { return key in object; }
+		function verify() {
+			let coercions=0, traps=0;
+			const parent={get present(){throw 91}};
+			const child=Object.create(parent);
+			const key={ [Symbol.toPrimitive](hint) {
+				if (hint!=="string") throw 92;
+				coercions++;
+				return "present";
+			}};
+			const proxy=new Proxy(Object.create(null), {has(target,name) {
+				traps++;
+				if (name==="failure") throw 37;
+				return name==="found" && check("present", child);
+			}});
+			let rejected=false, caught=false;
+			try { check(key, null); } catch(e) { rejected=e instanceof TypeError; }
+			try { check("failure", proxy); } catch(e) { caught=e===37; }
+			return rejected && caught && coercions===0 && check(key, child)
+				&& check("found", proxy) && !check("missing", proxy)
+				&& traps===3 && coercions===1;
+		}
+		verify();
+	')!.as_bool()
+	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
+	for native in [false, true] {
+		vm.use_native_code(native)!
+		vm.diagnose_native_code(true)!
+		assert execute_in_source(mut vm, 'verify()')!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert (activity.entries > 0) == native
+		assert (activity.native_in_steps > 0) ==
+			(native && direct_in_dispatch && !checked_interpreter_operands)
+		assert activity.generic_fallbacks.any(it.opcode == 'in_op') ==
+			(native && (!direct_in_dispatch || checked_interpreter_operands))
+		if !native {
+			assert (activity.interpreted_in_steps > 0) ==
+				(direct_in_dispatch && inline_interpreter_dispatch && os.getenv('VOX_LIBJS_SLOW_CALLING_DISPATCH') == '')
+		}
 	}
 }

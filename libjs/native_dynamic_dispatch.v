@@ -520,6 +520,21 @@ fn (mut vm VM) execute_native_this_read(mut frame ExecutionContext, destination 
 	return pc + 1
 }
 
+fn (mut vm VM) execute_native_in(mut frame ExecutionContext, slots &OperandSlots, pc u32) !u32 {
+	length := u64(frame.values.len)
+	if u64(slots.lhs) >= length || u64(slots.rhs) >= length {
+		return error('Bytecode frame value index out of range')
+	}
+	values := unsafe { &Value(frame.values.data) }
+	left, right := unsafe { values[slots.lhs] }, unsafe { values[slots.rhs] }
+	if left.is_special_empty_value() || right.is_special_empty_value() {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	result := in_operator(mut vm, left, right)!
+	frame.store_dispatch_value(u32(slots.dst), result)!
+	return pc + 1
+}
+
 fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	next := frame.program_counter + 1
