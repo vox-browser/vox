@@ -1,5 +1,177 @@
 # ChatGPT instruction comparison
 
+## Dispatching LibJS register moves directly on December 6, 2026
+
+A separate cold replay on executable SHA-256 `8efde5c4701575e08b982a78a54d34a4f12071b8b0087efd1789bb6c1aadac31`
+recorded 76 wall-stack leaves in the LibJS interpreter. Ten
+samples landed at the move handler’s entry and six at the handler
+table’s jump sequence. The profiler took a one-second sample about
+750 ms after launch. The active PNG matched its reference. The
+browser and observer exited zero. The memory guard flagged a
+remaining child and exited 125 at 1,234,403,328 sampled bytes.
+
+Commit `1df89becc` dispatches bytecode register moves with compact,
+validated operands before loading the handler table. It charges
+the usual instruction budget, uses the live frame value buffer
+and routes empty operands through the ordinary error handling.
+Set `VOX_LIBJS_DIRECT_INTERPRETED_MOVES=0` for the same-build
+control. Both policies share the bytecode cache identity.
+
+### Focused checks and instruction counts
+
+The move and no-op fixtures each executed 819,200 instructions of
+the selected opcode across 200 bytecode entries. The mixed fixture
+ran 25,000 interpreted iterations updating a property and calling
+a JavaScript function. Each observed the expected value and used
+calling-thread counters. Seven alternating pairs ran per fixture
+in the staged production memory mode. V emits focused test binaries in
+one C unit even when the test command requests parallel C.
+
+| Workload | Original median | Direct-move median | Change |
+| --- | ---: | ---: | ---: |
+| Register moves | 37,015,971 | 24,727,623 | -33.20% |
+| No-ops | 27,983,962 | 28,002,975 | +0.07% |
+| Calls and property accesses | 80,067,569 | 78,905,810 | -1.45% |
+
+Each pair lists the original path followed by direct moves.
+
+| Pair | Register moves | No-ops | Calls and property accesses |
+| ---: | ---: | ---: | ---: |
+| 1 | 37,133,476 / 24,804,928 | 27,999,866 / 27,979,543 | 80,067,569 / 79,090,531 |
+| 2 | 36,990,751 / 24,727,623 | 27,979,550 / 27,979,542 | 80,010,968 / 78,784,380 |
+| 3 | 36,990,750 / 24,785,509 | 28,136,622 / 28,002,975 | 80,104,580 / 78,905,810 |
+| 4 | 37,017,849 / 24,716,612 | 27,983,962 / 28,078,669 | 79,929,365 / 78,802,104 |
+| 5 | 37,070,962 / 24,708,010 | 27,985,996 / 28,068,870 | 80,280,178 / 78,839,086 |
+| 6 | 36,991,876 / 24,827,258 | 27,979,551 / 28,041,461 | 79,981,032 / 79,374,807 |
+| 7 | 37,015,971 / 24,706,510 | 27,979,542 / 28,002,632 | 80,352,268 / 78,936,631 |
+
+The fixture SHA-256 was `61028d09a170396a9cf30fc44ff56ba2c0b88b350737fad2556c5ca64653193f`
+and the executable SHA-256 was `07eb26830d975080d77da33b671c49769197e92e796782904e8619ac887d4786`.
+Build and timing guards exited zero. The interpreter, operand-slot
+and code-cache suites passed 24 binary executions across default GC,
+no GC and poisoned production preallocation with V `93c6188c1f`.
+The interpreter suite additionally exercised checked and entirely
+slow dispatch within those executions. The first wrapper also ran
+compact slot assertions under checked dispatch, where no table is
+created. The corrected wrapper uses those controls for the interpreter
+suite. The exact AST corpus passed 99 of 100 fixtures. The existing
+`classes.js` mismatch remains.
+
+### Cold launch comparison
+
+Managed receipt `20261206-092537-b7822f67` published 33 parallel production
+C units. Build and headless smoke exited zero. The executable was
+`3ef71b2ea34e80d92c9b1ec53113a0bc6f952b528e788356a889a59696ff33d3`, and the verified
+input SHA-256 was `0fdbb918f1af8abc6bb3c5a7eab1ddc4187ffbdfb057b3ced4687edf22967fc5`.
+The build contains pre-existing local changes. The guard sampled
+11,087,167,488 bytes peak RSS.
+
+The sealed v2 archive ran its author scripts at the original
+origin in fresh private profiles and caches. Both browsers used the
+unfocused 1024×768 viewport at scale two and five seconds of settling.
+OS filesystem and shader caches were retained. The interval starts at
+exclusive coalition creation and ends at PNG encoding in Vox. The
+Brave observation brackets capture and CDP delivery. GPU and outside
+coalition work are excluded. The driver requires seven pairs and a
+highest Vox upper bound within 95% of the lowest Brave lower bound.
+
+The driver pinned 1,411 inputs. The archive manifest, reference audit,
+and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,634,172,160 | 17,048,886,300–17,064,685,868 | 4,000 |
+| 2 | 26,653,187,436 | 16,930,741,884–16,955,812,570 | 4,898 |
+| 3 | 26,951,606,868 | 16,973,434,514–17,011,206,390 | 5,417 |
+| 4 | 26,537,717,006 | 16,901,312,397–16,911,600,797 | 4,004 |
+| 5 | 26,564,793,488 | 16,982,504,975–16,983,629,379 | 4,006 |
+| 6 | 26,552,225,495 | 16,915,468,500–16,952,685,579 | 4,135 |
+| 7 | 27,671,824,445 | 16,961,653,073–16,987,320,883 | 9,265 |
+
+Vox’s median was **26,634,172,160** and Brave’s lower-bound
+median was **16,961,653,073**. The conservative ratio was
+**1.6373**.
+All pairs passed input, content, exact-pixel and process-ownership checks.
+The observer and guard exited 1 on the comparison gate.
+The guard adopted 53 processes and sampled 874,332,160 bytes.
+One-minute trial-start load ranged from 6.93 to 15.66 on 18 logical CPUs.
+
+### Same-executable register-move control
+
+| Pair | Original instructions | Direct-move instructions | Original / direct compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,964,935,587 | 27,180,050,509 | 5,547 / 6,306 |
+| 2 | 26,724,385,049 | 26,679,113,717 | 4,642 / 4,640 |
+| 3 | 26,655,366,846 | 26,372,273,195 | 4,388 / 4,256 |
+| 4 | 26,837,481,025 | 26,556,712,458 | 4,516 / 3,875 |
+| 5 | 26,555,383,526 | 26,576,719,454 | 4,126 / 4,003 |
+| 6 | 26,681,112,973 | 27,794,143,580 | 3,877 / 4,131 |
+| 7 | 26,748,641,434 | 26,823,210,877 | 4,256 / 4,523 |
+
+Direct moves used 26,679,113,717 median instructions against
+26,724,385,049 for the original path (-0.17%).
+The direct path was lower in 4 of seven pairs.
+The ranges overlapped and native compilation activity varied.
+The whole-page effect remains unresolved.
+All pairs passed input, content, exact-pixel and process-ownership checks.
+The observer and guard exited 1 on the comparison gate.
+The guard adopted 38 processes and sampled 798,441,472 bytes.
+One-minute trial-start load ranged from 5.24 to 7.97 on 18 logical CPUs.
+
+### Compiled replay and live guest chat
+
+- `train` installed 12,961 bodies, reopened 0,
+  reported 4,409 misses and made 0 external compiler calls.
+  It ran 29,702 native entries and 641,036 directly lowered steps.
+  The browser exited zero. Observer exit 0, guard reason
+  `completed` and 824,197,120 bytes sampled RSS.
+- `reuse` installed 0 bodies, reopened 4,395,
+  reported 0 misses and made 0 external compiler calls.
+  It ran 391,779 native entries and 14,118,954 directly lowered steps.
+  The browser exited zero. Observer exit 0, guard reason
+  `completed` and 557,629,440 bytes sampled RSS.
+
+The training wall-stack sample captured 1 leaf at the direct move’s
+operand load. Its offset maps to the new code before the handler
+table in the sealed executable. The move still calls the empty-value
+predicate across parallel C units.
+
+The replay PNGs matched the active reference. The fresh reuse process
+ran with `/usr/bin/false` as the compiler.
+
+A fresh signed-out LibJS window observed the exact textarea value,
+clicked Send, and rendered the prompt and “hello” reply with
+positive text bounds. JavaScriptCore stayed uninitialized.
+The browser, observer and guard exited zero at 996,638,720
+sampled bytes. LibJS ran 541,242 native entries
+and reported 0 native script errors.
+Window PNG SHA-256 `bcf5aafc58eae91ac0a09f165a7aa6ef0d179e3330ff9ab08c4ec3f034a34b83`.
+An earlier live attempt displayed the reply and had a too-short
+observer timeout before its scheduled screenshot. That guard exited 1.
+
+### Empty-operand check experiment
+
+The production disassembly showed 19 calls to the empty-value helper
+from the interpreter, including the new direct-move branch. A
+prototype compared the encoded sentinel inline in the loop and shared
+fallback. The test binary and a separate 33-unit executable both
+inlined the existing helper in the interpreter before the prototype.
+Neither fixture reproduced the calls in the browser’s C unit partition.
+Seven paired standalone component trials used fresh processes and
+matched their output. The measured medians were as follows.
+
+| Workload | Original median | Prototype median | Change |
+| --- | ---: | ---: | ---: |
+| Move-heavy JavaScript | 111,869,649 | 111,873,361 | +0.003% |
+| Empty loop | 52,816,285 | 52,804,140 | -0.023% |
+| Calls and property accesses | 90,494,208 | 90,482,233 | -0.013% |
+
+The collected timings established no advantage. Only direct register
+move dispatch was kept.
+
 ## Reusing successful LibJS collection string queries on December 6, 2026
 
 A separate cold active replay used executable SHA-256
