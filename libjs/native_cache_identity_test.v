@@ -1,6 +1,7 @@
 module libjs
 
 import os
+import platform
 import rand
 
 fn test_development_native_cache_identity_tracks_binary_bytes_and_rejects_missing_identity() {
@@ -25,5 +26,32 @@ fn test_native_cache_identity_uses_the_process_executable_even_with_an_injected_
 	assert executable == os.real_path(os.args[0])
 	$if !prod {
 		assert native_cache_abi()! == native_cache_binary_abi(executable)!
+	}
+}
+
+fn matching_native_cache_identity(expected string) bool {
+	mut scratch := platform.begin_thread_scratch('Native cache identity test')
+	defer { scratch.finish() }
+	actual := native_cache_abi_in_scratch() or { return false }
+	return actual == expected
+}
+
+fn test_production_native_cache_identity_survives_concurrent_scratch_owners() {
+	$if prod {
+		expected := native_cache_abi()!
+		assert valid_native_digest(expected)
+		mut workers := []thread bool{}
+		for _ in 0 .. 4 {
+			workers << spawn matching_native_cache_identity(expected)
+		}
+		for worker in workers {
+			assert worker.wait()
+		}
+		// The first scratch owner has retired. A later request still sees the
+		// original digest and receives its own writable string buffer.
+		actual := native_cache_abi_in_scratch()!
+		assert actual == expected
+		unsafe { actual.str[0] ^= 1 }
+		assert native_cache_abi_in_scratch()! == expected
 	}
 }

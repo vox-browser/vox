@@ -7,11 +7,14 @@ import json2
 import math
 import os
 import platform
+import processmetrics
+import sync
 import time
 
 const native_sort_all_pending_keys = os.getenv('VOX_LIBJS_NATIVE_SORT_ALL_PENDING') == '1'
 const native_refine_pending_key_prefix = os.getenv('VOX_LIBJS_NATIVE_REFINE_PENDING_KEY_PREFIX') != '0'
 const reserve_native_key_operands = os.getenv('VOX_LIBJS_NATIVE_RESERVE_KEY_OPERANDS') != '0'
+const share_native_cache_abi = os.getenv('VOX_LIBJS_SHARED_NATIVE_CACHE_ABI') != '0'
 const native_update_deferred_cache_keys = os.getenv('VOX_LIBJS_UPDATE_DEFERRED_CACHE_KEYS') != '0'
 
 // Per-source, per-executable disk lookup. Unlike the manual warmup experiment,
@@ -159,46 +162,76 @@ fn native_cache_abi() !string {
 		// below, so unrelated browser rebuilds can still share native code.
 		return native_cache_binary_abi(native_cache_executable()!)
 	} $else {
-		// Invalidate machine code when the ABI or generated fast-path semantics
-		// change, without invalidating it for unrelated browser/docs commits.
-		return sha256.hexhash('native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_primitive_layout_identity()}:' +
-			$embed_file('@VMODROOT/libjs/native_tier.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_bulk_function.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_call_plan.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_arm64_bulk.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_arm64_object.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_arm64_jit.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_arm64_jit.h').to_string() +
-			$embed_file('@VMODROOT/libjs/native_bulk_tables.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_combined_helpers.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string() +
-			$embed_file('@VMODROOT/libjs/value.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_number_ops.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_dynamic_dispatch.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_property_read.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_property_length.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_property_index.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_property_named.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_binding_read.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_code_cache.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_key_encoding.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_generated_code_cache.v').to_string() +
-			$embed_file('@VMODROOT/libjs/instruction.v').to_string() +
-			$embed_file('@VMODROOT/libjs/value.v').to_string() +
-			$embed_file('@VMODROOT/libjs/object.v').to_string() +
-			$embed_file('@VMODROOT/libjs/primitive_string.v').to_string() +
-			$embed_file('@VMODROOT/libjs/native_primitive_ops.v').to_string() +
-			$embed_file('@VMODROOT/libjs/utf16_utils.v').to_string() +
-			$embed_file('@VMODROOT/libjs/utf16_ascii_storage.v').to_string() +
-			$embed_file('@VMODROOT/libjs/operand.v').to_string())
+		parts := native_cache_abi_source_parts()
+		mut payload := parts[0]
+		for part in parts[1..] { payload += part }
+		return sha256.hexhash(payload)
 	}
 }
 
-// The identity concatenates several source files, 3 MB of intermediate strings
-// that the arena of an enabling document would keep.
+$if prod {
+	__global native_cache_abi_once &sync.Once = sync.new_once()
+	__global native_cache_abi_digest = [65]u8{}
+
+	// Keep the original source order and digest input. Unrelated browser and
+	// documentation rebuilds can continue to share native code.
+	fn native_cache_abi_source_parts() []string {
+		return [
+			'native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_primitive_layout_identity()}:',
+			$embed_file('@VMODROOT/libjs/native_tier.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_bulk_function.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_call_plan.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_arm64_bulk.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_arm64_object.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_arm64_jit.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_arm64_jit.h').to_string(),
+			$embed_file('@VMODROOT/libjs/native_bulk_tables.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_combined_helpers.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_value_layout.v').to_string(),
+			$embed_file('@VMODROOT/libjs/value.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_number_ops.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_dynamic_dispatch.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_property_read.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_property_length.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_property_index.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_property_named.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_binding_read.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_code_cache.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_key_encoding.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_generated_code_cache.v').to_string(),
+			$embed_file('@VMODROOT/libjs/instruction.v').to_string(),
+			$embed_file('@VMODROOT/libjs/value.v').to_string(),
+			$embed_file('@VMODROOT/libjs/object.v').to_string(),
+			$embed_file('@VMODROOT/libjs/primitive_string.v').to_string(),
+			$embed_file('@VMODROOT/libjs/native_primitive_ops.v').to_string(),
+			$embed_file('@VMODROOT/libjs/utf16_utils.v').to_string(),
+			$embed_file('@VMODROOT/libjs/utf16_ascii_storage.v').to_string(),
+			$embed_file('@VMODROOT/libjs/operand.v').to_string(),
+		]
+	}
+
+	fn initialize_shared_native_cache_abi() {
+		mut scratch := platform.begin_thread_scratch('LibJS native cache identity')
+		defer { scratch.finish() }
+		// Join once before hashing. The result is fixed-size process storage,
+		// even when the first caller owns a short-lived document arena.
+		digest := native_cache_digest_string(native_cache_abi_source_parts().join(''))
+		unsafe { vmemcpy(&native_cache_abi_digest[0], digest.str, 64) }
+	}
+}
+
+// Return a caller-owned copy after any temporary hashing workspace retires.
 fn native_cache_abi_in_scratch() !string {
+	stage := processmetrics.begin_thread_instruction_substage('libjs_native_cache_abi')
+	defer { stage.finish() }
+	$if prod {
+		if share_native_cache_abi {
+			native_cache_abi_once.do(initialize_shared_native_cache_abi)
+			return unsafe { tos(&native_cache_abi_digest[0], 64) }.clone()
+		}
+	}
 	mut scratch := platform.begin_thread_scratch('LibJS native cache identity')
 	identity := native_cache_abi() or {
 		scratch.suspend()
