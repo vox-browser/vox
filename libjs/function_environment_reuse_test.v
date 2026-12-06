@@ -132,12 +132,45 @@ fn test_generated_code_recycles_environments_after_reading_this_and_new_target()
 		stats := vm.flush_native_code_cache()!
 		assert activity.function_environments_allocated <= 2
 		assert activity.function_environments_reused >= 94
+		assert activity.direct_call_this_initializations == if direct_call_this_initialization { u64(96) } else { u64(0) }
 		if visit == 1 {
 			assert stats.cache_hits == 3 && stats.cache_misses == 0
 			assert stats.compiler_invocations == 0 && activity.entries == 97
 		}
 		vm.close_native_code()!
 	}
+}
+
+fn test_call_environment_initialization_preserves_receivers_and_new_target() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert environment_reuse_eval(mut vm, '
+		function sloppy(value) { return this.valueOf() === value }
+		function strict() { "use strict"; return this }
+		function target() {
+			"use strict";
+			if (new.target === undefined) return this;
+			return {constructor: new.target, receiver: this};
+		}
+		function outer() { return () => this.value }
+		class Base { constructor() { this.value = 42 } }
+		class Derived extends Base {
+			constructor() { super(); this.arrow = () => this.value }
+		}
+		class Early extends Base {
+			constructor() { this.value = 41; super() }
+		}
+		const first = {value: 41}, second = {value: 42};
+		const saved = outer.call(first), other = outer.call(second);
+		const constructed = new target(), derived = new Derived();
+		let blocked = false;
+		try { new Early() } catch (error) { blocked = error instanceof ReferenceError }
+		sloppy.call(17, 17) && sloppy.call(undefined, globalThis) &&
+			strict.call(null) === null && strict.call(undefined) === undefined &&
+			constructed.constructor === target && constructed.receiver instanceof target &&
+			target.call(second) === second && target.call(first) === first &&
+			saved() === 41 && other() === 42 && derived.arrow() === 42 && blocked;
+	')!.as_bool()
 }
 
 fn test_escaping_mapped_arguments_keep_parameters_through_later_calls() {

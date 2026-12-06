@@ -12,6 +12,7 @@ const default_export_name = utf16_string('default')
 const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES') != ''
 const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
 const pack_closure_records = os.getenv('VOX_LIBJS_PACK_CLOSURE_RECORDS') != '0'
+const direct_call_this_initialization = os.getenv('VOX_LIBJS_DIRECT_CALL_THIS_INITIALIZATION') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 const use_parser_function_lexicals = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS') != '0'
 
@@ -357,7 +358,11 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	defer { stack.release_body_frame(mut frame, mark) }
 	mut environment := vm.obtain_call_environment(mut frame, function.environment)
 	environment.set_function_object(FunctionObject(&function))
-	environment.set_new_target(new_target)
+	if direct_call_this_initialization && u64(new_target.bits) != value_empty_bits {
+		environment.new_target = new_target
+	} else {
+		environment.set_new_target(new_target)
+	}
 	environment.class_constructor = class_constructor
 	environment.home_object = function.object.function_slots.home_object
 	frame.function = FunctionObject(&function)
@@ -391,7 +396,17 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 		} else {
 			Value.from_object(this_value.to_object_with_prototypes(mut vm, realm_primitive_prototypes())!)
 		}
-		environment.bind_this_value(mut vm, bound_this)!
+		if direct_call_this_initialization && environment.this_binding_status == .uninitialized {
+			// The fresh or recycled call environment has a concrete binding.
+			// Later initialization, including super(), follows BindThisValue.
+			environment.this_value = bound_this
+			environment.this_binding_status = .initialized
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.direct_call_this_initializations++ }
+			}
+		} else {
+			environment.bind_this_value(mut vm, bound_this)!
+		}
 		frame.this_value = bound_this
 	}
 	use_planned_parameters := use_simple_parameter_plan && simple_parameters && use_register_call_metadata()
