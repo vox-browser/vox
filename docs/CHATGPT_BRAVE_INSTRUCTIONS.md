@@ -1,5 +1,164 @@
 # ChatGPT instruction comparison
 
+## Fusing LibJS short ASCII string scans on December 6, 2026
+
+The previous independent trace counted 1.71 billion
+main-thread instructions in function preparation. Stack samples
+also observed short ASCII storage checks while generating
+string constants.
+
+Commit `c10862b5e` combines ASCII classification and fly-string
+cache hashing for short strings backed by ordinary UTF-16 code
+units. It preserves the cache's slot and equality check. String
+creation still copies borrowed code units when it needs a new
+cell. Concatenation can still keep the buffer it just allocated.
+Explicit IPC and unchecked byte storage retain their prior
+eligibility rules. `VOX_LIBJS_FUSE_SHORT_ASCII_FLY_SCAN=0`
+selects the separate scans on the same executable and cache.
+
+### Focused measurements
+
+Seven alternating fresh-process pairs per workload measured
+180,000 operations over the calling thread. The borrowed-string
+fixture measured a cache lookup from the VM. The three
+concatenation fixtures reopened two compiled bodies with
+`/usr/bin/false` as the compiler. The interval excludes
+setup, parsing, compilation and cache reopening.
+Each run returned the expected value. In separate
+29-iteration observations the fused path ran 29 times
+for borrowed ASCII and short compiled ASCII concatenation.
+The Unicode and long controls recorded zero fused scans.
+
+| Fixture | Separate scans | Fused median | Change |
+| --- | ---: | ---: | ---: |
+| Borrow short ASCII | 120,626,542 | 57,244,368 | -52.54% |
+| Compiled short ASCII | 292,133,680 | 222,837,188 | -23.72% |
+| Compiled short Unicode | 253,945,215 | 238,470,211 | -6.09% |
+| Compiled long ASCII | 187,124,448 | 187,104,786 | -0.01% |
+
+Each pair lists the control followed by the fused path.
+
+- Borrow short ASCII 120,612,642 / 57,241,723, 120,604,342 / 57,241,732, 120,639,168 /
+  57,244,368, 120,644,108 / 57,241,732, 120,626,542 / 57,244,547, 120,661,478 /
+  57,258,248, 120,610,409 / 57,248,753.
+- Compiled short ASCII 292,167,773 / 222,837,188, 292,129,408 / 222,855,716,
+  292,118,951 / 222,812,112, 292,216,027 / 222,790,580, 292,093,676 / 222,882,349,
+  292,170,271 / 222,799,090, 292,133,680 / 222,920,888.
+- Compiled short Unicode 253,970,509 / 238,472,505, 253,893,651 / 238,592,608,
+  254,175,704 / 238,470,211, 253,975,481 / 238,484,533, 253,891,604 / 238,363,944,
+  253,919,364 / 238,439,938, 253,945,215 / 238,396,975.
+- Compiled long ASCII 187,160,195 / 187,073,143, 187,191,223 / 187,121,929,
+  187,124,448 / 187,104,786, 187,052,808 / 187,146,281, 187,107,543 / 187,172,300,
+  187,156,210 / 187,081,284, 187,059,596 / 187,103,748.
+
+The 33-unit production-preallocation probe SHA-256 was
+`a4d528af8a14dc435815cacff8cfbccaaac62e6aecd9a5c0fa5b97ecdc4bdec0` and its source SHA-256 was
+`2bb05749a885e28f10a9217ecb1685b7f4b2570189e29587d312732d417f958a`.
+The build and timing guards exited zero at peak sampled RSS
+of 2,224,570,368 and
+50,216,960 bytes.
+
+The primitive string, UTF-16 storage and bytecode-cache
+suites passed 18 focused executions under both settings
+in default GC, no GC and poisoned production preallocation.
+They used V `93c6188c1f`, `-enable-globals -memory-limit 10G`
+and the 3 GiB focused-runtime guard. The exact AST corpus
+passed 99 of 100 with the existing `classes.js` mismatch.
+
+### Separate compiled archive replays
+
+Cold training waited 27 seconds. Each revisit process
+opened a copy of the trained native cache with a
+seven-second settle and `/usr/bin/false` as the compiler.
+
+| Visit | Cache hits / misses | Bodies compiled | Native entries | Fused scans |
+| --- | ---: | ---: | ---: | ---: |
+| cold | 0 / 4,409 | 11,903 | 24,501 | 89,499 |
+| revisit | 4,395 / 0 | 0 | 391,775 | 63,332 |
+| control | 4,395 / 0 | 0 | 391,775 | 0 |
+
+Cold training used 155 in-process batches. Both revisits
+reopened 4,395 bodies with zero misses and compiled zero bodies.
+All three captures matched the exact reference pixels and passed
+the content checks on Color LCD. JavaScriptCore stayed uninitialized.
+The replay driver and guard exited 0 and 0.
+The guard sampled 716,570,624 bytes peak RSS.
+
+### Cold launch against Brave on Color LCD
+
+The managed Vox candidate used 33 parallel C units and
+executable SHA-256 `86ed6a969ce9c21c2c73884d604fff3b20f7425311d6546f582e71297f1e33bf`.
+Its build-input seal `ab1b39e13388030224323677c1486f9f4b090f02e7929c9984108ad56de8656d`
+includes the existing local checkout edits. The production build
+guard exited zero at 10,873,028,608 bytes peak sampled RSS.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework
+SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The sealed archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and the shared reference SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Each launch used the original archived scripts, an unfocused
+1,024 × 768 viewport at 2×, a five-second settle, and
+empty private profiles and caches. OS filesystem and
+shader caches were retained. The exclusive resource-coalition
+endpoint follows PNG encoding in Vox and is bracketed
+around PNG encoding and CDP delivery in Brave. Counts
+start at launch. GPU and outside-coalition work are excluded.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,120,997,826 | 16,958,637,231–17,005,839,223 | 4,257 |
+| 2 | 27,381,988,499 | 16,759,893,316–16,811,525,031 | 8,944 |
+| 3 | 27,511,983,598 | 16,745,618,086–16,778,827,932 | 8,538 |
+| 4 | 27,384,294,219 | 16,884,722,122–16,893,990,938 | 6,567 |
+| 5 | 26,439,189,884 | 16,708,333,091–16,745,559,945 | 5,792 |
+| 6 | 26,355,659,632 | 16,921,720,917–16,924,733,691 | 4,512 |
+| 7 | 26,051,924,652 | 16,610,869,586–16,785,224,404 | 3,878 |
+
+All seven pairs passed content, pixel, placement, ownership and
+exit checks. Vox's median was **27,120,997,826**. Brave's median lower
+bound was **16,759,893,316**. The highest Vox count divided by the
+lowest Brave lower bound was **1.6563**.
+
+The guard adopted 14 roots and 54 processes overall.
+Trials started between 11:14:37 and 11:16:44 UTC on the 18-CPU host.
+One-minute load at trial start ranged from 8.29 to 15.67.
+Driver and guard exits were 1 and 1. The
+guard sampled 870,219,776 bytes peak RSS.
+
+### Same-executable cold controls
+
+Both arms used the same build with empty private profiles,
+identical settings and the same capture and ownership checks.
+
+| Pair | Separate scans | Fused scans | Bodies compiled, separate / fused |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,875,076,727 | 25,940,506,614 | 5,541 / 3,749 |
+| 2 | 26,619,791,500 | 25,779,352,753 | 4,131 / 4,388 |
+| 3 | 27,434,127,440 | 26,516,645,486 | 4,520 / 4,260 |
+| 4 | 26,543,281,429 | 26,622,943,478 | 4,515 / 5,153 |
+
+The fused path used fewer instructions in three of four pairs.
+The median changed from 26,747,434,113.5 to 26,228,576,050
+(-1.94%). The ranges overlapped and the compiled-body counts
+differed in every pair. The whole-page effect remains unresolved.
+
+The guard adopted 8 roots and 20 processes overall.
+Trials started between 11:16:57 and 11:18:07 UTC on the 18-CPU host.
+One-minute load at trial start ranged from 9.54 to 14.93.
+Driver and guard exits were 0 and 0. The
+guard sampled 759,955,456 bytes peak RSS.
+
+### Live signed-out chat on Color LCD
+
+A fresh signed-out process submitted “reply with exactly hello”
+and displayed “hello”. LibJS ran 711,020 native entries, compiled
+6,213 bodies and reported zero script errors.
+JavaScriptCore stayed uninitialized.
+The browser, checker and guard exited zero.
+The guard sampled 996,442,112 bytes peak RSS.
+
 ## Dispatching LibJS property membership on December 6, 2026
 
 The initial trace of the sealed ChatGPT homepage on Color LCD
