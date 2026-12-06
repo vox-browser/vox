@@ -5,7 +5,12 @@ import platform
 
 const native_entry_cache_small_slots = 256
 const native_entry_cache_large_slots = 1024
+const native_entry_cache_expanded_slots = 4096
+const native_entry_cache_large_shift = u8(54)
+const native_entry_cache_expanded_shift = u8(52)
+const native_entry_cache_growth_threshold = 512
 const native_wide_entry_cache = os.getenv('VOX_LIBJS_NATIVE_WIDE_ENTRY_CACHE') != '0'
+const native_adaptive_entry_cache = os.getenv('VOX_LIBJS_NATIVE_ADAPTIVE_ENTRY_CACHE') != '0'
 const native_entry_cache_slots = if native_wide_entry_cache {
 	native_entry_cache_large_slots
 } else {
@@ -38,16 +43,33 @@ fn native_small_entry_cache_slot(executable &Executable) int {
 }
 
 @[inline]
-fn native_wide_entry_cache_slot(executable &Executable) int {
+fn native_wide_entry_cache_slot(executable &Executable, shift u8) int {
 	// Consecutive arena allocations can have a recurring stride. Mix the
-	// aligned address before choosing the ten high bits for the slot.
+	// aligned address before choosing the high bits for the slot.
 	address := u64(uint(executable)) >> 4
-	return int((address * u64(0x9e3779b97f4a7c15)) >> 54)
+	return int((address * u64(0x9e3779b97f4a7c15)) >> shift)
 }
 
 @[inline]
-fn native_entry_cache_slot(executable &Executable) int {
-	return if native_wide_entry_cache { native_wide_entry_cache_slot(executable) } else { native_small_entry_cache_slot(executable) }
+fn (tier &NativeTier) native_entry_cache_slot(executable &Executable) int {
+	return if native_wide_entry_cache { native_wide_entry_cache_slot(executable, tier.entry_cache_shift) }
+		else { native_small_entry_cache_slot(executable) }
+}
+
+fn (mut tier NativeTier) grow_native_entry_cache() {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	mut grown := []NativeEntryCacheSlot{len: native_entry_cache_expanded_slots}
+	// The old index is the new index's prefix. No two occupied old slots
+	// collide here, so native entries and startup work both survive growth.
+	for slot in tier.entry_cache {
+		if slot.executable != unsafe { nil } {
+			grown[native_wide_entry_cache_slot(slot.executable, native_entry_cache_expanded_shift)] = slot
+		}
+	}
+	tier.entry_cache_shift = native_entry_cache_expanded_shift
+	tier.entry_cache = grown
+	if tier.diagnostics { tier.activity.entry_cache_growths++ }
 }
 
 fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry NativeEntry) {
@@ -57,8 +79,22 @@ fn (mut tier NativeTier) remember_native_entry(executable &Executable, entry Nat
 		persistent := platform.enter_persistent()
 		tier.entry_cache = []NativeEntryCacheSlot{len: native_entry_cache_slots}
 		platform.leave_persistent(persistent)
+		tier.entry_cache_shift = native_entry_cache_large_shift
+		tier.entry_cache_displacements = 0
 	}
-	tier.entry_cache[native_entry_cache_slot(executable)] = NativeEntryCacheSlot{
+	mut index := tier.native_entry_cache_slot(executable)
+	if native_adaptive_entry_cache && native_wide_entry_cache
+		&& tier.entry_cache.len == native_entry_cache_large_slots {
+		previous := tier.entry_cache[index].executable
+		if previous != unsafe { nil } && voidptr(previous) != voidptr(executable) {
+			tier.entry_cache_displacements++
+			if tier.entry_cache_displacements == native_entry_cache_growth_threshold {
+				tier.grow_native_entry_cache()
+				index = tier.native_entry_cache_slot(executable)
+			}
+		}
+	}
+	tier.entry_cache[index] = NativeEntryCacheSlot{
 		executable: executable
 		entry: entry
 		interpreted_calls: if voidptr(entry) == unsafe { nil } { u64(1) } else { 0 }
@@ -75,7 +111,7 @@ fn (mut tier NativeTier) set_native_entry(executable &Executable, entry NativeEn
 fn (mut tier NativeTier) install_native_entry(executable &Executable, entry NativeEntry) {
 	tier.entries[voidptr(executable)] = entry
 	if tier.entry_cache.len == 0 { return }
-	index := native_entry_cache_slot(executable)
+	index := tier.native_entry_cache_slot(executable)
 	if voidptr(tier.entry_cache[index].executable) != voidptr(executable) { return }
 	tier.entry_cache[index] = NativeEntryCacheSlot{executable: executable, entry: entry}
 }
@@ -85,7 +121,7 @@ fn (mut tier NativeTier) install_native_entry(executable &Executable, entry Nati
 // Writes refresh cached mappings, and closing the tier discards them with the handles.
 fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
-		slot := &tier.entry_cache[native_entry_cache_slot(executable)]
+		slot := &tier.entry_cache[tier.native_entry_cache_slot(executable)]
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {
@@ -111,7 +147,7 @@ fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntr
 // persisted lookup index consulted before an executable's first record lookup.
 fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
-		mut slot := &tier.entry_cache[native_entry_cache_slot(executable)]
+		mut slot := &tier.entry_cache[tier.native_entry_cache_slot(executable)]
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {

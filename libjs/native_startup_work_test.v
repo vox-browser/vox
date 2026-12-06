@@ -9,7 +9,7 @@ fn test_native_startup_budget_excludes_nested_executable_work() {
 	}}
 	parent := &Executable{}
 	mut child := &Executable{}
-	for native_entry_cache_slot(parent) == native_entry_cache_slot(child) { child = &Executable{} }
+	for tier.native_entry_cache_slot(parent) == tier.native_entry_cache_slot(child) { child = &Executable{} }
 	tier.remember_native_entry(parent, unsafe { nil })
 	tier.remember_native_entry(child, unsafe { nil })
 	vm.instruction_budget_active = true
@@ -25,8 +25,8 @@ fn test_native_startup_budget_excludes_nested_executable_work() {
 	vm.finish_native_startup_work(start_child, child)
 	vm.instruction_budget -= 4
 	vm.finish_native_startup_work(start_parent, parent)
-	assert tier.entry_cache[native_entry_cache_slot(parent)].metered_startup_work == 7
-	assert tier.entry_cache[native_entry_cache_slot(child)].metered_startup_work == 300
+	assert tier.entry_cache[tier.native_entry_cache_slot(parent)].metered_startup_work == 7
+	assert tier.entry_cache[tier.native_entry_cache_slot(child)].metered_startup_work == 300
 	assert tier.startup_accounted_work == 307
 }
 
