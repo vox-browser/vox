@@ -1,5 +1,201 @@
 # ChatGPT instruction comparison
 
+## Comparing LibJS operand tags directly on December 6, 2026
+
+The bytecode loop compares the reserved empty tag directly. The general
+dispatcher now checks its already loaded operands the same way, including
+when compiled code calls back for a VM operation. Empty operands still
+reach the ordinary uninitialized-operand error. The nullish branch
+compares the undefined and null tags using their existing mask.
+
+A cold trace on baseline executable
+`43f9341a88f809f7eeae779d769d1d3445c5ca7b188a210d182ed5d54deca885`
+recorded 4,813,968,069 exclusive main-thread instructions in 519 Promise jobs
+and 3,227,233,892 in 42 queued microtasks. The trace included stage logging
+and reached 37,641,620,955 total main-thread instructions. A separate
+four-second wall sample with stage logging off recorded 80 of 2,596
+main-thread leaves in the interpreter loop and nine in the empty-value
+helper called from that loop. One further leaf landed in the nullish
+helper called from the loop. Both visits passed the LibJS, content and
+exact-pixel checks on Color LCD. Their guards exited zero at 1,202,995,200
+and 1,042,939,904 bytes peak sampled RSS.
+
+### Focused comparisons
+
+The production-preallocation fixtures ran 100,000 calls each, with integer
+branches, shaped property reads and writes, or truthiness checks of
+strings. Both variants checked their results and an empty interpreter
+stack. Separate runs used interpreted bytecode and code compiled from
+the same JavaScript. The compiled fixture processes each reopened two
+bodies with the compiler set to `/usr/bin/false`, zero misses and zero
+compiler calls. Separate 64-call runs recorded equal native entry, direct step and helper step counts. The timed
+runs used exact calling-thread instruction counts with those counters off.
+
+| Workload | Baseline median | Candidate median | Change |
+| --- | ---: | ---: | ---: |
+| Interpreted integers | 876,633,108 | 876,642,093 | +0.001% |
+| Interpreted shaped properties | 975,010,851 | 974,994,417 | −0.002% |
+| Interpreted string truthiness | 883,759,842 | 883,790,056 | +0.003% |
+| Compiled integers | 916,699,731 | 916,832,345 | +0.014% |
+| Compiled shaped properties | 1,040,812,231 | 1,040,179,268 | −0.061% |
+| Compiled string truthiness | 920,528,978 | 920,642,907 | +0.012% |
+
+The fixture compiler already inlined the value checks in
+`run_executable` in both variants. Its medians were effectively flat.
+Each of the six workloads ran seven alternating pairs. The fixture
+source and the baseline and candidate executables had SHA-256 values
+`6d8e0bb3fdf9d6580e16f5d356103bd59749e779e15fc41183f4cccb19913ec4`,
+`367978b9cf45a6588d6de23b39cb2c63c93932e66b47cc21308398c56d8401cd`,
+and `5d96df424518430283eda7392d2b3c9131f1669035f4191324a4179e07ca599c`.
+
+Both fixture builds exited zero under their guards, at 2,183,397,376
+and 2,191,654,912 bytes peak sampled RSS. The final measurement guard
+exited zero at 38,060,032 bytes.
+
+### Production build
+
+Commit `30af1f663` was published through the managed C backend. Both
+managed executables used 33 C units with literal `-prod -parallel-cc`.
+The candidate executable SHA-256 was
+`f08e39501af223064f7c305437cc92a6d63db6e63595690daa8390d328cd1fe0`.
+The baseline and candidate build-input seals were
+`7e3bea08d6d1a8a1bc8453b013ac4fcd848ff489bb115a1f8d6bd6061ad43020`
+and `12c74b3ba62a1d0bf5ba998977445bc94532d3221cc5c58cea0e5e6f658946d9`,
+including the existing local checkout edits. Disassembly of the two
+executables shows that `run_executable` has 2 calls to
+`is_special_empty_value`, down from 22, and zero calls to `is_nullish`,
+down from one. The two empty-value calls are outside the dispatch loop.
+`execute_instruction` has three calls to `is_special_empty_value`,
+down from six.
+
+The baseline and candidate build guards exited zero at 10,847,895,552
+and 10,850,959,360 bytes peak sampled RSS.
+
+### Correctness checks
+
+Nine focused suites ran under both inline dispatch and
+`VOX_LIBJS_CHECKED_OPERANDS=1`, in default GC, no GC and poisoned
+production preallocation. All 54 executions passed. The touched early
+checks were repeated after the general-dispatch change and passed.
+The nullish-branch regression covers missing arguments, explicit
+undefined, null, false and zero, along with exact budget consumption
+and the separate uninitialized-operand error. Other suites cover
+property and call fallback, mutable executable validation, Promise
+limits, async and generator resumes, and native-cache reopening.
+
+The tests used V `93c6188c1f`, `-enable-globals -memory-limit 10G -cc clang`
+and, for the last mode, `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The matrix guard exited zero at
+1,719,713,792 bytes peak sampled RSS. The exact AST corpus passed 99 of
+100 and exited 1 on the existing `classes.js` mismatch.
+
+### Cold browser cohorts on Color LCD
+
+Both cohorts used seven alternating fresh Vox/Brave pairs. The input
+was the sealed ChatGPT homepage with unmodified author scripts. Both
+browsers used private empty profiles and caches, no replay forwarding,
+a 1024×768 CSS viewport at 2×, an unfocused document and a five-second
+settle. OS filesystem and shader caches were retained. Counts start at
+creation of each exclusive browser resource coalition. Vox's endpoint
+is the encoded document PNG marker. Brave's interval includes target
+and window creation. It brackets completion of PNG encoding through CDP
+and the immediate teardown observation. Brave's lower bound is used for
+the comparison. Every browser root must be adopted by the memory guard.
+
+Vox 0.1.5 used LibJS. Brave 158.1.100.62 used V8. Brave's executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The comparator verified its pinned executable, library, fixture, tool
+and reference hashes throughout. Each window's bounds were checked
+against the physical built-in display.
+
+#### Baseline
+
+| Pair | Vox instructions | Compiled Vox bodies | Brave lower–upper |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,973,605,913 | 4,001 | 16,909,084,700–16,954,058,746 |
+| 2 | 26,000,712,342 | 4,003 | 16,903,935,808–16,919,483,720 |
+| 3 | 26,281,086,379 | 4,001 | 16,906,897,081–16,919,380,000 |
+| 4 | 26,246,077,769 | 3,873 | 16,755,011,128–16,917,098,089 |
+| 5 | 26,374,299,042 | 3,880 | 16,864,717,497–16,987,956,842 |
+| 6 | 28,160,767,111 | 4,256 | 16,806,352,303–16,939,534,158 |
+| 7 | 26,297,516,403 | 3,748 | 16,853,869,082–16,952,894,401 |
+
+The Vox median was 26,297,516,403 and Brave’s
+lower-bound median was 16,864,717,497.
+The highest Vox count divided by the lowest Brave bound was
+1.6807. The observer and guard both exited
+1 on the comparison gate.
+
+#### Candidate
+
+| Pair | Vox instructions | Compiled Vox bodies | Brave lower–upper |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,983,572,062 | 4,008 | 16,964,482,911–16,973,755,588 |
+| 2 | 28,367,755,611 | 3,876 | 16,855,257,546–16,951,484,367 |
+| 3 | 26,019,777,974 | 3,490 | 16,845,962,737–16,965,500,464 |
+| 4 | 26,479,328,584 | 3,872 | 16,891,966,464–16,898,090,744 |
+| 5 | 26,069,731,980 | 3,743 | 16,894,353,045–16,905,428,656 |
+| 6 | 26,129,228,556 | 4,000 | 17,093,418,309–17,152,134,944 |
+| 7 | 25,972,842,223 | 3,744 | 17,046,724,618–17,130,285,431 |
+
+The Vox median was 26,069,731,980 and Brave’s
+lower-bound median was 16,894,353,045.
+The highest Vox count divided by the lowest Brave bound was
+1.6839. The observer and guard both exited
+1 on the comparison gate.
+
+All browser kernel exits were zero. Every observation passed the complete
+content, exact-pixel and ownership gates. Both worst-case ratios exceed
+the 0.90 target. The baseline guard adopted all 14 browser roots and
+59 processes overall at 875,479,040 bytes peak sampled RSS. The candidate
+guard adopted all 14 roots and 54 processes overall at 873,005,056
+bytes peak sampled RSS. Launches began at 13:03:16–13:05:10 UTC for the
+baseline and 13:14:07–13:16:02 UTC for the candidate. One-minute launch
+load ranged from 5.03–5.91 and 6.80–18.68 respectively on 18 logical CPUs.
+
+The candidate Vox median was 0.87% lower. The instruction ranges
+overlap and the cold scheduler compiled different numbers of bodies.
+The cohorts ran sequentially on two builds with different host loads.
+The whole-page effect of the tag checks remains uncertain.
+Brave still leads on this workload.
+
+### Native compilation and fresh-process replay on Color LCD
+
+The cold diagnostic compiled 11,447 bodies in 150 in-process batches,
+made no external compiler calls and ran 37,180 native entries before
+capture. A fresh process with a copy of only the compiler cache and
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false` reopened 4,397 bodies with zero
+cache misses and zero new compilation. It ran 391,850 native entries
+and 14,149,900 directly lowered steps. Both visits passed the content
+and exact-pixel gates with LibJS active, JavaScriptCore uninitialized
+and zero script errors. Both browsers and guards exited zero at
+725,434,368 and 572,751,872 bytes peak sampled RSS.
+
+The revisit counted 289,080 addition operations, 128,295 property writes
+and 57,938 synchronous iterator advances entering the shared VM
+dispatcher from compiled code. These counts measure frequency in
+that replay.
+
+### Live signed-out ChatGPT on Color LCD
+
+A fresh private-profile window submitted “reply with exactly hello”
+through the native input view. The visible reply was “hello”. The audit
+recorded 676,143 native entries, 5,150 compiled bodies and zero script
+errors under LibJS. The browser, checker and guard exited zero at
+947,421,184 bytes peak sampled RSS. The first checker was stopped at the
+bundle lock before browser launch. Using a shared read lease allowed the
+retry to proceed on the same pinned executable.
+
+The cold comparisons used `tools/chatgpt_browser_instructions.py` with
+`--vox-js-engine libjs --unfocused --repeat 7`, the same archive and
+reference, and the private PID registries. The live check used the
+`--built-in-display` path from `tools/test_chatgpt_libjs_guest.py`.
+
 ## Preparing LibJS function call frames directly on December 6, 2026
 
 The ordinary JavaScript and native builtin call paths start with a
