@@ -10,6 +10,22 @@ fn call_plan_eval(source string) !Value {
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 200000 })
 }
 
+fn test_empty_parameter_plan_keeps_passed_arguments() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function unbound() { return arguments[0] }
+		unbound(42) === 42 && unbound() === undefined && unbound(false, 42) === false;
+	', vm.realm(), 'short-call-plan.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 200000})!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	expected := if skip_empty_parameter_initialization && use_simple_parameter_plan && use_register_call_metadata()
+		&& use_direct_call_bindings() { u64(3) } else { u64(0) }
+	assert activity.empty_parameter_initializations_skipped == expected
+}
+
 fn test_call_plan_retains_arguments_decisions_across_syntax_release() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

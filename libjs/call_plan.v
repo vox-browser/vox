@@ -10,6 +10,7 @@ const look_up_call_parameters = os.getenv('VOX_LIBJS_LOOK_UP_CALL_PARAMETERS') =
 const look_up_call_vars = os.getenv('VOX_LIBJS_LOOK_UP_CALL_VARS') == '1'
 const cache_arguments_binding = os.getenv('VOX_LIBJS_CACHE_ARGUMENTS_BINDING') != '0'
 const compact_dense_parameter_plans = os.getenv('VOX_LIBJS_COMPACT_DENSE_PARAMETER_PLANS') != '0'
+const skip_empty_parameter_initialization = os.getenv('VOX_LIBJS_SKIP_EMPTY_PARAMETER_INITIALIZATION') != '0'
 
 enum PlannedArgumentsBinding {
 	unknown

@@ -456,7 +456,15 @@ fn (mut function ECMAScriptFunction) execute_body[T](mut vm VM, this_value Value
 	use_planned_parameters := use_simple_parameter_plan && simple_parameters && use_register_call_metadata()
 		&& use_direct_call_bindings()
 	if use_planned_parameters {
-		call_plan.initialize_simple_parameters(mut vm, mut frame, mut environment, executable.local_index_base, arguments)!
+		if skip_empty_parameter_initialization && call_plan.parameter_slots.len == 0 {
+			// Passed arguments already belong to the frame. Only formal
+			// parameter binding initialization is empty in this plan.
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.empty_parameter_initializations_skipped++ }
+			}
+		} else {
+			call_plan.initialize_simple_parameters(mut vm, mut frame, mut environment, executable.local_index_base, arguments)!
+		}
 	} else if !simple_parameters && !keep_call_binding_allocations {
 		// Bytecode evaluates initializers later, after all parameter
 		// bindings are present and uninitialized.
