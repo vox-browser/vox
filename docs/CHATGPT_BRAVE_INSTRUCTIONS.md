@@ -1,5 +1,219 @@
 # ChatGPT instruction comparison
 
+## Skipping native frames for packed LibJS Array iterator steps on December 6, 2026
+
+The preceding compiler-disabled ChatGPT revisit recorded 57,935
+`sync_iterator_next` operations in the VM dispatcher. LibJS already read
+live packed Array elements directly inside the native iterator frame.
+This change keeps that same dense-prefix read and omits the frame for
+an eligible iterator step.
+
+The iterator record qualifies its cached intrinsic `next` at acquisition.
+Each eligible step checks the current Array length and own packed slot.
+Holes, accessors, other iterators and stack exhaustion use the ordinary
+native call. The fallback keeps the captured method's realm and frame
+visible to getters and errors. The shortcut distinguishes yielded
+`undefined` from exhaustion. Each compiler mode keeps its existing
+instruction charges and unwind behavior.
+`VOX_LIBJS_PACKED_ARRAY_ITERATOR_WITHOUT_FRAME=0` restores the framed
+path on the same executable and shares its bytecode and native cache.
+
+### Compiled fixtures
+
+Each fixture ran seven alternating pairs over 30,000 traversals.
+They reopened trained native bodies with the compiler disabled and
+zero misses, validated the accumulated JavaScript result, and ended
+with a balanced interpreter stack. Calling-thread timing excluded
+setup. Separate 32-traversal diagnostics confirmed equal native
+entries and directly lowered steps across each pair of policies.
+
+| Workload | Framed median | Frame-elided median | Change | Frames elided in diagnostic |
+| --- | ---: | ---: | ---: | ---: |
+| Packed `for...of` | 500,693,063 | 365,735,851 | -26.95% | 288 |
+| Packed destructuring | 504,099,844 | 384,174,384 | -23.79% | 256 |
+| Sparse Array with an inherited getter | 759,527,557 | 761,535,423 | +0.26% | 0 |
+| Custom iterator | 2,062,833,157 | 2,063,809,124 | +0.05% | 0 |
+
+| Pair | Packed loop, framed / elided | Destructuring, framed / elided | Sparse, framed / elided | Custom, framed / elided |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 500,617,248 / 365,536,760 | 504,018,432 / 384,148,083 | 759,611,646 / 761,623,624 | 2,062,918,473 / 2,063,983,031 |
+| 2 | 500,667,183 / 365,735,851 | 504,149,224 / 384,174,384 | 759,371,009 / 761,422,010 | 2,062,833,157 / 2,063,304,433 |
+| 3 | 500,843,684 / 365,850,865 | 504,099,844 / 384,398,080 | 759,552,320 / 761,455,142 | 2,062,379,881 / 2,063,943,152 |
+| 4 | 500,693,063 / 365,515,355 | 504,272,485 / 384,119,684 | 759,443,282 / 761,442,135 | 2,062,741,246 / 2,063,535,769 |
+| 5 | 500,727,556 / 365,740,993 | 504,112,934 / 384,278,395 | 759,490,575 / 761,535,423 | 2,063,987,932 / 2,063,565,613 |
+| 6 | 500,590,307 / 365,844,208 | 504,082,129 / 384,101,610 | 759,527,557 / 761,737,388 | 2,063,155,863 / 2,063,809,124 |
+| 7 | 500,701,968 / 365,579,421 | 504,078,107 / 384,220,961 | 759,996,627 / 761,666,049 | 2,062,826,148 / 2,064,047,064 |
+
+The initial prototype attempted eligibility on every Array step.
+Its sparse-Array instructions rose 3.29% without any elisions.
+Qualifying the initial dense shape during acquisition brought the
+sparse control to +0.26%. Packed iteration includes one successful
+terminal step per traversal. Destructuring consumes only the requested
+elements.
+
+Trials began at 18:56:51–18:56:54 UTC with one-minute loads of
+4.25–4.25 on 18 logical CPUs. The final build and measurement
+guards exited zero at 1,659,125,760 and 112,312,320 bytes
+peak sampled RSS. The fixture source and measurement executable
+SHA-256 values were
+`d292a21961409cf21f5a1c886e207c5e035cc9e630a96bbcc73fb5d12704180f`
+and `053289c327ac3a5b17e7f1c8ea205b1b737958a023b2dd1c85de6b4837823448`.
+
+### Focused verification
+
+The Array iterator, iterator protocol, for-of execution, array binding,
+typed-array iterator and bytecode cache suites passed with both
+frame policies in default GC, no GC and poisoned production
+preallocation. The Array iterator suite also exercised the original
+wrapped iterator-result path in each memory mode, for 39 passing
+executions. The new checks cover cached next replacement, inherited
+getters taking the native frame, live elements and length, and stack
+exhaustion before an iterator can advance.
+
+V `93c6188c1f` used `-memory-limit 10G -enable-globals -cc clang`.
+The staged compiler also used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with arena and
+retired-heap poisoning. Suite guard peaks were 1,057,947,648,
+1,036,304,384 and 1,703,903,232 bytes sampled RSS. The exact upstream
+AST corpus passed 99 of 100 and exited 1 on the existing `classes.js`
+mismatch. The AST guard sampled 947,486,720 bytes peak RSS.
+
+### Managed browser and archive protocol
+
+The managed browser ran commit `521f0ff1a` in a 33-unit C
+`-prod -parallel-cc` build. The executable SHA-256 was
+`7afb6fe072250906b2a2018944435d70e6a9a26edffa69b849f947941782dca7`.
+The verified build input seal
+`70131b93f2bc611503130a2ec16938f8d65d72a8acd39779a6056eae83f7e87f`
+included existing checkout edits from other work. The packaged native runner
+SHA-256 was `29b91c208d404c7939ce1284ef829a0e5ed84ea6dc35e9c6ff215e0ac55040bf`.
+Build and smoke guards exited zero at 10,815,258,624 and
+86,179,840 bytes peak sampled RSS.
+
+The cold comparisons replayed the same sealed page and unmodified
+scripts at their original origins. Each process used an empty
+private profile and cache, an unfocused 1024×768 document at 2×,
+and a five-second settle. OS filesystem and shader caches were
+retained. The observer verified placement on the laptop's
+physical built-in display. The exclusive resource coalition
+counters started at launch and included exited owned tasks. Vox
+sampled completed document PNG encoding. Brave bracketed CDP
+delivery. Content and pixel audits and teardown followed capture.
+Outside services and GPU work were excluded. The observer and
+memory guard shared a private PID registry per cohort.
+
+### Same-executable cold controls
+
+Four alternating pairs compared the regular native frame and the
+new frame-elision policy on the same managed browser.
+
+| Pair | Framed instructions | Frame-elided instructions | Compiled bodies, framed / elided |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,833,012,013 | 25,565,315,336 | 4,777 / 3,876 |
+| 2 | 27,039,498,344 | 27,070,105,927 | 7,198 / 6,693 |
+| 3 | 28,609,209,252 | 25,958,294,042 | 9,383 / 6,435 |
+| 4 | 26,074,424,341 | 27,100,580,399 | 5,147 / 5,154 |
+
+Frame elision used fewer instructions in 2 of 4 valid pairs.
+The framed and frame-elided medians were 26,556,961,342.5 and
+26,514,199,984.5 instructions (-0.16%).
+Native compilation before capture varied across the two settings.
+The cold run showed no clear whole-page instruction saving.
+The observer and guard exited 0. The guard adopted 19
+processes at 761,249,792 bytes peak sampled RSS. Launches began at
+19:01:19–19:02:50 UTC with one-minute loads of 5.11–13.69 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The driver verified 1,411 inputs. Brave 158.1.100.62 reported Chromium
+158.0.8127.108. Its executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest and retained reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,027,811,630 | 9,272 | 16,755,911,524–16,909,333,157 |
+| 2 | 25,832,570,125 | 3,877 | 16,720,551,855–16,851,624,403 |
+| 3 | 27,001,289,291 | 8,833 | 16,980,512,289–17,091,611,978 |
+| 4 | 25,986,693,370 | 4,895 | 16,966,607,631–16,966,607,631 |
+| 5 | 26,144,771,237 | 4,770 | 16,769,169,210–16,926,579,697 |
+| 6 | 25,517,380,737 | 3,748 | 16,847,165,629–16,855,428,979 |
+| 7 | 25,514,858,244 | 3,746 | 16,701,354,178–16,879,732,713 |
+
+Vox's median was 25,986,693,370 instructions. Brave's median lower
+bound was 16,769,169,210. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.6782. The 0.90 integer gate
+failed. All 14 launches passed content, exact pixels, process ownership
+and exit checks.
+The observer exited 1 at its 0.95 speed threshold. The memory guard
+completed and propagated that exit. It adopted 56
+processes at 860,930,048 bytes peak sampled RSS. Launches began at
+19:03:04–19:05:10 UTC with one-minute loads of 6.43–11.07 on 18 logical CPUs.
+
+### Same-executable trained-cache controls
+
+Each fresh process received a private copy of the same closed native
+cache. The observer verified the SHA-256 and size of 471 files
+against the source cache before each launch and verified the source
+again after capture. The cache manifest SHA-256 was
+`089af1c943b2f0573bf2befe14af9c8ffd596cacc8be6272e967d292ae5c1982`.
+The compiler was disabled in all eight visits.
+
+| Pair | Framed instructions | Frame-elided instructions | Cache hits, framed / elided | Cache misses, framed / elided |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,974,498,045 | 22,002,189,109 | 4,395 / 4,395 | 0 / 0 |
+| 2 | 22,046,469,609 | 22,059,091,784 | 4,395 / 4,395 | 0 / 0 |
+| 3 | rejected (22,171,640,786 raw) | 21,984,387,329 | 4,394 / 4,395 | 9 / 0 |
+| 4 | 21,927,857,951 | 21,951,319,824 | 4,397 / 4,397 | 0 / 0 |
+
+Frame elision used 0.06–0.13% more instructions in the three pairs
+that passed the cache checks. The third pair had nine cache misses
+in its framed run, leaving the full warm comparison incomplete.
+The observer and guard exited 1. The guard adopted 16
+processes at 654,671,872 bytes peak sampled RSS. Launches began at
+19:07:30–19:08:39 UTC with one-minute loads of 3.77–4.68 on 18 logical CPUs.
+All eight browser processes exited 0 and passed content, pixel and
+ownership checks. The framed launch in pair 3 failed the cache check
+with nine misses and no new compiled bodies.
+
+### Native cache and live verification
+
+Separate archive diagnostics ran LibJS on the laptop's built-in display
+and compared the full content and exact reference pixels. The cold
+diagnostics used eight seconds of settling, and training used 27 seconds.
+Fresh revisits copied the same trained native cache and disabled the
+external compiler.
+
+| Run | New native bodies | Hits / misses | Native entries | Packed element reads | Iterator frames elided |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Framed cold | 2,592 | 0 / 4,409 | 30,632 | 55,738 | 0 |
+| Frame-elided cold | 2,856 | 0 / 4,407 | 30,383 | 55,738 | 62,438 |
+| Training | 11,639 | 0 / 4,411 | 38,664 | 55,738 | 62,439 |
+| Frame-elided revisit | 0 | 4,395 / 0 | 391,779 | 55,738 | 62,439 |
+| Framed revisit | 0 | 4,395 / 0 | 391,777 | 55,738 | 0 |
+
+The compiled iterator opcodes still use the general dispatcher.
+The active revisit recorded 57,920 synchronous advances and
+26,068 iterator step-value operations there. It also recorded
+52,933 variable writes and 32,851 mutable binding creations.
+
+Framed cold exited 0 under the guard at 726,319,104 bytes peak sampled RSS.
+Frame-elided cold exited 0 under the guard at 728,678,400 bytes peak sampled RSS.
+Training exited 0 under the guard at 719,699,968 bytes peak sampled RSS.
+Frame-elided revisit exited 0 under the guard at 589,725,696 bytes peak sampled RSS.
+Framed revisit exited 0 under the guard at 587,038,720 bytes peak sampled RSS.
+All diagnostics made zero external compiler calls.
+
+Live signed-out ChatGPT submitted “reply with exactly hello”
+through native input and displayed “hello” on the laptop. The
+browser compiled 4,883 bodies, made 439,818 native entries
+and reported zero script errors with JavaScriptCore uninitialized.
+The verifier and browser exited zero. The guard sampled a peak of
+972,816,384 bytes RSS.
+
 ## Dispatching compiled LibJS property write fallbacks on December 6, 2026
 
 The preceding compiler-disabled ChatGPT revisit recorded 128,291
