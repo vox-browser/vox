@@ -1,5 +1,148 @@
 # ChatGPT instruction comparison
 
+## Skipping empty position-fallback commit walks on December 6, 2026
+
+A seven-second cold archive stack sample attached 0.65 seconds
+after launch to executable SHA-256
+`3689f3eb1b499a1cbd48a794ee798c97147e719b87dba67b1b7fa744d7552208`.
+Its 4,414 main-thread observations included 16 leaves in
+`commit_position_try_options_in_subtree`. The sampled LibJS
+browser compiled 11,286 bodies and matched the active reference
+with zero script errors. Browser, driver and guard exited zero.
+The guard sampled 958,365,696 bytes RSS, including the sampler.
+
+Commit `9a2d7159a` skips the tree traversal at the resize-observation
+boundary until a box creates CSS position-try state. The document
+retains that flag because existing boxes can survive later layout
+passes and partial rebuilds. Documents that have used a fallback
+continue through the existing commit walk.
+Set `VOX_SCAN_POSITION_TRY_TREE=1` to force the previous walk.
+
+### Focused production checks
+
+The same executable ran LibJS in four loopback visits. The
+2,048-node fixture ran 36 animation callbacks. It verified the
+node count and target geometry without establishing fallback state.
+The dynamic fixture added a fallback after initial layout and
+checked positions 200, 0 and 200 CSS pixels. The intermediate
+geometry read did not replace the previously committed fallback.
+Both policies produced the same geometry, no script errors and
+pixel-identical PNGs for each fixture. The fixture SHA-256 was
+`cf5ec18be28cb862de73e19322786a611e5a96f78d47c6cfee8b24583e0223d3`.
+The plain and dynamic PNG SHA-256 values were respectively
+`848795756e24a0417975229d83e7f2e7d0e71a1b289a7d2e4910f9d74dc7f440` and
+`27862ba7372cf3c9c1325236ffa812ef6d66a6c02c982c6167d5abd1bde5036b`.
+
+| Fixture | Forced walk calls / instructions | Default calls / instructions |
+| --- | ---: | ---: |
+| No position-try state | 41 / 7,134,473 | 41 / 2,531,263 |
+| Position-try state added after first render | 8 / 1,395,631 | 7 / 1,108,346 |
+
+These are exclusive calling-thread counts at the commit stage
+through document PNG encoding with profiling enabled. The
+no-fallback stage used 64.52% fewer instructions over equal
+call counts. The dynamic visits had different call counts.
+All four browsers and the guard exited zero at 251,478,016 bytes
+peak RSS. Setup retained one launch failure for a missing profile
+directory, one timeout after an incorrect geometry assertion, and
+two captures that reported the incorrect expected initial position.
+The corrected baseline passed both fixtures.
+
+The managed 33-unit parallel C build passed explicit LibJS headless
+smoke, including JavaScript execution, DOM mutation and a click.
+Its executable SHA-256 was
+`a5312bf680c2d3d1a3dda609df1baf359c2537e4634a500aa0f9801bad296620`
+and its build-input SHA-256 was
+`3778a99a6b4a950934c3dd407a2d98dbcdc9105cc5d22d2a3a930c40231659fc`.
+The build guard exited zero at 9,005,613,056 bytes peak RSS.
+The standalone layout test compile with V `0.5.2 93c6188`,
+`-enable-globals -memory-limit 10G -cc clang -skip-running`,
+exited 137 after the guard sampled 13,839,269,888 bytes RSS.
+The additional `-check` run exited 1 at V's 10 GiB compiler limit.
+The runtime regression therefore used the production browser.
+The exact AST corpus passed 99 of 100 and exited 1 at the
+existing `classes.js` mismatch.
+
+### Cold archived ChatGPT comparison
+
+Both browsers used the sealed author scripts at the original origin,
+an unfocused 1024×768 viewport at 2×, five seconds of settlement and
+fresh profile and network cache directories. Filesystem and shader
+caches were retained. The archive manifest and reference PNG SHA-256
+values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Exclusive browser coalitions count from creation and include window
+and target setup and exited owned tasks. Vox sampled after PNG
+encoding. Brave bracketed encoding and CDP delivery. GPU and
+outside-coalition services are excluded.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,057,990,349 | 17,343,392,107–17,348,694,992 | 7,078 |
+| 2 | 26,799,854,236 | 16,979,122,938–16,984,513,314 | 6,173 |
+| 3 | 26,843,229,888 | 16,991,415,372–17,000,833,749 | 5,921 |
+| 4 | 28,015,491,341 | 16,816,706,838–16,829,441,650 | 6,946 |
+| 5 | 26,814,536,000 | 17,124,861,473–17,148,340,055 | 5,921 |
+| 6 | 26,831,859,000 | 17,003,537,776–17,003,555,582 | 6,565 |
+| 7 | 27,977,367,581 | 16,977,247,946–16,993,901,188 | 6,563 |
+
+All seven pairs passed exact pixels, content, ownership and kernel exit
+checks. Medians were 26,843,229,888 for Vox and 16,991,415,372 for Brave's
+lower bound. The highest Vox to lowest Brave ratio was 1.6685. The driver
+and guard exited 1 because Brave led. The guard adopted 59 processes and
+sampled 883,064,832 bytes peak RSS. The 18-CPU host's one-minute load
+averages before runs ranged from 16.59 to 42.85.
+
+### Matched layout-switch control
+
+| Pair | Forced scan / default instructions | Forced scan / default compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,428,400,868 / 26,291,920,796 | 3,870 / 3,876 |
+| 2 | 26,425,292,697 / 26,609,992,572 | 4,132 / 3,999 |
+| 3 | 26,985,175,734 / 27,008,679,300 | 6,308 / 6,941 |
+| 4 | 26,374,016,851 / 26,559,972,628 | 4,386 / 4,516 |
+
+All four same-executable pairs passed pixel, content, ownership and
+kernel exit checks. The default was lower in one pair and used 0.60%
+more median instructions. Differences in compilation work and the
+overlapping ranges leave the whole-page effect unresolved. The
+host's one-minute load averages ranged from 15.29 to 26.78. The guard
+sampled 752,861,184 bytes peak RSS and exited 1 for the four-pair
+diagnostic. The 5,000,000-instruction broad-check checkpoint stays open.
+
+### Archived stage profile and live prompt
+
+Separate 29.5-second active cold replays profiled the commit callback.
+The forced scan retired 267,666,607 exclusive main-thread instructions
+in 3,485 calls. The default retired 212,397,692 in 3,497 calls.
+The stage counts include tracing overhead. Both browsers compiled
+14,142 bodies in 248 in-process batches and made zero external
+compiler calls. The visits matched the active 1× reference PNG,
+SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both browsers and guards exited zero. Their guards sampled 701,284,352
+and 678,838,272 bytes peak RSS respectively.
+
+A fresh process reopened 4,395 compiled bodies using
+`/usr/bin/false` as the compiler, with zero misses, zero compiler
+calls and zero new compilations. It ran 391,679 native entries and
+14,123,160 directly lowered steps. The capture matched the reference,
+JavaScriptCore stayed uninitialized and the browser and guard exited
+zero at 557,776,896 bytes peak sampled RSS.
+
+A fresh signed-out window submitted “reply with exactly hello”
+through native input and displayed a separate “hello.” The audit
+found both message elements and nonzero text geometry. LibJS
+compiled 10,556 bodies, ran 1,356,336 native entries and executed
+46,051,939 directly lowered steps with JavaScriptCore uninitialized.
+The browser and guard exited zero at 998,588,416 bytes peak RSS.
+The window PNG SHA-256 was
+`d252183a069b822081fdeadcab04bc007765332caaead93f651618df5ec0f15e`.
+
 ## Reusing deferred LibJS cache registrations on December 6, 2026
 
 Commit `c1e857478` replaces a deferred executable's marker with its
