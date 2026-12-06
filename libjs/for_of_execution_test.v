@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import rand
+
 fn for_of_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'for-of.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 }) or {
@@ -113,4 +116,34 @@ fn test_for_of_shared_budget_and_bytecode_iterator_exit_validation() {
 		return
 	}
 	assert false, 'for-of must share the caller instruction budget'
+}
+
+fn test_for_of_and_destructuring_iterator_dispatch_after_native_cache_reopen() {
+	directory := os.join_path(os.temp_dir(), 'vox-iterator-dispatch-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	source := 'function exercise(){let sum=0;for(const item of [20,22])sum+=item;' +
+		'let calls=0,closed=0,source={ [Symbol.iterator](){return {next(){calls++;return {done:calls===2,value:sum}},return(){closed++;return {}}}} };' +
+		'const [first, second = 2, third = 3] = source;' +
+		'let marker={}, caught=false;source[Symbol.iterator]=()=>({next(){return {get value(){throw marker}}},return(){closed++;return {}}});' +
+		'try{for(const item of source){throw 0}}catch(error){caught=error===marker};' +
+		'return sum===42&&first===42&&second===2&&third===3&&calls===2&&closed===0&&caught};exercise()'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_native_code_cache(directory, if visit == 0 { '/usr/bin/clang' } else { '/usr/bin/false' })!
+		vm.diagnose_native_code(true)!
+		assert for_of_eval(mut vm, source)!.as_bool()
+		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
+		activity := vm.diagnose_native_code(false)!
+		stats := vm.flush_native_code_cache()!
+		if visit == 0 {
+			assert stats.compiled_executables > 0
+			assert activity.interpreted_iterator_advance_steps == if direct_sync_iterator_dispatch && inline_interpreter_dispatch { u64(7) } else { u64(0) }
+		} else {
+			assert stats.cache_hits > 0 && stats.cache_misses == 0 && stats.compiler_invocations == 0
+			assert activity.entries > 0 && activity.fast_steps > 0
+			assert activity.native_iterator_advance_steps == if direct_sync_iterator_dispatch && !checked_interpreter_operands { u64(7) } else { u64(0) }
+		}
+		vm.close_native_code()!
+	}
 }

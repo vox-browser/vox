@@ -288,7 +288,13 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = Value.from_object(vm.create_rest_arguments(frame, instruction.identifier)!.object)
 		}
 		.enter_function_body { enter_function_body(mut vm, mut frame, executable)! }
-		.sync_iterator_step_value, .sync_iterator_elide, .sync_iterator_to_array {
+		.sync_iterator_next, .sync_iterator_step_value {
+			branch_on_done := instruction.op == .sync_iterator_next
+			step := vm.step_sync_iterator(left, branch_on_done)!
+			if step.done && branch_on_done { return instruction.target }
+			result = step.value
+		}
+		.sync_iterator_elide, .sync_iterator_to_array {
 			mut record := left.get_iterator_record(mut vm)!
 			if instruction.op == .sync_iterator_to_array {
 				mut values := []Value{}
@@ -298,13 +304,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 					if !step.done { values << step.value }
 				}
 				result = Value.from_object(ArrayObject.create_from(mut vm, vm.realm(), values, vm.realm().array_prototype_record())!.object)
-			} else if !record.done {
-				if instruction.op == .sync_iterator_elide { iterator_step(mut vm, mut record)! }
-				else {
-					step := iterator_step_value(mut vm, mut record)!
-					if !step.done { result = step.value }
-				}
-			}
+			} else if !record.done { iterator_step(mut vm, mut record)! }
 		}
 		.get_sync_iterator {
 			record := get_iterator_sync_value(mut vm, left)!
@@ -314,13 +314,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			record := get_async_iterator_for_delegation(mut vm, left)!
 			result = value_from_cell(voidptr(record))
 		}
-		.sync_iterator_next, .close_sync_iterator, .close_sync_iterator_throw {
+		.close_sync_iterator, .close_sync_iterator_throw {
 			mut record := left.get_iterator_record(mut vm)!
-			if instruction.op == .sync_iterator_next {
-				step := iterator_step_value(mut vm, mut record)!
-				if step.done { return instruction.target }
-				result = step.value
-			} else if !record.done {
+			if !record.done {
 				record.done = true
 				completion := if instruction.op == .close_sync_iterator_throw { Completion{type_:.throw_,value:right} } else { normal_completion(js_undefined()) }
 				closed := iterator_close(mut vm, record, completion)
@@ -595,6 +591,7 @@ enum InlineHandler as u8 {
 	nullish_branch
 	return_value
 	literal_allocation
+	sync_iterator_advance
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -639,6 +636,9 @@ fn compute_inline_handlers() []u8 {
 			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
 			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
+			.sync_iterator_next, .sync_iterator_step_value {
+				if direct_sync_iterator_dispatch && !slow_calling_dispatch { InlineHandler.sync_iterator_advance } else { InlineHandler.slow }
+			}
 			else { InlineHandler.slow }
 		})
 		if slow_calling_dispatch && handlers[index] >= u8(InlineHandler.property_read)
@@ -1083,6 +1083,23 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					}
 					values = unsafe { &Value(frame.values.data) }
 					pc++
+					continue
+				}
+				.sync_iterator_advance {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_iterator_advance_steps++ }
+					}
+					pc = vm.execute_sync_iterator_advance(mut frame, instruction, u32(slot.lhs), u32(slot.dst)) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
 					continue
 				}
 				.call {

@@ -11,6 +11,7 @@ const iterator_done_key = PropertyName.from_str('done')
 const iterator_value_key = PropertyName.from_str('value')
 const iterator_return_key = PropertyName.from_str('return')
 const direct_iterator_value_steps = os.getenv('VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS') != '0'
+const direct_sync_iterator_dispatch = os.getenv('VOX_LIBJS_DIRECT_SYNC_ITERATOR_DISPATCH') != '0'
 const packed_array_iterator_without_frame = direct_iterator_value_steps
 	&& os.getenv('VOX_LIBJS_PACKED_ARRAY_ITERATOR_WITHOUT_FRAME') != '0'
 
@@ -31,6 +32,32 @@ mut:
 fn (value Value) get_iterator_record(mut vm VM) !&IteratorRecord {
 	if value.tag() != .iterator_record { return vm.throw_error(.internal_error, 'Invalid iterator record') }
 	return unsafe { &IteratorRecord(value.cell()) }
+}
+
+fn (mut vm VM) step_sync_iterator(value Value, branch_on_done bool) !IteratorStepValue {
+	mut record := value.get_iterator_record(mut vm)!
+	// Destructuring can request another element after exhaustion. For-of
+	// and spread take their exit branch at the first exhausted step.
+	if !branch_on_done && record.done {
+		return IteratorStepValue{done: true, value: js_undefined()}
+	}
+	return iterator_step_value(mut vm, mut record)
+}
+
+fn (mut vm VM) execute_sync_iterator_advance(mut frame ExecutionContext,
+	instruction &Instruction, input u32, destination u32) !u32 {
+	value := frame.checked_dispatch_value(input)!
+	if value.is_special_empty_value() {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	next := frame.program_counter + 1
+	branch_on_done := instruction.op == .sync_iterator_next
+	step := vm.step_sync_iterator(value, branch_on_done)!
+	if step.done && branch_on_done { return instruction.target }
+	// Iterator methods and accessors may call into JavaScript. Use the
+	// current frame storage after the callback returns.
+	frame.store_dispatch_value(destination, step.value)!
+	return next
 }
 
 // IteratorStep only checks completion. Its value is an undefined sentinel;

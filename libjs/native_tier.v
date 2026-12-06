@@ -98,6 +98,8 @@ pub mut:
 	interpreted_this_read_steps u64
 	native_in_steps u64
 	interpreted_in_steps u64
+	native_iterator_advance_steps u64
+	interpreted_iterator_advance_steps u64
 	direct_this_binding_reads u64
 	compact_binding_references u64
 	retained_binding_slot_reads u64
@@ -380,6 +382,7 @@ enum NativeSlowHandler as u8 {
 	dynamic
 	addition
 	literal_allocation
+	sync_iterator_advance
 }
 
 const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
@@ -416,6 +419,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		}
 		.add {
 			if !checked_interpreter_operands && direct_addition_dispatch { NativeSlowHandler.addition } else { .generic }
+		}
+		.sync_iterator_next, .sync_iterator_step_value {
+			if !checked_interpreter_operands && direct_sync_iterator_dispatch { NativeSlowHandler.sync_iterator_advance } else { .generic }
 		}
 		.call, .construct, .super_construct, .get_property, .get_binding,
 		.typeof_binding, .get_callee_and_this {
@@ -525,6 +531,16 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_literal_allocation_steps++ }
 			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
 			vm.execute_literal_allocation(mut frame, instruction, invocation.executable, slots)
+		}
+		else if handler == .sync_iterator_advance {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_iterator_advance_steps++ }
+			input, destination := if has_slots {
+				slots := unsafe { &invocation.operand_slots[pc] }
+				u32(slots.lhs), u32(slots.dst)
+			} else {
+				instruction.lhs.validated_slot(invocation.executable), instruction.dst.validated_slot(invocation.executable)
+			}
+			vm.execute_sync_iterator_advance(mut frame, instruction, input, destination)
 		}
 		else {
 			slots := if has_slots {
