@@ -1,5 +1,214 @@
 # ChatGPT instruction comparison
 
+## Dispatching LibJS variable writes directly on December 6, 2026
+
+The preceding compiler-disabled replay recorded 52,933 compiled
+`set_variable` operations entering the generic dispatcher. The
+interpreter and native tier now route this opcode through their
+binding-write handler. When the executable already has a binding
+hint table, a write can reuse an initialized, mutable slot after
+checking the live declarative variable environment. Annex B global
+eligibility, checked operands, error handling and instruction
+charging retain their existing checks.
+`VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH=0` selects the generic
+dispatch with the same bytecode and native cache identities.
+
+### Focused measurements
+
+Seven alternating fresh-process pairs per case executed 20,000
+iterations under production preallocation. Each compiled process
+reopened the same three or four native bodies, with the compiler
+set to `/usr/bin/false`, zero cache misses and zero compiler calls.
+The interpreter executed the same JavaScript source. Each timed
+process verified the result and balanced interpreter stack.
+Separate 64-iteration diagnostic calls had identical native
+entry and direct native instruction counts across policies.
+
+| Tier | Fixture | Generic median | Direct median | Change | Direct writes / slot hits |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Native | One hoisted function | 239,998,920 | 237,862,975 | -0.89% | 64 / 62 |
+| Native | Eight hoisted functions | 876,875,642 | 858,186,391 | -2.13% | 512 / 496 |
+| Native | Annex B block function | 298,352,244 | 296,129,764 | -0.74% | 64 / 62 |
+| Native | Arithmetic control | 67,399,235 | 67,403,900 | +0.01% | 0 / 0 |
+| Interpreter | One hoisted function | 227,329,576 | 223,789,598 | -1.56% | 64 / 62 |
+| Interpreter | Eight hoisted functions | 845,395,815 | 815,963,710 | -3.48% | 512 / 496 |
+| Interpreter | Annex B block function | 276,531,408 | 272,331,998 | -1.52% | 64 / 62 |
+| Interpreter | Arithmetic control | 70,006,227 | 70,023,960 | +0.03% | 0 / 0 |
+
+| Native pair | One hoisted function, generic / direct | Eight hoisted functions, generic / direct | Annex B block function, generic / direct | Arithmetic control, generic / direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 239,970,075 / 237,941,214 | 877,793,972 / 857,482,218 | 298,335,353 / 297,356,264 | 67,393,487 / 67,403,155 |
+| 2 | 240,048,403 / 237,821,673 | 876,875,642 / 858,389,360 | 298,352,244 / 296,774,336 | 67,395,025 / 67,403,518 |
+| 3 | 239,962,165 / 237,891,204 | 876,349,078 / 857,935,796 | 298,473,086 / 295,833,173 | 67,403,676 / 67,403,454 |
+| 4 | 239,905,885 / 237,816,030 | 877,318,611 / 857,717,243 | 298,590,060 / 296,899,487 | 67,399,235 / 67,429,578 |
+| 5 | 240,000,713 / 237,962,679 | 877,122,413 / 858,710,371 | 298,503,544 / 296,129,764 | 67,389,414 / 67,427,480 |
+| 6 | 239,998,920 / 237,862,975 | 876,071,248 / 859,386,495 | 298,178,322 / 295,857,205 | 67,437,259 / 67,408,820 |
+| 7 | 240,008,158 / 237,819,716 | 875,972,444 / 858,186,391 | 298,248,628 / 295,841,755 | 67,399,679 / 67,403,900 |
+
+| Interpreter pair | One hoisted function, generic / direct | Eight hoisted functions, generic / direct | Annex B block function, generic / direct | Arithmetic control, generic / direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 227,286,754 / 223,807,590 | 845,307,264 / 815,921,074 | 277,848,167 / 273,772,224 | 70,006,227 / 70,135,774 |
+| 2 | 227,337,428 / 223,789,598 | 845,015,068 / 815,618,540 | 276,531,408 / 272,331,998 | 69,996,285 / 70,035,160 |
+| 3 | 227,329,576 / 223,867,430 | 845,395,815 / 816,125,527 | 277,809,967 / 272,420,064 | 70,005,902 / 70,006,829 |
+| 4 | 227,290,187 / 223,789,221 | 845,528,508 / 815,963,710 | 275,956,344 / 272,054,093 | 70,033,665 / 69,995,690 |
+| 5 | 227,555,750 / 223,773,456 | 846,781,000 / 817,468,658 | 276,367,058 / 273,529,543 | 69,996,232 / 69,995,911 |
+| 6 | 227,496,729 / 223,792,271 | 845,552,509 / 816,081,443 | 277,584,978 / 272,329,171 | 70,045,298 / 70,023,960 |
+| 7 | 227,328,940 / 223,722,762 | 845,164,857 / 815,520,217 | 276,090,076 / 272,208,358 | 70,262,272 / 70,048,058 |
+
+The fixture source and executable SHA-256 values were
+`62e92c7602852e904efa925cbce024cdd00c08713312a881ba02f890956d5271`
+and `6787b98ea39e7d8b1137f56efcf0becb2e42103c1f0c1bcc8ac94f4d7961dc69`.
+The build and probe guards exited zero at 2,209,890,304
+and 157,466,624 bytes peak sampled RSS. One-minute load for the
+timed trials ranged from 14.46 to 14.58 on 18 logical CPUs.
+
+### Focused verification
+
+Binding writes, block functions, function compilation cache,
+lexical registers and bytecode cache passed under both policies
+in default GC, no GC and poisoned production preallocation.
+The block-function suite additionally passed with checked and
+full-width operands in each mode, for 36 successful executions.
+Tests cover reassigned and deleted hint slots, immutable bindings,
+Annex B global behavior and cache reuse with the compiler disabled.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The staged production mode used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The guards sampled
+1,059,504,128, 1,053,851,648 and 1,674,067,968 bytes peak RSS.
+The upstream AST corpus matched 99 of 100 fixtures and exited 1
+on the existing `classes.js` mismatch. Its guard sampled
+986,578,944 bytes peak RSS.
+
+### Managed browser and archive protocol
+
+Commit `58d80df2c` ran in a
+33-unit C `-prod -parallel-cc` build.
+Its executable SHA-256 was
+`c52af603eff2ea869d4b6e4b5997b1bbeb8655afa77f75340d41809afba019f9`.
+The production seal
+`62fcb724f5cb0c1243e33196fee620799e63805ad1ebdaa0c14168cff4bc89d8`
+included existing worktree edits outside this commit.
+The build and headless smoke guards exited zero at
+10,858,201,088 and 71,991,296 bytes peak sampled RSS.
+
+The comparison used the sealed homepage's original origins and
+author scripts. Each browser had an unfocused 1024×768 document
+at 2×, five seconds of settling and a fresh private profile
+and cache. OS filesystem and shader caches were retained.
+Both browsers' window bounds were verified within the laptop's
+built-in display. The guard adopted roots and helpers through the
+observer's private process registry.
+
+Exclusive resource-coalition counters start at coalition creation
+and include exited owned tasks. Vox counts through completed
+PNG encoding. Brave brackets delivery of the PNG over CDP.
+Content and pixel checks and teardown follow capture. GPU and
+outside service instructions are excluded.
+
+The comparison pinned 1,411 files. The sealed manifest
+and unchanged PNG reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable cold controls
+
+| Pair | Generic instructions | Direct instructions | Native bodies, generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,279,634,116 | 25,867,489,635 | 5,030 / 5,538 |
+| 2 | 26,069,203,755 | 26,006,354,245 | 5,023 / 5,278 |
+| 3 | 27,019,937,483 | 26,069,705,145 | 5,796 / 6,059 |
+| 4 | 27,195,244,274 | 26,241,380,270 | 6,947 / 5,155 |
+
+Direct dispatch used fewer instructions in 4 of four pairs.
+The generic median was 26,649,785,799.5 and the direct median was
+26,038,029,695.0 (-2.30%). The number of native
+bodies compiled before capture varied. The comparisons include
+that work and leave the change's isolated full-page effect uncertain.
+The observer exited 0. The guard reported `completed` and adopted
+22 processes at 754,335,744 bytes peak sampled RSS.
+Launches began at 20:11:53–20:13:09 UTC with one-minute loads
+of 5.53–9.65 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+Brave reported `Chrome/158.0.8127.108`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,947,083,988 | 5,542 | 16,937,568,639–16,953,094,729 |
+| 2 | 26,010,533,566 | 6,436 | 16,901,106,401–16,926,042,620 |
+| 3 | 26,360,665,585 | 6,051 | 16,900,372,423–16,928,646,130 |
+| 4 | 25,481,585,663 | 3,749 | 16,879,423,505–16,895,639,363 |
+| 5 | 26,627,810,555 | 7,326 | 16,969,783,558–16,974,010,940 |
+| 6 | 25,603,234,465 | 3,873 | 16,907,013,980–16,916,734,544 |
+| 7 | 26,201,753,011 | 6,433 | 16,909,305,495–16,932,079,271 |
+
+Vox used 26,010,533,566 median instructions. Brave's median lower
+bound was 16,907,013,980. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.5775. The 0.90 integer gate
+failed.
+The benchmark's 0.95 gate failed.
+All browser processes exited zero and passed the content, exact-pixel
+and ownership checks.
+The observer exited 1. The guard reported `completed` and adopted
+58 processes at 860,012,544 bytes peak sampled RSS.
+Launches began at 20:13:26–20:15:33 UTC with one-minute loads
+of 5.13–8.61 on 18 logical CPUs.
+
+### Runtime use and live verification
+
+The archive diagnostics used the same binary and exact reference
+on the built-in display. The cold control, trace and revisit
+used an eight-second settle. Training settled for 27 seconds.
+The compiler-disabled revisit started fresh with a private copy
+of the closed training cache.
+
+| Run | New native bodies | Hits / misses | Native entries | Direct writes / slot hits | Browser / observer exit | Guard peak RSS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| train | 14,145 | 0 / 4,407 | 26,027 | 52,933 / 45,117 | 0 / 0 | 733,396,992 |
+| revisit | 0 | 4,395 / 0 | 391,779 | 52,933 / 45,117 | 0 / 0 | 583,286,784 |
+| control | 9,483 | 0 / 4,410 | 25,517 | 0 / 0 | 0 / 0 | 722,583,552 |
+| trace | 9,748 | 0 / 4,406 | 11,539 | 52,933 / 45,117 | 0 / 0 | 747,487,232 |
+
+The cold control recorded 0 compiled variable writes in the
+generic dispatcher. The interpreter handled the cold workload's writes
+and did not report per-opcode generic counts. The compiler-disabled
+revisit used direct dispatch 52,933
+times and found 45,117 validated slots.
+Its remaining generic operations included 57,946
+synchronous iterator advances and 32,851
+mutable binding creations.
+
+The live signed-out browser submitted “reply with exactly hello”
+through native input and displayed “hello” under LibJS.
+It compiled 9,444 bodies and made
+1,097,653 native entries. JavaScriptCore
+stayed uninitialized and the audit counted 0
+uncaught script errors. The browser and observer exited
+0 and 0.
+The guard sampled 1,028,505,600 bytes peak RSS.
+
+### Separate cold profile
+
+The instrumented capture matched the reference and recorded
+39,501,109,182 calling-main-thread instructions
+through PNG encoding. The launch shared its observer's coalition,
+so this trace reports thread counts and includes tracing overhead.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 519 | 4,683,305,605 |
+| `libjs_queued_microtask` | 42 | 3,037,079,828 |
+| `style_construction` | 8,572 | 2,250,989,182 |
+| `libjs_function_prepare_executable` | 9,757 | 2,310,135,754 |
+| `libjs_heap_collection` | 5 | 1,063,449,138 |
+| `absolute_positioned_layout` | 5 | 1,322,237,011 |
+
 ## Dispatching LibJS literal allocations directly on December 6, 2026
 
 The preceding cold wall profile sampled the LibJS interpreter loop.
