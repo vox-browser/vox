@@ -18,6 +18,7 @@
 // (tools/measure_chatgpt_typing.py). Publication is not physical scanout.
 // `shot` (payload: output path) writes the presented page pixels as RGBA rows.
 #import <Cocoa/Cocoa.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <objc/runtime.h>
@@ -382,7 +383,9 @@ static void wait_for_window(void)
             ^{ wait_for_window(); });
         return;
     }
-    respond(@"window", @{ @"window" : @YES }, now_seconds());
+    NSNumber *display = input_view.window.screen.deviceDescription[@"NSScreenNumber"];
+    respond(@"window", @{ @"window" : @YES, @"display" : display ?: @0,
+        @"built_in_display" : @(display && CGDisplayIsBuiltin(display.unsignedIntValue)) }, now_seconds());
     pthread_t thread;
     pthread_create(&thread, NULL, poll_requests, NULL);
     pthread_detach(thread);
