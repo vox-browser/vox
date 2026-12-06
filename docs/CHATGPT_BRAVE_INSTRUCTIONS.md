@@ -1,5 +1,245 @@
 # ChatGPT instruction comparison
 
+## Compact LibJS dispatch for short calls on December 6, 2026
+
+A separate active cold replay used executable SHA-256
+`3d43588a7d20c5e5776982408795404f1a83d6f44d960bbbc8367d97387f0609`.
+The traced main thread recorded 4,883,207,950 instructions across
+548 Promise jobs and 3,340,434,068 across 42 queued microtasks.
+Both are exclusive scope counts and include tracing overhead.
+The stack sample included LibJS call dispatch and the reusable
+argument workspace. The replay recorded 411,520 borrowed single
+arguments and 36,925 native entries. It matched the active
+reference. Browser, driver and guard exited zero at 839,352,320
+bytes peak sampled RSS. The inherited resource coalition provides
+no exclusive launch count for this diagnostic.
+
+LibJS routes ordinary zero- and one-argument calls through a compact
+dispatcher before entering the general argument workspace. Concrete
+callees receive an empty argument view or borrow one initialized
+slot from an unexposed caller. Exposed frames, checked operands,
+and non-concrete targets keep their established preparation paths.
+The cold fallback keeps its owned array. The same-executable
+control uses `VOX_LIBJS_COMPACT_CALL_DISPATCH=0`.
+
+### Compiled JavaScript fixture
+
+A seed process compiled 12 bodies. Each timed process reopened its
+needed bodies with `/usr/bin/false` and zero cache misses or new
+compilations. Each arm made 160,000 JavaScript calls per observation
+and verified the result. A 64-iteration preflight had the same
+native entry, direct step and borrowed-argument counts for each
+matched workload. Diagnostics were off during timing. Seven
+alternating pairs used the calling-thread hardware counter.
+
+| Workload | General dispatcher | Compact dispatcher | Median change |
+| --- | ---: | ---: | ---: |
+| Zero arguments | 415,023,681 | 408,938,121 | -1.47% |
+| One argument | 436,833,219 | 430,871,277 | -1.36% |
+| Two arguments | 445,429,928 | 446,075,285 | +0.14% |
+| Nine arguments | 659,760,085 | 660,277,695 | +0.08% |
+| Proxy call | 881,023,233 | 882,035,647 | +0.11% |
+| Native builtin | 298,935,237 | 293,365,639 | -1.86% |
+
+| Pair | Zero arguments | One argument | Two arguments | Nine arguments | Proxy | Native builtin |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 415,023,681 / 409,212,341 | 436,368,000 / 430,780,743 | 445,013,427 / 446,182,824 | 658,433,557 / 661,013,104 | 882,253,659 / 882,784,405 | 298,928,486 / 293,297,090 |
+| 2 | 415,130,299 / 408,665,187 | 437,619,178 / 431,518,812 | 445,601,104 / 446,075,285 | 661,243,466 / 660,736,432 | 882,509,352 / 883,296,760 | 298,935,237 / 293,327,059 |
+| 3 | 414,664,430 / 408,760,303 | 436,361,212 / 431,741,635 | 445,470,525 / 445,978,423 | 659,637,041 / 659,866,984 | 880,916,632 / 881,804,584 | 298,952,603 / 293,472,953 |
+| 4 | 414,825,135 / 408,938,121 | 436,691,664 / 430,805,925 | 445,429,928 / 446,084,659 | 660,839,243 / 659,962,889 | 880,820,504 / 881,976,188 | 299,074,604 / 293,393,787 |
+| 5 | 415,421,577 / 409,391,946 | 437,611,735 / 431,535,052 | 445,352,920 / 446,056,414 | 659,760,085 / 660,277,695 | 880,636,783 / 882,035,647 | 298,921,434 / 293,385,666 |
+| 6 | 414,665,322 / 409,087,223 | 438,261,081 / 430,871,277 | 445,830,279 / 446,211,696 | 658,611,578 / 660,428,354 | 881,023,233 / 882,989,742 | 298,967,983 / 293,365,639 |
+| 7 | 415,270,094 / 408,826,341 | 436,833,219 / 430,807,007 | 445,110,148 / 446,010,310 | 660,508,252 / 659,821,470 | 882,477,062 / 881,713,371 | 298,931,843 / 293,329,607 |
+
+Each cell lists the general dispatcher followed by the compact
+dispatcher. The initial outline applied to all arities and raised
+the two-argument, nine-argument and proxy medians by 0.27%, 0.35%
+and 0.21%. The final version selects the new path for calls with
+at most one argument.
+
+The final fixture source and executable SHA-256 were
+`87fb81478350c264b4ff3f53e4dd042de7ff4dc2ac1722ae0375cdc2b1033325`
+and `840774904fd91a0c1ad6f00a05ae428cb510448c2258bc2a50861903a0dc257b`.
+The seeded cache file-list SHA-256 was
+`a5c5507b351911c5fc8a0be9d46bae0a0819147cbcad029348f560b71f5ce5cb`.
+The build, seed and timing guards exited zero.
+They sampled peaks of 1,756,119,040,
+72,908,800 and
+119,406,592 bytes of RSS.
+The host reported 18 logical CPUs and one-minute load 10.01 at
+the start of timing.
+
+### Focused checks
+
+Commit `1f003aa7b` passed 45 focused executions across default GC,
+`-gc none` and poisoned production preallocation. The argument
+workspace, storage, forwarding, native call, native bulk function,
+dynamic dispatch and bytecode cache suites ran with both dispatchers.
+Three additional workspace runs enabled checked operands. The
+native bulk regression covers a zero-argument method's receiver,
+return and throw behavior. The guard exited zero at 1,776,156,672
+bytes sampled peak RSS.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The exact upstream AST comparison passed 99 of 100 and exited 1
+with the existing `classes.js` mismatch.
+
+### Production executable and capture protocol
+
+Managed receipt `20261206-072727-b146b0c4` built 33 parallel
+production C units. The executable and verified build-input SHA-256 were
+`ba2cf8b7d4cfab92ad159b79456ea3e689eddea01930c25e1b115d965435091f`
+and `36302eea3e6196d5a17f06ed44e4976bd0a7a1eff5af18dc06b8ebd64d4b3e2c`.
+The input hash includes existing local changes. The build and LibJS
+headless check passed. Build guard peak RSS was 10,694,279,168 bytes.
+The arm64 compact dispatch entry reserves 160 bytes of stack space.
+The reusable workspace entry used by the general path reserves
+480 bytes before examining the argument count.
+
+The cohorts used `tools/chatgpt_browser_instructions.py --vox-js-engine
+libjs --unfocused --repeat 7 --settle-seconds 5` and private PID
+registries. Each trial used the sealed author scripts at their
+original origin, a fresh process and empty private application
+caches, an unfocused 1024×768 viewport at 2× and a five-second settle.
+OS filesystem and shader caches were retained. Archive manifest
+and reference PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+A fresh copy of the repository pixel comparator reported zero
+differences on the identity control and one on the one-pixel
+control. Its executable SHA-256 was
+`f78c16cdc1655d6041ade14000ecdf2ac46975ee7d5911d82753535a7cecba91`.
+
+Both browsers used exclusive coalition counters from launch and
+included CPU instructions of exited owned helpers. Vox ends at
+completed document PNG encoding. Brave's readings bracket PNG
+capture and CDP delivery. GPU and outside-coalition work are excluded.
+
+### Same-executable cold replay
+
+Both arms ran Vox with LibJS on the published executable.
+
+| Pair | General instructions | Compact instructions | Native bodies, general / compact |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,960,955,756 | 27,730,445,738 | 5,029 / 3,105 |
+| 2 | 27,020,047,535 | 27,527,221,940 | 5,028 / 4,643 |
+| 3 | 28,030,057,642 | 27,219,926,483 | 5,029 / 5,927 |
+| 4 | 27,237,883,358 | 29,409,233,356 | 5,030 / 9,096 |
+| 5 | 27,785,611,567 | 26,892,870,656 | 1,322 / 4,896 |
+| 6 | 26,841,576,045 | 27,469,134,744 | 3,873 / 3,237 |
+| 7 | 27,006,563,410 | 27,297,543,509 | 3,610 / 3,371 |
+
+The general median was 27,237,883,358 instructions. The compact median
+was 27,469,134,744 (+0.85%). The compact dispatcher used fewer
+instructions in three of seven pairs.
+The general range was 26,841,576,045–28,030,057,642 and the compact
+range was 26,892,870,656–29,409,233,356 instructions.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 40 processes and sampled 785,170,432
+bytes peak RSS. Trial-start one-minute load was 5.90–7.24
+on 18 logical CPUs.
+
+Native compilation counts varied between arms and the ranges
+overlapped. The cohort leaves the conservative
+5,000,000-instruction broad-check checkpoint open.
+
+### Vox against Brave
+
+The executable and framework SHA-256 for Brave `158.1.100.62` were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Both engines used the same 3,145,728-pixel reference. The driver's
+performance gate requires the highest Vox count to be at most
+95% of the lowest Brave lower bound.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox native bodies at capture |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,636,002,117 | 17,047,085,251 | 17,060,767,079 | 4,123 |
+| 2 | 27,825,669,766 | 17,010,187,611 | 17,022,846,716 | 3,358 |
+| 3 | 27,492,192,185 | 17,182,896,685 | 17,219,744,842 | 5,539 |
+| 4 | 27,955,618,375 | 16,968,643,815 | 16,994,589,963 | 9,231 |
+| 5 | 27,105,825,040 | 17,078,954,873 | 17,094,002,717 | 3,625 |
+| 6 | 26,662,779,189 | 17,693,668,420 | 17,715,853,914 | 4,257 |
+| 7 | 26,924,423,708 | 17,004,158,106 | 17,019,306,246 | 4,260 |
+
+Vox used a median of 27,492,192,185 instructions. Brave’s median
+lower bound was 17,047,085,251. The highest Vox count divided by
+the lowest Brave lower bound was 1.6475.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 55 processes and sampled 877,510,656
+bytes peak RSS. Trial-start one-minute load was 6.17–13.60
+on 18 logical CPUs.
+
+### Same-executable trained-cache replay
+
+Each fresh Vox process received a byte-identical copy of the same
+trained native and bytecode caches with `/usr/bin/false` as its
+compiler. The driver verified the seed before and after each
+trial and deleted the private copy when the trial ended.
+
+| Pair | General instructions | Compact instructions | Hits, general / compact | Misses, general / compact |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 22,726,387,254 | 22,581,953,505 | 4,395 / 4,395 | 0 / 0 |
+| 2 | 22,688,442,172 | 22,754,793,517 | 4,395 / 4,395 | 0 / 0 |
+| 3 | 22,821,590,124 | 22,579,480,534 | 4,397 / 4,395 | 0 / 0 |
+| 4 | 22,673,444,127 | 22,596,763,323 | 4,395 / 4,395 | 0 / 0 |
+| 5 | 22,691,407,309 | 22,874,363,031 | 4,395 / 4,395 | 0 / 0 |
+| 6 | 22,912,511,229 | 22,715,681,892 | 4,395 / 4,395 | 0 / 0 |
+| 7 | 22,625,832,645 | 22,863,420,554 | 4,395 / 4,395 | 0 / 0 |
+
+The seed file-list SHA-256 was `89f0b35f2ca02585d21e758a9af0438d6a5058af23d4447c6d8f6215dabc24fb`.
+The general median was 22,691,407,309 instructions. The compact median
+was 22,715,681,892 (+0.11%). The compact dispatcher used fewer
+instructions in four of seven pairs. Both arms had zero misses, new compilations
+and external compiler calls. Six pairs had equal hit counts and
+three of those favored the compact dispatcher. The ranges were
+22,625,832,645–22,912,511,229 for general and 22,579,480,534–22,874,363,031 for compact.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 28 processes and sampled 627,916,800
+bytes peak RSS. Trial-start one-minute load was 4.37–8.12
+on 18 logical CPUs.
+
+The trained-cache comparison was effectively flat. The update
+remains enabled for the measured short-call component savings.
+Neither whole-page cohort established a launch improvement.
+
+### Compiled execution and live guest chat
+
+The active cold replay compiled 14,142 bodies in 247 mapped batches
+with zero external compiler invocations. It recorded 33,204 native
+entries, 432,900 directly lowered steps and 410,803 borrowed single
+arguments. A fresh browser with `/usr/bin/false` reopened 4,395
+compiled bodies, recorded no misses or new compilation, and executed
+391,775 native entries and 14,118,896 directly lowered steps.
+Both matched PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Browser, driver and guard exited zero for both. Guard RSS peaks
+were 691,716,096 and 545,456,128 bytes.
+
+A fresh signed-out session over the configured SOCKS route submitted
+“reply with exactly hello” through native input and displayed
+“hello”. The text geometry audit found both strings in the captured
+window. ChatGPT logged
+`lightweight_web_app_entry_transport_failed initial transport_error`
+during the successful exchange. The reported native script error
+count was zero.
+
+LibJS compiled 9,478 bodies in 104 mapped batches without external
+compiler calls and executed 1,218,214 native entries and 40,214,965
+directly lowered steps. JavaScriptCore stayed uninitialized.
+Browser, driver and guard exited zero. Guard peak RSS was 1,026,080,768
+bytes. Window PNG SHA-256 was
+`1b0b4016f779b91e77f4a79e45be5bdd39ff7d48ad4923ee01ef1201472a98fb`.
+
 ## Packing LibJS opcode validation flags on December 6, 2026
 
 An active cold replay on executable SHA-256
