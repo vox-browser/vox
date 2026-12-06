@@ -1,5 +1,169 @@
 # ChatGPT instruction comparison
 
+## Reusing successful LibJS collection string queries on December 6, 2026
+
+A separate cold active replay used executable SHA-256
+`c54063094ef73265d46daf59ab0e51b11bf1e168879a7fd3272a3b7ff58afc06`.
+The one-second wall-stack sample, started 650 ms after launch, had
+518 main-thread observations. Four sampled stacks passed through
+`KeyedCollection.find` to the UTF-16 hash. LibJS executed 23,667
+native entries. The browser and observer exited zero and the active PNG
+matched its reference. The guard exited 125 after detecting a remaining
+child and sampled 1,143,062,528 bytes peak RSS.
+
+Commit `60b44c64d` remembers the last successful hashed string query
+in each collection with a string-hint table. A later lookup using the
+same immutable string cell reuses the entry index. Value replacement
+keeps that index live. Removing the entry or clearing the collection
+releases the query and invalidates the index. An unseen string query goes through the hash index before it can enter
+the cache. The same-build control sets
+`VOX_LIBJS_KEYED_STRING_QUERY_CACHE=0`.
+
+### Compiled lookup fixtures
+
+Each observation makes 60,000 Map reads. Repeated reads use one
+long Unicode query cell distinct from the stored cell. Alternating
+reads use two such queries. The short case alternates a number with a
+one-unit string. The fixture checks exact checksums. The preflight in
+each policy reopens at least five compiled bodies with `/usr/bin/false`,
+zero misses and zero compiler calls and verifies native entries.
+Diagnostics are off in the seven alternating timing pairs, each timed
+on the calling thread. The fixture and binary SHA-256 values are
+`587fa73a39765250883fa6be89ad504fb6f25bed91596242c58fe916a11626cb`
+and `08d61ee069bb8d41c1a2f4edc38d41f94b102e635f894c3c8a6d49c66f4d8e34`.
+
+| Workload | Control median | Query-reuse median | Change |
+| --- | ---: | ---: | ---: |
+| Repeated long string | 211,767,134 | 130,586,096 | −38.34% |
+| Alternating long strings | 200,907,048 | 202,963,375 | +1.02% |
+| Alternating number and short string | 140,067,161 | 133,377,334 | −4.78% |
+
+Each cell lists the control followed by query reuse.
+
+| Pair | Repeated long string | Alternating long strings | Number and short string |
+| ---: | ---: | ---: | ---: |
+| 1 | 212,526,353 / 130,569,804 | 200,693,935 / 203,559,743 | 140,318,571 / 133,588,586 |
+| 2 | 211,871,886 / 130,570,841 | 200,839,450 / 202,520,482 | 140,087,216 / 133,362,582 |
+| 3 | 212,941,971 / 130,797,508 | 201,139,034 / 203,117,356 | 140,047,387 / 133,436,992 |
+| 4 | 211,767,134 / 130,606,818 | 200,685,907 / 202,582,824 | 140,067,161 / 133,500,095 |
+| 5 | 211,741,718 / 130,574,313 | 200,907,048 / 202,952,615 | 140,129,147 / 133,302,248 |
+| 6 | 211,698,800 / 130,851,993 | 200,915,676 / 203,124,320 | 140,047,379 / 133,270,704 |
+| 7 | 211,632,526 / 130,586,096 | 201,136,061 / 202,963,375 | 140,048,440 / 133,377,334 |
+
+A hash-only prototype used 27.27% fewer instructions for the repeated
+string fixture. Query reuse additionally skips the equality scan. It
+retains only a matching query. The first prototype fixture failed to
+compile because its temporary driver used the wrong property-read
+signature. The corrected build and both benchmark guards exited zero.
+
+The Map/Set and collection-index suites passed 24 guarded binary
+executions across four policy combinations in default GC, no GC and
+poisoned production preallocation. The regression exercises equal text
+in distinct cells, NUL and unpaired surrogates, a different query,
+value replacement, deletion, reinsertion and clear. Other combinations
+exercise deferred linear lookup, the old hash index and disabled hints.
+V revision `93c6188c1f` ran with `-enable-globals -memory-limit 10G`.
+The production compiler executable SHA-256 was
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+Focused guards exited zero, with 1,806,188,544 bytes maximum sampled RSS.
+The exact AST corpus passed 99 of 100 with the existing `classes.js`
+mismatch.
+
+### Cold launch comparison
+
+Managed receipt `20261206-090602-89206237` used 33 parallel production
+C units. Build and headless smoke exited zero. The executable SHA-256
+was `8efde5c4701575e08b982a78a54d34a4f12071b8b0087efd1789bb6c1aadac31`
+and the verified build-input SHA-256 was
+`7dbea09d1f05cac2bb8c8561452fd6d6a898733c96d63243ab5bee6b97453aaa`.
+The receipt includes pre-existing local changes. The build guard sampled
+10,846,224,384 bytes peak RSS.
+
+The sealed v2 archive replayed original author scripts at the original
+origin. The launches used fresh browsers and private profiles and caches,
+the unfocused 1024×768 document at scale two and five seconds of settling.
+OS filesystem and shader caches were retained. Counts start at exclusive
+coalition creation and run through encoded document PNG in Vox and
+bracket capture and CDP delivery in Brave. GPU and outside-coalition
+work are excluded. Separate content, pixel and process-ownership checks
+validate each pair. The driver requires the highest Vox upper bound to
+be at most 95% of the lowest Brave lower bound.
+
+The driver pinned 1,411 inputs in each cohort. The archive manifest
+SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The reference audit and PNG hashes were
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave's CDP reported Chrome 158.0.8127.108. Its launcher SHA-256
+was `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+
+| Pair | Vox coalition instructions | Brave coalition bracket | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,009,989,019 | 16,996,347,062–16,998,895,614 | 3,871 |
+| 2 | 27,013,832,251 | 17,024,220,826–17,039,181,655 | 3,875 |
+| 3 | 28,207,886,649 | 17,052,744,141–17,083,032,609 | 4,006 |
+| 4 | 28,339,667,222 | 17,013,943,003–17,051,782,637 | 3,877 |
+| 5 | 27,754,805,033 | 16,969,374,786–16,976,643,627 | 4,002 |
+| 6 | 27,441,314,195 | 17,303,133,142–17,313,757,206 | 4,001 |
+| 7 | 28,326,082,539 | 16,998,278,551–17,009,160,134 | 3,879 |
+
+The median was **28,009,989,019 instructions for Vox** and **17,013,943,003**
+for Brave's lower bound. The conservative ratio was **1.6700**.
+All seven pairs passed content, exact pixels, input pinning and
+process ownership. Both browsers and their audited kernel exits were zero.
+The driver and guard exited 1 on the performance gate. The guard adopted
+58 processes, sampled 862,453,760 bytes peak RSS, and had no adoption error.
+The trial-start one-minute load on 18 logical CPUs ranged from 5.31 to 6.45.
+
+### Same-executable query-reuse control
+
+| Pair | Control instructions | Query-reuse instructions | Control / query-reuse compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,057,009,479 | 26,456,393,843 | 4,518 / 3,877 |
+| 2 | 27,016,795,654 | 26,879,565,877 | 3,999 / 3,749 |
+| 3 | 26,896,893,766 | 26,850,849,778 | 3,757 / 3,744 |
+| 4 | 26,900,748,970 | 29,243,976,898 | 4,257 / 3,367 |
+| 5 | 27,458,703,731 | 26,875,682,935 | 5,665 / 5,025 |
+| 6 | 27,832,397,487 | 27,471,750,999 | 4,386 / 4,264 |
+| 7 | 28,321,663,139 | 28,344,326,736 | 3,878 / 4,009 |
+
+The control median was 27,458,703,731 instructions. Query reuse
+used 26,879,565,877 (−2.11%) and was lower in five of seven pairs.
+The ranges overlapped and compilation activity varied. The full-page
+effect remains unresolved.
+All seven pairs passed content, exact pixels, input and process-ownership checks.
+The driver and guard exited 1 on the performance gate. The guard adopted
+35 processes, sampled 776,912,896 bytes peak RSS, and had no adoption error.
+The trial-start one-minute load on 18 logical CPUs ranged from 5.58 to 10.59.
+
+### Live ChatGPT and compiled replay
+
+- `train` installed 12,496 bodies in 190 mapped batches,
+  reopened 0 bodies, reported 4,407 cache misses and made
+  0 external compiler calls. It executed 36,389 native entries
+  and 529,308 directly lowered steps. The browser exited zero.
+  Observer exit 0, guard reason `completed`, peak 716,062,720 bytes.
+- `reuse` installed 0 bodies in 0 mapped batches,
+  reopened 4,395 bodies, reported 0 cache misses and made
+  0 external compiler calls. It executed 391,782 native entries
+  and 14,119,098 directly lowered steps. The browser exited zero.
+  Observer exit 0, guard reason `completed`, peak 555,089,920 bytes.
+
+The replays matched the active PNG SHA-256 `3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+
+A fresh signed-out window used native input to enter “reply with exactly
+hello” and click Send. The rendered prompt and “hello” reply both
+had positive text bounds. JavaScriptCore stayed uninitialized.
+The live test reported 0 native script errors and ran
+693,441 native entries and 11,841,026 directly lowered steps.
+The live browser exited 0. The observer exited 0
+under the guard at 1,034,305,536 bytes sampled peak RSS.
+The window PNG SHA-256 was `5156fb95896682dc1bd06714cbcd66a199bfb9f31d9bcdc9d3957a6fa893130c`.
+
+The first type command left the textarea empty. Retyping after
+confirming focus populated it, and the test clicked Send once.
+
 ## Keeping single-unit LibJS binding scans in a leaf function on December 6, 2026
 
 A separate active archived replay used executable SHA-256
