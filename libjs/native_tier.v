@@ -179,6 +179,7 @@ pub mut:
 	map_stack_argument_calls u64
 	interpreted_cached_value_frames u64
 	direct_call_this_initializations u64
+	ordinary_function_body_entries u64
 	cached_native_invocation_policies u64
 }
 

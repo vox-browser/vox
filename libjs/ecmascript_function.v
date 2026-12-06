@@ -13,6 +13,7 @@ const eager_function_prototypes = os.getenv('VOX_LIBJS_EAGER_FUNCTION_PROTOTYPES
 const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATION_SIZE') != ''
 const pack_closure_records = os.getenv('VOX_LIBJS_PACK_CLOSURE_RECORDS') != '0'
 const direct_call_this_initialization = os.getenv('VOX_LIBJS_DIRECT_CALL_THIS_INITIALIZATION') != '0'
+const specialize_ordinary_function_calls = os.getenv('VOX_LIBJS_SPECIALIZE_ORDINARY_FUNCTION_CALLS') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 const use_parser_function_lexicals = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS') != '0'
 
@@ -343,14 +344,48 @@ fn (mut function ECMAScriptFunction) call_with_new_target(mut vm VM, this_value 
 	return function.call_body(mut vm, this_value, arguments, new_target, class_constructor, none)
 }
 
+struct OrdinaryFunctionCall {}
+
+struct FunctionCallOptions {
+	new_target Value
+	class_constructor ?&BaseClassFunction
+	async_execution ?&AsyncExecution
+}
+
+fn (mut function ECMAScriptFunction) call_ordinary_body(mut vm VM, this_value Value, arguments []Value) !Value {
+	if !specialize_ordinary_function_calls {
+		return function.call_body(mut vm, this_value, arguments, js_undefined(), none, none)
+	}
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.ordinary_function_body_entries++ }
+	}
+	return function.execute_body(mut vm, this_value, arguments, OrdinaryFunctionCall{})
+}
+
 fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, arguments []Value, new_target Value, class_constructor ?&BaseClassFunction, async_execution ?&AsyncExecution) !Value {
+	return function.execute_body(mut vm, this_value, arguments, FunctionCallOptions{
+		new_target: new_target
+		class_constructor: class_constructor
+		async_execution: async_execution
+	})
+}
+
+// Ordinary calls and other entries share frame ownership, binding setup and
+// execution. The ordinary entry leaves constructor and suspension fields at
+// their fresh-frame defaults.
+fn (mut function ECMAScriptFunction) execute_body[T](mut vm VM, this_value Value, arguments []Value, options T) !Value {
 	// compile() returns an existing body before considering a new compilation.
 	executable := if function.executable != unsafe { nil } { function.executable } else { function.compile(mut vm)! }
 	call_plan := function.call_plan(mut vm, executable)
 	simple_parameters := call_plan.simple_parameters
 	mut stack := vm.interpreter_stack()
 	mark := stack.top()
-	mut frame := (if function.data.kind == .normal && async_execution == none {
+	reusable_frame := $if T is OrdinaryFunctionCall {
+		true
+	} $else {
+		function.data.kind == .normal && options.async_execution == none
+	}
+	mut frame := (if reusable_frame {
 		stack.allocate_body_frame(executable, u32(arguments.len))
 	} else { stack.allocate(executable.registers_and_locals_count, executable.constants, u32(arguments.len)) }) or {
 		return vm.throw_error_type(.internal_error, .call_stack_size_exceeded)
@@ -358,12 +393,14 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	defer { stack.release_body_frame(mut frame, mark) }
 	mut environment := vm.obtain_call_environment(mut frame, function.environment)
 	environment.set_function_object(FunctionObject(&function))
-	if direct_call_this_initialization && u64(new_target.bits) != value_empty_bits {
-		environment.new_target = new_target
-	} else {
-		environment.set_new_target(new_target)
+	$if T is FunctionCallOptions {
+		if direct_call_this_initialization && u64(options.new_target.bits) != value_empty_bits {
+			environment.new_target = options.new_target
+		} else {
+			environment.set_new_target(options.new_target)
+		}
+		environment.class_constructor = options.class_constructor
 	}
-	environment.class_constructor = class_constructor
 	environment.home_object = function.object.function_slots.home_object
 	frame.function = FunctionObject(&function)
 	frame.realm = function.realm_
@@ -372,23 +409,30 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	frame.lexical_environment = Environment(environment)
 	frame.variable_environment = Environment(environment)
 	frame.passed_argument_count = u32(arguments.len)
-	frame.async_execution = async_execution
-	if function.data.kind in [.generator, .async_generator] {
-		frame.generator_execution = &GeneratorExecution{
-			function: &function
-			realm: function.realm_
-			state: .executing
-			async_queue: if function.data.kind == .async_generator {
-				?&AsyncGeneratorQueue(&AsyncGeneratorQueue{})
-			} else { none }
+	$if T is FunctionCallOptions {
+		frame.async_execution = options.async_execution
+		if function.data.kind in [.generator, .async_generator] {
+			frame.generator_execution = &GeneratorExecution{
+				function: &function
+				realm: function.realm_
+				state: .executing
+				async_queue: if function.data.kind == .async_generator {
+					?&AsyncGeneratorQueue(&AsyncGeneratorQueue{})
+				} else { none }
+			}
 		}
+	}
+	derived_constructor := $if T is OrdinaryFunctionCall {
+		false
+	} $else {
+		if constructor := options.class_constructor { constructor.derived } else { false }
 	}
 	frame.copy_prepared_call_arguments(arguments)
 	vm.push_prepared_call_context(mut frame)!
 	defer { vm.pop_current_context() }
 	if function.data.is_arrow_function {
 		environment.set_this_binding_status(.lexical)
-	} else if !(if constructor := class_constructor { constructor.derived } else { false }) {
+	} else if !derived_constructor {
 		bound_this := if function.data.is_strict_mode || this_value.is_object() {
 			this_value
 		} else if this_value.is_nullish() {
@@ -454,12 +498,10 @@ fn (mut function ECMAScriptFunction) call_body(mut vm VM, this_value Value, argu
 	}
 	returned := vm.run_executable(mut frame, executable, 0, ExecutionLimits{})!
 	if frame.yield_is_await { return js_special_empty_value() }
-	if constructor := class_constructor {
-		if constructor.derived {
-			if returned.is_object() { return returned }
-			if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
-			return environment.get_this_binding(mut vm)
-		}
+	if derived_constructor {
+		if returned.is_object() { return returned }
+		if !returned.is_undefined() { return vm.throw_error(.type_error, 'Derived constructor returned a non-object value') }
+		return environment.get_this_binding(mut vm)
 	}
 	return returned
 }

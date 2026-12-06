@@ -133,6 +133,7 @@ fn test_generated_code_recycles_environments_after_reading_this_and_new_target()
 		assert activity.function_environments_allocated <= 2
 		assert activity.function_environments_reused >= 94
 		assert activity.direct_call_this_initializations == if direct_call_this_initialization { u64(96) } else { u64(0) }
+		assert activity.ordinary_function_body_entries == if specialize_ordinary_function_calls { u64(96) } else { u64(0) }
 		if visit == 1 {
 			assert stats.cache_hits == 3 && stats.cache_misses == 0
 			assert stats.compiler_invocations == 0 && activity.entries == 97
@@ -171,6 +172,31 @@ fn test_call_environment_initialization_preserves_receivers_and_new_target() {
 			target.call(second) === second && target.call(first) === first &&
 			saved() === 41 && other() === 42 && derived.arrow() === 42 && blocked;
 	')!.as_bool()
+}
+
+fn test_ordinary_calls_keep_their_defaults_after_constructing_with_the_same_body() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert environment_reuse_eval(mut vm, '
+		"use strict";
+		function probe(value) {
+			const target = new.target;
+			if (target !== undefined) {
+				this.saved = () => [target, this, value];
+				return;
+			}
+			return [target, this, value];
+		}
+		const receiver = {probe};
+		const object = new probe(21);
+		const ordinary = receiver.probe(42);
+		const another = new probe(7);
+		const saved = object.saved();
+		ordinary[0] === undefined && ordinary[1] === receiver && ordinary[2] === 42 &&
+			saved[0] === probe && saved[1] === object && saved[2] === 21 &&
+			another.saved()[1] === another && another.saved()[2] === 7;
+	')!.as_bool()
+	assert vm.interpreter_stack().depth() == 0
 }
 
 fn test_escaping_mapped_arguments_keep_parameters_through_later_calls() {

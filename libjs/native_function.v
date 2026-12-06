@@ -229,12 +229,10 @@ pub fn call(mut vm VM, function Value, this_value Value, arguments []Value) !Val
 
 fn call_resolved_function(mut vm VM, target FunctionObject, this_value Value, arguments []Value) !Value {
 	mut callable := target
-	// ECMAScriptFunction.internal_call() for an ordinary function is
-	// call_with_new_target(undefined, none), i.e. call_body(); skip the
-	// interface dispatch and the two wrappers that rewrap its result.
+	// Constructors and suspended functions use their own call entry.
 	if mut callable is ECMAScriptFunction {
 		if callable.data.kind == .normal {
-			return callable.call_body(mut vm, this_value, arguments, js_undefined(), none, none)
+			return callable.call_ordinary_body(mut vm, this_value, arguments)
 		}
 	}
 	// NativeFunction.internal_call() is call_in_frame(); skip the interface dispatch.
