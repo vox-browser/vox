@@ -1,5 +1,185 @@
 # ChatGPT instruction comparison
 
+## Reusing bytecode-cache helpers across job arrivals on December 6, 2026
+
+A three-second cold archive sample started 0.35 seconds after
+launch on the production executable with SHA-256
+`674c22652d77fda117c1b6108ba5122125f30692dfba9d7733f8ad15d283bc26`.
+It found 17 threads under the bytecode-cache helper reaper.
+Those samples describe waiting for helper processes. The browser
+ran LibJS, compiled 396 native bodies during the sampled visit and
+matched the active 1× reference. Browser, driver and guard exited
+zero at 713,441,280 bytes peak sampled RSS. An earlier seven-second
+sampler hit its time limit and produced no stack file.
+
+Commit `66ca62d85` lets the bytecode completion helper refresh
+its directory snapshot when it finishes the current list. If
+the refreshed list has no work, it waits 120 milliseconds and
+checks again. The same VM and executable can service a newly
+published job. The worker keeps its per-image limit of 16 jobs
+and checks its 128 MiB footprint limit after every completed job.
+The existing lock handoff and check for work after unlocking
+remain in the exit path. Set
+`VOX_LIBJS_COALESCE_CODE_CACHE_HELPER_JOBS=0` to use the
+one-list policy.
+
+The code-cache suite passed with both VM-reuse settings in default
+GC, no GC and poisoned production preallocation. The regression
+publishes sources after the worker's initial listing, verifies
+VM reuse and reopens both completed files. Twenty-five native
+lock-handoff tests also passed. V `0.5.2 93c6188` used
+`-enable-globals -memory-limit 10G -cc clang -skip-running`.
+Production checks added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` with staged compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guard exited zero at 1,781,743,616 bytes peak RSS. The exact
+AST corpus passed 99 of 100 and exited 1 on the existing
+`classes.js` mismatch.
+
+### Staggered archived-job fixture
+
+The production browser seeded incomplete cache files with helper
+completion disabled. Twelve source modules from the sealed archive
+supplied 27,660 bytes. Their ordered source-digest list SHA-256 was
+`7260185c884dac133db08fad1eff1325b11ab4e22641cdaa88335b417f1e369a`. The
+controller published each next job 32 milliseconds after observing
+the previous file's completed header. Each trial used a fresh cache
+directory containing the same original incomplete records. The main
+browser was outside the timed component.
+
+The controller read each helper's final `proc_pid_rusage` instruction
+counter before reaping it. All seven alternating pairs completed all
+12 jobs and produced the same ordered output hash,
+`118404a9221c0d5b08bf2c3ae13e1fefb8f778af1b46c27c6bb0929044ae1c49`.
+Every one-list trial used 12 processes and 12 process images.
+Every refreshed-list trial used one process and one image.
+Helper batch logging was enabled. The guard exited zero at
+50,544,640 bytes peak RSS.
+
+| Pair | One listing | Refreshed listing |
+| ---: | ---: | ---: |
+| 1 | 2,896,503,492 | 319,549,152 |
+| 2 | 2,910,786,194 | 331,269,068 |
+| 3 | 2,924,465,444 | 323,956,210 |
+| 4 | 2,911,837,780 | 327,582,070 |
+| 5 | 2,907,713,469 | 318,226,910 |
+| 6 | 2,911,687,954 | 325,098,252 |
+| 7 | 2,906,900,425 | 325,146,219 |
+
+The median fell from 2,910,786,194 to 325,098,252 retired helper
+instructions (88.83% fewer).
+
+### Production browser and matched helper control
+
+The managed 33-unit parallel C build passed explicit LibJS
+headless smoke. Its executable SHA-256 was
+`de1da147304d6e2b35ed5d77d482c02b336675b5ad6e0a708d85c52b2d7a340c`.
+The verified input SHA-256 was
+`535679f018260594374d16a5f7a0d946de145533c761696ac7e848ea35304b6e`.
+The build guard exited zero at 10,270,097,408 bytes peak RSS.
+
+Both controls used the same executable, original sealed author
+scripts and origin, an unfocused 1024×768 viewport at 2×,
+five seconds of settlement, and fresh profiles and caches.
+Filesystem and shader caches were retained. The boundary runs
+from exclusive coalition creation through document PNG encoding,
+and includes browser and window startup and exited owned tasks.
+GPU and outside-coalition services are excluded.
+
+| Pair | One-list / refreshed-list instructions | One-list / refreshed-list compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 28,072,945,490 / 28,206,843,312 | 6,818 / 7,214 |
+| 2 | 27,150,468,088 / 28,142,782,897 | 7,333 / 7,330 |
+| 3 | 28,170,353,713 / 27,155,170,601 | 7,205 / 6,694 |
+| 4 | 27,107,224,675 / 26,995,764,805 | 6,815 / 6,824 |
+
+All four pairs passed exact pixels, content, process ownership
+and kernel exit checks. Median instructions rose 0.13% with
+queue refresh enabled, and each policy led twice. The one-minute
+host load ranged from 106.18 to 149.88 on 18 logical CPUs.
+The matched ranges overlap and the whole-page gain remains
+unresolved. The 5,000,000-instruction broad-check checkpoint stays
+open. The diagnostic driver and guard exited 1, with 747,012,096
+bytes peak sampled RSS.
+
+### Cold archived ChatGPT versus Brave
+
+The seven paired launches used the same capture protocol.
+Brave's counter bracket includes PNG encoding and CDP delivery.
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower–upper | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,798,714,183 | 17,410,397,966–17,433,115,176 | 6,181 |
+| 2 | 26,483,163,457 | 16,941,354,197–16,978,194,360 | 4,895 |
+| 3 | 26,660,194,302 | 16,899,942,791–16,913,415,390 | 5,541 |
+| 4 | 27,988,780,752 | 16,951,280,222–16,966,938,029 | 6,823 |
+| 5 | 26,625,651,880 | 16,950,171,441–16,963,915,296 | 5,922 |
+| 6 | 26,394,635,729 | 16,872,274,276–16,888,045,190 | 4,003 |
+| 7 | 26,364,322,136 | 16,866,394,744–16,873,766,737 | 3,875 |
+
+All seven pairs passed exact pixels, content, ownership and kernel
+exit checks. Vox's median was 26,625,651,880 retired instructions
+and Brave's lower-bound median was 16,941,354,197. The highest
+Vox to lowest Brave ratio was 1.6594. The driver and guard exited
+1 because Brave led. The guard adopted 56 processes and sampled
+871,481,344 bytes peak RSS. One-minute load averages before
+launches ranged from 20.30 to 91.01.
+
+### Native compilation and helper activity on the archive
+
+Separate active cold visits with both helper policies matched the
+retained 1× reference PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both compiled 14,142 bodies with no external compiler calls.
+The refreshed-list visit mapped 247 in-process batches and the
+one-list visit mapped 246. Each visit logged two helper images
+and two completed bytecode jobs. This replay did not reproduce
+the staggered fixture's burst of completion jobs. Both browsers
+and both guards exited zero at 713,867,264 and 717,553,664 bytes
+peak sampled RSS respectively.
+
+A fresh process reopened 4,395 compiled bodies with
+`/usr/bin/false` configured as the compiler. It recorded zero
+misses or new compilations, 391,775 native entries and
+14,118,922 directly lowered steps. The PNG matched the active
+reference. JavaScriptCore stayed uninitialized, and the browser
+and guard exited zero at 587,251,712 bytes peak RSS.
+
+A fresh signed-out window submitted “reply with exactly hello” and
+displayed “hello.” The audit found both message elements and nonzero
+text geometry. LibJS compiled 3,627 bodies in 36 in-process batches,
+ran 656,029 native entries and executed 12,228,989 directly lowered
+steps with JavaScriptCore uninitialized. The browser and guard
+exited zero at 1,015,742,464 bytes peak RSS. The window PNG SHA-256
+was `155b3e62c346805ce6dbeaa81ec35d7c07e48fa177159f08c99cebedf547a8a6`.
+
+### Separate comparison after host load fell
+
+The four new same-executable pairs used the same files, switches
+and endpoints. They preserve the earlier high-load comparisons.
+The one-minute host load ranged from 14.56 to 25.67. All four
+pairs passed exact pixels, content, ownership and kernel exit
+checks.
+
+| Pair | One-list / refreshed-list instructions | One-list / refreshed-list compiled bodies |
+| ---: | ---: | ---: |
+| 1 | 26,746,089,643 / 27,232,931,231 | 5,797 / 6,824 |
+| 2 | 27,727,864,300 / 27,567,865,331 | 5,538 / 5,152 |
+| 3 | 26,661,744,018 / 26,570,977,212 | 4,387 / 4,639 |
+| 4 | 26,419,613,024 / 26,510,679,360 | 4,135 / 4,514 |
+
+Each policy led twice. The refreshed-list median was 0.74% higher.
+The overlapping ranges and different compilation counts leave the
+whole-page effect unresolved. The guard adopted 18 processes and
+sampled 755,433,472 bytes peak RSS. The driver and guard exited 1.
+
 ## Scanning paired LibJS arena root groups on December 6, 2026
 
 The preceding cold ChatGPT sample recorded 53 main-thread leaves
