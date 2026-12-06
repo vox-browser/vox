@@ -169,6 +169,37 @@ fn test_cached_constructor_call_plan_owns_parameter_names_after_syntax_release()
 	assert parsed.syntax_is_released()
 }
 
+fn test_released_identifiers_own_their_names_and_keep_binding_metadata() {
+	if keep_parse_syntax { return }
+	parsed := parse_source_releasable('function résumé(𐐀, café = 1) { return 𐐀 + café; }'
+		+ release_probe_padding(), .script, ParseOptions{})
+	assert !parsed.has_errors()
+	data := parsed.function_table.get(FunctionId{id: 0})
+	parameter := (data.parameters[0].binding as IdentifierBinding).identifier
+	original_units := voidptr(parameter.name.units)
+	original_position := parameter.position
+	original_local_index := parameter.local_index
+	original_local_type := parameter.local_type
+	parsed.release_syntax()
+	assert parsed.syntax_is_released()
+	function_name := data.name or { panic('Missing released function name') }
+	assert (*function_name.name).str() == 'résumé'
+	copied := (data.parameters[0].binding as IdentifierBinding).identifier
+	assert (*copied.name).str() == '𐐀'
+	assert voidptr(copied.name.units) != original_units
+	assert copied.position == original_position
+	assert copied.local_index == original_local_index
+	assert copied.local_type == original_local_type
+	assert data.released_bound_names.map(it.str()) == ['𐐀', 'café']
+
+	// A name with explicit byte storage keeps the clone path.
+	name := utf16_string_from_ascii_without_validation([u8(0xff), 0])
+	retained := copy_released_identifier(&Identifier{name: &name})
+	bytes := retained.name.retained_ascii_bytes() or { panic('Missing retained bytes') }
+	assert bytes == [u8(0xff), 0]
+	assert retained.name.code_units() == name.code_units()
+}
+
 fn test_simple_call_plan_retains_mapped_parameter_names() {
 	if keep_parse_syntax || !use_simple_parameter_plan { return }
 	mut vm := VM.create()

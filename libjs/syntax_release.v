@@ -17,6 +17,7 @@ import time
 const syntax_arena_minimum_bytes = 1024
 const keep_parse_syntax = os.getenv('VOX_LIBJS_KEEP_SYNTAX') == '1'
 const report_syntax_release = os.getenv('VOX_LIBJS_SYNTAX_DIAGNOSTICS') == '1'
+const pack_released_identifiers = os.getenv('VOX_LIBJS_PACK_RELEASED_IDENTIFIERS') != '0'
 // A released source is parsed again on demand, so release only sources that
 // have not been compiled from for a while.
 // The default idle period; VOX_LIBJS_SYNTAX_IDLE_MS overrides it
@@ -334,13 +335,37 @@ fn (function &ECMAScriptFunction) parsed_source() ?&ParsedSource {
 	return function.source.parsed_source
 }
 
+@[heap]
+struct ReleasedIdentifier {
+mut:
+	identifier Identifier
+	name       Utf16String
+}
+
+fn copy_released_identifier(identifier &Identifier) &Identifier {
+	name := identifier.name
+	if !pack_released_identifiers || !name.has_plain_code_units() {
+		return &Identifier{...*identifier, name: &Utf16String{...name.clone()}}
+	}
+	// Keep the identifier, its name view, and the units in one persistent
+	// allocation. Either pointer can outlive the discarded syntax arena.
+	header_size := int(sizeof(ReleasedIdentifier))
+	unit_bytes := name.count * int(sizeof(u16))
+	mut retained := unsafe { &ReleasedIdentifier(vcalloc(header_size + unit_bytes)) }
+	retained.identifier = *identifier
+	if unit_bytes > 0 {
+		units := unsafe { &u16(&u8(retained) + header_size) }
+		unsafe { vmemcpy(units, name.units, unit_bytes) }
+		retained.name = Utf16String{units: units, count: name.count}
+	}
+	retained.identifier.name = &retained.name
+	return &retained.identifier
+}
+
 fn (mut data JsFunctionData) detach_syntax() {
 	if data.released { return }
 	if name := data.name {
-		data.name = &Identifier{
-			...*name
-			name: &Utf16String{...name.name.clone()}
-		}
+		data.name = copy_released_identifier(name)
 	}
 	simple := data.simple_parameters()
 	data.released_simple_parameters = simple
@@ -350,11 +375,7 @@ fn (mut data JsFunctionData) detach_syntax() {
 	mut bound_names := []Utf16String{}
 	for parameter in data.parameters {
 		if parameter.binding is IdentifierBinding {
-			identifier := parameter.binding.identifier
-			copied := &Identifier{
-				...*identifier
-				name: &Utf16String{...identifier.name.clone()}
-			}
+			copied := copy_released_identifier(parameter.binding.identifier)
 			skeleton << FunctionParameter{binding: IdentifierBinding{identifier: copied}, is_rest: parameter.is_rest}
 			if !simple { bound_names << *copied.name }
 		} else {
