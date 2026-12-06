@@ -1,5 +1,66 @@
 # ChatGPT instruction comparison
 
+## Verifying the live ChatGPT guest reply on December 6, 2026
+
+The checker in commit `d244a411f` uses the native
+Vox input driver. It verifies the exact prompt in the
+focused composer before pressing Return, then checks the
+prompt and a separate reply in visible desktop messages
+or in the signed-out mobile conversation. The earlier
+live probe's desktop-only selectors missed the two
+visible paragraphs in the mobile conversation.
+
+Run the check on the laptop display with an unused
+output directory:
+
+```sh
+sh tools/run_v_tool.sh run_memory_bounded --limit-gib 3 \
+  --lock Build/chatgpt-guest-local.lock --report Build/chatgpt-guest-local-guard.json -- \
+  python3 tools/test_chatgpt_libjs_guest.py \
+  --output Build/chatgpt-guest-local --built-in-display
+```
+
+A loopback fixture passed typing and submission through
+the native driver under LibJS. Four checker tests passed
+for focused editor selection, desktop roles, visible
+mobile paragraphs and the generation stop control.
+
+The final live check started a fresh signed-out process on
+Color LCD. It typed “reply with exactly hello” through
+the native input view and verified “hello” in the mobile
+conversation. It ran 991,691 native LibJS entries,
+compiled 8,095 bodies and recorded zero native
+script errors. JavaScriptCore stayed uninitialized.
+The browser, checker and guard exited zero. The guard's
+peak sampled RSS was 971,096,064 bytes.
+Both this check and the cold profile below pinned the same
+managed executable SHA-256 `1a138b5fb165b32178924aef18f1aa0d607db07e9ad3a4217321635feaae0fd2`.
+
+### Separate cold archive profile
+
+The instrumented cold visit ran original archived author
+scripts with LibJS and matched the unchanged unfocused 2×
+reference pixels on Color LCD. It compiled
+5,669 bodies in 47 in-process
+batches and made zero external compiler calls. Browser,
+observer and guard exited zero. The guard sampled
+936,624,128 bytes peak RSS.
+
+The main thread counted 32,694,244,939 instructions
+through PNG encoding, including instrumentation. The
+direct launch inherited a coalition, so only the
+calling-thread scopes are reported. The statistical
+sampler returned without stack samples.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| LibJS Promise jobs | 523 | 4,713,967,277 |
+| LibJS queued microtasks | 44 | 3,206,048,747 |
+| Style construction | 12,031 | 2,233,471,356 |
+| Absolute-positioned layout | 6 | 1,687,518,969 |
+| LibJS executable preparation | 7,200 | 1,364,600,747 |
+| LibJS heap collection | 6 | 1,114,224,077 |
+
 ## Limiting LibJS module template work on revisits on December 6, 2026
 
 Commit `7e83a217a` makes a cache miss on a revisit wake
