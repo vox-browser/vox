@@ -1,5 +1,188 @@
 # ChatGPT instruction comparison
 
+## Deferring LibJS Promise resolver records on December 6, 2026
+
+The preceding cold profile counted 4,718,578,898 exclusive
+main-thread instructions in 519 Promise jobs and 3,073,157,460
+in 42 author-queued microtasks. An intrinsic Promise capability
+already deferred its two resolver functions. It still allocated
+their shared `[[AlreadyResolved]]` record at capability creation.
+
+The capability now stores the flag itself until either resolver
+is exposed as a callable value. At that point the two functions
+share a separate record initialized with the current flag.
+Settlement sets the flag before reading a thenable's `then`
+property, so a reentrant getter can expose and call either resolver
+and still observe the same idempotence. The ordinary exposed
+resolver, eager-resolver and subclass paths keep their existing
+shared records. The same-executable control
+`VOX_LIBJS_DEFER_PROMISE_RESOLUTION_STATE=0` allocates the record
+up front and uses the same persisted compilation cache.
+
+### Compiled Promise fixtures
+
+Seven alternating pairs per fixture measured calling-thread
+retired instructions over 6,000 source iterations. Each timed
+process ran production preallocation with diagnostics off.
+The compiled cases reopened 4, 6, 3 and 5 bodies respectively
+with `/usr/bin/false`, zero cache misses and zero compiler
+calls. Each run checked the reaction sum, thenable getter
+count, empty job queue and empty interpreter stack. The
+64-iteration diagnostics confirmed identical native entry,
+direct step and helper step counts between policies.
+
+| Workload | Eager record | Deferred record | Median change | Capabilities that started with an inline flag in the diagnostic |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary Promises | 253,918,450 | 250,605,281 | −1.30% | 192 |
+| Thenable returned from a reaction | 500,578,970 | 498,721,343 | −0.37% | 192 |
+| `Promise.withResolvers` | 234,161,467 | 233,030,193 | −0.48% | 128 |
+| Promise subclass | 654,675,916 | 656,534,109 | +0.28% | 0 |
+
+The fixture source and executable SHA-256 values were
+`47918cf4db478614d86d305f0a3effa08b72991f815978801408925a1d0291f6`
+and `cc3c4f490cafe310916a2ebd2b88f0ac3cd5891d20735ac585dfecc4a2a64c49`.
+The build and timing guards exited zero at 2,259,894,272
+and 99,696,640 bytes peak sampled RSS.
+
+### Focused checks
+
+Eight suites ran with both record settings under default GC,
+no GC and poisoned production preallocation. The Promise
+intrinsics suite also ran with eager resolver functions
+under both record settings in each memory mode. All 54
+executions passed. The new regression exposes and calls the
+reject function from a thenable getter during settlement.
+The existing suite checks both orders of materialization and
+settlement, independent resolver pairs, rejection tracking,
+generic species constructors, host checkpoints, and async
+execution.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The production-memory checks used `-prod -parallel-cc -prealloc
+-gc none -d vox_js_heap` with arena and retired-heap poisoning.
+The three runtime guards exited zero at 1,046,937,600,
+1,025,064,960 and 1,668,513,792 bytes peak sampled RSS.
+The exact upstream AST corpus passed 99 of 100 and exited 1
+on the existing `classes.js` mismatch.
+
+### Production build and archive protocol
+
+Commit `a5f41baa9` ran in the managed 33-unit C build with
+literal V `-prod -parallel-cc`. The executable SHA-256 was
+`68107039d7df1a79f4ca831a9e4d4c5e5466144d901c39cf343fc0838b7f3e70`.
+The verified input seal
+`13dc08c3cf083f14835fd8e58084cd94f390cd3a21ead68c6cd0e36a91df5a8a`
+includes preexisting local checkout edits. The build guard
+exited zero at 10,872,815,616 bytes peak sampled RSS.
+
+Each cold launch replayed the original archived author scripts
+at their original origins in an unfocused 1024×768 document
+at 2× and settled for five seconds. Each used an empty private
+profile and cache. OS filesystem and shader caches were
+retained. The windows stayed within the physical built-in
+Color LCD. The hardware counter covered each browser's
+exclusive resource coalition, including exited owned helpers.
+Vox ended at the encoded document PNG marker. Brave's interval
+includes CDP target and window setup and brackets PNG delivery.
+Work outside either browser's coalition is excluded.
+
+### Same-executable cold pairs
+
+| Pair | Eager record | Deferred record | Native bodies compiled, eager / deferred |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,620,500,095 | 26,833,858,602 | 4,644 / 4,904 |
+| 2 | 26,224,375,181 | 27,179,293,457 | 4,899 / 5,411 |
+| 3 | 27,136,381,567 | 25,378,422,089 | 4,897 / 4,770 |
+| 4 | 25,875,232,418 | 25,719,358,249 | 4,772 / 4,643 |
+
+The eager-record median was 26,049,803,799.5. The
+deferred-record median was 26,276,608,425.5, a 0.87%
+increase. There were two lower and two higher pairs with
+deferred records. The ranges overlap and the native body
+counts vary, so the page-level cost change remains unresolved.
+
+All eight observations passed content, exact pixels and
+process ownership. Every browser, observer and guard exited
+zero. The guard adopted all eight browser roots and 18
+processes overall at 764,837,888 bytes peak sampled RSS.
+Launches started at 15:05:37–15:06:49 UTC, with one-minute
+loads of 10.40–16.43 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+The comparison used `tools/chatgpt_browser_instructions.py`
+with `--repeat 7 --vox-js-engine libjs --unfocused`, alternating
+launch order with the driver's private PID registry shared with
+the memory guard. It pinned 1,411 paths including the installed
+bundles and original replay inputs. The archive manifest
+SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The reference PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Its
+executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Vox native bodies compiled | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,847,759,870 | 3,874 | 16,913,811,642–16,916,533,125 |
+| 2 | 27,040,013,998 | 6,179 | 17,278,253,571–17,297,751,713 |
+| 3 | 27,085,708,539 | 4,905 | 16,792,378,747–16,828,234,847 |
+| 4 | 27,502,161,279 | 5,156 | 17,334,179,681–17,443,937,238 |
+| 5 | 26,067,668,801 | 5,281 | 16,821,168,176–16,894,097,509 |
+| 6 | 26,850,302,466 | 4,900 | 17,244,326,630–17,343,595,286 |
+| 7 | 26,018,415,243 | 4,773 | 17,006,569,239–17,075,850,901 |
+
+The Vox median was 26,850,302,466. Brave's lower-bound median
+was 17,006,569,239. The highest Vox count divided by the lowest
+Brave bound was 1.6378. The result failed the driver's 0.95
+gate and the repository's stricter 0.90 integer check.
+
+All 14 browser exits were zero. Every capture passed
+content, exact pixels and process ownership. The observer and
+guard exited 1 for the instruction gate. The guard adopted
+all 14 browser roots and 56 processes overall at 883,245,056
+bytes peak sampled RSS. Launches started at
+15:07:09–15:09:22 UTC at one-minute loads of 9.92–12.00 on
+18 logical CPUs.
+
+### Compiled cache replay and live guest chat
+
+Cold training compiled 11,601 native bodies across 160
+in-process batches and made 36,329 native entries with zero
+external compiler calls. A fresh profile reopened 4,395
+bodies with `VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`, zero
+cache misses, new compilations and compiler calls. It made
+391,778 native entries. These visits initialized 562 and 560
+capability flags inline respectively. The content and pixels
+matched exactly, LibJS executed without a JavaScriptCore
+context, and both browsers and guards exited zero. Their
+guards sampled 717,717,504 and 582,844,416 bytes peak RSS.
+
+Live signed-out ChatGPT submitted the test prompt through
+the native input view on Color LCD and displayed “hello”.
+The fresh process logged 5,715 compiled bodies, 540,646
+native entries, 1,840 inline capability flags and zero
+script errors with no JavaScriptCore context. The browser,
+checker and guard exited zero at 982,908,928 bytes peak
+sampled RSS. The guest verifier used `--built-in-display`.
+
+### Separate cold allocation diagnostics
+
+Two five-second-settle diagnostic launches compared the
+generic and deferred paths. Both used LibJS with native entries
+and passed the content and pixel checks. The generic replay
+recorded zero inline capability flags. The first deferred
+replay recorded 560. Its browser and observer exited zero,
+and the guard exited 125 for a child still present at observer
+exit. The repeated deferred replay kept the guard active for
+three seconds after verification and again recorded 560.
+The generic and repeated deferred guards exited zero at
+724,041,728 and 756,203,520 bytes peak sampled RSS. These
+counters describe where flags were initialized. A capability
+can still allocate a record later if a resolver is exposed.
+
 ## Preparing LibJS executable entry directly on December 6, 2026
 
 The preceding archived ChatGPT sample put the interpreter and
