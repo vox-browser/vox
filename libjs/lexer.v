@@ -1,5 +1,9 @@
 module libjs
 
+import os
+
+const keyword_lookup_by_initial = os.getenv('VOX_LIBJS_KEYWORDS_BY_INITIAL') != '0'
+
 // Lexer: tokenizes UTF-16 JavaScript source code — translated from lexer.rs.
 
 // === Template literal state ===
@@ -148,7 +152,7 @@ fn is_identifier_continue_cp(cp u32) bool {
 	return unicode_id_continue(cp)
 }
 
-fn keyword_from_str(s []u16) ?TokenType {
+fn keyword_from_str_by_length(s []u16) ?TokenType {
 	match s.len {
 		2 {
 			if utf16_equals_ascii(s, 'do') {
@@ -290,6 +294,92 @@ fn keyword_from_str(s []u16) ?TokenType {
 	}
 
 	return none
+}
+
+// Dispatch on the first code unit before checking its complete spelling.
+@[direct_array_access]
+fn keyword_from_str_by_initial(s []u16) ?TokenType {
+	if s.len < 2 { return none }
+	match s[0] {
+		u16(`a`) {
+			if utf16_equals_ascii(s, 'async') { return .async }
+			if utf16_equals_ascii(s, 'await') { return .await_kw }
+		}
+		u16(`b`) {
+			if utf16_equals_ascii(s, 'break') { return .break_kw }
+		}
+		u16(`c`) {
+			if utf16_equals_ascii(s, 'case') { return .case_kw }
+			if utf16_equals_ascii(s, 'catch') { return .catch_kw }
+			if utf16_equals_ascii(s, 'class') { return .class_kw }
+			if utf16_equals_ascii(s, 'const') { return .const_kw }
+			if utf16_equals_ascii(s, 'continue') { return .continue_kw }
+		}
+		u16(`d`) {
+			if utf16_equals_ascii(s, 'do') { return .do_kw }
+			if utf16_equals_ascii(s, 'delete') { return .delete_kw }
+			if utf16_equals_ascii(s, 'default') { return .default_kw }
+			if utf16_equals_ascii(s, 'debugger') { return .debugger }
+		}
+		u16(`e`) {
+			if utf16_equals_ascii(s, 'else') { return .else_kw }
+			if utf16_equals_ascii(s, 'enum') { return .enum_kw }
+			if utf16_equals_ascii(s, 'export') { return .export_kw }
+			if utf16_equals_ascii(s, 'extends') { return .extends_kw }
+		}
+		u16(`f`) {
+			if utf16_equals_ascii(s, 'for') { return .for_kw }
+			if utf16_equals_ascii(s, 'false') { return .bool_literal }
+			if utf16_equals_ascii(s, 'finally') { return .finally_kw }
+			if utf16_equals_ascii(s, 'function') { return .function_kw }
+		}
+		u16(`i`) {
+			if utf16_equals_ascii(s, 'if') { return .if_kw }
+			if utf16_equals_ascii(s, 'in') { return .in_kw }
+			if utf16_equals_ascii(s, 'import') { return .import_kw }
+			if utf16_equals_ascii(s, 'instanceof') { return .instanceof_kw }
+		}
+		u16(`l`) {
+			if utf16_equals_ascii(s, 'let') { return .let_kw }
+		}
+		u16(`n`) {
+			if utf16_equals_ascii(s, 'new') { return .new_kw }
+			if utf16_equals_ascii(s, 'null') { return .null_literal }
+		}
+		u16(`r`) {
+			if utf16_equals_ascii(s, 'return') { return .return_kw }
+		}
+		u16(`s`) {
+			if utf16_equals_ascii(s, 'super') { return .super_kw }
+			if utf16_equals_ascii(s, 'switch') { return .switch_kw }
+		}
+		u16(`t`) {
+			if utf16_equals_ascii(s, 'try') { return .try_kw }
+			if utf16_equals_ascii(s, 'this') { return .this_kw }
+			if utf16_equals_ascii(s, 'true') { return .bool_literal }
+			if utf16_equals_ascii(s, 'throw') { return .throw_kw }
+			if utf16_equals_ascii(s, 'typeof') { return .typeof_kw }
+		}
+		u16(`v`) {
+			if utf16_equals_ascii(s, 'var') { return .var_kw }
+			if utf16_equals_ascii(s, 'void') { return .void_kw }
+		}
+		u16(`w`) {
+			if utf16_equals_ascii(s, 'with') { return .with_kw }
+			if utf16_equals_ascii(s, 'while') { return .while_kw }
+		}
+		u16(`y`) {
+			if utf16_equals_ascii(s, 'yield') { return .yield_kw }
+		}
+		else {}
+	}
+	return none
+}
+
+@[inline]
+fn keyword_from_str(s []u16) ?TokenType {
+	if keyword_lookup_by_initial { return keyword_from_str_by_initial(s) }
+	return keyword_from_str_by_length(s)
 }
 
 // === Single/multi-char token lookup ===
@@ -1068,8 +1158,9 @@ fn (mut l Lexer) lex_token() Token {
 					token_type = .identifier
 				}
 				identifier_value = ast_text(decoded)
-			} else if l.position - value_start == 1 {
-				// Every keyword has at least two code units.
+			} else if l.position - value_start == 1
+				|| (keyword_lookup_by_initial && l.position - value_start > 10) {
+				// Keywords are two to ten code units long.
 				token_type = .identifier
 			} else {
 				if kw := keyword_from_str(l.source[value_start - 1..l.position - 1]) {
