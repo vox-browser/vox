@@ -1,5 +1,164 @@
 # ChatGPT instruction comparison
 
+## Compiling LibJS object `typeof` on December 6, 2026
+
+A separate cold trace of the sealed homepage recorded 9,937
+compiled `typeof` fallbacks. The Vox executable SHA-256 was
+`6d3977d1b5325af6e52eacc7ee8c4331156b97ad1b3a87e5f39615d097fd68a0`. The trace
+matched the reference on the built-in display and compiled
+13,256 bodies. The stack sampler failed to read the task
+port. The opcode counters were available.
+
+Commit `a465354bd` lets the compiled operation distinguish
+ordinary and callable objects by reading their live `[[Call]]`
+marker. Installing the callable sets the marker even for a proxy.
+Revocation preserves the proxy's callability. The operation reads
+the marker and returns a rooted string from the current VM. `VOX_LIBJS_NATIVE_OBJECT_TYPEOF=0` restores the
+object fallback on the same executable and cache.
+
+### Focused compiled execution
+
+Each timed process reopened the same compiled bodies with
+`/usr/bin/false` as the compiler. It ran 250,000 dynamic
+`typeof` operations and verified their results. The calling-thread
+counter excluded parsing, cache reopening and warmup.
+Separate 19-iteration diagnostics recorded 19 VM fallbacks per
+object fixture with the switch off and zero with it on. The
+primitive fixture recorded zero in both modes.
+
+| Argument | VM fallback median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| Ordinary | 192,912,263 | 61,403,502 | -68.17% |
+| Callable | 193,430,041 | 67,443,360 | -65.13% |
+| Primitive | 57,659,602 | 57,663,877 | +0.01% |
+
+Each pair lists fallback followed by direct.
+
+- Ordinary 192,941,209 / 61,403,283, 192,912,263 / 61,403,502, 192,934,296 /
+  61,412,629, 192,904,527 / 61,403,153, 192,917,801 / 61,436,383, 192,906,979 /
+  61,423,865, 192,903,535 / 61,403,472.
+- Callable 193,410,376 / 67,417,302, 193,430,041 / 67,443,360, 193,467,913 /
+  67,458,416, 193,454,071 / 67,457,798, 193,435,237 / 67,471,219, 193,416,741 /
+  67,423,814, 193,410,506 / 67,410,487.
+- Primitive 57,659,189 / 57,656,749, 57,659,602 / 57,656,747, 57,664,224 /
+  57,667,904, 57,673,112 / 57,679,472, 57,683,255 / 57,667,667, 57,653,826 /
+  57,654,973, 57,654,289 / 57,663,877.
+
+The production-preallocation probe SHA-256 was
+`ea89aec54dc7e7d8fffbba21e677dfb545690404ce3d005e55b1aef393ef853c`. The fixture SHA-256 was
+`866e0b3e86ab1bd945f6041ac3fd35f5aa3f9f9c1a25b97812646aa224dbb71b`.
+Its build and timing guards exited zero. Peak sampled RSS was
+2,194,767,872 bytes for compilation and
+86,130,688 bytes for timing.
+
+Thirty focused executions passed under both settings in default
+GC, no GC and poisoned production preallocation. The tests cover
+ordinary and callable objects, native and bound functions, class
+constructors, proxies before and after revocation, fresh VM cache
+reuse, and equal budget exhaustion in the packaged arm64 runner.
+The compiler was V `93c6188c1f` with `-enable-globals -memory-limit 10G`.
+Peak focused runtime RSS was 688,521,216 bytes.
+The exact AST corpus passed 99 of 100 fixtures with the existing
+`classes.js` mismatch.
+
+### Separate archive coverage on Color LCD
+
+Cold training ran the original archived author scripts with a
+27-second settle. Both fresh revisit profiles used copies of its native
+cache and a seven-second settle. `/usr/bin/false` disabled compilation
+in both revisits.
+
+| Visit | Cache hits / misses | Compiled bodies | Native entries | Direct steps | Compiled `typeof` fallbacks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cold | 0 / 4,411 | 11,604 | 40,406 | 507,015 | 0 |
+| revisit | 4,395 / 0 | 0 | 391,775 | 14,147,769 | 0 |
+| revisit-control | 4,395 / 0 | 0 | 391,777 | 14,120,838 | 26,952 |
+
+All three captures matched the reference pixels and passed the
+content checks on the built-in display. JavaScriptCore stayed
+uninitialized. The cold browser compiled in 154 in-process batches.
+Both revisits reported zero cache misses and zero newly compiled bodies.
+
+The replay driver and guard exited 0 and 0 at 757,252,096 bytes peak sampled RSS.
+
+### Cold launch against Brave on Color LCD
+
+The managed production executable had 33 parallel C units
+and SHA-256 `3178a84e93c783da469b891c62743cc13b9f104306b1e73b04f2b5c1ad4a43c2`.
+Its build-input SHA-256 was `242150bf7f36cff7943b6bf03d3d902388f7928aaa38c54e5fdbe8e2bc47589f`,
+including pre-existing checkout edits. The build guard exited zero
+at 10,840,473,600 bytes peak sampled RSS.
+Brave 158.1.100.62 had
+executable SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework
+SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The sealed archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`. The retained 2× PNG SHA-256 was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Fresh private profiles ran the original archived scripts in an
+unfocused 1,024 × 768 viewport with a five-second settle. Both
+browsers matched the same reference pixels.
+OS filesystem and shader caches were retained.
+The exclusive resource-coalition count begins at launch and ends
+at the Vox document PNG or brackets Brave PNG and CDP delivery.
+GPU and outside-coalition work are excluded.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,221,942,112 | 16,680,295,739–16,777,466,426 | 3,745 |
+| 2 | 26,009,410,713 | 16,829,320,924–16,841,207,248 | 3,748 |
+| 3 | 26,318,600,466 | 16,733,285,882–16,746,155,116 | 3,876 |
+| 4 | 25,912,045,398 | 16,857,509,534–16,952,231,807 | 3,748 |
+| 5 | 25,986,833,276 | 16,737,821,841–16,799,105,289 | 3,872 |
+| 6 | 26,268,536,962 | 16,746,996,034–16,747,483,773 | 4,135 |
+| 7 | 26,259,258,427 | 16,750,341,316–16,817,033,053 | 4,006 |
+
+All seven pairs passed the content, exact-pixel, placement,
+ownership and exit checks. Vox's median was **26,221,942,112**.
+Brave's median lower bound was **16,746,996,034**. The highest Vox
+count divided by the lowest Brave lower bound was **1.5778**.
+The instruction target failed.
+
+The guard adopted 14 browser roots and 54 processes overall.
+Trial starts ran from 10:49:08 to 10:51:03 UTC. The one-minute
+start load ranged from 5.28 to 10.61 on the 18-CPU host.
+Peak sampled RSS was 861,405,184 bytes.
+Driver and guard exits were 1 and 1.
+
+### Same-executable cold controls
+
+Both arms used the same production executable, fresh private profiles,
+and the same capture and ownership checks.
+
+| Pair | VM fallback | Direct | Bodies compiled, fallback / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,469,701,315 | 26,210,420,092 | 4,647 / 4,129 |
+| 2 | 26,520,722,792 | 26,261,821,124 | 4,640 / 5,669 |
+| 3 | 26,579,013,908 | 27,585,877,496 | 4,641 / 5,414 |
+| 4 | 27,478,137,718 | 26,253,337,976 | 4,517 / 4,124 |
+
+The direct path used fewer instructions in three of four pairs.
+The median changed from 27,024,357,611.5 to 26,257,579,550
+(-2.84%). The table retains the compiled-body counts
+through capture. The ranges overlapped and every pair compiled a
+different number of bodies across arms, leaving the full-page effect
+uncertain.
+
+The guard adopted 8 browser roots and 21 processes overall.
+Trial starts ran from 10:51:18 to 10:52:28 UTC. The one-minute
+start load ranged from 6.77 to 23.27 on the 18-CPU host.
+Peak sampled RSS was 757,825,536 bytes.
+Driver and guard exits were 0 and 0.
+
+### Live signed-out chat on Color LCD
+
+A fresh signed-out process submitted “reply with exactly hello”
+and displayed “hello”. It ran 634,096 native entries and
+compiled 5,408 bodies with zero script errors.
+JavaScriptCore stayed uninitialized.
+The browser, checker and guard exited zero at 991,903,744 bytes
+peak sampled RSS.
+
 ## Dispatching LibJS `this` reads directly on December 6, 2026
 
 Commit `8d601d90a` lets compiled and interpreted code resolve
