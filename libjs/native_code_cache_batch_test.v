@@ -78,6 +78,48 @@ fn test_pending_native_index_preserves_order_across_insertion_removal_and_retry(
 	assert cache.pending_batch_candidates().len == 0
 }
 
+fn test_native_batch_recovers_from_a_stale_pending_key_index() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	executable := &Executable{
+		instructions: [Instruction{op: .end, lhs: Operand.constant(0)}]
+		bytecode_length: 1
+		registers_and_locals_count: reserved_register_count
+		constants: [js_undefined()]
+	}
+	for empty_index in [false, true] {
+		mut cache := NativeCodeCache{
+			pending_key_index: &NativePendingKeyIndex{}
+		}
+		cache.pending['b-live'] = executable
+		cache.pending['c-live'] = executable
+		if !empty_index {
+			cache.pending_key_index.add('b-live')
+			cache.pending_key_index.add('b-stale')
+		}
+
+		keys, selected := cache.select_batch(vm)!
+		assert keys == ['b-live', 'c-live']
+		assert selected.len == keys.len
+		assert cache.pending_key_index == unsafe { nil }
+		assert cache.stats.pending_index_recoveries == 1
+		for key in keys {
+			cache.remove_pending_executable(key)
+		}
+		assert cache.pending.len == 0
+
+		// Later submissions still join the queue after recovery.
+		for i in 0 .. 2 * native_batch_receipt_limit + 1 {
+			cache.set_pending_executable(native_cache_digest_string(i.str()), executable)
+		}
+		assert cache.pending_key_index == unsafe { nil }
+		candidates, _ := cache.select_batch(vm)!
+		expected := cache.pending.keys().sorted()
+		assert candidates == expected[..native_batch_receipt_limit]
+		assert cache.stats.pending_index_recoveries == 1
+	}
+}
+
 fn test_native_cache_batches_leave_later_functions_pending_and_full_flush_finishes_them() {
 	directory := os.join_path(os.temp_dir(), 'vox-native-batches-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }

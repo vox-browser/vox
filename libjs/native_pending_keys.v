@@ -22,7 +22,8 @@ mut:
 fn (mut cache NativeCodeCache) set_pending_executable(key string, executable &Executable) {
 	before := cache.pending.len
 	cache.pending[key] = executable
-	if !index_native_pending_keys || native_sort_all_pending_keys || cache.pending.len == before {
+	if !index_native_pending_keys || native_sort_all_pending_keys || cache.pending.len == before
+		|| cache.stats.pending_index_recoveries != 0 {
 		return
 	}
 	if cache.pending_key_index != unsafe { nil } {
@@ -37,6 +38,15 @@ fn (mut cache NativeCodeCache) set_pending_executable(key string, executable &Ex
 			write_native_compiler_diagnostic('indexed ${cache.pending.len} pending keys')
 		}
 	}
+}
+
+// The pending map owns the work. Retire its auxiliary index after it
+// disagrees with the map so later batches can use the ordinary selector.
+fn (mut cache NativeCodeCache) abandon_pending_key_index() bool {
+	if cache.pending_key_index == unsafe { nil } { return false }
+	cache.pending_key_index = unsafe { nil }
+	cache.stats.pending_index_recoveries++
+	return true
 }
 
 fn (mut cache NativeCodeCache) remove_pending_executable(key string) {

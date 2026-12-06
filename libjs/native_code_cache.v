@@ -107,6 +107,7 @@ pub mut:
 	abi                  string
 	identity_kind        string
 	pending_executables  int
+	pending_index_recoveries u64
 	// Part of pending_executables. These are counted by live executable until
 	// the idle checkpoint computes their keys and can coalesce identical code.
 	deferred_key_executables int
@@ -672,12 +673,19 @@ fn (mut cache NativeCodeCache) select_batch(vm &VM) !([]string, []&Executable) {
 	mut selected := []&Executable{}
 	mut instructions := u64(0)
 	for key in cache.pending_batch_candidates() {
-		executable := cache.pending[key] or { return error('Missing pending native executable') }
+		executable := cache.pending[key] or {
+			if cache.abandon_pending_key_index() { return cache.select_batch(vm) }
+			return error('Missing pending native executable')
+		}
 		if selected.len > 0 && (selected.len >= native_batch_receipt_limit || instructions + u64(executable.instructions.len) > 32768) { break }
 		vm.validate_native_candidate(executable)!
 		keys << key
 		selected << executable
 		instructions += u64(executable.instructions.len)
+	}
+	if keys.len == 0 && cache.pending.len != 0 {
+		if cache.abandon_pending_key_index() { return cache.select_batch(vm) }
+		return error('No pending native executable selected')
 	}
 	return keys, selected
 }
