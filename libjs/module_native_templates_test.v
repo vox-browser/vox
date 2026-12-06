@@ -406,10 +406,15 @@ fn verify_native_template_bytecode_handoff(fail_write bool) ! {
 	if fail_write {
 		batch := record.prepare_native_function_templates(mut vm, 0, 1)!
 		assert batch.done && batch.prepared == 1
-		temporary := '${path}.${os.getpid()}.tmp'
-		os.mkdir(temporary)!
+		// Keep the earlier partial file available to the helper, but
+		// make it impossible to publish the completed file here.
+		prefix := os.dir(path)
+		partial := prefix + '.partial-test'
+		os.rename(prefix, partial)!
+		os.write_file(prefix, 'blocked cache directory')!
 		vm.finish_native_template_bytecode(record.parsed)
-		os.rmdir(temporary)!
+		os.rm(prefix)!
+		os.rename(partial, prefix)!
 	} else {
 		vm.close_native_code()!
 	}

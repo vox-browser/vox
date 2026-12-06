@@ -11,6 +11,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_SOURCE_TEXT_BYTE_SCAN', 'VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS',
 		'VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS',
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
+		'VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED',
 		'VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE',
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_CODE_CACHE_PACK_UTF16',
@@ -375,6 +376,30 @@ fn test_a_written_source_keeps_no_compiled_code_in_memory_and_reuses_its_file() 
 	mut third, loaded, _ := code_cache_script_visit(directory, '/a.js', 1)
 	again := code_cache_entry(loaded) or { panic('the script registered') }
 	assert again.pending_bytes() == 0 && code_cache_release(mut third) == 0
+}
+
+fn test_mapped_cache_publication_keeps_the_written_bytes_after_replacement() {
+	$if macos || linux {
+		directory := os.join_path(os.temp_dir(), 'vox-code-cache-publication-${os.getpid()}')
+		os.mkdir_all(directory)!
+		defer { os.rmdir_all(directory) or {} }
+		path := os.join_path(directory, 'record.jscc')
+		first, first_replaced := publish_mapped_code_cache(path, [u8(1), 2, 3])!
+		second, second_replaced := publish_mapped_code_cache(path, [u8(4), 5])!
+		assert first_replaced == 0
+		assert second_replaced == 3
+		assert first == [u8(1), 2, 3] && second == [u8(4), 5]
+		assert os.read_bytes(path)! == second
+		assert os.ls(directory)! == ['record.jscc']
+		os.rm(path)!
+		os.mkdir(path)!
+		if _, _ := publish_mapped_code_cache(path, [u8(6)]) {
+			assert false, 'Publishing over a directory must fail'
+		}
+		assert os.is_dir(path)
+		assert os.ls(directory)! == ['record.jscc']
+		assert first == [u8(1), 2, 3] && second == [u8(4), 5]
+	}
 }
 
 fn test_the_code_cache_evicts_the_least_recently_used_files() {

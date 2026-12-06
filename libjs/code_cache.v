@@ -500,12 +500,19 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 fn (mut source CodeCacheSource) write_in_workspace(directory string, path string) ! {
 	encoded := encode_code_cache(source)!
 	os.mkdir_all(os.dir(path))!
-	temporary := path + '.${os.getpid()}.tmp'
-	os.write_file_array(temporary, encoded.bytes)!
-	replaced := if info := os.stat(path) { i64(info.size) } else { i64(0) }
-	os.rename(temporary, path) or {
-		os.rm(temporary) or {}
-		return err
+	publish_mapped := $if macos || linux { code_cache_publish_mapped } $else { false }
+	mut mapped := []u8{}
+	mut replaced := i64(0)
+	if publish_mapped {
+		mapped, replaced = publish_mapped_code_cache(path, encoded.bytes)!
+	} else {
+		temporary := path + '.${os.getpid()}.tmp'
+		os.write_file_array(temporary, encoded.bytes)!
+		replaced = if info := os.stat(path) { i64(info.size) } else { i64(0) }
+		os.rename(temporary, path) or {
+			os.rm(temporary) or {}
+			return err
+		}
 	}
 	if report_syntax_release {
 		eprintln('LibJS code cache: wrote ${encoded.bytes.len} B with ${source.stored_count()} functions for ${source.parsed.source_text.len} B of source')
@@ -513,15 +520,17 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 	{
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
-		mapped := map_code_cache_file(path)!
+		if mapped.len == 0 {
+			mapped = if publish_mapped { encoded.bytes.clone() } else { map_code_cache_file(path)! }
+		}
 		if mapped.len != encoded.bytes.len { return error('a written file changed') }
 		source.bytes = mapped
 		source.top_level_offset = encoded.top_level
 		source.code_table = encoded.code_table
-		// Another process may have replaced the path after our rename. Only
-		// reuse our layout if the mapped header matches the one we wrote.
+		// Direct publication maps our own file. The reopen path still needs
+		// its header check in case another writer replaced the path.
 		prefix_size := 4 + code_cache_magic.len + 16
-		source.function_records_end = if unsafe {
+		source.function_records_end = if publish_mapped || unsafe {
 			vmemcmp(mapped.data, encoded.bytes.data, prefix_size) == 0
 		} { encoded.function_records_end } else { 0 }
 		source.units_offset = encoded.units_offset
