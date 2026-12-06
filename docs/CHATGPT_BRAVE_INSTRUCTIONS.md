@@ -1,5 +1,203 @@
 # ChatGPT instruction comparison
 
+## Recovering LibJS native batches from stale pending keys on December 6, 2026
+
+The live ChatGPT audit logged `Missing pending native executable`.
+The browser continues using installed native code after that
+error and discards the rest of the pending compilation work.
+The follow-up used fresh live guest landing visits over the
+configured SOCKS route and the same executable SHA-256
+`6de561f8d265b45b1afdb4a9c73002893f36852c9a872190d492f56c6aac6936`. Both visits rendered the composer, executed LibJS
+with JavaScriptCore uninitialized and exited normally. They
+logged the same initial web-app transport diagnostic and zero
+native script errors.
+
+| Baseline policy | Compiled bodies | In-process batches | Compiler error | Peak sampled RSS |
+| --- | ---: | ---: | --- | ---: |
+| Indexed | 2,115 | 20 | `Missing pending native executable` | 665,370,624 |
+| Unindexed | 11,352 | 195 | None | 693,141,504 |
+
+The individual live visits diagnose compilation progress.
+Scheduling and inputs can vary between them.
+
+Commit `cfc7cad2f` retries selection from the pending map when
+the auxiliary index names a missing key or returns no keys
+while the map still contains work. Later batches use the map
+selector for that cache instance. The cache records one
+recovery. The build changes the existing source-based native
+cache identity.
+
+### Focused checks
+
+An injected stale entry reproduced the error before the fix.
+The regression covers a stale entry partway through selection,
+an empty index over a nonempty map, sorted order and new
+submissions after recovery.
+
+The native batch, startup, completion and site warmup suites
+passed 24 executions across both index settings in default GC,
+no GC and poisoned production preallocation. V revision
+`93c6188c1f` used `-enable-globals -memory-limit 10G`.
+Production added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` and arena and retired JavaScript heap poisoning.
+All three focused guards exited zero. The exact upstream AST
+check passed 99 of 100 with the existing `classes.js` mismatch.
+
+### Live production recovery on the laptop display
+
+On the built-in Color LCD, a fresh signed-out window focused the
+composer with a native click, submitted “reply with exactly
+hello,” and displayed “hello.” Both texts appeared in the DOM
+and had positive paint bounds. LibJS ran 1,338,841 native
+entries with JavaScriptCore uninitialized. The selector recovered
+once and published 32,760 compiled bodies in 479 in-process
+batches. The pending queue drained and the external compiler
+count stayed zero. The browser, observer and guard exited
+zero. The initial web-app transport diagnostic persisted.
+The browser reported zero native cache and script errors.
+The PNG SHA-256 was
+`bb682516644799d8ec28e7af0a2d163bb34278fd308f856dc6cc36f5ec8f5de8`.
+
+An earlier production window completed the same prompt and
+reply, recovered once and published 32,783 bodies. Its display
+placement was not verified. The per-visit logs from both live
+checks were on the temporary volume that disappeared at
+reattachment. The figures above were recorded from their
+completed audits and guard output during the checks.
+
+### Interrupted comparisons
+
+The first comparison stopped after five complete pairs when
+the built-in monitor was requested. Default placement was
+used before the request and display identity was unverified.
+The first verified laptop cohort also stopped after a
+conversation interruption. Neither contributes to the
+completed laptop cohort. The temporary volume holding those
+attempts disappeared at reattachment. The observations read
+before interruption are retained below.
+
+| Attempt | Pair | Vox instructions | Brave lower–upper bracket |
+| --- | ---: | ---: | ---: |
+| Default placement | 1 | 26,415,323,997 | 16,082,204,882–16,088,898,072 |
+| Default placement | 2 | 27,383,449,620 | 16,075,859,520–16,087,844,910 |
+| Default placement | 3 | 26,472,853,501 | 16,138,711,111–16,172,611,478 |
+| Default placement | 4 | 26,332,477,170 | 16,041,292,813–16,041,503,470 |
+| Default placement | 5 | 27,327,846,275 | 16,008,653,947–16,036,884,267 |
+| Default placement | 6 | Unpaired | 16,053,360,518–16,063,202,117 |
+| Built-in display, interrupted | 1 | 25,938,466,305 | 16,713,902,993–16,749,801,587 |
+| Built-in display, interrupted | 2 | Unpaired in available output | 16,618,653,817–16,639,449,722 |
+
+### Production launch comparison on the laptop display
+
+The automatic build ran out of disk space while staging
+generated C. The managed retry used private RAM scratch and
+published 33 parallel production C units. Headless smoke and
+the build guard exited zero. Peak sampled RSS was
+11,127,603,200 bytes. The executable SHA-256 was
+`43f9e932cf9ae1d10471f4ffbfaa36f2396bf13d5c6b3e60b7e7c998c710c3b2`.
+The build input seal `10adb2f05fa427a40ad981c7950032d787ba033e1bc4fa6ffb84c5d49a33019b`
+contains pre-existing checkout edits. The production V
+compiler SHA-256 was `f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+
+Both browsers ran the original author scripts at their original
+origin with fresh private profiles and caches. Each used the
+built-in Color LCD with an unfocused 1,024 × 768 viewport at
+2× and a five-second settle. macOS window bounds verified
+Vox’s display and CDP window bounds verified Brave’s. OS
+filesystem and shader caches were retained. The exclusive
+resource-coalition counts started at launch. Vox ended at
+encoded document PNG. Brave bracketed PNG encoding and CDP
+delivery. GPU and outside-coalition work are excluded.
+
+The archive manifest, reference audit and PNG SHA-256 inputs
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`. Brave 158.1.100.62 used executable and framework SHA-256
+values `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver verified 1,411 input identities throughout the cohort.
+The sorted pins for the Vox helper, packaged compiler objects and
+bundled libraries had SHA-256 `e33c0e85f79d080fb781db780c284f8f0534cad02b1fe4212b1a4dd2d44f32f2`.
+
+The first full laptop cohort passed content, pixels, ownership
+and kernel exit checks for all seven pairs. The launcher
+restarted and overwrote its memory-guard receipt during the
+next launch’s preflight. The per-browser counts below remain
+valid observations. The absent receipt prevents independent
+verification of the guard's process adoption.
+
+| Pair | Vox instructions | Brave lower–upper bracket |
+| ---: | ---: | ---: |
+| 1 | 26,381,095,918 | 17,059,817,742–17,094,658,827 |
+| 2 | 26,231,128,916 | 16,843,749,285–16,906,905,534 |
+| 3 | 26,346,091,664 | 16,845,276,054–16,923,409,075 |
+| 4 | 26,115,494,694 | 16,821,518,494–16,887,791,325 |
+| 5 | 26,073,555,701 | 16,739,521,416–16,890,789,705 |
+| 6 | 26,731,041,460 | 16,966,019,423–17,066,334,309 |
+| 7 | 26,828,997,067 | 17,188,132,517–17,218,624,187 |
+
+Median observed instructions were **26,346,091,664** for Vox and
+**16,845,276,054** for Brave’s lower bracket. The highest Vox
+count divided by the lowest Brave bound was **1.6027**.
+Trial-start one-minute load ranged from 12.85 to
+21.10.
+
+The one-shot rerun retained its memory-guard receipt. Its
+driver and guard exited 1. The guard adopted
+57 processes, sampled 865,566,720 bytes peak
+RSS, and reported no registry error. Trial-start one-minute
+load ranged from 41.04 to 88.80. There were 6 valid
+pairs in 7 attempted pairs. The rejected observations
+remain in the results below.
+
+| Pair | Vox instructions or failure | Brave bracket or failure |
+| ---: | ---: | ---: |
+| 1 | 28,205,994,211 | 17,185,607,074–17,185,607,074 |
+| 2 | 32,155,436,228 | 17,326,505,044–17,329,950,274 |
+| 3 | No stable owned Vox task set matches the native PNG endpoint | 17,225,305,837–17,225,305,837 |
+| 4 | 29,581,327,871 | 17,199,074,429–17,212,173,715 |
+| 5 | 28,459,853,539 | 17,030,929,680–17,038,818,128 |
+| 6 | 27,260,358,849 | 17,026,963,242–17,034,750,030 |
+| 7 | 27,027,299,024 | 17,371,395,473–17,398,069,962 |
+
+The rerun supplies no seven-pair acceptance result.
+
+### Archive compilation and compiler-disabled revisit
+
+A cold archive capture on Color LCD compiled
+11,563 bodies in-process and ran 26,877 native
+entries before capture. The first fresh revisit attempt
+stopped during window verification with no capture. A
+fresh-process retry on Color LCD configured `/usr/bin/false`
+as its compiler. It reopened 4,402 compiled bodies
+and executed 391,694 native entries. It reported zero
+misses and no compiler calls or new bodies. Both completed
+captures passed the content checks and matched the unchanged
+2× reference pixels. The retry browser, observer and guard
+exited zero. The guard sampled
+542,949,376 bytes peak RSS.
+
+### Separate cold profile
+
+The instrumented cold replay ran on the built-in display,
+matched the reference pixels and exited zero with the memory
+guard. It counted 32,469,610,686 main-thread instructions
+through encoded PNG, including instrumentation. The direct
+launch inherited a coalition. The table uses the calling-main-
+thread counters and excludes the inherited coalition total.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| LibJS Promise jobs | 552 | 5,050,847,748 |
+| LibJS queued microtasks | 42 | 3,337,254,001 |
+| Style construction | 12,031 | 2,258,084,879 |
+| Absolute-positioned layout | 6 | 1,700,121,273 |
+| LibJS heap collection | 7 | 1,439,470,505 |
+| LibJS executable preparation | 7,013 | 1,370,470,196 |
+
+The trace guard sampled 718,602,240 bytes peak RSS.
+The profile supplies no uninstrumented performance credit.
+
 ## Avoiding retained references for fixed LibJS assignments on December 6, 2026
 
 The preceding warm profile recorded 145,749 compiled
