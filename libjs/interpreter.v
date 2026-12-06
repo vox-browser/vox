@@ -5,6 +5,7 @@ import os
 import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
+const direct_binding_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH') != '0'
 const resolve_slow_operands = os.getenv('VOX_LIBJS_RESOLVE_SLOW_OPERANDS') == '1'
 const filter_bytecode_completion_checks = os.getenv('VOX_LIBJS_FILTER_BYTECODE_COMPLETION_CHECKS') != '0'
 
@@ -175,33 +176,21 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 			result = Value.from_object(array.object)
 		}
-		.set_binding, .set_variable, .initialize_binding {
+		.set_binding, .initialize_binding {
+			vm.execute_binding_write(instruction, executable, left)!
+		}
+		.set_variable {
 			name := executable.get_identifier(instruction.identifier)
-			if instruction.op == .set_variable {
-				mut environment := frame.variable_environment or {
-					return error('Frame has no variable environment')
-				}
-				if instruction.annex_b && environment.is_global_environment() {
-					global := unsafe { &GlobalEnvironment(environment_identity(environment)) }
-					if global.has_lexical_declaration(name) || !global.can_declare_global_function(name) {
-						return next
-					}
-				}
-
-				environment.set_mutable_binding(mut vm, name, left, instruction.strict)!
-			} else {
-				if retain_bound_call_environments { vm.expose_current_call_environment() }
-				if !reference_binding_writes {
-					vm.put_binding_in_frame(name, left, instruction.strict, instruction.op == .initialize_binding)!
+			mut environment := frame.variable_environment or {
+				return error('Frame has no variable environment')
+			}
+			if instruction.annex_b && environment.is_global_environment() {
+				global := unsafe { &GlobalEnvironment(environment_identity(environment)) }
+				if global.has_lexical_declaration(name) || !global.can_declare_global_function(name) {
 					return next
 				}
-				reference := vm.resolve_binding_in_frame(name, instruction.strict, none)!
-				if instruction.op == .initialize_binding {
-					reference.initialize_referenced_binding(mut vm, left, .normal)!
-				} else {
-					reference.put_value(mut vm, left)!
-				}
 			}
+			environment.set_mutable_binding(mut vm, name, left, instruction.strict)!
 		}
 		.not_op {
 			result = Value.from_bool(!left.to_boolean())
@@ -621,6 +610,7 @@ enum InlineHandler as u8 {
 	binding_read
 	property_write
 	callee_read
+	binding_write
 	strict_equality
 	logical_not
 	argument
@@ -665,6 +655,7 @@ fn compute_inline_handlers() []u8 {
 			.get_binding { InlineHandler.binding_read }
 			.put_property { InlineHandler.property_write }
 			.get_callee_and_this { InlineHandler.callee_read }
+			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			else { InlineHandler.slow }
 		})
 		if slow_calling_dispatch && handlers[index] >= u8(InlineHandler.property_read)
@@ -1100,6 +1091,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					}
 					pc = frame.program_counter + 1
 					continue
+				}
+				.binding_write {
+					value := unsafe { values[slot.lhs] }
+					if !value.is_special_empty_value() {
+						frame.program_counter = pc
+						vm.execute_binding_write(instruction, executable, value) or {
+							if !is_throw_completion(err) { return err }
+							if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+								pc = frame.program_counter
+								values = unsafe { &Value(frame.values.data) }
+								continue
+							}
+							return err
+						}
+						values = unsafe { &Value(frame.values.data) }
+						pc++
+						continue
+					}
 				}
 				.callee_read {
 					hint_checked := inline_interpreted_binding_hints && instruction.target == static_binding_scope

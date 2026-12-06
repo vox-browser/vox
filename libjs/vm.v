@@ -1168,6 +1168,19 @@ fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, 
 	})
 	for {
 		mut env := current or { break }
+		if direct_binding_write_dispatch && indexed_binding_writes {
+			mut declarative := native_declarative_binding_environment(env)
+			if declarative != unsafe { nil } && !declarative.is_permanently_screwed_by_eval() {
+				// These concrete records implement HasBinding with the same name
+				// lookup. An object or module record may have additional bindings.
+				index := declarative.find_binding_index(name)
+				if index >= 0 {
+					return vm.write_binding_at_index(mut declarative, index, value, strict, initialize)
+				}
+				current = declarative.outer
+				continue
+			}
+		}
 		exists, index := env.has_binding(mut vm, name)!
 		if exists {
 			if indexed_binding_writes {
@@ -1179,11 +1192,7 @@ fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, 
 						declarative = &env.DeclarativeEnvironment
 					}
 					if declarative != unsafe { nil } {
-						if mut tier := vm.native_tier {
-							if tier.diagnostics { tier.activity.indexed_binding_writes++ }
-						}
-						if initialize { return declarative.initialize_binding_direct(mut vm, binding_index, value, .normal) }
-						return declarative.set_mutable_binding_direct(mut vm, binding_index, value, strict)
+						return vm.write_binding_at_index(mut declarative, binding_index, value, strict, initialize)
 					}
 				}
 			}
@@ -1196,6 +1205,15 @@ fn (mut vm VM) put_binding_in_frame(name Utf16String, value Value, strict bool, 
 	if strict { return vm.throw_error_type(.reference_error, .unknown_identifier, name.str()) }
 	mut global_object := vm.get_global_object()
 	global_object.set(mut vm, PropertyName.from_utf16(name), value, .no)!
+}
+
+@[inline]
+fn (mut vm VM) write_binding_at_index(mut environment DeclarativeEnvironment, index int, value Value, strict bool, initialize bool) ! {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.indexed_binding_writes++ }
+	}
+	if initialize { return environment.initialize_binding_direct(mut vm, index, value, .normal) }
+	return environment.set_mutable_binding_direct(mut vm, index, value, strict)
 }
 
 // 9.4.5 GetNewTarget ( ), https://tc39.es/ecma262/#sec-getnewtarget

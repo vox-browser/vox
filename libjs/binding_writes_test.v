@@ -105,4 +105,8 @@ fn test_native_binding_writes_preserve_initialization_and_assignment_errors() {
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries == 1
 	assert activity.indexed_binding_writes > 0 || !indexed_binding_writes || reference_binding_writes
+	direct := direct_binding_write_dispatch && !checked_interpreter_operands
+	assert (activity.native_binding_write_steps > 0) == direct
+	assert activity.generic_fallbacks.any(it.opcode == 'set_binding') == !direct
+	assert activity.generic_fallbacks.any(it.opcode == 'initialize_binding') == !direct
 }

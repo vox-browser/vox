@@ -82,6 +82,7 @@ pub mut:
 	regexp_flag_getter_reads u64
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
+	native_binding_write_steps u64
 	direct_this_binding_reads u64
 	compact_binding_references u64
 	retained_binding_slot_reads u64
@@ -374,6 +375,8 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 	}
 	literal := instruction.op == .define_property && fast_literal_data_definitions
 		&& invocation.operand_slots != unsafe { nil } && use_native_dynamic_dispatch()
+	binding_write := instruction.op in [.set_binding, .initialize_binding] && direct_binding_write_dispatch
+		&& !checked_interpreter_operands && use_native_dynamic_dispatch()
 	direct := !checked_interpreter_operands && use_native_dynamic_dispatch() &&
 		instruction.op in [.call, .construct, .super_construct, .get_property, .get_binding,
 			.typeof_binding, .get_callee_and_this]
@@ -383,6 +386,18 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 				diagnostic_tier.activity.native_literal_definition_steps++
 			}
 			vm.define_native_literal_operand(frame, instruction, unsafe { &invocation.operand_slots[pc] })
+		}
+		else if binding_write {
+			if diagnostic_tier != unsafe { nil } {
+				diagnostic_tier.activity.direct_slow_steps++
+				diagnostic_tier.activity.native_binding_write_steps++
+			}
+			argument_slot := if invocation.operand_slots != unsafe { nil } {
+				unsafe { u32(invocation.operand_slots[pc].lhs) }
+			} else {
+				instruction.lhs.validated_slot(invocation.executable)
+			}
+			vm.execute_native_binding_write(frame, instruction, invocation.executable, argument_slot, pc)
 		}
 		else if direct {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.direct_slow_steps++ }

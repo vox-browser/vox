@@ -490,6 +490,30 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 	return value, receiver
 }
 
+fn (mut vm VM) execute_binding_write(instruction &Instruction, executable &Executable, value Value) ! {
+	name := executable.get_identifier(instruction.identifier)
+	initialize := instruction.op == .initialize_binding
+	if retain_bound_call_environments { vm.expose_current_call_environment() }
+	if !reference_binding_writes {
+		return vm.put_binding_in_frame(name, value, instruction.strict, initialize)
+	}
+	reference := vm.resolve_binding_in_frame(name, instruction.strict, none)!
+	if initialize {
+		return reference.initialize_referenced_binding(mut vm, value, .normal)
+	}
+	return reference.put_value(mut vm, value)
+}
+
+fn (mut vm VM) execute_native_binding_write(frame &ExecutionContext, instruction &Instruction,
+	executable &Executable, argument_slot u32, pc u32) !u32 {
+	value := frame.checked_dispatch_value(argument_slot)!
+	if value.is_special_empty_value() {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	vm.execute_binding_write(instruction, executable, value)!
+	return pc + 1
+}
+
 fn (mut vm VM) execute_native_dynamic(instruction &Instruction, executable &Executable) !u32 {
 	mut frame := vm.current_context()
 	next := frame.program_counter + 1
