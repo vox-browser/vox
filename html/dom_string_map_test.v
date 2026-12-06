@@ -16,6 +16,35 @@ fn test_dom_string_map_pairs_and_named_property() {
 	assert dataset.determine_value_of_named_property('userId') == '42'
 }
 
+fn test_dom_string_map_lookup_matches_live_pairs_after_attribute_changes() {
+	mut element := unsafe { &dom.Element(dataset_test_element()) }
+	element.set_attribute_value('data-', 'empty name')
+	element.set_attribute_value('data-café-au-lait', 'non-ASCII')
+	element.set_attribute_value('data-letters--a9-', 'hyphens')
+	element.set_attribute_value_ns('data-Ignored', 'uppercase', none, 'urn:foreign')
+	element.set_attribute_value('data-duplicate', 'first')
+	element.set_attribute_value_ns('data-duplicate', 'second', none, 'urn:foreign')
+	mut dataset := DOMStringMap.create(element)
+	for pair in dataset.get_name_value_pairs() {
+		assert dataset.is_supported_property_name(pair.name)
+		assert dataset.determine_value_of_named_property(pair.name) == pair.value
+	}
+	assert dataset.is_supported_property_name('letters-A9-')
+	assert dataset.is_supported_property_name('caféAuLait')
+	assert !dataset.is_supported_property_name('letters--a9-')
+	assert !dataset.is_supported_property_name('user')
+	assert !dataset.is_supported_property_name('userIdMore')
+	assert !dataset.is_supported_property_name('UserId')
+	assert !dataset.is_supported_property_name('Ignored')
+	assert dataset.determine_value_of_named_property('') == 'empty name'
+	assert dataset.determine_value_of_named_property('empty') == ''
+	assert dataset.determine_value_of_named_property('duplicate') == 'first'
+	dataset.delete_value('userId')
+	assert !dataset.is_supported_property_name('userId')
+	dataset.set_value_of_named_property('userId', 'new')!
+	assert dataset.determine_value_of_named_property('userId') == 'new'
+}
+
 fn test_dom_string_map_set_and_delete() {
 	element := dataset_test_element()
 	mut dataset := DOMStringMap.create(element)

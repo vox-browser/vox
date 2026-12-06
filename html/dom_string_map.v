@@ -7,6 +7,9 @@
 module html
 
 import dom
+import os
+
+const direct_dataset_named_lookup = os.getenv('VOX_DIRECT_DATASET_NAMED_LOOKUP') != '0'
 
 pub struct DOMStringMapNameValuePair {
 pub:
@@ -68,10 +71,62 @@ pub fn (string_map &DOMStringMap) supported_property_names() []string {
 	return string_map.get_name_value_pairs().map(it.name)
 }
 
+// Compare the dataset name as the attribute's bytes are transformed. The
+// transformation applies only to ASCII, so non-ASCII UTF-8 bytes pass through.
+fn data_attribute_matches_property_name(attribute_name string, property_name string) bool {
+	if !attribute_name.starts_with('data-') {
+		return false
+	}
+	mut attribute_index := 5
+	mut property_index := 0
+	for attribute_index < attribute_name.len {
+		mut character := attribute_name[attribute_index]
+		attribute_index++
+		if character >= `A` && character <= `Z` {
+			return false
+		}
+		if character == `-` && attribute_index < attribute_name.len {
+			next := attribute_name[attribute_index]
+			if next >= `a` && next <= `z` {
+				character = next - 0x20
+				attribute_index++
+			}
+		}
+		if property_index == property_name.len || property_name[property_index] != character {
+			return false
+		}
+		property_index++
+	}
+	return property_index == property_name.len
+}
+
+fn (string_map &DOMStringMap) find_named_property(name string) ?&dom.Attr_ {
+	attributes := string_map.associated_element.attribute_list() or { return none }
+	for attribute in attributes.attrs {
+		if data_attribute_matches_property_name(attribute.name(), name) {
+			return attribute
+		}
+	}
+	return none
+}
+
+pub fn (string_map &DOMStringMap) is_supported_property_name(name string) bool {
+	if direct_dataset_named_lookup {
+		return string_map.find_named_property(name) != none
+	}
+	return string_map.supported_property_names().any(it == name)
+}
+
 pub fn (string_map &DOMStringMap) determine_value_of_named_property(name string) string {
-	for pair in string_map.get_name_value_pairs() {
-		if pair.name == name {
-			return pair.value
+	if direct_dataset_named_lookup {
+		if attribute := string_map.find_named_property(name) {
+			return attribute.value()
+		}
+	} else {
+		for pair in string_map.get_name_value_pairs() {
+			if pair.name == name {
+				return pair.value
+			}
 		}
 	}
 	panic('name is not a supported DOMStringMap property')

@@ -14,7 +14,7 @@ struct DatasetProperties {
 
 fn (properties &DatasetProperties) is_supported_property_name(name libjs.Utf16String) bool {
 	if properties.host.closed { return false }
-	return properties.native.supported_property_names().any(it == name.str())
+	return properties.native.is_supported_property_name(name.str())
 }
 
 fn (properties &DatasetProperties) named_property_value(name libjs.Utf16String) libjs.Value {

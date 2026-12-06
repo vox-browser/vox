@@ -53,7 +53,7 @@ fn test_compiled_dataset_revisit_uses_current_native_element_without_compiler() 
 			'/usr/bin/false'
 		})!
 		vm.diagnose_native_code(true)!
-		assert dataset_eval(mut vm, 'var map=document.documentElement.dataset;map.colorMode="dark";document.documentElement.getAttribute("data-color-mode")==="dark"&&map===document.documentElement.dataset')!.as_bool()
+		assert dataset_eval(mut vm, 'var element=document.documentElement,map=element.dataset,initial=map.colorMode==="auto"&&map.missing===undefined;map.colorMode="dark";element.setAttribute("data-café-au-lait","on");var found=map.caféAuLait==="on"&&"caféAuLait" in map&&!Object.hasOwn(map,"café-au-lait");element.removeAttribute("data-café-au-lait");initial&&found&&map.caféAuLait===undefined&&map.colorMode==="dark"&&element.getAttribute("data-color-mode")==="dark"&&map===element.dataset')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 1 {
