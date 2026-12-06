@@ -40,17 +40,19 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 		]
 		bytecode_length: 4
 	}
-	for arguments in [ []Value{}, [js_null()], [Value.from_i32(3)]] {
+	for arguments in [ []Value{}, [js_undefined()], [js_null()], [Value.from_bool(false)],
+		[Value.from_i32(0)], [Value.from_i32(3)]] {
 		mut frame := bytecode_frame(mut vm, executable, arguments)
-		expected := if arguments.len == 0 || arguments[0].is_null() { 42.0 } else { 3.0 }
+		nullish := arguments.len == 0 || arguments[0].is_nullish()
+		expected := if nullish { Value.from_i32(42) } else { arguments[0] }
 		if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 2}) {
 			assert false, 'return must consume an instruction from the shared budget'
 		} else {
 			assert is_throw_completion(err)
 		}
-		assert frame.program_counter == if expected == 42.0 { u32(3) } else { u32(2) }
-		assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!.as_double() == expected
-		assert frame.values[register_return_value].as_double() == expected
+		assert frame.program_counter == if nullish { u32(3) } else { u32(2) }
+		assert same_value(run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!, expected)
+		assert same_value(frame.values[register_return_value], expected)
 		assert frame.values[register_exception].is_special_empty_value()
 		assert frame.program_counter == executable.bytecode_length
 		assert vm.running_execution_context() == base

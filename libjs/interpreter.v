@@ -87,7 +87,9 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 				if input_count > 2 { source = values[instruction.src.validated_slot(executable)] }
 			}
 		}
-		if left.is_special_empty_value() || right.is_special_empty_value() || source.is_special_empty_value() {
+		// Keep this check local to the common dispatch, including native fallback.
+		if u64(left.bits) == value_empty_bits || u64(right.bits) == value_empty_bits
+			|| u64(source.bits) == value_empty_bits {
 			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 		}
 	}
@@ -829,6 +831,9 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			if tier.diagnostics { tier.activity.interpreted_cached_value_frames++ }
 		}
 	}
+	// Compare the tagged sentinel in the dispatch loop so split C builds can
+	// keep operands in registers across checks. Empty operands still go through
+	// execute_instruction() to raise the existing error.
 	mut pc := entry_point
 	for pc < bytecode_length {
 		// consume_execution_budget(), with its call only for an exhausted budget.
@@ -847,7 +852,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			// handler table. Empty operands still use the VM's error path.
 			slot := unsafe { &slots[pc] }
 			value := unsafe { values[slot.lhs] }
-			if !value.is_special_empty_value() {
+			if u64(value.bits) != value_empty_bits {
 				unsafe { values[slot.dst] = value }
 				pc++
 				continue
@@ -863,7 +868,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			match handler {
 				.mov {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
+					if u64(value.bits) != value_empty_bits {
 						unsafe {
 							values[slot.dst] = value
 						}
@@ -885,14 +890,14 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.nullish_branch {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
-						pc = if value.is_nullish() { instruction.target } else { pc + 1 }
+					if u64(value.bits) != value_empty_bits {
+						pc = if u64(value.bits) & ~value_null_bits == 0 { instruction.target } else { pc + 1 }
 						continue
 					}
 				}
 				.return_value {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
+					if u64(value.bits) != value_empty_bits {
 						unsafe {
 							values[register_return_value] = value
 							values[register_exception] = js_special_empty_value()
@@ -903,7 +908,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.branch {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
+					if u64(value.bits) != value_empty_bits {
 						if value.to_boolean() == (instruction.op == .jump_if_true) {
 							pc = instruction.target
 						} else {
@@ -935,7 +940,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.logical_not {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
+					if u64(value.bits) != value_empty_bits {
 						unsafe {
 							values[slot.dst] = Value.from_bool(!value.to_boolean())
 						}
@@ -949,7 +954,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					// by payload. Strings and BigInts compare their contents.
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
-					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 						mut known := true
 						mut equal := false
 						left_bits, right_bits := u64(left.bits), u64(right.bits)
@@ -1040,7 +1045,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				.call {
 					left := unsafe { values[slot.lhs] }
 					right := unsafe { values[slot.rhs] }
-					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 						frame.program_counter = pc
 						// A mutable executable can change the argument vector without
 						// invalidating its ordinary slots. Only use cached call spans
@@ -1075,7 +1080,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						&& use_compact_reference_reads() && use_fast_binding_reads()
 					if hint_checked {
 						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
-						if !value.is_special_empty_value() {
+						if u64(value.bits) != value_empty_bits {
 							unsafe { values[slot.dst] = value }
 							pc++
 							continue
@@ -1100,7 +1105,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.binding_write {
 					value := unsafe { values[slot.lhs] }
-					if !value.is_special_empty_value() {
+					if u64(value.bits) != value_empty_bits {
 						frame.program_counter = pc
 						vm.execute_binding_write(instruction, executable, value) or {
 							if !is_throw_completion(err) { return err }
@@ -1137,7 +1142,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.property_membership {
 					left, right := unsafe { values[slot.lhs] }, unsafe { values[slot.rhs] }
-					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+					if u64(left.bits) != value_empty_bits && u64(right.bits) != value_empty_bits {
 						frame.program_counter = pc
 						if mut tier := vm.native_tier {
 							if tier.diagnostics { tier.activity.interpreted_in_steps++ }
@@ -1162,7 +1167,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						&& use_compact_reference_reads() && use_fast_binding_reads()
 					if hint_checked {
 						value := vm.inline_interpreted_binding_hint(frame, executable, instruction.identifier, pc)
-						if !value.is_special_empty_value() {
+						if u64(value.bits) != value_empty_bits {
 							unsafe {
 								values[slot.dst] = value
 								values[slot.rhs] = js_undefined()
@@ -1195,7 +1200,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					source := unsafe { values[slot.src] }
 					// Nullish bases, uninitialized operands and non-object bases keep
 					// execute_instruction()'s messages and coercions.
-					if left.is_object() && !right.is_special_empty_value() && !source.is_special_empty_value() {
+					if left.is_object() && u64(right.bits) != value_empty_bits && u64(source.bits) != value_empty_bits {
 						if interpreted_shaped_property_writes && !convert_constant_keys && use_direct_accessor_dispatch()
 							&& write_shaped_property(executable, pc, unsafe { &Object(left.bits) }, right, source) {
 							$if test { if property_hint_diagnostics { property_hint_hits++ } }
@@ -1234,7 +1239,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if shape != unsafe { nil } && shape.dense_array && u64(index) < u64(object.properties.len)
 							&& voidptr(object.exotic_slots) == voidptr(empty_exotic_object_slots) {
 							value := unsafe { (&Value(object.properties.data))[index] }
-							if !value.is_special_empty_value() {
+							if u64(value.bits) != value_empty_bits {
 								record_direct_property_read()
 								if mut tier := vm.native_tier {
 									if tier.diagnostics {
@@ -1248,7 +1253,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							}
 						}
 					}
-					if (is_object || left.is_string()) && !right.is_special_empty_value() {
+					if (is_object || left.is_string()) && u64(right.bits) != value_empty_bits {
 						hint := executable.property_hint(pc)
 						shaped_hint_checked := inline_interpreted_shaped_reads && is_object
 							&& interpreted_shaped_string_reads && !convert_constant_keys
@@ -1256,7 +1261,7 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						if shaped_hint_checked {
 							value := vm.interpreted_shaped_read(unsafe { &Object(left.bits) },
 								unsafe { &PrimitiveString(right.bits) }, unsafe { *hint }, true)
-							if !value.is_special_empty_value() {
+							if u64(value.bits) != value_empty_bits {
 								record_interpreted_property_string_key(instruction.rhs)
 								unsafe { values[slot.dst] = value }
 								pc++
