@@ -1,5 +1,314 @@
 # ChatGPT instruction comparison
 
+## Reading LibJS accessor flags from the live property shape on December 6, 2026
+
+A separate active cold replay on executable SHA-256
+`c2c6e3e4d51dd22157262bb0a9153bb71931dbd2a0d66548a0604263be33cf71`
+used the inline interpreter's shaped read path 456,879 times, including
+84,019 inherited hits, and its shaped write path 100,687 times. The
+five-second stack sample counted 2,696 main-thread observations, including
+94 below a microtask frame. Of those, ten ended in the bytecode loop
+and three in the accessor predicate. The replay's PNG matched the
+active reference. The browser, driver and guard exited zero. The guard
+sampled 850,296,832 bytes peak RSS, including the sampler.
+
+The shaped get and put hints already validate the live object and key.
+The shape carries the descriptor's accessor bit, which is updated by
+descriptor replacement. Checking that bit avoids classifying the
+stored value and dereferencing its cell header. Writes check the
+writable and accessor bits with one mask. A value carrying the lazy
+function-prototype marker still uses the ordinary path. Accessors,
+exotic objects, key coercion and stale hints retain the earlier
+semantics. `VOX_LIBJS_SHAPED_HINT_ACCESSOR_METADATA=1` selects the
+experiment. The value-tag path remains the default, and both settings
+share bytecode-cache identity.
+
+### Focused property operations
+
+The fixture ran 180,000 operations for each data-property case and
+45,000 for each accessor case. It seeded the native cache with Clang
+and reopened it in fresh compiled processes with `/usr/bin/false`,
+zero misses and zero compiler invocations. A short interpreted
+preparation call populated compact operand slots before the measured
+compiled writes. Independent probes verified shaped hits in both
+tiers and identical native entry, direct-step and fallback counts
+between policies. The timed interval covered the calling thread with
+diagnostics disabled and excluded fixture setup.
+
+| Tier and operation | Value tag median | Shape flag median | Change |
+| --- | ---: | ---: | ---: |
+| Interpreted read number | 108,574,859 | 107,610,848 | -0.89% |
+| Interpreted read object | 109,313,726 | 107,583,657 | -1.58% |
+| Interpreted write number | 99,619,420 | 98,420,333 | -1.20% |
+| Interpreted write object | 100,303,488 | 98,489,829 | -1.81% |
+| Interpreted call getter | 114,150,278 | 112,173,741 | -1.73% |
+| Interpreted call setter | 226,632,554 | 226,538,775 | -0.04% |
+| Compiled read number | 81,335,523 | 80,287,640 | -1.29% |
+| Compiled read object | 81,759,856 | 80,296,701 | -1.79% |
+| Compiled write number | 63,414,422 | 62,106,599 | -2.06% |
+| Compiled write object | 63,966,453 | 62,130,107 | -2.87% |
+| Compiled call getter | 116,680,529 | 114,871,058 | -1.55% |
+| Compiled call setter | 231,516,930 | 231,502,512 | -0.01% |
+
+Each cell below gives value-tag and shape-flag counts for the
+same alternating pair.
+
+| Interpreted pair | Read number | Read object | Write number | Write object | Call getter | Call setter |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 108,983,109 / 107,488,632 | 109,427,982 / 107,485,243 | 99,581,869 / 98,386,187 | 100,541,906 / 98,582,816 | 114,219,783 / 112,173,741 | 226,632,554 / 226,538,775 |
+| 2 | 108,366,234 / 107,610,848 | 109,008,656 / 107,951,327 | 99,663,957 / 98,551,055 | 100,567,555 / 98,299,750 | 114,341,833 / 111,930,091 | 227,305,550 / 225,932,561 |
+| 3 | 108,382,643 / 108,011,662 | 109,357,706 / 107,728,750 | 99,643,173 / 98,642,712 | 100,158,756 / 98,427,381 | 113,943,930 / 112,123,590 | 225,896,632 / 227,300,569 |
+| 4 | 108,363,931 / 107,548,867 | 109,130,899 / 107,735,322 | 99,562,771 / 98,610,429 | 100,136,111 / 98,843,499 | 114,234,287 / 112,595,040 | 226,524,299 / 226,650,565 |
+| 5 | 108,574,859 / 107,652,530 | 108,910,484 / 107,508,270 | 99,543,906 / 98,302,434 | 100,090,493 / 98,400,844 | 114,150,278 / 112,337,401 | 226,123,564 / 226,546,790 |
+| 6 | 108,589,786 / 107,674,523 | 109,400,706 / 107,583,657 | 99,736,354 / 98,420,333 | 100,303,488 / 98,489,829 | 114,125,033 / 112,024,809 | 226,802,363 / 226,199,120 |
+| 7 | 108,766,481 / 107,474,834 | 109,313,726 / 107,471,179 | 99,619,420 / 98,388,146 | 100,483,864 / 98,677,544 | 114,112,111 / 112,367,141 | 227,221,831 / 226,390,108 |
+
+| Compiled pair | Read number | Read object | Write number | Write object | Call getter | Call setter |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 81,304,575 / 80,283,959 | 81,744,305 / 80,291,241 | 63,414,422 / 62,103,967 | 63,940,146 / 62,110,816 | 116,679,208 / 114,798,968 | 231,483,616 / 231,502,512 |
+| 2 | 81,363,618 / 80,322,579 | 81,933,901 / 80,296,701 | 63,542,174 / 62,106,599 | 64,004,858 / 62,163,751 | 116,643,968 / 115,301,323 | 231,171,082 / 232,498,525 |
+| 3 | 81,253,360 / 80,523,838 | 81,840,509 / 80,366,121 | 63,390,380 / 62,281,148 | 64,212,815 / 62,180,295 | 116,643,968 / 114,871,058 | 231,185,821 / 231,708,165 |
+| 4 | 81,408,665 / 80,395,438 | 81,759,856 / 80,383,474 | 63,559,599 / 62,131,354 | 63,930,572 / 62,186,358 | 116,952,379 / 114,810,211 | 231,516,930 / 231,423,788 |
+| 5 | 81,341,542 / 80,283,968 | 81,790,516 / 80,290,935 | 63,363,958 / 62,103,958 | 63,923,346 / 62,130,107 | 116,680,529 / 114,839,324 | 231,895,075 / 231,272,356 |
+| 6 | 81,335,523 / 80,284,830 | 81,723,968 / 80,301,071 | 63,537,249 / 62,103,958 | 64,257,504 / 62,110,499 | 116,689,914 / 115,073,739 | 231,725,268 / 232,530,030 |
+| 7 | 81,207,712 / 80,287,640 | 81,730,006 / 80,290,503 | 63,363,958 / 62,263,223 | 63,966,453 / 62,123,533 | 116,723,957 / 115,054,863 | 231,603,517 / 231,447,075 |
+
+The repeated seven-pair fixture used executable SHA-256
+`7f06e63b52572499ad6d5f975f89137cd51641b8236664d839e22d95376b0f5c`.
+The source SHA-256 was
+`2a6e34fba371d171b996b8e4a2566ac4c405b6c8af10d71f9edfc72dc8610ce8`.
+Both component cohorts and the fixture build exited zero.
+The repeat began at one-minute load 24.34 on 18 logical CPUs,
+after the focused builds. The first cohort overlapped those
+builds and began at 68.76. Its compiled data-property savings
+were 1.02–2.92%. The build and repeat guards sampled
+1,761,640,448 and 122,011,648 bytes peak RSS, respectively.
+
+### Focused checks
+
+Commit `c5ee71a1c` passed the native property read, native dynamic
+dispatch, object shape and code-cache suites in default GC, no GC
+and production preallocation with retired-arena poisoning. All 24
+executions on the final paths passed. The tests cover warming a hint,
+replacing its data descriptor with an accessor, restoring data at
+the same offset, verifying the setter receiver, and preserving
+read-only and lazy-prototype behavior.
+
+V `0.5.2 93c6188` used `-memory-limit 10G -enable-globals -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+The focused guards exited zero at 1,781,563,392 and
+1,016,676,352 bytes peak sampled RSS. The exact AST corpus passed
+99 of 100 fixtures and exited 1 on the existing `classes.js` mismatch.
+
+### Production build and capture protocol
+
+Managed receipt `20261206-055823-36361d45` built 33 parallel production
+C units. Executable SHA-256 was
+`75cf134debba3fc49e7f346f50b9fc466f5dece145dc0a177d22e47e6437d2b9`.
+Verified build-input SHA-256, including existing local changes, was
+`fa2b12bb53abab5df976ef4c8041def30e3b1fb1f92052729ab5759f0c8faa56`.
+The build guard exited zero at 10,686,726,144 bytes peak sampled RSS.
+The final explicit LibJS headless smoke exited zero.
+
+The alternating cohorts used `tools/chatgpt_browser_instructions.py`
+with `--vox-js-engine libjs --unfocused --repeat 7 --settle-seconds 5`
+and a private memory-guard PID registry. Both browsers loaded the same
+sealed author scripts through the original-origin replay in an unfocused
+1024×768 viewport at 2×. Each trial used fresh profiles and browser
+caches. OS filesystem and shader caches were retained. The frozen
+archive manifest and unchanged PNG reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+Both engines used exclusive coalition counters from launch, including
+exited owned helpers. Vox's endpoint is completed PNG encoding.
+Brave brackets capture and CDP delivery with ownership scans. The
+counts exclude GPU work and outside-coalition services.
+
+### First same-executable cold comparison
+
+Both arms used Vox and LibJS on the published executable.
+
+| Pair | Value tags | Live shape | Compiled bodies, value tags / shape |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,119,740,632 | 31,799,764,175 | 6,557 / 1,626 |
+| 2 | 26,947,531,023 | 26,823,985,846 | 6,181 / 6,310 |
+| 3 | 26,945,877,494 | 27,924,052,338 | 6,560 / 6,437 |
+| 4 | 27,624,519,245 | 27,661,325,316 | 5,406 / 9,270 |
+| 5 | 26,439,630,549 | 26,570,848,124 | 4,133 / 4,260 |
+| 6 | 26,794,577,422 | 26,917,478,447 | 5,153 / 6,561 |
+| 7 | 26,613,465,090 | 27,698,487,220 | 4,641 / 9,219 |
+
+The median changed from 26,945,877,494 to 27,661,325,316 instructions
+(+2.66%). The shape path led in 1 of seven pairs.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 37 processes and sampled 780,795,904
+bytes peak RSS. Trial-start one-minute loads were 11.65–42.40
+on 18 logical CPUs.
+
+Several visits compiled substantially different numbers of bodies.
+The first shape-path visit used 31.80 billion instructions and compiled
+1,626 bodies. It remains in the cohort. The instruction ranges
+overlapped and host load varied, so a second same-executable cohort
+checked the result after the live and cache checks.
+
+### Vox against Brave
+
+Brave `158.1.100.62` executable and framework SHA-256 were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave lower | Brave upper | Vox bodies at capture |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,918,746,078 | 17,026,270,592 | 17,039,859,641 | 6,182 |
+| 2 | 26,734,876,136 | 17,009,584,569 | 17,048,634,669 | 4,774 |
+| 3 | 27,937,870,543 | 16,962,719,900 | 16,983,977,400 | 6,430 |
+| 4 | 26,708,912,469 | 17,115,023,931 | 17,134,178,730 | 6,308 |
+| 5 | 26,833,620,913 | 17,108,563,510 | 17,112,359,733 | 6,562 |
+| 6 | 27,994,455,164 | 16,944,179,973 | 16,951,838,549 | 6,948 |
+| 7 | 27,091,304,671 | 17,057,213,245 | 17,070,635,523 | 6,689 |
+
+Vox used a median of 26,918,746,078 instructions. Brave’s
+median lower bound was 17,026,270,592. The conservative
+highest-Vox/lowest-Brave-lower ratio was 1.6522.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 58 processes and sampled 864,157,696
+bytes peak RSS. Trial-start one-minute loads were 10.07–18.23
+on 18 logical CPUs.
+
+### Cold compilation and cache reopening
+
+The active archived page compiled 14,150 bodies in 248 mapped
+batches with zero external compiler calls. It ran 38,133 native
+entries, 458,160 inline interpreted shaped reads and 99,916
+interpreted shaped stores. The fresh-process reopen with
+`/usr/bin/false` reused 4,403 bodies with zero misses and zero
+new compilation, running 391,795 native entries and 14,119,223
+direct steps. It recorded 3,370 native own-shape read hits,
+89,422 native inherited-shape hits and 100,702 native shaped stores.
+
+Both visits matched the active 1× PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+The LibJS runtime executed author code with JavaScriptCore uninitialized.
+Both browsers, drivers and guards exited zero at 685,391,872 and
+545,832,960 bytes peak sampled RSS.
+
+### Live signed-out chat
+
+A fresh window reached live ChatGPT through the configured SOCKS
+route, submitted “reply with exactly hello” through native input and
+displayed “hello”. The audit verified positive rendered bounds for the
+prompt and reply. LibJS compiled 4,869 bodies in 53 mapped batches
+and ran 841,826 native entries and 22,960,951 direct steps. JavaScriptCore
+stayed uninitialized and the page reported zero native errors.
+The browser, driver and guard exited zero, with 982,188,032 bytes
+peak sampled RSS. The live window PNG SHA-256 was
+`676394f26c892bcbd14ce422cfec4cdb4c6479bb353e4a869642df773d5e4495`.
+
+### Second same-executable cold comparison
+
+The repeat used the same binary and settings as the first diagnostic
+cohort. It began after the cold, warm and live checks.
+
+| Pair | Value tags | Live shape | Compiled bodies, value tags / shape |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,474,647,579 | 26,792,926,081 | 4,252 / 6,432 |
+| 2 | 26,624,140,445 | 27,641,501,627 | 4,131 / 9,182 |
+| 3 | 26,852,674,918 | 26,930,090,772 | 6,310 / 6,435 |
+| 4 | 26,670,759,226 | 27,852,665,919 | 5,413 / 6,572 |
+| 5 | 27,194,967,956 | 26,766,804,165 | 6,952 / 6,045 |
+| 6 | 27,131,068,208 | 28,133,695,206 | 6,562 / 7,074 |
+| 7 | 28,100,175,204 | 28,223,670,220 | 7,072 / 7,461 |
+
+The median changed from 26,852,674,918 to 27,641,501,627 instructions
+(+2.94%). The shape path led in 1 of seven pairs.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 32 processes and sampled 766,132,224
+bytes peak RSS. Trial-start one-minute loads were 7.83–16.70
+on 18 logical CPUs.
+
+The shape-flag arm compiled more bodies in six repeat pairs. Those
+were also the six pairs in which it retired more instructions.
+Both complete comparisons moved against the optimization, although
+compilation and host load varied between visits. The shape metadata
+path remains opt-in. The conservative 5,000,000-instruction
+broad-check checkpoint remains open.
+
+### Restored production default
+
+Commit `f05f13ada` restored value-tag checks by default. The native
+property read and native dynamic dispatch suites passed both the
+unset default and explicit opt-in in all three memory modes.
+All 12 focused executions passed. The guard exited zero at
+1,772,650,496 bytes peak sampled RSS.
+
+Managed receipt `20261206-061314-c979553c` built 33 parallel
+production C units. Executable SHA-256 was
+`ab0a4b1e295be8b56850539dfb8e34e2d60dacd3a0ea6cd8e1e20507e069c861`.
+Verified build-input SHA-256 was
+`530fffca329a9bbbbc3fe1a4cb6e4f12c921a2ec58045516e0bb94eb93490a26`.
+The build guard exited zero at 10,723,852,288 bytes peak sampled RSS.
+The explicit LibJS headless smoke exited zero. The comparison used
+the previous archive, references, Brave binary, capture boundaries
+and scope.
+
+| Pair | Vox | Brave lower | Brave upper | Vox bodies at capture |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,887,519,712 | 16,975,058,818 | 17,017,480,371 | 5,795 |
+| 2 | 27,692,974,515 | 17,129,029,366 | 17,160,036,179 | 5,411 |
+| 3 | 26,944,393,501 | 17,014,726,796 | 17,015,976,965 | 5,412 |
+| 4 | 27,836,900,862 | 17,224,178,317 | 17,230,641,683 | 5,794 |
+| 5 | 27,902,546,828 | 17,116,066,050 | 17,119,852,680 | 5,673 |
+| 6 | 26,657,848,202 | 16,991,741,372 | 16,994,279,173 | 5,411 |
+| 7 | 27,703,074,557 | 17,143,087,068 | 17,143,127,693 | 9,267 |
+
+Vox used a median of 27,692,974,515 instructions. Brave’s
+median lower bound was 17,116,066,050. The conservative
+highest-Vox/lowest-Brave-lower ratio was 1.6437.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and kernel exit checks.
+The driver and guard exited 1 on the performance gate.
+The guard adopted 54 processes and sampled 869,449,728
+bytes peak RSS. Trial-start one-minute loads were 9.98–15.84
+on 18 logical CPUs.
+
+The `warm` visit reported 9 misses and
+0 new bodies, with driver and guard exit
+1. It matched the active PNG.
+
+The `recharge` visit reported 0 misses and
+0 new bodies, with driver and guard exit
+0. It matched the active PNG.
+
+The `warm-retry` visit reported 9 misses and
+0 new bodies, with driver and guard exit
+1. It matched the active PNG.
+
+The active archive compiled 14,142 bodies in
+249 mapped batches without an external compiler
+invocation. The compiler-disabled fresh process reopened 4,401 bodies with zero misses.
+It ran 391,788 native entries and 14,119,623
+directly lowered steps. Both browsers exited zero and matched the
+active 1× PNG. Sampled peak RSS was 691,060,736
+and 539,508,736 bytes, respectively.
+
+A fresh signed-out window over the configured SOCKS route
+submitted the native input prompt and displayed “hello”.
+Both texts had positive rendered dimensions. LibJS ran 706,403
+native entries and 13,018,159 directly lowered steps.
+JavaScriptCore stayed uninitialized. The browser, driver and
+guard exited zero with no native errors and 1,020,772,352
+bytes peak sampled RSS. The window PNG SHA-256 was
+`3d99197a53597d0af0d8c102919b0d38f814991dcbe66134841e633d99be3c3c`.
+
 ## Dispatching LibJS lexer keywords by their initial code unit on December 6, 2026
 
 An instrumented cold archive visit on executable SHA-256
