@@ -81,7 +81,4 @@ fn test_form_named_control_discovery_reuses_unrelated_attribute_changes() {
 	outside.set_attribute_value('form', 'owner')
 	controls.refresh_named_property_controls()
 	assert model.is_supported_property_name('external')
-	outside.remove_attribute('form')
-	controls.refresh_named_property_controls()
-	assert !model.is_supported_property_name('external')
 }

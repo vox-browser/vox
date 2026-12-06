@@ -8,7 +8,7 @@ module html
 import dom
 import os
 
-const reuse_form_named_control_associations = os.getenv('VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS') != '0'
+const reuse_form_named_control_associations = os.getenv('VOX_LIBJS_REUSE_FORM_NAMED_CONTROL_ASSOCIATIONS') == '1'
 
 fn form_collection_never_sort(_ &dom.Element, _ &dom.Element) bool {
 	return false
