@@ -39,6 +39,57 @@ pub fn (mut vm VM) start_eager_native_startup_batch(options NativeCacheBatchOpti
 	if vm.has_eager_native_startup_work() { vm.start_native_cache_batch(true, options)! }
 }
 
+// The host can reach an idle VM between author callbacks while its timer and
+// the worker's completion still have to wait for the microtask drain. Map only
+// a bounded eager batch here, with the ordinary scheduler handling fallback.
+pub fn (mut vm VM) map_eager_native_startup_at_boundary() {
+	if !vm.native_code_cache_is_idle() || !vm.has_eager_native_startup_work() { return }
+	mut tier := vm.native_tier or { return }
+	mut cache := tier.persistent or { return }
+	if cache.background_batch != none || cache.eager_boundary_mapping_failed
+		|| !cache.can_map_packaged_batches() || cache.packaged_compiler.preamble == '' {
+		return
+	}
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	minimum_calls := cache.eager_startup_minimum_calls()
+	if !tier.resolve_hot_native_cache_keys(minimum_calls) { return }
+	stage := processmetrics.begin_thread_instruction_substage('libjs_native_eager_boundary_batch')
+	defer { stage.finish() }
+	if !cache.map_eager_startup_batch(vm, mut tier, minimum_calls) {
+		// Keep resolved keys in the normal queue so a later worker can retry
+		// or use the external compiler if the bundled mapping is unavailable.
+		cache.eager_boundary_mapping_failed = true
+	}
+}
+
+fn (cache &NativeCodeCache) eager_startup_minimum_calls() u64 {
+	return if cache.eager_startup_batches == 0 { native_initial_startup_calls } else { native_eager_startup_calls }
+}
+
+fn (mut cache NativeCodeCache) map_eager_startup_batch(vm &VM, mut tier NativeTier, minimum_calls u64) bool {
+	scratch := platform.begin_thread_scratch('LibJS eager native boundary batch')
+	defer { scratch.finish() }
+	keys, selected := cache.select_hot_native_cache_batch(vm, tier, minimum_calls) or { return false }
+	if selected.len == 0 { return true }
+	build := prepare_native_library_inputs(selected, cache.directory, cache.compiler, true,
+		native_arm64_lazy_staging, cache.packaged_compiler) or { return false }
+	defer { build.discard() }
+	if build.arm64_runner == '' { return false }
+	compiled := build.compile_mapped() or { return false }
+	publish_native_cache_batch(cache.directory, cache.abi, keys, compiled.stats) or {
+		compiled.close()
+		return false
+	}
+	scratch.leave()
+	cache.install_batch(mut tier, keys, compiled) or { return false }
+	cache.eager_startup_batches++
+	cache.stats.eager_selected_bodies += u64(keys.len)
+	cache.stats.eager_selected_instructions += u64(compiled.stats.compiled_instructions)
+	cache.stats.eager_boundary_batches++
+	return true
+}
+
 fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBatchOptions) ! {
 	if !vm.native_code_cache_is_idle() {
 		return error('Native disk cache compilation requires an idle VM')
@@ -49,8 +100,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 	quiet_hot_batch := !startup_only && tier.resolve_quiet_hot_native_batch()
 	minimum_calls := if quiet_hot_batch { native_eager_startup_calls }
 		else if !startup_only { u64(0) }
-		else if cache.eager_startup_batches == 0 { native_initial_startup_calls }
-		else { native_eager_startup_calls }
+		else { cache.eager_startup_minimum_calls() }
 	keys_ready := quiet_hot_batch || if startup_only { tier.resolve_hot_native_cache_keys(minimum_calls) }
 		else { tier.resolve_background_native_cache_keys() }
 	if !keys_ready || cache.pending.len == 0 { return }

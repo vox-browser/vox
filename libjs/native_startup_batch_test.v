@@ -351,6 +351,91 @@ fn test_packaged_compiler_can_start_a_full_batch_before_resolving_later_keys() {
 	}
 }
 
+fn create_startup_test_compiler(directory string) !PackagedNativeCompiler {
+	runner_source := os.join_path(directory, 'runner.c')
+	runner := os.join_path(directory, 'runner.dylib')
+	object := os.join_path(directory, 'runner.o')
+	write_native_bulk_runner_source(runner_source)!
+	run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing',
+		'-c', runner_source, '-o', object])!
+	run_native_compiler(['/usr/bin/clang', '-dynamiclib', '-Wl,-exported_symbol,_vox_arm64_bulk_dispatch',
+		object, '-o', runner])!
+	mut preamble := strings.new_builder(16_384)
+	write_native_preamble(mut preamble, true, true)
+	return PackagedNativeCompiler{preamble: preamble.str(), object: object, arm64: runner}
+}
+
+fn test_idle_script_boundary_installs_hot_code_before_the_next_entry() {
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		if !eager_native_startup_enabled(native_cache_eager_startup_setting, 'runner', '/usr/bin/clang')
+			|| !native_cache_prioritize_startup || native_regenerate_packaged_preamble { return }
+		root := os.join_path(os.temp_dir(), 'vox-eager-boundary-' + rand.uuid_v4())
+		os.mkdir_all(root)!
+		defer { os.rmdir_all(root) or {} }
+		compiler := create_startup_test_compiler(root)!
+		for broken_runner in [false, true] {
+			check_eager_script_boundary(os.join_path(root, '${broken_runner}'), compiler, broken_runner)!
+		}
+	}
+}
+
+fn check_eager_script_boundary(directory string, compiler PackagedNativeCompiler, broken_runner bool) ! {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	defer { vm.close_native_code() or {} }
+	mut tier := vm.native_tier or { return error('Missing native tier') }
+	original := tier.persistent or { return error('Missing native cache') }
+	runner := if broken_runner { compiler.object } else { compiler.arm64 }
+	mut cache := &NativeCodeCache{
+		...*original
+		arm64_runner: runner
+		packaged_compiler: PackagedNativeCompiler{...compiler, arm64: runner}
+	}
+	tier.persistent = cache
+	mut source := strings.new_builder(16_384)
+	for index in 0 .. cold_native_cache_key_batch_size + 16 {
+		source.writeln('function cold${index}(){return ${index}} cold${index}();')
+	}
+	mut cold := Script.parse(source.str(), vm.realm(), 'boundary-cold.js', unsafe { nil })!
+	vm.run(mut cold)!
+	hot_source := 'function boundaryHot(n) { return n + 2 } for(var i=0;i<40;i++) boundaryHot(i); boundaryHot(40)'
+	mut hot := Script.parse(hot_source, vm.realm(), 'boundary-hot.js', unsafe { nil })!
+	assert vm.run(mut hot)!.as_i32() == 42
+	assert vm.has_eager_native_startup_work()
+	before := vm.native_code_cache_stats()
+	vm.map_eager_native_startup_at_boundary()
+	assert !vm.has_background_native_cache_batch()
+	after := vm.native_code_cache_stats()
+	assert after.deferred_key_executables == before.deferred_key_executables - 1
+	assert after.compiler_invocations == 0
+	assert cache.eager_boundary_mapping_failed == broken_runner
+	assert after.eager_boundary_batches == u64(!broken_runner)
+	assert after.mapped_batches == u64(!broken_runner)
+	if broken_runner { assert cache.pending.len == 1 }
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut hot)!.as_i32() == 42
+	assert vm.diagnose_native_code(false)!.entries == if broken_runner { u64(0) } else { u64(41) }
+	if !broken_runner {
+		mut revisit := VM.create()
+		create_simple_execution_context(mut revisit)
+		revisit.enable_native_code_cache(directory, '/usr/bin/false')!
+		defer { revisit.close_native_code() or {} }
+		mut revisit_tier := revisit.native_tier or { return error('Missing revisit tier') }
+		revisit_cache := revisit_tier.persistent or { return error('Missing revisit cache') }
+		revisit_tier.persistent = &NativeCodeCache{...*revisit_cache, arm64_runner: compiler.arm64}
+		revisit.diagnose_native_code(true)!
+		mut cached := Script.parse(hot_source, revisit.realm(), 'boundary-hot.js', unsafe { nil })!
+		assert revisit.run(mut cached)!.as_i32() == 42
+		assert revisit.native_code_cache_stats().cache_hits == 1
+		assert revisit.diagnose_native_code(false)!.entries == 41
+	}
+}
+
 fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 	$if macos && arm64 {
 		native_bulk_functions_for_test = true
@@ -358,16 +443,7 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		directory := os.join_path(os.temp_dir(), 'vox-native-quiet-startup-' + rand.uuid_v4())
 		defer { os.rmdir_all(directory) or {} }
 		os.mkdir_all(directory)!
-		runner_source := os.join_path(directory, 'runner.c')
-		runner := os.join_path(directory, 'runner.dylib')
-		object := os.join_path(directory, 'runner.o')
-		write_native_bulk_runner_source(runner_source)!
-		run_native_compiler(['/usr/bin/clang', '-O2', '-std=c11', '-fno-strict-aliasing',
-			'-c', runner_source, '-o', object])!
-		run_native_compiler(['/usr/bin/clang', '-dynamiclib', '-Wl,-exported_symbol,_vox_arm64_bulk_dispatch',
-			object, '-o', runner])!
-		mut preamble := strings.new_builder(16_384)
-		write_native_preamble(mut preamble, true, true)
+		compiler := create_startup_test_compiler(directory)!
 
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
@@ -378,8 +454,8 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		original := tier.persistent?
 		mut cache := &NativeCodeCache{
 			...*original
-			arm64_runner: runner
-			packaged_compiler: PackagedNativeCompiler{preamble: preamble.str(), object: object, arm64: runner}
+			arm64_runner: compiler.arm64
+			packaged_compiler: compiler
 		}
 		tier.persistent = cache
 		mut script := Script.parse('function hot(x) { return x + 1 } hot(1); hot(41);', vm.realm(),
@@ -395,7 +471,7 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 		hot := cache.pending[batch.keys[0]]!
 		assert hot.name.str() == 'hot'
 		expected_mapped := native_cache_map_quiet_startup && !native_regenerate_packaged_preamble
-			&& native_packaged_arm64_batches_enabled(runner, cache.compiler)
+			&& native_packaged_arm64_batches_enabled(compiler.arm64, cache.compiler)
 		assert batch.build.optimization == (if expected_mapped { NativeLibraryOptimization.fast_isel } else { .optimized })
 		if expected_mapped && native_arm64_lazy_staging {
 			assert batch.build.arm64_image.len > 0

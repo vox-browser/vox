@@ -11,6 +11,7 @@ const native_cache_max_wait_ms = 3000
 const native_cache_batch_delay_ms = 50
 const keep_abandoned_native_work = os.getenv('VOX_LIBJS_KEEP_ABANDONED_NATIVE_WORK') != ''
 const poll_document_native_cache = os.getenv('VOX_LIBJS_NATIVE_COMPLETION_POLL') == '1'
+const map_native_eager_at_script_boundary = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_AT_SCRIPT_BOUNDARY') == '1'
 
 // Every LibJS document uses its profile's persistent executable cache. Ordinary
 // standalone Runtime.evaluate calls and the JavaScriptCore backend are unaffected.
@@ -117,6 +118,9 @@ fn (runtime &Runtime) schedule_document_native_cache() {
 				defer { heap_scope.finish() }
 				runtime.advance_document_native_cache()
 			})
+		}
+		if map_native_eager_at_script_boundary && now < owner.libjs_native_cache_deadline_ {
+			owner.agent_vm.map_eager_native_startup_at_boundary()
 		}
 		if owner.agent_vm.has_eager_native_startup_work() {
 			mut timer := owner.libjs_native_cache_timer_
