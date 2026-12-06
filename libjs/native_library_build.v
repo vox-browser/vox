@@ -15,6 +15,12 @@ const native_compiler_arm64_object = os.getenv('VOX_LIBJS_NATIVE_ARM64_OBJECT') 
 const native_regenerate_packaged_preamble = os.getenv('VOX_LIBJS_REGENERATE_PACKAGED_PREAMBLE') == '1'
 const native_arm64_stage_mapped_jobs = os.getenv('VOX_LIBJS_NATIVE_ARM64_STAGE_MAPPED_JOBS') == '1'
 
+fn write_native_compiler_diagnostic(message string) {
+	// Include the newline in one write so the compiler and main-thread
+	// instruction trace can share stderr without joining their records.
+	eprint('LibJS native compiler: ${message}\n')
+}
+
 $if macos && arm64 {
 	fn C.rename(source &char, destination &char) i32
 }
@@ -269,7 +275,7 @@ fn (build &NativeLibraryBuild) link_native_object(output string) bool {
 	input := os.join_path(build.job, 'code.o')
 	run_native_compiler([build.compiler, '-dynamiclib', input, build.runner_object,
 		'-Wl,-unexported_symbol,${native_arm64_bulk_dispatch_symbol}', '-o', output]) or { return false }
-	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: linked emitted arm64 object') }
+	if diagnose_native_compiler_preamble { write_native_compiler_diagnostic('linked emitted arm64 object') }
 	return true
 }
 
@@ -281,7 +287,7 @@ fn (build &NativeLibraryBuild) compile_as_assembly(output string) bool {
 	args << ['-dynamiclib', '-x', 'assembler', input, '-x', 'none', build.runner_object,
 		'-Wl,-unexported_symbol,${native_arm64_bulk_dispatch_symbol}', '-o', output]
 	run_native_compiler(args) or { return false }
-	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used arm64 bulk assembly') }
+	if diagnose_native_compiler_preamble { write_native_compiler_diagnostic('used arm64 bulk assembly') }
 	return true
 }
 
@@ -337,8 +343,8 @@ fn (build &NativeLibraryBuild) compile_with_preamble(args []string, input string
 		os.rm(compiled) or {}
 		return false
 	}
-	if diagnose_native_compiler_preamble { eprintln('LibJS native compiler: used precompiled header') }
-	if diagnose_native_compiler_preamble && build.runner_object != '' { eprintln('LibJS native compiler: used packaged bulk runner') }
+	if diagnose_native_compiler_preamble { write_native_compiler_diagnostic('used precompiled header') }
+	if diagnose_native_compiler_preamble && build.runner_object != '' { write_native_compiler_diagnostic('used packaged bulk runner') }
 	return true
 }
 
@@ -358,7 +364,7 @@ fn (build &NativeLibraryBuild) compile_prepared() !NativeCompiledLibrary {
 			return compiled
 		} else {
 			if diagnose_native_compiler_preamble {
-				eprintln('LibJS native compiler: could not map arm64 batch: ${err.msg()}')
+				write_native_compiler_diagnostic('could not map arm64 batch: ${err.msg()}')
 			}
 		}
 	}
@@ -395,7 +401,7 @@ fn (build &NativeLibraryBuild) compile_mapped() !NativeCompiledLibrary {
 	keep = true
 	if diagnose_native_compiler_preamble {
 		mode := if build.arm64_image.len > 0 { 'from retained operands' } else { 'from staged file' }
-		eprintln('LibJS native compiler: mapped arm64 batch in-process ${mode}')
+		write_native_compiler_diagnostic('mapped arm64 batch in-process ${mode}')
 	}
 	return NativeCompiledLibrary{
 		handle: image.handle

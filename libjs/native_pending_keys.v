@@ -34,7 +34,7 @@ fn (mut cache NativeCodeCache) set_pending_executable(key string, executable &Ex
 		}
 		cache.pending_key_index = index
 		if diagnose_native_compiler_preamble {
-			eprintln('LibJS native compiler: indexed ${cache.pending.len} pending keys')
+			write_native_compiler_diagnostic('indexed ${cache.pending.len} pending keys')
 		}
 	}
 }

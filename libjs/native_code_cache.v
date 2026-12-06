@@ -756,7 +756,7 @@ fn native_pending_batch_candidates(pending []string) []string {
 			if native_refine_pending_key_prefix && bucket_sizes[cutoff] - needed >= native_batch_receipt_limit / 2 {
 				refine_native_pending_key_prefix(mut candidates, cutoff, needed)
 				if diagnose_native_compiler_preamble && candidates.len < kept {
-					eprintln('LibJS native compiler: narrowed pending batch from ${kept} to ${candidates.len} candidates')
+					write_native_compiler_diagnostic('narrowed pending batch from ${kept} to ${candidates.len} candidates')
 				}
 			}
 		}
