@@ -72,6 +72,7 @@ pub mut:
 	generic_fallbacks []NativeFallbackActivity
 	primitive_string_additions u64
 	native_addition_steps u64
+	native_property_write_fallback_steps u64
 	interpreted_addition_steps u64
 	fused_short_ascii_fly_scans u64
 	reused_string_constant_operands u64
@@ -376,7 +377,7 @@ enum NativeSlowHandler as u8 {
 
 const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
 // Only compact compiler-owned invocations can use shaped stores, literal
-// definitions and membership checks. The wide/checked table keeps their VM paths.
+// definitions and membership checks. Checked operands keep generic dispatch.
 const native_slow_handlers_with_slots = build_native_slow_handlers(true)
 const native_slow_handlers_without_slots = build_native_slow_handlers(false)
 
@@ -384,7 +385,9 @@ const native_slow_handlers_without_slots = build_native_slow_handlers(false)
 fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 	return match op {
 		.put_property {
-			if has_slots && native_shaped_property_writes { NativeSlowHandler.property_write } else { .generic }
+			if direct_native_property_write_dispatch || (has_slots && native_shaped_property_writes) {
+				NativeSlowHandler.property_write
+			} else { .generic }
 		}
 		.define_property {
 			if has_slots && fast_literal_data_definitions { NativeSlowHandler.literal } else { .generic }
@@ -447,8 +450,9 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		if !use_native_dynamic_dispatch() { handler = .generic }
 	}
 	if handler == .property_write {
-		if use_direct_accessor_dispatch() && native_write_shaped_property(frame, invocation.executable,
-			pc, unsafe { &invocation.operand_slots[pc] }) {
+		if has_slots && native_shaped_property_writes && use_direct_accessor_dispatch()
+			&& native_write_shaped_property(frame, invocation.executable, pc,
+				unsafe { &invocation.operand_slots[pc] }) {
 			if diagnostic_tier != unsafe { nil } {
 				diagnostic_tier.activity.direct_slow_steps++
 				diagnostic_tier.activity.native_shaped_property_stores++
@@ -456,7 +460,7 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			frame.program_counter = pc + 1
 			return pc + 1
 		}
-		handler = .generic
+		if !direct_native_property_write_dispatch { handler = .generic }
 	}
 	if diagnostic_tier != unsafe { nil } {
 		if handler == .generic {
@@ -496,6 +500,11 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_addition_steps++ }
 			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
 			vm.execute_native_addition(mut frame, instruction, invocation.executable, slots, pc)
+		}
+		else if handler == .property_write {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_property_write_fallback_steps++ }
+			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
+			vm.execute_native_property_write(frame, instruction, invocation.executable, slots, pc)
 		}
 		else {
 			slots := if has_slots {

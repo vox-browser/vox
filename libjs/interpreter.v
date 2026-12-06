@@ -109,20 +109,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = vm.execute_binding_read(instruction, executable, false)!
 		}
 		.put_property {
-			// SlowPaths.cpp::asm_slow_path_put_by_value and PropertyAccess.h's
-			// PutKind::Normal: coerce the retained key after evaluating the RHS.
-			// Ladybird 74a0613d1d79: ToObject rejects a nullish base before
-			// ToPropertyKey can execute user code.
-			if left.is_nullish() {
-				name := if right.is_string() { right.as_string().str() } else { right.str() }
-				if instruction.strict {
-					return vm.throw_error_type(.type_error, .reference_nullish_set_property, name,
-						left.str())
-				}
-				return vm.throw_error_type(.type_error, .to_object_null_or_undefined_with_property,
-					name, left.str())
-			}
-			vm.execute_property_write(instruction, executable, left, right, source)!
+			vm.execute_normal_property_write(instruction, executable, left, right, source)!
 		}
 		.get_callee_and_this {
 			value, this_value := vm.execute_callee_read(instruction, executable, false)!
@@ -673,6 +660,20 @@ fn compute_inline_handlers() []u8 {
 		}
 	}
 	return handlers
+}
+
+// SlowPaths.cpp::asm_slow_path_put_by_value and PropertyAccess.h's PutKind::Normal.
+// Reject a nullish base before ToPropertyKey can execute author code.
+fn (mut vm VM) execute_normal_property_write(instruction &Instruction, executable &Executable, left Value, right Value, source Value) ! {
+	if left.is_nullish() {
+		name := if right.is_string() { right.as_string().str() } else { right.str() }
+		if instruction.strict {
+			return vm.throw_error_type(.type_error, .reference_nullish_set_property, name, left.str())
+		}
+		return vm.throw_error_type(.type_error, .to_object_null_or_undefined_with_property, name,
+			left.str())
+	}
+	return vm.execute_property_write(instruction, executable, left, right, source)
 }
 
 // put_property after the nullish-base check: ToPropertyKey, then the hinted

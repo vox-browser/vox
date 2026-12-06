@@ -253,9 +253,10 @@ fn test_native_dynamic_handler_dispatch_keeps_exact_budget_and_unwinding() {
 	defer { os.rmdir_all(cache) or {} }
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
-	mut script := dynamic_test_script(mut vm, 'function read(o){return o.x} function use(f,o){try{return f(o)}finally{}} use(read,{x:42})')!
+	mut script := dynamic_test_script(mut vm, 'function write(o){o.x=42;return o.value} function use(f,o){try{return f(o)}finally{}} use(write,{set x(v){this.value=v}})')!
 	assert vm.run(mut script)!.as_double() == 42
 	vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 	for budget in 1 .. 100 {
@@ -378,9 +379,21 @@ fn test_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 		var threw = false;
 		Object.defineProperty(first, "x", { writable: false });
 		try { store(first, "x", 99); } catch (error) { threw = error instanceof TypeError; }
+		var effects = "", child = Object.create({ set x(v) { effects += this.label + v; } });
+		child.label = "s";
+		store(child, "x", 5);
+		var proxy = new Proxy({}, { set(target, name, value, receiver) {
+			if (receiver !== proxy || name !== "x") throw "receiver";
+			effects += "p" + value;
+			return true;
+		} });
+		store(proxy, "x", 6);
+		var nullBase = false, setterThrew = false;
+		try { store(null, key, 7); } catch (error) { nullBase = error instanceof TypeError; }
+		try { store({ set x(v) { throw v; } }, "x", 8); } catch (error) { setterThrew = error === 8; }
 		threw && first.x === 13 && first.y === 0 && revised.x === 12 && revised.y === 2 &&
 			coercions === 1 && setterValue === 31 && array.length === 1 &&
-			aliases[2] === 21 && aliases["02"] === 22;
+			aliases[2] === 21 && aliases["02"] === 22 && effects === "s5p6" && nullBase && setterThrew;
 	'
 	for native in [false, true] {
 		vm.use_native_code(native)!
@@ -388,6 +401,9 @@ fn test_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 		assert dynamic_test_run(mut vm, source)!.to_boolean()
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.entries > 0) == native
+		direct := native && direct_native_property_write_dispatch
+		assert (activity.native_property_write_fallback_steps > 0) == direct
+		assert activity.generic_fallbacks.any(it.opcode == 'put_property') == (native && !direct)
 		revised := vm.realm().global_object_record().get(mut vm, PropertyName.from_str('revised'))!.as_object()
 		shaped := revised.property_shape != unsafe { nil } && use_direct_accessor_dispatch()
 		if native && shaped && native_shaped_property_writes && !resolve_slow_operands && !checked_interpreter_operands {

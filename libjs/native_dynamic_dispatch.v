@@ -4,6 +4,8 @@ import os
 
 const interpreted_shaped_string_reads = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_STRING_READS') != '0'
 const compact_call_dispatch = os.getenv('VOX_LIBJS_COMPACT_CALL_DISPATCH') != '0'
+const direct_native_property_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES') != '0'
+	&& !checked_interpreter_operands
 
 $if test {
 	__global fast_binding_reads_disabled bool
@@ -511,6 +513,29 @@ fn (mut vm VM) execute_native_binding_write(frame &ExecutionContext, instruction
 		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
 	}
 	vm.execute_binding_write(instruction, executable, value)!
+	return pc + 1
+}
+
+fn (mut vm VM) execute_native_property_write(frame &ExecutionContext, instruction &Instruction,
+	executable &Executable, slots &OperandSlots, pc u32) !u32 {
+	left_slot, key_slot, source_slot := if slots != unsafe { nil } {
+		u32(slots.lhs), u32(slots.rhs), u32(slots.src)
+	} else {
+		instruction.lhs.validated_slot(executable), instruction.rhs.validated_slot(executable),
+			instruction.src.validated_slot(executable)
+	}
+	length := u64(frame.values.len)
+	if u64(left_slot) >= length || u64(key_slot) >= length || u64(source_slot) >= length {
+		return error('Bytecode frame value index out of range')
+	}
+	values := unsafe { &Value(frame.values.data) }
+	left, right, source := unsafe { values[left_slot] }, unsafe { values[key_slot] }, unsafe { values[source_slot] }
+	if u64(left.bits) == value_empty_bits || u64(right.bits) == value_empty_bits
+		|| u64(source.bits) == value_empty_bits {
+		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+	}
+	// Key coercion and setters can replace the active frame's value storage.
+	vm.execute_normal_property_write(instruction, executable, left, right, source)!
 	return pc + 1
 }
 
