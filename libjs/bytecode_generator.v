@@ -137,6 +137,7 @@ fn (mut generator BytecodeGenerator) constant(value Value) Operand {
 }
 
 const identifier_index_minimum = 16
+const direct_compiler_identifier_lookup = os.getenv('VOX_LIBJS_DIRECT_COMPILER_IDENTIFIER_LOOKUP') != '0'
 
 // Whether global_bindings has a non-lexical entry named `name`. The list
 // only grows, so entries are indexed once, after the first sixteen.
@@ -169,27 +170,48 @@ fn (mut generator BytecodeGenerator) has_var_binding(name Utf16String) bool {
 
 fn (mut generator BytecodeGenerator) identifier(name Utf16String) u32 {
 	table := generator.executable.identifier_table
+	index := u32(table.len)
 	if table.len < identifier_index_minimum {
-		for index, existing in table {
-			if existing == name { return u32(index) }
+		if direct_compiler_identifier_lookup {
+			// The span owns every record up to table.len. Reject different
+			// lengths before passing a full string view to the comparison.
+			entries := unsafe { &Utf16String(table.data) }
+			for position in 0 .. table.len {
+				existing := unsafe { &entries[position] }
+				if existing.count == name.count && *existing == name { return u32(position) }
+			}
+		} else {
+			for position, existing in table {
+				if existing == name { return u32(position) }
+			}
 		}
 	} else {
 		if generator.identifier_positions.count != table.len {
 			// The first lookup past the minimum (or after a direct table edit)
 			// indexes every entry.
-			generator.identifier_positions.clear()
+			if direct_compiler_identifier_lookup {
+				generator.identifier_positions.reset_for_entries(table.len + 1)
+			} else {
+				generator.identifier_positions.clear()
+			}
 			for index, existing in table { generator.index_identifier(existing, index) }
 		}
 		mut hash := binding_lookup_hash(name)
 		for {
-			position := generator.identifier_positions.get(hash) or { break }
+			position := generator.identifier_positions.get(hash) or {
+				// This is the first free hash after any collisions. The
+				// append can use it without hashing and scanning again.
+				if direct_compiler_identifier_lookup { generator.identifier_positions.set(hash, int(index)) }
+				break
+			}
 			if table[position] == name { return u32(position) }
 			hash++
 		}
 	}
-	index := u32(table.len)
 	generator.executable.identifier_table << name.clone()
-	if table.len >= identifier_index_minimum { generator.index_identifier(name, int(index)) }
+	if !direct_compiler_identifier_lookup && table.len >= identifier_index_minimum {
+		generator.index_identifier(name, int(index))
+	}
 	return index
 }
 

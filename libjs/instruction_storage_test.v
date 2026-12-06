@@ -40,6 +40,28 @@ fn test_instruction_holds_no_pointers() {
 	}
 }
 
+fn test_compiler_identifier_table_reuses_exact_names_across_growth() {
+	mut generator := BytecodeGenerator{executable: &Executable{}}
+	names := ['name', 'same', 'κλ', 'κμ', 'x', 'xyz']
+	for index, name in names {
+		assert generator.identifier(utf16_string(name)) == u32(index)
+	}
+	for index in names.len .. 80 {
+		assert generator.identifier(utf16_string('identifier${index}')) == u32(index)
+		assert generator.identifier(utf16_string('κμ')) == 3
+		assert generator.identifier(utf16_string('name')) == 0
+	}
+	for index in names.len .. 80 {
+		assert generator.identifier(utf16_string('identifier${index}')) == u32(index)
+	}
+	mut units := [u16(0xd800)]
+	assert generator.identifier(Utf16String.from_units(units)) == 80
+	units[0] = 0xd801
+	assert generator.identifier(Utf16String.from_units(units)) == 81
+	assert generator.identifier(Utf16String.from_units([u16(0xd800)])) == 80
+	assert generator.executable.identifier_table.len == 82
+}
+
 fn test_compiler_output_reservation_does_not_publish_unused_slots() {
 	mut generator := BytecodeGenerator{
 		executable: &Executable{registers_and_locals_count: reserved_register_count}
@@ -110,8 +132,10 @@ fn test_compiler_output_survives_repeated_buffer_growth() {
 	repetitions := 10000
 	mut source := strings.new_builder(repetitions * 26 + 80)
 	source.write_string('function add(a,b){return a+b}\nvar result=0;\n')
-	for _ in 0 .. repetitions {
-		source.write_string('result=add(result,2);\n')
+	for index in 0 .. repetitions {
+		// Distinct immediates still grow the constant table when enabled
+		// operand reuse deduplicates repeated values.
+		source.write_string('result=add(result,${index});\n')
 	}
 	source.write_string('result')
 
@@ -140,7 +164,7 @@ fn test_compiler_output_survives_repeated_buffer_growth() {
 	final_source_line := u32(repetitions + 3)
 	assert executable.bytecode_source_positions.any(it.start.line == final_source_line)
 	result := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 500000})!
-	assert result.as_i32() == repetitions * 2
+	assert result.as_i32() == repetitions * (repetitions - 1) / 2
 }
 
 fn test_published_integer_records_are_atomic_and_values_are_scanned() {
