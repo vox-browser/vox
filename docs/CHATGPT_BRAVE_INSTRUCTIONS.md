@@ -1,5 +1,210 @@
 # ChatGPT instruction comparison
 
+## Entering LibJS function body scopes directly on December 7, 2026
+
+A prior compiler-disabled ChatGPT replay recorded 32,113 function
+body entries in the general native fallback dispatcher. A function
+with default, destructured or rest parameters creates a separate
+environment on entering its body. For ordinary declarative and
+function parameter records, LibJS now finds a named binding and
+reads the live slot directly. Initialization of the body's own
+bindings still uses the existing checks. Other environment types
+retain their interface calls. Both execution tiers dispatch this
+opcode directly with the normal instruction charge and exception
+handling. Checked operands retain the generic path.
+`VOX_LIBJS_DIRECT_FUNCTION_BODY_ENTRY=0` selects the same-executable
+control and shares the bytecode and native cache identities.
+
+### Focused measurements
+
+Seven alternating fresh-process pairs per fixture called the test
+function 12,000 times under production preallocation. Each process
+verified the result and balanced interpreter stack. The compiled
+variants reopened the same native bodies with Clang disabled and
+zero misses or compiler calls. Separate 64-iteration diagnostics
+confirmed matching native entries and directly lowered steps.
+
+| Tier | Fixture | Generic median | Direct median | Change | Direct body entries in diagnostic |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Native | Default parameter with no body vars | 62,359,909 | 61,171,149 | -1.91% | 64 |
+| Native | Four copied parameters | 137,265,146 | 129,099,736 | -5.95% | 64 |
+| Native | Eight copied parameters and six absent names | 282,590,416 | 261,043,302 | -7.62% | 64 |
+| Native | Simple parameters | 38,350,943 | 38,324,571 | -0.07% | 0 |
+| Interpreter | Default parameter with no body vars | 59,364,771 | 57,870,403 | -2.52% | 64 |
+| Interpreter | Four copied parameters | 129,678,165 | 121,225,404 | -6.52% | 64 |
+| Interpreter | Eight copied parameters and six absent names | 270,000,545 | 248,297,318 | -8.04% | 64 |
+| Interpreter | Simple parameters | 37,396,809 | 37,362,083 | -0.09% | 0 |
+
+| Native pair | Default parameter with no body vars, generic / direct | Four copied parameters, generic / direct | Eight copied parameters and six absent names, generic / direct | Simple parameters, generic / direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 62,359,909 / 61,167,227 | 137,251,775 / 129,161,147 | 282,443,802 / 261,227,264 | 38,350,943 / 38,316,130 |
+| 2 | 62,317,010 / 61,179,880 | 137,265,146 / 129,099,736 | 282,446,613 / 261,011,990 | 38,357,340 / 38,324,355 |
+| 3 | 62,359,033 / 61,159,361 | 137,262,259 / 129,069,942 | 282,513,689 / 261,021,798 | 38,353,045 / 38,351,497 |
+| 4 | 62,378,423 / 61,223,722 | 137,223,432 / 129,078,221 | 282,674,558 / 261,105,627 | 38,374,810 / 38,317,250 |
+| 5 | 62,424,391 / 61,204,951 | 137,357,793 / 129,175,482 | 282,590,416 / 261,038,348 | 38,334,704 / 38,324,571 |
+| 6 | 62,362,282 / 61,162,593 | 137,334,689 / 129,239,669 | 282,608,246 / 261,119,815 | 38,316,182 / 38,366,417 |
+| 7 | 62,348,482 / 61,171,149 | 137,285,905 / 129,072,065 | 282,592,185 / 261,043,302 | 38,318,050 / 38,359,729 |
+
+| Interpreter pair | Default parameter with no body vars, generic / direct | Four copied parameters, generic / direct | Eight copied parameters and six absent names, generic / direct | Simple parameters, generic / direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 59,422,002 / 57,909,891 | 129,697,513 / 121,248,915 | 270,000,545 / 248,283,641 | 37,396,809 / 37,355,661 |
+| 2 | 59,339,107 / 57,870,403 | 129,644,619 / 121,405,237 | 269,982,493 / 248,358,912 | 37,483,646 / 37,390,466 |
+| 3 | 59,389,591 / 57,855,297 | 129,678,165 / 121,211,339 | 269,932,901 / 248,424,123 | 37,366,130 / 37,370,367 |
+| 4 | 59,364,771 / 57,843,903 | 129,806,002 / 121,318,700 | 270,083,338 / 248,224,756 | 37,365,101 / 37,362,083 |
+| 5 | 59,407,713 / 57,843,315 | 129,653,088 / 121,225,404 | 270,054,948 / 248,241,515 | 37,476,788 / 37,357,976 |
+| 6 | 59,336,493 / 57,903,847 | 129,656,890 / 121,179,831 | 269,944,844 / 248,381,312 | 37,358,855 / 37,355,244 |
+| 7 | 59,336,601 / 57,876,287 | 129,731,189 / 121,198,827 | 270,134,486 / 248,297,318 | 37,398,357 / 37,365,128 |
+
+The fixture source and executable SHA-256 values were
+`42fe0bb2682189b322e98893f5dd6bc4c866c86fcaea5d927138902fbb3392e6`
+and `48fedc1ff73d9ad44740c40d5c5db0f82b773aac7299415ff12d607e8f95a88f`.
+The combined fixture build and measurement guard exited zero
+at 2,253,537,280 bytes peak sampled RSS. One-minute load ranged from
+3.19 to 3.42 on 18 logical CPUs.
+
+### Focused verification
+
+Function parameters, the bytecode cache, compiler validation,
+generator pattern cleanup and async execution passed with both
+policies under default GC, no GC and poisoned production
+preallocation. The parameter suite also passed with checked
+and full-width operands in each mode, for 36 passing runs.
+The regression checks copied and absent bindings, an uninitialized
+parameter error, scope retention on failure and the actual
+dispatch path after reopening the native cache.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The three guards sampled
+1,048,231,936, 1,040,400,384 and 1,679,654,912 bytes peak RSS.
+The exact upstream AST comparison passed 99 of 100 and exited 1 on
+the existing `classes.js` mismatch at 982,056,960 bytes peak RSS.
+
+### Managed browser and archive protocol
+
+Commit `bdbefe694` ran in a
+33-unit C `-prod -parallel-cc` build.
+Its executable SHA-256 was
+`5ed5e8331787b44192feba7e37cec6d057ff9ffd8282aa717208e840ef2661d6`.
+The production seal
+`2a377cd4cfaddbb9ef0078ef086a30a473f0c0ba3e18ef975519e44875983fad`
+included existing worktree edits outside this commit.
+The build and headless smoke guards exited zero at
+10,838,425,600 and 90,095,616 bytes peak sampled RSS.
+
+The comparison used the sealed homepage's original origins and
+author scripts. Each browser had an unfocused 1024×768 document at
+2×, five seconds of settling and a fresh private profile and cache.
+OS filesystem and shader caches were retained. Window bounds were
+verified within the laptop's built-in display. The guard adopted
+roots and helpers through the observer's private process registry.
+
+Exclusive resource-coalition counters start at coalition creation
+and include exited owned tasks. Vox counts through completed
+PNG encoding. Brave brackets delivery of the PNG over CDP.
+Content and pixel checks and teardown follow capture. GPU and
+outside service instructions are excluded.
+
+The comparison pinned 1,411 files. The sealed manifest
+and unchanged PNG reference SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Same-executable cold controls
+
+| Pair | Generic instructions | Direct instructions | Native bodies, generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,030,207,173 | 25,602,573,000 | 3,876 / 3,877 |
+| 2 | 25,900,669,542 | 25,574,575,461 | 3,875 / 3,743 |
+| 3 | 25,609,150,897 | 25,618,697,718 | 3,868 / 3,868 |
+| 4 | 26,755,757,211 | 25,771,760,951 | 4,128 / 4,123 |
+
+Direct dispatch used fewer instructions in three of four pairs.
+The generic median was 25,965,438,357.5 and the direct median was
+25,610,635,359.0 (-1.37%). Compilation volume
+varied. The pair with the same number of compiled bodies used
+0.04% more instructions with direct dispatch. The whole-page effect
+remains uncertain.
+The observer exited 0. The guard reported `completed` and adopted
+24 processes at 759,791,616 bytes peak sampled RSS.
+Launches began at 21:14:11–21:15:11 UTC with one-minute loads
+of 5.43–7.61 on 18 logical CPUs.
+
+### Seven cold pairs against Brave
+
+Brave reported `Chrome/158.0.8127.108`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,868,788,513 | 3,866 | 17,007,811,878–17,020,412,482 |
+| 2 | 25,860,740,235 | 5,411 | 17,016,780,884–17,026,248,683 |
+| 3 | 25,955,644,074 | 4,899 | 16,972,400,531–16,972,420,000 |
+| 4 | 26,174,233,210 | 5,157 | 17,010,753,732–17,013,914,172 |
+| 5 | 26,278,610,772 | 5,020 | 16,963,285,560–16,973,156,906 |
+| 6 | 27,060,402,885 | 9,255 | 17,281,310,633–17,312,223,173 |
+| 7 | 26,070,328,689 | 4,770 | 16,946,891,572–16,959,161,780 |
+
+Vox used 26,070,328,689 median instructions. Brave's median lower
+bound was 17,007,811,878. The highest Vox upper bound divided by
+the lowest Brave lower bound was 1.5968. The 0.90 integer
+gate failed.
+The benchmark's 0.95 gate failed.
+Every browser exited zero and passed the content, exact-pixel
+and ownership checks.
+The observer exited 1. The guard reported `completed` and adopted
+60 processes at 868,761,600 bytes peak sampled RSS.
+Launches began at 21:15:25–21:17:30 UTC with one-minute loads
+of 5.20–9.59 on 18 logical CPUs.
+
+### Runtime use and live verification
+
+The archive diagnostics used the same binary and exact reference
+on the built-in display. Training settled for 27 seconds.
+The other diagnostic runs settled for eight seconds. Compiler-disabled
+revisits started fresh with private copies of a closed training cache.
+
+| Run | New native bodies | Hits / misses | Native entries | Direct body entries, interpreted / compiled | Browser / observer exit | Guard peak RSS bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| train | 14,153 | 0 / 4,420 | 23,769 | 32,109 / 10 | 0 / 0 | 724,336,640 |
+| revisit | 0 | 4,394 / 1 | 391,778 | 0 / 32,100 | 0 / 1 | 577,404,928 |
+| train2-control | 1 | 4,394 / 1 | 391,772 | 0 / 0 | 0 / 0 | 567,197,696 |
+| revisit2 | 0 | 4,395 / 0 | 391,775 | 0 / 32,100 | 0 / 0 | 569,147,392 |
+| trace | 9,420 | 0 / 4,410 | 28,805 | 28,204 / 3,888 | 0 / 0 | 727,990,272 |
+
+The `revisit` native-cache check reported `capture: cache_misses must be zero`, `capture: native compiler/cache error is present or unverified`, `shutdown: cache_misses must be zero`, `shutdown: native compiler/cache error is present or unverified`.
+
+The first compiler-disabled revisit missed one body. The second
+training run compiled one additional body. The compiler-disabled
+`revisit2` reopened 4,395 native
+bodies with 0 misses. Live signed-out ChatGPT
+submitted “reply with exactly hello” through native input and displayed
+“hello” under LibJS. The browser compiled 7,704 bodies and
+made 870,791 native entries. JavaScriptCore stayed uninitialized
+and the audit counted zero uncaught script errors. The browser and observer
+exited zero. The guard sampled 1,036,189,696 bytes peak RSS.
+
+### Separate cold profile
+
+The instrumented capture matched the exact reference and recorded
+39,856,272,808 calling-main-thread instructions
+through PNG encoding, including tracing overhead. The launch shared
+its observer's coalition. The profile used 28,204
+direct interpreted body entries and 3,888
+direct compiled body entries by capture. The selected trace's guard
+reported `completed` at 727,990,272 bytes peak sampled RSS.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 519 | 4,685,952,557 |
+| `libjs_queued_microtask` | 42 | 3,369,608,463 |
+| `style_construction` | 8,572 | 2,282,412,604 |
+| `libjs_function_prepare_executable` | 9,424 | 2,236,937,696 |
+| `libjs_heap_collection` | 5 | 1,053,697,183 |
+| `libjs_bytecode_cache_write` | 202 | 604,432,514 |
+
 ## Preparing LibJS function-scoped var registers on December 6, 2026
 
 The preceding cold trace counted 2,247,023,916 exclusive main-thread
