@@ -5,6 +5,11 @@ import os
 
 const native_shaped_property_writes = os.getenv('VOX_LIBJS_NATIVE_SHAPED_PROPERTY_WRITES') != '0'
 const interpreted_shaped_property_writes = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_PROPERTY_WRITES') != '0'
+const shaped_hint_write_mask = if shaped_hint_accessor_metadata {
+	attribute_writable | shape_accessor
+} else {
+	attribute_writable
+}
 
 fn native_write_shaped_property(frame &ExecutionContext, executable &Executable, pc u32,
 	slots &OperandSlots) bool {
@@ -36,13 +41,14 @@ fn write_shaped_property(executable &Executable, pc u32, object &Object, key Val
 		return false
 	}
 	property := unsafe { &PropertyMetadata(shape.metadata.data) + position }
-	if property.attributes & attribute_writable == 0 { return false }
+	if property.attributes & shaped_hint_write_mask != attribute_writable { return false }
 	if !key.is_string() || !shaped_string_key_matches(property.key, unsafe { &PrimitiveString(key.bits) }) {
 		return false
 	}
 	mut packed := unsafe { &Value(object.properties.data) }
 	previous := unsafe { packed[position] }
-	if previous.is_accessor() || u64(previous.bits) == lazy_function_prototype_bits { return false }
+	if (!shaped_hint_accessor_metadata && previous.is_accessor())
+		|| u64(previous.bits) == lazy_function_prototype_bits { return false }
 	unsafe { packed[position] = source }
 	return true
 }

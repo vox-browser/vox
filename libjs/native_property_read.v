@@ -9,6 +9,7 @@ const check_native_property_plans = os.getenv('VOX_LIBJS_NATIVE_CHECK_PROPERTY_P
 const native_shaped_string_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_STRING_READS') != '0'
 const native_shaped_inherited_reads = os.getenv('VOX_LIBJS_NATIVE_SHAPED_INHERITED_READS') != '0'
 const native_direct_property_operands = os.getenv('VOX_LIBJS_NATIVE_DIRECT_PROPERTY_OPERANDS') != '0'
+const shaped_hint_accessor_metadata = os.getenv('VOX_LIBJS_SHAPED_HINT_ACCESSOR_METADATA') != '0'
 
 $if test {
 	__global native_property_reads_disabled bool
@@ -139,10 +140,15 @@ fn (object &Object) shaped_string_hint_value(text &PrimitiveString, position u32
 		|| !use_wide_property_hints() || !use_direct_property_reads() {
 		return js_special_empty_value()
 	}
-	key := unsafe { (&PropertyMetadata(shape.metadata.data))[position].key }
-	if !shaped_string_key_matches(key, text) { return js_special_empty_value() }
+	property := unsafe { &PropertyMetadata(shape.metadata.data) + position }
+	// Replacing a data property with an accessor updates the shape at this offset.
+	if shaped_hint_accessor_metadata && property.attributes & shape_accessor != 0 {
+		return js_special_empty_value()
+	}
+	if !shaped_string_key_matches(property.key, text) { return js_special_empty_value() }
 	value := unsafe { (&Value(object.properties.data))[position] }
-	if value.is_accessor() || u64(value.bits) == lazy_function_prototype_bits {
+	if (!shaped_hint_accessor_metadata && value.is_accessor())
+		|| u64(value.bits) == lazy_function_prototype_bits {
 		return js_special_empty_value()
 	}
 	return value

@@ -214,6 +214,8 @@ fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
 		var current=read(o,"résumé")===41 && read(o,"résumè")===50;
 		Object.defineProperty(o,"résumè",{get(){return this["résumé"]+1},configurable:true});
 		var getter=read(o,"résumè")===42;
+		Object.defineProperty(o,"résumè",{value:44,writable:true});
+		var restored=read(o,"résumè")===44 && read(o,"résumè")===44;
 		delete o["résumè"];
 		Object.setPrototypeOf(o,{"résumè":43});
 		var inherited=read(o,"résumè")===43;
@@ -223,10 +225,10 @@ fn test_compiled_shaped_string_reads_keep_live_keys_and_data_cells() {
 		var trapped=read(proxy,"x")===47;
 		var f=function(){};
 		var prototype=read(f,"prototype");
-		first && current && getter && inherited && other && trapped && prototype.constructor===f;
+		first && current && getter && restored && inherited && other && trapped && prototype.constructor===f;
 	')!.to_boolean()
 	activity := vm.diagnose_native_code(false)!
-	assert activity.specialized_object_property_steps == 11
+	assert activity.specialized_object_property_steps == 13
 	assert (activity.native_shaped_string_steps > 0) == (native_shaped_string_reads
 		&& !check_native_property_plans && !checked_interpreter_operands && use_wide_property_hints()
 		&& use_direct_property_reads())
@@ -291,6 +293,8 @@ fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 		var current=read(o,"résumé")===41 && read(o,"résumè")===50;
 		Object.defineProperty(o,"résumè",{get(){return this["résumé"]+1},configurable:true});
 		var getter=read(o,"résumè")===42;
+		Object.defineProperty(o,"résumè",{value:44,writable:true});
+		var restored=read(o,"résumè")===44 && read(o,"résumè")===44;
 		delete o["résumè"];
 		Object.setPrototypeOf(o,{"résumè":43});
 		var inherited=read(o,"résumè")===43;
@@ -301,7 +305,7 @@ fn test_interpreted_shaped_string_reads_keep_live_keys_and_receivers() {
 		var calls=0;
 		var coerced=read(o,{toString(){calls++;return "résumé"}})===41 && calls===1;
 		var f=function(){};
-		first && current && getter && inherited && other && trapped && coerced && read(f,"prototype").constructor===f;
+		first && current && getter && restored && inherited && other && trapped && coerced && read(f,"prototype").constructor===f;
 	')!.to_boolean()
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries == 0

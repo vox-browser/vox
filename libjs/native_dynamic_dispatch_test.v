@@ -286,11 +286,18 @@ fn test_shaped_property_stores_keep_live_descriptors_and_fallbacks() {
 		store(first, "x", 10); store(first, "x", 11); store(revised, "x", 12);
 		store(first, key, 13); store(settable, "x", 14); store(array, "length", 1);
 		store(aliases, "2", 20); store(aliases, "2", 21); store(aliases, "02", 22);
+		Object.defineProperty(revised, "x", {
+			set(value) { setterValue += this.y + value; },
+			configurable: true
+		});
+		store(revised, "x", 15);
+		Object.defineProperty(revised, "x", { value: 0, writable: true });
+		store(revised, "x", 12);
 		var threw = false;
 		Object.defineProperty(first, "x", { writable: false });
 		try { store(first, "x", 99); } catch (error) { threw = error instanceof TypeError; }
 		threw && first.x === 13 && first.y === 0 && revised.x === 12 && revised.y === 2 &&
-			coercions === 1 && setterValue === 14 && array.length === 1 &&
+			coercions === 1 && setterValue === 31 && array.length === 1 &&
 			aliases[2] === 21 && aliases["02"] === 22;
 	'
 	for native in [false, true] {
