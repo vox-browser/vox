@@ -53,12 +53,25 @@ mut:
 	var_binding_names   PositionTable
 	var_binding_indexed int
 	annex_b_function_names []Utf16String
-	compile_stack_ ?StackInfo
+	compile_stack_minimum uint
 }
 
+const compiler_stack_reserve = uint(512 * 1024)
+const direct_compiler_stack_check = os.getenv('VOX_LIBJS_DIRECT_COMPILER_STACK_CHECK') != '0'
+
 fn (mut generator BytecodeGenerator) check_compile_stack() ! {
-	if generator.compile_stack_ == none { generator.compile_stack_ = StackInfo.new() }
-	if (generator.compile_stack_ or { return error('Missing compiler stack bounds') }).size_free() < 512 * 1024 {
+	if generator.compile_stack_minimum == 0 {
+		generator.compile_stack_minimum = StackInfo.new().base + compiler_stack_reserve
+	}
+	minimum := generator.compile_stack_minimum
+	// Cache the address threshold for this generator. Each check still reads
+	// the live frame so a deep expression cannot consume the reserved stack.
+	exhausted := if direct_compiler_stack_check {
+		C.vox_ak_current_frame_address() < minimum
+	} else {
+		(StackInfo{base: minimum - compiler_stack_reserve}).size_free() < compiler_stack_reserve
+	}
+	if exhausted {
 		return error('LibJS bytecode compilation stack budget exceeded')
 	}
 }
