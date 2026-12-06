@@ -44,6 +44,10 @@ fn test_native_fresh_literal_definitions_preserve_holes_and_key_order() {
 		specialized := fast_literal_data_definitions && native && !checked_interpreter_operands && !resolve_slow_operands
 		assert (activity.native_literal_definition_steps > 0) == specialized
 		assert activity.generic_fallbacks.any(it.opcode == 'define_property') == (native && !specialized)
+		assert (activity.native_literal_allocation_steps > 0) == (native && direct_literal_allocations && !checked_interpreter_operands)
+		assert (activity.interpreted_literal_allocation_steps > 0) == (!native && direct_literal_allocations && inline_interpreter_dispatch)
+		assert activity.generic_fallbacks.any(it.opcode in ['new_object', 'new_array'])
+			== (native && (!direct_literal_allocations || checked_interpreter_operands))
 	}
 }
 

@@ -153,20 +153,13 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			return executable.bytecode_length
 		}
 		.new_object {
-			mut object := Object.create(vm.realm(), vm.realm().object_prototype)
-			object.reserve_properties(instruction.identifier)
-			result = Value.from_object(object)
+			result = vm.allocate_object_literal(instruction.identifier)
 		}
 		.define_property {
 			vm.define_literal_operand(instruction, left, right, source)!
 		}
 		.new_array {
-			mut array := ArrayObject.create(mut vm, vm.realm(), u64(left.as_double()), vm.realm().array_prototype_record())!
-			// An array literal defines one element per entry after this instruction.
-			if left.as_double() >= 0 && left.as_double() <= f64(literal_property_reservation_limit) {
-				array.object.reserve_properties(u32(left.as_double()))
-			}
-			result = Value.from_object(array.object)
+			result = vm.allocate_array_literal(left.as_double())!
 		}
 		.set_binding, .initialize_binding {
 			vm.execute_binding_write(instruction, executable, left)!
@@ -610,6 +603,7 @@ enum InlineHandler as u8 {
 	argument
 	nullish_branch
 	return_value
+	literal_allocation
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -644,6 +638,7 @@ fn compute_inline_handlers() []u8 {
 			.increment, .decrement { InlineHandler.increment }
 			.to_numeric { InlineHandler.to_numeric }
 			.nop { InlineHandler.nop }
+			.new_object, .new_array { if direct_literal_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow } }
 			.get_property { InlineHandler.property_read }
 			.call { InlineHandler.call }
 			.get_binding { InlineHandler.binding_read }
@@ -1077,6 +1072,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					}
 				}
 				.nop {
+					pc++
+					continue
+				}
+				.literal_allocation {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_literal_allocation_steps++ }
+					}
+					vm.execute_literal_allocation(mut frame, instruction, executable, slot) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
 					pc++
 					continue
 				}

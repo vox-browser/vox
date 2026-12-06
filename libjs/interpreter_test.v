@@ -66,6 +66,45 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 	}
 }
 
+fn test_array_literal_allocation_keeps_budget_and_routes_errors_to_catch() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	for length in [Value.from_i32(3), Value.from_f64(4294967296), js_special_empty_value()] {
+		reg := Operand.register(5)
+		executable := &Executable{
+			registers_and_locals_count: 6
+			constants: [length]
+			instructions: [
+				Instruction{op: .new_array, dst: reg, lhs: Operand.constant(0)},
+				Instruction{op: .end, lhs: reg},
+				Instruction{op: .catch_op, dst: reg},
+				Instruction{op: .end, lhs: reg},
+			]
+			bytecode_length: 4
+			exception_handlers: [ExceptionHandlers{
+				start_offset: 0
+				end_offset: 1
+				handler_offset: 2
+				catches_exception: true
+			}]
+		}
+		mut frame := bytecode_frame(mut vm, executable, [])
+		result := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!.as_object()
+		if length.is_int32() {
+			assert result.array_object?.length == 3
+			if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 1}) {
+				assert false, 'Allocation and End each consume an instruction'
+			} else {
+				assert thrown_value(err).as_object().error_message()?.contains('budget')
+			}
+		} else if length.is_special_empty_value() {
+			assert result.error_message()? == 'Bytecode read an uninitialized operand'
+		} else {
+			assert result.error_kind()? == .range_error
+		}
+	}
+}
+
 fn test_interpreter_reads_replaced_register_storage_after_callbacks() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

@@ -3,6 +3,45 @@ module libjs
 import os
 
 const fast_literal_data_definitions = os.getenv('VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS') != '0'
+const direct_literal_allocations = os.getenv('VOX_LIBJS_DIRECT_LITERAL_ALLOCATIONS') != '0'
+
+fn (vm &VM) allocate_object_literal(reservation u32) Value {
+	realm := vm.realm()
+	mut object := Object.create(realm, realm.object_prototype)
+	object.reserve_properties(reservation)
+	return Value.from_object(object)
+}
+
+fn (mut vm VM) allocate_array_literal(length f64) !Value {
+	realm := vm.realm()
+	mut array := ArrayObject.create(mut vm, realm, u64(length), realm.array_prototype_record())!
+	// The following literal-element definitions can use the reserved storage.
+	if length >= 0 && length <= f64(literal_property_reservation_limit) {
+		array.object.reserve_properties(u32(length))
+	}
+	return Value.from_object(array.object)
+}
+
+// The caller has published the current PC and charged this instruction.
+// Compiled bodies can have full-width operands without a compact slot table.
+fn (mut vm VM) execute_literal_allocation(mut frame ExecutionContext, instruction &Instruction,
+	executable &Executable, slots &OperandSlots) !u32 {
+	next := frame.program_counter + 1
+	compact := slots != unsafe { nil }
+	destination := if compact { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
+	result := if instruction.op == .new_object {
+		vm.allocate_object_literal(instruction.identifier)
+	} else {
+		argument := if compact { u32(slots.lhs) } else { instruction.lhs.validated_slot(executable) }
+		length := frame.checked_dispatch_value(argument)!
+		if length.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
+		vm.allocate_array_literal(length.as_double())!
+	}
+	frame.store_dispatch_value(destination, result)!
+	return next
+}
 
 // Object and array literals define each property with CreateDataPropertyOrThrow
 // on the object they just created. For an extensible ordinary object without
