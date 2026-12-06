@@ -4,6 +4,7 @@ import libjs
 import os
 import platform
 import processmetrics
+import time
 
 // The helper that completes LibJS code-cache files (libjs/
 // code_cache_completion.v): this browser's executable in a private role,
@@ -19,6 +20,8 @@ const code_cache_executable = os.executable()
 const code_cache_helper_seconds = 120
 const code_cache_helper_batch_size = 16
 const code_cache_helper_batch_bytes = u64(128 << 20)
+const coalesce_code_cache_helper_jobs = os.getenv('VOX_LIBJS_COALESCE_CODE_CACHE_HELPER_JOBS') != '0'
+const code_cache_helper_idle_grace = 120 * time.millisecond
 const diagnose_code_cache_helper_batches = os.getenv('VOX_LIBJS_CODE_CACHE_HELPER_DIAGNOSTICS') == '1'
 
 fn C.nice(increment i32) i32
@@ -63,6 +66,18 @@ $if !windows {
 		return -1
 	}
 
+	fn complete_code_cache_helper_job(mut batch libjs.CodeCacheCompletionBatch, allow_wait bool) !bool {
+		if batch.complete_next()! { return true }
+		if !allow_wait { return false }
+		batch.refresh_jobs()
+		if batch.complete_next()! { return true }
+		// A burst of source completions can leave the queue briefly empty.
+		// Keep the lock and compiler for the next arrival in this batch.
+		time.sleep(code_cache_helper_idle_grace)
+		batch.refresh_jobs()
+		return batch.complete_next()
+	}
+
 	fn complete_code_cache_directory(executable string, directory string, inherited_lock bool) int {
 		// The next image keeps this one's priority.
 		if os.getenv('VOX_LIBJS_CODE_CACHE_HELPER') == '' {
@@ -82,7 +97,7 @@ $if !windows {
 		mut footprint := u64(0)
 		for _ in 0 .. code_cache_helper_batch_size {
 			C.alarm(code_cache_helper_seconds)
-			worked := batch.complete_next() or {
+			worked := complete_code_cache_helper_job(mut batch, coalesce_code_cache_helper_jobs && processed > 0) or {
 				C.close(fd)
 				return 1
 			}

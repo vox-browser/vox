@@ -281,17 +281,23 @@ fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 pub struct CodeCacheCompletionBatch {
 	directory string
 	jobs      string
-	entries   []string
 mut:
+	entries   []string
 	next_entry int
 	vm ?&VM
 }
 
-// Keep a single listing for a bounded helper batch. The helper checks for
-// newly queued jobs after the batch and takes them with a fresh listing.
+// Take a snapshot of jobs already published by the browser.
 pub fn new_code_cache_completion_batch(directory string) CodeCacheCompletionBatch {
 	jobs := code_cache_jobs_directory(directory)
 	return CodeCacheCompletionBatch{directory: directory, jobs: jobs, entries: os.ls(jobs) or { []string{} }}
+}
+
+// An idle helper can pick up newly published jobs within its current batch.
+// It keeps the compiler VM but replaces the exhausted directory listing.
+pub fn (mut batch CodeCacheCompletionBatch) refresh_jobs() {
+	batch.entries = os.ls(batch.jobs) or { []string{} }
+	batch.next_entry = 0
 }
 
 pub fn complete_next_code_cache_job(directory string) !bool {

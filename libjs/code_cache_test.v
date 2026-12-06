@@ -560,11 +560,13 @@ fn test_completion_batch_claims_existing_jobs_and_leaves_new_jobs_for_the_next_l
 	assert !code_cache_completion_has_jobs(directory)
 }
 
-fn test_completion_batch_compiles_independent_sources_in_the_worker_vm() {
+fn test_completion_batch_reuses_worker_vm_for_newly_published_sources() {
 	if keep_parse_syntax { return }
 	directory := os.join_path(os.temp_dir(), 'vox-code-cache-shared-worker-${os.getpid()}')
 	defer { os.rmdir_all(directory) or {} }
 	mut sources := []string{}
+	mut batch := new_code_cache_completion_batch(directory)
+	mut first_worker := ?&VM(none)
 	for number in [21, 42] {
 		source := 'globalThis.effects = 0; export function late(arg = ${number}) {
 			effects++; return (() => arg * 2)();
@@ -583,12 +585,12 @@ fn test_completion_batch_compiles_independent_sources_in_the_worker_vm() {
 		}
 		fixture.run('/main.js')!
 		assert code_cache_release(mut vm) >= 1
+		assert !batch.complete_next()!
+		batch.refresh_jobs()
+		assert batch.complete_next()!
+		if number == 21 { first_worker = batch.vm }
 	}
 
-	mut batch := new_code_cache_completion_batch(directory)
-	assert batch.complete_next()!
-	first_worker := batch.vm
-	assert batch.complete_next()!
 	assert !batch.complete_next()!
 	assert !code_cache_completion_has_jobs(directory)
 	if code_cache_fresh_job_vm {
