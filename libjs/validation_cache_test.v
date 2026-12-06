@@ -178,6 +178,31 @@ fn test_operand_bounds_keep_read_and_write_diagnostics() {
 	}
 }
 
+fn test_common_instruction_targets_keep_operand_error_precedence() {
+	mut executable := validation_fixture()
+	executable.instructions[0] = Instruction{
+		op: .jump_if_false
+		target: executable.bytecode_length
+		lhs: Operand.constant(1)
+	}
+	if _ := executable.validate(0) { assert false } else { assert err.msg() == 'Constant out of range' }
+	executable.instructions[0].lhs = Operand.constant(0)
+	if _ := executable.validate(0) { assert false } else { assert err.msg() == 'Jump target out of range' }
+	executable.instructions[0].target = 1
+	executable.validate(0)!
+
+	executable.instructions[0] = Instruction{
+		op: .get_binding
+		identifier: 0
+		dst: Operand.constant(0)
+	}
+	if _ := executable.validate(0) { assert false } else { assert err.msg() == 'Cannot write to a constant operand' }
+	executable.instructions[0].dst = Operand.register(5)
+	if _ := executable.validate(0) { assert false } else { assert err.msg() == 'Identifier out of range' }
+	executable.identifier_table = [utf16_string('binding')]
+	executable.validate(0)!
+}
+
 fn test_validation_snapshots_bound_extra_storage_for_large_executables() {
 	count := validation_snapshot_limit / int(sizeof(Instruction)) + 1
 	executable := &Executable{
