@@ -1,5 +1,206 @@
 # ChatGPT instruction comparison
 
+## Building compact LibJS operand rows with ARM vectors on December 6, 2026
+
+The active 15-second archived replay used executable SHA-256
+`e4bf49b7b6ed7d0484af4324bc8bed69665f2aa86770abe63137ed1c567aaa0b`.
+Opt-in main-thread scopes counted 1,677,442,029 exclusive instructions
+in bytecode-cache encoding and 1,863,871,856 in writing. A separate
+5.5-second replay counted 739,085,577 in encoding. Both were instrumented
+and matched the retained active PNG. The browser and observer exited
+zero in both. The guards reported a remaining child and exited 125
+at 731,267,072 and 742,342,656 bytes peak RSS. The inherited
+resource coalition supplies no exclusive launch measurement for these
+direct launches.
+
+Commit `c672e121f` resolves the four compact operand slots for one
+instruction together on supported little-endian arm64 builds. A bounded
+vector lookup selects each operand's frame base. The top bit still
+selects the invalid-tag sentinel, and call rows still use the existing
+contiguous-argument check. The cache writer clears the same padding.
+The scalar path handles other layouts and provides a same-build control
+with `VOX_LIBJS_VECTOR_COMPACT_OPERAND_SLOTS=0`. Cache format and
+identity remain stable across the two settings.
+
+### Archive instruction encoder
+
+The fixture decoded 4,410 cached function bodies containing 252,119
+instruction rows from two original archived JavaScript modules. Each
+observation wrote the instruction and operand-slot regions of those
+bodies 200 times. Decoding, correctness assertions and the output
+checksum were outside the calling-thread counter. Every row matched
+the scalar calculation, the encoded checksum stayed
+`2825523882952959619`, and the timed output checksum stayed
+`224910000`. The first scalar masking experiment used 8.55% more
+median instructions and was discarded. An initial vector prototype
+failed the byte comparison because the higher bytes of a frame base
+used the wrong vector lookup indices. The corrected vector path passed
+the full row and byte comparisons.
+
+| Pair | Scalar rows | Vector rows |
+| ---: | ---: | ---: |
+| 1 | 2,328,216,727 | 1,957,229,890 |
+| 2 | 2,328,483,797 | 1,957,140,278 |
+| 3 | 2,329,612,826 | 1,957,617,147 |
+| 4 | 2,329,370,976 | 1,957,441,294 |
+| 5 | 2,329,107,078 | 1,957,551,587 |
+| 6 | 2,328,302,104 | 1,957,575,758 |
+| 7 | 2,328,878,413 | 1,957,329,576 |
+| Median | 2,328,878,413 | 1,957,441,294 |
+
+All seven pairs favored the vector path. The median fell **15.95%**.
+The archived sources had SHA-256 values
+`383fd5b292ac5b52815b1242d8ab2eba7576035ccc71c8f3ab6651641f25b3f2`
+and `f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`.
+Their cache files had SHA-256 values
+`84494a4f768e63717e6eb24db8ec2f8de6a969adbfed5351a850e3796d1c7e85`
+and `3e447c2289442fc83501e8ac47130b417e3a719f295b88902dff4634ce82de34`.
+The fixture source and executable SHA-256 values were
+`415ec53fe6457b24dc1f4e954e22e99e86dea78d1e6dd3dadc165773b32754d4`
+and `df74bb0e6f132bae0093f852c6a2c9c8d9c2c7ab6c808488da0769f5f58dc253`.
+The build and timing guards exited zero at 1,728,430,080 and
+64,765,952 bytes peak RSS. The final one-minute load was 5.38
+on 18 logical CPUs.
+
+### Focused checks and production build
+
+The compact operand, cache codec, persistent cache and compiled
+function suites passed with vectors enabled and disabled in default GC,
+`-gc none`, and poisoned production preallocation. The regression
+compares all tags, a wrapped compact argument, contiguous call args and
+an out-of-range call span with the scalar path. The cache identity
+regression passed under both switch settings in all three memory modes.
+All 24 final suite executions and guards exited zero. The maximum
+focused guard peak was 1,812,529,152 bytes. The exact AST comparison
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+V `0.5.2 93c6188` used `-enable-globals -memory-limit 10G -cc clang
+-skip-running` for the focused suites. Production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with staged
+compiler SHA-256
+`f24bd7347bed76475cf17e53f2a8dd648a7e5309d9e115a1f5b138a0018c02bf`.
+
+Managed receipt `20261206-081047-af26ee6b` built 33 parallel production
+C units. The executable SHA-256 was
+`63aeb4f5d5ffb26395c60f033cae9a1cd963b13e4976587515239f32c04e6e4d`.
+The verified input SHA-256
+`2d569ae1861e26ccc5f41ee6c7b881a1798e2e3db9c8d7f340b24433f4fb5a76`
+includes pre-existing local changes. The managed build and headless
+smoke exited zero. The build guard sampled 10,876,469,248 bytes peak RSS.
+
+### Cold capture protocol
+
+Brave 158.1.100.62 and its framework had SHA-256 values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The pinned LibJS bulk runner had SHA-256
+`f0cddcc49d96fba6d037e27cfab1497228137225b528aad3515914ad083361d5`.
+The seven-pair driver requires the highest Vox count to be
+at most 95% of the lowest observed Brave lower bound.
+
+The sealed archive and author scripts ran at their original origin.
+The cohorts used fresh processes, private profiles and private browser
+caches, the unfocused 1024×768 viewport at scale two and five seconds
+of settling. The OS filesystem and shader caches were retained.
+The endpoint covered exclusive coalition creation through the encoded
+document PNG on Vox and the corresponding CDP delivery bracket on Brave.
+GPU and outside-coalition services were excluded. The sealed manifest,
+retained Brave content audit and unchanged PNG SHA-256 were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`,
+`613b9899ab3a07d6cb77b5ec6dd0448efde45e9ae9a27da1b8289a2170d1dbc2`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The rebuilt pixel comparator passed identity and one-pixel checks.
+Its SHA-256 was
+`52ad17de29b6369dd07bff0376bbc788d934bec759be12bdf19de662815a41f4`.
+
+Two initial commands failed before navigation because the available
+pixel comparator referenced a missing V runtime library. A later
+command used an abbreviated page title and was stopped after the
+first Vox capture. The next command omitted the retained button
+audit and rejected Vox's total control count before the viewport
+identity check. The corrected command used the complete title and
+the existing pixel and content references.
+
+The title-mismatch capture recorded 26,796,665,433 Vox instructions
+and exited normally. The incomplete content-audit attempt recorded
+27,971,668,224, 26,782,616,646 and 26,675,277,479 Vox instructions.
+The three completed Brave capture intervals were
+17,304,585,229–17,343,733,343, 17,354,812,352–17,395,217,713 and
+16,916,191,046–16,946,887,855. The interrupted Brave launches cleaned up normally before capture.
+
+### Vox against Brave
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox native bodies at capture |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 27,540,528,544 | 17,083,052,988 | 17,103,212,256 | 3,106 |
+| 2 | 26,806,725,629 | 17,039,049,791 | 17,039,770,284 | 4,009 |
+| 3 | 27,394,968,376 | 16,938,006,569 | 16,949,794,401 | 3,489 |
+| 4 | 26,540,681,611 | 16,935,900,815 | 16,951,288,152 | 3,873 |
+| 5 | 26,557,639,319 | 16,912,166,271 | 16,957,818,378 | 3,746 |
+| 6 | 26,678,149,128 | 16,910,986,440 | 16,948,974,656 | 4,136 |
+| 7 | 26,810,817,530 | 16,996,556,720 | 16,996,556,720 | 3,747 |
+
+Vox used a median of 26,806,725,629 instructions. Brave’s median lower
+bound was 16,938,006,569. The highest observed Vox count divided
+by the lowest Brave lower bound was 1.6286.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and browser exit checks.
+The driver and memory guard exited 1 on the performance gate. The guard adopted
+62 processes and sampled 869,646,336 bytes peak RSS.
+Trial-start one-minute load ranged from 4.26 to 6.79 on 18 logical CPUs.
+
+### Same-build scalar control
+
+| Pair | Scalar instructions | Vector instructions | Scalar / vector native bodies at capture |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,989,220,164 | 27,282,684,427 | 3,874 / 3,622 |
+| 2 | 26,600,195,458 | 27,992,741,213 | 3,366 / 5,667 |
+| 3 | 27,006,999,397 | 26,813,700,779 | 3,880 / 3,876 |
+| 4 | 26,849,158,204 | 26,886,128,044 | 3,878 / 3,750 |
+| 5 | 26,823,273,117 | 27,061,497,286 | 3,874 / 4,260 |
+| 6 | 27,654,376,179 | 26,909,796,020 | 4,644 / 3,623 |
+| 7 | 26,819,931,336 | 26,802,993,145 | 3,756 / 3,752 |
+
+The scalar median was 26,849,158,204 instructions. The vector median was 26,909,796,020
+(+0.23%). Vectors used fewer instructions in three of seven pairs.
+The ranges overlapped and the number of compiled bodies varied.
+The full-page effect remains unresolved.
+All seven pairs passed content, exact pixels, input identity,
+process ownership and browser exit checks.
+The driver and memory guard exited 1 on the performance gate. The guard adopted
+41 processes and sampled 774,684,672 bytes peak RSS.
+Trial-start one-minute load ranged from 5.04 to 6.48 on 18 logical CPUs.
+
+### Compiled execution and live guest chat
+
+A separate active cold replay compiled 11,678 bodies in 178 mapped
+batches without an external compiler. LibJS executed 21,652 native
+entries and 270,096 directly lowered steps. Diagnostics also reported
+281,161 compact operand rows shared with the bytecode-cache encoder.
+A fresh process reopened 4,397 native bodies with `/usr/bin/false`,
+zero compiler calls, zero misses and zero new compilations. It ran
+391,880 native entries and 14,121,849 directly lowered steps.
+JavaScriptCore stayed uninitialized. The two captures matched the
+retained active PNG SHA-256
+`3faf525aefa6274f5bc59eac6b63d327fda680015c4a3316a170651268bf83e3`.
+Both browsers, observers and guards exited zero. The guards sampled
+peak RSS of 789,790,720 and 560,070,656 bytes.
+
+The live signed-out homepage loaded its composer with LibJS in both
+vector and scalar mode over the configured SOCKS route. The native
+driver entered “reply with exactly hello” and clicked the rendered
+“Send message” button. Neither visit displayed a conversation row or
+reply within the 45-second response window. Both logged
+`lightweight_web_app_entry_transport_failed initial transport_error`
+and zero native script errors. The vector visit compiled 5,390 bodies
+and ran 164,200 native entries. The scalar visit compiled 2,448 bodies
+and ran 94,723 native entries. JavaScriptCore stayed uninitialized.
+Both browsers exited zero. Both observers and guards exited 1 on the
+reply timeout, at 771,801,088 and 760,807,424 bytes peak RSS.
+Earlier attempts on this build missed the mobile composer selector
+and timed out after delivering Return. The preceding layout build's
+successful signed-out exchange is recorded below.
+
 ## Reusing external containing blocks across intrinsic measurements on December 6, 2026
 
 A separate active cold replay on executable SHA-256
