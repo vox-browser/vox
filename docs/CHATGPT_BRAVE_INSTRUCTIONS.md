@@ -1,5 +1,182 @@
 # ChatGPT instruction comparison
 
+## Dispatching LibJS `this` reads directly on December 6, 2026
+
+Commit `8d601d90a` lets compiled and interpreted code resolve
+`this` without the general opcode dispatcher. Both paths use the
+existing receiver resolver and exception handling. The regressions cover
+ordinary and lexical receivers and access before and after `super()` in
+a derived constructor. `VOX_LIBJS_DIRECT_THIS_DISPATCH=0` selects
+general dispatch in the same executable.
+
+### Focused retired instructions
+
+The production-preallocation probe ran 240,000 iterations
+per observation. The strict-function and arrow fixtures
+read `this.delta` once per iteration. The numeric control
+used a parameter supplying the same delta. All sums
+matched. Each compiled process reopened three or four
+bodies with `/usr/bin/false` as the compiler, zero misses
+and zero external compiler calls. Separate diagnostics
+confirmed 240,000 direct reads in each applicable fixture.
+The timed process sampled only the calling thread.
+
+| Fixture | General median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| native ordinary | 221,833,771 | 206,695,098 | -6.82% |
+| native arrow | 286,989,093 | 271,770,254 | -5.30% |
+| native neutral | 55,887,613 | 55,987,172 | +0.18% |
+| interpreted ordinary | 279,503,476 | 253,264,210 | -9.39% |
+| interpreted arrow | 336,533,870 | 309,976,532 | -7.89% |
+| interpreted neutral | 161,929,033 | 161,947,168 | +0.01% |
+
+Each observed pair lists general dispatch followed by direct.
+
+- Native ordinary 221,833,771 / 206,682,477, 222,341,532 / 206,885,610, 222,033,930
+  / 206,695,098, 221,726,226 / 206,621,620, 221,752,525 / 206,597,039, 221,729,119
+  / 207,431,691, 222,178,527 / 206,733,463.
+- Native arrow 286,893,389 / 271,691,022, 287,514,839 / 271,917,887, 286,989,093 /
+  271,705,365, 287,631,993 / 272,501,309, 287,454,099 / 272,035,675, 286,622,690 /
+  271,745,810, 286,892,457 / 271,770,254.
+- Native neutral 55,886,852 / 55,987,172, 55,881,463 / 56,085,048, 55,864,892 /
+  55,854,460, 55,887,613 / 55,878,074, 55,921,760 / 55,952,139, 56,043,650 /
+  56,090,013, 55,897,958 / 56,223,402.
+- Interpreted ordinary 279,261,475 / 253,142,309, 279,900,769 / 253,063,560,
+  279,659,105 / 253,451,197, 279,501,477 / 253,370,717, 279,503,476 / 253,071,996,
+  279,314,894 / 253,328,915, 279,628,748 / 253,264,210.
+- Interpreted arrow 336,093,299 / 309,725,926, 336,172,540 / 309,976,532,
+  336,606,991 / 310,096,847, 336,829,954 / 309,764,478, 336,836,090 / 309,921,705,
+  336,335,782 / 310,395,415, 336,533,870 / 310,221,720.
+- Interpreted neutral 161,929,154 / 161,988,508, 161,980,306 / 162,038,111,
+  162,047,718 / 161,835,292, 161,800,579 / 162,015,728, 161,817,746 / 161,879,824,
+  161,929,033 / 161,908,647, 161,881,060 / 161,947,168.
+
+Probe executable SHA-256 `57b91cbbd292233ec4656944e972bf1fcf5a67437a37745a77152bdd33219932`.
+Fixture SHA-256 `4de0fa91cf7aad029b8c93c691227ba90df7bcb72106d744cd4cbbbec79b58d1`.
+Both guards exited zero. The timing guard sampled
+95,027,200 bytes peak RSS.
+
+The native dispatch, class heritage and code-cache suites
+passed 18 executions across default GC, no GC and poisoned
+production preallocation, with both switch settings.
+The compiler was V `93c6188c1f`, using
+`-enable-globals -memory-limit 10G`. The peak observed
+focused runtime RSS was 667,222,016 bytes.
+The exact AST corpus passed 99 of 100 fixtures with the
+existing `classes.js` mismatch.
+
+### Separate archive coverage on Color LCD
+
+Cold training waited 27 seconds on the original archived author scripts.
+The two revisit processes each reopened a copy of the trained native cache
+in a fresh profile, waited seven seconds and used `/usr/bin/false` as the
+compiler. All three verified captures passed the content and exact 2×
+reference pixel checks. JavaScriptCore stayed uninitialized and the
+browsers exited zero. The first revisit attempted to reuse the full
+training profile. The placement check could not verify its window and
+the driver and guard exited 1 at 691,912,704 bytes peak sampled RSS. The
+fresh-profile revisit driver and guard exited zero at 586,006,528 bytes
+peak sampled RSS.
+
+| Visit | Native cache hits / misses | Bodies compiled | Native entries | Direct interpreted / compiled reads | General compiled reads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| cold | 0 / 4,307 | 11,595 | 112,016 | 91,142 / 21,601 | 0 |
+| revisit | 4,394 / 1 | 0 | 391,779 | 0 / 112,739 | 0 |
+| revisit-control | 4,394 / 1 | 0 | 391,774 | 0 / 0 | 112,739 |
+
+Cold training used 192 in-process batches and made zero external compiler
+calls. Each revisit compiled zero bodies and logged one failure from the
+disabled compiler on a cache miss.
+
+### Cold launch against Brave on Color LCD
+
+The managed Vox executable SHA-256 was
+`a03baf124a6514c4a9264efbc559fa71c61818042e58ef1bda93b63222d7c911` with 33
+parallel C units. The build-input seal
+`bf13c6f15ffc80ed7356bee9b0959edb39c06ac784e6c526e64d94091a1a33a4`
+includes pre-existing checkout edits. The managed build exited zero at
+10,804,609,024 bytes peak sampled RSS.
+Brave 158.1.100.62 used executable SHA-256
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and framework SHA-256
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The sealed archive manifest SHA-256 was
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`. Its unchanged reference PNG was
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Fresh private profiles ran the original author scripts
+in an unfocused 1,024 × 768 viewport at 2× with five
+seconds of settle. OS filesystem and shader caches
+were retained. Resource-coalition counts began at
+launch. Vox ended at its encoded document PNG and
+Brave bracketed encoding and CDP delivery. GPU
+and outside-coalition work are excluded. Both browsers matched the
+same reference pixels. The benchmark verified window placement on the
+macOS built-in display for each launch. The pixel comparator SHA-256
+was `69ab041bb7c6ffb181db822170b2b479e6924201b24cdc596894bcf8a9e16e3b`.
+
+| Pair | Vox instructions | Brave lower–upper bracket | Vox bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 32,499,503,379 | 17,159,020,220–17,159,111,874 | 9,780 |
+| 2 | 26,586,769,095 | 17,065,995,030–17,084,927,116 | 5,674 |
+| 3 | 27,637,324,275 | 16,873,831,736–16,961,785,902 | 6,437 |
+| 4 | 26,538,219,990 | 16,906,935,993–16,923,629,164 | 6,312 |
+| 5 | 26,365,734,491 | 16,896,426,012–16,945,336,175 | 5,924 |
+| 6 | 26,306,088,144 | 16,846,895,960–16,861,077,136 | 6,182 |
+| 7 | 26,280,704,619 | 16,979,247,753–16,983,699,322 | 4,899 |
+
+All seven pairs passed the laptop-display, content,
+exact-pixel, process-ownership and exit checks. Vox's
+median was **26,538,219,990** and Brave's median lower
+bound was **16,906,935,993**. The highest Vox count
+divided by the lowest Brave lower bound was
+**1.9291**.
+
+The guard adopted all 14 observed browser roots and 55
+processes overall. Peak sampled RSS was 864,174,080
+bytes. On the 18-CPU host, trials started from 10:32:51 to 10:35:30 UTC.
+One-minute load at trial start ranged from
+20.59 to 64.73. Driver exit was
+1 and guard exit was 1.
+
+The benchmark exited 1 because the instruction target failed.
+
+### Same-executable cold controls
+
+Both arms used the same Vox executable, an empty
+private profile, the same capture scope and exact
+pixel and content checks.
+
+| Pair | General dispatch | Direct dispatch | Bodies compiled, general / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,332,650,804 | 27,644,723,262 | 3,748 / 9,275 |
+| 2 | 26,523,410,910 | 26,435,107,098 | 3,999 / 4,010 |
+| 3 | 26,439,927,125 | 27,183,431,916 | 4,648 / 7,454 |
+| 4 | 26,463,531,610 | 26,418,466,508 | 4,394 / 4,384 |
+
+Direct dispatch used fewer instructions in 2 of
+four pairs. The median changed from 26,451,729,367.5 to
+26,809,269,507 (+1.35%). The two slower direct-dispatch launches
+compiled 5,527 and 2,806 additional bodies before capture. The four
+pairs leave the whole-page effect unresolved.
+
+The guard adopted all 8 observed browser roots and 17
+processes overall. Peak sampled RSS was 755,482,624
+bytes. On the 18-CPU host, trials started from 10:35:42 to 10:36:47 UTC.
+One-minute load at trial start ranged from
+12.87 to 19.24. Driver exit was
+0 and guard exit was 0.
+
+### Live ChatGPT guest conversation on Color LCD
+
+A fresh signed-out process typed and submitted “reply with exactly hello”
+and displayed “hello” in the conversation paragraphs conversation.
+LibJS executed 751,629 native entries and compiled
+6,390 bodies. The audit recorded
+0 native script errors and JavaScriptCore stayed
+uninitialized. The browser, checker and guard exited 0,
+0 and 0. Peak sampled RSS was
+986,791,936 bytes.
+
 ## Verifying the live ChatGPT guest reply on December 6, 2026
 
 The checker in commit `d244a411f` uses the native
