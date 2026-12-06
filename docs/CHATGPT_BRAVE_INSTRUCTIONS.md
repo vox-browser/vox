@@ -1,5 +1,170 @@
 # ChatGPT instruction comparison
 
+## Reusing loaded LibJS function records on December 6, 2026
+
+The bytecode writer already reused ordinary function metadata after this
+process published a cache. A fresh process found the same metadata boundary
+while loading the file, then discarded it. Keeping that boundary lets a
+rewrite copy the unchanged metadata and its offsets. The writer checks the
+loaded offset table’s order, alignment and bounds before copying. Existing
+record validation still applies on use. The file format and publication
+procedure are unchanged, and `VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS=0`
+selects the previous encoder with the same cache identity.
+
+### Encoding four archived ChatGPT modules
+
+The fixture used the four largest JavaScript responses in the sealed archive
+and compiled their module entry points without executing author code. Each
+observation opened the four files in a fresh process and timed ten encodes
+per file on the calling thread. The growing workload compiled additional
+bodies outside the measured region. Both policies encoded 6,145 ordinary
+function records and the growing workload added 73 bodies. All seven pairs
+per case matched byte-for-byte.
+
+| Rewrite | Previous encoder | Reuse loaded metadata | Median change |
+| --- | ---: | ---: | ---: |
+| Unchanged | 181,619,045 | 26,894,731 | −85.19% |
+| Growing | 66,711,579 | 31,119,256 | −53.35% |
+
+The unchanged fixture emitted 60,036,240 bytes per observation. Its
+ordered per-file digest SHA-256 was
+`b2f44602270fc6a25a19d916ce243549027f7bc7f4fbee58831f64acb8082092`.
+The growing fixture emitted 62,196,960 bytes and had digest
+`2ed4aa8b9678be8ae2a01b6bfeac7430e2855cc0ebb30117c1eabfe41986c04a`.
+The fixture source and executable SHA-256 values were
+`e9c4b2fe6e7b0a0a84a219170478e454ba756ddcb2a6d5269eff6151a6c96254`
+and `76d2b13455abc140ebf2401e441b728543c2a378b34d4f40358c0c4c7ce098a2`.
+The build and timing guards exited zero at 1,620,295,680 and
+98,025,472 bytes peak sampled RSS.
+
+| Pair | Unchanged, previous / reuse | Growing, previous / reuse |
+| ---: | ---: | ---: |
+| 1 | 181,584,886 / 27,037,845 | 66,711,579 / 31,119,256 |
+| 2 | 181,586,579 / 26,862,753 | 66,826,899 / 31,107,786 |
+| 3 | 181,619,045 / 26,863,797 | 66,812,964 / 31,158,200 |
+| 4 | 181,979,556 / 26,911,867 | 66,691,337 / 31,133,893 |
+| 5 | 182,124,206 / 26,894,731 | 66,675,431 / 31,153,008 |
+| 6 | 181,601,415 / 26,853,278 | 66,738,471 / 31,118,565 |
+| 7 | 181,748,634 / 26,983,120 | 66,677,834 / 31,095,338 |
+
+### Focused checks
+
+The bytecode cache, codec, native module template and native cache
+completion suites passed in default GC, no GC and poisoned production
+preallocation under both settings. The 24 executions cover a reopened
+cache that gains ordinary and synthesized bodies, exact output bytes,
+subsequent execution from the cache and malformed offset order, alignment
+and bounds.
+
+V `93c6188c1f` used `-enable-globals -memory-limit 10G -cc clang`.
+The production checks added `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` with arena and retired-heap poisoning. The three guards
+exited zero at 1,063,731,200, 1,049,821,184 and 1,684,832,256 bytes peak
+sampled RSS. The exact AST corpus passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Production archive protocol
+
+Commit `4f02ddbdc` ran in the managed 33-unit C `-prod -parallel-cc` build.
+The executable SHA-256 was
+`a6903534b823fc51582c5a337b1416ab25a8a0a5956d2d5830b431a9a4391c0a`.
+The verified input seal
+`d8be8879f4315d2234537a48217d9460d06e5d9e19b783941e7d90dfba1729b9`
+includes preexisting checkout edits. The build guard exited zero at
+10,827,186,176 bytes peak sampled RSS. The managed headless smoke passed.
+
+The archived cohorts used original author scripts at their original
+origins, an unfocused 1024×768 document at 2×, a five-second settle and
+fresh private profiles and caches. OS filesystem and shader caches were
+retained. The observer checked all window bounds against the physical
+built-in Color LCD. The exclusive resource-coalition counter starts at
+creation, including startup, window setup and exited owned helpers. Vox
+ends at PNG encoding. Brave’s interval brackets CDP PNG delivery and
+excludes the later content audit. The observer and guard shared a private
+PID registry for each cohort.
+
+### Same-executable cold controls
+
+The four alternating pairs started with empty private caches under both
+settings. The focused encoder benchmark starts with an already-loaded
+file and isolates a different stage.
+
+| Pair | Recreate metadata | Reuse metadata | Native bodies, recreate / reuse |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,759,208,483 | 25,905,557,812 | 3,877 / 4,131 |
+| 2 | 25,674,438,737 | 25,635,361,137 | 3,751 / 3,872 |
+| 3 | 26,082,590,615 | 26,084,175,641 | 4,002 / 3,999 |
+| 4 | 26,072,023,935 | 25,766,639,065 | 4,005 / 4,129 |
+
+The medians were 25,915,616,209 when recreating metadata and 25,836,098,438.5
+with reuse (-0.31%). Reuse used fewer instructions in 2
+of four pairs. Native compilation varied across runs.
+
+All 8 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 0. The guard
+adopted every browser root and 21 processes overall, at
+773,193,728 bytes peak sampled RSS. Launches began at
+16:32:37–16:33:42 UTC with one-minute loads of 5.28–6.80
+on 18 logical CPUs.
+
+The cold controls establish no clear whole-page saving.
+
+### Seven cold pairs against Brave
+
+The ChatGPT driver ran seven alternating launch pairs with
+`--vox-js-engine libjs --unfocused`. It verified 1,411 input paths.
+Brave was 158.1.100.62 (Chromium 158.0.8127.108). Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Vox instructions | Vox native bodies | Brave instruction interval |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,781,771,119 | 3,873 | 17,512,677,508–17,532,086,892 |
+| 2 | 25,533,590,657 | 3,872 | 16,709,297,457–16,871,571,980 |
+| 3 | 25,600,701,836 | 3,747 | 16,878,620,968–16,883,191,533 |
+| 4 | 27,023,470,159 | 4,129 | 16,871,071,168–16,897,422,964 |
+| 5 | 26,087,965,823 | 4,004 | 17,508,729,934–17,616,376,058 |
+| 6 | 25,585,890,824 | 3,877 | 16,668,125,553–16,828,590,488 |
+| 7 | 26,355,115,455 | 3,880 | 16,856,710,901–16,962,653,989 |
+
+Vox’s median was 25,781,771,119. Brave’s median lower bound was
+16,871,071,168. The highest Vox observation divided by the lowest
+Brave bound was 1.6213. The result failed the repository’s
+0.90 integer check.
+
+All 14 browsers exited zero and passed content, exact pixels and
+process ownership. The observer and guard exited 1. The guard
+adopted every browser root and 55 processes overall, at
+868,450,304 bytes peak sampled RSS. Launches began at
+16:33:56–16:35:50 UTC with one-minute loads of 4.23–5.30
+on 18 logical CPUs.
+
+The observer and guard returned the comparison’s failing performance
+status after all captures completed. This cohort used default scheduling
+and the default loaded-cache encoder.
+
+### Native cache and live verification
+
+A separate cold training visit compiled 11,533 bodies and mapped 156
+batches. It made 14,495 native entries and 360,513 native fast steps.
+A fresh process using only the trained native cache reopened 4,395 bodies
+with the compiler set to `/usr/bin/false`. It made 391,782 native entries
+and 14,147,870 fast steps with zero cache misses, new bodies or compiler
+invocations. Both visits selected LibJS, passed content and exact pixels on
+the built-in Color LCD and reported zero script errors. Their browser,
+checker and guard exits were zero. The guard peaks were 732,217,344
+and 581,910,528 bytes sampled RSS.
+
+A fresh signed-out ChatGPT window submitted “reply with exactly hello”
+through native input and displayed “hello” on Color LCD. LibJS compiled
+3,877 bodies and made 334,282 native entries. The audit reported zero
+script errors and JavaScriptCore uninitialized. The browser, checker
+and guard exited zero at 984,711,168 bytes peak sampled RSS.
+
 ## Reusing form-control associations in LibJS named lookups on December 6, 2026
 
 A cold wall-stack sample on the preceding executable recorded 2,694
