@@ -1,5 +1,177 @@
 # ChatGPT instruction comparison
 
+## Reusing completed animation retirement style checks
+
+The cold ChatGPT sample on managed executable SHA-256
+`4b86d9575f146ca1a194e97d16d3413f67ce57b82982ce9851d154a5a4d915f4`
+contained 2,780 main-thread observations. Of those, six passed through the
+descendant reference scan for a retiring animation arena. LibJS ran the
+archived author scripts, and the capture matched the reference content and
+pixels. The sampler and both browsers exited zero. The diagnostic driver
+and guard exited 1 for the single-pair minimum, after adopting nine process
+identities and sampling 891,240,448 bytes peak RSS. The diagnostic measured
+24,346,431,004 Vox coalition instructions through PNG encoding, including
+sampling and counter instrumentation. The main-thread counter at that endpoint was
+20,305,004,979. The sample SHA-256 was
+`cb9eb9fa311b5305e26d3d69c7f1b5734e3796db54e4cc09047686a82474e395`.
+
+The retirement scan now remembers a completed clean check for a computed
+style within one synchronous inspection. It keys on the actual style and
+preserves the conservative depth limit for density projections. Each later
+inspection reads the styles again, including in-place mutations.
+`VOX_REUSE_CLEAN_ANIMATION_SAMPLE_STYLES=0` selects the previous checking
+policy in the same executable.
+
+### Focused checks
+
+The production-preallocation suite passed under both policy settings,
+including all longhand slots, property-page collisions, a density projection
+that reaches the inspection depth limit, in-place mutation between inspections,
+and caller arena ownership. A first test compile found a missing explicit
+initializer for the projection provenance pointer. The corrected build
+and both runtime invocations exited zero. Peak sampled build and runtime
+RSS were 3,804,266,496 and 2,555,904 bytes. The staged V compiler
+SHA-256 was `e866a8084e661115982f5c6e6e239bc67bd0047dd418cdf757fb4cdc91fcab2d`.
+The compile used `-enable-globals -memory-limit 10G -cc clang -prod
+-parallel-cc -prealloc -gc none -d vox_js_heap`.
+
+The installed pixel comparator aborted on the initial self-comparison
+before launching a browser. A guarded build of the repository comparator
+passed an exact 2048×1536 self-comparison and located the expected single
+changed pixel in the repository's second comparator fixture. The new
+comparator was pinned throughout the replays.
+
+### Managed browser and replay scope
+
+The managed `-prod -parallel-cc` build of
+`716bbc14067db7b1e53382e84e6b35b745272724` used 33 C units.
+The first attempt reached the linker and failed with ENOSPC. Its
+guard and build exited 1 at a peak sampled 9,881,108,480 bytes RSS.
+The next attempt published executable SHA-256
+`e62889d5343e295a0fe9b2d2e81dbb4163f52d8ea716a4e2fe5bc9ad8e11a67c`.
+The input seal
+`c7292004c14dcb4a578948680ee11966875e65f53766c161969f62f55bed68fe`
+held before and after the build. The build and headless-smoke guards
+exited zero at 10,853,826,560 and 76,611,584 bytes peak sampled RSS.
+
+The sealed archive retained original response and author-script bytes
+at their original origins. The cohorts used an unfocused 1024×768
+document at 2×, private profiles and HTTP caches, and a five-second
+settle. Filesystem and shader caches were retained. Core Graphics
+verified the measured browser windows on the built-in laptop display.
+The archive manifest and unchanged PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Coalition counts start at creation and include exited owned helpers.
+Vox reads the count after PNG encoding, and Brave brackets PNG encoding
+and CDP delivery. GPU and outside-coalition work are excluded.
+
+The first instrumented candidate capture passed content, ownership
+and exact pixels. It used the memo and retired 73,782,318 calling
+main-thread instructions across two reference inspections. The
+comparison harness initially resolved the control to the installed
+Brave bundle while waiting for a Vox process. No verified control
+window or comparison count was obtained. The corrected harness
+selects the same pinned Vox executable for both settings.
+
+### Same-executable animation retirement inspections
+
+| Pair | Memo disabled | Memo enabled | Inspections per setting |
+| ---: | ---: | ---: | ---: |
+| 1 | 75,866,973 | 82,562,595 | 2 |
+| 2 | 82,478,379 | 81,538,861 | 2 |
+| 3 | 75,705,225 | 73,473,631 | 2 |
+| 4 | 83,106,591 | 81,656,796 | 2 |
+
+All eight instrumented captures passed full content, exact pixels,
+laptop placement, process ownership, and browser exit checks. The
+reuse marker appeared in every enabled run. The median calling
+main-thread retirement scope used 79,172,676 instructions with
+the memo disabled and 81,597,828.5 with it enabled (+3.06%). The
+median paired change was -1.44%. The ranges overlap and the same
+number of inspections still produced varying amounts of work. The
+launch and capture interval was 23:12:49–23:14:24 UTC, with one-minute
+load from 5.26 to 9.47. The driver and guard exited zero. The guard
+adopted 16 process identities and sampled 802,897,920 bytes peak RSS.
+
+The candidate produced no clear saving in either the retirement
+scope or the unprofiled full-page interval. The experiment was
+reverted. The tested candidate enabled the memo by default.
+
+### Same-executable cold controls
+
+| Pair | Memo disabled | Memo enabled | Native bodies compiled, disabled / enabled |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,365,105,173 | 25,011,015,611 | 8,175 / 6,947 |
+| 2 | 25,963,965,593 | 25,861,992,916 | 7,077 / 6,823 |
+| 3 | 24,791,864,496 | 25,540,551,339 | 6,945 / 7,341 |
+| 4 | 25,553,156,030 | 24,510,854,317 | 7,462 / 6,950 |
+
+The median was 25,758,560,811.5 instructions with the memo disabled
+and 25,275,783,475 with it enabled (-1.87%). Median paired change was
+-2.24%. The ranges overlapped. Each lower-count observation compiled
+fewer LibJS bodies than its counterpart. The whole-page effect remains
+unresolved and the broad-check carry stays zero. All eight captures
+passed content, exact pixels, laptop placement, ownership, and browser
+exit checks. Launches and captures spanned 23:06:39–23:08:32 UTC.
+One-minute load ranged from 18.85 to 42.79 on 18 logical CPUs. The
+guard adopted 16 process identities and recorded 750,387,200 bytes
+peak RSS. The driver and guard exited zero.
+
+### Cold comparison with Brave
+
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. Its executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Vox's packaged ARM64 LibJS runner SHA-256 was
+`75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+The Vox native caches started empty.
+
+| Pair | Vox | Brave lower | Brave upper | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,727,870,658 | 17,178,406,175 | 17,207,888,342 | 5,281 |
+| 2 | 24,358,516,763 | 17,062,818,090 | 17,095,816,348 | 4,902 |
+| 3 | 25,023,836,867 | 17,286,310,037 | 17,311,722,441 | 5,027 |
+| 4 | 24,857,483,691 | 17,196,006,267 | 17,208,563,815 | 5,027 |
+| 5 | 25,880,412,264 | 17,404,368,928 | 17,440,882,954 | 5,410 |
+| 6 | 24,317,490,664 | 17,157,958,588 | 17,202,453,340 | 4,262 |
+| 7 | 25,031,717,906 | 17,235,475,270 | 17,243,314,663 | 5,927 |
+
+The Vox median was 25,023,836,867 and Brave's median lower bound
+was 17,196,006,267 retired instructions. The ratio of the highest
+Vox reading to the lowest Brave lower bound was 1.51677. The driver
+and guard exited 1 on the performance target. All 14 launches passed
+content, exact pixels, ownership, laptop placement, and zero kernel
+exit status. The guard adopted 53 process identities and sampled
+869,236,736 bytes peak RSS. Launches and captures ran from 23:08:39
+to 23:11:06 UTC at one-minute loads of 7.26–22.77.
+
+### Reopening compiled code and live guest chat
+
+Each archived visit used a fresh, verified laptop process and a
+private HTTP cache. The native cache started empty and was carried
+forward between visits after browser exit. Every capture passed
+content, exact pixels and ownership.
+
+| Visit | New bodies at capture | Native cache hits | Native entries |
+| --- | ---: | ---: | ---: |
+| Training | 5,155 | 0 | 30,511 |
+| Follow-up | 1,463 | 3,081 | 277,074 |
+| First compiler-disabled process | 0 | 4,395 | 391,780 |
+| Second compiler-disabled process | 0 | 4,395 | 391,775 |
+
+The training browser finished with 5,283 compiled bodies at shutdown.
+Both compiler-disabled visits used `/usr/bin/false` and reported zero
+misses, invalid or pending bodies, new compilations, and compiler
+calls at capture and shutdown. The browsers, driver, and guard
+exited zero at 748,666,880 bytes peak sampled RSS.
+
+Live signed-out ChatGPT submitted the prompt and displayed “hello”
+under LibJS. The verified built-in window ran 928,467 native entries,
+compiled 8,907 bodies and reported zero native script errors. The
+browser and guard exited zero at 1,004,519,424 bytes peak sampled RSS.
+
 ## Reading single layout alignment keywords directly
 
 A guarded cold trace of `2c05733de22a347b56e0267ffcf124511cd8a318`
