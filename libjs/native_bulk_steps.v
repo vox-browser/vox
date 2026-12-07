@@ -11,6 +11,7 @@ const native_bulk_jump_false_step = u32(5)
 const native_bulk_not_step = u32(6)
 const native_bulk_tagged_add_step = u32(21)
 const keep_inline_bulk_branches = os.getenv('VOX_LIBJS_INLINE_BULK_BRANCHES') == '1'
+const write_native_bulk_step_output = os.getenv('VOX_LIBJS_NATIVE_BULK_STEP_OUTPUT') != '0'
 // Small bodies keep direct calls to their operation helpers.
 const native_bulk_minimum_planned_steps = 8
 
@@ -26,34 +27,50 @@ struct NativeBulkStepSeed {
 }
 
 fn native_bulk_step_record(instruction Instruction, executable &Executable, pc u32, branches bool) ![6]u32 {
+	mut row := [6]u32{}
+	write_native_bulk_step_record(&instruction, executable, pc, branches, mut row)!
+	return row
+}
+
+// The fixed-size row is caller-owned. Only operand validation can fail.
+// Keep that error return separate so the row need not be boxed in it.
+@[inline]
+fn write_native_bulk_step_record(instruction &Instruction, executable &Executable, pc u32, branches bool, mut row [6]u32) ! {
 	match instruction.op {
 		.get_binding, .get_callee_and_this {
-			plan := native_binding_plan(instruction, executable, pc) or { return [6]u32{} }
-			return [native_bulk_binding_step, plan[0], plan[1], plan[2], plan[3], plan[4]]!
+			plan := native_binding_plan(*instruction, executable, pc) or {
+				row = [6]u32{}
+				return
+			}
+			row = [native_bulk_binding_step, plan[0], plan[1], plan[2], plan[3], plan[4]]!
 		}
 		.get_argument {
 			dst := native_slot(instruction.dst, executable)!
 			arg := u64(executable.registers_and_locals_count) + u64(executable.constants.len) + instruction.identifier
-			return [native_bulk_argument_step, dst, u32(arg), u32(arg >> 32), instruction.identifier, u32(0)]!
+			row = [native_bulk_argument_step, dst, u32(arg), u32(arg >> 32), instruction.identifier, u32(0)]!
 		}
 		.add {
 			dst := native_slot(instruction.dst, executable)!
 			left := native_slot(instruction.lhs, executable)!
 			right := native_slot(instruction.rhs, executable)!
 			kind := if native_tagged_integer_addition { native_bulk_tagged_add_step } else { native_bulk_add_step }
-			return [kind, dst, left, right, u32(0), u32(0)]!
+			row = [kind, dst, left, right, u32(0), u32(0)]!
 		}
 		.jump_if_true, .jump_if_false, .not_op {
-			if !branches { return [6]u32{} }
+			if !branches {
+				row = [6]u32{}
+				return
+			}
 			src := native_slot(instruction.lhs, executable)!
 			if instruction.op == .not_op {
 				dst := native_slot(instruction.dst, executable)!
-				return [native_bulk_not_step, src, dst, u32(0), u32(0), u32(0)]!
+				row = [native_bulk_not_step, src, dst, u32(0), u32(0), u32(0)]!
+			} else {
+				step := if instruction.op == .jump_if_true { native_bulk_jump_true_step } else { native_bulk_jump_false_step }
+				row = [step, src, instruction.target, u32(0), u32(0), u32(0)]!
 			}
-			step := if instruction.op == .jump_if_true { native_bulk_jump_true_step } else { native_bulk_jump_false_step }
-			return [step, src, instruction.target, u32(0), u32(0), u32(0)]!
 		}
-		else { return [6]u32{} }
+		else { row = [6]u32{} }
 	}
 }
 
@@ -63,8 +80,14 @@ fn native_bulk_step_table(executable &Executable, branches bool) !NativeBulkStep
 	mut count := 0
 	mut seed := [native_bulk_minimum_planned_steps]NativeBulkStepSeed{}
 	mut rows := [][6]u32{}
-	for pc, instruction in executable.instructions {
-		row := native_bulk_step_record(instruction, executable, u32(pc), branches)!
+	for pc in 0 .. executable.instructions.len {
+		mut row := [6]u32{}
+		if write_native_bulk_step_output {
+			instruction := unsafe { &Instruction(executable.instructions.data) + pc }
+			write_native_bulk_step_record(instruction, executable, u32(pc), branches, mut row)!
+		} else {
+			row = native_bulk_step_record(executable.instructions[pc], executable, u32(pc), branches)!
+		}
 		if row[0] == 0 { continue }
 		count++
 		end = pc + 1

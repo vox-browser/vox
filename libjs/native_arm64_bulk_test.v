@@ -165,6 +165,28 @@ fn test_native_bulk_opcode_table_matches_primitive_lists() {
 	}
 }
 
+fn test_native_bulk_step_output_overwrites_each_word_and_preserves_errors() {
+	executable := &Executable{registers_and_locals_count: 8}
+	reg := Operand.register(1)
+	for instruction in [Instruction{op: .nop}, Instruction{op: .get_argument, dst: reg, identifier: 5},
+		Instruction{op: .add, dst: reg, lhs: reg, rhs: reg}, Instruction{op: .jump_if_true, lhs: reg, target: 7},
+		Instruction{op: .jump_if_false, lhs: reg, target: 1}, Instruction{op: .not_op, lhs: reg, dst: reg}] {
+		for branches in [false, true] {
+			mut row := [u32(99), 99, 99, 99, 99, 99]!
+			write_native_bulk_step_record(&instruction, executable, 0, branches, mut row)!
+			assert row == native_bulk_step_record(instruction, executable, 0, branches)!
+			if instruction.op == .nop || (!branches && instruction.op in [.jump_if_true, .jump_if_false, .not_op]) {
+				assert row == [6]u32{}
+			}
+		}
+	}
+	mut row := [6]u32{}
+	malformed := Instruction{op: .add, dst: Operand.register(8), lhs: reg, rhs: reg}
+	if _ := write_native_bulk_step_record(&malformed, executable, 0, true, mut row) {
+		assert false, 'Expected the invalid destination to reject lowering'
+	}
+}
+
 fn test_arm64_operand_tables_leave_previous_rows_intact_on_a_lowering_error() {
 	mut tables := NativeBulkTables{binary: true, data: [u8(1), 2, 3, 4], offsets: [0]}
 	malformed := &Executable{

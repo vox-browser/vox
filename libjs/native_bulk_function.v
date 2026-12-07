@@ -107,7 +107,12 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32, direct
 			&& instruction.target >= u32(count) {
 			return error('Jump target out of range')
 		}
-		mut step := native_bulk_step_record(instruction, executable, pc, true)!
+		mut step := [6]u32{}
+		if write_native_bulk_step_output {
+			write_native_bulk_step_record(instruction, executable, pc, true, mut step)!
+		} else {
+			step = native_bulk_step_record(instruction, executable, pc, true)!
+		}
 		if step[0] == 0 {
 			match op {
 				.mov {
