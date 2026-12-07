@@ -1,5 +1,198 @@
 # ChatGPT instruction comparison
 
+## Reading single layout alignment keywords directly
+
+A guarded cold trace of `2c05733de22a347b56e0267ffcf124511cd8a318`
+used executable SHA-256
+`46905cecce77083bcd40d4d7003495bb83a43d38a7863a918397fa16f8c36d42`.
+Six positioned layout passes used 1,904,568,425 exclusive calling
+main-thread instructions. The whole thread used 35,778,209,005
+instructions through PNG, including diagnostic overhead. The direct
+launch shared the observer's coalition. The capture matched the
+reference content and pixels on the laptop and recorded 6,990 newly
+compiled LibJS bodies and 24,221 native entries. The browser,
+sampler, and guard exited zero at 1,550,270,464 bytes peak sampled
+RSS. The wall-stack sample SHA-256 was
+`030e347e7f73224a7e899e03ddf2bc9c634ba1fe2f190dc1b9be68b429fb7807`.
+
+Block content alignment, its retained-subtree eligibility check, and
+absolute self-alignment now read ordinary computed keywords directly.
+Qualified text still passes through the existing logic for safe and
+unsafe overflow and last-baseline fallback. Set
+`VOX_LAYOUT_SPLIT_ALIGNMENT_TEXT=1` to force the former text splitting
+policy in the same executable.
+
+### Focused geometry and instructions
+
+The standalone production-preallocation absolute alignment suite
+reached the 12 GiB sampled process-tree guard and exited 137 at
+12,888,702,976 bytes. A separate compiler-only attempt reached the
+V compiler's 10 GiB footprint limit and exited 1. The production
+browser fixture executed the geometry checks with both policies.
+
+The local fixture asserts 768 absolute child offsets and paired
+start/end alignment. It also checks safe and unsafe overflow, the
+last-baseline fallback, static absolute positions in a flow root,
+and geometry after two alignment style mutations. LibJS runs the
+assertions after document load. The first baseline probe ran them
+during inline script execution and observed the center case before
+alignment was applied. The deferred oracle passed on the preceding
+build and supplied exact reference PNG SHA-256
+`0709257e19346fd2c7c8996308e84ae1a110114de4bdf20d9a9cfdd9b86e250b`.
+The fixture source SHA-256 was
+`2496d5ec73e4ab126b4376fc87dce9f6a17d43aa4df3a9f36869768726dbea6a`.
+
+Seven alternating pairs on the same managed executable passed every
+geometry assertion and matched the preceding build's PNG exactly.
+These counts cover the three positioned-layout passes per fixture
+on the calling main thread and include scope instrumentation.
+
+| Pair | Split text | Direct keyword |
+| ---: | ---: | ---: |
+| 1 | 25,424,689 | 23,362,448 |
+| 2 | 25,126,781 | 23,444,828 |
+| 3 | 25,379,697 | 22,937,303 |
+| 4 | 25,543,127 | 23,015,111 |
+| 5 | 25,553,212 | 24,160,588 |
+| 6 | 25,234,167 | 23,481,934 |
+| 7 | 25,083,238 | 22,966,962 |
+
+The split median was 25,379,697 and the direct median was
+23,362,448 retired instructions (-7.95%). All seven pairs favored
+the direct path.
+
+The component driver and guard exited zero at
+286,621,696 bytes peak sampled RSS.
+
+### Managed build and archive path verification
+
+The managed build of `65e2ae0018b90d28e6a83aacdd5952c4211a6d2a`
+used V `-prod -parallel-cc` in 33 C units. Executable SHA-256
+was `b465f2f50aa2c7a7f97b70b721320835936419d9055a12d669a68049a0a6b4dd`.
+The ARM64 LibJS runner SHA-256 was
+`75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+The input seal
+`a8d385aad587c0924362e8909816fe21714c97d0742fffe7d9a8d2cb6d83cfd9`
+matched before and after the build. The checkout contained untracked
+files, and tracked files matched the commit. Managed build and headless
+smoke guards exited zero at 10,846,273,536 and 77,283,328 bytes peak RSS.
+
+A separate cold archived capture logged 1,133 direct block keyword reads
+and 216 direct absolute self-alignment reads. It matched the content and
+PNG on the laptop, compiled 8,426 native LibJS bodies, and ran 29,584
+native entries. Browser and guard exited zero.
+The path guard sampled 686,768,128 bytes peak RSS.
+
+### Benchmark protocol
+
+The timed comparisons used the sealed original scripts at their
+original origins, an unfocused 1024×768 document at 2×, fresh private
+profiles and HTTP caches, and a five-second settle. OS filesystem and
+shader caches were retained. Core Graphics verified each window on
+the built-in display. Exclusive coalition readings begin at process
+creation and include exited owned helpers. Vox ends at encoded
+document PNG. Brave brackets encoding and CDP delivery. GPU and
+outside-coalition work are excluded. The archive manifest and reference
+PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+#### Cold Vox and Brave
+
+Brave was 158.1.100.62 with Chromium 158.0.8127.108. Its executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The cold trials began with empty compiled caches.
+
+| Pair | Vox | Brave lower | Brave upper | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,174,847,420 | 17,455,682,329 | 17,463,757,692 | 7,081 |
+| 2 | 25,050,990,285 | 17,163,175,134 | 17,178,881,656 | 7,585 |
+| 3 | 25,078,997,171 | 17,280,961,281 | 17,287,968,376 | 7,721 |
+| 4 | 25,521,546,738 | 17,293,227,611 | 17,301,578,284 | 7,202 |
+| 5 | 25,533,488,852 | 16,883,031,164 | 16,893,546,848 | 7,330 |
+| 6 | 24,679,873,392 | 17,150,289,346 | 17,168,051,369 | 6,944 |
+| 7 | 25,881,834,964 | 17,122,954,597 | 17,146,891,551 | 7,587 |
+
+Vox's median was 25,521,546,738 retired instructions. Brave's
+median lower bound was 17,163,175,134. The maximum Vox count
+divided by the minimum Brave lower bound was 1.55036, so the
+performance target remains unmet. All seven pairs passed content,
+exact pixels, process ownership, laptop placement, and kernel
+exit checks. Launches and captures ran from 22:39:10 to 22:41:47
+UTC. One-minute loads ranged from 13.05 to 20.25 on 18 logical CPUs.
+The guard adopted 57 processes and sampled 869,629,952 bytes peak
+RSS. Driver and guard exited 1 on the performance gate.
+
+#### Same-executable cold controls
+
+| Pair | Split text | Direct keyword | Native bodies compiled, split / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,796,444,261 | 25,445,318,347 | 7,332 / 6,940 |
+| 2 | 25,605,398,284 | 25,883,647,358 | 7,204 / 7,714 |
+| 3 | 24,485,529,636 | 24,908,033,516 | 5,924 / 6,950 |
+| 4 | 25,260,606,229 | 24,818,364,297 | 6,564 / 7,456 |
+
+The split median was 25,433,002,256.5 and the direct median was
+25,176,675,931.5 (-1.01%). The median paired change was -0.14%.
+Two pairs favored each setting and the amount of compilation
+varied in every pair. The cold whole-page effect remains unresolved.
+All eight launches passed content, exact pixels, ownership, built-in
+display placement, and kernel exit checks. Launches and captures ran
+from 22:41:52 to 22:43:25 UTC at one-minute loads of 10.12–13.67.
+The guard adopted 16 processes and sampled 742,424,576 bytes peak
+RSS. The driver and guard exited zero.
+
+#### Same-executable warm controls
+
+Each fresh process used its own copy of the same verified trained
+LibJS cache with the compiler set to `/usr/bin/false`. The file
+manifest SHA-256 was
+`d8ed7a4b79652731aa4eda9938ef73277a0da0cf4ba3268eba0a1c730f65c5d1`.
+Capture and shutdown reported zero cache misses, invalid or pending
+entries, newly compiled bodies, and compiler invocations.
+
+| Pair | Split text | Direct keyword | Native cache hits, split / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 21,833,880,199 | 21,100,919,442 | 4,403 / 4,395 |
+| 2 | 21,853,275,033 | 21,012,310,053 | 4,405 / 4,395 |
+| 3 | 21,845,369,788 | 21,825,824,833 | 4,403 / 4,403 |
+| 4 | 21,055,864,241 | 21,824,395,141 | 4,395 / 4,403 |
+
+The split median was 21,839,624,993.5 and the direct median was
+21,462,657,291.5 (-1.73%). The median paired change was -1.72%.
+Ranges overlapped, three pairs reopened different numbers of
+bodies, and the fourth pair used 3.65% more instructions on the
+direct path. The warm whole-page effect remains unresolved.
+All eight launches passed content, exact pixels, ownership, built-in
+display placement, and kernel exit checks. Launches and captures ran
+from 22:44:52 to 22:46:15 UTC at one-minute loads of 8.19–8.96.
+Driver and guard exited zero. The guard adopted 16 processes and
+sampled 607,387,648 bytes peak RSS.
+
+### Compiled cache and live guest
+
+Fresh archived processes used the built-in display, private profiles
+and HTTP caches, and one persistent compiled cache that started empty.
+Every capture matched the reference content and pixels.
+
+| Visit | New native bodies | Cache hits | Native entries |
+| --- | ---: | ---: | ---: |
+| Cold training | 14,751 | 0 | 31,222 |
+| Follow-up | 0 | 4,395 | 391,775 |
+| Fresh process with compiler disabled | 0 | 4,397 | 391,845 |
+
+With `/usr/bin/false` as the compiler, capture and shutdown reported
+zero cache misses, invalid or pending entries, new native bodies, and
+compiler invocations. The browser and archive guard exited zero at
+711,655,424 bytes peak sampled RSS.
+
+Live signed-out ChatGPT displayed “hello” after prompt submission under
+LibJS on the laptop. It ran 1,010,637 native entries and compiled 8,793
+bodies with zero uncaught script errors. The browser and guard exited
+zero at 979,746,816 bytes peak sampled RSS.
+
 ## Packing GG alpha mask upload pixels
 
 The earlier cold ChatGPT profile sampled
