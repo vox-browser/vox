@@ -11,6 +11,7 @@ const native_entry_cache_expanded_shift = u8(52)
 const native_entry_cache_growth_threshold = 512
 const native_wide_entry_cache = os.getenv('VOX_LIBJS_NATIVE_WIDE_ENTRY_CACHE') != '0'
 const native_adaptive_entry_cache = os.getenv('VOX_LIBJS_NATIVE_ADAPTIVE_ENTRY_CACHE') != '0'
+const native_direct_entry_cache_read = os.getenv('VOX_LIBJS_NATIVE_DIRECT_ENTRY_CACHE_READ') != '0'
 const native_entry_cache_slots = if native_wide_entry_cache {
 	native_entry_cache_large_slots
 } else {
@@ -54,6 +55,17 @@ fn native_wide_entry_cache_slot(executable &Executable, shift u8) int {
 fn (tier &NativeTier) native_entry_cache_slot(executable &Executable) int {
 	return if native_wide_entry_cache { native_wide_entry_cache_slot(executable, tier.entry_cache_shift) }
 		else { native_small_entry_cache_slot(executable) }
+}
+
+@[inline]
+fn (tier &NativeTier) native_entry_cache_record(executable &Executable) &NativeEntryCacheSlot {
+	index := tier.native_entry_cache_slot(executable)
+	if native_direct_entry_cache_read {
+		// Allocation and growth set the table length and hash shift together.
+		// Callers check that the table exists before resolving its live slot.
+		return unsafe { &(&NativeEntryCacheSlot(tier.entry_cache.data))[index] }
+	}
+	return &tier.entry_cache[index]
 }
 
 fn (mut tier NativeTier) grow_native_entry_cache() {
@@ -121,7 +133,7 @@ fn (mut tier NativeTier) install_native_entry(executable &Executable, entry Nati
 // Writes refresh cached mappings, and closing the tier discards them with the handles.
 fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
-		slot := &tier.entry_cache[tier.native_entry_cache_slot(executable)]
+		slot := tier.native_entry_cache_record(executable)
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {
@@ -147,7 +159,7 @@ fn (mut tier NativeTier) entry_for_execution(executable &Executable) ?NativeEntr
 // persisted lookup index consulted before an executable's first record lookup.
 fn (mut vm VM) native_entry_for_execution(mut tier NativeTier, executable &Executable) ?NativeEntry {
 	if tier.enabled && use_native_entry_cache() && tier.entry_cache.len != 0 {
-		mut slot := &tier.entry_cache[tier.native_entry_cache_slot(executable)]
+		mut slot := tier.native_entry_cache_record(executable)
 		if voidptr(slot.executable) == voidptr(executable) {
 			if tier.profiling { tier.observe(executable) }
 			if voidptr(slot.entry) == unsafe { nil } {

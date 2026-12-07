@@ -23,6 +23,11 @@ fn test_native_startup_budget_excludes_nested_executable_work() {
 	start_child := vm.begin_native_startup_work(tier)
 	vm.instruction_budget -= 300
 	vm.finish_native_startup_work(start_child, child)
+	if native_wide_entry_cache {
+		// The parent started in the original table. Its metered work must
+		// land in the same executable's record after relocation.
+		tier.grow_native_entry_cache()
+	}
 	vm.instruction_budget -= 4
 	vm.finish_native_startup_work(start_parent, parent)
 	assert tier.entry_cache[tier.native_entry_cache_slot(parent)].metered_startup_work == 7

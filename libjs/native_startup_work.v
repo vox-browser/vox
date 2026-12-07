@@ -40,7 +40,8 @@ fn (vm &VM) finish_native_startup_work(work NativeStartupWork, executable &Execu
 	// Account for native and interpreted children alike. Their work has
 	// already consumed the shared budget and must not inflate their callers.
 	tier.startup_accounted_work += direct
-	mut slot := &tier.entry_cache[tier.native_entry_cache_slot(executable)]
+	// Nested calls can grow the table. Resolve the slot in the live table.
+	mut slot := tier.native_entry_cache_record(executable)
 	if voidptr(slot.executable) != voidptr(executable) || voidptr(slot.entry) != unsafe { nil }
 		|| slot.metered_startup_calls >= slot.interpreted_calls {
 		return
