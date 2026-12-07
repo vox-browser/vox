@@ -26,6 +26,7 @@ pub mut:
 	queued_functions      int
 	reused_batch_receipts int
 	unsupported_functions int
+	yielded_to_executed_keys int
 	diagnostics           []string
 }
 

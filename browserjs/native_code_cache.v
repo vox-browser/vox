@@ -195,9 +195,14 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 				return
 			}
 			runtime.libjs_native_cache_deadline_ = now
+			defer_templates := runtime.agent_vm.should_defer_native_template_preparation()
 			if runtime.has_pending_native_module_templates() {
-				runtime.prepare_native_module_templates_batch()
-			} else if runtime.libjs_native_script_jobs_.len > 0 {
+				if defer_templates {
+					runtime.libjs_native_template_audit_.yielded_to_executed_keys++
+				} else {
+					runtime.prepare_native_module_templates_batch()
+				}
+			} else if !defer_templates && runtime.libjs_native_script_jobs_.len > 0 {
 				runtime.prepare_native_script_templates_batch()
 			}
 			runtime.agent_vm.start_background_native_cache_batch(options) or {

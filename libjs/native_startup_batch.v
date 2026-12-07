@@ -15,6 +15,7 @@ const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_C
 const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
 const native_cache_startup_measured_work = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_MEASURED_WORK') != '0'
 const native_cache_eager_work_eligibility = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_WORK_ELIGIBILITY') == '1'
+const native_cache_resolve_executed_keys_first = os.getenv('VOX_LIBJS_NATIVE_CACHE_RESOLVE_EXECUTED_KEYS_FIRST') != '0'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -27,6 +28,15 @@ struct NativeStartupCandidate {
 	calls u64
 	score u64
 	executable &Executable
+}
+
+// A cold visit already has bytecode for the executed bodies in this queue.
+// Drain their key slices before preparing additional uncalled templates.
+pub fn (vm &VM) should_defer_native_template_preparation() bool {
+	if !native_cache_resolve_executed_keys_first { return false }
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	return cache.cold_executable_cursor < cache.cold_executables.len
 }
 
 // Estimate work from call count and bytecode length. Cap the length weight

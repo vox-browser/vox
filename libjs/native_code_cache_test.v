@@ -95,15 +95,19 @@ fn test_cold_native_keys_resolve_in_batches_and_reuse_published_code() {
 	options := NativeCodeCacheOptions{defer_keys_for_new_cache: true}
 	mut first := VM.create()
 	create_simple_execution_context(mut first)
+	assert !first.should_defer_native_template_preparation()
 	first.enable_native_code_cache_with_options(directory, '/usr/bin/false', options)!
+	assert !first.should_defer_native_template_preparation()
 	first.diagnose_native_code(true)!
 	assert revisit_script(mut first, revisit_source)!.as_double() == 42
 	stats := first.native_code_cache_stats()
 	assert stats.pending_executables == 3 && stats.deferred_key_executables == 3
+	assert first.should_defer_native_template_preparation() == native_cache_resolve_executed_keys_first
 	assert stats.cache_misses == 0 && stats.in_place_encoded_key_bytes == 0
 	mut tier := first.native_tier or { panic('missing native tier') }
 	assert !tier.resolve_cold_native_cache_keys(1)
 	assert first.native_code_cache_stats().deferred_key_executables == 2
+	assert first.should_defer_native_template_preparation() == native_cache_resolve_executed_keys_first
 	assert first.native_code_cache_stats().cache_misses == 1
 
 	// A sibling opening the existing directory still uses eager registration.
@@ -113,11 +117,13 @@ fn test_cold_native_keys_resolve_in_batches_and_reuse_published_code() {
 	sibling.enable_native_code_cache_with_options(directory, '/usr/bin/clang', options)!
 	assert revisit_script(mut sibling, revisit_source)!.as_double() == 42
 	assert sibling.native_code_cache_stats().deferred_key_executables == 0
+	assert !sibling.should_defer_native_template_preparation()
 	assert sibling.flush_native_code_cache()!.compiled_executables == 3
 	sibling.close_native_code()!
 	assert tier.resolve_cold_native_cache_keys(3)
 	resolved := first.native_code_cache_stats()
 	assert resolved.deferred_key_executables == 0
+	assert !first.should_defer_native_template_preparation()
 	assert resolved.cache_hits == 2 && resolved.pending_executables == 1
 	assert resolved.updated_deferred_keys == if native_update_deferred_cache_keys { u64(3) } else { u64(0) }
 	first.diagnose_native_code(true)!
