@@ -685,6 +685,7 @@ fn (mut vm VM) execute_property_write(instruction &Instruction, executable &Exec
 const checked_interpreter_operands = os.getenv('VOX_LIBJS_CHECKED_OPERANDS') != ''
 const direct_interpreted_moves = os.getenv('VOX_LIBJS_DIRECT_INTERPRETED_MOVES') != '0'
 	&& !checked_interpreter_operands
+const interpreted_move_pairs = os.getenv('VOX_LIBJS_INTERPRETED_MOVE_PAIRS') != '0'
 
 // Same-binary control `VOX_LIBJS_SLOW_DISPATCH`: send every instruction
 // through execute_instruction(). Checked operands always take that path.
@@ -835,9 +836,15 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 	// Reload after a call, slow instruction, or handled exception before
 	// dispatch resumes. Hosts can replace the buffer through an exposed frame.
 	mut values := unsafe { &Value(frame.values.data) }
+	pair_moves := interpreted_move_pairs && direct_interpreted_moves && slots != unsafe { nil }
+	move_pair_tag := if pair_moves { u32(compact_move_pair_tag) } else { u32(0x10000) }
+	mut pair_activity := unsafe { &NativeCodeActivity(nil) }
 	if slots != unsafe { nil } {
 		if mut tier := vm.native_tier {
-			if tier.diagnostics { tier.activity.interpreted_cached_value_frames++ }
+			if tier.diagnostics {
+				tier.activity.interpreted_cached_value_frames++
+				if pair_moves { pair_activity = &tier.activity }
+			}
 		}
 	}
 	// Compare the tagged sentinel in the dispatch loop so split C builds can
@@ -864,6 +871,19 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 			if u64(value.bits) != value_empty_bits {
 				unsafe { values[slot.dst] = value }
 				pc++
+				// Read the second source after committing the first write. If
+				// the budget or operand fails, dispatch the second PC normally.
+				if u32(slot.src) == move_pair_tag && pc < bytecode_length && unsafe { instructions[pc].op == .mov }
+					&& (!budget_active || vm.instruction_budget != 0) {
+					second := unsafe { &slots[pc] }
+					second_value := unsafe { values[second.lhs] }
+					if u64(second_value.bits) != value_empty_bits {
+						if budget_active { vm.instruction_budget-- }
+						unsafe { values[second.dst] = second_value }
+						if pair_activity != unsafe { nil } { pair_activity.interpreted_move_pairs++ }
+						pc++
+					}
+				}
 				continue
 			}
 		}

@@ -66,6 +66,63 @@ fn test_inline_argument_nullish_branch_and_return_keep_exact_budget_and_register
 	}
 }
 
+fn test_interpreter_move_pairs_keep_independent_entry_and_budget_boundaries() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	first := Operand.register(5)
+	second := Operand.register(6)
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [Value.from_i32(42)]
+		instructions: [Instruction{op: .mov, lhs: Operand.constant(0), dst: first},
+			Instruction{op: .mov, lhs: first, dst: second}, Instruction{op: .end, lhs: second}]
+		bytecode_length: 3
+	}
+	for budget in [u64(1), 2] {
+		mut frame := bytecode_frame(mut vm, executable, [])
+		if _ := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: budget}) {
+			assert false, 'Each move and the return must consume its own instruction'
+		} else {
+			assert is_throw_completion(err)
+		}
+		assert frame.program_counter == u32(budget)
+		assert frame.values[5].as_i32() == 42
+		assert (frame.values[6].is_int32() && frame.values[6].as_i32() == 42) == (budget == 2)
+	}
+	mut frame := bytecode_frame(mut vm, executable, [])
+	assert run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 3})!.as_i32() == 42
+	activity := vm.diagnose_native_code(false)!
+	assert (activity.interpreted_move_pairs > 0) == (interpreted_move_pairs && direct_interpreted_moves && inline_interpreter_dispatch)
+
+	mut resumed := bytecode_frame(mut vm, executable, [])
+	resumed.values[5] = Value.from_i32(17)
+	vm.push_execution_context_checked(mut resumed)!
+	defer { vm.pop_execution_context() }
+	assert vm.run_executable(mut resumed, executable, 1, ExecutionLimits{max_instructions: 2})!.as_i32() == 17
+}
+
+fn test_interpreter_move_pair_keeps_second_move_exception_position() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	first := Operand.register(5)
+	second := Operand.register(6)
+	executable := &Executable{
+		registers_and_locals_count: 7
+		constants: [Value.from_i32(42), js_special_empty_value()]
+		instructions: [Instruction{op: .mov, lhs: Operand.constant(0), dst: first},
+			Instruction{op: .mov, lhs: Operand.constant(1), dst: second}, Instruction{op: .end, lhs: second},
+			Instruction{op: .catch_op, dst: second}, Instruction{op: .end, lhs: second}]
+		bytecode_length: 5
+		exception_handlers: [ExceptionHandlers{start_offset: 1, end_offset: 2, handler_offset: 3, catches_exception: true}]
+	}
+	mut frame := bytecode_frame(mut vm, executable, [])
+	value := run_bytecode(mut vm, mut frame, executable, ExecutionLimits{max_instructions: 4})!
+	assert value.as_object().error_message()? == 'Bytecode read an uninitialized operand'
+	assert frame.values[5].as_i32() == 42
+}
+
 fn test_array_literal_allocation_keeps_budget_and_routes_errors_to_catch() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

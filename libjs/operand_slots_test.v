@@ -19,7 +19,16 @@ fn test_compact_operand_rows_preserve_invalid_tags_and_call_spans() {
 	assert slots[2].src == 11
 	assert slots[3].src == 0
 	for index, instruction in executable.instructions {
-		assert slots[index] == instruction_operand_slots(&instruction, bases, executable.argument_operands)
+		expected := instruction_operand_slots(&instruction, bases, executable.argument_operands)
+		assert slots[index].dst == expected.dst
+		assert slots[index].lhs == expected.lhs
+		assert slots[index].rhs == expected.rhs
+		expected_src := if index == 0 && interpreted_move_pairs && direct_interpreted_moves {
+			compact_move_pair_tag
+		} else {
+			expected.src
+		}
+		assert slots[index].src == expected_src
 	}
 }
 
@@ -65,7 +74,9 @@ fn test_operand_slots_address_every_operand_kind() {
 				assert slots.dst == u16(operand_slot(instruction.dst, bases))
 				assert slots.lhs == u16(operand_slot(instruction.lhs, bases))
 				assert slots.rhs == u16(operand_slot(instruction.rhs, bases))
-				if instruction.op != .call { assert slots.src == u16(operand_slot(instruction.src, bases)) }
+				if instruction.op != .call && instruction.op != .mov {
+					assert slots.src == u16(operand_slot(instruction.src, bases))
+				}
 			}
 		} else {
 			assert false

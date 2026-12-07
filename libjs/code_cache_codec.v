@@ -576,6 +576,7 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 						C.vox_copy_cache_instruction_batch(&u8(voidptr(source)), &bases[0], &u8(voidptr(slots)),
 							destination, uint(count), &u8(executable.argument_operands.data),
 							uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
+						executable.mark_compact_move_pairs(slots)
 						return
 					}
 				}
@@ -600,6 +601,7 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 				padding[1] = 0
 				slots[index] = instruction_operand_slots(&source[index], bases, executable.argument_operands)
 			}
+			executable.mark_compact_move_pairs(slots)
 			return
 		}
 		// Clear instruction padding and the gap before the slot table.
@@ -620,7 +622,11 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 			record.arguments = instruction.arguments
 			if prepared == nil { slots[index] = instruction_operand_slots(instruction, bases, executable.argument_operands) }
 		}
-		if prepared != nil { C.memcpy(slots, prepared, uint(slot_bytes)) }
+		if prepared != nil {
+			C.memcpy(slots, prepared, uint(slot_bytes))
+		} else {
+			executable.mark_compact_move_pairs(slots)
+		}
 	}
 }
 

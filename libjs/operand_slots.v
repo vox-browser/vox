@@ -18,12 +18,13 @@ const compact_operand_slot_count = u64(1) << 16
 const batch_compact_operand_slots = os.getenv('VOX_LIBJS_BATCH_COMPACT_OPERAND_SLOTS') != '0'
 const vector_compact_operand_slots = os.getenv('VOX_LIBJS_VECTOR_COMPACT_OPERAND_SLOTS') != '0'
 const batch_vector_operand_rows = os.getenv('VOX_LIBJS_BATCH_VECTOR_OPERAND_ROWS') != '0'
+const compact_move_pair_tag = u16(0)
 
 struct OperandSlots {
 	dst u16
 	lhs u16
 	rhs u16
-	src u16 // Call uses this field for the first contiguous argument slot plus one.
+	src u16 // Call stores an argument span. Move can store an adjacent-move hint.
 }
 
 // Operand.validated_slot()'s per-type bases, indexed by the operand tag.
@@ -79,6 +80,7 @@ fn compact_operand_slot(operand Operand, bases &u32) u16 {
 // cache writer can also clear padding in its already-copied 40-byte records.
 fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
 	count := executable.instructions.len
+	defer { executable.mark_compact_move_pairs(output) }
 	if can_vector_compact_operand_slots() {
 		if batch_vector_operand_rows {
 			unsafe {
@@ -112,6 +114,21 @@ fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &Ope
 				padding[1] = 0
 			}
 		}
+	}
+}
+
+fn (executable &Executable) mark_compact_move_pairs(output &OperandSlots) {
+	if !interpreted_move_pairs || !direct_interpreted_moves { return }
+	instructions := unsafe { &Instruction(executable.instructions.data) }
+	mut next_is_move := false
+	for index := executable.instructions.len - 1; index >= 0; index-- {
+		is_move := unsafe { instructions[index].op == .mov }
+		if is_move {
+			// Move has only one input. Its unused src slot can mark the
+			// next opcode without widening the shared operand table.
+			unsafe { output[index].src = if next_is_move { compact_move_pair_tag } else { u16(0xffff) } }
+		}
+		next_is_move = is_move
 	}
 }
 
@@ -161,6 +178,7 @@ fn (executable &Executable) compute_operand_slots(bases [4]u32) []OperandSlots {
 			output[index] = instruction_operand_slots(&instructions[index], bases, executable.argument_operands)
 		}
 	}
+	executable.mark_compact_move_pairs(unsafe { &OperandSlots(slots.data) })
 	return slots
 }
 

@@ -217,6 +217,7 @@ pub mut:
 	cached_native_invocation_policies u64
 	direct_short_call_targets u64
 	native_binding_call_pairs u64
+	interpreted_move_pairs u64
 }
 
 pub struct NativeCodeStats {

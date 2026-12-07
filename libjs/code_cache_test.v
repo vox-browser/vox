@@ -141,12 +141,15 @@ fn test_instruction_cache_rows_clear_only_padding_and_preserve_operand_slots() {
 				rhs: Operand.register(8), arguments: InstructionArguments{offset: 1, len: 2}},
 			Instruction{op: .put_binding_reference, lhs: Operand.register(8),
 				identifier: 3, target: 9, strict: true, annex_b: true},
+			Instruction{op: .mov, lhs: Operand.register(7), dst: Operand.register(8)},
+			Instruction{op: .mov, lhs: Operand.register(8), dst: Operand.register(9)},
 		]
 		argument_operands: [Operand.register(5), Operand.register(7), Operand.register(8)]
 		registers_and_locals_count: 12
 	}
 	count := executable.instructions.len
 	size := int(sizeof(Instruction))
+	expected_slots := executable.compute_operand_slots(executable.operand_bases())
 	for index in 0 .. count {
 		unsafe {
 			mut padding := &u8(executable.instructions.data) + index * size + code_cache_instruction_padding
@@ -161,8 +164,7 @@ fn test_instruction_cache_rows_clear_only_padding_and_preserve_operand_slots() {
 		for index in 0 .. count {
 			row := 8 + index * size
 			slot := unsafe { (&OperandSlots(&u8(writer.bytes.data) + 8 + count * size))[index] }
-			assert slot == instruction_operand_slots(&executable.instructions[index], executable.operand_bases(),
-				executable.argument_operands)
+			assert slot == expected_slots[index]
 			for offset in 0 .. size {
 				source := unsafe { (&u8(executable.instructions.data))[index * size + offset] }
 				if offset == code_cache_instruction_padding || offset == code_cache_instruction_padding + 1 {
