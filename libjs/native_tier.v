@@ -72,6 +72,7 @@ pub mut:
 	generic_fallbacks []NativeFallbackActivity
 	primitive_string_additions u64
 	native_addition_steps u64
+	native_tagged_integer_additions u64
 	native_property_write_fallback_steps u64
 	interpreted_addition_steps u64
 	interpreted_tagged_integer_steps u64
@@ -228,7 +229,7 @@ struct NativeInvocation {
 	call_step voidptr
 	operand_slots &OperandSlots = unsafe { nil }
 	packed_index_exotic_slots &ObjectExoticSlots = unsafe { nil }
-	packed_property_activity &NativeCodeActivity = unsafe { nil }
+	activity &NativeCodeActivity = unsafe { nil }
 	packed_named_exotic_slots &ObjectExoticSlots = unsafe { nil }
 	packed_computed_names bool
 mut:
@@ -640,12 +641,14 @@ static int branch_truth(NV value,uint64_t *budget,uint8_t limited,uint64_t *fast
  ${native_fast_budget_check}
  return truth;
 }
-static int add_number_pair(NV *v,uint32_t dst,uint32_t left,uint32_t right,uint64_t *budget,uint8_t limited,uint64_t *fast_steps) {
+static inline int add_number_pair(NV *v,uint32_t dst,uint32_t left,uint32_t right,uint64_t *budget,uint8_t limited,uint64_t *fast_steps,int tagged,void *state) {
  if(limited && !*budget) return 0;
- NV lhs=v[left],rhs=v[right];
- if(!number(lhs) || !number(rhs)) return 0;
+ NV result;
+ int kind=numeric_add(v[left],v[right],&result,tagged);
+ if(!kind) return 0;
  ${native_fast_budget_check}
- v[dst]=num(decoded_number(lhs)+decoded_number(rhs));
+ v[dst]=result;
+ if(tagged) count_tagged_addition(state,limited,kind);
  return 1;
 }'
 
@@ -687,6 +690,7 @@ fn write_native_preamble(mut source strings.Builder, fast_compile bool, whole_fu
 	source.writeln('typedef uint32_t (*Slow)(void*,uint32_t);')
 	source.writeln(native_value_helpers())
 	source.writeln(native_number_helpers)
+	source.writeln(native_tagged_addition_counters())
 	source.writeln(native_primitive_helpers())
 	source.writeln(native_property_helpers())
 	source.writeln(native_length_helpers())
@@ -985,7 +989,7 @@ fn native_bulk_instruction(instruction Instruction, executable &Executable, pc u
 			dst := native_slot(instruction.dst, executable)!
 			left := native_slot(instruction.lhs, executable)!
 			right := native_slot(instruction.rhs, executable)!
-			'if(!add_number_pair(v,${dst},${left},${right},${budget})) goto SLOW;'
+			'if(!add_number_pair(v,${dst},${left},${right},${budget},${int(native_tagged_integer_addition)},state)) goto SLOW;'
 		}
 		.jump_if_true, .jump_if_false, .not_op {
 			if !truth_branch { return '' }
@@ -1029,6 +1033,9 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 			literal := 'v[${native_slot(slots[1], executable)!}]'
 			negate := if op == .loose_inequals { '!' } else { '' }
 			return 'if(NV_IS_EMPTY(${value}) || !NV_IS_NULLISH(${literal})) goto SLOW;\nBUDGET ${dst}=boolean(${negate}NV_IS_NULLISH(${value}));'
+		}
+		if op == .add && native_tagged_integer_addition {
+			return '{ NV result; int kind=numeric_add(${left},${right},&result,1); if(!kind) goto SLOW; BUDGET ${dst}=result; count_tagged_addition(state,limited,kind); }'
 		}
 		return native_primitive_step_source(op, left, right, dst)
 	}

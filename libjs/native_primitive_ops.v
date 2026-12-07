@@ -22,7 +22,8 @@ fn native_primitive_layout_identity() string {
 	sample := PrimitiveString{}
 	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
 	object := Object{}
-	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}:${uint(&object.has_call) - uint(&object)}:${native_packed_index_layout()}:${native_packed_named_layout()}'
+	activity_offset, tagged_addition_offset := native_tagged_addition_layout()
+	return '${sizeof(int)}:${uint(&sample.utf16.count) - uint(&sample)}:${uint(&sample.utf16.units) - uint(&sample)}:${uint(&invocation.primitive_type_names) - uint(&invocation)}:${uint(&invocation.property_read_step) - uint(&invocation)}:${sizeof(voidptr)}:${uint(&invocation.property_length_step) - uint(&invocation)}:${uint(&invocation.property_index_step) - uint(&invocation)}:${uint(&object.has_call) - uint(&object)}:${native_packed_index_layout()}:${native_packed_named_layout()}:${activity_offset}:${tagged_addition_offset}'
 }
 
 // Identify the literal side without treating a binding named `undefined` as

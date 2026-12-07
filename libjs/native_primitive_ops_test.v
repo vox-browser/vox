@@ -3,6 +3,53 @@ module libjs
 import os
 import rand
 
+fn test_native_tagged_integer_addition_preserves_number_and_fallback_results() {
+	for bulk in [false, true] {
+		native_bulk_functions_for_test = bulk
+		defer { native_bulk_functions_for_test = false }
+		directory := os.join_path(os.temp_dir(), 'vox-native-tagged-add-' + rand.uuid_v4())
+		defer { os.rmdir_all(directory) or {} }
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.profile_native_code()!
+		defer { vm.close_native_code() or {} }
+		mut setup := Script.parse('
+			function pair(a, b) { return a + b; }
+			function repeated(a, b) {
+				let x = a;
+				for (let i = 0; i < 3; i++) x = x + b;
+				return x;
+			}
+			pair(1, 3); repeated(7, 5);
+		', vm.realm(), 'native-tagged-add.js', unsafe { nil })!
+		vm.run(mut setup)!
+		mut tier := vm.native_tier or { panic('Missing native tier') }
+		selected := tier.observed
+		build := prepare_native_library(selected, directory, '/usr/bin/clang', bulk)!
+		compiled := build.load(build.compile()!)!
+		tier.handle = compiled.handle
+		tier.profiling = false
+		for index, executable in selected { tier.set_native_entry(executable, compiled.entries[index]) }
+		vm.use_native_code(true)!
+		mut checks := Script.parse('
+			let state = "";
+			let left = {valueOf(){state += "a"; return 5;}};
+			let right = {valueOf(){state += "b"; return 6;}};
+			pair(-8, 3) === -5 && pair(2147483647, 1) === 2147483648 &&
+			pair(-2147483648, -1) === -2147483649 && pair(2147483647, 2147483647) === 4294967294 &&
+			Object.is(pair(-0, -0), -0) && Object.is(pair(-0, 0), 0) &&
+			pair(1, 0.5) === 1.5 && Number.isNaN(pair(NaN, 1)) &&
+			pair(Infinity, 2) === Infinity && pair(2n, 3n) === 5n && pair("a", 2) === "a2" &&
+			pair(left, right) === 11 && state === "ab" && repeated(7, 5) === 22;
+		', vm.realm(), 'native-tagged-add-check.js', unsafe { nil })!
+		vm.diagnose_native_code(true)!
+		assert vm.run_with_limits(mut checks, ExecutionLimits{max_instructions: 10000})!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries == 13
+		assert activity.native_tagged_integer_additions == if native_tagged_integer_addition { u64(7) } else { u64(0) }
+	}
+}
+
 fn test_native_primitive_operations_preserve_strings_identity_coercion_and_truthiness() {
 	defer { set_native_primitive_ops_for_testing(true) }
 	mut fast_counts := []u64{}

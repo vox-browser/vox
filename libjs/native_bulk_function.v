@@ -28,6 +28,7 @@ const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
 const native_bulk_runner_external = '__attribute__((visibility("hidden"))) ${native_bulk_runner_signature}'
 const native_bulk_runner_inline = 'static inline __attribute__((always_inline)) uint32_t run_bulk_function_impl${native_bulk_runner_parameters} {'
 const native_limited_without_counters = u8(2)
+const native_limited_with_diagnostics = u8(3)
 const native_bulk_runner_packaged_entry = '${native_bulk_runner_external} {
  if(limited==${native_limited_without_counters} && !fast_steps) {
   return run_bulk_function_impl(state,v,budget,1,pc,slow,0,argc,length,steps,properties);
@@ -176,7 +177,8 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
     break;
    }
    case ${native_bulk_argument_step}: if(!read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) goto fallback; break;
-   case ${native_bulk_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps)) goto fallback; break;
+   case ${native_bulk_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,0,state)) goto fallback; break;
+   case ${native_bulk_tagged_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,1,state)) goto fallback; break;
    case ${native_plan_call}: {
     PlannedCall call=planned_call_reader(state);
     uint32_t resumed=call ? call(state,current,row+1) : slow(state,current);

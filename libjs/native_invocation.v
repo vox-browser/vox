@@ -76,7 +76,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			build_native_invocation_policy(compiler_owned, diagnostics)
 		}
 	}
-	property_activity := if diagnostics && (policy.packed_indices || policy.packed_names) {
+	activity := if diagnostics {
 		&tier.activity
 	} else { unsafe { &NativeCodeActivity(nil) } }
 	// run_executable() verified the owner, layout and pointers already.
@@ -92,7 +92,7 @@ fn (mut stack InterpreterStack) acquire_native_invocation(vm &VM, executable &Ex
 			call_step: policy.call_step
 			operand_slots: slots
 			packed_index_exotic_slots: if policy.packed_indices { empty_exotic_object_slots } else { nil }
-			packed_property_activity: property_activity
+			activity: activity
 			packed_named_exotic_slots: if policy.packed_names { empty_exotic_object_slots } else { nil }
 			packed_computed_names: policy.packed_names && native_packed_computed_names
 		}
@@ -131,6 +131,9 @@ fn (mut vm VM) invoke_native_entry(entry NativeEntry, executable &Executable, fa
 	// avoids a synthetic edge from every slow instruction to every entry label.
 	for {
 		mut budget_mode := u8(vm.instruction_budget_active)
+		if budget_mode != 0 && fast_steps != unsafe { nil } {
+			budget_mode = native_limited_with_diagnostics
+		}
 		$if macos && arm64 {
 			if specialize_native_limited_runner && budget_mode != 0 && fast_steps == unsafe { nil } {
 				// Ordinary generated functions use any nonzero mode as a limit.

@@ -9,6 +9,7 @@ const native_bulk_add_step = u32(3)
 const native_bulk_jump_true_step = u32(4)
 const native_bulk_jump_false_step = u32(5)
 const native_bulk_not_step = u32(6)
+const native_bulk_tagged_add_step = u32(21)
 const keep_inline_bulk_branches = os.getenv('VOX_LIBJS_INLINE_BULK_BRANCHES') == '1'
 // Small bodies keep direct calls to their operation helpers.
 const native_bulk_minimum_planned_steps = 8
@@ -39,7 +40,8 @@ fn native_bulk_step_record(instruction Instruction, executable &Executable, pc u
 			dst := native_slot(instruction.dst, executable)!
 			left := native_slot(instruction.lhs, executable)!
 			right := native_slot(instruction.rhs, executable)!
-			return [native_bulk_add_step, dst, left, right, u32(0), u32(0)]!
+			kind := if native_tagged_integer_addition { native_bulk_tagged_add_step } else { native_bulk_add_step }
+			return [kind, dst, left, right, u32(0), u32(0)]!
 		}
 		.jump_if_true, .jump_if_false, .not_op {
 			if !branches { return [6]u32{} }
@@ -96,7 +98,8 @@ const native_bulk_planned_steps = 'static int planned_steps(void *state,NV *v,ui
    case 0: *next=pc; return 1;
    case ${native_bulk_binding_step}: if(binding_step(state,row+1,v,budget,limited,fast_steps)) continue; break;
    case ${native_bulk_argument_step}: if(read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) continue; break;
-   case ${native_bulk_add_step}: if(add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps)) continue; break;
+   case ${native_bulk_add_step}: if(add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,0,state)) continue; break;
+   case ${native_bulk_tagged_add_step}: if(add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,1,state)) continue; break;
    case ${native_bulk_jump_true_step}:
    case ${native_bulk_jump_false_step}: {
     int truth=branch_truth(v[row[1]],budget,limited,fast_steps);

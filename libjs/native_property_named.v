@@ -42,7 +42,7 @@ fn native_packed_named_layout() NativePackedNamedLayout {
 		property_hints_length: u64(&executable.property_hints.len) - u64(&executable)
 		expected_exotic_slots: u64(&invocation.packed_named_exotic_slots) - u64(&invocation)
 		computed_names: u64(&invocation.packed_computed_names) - u64(&invocation)
-		activity: u64(&invocation.packed_property_activity) - u64(&invocation)
+		activity: u64(&invocation.activity) - u64(&invocation)
 		exotic_slots: u64(&object.exotic_slots) - u64(&object)
 		shape: u64(&object.property_shape) - u64(&object)
 		dense_array: u64(&shape.dense_array) - u64(&shape)
