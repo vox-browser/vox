@@ -1,5 +1,177 @@
 # ChatGPT instruction comparison
 
+## Reading LibJS compiler-validation records in place
+
+A cold stage trace on executable SHA-256
+`0f1581a2b3f6ac6f5b7a592f7ad78edd6de5d670fc04ba2b11b4068cb3d4eb7d`
+recorded 391,797 compiler validation hits, 389,401 ordinary
+function entries and 21,350 native entries through capture.
+The main thread retired 30,701,364,165 instructions through PNG
+encoding, including tracing. The first native-batch notification
+was at 9,068,549,896 main-thread instructions. Promise jobs
+and queued microtasks accounted for 7,587,361,957 exclusive
+instructions. Browser and guard exited zero at 712,491,008 bytes
+peak sampled RSS. Full content, exact pixels and laptop placement
+passed.
+
+An initial experiment reused private frame preparation to skip
+repeated entry checks. It saved at most 0.11% in ordinary cold
+and compiled fixtures and was dropped. Disassembly of the original
+validation path showed a separate 104-byte stack copy each time the
+VM unwrapped the optional compiler record.
+
+The executable now embeds the validation record and uses an
+empty owner pointer until the compiler vouches for it. The VM
+reads that record by reference. It still verifies the current
+ownership token, live shape, instruction and handler buffers, and
+argument bounds. Mutable and hand-built bytecode continue through
+the same validator. The emitted ARM64 borrowed path has no stack
+frame of its own. `VOX_LIBJS_BORROW_COMPILER_VALIDATION_RECORD=0`
+selects the by-value control on the same executable.
+
+### Interpreted and compiled call fixtures
+
+Each row is the median of seven alternating pairs using the same
+production-preallocation executable. The measured interval covers
+80,000 loop iterations and includes a result and stack-cleanup check.
+The cold fixtures interpret the code. The seed runs compiled bodies
+on the same VM, and each fresh timed revisit reuses the cache
+with the compiler disabled and zero misses. Separate instrumented
+probes matched compiler-validation hits and native entry counts
+between the policies.
+
+| Workload | Execution | Copy record | Borrow record | Median change |
+| --- | --- | ---: | ---: | ---: |
+| Ordinary call | Interpreted | 773,625,299 | 770,841,552 | −0.36% |
+| Nested calls | Interpreted | 990,224,086 | 987,575,512 | −0.27% |
+| Arguments object | Interpreted | 1,528,567,280 | 1,524,723,650 | −0.25% |
+| Ordinary call | Compiled | 785,069,707 | 783,387,017 | −0.21% |
+| Nested calls | Compiled | 1,022,837,775 | 1,019,607,481 | −0.32% |
+| Arguments object | Compiled | 1,583,974,685 | 1,583,540,883 | −0.03% |
+
+The fixture source and executable SHA-256 values were
+`5cb3a17d86776ae65ff7c398de2595fbbcc3197325bfd33818878f32c4da2a70`
+and `5c4bc9dcd56219d87663a06875a06fd730826999bdbd13fadf1bcdfd0105e49e`.
+The focused build and fixture guards exited zero at 2,244,771,840
+and 192,659,456 bytes peak sampled RSS.
+
+### Regression checks
+
+The interpreter, compiler-validation, frame reuse and native
+dynamic-dispatch suites passed 27 executions in default GC,
+no GC and poisoned production preallocation. Both record
+policies ran in each mode, and the interpreter suite also ran
+with checked operands. The new regression covers the live
+bytecode length, an out-of-range argument count, and replacement
+of the instruction buffer with identical bytes. Existing tests
+cover ownership revocation and exact mutable validation.
+
+The staged V 0.5.2 compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+Focused builds used `-enable-globals -memory-limit 10G -cc clang
+-parallel-cc`. Production added `-prod -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The focused guards exited
+zero at 1,052,180,480, 1,048,625,152 and 1,710,817,280 bytes peak
+sampled RSS. The exact AST corpus matched 99 of 100 and exited 1
+on the existing `classes.js` difference.
+
+### Managed browser comparison
+
+Commit `5012988c4f2e813b9aaccb34b06fd340f59626b8` built with
+literal V `-prod -parallel-cc` in 33 C units. The executable
+SHA-256 was
+`6f8057fa004eaec6ebef84ca2c8550659ae99fd205e98403f5289d002389b830`.
+The packaged ARM64 runner SHA-256 was
+`75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+The build and explicit LibJS headless smoke guards exited zero at
+10,847,387,648 and 58,032,128 bytes peak RSS.
+
+A separate cold profile reached 391,795 compiler-validation hits,
+389,399 ordinary function entries, 7,327 compiled bodies and
+16,111 native entries through capture. It used 60 in-process
+native batches and zero external compiler calls. Content, exact
+pixels and laptop placement passed. The browser and guard exited
+zero at 704,397,312 bytes peak RSS.
+
+Timed launches used the original author scripts, an unfocused
+1024×768 viewport at 2×, a five-second settle, and fresh RAM-backed
+private profiles, HTTP caches and process temp directories. OS
+filesystem and shader caches were retained. Counts start at
+exclusive coalition creation and include exited owned tasks.
+Vox ends at completed document PNG encoding. Brave brackets
+encoding and CDP delivery. GPU and work outside the coalition
+are excluded. Every window stayed on the laptop display.
+The sealed archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Same-executable policy comparison
+
+| Pair | Copy record | Borrow record | Native bodies, copy / borrow |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,157,357,491 | 24,688,183,351 | 7,201 / 6,563 |
+| 2 | 26,453,239,986 | 25,025,201,486 | 7,587 / 7,081 |
+| 3 | 24,973,800,105 | 24,778,192,373 | 6,953 / 6,695 |
+| 4 | 26,303,784,098 | 26,138,740,155 | 7,078 / 7,720 |
+| 5 | 24,918,589,566 | 24,842,375,468 | 6,433 / 6,950 |
+| 6 | 24,690,322,563 | 25,024,332,890 | 6,561 / 6,688 |
+| 7 | 25,749,122,999 | 24,822,962,922 | 6,436 / 6,054 |
+
+The medians were 25,157,357,491 and 24,842,375,468 (−1.25%).
+The borrowed-record policy used fewer instructions in six pairs,
+and the median within-pair change was −0.78%. The instruction
+ranges overlapped and completed native compilation varied, so the
+whole-page saving remains unresolved. The main browser-process
+medians at the PNG marker were 24,449,484,040 and 24,146,265,129.
+Every capture passed content, exact pixels, laptop placement and
+process ownership. Browser, driver and guard exits were zero.
+The guard adopted 28 processes at 745,521,152 bytes peak sampled
+RSS. Launches began between 19:32:02 and 19:34:44 UTC at one-minute
+loads of 12.15–21.33.
+
+### Cold Brave comparison
+
+Brave 158.1.100.62 ran Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 24,675,115,784 | 16,873,138,012 | 16,887,420,280 | 6,306 |
+| 2 | 25,234,079,416 | 16,806,090,735 | 16,818,284,681 | 7,200 |
+| 3 | 25,143,922,432 | 16,825,493,122 | 16,827,244,018 | 7,335 |
+| 4 | 25,746,508,200 | 16,786,394,932 | 16,792,748,818 | 6,945 |
+| 5 | 25,405,389,038 | 16,731,036,738 | 16,756,521,255 | 7,204 |
+| 6 | 26,095,584,683 | 16,836,988,924 | 16,846,682,224 | 7,075 |
+| 7 | 25,601,289,570 | 16,943,675,594 | 16,952,042,158 | 7,460 |
+
+Across seven fresh launch pairs, the medians were 25,405,389,038
+for Vox and 16,825,493,122 for Brave's lower bound. The highest
+observed Vox count divided by the lowest Brave lower bound was
+1.560. The cohort missed the performance gate. All captures passed
+content, exact pixels, laptop placement and process ownership, and
+browser exits were zero. The driver and guard propagated exit 1 for
+the missed gate. The guard adopted 58 processes and measured
+877,674,496 bytes peak sampled RSS. Launches began between 19:35:01
+and 19:37:56 UTC at one-minute loads of 10.72–47.09.
+
+### Fresh-process cache and live check
+
+The cold training process compiled 14,751 bodies and recorded
+29,871 native entries. A fresh process then reopened 4,403 compiled
+bodies with `/usr/bin/false` as the compiler. It recorded zero cache
+misses or compiler launches, executed 391,797 native entries, and
+matched the archive content and reference pixels on the laptop.
+Training and revisit browser and guard exits were zero at
+727,400,448 and 566,034,432 bytes peak sampled RSS.
+
+A fresh signed-out live run on the same executable submitted the
+prompt and displayed `hello`. It used LibJS, compiled 8,831 bodies,
+and recorded 1,065,128 native entries with zero native script
+errors. The window remained on the laptop display. The browser and
+guard exited zero at 941,293,568 bytes peak sampled RSS.
+
 ## Reusing cached source text in LibJS completion jobs
 
 Three cold diagnostic pairs on executable
