@@ -187,7 +187,7 @@ through PNG encoding. It includes instrumentation and an inherited coalition.
 The same trace recorded 1,792 style updates with 2,201,880,862
 exclusive instructions and 8,221 style rule matching scopes with
 1,172,767,069 exclusive instructions. These counts describe the
-instrumented run and include the usual live author interactions.
+instrumented archive replay with the original author scripts.
 
 ## Adding tagged integers in compiled LibJS code
 
