@@ -1,5 +1,195 @@
 # ChatGPT instruction comparison
 
+## Allocating LibJS bytecode-cache entry scratch on demand
+
+The preceding cold stage trace attributed 426,652,552 main-thread
+instructions to 6,759 LibJS bytecode-record encodes and another
+330,189,687 to cache writing. The pending writer could already borrow
+space from the cache buffer, but it opened a scratch arena on every
+entry. It now starts that arena when the record grows beyond borrowed
+capacity or when an operation allocates a temporary value such as a
+BigInt payload. The writer still scopes temporary error values, and
+the pending buffer retains only successful records. Both paths write
+the existing cache format and checksums and share the native cache identity.
+`VOX_LIBJS_CODE_CACHE_LAZY_ENTRY_SCRATCH=0` selects eager entry scratch.
+
+### Archived-module encoding fixture
+
+Seven alternating fresh-process pairs per policy encoded 6,144
+function bodies from the three largest JavaScript responses in the
+sealed archive. The fixture parsed and compiled the modules without
+evaluating author code. Each measured observation encoded the bodies
+five times into fresh pending buffers, for **105,838,340 bytes**.
+Timing covered the encoding calls on the calling thread.
+Parsing, compilation, output checks and freeing the pending buffers
+were outside the measured intervals. The reported digest of each
+module's pending bytes matched across both settings and slot policies.
+
+- `application-presentation-runtime-mhWhSg_d.js` — `383fd5b292ac5b52815b1242d8ab2eba7576035ccc71c8f3ab6651641f25b3f2`
+- `a-BalXqa4Y.js` — `f731a1c2a7263940f4a6a96a58cb6dfa97523ad9dae5a5d1b1da3539c6d2a870`
+- `octane-shell-shared-E0Rom1b6.js` — `096a4d4062deed28b75ed94c301e08ca92036671daa29e649695bd8932549d63`
+
+| Pair | Resolve slots during encode, eager / lazy | Prepared slots, eager / lazy |
+| ---: | ---: | ---: |
+| 1 | 373,359,754 / 315,318,437 | 344,085,984 / 285,779,712 |
+| 2 | 373,959,049 / 315,293,887 | 344,288,035 / 286,129,411 |
+| 3 | 373,507,084 / 315,291,073 | 344,046,514 / 285,743,197 |
+| 4 | 373,526,041 / 315,199,517 | 343,334,970 / 286,186,102 |
+| 5 | 373,849,616 / 315,628,725 | 343,372,298 / 285,796,733 |
+| 6 | 372,962,737 / 316,089,524 | 344,236,056 / 285,793,957 |
+| 7 | 373,732,992 / 315,400,649 | 343,999,483 / 285,855,223 |
+
+With slots resolved during encoding the medians were
+**373,526,041 / 315,318,437** instructions. With prepared slots the
+medians were **344,046,514 / 285,796,733**, reductions of **15.58%**
+and **16.93%**, respectively.
+The three pending-byte SHA-256 values were
+`f9a1ec56d5340934bb9c1aa80282b4dacff806d43a8bb279a386b8dcf5a57b79`,
+`5c56f633487e5338a7f69f39acf238b5989a2f10e4a563ac85ca2372c8360303`,
+`e508aeef52500bbb23d2bafc765cf1486e7c69991705c3f4c05f08d2b2a2a479`.
+
+The fixture source and executable SHA-256 values were
+`df40935295795216e1b33f4f783aea1632b9ce9e7a9008589642d2e5261a7aa8`
+and `6e27cac95582252ed6e2882732101f5e97d80b37dbb542fa898208c122f2ce22`.
+The first probe build rejected an array length write outside an unsafe
+block. The corrected build and measurement guards exited zero at
+1,616,363,520 and 225,509,376 bytes peak RSS.
+
+### Focused verification
+
+The bytecode codec, cache round-trip, module template and class field
+template suites passed both scratch policies in default GC, no GC and
+poisoned production preallocation. The codec also ran with scalar
+serialization in all three memory modes, for 27 passing executions.
+The checks cover borrowed storage growth, BigInt payload allocation,
+unsupported-record rollback, poisoned scratch lifetime, cache identity,
+mapped reopen and native template reuse.
+
+V `0.5.3 8880c52` used `-enable-globals -memory-limit 10G -cc clang`.
+Production added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused guard exited zero at 1,699,381,248 bytes peak RSS.
+The exact upstream AST driver exited 1 with 99 passing fixtures and the
+existing `classes.js` mismatch.
+
+### Production build and capture protocol
+
+Managed receipt `20261207-154549-ffb8b67a` built commit `26fb8f0ed`
+as 33 production parallel C units and passed its headless smoke.
+The executable and verified build-input SHA-256 values were
+`1f2aff66c221268ed26084cec834853d9a9f76cc87bf470f3809ce15876f4cfb`
+and `a61e3c1855d9b8b16be4eb36980ae7b4c68e0e685ae8aad5f9cbc589e80928fc`.
+The receipt marked the checkout dirty and verified identical build-input
+hashes before and after compilation. The build and smoke guards exited
+zero at 10,853,302,272 and 34,455,552 bytes peak RSS.
+
+Both browsers used the original-origin sealed archive, unmodified author
+scripts, fresh private profiles and caches, an unfocused 1024×768 viewport
+at 2×, and five seconds of settlement. Profiles, caches and outputs for
+both browsers were on one temporary RAM-backed volume. OS filesystem
+and shader caches were retained. The archive manifest and unchanged PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Exclusive coalition counters start at coalition creation and include
+startup, window setup and exited owned tasks. Vox reads after PNG encoding.
+Brave brackets encoding and CDP delivery. The counters exclude GPU
+execution and services outside the coalition. Window placement was checked
+against the built-in laptop display.
+
+The separate diagnostic replay matched content and exact pixels on the
+laptop. By PNG encoding, the writer had skipped entry scratch on
+**6,479 of 6,606** encodes. LibJS compiled 4,127 bodies in-process
+and ran 30,172 native entries. The browser, stage summarizer and
+guard exited zero. The guard adopted the browser PID and sampled
+725,549,056 bytes peak RSS. This replay logs each skipped arena.
+
+### Cold archived ChatGPT comparison
+
+All 14 captures passed content, exact pixels, ownership, laptop placement
+and normal kernel exit checks. Vox ran LibJS with in-process compilation
+and zero external compiler invocations. The guard adopted 60 PIDs and
+sampled 868,220,928 bytes peak RSS. One-minute host load ranged from
+3.38 to 4.41 on 18 logical CPUs.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,120,651,218 | 16,729,139,223 | 16,758,522,630 | 3,749 |
+| 2 | 25,133,998,526 | 16,545,663,110 | 16,585,011,704 | 3,619 |
+| 3 | 25,065,109,952 | 16,478,155,057 | 16,493,587,679 | 3,746 |
+| 4 | 25,348,017,930 | 16,523,038,607 | 16,538,530,011 | 3,875 |
+| 5 | 26,368,989,551 | 16,529,343,971 | 16,534,641,812 | 9,216 |
+| 6 | 24,954,086,875 | 16,618,678,892 | 16,622,096,483 | 3,746 |
+| 7 | 26,146,810,371 | 16,542,484,882 | 16,565,794,403 | 4,133 |
+
+Vox's median was **25,133,998,526**. Brave's lower-bound median
+was **16,542,484,882**. The highest Vox count divided by the
+lowest Brave bound was **1.60024**. The fifth pair compiled the
+most bodies. All pairs contribute to the totals. The driver and
+guard exited 1 under the unmet 5%-below-Brave performance gate.
+
+### Same-executable scratch controls
+
+Four alternating pairs toggled only lazy scratch on the same
+production executable. All eight captures passed content, exact pixels,
+ownership, laptop placement and normal kernel exit checks. The driver
+and guard exited zero. The guard adopted 22 PIDs and sampled
+764,362,752 bytes peak RSS. One-minute host load ranged from 4.34 to 5.23.
+
+| Pair | Eager scratch | Lazy scratch | Compiled bodies, eager / lazy |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,155,789,585 | 25,599,805,993 | 3,751 / 4,004 |
+| 2 | 25,065,050,840 | 25,050,772,612 | 3,874 / 3,743 |
+| 3 | 25,003,068,594 | 25,072,898,641 | 3,623 / 3,754 |
+| 4 | 25,055,248,977 | 25,078,277,272 | 3,750 / 3,748 |
+
+The medians were **25,060,149,908.5** and **25,075,587,956.5**.
+Lazy scratch used 0.06% more median instructions. The ranges overlapped
+and three pairs compiled different numbers of bodies by more than 100.
+The full-page effect remains unresolved. The broad-check carry stays zero.
+
+### Separate main-thread stage traces
+
+Two additional archived replays measured stage scopes without printing
+the per-record scratch markers. Both matched the reference and exact
+content on the laptop. The browsers, stage summarizers and guards
+exited zero. Each guard adopted its browser PID. Peak aggregate RSS was
+747,929,600 bytes for eager scratch and 733,544,448 for lazy scratch.
+
+| Stage | Eager calls | Eager exclusive instructions | Lazy calls | Lazy exclusive instructions |
+| --- | ---: | ---: | ---: | ---: |
+| Bytecode record encoding | 8,687 | 539,449,995 | 6,544 | 403,446,513 |
+| Bytecode cache writing | 166 | 337,985,711 | 163 | 318,205,800 |
+
+The traces counted **29,402,506,031** and **28,270,042,049**
+main-thread instructions through PNG encoding, including instrumentation.
+The two visits compiled 9,092 and 4,129 native bodies. The difference in
+encoding and compilation work leaves the recorded stage totals
+incomparable for optimization credit. The trace SHA-256 values were
+`42dcdcbb4efe265e60d9fe3c41a5ade0666649f2018910f03543af32126f24d6`
+and `c3a3c54b10387bb16657c5c89415907d80a0026436163e946202c90d4e00ae61`.
+
+### Native cache revisit and live guest ChatGPT
+
+An archived training visit compiled 14,145 bodies in-process. A second
+process compiled nine more. A third fresh process reopened **4,395
+compiled bodies** with the compiler disabled and ran **391,779 native
+entries**. Capture and shutdown both recorded zero cache misses, new
+compilations, pending or invalid entries and external compiler calls.
+All three visits passed content, exact pixels and laptop placement.
+The browsers and guard exited zero. The guard adopted all three processes
+and sampled 734,740,480 bytes peak RSS.
+
+Live signed-out ChatGPT submitted the test prompt and displayed “hello”
+under LibJS on the laptop. It ran 860,876 native entries and compiled
+9,489 bodies with zero uncaught script errors. The browser and guard
+exited zero. The guard sampled 1,011,843,072 bytes peak RSS.
+
 ## Dispatching retained LibJS binding references directly
 
 The earlier compiled callback profile recorded 145,749 generic
