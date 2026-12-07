@@ -88,6 +88,10 @@ fn (mut index IndexedProperties) rebuild(object &Object) {
 
 fn (object &Object) find_indexed_property(key PropertyName) int {
 	owner := object.slots.indexed_properties or { return object.find_own_property_linear(key) }
+	return object.find_indexed_property_with_hash(owner, key, property_lookup_hash(key))
+}
+
+fn (object &Object) find_indexed_property_with_hash(owner &IndexedProperties, key PropertyName, key_hash u64) int {
 	mut index := unsafe { &IndexedProperties(owner) }
 	// Detect whole-vector replacement or growth by an embedding caller too.
 	if index.count != object.properties.len || index.data != object.properties.data {
@@ -95,7 +99,7 @@ fn (object &Object) find_indexed_property(key PropertyName) int {
 		index.rebuild(object)
 		platform.leave_persistent(persistent)
 	}
-	mut hash := property_lookup_hash(key)
+	mut hash := key_hash
 	for {
 		position := index.positions.get(hash) or {
 			$if test {

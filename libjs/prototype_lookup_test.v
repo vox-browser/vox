@@ -70,3 +70,29 @@ fn test_indexed_prototype_lookup_reads_current_accessor_and_keeps_original_recei
 	}, unsafe { nil }, 7, none)
 	assert receiver.get(mut vm, key)!.as_bool()
 }
+
+fn test_indexed_prototype_lookup_reuses_key_hash_across_live_dictionary_rebuilds() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut upper := Object.create(vm.realm(), none)
+	mut lower := Object.create(vm.realm(), upper)
+	receiver := Object.create(vm.realm(), lower)
+	assert upper.enable_indexed_properties() && lower.enable_indexed_properties()
+	word := PropertyName.from_str('漢🙂-inherited-property')
+	symbol := PropertyName.from_symbol(Symbol.create(utf16_string('inherited-property'), .unique))
+	numeric := PropertyName.from_number(23)
+	keys := [word, symbol, numeric]
+	for index, key in keys {
+		assert receiver.get(mut vm, key)!.is_undefined()
+		upper.define_direct_property(key, Value.from_i32(i32(index + 1)), 7)
+	}
+	for index, key in keys {
+		assert receiver.get(mut vm, key)!.as_i32() == index + 1
+	}
+	mut replacement := upper.dictionary_properties().clone()
+	replacement.reverse_in_place()
+	upper.set_dictionary_properties(replacement)
+	for index, key in keys {
+		assert receiver.get(mut vm, key)!.as_i32() == index + 1
+	}
+}
