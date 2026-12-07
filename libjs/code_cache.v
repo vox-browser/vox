@@ -37,6 +37,7 @@ const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_
 const code_cache_reuse_loaded_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS') != '0'
 const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
 const code_cache_copy_function_spans = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS') != '0'
+const code_cache_group_pending_spans = os.getenv('VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS') != '0'
 const code_cache_default_limit_mb = 256
 const code_cache_hash_seed = u64(0x564f58)
 const code_cache_executable_header_size = 16
@@ -137,6 +138,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH',
 			'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
 			'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
+			'VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS',
 			'VOX_LIBJS_DIRECT_SYNC_ITERATOR_DISPATCH',
 			'VOX_LIBJS_DIRECT_FUNCTION_BODY_ENTRY',
 			'VOX_LIBJS_FUSE_FUNCTION_BODY_BINDINGS',
@@ -369,6 +371,11 @@ fn (mut source CodeCacheSource) encode_pending(executable &Executable, share_ope
 		source.pending_cap = capacity
 	}
 	span := CodeSpan{offset, w.bytes.len}
+	if code_cache_group_pending_spans && source.code_table < 0 && offset > source.pending_len {
+		// A first publication can copy adjacent pending records together.
+		// Their intervening bytes must match the file writer's alignment.
+		unsafe { vmemset(source.pending + source.pending_len, 0, offset - source.pending_len) }
+	}
 	if needs_copy {
 		unsafe { C.memcpy(source.pending + offset, w.bytes.data, span.len) }
 	}
@@ -904,6 +911,10 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 	if code_cache_copy_function_spans && source.own_function_layout && source.dropped.len == 0 {
 		return w.write_function_spans(source, table, count)
 	}
+	if code_cache_group_pending_spans && !code_cache_copy_pending && source.code_table < 0 {
+		w.write_pending_function_spans(source, table, count)
+		return
+	}
 	for index in 0 .. count {
 		// A stored body is authoritative until its offset is dropped. Only
 		// a missing body needs the pending map, including during a rewrite.
@@ -914,6 +925,37 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 		} else if pending := source.function_pending[index] {
 			w.place(source, -1, pending, position)!
 		}
+	}
+}
+
+// The first publication has no file offsets. Copy pending records together
+// only when their physical order agrees with the function table and the
+// pending gap is exactly the zero padding the file would have written.
+fn (mut w CodeWriter) write_pending_function_spans(source &CodeCacheSource, table int, count int) {
+	mut first := -1
+	mut end := 0
+	mut displacement := 0
+	mut copied := 0
+	for index in 0 .. count {
+		span := source.function_pending[index] or { continue }
+		if first < 0 || span.offset != ((end + 7) & ~7) {
+			if first >= 0 {
+				w.append_span(unsafe { source.pending + first }, end - first)
+				copied++
+			}
+			w.align_to(8)
+			first = span.offset
+			displacement = w.bytes.len - first
+		}
+		end = span.offset + span.len
+		w.put_u32(table + 4 * index, u32(span.offset + displacement))
+	}
+	if first >= 0 {
+		w.append_span(unsafe { source.pending + first }, end - first)
+		copied++
+	}
+	if report_syntax_release && copied > 0 {
+		eprintln('LibJS code cache: copied ${source.function_pending.len} pending function executables in ${copied} spans')
 	}
 }
 

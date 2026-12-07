@@ -31,6 +31,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH',
 		'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
 		'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
+		'VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS',
 		'VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES',
 		'VOX_LIBJS_DIRECT_THIS_DISPATCH',
 		'VOX_LIBJS_DIRECT_IN_DISPATCH',
@@ -956,6 +957,41 @@ fn test_pending_records_survive_in_place_writes_growth_and_rollback() {
 	source.drop_pending()
 	assert small.operand_slots == [instruction_operand_slots(&value, small.operand_bases(), small.argument_operands)]
 	assert large.operand_slots == large.compute_operand_slots(large.operand_bases())
+}
+
+fn test_first_cache_write_preserves_pending_order_alignment_and_gaps() {
+	mut source := CodeCacheSource{parsed: parse_source_releasable('0', .script, ParseOptions{})}
+	defer { source.drop_pending() }
+	end := Instruction{op: .end, lhs: Operand.constant(0)}
+	for index in [1, 2, 4, -1, 5, 0, 6] {
+		size := if index == 5 { 256 } else { 1 }
+		executable := &Executable{
+			constants: [Value.from_i32(i32(index))]
+			instructions: []Instruction{len: size, init: end}
+			bytecode_length: u32(size)
+			native_cache_scope: 'pending'
+		}
+		span := source.encode_pending(executable, false) or { panic('pending record') }
+		// Another record occupies the gap between functions 4 and 5.
+		if index >= 0 { source.function_pending[index] = span }
+	}
+
+	mut expected := CodeWriter{}
+	mut actual := CodeWriter{}
+	count := 8
+	table := expected.reserve_table(count)
+	assert actual.reserve_table(count) == table
+	expected.u8(0x5a)
+	actual.u8(0x5a)
+	for index in 0 .. count {
+		if span := source.function_pending[index] {
+			expected.place(&source, -1, span, table + 4 * index)!
+		}
+	}
+	actual.write_function_executables(&source, table, count)!
+	assert actual.bytes == expected.bytes
+	assert code_table_entry(actual.bytes, table, 3) == 0
+	assert code_table_entry(actual.bytes, table, 7) == 0
 }
 
 fn test_executable_header_bounds_content_and_unaligned_offset() {
