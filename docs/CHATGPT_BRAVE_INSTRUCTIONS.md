@@ -1,5 +1,208 @@
 # ChatGPT instruction comparison
 
+## Intrinsic grid distribution for items on one track
+
+The native and Chromium grid sizing code now distributes a contribution
+directly when the clipped item span covers one track. The same
+per-phase eligibility checks and growth limits apply. Multiple items on
+the same track still contribute a maximum planned increase before the
+track is updated. Scratch for multiple tracks is allocated on first use.
+`VOX_DIRECT_SINGLE_TRACK_GRID_DISTRIBUTION=0` selects the control.
+
+### Focused fixtures
+
+Seven alternating fresh-process pairs used the same production
+preallocation executable. The two-item fixture ran 5,000 calls. The
+24-track fixtures ran 400 calls each, with 96 items per group. The mixed
+fixture also used three-track spans. Geometry and contribution
+digests matched for every fixture. The calling-thread counts include
+track resets, the distribution phases, and scratch cleanup.
+
+| Fixture | Native control median | Native direct median | Savings | Chromium control median | Chromium direct median | Savings |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Two items | 117,987,156 | 55,177,585 | 53.23% | 87,193,820 | 42,911,305 | 50.79% |
+| One track per item | 193,486,416 | 49,425,257 | 74.46% | 178,404,258 | 47,712,613 | 73.26% |
+| Mixed spans | 268,305,619 | 190,966,406 | 28.83% | 202,902,223 | 132,179,068 | 34.86% |
+
+Two items raw control/direct pairs by implementation.
+
+- Native 117,999,229/55,148,809, 117,912,045/55,143,522, 117,949,061/55,335,477, 117,987,156/55,206,153, 117,989,407/55,133,929, 117,950,304/55,177,585, 118,038,490/55,248,195.
+- Chromium 87,134,297/42,898,871, 87,193,820/42,925,334, 87,113,080/43,063,731, 87,251,592/42,917,430, 87,475,704/42,911,305, 87,156,633/42,898,871, 87,338,663/42,898,871.
+
+One track per item raw control/direct pairs by implementation.
+
+- Native 193,486,416/49,403,421, 193,361,569/49,414,310, 193,528,951/49,411,108, 193,369,300/49,465,253, 193,954,745/49,505,192, 193,506,551/49,425,257, 193,323,095/49,520,759.
+- Chromium 178,396,552/47,711,471, 178,376,878/47,711,480, 178,344,894/47,712,613, 178,728,272/47,717,841, 178,404,258/47,787,373, 179,346,807/47,711,480, 178,602,536/47,726,190.
+
+Mixed spans raw control/direct pairs by implementation.
+
+- Native 268,139,458/190,814,292, 268,305,619/191,130,996, 268,576,665/190,965,849, 268,386,872/190,842,006, 267,943,378/191,122,859, 268,259,839/191,008,344, 268,418,212/190,966,406.
+- Chromium 202,902,223/132,304,646, 203,129,786/132,591,650, 203,313,195/132,173,702, 202,877,883/132,179,068, 203,039,066/132,082,675, 202,780,980/132,133,061, 202,840,616/132,231,326.
+
+### Geometry and accounting regressions
+
+The native and Chromium phase-by-phase checks covered clipped spans,
+nonparticipating tracks, finite fit-content limits, indefinitely
+growable tracks, multiple contributions to one track and mixed spans.
+Both switch settings passed with default GC, no GC and poisoned
+production preallocation. The guarded harness ran the two checks
+twice in each memory mode.
+Default-GC build exited 0 at 5,155,569,664 bytes peak RSS.
+No-GC build exited 0 at 5,154,750,464 bytes peak RSS.
+Preallocation build exited 0 at 5,204,279,296 bytes peak RSS.
+Default-GC and no-GC runtime exited 0 at 212,992 bytes peak RSS.
+Preallocation checks and timings exited 0 at 24,805,376 bytes peak RSS.
+
+The probe implementation and executable SHA-256 values were
+`6caa22075b19b43ceb012ddb32492e64a51e26b41e1600618ee87433acc57b6d` and
+`79b85d91c209b7c09dbc4929424f3593a10a004bd4b5d1d25811ac5f10855e2c`. The guarded V commands used
+`-prod -parallel-cc -enable-globals -memory-limit 10G -cc clang`, with
+`-gc none` for no GC and `-prealloc -gc none -d vox_js_heap` for the
+production probe. The normal test runner could not locate the staged V
+source tree. Direct test-file builds then reached the 12 GiB process-tree
+guard, so the focused results above come from the explicit harness.
+The exact upstream LibJS AST corpus matched 99 of
+100 fixtures and exited 1 on the existing `classes.js` mismatch.
+
+### Production build and replay protocol
+
+The managed build of `37f2f5e4979978c9edc3d8d4fd950b80a4284e2a` used V
+`-prod -parallel-cc` with 33 C units. Executable SHA-256 was
+`6e00746f04c74fcec32b0689f75b59c0d406a1d1f5f5ea7ba21b1dd38251a423`.
+The V compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+Build and headless smoke guards exited 0 and 0 at
+9,314,418,688 and 85,229,568 bytes peak RSS, respectively.
+
+The cold runs used a fresh private browser profile and HTTP cache for
+the sealed original-origin ChatGPT v2 capture with original author
+scripts. The document was unfocused at 1024×768 and 2×, with a
+five-second settle after readiness. OS filesystem and shader caches
+were retained. Counting starts at each exclusive resource coalition's
+creation and includes owned exited helpers. Vox ends after PNG
+encoding. Brave's interval brackets PNG encoding and CDP delivery.
+GPU and outside-coalition work are excluded.
+
+The driver pinned the assets, executable and native libraries and
+required content checks and the unchanged exact reference pixels.
+It ran `tools/chatgpt_browser_instructions.py` with
+`--vox-js-engine libjs --unfocused --repeat 7`, an explicit archive,
+pixel references and a shared guard PID registry. Every windowed
+run had a built-in laptop display preflight. The
+cold comparison and same-build controls also measured actual window
+bounds and required all observed document windows to fit within
+the built-in display.
+
+### Cold archived ChatGPT comparison
+
+All 14 captures passed content, exact pixels, process ownership,
+laptop placement and normal kernel exit. The guard adopted 59 PIDs
+and sampled 868,745,216 bytes peak RSS. One-minute host load ranged
+from 27.50 to 35.74 on 18 logical CPUs. Vox compiled 6,948 to 9,238 bodies before capture.
+Every Vox launch made zero external compiler calls. Brave was
+158.1.100.62.
+
+- Archive manifest SHA-256 `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+- Reference PNG SHA-256 `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+- Brave executable SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+- Brave framework SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,846,006,806 | 16,704,358,003 | 16,724,628,218 | 6,951 |
+| 2 | 25,783,109,795 | 16,783,376,745 | 16,798,568,422 | 7,082 |
+| 3 | 26,113,979,180 | 16,778,807,573 | 16,789,222,292 | 7,710 |
+| 4 | 26,542,135,731 | 16,936,243,999 | 16,952,375,843 | 9,238 |
+| 5 | 26,887,280,298 | 16,638,036,072 | 16,646,647,983 | 7,457 |
+| 6 | 25,807,898,292 | 16,821,076,703 | 16,821,076,703 | 6,948 |
+| 7 | 26,553,873,764 | 16,785,445,941 | 16,786,772,133 | 7,333 |
+
+Vox's median was **26,542,135,731** retired instructions.
+Brave's lower-bound median was **16,783,376,745**. The
+highest Vox count divided by the lowest Brave bound was **1.61601**.
+The driver and guard exited 1 because the cohort missed the
+5%-below-Brave gate.
+
+### Same-executable controls
+
+Four alternating pairs compared generic and direct distribution in
+the same executable. All eight captures passed content, exact pixels,
+process ownership, laptop placement and normal kernel exit. The
+driver and guard exited 0 at 740,950,016 bytes peak RSS, with
+16 adopted PIDs. One-minute host load ranged from 20.97 to 30.88 on 18
+logical CPUs.
+
+| Pair | Generic distribution | Direct distribution | Bodies compiled, generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,592,692,420 | 25,793,239,332 | 6,949 / 7,073 |
+| 2 | 26,123,637,179 | 25,456,848,092 | 7,073 / 7,072 |
+| 3 | 25,378,727,579 | 25,480,127,410 | 6,824 / 6,951 |
+| 4 | 25,650,610,599 | 25,890,538,085 | 7,072 / 7,460 |
+
+The medians were **25,621,651,509.5** and **25,636,683,371.0**. The
+direct path used **0.06% more** median instructions.
+The ranges overlapped and the pairs went in both directions.
+The whole-page effect remains unresolved.
+Compiled body counts differed by 1 to 388 per pair.
+The broad-check carry stays zero.
+
+### Instrumented archive replays
+
+Both instrumented replays passed content, unchanged exact pixels and
+observed laptop window placement. The direct replay recorded
+**12,439 eligible single-track contributions** in Chromium grid
+sizing through PNG capture and 0 in native grid sizing. The generic
+control logged 0 shortcuts. Both captures used LibJS without a
+JavaScriptCore context. The direct and generic visits compiled
+5,160 and 6,809 bodies and ran 26,743 and 15,503 native entries,
+respectively. The browsers and guards exited zero. Each guard
+adopted one browser PID, with peak RSS of 799,342,592 and 730,972,160
+bytes, respectively.
+
+- Active log SHA-256 `6f00dcee8ad04bb0872c27874fcfec59305400a08b060ad4d1f52df7470e1606`.
+- Control log SHA-256 `d731fe4af9e13d887cd2f9b0df765b46ef77855a1f98acf298cec3bad26cc74a`.
+
+The stage counts include tracing and marker overhead.
+
+| Main-thread scope | Direct calls | Direct instructions | Generic calls | Generic instructions |
+| --- | ---: | ---: | ---: | ---: |
+| LibJS Promise jobs | 521 | 4,488,152,768 | 520 | 4,483,771,707 |
+| LibJS queued microtasks | 44 | 2,949,489,102 | 44 | 2,953,338,476 |
+| Positioned layout | 5 | 1,587,185,634 | 6 | 1,373,656,925 |
+| Style construction | 8,572 | 1,229,142,949 | 8,572 | 1,230,120,581 |
+
+The direct and generic traces counted 27,750,192,414 and
+28,641,466,141 calling-main-thread instructions through
+PNG encoding. Both inherited the observation process's coalition.
+The separate matched cohort supplies the full-page comparison.
+
+A six-second statistical sample requested a 1 ms interval during
+the direct diagnostic. It collected 2,569 main-thread observations,
+including run-loop waits and trace writes. The sample exited
+0 and its Vox UUID matched the measured executable.
+The sample SHA-256 was
+`ea3ca1c10330fe9242091504484f5faa889103dd59921345cea5540dad153212`.
+
+### Native cache revisit and live guest ChatGPT
+
+- Train guard exited 0 at 701,857,792 bytes peak RSS and adopted one browser PID.
+- Refill guard exited 0 at 583,221,248 bytes peak RSS and adopted one browser PID.
+- Strict guard exited 0 at 589,905,920 bytes peak RSS and adopted one browser PID.
+- Live guard exited 0 at 952,057,856 bytes peak RSS while tracking the browser as a child process.
+
+The training replay compiled 14,145 bodies and the refill
+used the existing cache. All three replays passed the content,
+exact-pixel and laptop-display checks. A fresh process reopened
+**4,395 compiled bodies** and ran **391,777 native entries** with
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false`.
+Capture and final audit both recorded zero misses, invalid entries,
+pending bodies, compiler calls and new compilations.
+
+A live signed-out visit submitted the test prompt and displayed
+“hello” under LibJS. It recorded 830,648 native entries,
+compiled 9,155 bodies and reported zero uncaught script errors. The build identity and built-in display placement
+were verified. The browser exited 0.
+
 ## Skipping flexible grid sizing phases without eligible tracks
 
 One nested-grid sizing path scans every spanning item in each flexible
