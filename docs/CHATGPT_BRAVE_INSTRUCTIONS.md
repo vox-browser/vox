@@ -1,5 +1,192 @@
 # ChatGPT instruction comparison
 
+## Reading the intrinsic Promise species getter directly
+
+The earlier startup profile attributed 4.72 billion exclusive
+main-thread instructions to Promise jobs and 3.01 billion to queued
+microtasks. Those totals cover their author callbacks and runtime
+work. An ordinary Promise chain was still creating a native call
+frame for the built-in `Symbol.species` getter, which returns its
+receiver.
+
+Promise `then` and `finally` now read the live species property on
+the intrinsic constructor. After checking the accessor's native
+identity and available stack space, they can use the constructor
+directly. An ordinary replacement getter uses the selected own
+descriptor and existing accessor call. Inherited properties and
+exotic providers continue through the ordinary property paths.
+`VOX_LIBJS_DIRECT_PROMISE_SPECIES_READS=0` selects the previous
+property read on the same executable and preserves the cache key.
+
+### Compiled Promise fixtures
+
+Seven alternating fresh-process pairs per workload ran 6,000
+reactions through compiled LibJS. A separate seed wrote native code
+for each source. With `/usr/bin/false` as the compiler, each timed
+process reopened the seeded bodies with zero misses, compilations,
+or compiler calls. A 32-reaction diagnostic interval verified the
+same native entries and fast steps under both policies. It recorded
+32 direct species reads for ordinary Promises and zero for the
+custom getter and subclass controls. The controls checked the result
+sum and counted the custom getter exactly once per reaction.
+
+The final ordinary fixture used 2.37% fewer median instructions.
+The replacement getter used 0.08% fewer and the subclass median
+used 0.43% more, with substantially overlapping ranges. An initial
+version used 3.37% fewer instructions for ordinary Promises and
+1.23% more with a replacement getter. The revised lookup avoids
+repeating the live descriptor lookup when invoking that getter.
+
+The measured fixture source and executable SHA-256 values were
+`592bce1b3ce3fcdf241ed2ddd74f1a638ca1f6907b42170ccac2a0e085071163`
+and `1c927e34abff72dd8679daf9492eb2e6321483283eeaf48675c32527c6257b09`.
+The fixture compile guard and run guard exited zero and sampled up
+to 1,666,039,808 and 153,108,480 bytes of aggregate RSS.
+
+| Pair | Ordinary, previous / new | Replacement getter, previous / new | Subclass, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 131,481,093 / 128,096,496 | 161,059,671 / 161,131,420 | 399,021,837 / 407,598,928 |
+| 2 | 130,899,827 / 127,898,128 | 161,152,828 / 161,117,958 | 410,938,318 / 403,370,949 |
+| 3 | 130,781,526 / 127,803,668 | 161,256,195 / 161,088,075 | 400,643,701 / 406,367,951 |
+| 4 | 131,232,050 / 128,029,094 | 161,305,174 / 161,254,138 | 395,350,976 / 398,595,260 |
+| 5 | 131,323,306 / 127,410,282 | 161,503,817 / 161,099,762 | 402,366,373 / 398,074,018 |
+| 6 | 130,858,464 / 127,275,954 | 161,408,583 / 161,190,907 | 398,011,927 / 392,125,363 |
+| 7 | 130,742,183 / 127,265,508 | 161,109,707 / 161,176,421 | 418,710,763 / 402,383,558 |
+| Median | 130,899,827 / 127,803,668 | 161,256,195 / 161,131,420 | 400,643,701 / 402,383,558 |
+
+### Focused checks
+
+Promise intrinsics, `finally`, species selection and bytecode-cache
+suites passed 24 runs across both switch settings in default GC,
+no GC and staged production preallocation. The tests cover a
+replacement getter, a proxy constructor, restoring the native
+descriptor, the getter frame limit and cache identity. The ordinary
+and alternate getter calls preserve the receiver.
+The first default-GC `finally` build ran out of disk space at the
+linker. Its guarded retry built and passed both switches.
+
+V `0.5.3 8880c52` SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The base commands used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. Focused build and runtime guards sampled
+peaks of 1,687,388,160 and 662,405,120 bytes of aggregate RSS.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production browser
+
+The first managed C build ran out of disk space while generating
+object files. The managed retry published commit `7658f71d0` with
+`-prod -parallel-cc` and 33 C units. Executable SHA-256 was
+`1b179b96288c33d1266cf40a2d8034aee602a7a78310286c3c3f97607372c78a`.
+Its verified input seal
+`9393909170587362fc137d3ae356c3f8dad6ead49c19c79c729d96a3e2e4d610`
+includes pre-existing checkout changes. The successful build and
+headless smoke guards exited zero at sampled peaks of 10,879,418,368
+and 77,398,016 bytes of aggregate RSS.
+
+Fresh browser processes used unmodified author scripts and sealed
+original-origin replay, an unfocused 1024×768 document at 2×, fresh
+private profiles and caches, and a five-second settle. Core Graphics
+confirmed each window stayed on the 1728×1117 built-in display. OS
+filesystem and shader caches were retained. Exclusive browser
+resource-coalition counters started at coalition creation and
+included owned tasks that exited. Vox ended at encoded document PNG
+availability. Brave bracketed CDP PNG delivery and included native
+window and CDP target setup. Counters excluded GPU device work and
+outside services.
+
+The 1,411 pins included manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and exact reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`. The executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold launch through PNG capture
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 28,135,741,716 | 17,525,033,919–17,534,667,524 | 6,821 |
+| 2 | 27,290,457,703 | 17,845,660,527–17,858,667,393 | 6,185 |
+| 3 | 26,404,479,686 | 17,357,833,034–17,363,623,963 | 6,556 |
+| 4 | 27,808,875,166 | 17,457,166,260–17,471,956,570 | 5,917 |
+| 5 | 26,629,635,044 | 18,048,638,512–18,059,231,327 | 6,181 |
+| 6 | 27,360,752,949 | 17,520,377,916–17,541,068,614 | 5,670 |
+| 7 | 28,704,310,996 | 17,770,920,566–17,784,718,805 | 6,820 |
+
+All seven pairs passed content, exact pixels and process ownership.
+Every browser exited zero. Vox's median was
+27,360,752,949 retired instructions and
+Brave's median lower bound was 17,525,033,919.
+The highest Vox count divided by the lowest Brave lower bound was
+1.653681. The comparison and memory
+guard exited 1 for the missed instruction target. The guard adopted
+53 process identities without adoption
+errors and sampled up to 872,382,464 bytes
+of aggregate RSS. The runs took place on December 7 from 04:55:30
+to 04:58:17 UTC with 18 CPUs and one-minute load averages from
+27.04 to 40.67.
+
+### Same-executable Vox comparison
+
+| Pair | Previous instructions | New instructions | Compiled bodies, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,879,510,306 | 27,070,321,012 | 6,815 / 5,284 |
+| 2 | 26,750,526,170 | 27,076,142,267 | 5,798 / 6,312 |
+| 3 | 27,333,288,313 | 28,940,225,461 | 6,183 / 6,048 |
+| 4 | 27,812,906,738 | 27,690,194,136 | 5,790 / 6,307 |
+
+All four alternating pairs passed the content, pixel, process
+ownership and built-in display checks. The shortcut used more
+instructions in three pairs and fewer in one. Its median was
+1.02% higher, with overlapping ranges and varying compilation
+counts. One-minute host load ranged from 21.24 to
+26.11 on 18 CPUs. These runs leave the whole-page
+effect uncertain. All browser and guard exits were zero. The
+guard adopted 16 process identities and
+sampled up to 732,725,248 bytes of RSS.
+
+### Profiled training visit
+
+The first training visit matched content and pixels on the built-in
+display and recorded 325 direct species reads. It compiled 9,238
+bodies and reported that cache publication ran out of disk space.
+The next compiler-enabled visit matched again and reopened 4,403
+bodies with 321 direct species reads. The compiler-disabled visit
+timed out before a screenshot. The first cache guard exited 1 and
+sampled a peak of 679,919,616 bytes of RSS.
+
+The thread trace ended without a complete PNG endpoint record.
+The completed main-thread events still recorded 526 Promise jobs
+with 4,677,748,001 exclusive instructions and 44 queued microtasks
+with 3,018,678,377 exclusive instructions. These are closed scopes
+from the separate instrumented run. Trace SHA-256 was
+`cee9edac4e99a17f1612d64359ec6aae4ecff13f77e62164dd35b590522b7a5d`.
+
+### Cache retry and live verification
+
+With more disk space and timing instrumentation disabled, fresh
+training compiled 14,145 bodies. The second compiler-enabled process
+compiled nine more. A fresh process with `/usr/bin/false` as the
+compiler then reopened 4,406 bodies, ran 391,870 native entries
+and recorded 322 direct species reads. Capture and shutdown recorded
+zero misses, compilations, or compiler invocations. All three
+archive visits matched content and pixels on the built-in display.
+The retry guard exited zero with sampled peak RSS of 723,304,448
+bytes.
+
+Live signed-out ChatGPT submitted the test prompt and displayed
+“hello” on the built-in display. LibJS ran 1,176,457 native entries,
+compiled 10,059 bodies and reported zero uncaught script errors.
+The browser and guard exited zero, with sampled peak RSS of
+1,014,153,216 bytes.
+
 ## Reserving the payload before LibJS first publishes bytecode
 
 The preceding startup stack sample found calls to `write`, `close`
