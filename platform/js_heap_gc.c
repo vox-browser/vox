@@ -44,9 +44,9 @@ static uint64_t vox_js_heap_arena_root_trimmed_bytes;
 static uint64_t vox_js_heap_arena_root_vector_bytes;
 
 #ifdef VOX_JS_HEAP_VECTOR_ROOTS
-/* Amortize the mark dispatch and header-cache initialization across a
- * bounded scan. Each call still pushes at most one continuation. */
-enum { vox_root_group_bytes = 64, vox_root_scan_chunk_bytes = 2048 };
+/* Reuse the header cache across a larger bounded scan. An 8 KiB chunk
+ * considers at most 1024 pointers and needs at most one continuation. */
+enum { vox_root_group_bytes = 64, vox_root_scan_chunk_bytes = 8192, vox_root_small_chunk_bytes = 2048 };
 enum {
     vox_root_section_shift = 20,
     vox_root_section_words = 64,
@@ -55,6 +55,7 @@ enum {
 static unsigned vox_js_heap_arena_root_proc;
 static int vox_js_heap_filter_arena_sections;
 static int vox_js_heap_pair_arena_scan;
+static size_t vox_js_heap_arena_chunk_bytes = vox_root_scan_chunk_bytes;
 static int vox_js_heap_trace_arena_scan;
 static uint64_t vox_js_heap_arena_aliases;
 static uint64_t vox_js_heap_arena_section_rejections;
@@ -132,12 +133,13 @@ vox_js_heap_scan_arena_range(word *start, mse *mark_stack_top, mse *mark_stack_l
                             word bytes, int coalesce_aliases, int filter_sections, int check_offset) {
     ptr_t cursor = (ptr_t)start;
     ptr_t end = cursor + bytes;
-    if (bytes > vox_root_scan_chunk_bytes) {
-        end = cursor + vox_root_scan_chunk_bytes;
+    size_t chunk = vox_js_heap_arena_chunk_bytes;
+    if (bytes > chunk) {
+        end = cursor + chunk;
         /* Reuse the popped entry for the remainder before marking can push
          * more work. If the stack overflows, Boehm rescans the roots. */
         mark_stack_top = GC_custom_push_proc(
-            GC_MAKE_PROC(vox_js_heap_arena_root_proc, bytes - vox_root_scan_chunk_bytes),
+            GC_MAKE_PROC(vox_js_heap_arena_root_proc, bytes - chunk),
             end, mark_stack_top, mark_stack_limit);
     }
 
@@ -252,6 +254,9 @@ void vox_js_heap_enable_arena_root_scan(void) {
         vox_js_heap_filter_arena_sections = !sections || strcmp(sections, "0") != 0;
         const char *paired = getenv("VOX_JS_HEAP_PAIR_ARENA_SCAN");
         vox_js_heap_pair_arena_scan = !paired || strcmp(paired, "0") != 0;
+        const char *chunk = getenv("VOX_JS_HEAP_LARGE_ARENA_SCAN_CHUNKS");
+        vox_js_heap_arena_chunk_bytes = chunk && strcmp(chunk, "0") == 0
+            ? vox_root_small_chunk_bytes : vox_root_scan_chunk_bytes;
         const char *offsets = getenv("VOX_JS_HEAP_CHECK_ARENA_OFFSETS");
         int check_offsets = offsets && strcmp(offsets, "1") == 0;
         vox_js_heap_trace_arena_scan = getenv("VOX_ARENA_BLOCKS_AT") != NULL;
@@ -411,6 +416,7 @@ void vox_js_heap_dump_census(FILE *out) {
         fprintf(out, "gcarena_aliases %llu\n", (unsigned long long)arena_aliases);
         fprintf(out, "gcarena_section_rejections %llu\n", (unsigned long long)arena_section_rejections);
         fprintf(out, "gcarena_elides_offset_checks %d\n", arena_elides_offset_checks);
+        fprintf(out, "gcarena_chunk_bytes %zu\n", vox_js_heap_arena_chunk_bytes);
     }
 #endif
 }
