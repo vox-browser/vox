@@ -138,7 +138,7 @@ pub mut:
 mut:
 	validation_snapshot ?&ValidationSnapshot
 	validation_successes u32
-	compiler_validation ?CompilerValidation
+	compiler_validation CompilerValidation
 	register_name_index ?&FunctionRegisterNameIndex
 	regexp_literal_programs []RegExpLiteralProgram
 	// Appended last: native code compiled against earlier fields keeps its offsets.
