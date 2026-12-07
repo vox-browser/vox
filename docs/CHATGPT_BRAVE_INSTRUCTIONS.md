@@ -1,5 +1,243 @@
 # ChatGPT instruction comparison
 
+## Lowering LibJS bulk arm64 instruction rows with direct access
+
+A cold stack sample of the preceding production build requested
+nine seconds and recorded 438 non-waiting main-thread observations. Seven of its 13
+generic V array-access leaves came from `lower_native_bulk_function`
+while preparing native arm64 operand tables. Disassembly confirmed
+the generic instruction-row read, the generic output-row write, and
+the repeated primitive-opcode membership scans. The sampled visit
+passed content and pixel checks on the laptop display. Its trace
+SHA-256 was `53083c9935581fc4ecc1ff78cfbbf7a18a7f2917d09e9186eb47ec4370854cf0`.
+
+The compiler now borrows instruction rows and writes into the batch
+buffer using their validated bounds. It classifies primitive opcodes
+with one table derived from the existing unary and binary lists.
+`VOX_LIBJS_DIRECT_NATIVE_BULK_LOWERING=0` restores ordinary array
+access and opcode-list scans on the same executable. Both policies
+use the same emitted table bytes, branch targets and cache identity
+for that executable.
+
+### Table preparation fixtures
+
+Seven alternating fresh-process pairs used staged production
+preallocation and measured retired instructions on the calling
+thread. Parsing, bytecode compilation, and key preparation happened
+before the timed interval. The fixtures did not run author code
+or map native images. The synthetic workload lowered 768 bodies
+with 43,008 instruction rows. The five largest JavaScript modules
+from the archived unauthenticated ChatGPT assets supplied 6,512
+bodies with 333,898 rows. Every arm checked the original input
+hashes where applicable and lowered the same number of fast rows.
+The synthetic workload emitted 1,201,152 bytes and 36,864 fast rows.
+The archived workload emitted 9,826,924 bytes and 233,487 fast rows.
+Both policies emitted identical table bytes for each fixture.
+
+Direct lowering used 20.26% fewer instructions on the synthetic
+fixture and 14.35% fewer on the archived fixture. All 28 guarded
+runs exited zero. Table SHA-256 values were
+`500f3c2b90a476a99342a34d1b9991f7e68bf0dbded0fd74e4095e3e903da89f`
+and `aaee0617230511b73bfdf865181b40b98a62e28494ea412d71238a900cce3800`,
+respectively. The component source SHA-256 was
+`6095d9e314478a04eb7bd9ba06d2cd4a7e93c81b608ab7a027ad8524139ec287`.
+The component executable SHA-256 was
+`68757cc9d81400a5d55c3b060bc37d4ce85e6428db13947b1da871389b4cc221`.
+
+| Pair | Synthetic generic / direct | Archived generic / direct |
+| ---: | ---: | ---: |
+| 1 | 17,303,970 / 13,680,799 | 133,644,508 / 115,417,608 |
+| 2 | 17,006,650 / 13,527,253 | 133,995,036 / 113,232,193 |
+| 3 | 16,978,816 / 13,659,082 | 134,290,788 / 114,855,019 |
+| 4 | 17,157,837 / 13,522,621 | 134,379,291 / 115,127,077 |
+| 5 | 17,591,792 / 13,696,709 | 134,096,072 / 114,944,205 |
+| 6 | 17,132,573 / 14,074,773 | 133,927,287 / 114,566,051 |
+| 7 | 17,148,960 / 13,674,885 | 134,136,120 / 113,147,679 |
+| Median | 17,148,960 / 13,674,885 | 134,096,072 / 114,855,019 |
+
+### Focused checks
+
+Commit `0c5d7f5fe` passed 18 executions of the arm64 bulk, bulk
+function, and arm64 mapper suites in default GC, no GC and staged
+production preallocation. Both policy settings ran in each mode.
+Checks covered every opcode classification, byte-identical step
+and property tables, native execution, exceptions, budgets,
+suspension, and preservation of earlier rows after a lowering
+error.
+
+Default and no-GC runs used V `0.5.3 8880c52` at
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`
+with `-enable-globals -memory-limit 10G -cc clang`. Staged V SHA-256
+was `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and
+arena and retired-heap poisoning. Focused compiler guards peaked
+at 1,666,695,168 bytes of sampled RSS. The exact AST corpus
+passed 99 of 100 fixtures and exited 1 on the existing
+`classes.js` mismatch.
+
+### Production browser
+
+The first managed build ran out of disk space while V prepared its
+C build directory and exited 1. The retry after free space recovered
+used the same C `-prod -parallel-cc` mode and published 33 units.
+Executable SHA-256 was
+`d59ddbb005106565b03592db050e568f75b8928b0ab37da35ff2eb3efbcbe8b1`.
+Its input seal `06b8446fd28cbee70d10d5d6e2298a2377b35fc7a4f64ba09271eef6f7935c56`
+includes pre-existing checkout changes. The retry's build and
+headless smoke guards exited zero, with sampled peaks of
+10,849,845,248 and 26,148,864 bytes.
+
+The browser comparison used the sealed original-origin archive
+and original author scripts, empty private profiles and caches,
+an unfocused 1024×768 document viewport at 2×, and a five-second
+settle. Core Graphics verified placement on the 1728×1117 built-in
+laptop display. OS filesystem and shader caches were retained. Both
+counters began at creation of each browser's exclusive resource
+coalition and included owned processes that exited. Vox ended at
+document PNG encoding. Brave's interval bracketed CDP PNG
+delivery and included native window and target setup. GPU device
+work and outside services were excluded.
+
+The 1,411 pinned inputs included archive manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and unchanged reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold Vox and Brave
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,074,013,938 | 17,070,518,893–17,085,590,391 | 6,820 |
+| 2 | 25,980,374,283 | 17,289,015,391–17,328,631,094 | 3,872 |
+| 3 | 25,757,280,558 | 16,997,445,220–17,012,336,225 | 4,127 |
+| 4 | 25,606,646,075 | 17,121,999,631–17,152,295,024 | 3,874 |
+| 5 | 25,659,652,694 | 17,356,476,154–17,367,444,078 | 3,877 |
+| 6 | 26,365,570,784 | 17,152,698,236–17,172,172,445 | 6,692 |
+| 7 | 25,957,801,620 | 17,026,156,404–17,044,568,561 | 6,049 |
+| Median with Brave lower bound | 25,957,801,620 | 17,121,999,631 | |
+
+Trials ran from 03:33:43 to 03:36:00 UTC on December 7, 2026,
+with one-minute loads of 8.51–13.49 on an 18-CPU host.
+All browser and kernel exits were zero. Every content, pixel,
+built-in display and applicable process-ownership check passed.
+The guard adopted 61 process identities, sampled up to
+879,230,976 bytes of aggregate RSS, and exited 1
+because Vox missed the speed threshold. The highest observed Vox
+count divided by the lowest Brave lower bound was
+1.592828.
+
+### Same-build lowering control
+
+| Pair | Generic lowering | Direct lowering | Compiled bodies generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,093,367,219 | 26,025,260,661 | 5,023 / 6,177 |
+| 2 | 26,248,265,793 | 25,515,348,987 | 4,385 / 4,134 |
+| 3 | 28,860,970,348 | 26,018,899,658 | 9,381 / 4,517 |
+| 4 | 25,609,231,057 | 25,934,727,312 | 4,006 / 4,388 |
+| Median | 26,170,816,506.0 | 25,976,813,485.0 | |
+
+Trials ran from 03:36:07 to 03:37:28 UTC on December 7, 2026,
+with one-minute loads of 9.18–14.06 on an 18-CPU host.
+All browser and kernel exits were zero. Every content, pixel,
+built-in display and applicable process-ownership check passed.
+The guard adopted 22 process identities, sampled up to
+771,112,960 bytes of aggregate RSS, and exited 1
+under the driver’s benchmark gate. Both arms used Vox and
+the default compiled LibJS cache policy.
+
+The direct median changed by -0.74%. Direct lowering used
+fewer instructions in 3 of 4 pairs.
+
+The arms compiled different numbers of bodies. The generic arm's
+third visit compiled 9,381 bodies, compared with 4,517 in the
+direct arm. The instruction ranges overlapped and the
+whole-page effect remains unresolved.
+
+### Native compilation and cache reuse
+
+The training visit compiled 14,153 bodies, lowered 714,772
+instructions, and mapped 248 in-process arm64 batches. It recorded
+462,935 fast instructions and 36,090 native entries, with zero
+external compiler invocations. The first two visits with
+`/usr/bin/false` each recorded one miss and failed the strict cache
+check. The next direct visit passed at capture and shutdown with
+4,403 reopened bodies, 391,697 native entries, and zero misses,
+new compilations or compiler invocations. All visits rendered the
+exact reference pixels on the built-in display.
+
+| Fresh process with compiler disabled | Hits | Misses | Native entries | Strict reuse |
+| --- | ---: | ---: | ---: | --- |
+| Initial direct | 4,396 | 1 | 391,847 | Failed |
+| Generic control | 4,394 | 1 | 391,774 | Failed |
+| Repeat direct | 4,403 | 0 | 391,697 | Passed |
+
+Both policies used native ABI
+`5c03370f712531968767242263040325b9ec2a5d310811f2f247e15a44297eff`.
+The combined diagnostic guard exited 1 because it retained both
+initial strict reuse failures. It sampled up to 1,050,460,160 bytes
+of process-tree RSS. Every browser and both stack samplers exited zero.
+
+### Live signed-out ChatGPT
+
+All four attempts used the managed executable and confirmed the
+built-in display. The first direct visit displayed “hello” and
+reported three uncaught `announcementId` property-access errors.
+The second direct visit accepted the typed prompt and timed out
+waiting for a visible reply. Its last audit showed no uncaught
+script errors. The generic control and the final direct visit
+both displayed “hello,” used compiled LibJS, and reported zero
+uncaught script errors.
+
+| Visit | Reply | Native entries | Compiled bodies | Browser / guard exit |
+| --- | --- | ---: | ---: | ---: |
+| Initial direct | “hello” with three script errors | 1,213,195 | | 0 / 1 |
+| Direct retry | No visible reply before timeout | | | 0 / 1 |
+| Generic control | “hello” | 1,142,702 | 10,387 | 0 / 0 |
+| Final direct | “hello” | 1,171,274 | 9,947 | 0 / 0 |
+
+In order, the guards sampled peak RSS of 1,007,927,296,
+914,833,408, 998,424,576 and 1,002,799,104 bytes.
+
+A reduced announcement fixture checked optional property access on
+an undefined and a null argument, reading and deleting the dataset
+property, and replacing the announcement element's content. The
+standalone DOM test compile exceeded its memory guard. The fixture
+then passed in the published browser with both lowering policies.
+Both compiler-disabled visits reopened four bodies and ran six
+native entries with no misses or script errors. The browser guard
+exited zero at 167,936,000 bytes of sampled peak RSS. Fixture
+SHA-256 was `6802ce298d82f0c3396a3a3785b96bc3844247bc48d9c48cde33a59439e1315e`.
+
+### Separate cold profile
+
+The instrumented replay passed content and exact-pixel checks on
+the built-in display. Its browser inherited the observer's coalition,
+and its main thread retired 34,935,383,279 instructions through PNG
+encoding with instrumentation enabled. The trace SHA-256 was
+`3063f04ec74809ad0f5db4b65318bcb759dee566f6c3c3b126930c7887a23ccd`.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 521 | 4,701,805,108 |
+| Queued microtasks | 44 | 3,011,099,942 |
+| Style construction | 8,572 | 2,247,239,929 |
+| LibJS executable preparation | 6,951 | 1,677,070,144 |
+| Absolute-positioned layout | 5 | 1,321,619,176 |
+| LibJS heap collection | 5 | 1,062,814,270 |
+
+The candidate stack sample started about 0.28 seconds after launch
+and requested nine seconds. The main thread recorded 583 non-waiting
+observations out of 6,880. Four leaves were in bulk lowering itself.
+None of the seven generic array-access leaves called directly from
+that function. One appeared farther down the lowering stack in
+argument-span calculation. The single-run sample locates remaining
+work and supplies no timing credit. Its SHA-256 was
+`88251b4479055b39752ffd3ab0e9bd91bcd06f3c58e9f84a47f84b4552f4043b`.
+
 ## Reading ordinary LibJS for-in keys from live storage
 
 Commit `eea3af96a` avoids building property descriptors for ordinary
