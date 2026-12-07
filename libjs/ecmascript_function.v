@@ -14,6 +14,7 @@ const keep_closure_allocation_size = os.getenv('VOX_LIBJS_KEEP_CLOSURE_ALLOCATIO
 const pack_closure_records = os.getenv('VOX_LIBJS_PACK_CLOSURE_RECORDS') != '0'
 const direct_call_this_initialization = os.getenv('VOX_LIBJS_DIRECT_CALL_THIS_INITIALIZATION') != '0'
 const specialize_ordinary_function_calls = os.getenv('VOX_LIBJS_SPECIALIZE_ORDINARY_FUNCTION_CALLS') != '0'
+const specialize_ordinary_interface_calls = os.getenv('VOX_LIBJS_SPECIALIZE_ORDINARY_INTERFACE_CALLS') != '0'
 const use_parser_function_declarations = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_DECLARATIONS') != '0'
 const use_parser_function_lexicals = os.getenv('VOX_LIBJS_USE_PARSER_FUNCTION_LEXICALS') != '0'
 const use_complete_function_hoist_plan = os.getenv('VOX_LIBJS_USE_COMPLETE_FUNCTION_HOIST_PLAN') != '0'
@@ -361,6 +362,12 @@ fn (mut generator BytecodeGenerator) initialize_scoped_functions(children []Stat
 }
 
 fn (mut function ECMAScriptFunction) internal_call(mut vm VM, this_value Value, arguments []Value) !Value {
+	// Promise callbacks and bound targets can enter through FunctionObject,
+	// bypassing the ordinary call dispatch used by bytecode.
+	if specialize_ordinary_interface_calls && specialize_ordinary_function_calls
+		&& function.data.kind == .normal {
+		return function.execute_ordinary_body(mut vm, this_value, arguments, true)
+	}
 	if function.data.kind == .async_kind { return function.call_async(mut vm, this_value, arguments) }
 	return function.call_with_new_target(mut vm, this_value, arguments, js_undefined(), none)
 }
@@ -381,8 +388,16 @@ fn (mut function ECMAScriptFunction) call_ordinary_body(mut vm VM, this_value Va
 	if !specialize_ordinary_function_calls {
 		return function.call_body(mut vm, this_value, arguments, js_undefined(), none, none)
 	}
+	return function.execute_ordinary_body(mut vm, this_value, arguments, false)
+}
+
+@[inline]
+fn (mut function ECMAScriptFunction) execute_ordinary_body(mut vm VM, this_value Value, arguments []Value, through_interface bool) !Value {
 	if mut tier := vm.native_tier {
-		if tier.diagnostics { tier.activity.ordinary_function_body_entries++ }
+		if tier.diagnostics {
+			tier.activity.ordinary_function_body_entries++
+			if through_interface { tier.activity.ordinary_interface_body_entries++ }
+		}
 	}
 	return function.execute_body(mut vm, this_value, arguments, OrdinaryFunctionCall{})
 }

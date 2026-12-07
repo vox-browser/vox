@@ -122,6 +122,37 @@ fn test_promise_thenable_getter_is_synchronous_but_call_and_handlers_are_jobs() 
 	assert promise_eval(mut vm, 'reason===token')!.as_bool()
 }
 
+fn test_promise_function_objects_keep_receivers_and_restore_call_frames() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	promise_eval(mut vm, '
+		var token = {}, receiver = {base: 40}, seen = 0, reason, asyncValue;
+		var thenable = {
+			then(resolve) {
+				if (this !== thenable || new.target !== undefined) throw "thenable receiver";
+				resolve(1);
+			}
+		};
+		function save(prefix, value) {
+			"use strict";
+			if (new.target !== undefined) throw "call expected";
+			seen = this.base + prefix + value;
+			throw token;
+		}
+		Promise.resolve(thenable).then(save.bind(receiver, 1)).catch(value => reason = value);
+		Promise.resolve(41).then(async value => { asyncValue = value + 1; });
+	')!
+	assert promise_eval(mut vm, 'seen === 42 && reason === token && asyncValue === 42')!.as_bool()
+	assert vm.execution_context_stack().len == 1
+	assert vm.interpreter_stack().depth() == 0
+	assert vm.take_promise_job_errors().len == 0
+	activity := vm.diagnose_native_code(false)!
+	assert activity.ordinary_interface_body_entries == if specialize_ordinary_interface_calls
+		&& specialize_ordinary_function_calls { u64(3) } else { u64(0) }
+}
+
 fn test_promise_self_resolution_rejects_and_adoption_reuses_intrinsic_identity() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

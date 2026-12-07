@@ -201,6 +201,7 @@ pub mut:
 	interpreted_cached_value_frames u64
 	direct_call_this_initializations u64
 	ordinary_function_body_entries u64
+	ordinary_interface_body_entries u64
 	empty_parameter_initializations_skipped u64
 	cached_native_invocation_policies u64
 }
