@@ -1,5 +1,164 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS scope records during identifier resolution
+
+The cold ChatGPT sample in the preceding section found four generic
+V array-access leaves in identifier resolution. Commit `8f6755a59`
+borrows the current scope record across analysis and passes the nearest
+function or class static initialization scope down the traversal. The
+resolver reads the first identifier once and the function metadata
+builder reads the `arguments` flags once. Declaration order and parent
+capture propagation use the same maps and ordering. Disassembly of the
+managed arm64 resolver showed 13 generic array-access call sites,
+down from 54 in the preceding managed build.
+
+### Scope-analysis fixtures
+
+Seven alternating fresh-process pairs on one staged preallocation
+executable compared the previous resolver and traversal with the new
+path. Darwin `proc_pid_rusage` counted retired instructions only during
+the measured calls. The synthetic script had 6,145 scopes and 2,048
+function records, with duplicate parameters, captured bindings, default
+initializers and nested block and catch bindings. The five largest
+sealed ChatGPT modules had 11,959 scopes and 6,495 function records.
+These fixtures parsed and resolved source without running author code.
+They produced identical identifier flags, slots, ordered local names
+and function initialization metadata under both paths.
+
+The new path used 4.83% fewer median scope-analysis instructions on
+the synthetic script and 4.44% fewer on the archived modules.
+The combined parsing and scope-analysis medians fell 0.72% and
+0.49%, respectively. Binding-metadata digest-list SHA-256 values
+were `fb3cb33aab63b717d5409aa2cf62b78fe18b2c87a55bb42caa23620f47e0f8c8`
+and `b5a00b298b79c43dcafa20deb29ecccd6789df911cde44f6c34ea42870e62b9c`.
+The fixture source and executable SHA-256 values were
+`6145732c4e4518e519f4cb93767e0a9684b50fe6923713cc0195f4aac6b44a9e`
+and `d2cfa5aa41009a02ebfab0d30f97137d3dad1ab0ab1b63da456feb2be39f04c9`.
+The guard and all 28 measured processes exited zero. Two exploratory
+no-GC runs that serialized full ASTs exceeded the 3 GiB guard and
+exited 125 before the compact metadata fixture was used.
+
+| Pair | Synthetic scope analysis, previous / new | Archived modules, previous / new |
+| ---: | ---: | ---: |
+| 1 | 19,263,321 / 18,344,263 | 77,545,807 / 74,175,512 |
+| 2 | 19,262,663 / 18,350,201 | 77,651,560 / 74,202,293 |
+| 3 | 19,574,503 / 18,363,359 | 77,763,351 / 74,254,786 |
+| 4 | 19,267,021 / 18,459,635 | 77,640,973 / 74,077,024 |
+| 5 | 19,319,639 / 18,344,765 | 77,718,190 / 74,213,561 |
+| 6 | 19,282,108 / 18,333,548 | 77,595,064 / 74,123,133 |
+| 7 | 19,297,255 / 18,381,805 | 77,681,953 / 74,273,702 |
+| Median | 19,282,108 / 18,350,201 | 77,651,560 / 74,202,293 |
+
+### Focused checks
+
+The scope order, rollback, arguments, worker workspace, Unicode scope
+metadata and class static block suites passed all 18 runs across
+default GC, `-gc none`, and staged production preallocation with
+arena and retired-heap poisoning. All compiler and test exits were zero.
+V `0.5.3 8880c52` SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The base commands used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The focused compiler guards sampled up to 1,662,074,880 bytes of
+aggregate RSS. The runtime guard peak was 91,570,176 bytes.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production browser
+
+The managed C `-prod -parallel-cc` build used 33 units and produced
+executable SHA-256
+`7f7f6386df1ac0a6931d163d7b762660067e0b82fbea7d838bfa6d335f85ff71`.
+Its verified input seal
+`5cf0ed11af39f9038fb04c230a15bb5adfcd64f99d5365efab6bb9400c9239bc`
+includes pre-existing checkout changes. Build and headless smoke
+guards exited zero and sampled peaks of 10,827,497,472 and 34,635,776
+bytes of aggregate RSS.
+
+The cold comparison ran from 04:12:52 to 04:15:00 UTC on December 7.
+It used the original-origin sealed replay, original author scripts,
+fresh private profiles and caches, an unfocused 1024×768 document at
+2× and a five-second settle. Core Graphics verified that each measured
+window stayed on the 1728×1117 built-in display. OS filesystem and
+shader caches were retained. Counters began at exclusive browser
+resource-coalition creation and included owned tasks that exited.
+Vox ended at encoded document PNG availability. Brave bracketed CDP
+PNG delivery and included native window and target setup. GPU device
+work and outside services were excluded. The host had 18 CPUs and
+one-minute boundary loads from 6.55 to 8.99.
+
+The 1,411 pins included archive manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`. Brave executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold Vox and Brave
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,432,829,413 | 16,981,359,327–16,993,602,700 | 3,866 |
+| 2 | 25,433,870,082 | 16,949,040,151–16,985,264,513 | 4,004 |
+| 3 | 25,612,977,547 | 16,936,066,076–16,944,796,218 | 4,640 |
+| 4 | 26,911,943,823 | 17,199,336,864–17,211,110,334 | 9,353 |
+| 5 | 25,821,515,061 | 17,224,873,485–17,234,084,037 | 4,383 |
+| 6 | 25,571,967,892 | 17,544,169,622–17,545,300,855 | 3,882 |
+| 7 | 26,967,032,653 | 17,308,976,214–17,325,479,056 | 5,030 |
+
+All seven alternating pairs passed the content, exact-pixel and
+ownership checks. Every browser exited zero. Vox retired a median of
+25,612,977,547 instructions and Brave's median lower bound was
+17,199,336,864. The highest Vox count divided by the lowest Brave
+lower bound was 1.592284. The comparison and guard exited 1 because
+the instruction target failed. The guard recorded 59 adopted process
+identities without adoption errors and peaked at 870,285,312 sampled
+bytes of RSS. The matched previous-resolver control covers the scope
+analysis fixture. Cold browser counts and the amount of compiled code
+varied across independent builds and visits.
+
+### Native-cache and live checks
+
+The archive visits matched content and exact pixels on the built-in
+display. Both fresh processes after the initial cold training run
+reported nine misses with `/usr/bin/false` as the compiler. The retry
+used two compiler-enabled visits. The second compiled nine bodies in
+a fresh process, and the next process reopened 4,395 bodies with
+`/usr/bin/false`, zero misses and 391,782 native entries. Capture
+and shutdown both passed strict reuse validation. Native ABI was
+`ced7b422291301bde8aa47a327125204e6bcb90f1e4d5cf415caba055722111b`.
+
+| Visit | Compiled bodies | Cache hits / misses | Native entries | Browser exit |
+| --- | ---: | ---: | ---: | ---: |
+| Initial cold training | 14,145 | 0 / 4,408 | 25,172 | 0 |
+| Initial compiler-disabled reopen 1 | 0 | 4,394 / 9 | 391,785 | 0 |
+| Initial compiler-disabled reopen 2 | 0 | 4,394 / 9 | 391,781 | 0 |
+| Retry cold training | 14,145 | 0 / 4,411 | 37,293 | 0 |
+| Second compiler-enabled process | 9 | 4,396 / 9 | 391,886 | 0 |
+| Retry compiler-disabled reopen | 0 | 4,395 / 0 | 391,782 | 0 |
+
+The initial archive guard exited 1 because strict reuse failed. The
+retry guard exited zero. They sampled peaks of 972,701,696 and
+751,747,072 bytes of aggregate RSS. The live signed-out browser
+submitted the test prompt and displayed “hello” on the built-in
+display. It recorded 701,444 native entries, 6,590 compiled bodies
+and zero uncaught script errors. The live browser and guard both
+exited zero with 998,735,872 bytes of sampled peak RSS.
+
+### Cold stack sample
+
+The initial training visit included a separate nine-second stack
+sample. There were 717 non-waiting observations out of 6,701 on the
+main thread. None included identifier resolution. Cache publication
+accounted for 140 `write`, 53 `close`, and 13 `rename` leaves.
+These are sampled wall-time stacks from the diagnostic process.
+The sampler exited zero. Its SHA-256 was
+`81a1956427baaa8e08f5c0fc107b39c2c2690f2ad77547a99e5c80e901851e6d`.
+
 ## Planning LibJS compiled call arguments in one pass
 
 The previous cold stack sample found a generic V array read in
