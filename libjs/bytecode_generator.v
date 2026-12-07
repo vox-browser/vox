@@ -303,8 +303,9 @@ fn (mut generator BytecodeGenerator) member_reference_retained(mut vm VM, expres
 	if object.kind.tag == .super_expr {
 		base = generator.temporary()
 		generator.emit(Instruction{op: .resolve_this_binding, dst: base})
-	} else if !retained && (!kind.computed || !might_contain_assignment(property)) {
-		base = generator.immediate_value(mut vm, object)!
+	} else if !retained {
+		base = if kind.computed { generator.value_before(mut vm, object, property)! }
+			else { generator.immediate_value(mut vm, object)! }
 	} else { base = generator.expression(mut vm, object)! }
 	key := if kind.computed {
 		if retained { generator.expression(mut vm, property)! } else { generator.immediate_value(mut vm, property)! }
@@ -534,8 +535,8 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 				// receiver or environment this-binding is supplied to [[Construct]].
 				callee = generator.expression(mut vm, &data.callee)!
 			} else {
-				callee, this_value = generator.call_reference_retained(mut vm, &data.callee,
-					arguments_might_contain_assignment(data.arguments, 0))!
+				callee, this_value = generator.call_reference_with_arguments(mut vm, &data.callee,
+					data.arguments)!
 			}
 			// codegen.rs::generate_call_expression: evaluate arguments left to
 			// right after retaining the callee and receiver. This generator's

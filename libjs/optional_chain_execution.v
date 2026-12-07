@@ -4,17 +4,29 @@ module libjs
 // codegen.rs::generate_optional_chain: retain both the value and Reference's
 // receiver. Parentheses terminate short-circuiting but preserve a method's this.
 fn (mut generator BytecodeGenerator) call_reference(mut vm VM, expression &Expression) !(Operand, Operand) {
-	return generator.call_reference_retained(mut vm, expression, true)
+	return generator.call_reference_retained(mut vm, expression, true, [])
+}
+
+fn (mut generator BytecodeGenerator) call_reference_with_arguments(mut vm VM, expression &Expression,
+	arguments []CallArgument) !(Operand, Operand) {
+	if scan_unused_bytecode_assignments {
+		return generator.call_reference_retained(mut vm, expression,
+			arguments_might_contain_assignment(arguments, 0), [])
+	}
+	return generator.call_reference_retained(mut vm, expression, false, arguments)
 }
 
 // `retained`: the callee and receiver outlive argument evaluation that may
 // assign this frame's locals, so they need their own registers.
-fn (mut generator BytecodeGenerator) call_reference_retained(mut vm VM, expression &Expression, retained bool) !(Operand, Operand) {
+fn (mut generator BytecodeGenerator) call_reference_retained(mut vm VM, expression &Expression,
+	retained bool, arguments []CallArgument) !(Operand, Operand) {
 	if expression.kind.tag == .optional_chain {
+		if arguments.len > 0 { vm.record_skipped_assignment_scan() }
 		return generator.optional_chain_reference(mut vm, expression, false)
 	}
 	if expression.kind.tag == .member {
-		base, key := generator.member_reference_retained(mut vm, expression, retained)!
+		keep := retained || arguments_might_contain_assignment(arguments, 0)
+		base, key := generator.member_reference_retained(mut vm, expression, keep)!
 		value := generator.temporary()
 		generator.emit(Instruction{ op: member_property_opcode(expression, .get_property), dst: value, lhs: base, rhs: key, strict: generator.strict })
 		if object := expression.kind.object() {
@@ -28,11 +40,14 @@ fn (mut generator BytecodeGenerator) call_reference_retained(mut vm VM, expressi
 	}
 	if expression.kind.tag == .identifier_expr {
 		if local := generator.expression_register(expression) {
-			if !retained && !copy_local_reads { return local, generator.constant(js_undefined()) }
+			if !retained && !copy_local_reads && !arguments_might_contain_assignment(arguments, 0) {
+				return local, generator.constant(js_undefined())
+			}
 			value := generator.temporary()
 			generator.emit(Instruction{op: .mov, dst: value, lhs: local})
 			return value, generator.constant(js_undefined())
 		}
+		if arguments.len > 0 { vm.record_skipped_assignment_scan() }
 		value, receiver := generator.temporary(), generator.temporary()
 		generator.emit(Instruction{
 			op:         .get_callee_and_this
@@ -44,6 +59,7 @@ fn (mut generator BytecodeGenerator) call_reference_retained(mut vm VM, expressi
 		})
 		return value, receiver
 	}
+	if arguments.len > 0 { vm.record_skipped_assignment_scan() }
 	return generator.expression(mut vm, expression)!, generator.constant(js_undefined())
 }
 

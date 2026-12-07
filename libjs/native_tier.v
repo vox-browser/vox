@@ -221,6 +221,7 @@ pub mut:
 	short_string_appends u64
 	reused_short_string_appends u64
 	borrowed_for_in_shape_snapshots u64
+	compiler_unused_assignment_scans_skipped u64
 }
 
 pub struct NativeCodeStats {

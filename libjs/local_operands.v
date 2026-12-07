@@ -5,6 +5,7 @@ import os
 // Same-binary control: copy every local read and statement completion again.
 const copy_local_reads = os.getenv('VOX_LIBJS_COPY_LOCAL_READS') != ''
 const copy_assignment_nodes = os.getenv('VOX_LIBJS_COPY_ASSIGNMENT_NODES') == '1'
+const scan_unused_bytecode_assignments = os.getenv('VOX_LIBJS_SCAN_UNUSED_BYTECODE_ASSIGNMENTS') == '1'
 
 // codegen.rs returns an uncaptured local's operand instead of copying it into a
 // register. A register binding is never captured by a closure, eval or with, so
@@ -91,10 +92,21 @@ fn (mut generator BytecodeGenerator) immediate_value(mut vm VM, expression &Expr
 
 // An operand read before `later` is evaluated, then consumed afterwards.
 fn (mut generator BytecodeGenerator) value_before(mut vm VM, expression &Expression, later &Expression) !Operand {
-	if !might_contain_assignment(later) {
-		return generator.immediate_value(mut vm, expression)
+	if scan_unused_bytecode_assignments {
+		if !might_contain_assignment(later) { return generator.immediate_value(mut vm, expression) }
+	} else if local := generator.in_place_register(expression) {
+		if !might_contain_assignment(later) { return local }
+	} else {
+		vm.record_skipped_assignment_scan()
 	}
 	return generator.expression(mut vm, expression)
+}
+
+@[inline]
+fn (mut vm VM) record_skipped_assignment_scan() {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.compiler_unused_assignment_scans_skipped++ }
+	}
 }
 
 // A temporary register written by the expression that produced it. Nothing

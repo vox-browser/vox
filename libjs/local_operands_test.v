@@ -101,6 +101,20 @@ fn test_call_argument_copies_stop_at_the_last_assignment() {
 	assert false, 'Missing six-argument call'
 }
 
+fn test_call_references_survive_argument_assignments() {
+	defer { set_register_bindings_for_testing(true) }
+	for enabled in [false, true] {
+		set_register_bindings_for_testing(enabled)
+		assert local_operand_string('var target = function(x){return x+1};
+			function globalCall(){return target((target=null,7))}
+			function localCall(target){return target((target=null,3))}
+			function methodCall(o,k){return o[(o=null,k)]((k=null,2))}
+			function groupedOptionalCall(o){return (o?.m)((o=null,3))}
+			var object={n:5,m(x){return this.n+x}};
+			[globalCall(),localCall(x=>x*2),methodCall(object,"m"),groupedOptionalCall(object)].join(",")')! == '8,6,7,8'
+	}
+}
+
 // A local loop reads its bindings in place and never copies a completion.
 fn test_local_operands_emit_loops_without_copies() {
 	set_register_bindings_for_testing(true)
