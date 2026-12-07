@@ -130,6 +130,7 @@ pub mut:
 	native_binding_hint_hits u64
 	native_global_binding_steps u64
 	native_module_binding_steps u64
+	native_direct_hinted_import_steps u64
 	regexp_replace_results u64
 	reused_frame_records u64
 	direct_body_frame_releases u64

@@ -384,6 +384,7 @@ fn test_compiled_module_binding_reads_follow_live_exports() {
 		assert (activity.native_binding_steps >= 9) == enabled
 		assert (activity.native_binding_hint_hits >= 9) == enabled
 		assert (activity.native_module_binding_steps >= 9) == enabled
+		assert (activity.native_direct_hinted_import_steps >= 6) == (enabled && direct_hinted_import_reads)
 	}
 }
 
@@ -409,10 +410,15 @@ fn test_indexed_module_import_names_preserve_live_bindings_and_exact_lookup() {
 	assert environment.hinted_binding_matches(hint, &live)
 	live_copy := utf16_string_from_code_units(live.code_units())
 	assert environment.hinted_binding_matches(hint, &live_copy)
+	slot := environment.native_hinted_import_binding(hint, &live_copy)
+	assert slot != unsafe { nil } && slot.value.as_i32() == 1
 	wrong_name := utf16_string('lived')
 	assert !environment.hinted_binding_matches(hint, &wrong_name)
 	wrong_unit := utf16_string('lime')
 	assert !environment.hinted_binding_matches(hint, &wrong_unit)
+	assert environment.native_hinted_import_binding(hint, &wrong_unit) == unsafe { nil }
+	out_of_range := u32(environment.imports.len) | module_import_hint
+	assert environment.native_hinted_import_binding(out_of_range, &live) == unsafe { nil }
 	other := environment.find_import_binding(utf16_string('c'))
 	assert other >= 0 && other != position
 	// Model colliding names by pointing a populated hash at another import.

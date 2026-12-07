@@ -5,6 +5,7 @@ import os
 const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1'
 const direct_binding_hop = os.getenv('VOX_LIBJS_DIRECT_BINDING_HOP') != '0'
 const borrow_declarative_scopes = os.getenv('VOX_LIBJS_BORROW_DECLARATIVE_SCOPES') != '0'
+const direct_hinted_import_reads = os.getenv('VOX_LIBJS_DIRECT_HINTED_IMPORT_READS') != '0'
 
 $if test {
 	__global native_binding_reads_disabled bool
@@ -293,15 +294,21 @@ fn (mut vm VM) hinted_binding_slot[T](start ?Environment, coordinate u32, name &
 	allow_module := $if T is NativeInvocation { use_native_scoped_binding_reads() } $else { true }
 	if allow_module && target is ModuleEnvironment {
 		module_scope := unsafe { &ModuleEnvironment(address) }
-		binding := if index & module_import_hint == 0 {
+		is_import := index & module_import_hint != 0
+		binding := if !is_import {
 			module_scope.DeclarativeEnvironment.hinted_binding(int(index), name)
+		} else if direct_hinted_import_reads {
+			module_scope.native_hinted_import_binding(index, name)
 		} else if module_scope.hinted_binding_matches(index, name) {
 			module_scope.native_import_binding(int(index & module_import_position_mask))
 		} else { unsafe { &DeclarativeBinding(nil) } }
 		$if T is NativeInvocation {
 			if mut tier := vm.native_tier {
 				if tier.diagnostics && binding != unsafe { nil } && binding.initialized
-					&& !binding.value.is_special_empty_value() { tier.activity.native_module_binding_steps++ }
+					&& !binding.value.is_special_empty_value() {
+					tier.activity.native_module_binding_steps++
+					if direct_hinted_import_reads && is_import { tier.activity.native_direct_hinted_import_steps++ }
+				}
 			}
 		}
 		return binding

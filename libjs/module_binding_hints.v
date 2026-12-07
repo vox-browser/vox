@@ -12,10 +12,25 @@ fn (environment &ModuleEnvironment) hinted_binding_matches(index u32, name &Utf1
 	if index & module_import_hint == 0 {
 		return environment.DeclarativeEnvironment.hinted_binding_matches(int(index), name)
 	}
-	position := int(index & module_import_position_mask)
-	if position >= environment.imports.len { return false }
-	import_name := unsafe { &environment.imports[position].name }
-	return import_name.count == name.count && utf16_spans_equal(import_name.units, name.units, name.count)
+	position := u64(index & module_import_position_mask)
+	return position < u64(environment.imports.len)
+		&& unsafe { (&ModuleImportBinding(environment.imports.data) + position).matches_local_name(name) }
+}
+
+@[inline]
+fn (binding &ModuleImportBinding) matches_local_name(name &Utf16String) bool {
+	return binding.name.count == name.count && utf16_spans_equal(binding.name.units, name.units, name.count)
+}
+
+// Borrow the validated import record through target-slot resolution.
+fn (environment &ModuleEnvironment) native_hinted_import_binding(index u32, name &Utf16String) &DeclarativeBinding {
+	position := u64(index & module_import_position_mask)
+	if position >= u64(environment.imports.len) { return unsafe { nil } }
+	mut binding := unsafe { &ModuleImportBinding(environment.imports.data) + position }
+	if !binding.matches_local_name(name) {
+		return unsafe { nil }
+	}
+	return binding.native_target_binding()
 }
 
 // GetBindingValue of an indirect binding reads the target module's binding,
@@ -45,6 +60,11 @@ fn (mut binding ModuleImportBinding) direct_target_binding(target &ModuleEnviron
 
 fn (environment &ModuleEnvironment) native_import_binding(position int) &DeclarativeBinding {
 	mut binding := unsafe { &ModuleImportBinding(environment.imports.data) + position }
+	return binding.native_target_binding()
+}
+
+@[inline]
+fn (mut binding ModuleImportBinding) native_target_binding() &DeclarativeBinding {
 	target := binding.target.module_environment or { return unsafe { nil } }
 	return binding.direct_target_binding(target)
 }
