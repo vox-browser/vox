@@ -538,13 +538,13 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 
 fn (mut source CodeCacheSource) write_in_workspace(directory string, path string) ! {
 	encoded := encode_code_cache(source)!
-	os.mkdir_all(os.dir(path))!
 	publish_mapped := $if macos || linux { code_cache_publish_mapped } $else { false }
 	mut mapped := []u8{}
 	mut replaced := i64(0)
 	if publish_mapped {
 		mapped, replaced = publish_mapped_code_cache(path, encoded.bytes)!
 	} else {
+		os.mkdir_all(os.dir(path))!
 		temporary := path + '.${os.getpid()}.tmp'
 		os.write_file_array(temporary, encoded.bytes)!
 		replaced = if info := os.stat(path) { i64(info.size) } else { i64(0) }

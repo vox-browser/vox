@@ -14,6 +14,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
 		'VOX_LIBJS_CODE_CACHE_MAP_OPEN_FILE',
 		'VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED',
+		'VOX_LIBJS_CODE_CACHE_LAZY_PUBLISH_DIRECTORY',
 		'VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE',
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_CODE_CACHE_PACK_UTF16',
@@ -469,6 +470,24 @@ fn test_mapped_cache_publication_keeps_the_written_bytes_after_replacement() {
 		assert os.is_dir(path)
 		assert os.ls(directory)! == ['record.jscc']
 		assert first == [u8(1), 2, 3] && second == [u8(4), 5]
+	}
+}
+
+fn test_mapped_cache_publication_recreates_a_missing_shard() {
+	$if macos || linux {
+		directory := os.join_path(os.temp_dir(), 'vox-code-cache-missing-shard-${os.getpid()}')
+		defer { os.rmdir_all(directory) or {} }
+		shard := os.join_path(directory, 'ab')
+		path := os.join_path(shard, 'record.jscc')
+		first, first_replaced := publish_mapped_code_cache(path, [u8(1), 2, 3])!
+		assert first_replaced == 0
+		assert os.ls(shard)! == ['record.jscc']
+		os.rmdir_all(shard)!
+		second, second_replaced := publish_mapped_code_cache(path, [u8(4), 5])!
+		assert second_replaced == 0
+		assert first == [u8(1), 2, 3] && second == [u8(4), 5]
+		assert os.read_bytes(path)! == second
+		assert os.ls(shard)! == ['record.jscc']
 	}
 }
 
