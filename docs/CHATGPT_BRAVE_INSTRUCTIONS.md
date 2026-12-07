@@ -1,5 +1,164 @@
 # ChatGPT instruction comparison
 
+## Pairing compiled LibJS binding loads with their calls
+
+An archive training replay on the previous parallel production build
+(executable SHA-256 `2561e570a9540e978c4921c8d5eb2d5f30e9ac4286f7147433c1e1896c2e3dce`)
+produced 263 ARM64 cache images with 14,748 bodies and 744,466 plans.
+**10,491** binding loads wrote the callee for the immediately following
+planned call. This is a count of cached instructions. The replay
+recorded 32,399 native entries and 29,026
+planned calls. Content, exact reference pixels and laptop placement
+passed. Browser and guard exited zero at 705,167,360
+bytes peak sampled RSS. An earlier capture had the same static count
+and a zero command exit. Its guard receipt stayed empty when the
+Data volume ran out of space. The retained replay used RAM storage.
+
+When the compiler recognizes this pair, the ARM64 runner can perform
+the binding load and enter the existing planned call without another
+dispatch. A rejected binding still calls the VM at the binding's own
+PC. Once a binding succeeds, the call owns the second PC and takes
+its own instruction-budget charge. The call row stays independently
+reachable, and the normal call and exception handlers own its resume
+position. `VOX_LIBJS_NATIVE_BINDING_CALL_PAIRS=0` restores separate
+rows when compiling fresh native code.
+
+### Isolated runner timing
+
+Seven alternating pairs used the emitted production C runner with
+Clang `-O2 -std=c11 -fno-strict-aliasing` on one executable.
+The fixture supplied lightweight binding and call callbacks to
+measure the runner's dispatch. Each process executed 45,000 runner
+entries with 24 calls per entry. The mixed case inserted a move
+after each call and paired one in four available binding loads.
+Both modes checked identical callback counts and results. Separate
+prerun checks covered zero budget, exhaustion after the binding,
+direct entry at the call, binding rejection, and a nonsequential
+return from the call.
+
+| Pair | Paired workload, separate / paired | Mixed workload, separate / paired |
+| ---: | ---: | ---: |
+| 1 | 118,561,485 / 102,830,693 | 148,968,226 / 144,986,978 |
+| 2 | 118,612,920 / 102,556,462 | 149,090,381 / 144,778,717 |
+| 3 | 119,102,628 / 102,415,817 | 149,123,390 / 144,750,792 |
+| 4 | 118,537,796 / 102,363,728 | 148,922,516 / 144,920,244 |
+| 5 | 118,904,224 / 102,808,190 | 148,843,274 / 144,865,203 |
+| 6 | 118,990,395 / 102,451,647 | 148,998,624 / 145,158,538 |
+| 7 | 118,880,578 / 102,374,298 | 149,022,677 / 145,063,322 |
+| Median | 118,880,578 / 102,451,647 | 148,998,624 / 144,920,244 |
+| Change | -13.82% | -2.74% |
+
+The isolated source SHA-256 was `ca0651a1d558f0aa3de637e9c9b13459f72b438e8112b4f1d2cb637a5fe5456d`
+and the executable SHA-256 was `49fcdfd48f5d7e373416357ae2dcd7e92c2d78c6ffa4f9c19ecf2114c7f90f13`.
+The build and timing memory guards exited zero at
+76,136,448 and 23,461,888 bytes peak RSS.
+
+### Regression checks
+
+The bulk-function, ARM64 operand mapper, native cache identity
+and native dispatch suites passed both pair settings. The
+bulk-function suite also ran with the planned call callback disabled
+to exercise the VM call fallback. Across default GC, no GC and
+poisoned production preallocation the focused suites passed
+27 executions. They used V `-enable-globals -memory-limit 10G
+-cc clang -parallel-cc`. Production added `-prod -prealloc -gc none
+-d vox_js_heap` with arena and retired-heap poisoning. The managed
+compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+Focused guards exited zero at
+1,024,131,072,
+1,091,731,456 and
+1,691,549,696 bytes peak RSS. The exact AST corpus
+matched 99 of 100 and exited 1 on the existing `classes.js` case.
+
+### Managed browser comparison
+
+The feature commit `230a52a04f247c39afa7757a5a6232de09871feb` built with
+literal V `-prod -parallel-cc` in 33 C units. The executable
+SHA-256 was `7381e21dd8671333d3a6554c804878ea17c22220869810f72c74bc72f107398e`.
+The packaged ARM64 runner SHA-256 was
+`548ea3439da07f476657d37423d3f81348d6c0d9490803834cab0794b6de7f87`.
+Build and explicit LibJS startup smoke guard exits were zero
+at 9,887,907,840 and
+47,415,296 bytes peak RSS.
+
+Both timed cohorts used the original ChatGPT author scripts,
+an unfocused 1024×768 viewport at 2×, and a five-second
+settle. Every Vox trial ran LibJS. Each trial used a fresh browser
+process and RAM-backed private profile and HTTP cache. OS filesystem and shader caches were retained.
+The counts run from exclusive coalition creation through encoded
+PNG for Vox and bracket encoding and CDP delivery for Brave.
+Owned exited tasks remain included. GPU and outside services are
+excluded. The archive manifest and reference PNG SHA-256 values
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Every measured window was verified on the laptop display.
+
+| Pair | Vox with separate rows | Vox with paired rows | Compiled bodies, separate / paired |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,404,157,412 | 26,521,942,868 | 7,208 / 8,731 |
+| 2 | 26,299,544,746 | 26,335,062,660 | 7,588 / 7,462 |
+| 3 | 26,088,163,666 | 26,171,328,083 | 7,200 / 7,462 |
+| 4 | 26,399,949,768 | 26,445,810,742 | 7,588 / 7,719 |
+| 5 | 25,165,541,774 | 25,128,102,671 | 7,202 / 6,691 |
+| 6 | 25,938,485,086 | 25,865,613,208 | 6,951 / 6,814 |
+| 7 | 24,970,994,939 | 24,918,157,064 | 7,075 / 6,946 |
+
+Same-build medians were 25,938,485,086 and 26,171,328,083
+(+0.90%). The paired run used fewer instructions in
+3 of seven pairs. The median within-pair change was
++0.14%. Completed compilation also varied across
+the trials. The ranges overlap, leaving the whole-page effect unresolved. Every capture passed content, pixel
+and process-ownership checks. Driver and guard exited 0. The guard adopted 28 processes and
+sampled 751,697,920 bytes peak RSS. Launches began from
+17:48:32 through 17:51:13 UTC on one-minute loads of 14.65–45.20.
+
+### Cold Brave comparison
+
+Brave 158.1.100.62 (Chromium 158.0.8127.108) had executable and
+framework SHA-256 values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 24,942,207,879 | 17,461,243,690 | 17,470,742,095 | 7,074 |
+| 2 | 25,217,289,736 | 16,821,154,974 | 16,865,465,284 | 7,073 |
+| 3 | 25,304,106,707 | 16,813,763,183 | 16,814,218,344 | 7,584 |
+| 4 | 25,879,264,855 | 16,885,283,181 | 16,900,570,365 | 6,942 |
+| 5 | 26,222,306,948 | 16,811,776,420 | 16,816,276,195 | 6,813 |
+| 6 | 25,965,257,616 | 16,787,134,008 | 16,788,829,590 | 7,331 |
+| 7 | 25,898,320,422 | 16,718,009,524 | 16,732,693,346 | 7,077 |
+
+Vox's median was **25,879,264,855** and Brave's
+median lower bound was **16,813,763,183**.
+The highest Vox count divided by the lowest Brave bound was
+**1.56851**. All seven pairs passed content,
+exact pixels, laptop placement and ownership with zero browser
+and kernel exits. The cohort failed the performance gate.
+Driver and guard exited 1. The guard adopted 55 processes and
+sampled 867,614,720 bytes peak RSS. Launches began from
+17:51:29 through 17:53:52 UTC on one-minute loads of 11.71–15.86.
+
+### Native execution and live chat
+
+The training visit compiled 14,751 bodies
+and recorded 4,488 paired binding-and-call
+dispatches through capture. A new archive process reopened
+**4,409 compiled bodies** with the compiler disabled and
+zero misses. It made 391,806 native entries and 150,536
+paired dispatches out of 683,268 planned calls.
+Both visits matched the content and exact reference PNG on the
+laptop display. Browser, observer and memory guard exited zero
+at 712,769,536 and 568,360,960 bytes peak RSS, respectively.
+
+Live signed-out ChatGPT submitted the test prompt and displayed
+“hello” on the laptop display with LibJS. It made
+972,607 native entries, compiled 9,348 bodies and
+reported zero uncaught script errors with JavaScriptCore
+uninitialized. Browser, observer and memory guard exited zero
+at 963,395,584 bytes peak RSS.
+
 ## Carrying the live scope through hinted LibJS binding reads
 
 A cold startup profile sampled nested LibJS frames under a queued
