@@ -43,6 +43,9 @@ fn test_native_fresh_literal_definitions_preserve_holes_and_key_order() {
 		assert (activity.reserved_literal_indices > 0) == (fast_literal_data_definitions && !keep_dictionary_arrays)
 		specialized := fast_literal_data_definitions && native && !checked_interpreter_operands && !resolve_slow_operands
 		assert (activity.native_literal_definition_steps > 0) == specialized
+		interpreter_handler := inline_handlers_by_opcode[int(OpCode.define_property)]
+		assert (activity.interpreted_literal_definition_steps > 0) == (!native
+			&& interpreter_handler == u8(InlineHandler.literal_definition))
 		assert activity.generic_fallbacks.any(it.opcode == 'define_property') == (native && !specialized)
 		assert (activity.native_literal_allocation_steps > 0) == (native && direct_literal_allocations && !checked_interpreter_operands)
 		assert (activity.interpreted_literal_allocation_steps > 0) == (!native && direct_literal_allocations && inline_interpreter_dispatch)

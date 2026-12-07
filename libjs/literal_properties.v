@@ -5,6 +5,7 @@ import os
 const fast_literal_data_definitions = os.getenv('VOX_LIBJS_FAST_LITERAL_DATA_DEFINITIONS') != '0'
 const direct_literal_allocations = os.getenv('VOX_LIBJS_DIRECT_LITERAL_ALLOCATIONS') != '0'
 const direct_function_allocations = os.getenv('VOX_LIBJS_DIRECT_FUNCTION_ALLOCATIONS') != '0'
+const direct_literal_definitions = os.getenv('VOX_LIBJS_DIRECT_LITERAL_DEFINITIONS') != '0'
 
 fn (vm &VM) allocate_object_literal(reservation u32) Value {
 	realm := vm.realm()
@@ -115,7 +116,7 @@ fn (mut object Object) append_reserved_literal_index(value Value) bool {
 	return true
 }
 
-fn (mut vm VM) define_native_literal_operand(frame &ExecutionContext, instruction &Instruction, slots &OperandSlots) !u32 {
+fn (mut vm VM) define_literal_from_compact_slots(frame &ExecutionContext, instruction &Instruction, slots &OperandSlots) !u32 {
 	next := frame.program_counter + 1
 	length := u64(frame.values.len)
 	if u64(slots.lhs) >= length || u64(slots.rhs) >= length || u64(slots.src) >= length {

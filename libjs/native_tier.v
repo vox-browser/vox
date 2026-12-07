@@ -162,6 +162,7 @@ pub mut:
 	native_literal_definition_steps u64
 	native_literal_allocation_steps u64
 	interpreted_literal_allocation_steps u64
+	interpreted_literal_definition_steps u64
 	native_function_allocation_steps u64
 	interpreted_function_allocation_steps u64
 	direct_iterator_value_steps u64
@@ -518,7 +519,7 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 	}
 	next := (if handler == .literal {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_literal_definition_steps++ }
-			vm.define_native_literal_operand(frame, instruction, unsafe { &invocation.operand_slots[pc] })
+			vm.define_literal_from_compact_slots(frame, instruction, unsafe { &invocation.operand_slots[pc] })
 		}
 		else if handler == .binding_write {
 			if diagnostic_tier != unsafe { nil } && instruction.op != .set_variable {

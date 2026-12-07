@@ -614,6 +614,7 @@ enum InlineHandler as u8 {
 	loose_equality
 	binding_creation
 	typeof_value
+	literal_definition
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -653,6 +654,9 @@ fn compute_inline_handlers() []u8 {
 			.to_numeric { InlineHandler.to_numeric }
 			.nop { InlineHandler.nop }
 			.new_object, .new_array { if direct_literal_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow } }
+			.define_property {
+				if direct_literal_definitions && !slow_calling_dispatch { InlineHandler.literal_definition } else { InlineHandler.slow }
+			}
 			.new_function, .new_function_with_name {
 				if direct_function_allocations { InlineHandler.literal_allocation } else { InlineHandler.slow }
 			}
@@ -1161,6 +1165,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.nop {
 					pc++
+					continue
+				}
+				.literal_definition {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_literal_definition_steps++ }
+					}
+					next := vm.define_literal_from_compact_slots(frame, instruction, slot) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
+					pc = next
 					continue
 				}
 				.literal_allocation {
