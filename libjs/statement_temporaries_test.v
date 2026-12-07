@@ -22,9 +22,24 @@ fn test_statement_temporaries_keep_locals_captures_loops_and_completions() {
 			'function f(){var x=21;try{return x*2}finally{x=0}}f()',
 			'function* f(){var x=20;yield x+1;x+=22;return x}var g=f();g.next();g.next().value',
 			'var a=0;try{a=21}finally{a*=2}a',
+			'function f(n){var x=0;switch(n){case 1: x=20; x++; case 2: x+=21; break; default: x=1}return x}f(1)',
 		] {
 			assert temporary_statement_eval(source, 100000)!.as_double() == 42, source
 		}
+	}
+}
+
+fn test_compiler_statement_reader_keeps_the_parsed_record_and_source_range() {
+	parsed := parse_source('var a = 1;\na += 2;\na;', .script)
+	program := parsed.program.kind.program_data() or { panic('script program') }
+	statements := program.scope.children
+	for index in 0 .. statements.len {
+		statement := compiler_statement_at(statements, index)
+		original := unsafe { &Statement(statements.data) + index }
+		assert (voidptr(statement) == voidptr(original)) == borrow_compiler_statements
+		assert statement.range == original.range
+		assert statement.range.start.line == u32(index + 1)
+		assert statement.kind.tag == original.kind.tag
 	}
 }
 
