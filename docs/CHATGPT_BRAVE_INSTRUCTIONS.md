@@ -1,5 +1,219 @@
 # ChatGPT instruction comparison
 
+## Reusing fixed longhand metadata during style construction
+
+The preceding startup trace recorded 3,408,534,576 exclusive
+main-thread instructions in completed style-construction scopes.
+In the computed-property miss path, the scheduler already emitted
+longhands in dependency order. The loop still classified each
+property's inheritance and selected its initial, cascaded or
+inherited computation through separate metadata functions.
+
+The schedule now records four fixed flags per longhand in dependency
+order. Each scheduled property reads that byte once and uses the
+flags for the same decisions. Values, their origins and their
+dependencies still come from the live cascade. The toggle
+`VOX_USE_COMPUTED_PROPERTY_ORDER_FLAGS=0` uses the original
+metadata functions on the same executable.
+
+### Style-pass fixtures
+
+The archive fixture inlined the two linked stylesheet bodies from
+the sealed signed-out document. It used the existing style-pass
+tool without running author scripts. The full update styled 833
+elements. The insertion pass styled 719 elements. A separate
+mixed CSS fixture styled 726 elements and exercised relative sizes,
+custom properties, logical margins, inheritance, and generated
+content.
+
+Each fixture ran seven alternating fresh-process pairs on the
+same staged preallocation executable, with one counted style pass
+after setup. The archive full pass used 0.94% fewer median
+calling-thread instructions, the archive insertion used 1.35%
+fewer and the mixed full pass used 3.04% fewer. Every timed pair
+favored the flag table.
+
+A separate computed-style serialization check matched under both
+settings. It covered 602,176 longhand values on the archive input
+and 561,824 on the mixed input. Its SHA-256 digests were
+`166d2d6f04ca8055a50588604bb43c1320d4964b9348f245bbc2eb6b87c5b071`
+and `30c1b88ae64dd56d08c7283593a873ea1956d4ce872efd746815532c7d992263`.
+The input SHA-256 values were
+`b1078c313da6cdf6c8ab3537e4907443f13f1cce79aea77632853c3abf8e7145`
+and `fd6886bbffc5050f8bf5861439da96f979c8187a9830513199ee686921f4db48`.
+
+The style-pass tool SHA-256 was
+`5e1f138c8cc095bbb07a05c177e99f58c68817e521f847b195081304ce4f6e68`
+and the component executable SHA-256 was
+`17cb50a41c1a538885a08fb7973de45bf69a083cf8521b04632a846e6f26c951`.
+The initial compile exceeded a 3 GiB aggregate guard and exited 137.
+With a 12 GiB compiler guard, the 10 GB V compiler limit and five
+parallel C jobs, the staged compile and the fixture run exited zero.
+Their aggregate RSS peaks were 5,794,185,216 and 361,676,800 bytes.
+
+| Pair | Archive full, previous / new | Archive insert, previous / new | Mixed full, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 627,151,603 / 621,307,180 | 548,949,807 / 539,154,175 | 305,518,721 / 296,140,585 |
+| 2 | 625,032,339 / 621,111,545 | 547,896,962 / 540,849,490 | 306,226,852 / 296,771,866 |
+| 3 | 627,576,652 / 619,730,547 | 548,433,491 / 541,796,164 | 307,332,512 / 297,775,911 |
+| 4 | 628,535,678 / 621,270,187 | 546,538,560 / 541,405,326 | 305,783,820 / 296,507,665 |
+| 5 | 628,128,462 / 622,007,332 | 546,476,628 / 540,276,896 | 305,960,963 / 296,586,337 |
+| 6 | 625,844,150 / 620,559,769 | 546,272,803 / 539,323,133 | 305,885,744 / 297,212,060 |
+| 7 | 626,950,572 / 622,935,625 | 547,662,443 / 539,711,568 | 305,318,781 / 296,492,657 |
+| Median | 627,151,603 / 621,270,187 | 547,662,443 / 540,276,896 | 305,885,744 / 296,586,337 |
+
+### Focused checks
+
+Thirty guarded runs passed with default GC, no GC and staged
+production preallocation. Both metadata settings exercised
+dependency order, reverted declarations, computed-longhand reuse,
+explicit parent values and cascade scratch storage. The schedule
+fixture also exercised full and selective ordering with both
+settings. The explicit-parent checks depend on helpers from the
+reuse suite. Three standalone compile attempts found those helpers
+missing, and a temporary combined test file passed both policies
+in all three modes.
+
+V `0.5.3 8880c52` SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The base commands used `-enable-globals -memory-limit 10G -cc clang`.
+The staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`,
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and arena
+and retired-heap poisoning. The focused compiler and runtime guards
+sampled aggregate RSS peaks of 3,831,939,072 and 33,079,296 bytes.
+
+Two baseline diagnostics executed the archived author scripts through
+LibJS and matched the reference pixels on the built-in display. The
+initial stack sample ended after the browser exited and had an empty
+call graph. A six-second retry captured 3,660 main-thread samples,
+of which 736 were classified as non-waiting. It did not resolve the
+computed-property loop. The retry sample SHA-256 was
+`e8f5ee867c42a4371f4166962dfb17531f97308e4c4688835e2138d4d2cb0618`.
+
+### Production browser
+
+The managed C `-prod -parallel-cc` build of commit `cc5b0db46`
+used 33 C units. The executable SHA-256 was
+`964a77da4a2e2a99d8597afcb71ea3d7a53bcc74b44ff1d920640d974df1b3db`.
+Its verified input seal
+`31cac4af61e2b9e2e1b2744b2df08a69e850151412c7759ae0ee4c31a15a20a6`
+includes pre-existing checkout changes. The build and headless
+smoke guards exited zero at sampled aggregate RSS peaks of
+10,886,348,800 and 54,394,880 bytes.
+
+Fresh browser processes used the original author scripts from sealed
+original-origin replay, an unfocused 1024×768 document at 2×, a
+five-second settle and fresh private profiles and caches. Core
+Graphics verified the actual window bounds on the 1728×1117
+built-in display. The OS filesystem and shader caches were
+retained. Exclusive resource-coalition counters started at
+coalition creation and included owned tasks that exited. Vox
+ended at encoded document PNG availability. Brave bracketed CDP
+PNG delivery and included target and native window setup. GPU
+device work and outside services were excluded.
+
+The 1,411 input pins included replay manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`.
+Its executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold launch through PNG capture
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 27,360,237,481 | 17,551,236,459–17,552,819,976 | 6,950 |
+| 2 | 26,896,255,839 | 17,329,965,951–17,331,719,706 | 6,696 |
+| 3 | 27,246,925,024 | 17,375,131,376–17,375,271,781 | 6,822 |
+| 4 | 27,330,148,471 | 17,703,005,386–17,712,340,628 | 6,565 |
+| 5 | 27,693,661,068 | 17,492,569,844–17,493,032,421 | 6,686 |
+| 6 | 27,959,511,360 | 17,641,742,566–17,642,154,165 | 6,572 |
+| 7 | 26,918,763,704 | 17,460,965,018–17,476,338,918 | 6,819 |
+
+All seven alternating pairs passed the content, exact pixel, process
+ownership and built-in display checks. Every browser exited zero.
+The Vox median was 27,330,148,471 retired instructions
+and Brave's median lower bound was 17,492,569,844.
+The highest Vox count divided by the lowest Brave lower bound was
+1.613362. The cohort missed the driver's 5% target and the
+repository's 10% target. The comparison and guard exited 1. The guard adopted 56 process identities
+without adoption errors and sampled 866,861,056 bytes peak
+aggregate RSS. One-minute host loads ranged from 24.29 to 42.81 on
+18 CPUs. Trials ran on December 7 from 05:28:06 to 05:31:03 UTC.
+
+### Same-executable Vox comparison
+
+| Pair | Previous instructions | New instructions | Compiled bodies, previous / new |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,786,687,812 | 27,998,618,273 | 6,948 / 7,077 |
+| 2 | 26,543,756,862 | 26,876,929,325 | 6,817 / 6,693 |
+| 3 | 26,932,197,428 | 26,575,627,796 | 6,696 / 6,944 |
+| 4 | 26,531,106,126 | 26,939,850,624 | 6,437 / 4,901 |
+
+All four pairs used the same executable and passed the content,
+pixel, process ownership and built-in display checks. The table
+path used more instructions in three pairs. Its median was
+0.91% higher, with overlapping instruction ranges and varying
+native compilation counts. The whole-page effect remains uncertain.
+All browser and guard exits were zero. The guard adopted
+18 process identities and sampled 749,633,536 bytes peak
+aggregate RSS. One-minute host loads ranged from 34.07 to 61.48 on
+18 CPUs. Trials ran from 05:31:16 to 05:32:59 UTC.
+
+### Native execution and live ChatGPT
+
+| Archived visit | Compiled bodies | Cache hits / misses | Native entries |
+| --- | ---: | ---: | ---: |
+| Cold training | 14,145 | 0 / 4,411 | 31,221 |
+| Fresh process, compiler enabled | 9 | 4,396 / 9 | 391,888 |
+| Fresh process, compiler disabled | 0 | 4,409 / 0 | 391,806 |
+
+Every visit executed the original scripts with LibJS, left
+JavaScriptCore uninitialized and matched the reference content
+and pixels on the built-in display. The final visit used
+`/usr/bin/false` as the compiler. Capture and shutdown both
+recorded zero misses, invalid entries, pending executables,
+newly compiled bodies and compiler invocations. All browser
+and guard exits were zero. The cache guard adopted three process
+identities and sampled 740,573,184 bytes peak aggregate RSS.
+
+A fresh live signed-out session submitted the prompt through
+native input and displayed “hello” on the built-in display.
+The page recorded 284,105 native entries and 4,512 compiled
+bodies, with JavaScriptCore uninitialized and zero uncaught
+script errors. Browser, verifier and guard exited zero at
+942,768,128 bytes peak aggregate RSS.
+
+### Separate cold profile
+
+A fresh instrumented replay passed the LibJS, content, pixel and
+built-in display checks. Browser and guard exited zero and the
+guard sampled 708,657,152 bytes peak aggregate RSS. The first
+summary invocation required an explicit browser PID because the
+log contained more than one process. The PID-selected summary
+parsed all main-thread scopes through encoded PNG availability.
+
+| Main-thread scope | Calls | Exclusive instructions |
+| --- | ---: | ---: |
+| `libjs_promise_job` | 525 | 4,695,300,206 |
+| `style_construction` | 12,031 | 3,479,215,602 |
+| `libjs_queued_microtask` | 42 | 3,008,417,421 |
+| `style_update` | 887 | 2,259,221,322 |
+| `libjs_function_prepare_executable` | 8,365 | 2,202,110,819 |
+| `absolute_positioned_layout` | 6 | 1,687,909,932 |
+| `style_rule_matching` | 8,219 | 1,354,384,299 |
+| `style_computed_properties` | 3,176 | 833,826,505 |
+
+The main thread retired 39,525,556,198 instructions through
+encoded PNG availability with tracing enabled. The replay inherited
+an existing coalition, so only the main-thread counts are reported.
+The trace SHA-256 was
+`40363d1ac0813a0202b9b8c4f72712d8a16ae551cb0f862d37806a3604ddaf63`.
+
 ## Reading the intrinsic Promise species getter directly
 
 The earlier startup profile attributed 4.72 billion exclusive
