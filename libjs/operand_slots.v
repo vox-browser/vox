@@ -20,7 +20,7 @@ const vector_compact_operand_slots = os.getenv('VOX_LIBJS_VECTOR_COMPACT_OPERAND
 const batch_vector_operand_rows = os.getenv('VOX_LIBJS_BATCH_VECTOR_OPERAND_ROWS') != '0'
 const compact_move_pair_tag = u16(0)
 const fused_compact_move_opcode = if interpreted_move_pairs && direct_interpreted_moves
-	&& os.getenv('VOX_LIBJS_FUSE_COMPACT_MOVE_HINTS') != '0' { u32(OpCode.mov) } else { u32(0xffffffff) }
+	&& os.getenv('VOX_LIBJS_FUSE_COMPACT_MOVE_HINTS') == '1' { u32(OpCode.mov) } else { u32(0xffffffff) }
 
 struct OperandSlots {
 	dst u16
