@@ -4,6 +4,11 @@
 
 module layout
 
+import os
+
+const direct_single_track_grid_distribution = os.getenv('VOX_DIRECT_SINGLE_TRACK_GRID_DISTRIBUTION') != '0'
+const report_single_track_grid_distribution = os.getenv('VOX_DIAGNOSTIC_SINGLE_TRACK_GRID_DISTRIBUTION') == '1'
+
 struct GridSpanGroupContribution {
 	start               int
 	span                int
@@ -60,16 +65,34 @@ fn grid_span_group_grows_beyond_limit(track GridTrack, phase GridSpanGroupPhase)
 // Apply only the largest increase per track once the entire span group has
 // completed this phase. Frozen state belongs to the current item and phase.
 fn distribute_grid_span_group_phase(mut tracks []GridTrack, group []GridSpanGroupContribution,
-	gap CSSPixels, phase GridSpanGroupPhase) {
+	gap CSSPixels, phase GridSpanGroupPhase, direct_single_track bool) {
 	growth_limits := phase in [.intrinsic_maximum, .max_content_maximum]
 	mut planned := []CSSPixels{len: tracks.len}
 	mut affected_in_group := []bool{len: tracks.len}
-	mut incurred := []CSSPixels{len: tracks.len}
-	mut frozen := []bool{len: tracks.len}
+	scratch_count := if direct_single_track { 0 } else { tracks.len }
+	mut incurred := []CSSPixels{len: scratch_count}
+	mut frozen := []bool{len: scratch_count}
+	mut direct_items := 0
 	for item in group {
 		first := if item.start > 0 { item.start } else { 0 }
 		last := if item.start + item.span < tracks.len { item.start + item.span } else { tracks.len }
 		if first >= last { continue }
+		if direct_single_track && last - first == 1 {
+			track := tracks[first]
+			if grid_span_group_phase_affects(track, phase) {
+				affected_in_group[first] = true
+				accounted := if growth_limits && track.has_growth_limit { track.growth_limit } else { track.base_size }
+				// The only affected track gets any leftover space in the
+				// beyond-limit step too. Application below still caps fit-content.
+				planned[first] = css_pixels_max(planned[first], item.contribution(phase).minus(accounted))
+				if report_single_track_grid_distribution { direct_items++ }
+			}
+			continue
+		}
+		if incurred.len == 0 {
+			incurred = []CSSPixels{len: tracks.len}
+			frozen = []bool{len: tracks.len}
+		}
 		mut affected := []int{}
 		// Gutters remain fixed in both base-size and growth-limit distribution.
 		mut accounted := gap.scaled(f64(grid_gutter_count(tracks, first, last - 1)))
@@ -172,6 +195,9 @@ fn distribute_grid_span_group_phase(mut tracks []GridTrack, group []GridSpanGrou
 				css_pixels_min(tracks[index].growth_limit, tracks[index].fit_content_limit))
 		}
 	}
+	if direct_items > 0 {
+		eprintln('Vox grid single-track distribution: native ${direct_items}')
+	}
 }
 
 fn resolve_grid_intrinsic_span_group(mut tracks []GridTrack, group []GridSpanGroupContribution,
@@ -188,7 +214,7 @@ fn resolve_grid_intrinsic_span_group(mut tracks []GridTrack, group []GridSpanGro
 				}
 			}
 		}
-		distribute_grid_span_group_phase(mut tracks, group, gap, phase)
+		distribute_grid_span_group_phase(mut tracks, group, gap, phase, direct_single_track_grid_distribution)
 	}
 	// Infinite-to-finite growth applies only to the following maximum phase
 	// of this span group, never to the next group.

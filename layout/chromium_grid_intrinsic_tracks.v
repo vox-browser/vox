@@ -191,13 +191,30 @@ fn chromium_grid_potential_less(left ?i64, right ?i64) bool {
 
 // IncreaseTrackSizesToAccommodateGridItems for one contribution step.
 fn chromium_grid_increase_tracks_for_group(mut tracks []GridTrack, group []ChromiumGridSpanningContribution,
-	gap CSSPixels, kind ChromiumGridContribution) {
+	gap CSSPixels, kind ChromiumGridContribution, direct_single_track bool) {
 	mut planned := []i64{len: tracks.len, init: -1}
-	mut incurred := []i64{len: tracks.len}
+	scratch_count := if direct_single_track { 0 } else { tracks.len }
+	mut incurred := []i64{len: scratch_count}
+	mut direct_items := 0
 	for item in group {
 		first := if item.start > 0 { item.start } else { 0 }
 		last := if item.start + item.span < tracks.len { item.start + item.span } else { tracks.len }
 		if first >= last { continue }
+		if direct_single_track && last - first == 1 {
+			track := tracks[first]
+			if chromium_grid_contribution_applies(track, kind) {
+				mut extra := i64(item.size(kind).raw_value()) - chromium_grid_affected_size(track, kind)
+				// Both distribution steps select this sole track. The final
+				// beyond-limit potential still caps a fit-content growth limit.
+				limit := chromium_grid_beyond_limit_potential(track, 0, kind)
+				if limit >= 0 && extra > limit { extra = limit }
+				if planned[first] < 0 { planned[first] = 0 }
+				if extra > planned[first] { planned[first] = extra }
+				if report_single_track_grid_distribution { direct_items++ }
+			}
+			continue
+		}
+		if incurred.len == 0 { incurred = []i64{len: tracks.len} }
 		mut spanned := i64(gap.raw_value()) * i64(last - first - 1)
 		mut sets_to_grow := []int{}
 		mut beyond_limit := []int{}
@@ -239,12 +256,16 @@ fn chromium_grid_increase_tracks_for_group(mut tracks []GridTrack, group []Chrom
 			}
 		}
 	}
+	if direct_items > 0 {
+		eprintln('Vox grid single-track distribution: chromium ${direct_items}')
+	}
 }
 
 fn chromium_grid_resolve_spanning_group(mut tracks []GridTrack, group []ChromiumGridSpanningContribution,
 	gap CSSPixels) {
 	if group.len == 0 { return }
 	for kind in chromium_grid_contributions {
-		chromium_grid_increase_tracks_for_group(mut tracks, group, gap, kind)
+		chromium_grid_increase_tracks_for_group(mut tracks, group, gap, kind,
+			direct_single_track_grid_distribution)
 	}
 }
