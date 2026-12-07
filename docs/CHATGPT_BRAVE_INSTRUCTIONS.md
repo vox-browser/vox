@@ -1,5 +1,161 @@
 # ChatGPT instruction comparison
 
+## Comparing LibJS required RegExp literals as UTF-16
+
+A cold stack sample of the sealed ChatGPT homepage found LibJS
+converting candidate UTF-16 substrings to strings of decimal numbers
+during RegExp compilation. The first sampling attempt could write
+neither the stacks nor the page PNG because the disk filled. The
+retry used a temporary 512 MiB memory volume for browser and sampler
+scratch. It matched the archived content and exact pixels on the
+built-in display. The previous browser executable SHA-256 was
+`6c7efb8e861ed23c94fa70a43a9222720a13de8c5f9bfb502633f3e14ee2b706`.
+It compiled 4,129 bodies in 35 in-process batches. The browser,
+sampler and guard exited zero on the retry. The main thread had
+3,061 observations, including two under the old common-literal
+analysis. The guard sampled 931,512,320 bytes peak RSS. The sample
+SHA-256 was
+`dfadc136b13e48a59ec7547a109c235216e08ffe5a5d31b3344ba75fdfcc7ccb`.
+Wall-clock samples locate the code and supply no instruction counts.
+
+Commit `c7e9827f0` compares code units directly. It keeps one row
+of common-prefix lengths and considers the longest shared substring
+starting at each offset. Existing pruning determines the hint
+order, and selected hints own their code units. The 64-unit and
+16-candidate limits still apply. Inputs requiring more than 65,536
+table cells use the existing window analysis. The same executable
+can select that analysis with `VOX_LIBJS_REGEX_LITERAL_PREFIX_TABLE=0`.
+
+### Compilation fixtures and focused checks
+
+Each sample compiled a RegExp 360 times and counted retired
+instructions on the calling thread. The fixtures use a short
+shared suffix, longer alternatives with a shared prefix and suffix,
+shifted shared runs, and disjoint alternatives. Seven alternating
+fresh-process pairs per fixture compiled the same patterns and
+produced the same hint and program-length checksums. These
+fixtures compile RegExp programs inside LibJS.
+
+| Fixture | Window analysis median | Direct comparison median | Change |
+| --- | ---: | ---: | ---: |
+| Short | 42,242,853 | 37,358,624 | −11.56% |
+| Shared prefix and suffix | 3,065,261,587 | 181,048,177 | −94.09% |
+| Shifted common runs | 2,201,030,590 | 129,676,599 | −94.11% |
+| Disjoint runs | 221,106,821 | 62,153,945 | −71.89% |
+
+| Pair | Short, previous / direct | Shared | Shifted | Disjoint |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 42,974,769 / 37,270,195 | 3,064,673,351 / 181,630,256 | 2,201,899,225 / 129,598,897 | 220,198,553 / 61,645,196 |
+| 2 | 42,390,987 / 37,408,879 | 3,065,261,587 / 180,804,552 | 2,201,505,126 / 130,165,384 | 221,106,821 / 61,974,273 |
+| 3 | 41,977,608 / 37,358,624 | 3,066,594,855 / 181,593,675 | 2,200,926,158 / 129,474,330 | 221,895,428 / 62,153,945 |
+| 4 | 42,329,625 / 37,765,672 | 3,064,924,141 / 180,691,661 | 2,199,813,770 / 129,676,599 | 221,005,487 / 62,327,195 |
+| 5 | 42,163,059 / 37,598,089 | 3,064,910,813 / 181,417,418 | 2,201,030,590 / 129,605,072 | 222,640,672 / 62,768,353 |
+| 6 | 42,242,853 / 37,285,669 | 3,067,883,908 / 181,048,177 | 2,199,849,050 / 129,824,817 | 220,470,733 / 62,980,673 |
+| 7 | 42,152,018 / 36,883,353 | 3,069,409,506 / 180,918,556 | 2,201,236,358 / 130,144,758 | 221,455,112 / 61,259,030 |
+
+The fixture source and staged executable SHA-256 values were
+`541ed0b50ce7009abfc0173877461da0922570bf0e45a1d8d6aaba10abb49d15`
+and `bdb017ea0dddb1c89e93f58e01384e6cae8cf8fb19c9d37a4e547654da6c55e7`.
+The measurement guard exited zero at 86,278,144 bytes sampled RSS.
+
+All 26 focused suite executions passed. The required literal,
+hint analysis, suffix start and exact upstream RegExp hint corpus
+ran under both policies in ordinary GC, no GC and poisoned
+production preallocation. The production native primitive suite
+also passed both policies. The differential tests cover NUL,
+surrogate halves, repeated units, both shorter-input orders,
+long hints, truncation ties and returned-storage ownership. V
+`0.5.3 8880c52` used `-enable-globals -memory-limit 10G -cc clang
+-skip-running`. The production compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`;
+its checks added `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`.
+The focused guard exited zero at 1,667,645,440 bytes peak sampled
+RSS. The exact LibJS AST corpus passed 99 of 100 fixtures and
+exited 1 on the existing `classes.js` mismatch.
+
+### Cold archived ChatGPT comparison
+
+The first automatic build for the change exited 1 during parallel
+C compilation. A later retry failed to write its production request
+with an out-of-space error. After more disk space was available,
+managed receipt `20261207-103724-4704629b` published the change
+with 33 production C units and passed the headless smoke.
+Executable SHA-256 was
+`4d693dae2cd58617e11a0f5171b74b00f12a54c148f47c2a45f20324740bae4c`.
+The verified input SHA-256, including pre-existing local edits, was
+`b7f85ebd45d7d48e86e8dd1dced44867222357e0274850db21272a53a9054e4b`.
+The build guard exited zero at 11,076,747,264 bytes peak sampled RSS.
+
+The seven alternating pairs used the sealed archive at its original
+origin, fresh profiles and caches, an unfocused 1024×768 viewport at
+2×, and five seconds of settlement. Both browsers retained OS
+filesystem and shader caches. The manifest and unchanged PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Both counters start at exclusive coalition creation and include
+startup, window setup and exited owned tasks. Vox reads the counter
+after PNG encoding. Brave brackets capture encoding and CDP
+delivery. GPU and outside-coalition services are excluded. All
+14 captures passed content, exact pixels, ownership, built-in
+display and kernel-exit checks. Vox used LibJS and compiled each
+batch in-process without external compiler calls. Host one-minute
+load was 4.74–5.96 across 18 CPUs. The guard adopted 61 processes
+and sampled 906,313,728 bytes peak RSS. The driver and guard
+returned 1 for the missed performance target.
+
+| Pair | Vox with LibJS | Brave lower bound | Brave upper bound | Vox compiled bodies |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,326,323,134 | 16,965,920,341 | 16,974,813,463 | 3,870 |
+| 2 | 25,305,226,567 | 16,908,384,826 | 16,944,744,416 | 3,871 |
+| 3 | 25,445,627,784 | 16,888,981,079 | 16,922,999,784 | 4,002 |
+| 4 | 25,282,405,635 | 16,945,489,733 | 16,986,022,054 | 4,001 |
+| 5 | 25,291,799,165 | 17,311,977,807 | 17,341,135,199 | 4,003 |
+| 6 | 26,336,565,233 | 16,870,947,264 | 16,885,185,546 | 4,261 |
+| 7 | 25,436,057,183 | 16,864,474,052 | 16,895,322,386 | 4,008 |
+
+Medians were **25,326,323,134 Vox** and **16,908,384,826 Brave
+lower bound**. The highest Vox count divided by the lowest Brave
+lower bound was **1.561659×**. Vox still trails Brave.
+
+### Same-executable browser controls
+
+| Pair | Window analysis | Direct comparison | Compiled bodies, window / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,283,410,787 | 25,569,327,479 | 4,006 / 3,997 |
+| 2 | 25,343,353,208 | 25,480,283,865 | 4,126 / 4,000 |
+| 3 | 25,470,185,541 | 25,312,733,088 | 3,876 / 4,007 |
+| 4 | 25,492,329,895 | 25,584,265,972 | 3,879 / 3,877 |
+
+The direct comparison median was 25,524,805,672 instructions,
+0.46% higher than the window analysis median of 25,406,769,374.5.
+The ranges overlap and the number of compiled bodies varies.
+These pairs establish no whole-page instruction saving. All
+eight captures passed the same check set on the built-in display.
+Host one-minute load was 5.27–5.91 on 18 CPUs. The guard adopted
+21 processes and exited zero at 779,419,648 bytes peak sampled RSS.
+
+### Live ChatGPT and native-cache reopen
+
+A fresh signed-out session on the built-in display submitted the
+test prompt and displayed “hello.” LibJS compiled 4,891 bodies,
+executed 253,888 native entries and reported zero uncaught script
+errors. The browser and guard exited zero. The guard sampled
+972,521,472 bytes peak RSS.
+
+A cold archived visit compiled 14,145 bodies and a second fresh
+process compiled nine more. A third process reopened 4,395 native
+bodies with the compiler disabled and ran 391,779 native entries.
+Capture and shutdown reported zero cache misses, compilations
+and compiler invocations on that visit. All three captures
+matched the reference pixels and content on the built-in display
+and exited zero. The guard adopted all three processes and
+exited zero at 732,741,632 bytes peak sampled RSS.
+
 ## Skipping redundant LibJS arena root offset checks
 
 The previous managed executable,
