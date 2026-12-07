@@ -3,7 +3,7 @@ module libjs
 import os
 import platform
 
-// A get_binding whose identifier no direct eval can shadow (scope analysis
+// A binding read whose identifier no direct eval can shadow (scope analysis
 // leaves is_inside_scope_with_eval unset) sees the same chain of declarative
 // environments on every execution: static nesting fixes their order and
 // their binding lists. The instruction carries this mark in `target` and
@@ -12,6 +12,7 @@ import platform
 // at that index; a `with` object, the global environment or a mismatch take
 // the ordinary lookup, which only records chains of declarative environments.
 const static_binding_scope = u32(1)
+const use_typeof_binding_hints = os.getenv('VOX_LIBJS_TYPEOF_BINDING_HINTS') != '0'
 // An identifier declared in no enclosing scope (and no eval) resolves in the
 // realm's global environment: its lexical declarations, then the global
 // object. Such reads start there instead of walking every environment.

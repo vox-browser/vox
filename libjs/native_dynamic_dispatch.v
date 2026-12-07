@@ -310,17 +310,18 @@ fn (mut vm VM) inline_interpreted_binding_hint(frame &ExecutionContext, executab
 }
 
 fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Executable, hint_checked bool) !Value {
-	if instruction.op == .get_binding && instruction.target == global_binding_scope
+	is_typeof := instruction.op == .typeof_binding
+	if instruction.target == global_binding_scope
 		&& use_compact_reference_reads() && use_fast_binding_reads() {
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
 		if global := vm.running_global_environment() {
 			if value := vm.own_global_data_binding(global, *name) {
 				vm.record_compact_reference_read()
-				return value
+				return vm.scoped_binding_read_result(value, is_typeof)
 			}
 		}
 	}
-	if instruction.op == .get_binding && instruction.target == static_binding_scope
+	if instruction.target == static_binding_scope
 		&& use_compact_reference_reads() && use_fast_binding_reads() {
 		// Executable.validate() bounds every binding identifier.
 		name := unsafe { &executable.identifier_table[instruction.identifier] }
@@ -328,27 +329,36 @@ fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Execut
 		coordinate := executable.binding_hint(frame.program_counter)
 		if !hint_checked {
 			value := vm.interpreted_binding_hint(frame, coordinate, name)
-			if !value.is_special_empty_value() { return value }
+			if !value.is_special_empty_value() { return vm.scoped_binding_read_result(value, is_typeof) }
 		}
-		resolved, _ := vm.resolve_compact_read_recording(*name, instruction.strict, false, false, coordinate)!
-		return resolved
+		resolved, _ := vm.resolve_compact_read_recording(*name, instruction.strict, false, is_typeof, coordinate)!
+		return if is_typeof { vm.typeof_result(resolved) } else { resolved }
 	}
 	if use_compact_reference_reads() {
-		value, _ := vm.resolve_compact_read(executable.get_identifier(instruction.identifier), instruction.strict, false, instruction.op == .typeof_binding)!
-		return if instruction.op == .typeof_binding { vm.typeof_result(value) } else { value }
+		value, _ := vm.resolve_compact_read(executable.get_identifier(instruction.identifier), instruction.strict, false, is_typeof)!
+		return if is_typeof { vm.typeof_result(value) } else { value }
 	}
 	reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
 		instruction.strict, none)!
-	if instruction.op == .typeof_binding && reference.is_unresolvable() {
+	if is_typeof && reference.is_unresolvable() {
 		return vm.typeof_result(js_undefined())
 	} else {
 		value := reference.get_value(mut vm)!
-		return if instruction.op == .typeof_binding {
+		return if is_typeof {
 			vm.typeof_result(value)
 		} else {
 			value
 		}
 	}
+}
+
+@[inline]
+fn (mut vm VM) scoped_binding_read_result(value Value, is_typeof bool) Value {
+	if !is_typeof { return value }
+	if mut tier := vm.native_tier {
+		if tier.diagnostics { tier.activity.typeof_binding_hint_hits++ }
+	}
+	return vm.typeof_result(value)
 }
 
 // GetIdentifierReference followed immediately by GetValue need not materialize

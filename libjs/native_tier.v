@@ -103,6 +103,7 @@ pub mut:
 	native_in_steps u64
 	interpreted_in_steps u64
 	interpreted_typeof_steps u64
+	typeof_binding_hint_hits u64
 	native_iterator_advance_steps u64
 	interpreted_iterator_advance_steps u64
 	native_function_body_entries u64

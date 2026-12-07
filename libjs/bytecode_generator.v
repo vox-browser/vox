@@ -619,6 +619,7 @@ fn (mut generator BytecodeGenerator) expression(mut vm VM, expression &Expressio
 					dst:        dst
 					identifier: generator.identifier(identifier_name(operand)!)
 					strict:     generator.strict
+					target:     if use_typeof_binding_hints { static_binding_target(operand) } else { u32(0) }
 				})
 				return dst
 			}
