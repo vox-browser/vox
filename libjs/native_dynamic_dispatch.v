@@ -4,6 +4,7 @@ import os
 
 const interpreted_shaped_string_reads = os.getenv('VOX_LIBJS_INTERPRETED_SHAPED_STRING_READS') != '0'
 const compact_call_dispatch = os.getenv('VOX_LIBJS_COMPACT_CALL_DISPATCH') != '0'
+const direct_short_call_targets = os.getenv('VOX_LIBJS_DIRECT_SHORT_CALL_TARGETS') != '0'
 const direct_native_property_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_NATIVE_PROPERTY_WRITES') != '0'
 	&& !checked_interpreter_operands
 
@@ -66,6 +67,65 @@ fn (mut vm VM) execute_call_instruction_with_argument_slot(instruction &Instruct
 }
 
 fn (mut vm VM) dispatch_short_call(instruction &Instruction, executable &Executable, left Value, right Value, argument_start_plus_one u32) !Value {
+	if direct_short_call_targets && use_call_argument_workspaces() {
+		$if test {
+			if borrowed_call_arguments_disabled || borrowed_call_arguments_diagnostic {
+				return vm.dispatch_borrowable_short_call(instruction, executable, left, right,
+					argument_start_plus_one)
+			}
+		}
+		if left.is_object() {
+			object := unsafe { &Object(left.bits) }
+			if object.exotic_slots.proxy_object == none {
+				if mut callable := object.callable() {
+					count := int(instruction.arguments.len)
+					mut argument := unsafe { &Value(nil) }
+					if count != 0 {
+						if !single_call_argument_slot_enabled || checked_interpreter_operands {
+							return vm.dispatch_borrowable_short_call(instruction, executable, left, right,
+								argument_start_plus_one)
+						}
+						frame := vm.current_context()
+						if frame.exposed {
+							return vm.dispatch_borrowable_short_call(instruction, executable, left, right,
+								argument_start_plus_one)
+						}
+						argument = frame.single_call_argument(instruction, executable, argument_start_plus_one)
+						if argument.is_special_empty_value() {
+							return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
+						}
+					}
+					// Use the checked type while the caller's slots are still live.
+					// Each concrete body copies them before it can run author code.
+					if mut callable is ECMAScriptFunction {
+						if callable.data.kind == .normal {
+							vm.record_concrete_short_call(count)
+							return callable.call_ordinary_body(mut vm, right, unsafe { borrow_argument_values(argument, count) })
+						}
+					} else if mut callable is NativeFunction {
+						vm.record_concrete_short_call(count)
+						return callable.call_in_frame(mut vm, right, unsafe { borrow_argument_values(argument, count) }, unsafe { nil })
+					}
+				}
+			}
+		}
+		return vm.dispatch_call_with_copied_arguments(instruction, executable, left, right, none)
+	}
+	return vm.dispatch_borrowable_short_call(instruction, executable, left, right, argument_start_plus_one)
+}
+
+@[inline]
+fn (mut vm VM) record_concrete_short_call(count int) {
+	if mut tier := vm.native_tier {
+		if tier.diagnostics {
+			tier.activity.direct_short_call_targets++
+			tier.activity.single_call_arguments_borrowed += u64(count)
+		}
+	}
+}
+
+fn (mut vm VM) dispatch_borrowable_short_call(instruction &Instruction, executable &Executable,
+	left Value, right Value, argument_start_plus_one u32) !Value {
 	resolved := borrowing_call_target(left)
 	if use_call_argument_workspaces() {
 		if target := resolved {

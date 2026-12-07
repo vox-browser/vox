@@ -215,6 +215,7 @@ pub mut:
 	ordinary_interface_body_entries u64
 	empty_parameter_initializations_skipped u64
 	cached_native_invocation_policies u64
+	direct_short_call_targets u64
 }
 
 pub struct NativeCodeStats {

@@ -69,7 +69,7 @@ fn (frame &ExecutionContext) adjacent_call_registers(executable &Executable, ope
 
 @[inline]
 @[direct_array_access]
-fn (mut vm VM) execute_borrowed_single_argument(frame &ExecutionContext, instruction &Instruction, executable &Executable, target FunctionObject, receiver Value, argument_start_plus_one u32) !Value {
+fn (frame &ExecutionContext) single_call_argument(instruction &Instruction, executable &Executable, argument_start_plus_one u32) &Value {
 	// The caller's live values also root its locals and constants. A
 	// concrete callee copies its argument before it can expose the caller.
 	slot := if argument_start_plus_one == 0 {
@@ -77,7 +77,12 @@ fn (mut vm VM) execute_borrowed_single_argument(frame &ExecutionContext, instruc
 	} else {
 		argument_start_plus_one - 1
 	}
-	argument := unsafe { &(&Value(frame.values.data))[slot] }
+	return unsafe { &(&Value(frame.values.data))[slot] }
+}
+
+@[inline]
+fn (mut vm VM) execute_borrowed_single_argument(frame &ExecutionContext, instruction &Instruction, executable &Executable, target FunctionObject, receiver Value, argument_start_plus_one u32) !Value {
+	argument := frame.single_call_argument(instruction, executable, argument_start_plus_one)
 	if argument.is_special_empty_value() {
 		return vm.throw_error(.internal_error, 'Bytecode read an uninitialized argument')
 	}
