@@ -25,6 +25,7 @@ pub:
 pub struct ParsedSource {
 	program        Statement
 	function_table FunctionTable
+	code_units     []u16
 pub:
 	source_text         string
 	diagnostics         []SyntaxDiagnostic
@@ -53,7 +54,8 @@ pub fn parse_source(source string, source_type SourceType) &ParsedSource {
 
 pub fn parse_source_with_options(source string, source_type SourceType, options ParseOptions) &ParsedSource {
 	program_type := if source_type == .module { ProgramType.module } else { ProgramType.script }
-	mut parser := Parser.new(source_utf16(source), program_type)
+	units := source_utf16(source)
+	mut parser := Parser.new(units, program_type)
 	parser.scope_collector.begin_workspace()
 	defer {
 		parser.scope_collector.release_workspace()
@@ -80,12 +82,24 @@ pub fn parse_source_with_options(source string, source_type SourceType, options 
 		source_text:             source
 		program:                 program
 		function_table:          parser.function_table
+		code_units:              units
 		diagnostics:             diagnostics
 		is_strict_mode:          data.is_strict_mode
 		has_top_level_await:     data.has_top_level_await
 		reached_recursion_limit: parser.recursion_limit_reached
 		syntax_type:             source_type
 	}
+}
+
+fn (source &ParsedSource) executable_source(filename Utf16String) &SourceCode {
+	// Lexer offsets and executable source locations are in the same code units.
+	// Share the read-only buffer; synthesized records can still supply only text.
+	code := if source.code_units.len == 0 && source.source_text.len > 0 {
+		utf16_string(source.source_text)
+	} else {
+		Utf16String.from_units(source.code_units)
+	}
+	return SourceCode.create(filename, code)
 }
 
 pub fn (source &ParsedSource) has_errors() bool {

@@ -60,11 +60,12 @@ fn (mut module_record SourceTextModule) compile_module(mut vm VM) !&Executable {
 			} else { body << *child }
 		}
 	}
+	filename := utf16_string(module_record.module_filename)
 	mut generator := BytecodeGenerator{
 		executable: &Executable{
-			name: utf16_string(module_record.module_filename)
+			name: filename
 			registers_and_locals_count: reserved_register_count
-			source_code: SourceCode.create(utf16_string(module_record.module_filename), utf16_string(module_record.parsed.source_text))
+			source_code: module_record.parsed.executable_source(filename)
 			parsed_source: module_record.parsed
 			starting_line: module_record.module_starting_line
 			native_cache_scope: 'module'

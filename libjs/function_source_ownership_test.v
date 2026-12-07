@@ -14,6 +14,8 @@ fn test_repeated_function_creation_keeps_exact_utf16_source_without_reencoding_t
 	mut script := Script.parse(source, vm.realm(), 'large-source.js', unsafe { nil })!
 	result := vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 100000})!
 	assert result.as_string().str() == 'function inner(){return "😀";}:2:1000'
+	code := script.cached_executable?.source_code?.code
+	assert code.as_slice().data == script.parsed.code_units.data
 }
 
 fn test_function_source_retains_defining_module_and_survives_other_scripts() {
@@ -22,6 +24,8 @@ fn test_function_source_retains_defining_module_and_survives_other_scripts() {
 	mut module_record := SourceTextModule.parse('/*é😀*/export function factory(){return ()=>"é😀"}',
 		vm.realm(), 'owner.mjs', unsafe { nil })!
 	module_record.link(mut vm)!
+	code := module_record.module_executable?.source_code?.code
+	assert code.as_slice().data == module_record.parsed.code_units.data
 	assert module_record.evaluate(mut vm)!.promise.state == .fulfilled
 	factory := module_record.export_value(mut vm, utf16_string('factory'))!
 	first := call(mut vm, factory, js_undefined(), [])!

@@ -1202,12 +1202,12 @@ pub fn (mut script Script) compile(mut vm VM) !&Executable {
 	if program.program_type == .module {
 		return error('LibJS module execution is not translated yet')
 	}
+	filename := utf16_string(script.filename)
 	mut generator := BytecodeGenerator{
 		executable:    &Executable{
-			name:                       utf16_string(script.filename)
+			name:                       filename
 			registers_and_locals_count: reserved_register_count
-			source_code:                SourceCode.create(utf16_string(script.filename),
-				utf16_string(script.parsed.source_text))
+			source_code:                script.parsed.executable_source(filename)
 			parsed_source: script.parsed
 			starting_line: script.starting_line
 			native_cache_scope: 'script'
