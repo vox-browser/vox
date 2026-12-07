@@ -6,6 +6,7 @@ const disable_native_call_plans = os.getenv('VOX_LIBJS_NATIVE_CALL_PLANS') == '0
 const direct_native_call_operands = os.getenv('VOX_LIBJS_NATIVE_DIRECT_CALL_OPERANDS') != '0'
 const native_call_argument_spans = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_SPANS') != '0'
 const native_call_argument_pairs = os.getenv('VOX_LIBJS_NATIVE_CALL_ARGUMENT_PAIRS') != '0'
+const direct_native_call_argument_plans = os.getenv('VOX_LIBJS_DIRECT_NATIVE_CALL_ARGUMENT_PLANS') != '0'
 
 @[inline]
 fn use_native_call_plans() bool {
@@ -16,9 +17,37 @@ fn native_call_plan_operands(instruction Instruction, executable &Executable) ?[
 	callee := instruction.lhs.slot(executable, 0, false) or { return none }
 	receiver := instruction.rhs.slot(executable, 0, false) or { return none }
 	dst := instruction.dst.slot(executable, 0, true) or { return none }
-	span := native_call_argument_span(instruction.arguments, executable)
-	pair := if span == 0 { native_call_argument_pair(instruction.arguments, executable) } else { u32(0) }
+	span, pair := native_call_argument_plan(instruction.arguments, executable, direct_native_call_argument_plans)
 	return [callee, receiver, dst, span, pair]!
+}
+
+fn native_call_argument_plan(arguments InstructionArguments, executable &Executable, direct bool) (u32, u32) {
+	if !direct {
+		span := native_call_argument_span(arguments, executable)
+		pair := if span == 0 { native_call_argument_pair(arguments, executable) } else { u32(0) }
+		return span, pair
+	}
+	if arguments.len == 0 || arguments.len > call_argument_workspace_capacity
+		|| u64(arguments.offset) + u64(arguments.len) > u64(executable.argument_operands.len) {
+		return 0, 0
+	}
+	// The range check covers each word. Resolve the first two slots once:
+	// if a two-argument call is scattered, those same slots form its pair.
+	operands := unsafe { &Operand(executable.argument_operands.data) + arguments.offset }
+	first := unsafe { operands[0] }.slot(executable, 0, false) or { return 0, 0 }
+	if arguments.len == 1 { return first + 1, 0 }
+	second := unsafe { operands[1] }.slot(executable, 0, false) or { return 0, 0 }
+	if u64(second) != u64(first) + 1 {
+		if arguments.len == 2 && first < 0xffff && second < 0xffff {
+			return 0, (first + 1) | ((second + 1) << 16)
+		}
+		return 0, 0
+	}
+	for index in 2 .. arguments.len {
+		slot := unsafe { operands[index] }.slot(executable, 0, false) or { return 0, 0 }
+		if u64(slot) != u64(first) + u64(index) { return 0, 0 }
+	}
+	return first + 1, 0
 }
 
 // The compiled row names the first slot of a contiguous small argument list.

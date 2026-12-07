@@ -289,6 +289,34 @@ fn test_compiled_call_pair_keeps_slot_order_and_falls_back_for_wide_slots() {
 	assert native_call_argument_pair(InstructionArguments{ offset: 3, len: 2 }, executable) == 0
 }
 
+fn test_direct_call_argument_plan_matches_checked_span_and_pair() {
+	executable := &Executable{
+		registers_and_locals_count: 65538
+		local_index_base: 65536
+		local_variable_names: [utf16_string('a'), utf16_string('b')]
+		constants: [js_null(), js_undefined()]
+		argument_operands: [
+			Operand.register(4), Operand.register(8), Operand.register(9), Operand.register(9),
+			Operand.register(65534), Operand.register(65535), Operand.local(0), Operand.local(1),
+			Operand.constant(0), Operand.constant(1), Operand.argument(0), Operand{},
+			Operand.local(2), Operand.constant(2), Operand.register(65538),
+		]
+	}
+	// Cover reversed and repeated slots, transitions between operand kinds,
+	// wide consecutive slots, malformed operands and truncated ranges.
+	for offset in 0 .. executable.argument_operands.len + 1 {
+		for count in 0 .. call_argument_workspace_capacity + 2 {
+			arguments := InstructionArguments{offset: u32(offset), len: u32(count)}
+			span, pair := native_call_argument_plan(arguments, executable, false)
+			direct_span, direct_pair := native_call_argument_plan(arguments, executable, true)
+			assert span == direct_span && pair == direct_pair
+		}
+	}
+	span, pair := native_call_argument_plan(InstructionArguments{offset: 0xffffffff, len: 2},
+		executable, true)
+	assert span == 0 && pair == 0
+}
+
 fn unexpected_packaged_runner_step(_ voidptr, pc u32) u32 {
 	panic('Unexpected VM fallback at ${pc}')
 }
