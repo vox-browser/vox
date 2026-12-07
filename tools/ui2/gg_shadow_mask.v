@@ -1,5 +1,9 @@
 module canvas
 
+import os
+
+const packed_alpha_mask_upload = os.getenv('VOX_GG_PACKED_ALPHA_MASK_UPLOAD') != '0'
+
 // draw_alpha_mask shades an A8 coverage mask with the paint's floating-point
 // color, then applies the surface clip. Keep color multiplication in the GPU
 // draw: storing a low-opacity colored RGBA bitmap first loses coverage bits.
@@ -52,13 +56,7 @@ fn (mut s GpuSurface) draw_alpha_mask_image(mask []u8, width int, height int, pa
 	}
 	mut image := s.ctx.new_surface(width: width, height: height)!
 	s.retired << image
-	mut pixels := []u8{len: mask.len * 4}
-	for i, a in mask {
-		pixels[i * 4] = a
-		pixels[i * 4 + 1] = a
-		pixels[i * 4 + 2] = a
-		pixels[i * 4 + 3] = a
-	}
+	pixels := alpha_mask_upload_pixels(mask, packed_alpha_mask_upload)
 	image.write_pixels(pixels.data, width * 4)!
 	s.draw_shape(ShapeGeometry{
 		kind: .rect
@@ -73,6 +71,29 @@ fn (mut s GpuSurface) draw_alpha_mask_image(mask []u8, width int, height int, pa
 			document_linear_filter: linear
 		}
 	})!
+}
+
+fn alpha_mask_upload_pixels(mask []u8, packed bool) []u8 {
+	mut pixels := []u8{len: mask.len * 4}
+	if packed {
+		// The upload buffer owns aligned storage for one word per mask byte.
+		// All four bytes are equal, so the word works in either byte order.
+		unsafe {
+			words := &u32(pixels.data)
+			coverage := &u8(mask.data)
+			for i in 0 .. mask.len {
+				words[i] = u32(coverage[i]) * 0x01010101
+			}
+		}
+	} else {
+		for i, a in mask {
+			pixels[i * 4] = a
+			pixels[i * 4 + 1] = a
+			pixels[i * 4 + 2] = a
+			pixels[i * 4 + 3] = a
+		}
+	}
+	return pixels
 }
 
 // Graphite image-filter devices use the same approximate backing allocation
