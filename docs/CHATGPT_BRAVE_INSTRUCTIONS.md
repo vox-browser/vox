@@ -1,5 +1,167 @@
 # ChatGPT instruction comparison
 
+## Creating LibJS cache directories when publication needs them
+
+The previous cold profile found bytecode-cache writing on 52 of 375
+main-thread stacks remaining after common waits were excluded. The
+mapped writer checked the parent directory before every publication.
+It now attempts publication first. A missing directory triggers one
+directory creation when its parent exists and recursive creation on a
+fresh cache root. It then retries publication once. The writer keeps
+the unique temporary file, atomic rename, mmap lifetime and cache format.
+`VOX_LIBJS_CODE_CACHE_LAZY_PUBLISH_DIRECTORY=0` restores preflight on
+the same executable and shares the bytecode cache identity.
+
+### Cache publication fixtures
+
+Seven alternating fresh-process pairs per fixture each published 240
+files with a 128 KiB payload. The cold fixture creates 96 shards under
+a missing root. The existing-directory fixture starts with all 96
+shards present. The mixed fixture replaces 95 existing files and
+recreates one removed shard. All runs checked the mapped bytes, on-disk
+sizes, file counts and overwritten byte totals. The timed interval
+covers publication and uses calling-thread hardware counters.
+
+| Pair | Cold preflight / lazy | Existing preflight / lazy | Mixed preflight / lazy |
+| ---: | ---: | ---: | ---: |
+| 1 | 495,494,769 / 425,586,459 | 397,491,135 / 381,483,770 | 440,920,178 / 438,262,420 |
+| 2 | 484,924,412 / 429,729,822 | 392,471,429 / 374,078,625 | 434,958,582 / 427,542,929 |
+| 3 | 491,427,714 / 440,886,669 | 385,339,884 / 373,032,147 | 433,023,985 / 433,402,983 |
+| 4 | 512,290,459 / 432,534,833 | 403,130,058 / 376,348,321 | 438,015,618 / 427,168,875 |
+| 5 | 492,853,976 / 438,001,734 | 387,387,961 / 377,046,963 | 436,227,038 / 433,117,161 |
+| 6 | 494,588,025 / 452,954,242 | 387,680,803 / 388,616,821 | 430,476,774 / 429,198,570 |
+| 7 | 493,942,384 / 438,992,376 | 383,918,036 / 373,102,991 | 441,362,029 / 423,613,359 |
+| Median | 493,942,384 / 438,001,734 | 387,680,803 / 376,348,321 | 436,227,038 / 429,198,570 |
+| Change | -11.33% | -2.92% | -1.61% |
+
+The 18-CPU host had one-minute loads of 4.01–4.01.
+The fixture source SHA-256 was `b0d8c5b6bad71ee8ce367b6e9db0acc9af79f152ac17fb0d96fc5d509000ed1a`.
+The fixture executable SHA-256 was `71b02fa36477e94db465bc083ca3dab2c41a8a48bbf4ba6ce1e56419e030ae97`.
+The component build and measurement guards exited zero at
+1,004,109,824 and
+63,651,840 bytes
+peak sampled RSS.
+
+The cache and native module-template suites passed 12 runs across both
+policies, default GC, no GC and poisoned preallocation. The regression
+creates a missing cache root, removes a shard, publishes again, and
+verifies the old mapping remains valid. The focused commands used
+V `0.5.3 8880c52` and `-enable-globals -memory-limit 10G -cc clang`.
+The compiler SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The preallocation run added `-prealloc -gc none -d vox_js_heap` and
+enabled both arena and retired-heap poisoning. Peak focused sampled RSS
+was 1,036,288,000 bytes.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+The regenerated pixel tool passed exact and one-pixel controls. The
+shared older verifier failed to start with a missing dynamic library.
+
+### Production replays and comparison
+
+Commit `af232fad5` ran with
+33 managed C `-prod -parallel-cc` units.
+The staged compiler SHA-256 was `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The executable SHA-256 was `55441fcbd6cd5222ae14b55b691c376ebb43ee4c596aa7ddf2ca1aa746707ed1`.
+The production input seal was `ff9d6360cc74220472154a77ab137e56309d51771eeb72084b602c963a82fb9e`.
+The receipt includes pre-existing checkout changes outside the commit.
+Managed build and headless smoke guards exited zero at
+10,869,686,272 and
+26,066,944 bytes peak sampled RSS.
+
+Both cohorts ran the sealed original-origin archive and author scripts,
+with fresh private profiles and caches and retained OS filesystem and
+shader caches. The unfocused viewport was 1024×768 at 2× and settled
+for five seconds. Core Graphics verified the windows on the built-in
+laptop display. Counters start at exclusive resource-coalition creation
+and include exited owned processes. Vox ends at encoded document PNG.
+Brave’s interval brackets CDP PNG delivery. GPU device work and outside
+services are excluded.
+
+There were 1,411 pinned inputs. The manifest and unchanged
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave reported `Chrome/158.0.8127.108`.
+Its executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Trials ran from 01:53:35 to 01:56:51 UTC on December 7, 2026,
+with one-minute host loads of 4.39–5.87 on 18 CPUs.
+
+| Pair | Vox preflight | Vox lazy | Compiled bodies preflight / lazy |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,999,205,456 | 25,541,612,622 | 3,874 / 3,883 |
+| 2 | 25,878,810,135 | 25,974,641,322 | 3,875 / 4,133 |
+| 3 | 25,561,488,372 | 25,484,864,747 | 3,873 / 3,747 |
+| 4 | 25,893,946,870 | 25,638,449,287 | 3,743 / 3,875 |
+| Median | 25,886,378,502.5 | 25,590,030,954.5 | |
+
+The same-build median fell 1.14%, with fewer instructions in three of
+four pairs. Native compilation work varied across the visits, leaving
+the whole-page effect uncertain.
+
+| Cold pair | Vox with LibJS | Brave interval through CDP delivery |
+| ---: | ---: | ---: |
+| 1 | 25,792,396,833 | 17,261,298,554–17,286,756,720 |
+| 2 | 25,756,050,214 | 16,894,199,598–16,898,474,405 |
+| 3 | 25,709,042,895 | 16,943,554,579–16,958,700,009 |
+| 4 | 25,670,169,151 | 16,895,758,607–16,912,649,086 |
+| 5 | 25,513,793,156 | 16,902,402,674–16,940,284,144 |
+| 6 | 25,435,185,466 | 17,056,710,078–17,094,768,735 |
+| 7 | 25,751,817,253 | 17,024,991,773–17,030,243,423 |
+| Median with Brave lower bound | 25,709,042,895 | 16,943,554,579 |
+
+All pairs passed content, exact pixels, built-in display and ownership
+checks with zero browser and kernel exits. The highest Vox count
+divided by the lowest Brave lower bound was 1.526701.
+Both comparison drivers exited 1 under their performance gates. The
+guards adopted the browser roots and sampled peaks of 768,950,272 and
+888,635,392 bytes RSS.
+
+The diagnostic replay matched the reference, logged 299 bytecode
+publications and 117 missing publication directories, and compiled
+14,145 native bodies. A fresh process with the compiler disabled reused
+4,394 bodies and recorded 391,785 native entries with nine misses.
+The strict reuse check failed at capture and shutdown. The disabled
+compiler returned exit 1.
+Live signed-out ChatGPT submitted the test prompt on the laptop display
+and displayed “hello” with 902,782 native LibJS entries.
+The diagnostic and live guards exited zero.
+
+### Separate cold instruction trace
+
+An instrumented cold replay passed the content, exact-pixel and laptop
+placement checks. Its browser inherited the observer’s coalition.
+The browser’s main thread retired 40,135,325,789 instructions through
+encoded document PNG, including tracing overhead. The guard exited zero
+at 720,781,312 bytes peak sampled RSS. The log SHA-256 was
+`35c8412b680a99af82f6d0d26262b3a31c686f6cd8e45b9036cc24b44bd4e27a`.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 519 | 4,672,431,151 |
+| Queued microtasks | 42 | 3,029,418,382 |
+| LibJS executable preparation | 9,826 | 2,299,206,844 |
+| Style construction | 8,572 | 2,255,230,777 |
+| Bytecode-cache writes | 199 | 842,662,623 |
+| Bytecode-cache record encoding | 9,372 | 1,013,637,100 |
+| LibJS heap collection | 6 | 1,329,781,574 |
+
+### Repeating the compiler-disabled revisit
+
+Separate training and fresh visits used the same executable with each
+directory policy and without syntax diagnostics. Each kept the archived
+content and exact reference pixels on the built-in display.
+
+| Directory policy | Native hits | Native misses | Native entries | Strict reuse |
+| --- | ---: | ---: | ---: | --- |
+| Lazy creation | 4,395 | 0 | 391,778 | Passed |
+| Preflight | 4,395 | 0 | 391,777 | Passed |
+
+The guards exited zero. All 164 shared bytecode cache files had
+identical SHA-256 values before the revisits.
+
 ## Reading LibJS statements directly from the parsed AST
 
 Disassembly of the preceding managed build showed an array accessor
