@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+
+const direct_for_in_own_keys = os.getenv('VOX_LIBJS_DIRECT_FOR_IN_OWN_KEYS') != '0'
+
 // EnumerateObjectProperties / CreateForInIterator. Snapshot each level's keys
 // when reaching it. Breaking a loop must not run later Proxy traps or getters.
 // An interpreter-private register cell, like IteratorRecord; for-in never
@@ -97,6 +101,25 @@ fn create_property_name_iterator(mut vm VM, value Value) !&PropertyNameIterator 
 	return &PropertyNameIterator{target: target, current: target}
 }
 
+// The snapshot and live storage often have the same order. Numeric sorting,
+// deleted keys and reinsertions can move the key, so check the live entry.
+@[inline]
+fn (holder &Object) for_in_own_property_index(key PropertyName, position int) int {
+	if position < holder.properties.len && holder.own_key_at(position).equals(key) {
+		return position
+	}
+	return holder.find_own_property(key)
+}
+
+@[inline]
+fn (holder &Object) for_in_own_property_enumerable(index int) bool {
+	shape := holder.property_shape
+	if shape != unsafe { nil } {
+		return shape.metadata[index].attributes & attribute_enumerable != 0
+	}
+	return holder.properties.at[OwnProperty](index).enumerable
+}
+
 fn (mut iterator PropertyNameIterator) next(mut vm VM) !IteratorStepValue {
 	for {
 		holder := iterator.current or { break }
@@ -124,18 +147,33 @@ fn (mut iterator PropertyNameIterator) next(mut vm VM) !IteratorStepValue {
 				iterator.visited = []PropertyName{cap: if iterator.properties.len + 16 < property_name_iterator_linear_limit { iterator.properties.len + 16 } else { property_name_iterator_linear_limit }}
 			}
 		}
+		// Ordinary storage needs only presence and the live enumerable bit.
+		// Exotic holders must still run their checked GetOwnProperty.
+		direct := direct_for_in_own_keys && holder.array_object == none
+			&& voidptr(holder.exotic_slots) == voidptr(empty_exotic_object_slots)
 		for iterator.next_property < iterator.properties.len {
 			vm.consume_execution_budget()!
-			key := iterator.properties[iterator.next_property]
-			iterator.next_property++
+			position := iterator.next_property
+			key := iterator.properties[position]
+			iterator.next_property = position + 1
 			if key.is_symbol() || iterator.was_visited(key) { continue }
-			descriptor := holder.get_own_property_checked(mut vm, key)!.descriptor or { continue }
+			enumerable := if direct {
+				index := holder.for_in_own_property_index(key, position)
+				if index < 0 { continue }
+				if mut tier := vm.native_tier {
+					if tier.diagnostics { tier.activity.direct_for_in_own_keys++ }
+				}
+				holder.for_in_own_property_enumerable(index)
+			} else {
+				descriptor := holder.get_own_property_checked(mut vm, key)!.descriptor or { continue }
+				descriptor.enumerable or { false }
+			}
 			if iterator.defer_names {
-				iterator.processed_mask |= u64(1) << (iterator.next_property - 1)
+				iterator.processed_mask |= u64(1) << position
 			} else {
 				iterator.record_visited(key)
 			}
-			if descriptor.enumerable or { false } { return IteratorStepValue{value: key.to_value(mut vm)} }
+			if enumerable { return IteratorStepValue{value: key.to_value(mut vm)} }
 		}
 		if iterator.defer_names {
 			iterator.deferred = true

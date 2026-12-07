@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 module libjs
 
+import os
+import rand
+
 fn for_in_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'for-in.js', unsafe { nil })!
 	return vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })
@@ -119,4 +122,70 @@ fn test_for_in_skips_empty_ordinary_prototypes_and_backfills_shadowed_names() {
 	assert for_in_eval(mut vm, 'var big={};for(var i=0;i<80;i++)big["k"+i]=i;var proto={k3:1,extra:2};Object.setPrototypeOf(big,proto);var n=0,last;for(var k in big){n++;last=k};n+":"+last')!.as_string().str() == '81:extra'
 	assert for_in_eval(mut vm, 'var out4=[];for(var k in "ab")out4.push(k);for(var k in 5)out4.push(k);for(var k in {})out4.push(k);out4.join()')!.as_string().str() == '0,1'
 	assert for_in_eval(mut vm, 'class A{m(){}};class B extends A{constructor(){super();this.f=1}};var out5=[];for(var k in new B())out5.push(k);out5.join()')!.as_string().str() == 'f'
+}
+
+fn test_compiled_for_in_checks_live_slots_and_preserves_exotic_traps() {
+	directory := os.join_path(os.temp_dir(), 'vox-native-for-in-${rand.uuid_v4()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	mut script := Script.parse('
+		function enumerate(object, onKey) {
+			let keys = "";
+			for (const key in object) {
+				keys += key + ",";
+				if (onKey && onKey(key)) break;
+			}
+			return keys;
+		}
+		var order = {name: 1, 20: 1, 1: 1, last: 1};
+		var ordered = enumerate(order);
+		var prototype = {hide: 1, drop: 1};
+		var object = {first: 1, hide: 1, drop: 2, move: 1};
+		Object.setPrototypeOf(object, prototype);
+		var changed = enumerate(object, key => {
+			if (key !== "first") return;
+			Object.defineProperty(object, "hide", {enumerable: false});
+			delete object.drop;
+			delete object.move;
+			object.newKey = 1;
+			object.move = 2;
+		});
+		var log = "";
+		var marker = {};
+		var proxy = new Proxy({first: 1, last: 1}, {
+			ownKeys() { log += "keys;"; return ["first", "last"]; },
+			getOwnPropertyDescriptor(target, key) {
+				log += key + ";";
+				if (key === "last") throw marker;
+				return Reflect.getOwnPropertyDescriptor(target, key);
+			}
+		});
+		var early = enumerate(proxy, () => true);
+		var caught = false;
+		try { enumerate(proxy); } catch (error) { caught = error === marker; }
+		ordered === "1,20,name,last," && changed === "first,move,drop,"
+			&& early === "first," && caught && log === "keys;first;keys;first;last;"
+			&& enumerate([1,,3]) === "0,2,";
+	', vm.realm(), 'native-for-in-live-keys.js', unsafe { nil })!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.as_bool()
+	interpreted := vm.diagnose_native_code(false)!
+	assert interpreted.direct_for_in_own_keys == if direct_for_in_own_keys { u64(8) } else { u64(0) }
+	mut tier := vm.native_tier or { panic('Missing native tier') }
+	selected := tier.observed.filter(it.name.str() == 'enumerate')
+	assert selected.len == 1
+	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
+	compiled := build.load(build.compile()!)!
+	tier.handle = compiled.handle
+	tier.profiling = false
+	tier.set_native_entry(selected[0], compiled.entries[0])
+	vm.use_native_code(true)!
+	vm.diagnose_native_code(true)!
+	assert vm.run(mut script)!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 5
+	assert activity.direct_for_in_own_keys == interpreted.direct_for_in_own_keys
 }

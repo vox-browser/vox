@@ -186,6 +186,7 @@ pub mut:
 	bulk_async_snapshot_values u64
 	inline_interpreted_binding_hint_hits u64
 	direct_property_membership_checks u64
+	direct_for_in_own_keys u64
 	reserved_compiler_outputs u64
 	interpreted_call_argument_plans u64
 	native_shaped_inherited_hits u64
