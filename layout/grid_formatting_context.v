@@ -6,6 +6,7 @@ module layout
 
 import css
 import os
+import processmetrics
 
 struct GridTrack {
 mut:
@@ -995,7 +996,74 @@ fn clamp_grid_item_placement_to_subgrid(mut placement GridItemPlacement, column_
 	}
 }
 
+const reuse_grid_item_placement_requests = os.getenv('VOX_REUSE_GRID_ITEM_PLACEMENT_REQUESTS') != '0'
+const report_grid_item_placement_requests = os.getenv('VOX_DIAGNOSTIC_GRID_ITEM_PLACEMENT_REQUESTS') == '1'
+
+enum GridPlacementPhase {
+	definite
+	fixed_row
+	auto_row
+}
+
+struct GridPlacementEdges {
+	column_start css.GridTrackPlacement
+	column_end   css.GridTrackPlacement
+	row_start    css.GridTrackPlacement
+	row_end      css.GridTrackPlacement
+}
+
+struct GridPlacementRequest {
+	column         GridAxisPlacement
+	row            GridAxisPlacement
+	column_is_auto bool
+	phase          GridPlacementPhase
+}
+
+struct GridPlacementInputs {
+	container          &Node
+	transpose          bool
+	column_lines       [][]css.GridLineName
+	row_lines          [][]css.GridLineName
+	subgridded_columns bool
+	subgridded_rows    bool
+}
+
+fn (inputs &GridPlacementInputs) edges(item &Node) GridPlacementEdges {
+	style := item.computed_values()
+	return GridPlacementEdges{
+		column_start: grid_axis_placement(inputs.container, style, !inputs.transpose, true)
+		column_end: grid_axis_placement(inputs.container, style, !inputs.transpose, false)
+		row_start: grid_axis_placement(inputs.container, style, inputs.transpose, true)
+		row_end: grid_axis_placement(inputs.container, style, inputs.transpose, false)
+	}
+}
+
+fn (edges GridPlacementEdges) phase(column_is_auto bool) GridPlacementPhase {
+	if grid_axis_is_auto(edges.row_start, edges.row_end) { return .auto_row }
+	return if column_is_auto { .fixed_row } else { .definite }
+}
+
+fn (inputs &GridPlacementInputs) resolve(item &Node, edges GridPlacementEdges, column_is_auto bool, phase GridPlacementPhase) GridPlacementRequest {
+	return GridPlacementRequest{
+		column: resolve_grid_item_axis_position(item, !inputs.transpose, edges.column_start, edges.column_end,
+			inputs.column_lines.len, inputs.column_lines, inputs.subgridded_columns)
+		row: resolve_grid_item_axis_position(item, inputs.transpose, edges.row_start, edges.row_end,
+			inputs.row_lines.len, inputs.row_lines, inputs.subgridded_rows)
+		column_is_auto: column_is_auto
+		phase: phase
+	}
+}
+
+fn (inputs &GridPlacementInputs) resolve_for_phase(item &Node, phase GridPlacementPhase) ?GridPlacementRequest {
+	edges := inputs.edges(item)
+	column_is_auto := grid_axis_is_auto(edges.column_start, edges.column_end)
+	if edges.phase(column_is_auto) != phase { return none }
+	return inputs.resolve(item, edges, column_is_auto, phase)
+}
+
 fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName, physical_row_lines [][]css.GridLineName, physical_subgridded_columns bool, physical_subgridded_rows bool) GridPlacementResult {
+	stage := processmetrics.begin_thread_instruction_substage('grid_item_placement')
+	defer { stage.finish() }
 	logical_flow := if container.display().is_grid_lanes_inside() { css.GridAutoFlow{row:grid_lanes_columns(container)} } else { container.computed_values().grid_auto_flow() }
 	transpose := !(logical_flow.row != grid_is_vertical(container))
 	auto_flow := css.GridAutoFlow{row:true,dense:logical_flow.dense}
@@ -1009,6 +1077,9 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	mut placements := []GridItemPlacement{}
 	mut occupied := map[u64]bool{}
 	items := ordered_grid_items(container)
+	inputs := GridPlacementInputs{container: container, transpose: transpose, column_lines: column_lines,
+		row_lines: row_lines, subgridded_columns: subgridded_columns, subgridded_rows: subgridded_rows}
+	mut requests := []GridPlacementRequest{cap: if reuse_grid_item_placement_requests { items.len } else { 0 }}
 	explicit_column_count := if column_lines.len > 0 { column_lines.len - 1 } else { 0 }
 	explicit_row_count := if row_lines.len > 0 { row_lines.len - 1 } else { 0 }
 	mut column_count := explicit_column_count
@@ -1018,18 +1089,19 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	// CSS Grid auto-placement step 3 determines the width of the implicit grid
 	// before advancing the cursor. Definite column positions can extend either
 	// edge, and an auto-positioned item must always fit its largest column span.
+	// The explicit lines and authored edges stay fixed during this call, so
+	// each item can reuse its resolved axes during the placement phases.
 	for item in items {
-		computed := item.computed_values()
-		column_axis_is_auto := grid_axis_is_auto(grid_axis_placement(container, computed, !transpose, true), grid_axis_placement(container, computed, !transpose, false))
-		row_axis_is_auto := grid_axis_is_auto(grid_axis_placement(container, computed, transpose, true), grid_axis_placement(container, computed, transpose, false))
-		column_position := resolve_grid_item_axis_position(item, !transpose, grid_axis_placement(container, computed, !transpose, true),
-			grid_axis_placement(container, computed, !transpose, false), column_lines.len, column_lines, subgridded_columns)
-		row_position := resolve_grid_item_axis_position(item, transpose, grid_axis_placement(container, computed, transpose, true),
-			grid_axis_placement(container, computed, transpose, false), row_lines.len, row_lines, subgridded_rows)
-		column_span := column_position.span
-		row_span := row_position.span
-		column := if column_axis_is_auto { -1 } else { column_position.start }
-		row := if row_axis_is_auto { -1 } else { row_position.start }
+		edges := inputs.edges(item)
+		column_axis_is_auto := grid_axis_is_auto(edges.column_start, edges.column_end)
+		initial_phase := edges.phase(column_axis_is_auto)
+		request := inputs.resolve(item, edges, column_axis_is_auto, initial_phase)
+		if reuse_grid_item_placement_requests { requests << request }
+		row_axis_is_auto := request.phase == .auto_row
+		column_span := request.column.span
+		row_span := request.row.span
+		column := if column_axis_is_auto { -1 } else { request.column.start }
+		row := if row_axis_is_auto { -1 } else { request.row.start }
 		if column >= 0 {
 			end := column + column_span
 			if end > column_count {
@@ -1056,25 +1128,22 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		}
 	}
 
+	if report_grid_item_placement_requests && requests.len > 0 {
+		eprintln('Vox grid placement: reused ${requests.len} resolved requests')
+	}
+
 	// Step 1: position items with definite positions in both axes.
-	for item in items {
-		computed := item.computed_values()
-		if grid_axis_is_auto(grid_axis_placement(container, computed, transpose, true), grid_axis_placement(container, computed, transpose, false))
-			|| grid_axis_is_auto(grid_axis_placement(container, computed, !transpose, true), grid_axis_placement(container, computed, !transpose, false)) {
-			continue
+	for index, item in items {
+		request := if reuse_grid_item_placement_requests { requests[index] } else {
+			inputs.resolve_for_phase(item, .definite) or { continue }
 		}
-		column_position := resolve_grid_item_axis_position(item, !transpose, grid_axis_placement(container, computed, !transpose, true),
-			grid_axis_placement(container, computed, !transpose, false), column_lines.len, column_lines, subgridded_columns)
-		row_position := resolve_grid_item_axis_position(item, transpose, grid_axis_placement(container, computed, transpose, true),
-			grid_axis_placement(container, computed, transpose, false), row_lines.len, row_lines, subgridded_rows)
-		column_span := column_position.span
-		row_span := row_position.span
+		if request.phase != .definite { continue }
 		mut placement := GridItemPlacement{
 			item: item
-			row: row_position.start
-			column: column_position.start
-			row_span: row_span
-			column_span: column_span
+			row: request.row.start
+			column: request.column.start
+			row_span: request.row.span
+			column_span: request.column.span
 		}
 		clamp_grid_item_placement_to_subgrid(mut placement, explicit_column_count,
 			explicit_row_count, subgridded_columns, subgridded_rows)
@@ -1084,19 +1153,14 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 
 	// Step 2: position items locked to a definite row in the first free column.
 	mut row_cursors := map[int]int{}
-	for item in items {
-		computed := item.computed_values()
-		if grid_axis_is_auto(grid_axis_placement(container, computed, transpose, true), grid_axis_placement(container, computed, transpose, false))
-			|| !grid_axis_is_auto(grid_axis_placement(container, computed, !transpose, true), grid_axis_placement(container, computed, !transpose, false)) {
-			continue
+	for index, item in items {
+		request := if reuse_grid_item_placement_requests { requests[index] } else {
+			inputs.resolve_for_phase(item, .fixed_row) or { continue }
 		}
-		column_position := resolve_grid_item_axis_position(item, !transpose, grid_axis_placement(container, computed, !transpose, true),
-			grid_axis_placement(container, computed, !transpose, false), column_lines.len, column_lines, subgridded_columns)
-		row_position := resolve_grid_item_axis_position(item, transpose, grid_axis_placement(container, computed, transpose, true),
-			grid_axis_placement(container, computed, transpose, false), row_lines.len, row_lines, subgridded_rows)
-		column_span := column_position.span
-		row_span := row_position.span
-		row := row_position.start
+		if request.phase != .fixed_row { continue }
+		column_span := request.column.span
+		row_span := request.row.span
+		row := request.row.start
 		mut column := implicit_minimum_column
 		if !auto_flow.dense {
 			if cursor := row_cursors[row] { if cursor>column { column=cursor } }
@@ -1126,18 +1190,14 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 	// advances columns inside rows; column flow performs the transposed search.
 	mut cursor_row := implicit_minimum_row
 	mut cursor_column := implicit_minimum_column
-	for item in items {
-		computed := item.computed_values()
-		if !grid_axis_is_auto(grid_axis_placement(container, computed, transpose, true), grid_axis_placement(container, computed, transpose, false)) {
-			continue
+	for index, item in items {
+		request := if reuse_grid_item_placement_requests { requests[index] } else {
+			inputs.resolve_for_phase(item, .auto_row) or { continue }
 		}
-		column_position := resolve_grid_item_axis_position(item, !transpose, grid_axis_placement(container, computed, !transpose, true),
-			grid_axis_placement(container, computed, !transpose, false), column_lines.len, column_lines, subgridded_columns)
-		row_position := resolve_grid_item_axis_position(item, transpose, grid_axis_placement(container, computed, transpose, true),
-			grid_axis_placement(container, computed, transpose, false), row_lines.len, row_lines, subgridded_rows)
-		column_span := column_position.span
-		row_span := row_position.span
-		column_is_auto := grid_axis_is_auto(grid_axis_placement(container, computed, !transpose, true), grid_axis_placement(container, computed, !transpose, false))
+		if request.phase != .auto_row { continue }
+		column_span := request.column.span
+		row_span := request.row.span
+		column_is_auto := request.column_is_auto
 		if auto_flow.dense {
 			cursor_column = implicit_minimum_column
 			cursor_row = implicit_minimum_row
@@ -1145,7 +1205,7 @@ fn place_grid_items(container &Node, physical_column_lines [][]css.GridLineName,
 		mut column := if column_is_auto {
 			cursor_column
 		} else {
-			column_position.start
+			request.column.start
 		}
 		mut row := cursor_row
 		if !column_is_auto {
