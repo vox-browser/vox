@@ -1174,17 +1174,23 @@ pub fn (mut vm VM) load_code_cache(source string, kind SourceType, options Parse
 	return vm.load_code_cache_for_key(source, kind, options, '')
 }
 
-// Completion jobs also verify that their filename identifies this source and
-// browser before opening a cache file. Derive the lookup and verification key
-// from the same digest.
-fn (mut vm VM) load_code_cache_for_key(source string, kind SourceType, options ParseOptions, job_key string) ?&ParsedSource {
-	if !vm.code_cache_enabled() || keep_parse_syntax || source.len < syntax_arena_minimum_bytes { return none }
+// A completion job can supply the source text or reference the text in the
+// file named by its key. Both paths verify source identity and the browser ABI.
+fn (mut vm VM) load_code_cache_for_key(source ?string, kind SourceType, options ParseOptions, job_key string) ?&ParsedSource {
+	if !vm.code_cache_enabled() || keep_parse_syntax { return none }
 	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_lookup')
 	defer { stage.finish() }
 	depth := options.max_recursion_depth
-	digest := code_cache_source_digest(source)
-	key := code_cache_digest_key(vm.code_cache_abi, digest, kind, depth)
-	if job_key != '' && job_key != key { return none }
+	mut digest := ''
+	mut key := job_key
+	if text := source {
+		if text.len < syntax_arena_minimum_bytes { return none }
+		digest = code_cache_source_digest(text)
+		key = code_cache_digest_key(vm.code_cache_abi, digest, kind, depth)
+		if job_key != '' && job_key != key { return none }
+	} else if job_key == '' {
+		return none
+	}
 	path := vm.code_cache_path(key)
 	map_open_file := $if macos || linux { code_cache_map_open_file } $else { false }
 	if !map_open_file && !os.is_file(path) { return none }
@@ -1195,7 +1201,7 @@ fn (mut vm VM) load_code_cache_for_key(source string, kind SourceType, options P
 		view = CodeCacheReadView{bytes: map_code_cache_file(path) or { return none }}
 	}
 	defer { view.close() }
-	parsed, entry := decode_code_cache(view.bytes, source, digest, kind, depth, key) or {
+	parsed, entry := decode_code_cache(view.bytes, source, digest, kind, depth, key, vm.code_cache_abi) or {
 		view.discard()
 		if report_syntax_release { eprintln('LibJS code cache: rejected: ${err.msg()}') }
 		return none
@@ -1210,12 +1216,12 @@ fn (mut vm VM) load_code_cache_for_key(source string, kind SourceType, options P
 		os.utime(path, now, now) or {}
 	}
 	if report_syntax_release {
-		eprintln('LibJS code cache: loaded ${entry.stored_count()} functions for ${source.len} B of source')
+		eprintln('LibJS code cache: loaded ${entry.stored_count()} functions for ${parsed.source_text.len} B of source')
 	}
 	return parsed
 }
 
-fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, depth u32, key string) !(&ParsedSource, &CodeCacheSource) {
+fn decode_code_cache(bytes []u8, source ?string, source_digest string, kind SourceType, depth u32, key string, abi string) !(&ParsedSource, &CodeCacheSource) {
 	mut r := CodeReader{bytes: bytes, views: true}
 	head, expected, total := read_code_cache_prefix(mut r)!
 	if total != bytes.len { return error('length') }
@@ -1224,7 +1230,14 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	if hash.wyhash_c(unsafe { &u8(bytes.data) + start }, u64(head - start), code_cache_hash_seed) != expected {
 		return error('damaged')
 	}
-	if !r.string_matches(digest)! || r.u32()! != u32(source.len) { return error('source') }
+	digest := if source != none {
+		if !r.string_matches(source_digest)! { return error('source') }
+		source_digest
+	} else {
+		r.string()!
+	}
+	source_length := int(r.u32()!)
+	if source_length < syntax_arena_minimum_bytes { return error('source length') }
 	if r.bool()! != (kind == .module) { return error('source type') }
 	strict := r.bool()!
 	top_level_await := r.bool()!
@@ -1253,11 +1266,19 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	units_offset := int(r.u32()!)
 	units_count := int(r.u32()!)
 	units_hash := r.u64()!
-	// The text must be the one that was received; the file's copy then replaces
-	// it, and costs no memory.
-	if text_offset < head || text_offset + source.len >= total
-		|| unsafe { vmemcmp(&u8(bytes.data) + text_offset, source.str, source.len) } != 0 {
+	if text_offset < head || source_length >= total - text_offset {
 		return error('text')
+	}
+	// A normal visit verifies against the response text. The helper hashes
+	// the mapped text instead, then verifies the ABI, source kind and depth
+	// encoded in the job key.
+	text := unsafe { tos(&u8(bytes.data) + text_offset, source_length) }
+	if expected_source := source {
+		if expected_source.len != text.len || unsafe { vmemcmp(text.str, expected_source.str, text.len) } != 0 {
+			return error('text')
+		}
+	} else if code_cache_source_digest(text) != digest || code_cache_digest_key(abi, digest, kind, depth) != key {
+		return error('source')
 	}
 	if units_count > 0 && (units_offset < head || units_offset % 2 != 0 || units_offset + units_count * 2 > total
 		|| hash.wyhash_c(unsafe { &u8(bytes.data) + units_offset }, u64(units_count) * 2, code_cache_hash_seed) != units_hash) {
@@ -1273,7 +1294,7 @@ fn decode_code_cache(bytes []u8, source string, digest string, kind SourceType, 
 	}
 	if r.offset != head { return error('trailing data') }
 	parsed := &ParsedSource{
-		source_text: unsafe { tos(&u8(bytes.data) + text_offset, source.len) }
+		source_text: text
 		function_table: FunctionTable{entries: []?&JsFunctionData{len: count, init: ?&JsFunctionData(none)}, stored: stored}
 		is_strict_mode: strict
 		has_top_level_await: top_level_await

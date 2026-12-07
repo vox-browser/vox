@@ -711,6 +711,10 @@ fn test_a_completed_source_never_parses_on_a_later_visit() {
 	assert requested == 1
 	// The helper process: it runs none of the source.
 	assert code_cache_completion_has_jobs(directory)
+	job_dir := os.join_path(directory, 'jobs')
+	job_name := os.ls(job_dir)![0]
+	job_text := os.read_file(os.join_path(job_dir, job_name))!
+	assert (job_text.count('\n') == 2) == code_cache_job_source_reference
 	assert complete_next_code_cache_job(directory)!
 	assert !code_cache_completion_has_jobs(directory)
 	assert !complete_next_code_cache_job(directory)!
@@ -780,6 +784,37 @@ fn test_a_job_that_does_not_match_its_name_is_dropped() {
 	assert !complete_next_code_cache_job(directory)!
 	assert os.ls(jobs)! == ['notes.job']
 	assert os.read_bytes(cache)! == original
+}
+
+fn test_reference_completion_validates_the_cache_key_and_mapped_source() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-job-reference-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	mut vm, _, parsed := code_cache_complete_visit(directory)
+	assert code_cache_release(mut vm) >= 1
+	options := ParseOptions{max_recursion_depth: parsed.syntax_recursion_depth}
+	key := code_cache_key(vm.code_cache_abi, parsed.source_text, .module, options.max_recursion_depth)
+	cache := vm.code_cache_path(key)
+	mut payload := os.read_bytes(cache)!
+	wrong_key := 'a'.repeat(64)
+	wrong_path := vm.code_cache_path(wrong_key)
+	os.mkdir_all(os.dir(wrong_path))!
+	os.write_file_array(wrong_path, payload)!
+	assert vm.load_code_cache_for_key(none, .module, options, wrong_key) == none
+	assert vm.load_code_cache_for_key(none, .module, ParseOptions{
+		max_recursion_depth: options.max_recursion_depth + 1
+	}, key) == none
+	matches := vm.load_code_cache_for_key(none, .module, options, key) or { panic('reference must load') }
+	assert matches.source_text == parsed.source_text
+
+	// Change the mapped source while leaving its digest, length and header
+	// intact. Publish a replacement so any retained mapping stays valid.
+	text_offset := payload.bytestr().index(parsed.source_text) or { panic('missing source text') }
+	payload[text_offset] ^= 1
+	temporary := cache + '.tmp'
+	os.write_file_array(temporary, payload)!
+	os.rename(temporary, cache)!
+	assert vm.load_code_cache_for_key(none, .module, options, key) == none
 }
 
 fn test_completion_batch_claims_existing_jobs_and_leaves_new_jobs_for_the_next_listing() {

@@ -20,6 +20,7 @@ const code_cache_completion_source_limit = 8 << 20
 const code_cache_job_retry_seconds = 24 * 3600
 const code_cache_completion_disabled = os.getenv('VOX_LIBJS_CODE_CACHE_COMPLETE') == '0'
 const code_cache_fresh_job_vm = os.getenv('VOX_LIBJS_CODE_CACHE_FRESH_JOB_VM') == '1'
+const code_cache_job_source_reference = os.getenv('VOX_LIBJS_CODE_CACHE_JOB_SOURCE_REFERENCE') != '0'
 const share_native_template_bytecode = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_BYTECODE') != '0'
 const retain_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_RETAIN_TEMPLATE_SYNTAX') != '0'
 const prioritize_native_template_syntax = os.getenv('VOX_LIBJS_CODE_CACHE_PRIORITIZE_TEMPLATE_SYNTAX') != '0'
@@ -270,7 +271,11 @@ fn (vm &VM) queue_code_cache_job(source &CodeCacheSource) bool {
 	os.mkdir_all(jobs) or { return false }
 	temporary := path + '.${os.getpid()}.tmp'
 	kind := if parsed.syntax_type == .module { 'module' } else { 'script' }
-	os.write_file(temporary, '${kind}\n${parsed.syntax_recursion_depth}\n${parsed.source_text}') or { return false }
+	// The partial cache already contains the source text. An empty job
+	// payload tells the worker to validate and borrow it from that file.
+	header := '${kind}\n${parsed.syntax_recursion_depth}\n'
+	payload := if code_cache_job_source_reference { header } else { header + parsed.source_text }
+	os.write_file(temporary, payload) or { return false }
 	os.rename(temporary, path) or {
 		os.rm(temporary) or {}
 		return false
@@ -341,7 +346,7 @@ fn (mut batch CodeCacheCompletionBatch) complete_job(key string, path string) ! 
 	depth_end := text.index_after('\n', kind_end + 1) or { return error('job') }
 	kind := if text[..kind_end] == 'module' { SourceType.module } else { SourceType.script }
 	depth := u32(text[kind_end + 1..depth_end].int())
-	source := text[depth_end + 1..]
+	source := if depth_end + 1 == text.len { none } else { ?string(text[depth_end + 1..]) }
 	// Each job still compiles in a new realm. The helper runs no author code,
 	// so the compiler's VM and immutable built-ins can serve the whole batch.
 	mut vm := batch.vm or {
