@@ -1,5 +1,199 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS lexer line state and operator lookahead
+
+A cold guarded replay on executable SHA-256
+`5a21e57f34a3153fceff9ae6e9c58ec4cee6537e3918c684d2b9c5fc5b9005d1`
+matched the sealed reference and ran on the laptop display.
+The main thread retired 28,032,799,911 instructions through
+encoded PNG, including instrumentation. The frontend completed
+258 background parses. The main thread spent 121,825,388 exclusive
+instructions in source preparation and 99,587,675 in 22 reparses.
+The process ran in the observer's resource coalition, so this
+trace attributes main-thread work. Browser and guard exits
+were zero at 734,887,936 bytes peak sampled RSS.
+
+LibJS now derives the line-break flag for whitespace and comments
+from its lexer line state. A leading terminator and one consumed
+at EOF cover the CRLF and final-newline cases where the line
+counter can stay unchanged. The punctuation lexer reads the
+second code unit once, checks for a third only for a possible
+longer punctuator, and considers a fourth after `>>>`. Optional
+chaining still leaves a following decimal digit to the number
+lexer. `VOX_LIBJS_TRACK_LEXER_TRIVIA_LINES=0` and
+`VOX_LIBJS_REUSE_PUNCTUATOR_LOOKAHEAD=0` select the earlier paths
+on the same executable.
+
+### Focused parser measurements
+
+Each observation parsed the fixture without running author code.
+The archive fixture used 2,178,045 bytes from the twelve largest
+original JavaScript responses in the sealed archive. The driver
+verified their content digests. Source file reads and syntax
+release were outside the calling-thread measurement. Both
+settings parsed every source. Smaller versions of the synthetic
+fixtures also produced identical AST digests across both settings.
+
+| Fixture | Source bytes | Previous instructions | New instructions | Median change |
+| --- | ---: | ---: | ---: | ---: |
+| Compact code | 77,090 | 80,129,460 | 78,848,372 | −1.60% |
+| Spaces and tabs | 92,390 | 82,702,113 | 81,040,877 | −2.01% |
+| Ascii comments | 398,390 | 124,395,569 | 110,849,345 | −10.89% |
+| Unicode and CRLF in comments | 173,990 | 92,474,385 | 90,198,233 | −2.46% |
+| Sealed ChatGPT JavaScript | 2,178,045 | 1,252,251,412 | 1,238,944,471 | −1.06% |
+
+The table reports medians of seven alternating pairs per fixture.
+The line-state-only prototype reduced the comment fixture by
+10.16% and the archived scripts by 0.02%. Its advantage in long
+comments came from skipping the second scan. The first attempt
+to dump full-size synthetic ASTs exceeded the 3 GiB test guard.
+Final measurements checked the tree digests on 32-body fixtures
+outside the timed interval and kept the larger parse workloads.
+
+The final fixture source and executable SHA-256 values were
+`9dd1c5c5f32465ab20484ffb254eb06ec38d22d701bf8f17eba1525746cd4ec9`
+and `1eaec5609cf752cae2a65bc00935c92a72faea1adccab2f7e7ad997508ea0056`.
+Its driver SHA-256 was
+`903444f5ba9ac2770a24dde00adc9046862fbb1cf23fd2a52c6660b0dd1051f1`.
+The focused build and measurement guards exited zero at
+2,054,848,512 and 83,099,648 bytes peak sampled RSS.
+
+### Focused checks
+
+The source-position, lexer-lookahead and identifier suites passed
+18 executions across default GC, no GC, and production
+preallocation with arena and retired-heap poisoning. Both
+lexer settings ran in each mode. The regression covers comments,
+leading LF in CRLF, final ASCII and Unicode line terminators,
+truncated shift operators and the decimal lookahead after `?.`.
+
+V 0.5.2 used `-enable-globals -memory-limit 10G -cc clang -parallel-cc`.
+Production added `-prod -prealloc -gc none -d vox_js_heap` with
+compiler SHA-256
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The three test guards exited zero at 1,031,487,488, 843,874,304,
+and 1,493,270,528 bytes peak sampled RSS.
+
+The exact upstream AST corpus matched 99 of 100 fixtures and
+exited 1 on the existing `classes.js` mismatch. Its guard
+sampled 842,350,592 bytes peak RSS.
+
+### Production and archive protocol
+
+Commit `2d616fe11113a37c7afe262edfd6c2944155c093` built with V
+`-prod -parallel-cc` in 33 C units. The executable and packaged
+ARM64 runner SHA-256 values were
+`b2dae1b2c4cd1070af3b174876b81bc7e214e612f0b411cbee075f70305d5de8`
+and `75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+Build and headless smoke guards exited zero at 10,877,272,064
+and 94,191,616 bytes peak sampled RSS. A separate candidate
+trace matched content and pixels on the built-in display.
+The frontend completed 258 background parses. The runtime
+compiled 6,689 bodies in 55 in-process batches with zero
+external compiler launches, and executed 20,211 native entries.
+Browser and guard exited zero at 718,143,488 bytes peak RSS.
+
+Timed launches used original author scripts, an unfocused
+1024×768 document at 2×, a five-second settle, and cold private
+RAM-backed profiles, HTTP caches, and process temp directories.
+OS filesystem and shader caches were retained. Exclusive
+coalition counters include exited owned tasks and start at
+creation. Vox ends at completed document PNG encoding.
+Brave brackets PNG encoding and CDP delivery. GPU and
+outside-coalition work are excluded. The archive manifest and
+reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Same-executable comparison
+
+| Pair | Earlier lexer paths | New lexer paths | Compiled bodies, earlier / new |
+| ---: | ---: | ---: | ---: |
+
+| 1 | 25,398,478,109 | 25,930,739,179 | 7,712 / 7,075 |
+| 2 | 25,997,147,230 | 25,885,165,451 | 7,339 / 7,455 |
+| 3 | 41,268,852,072 | 25,258,024,077 | 9,201 / 7,461 |
+| 4 | 40,033,639,301 | 24,700,466,002 | 9,255 / 5,924 |
+| 5 | 24,836,618,007 | 24,868,968,738 | 6,947 / 6,690 |
+| 6 | 24,790,124,390 | 24,910,329,153 | 6,438 / 6,435 |
+| 7 | 25,012,319,405 | 26,335,585,448 | 7,077 / 7,590 |
+
+The medians were 25,398,478,109 and 25,258,024,077 (−0.55%).
+The median within-pair change was +0.13%, and three of seven
+pairs favored the new paths. Browser-process medians through
+PNG encoding were 24,698,142,641 and 24,566,240,415. The
+ranges overlapped and compiled work varied. The whole-page
+effect remains unresolved.
+
+The control coalitions in pairs three and four exceeded their
+browser-process counts by 15,396,841,345 and 14,262,045,674.
+Both had a verified coalition-owned `MTLCompilerService` at
+capture. That verifies membership while the residual includes
+every owned helper, including those that had already exited.
+Both pairs remain in the comparison.
+
+All fourteen captures passed content, exact pixels, ownership,
+and laptop placement. Browsers, driver, and guard exited zero.
+The guard adopted 28 processes at 753,926,144 bytes peak RSS.
+Launches began between 20:28:35 and 20:31:23 UTC at one-minute
+loads of 10.66–23.93.
+
+### Cold Brave comparison
+
+Brave 158.1.100.62 used Chromium 158.0.8127.108. Its executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,904,982,994 | 16,842,837,661 | 16,843,793,042 | 7,074 |
+| 2 | 24,962,813,785 | 16,807,896,526 | 16,807,917,071 | 7,195 |
+| 3 | 26,104,602,436 | 16,777,973,447 | 16,788,828,764 | 6,823 |
+| 4 | 26,186,064,627 | 16,864,578,741 | 16,875,972,948 | 7,591 |
+| 5 | 27,116,894,604 | 16,748,371,872 | 16,750,572,049 | 6,946 |
+| 6 | 24,797,505,516 | 16,589,706,945 | 16,620,122,994 | 5,543 |
+| 7 | 25,954,556,336 | 16,712,166,075 | 16,719,599,376 | 7,082 |
+
+The Vox median was 25,954,556,336 and Brave's lower-bound median
+was 16,777,973,447. The highest Vox count divided by Brave's
+lowest lower bound was 1.6346. All seven pairs passed content,
+exact pixels, laptop placement, process ownership, and browser
+exit checks. The driver and guard exited 1 on the performance
+gate. The guard adopted 55 processes at 869,859,328 bytes peak
+sampled RSS. Launches began between 20:31:42 and 20:34:14 UTC
+at one-minute loads of 8.10–10.70.
+
+### Compiled-code reuse and live chat
+
+A cold training process compiled 14,751 bodies in-process and
+recorded 35,861 native entries. A fresh process reopened 4,403
+compiled bodies with the compiler set to `/usr/bin/false`. It
+recorded zero cache misses and compiler launches, and executed
+391,795 native entries. Both browser and guard runs exited zero
+at 703,397,888 and 562,675,712 bytes peak sampled RSS. Both visits
+passed content, exact pixels, and laptop placement.
+
+A fresh signed-out ChatGPT session submitted the test prompt
+and displayed `hello` on the built-in display. The audit verified
+LibJS execution and recorded 9,668 compiled bodies, 1,123,943
+native entries, and zero script errors. Browser and guard exited
+zero at 996,786,176 bytes peak sampled RSS.
+
+### Follow-up Metal compiler diagnostic
+
+Four separate cold Vox launches reused the earlier lexer paths.
+The observer polled `proc_pid_rusage` before the document file
+appeared. It checked the service executable, PID birth time,
+and membership in each fresh browser's exclusive coalition.
+No owned Metal compiler task was sampled in the four launches.
+The comparison spikes did not recur. The four coalition counts
+were 25,672,472,824, 26,044,043,851, 25,796,914,531, and
+24,689,467,639. The diagnostic establishes no per-service total
+for the earlier outliers. All four windows passed content,
+pixel, ownership, and laptop checks. The driver and guard
+exited zero at 746,946,560 bytes peak sampled RSS.
+
 ## Writing LibJS move hints during operand compaction
 
 A cold profile of executable SHA-256
