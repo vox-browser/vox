@@ -122,6 +122,10 @@ mut:
 
 const promise_resolver_name = PropertyName.from_str('')
 
+fn promise_species_getter(mut vm VM) !Value {
+	return vm.this_value()
+}
+
 fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 	mut prototype := Object.create(&realm, realm.object_prototype)
 	realm.promise_prototype = prototype
@@ -133,7 +137,7 @@ fn initialize_promise_intrinsics(mut vm VM, mut realm Realm) {
 	function.define_direct_property(PropertyName.from_str('prototype'), Value.from_object(prototype), 0)
 	prototype.define_direct_property(PropertyName.from_str('constructor'), Value.from_object(constructor), attribute_writable | attribute_configurable)
 	prototype.define_direct_property(PropertyName.from_symbol(vm.well_known_symbol_to_string_tag()), Value.from_string(vm.create_string_from_str('Promise')), attribute_configurable)
-	function.define_native_accessor(mut vm, &realm, PropertyName.from_symbol(vm.well_known_symbol_species()), fn (mut vm VM) !Value { return vm.this_value() }, unsafe { nil }, attribute_configurable, realm.function_prototype)
+	function.define_native_accessor(mut vm, &realm, PropertyName.from_symbol(vm.well_known_symbol_species()), promise_species_getter, unsafe { nil }, attribute_configurable, realm.function_prototype)
 	install_intrinsic_method(mut vm, &realm, mut function, 'all', 1, promise_constructor_all)
 	install_intrinsic_method(mut vm, &realm, mut function, 'race', 1, promise_constructor_race)
 	install_intrinsic_method(mut vm, &realm, mut function, 'allSettled', 1, promise_constructor_all_settled)
@@ -383,7 +387,7 @@ fn promise_prototype_then(mut vm VM) !Value {
 	value := vm.this_value()
 	if !value.is_object() { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
 	mut promise := value.as_object().exotic_object_slots().promise_record or { return vm.throw_error(.type_error, 'Promise then requires a Promise receiver') }
-	constructor := species_constructor(mut vm, value.as_object(), vm.realm().promise_constructor or { panic('Missing Promise constructor') })!
+	constructor := promise_species_constructor(mut vm, value.as_object())!
 	capability := new_promise_capability(mut vm, Value.from_object(constructor))!
 	fulfilled, rejected := vm.argument(0), vm.argument(1)
 	perform_promise_then(mut vm, mut promise, fulfilled, rejected, capability)

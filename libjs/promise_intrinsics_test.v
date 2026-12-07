@@ -315,6 +315,53 @@ fn test_external_promise_checkpoint_finishes_each_reaction_before_the_next_job()
 	assert vm.native_code_cache_is_idle()
 }
 
+fn test_promise_species_reads_observe_replaced_accessors_and_proxy_constructors() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.profile_native_code()!
+	vm.diagnose_native_code(true)!
+	assert promise_eval(mut vm, 'var p=Promise.resolve(3), key=Symbol.species;
+		var saved=Object.getOwnPropertyDescriptor(Promise,key), seen="";
+		var first=p.then();
+		function Custom(exec){exec(()=>{},()=>{});this.custom=true}
+		Object.defineProperty(Promise,key,{configurable:true,get(){
+			if(this!==Promise)throw "wrong receiver";seen+="s";return Custom
+		}});
+		var custom=p.then();
+		Object.defineProperty(Promise,key,saved);
+		Object.defineProperty(p,"constructor",{configurable:true,value:new Proxy(Promise,{
+			get(target,key,receiver){if(key===Symbol.species)seen+="p";
+				return Reflect.get(target,key,receiver)}
+		})});
+		var proxied=p.then();
+		delete p.constructor;
+		var last=p.finally(null);
+		first instanceof Promise&&custom.custom&&proxied instanceof Promise&&
+			last instanceof Promise&&seen==="sp"')!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.direct_promise_species_reads == if direct_promise_species_reads && use_direct_property_reads()
+		&& use_direct_accessor_dispatch() {
+		u64(3)
+	} else {
+		u64(0)
+	}
+}
+
+fn test_promise_species_keeps_the_getter_frame_limit() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	value := promise_resolve(mut vm, Value.from_object(vm.realm().promise_constructor_record()), js_undefined())!
+	mut stack := vm.interpreter_stack()
+	limit := stack.limit
+	stack.limit = stack.top_
+	defer { stack.limit = limit }
+	if _ := promise_species_constructor(mut vm, value.as_object()) {
+		assert false, 'the species getter exceeded the interpreter stack limit'
+	} else {
+		assert thrown_value(err).as_object().error_kind()? == .internal_error
+	}
+}
+
 fn test_promise_rejection_tracker_observes_reject_then_handle_once() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
