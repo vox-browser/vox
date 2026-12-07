@@ -4,6 +4,47 @@ module libjs
 import os
 import rand
 
+fn test_native_template_stack_bounds_are_lazy_and_keep_the_frame_reserve() {
+	directory := os.join_path(os.temp_dir(), 'vox-template-stack-' + rand.uuid_v4())
+	defer { os.rmdir_all(directory) or {} }
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache(directory, '/usr/bin/false')!
+	defer { vm.close_native_code() or {} }
+	mut record := SourceTextModule.parse('export function first(){ return 41 }
+		export function second(){ return 42 }', vm.realm(), 'stack.mjs', unsafe { nil })!
+	source := record.compile_module(mut vm)!
+	tier := vm.native_tier or { panic('native tier') }
+	mut cache := tier.persistent or { panic('disk cache') }
+	first := record.parsed.function_table.record(0) or { panic('first template') }
+	second := record.parsed.function_table.record(1) or { panic('second template') }
+
+	mut cold := NativeTemplatePreparation{}
+	cold.prepare_function(mut vm, mut cache, source, first, 'stack.mjs', none)!
+	assert cold.prepared == 1 && cold.unsupported == 0
+	expected := if reuse_native_template_stack_bounds {
+		StackInfo.new().base + compiler_stack_reserve
+	} else {
+		uint(0)
+	}
+	assert cold.compiler_stack_minimum == expected
+
+	mut cached := NativeTemplatePreparation{}
+	cached.prepare_function(mut vm, mut cache, source, first, 'stack.mjs', none)!
+	assert cached.prepared == 1
+	assert cached.compiler_stack_minimum == 0
+
+	// A snapshot never exempts a later body from checking its live frame.
+	cold.compiler_stack_minimum = C.vox_ak_current_frame_address() + 128 * 1024
+	cold.prepare_function(mut vm, mut cache, source, second, 'stack.mjs', none)!
+	if reuse_native_template_stack_bounds {
+		assert cold.prepared == 1 && cold.unsupported == 1
+		assert cold.diagnostics[0].contains('bytecode compilation stack budget exceeded')
+	} else {
+		assert cold.prepared == 2 && cold.unsupported == 0
+	}
+}
+
 fn test_native_templates_restore_syntax_only_when_a_body_needs_it() {
 	if keep_parse_syntax { return }
 	directory := os.join_path(os.temp_dir(), 'vox-templates-released-' + rand.uuid_v4())

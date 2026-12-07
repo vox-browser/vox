@@ -9,6 +9,7 @@ const reuse_native_template_receipts = os.getenv('VOX_LIBJS_NATIVE_REUSE_TEMPLAT
 const share_native_template_disk_keys = os.getenv('VOX_LIBJS_NATIVE_SHARE_TEMPLATE_DISK_KEYS') != '0'
 const native_template_syntax_on_demand = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_SYNTAX_ON_DEMAND') != '0'
 const scope_revisit_native_templates = os.getenv('VOX_LIBJS_NATIVE_SCOPE_REVISIT_TEMPLATES') != '0'
+const reuse_native_template_stack_bounds = os.getenv('VOX_LIBJS_NATIVE_TEMPLATE_STACK_BOUNDS') != '0'
 
 struct NativeModuleTemplateSource {
 mut:
@@ -94,6 +95,7 @@ mut:
 	unsupported int
 	diagnostics []string
 	lookup      NativeBatchReceiptLookup
+	compiler_stack_minimum uint
 }
 
 fn (mut result NativeTemplatePreparation) queue(executable &Executable, mut cache NativeCodeCache) {
@@ -170,7 +172,8 @@ fn (mut result NativeTemplatePreparation) prepare_function(mut vm VM, mut cache 
 		function.field_initializer_name = name
 		function.has_field_initializer_name = true
 	}
-	executable := function.compile(mut vm) or {
+	stack_minimum := if reuse_native_template_stack_bounds { &result.compiler_stack_minimum } else { unsafe { nil } }
+	executable := function.compile_with_lexical_registers(mut vm, LexicalRegisterExclusions{}, stack_minimum) or {
 		// Failure to restore the source affects the entire batch. Ordinary
 		// bytecode failures after syntax attaches remain local to one body.
 		if parsed := function.parsed_source() {

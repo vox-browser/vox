@@ -193,10 +193,10 @@ fn (function &ECMAScriptFunction) name_for_call_stack() Utf16String {
 fn (function &ECMAScriptFunction) realm() ?&Realm { return function.realm_ }
 
 fn (mut function ECMAScriptFunction) compile(mut vm VM) !&Executable {
-	return function.compile_with_lexical_registers(mut vm, LexicalRegisterExclusions{})
+	return function.compile_with_lexical_registers(mut vm, LexicalRegisterExclusions{}, unsafe { nil })
 }
 
-fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, exclusions LexicalRegisterExclusions) !&Executable {
+fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, exclusions LexicalRegisterExclusions, batch_stack_minimum &uint) !&Executable {
 	if function.executable != unsafe { nil } { return function.executable }
 	if cached := function.cached_function_compilation() {
 		function.executable = cached
@@ -223,6 +223,17 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		}
 		vm.note_syntax_use(parsed)
 	}
+	mut stack_minimum := uint(0)
+	if batch_stack_minimum != unsafe { nil } {
+		// The synchronous batch stays on this native thread. Capture its
+		// bound only when a body needs compilation, after any syntax restore.
+		stack_minimum = *batch_stack_minimum
+		if stack_minimum == 0 {
+			stack_minimum = StackInfo.new().base + compiler_stack_reserve
+			unsafe { *batch_stack_minimum = stack_minimum }
+			if report_syntax_release { eprintln('LibJS native templates: captured compiler stack bounds') }
+		}
+	}
 	mut generator := BytecodeGenerator{
 		executable: &Executable{
 			name: function.name_for_call_stack()
@@ -238,6 +249,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 		function_body: true
 		generator_function: function.data.kind in [.generator, .async_generator]
 		async_generator_function: function.data.kind == .async_generator
+		compile_stack_minimum: stack_minimum
 	}
 	if generator.begin_compiler_output() {
 		if mut tier := vm.native_tier {
@@ -309,7 +321,7 @@ fn (mut function ECMAScriptFunction) compile_with_lexical_registers(mut vm VM, e
 	if generator.rejected_lexicals.len > 0 {
 		$if test { lexical_register_recompilations_for_test++ }
 		generator.output_storage.finish()
-		return function.compile_with_lexical_registers(mut vm, exclusions.with_rejected(generator.rejected_lexicals))
+		return function.compile_with_lexical_registers(mut vm, exclusions.with_rejected(generator.rejected_lexicals), batch_stack_minimum)
 	}
 	generator.executable.bytecode_length = u32(generator.executable.instructions.len)
 	generator.publish_compiler_output()
