@@ -287,6 +287,30 @@ fn test_native_one_hop_binding_tracks_the_live_function_outer() {
 	assert vm.hinted_binding_slot[NativeInvocation](Environment(inner), coordinate, &name) == unsafe { nil }
 }
 
+fn test_hinted_binding_walk_checks_each_live_scope_before_reading_the_slot() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	name := utf16_string('value')
+	mut outer := DeclarativeEnvironment.create(none)
+	outer.create_mutable_binding(mut vm, name, false)!
+	outer.initialize_binding(mut vm, name, Value.from_i32(7), .normal)!
+	activation := FunctionEnvironment.create(Environment(outer))
+	mut block := DeclarativeEnvironment.create(Environment(activation))
+	coordinate := u32(2) << 24
+	assert vm.hinted_binding_slot[ExecutionContext](Environment(block), coordinate, &name).value.as_i32() == 7
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(block), coordinate, &name).value.as_i32() == 7
+
+	// Replacing the middle scope with a lookup hook invalidates the hint.
+	object := Object.create(vm.realm(), none)
+	with_scope := ObjectEnvironment.create(object, true, Environment(outer))
+	block.outer = Environment(with_scope)
+	assert vm.hinted_binding_slot[ExecutionContext](Environment(block), coordinate, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(block), coordinate, &name) == unsafe { nil }
+	block.outer = none
+	assert vm.hinted_binding_slot[ExecutionContext](Environment(block), coordinate, &name) == unsafe { nil }
+	assert vm.hinted_binding_slot[NativeInvocation](Environment(block), coordinate, &name) == unsafe { nil }
+}
+
 fn test_native_declarative_scope_projects_the_live_concrete_record() {
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)

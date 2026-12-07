@@ -6,6 +6,7 @@ const recheck_binding_plans = os.getenv('VOX_LIBJS_RECHECK_BINDING_PLANS') == '1
 const direct_binding_hop = os.getenv('VOX_LIBJS_DIRECT_BINDING_HOP') != '0'
 const borrow_declarative_scopes = os.getenv('VOX_LIBJS_BORROW_DECLARATIVE_SCOPES') != '0'
 const direct_hinted_import_reads = os.getenv('VOX_LIBJS_DIRECT_HINTED_IMPORT_READS') != '0'
+const compact_binding_hint_scope_walk = os.getenv('VOX_LIBJS_COMPACT_BINDING_HINT_SCOPE_WALK') != '0'
 
 $if test {
 	__global native_binding_reads_disabled bool
@@ -256,19 +257,44 @@ fn native_copied_declarative_binding_environment(environment Environment) &Decla
 // Specialize the shared walk so native and interpreter reads keep their own
 // eligibility and diagnostics without a mode branch on each lookup.
 fn (mut vm VM) hinted_binding_slot[T](start ?Environment, coordinate u32, name &Utf16String) &DeclarativeBinding {
-	mut environment := start
 	hops := coordinate >> 24
+	target := if compact_binding_hint_scope_walk {
+		mut scope := start or { return unsafe { nil } }
+		// Carry the live concrete scope between hops. A missing outer
+		// record or a lookup hook immediately takes the normal lookup.
+		for _ in 0 .. hops {
+			declarative := native_declarative_binding_environment(scope)
+			if declarative == unsafe { nil } { return unsafe { nil } }
+			scope = declarative.outer or { return unsafe { nil } }
+		}
+		scope
+	} else {
+		vm.hinted_binding_target[T](start, hops) or { return unsafe { nil } }
+	}
+	$if T is NativeInvocation {
+		if compact_binding_hint_scope_walk && hops == 1 && direct_binding_hop {
+			if mut tier := vm.native_tier {
+				if tier.diagnostics { tier.activity.native_direct_binding_hops++ }
+			}
+		}
+	}
+	return vm.hinted_binding_slot_in_scope[T](target, coordinate & binding_hint_index_mask, name)
+}
+
+@[inline]
+fn (mut vm VM) hinted_binding_target[T](start ?Environment, hops u32) ?Environment {
+	mut environment := start
 	// A captured binding or module member often sits immediately outside
 	// the running scope. Load that live outer directly after checking that
 	// the first record has no lookup hooks.
 	if hops == 1 && direct_binding_hop {
-		inner := environment or { return unsafe { nil } }
+		inner := environment or { return none }
 		if inner is FunctionEnvironment {
 			environment = inner.DeclarativeEnvironment.EnvironmentBase.outer
 		} else if inner is DeclarativeEnvironment {
 			environment = inner.EnvironmentBase.outer
 		} else {
-			return unsafe { nil }
+			return none
 		}
 		$if T is NativeInvocation {
 			if mut tier := vm.native_tier {
@@ -277,15 +303,18 @@ fn (mut vm VM) hinted_binding_slot[T](start ?Environment, coordinate u32, name &
 		}
 	} else {
 		for _ in 0 .. hops {
-			ancestor := environment or { return unsafe { nil } }
+			ancestor := environment or { return none }
 			declarative := native_declarative_binding_environment(ancestor)
 			// Lookup hooks always go through the ordinary VM.
-			if declarative == unsafe { nil } { return unsafe { nil } }
+			if declarative == unsafe { nil } { return none }
 			environment = declarative.outer
 		}
 	}
-	target := environment or { return unsafe { nil } }
-	index := coordinate & binding_hint_index_mask
+	return environment
+}
+
+@[inline]
+fn (mut vm VM) hinted_binding_slot_in_scope[T](target Environment, index u32, name &Utf16String) &DeclarativeBinding {
 	declarative := native_declarative_binding_environment(target)
 	if declarative != unsafe { nil } { return declarative.hinted_binding(int(index), name) }
 	// The module lookup borrows the environment itself. Taking the embedded
