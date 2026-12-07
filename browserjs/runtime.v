@@ -546,6 +546,42 @@ pub fn (mut runtime Runtime) close() {
 	}
 	runtime.scripting_settings_ = none
 	runtime.closed = true
+	if runtime.engine == .libjs && platform.js_heap_enabled() && platform.is_main_thread() {
+		retire_closed_libjs_runtime(runtime.agent_vm, runtime.realm)
+	}
+}
+
+// The managed JavaScript heap scans the permanent VM and realm records.
+// The main thread clears closed records at idle, after a script that closed
+// its own runtime has finished unwinding.
+struct ClosedLibjsRuntime {
+	vm    &libjs.VM
+	realm &libjs.Realm
+}
+
+__global closed_libjs_runtimes_ []ClosedLibjsRuntime
+
+fn retire_closed_libjs_runtime(vm &libjs.VM, realm &libjs.Realm) {
+	persistent := platform.enter_persistent()
+	defer { platform.leave_persistent(persistent) }
+	closed_libjs_runtimes_ << ClosedLibjsRuntime{vm: vm, realm: realm}
+}
+
+pub fn has_closed_libjs_runtimes() bool {
+	return closed_libjs_runtimes_.len > 0
+}
+
+// Call at an idle point of the main thread, before a collection.
+pub fn release_closed_libjs_runtimes() {
+	for closed in closed_libjs_runtimes_ {
+		mut vm := unsafe { &libjs.VM(closed.vm) }
+		vm.release_after_close()
+		if closed.realm != unsafe { nil } {
+			mut realm := unsafe { &libjs.Realm(closed.realm) }
+			realm.release_after_close()
+		}
+	}
+	closed_libjs_runtimes_.clear()
 }
 
 // The runtime owns the handler, a closure written at the call, and releases

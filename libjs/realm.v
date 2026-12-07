@@ -431,3 +431,8 @@ pub fn create_simple_execution_context(mut vm VM) &ExecutionContext {
 		panic('InitializeHostDefinedRealm failed: ${err.msg()}')
 	}
 }
+
+// See VM.release_after_close().
+pub fn (mut realm Realm) release_after_close() {
+	unsafe { *realm = Realm{} }
+}

@@ -455,7 +455,7 @@ pub fn (mut host Host) close() {
 			listener.target.remove_event_listener(listener.type_, listener.native, dom.EventListenerOptions{ capture: listener.capture })
 		}
 	}
-	host.listeners = []
+	platform.forget_array(mut host.listeners)
 	host.close_message_channels()
 	for mut document in host.owned_documents {
 		document.destroy()
@@ -463,9 +463,9 @@ pub fn (mut host Host) close() {
 	}
 	host.owned_documents = []
 	for callback in host.closures { platform.release_closure(callback) }
-	host.closures = []
-	host.nodes.clear()
-	host.wrappers.clear()
+	platform.forget_array(mut host.closures)
+	platform.forget_map(mut host.nodes)
+	platform.forget_map(mut host.wrappers)
 	host.node_list_wrappers.clear()
 	host.collection_wrappers.clear()
 	host.class_query_cache.clear()
@@ -475,8 +475,8 @@ pub fn (mut host Host) close() {
 	host.selected_options_wrappers.clear()
 	host.token_list_wrappers.clear()
 	host.dataset_wrappers.clear()
-	host.events.clear()
-	host.event_wrappers.clear()
+	platform.forget_map(mut host.events)
+	platform.forget_map(mut host.event_wrappers)
 	host.pop_state_values.clear()
 	host.selections.clear()
 	host.selection_wrappers.clear()
@@ -486,17 +486,17 @@ pub fn (mut host Host) close() {
 	host.computed_styles.clear()
 	host.linked_sheets.clear()
 	host.linked_sheet_wrappers.clear()
-	host.event_targets.clear()
+	platform.forget_map(mut host.event_targets)
 	host.media_queries.clear()
 	host.abort_controllers.clear()
 	host.abort_signals.clear()
 	host.abort_signal_wrappers.clear()
 	host.dom_exception_wrappers.clear()
-	host.event_target_wrappers.clear()
+	platform.forget_map(mut host.event_target_wrappers)
 	host.read_only_rects.clear()
 	host.read_only_rect_wrappers.clear()
-	host.style_wrappers.clear()
-	host.style_elements.clear()
+	platform.forget_map(mut host.style_wrappers)
+	platform.forget_map(mut host.style_elements)
 	host.headers.clear()
 	host.headers_wrappers.clear()
 	host.headers_iterators.clear()

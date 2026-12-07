@@ -8892,6 +8892,18 @@ fn run_browser(arguments []string) {
 			runtime.close()
 			if result != '42' { panic('LibJS smoke: unexpected result ${result}') }
 			println('LibJS bytecode execution: passed')
+			if platform.js_heap_enabled() {
+				if !browserjs.has_closed_libjs_runtimes() || runtime.libjs_realm().global_object == none {
+					panic('LibJS smoke: closed realm must remain intact until idle collection')
+				}
+				app.collect_js_heap()
+				if browserjs.has_closed_libjs_runtimes() || runtime.libjs_realm().global_object != none {
+					panic('LibJS smoke: idle collection did not clear the closed realm')
+				}
+				println('LibJS idle runtime cleanup: passed')
+			} else if browserjs.has_closed_libjs_runtimes() {
+				panic('LibJS smoke: runtime cleanup queue requires the managed JavaScript heap')
+			}
 		}
 		if app.source_label == 'about:home' {
 			js_status := app.document.get_element_by_id('js-status') or {

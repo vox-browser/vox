@@ -1726,3 +1726,9 @@ pub fn (mut vm VM) load_imported_module(referrer ImportedModuleReferrer, module_
 	}
 	finish_loading_imported_module(referrer, module_request, payload, result)
 }
+
+// For an embedder whose runtime closed: drops everything this record refers
+// to. Nothing may use the VM afterwards.
+pub fn (mut vm VM) release_after_close() {
+	unsafe { *vm = VM{} }
+}

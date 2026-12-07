@@ -3,6 +3,7 @@ module main
 import os
 
 $if prealloc {
+	import browserjs
 	import libjs
 	import platform
 	import time
@@ -97,6 +98,7 @@ fn (mut app BrowserApp) collect_js_heap() {
 			mut vm := unsafe { &libjs.VM(app.js_runtime.libjs_vm()) }
 			vm.release_weak_ref_targets()
 		}
+		browserjs.release_closed_libjs_runtimes()
 		before := platform.js_heap_bytes()
 		app.memory_maintenance.js_heap_after_collection = platform.js_heap_collect()
 		if settled_heap_diagnostics { eprintln('Idle heap collection: ${before} -> ${app.memory_maintenance.js_heap_after_collection} B') }

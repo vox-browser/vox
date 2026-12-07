@@ -3,6 +3,7 @@ module main
 import os
 
 $if prealloc {
+	import browserjs
 	import css
 	import platform
 	import time
@@ -200,7 +201,7 @@ const js_heap_collection_growth = i64(32) * 1024 * 1024
 fn (mut app BrowserApp) collect_js_heap_if_grown() {
 	$if prealloc {
 		if !platform.js_heap_enabled() { return }
-		if !platform.js_heap_has_retired()
+		if !platform.js_heap_has_retired() && !browserjs.has_closed_libjs_runtimes()
 			&& platform.js_heap_bytes() - app.memory_maintenance.js_heap_after_collection < js_heap_collection_growth {
 			return
 		}
