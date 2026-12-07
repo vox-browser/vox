@@ -1,14 +1,18 @@
+@[has_globals]
 module css
 
 import dom
 import os
 
 const retain_ancestor_hash_recompute = os.getenv('VOX_RETAIN_ANCESTOR_HASH_RECOMPUTE') != ''
+const retain_ancestor_class_hash_rescan = os.getenv('VOX_RETAIN_ANCESTOR_CLASS_HASH_RESCAN') != ''
 const ancestor_hash_cache_diagnostics = os.getenv('VOX_ANCESTOR_HASH_CACHE_DIAGNOSTICS') != ''
 const ancestor_hash_cache_slots = 128
 const ancestor_hash_cache_max_hashes = 128
 const ancestor_hash_cache_min_class_bytes = 64
 const ancestor_hash_cache_max_class_bytes = 8192
+
+__global ancestor_class_scan_reported bool
 
 struct AncestorHashCacheEntry {
 mut:
@@ -46,6 +50,50 @@ fn (mut filter CountingBloomFilter) update_ancestor_class_hashes(element &dom.El
 		&& element.document().as_node().unique_id() == filter.ancestor_hash_cache_document_
 	if cacheable && filter.replay_cached_ancestor_class_hashes(element, classes, quirks) { return }
 	start := filter.ancestor_hashes.len
+	if retain_ancestor_class_hash_rescan {
+		filter.rescan_ancestor_class_hashes(classes, quirks, adding)
+	} else {
+		if ancestor_hash_cache_diagnostics && !ancestor_class_scan_reported && classes.len != 0 {
+			ancestor_class_scan_reported = true
+			eprintln('Vox ancestor class hash: scanned and hashed the class attribute in one pass')
+		}
+		filter.scan_ancestor_class_hashes(classes, quirks, adding)
+	}
+	if cacheable { filter.remember_ancestor_class_hashes(element, classes, quirks, start) }
+}
+
+@[inline]
+fn ancestor_class_separator(byte u8) bool {
+	// Match string.fields(): CR and form feed are ordinary bytes here.
+	return byte == ` ` || byte == `\t` || byte == `\n`
+}
+
+fn (mut filter CountingBloomFilter) scan_ancestor_class_hashes(classes string, quirks bool, adding bool) {
+	mut position := 0
+	for position < classes.len {
+		first := unsafe { classes.str[position] }
+		if ancestor_class_separator(first) {
+			position++
+			continue
+		}
+		mut hash := u32(2166136261)
+		mut byte := first
+		for {
+			if quirks && byte >= `A` && byte <= `Z` { byte += 32 }
+			hash = (hash ^ u32(byte)) * u32(16777619)
+			position++
+			if position == classes.len { break }
+			byte = unsafe { classes.str[position] }
+			if ancestor_class_separator(byte) {
+				position++
+				break
+			}
+		}
+		filter.update_element_hash(ancestor_filter_hash_for_class(hash), adding)
+	}
+}
+
+fn (mut filter CountingBloomFilter) rescan_ancestor_class_hashes(classes string, quirks bool, adding bool) {
 	mut position := 0
 	for position < classes.len {
 		// Preserve fields() delimiters exactly, including CR/form-feed as
@@ -66,7 +114,6 @@ fn (mut filter CountingBloomFilter) update_ancestor_class_hashes(element &dom.El
 		}
 		filter.update_element_hash(ancestor_filter_hash_for_class(hash), adding)
 	}
-	if cacheable { filter.remember_ancestor_class_hashes(element, classes, quirks, start) }
 }
 
 fn (mut filter CountingBloomFilter) replay_cached_ancestor_class_hashes(element &dom.Element, classes string, quirks bool) bool {

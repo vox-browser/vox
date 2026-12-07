@@ -6,10 +6,10 @@ import platform
 // Independent original algorithm: own strings/tokens, then hash the exact
 // sequence, including duplicate classes and saturated counting buckets.
 fn ancestor_cache_reference(mut filter CountingBloomFilter, element &dom.Element, adding bool) {
-	filter.update_element_hash(selector_string_hash(to_ascii_lowercase(element.local_name())), adding)
+	filter.update_element_hash(u32(13) * selector_string_hash(to_ascii_lowercase(element.local_name())), adding)
 	quirks := element.document().in_quirks_mode()
 	if id := element.id() {
-		filter.update_element_hash(selector_string_hash(if quirks {
+		filter.update_element_hash(u32(17) * selector_string_hash(if quirks {
 			to_ascii_lowercase(id)
 		} else {
 			id
@@ -17,7 +17,7 @@ fn ancestor_cache_reference(mut filter CountingBloomFilter, element &dom.Element
 	}
 	if classes := element.get_attribute('class') {
 		for name in classes.fields() {
-			filter.update_element_hash(selector_string_hash(if quirks {
+			filter.update_element_hash(u32(19) * selector_string_hash(if quirks {
 				to_ascii_lowercase(name)
 			} else {
 				name
@@ -27,8 +27,27 @@ fn ancestor_cache_reference(mut filter CountingBloomFilter, element &dom.Element
 	if attributes := element.attribute_list() {
 		for index in 0 .. attributes.length() {
 			if attribute := attributes.item(index) {
-				filter.update_element_hash(selector_string_hash(to_ascii_lowercase(attribute.name())), adding)
+				filter.update_element_hash(u32(23) * selector_string_hash(to_ascii_lowercase(attribute.name())), adding)
 			}
+		}
+	}
+}
+
+fn test_single_scan_ancestor_classes_preserve_every_hash_in_source_order() {
+	for classes in ['', ' \t\n\n ', 'x', '\tA a\tB\nB\n', 'a\x00B C\rD\fE\vF\u00a0G',
+		'\tÉTAGE 中😀 ' + 'x'.repeat(8193) + '\nTAIL'] {
+		for quirks in [false, true] {
+			mut expected := []u32{}
+			for name in classes.fields() {
+				spelling := if quirks { to_ascii_lowercase(name) } else { name }
+				expected << u32(19) * selector_string_hash(spelling)
+			}
+			mut filter := CountingBloomFilter.new()
+			filter.record_ancestor_hashes = true
+			filter.scan_ancestor_class_hashes(classes, quirks, true)
+			assert filter.ancestor_hashes == expected
+			filter.scan_ancestor_class_hashes(classes, quirks, false)
+			assert filter.buckets.all(it == 0)
 		}
 	}
 }
