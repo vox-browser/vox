@@ -7,6 +7,8 @@ import platform
 
 fn C.vox_compact_operand_row(&u8, &u32, &u8)
 fn C.vox_compact_operand_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32)
+fn C.vox_copy_cache_instruction_rows(&u8, &u8, uint)
+fn C.vox_copy_cache_instruction_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32)
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand
@@ -77,22 +79,17 @@ fn compact_operand_slot(operand Operand, bases &u32) u16 {
 // cache writer can also clear padding in its already-copied 40-byte records.
 fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
 	count := executable.instructions.len
-	$if arm64 && little_endian {
-		if vector_compact_operand_slots && code_cache_has_bulk_instruction_layout()
-			&& __offsetof(Operand, raw) == 0 && sizeof(OperandSlots) == 8
-			&& __offsetof(OperandSlots, dst) == 0 && __offsetof(OperandSlots, lhs) == 2
-			&& __offsetof(OperandSlots, rhs) == 4 && __offsetof(OperandSlots, src) == 6 {
-			if batch_vector_operand_rows {
-				unsafe {
-					C.vox_compact_operand_batch(&u8(executable.instructions.data), &bases[0],
-						&u8(output), copied_instructions, uint(count), &u8(executable.argument_operands.data),
-						uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
-				}
-			} else {
-				executable.fill_vector_operand_slots(bases, output, copied_instructions)
+	if can_vector_compact_operand_slots() {
+		if batch_vector_operand_rows {
+			unsafe {
+				C.vox_compact_operand_batch(&u8(executable.instructions.data), &bases[0],
+					&u8(output), copied_instructions, uint(count), &u8(executable.argument_operands.data),
+					uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
 			}
-			return
+		} else {
+			executable.fill_vector_operand_slots(bases, output, copied_instructions)
 		}
+		return
 	}
 	unsafe {
 		instructions := &Instruction(executable.instructions.data)
@@ -115,6 +112,18 @@ fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &Ope
 				padding[1] = 0
 			}
 		}
+	}
+}
+
+@[inline]
+fn can_vector_compact_operand_slots() bool {
+	$if arm64 && little_endian {
+		return vector_compact_operand_slots && code_cache_has_bulk_instruction_layout()
+			&& __offsetof(Operand, raw) == 0 && sizeof(OperandSlots) == 8
+			&& __offsetof(OperandSlots, dst) == 0 && __offsetof(OperandSlots, lhs) == 2
+			&& __offsetof(OperandSlots, rhs) == 4 && __offsetof(OperandSlots, src) == 6
+	} $else {
+		return false
 	}
 }
 

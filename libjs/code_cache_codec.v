@@ -14,6 +14,7 @@ import platform
 
 const code_cache_generic_scalar_writer = os.getenv('VOX_LIBJS_GENERIC_CACHE_SCALAR_WRITER') == '1'
 const code_cache_bulk_instruction_copy = os.getenv('VOX_LIBJS_CODE_CACHE_BULK_INSTRUCTION_COPY') != '0'
+const code_cache_copy_canonical_instructions = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_CANONICAL_INSTRUCTIONS') != '0'
 const code_cache_direct_spans = os.getenv('VOX_LIBJS_CODE_CACHE_DIRECT_SPANS') != '0'
 const code_cache_share_operand_slots = os.getenv('VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS') != '0'
 const code_cache_pack_utf16 = os.getenv('VOX_LIBJS_CODE_CACHE_PACK_UTF16') != '0'
@@ -553,6 +554,21 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 		source := &Instruction(executable.instructions.data)
 		slots := &OperandSlots(voidptr(destination + slot_offset))
 		if code_cache_bulk_instruction_copy && code_cache_has_bulk_instruction_layout() {
+			$if arm64 && little_endian {
+				if code_cache_copy_canonical_instructions {
+					if prepared != nil {
+						C.vox_copy_cache_instruction_rows(&u8(voidptr(source)), destination, uint(count))
+						C.memcpy(slots, prepared, uint(slot_bytes))
+						return
+					}
+					if batch_compact_operand_slots && batch_vector_operand_rows && can_vector_compact_operand_slots() {
+						C.vox_copy_cache_instruction_batch(&u8(voidptr(source)), &bases[0], &u8(voidptr(slots)),
+							destination, uint(count), &u8(executable.argument_operands.data),
+							uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
+						return
+					}
+				}
+			}
 			C.memcpy(destination, source, uint(instruction_bytes))
 			if prepared != nil {
 				for index in 0 .. count {

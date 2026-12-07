@@ -12,6 +12,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_DIRECT_ITERATOR_VALUE_STEPS',
 		'VOX_LIBJS_PACKED_ARRAY_ITERATOR_WITHOUT_FRAME',
 		'VOX_LIBJS_CODE_CACHE_DIRECT_SPANS',
+		'VOX_LIBJS_CODE_CACHE_COPY_CANONICAL_INSTRUCTIONS',
 		'VOX_LIBJS_CODE_CACHE_MAP_OPEN_FILE',
 		'VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED',
 		'VOX_LIBJS_CODE_CACHE_LAZY_PUBLISH_DIRECTORY',
@@ -125,6 +126,49 @@ fn test_code_cache_scalar_writer_preserves_little_endian_layout_at_unaligned_off
 		writer.u64(0x0102030405060708)
 		writer.position(Position{line: 0x12345678, column: 0xdeadbeef, offset: 0xcafed00d})
 		assert writer.bytes == expected
+	}
+}
+
+fn test_instruction_cache_rows_clear_only_padding_and_preserve_operand_slots() {
+	if !code_cache_has_bulk_instruction_layout() { return }
+	executable := &Executable{
+		instructions: [
+			Instruction{op: .call, dst: Operand.register(6), lhs: Operand.register(7),
+				rhs: Operand.register(8), arguments: InstructionArguments{offset: 1, len: 2}},
+			Instruction{op: .put_binding_reference, lhs: Operand.register(8),
+				identifier: 3, target: 9, strict: true, annex_b: true},
+		]
+		argument_operands: [Operand.register(5), Operand.register(7), Operand.register(8)]
+		registers_and_locals_count: 12
+	}
+	count := executable.instructions.len
+	size := int(sizeof(Instruction))
+	for index in 0 .. count {
+		unsafe {
+			mut padding := &u8(executable.instructions.data) + index * size + code_cache_instruction_padding
+			padding[0] = 0xa5
+			padding[1] = 0x5a
+		}
+	}
+	for prepared in [false, true] {
+		mut writer := CodeWriter{share_operand_slots: prepared}
+		writer.instructions(executable)
+		assert writer.bytes.len == 8 + count * (size + int(sizeof(OperandSlots)))
+		for index in 0 .. count {
+			row := 8 + index * size
+			slot := unsafe { (&OperandSlots(&u8(writer.bytes.data) + 8 + count * size))[index] }
+			assert slot == instruction_operand_slots(&executable.instructions[index], executable.operand_bases(),
+				executable.argument_operands)
+			for offset in 0 .. size {
+				source := unsafe { (&u8(executable.instructions.data))[index * size + offset] }
+				if offset == code_cache_instruction_padding || offset == code_cache_instruction_padding + 1 {
+					assert source != 0
+					assert writer.bytes[row + offset] == 0
+				} else {
+					assert writer.bytes[row + offset] == source
+				}
+			}
+		}
 	}
 }
 

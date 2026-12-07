@@ -71,6 +71,65 @@ static inline uint16_t vox_compact_call_span(const uint8_t *range,
     return (uint16_t)(first + 1);
 }
 
+/* The cache writer verifies the 40-byte row layout before calling this on
+ * little-endian hosts. Copy the flags and zero padding in the same store. */
+static inline void vox_copy_cache_instruction_row(const uint8_t *source,
+                                                  uint8_t *destination)
+{
+#if defined(__aarch64__) && defined(__ARM_NEON)
+    const uint8x16_t mask = vreinterpretq_u8_u64(vcombine_u64(
+        vdup_n_u64(UINT64_MAX), vdup_n_u64(UINT64_C(0x0000ffffffffffff))));
+    vst1q_u8(destination, vld1q_u8(source));
+    vst1q_u8(destination + 16, vandq_u8(vld1q_u8(source + 16), mask));
+    vst1_u8(destination + 32, vld1_u8(source + 32));
+#else
+    memcpy(destination, source, 30);
+    destination[30] = 0;
+    destination[31] = 0;
+    memcpy(destination + 32, source + 32, 8);
+#endif
+}
+
+static inline void vox_copy_cache_instruction_rows(const uint8_t *source,
+                                                   uint8_t *destination, size_t count)
+{
+    for (size_t i = 0; i < count; ++i) {
+        vox_copy_cache_instruction_row(source, destination);
+        source += 40;
+        destination += 40;
+    }
+}
+
+static inline void vox_resolve_compact_instruction(const uint8_t *instruction,
+                                                   const uint32_t *bases, uint8_t *row,
+                                                   const uint8_t *arguments, size_t argument_count,
+                                                   uint32_t call_opcode, uint32_t max_arguments)
+{
+    uint32_t opcode;
+    memcpy(&opcode, instruction, sizeof(opcode));
+    vox_compact_operand_row(instruction + 4, bases, row);
+    if (opcode == call_opcode) {
+        uint16_t span = vox_compact_call_span(instruction + 32, bases, arguments,
+                                              argument_count, max_arguments);
+        memcpy(row + 6, &span, sizeof(span));
+    }
+}
+
+static inline void vox_copy_cache_instruction_batch(const uint8_t *instructions,
+                                                     const uint32_t *bases,
+                                                     uint8_t *slots, uint8_t *copies,
+                                                     size_t count, const uint8_t *arguments,
+                                                     size_t argument_count, uint32_t call_opcode,
+                                                     uint32_t max_arguments)
+{
+    for (size_t i = 0; i < count; ++i) {
+        const uint8_t *instruction = instructions + i * 40;
+        vox_copy_cache_instruction_row(instruction, copies + i * 40);
+        vox_resolve_compact_instruction(instruction, bases, slots + i * 8, arguments,
+                                        argument_count, call_opcode, max_arguments);
+    }
+}
+
 /* The V caller verifies the 40-byte Instruction and 8-byte OperandSlots
  * layouts before using this batch. Only the serialized copy needs padding
  * cleared. Hoist the operand and frame tables out of the row loop. */
@@ -85,15 +144,8 @@ static inline void vox_compact_operand_batch(const uint8_t *instructions,
 {
     for (size_t i = 0; i < count; ++i) {
         const uint8_t *instruction = instructions + i * 40;
-        uint8_t *row = slots + i * 8;
-        uint32_t opcode;
-        memcpy(&opcode, instruction, sizeof(opcode));
-        vox_compact_operand_row(instruction + 4, bases, row);
-        if (opcode == call_opcode) {
-            uint16_t span = vox_compact_call_span(instruction + 32, bases, arguments,
-                                                  argument_count, max_arguments);
-            memcpy(row + 6, &span, sizeof(span));
-        }
+        vox_resolve_compact_instruction(instruction, bases, slots + i * 8, arguments,
+                                        argument_count, call_opcode, max_arguments);
         if (copies != NULL) {
             uint8_t *padding = copies + i * 40 + 30;
             padding[0] = 0;
