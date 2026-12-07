@@ -6,6 +6,7 @@ import strings
 const native_bulk_functions_enabled = os.getenv('VOX_LIBJS_NATIVE_WHOLE_PLANS') != '0'
 const native_move_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_MOVE_PAIRS') != '0'
 const native_binding_property_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_BINDING_PROPERTY_PAIRS') != '0'
+const native_binding_call_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_BINDING_CALL_PAIRS') != '0'
 const direct_native_bulk_lowering = os.getenv('VOX_LIBJS_DIRECT_NATIVE_BULK_LOWERING') != '0'
 const native_bulk_function_minimum = 12
 const native_bulk_function_primitive_base = 32
@@ -23,6 +24,7 @@ const native_plan_move_pair = u32(17)
 const native_plan_move_branch = u32(18)
 const native_plan_binding_property = u32(19)
 const native_plan_nullish_equality = u32(20)
+const native_plan_binding_call = u32(22)
 const native_bulk_runner_parameters = '(void *state,NV *v,uint64_t *budget,uint8_t limited,uint32_t *pc,Slow slow,\n uint64_t *fast_steps,uint32_t argc,uint32_t length,const uint32_t steps[][6],const uint32_t properties[][${native_property_plan_words}])'
 const native_bulk_runner_signature = 'uint32_t run_bulk_function${native_bulk_runner_parameters}'
 const native_bulk_runner_definition = 'static ${native_bulk_runner_signature} {'
@@ -132,6 +134,15 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32, direct
 				.call {
 					if operands := native_call_plan_operands(instruction, executable) {
 						step = [native_plan_call, operands[0], operands[1], operands[2], operands[3], operands[4]]!
+						if native_binding_call_pairs_enabled && offset > 0 {
+							previous := unsafe {
+								if direct { rows + (offset - 1) * 6 } else { &steps[offset - 1][0] }
+							}
+							if unsafe { previous[0] == native_bulk_binding_step && previous[3] == operands[0] } {
+								// Keep the call row for jumps, resumes and failed binding guards.
+								unsafe { *previous = native_plan_binding_call }
+							}
+						}
 					}
 				}
 				.get_property {
@@ -207,6 +218,10 @@ fn combine_native_move_pairs(mut steps [][6]u32) {
 // of exceptions and suspension, including nonsequential return positions.
 fn write_native_bulk_function_runner(mut source strings.Builder) {
 	source.writeln(native_call_plan_helper())
+	invocation := NativeInvocation{vm: unsafe { nil }, executable: unsafe { nil }}
+	activity := NativeCodeActivity{}
+	activity_offset := uint(&invocation.activity) - uint(&invocation)
+	pair_offset := uint(&activity.native_binding_call_pairs) - uint(&activity)
 	source.writeln('${native_bulk_runner_definition}
  uint32_t current=*pc;
  PropertyRead property=properties ? property_reader(state) : 0;
@@ -227,6 +242,16 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
    case ${native_bulk_argument_step}: if(!read_arg(v,row[1],((uint64_t)row[3]<<32)|row[2],argc,row[4],budget,limited,fast_steps)) goto fallback; break;
    case ${native_bulk_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,0,state)) goto fallback; break;
    case ${native_bulk_tagged_add_step}: if(!add_number_pair(v,row[1],row[2],row[3],budget,limited,fast_steps,1,state)) goto fallback; break;
+   case ${native_plan_binding_call}:
+    if(!binding_step(state,row+1,v,budget,limited,fast_steps)) goto fallback;
+    if(fast_steps) {
+     char *activity; memcpy(&activity,(const char*)state+${activity_offset},sizeof(activity));
+     if(activity) ++*(uint64_t*)(activity+${pair_offset});
+    }
+    /* The binding has committed. The call owns the next PC and budget charge. */
+    current=next++;
+    row=steps[current];
+    /* fall through */
    case ${native_plan_call}: {
     PlannedCall call=planned_call_reader(state);
     uint32_t resumed=call ? call(state,current,row+1) : slow(state,current);

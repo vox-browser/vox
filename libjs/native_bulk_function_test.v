@@ -31,17 +31,24 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 		try { return boundData.x + boundData.y + boundData.z; }
 		catch (error) { return error; }
 	}
+	var target = function() { "use strict"; return this === undefined ? 17 : 99; };
+	function callBound() {
+		try { return target() + target(); }
+		catch (error) { return error; }
+	}
 	var array = [6]; array.x = 25;
 	var iterator = take(array);
 	var firstBound = readBound();
+	var firstCall = callBound();
 	boundData = {get x(){throw 15}};
+	target = function() { throw 73; };
 	[read(array,4,2,true), read(array,{valueOf(){return 4}},2,false),
 	 read({0:6,get length(){throw 77}},4,2,false), iterator.next().value, iterator.next().value,
-	 read(array,undefined,2,false), read({},4,2,false), firstBound, readBound()].join("|");',
+	 read(array,undefined,2,false), read({},4,2,false), firstBound, readBound(), firstCall, callBound()].join("|");',
 		vm.realm(), 'bulk-function-plan.js', unsafe { nil })!
 	mut tier := vm.native_tier or { panic('Missing native tier') }
 	expected := vm.run(mut script)!.as_string().utf16_string().str()
-	assert expected == '5:number:true:true:1:6:25:fallback|3:object:true:true:1:6:25:fallback|77|26|12|missing|missing|42|15'
+	assert expected == '5:number:true:true:1:6:25:fallback|3:object:true:true:1:6:25:fallback|77|26|12|missing|missing|42|15|34|73'
 	selected := tier.observed
 	assert selected.any(it.instructions.len >= native_bulk_function_minimum
 		&& it.instructions.any(it.op == .generator_start))
@@ -53,6 +60,15 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 	assert bound_plan.steps.any(it[0] == native_plan_binding_property) == native_binding_property_pairs_enabled
 	for index, row in bound_plan.steps {
 		if row[0] == native_plan_binding_property { assert bound_plan.steps[index + 1][0] == native_plan_property }
+	}
+	call_bound := selected.filter(it.name.str() == 'callBound')[0]
+	call_plan := native_bulk_function(call_bound, native_bulk_function_minimum)!
+	assert call_plan.steps.filter(it[0] == native_plan_binding_call).len == if native_binding_call_pairs_enabled { 2 } else { 0 }
+	for index, row in call_plan.steps {
+		if row[0] == native_plan_binding_call {
+			assert call_plan.steps[index + 1][0] == native_plan_call
+			assert row[3] == call_plan.steps[index + 1][1]
+		}
 	}
 	source, fast_count := native_source(selected, true)!
 	assert source.contains('return run_bulk_function(state,v,budget,limited,pc,slow,fast_steps,argc,')
@@ -81,6 +97,7 @@ fn test_bulk_function_plan_preserves_values_guards_budget_and_suspension() {
 		assert (activity.fast_steps > 20 && activity.specialized_property_steps > 0) == enabled
 		assert (activity.native_length_steps > 0 && activity.native_index_steps > 0) == enabled
 		assert (activity.planned_call_steps > 0) == (enabled && use_native_call_plans())
+		assert (activity.native_binding_call_pairs > 0) == (enabled && native_binding_call_pairs_enabled && use_native_binding_reads())
 		assert (activity.native_packed_named_hits > 0) == (enabled && native_packed_named_reads
 			&& native_shaped_string_reads && native_direct_property_operands && !check_native_property_plans
 			&& !checked_interpreter_operands && use_native_dynamic_dispatch() && use_wide_property_hints()
