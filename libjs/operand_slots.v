@@ -6,6 +6,7 @@ import platform
 #include "@VMODROOT/libjs/compact_operand_rows.h"
 
 fn C.vox_compact_operand_row(&u8, &u32, &u8)
+fn C.vox_compact_operand_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32)
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand
@@ -14,6 +15,7 @@ fn C.vox_compact_operand_row(&u8, &u32, &u8)
 const compact_operand_slot_count = u64(1) << 16
 const batch_compact_operand_slots = os.getenv('VOX_LIBJS_BATCH_COMPACT_OPERAND_SLOTS') != '0'
 const vector_compact_operand_slots = os.getenv('VOX_LIBJS_VECTOR_COMPACT_OPERAND_SLOTS') != '0'
+const batch_vector_operand_rows = os.getenv('VOX_LIBJS_BATCH_VECTOR_OPERAND_ROWS') != '0'
 
 struct OperandSlots {
 	dst u16
@@ -80,7 +82,15 @@ fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &Ope
 			&& __offsetof(Operand, raw) == 0 && sizeof(OperandSlots) == 8
 			&& __offsetof(OperandSlots, dst) == 0 && __offsetof(OperandSlots, lhs) == 2
 			&& __offsetof(OperandSlots, rhs) == 4 && __offsetof(OperandSlots, src) == 6 {
-			executable.fill_vector_operand_slots(bases, output, copied_instructions)
+			if batch_vector_operand_rows {
+				unsafe {
+					C.vox_compact_operand_batch(&u8(executable.instructions.data), &bases[0],
+						&u8(output), copied_instructions, uint(count), &u8(executable.argument_operands.data),
+						uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
+				}
+			} else {
+				executable.fill_vector_operand_slots(bases, output, copied_instructions)
+			}
 			return
 		}
 	}

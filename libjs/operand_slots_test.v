@@ -82,6 +82,20 @@ fn test_compact_call_arguments_record_only_contiguous_slots() {
 	assert compact_call_argument_span(InstructionArguments{4, 2}, bases, operands) == 0
 	assert compact_call_argument_span(InstructionArguments{0, 0}, bases, operands) == 0
 	assert compact_call_argument_span(InstructionArguments{1, 1}, bases, operands) == 12
+	consecutive := [Operand.local(0), Operand.local(1), Operand.local(2)]
+	assert compact_call_argument_span(InstructionArguments{0, 3}, bases, consecutive) == 6
+	malformed := [Operand.local(0), Operand{raw: 0x80000006}]
+	assert compact_call_argument_span(InstructionArguments{0, 2}, bases, malformed) == 0
+	// Even consecutive raw words can cross a tag boundary. The wrapped
+	// base models malformed layout data without requiring a large frame.
+	boundary := [Operand.local(0x1fffffff), Operand.constant(0)]
+	boundary_bases := [u32(0), 0xe0000002, 4, 16]!
+	assert compact_call_argument_span(InstructionArguments{0, 2}, boundary_bases, boundary) == 0
+	boundary_body := &Executable{
+		instructions: [Instruction{op: .call, arguments: InstructionArguments{0, 2}}]
+		argument_operands: boundary
+	}
+	assert boundary_body.compute_operand_slots(boundary_bases)[0].src == 0
 }
 
 fn test_compact_call_spans_follow_the_compiler_ownership_contract() {
