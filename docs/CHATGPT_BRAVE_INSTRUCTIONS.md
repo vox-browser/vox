@@ -1,5 +1,205 @@
 # ChatGPT instruction comparison
 
+## Resolving grid placement requests once per layout
+
+The implicit bounds scan and the grid placement phases both fetched
+authored positions. Each item’s placement phase resolved the same
+line names and spans again. The implicit bounds scan now retains
+the resolved row and column request for each item. The definite, fixed-row and auto-row phases consume those
+requests in the existing order. Occupancy, sparse and dense cursor
+rules, and the final conversion to physical coordinates share the
+same implementation. Requests last for one grid placement call.
+`VOX_REUSE_GRID_ITEM_PLACEMENT_REQUESTS=0` selects the control on
+the same executable. The control shares the edge-reading helper and
+recomputes requests for the placement phases.
+
+### Startup profile
+
+Three separate profiles of the previous published bundle used fresh
+processes and the sealed ChatGPT v2 archive on the laptop display.
+The executable SHA-256 was
+`78ae95627c05a6e0eb8f672af611566955afa219d4acb40a34e8118fee25bcec`.
+Each passed the LibJS execution, content and exact-pixel audit.
+Positioned layout accounted for 1,324,546,677, 1,323,927,870 and
+1,689,751,563 exclusive main-thread instructions over five, five
+and six calls. The sample that began about 0.16 seconds after launch
+recorded a subtree with 22 main-thread observations in the positioned
+layout walk. Its 21 observations inside an absolute box's contents
+all included a grid formatting context. These are instrumented
+samples and stage counts. The browsers, samplers, stage summarizers
+and guards exited zero. The guards adopted one browser PID each
+and sampled 729,300,992, 808,108,032 and 749,895,680 bytes peak RSS
+in fixture order.
+
+### Grid placement fixtures
+
+Seven alternating fresh-process pairs per fixture used an isolated
+production-preallocation executable. The two-item grid ran 6,000
+placements per observation. The 256-item fixture ran 180 and mixed
+definite ranges, fixed rows, definite columns with automatic rows,
+spans, authored order and automatic placement. Only the repeated
+placement calls, their scratch scope and a scalar result check were
+in the retired calling-thread instruction interval. The final
+order and geometry checksums matched under both policies.
+
+| Pair | Two items, recomputed / retained | 256 items, recomputed / retained |
+| ---: | ---: | ---: |
+| 1 | 115,937,386 / 71,194,709 | 1,153,231,778 / 974,830,024 |
+| 2 | 115,932,950 / 71,171,166 | 1,153,191,390 / 974,998,025 |
+| 3 | 115,926,693 / 71,178,542 | 1,153,313,939 / 974,915,518 |
+| 4 | 115,957,542 / 71,172,282 | 1,153,183,338 / 974,955,513 |
+| 5 | 115,958,426 / 71,179,346 | 1,153,226,983 / 974,797,490 |
+| 6 | 115,936,897 / 71,170,154 | 1,153,167,820 / 974,839,632 |
+| 7 | 115,940,810 / 71,195,458 | 1,153,222,321 / 975,419,430 |
+
+The medians fell from 115,937,386 to 71,178,542 instructions
+(**38.61%**) for the two-item grid and from 1,153,222,321 to
+974,915,518 (**15.46%**) for the 256-item grid. Placement checksums
+were 281,540,513,972,802 and 2,357,466,831,193,644,288, respectively.
+The standalone fixture source SHA-256 was
+`cce15485f604be9311162dc4836417f79983aeee38087c52166f05a65fc98455`.
+The executable SHA-256 was
+`ae38bc2d1bfe7d94c80abba9f8aedb50c12a2404d0d0f58aa1fe1ab476587a04`.
+
+### Focused verification
+
+Four geometry checks ran under both policies in default GC, no GC
+and poisoned production preallocation. They covered writing axes,
+direction and self-alignment, percentage sizing with aspect ratio,
+and dense placement combining definite, fixed-row and automatic
+placements. The new regression changes a named placement and checks
+every item's exact rectangle on the next layout.
+
+The direct V test compilation reached the 12 GiB guard and exited
+137 at 12,929,302,528 bytes. The same four check bodies then ran
+as explicit failure checks in a temporary executable, with all
+24 executions passing. The three build guards exited zero at
+6,664,437,760 bytes for default GC, 6,669,516,800 for no GC and
+5,412,175,872 for production preallocation. Execution guards exited
+zero at up to 40,026,112 bytes, including the seven-pair component
+fixtures.
+
+The harness used `-prod -parallel-cc -enable-globals -memory-limit 10G -cc clang`.
+Production added `-prealloc -gc none -d vox_js_heap` and used arena and
+retired-heap poisoning for the geometry checks. The regular V checkout
+was `5ebc0b46d4` and the executable reported `V 0.5.3 8880c52`.
+Its SHA-256 was
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+The staged production compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The current `tools/libjs_ast_corpus.v --all` exact comparison
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production build and workload
+
+The managed build of `fbe5af81c0199f6c6d32900d5ef8338dadb9eac5`
+used literal V `-prod -parallel-cc` with 33 C units and executable
+SHA-256 `15fc0a4bc90d7060e0289cb5d58158498a59346f4b9b8ef10b57809e395ec467`.
+The build and headless smoke guards exited zero at 10,861,821,952 and
+34,586,624 bytes peak RSS, respectively.
+
+The separate traced replay passed the content and exact-pixel checks
+on the laptop. Before PNG encoding, 2,999 nonempty grid passes reused
+**5,408 resolved item requests**. The main-thread trace measured
+292,301,297 instructions over 3,121 grid placement calls, including
+tracing and request logs. Vox selected LibJS, installed 4,258 native
+bodies with zero external compiler invocations and ran 33,894 native
+entries. The browser, stage summarizer and guard exited zero. The
+guard adopted one PID and recorded 718,929,920 bytes peak RSS. The
+trace SHA-256 was
+`7ff0dc384d0143ace64c01b4b1a8fd7110cebbb12ed4e6c07de968ec4dfc69e8`.
+
+The unprofiled runs replayed the sealed original-origin ChatGPT v2
+archive with a fresh browser profile and HTTP cache, an unfocused
+1024×768 viewport at 2×, and a five-second settle after readiness.
+The driver checked documented content and the original reference
+pixels. OS filesystem and shader caches were retained. CPU totals
+started at exclusive coalition creation, including exited owned
+helpers. Vox ended after PNG encoding. Brave's interval brackets PNG
+encoding and CDP delivery. GPU and outside-coalition work are excluded.
+The window observer checked actual browser bounds against the laptop's
+built-in display.
+
+The archive manifest and document PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The published LibJS runner dylib SHA-256 was
+`66a892d312715a5bf71e7e290d685ae480dadb8577392bc89ffec18f0a6793a2`.
+The benchmark used `tools/chatgpt_browser_instructions.py` with
+`--vox-js-engine libjs --unfocused`, explicit archive, audit and
+PNG paths, and the memory guard's private PID registry. It checked
+input hashes before and after every trial.
+
+### Cold archived ChatGPT comparison
+
+All 14 captures passed exact pixels, content, process ownership,
+laptop placement and normal kernel exit. Vox compiled native bodies
+in-process in all seven visits and recorded zero external compiler
+calls. The guard adopted 56 PIDs and sampled 870,842,368 bytes
+peak RSS. One-minute host load ranged from 5.55 to 7.14 on 18 logical
+CPUs.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,341,771,341 | 16,562,723,166 | 16,577,179,009 | 4,004 |
+| 2 | 25,100,950,270 | 16,521,303,529 | 16,543,408,899 | 4,134 |
+| 3 | 26,421,147,569 | 16,567,289,808 | 16,591,562,858 | 9,023 |
+| 4 | 25,280,276,862 | 16,469,503,084 | 16,504,030,278 | 4,001 |
+| 5 | 24,954,771,091 | 16,563,373,902 | 16,577,369,688 | 4,001 |
+| 6 | 24,952,845,825 | 16,541,498,915 | 16,555,903,158 | 3,879 |
+| 7 | 25,026,417,311 | 16,556,461,660 | 16,556,479,190 | 4,003 |
+
+Vox’s median was **25,100,950,270** instructions. Brave’s lower-bound
+median was **16,556,461,660**. The highest Vox count divided by
+the lowest Brave bound was **1.60425**. The third pair compiled
+the most bodies and remains in the cohort. The driver and guard exited
+1 because the runs missed the 5%-below-Brave instruction gate.
+
+### Same-executable grid placement controls
+
+Four alternating pairs used the same published Vox bundle and varied
+only the grid placement request policy. All eight captures passed
+content, exact pixels, process ownership, laptop placement and normal
+kernel exit. The driver and guard exited zero. The guard adopted 23
+PIDs at 781,713,408 bytes peak RSS. One-minute host load ranged
+from 4.56 to 5.57.
+
+| Pair | Recomputed placement | Retained placement | Compiled bodies, recomputed / retained |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,282,120,373 | 25,045,530,573 | 3,872 / 3,881 |
+| 2 | 25,737,248,979 | 25,069,886,089 | 4,135 / 3,878 |
+| 3 | 25,143,468,257 | 25,210,168,296 | 3,878 / 3,880 |
+| 4 | 25,159,285,718 | 24,986,100,174 | 3,875 / 3,870 |
+
+The medians were **25,220,703,045.5** and **25,057,708,331.0**.
+Retaining requests used **0.65% fewer** median instructions.
+Three pairs improved and one regressed. The ranges overlapped, and
+the second pair compiled 257 more bodies in the recomputed visit.
+The full-page effect remains unresolved. The broad-check carry
+stays zero.
+
+### Native-cache revisit and live guest ChatGPT
+
+The training process compiled 14,145 bodies in-process. The refill
+reopened 4,395 compiled bodies. A fresh process using
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false` reopened **4,395 compiled
+bodies** and ran **391,773 native entries**. Capture and shutdown
+both recorded zero native-cache misses, invalid or pending entries,
+new compilations and compiler calls. All three processes matched
+content and the exact reference pixels. The browsers and guards exited
+zero, with one adopted PID each. Peak sampled RSS was 726,302,720,
+555,483,136 and 565,002,240 bytes, respectively.
+
+The live signed-out check submitted the test prompt and displayed
+“hello” under LibJS on the built-in display. It ran **1,155,549 native
+entries** and compiled **10,321 bodies** with zero uncaught script
+errors and JavaScriptCore uninitialized. The browser, checker and
+guard exited zero at 1,005,535,232 bytes peak RSS. The live driver used
+`tools/test_chatgpt_libjs_guest.py --built-in-display`.
+
 ## Publishing large LibJS bytecode-cache spans directly
 
 The preceding cold profile spent about 318 million main-thread
