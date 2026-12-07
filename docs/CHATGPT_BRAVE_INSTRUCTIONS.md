@@ -1,5 +1,171 @@
 # ChatGPT instruction comparison
 
+## Reusing cached source text in LibJS completion jobs
+
+Three cold diagnostic pairs on executable
+`7f4c2c38929341a91f5aad31df296fc4f50de2fe9749cdb14ec3a0897b6654a7`
+matched the archive content and exact reference PNG on the laptop
+display. Vox used 25,279,452,248 to 26,433,384,817 coalition
+instructions. A polled process-tree observer saw 325–374 million
+instructions in the bytecode completion helper and 695–704 million
+in the adblock worker. Those process counts are sampled lower bounds.
+The larger helper spikes from the previous comparison did not recur.
+The diagnostic driver and guard returned 1 for the three-pair gate
+at 861,421,568 bytes peak sampled RSS.
+
+Commit `5cd316d41a8d3f1474274b8f1e7145067616ec1f` stores just the
+source kind and recursion depth in new completion job files. The
+helper gets the text from the partial bytecode cache, verifies its
+digest and the job key for the current browser ABI, then compiles the
+missing functions. Jobs containing a source payload remain readable.
+The bytecode file layout is unchanged. The ordinary response lookup
+still checks the received text against the file.
+`VOX_LIBJS_CODE_CACHE_JOB_SOURCE_REFERENCE=0` writes full-source jobs.
+
+### Fixed completion queue
+
+Each trial prepared 64 independent ASCII and Unicode scripts. The
+producer measurement covers releasing syntax, writing each partial
+cache and enqueuing completion. The worker measurement covers
+draining the queue in a fresh process. A third process reopened the
+completed cache, ran its previously uncalled functions and checked
+their results without reparsing. Both settings produced byte-identical
+partial and completed caches. The initial fixture run produced no
+jobs because its production checks put the setup calls in assertions.
+The measured fixture evaluates setup and validation explicitly.
+
+| Workload | Metric | Source payload | Cache reference | Median change |
+| --- | --- | ---: | ---: | ---: |
+| About 2 KiB per source | Queued bytes | 134,434 | 640 | −99.52% |
+| About 2 KiB per source | Producer instructions | 208,433,320 | 208,095,151 | −0.16% |
+| About 2 KiB per source | Worker instructions | 230,964,279 | 230,687,080 | −0.12% |
+| About 64 KiB per source | Queued bytes | 4,197,890 | 640 | −99.98% |
+| About 64 KiB per source | Producer instructions | 251,132,340 | 245,779,166 | −2.13% |
+| About 64 KiB per source | Worker instructions | 614,772,012 | 607,388,678 | −1.20% |
+
+Each row is the median of seven alternating pairs per workload.
+The fixture source and executable SHA-256 values were
+`41c64f8a21f24df6210f092a19764fc9e138a58c4613632e3b0b656dac15ba13`
+and `5f1eb95e654487c1a25a98442e9468fd73ecd66995699305cce532f57ce50e46`.
+The small and large completed file sets hashed to
+`a17c642420217d5198e32a132fb3f2ccf3e5a232c7fbc36ab6253f55dde43a36`
+and `b26aec4fe43670cbc1f1a235df2c5b935dc9d4b8195ff8e49004e7b9477de502`.
+The guarded fixture build and timings exited zero at 2,229,583,872
+and 94,486,528 bytes peak sampled RSS.
+
+### Regression checks
+
+The cache, cache codec and native module template suites passed
+21 executions in default GC, no GC and poisoned production
+preallocation. The tests ran both producer settings and the
+non-mapped read fallback. They verify the queue representation,
+legacy completion, the wrong job key or recursion depth, corrupt
+mapped source bytes, module template reuse and independent function
+execution after reopening the completed cache.
+
+The staged V 0.5.2 compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+Focused builds used `-enable-globals -memory-limit 10G -cc clang
+-parallel-cc`. Production added `-prod -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The three guards exited zero
+at 1,042,300,928, 1,073,610,752 and 1,743,093,760 bytes peak RSS.
+The exact AST corpus matched 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Managed browser comparison
+
+The managed build used literal V `-prod -parallel-cc` in 33 C
+units. The executable SHA-256 was
+`bcfaf4854274d196adbc912dfe1fb8126c5cb8325b82408adb7cc75d1569d27d`.
+The packaged ARM64 runner SHA-256 was
+`548ea3439da07f476657d37423d3f81348d6c0d9490803834cab0794b6de7f87`.
+The build guard exited zero at 10,884,841,472 bytes peak sampled RSS.
+The explicit LibJS headless smoke passed.
+
+Timed launches used the original author scripts, an unfocused
+1024×768 viewport at 2×, a five-second settle, and fresh RAM-backed
+private profiles, HTTP caches and process temp directories. OS
+filesystem and shader caches were retained. Counts start at
+exclusive coalition creation and include exited owned tasks.
+Vox ends at completed document PNG encoding, and the Brave bounds
+bracket PNG encoding and CDP delivery. GPU and work outside the
+coalition are excluded. Every window stayed on the laptop display.
+The sealed archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+In separate same-build job-observation replays, the polling observer
+saw 119 full-source jobs totaling 2,333,064 bytes and 117 reference
+jobs totaling 1,287 bytes. Every observed reference was 11 bytes.
+The two captures passed content and exact pixels, compiled 6,051
+and 6,307 native bodies in-process, and ran 20,314 and 23,052
+native entries. Both browser and guard exits were zero at
+716,521,472 and 729,792,512 bytes peak sampled RSS. The polling
+totals count the jobs it saw before the browser exited.
+
+### Same-executable policy comparison
+
+| Pair | Source payload | Cache reference | Native bodies, payload / reference |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,405,746,693 | 24,968,904,307 | 6,186 / 6,950 |
+| 2 | 24,856,445,064 | 25,209,355,254 | 7,079 / 7,076 |
+| 3 | 24,994,218,669 | 25,344,187,542 | 6,814 / 7,588 |
+| 4 | 24,727,215,573 | 24,901,335,217 | 6,827 / 6,952 |
+| 5 | 24,894,548,869 | 25,054,070,325 | 6,052 / 7,075 |
+| 6 | 25,016,254,570 | 24,682,151,834 | 6,563 / 6,438 |
+| 7 | 24,903,142,833 | 26,249,537,083 | 6,816 / 7,718 |
+
+Medians were 24,903,142,833 and 25,054,070,325 (+0.61%).
+The reference policy used fewer instructions in two pairs, and
+the median within-pair change was +0.70%. The candidate compiled
+more native bodies in five pairs. The ranges overlap, leaving
+the whole-page effect unresolved. Every capture passed content,
+exact pixels, laptop placement and process ownership. Browser,
+driver and guard exited zero. The guard adopted 28 processes and
+sampled 752,156,672 bytes peak RSS. Launches began between
+19:08:41 and 19:11:19 UTC at one-minute loads of 9.94–14.85.
+
+### Cold comparison against Brave
+
+Brave 158.1.100.62 used Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,490,250,095 | 16,740,965,396 | 16,755,499,449 | 7,331 |
+| 2 | 25,961,618,744 | 16,802,270,796 | 16,808,718,951 | 7,459 |
+| 3 | 25,989,242,359 | 16,699,614,189 | 16,725,786,943 | 7,074 |
+| 4 | 26,161,150,595 | 16,669,050,249 | 16,683,708,130 | 7,709 |
+| 5 | 24,894,286,702 | 16,807,800,865 | 16,814,116,950 | 6,819 |
+| 6 | 25,959,945,111 | 16,692,470,066 | 16,698,414,938 | 6,953 |
+| 7 | 25,041,661,036 | 16,913,920,926 | 16,919,119,784 | 6,180 |
+
+Vox's median was **25,959,945,111** and Brave's median lower bound
+was **16,740,965,396**. The highest Vox count divided by the lowest
+Brave lower bound was **1.56944**. All seven pairs passed content,
+exact pixels, laptop placement and process ownership with zero
+browser and kernel exits. Driver and guard exited 1 because the
+cohort missed the performance gate. The guard adopted 52 processes
+and sampled 875,560,960 bytes peak RSS. Launches began between
+19:11:39 and 19:14:11 UTC at one-minute loads of 9.62–15.36.
+
+### Native cache reuse and live chat
+
+The training replay compiled 14,751 bodies in-process and ran
+31,056 native entries. A fresh process reopened **4,405 compiled
+bodies** with the compiler disabled and zero misses or compiler
+calls. It ran 391,868 native entries. Both captures passed content,
+exact pixels and laptop placement. Both browsers and guards exited
+zero at 718,323,712 and 568,262,656 bytes peak RSS.
+
+The live signed-out browser submitted the test prompt and
+displayed “hello” on the laptop display. LibJS compiled 9,450
+bodies, ran 1,096,263 native entries and reported zero uncaught
+script errors. Browser and guard exited zero at 946,880,512
+bytes peak RSS.
+
 ## Stopping LibJS startup metering after hot batch selection
 
 A cold archived replay on executable SHA-256
