@@ -14,6 +14,7 @@ const native_cache_quiet_hot_batch = os.getenv('VOX_LIBJS_NATIVE_CACHE_QUIET_HOT
 const native_cache_stream_cold_keys = os.getenv('VOX_LIBJS_NATIVE_CACHE_STREAM_COLD_KEYS') == '1'
 const native_cache_startup_work_score = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_WORK_SCORE') != '0'
 const native_cache_startup_measured_work = os.getenv('VOX_LIBJS_NATIVE_CACHE_STARTUP_MEASURED_WORK') != '0'
+const native_cache_eager_work_eligibility = os.getenv('VOX_LIBJS_NATIVE_CACHE_EAGER_WORK_ELIGIBILITY') == '1'
 // Later hot batches may use the same startup window. The cap leaves cold
 // bodies for ordinary queue processing even on pages that keep loading code.
 const native_eager_startup_batch_limit = if os.getenv('VOX_LIBJS_NATIVE_CACHE_ONE_EAGER_BATCH') == '1' { 1 } else { 3 }
@@ -43,7 +44,9 @@ fn (cache &NativeCodeCache) startup_candidates(tier &NativeTier, deferred bool, 
 	for slot in tier.entry_cache {
 		// Counts cover the current direct-mapped slot residency. A collision
 		// can lose observations, but cannot assign them to another body.
-		if slot.interpreted_calls < minimum_calls { continue }
+		if slot.interpreted_calls < minimum_calls
+			&& (!native_cache_eager_work_eligibility || minimum_calls != native_eager_startup_calls
+			|| !slot.has_eager_startup_work()) { continue }
 		key := cache.keys[voidptr(slot.executable)] or { continue }
 		if deferred != (key == '') { continue }
 		executable := if deferred { slot.executable } else { cache.pending[key] or { continue } }
@@ -96,7 +99,7 @@ fn (mut tier NativeTier) note_eager_startup_candidate(executable &Executable) {
 	mut cache := tier.persistent or { return }
 	if !cache.collect_cold_executables || executable.instructions.len > native_startup_batch_instructions { return }
 	key := cache.keys[voidptr(executable)] or { return }
-	if key == '' {
+	if key == '' || (native_cache_eager_work_eligibility && key in cache.pending) {
 		cache.eager_startup_candidate = true
 	}
 }
@@ -163,10 +166,13 @@ fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {
 	mut cache := tier.persistent or { return false }
 	cache.eager_startup_candidate = false
 	priority := cache.prioritize_cold_native_cache_keys(tier, minimum_calls)
-	if priority == 0 { return false }
-	// The startup worker can overlap author execution. Newly discovered bodies
-	// still defer their keys until the usual bulk preparation begins.
-	tier.resolve_native_cache_key_queue(priority, true)
+	if priority > 0 {
+		// The startup worker can overlap author execution. Newly discovered bodies
+		// still defer their keys until the usual bulk preparation begins.
+		tier.resolve_native_cache_key_queue(priority, true)
+	} else if !native_cache_eager_work_eligibility || minimum_calls != native_eager_startup_calls {
+		return false
+	}
 	return cache.startup_candidates(tier, false, minimum_calls).len != 0
 }
 
@@ -183,17 +189,18 @@ fn (mut tier NativeTier) resolve_background_native_cache_keys() bool {
 
 fn (mut cache NativeCodeCache) select_background_batch(vm &VM, tier &NativeTier) !([]string, []&Executable) {
 	if cache.stats.compiled_executables != 0 { return cache.select_batch(vm) }
-	keys, selected := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
+	keys, selected, _ := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
 	if keys.len == 0 { return cache.select_batch(vm) }
 	return keys, selected
 }
 
-fn (cache &NativeCodeCache) select_hot_native_cache_batch(vm &VM, tier &NativeTier, minimum_calls u64) !([]string, []&Executable) {
+fn (cache &NativeCodeCache) select_hot_native_cache_batch(vm &VM, tier &NativeTier, minimum_calls u64) !([]string, []&Executable, u64) {
 	mut candidates := cache.startup_candidates(tier, false, minimum_calls)
 	candidates.sort_with_compare(compare_native_startup_candidates)
 	mut keys := []string{cap: native_startup_batch_functions}
 	mut selected := []&Executable{cap: native_startup_batch_functions}
 	mut instructions := 0
+	mut work_selected := u64(0)
 	for candidate in candidates {
 		if keys.len == native_startup_batch_functions { break }
 		length := candidate.executable.instructions.len
@@ -202,6 +209,7 @@ fn (cache &NativeCodeCache) select_hot_native_cache_batch(vm &VM, tier &NativeTi
 		keys << candidate.key
 		selected << candidate.executable
 		instructions += length
+		if candidate.calls < minimum_calls { work_selected++ }
 	}
-	return keys, selected
+	return keys, selected, work_selected
 }

@@ -42,7 +42,7 @@ fn test_native_startup_score_applies_before_and_after_key_resolution() {
 		cache.pending[key] = executable
 		cache.keys[voidptr(executable)] = key
 	}
-	_, selected := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
+	_, selected, _ := cache.select_hot_native_cache_batch(vm, tier, native_initial_startup_calls)!
 	assert selected.len == native_startup_batch_functions
 	assert selected.any(voidptr(it) == voidptr(long_body)) == native_cache_startup_work_score
 }
@@ -294,7 +294,7 @@ fn test_quiet_hot_batch_promotes_later_calls_once_before_draining() {
 		assert cache.collect_cold_executables
 		assert vm.native_code_cache_stats().deferred_key_executables == before - int(expected)
 		if expected {
-			_, selected := cache.select_hot_native_cache_batch(vm, tier, native_eager_startup_calls)!
+			_, selected, _ := cache.select_hot_native_cache_batch(vm, tier, native_eager_startup_calls)!
 			assert selected.len == 1 && selected[0].name.str() == 'laterHot'
 		}
 		assert !tier.resolve_quiet_hot_native_batch()
@@ -507,4 +507,72 @@ fn test_quiet_startup_maps_its_first_small_batch_with_the_packaged_runner() {
 			assert vm.diagnose_native_code(false)!.entries == 2
 		}
 	}
+}
+
+fn test_eager_startup_can_install_a_repeated_loop_before_sixteen_calls() {
+	$if macos && arm64 {
+		native_bulk_functions_for_test = true
+		defer { native_bulk_functions_for_test = false }
+		if native_eager_startup_batch_limit < 2 || !native_cache_prioritize_startup
+			|| !native_cache_startup_work_score || !native_cache_startup_measured_work
+			|| !eager_native_startup_enabled(native_cache_eager_startup_setting, 'runner', '/usr/bin/clang')
+			|| native_regenerate_packaged_preamble { return }
+		root := os.join_path(os.temp_dir(), 'vox-eager-work-' + rand.uuid_v4())
+		os.mkdir_all(root)!
+		defer { os.rmdir_all(root) or {} }
+		compiler := create_startup_test_compiler(root)!
+		for resolve_before_boundary in [false, true] {
+			check_eager_work_loop(os.join_path(root, '${resolve_before_boundary}'), compiler,
+				resolve_before_boundary)!
+		}
+	}
+}
+
+fn check_eager_work_loop(directory string, compiler PackagedNativeCompiler, resolve_before_boundary bool) ! {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.enable_native_code_cache_with_options(directory, '/usr/bin/clang', NativeCodeCacheOptions{
+		defer_keys_for_new_cache: true
+	})!
+	defer { vm.close_native_code() or {} }
+	mut tier := vm.native_tier or { return error('Missing native tier') }
+	original := tier.persistent or { return error('Missing native cache') }
+	mut cache := &NativeCodeCache{
+		...*original
+		arm64_runner: compiler.arm64
+		packaged_compiler: compiler
+		measure_startup_work: true
+	}
+	tier.persistent = cache
+	mut source := strings.new_builder(16_384)
+	for index in 0 .. cold_native_cache_key_batch_size + 16 {
+		source.writeln('function cold${index}(){return ${index}} cold${index}();')
+	}
+	source.writeln('for(let i=0;i<20;i++) cold0();')
+	mut cold := Script.parse(source.str(), vm.realm(), 'eager-work-cold.js', unsafe { nil })!
+	vm.run(mut cold)!
+	vm.map_eager_native_startup_at_boundary()
+	assert cache.eager_startup_batches == 1 && !vm.has_eager_native_startup_work()
+	mut repeated := Script.parse('function repeated(n) {
+		let sum = 0;
+		for (let i=0; i<n; i++) sum += i & 7;
+		return sum;
+	}
+	repeated(512); repeated(512);', vm.realm(), 'eager-work-loop.js', unsafe { nil })!
+	assert vm.run_with_limits(mut repeated, ExecutionLimits{max_instructions: 100_000})!.as_i32() == 1792
+	assert vm.has_eager_native_startup_work() == native_cache_eager_work_eligibility
+	if resolve_before_boundary {
+		priority := cache.prioritize_cold_native_cache_keys(tier, native_initial_startup_calls)
+		assert priority == 1
+		tier.resolve_native_cache_key_queue(priority, true)
+		assert cache.pending.len == 1
+	}
+	vm.map_eager_native_startup_at_boundary()
+	assert cache.stats.startup_work_selected_bodies == u64(native_cache_eager_work_eligibility)
+	assert cache.eager_startup_batches == if native_cache_eager_work_eligibility { 2 } else { 1 }
+	assert cache.stats.compiler_invocations == 0
+	vm.diagnose_native_code(true)!
+	mut invoke := Script.parse('repeated(512)', vm.realm(), 'eager-work-invoke.js', unsafe { nil })!
+	assert vm.run_with_limits(mut invoke, ExecutionLimits{max_instructions: 100_000})!.as_i32() == 1792
+	assert vm.diagnose_native_code(false)!.entries == u64(native_cache_eager_work_eligibility)
 }

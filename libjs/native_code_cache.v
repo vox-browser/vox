@@ -139,6 +139,7 @@ pub mut:
 	reused_template_disk_keys u64
 	eager_selected_bodies u64
 	eager_selected_instructions u64
+	startup_work_selected_bodies u64
 	eager_boundary_batches u64
 	quiet_hot_selected_bodies u64
 	quiet_hot_selected_instructions u64

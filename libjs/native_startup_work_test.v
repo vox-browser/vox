@@ -39,3 +39,17 @@ fn test_native_startup_score_uses_the_ordinary_estimate_for_unmetered_calls() {
 		assert score == native_startup_score(10, 12, native_cache_startup_work_score)
 	}
 }
+
+fn test_eager_startup_eligibility_requires_repeated_own_work() {
+	mut slot := NativeEntryCacheSlot{
+		interpreted_calls: 8
+		metered_startup_calls: 1
+		metered_startup_work: native_startup_batch_instructions
+	}
+	assert !slot.has_eager_startup_work()
+	slot.metered_startup_calls = 2
+	slot.metered_startup_work--
+	assert !slot.has_eager_startup_work()
+	slot.metered_startup_work++
+	assert slot.has_eager_startup_work()
+}

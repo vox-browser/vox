@@ -20,6 +20,7 @@ struct NativeCacheBackgroundBatch {
 	directory string
 	abi       string
 	build     NativeLibraryBuild
+	startup_work_selected u64
 mut:
 	finished   bool
 	compiled   ?NativeCompiledLibrary
@@ -70,7 +71,7 @@ fn (cache &NativeCodeCache) eager_startup_minimum_calls() u64 {
 fn (mut cache NativeCodeCache) map_eager_startup_batch(vm &VM, mut tier NativeTier, minimum_calls u64) bool {
 	scratch := platform.begin_thread_scratch('LibJS eager native boundary batch')
 	defer { scratch.finish() }
-	keys, selected := cache.select_hot_native_cache_batch(vm, tier, minimum_calls) or { return false }
+	keys, selected, work_selected := cache.select_hot_native_cache_batch(vm, tier, minimum_calls) or { return false }
 	if selected.len == 0 { return true }
 	build := prepare_native_library_inputs(selected, cache.directory, cache.compiler, true,
 		native_arm64_lazy_staging, cache.packaged_compiler) or { return false }
@@ -86,6 +87,7 @@ fn (mut cache NativeCodeCache) map_eager_startup_batch(vm &VM, mut tier NativeTi
 	cache.eager_startup_batches++
 	cache.stats.eager_selected_bodies += u64(keys.len)
 	cache.stats.eager_selected_instructions += u64(compiled.stats.compiled_instructions)
+	cache.stats.startup_work_selected_bodies += work_selected
 	cache.stats.eager_boundary_batches++
 	return true
 }
@@ -121,6 +123,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		return error('Native compiler requires an event loop')
 	}
 	cache.background_batch = batch
+	cache.stats.startup_work_selected_bodies += batch.startup_work_selected
 	if startup_only {
 		cache.eager_startup_batches++
 		cache.stats.eager_selected_bodies += u64(batch.keys.len)
@@ -133,10 +136,11 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 }
 
 fn (mut cache NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier, storage &platform.RetainedArena, minimum_calls u64) !&NativeCacheBackgroundBatch {
-	keys, selected := if minimum_calls > 0 {
+	keys, selected, work_selected := if minimum_calls > 0 {
 		cache.select_hot_native_cache_batch(vm, tier, minimum_calls)!
 	} else {
-		cache.select_background_batch(vm, tier)!
+		pending_keys, pending_bodies := cache.select_background_batch(vm, tier)!
+		pending_keys, pending_bodies, u64(0)
 	}
 	// Keep generated source builders out of the batch's retained storage.
 	scratch := platform.begin_thread_scratch('LibJS native compiler source')
@@ -157,6 +161,7 @@ fn (mut cache NativeCodeCache) prepare_background_batch(vm &VM, tier &NativeTier
 		keys: keys.map(it.clone())
 		directory: cache.directory.clone()
 		abi: cache.abi.clone()
+		startup_work_selected: work_selected
 		build: NativeLibraryBuild{
 			compiler: build.compiler.clone()
 			job: build.job.clone()

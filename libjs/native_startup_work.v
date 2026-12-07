@@ -6,6 +6,14 @@ struct NativeStartupWork {
 	accounted u64
 }
 
+// A repeated loop can spend at least one batch's worth of bytecode work
+// before it reaches the usual call count. Charge only measured own work.
+@[inline]
+fn (slot &NativeEntryCacheSlot) has_eager_startup_work() bool {
+	return slot.metered_startup_calls >= native_initial_startup_calls
+		&& slot.metered_startup_work >= native_startup_batch_instructions
+}
+
 @[inline]
 fn (vm &VM) begin_native_startup_work(tier &NativeTier) NativeStartupWork {
 	if !vm.instruction_budget_active {
@@ -37,9 +45,14 @@ fn (vm &VM) finish_native_startup_work(work NativeStartupWork, executable &Execu
 		|| slot.metered_startup_calls >= slot.interpreted_calls {
 		return
 	}
+	had_eager_work := native_cache_eager_work_eligibility && slot.has_eager_startup_work()
 	slot.metered_startup_calls++
 	weight := if direct < native_startup_batch_instructions { direct } else { u64(native_startup_batch_instructions) }
 	slot.metered_startup_work = add_native_startup_work(slot.metered_startup_work, weight)
+	if native_cache_eager_work_eligibility && !had_eager_work
+		&& slot.interpreted_calls < native_eager_startup_calls && slot.has_eager_startup_work() {
+		tier.note_eager_startup_candidate(executable)
+	}
 	if tier.diagnostics {
 		tier.activity.metered_startup_calls++
 		tier.activity.metered_startup_work += direct
