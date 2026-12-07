@@ -184,15 +184,20 @@ fn test_bytecode_source_map_preserves_positions_across_repeated_emits() {
 	generator.emit(Instruction{op: .nop})
 	generator.range.start = start
 	generator.emit(Instruction{op: .nop})
+	generator.starting_line = 8
+	generator.emit(Instruction{op: .nop})
+	generator.range.start = Position{}
+	generator.emit(Instruction{op: .nop})
+	generator.emit(Instruction{op: .nop})
 	mut executable := generator.executable
-	executable.bytecode_length = 5
+	executable.bytecode_length = 8
 	assert sizeof(BytecodeSourcePosition) == 4 * sizeof(u32)
-	assert executable.bytecode_source_positions.map(it.bytecode_offset) == [u32(0), 2, 3, 4]
+	assert executable.bytecode_source_positions.map(it.bytecode_offset) == [u32(0), 2, 3, 4, 5, 6]
 	for offset, expected in [Position{8, 3, 4}, Position{8, 3, 4}, Position{8, 4, 4},
-		Position{8, 4, 5}, Position{8, 3, 4}] {
+		Position{8, 4, 5}, Position{8, 3, 4}, Position{9, 3, 4}, Position{}, Position{}] {
 		range := executable.source_range_at(u32(offset))?
 		assert range.start == expected
 		assert voidptr(range.code?) == voidptr(source)
 	}
-	assert executable.source_range_at(5) == none
+	assert executable.source_range_at(8) == none
 }

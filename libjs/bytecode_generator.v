@@ -77,14 +77,13 @@ fn (mut generator BytecodeGenerator) check_compile_stack() ! {
 }
 
 const inline_instruction_append = os.getenv('VOX_LIBJS_INLINE_INSTRUCTION_APPEND') == '1'
+const inline_bytecode_source_position = os.getenv('VOX_LIBJS_INLINE_BYTECODE_SOURCE_POSITION') != '0'
 
 @[direct_array_access]
 fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
 	mut instructions := &generator.executable.instructions
 	length := instructions.len
 	index := u32(length)
-	mut start := generator.range.start
-	if start.line > 0 { start.line += generator.starting_line - 1 }
 	// Store the record directly in the reserved buffer in split C builds.
 	if inline_instruction_append && length < instructions.cap {
 		unsafe {
@@ -95,7 +94,22 @@ fn (mut generator BytecodeGenerator) emit(instruction Instruction) u32 {
 	} else {
 		push_compiler_output(mut instructions, instruction, generator.output_storage)
 	}
-	generator.record_source_position(index, start)
+	mut start := generator.range.start
+	if start.line > 0 { start.line += generator.starting_line - 1 }
+	if inline_bytecode_source_position {
+		// Keep the common comparison in the emitter even when the C backend
+		// splits the source-position helper into a separate compilation unit.
+		mut positions := &generator.executable.bytecode_source_positions
+		if positions.len > 0 {
+			previous := unsafe { &(&BytecodeSourcePosition(positions.data))[positions.len - 1] }
+			if previous.start.offset == start.offset && previous.start.column == start.column
+				&& previous.start.line == start.line { return index }
+		}
+		push_compiler_output(mut positions, BytecodeSourcePosition{bytecode_offset: index, start: start},
+			generator.output_storage)
+	} else {
+		generator.record_source_position(index, start)
+	}
 	return index
 }
 
