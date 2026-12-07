@@ -575,8 +575,9 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 					if batch_compact_operand_slots && batch_vector_operand_rows && can_vector_compact_operand_slots() {
 						C.vox_copy_cache_instruction_batch(&u8(voidptr(source)), &bases[0], &u8(voidptr(slots)),
 							destination, uint(count), &u8(executable.argument_operands.data),
-							uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
-						executable.mark_compact_move_pairs(slots)
+							uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity,
+							fused_compact_move_opcode)
+						if fused_compact_move_opcode != u32(OpCode.mov) { executable.mark_compact_move_pairs(slots) }
 						return
 					}
 				}

@@ -6,9 +6,9 @@ import platform
 #include "@VMODROOT/libjs/compact_operand_rows.h"
 
 fn C.vox_compact_operand_row(&u8, &u32, &u8)
-fn C.vox_compact_operand_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32)
+fn C.vox_compact_operand_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32, u32)
 fn C.vox_copy_cache_instruction_rows(&u8, &u8, uint)
-fn C.vox_copy_cache_instruction_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32)
+fn C.vox_copy_cache_instruction_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32, u32)
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand
@@ -19,6 +19,8 @@ const batch_compact_operand_slots = os.getenv('VOX_LIBJS_BATCH_COMPACT_OPERAND_S
 const vector_compact_operand_slots = os.getenv('VOX_LIBJS_VECTOR_COMPACT_OPERAND_SLOTS') != '0'
 const batch_vector_operand_rows = os.getenv('VOX_LIBJS_BATCH_VECTOR_OPERAND_ROWS') != '0'
 const compact_move_pair_tag = u16(0)
+const fused_compact_move_opcode = if interpreted_move_pairs && direct_interpreted_moves
+	&& os.getenv('VOX_LIBJS_FUSE_COMPACT_MOVE_HINTS') != '0' { u32(OpCode.mov) } else { u32(0xffffffff) }
 
 struct OperandSlots {
 	dst u16
@@ -80,17 +82,19 @@ fn compact_operand_slot(operand Operand, bases &u32) u16 {
 // cache writer can also clear padding in its already-copied 40-byte records.
 fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &OperandSlots, copied_instructions &u8) {
 	count := executable.instructions.len
-	defer { executable.mark_compact_move_pairs(output) }
 	if can_vector_compact_operand_slots() {
 		if batch_vector_operand_rows {
 			unsafe {
 				C.vox_compact_operand_batch(&u8(executable.instructions.data), &bases[0],
 					&u8(output), copied_instructions, uint(count), &u8(executable.argument_operands.data),
-					uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity)
+					uint(executable.argument_operands.len), u32(OpCode.call), call_argument_workspace_capacity,
+					fused_compact_move_opcode)
 			}
-		} else {
-			executable.fill_vector_operand_slots(bases, output, copied_instructions)
+			if fused_compact_move_opcode != u32(OpCode.mov) { executable.mark_compact_move_pairs(output) }
+			return
 		}
+		executable.fill_vector_operand_slots(bases, output, copied_instructions)
+		executable.mark_compact_move_pairs(output)
 		return
 	}
 	unsafe {
@@ -115,6 +119,7 @@ fn (executable &Executable) fill_compact_operand_slots(bases [4]u32, output &Ope
 			}
 		}
 	}
+	executable.mark_compact_move_pairs(output)
 }
 
 fn (executable &Executable) mark_compact_move_pairs(output &OperandSlots) {

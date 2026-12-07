@@ -13,6 +13,8 @@ fn test_compact_operand_rows_preserve_invalid_tags_and_call_spans() {
 				rhs: Operand.constant(0), arguments: InstructionArguments{0, 3}},
 			Instruction{op: .call, dst: Operand.local(2), lhs: Operand.register(4),
 				rhs: Operand.constant(0), arguments: InstructionArguments{2, 2}},
+			Instruction{op: .mov, dst: Operand.register(4), lhs: Operand.local(7),
+				src: Operand.register(0)},
 		]
 	}
 	slots := executable.compute_operand_slots(bases)
@@ -23,8 +25,8 @@ fn test_compact_operand_rows_preserve_invalid_tags_and_call_spans() {
 		assert slots[index].dst == expected.dst
 		assert slots[index].lhs == expected.lhs
 		assert slots[index].rhs == expected.rhs
-		expected_src := if index == 0 && interpreted_move_pairs && direct_interpreted_moves {
-			compact_move_pair_tag
+		expected_src := if instruction.op == .mov && interpreted_move_pairs && direct_interpreted_moves {
+			if index == 0 { compact_move_pair_tag } else { u16(0xffff) }
 		} else {
 			expected.src
 		}

@@ -142,7 +142,7 @@ fn test_instruction_cache_rows_clear_only_padding_and_preserve_operand_slots() {
 			Instruction{op: .put_binding_reference, lhs: Operand.register(8),
 				identifier: 3, target: 9, strict: true, annex_b: true},
 			Instruction{op: .mov, lhs: Operand.register(7), dst: Operand.register(8)},
-			Instruction{op: .mov, lhs: Operand.register(8), dst: Operand.register(9)},
+			Instruction{op: .mov, lhs: Operand.register(8), dst: Operand.register(9), src: Operand.register(0)},
 		]
 		argument_operands: [Operand.register(5), Operand.register(7), Operand.register(8)]
 		registers_and_locals_count: 12
@@ -150,6 +150,10 @@ fn test_instruction_cache_rows_clear_only_padding_and_preserve_operand_slots() {
 	count := executable.instructions.len
 	size := int(sizeof(Instruction))
 	expected_slots := executable.compute_operand_slots(executable.operand_bases())
+	if interpreted_move_pairs && direct_interpreted_moves {
+		assert expected_slots[count - 2].src == compact_move_pair_tag
+		assert expected_slots[count - 1].src == 0xffff
+	}
 	for index in 0 .. count {
 		unsafe {
 			mut padding := &u8(executable.instructions.data) + index * size + code_cache_instruction_padding

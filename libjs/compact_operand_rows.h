@@ -103,7 +103,8 @@ static inline void vox_copy_cache_instruction_rows(const uint8_t *source,
 static inline void vox_resolve_compact_instruction(const uint8_t *instruction,
                                                    const uint32_t *bases, uint8_t *row,
                                                    const uint8_t *arguments, size_t argument_count,
-                                                   uint32_t call_opcode, uint32_t max_arguments)
+                                                   uint32_t call_opcode, uint32_t max_arguments,
+                                                   uint32_t move_opcode, size_t remaining_rows)
 {
     uint32_t opcode;
     memcpy(&opcode, instruction, sizeof(opcode));
@@ -112,6 +113,14 @@ static inline void vox_resolve_compact_instruction(const uint8_t *instruction,
         uint16_t span = vox_compact_call_span(instruction + 32, bases, arguments,
                                               argument_count, max_arguments);
         memcpy(row + 6, &span, sizeof(span));
+    } else if (opcode == move_opcode && move_opcode != UINT32_MAX) {
+        /* The interpreter uses this unused source slot as a pairing hint.
+         * A terminal move must never read the next buffer's first opcode. */
+        uint32_t next_opcode = UINT32_MAX;
+        if (remaining_rows > 1)
+            memcpy(&next_opcode, instruction + 40, sizeof(next_opcode));
+        uint16_t hint = next_opcode == move_opcode ? 0 : UINT16_MAX;
+        memcpy(row + 6, &hint, sizeof(hint));
     }
 }
 
@@ -120,13 +129,14 @@ static inline void vox_copy_cache_instruction_batch(const uint8_t *instructions,
                                                      uint8_t *slots, uint8_t *copies,
                                                      size_t count, const uint8_t *arguments,
                                                      size_t argument_count, uint32_t call_opcode,
-                                                     uint32_t max_arguments)
+                                                     uint32_t max_arguments, uint32_t move_opcode)
 {
     for (size_t i = 0; i < count; ++i) {
         const uint8_t *instruction = instructions + i * 40;
         vox_copy_cache_instruction_row(instruction, copies + i * 40);
         vox_resolve_compact_instruction(instruction, bases, slots + i * 8, arguments,
-                                        argument_count, call_opcode, max_arguments);
+                                        argument_count, call_opcode, max_arguments,
+                                        move_opcode, count - i);
     }
 }
 
@@ -140,12 +150,14 @@ static inline void vox_compact_operand_batch(const uint8_t *instructions,
                                              const uint8_t *arguments,
                                              size_t argument_count,
                                              uint32_t call_opcode,
-                                             uint32_t max_arguments)
+                                             uint32_t max_arguments,
+                                             uint32_t move_opcode)
 {
     for (size_t i = 0; i < count; ++i) {
         const uint8_t *instruction = instructions + i * 40;
         vox_resolve_compact_instruction(instruction, bases, slots + i * 8, arguments,
-                                        argument_count, call_opcode, max_arguments);
+                                        argument_count, call_opcode, max_arguments,
+                                        move_opcode, count - i);
         if (copies != NULL) {
             uint8_t *padding = copies + i * 40 + 30;
             padding[0] = 0;
