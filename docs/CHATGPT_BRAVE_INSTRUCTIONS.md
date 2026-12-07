@@ -1,5 +1,219 @@
 # ChatGPT instruction comparison
 
+## Stopping LibJS startup metering after hot batch selection
+
+A cold archived replay on executable SHA-256
+`f84b94198a2c067179fd7aa5f3b369189d2a88e1164bb1fd477f1966830d808d`
+recorded 275,906 metered calls, 14,065,338 metered bytecode steps,
+42 bodies selected for eager compilation and 21,449 native entries
+through capture. The built-in display, content and exact PNG checks
+passed. The browser, sampler and guard exited zero at 824,295,424
+bytes peak sampled RSS. A separate stage trace on the same binary
+recorded 271,241 metered calls and 28,339,711,928 main-thread
+instructions through PNG encoding. Promise jobs and queued microtasks
+accounted for 7,492,394,070 exclusive instructions. That diagnostic
+includes trace overhead.
+
+The native scheduler previously continued measuring each interpreted
+call until cold cache-key collection stopped. Once the last eager
+batch has selected its bodies and an image has installed, ordinary
+bulk batches use their existing selection order. The work meter now
+stops at that point. It stays active through the optional quiet hot
+batch when that policy is enabled. An outstanding first batch keeps
+the meter available until it installs. The pending cold bodies
+remain eligible for native compilation.
+`VOX_LIBJS_STOP_UNUSED_NATIVE_STARTUP_METER=0` keeps the meter active
+while cold keys are being collected.
+
+### Isolated execution after the eager batches
+
+Each trial created a fresh persistent native cache, mapped three
+eager batches with the packaged ARM64 runner, and verified 41 native
+entries for each mapped body before timing. The timed callbacks
+were separate functions still waiting for bulk compilation, with
+diagnostics off. Each measured 100,000 loop iterations and validated
+the returned value. A short probe observed 81 and 161 metered calls
+for the simple and nested cases in the control and zero after closing
+the meter. Seven alternating pairs used the same executable.
+
+| Fixture | Meter active | Meter closed | Median change |
+| --- | ---: | ---: | ---: |
+| Simple call | 320,075,717 | 309,090,884 | -3.43% |
+| Nested calls | 583,318,475 | 561,549,505 | -3.73% |
+
+The fixture source and executable SHA-256 values were
+`481517c4de1ee1c978d75857de67ef34b52912c2be7fa22005a33fafdf1bd8b1`
+and `610c4023b2a4c50f2d7d753c1d42234f4b8a271e2b6162dc12c8348adffd3ea6`.
+The guarded build and timings exited zero at 2,252,505,088 and
+70,385,664 bytes peak sampled RSS.
+
+### Regression checks
+
+The startup work, startup batch and native-cache completion suites
+passed 24 executions in default GC, no GC and poisoned production
+preallocation. The checks exercised both meter settings and
+the configuration with one eager batch and optional quiet mapping.
+The regression keeps the meter active before the first installation
+and through any remaining quiet hot selection. It checks that the
+cold-key queue is still collecting after the meter closes.
+
+The staged V 0.5.2 compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused builds used `-enable-globals -memory-limit 10G -cc clang
+-parallel-cc`. Production added `-prod -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The three memory guards
+exited zero at 1,086,750,720, 1,014,333,440 and 1,708,294,144
+bytes peak RSS. The exact AST corpus passed 99 of 100 fixtures and
+exited 1 on the existing `classes.js` mismatch.
+
+### Managed browser comparison
+
+The first post-commit build for
+`37b889c8140803d4fe00ee94d255085ce0c884d2` exhausted free space on the
+Data volume writing C object files. Its guard returned 1 at
+10,442,227,712 bytes peak RSS. The worker retried the same revision
+with its compiler scratch on the temporary RAM volume.
+The successful managed build used literal V `-prod -parallel-cc` in
+33 C units. The executable SHA-256 was
+`7f4c2c38929341a91f5aad31df296fc4f50de2fe9749cdb14ec3a0897b6654a7`.
+The packaged ARM64 runner SHA-256 was
+`548ea3439da07f476657d37423d3f81348d6c0d9490803834cab0794b6de7f87`.
+The build and explicit LibJS headless smoke guards exited zero at
+10,842,341,376 and 45,711,360 bytes peak RSS.
+
+The timed cohorts used the sealed homepage with its original
+author scripts and an unfocused 1024×768 viewport at 2×. Each
+fresh process used a RAM-backed private profile and HTTP cache
+and settled for five seconds. OS filesystem and shader caches
+were retained. Exclusive coalition counts start at creation
+and include exited owned tasks. Vox ends at completed document
+PNG encoding. Brave brackets PNG encoding and CDP delivery.
+GPU and work outside the coalition are excluded. Each window
+stayed on the laptop display. The archive manifest and reference
+PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Separate cold eligibility replays
+
+Both settings passed content and exact pixels on the same managed
+executable. The control metered 258,721 calls and 13,146,689
+steps. Closing the meter reduced those counts to 8,661 calls
+and 864,875 steps. The control and candidate compiled 6,698 and
+6,821 bodies across 55 and 56 in-process batches, selected 42 and
+37 eager bodies, and ran 40,204 and 30,995 native entries. Neither
+invoked an external compiler. Both browser and guard exits were
+zero, at 732,282,880 and 706,871,296 bytes peak RSS. These replays
+used diagnostics and establish path use separately from the
+timed comparisons.
+
+### Interrupted same-executable comparison
+
+The first comparison finished three pairs before the Data volume
+ran out of space writing the process registry in pair four. Both
+pair-four runs returned 1 before capture. The guard could not write
+its receipt. The Brave, training, revisit and live guards also
+returned 1 before launching a browser. The replacement cohorts used
+RAM-backed registries and guard reports.
+
+| Pair | Meter active | Meter closed | Bodies compiled, active / closed |
+| ---: | ---: | ---: | ---: |
+| 1 | 24,753,858,699 | 24,658,819,501 | 6,438 / 6,561 |
+| 2 | 26,218,116,975 | 24,775,464,218 | 6,948 / 6,816 |
+| 3 | 24,790,514,286 | 24,773,049,195 | 6,431 / 6,823 |
+| 4 | Registry write failed | Registry write failed | — |
+
+### Same-executable policy comparison
+
+| Pair | Meter active | Meter closed | Bodies compiled, active / closed |
+| ---: | ---: | ---: | ---: |
+| 1 | 40,911,090,449 | 26,581,308,252 | 8,844 / 6,438 |
+| 2 | 38,806,780,361 | 24,853,374,477 | 8,857 / 7,078 |
+| 3 | 25,757,084,737 | 25,752,649,951 | 6,951 / 6,946 |
+| 4 | 25,952,723,647 | 25,763,165,834 | 7,076 / 7,076 |
+| 5 | 25,758,804,129 | 24,699,250,830 | 6,951 / 6,304 |
+| 6 | 24,862,426,055 | 39,418,564,015 | 7,074 / 7,460 |
+| 7 | 40,899,327,793 | 40,411,501,445 | 9,419 / 7,587 |
+
+The control and candidate medians were 25,952,723,647 and
+25,763,165,834 (−0.73%). The candidate was lower in six pairs.
+Median within-pair change was −1.19%. All captures passed content,
+exact pixels, display placement and process ownership. Browsers and
+the driver exited zero. The guard adopted 28 processes and returned
+zero at 770,179,072 bytes peak RSS. Launches began between
+18:43:13 and 18:45:52 UTC at one-minute loads of 9.42–15.03.
+
+In pairs 1, 2 and 7, the control coalition exceeded its browser
+process by 14.24–15.33 billion instructions. The candidate had
+15.20–15.21 billion instructions beyond the browser process in
+pairs 6 and 7. The browser-process medians through the same
+capture marker were 25,065,134,098 and 24,952,682,083. All pairs
+remain in the coalition comparison. The varying helper work and
+completed compilation leave the page-level effect unresolved.
+
+### Cold comparison against Brave
+
+In the first Brave cohort, two pairs and the third Vox run passed.
+Brave then aborted before CDP startup. Crashpad and the Chromium
+profile lock both reported that the Data volume was full. The driver
+and guard exited 1 at 873,201,664 bytes peak RSS after the debugger
+watchdog expired. The next cohort passed both browsers a RAM-backed
+system temporary directory.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 39,819,897,823 | 16,520,655,853 | 16,524,162,792 | 8,683 |
+| 2 | 39,687,940,916 | 16,871,477,186 | 16,879,470,280 | 8,862 |
+| 3 | 40,906,175,369 | Profile lock failed | — | 9,234 |
+
+Brave 158.1.100.62 used Chromium 158.0.8127.108. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,278,008,360 | 16,926,342,978 | 16,942,639,378 | 7,208 |
+| 2 | 26,003,581,969 | 16,852,778,005 | 16,854,873,768 | 7,465 |
+| 3 | 26,382,306,337 | 16,838,975,774 | 16,839,346,024 | 7,592 |
+| 4 | 26,202,711,423 | 17,294,940,673 | 17,301,097,851 | 6,689 |
+| 5 | 24,761,850,108 | 16,926,231,339 | 16,938,680,048 | 6,180 |
+| 6 | 25,995,761,136 | 16,935,434,240 | 16,957,643,919 | 7,073 |
+| 7 | 25,943,697,407 | 16,900,741,330 | 16,911,449,138 | 9,379 |
+
+Vox's median was **26,003,581,969** and Brave's median lower bound
+was **16,926,231,339**. The highest Vox count divided by the lowest
+Brave lower bound was **1.56674**. All seven pairs passed content,
+exact pixels, laptop placement and process ownership with zero
+browser and kernel exits. The driver and guard exited 1 because
+the cohort missed the performance gate. The guard adopted 57
+processes and sampled 896,794,624 bytes peak RSS. Launches began
+between 18:51:55 and 18:54:35 UTC at one-minute loads of 12.18–14.52.
+
+### Native cache reuse and live chat
+
+The training replay compiled 14,751 bodies in-process and ran
+25,435 native entries. The next process reopened **4,403 compiled
+bodies** with the compiler disabled and zero misses or compiler calls.
+It made 391,795 native entries. Both captures passed exact pixels,
+content and laptop placement. Both browsers and guards exited zero,
+at 719,405,056 and 566,591,488 bytes peak RSS.
+
+On the same executable, live signed-out ChatGPT submitted the test
+prompt and displayed “hello” on the laptop display. LibJS recorded
+1,027,558 native entries and compiled 8,869 bodies with zero
+uncaught script errors. Browser and memory guard exited zero at
+980,107,264 bytes peak RSS.
+
+A separate direct replay sampled 696,856,351 instructions in the
+adblock worker and 156,079,410 in the bytecode completion helper
+before the browser exited. These process samples are lower bounds.
+The helper logged 108 completed jobs after the PNG marker.
+The run passed content, exact pixels and laptop placement, and the
+browser and guard exited zero at 737,099,776 bytes peak RSS.
+This run leaves the much larger helper spikes in the timed cohort
+unexplained.
+
 ## Pairing adjacent LibJS interpreter moves
 
 A cold, instrumented replay on `230a52a04` counted
