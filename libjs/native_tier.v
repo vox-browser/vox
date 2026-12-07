@@ -1038,7 +1038,8 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 		if op == .add && native_tagged_integer_addition {
 			return '{ NV result; int kind=numeric_add(${left},${right},&result,1); if(!kind) goto SLOW; BUDGET ${dst}=result; count_tagged_addition(state,limited,kind); }'
 		}
-		return native_primitive_step_source(op, left, right, dst)
+		dynamic_nullish := if native_dynamic_nullish_equality { '1' } else { '0' }
+		return native_primitive_step_source(op, left, right, dst, dynamic_nullish)
 	}
 	if op !in [.mov, .end, .jump_if_true, .jump_if_false, .jump_if_nullish, .not_op, .require_object_coercible] {
 		return ''
@@ -1067,7 +1068,7 @@ fn native_fast_instruction(instruction Instruction, executable &Executable) !str
 	return code + 'if(${if op == .jump_if_false { '!' } else { '' }}truth) goto L${instruction.target}; }'
 }
 
-fn native_primitive_step_source(op OpCode, left string, right string, destination string) string {
+fn native_primitive_step_source(op OpCode, left string, right string, destination string, dynamic_nullish string) string {
 	mut code := 'if(NV_IS_EMPTY(${left})) goto SLOW;\n'
 	if op == .typeof_op {
 		return code + '{ void *type_name=primitive_typeof(state,${left}); if(!type_name) goto SLOW; BUDGET ${destination}=(NV){type_name}; }'
@@ -1081,7 +1082,7 @@ fn native_primitive_step_source(op OpCode, left string, right string, destinatio
 		return code + 'if(!(${guard})) goto SLOW; BUDGET ${destination}=${left};'
 	}
 	if use_native_primitive_ops() && op in [.strict_equals, .strict_inequals, .loose_equals, .loose_inequals] {
-		return code + native_primitive_equality(op, left, right, destination)
+		return code + native_primitive_equality(op, left, right, destination, dynamic_nullish)
 	}
 	if op in [.increment, .decrement, .unary_plus, .unary_minus, .bitwise_not] {
 		code += 'if(!number(${left})) goto SLOW;\n'

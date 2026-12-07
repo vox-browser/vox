@@ -3,6 +3,7 @@ module libjs
 import os
 
 const native_nullish_literal_equality = os.getenv('VOX_LIBJS_NATIVE_NULLISH_LITERAL_EQUALITY') == '1'
+const native_dynamic_nullish_equality = os.getenv('VOX_LIBJS_NATIVE_DYNAMIC_NULLISH_EQUALITY') != '0'
 const native_object_typeof = os.getenv('VOX_LIBJS_NATIVE_OBJECT_TYPEOF') != '0'
 const native_type_name_count = 8
 
@@ -122,6 +123,18 @@ static int primitive_equal(NV a,NV b) {
  default: return 0;
  }
 }
+static inline int primitive_loose_equal(NV a,NV b,int allow_dynamic_nullish) {
+ int a_nullish=NV_IS_NULLISH(a), b_nullish=NV_IS_NULLISH(b);
+ /* The VM resolves a nullish operand before object or BigInt coercion. */
+ if(a_nullish || b_nullish) {
+  if(a_nullish && b_nullish) return 1;
+  return allow_dynamic_nullish ? 0 : -1;
+ }
+ uint8_t a_tag=tag(a), b_tag=tag(b);
+ if(a_tag==${int(ValueTag.bigint)} || b_tag==${int(ValueTag.bigint)}) return -1;
+ if(a_tag!=b_tag && !(number(a)&&number(b))) return -1;
+ return primitive_equal(a,b);
+}
 static inline int primitive_strict_equal(NV a,NV b) {
  uintptr_t x=(uintptr_t)a.bits, y=(uintptr_t)b.bits;
  if((x&y)>=NV_I32_TAG || x<NV_CELL_MIN || y<NV_CELL_MIN) return x==y;
@@ -139,18 +152,15 @@ static inline int primitive_strict_equal(NV a,NV b) {
 '
 }
 
-fn native_primitive_equality(op OpCode, left string, right string, destination string) string {
+fn native_primitive_equality(op OpCode, left string, right string, destination string, dynamic_nullish string) string {
 	if op in [.strict_equals, .strict_inequals] {
 		negate := if op == .strict_inequals { '!' } else { '' }
 		// The VM compares equal-tag BigInt operands and handles empty slots.
 		return 'if(NV_IS_EMPTY(${right})) goto SLOW;\n{ int equal=primitive_strict_equal(${left},${right}); if(equal<0) goto SLOW; BUDGET ${destination}=boolean(${negate}equal); }'
 	}
-	nullish := '(NV_IS_NULLISH(${left}) && NV_IS_NULLISH(${right}))'
 	negate := if op == .loose_inequals { '!' } else { '' }
 	// Cross-type coercion (including author hooks) remains in the VM.
-	return 'if(NV_IS_EMPTY(${right}) || tag(${left})==${int(ValueTag.bigint)} || tag(${right})==${int(ValueTag.bigint)}) goto SLOW;\n' +
-		'if(tag(${left})!=tag(${right}) && !(number(${left})&&number(${right})) && !${nullish}) goto SLOW;\n' +
-		'BUDGET ${destination}=boolean(${negate}(${nullish} || primitive_equal(${left},${right})));'
+	return 'if(NV_IS_EMPTY(${right})) goto SLOW;\n{ int equal=primitive_loose_equal(${left},${right},${dynamic_nullish}); if(equal<0) goto SLOW; BUDGET ${destination}=boolean(${negate}equal); }'
 }
 
 // Created outside execution, then kept fixed and rooted for the VM lifetime.

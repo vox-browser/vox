@@ -118,7 +118,7 @@ fn test_native_primitive_operations_preserve_exact_budget_exhaustion() {
 		mut vm := VM.create()
 		create_simple_execution_context(mut vm)
 		vm.profile_native_code()!
-		mut script := Script.parse('function check(a,b){if(null!=a){return typeof a==="string" && a==b && a===b}return null==a}check("class name","class name") && check(null,0)', vm.realm(), 'native-primitives-budget.js', unsafe { nil })!
+		mut script := Script.parse('function check(a,b){if(null!=a){return typeof a==="string" && a==b && a===b}return null==a && a!=b}check("class name","class name") && check(null,0)', vm.realm(), 'native-primitives-budget.js', unsafe { nil })!
 		assert vm.run(mut script)!.to_boolean()
 		vm.compile_native_code(cache, '/usr/bin/clang', 1)!
 		vm.use_native_code(mode != 0)!
@@ -138,6 +138,68 @@ fn test_native_primitive_operations_preserve_exact_budget_exhaustion() {
 		os.rmdir_all(cache)!
 	}
 	assert results_by_mode[0] == results_by_mode[1] && results_by_mode[1] == results_by_mode[2]
+}
+
+fn test_native_dynamic_nullish_equality_keeps_non_nullish_coercion_in_the_vm() {
+	for bulk in [false, true] {
+		native_bulk_functions_for_test = bulk
+		defer { native_bulk_functions_for_test = false }
+		directory := os.join_path(os.temp_dir(), 'vox-native-dynamic-nullish-' + rand.uuid_v4())
+		defer { os.rmdir_all(directory) or {} }
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.profile_native_code()!
+		defer { vm.close_native_code() or {} }
+		mut setup := Script.parse('
+			function compare(a,b,invert) {
+				let left = a, right = b;
+				let result;
+				if (invert === true) result = left != right;
+				else result = left == right;
+				return result;
+			}
+			compare(null, undefined, false);
+		', vm.realm(), 'native-dynamic-nullish-setup.js', unsafe { nil })!
+		assert vm.run(mut setup)!.as_bool()
+		mut tier := vm.native_tier or { panic('Missing native tier') }
+		if bulk {
+			body := tier.observed.filter(it.name.str() == 'compare')[0]
+			assert body.instructions.len >= native_bulk_function_minimum
+			plan := native_bulk_function(body, native_bulk_function_minimum)!
+			equality := plan.steps.filter(it[0] == native_bulk_function_primitive_base + u32(OpCode.loose_equals)
+				|| it[0] == native_bulk_function_primitive_base + u32(OpCode.loose_inequals))
+			assert equality.len == 2
+			assert equality.all(it[4] == u32(native_dynamic_nullish_equality))
+		}
+		selection := tier.observed
+		build := prepare_native_library(selection, directory, '/usr/bin/clang', bulk)!
+		compiled := build.load(build.compile()!)!
+		tier.handle = compiled.handle
+		tier.profiling = false
+		for index, body in selection { tier.set_native_entry(body, compiled.entries[index]) }
+		vm.use_native_code(true)!
+		vm.diagnose_native_code(true)!
+		mut checks := Script.parse('
+			let calls = 0;
+			let object = { [Symbol.toPrimitive]() { calls++; throw 42; } };
+			let both = compare(null, void 0, false);
+			let different = compare(Symbol(), null, true) && !compare(1n, void 0, false)
+				&& compare(null, object, true) && !compare(object, void 0, false);
+			let threw = false;
+			try { compare(object, 42, false); } catch (error) { threw = error === 42; }
+			both && different && compare("42", 42, false) && compare(1n, 1, false)
+				&& threw && calls === 1;
+		', vm.realm(), 'native-dynamic-nullish-check.js', unsafe { nil })!
+		assert vm.run_with_limits(mut checks, ExecutionLimits{max_instructions: 10000})!.as_bool()
+		activity := vm.diagnose_native_code(false)!
+		assert activity.entries == 8
+		mut fallbacks := u64(0)
+		for row in activity.generic_fallbacks {
+			if row.opcode in ['loose_equals', 'loose_inequals'] { fallbacks += row.steps }
+		}
+		assert fallbacks == if native_dynamic_nullish_equality { u64(3) } else { u64(7) }
+		assert vm.execution_context_stack().len == 1 && vm.interpreter_stack().depth() == 0
+	}
 }
 
 fn test_native_strict_equality_keeps_bigint_content_comparison_in_the_vm() {

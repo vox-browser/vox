@@ -120,9 +120,10 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !Nativ
 								u32(op == .loose_inequals), 0]!
 						} else {
 							right := if binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
+							dynamic_nullish := native_dynamic_nullish_equality && op in [.loose_equals, .loose_inequals]
 							step = [native_bulk_function_primitive_base + u32(op),
 								native_slot(instruction.lhs, executable)!, right,
-								native_slot(instruction.dst, executable)!, u32(0), 0]!
+								native_slot(instruction.dst, executable)!, u32(dynamic_nullish), 0]!
 						}
 					}
 				}
@@ -268,7 +269,7 @@ fn write_native_bulk_function_runner(mut source strings.Builder) {
 		for op in ops {
 			if op == .add { continue }
 			kind := native_bulk_function_primitive_base + u32(op)
-			code := native_primitive_step_source(op, 'v[row[1]]', 'v[row[2]]', 'v[row[3]]')
+			code := native_primitive_step_source(op, 'v[row[1]]', 'v[row[2]]', 'v[row[3]]', 'row[4]')
 				.replace('SLOW', 'fallback').replace('BUDGET', 'budget_step(budget,limited,fast_steps);')
 			source.writeln('case ${kind}: { if(budget_empty(budget,limited)) goto fallback; ${code} break; }')
 		}

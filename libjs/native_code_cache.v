@@ -152,7 +152,7 @@ pub mut:
 }
 
 fn native_cache_binary_abi(executable string) !string {
-	return sha256.hexhash('native-disk-binary-v1:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_tagged_integer_addition}:' +
+	return sha256.hexhash('native-disk-binary-v1:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_dynamic_nullish_equality}:${native_tagged_integer_addition}:' +
 		os.read_file(executable)!)
 }
 
@@ -180,7 +180,7 @@ $if prod {
 	// documentation rebuilds can continue to share native code.
 	fn native_cache_abi_source_parts() []string {
 		return [
-			'native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_tagged_integer_addition}:${native_primitive_layout_identity()}:',
+			'native-disk-v4:${native_cache_runtime_mode()}:${os.user_os()}:${os.uname().machine}:${native_nullish_literal_equality}:${native_dynamic_nullish_equality}:${native_tagged_integer_addition}:${native_primitive_layout_identity()}:',
 			$embed_file('@VMODROOT/libjs/native_tier.v').to_string(),
 			$embed_file('@VMODROOT/libjs/native_bulk_moves.v').to_string(),
 			$embed_file('@VMODROOT/libjs/native_bulk_steps.v').to_string(),
