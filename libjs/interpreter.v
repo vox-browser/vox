@@ -40,6 +40,8 @@ pub fn (mut vm VM) consume_execution_budget() ! {
 	}
 }
 
+const direct_typeof_dispatch = os.getenv('VOX_LIBJS_DIRECT_TYPEOF_DISPATCH') != '0'
+
 fn typeof_value(value Value) string {
 	if value.is_function() { return 'function' }
 	return match value.tag() {
@@ -51,6 +53,31 @@ fn typeof_value(value Value) string {
 		.bigint { 'bigint' }
 		else { 'object' }
 	}
+}
+
+// All type names are immutable and rooted by the VM before execution.
+@[inline]
+fn (vm &VM) cached_typeof(value Value) Value {
+	text := match value.tag() {
+		.undefined { vm.cached_strings.undefined }
+		.boolean { vm.cached_strings.boolean }
+		.int32, .double { vm.cached_strings.number }
+		.string { vm.cached_strings.string }
+		.symbol { vm.cached_strings.symbol }
+		.bigint { vm.cached_strings.bigint }
+		.object {
+			object := unsafe { &Object(value.bits) }
+			if object.function_slots.callable != none { vm.cached_strings.function }
+			else { vm.cached_strings.object }
+		}
+		else { vm.cached_strings.object }
+	}
+	return Value.from_string(text)
+}
+
+fn (mut vm VM) typeof_result(value Value) Value {
+	if direct_typeof_dispatch { return vm.cached_typeof(value) }
+	return Value.from_string(vm.create_string_from_str(typeof_value(value)))
 }
 
 // Borrow the executable-owned instruction. A value parameter passed on to
@@ -173,7 +200,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = Value.from_bool(!left.to_boolean())
 		}
 		.typeof_op {
-			result = Value.from_string(vm.create_string_from_str(typeof_value(left)))
+			result = vm.typeof_result(left)
 		}
 		.enter_scope {
 			frame.lexical_environment = Environment(DeclarativeEnvironment.create(frame.lexical_environment))
@@ -586,6 +613,7 @@ enum InlineHandler as u8 {
 	function_body_entry
 	loose_equality
 	binding_creation
+	typeof_value
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -618,6 +646,7 @@ fn compute_inline_handlers() []u8 {
 				if inline_loose_equality { InlineHandler.loose_equality } else { InlineHandler.slow }
 			}
 			.not_op { InlineHandler.logical_not }
+			.typeof_op { if direct_typeof_dispatch { InlineHandler.typeof_value } else { InlineHandler.slow } }
 			.bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift,
 			.unsigned_right_shift { InlineHandler.number_bitwise }
 			.increment, .decrement { InlineHandler.increment }
@@ -985,6 +1014,17 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 					if u64(value.bits) != value_empty_bits {
 						unsafe {
 							values[slot.dst] = Value.from_bool(!value.to_boolean())
+						}
+						pc++
+						continue
+					}
+				}
+				.typeof_value {
+					value := unsafe { values[slot.lhs] }
+					if u64(value.bits) != value_empty_bits {
+						unsafe { values[slot.dst] = vm.cached_typeof(value) }
+						if mut tier := vm.native_tier {
+							if tier.diagnostics { tier.activity.interpreted_typeof_steps++ }
 						}
 						pc++
 						continue

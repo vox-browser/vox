@@ -102,6 +102,7 @@ pub mut:
 	interpreted_this_read_steps u64
 	native_in_steps u64
 	interpreted_in_steps u64
+	interpreted_typeof_steps u64
 	native_iterator_advance_steps u64
 	interpreted_iterator_advance_steps u64
 	native_function_body_entries u64

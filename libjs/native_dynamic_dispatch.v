@@ -335,16 +335,16 @@ fn (mut vm VM) execute_binding_read(instruction &Instruction, executable &Execut
 	}
 	if use_compact_reference_reads() {
 		value, _ := vm.resolve_compact_read(executable.get_identifier(instruction.identifier), instruction.strict, false, instruction.op == .typeof_binding)!
-		return if instruction.op == .typeof_binding { Value.from_string(vm.create_string_from_str(typeof_value(value))) } else { value }
+		return if instruction.op == .typeof_binding { vm.typeof_result(value) } else { value }
 	}
 	reference := vm.resolve_binding(executable.get_identifier(instruction.identifier),
 		instruction.strict, none)!
 	if instruction.op == .typeof_binding && reference.is_unresolvable() {
-		return Value.from_string(vm.create_string_from_str('undefined'))
+		return vm.typeof_result(js_undefined())
 	} else {
 		value := reference.get_value(mut vm)!
 		return if instruction.op == .typeof_binding {
-			Value.from_string(vm.create_string_from_str(typeof_value(value)))
+			vm.typeof_result(value)
 		} else {
 			value
 		}
