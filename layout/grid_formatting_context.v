@@ -54,6 +54,11 @@ enum GridFlexibleMinimumPhase {
 	max_content
 }
 
+const skip_empty_grid_flexible_phases = os.getenv('VOX_SKIP_EMPTY_GRID_FLEXIBLE_PHASES') != '0'
+const report_empty_grid_flexible_phases = os.getenv('VOX_DIAGNOSTIC_EMPTY_GRID_FLEXIBLE_PHASES') == '1'
+const grid_flexible_minimum_phases = [GridFlexibleMinimumPhase.intrinsic, .min_content,
+	.limited_max_content, .max_content]!
+
 fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMinimumPhase, columns bool, available_size AvailableSize) bool {
 	return match phase {
 		.intrinsic {
@@ -67,6 +72,24 @@ fn grid_flexible_minimum_phase_dominates(track GridTrack, phase GridFlexibleMini
 		.limited_max_content { track.auto_min || track.max_content_min }
 		.max_content { track.max_content_min }
 	}
+}
+
+fn grid_flexible_minimum_phase_mask(tracks []GridTrack, columns bool, available_size AvailableSize) u8 {
+	mut phases := u8(0)
+	all_phases := if available_size.is_max_content() { u8(0b1111) } else { u8(0b1011) }
+	for track in tracks {
+		// A 0fr track can participate when its flexible sizing function has
+		// an intrinsic minimum.
+		if !track.flexible && track.flex <= 0 { continue }
+		for phase in grid_flexible_minimum_phases {
+			bit := u8(1) << u8(phase)
+			if all_phases & bit != 0 && grid_flexible_minimum_phase_dominates(track, phase, columns, available_size) {
+				phases |= bit
+			}
+		}
+		if phases == all_phases { break }
+	}
+	return phases
 }
 
 struct GridItemPlacement {
@@ -2020,9 +2043,29 @@ fn grid_item_minimum_outer_inline_contribution(mut state LayoutState, item &Node
 // this for all items together so overlapping items do not cumulatively grow a
 // track; only the largest contribution assigned to that track is applied.
 fn increase_grid_flexible_tracks_for_spanning_items(mut state LayoutState, container &Node, container_state &UsedValues, mut tracks []GridTrack, placements []GridItemPlacement, columns bool, available_size AvailableSize, gap CSSPixels, percentage_basis CSSPixels, available_height_is_definite bool) {
-	for phase in [GridFlexibleMinimumPhase.intrinsic, .min_content, .limited_max_content,
-		.max_content] {
+	active_phases := if skip_empty_grid_flexible_phases {
+		grid_flexible_minimum_phase_mask(tracks, columns, available_size)
+	} else { u8(0b1111) }
+	mut tracks_normalized := false
+	for phase in grid_flexible_minimum_phases {
 		if phase == .limited_max_content && !available_size.is_max_content() {
+			continue
+		}
+		if active_phases & (u8(1) << u8(phase)) == 0 {
+			// Empty phases used to apply zero contributions. Preserve that
+			// floor before any later phase inspects the base and growth limit.
+			if !tracks_normalized {
+				for mut track in tracks {
+					track.base_size = css_pixels_max(track.base_size, CSSPixels.new(0))
+					if track.has_growth_limit {
+						track.growth_limit = css_pixels_max(track.growth_limit, track.base_size)
+					}
+				}
+				tracks_normalized = true
+			}
+			if report_empty_grid_flexible_phases && placements.len > 0 {
+				eprintln('Vox grid flexible phase skipped: ${phase} / ${placements.len} placements')
+			}
 			continue
 		}
 		mut track_contributions := []CSSPixels{len: tracks.len}
@@ -2128,6 +2171,7 @@ fn increase_grid_flexible_tracks_for_spanning_items(mut state LayoutState, conta
 				tracks[index].growth_limit = tracks[index].base_size
 			}
 		}
+		tracks_normalized = true
 	}
 }
 
