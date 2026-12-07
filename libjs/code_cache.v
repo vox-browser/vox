@@ -141,6 +141,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
 			'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
 			'VOX_LIBJS_CODE_CACHE_LAZY_ENTRY_SCRATCH',
+			'VOX_LIBJS_CODE_CACHE_GATHER_PAYLOAD',
 			'VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS',
 			'VOX_LIBJS_NATIVE_TEMPLATE_STACK_BOUNDS',
 			'VOX_LIBJS_BORROW_COMPILER_STATEMENTS',
@@ -551,12 +552,12 @@ fn (mut source CodeCacheSource) write(directory string, path string) ! {
 }
 
 fn (mut source CodeCacheSource) write_in_workspace(directory string, path string) ! {
-	encoded := encode_code_cache(source)!
 	publish_mapped := $if macos || linux { code_cache_publish_mapped } $else { false }
+	encoded := encode_code_cache_file(source, publish_mapped && code_cache_gather_payload)!
 	mut mapped := []u8{}
 	mut replaced := i64(0)
 	if publish_mapped {
-		mapped, replaced = publish_mapped_code_cache(path, encoded.bytes)!
+		mapped, replaced = publish_encoded_code_cache(path, encoded)!
 	} else {
 		os.mkdir_all(os.dir(path))!
 		temporary := path + '.${os.getpid()}.tmp'
@@ -568,15 +569,18 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 		}
 	}
 	if report_syntax_release {
-		eprintln('LibJS code cache: wrote ${encoded.bytes.len} B with ${source.stored_count()} functions for ${source.parsed.source_text.len} B of source')
+		eprintln('LibJS code cache: wrote ${encoded.size} B with ${source.stored_count()} functions for ${source.parsed.source_text.len} B of source')
+		if encoded.spans.len > 0 {
+			eprintln('LibJS code cache: published ${encoded.size - encoded.bytes.len} borrowed payload bytes')
+		}
 	}
 	{
 		persistent := platform.enter_persistent()
 		defer { platform.leave_persistent(persistent) }
 		if mapped.len == 0 {
-			mapped = if publish_mapped { encoded.bytes.clone() } else { map_code_cache_file(path)! }
+			mapped = if publish_mapped { encoded.materialize() } else { map_code_cache_file(path)! }
 		}
-		if mapped.len != encoded.bytes.len { return error('a written file changed') }
+		if mapped.len != encoded.size { return error('a written file changed') }
 		source.bytes = mapped
 		source.top_level_offset = encoded.top_level
 		source.code_table = encoded.code_table
@@ -594,7 +598,7 @@ fn (mut source CodeCacheSource) write_in_workspace(directory string, path string
 		for index, offset in encoded.synthesized { source.synthesized_offsets[index] = offset }
 		source.drop_pending()
 		source.complete_written = source.complete
-		account_code_cache_write(directory, i64(encoded.bytes.len) - replaced)
+		account_code_cache_write(directory, i64(encoded.size) - replaced)
 	}
 }
 
@@ -750,6 +754,8 @@ fn (mut w CodeWriter) stored_or_pending(source &CodeCacheSource, offset int, pen
 struct EncodedCodeCache {
 mut:
 	bytes       []u8
+	size        int
+	spans       []CodeCachePayloadSpan
 	top_level   int
 	code_table  int
 	function_records_end int
@@ -806,11 +812,19 @@ fn (mut w CodeWriter) reserve_table(count int) int {
 }
 
 fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
+	return encode_code_cache_file(source, false)
+}
+
+fn encode_code_cache_file(source &CodeCacheSource, gather_payload bool) !EncodedCodeCache {
 	mut result := EncodedCodeCache{}
 	parsed := source.parsed
 	count := parsed.function_table.entries.len
-	mut w := CodeWriter{}
-	if !code_cache_legacy_file_writer {
+	gather := gather_payload && !code_cache_legacy_file_writer
+		&& parsed.source_text.len + source.pending_len + source.bytes.len >= code_cache_minimum_gather_size
+	mut w := CodeCacheFileWriter{gather_payload: gather}
+	if gather {
+		w.bytes.ensure_cap(4096 + count * 8)
+	} else if !code_cache_legacy_file_writer {
 		// Reserve the known data before emitting headers. In the common
 		// first write the text and pending code account for most of the file.
 		mut base := parsed.source_text.len
@@ -889,7 +903,7 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 		w.u32(0)
 	}
 	head := w.bytes.len
-	if code_cache_reserve_initial_payload && !code_cache_legacy_file_writer
+	if code_cache_reserve_initial_payload && !code_cache_legacy_file_writer && !gather
 		&& source.bytes.len == 0 && parsed.source_text.len + source.pending_len >= 64 * 1024 {
 		// The first estimate omitted the header and UTF-16 copy. Grow
 		// before appending the large payload so only the header moves.
@@ -902,15 +916,15 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 			w.bytes.ensure_cap(int(needed))
 		}
 	}
-	w.put_u32(text_position, u32(w.bytes.len))
-	w.append_span(parsed.source_text.str, parsed.source_text.len)
+	w.put_u32(text_position, u32(w.file_position()))
+	w.append_payload(parsed.source_text.str, parsed.source_text.len)
 	w.u8(0)
 	if units.len > 0 {
-		w.align()
-		result.units_offset = w.bytes.len
+		w.align_payload(2)
+		result.units_offset = w.file_position()
 		result.units_count = units.len
-		w.put_u32(units_position, u32(w.bytes.len))
-		w.append_span(unsafe { &u8(units.data) }, units.len * 2)
+		w.put_u32(units_position, u32(result.units_offset))
+		w.append_payload(unsafe { &u8(units.data) }, units.len * 2)
 	}
 	result.top_level = w.place(source, source.top_level_offset, source.top_level_pending, top_level_position)!
 	w.write_function_executables(source, result.code_table, count)!
@@ -918,18 +932,20 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 		result.synthesized[index] = w.place(source, source.synthesized_offsets[index] or { -1 },
 			source.synthesized_pending[index] or { CodeSpan{} }, element_positions[position])!
 	}
-	if u64(w.bytes.len) > 0x7fffffff { return error('LibJS code cache: too large') }
-	w.put_u32(prefix, u32(w.bytes.len))
+	result.size = w.file_position()
+	if u64(result.size) > 0x7fffffff { return error('LibJS code cache: too large') }
+	w.put_u32(prefix, u32(result.size))
 	w.put_u32(prefix + 4, u32(head))
 	// Last: the tables in the head hold every position by now.
 	digest := hash.wyhash_c(unsafe { &u8(w.bytes.data) + start }, u64(head - start), code_cache_hash_seed)
 	w.put_u32(prefix + 8, u32(digest))
 	w.put_u32(prefix + 12, u32(digest >> 32))
 	result.bytes = w.bytes
+	result.spans = w.payload_spans
 	return result
 }
 
-fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table int, count int) ! {
+fn (mut w CodeCacheFileWriter) write_function_executables(source &CodeCacheSource, table int, count int) ! {
 	if !code_cache_compact_rewrite || code_cache_legacy_file_writer {
 		for index in 0 .. count {
 			if !source.has_function(index) { continue }
@@ -960,7 +976,7 @@ fn (mut w CodeWriter) write_function_executables(source &CodeCacheSource, table 
 // The first publication has no file offsets. Copy pending records together
 // only when their physical order agrees with the function table and the
 // pending gap is exactly the zero padding the file would have written.
-fn (mut w CodeWriter) write_pending_function_spans(source &CodeCacheSource, table int, count int) {
+fn (mut w CodeCacheFileWriter) write_pending_function_spans(source &CodeCacheSource, table int, count int) {
 	mut first := -1
 	mut end := 0
 	mut displacement := 0
@@ -969,18 +985,18 @@ fn (mut w CodeWriter) write_pending_function_spans(source &CodeCacheSource, tabl
 		span := source.function_pending[index] or { continue }
 		if first < 0 || span.offset != ((end + 7) & ~7) {
 			if first >= 0 {
-				w.append_span(unsafe { source.pending + first }, end - first)
+				w.append_payload(unsafe { source.pending + first }, end - first)
 				copied++
 			}
-			w.align_to(8)
+			w.align_payload(8)
 			first = span.offset
-			displacement = w.bytes.len - first
+			displacement = w.file_position() - first
 		}
 		end = span.offset + span.len
 		w.put_u32(table + 4 * index, u32(span.offset + displacement))
 	}
 	if first >= 0 {
-		w.append_span(unsafe { source.pending + first }, end - first)
+		w.append_payload(unsafe { source.pending + first }, end - first)
 		copied++
 	}
 	if report_syntax_release && copied > 0 {
@@ -991,7 +1007,7 @@ fn (mut w CodeWriter) write_pending_function_spans(source &CodeCacheSource, tabl
 // The previous publication wrote bodies in index order with zero padding.
 // Copy a run up to the last record's end. A new body splits the run and is
 // aligned separately, even if its index had no bytes in the previous file.
-fn (mut w CodeWriter) write_function_spans(source &CodeCacheSource, table int, count int) ! {
+fn (mut w CodeCacheFileWriter) write_function_spans(source &CodeCacheSource, table int, count int) ! {
 	mut first := -1
 	mut last := -1
 	mut displacement := 0
@@ -1001,9 +1017,9 @@ fn (mut w CodeWriter) write_function_spans(source &CodeCacheSource, table int, c
 		position := table + 4 * index
 		if offset > 0 {
 			if first < 0 {
-				w.align_to(8)
+				w.align_payload(8)
 				first = offset
-				displacement = w.bytes.len - offset
+				displacement = w.file_position() - offset
 			}
 			last = offset
 			w.put_u32(position, u32(offset + displacement))
@@ -1025,12 +1041,12 @@ fn (mut w CodeWriter) write_function_spans(source &CodeCacheSource, table int, c
 	}
 }
 
-fn (mut w CodeWriter) append_function_span(bytes []u8, first int, last int) ! {
+fn (mut w CodeCacheFileWriter) append_function_span(bytes []u8, first int, last int) ! {
 	if first > last {
 		return error('truncated LibJS code cache record')
 	}
 	end := stored_executable_end(bytes, last)!
-	w.append_span(unsafe { &u8(bytes.data) + first }, end - first)
+	w.append_payload(unsafe { &u8(bytes.data) + first }, end - first)
 }
 
 @[inline]
@@ -1082,10 +1098,18 @@ fn (mut w CodeWriter) write_function_records(source &CodeCacheSource, record_tab
 }
 
 // Appends an executable and records where in the head's table.
-fn (mut w CodeWriter) place(source &CodeCacheSource, offset int, pending CodeSpan, table_position int) !int {
-	w.align_to(8)
-	position := w.bytes.len
-	w.stored_or_pending(source, offset, pending)!
+fn (mut w CodeCacheFileWriter) place(source &CodeCacheSource, offset int, pending CodeSpan, table_position int) !int {
+	w.align_payload(8)
+	position := w.file_position()
+	if !w.gather_payload {
+		w.stored_or_pending(source, offset, pending)!
+	} else if offset >= 0 {
+		end := stored_executable_end(source.bytes, offset)!
+		w.append_payload(unsafe { &u8(source.bytes.data) + offset }, end - offset)
+	} else {
+		if pending.len == 0 { return error('LibJS code cache: missing executable') }
+		w.append_payload(unsafe { source.pending + pending.offset }, pending.len)
+	}
 	w.put_u32(table_position, u32(position))
 	return position
 }

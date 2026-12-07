@@ -9,10 +9,51 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
+typedef struct {
+    const unsigned char *data;
+    size_t size;
+} VoxCodeCachePart;
+
+static int vox_write_code_cache_parts(int fd, const VoxCodeCachePart *parts, size_t count)
+{
+    // Use the POSIX minimum vector limit and keep
+    // the array bounded. Advance the live vector on partial writes.
+    struct iovec vectors[16];
+    for (size_t first = 0; first < count;) {
+        int length = 0;
+        for (; first < count && length < 16; ++first) {
+            if (!parts[first].size) continue;
+            vectors[length++] = (struct iovec){(void *)parts[first].data, parts[first].size};
+        }
+        struct iovec *next = vectors;
+        while (length) {
+            ssize_t written = length == 1 ? write(fd, next->iov_base, next->iov_len)
+                                          : writev(fd, next, length);
+            if (written < 0) {
+                if (errno == EINTR) continue;
+                return errno;
+            }
+            if (written == 0) return EIO;
+            size_t consumed = (size_t)written;
+            while (length && consumed >= next->iov_len) {
+                consumed -= next->iov_len;
+                next++;
+                length--;
+            }
+            if (length && consumed) {
+                next->iov_base = (unsigned char *)next->iov_base + consumed;
+                next->iov_len -= consumed;
+            }
+        }
+    }
+    return 0;
+}
+
 static int vox_publish_mapped_code_cache(const char *path, char *temporary,
-    const unsigned char *bytes, size_t size, int64_t *replaced, void **mapping)
+    const VoxCodeCachePart *parts, size_t count, size_t size, int64_t *replaced, void **mapping)
 {
     int fd = mkstemps(temporary, 4);
     if (fd < 0) return errno;
@@ -20,12 +61,7 @@ static int vox_publish_mapped_code_cache(const char *path, char *temporary,
     int failure = 0;
     void *address = MAP_FAILED;
     if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) failure = errno;
-    for (size_t offset = 0; !failure && offset < size;) {
-        ssize_t written = write(fd, bytes + offset, size - offset);
-        if (written > 0) offset += (size_t)written;
-        else if (written == 0) failure = EIO;
-        else if (errno != EINTR) failure = errno;
-    }
+    if (!failure) failure = vox_write_code_cache_parts(fd, parts, count);
     if (!failure) address = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
     if (close(fd) < 0 && !failure) failure = errno;
 

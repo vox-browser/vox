@@ -37,6 +37,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
 		'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
 		'VOX_LIBJS_CODE_CACHE_LAZY_ENTRY_SCRATCH',
+		'VOX_LIBJS_CODE_CACHE_GATHER_PAYLOAD',
 		'VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS',
 		'VOX_LIBJS_NATIVE_TEMPLATE_STACK_BOUNDS',
 		'VOX_LIBJS_BORROW_COMPILER_STATEMENTS',
@@ -1073,8 +1074,8 @@ fn test_first_cache_write_preserves_pending_order_alignment_and_gaps() {
 		if index >= 0 { source.function_pending[index] = span }
 	}
 
-	mut expected := CodeWriter{}
-	mut actual := CodeWriter{}
+	mut expected := CodeCacheFileWriter{}
+	mut actual := CodeCacheFileWriter{}
 	count := 8
 	table := expected.reserve_table(count)
 	assert actual.reserve_table(count) == table
@@ -1089,6 +1090,53 @@ fn test_first_cache_write_preserves_pending_order_alignment_and_gaps() {
 	assert actual.bytes == expected.bytes
 	assert code_table_entry(actual.bytes, table, 3) == 0
 	assert code_table_entry(actual.bytes, table, 7) == 0
+}
+
+fn test_borrowed_cache_payload_preserves_bytes_and_offsets_across_publications() {
+	if code_cache_legacy_file_writer { return }
+	mut text := '/*' + '名前'.repeat(16 << 10) + '*/'
+	for index in 0 .. 28 { text += 'function f${index}() {}\n' }
+	parsed := parse_source_releasable(text, .script, ParseOptions{})
+	mut source := CodeCacheSource{parsed: parsed}
+	defer { source.drop_pending() }
+	end := Instruction{op: .end, lhs: Operand.constant(0)}
+	small := &Executable{
+		constants: [Value.from_i32(42)]
+		instructions: [end]
+		bytecode_length: 1
+	}
+	large := &Executable{...small, instructions: []Instruction{len: 256, init: end}, bytecode_length: 256}
+	source.top_level_pending = source.encode_pending(small, false) or { panic('missing top level') }
+	for index := parsed.function_table.entries.len - 1; index > 0; index-- {
+		executable := if index % 2 == 0 { large } else { small }
+		span := source.encode_pending(executable, false) or { panic('missing function') }
+		source.function_pending[index] = span
+	}
+	parsed.release_syntax()
+	flat := encode_code_cache(&source)!
+	gathered := encode_code_cache_file(&source, true)!
+	assert gathered.file_parts().len > 16
+	if gathered.materialize() != flat.bytes { panic('gathered bytecode differs from flat encoding') }
+	assert gathered.size == flat.bytes.len && gathered.top_level == flat.top_level
+	assert gathered.units_offset == flat.units_offset && gathered.code_table == flat.code_table
+	$if macos || linux {
+		directory := os.join_path(os.temp_dir(), 'vox-cache-gathered-${os.getpid()}')
+		defer { os.rmdir_all(directory) or {} }
+		path := os.join_path(directory, 'cache.jscc')
+		mapped, replaced := publish_encoded_code_cache(path, gathered)!
+		assert replaced == 0
+		if mapped != flat.bytes { panic('publication bytes differ from flat encoding') }
+		source.write(directory, path)!
+		span := source.encode_pending(large, false) or { panic('missing function for rewrite') }
+		source.function_pending[0] = span
+		rewrite := encode_code_cache_file(&source, true)!
+		expected := encode_code_cache(&source)!
+		assert rewrite.spans.len > 0
+		if rewrite.materialize() != expected.bytes { panic('gathered rewrite differs from flat encoding') }
+		new_mapping, old_size := publish_encoded_code_cache(path, rewrite)!
+		assert old_size == flat.bytes.len
+		if new_mapping != expected.bytes || mapped != flat.bytes { panic('publication changed a mapped cache') }
+	}
 }
 
 fn test_executable_header_bounds_content_and_unaligned_offset() {
