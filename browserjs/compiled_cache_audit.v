@@ -15,6 +15,7 @@ pub:
 	function_bytecode          libjs.FunctionCompilationActivity
 	pending_native             []libjs.NativePendingExecutableDiagnostic
 	module_preparation         NativeModulePreparationAudit
+	script_preparation         NativeScriptPreparationAudit
 	native_execution           ?libjs.NativeCodeActivity
 	frame_value_pool           ?libjs.FrameValuePoolActivity
 	shape_append_hits          u64
@@ -47,6 +48,10 @@ pub fn (runtime &Runtime) compiled_code_cache_audit() CompiledJavaScriptCacheAud
 		module_preparation:         NativeModulePreparationAudit{
 			...runtime.libjs_native_template_audit_
 			pending_modules: runtime.pending_native_module_template_count()
+		}
+		script_preparation:         NativeScriptPreparationAudit{
+			...runtime.libjs_native_script_audit_
+			pending_scripts: runtime.libjs_native_script_jobs_.len
 		}
 	}
 }

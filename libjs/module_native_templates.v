@@ -224,6 +224,36 @@ pub fn (mut module_record SourceTextModule) prepare_native_function_templates(mu
 	return prepare_native_source_templates(mut vm, mut cache, source, module_record.module_filename, start, limit)
 }
 
+// The idle key resolver can stop deferring new keys before a document has
+// finished loading its classic scripts. Keep the initial cache identity.
+pub fn (vm &VM) can_prepare_native_script_templates(script &Script) bool {
+	tier := vm.native_tier or { return false }
+	cache := tier.persistent or { return false }
+	return cache.new_document_cache && script.parsed != unsafe { nil }
+		&& script.parsed.function_table.entries.len > 0
+}
+
+// Compile uncalled classic-script functions in the script's realm, without
+// evaluating the program or instantiating its declarations.
+pub fn (mut script Script) prepare_native_function_templates(mut vm VM, start int, limit int) !NativeModuleTemplateBatch {
+	if start < 0 || limit <= 0 { return error('Invalid native script template range') }
+	if !vm.native_code_cache_is_idle() { return error('Native template preparation requires an idle VM') }
+	tier := vm.native_tier or { return NativeModuleTemplateBatch{ done: true } }
+	mut cache := tier.persistent or { return NativeModuleTemplateBatch{ done: true } }
+	if script.parsed == unsafe { nil } || start > script.parsed.function_table.entries.len {
+		return error('Native script template start exceeds the source table')
+	}
+	mut context := ExecutionContext.create(0, [], 0)
+	context.realm = script.realm
+	context.lexical_environment = Environment(script.realm.global_environment_record())
+	context.variable_environment = context.lexical_environment
+	context.script_or_module = ScriptOrModule.from_script(&script)
+	vm.push_execution_context_checked(mut context)!
+	defer { vm.pop_current_context() }
+	source := if cached := script.cached_executable { cached } else { vm.compile_or_load_script(mut script)! }
+	return prepare_native_source_templates(mut vm, mut cache, source, script.filename, start, limit)
+}
+
 fn prepare_native_source_templates(mut vm VM, mut cache NativeCodeCache, source &Executable,
 	filename string, start int, limit int) !NativeModuleTemplateBatch {
 	parsed := source.parsed_source

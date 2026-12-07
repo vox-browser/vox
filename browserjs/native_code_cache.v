@@ -145,7 +145,8 @@ fn (runtime &Runtime) schedule_document_native_cache() {
 }
 
 fn (runtime &Runtime) has_pending_native_cache_work() bool {
-	return runtime.native_code_cache_stats().pending_executables > 0 || runtime.has_pending_native_module_templates()
+	return runtime.native_code_cache_stats().pending_executables > 0
+		|| runtime.has_pending_native_module_templates() || runtime.libjs_native_script_jobs_.len > 0
 }
 
 fn (runtime &Runtime) native_cache_quiet_delay_ms(now u64) int {
@@ -194,7 +195,11 @@ fn (mut runtime Runtime) advance_document_native_cache() {
 				return
 			}
 			runtime.libjs_native_cache_deadline_ = now
-			runtime.prepare_native_module_templates_batch()
+			if runtime.has_pending_native_module_templates() {
+				runtime.prepare_native_module_templates_batch()
+			} else if runtime.libjs_native_script_jobs_.len > 0 {
+				runtime.prepare_native_script_templates_batch()
+			}
 			runtime.agent_vm.start_background_native_cache_batch(options) or {
 				runtime.fail_document_native_cache(err)
 				return

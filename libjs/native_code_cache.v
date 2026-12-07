@@ -29,6 +29,7 @@ struct NativeCodeCache {
 	measure_startup_work bool
 	generated_code_identity bool
 	scope_revisit_templates bool
+	new_document_cache bool
 mut:
 	checked       []&Executable
 	keys          map[voidptr]string
@@ -282,19 +283,16 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 		base_abi
 	}
 	path := os.join_path(directory, abi)
-	mut created := false
-	if options.defer_keys_for_new_cache {
-		os.mkdir_all(directory)!
-		// The successful mkdir identifies the creator even when two documents
-		// share a profile. An existing directory can already have entries.
-		if _ := os.mkdir(path) {
-			created = true
-		} else {
-			os.mkdir_all(path)!
-		}
+	os.mkdir_all(directory)!
+	// The successful mkdir identifies the creator even when two documents
+	// share a profile. An existing directory can already have entries.
+	created := if _ := os.mkdir(path) {
+		true
 	} else {
 		os.mkdir_all(path)!
+		false
 	}
+	defer_keys := created && options.defer_keys_for_new_cache
 	vm.ensure_native_type_names()
 	packaged := packaged_native_compiler()
 	arm64_runner := existing_native_compiler_asset(packaged.arm64)
@@ -306,13 +304,14 @@ pub fn (mut vm VM) enable_native_code_cache_with_options(directory string, compi
 			compiler: compiler
 			arm64_runner: arm64_runner
 			packaged_compiler: packaged
-			measure_startup_work: created && native_cache_startup_measured_work && native_cache_startup_work_score
+			measure_startup_work: defer_keys && native_cache_startup_measured_work && native_cache_startup_work_score
 				&& native_cache_prioritize_startup && !native_regenerate_packaged_preamble
 				&& native_packaged_arm64_batches_enabled(arm64_runner, compiler) && os.is_file(packaged.object)
 			abi: abi
 			generated_code_identity: options.generated_code_identity
 			scope_revisit_templates: scope_revisit_native_templates && options.defer_keys_for_new_cache && !created
-			collect_cold_executables: created
+			new_document_cache: created
+			collect_cold_executables: defer_keys
 		}
 	}
 }

@@ -139,6 +139,9 @@ mut:
 	libjs_native_template_jobs_ []&NativeModulePreparationJob
 	libjs_native_template_seen_ map[voidptr]bool
 	libjs_native_template_audit_ NativeModulePreparationAudit
+	libjs_native_script_jobs_ []&NativeScriptPreparationJob
+	libjs_native_script_seen_ map[string]&libjs.ParsedSource
+	libjs_native_script_audit_ NativeScriptPreparationAudit
 	libjs_native_cache_failed_ bool
 	libjs_native_cache_partition_ string
 	libjs_frontend_cache_hits_ u64
@@ -353,6 +356,10 @@ fn (runtime &Runtime) execute_prepared(script &PreparedScript, stringify_result 
 			parsed:         script.frontend
 			is_strict_mode: script.frontend.is_strict_mode
 		}
+		if !stringify_result && runtime.scripting_settings_ != none {
+			mut owner := unsafe { &Runtime(runtime) }
+			owner.queue_native_script_templates(record)
+		}
 		value := vm.run_with_limits(mut record, runtime.libjs_execution_limits()) or {
 			return error(libjs_exception_message(err))
 		}
@@ -484,6 +491,8 @@ pub fn (mut runtime Runtime) close() {
 	runtime.libjs_modules_.clear()
 	runtime.libjs_native_template_jobs_.clear()
 	runtime.libjs_native_template_seen_.clear()
+	runtime.libjs_native_script_jobs_.clear()
+	runtime.libjs_native_script_seen_.clear()
 	if wakeup := runtime.document_state_wakeup_ {
 		runtime.document_state_wakeup_ = none
 		platform.release_closure(voidptr(wakeup))
