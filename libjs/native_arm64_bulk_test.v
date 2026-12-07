@@ -46,7 +46,12 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		mut copied := NativeBulkTables{binary: true}
 		mut copied_fast_count := 0
 		for index, executable in selected {
-			plan := native_bulk_function(executable, 1)!
+			mut steps := [][6]u32{len: executable.instructions.len}
+			plan := lower_native_bulk_function(executable, mut steps, false)!
+			mut direct_steps := [][6]u32{len: executable.instructions.len}
+			direct := lower_native_bulk_function(executable, mut direct_steps, true)!
+			assert direct.steps == plan.steps && direct.properties == plan.properties
+			assert direct.fast_count == plan.fast_count
 			entry := entries[index]
 			assert entry.length == u32(plan.steps.len) && entry.steps_offset == copied.data.len
 			copied.append_words(&plan.steps[0][0], plan.steps.len, 6, false)
@@ -150,6 +155,13 @@ fn test_arm64_bulk_object_preserves_arguments_guards_resume_and_fallback() {
 		assert linked.mapping == unsafe { nil }
 		for index, executable in selected { tier.set_native_entry(executable, linked.entries[index]) }
 		assert vm.run(mut script)!.as_string().str() == expected
+	}
+}
+
+fn test_native_bulk_opcode_table_matches_primitive_lists() {
+	for index in 0 .. opcode_count {
+		op := unsafe { OpCode(index) }
+		assert native_bulk_primitive_kind(op, true) == native_bulk_primitive_kind(op, false)
 	}
 }
 

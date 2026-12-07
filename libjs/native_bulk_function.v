@@ -6,6 +6,7 @@ import strings
 const native_bulk_functions_enabled = os.getenv('VOX_LIBJS_NATIVE_WHOLE_PLANS') != '0'
 const native_move_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_MOVE_PAIRS') != '0'
 const native_binding_property_pairs_enabled = os.getenv('VOX_LIBJS_NATIVE_BINDING_PROPERTY_PAIRS') != '0'
+const direct_native_bulk_lowering = os.getenv('VOX_LIBJS_DIRECT_NATIVE_BULK_LOWERING') != '0'
 const native_bulk_function_minimum = 12
 const native_bulk_function_primitive_base = 32
 const native_plan_move = u32(7)
@@ -53,20 +54,53 @@ struct NativeBulkFunction {
 	fast_count int
 }
 
+enum NativeBulkPrimitiveKind as u8 {
+	none
+	unary
+	binary
+}
+
+const native_bulk_primitive_kinds = build_native_bulk_primitive_kinds()
+
+fn build_native_bulk_primitive_kinds() [opcode_count]NativeBulkPrimitiveKind {
+	mut kinds := [opcode_count]NativeBulkPrimitiveKind{}
+	for op in native_primitive_unary_ops { kinds[int(op)] = .unary }
+	for op in native_primitive_binary_ops { kinds[int(op)] = .binary }
+	return kinds
+}
+
+@[inline]
+fn native_bulk_primitive_kind(op OpCode, direct bool) NativeBulkPrimitiveKind {
+	if direct {
+		index := u32(op)
+		if index >= u32(opcode_count) { return .none }
+		return unsafe { (&native_bulk_primitive_kinds[0])[index] }
+	}
+	if op in native_primitive_binary_ops { return .binary }
+	if op in native_primitive_unary_ops { return .unary }
+	return .none
+}
+
 fn native_bulk_function(executable &Executable, minimum int) !NativeBulkFunction {
 	count := executable.instructions.len
 	if count < minimum || count != int(executable.bytecode_length) {
 		return NativeBulkFunction{}
 	}
 	mut steps := [][6]u32{len: count}
-	return lower_native_bulk_function(executable, mut steps)
+	return lower_native_bulk_function(executable, mut steps, direct_native_bulk_lowering)
 }
 
-fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !NativeBulkFunction {
+fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32, direct bool) !NativeBulkFunction {
 	count := steps.len
+	if executable.instructions.len != count { return error('Invalid native plan length') }
+	// The caller owns the fixed instruction stream and equally sized step
+	// buffer. Property rows use their own array and cannot move either buffer.
+	instructions := unsafe { &Instruction(executable.instructions.data) }
+	rows := unsafe { &u32(steps.data) }
 	mut properties := [][native_property_plan_words]u32{}
 	mut fast_count := 0
-	for offset, instruction in executable.instructions {
+	for offset in 0 .. count {
+		instruction := if direct { unsafe { &instructions[offset] } } else { &executable.instructions[offset] }
 		op := instruction.op
 		pc := u32(offset)
 		if op in [.jump, .jump_if_true, .jump_if_false, .jump_if_nullish]
@@ -104,22 +138,26 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !Nativ
 						} else { native_plan_property }
 						step = [kind, u32(properties.len), u32(0), 0, 0, 0]!
 						properties << plan
-						if native_binding_property_pairs_enabled && kind == native_plan_property && offset > 0
-							&& steps[offset - 1][0] == native_bulk_binding_step {
-							// The original property row still handles direct entries at this PC.
-							steps[offset - 1][0] = native_plan_binding_property
+						if native_binding_property_pairs_enabled && kind == native_plan_property && offset > 0 {
+							previous := unsafe {
+								if direct { rows + (offset - 1) * 6 } else { &steps[offset - 1][0] }
+							}
+							if unsafe { *previous == native_bulk_binding_step } {
+								// The original property row still handles direct entries at this PC.
+								unsafe { *previous = native_plan_binding_property }
+							}
 						}
 					}
 				}
 				else {
-					binary := op in native_primitive_binary_ops
-					if binary || op in native_primitive_unary_ops {
+					primitive := native_bulk_primitive_kind(op, direct)
+					if primitive != .none {
 						if slots := native_nullish_literal_operands(instruction, executable) {
 							step = [native_plan_nullish_equality, native_slot(slots[0], executable)!,
 								native_slot(slots[1], executable)!, native_slot(instruction.dst, executable)!,
 								u32(op == .loose_inequals), 0]!
 						} else {
-							right := if binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
+							right := if primitive == .binary { native_slot(instruction.rhs, executable)! } else { u32(0) }
 							dynamic_nullish := native_dynamic_nullish_equality && op in [.loose_equals, .loose_inequals]
 							step = [native_bulk_function_primitive_base + u32(op),
 								native_slot(instruction.lhs, executable)!, right,
@@ -130,7 +168,11 @@ fn lower_native_bulk_function(executable &Executable, mut steps [][6]u32) !Nativ
 			}
 		}
 		if step[0] != 0 && step[0] != native_plan_property && step[0] != native_plan_call { fast_count++ }
-		steps[offset] = step
+		if direct {
+			unsafe { vmemcpy(rows + offset * 6, &step[0], int(sizeof(step))) }
+		} else {
+			steps[offset] = step
+		}
 	}
 	if native_move_pairs_enabled { combine_native_move_pairs(mut steps) }
 	return NativeBulkFunction{steps: steps, properties: properties, fast_count: fast_count}

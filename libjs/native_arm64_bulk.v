@@ -102,7 +102,7 @@ fn append_native_arm64_step_rows(executable &Executable, mut tables NativeBulkTa
 			element_size: row_size
 		}
 	}
-	plan := lower_native_bulk_function(executable, mut steps) or {
+	plan := lower_native_bulk_function(executable, mut steps, direct_native_bulk_lowering) or {
 		unsafe { tables.data.len = start }
 		return err
 	}
