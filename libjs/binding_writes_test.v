@@ -122,15 +122,31 @@ fn test_native_binding_writes_preserve_initialization_and_assignment_errors() {
 		try { immutable = 0; } catch (error) { passed = error instanceof TypeError; }
 		slot = 25;
 		try { later = 1; } catch (error) { passed = passed && error instanceof ReferenceError; }
+		try { typeof later; passed = false; } catch (error) { passed = passed && error instanceof ReferenceError; }
 		let later = 4;
+		let readers = [];
+		for (let i = 0; i < 2; ++i) {
+			let local = i;
+			const copy = local;
+			readers[i] = () => local + copy;
+			local += 1;
+		}
+		passed = passed && readers[0]() === 1 && readers[1]() === 3;
 		return passed ? read() + later : -1;
 	} bindingWrites();', vm.realm(), 'native-binding-writes.js', unsafe { nil })!
+	vm.diagnose_native_code(true)!
 	assert vm.run(mut script)!.as_i32() == 46
+	interpreted := vm.diagnose_native_code(false)!
+	creation_handler := unsafe { InlineHandler(inline_handlers_by_opcode[int(OpCode.create_mutable_binding)]) }
+	assert (interpreted.interpreted_binding_creation_steps > 0) == (creation_handler == .binding_creation)
+	assert interpreted.native_binding_creation_steps == 0
 	mut tier := vm.native_tier or { panic('Missing native tier') }
 	selected := tier.observed.filter(it.name.str() == 'bindingWrites')
 	assert selected.len == 1
 	assert selected[0].instructions.any(it.op == .initialize_binding)
 	assert selected[0].instructions.any(it.op == .set_binding)
+	assert selected[0].instructions.any(it.op == .create_mutable_binding)
+	assert selected[0].instructions.any(it.op == .create_immutable_binding)
 	build := prepare_native_library(selected, directory, '/usr/bin/clang', true)!
 	compiled := build.load(build.compile()!)!
 	tier.handle = compiled.handle
@@ -146,4 +162,8 @@ fn test_native_binding_writes_preserve_initialization_and_assignment_errors() {
 	assert (activity.native_binding_write_steps > 0) == direct
 	assert activity.generic_fallbacks.any(it.opcode == 'set_binding') == !direct
 	assert activity.generic_fallbacks.any(it.opcode == 'initialize_binding') == !direct
+	direct_creation := direct_binding_creation_dispatch && !checked_interpreter_operands
+	assert (activity.native_binding_creation_steps > 0) == direct_creation
+	assert activity.generic_fallbacks.any(it.opcode == 'create_mutable_binding') == !direct_creation
+	assert activity.generic_fallbacks.any(it.opcode == 'create_immutable_binding') == !direct_creation
 }

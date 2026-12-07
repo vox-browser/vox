@@ -6,6 +6,7 @@ import platform
 
 const reference_binding_writes = os.getenv('VOX_LIBJS_REFERENCE_BINDING_WRITES') == '1'
 const direct_binding_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_WRITE_DISPATCH') != '0'
+const direct_binding_creation_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_CREATION_DISPATCH') != '0'
 const direct_variable_write_dispatch = os.getenv('VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH') != '0'
 const direct_this_dispatch = os.getenv('VOX_LIBJS_DIRECT_THIS_DISPATCH') != '0'
 const direct_in_dispatch = os.getenv('VOX_LIBJS_DIRECT_IN_DISPATCH') != '0'
@@ -522,16 +523,7 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			}
 		}
 		.create_mutable_binding, .create_immutable_binding {
-			mut environment := frame.lexical_environment or {
-				return error('Frame has no lexical environment')
-			}
-
-			name := executable.get_identifier(instruction.identifier)
-			if instruction.op == .create_immutable_binding {
-				environment.create_immutable_binding(mut vm, name, true)!
-			} else {
-				environment.create_mutable_binding(mut vm, name, false)!
-			}
+			vm.execute_binding_creation(frame, instruction, executable)!
 		}
 		.get_import_meta {
 			if vm.get_active_script_or_module().kind!=.module { return vm.throw_error(.internal_error,'ImportMeta requires an active module') }
@@ -593,6 +585,7 @@ enum InlineHandler as u8 {
 	sync_iterator_advance
 	function_body_entry
 	loose_equality
+	binding_creation
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -641,6 +634,9 @@ fn compute_inline_handlers() []u8 {
 			.get_callee_and_this { InlineHandler.callee_read }
 			.set_binding, .initialize_binding { if direct_binding_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
+			.create_mutable_binding, .create_immutable_binding {
+				if direct_binding_creation_dispatch && !slow_calling_dispatch { InlineHandler.binding_creation } else { InlineHandler.slow }
+			}
 			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
 			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
 			.sync_iterator_next, .sync_iterator_step_value {
@@ -1264,6 +1260,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 						pc++
 						continue
 					}
+				}
+				.binding_creation {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_binding_creation_steps++ }
+					}
+					vm.execute_binding_creation(frame, instruction, executable) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
+					pc++
+					continue
 				}
 				.this_read {
 					frame.program_counter = pc

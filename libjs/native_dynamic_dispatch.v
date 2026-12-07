@@ -492,6 +492,19 @@ fn (mut vm VM) execute_callee_read(instruction &Instruction, executable &Executa
 	return value, receiver
 }
 
+fn (mut vm VM) execute_binding_creation(frame &ExecutionContext, instruction &Instruction,
+	executable &Executable) !u32 {
+	next := frame.program_counter + 1
+	mut environment := frame.lexical_environment or { return error('Frame has no lexical environment') }
+	name := executable.get_identifier(instruction.identifier)
+	if instruction.op == .create_immutable_binding {
+		environment.create_immutable_binding(mut vm, name, true)!
+	} else {
+		environment.create_mutable_binding(mut vm, name, false)!
+	}
+	return next
+}
+
 fn (mut vm VM) execute_binding_write(instruction &Instruction, executable &Executable, value Value) ! {
 	if instruction.op == .set_variable {
 		if mut tier := vm.native_tier {
