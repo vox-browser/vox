@@ -592,6 +592,7 @@ enum InlineHandler as u8 {
 	literal_allocation
 	sync_iterator_advance
 	function_body_entry
+	loose_equality
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -620,6 +621,9 @@ fn compute_inline_handlers() []u8 {
 			.end { InlineHandler.return_value }
 			.add, .sub, .mul, .less_than, .less_than_equals, .greater_than, .greater_than_equals { InlineHandler.number_binary }
 			.strict_equals, .strict_inequals { InlineHandler.strict_equality }
+			.loose_equals, .loose_inequals {
+				if inline_loose_equality { InlineHandler.loose_equality } else { InlineHandler.slow }
+			}
 			.not_op { InlineHandler.logical_not }
 			.bitwise_and, .bitwise_or, .bitwise_xor, .left_shift, .right_shift,
 			.unsigned_right_shift { InlineHandler.number_bitwise }
@@ -697,6 +701,7 @@ const inline_interpreter_dispatch = os.getenv('VOX_LIBJS_SLOW_DISPATCH') == ''
 const enter_every_frame_heap = os.getenv('VOX_LIBJS_ENTER_EVERY_FRAME_HEAP') == '1'
 const direct_executable_entry = os.getenv('VOX_LIBJS_DIRECT_EXECUTABLE_ENTRY') != '0'
 const inline_tagged_strict_equality = os.getenv('VOX_LIBJS_INLINE_TAGGED_STRICT_EQUALITY') != '0'
+const inline_loose_equality = os.getenv('VOX_LIBJS_INLINE_LOOSE_EQUALITY') != '0'
 const interpreted_tagged_integer_arithmetic = os.getenv('VOX_LIBJS_INTERPRETED_TAGGED_INTEGER_ARITHMETIC') != '0'
 const interpreted_packed_index_reads = os.getenv('VOX_LIBJS_INTERPRETED_PACKED_INDEX_READS') != '0'
 const inline_interpreted_binding_hints = os.getenv('VOX_LIBJS_INLINE_INTERPRETED_BINDING_HINTS') != '0'
@@ -1038,6 +1043,37 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 							pc++
 							continue
 						}
+					}
+				}
+				.loose_equality {
+					left := unsafe { values[slot.lhs] }
+					right := unsafe { values[slot.rhs] }
+					if !left.is_special_empty_value() && !right.is_special_empty_value() {
+						left_nullish, right_nullish := left.is_nullish(), right.is_nullish()
+						equal := if left_nullish || right_nullish {
+							// The VM resolves nullish operands before any author coercion.
+							if mut tier := vm.native_tier {
+								if tier.diagnostics { tier.activity.interpreted_loose_nullish_steps++ }
+							}
+							left_nullish && right_nullish
+						} else {
+							frame.program_counter = pc
+							result := is_loosely_equal(mut vm, left, right) or {
+								if !is_throw_completion(err) { return err }
+								if vm.handle_exception(frame.program_counter, thrown_value(err)) == .continue_in_this_executable {
+									pc = frame.program_counter
+									values = unsafe { &Value(frame.values.data) }
+									continue
+								}
+								return err
+							}
+							// Coercion may run author code and expose the frame.
+							values = unsafe { &Value(frame.values.data) }
+							result
+						}
+						unsafe { values[slot.dst] = Value.from_bool(equal == (instruction.op == .loose_equals)) }
+						pc++
+						continue
 					}
 				}
 				.number_bitwise {

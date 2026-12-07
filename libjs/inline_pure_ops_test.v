@@ -59,3 +59,32 @@ fn test_inline_strict_equality_compares_tagged_values_without_coercion() {
 		assert activity.interpreted_direct_strict_equality_steps == 0
 	}
 }
+
+fn test_inline_loose_nullish_comparisons_skip_coercion_and_keep_exceptions() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
+	vm.profile_native_code()!
+	defer { vm.close_native_code() or {} }
+	vm.diagnose_native_code(true)!
+	mut script := Script.parse('
+		function eq(a, b) { return a == b; }
+		function ne(a, b) { return a != b; }
+		function catchHere(a, b) { try { return a != b; } catch (error) { return error; } }
+		let calls = 0;
+		let object = { [Symbol.toPrimitive]() { calls++; throw 42; } };
+		let numberObject = { valueOf() { calls++; return 42; } };
+		let threw = false;
+		try { eq(object, 42); } catch (error) { threw = error === 42; }
+		eq(null, void 0) && !ne(void 0, null) && ne(null, object) &&
+			!eq(object, void 0) && ne(Symbol(), null) && !eq(null, 1n) &&
+			eq("42", 42) && !eq(false, null) && eq(numberObject, 42) &&
+			catchHere(object, 42) === 42 && threw && calls === 3;
+	', vm.realm(), 'inline-loose-nullish.js', unsafe { nil })!
+	assert vm.run_with_limits(mut script, ExecutionLimits{max_instructions: 10000})!.as_bool()
+	activity := vm.diagnose_native_code(false)!
+	assert activity.entries == 0
+	assert activity.interpreted_loose_nullish_steps == if inline_loose_equality
+		&& inline_interpreter_dispatch { u64(7) } else { u64(0) }
+	assert vm.interpreter_stack().depth() == 0 && vm.execution_context_stack().len == 1
+}
