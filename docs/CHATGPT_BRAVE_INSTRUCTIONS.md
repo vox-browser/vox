@@ -1,5 +1,165 @@
 # ChatGPT instruction comparison
 
+## Scanning ASCII spans before LibJS script compilation
+
+The sealed ChatGPT archive contains 293 JavaScript response bodies with
+names ending in `.js`, totaling 3,610,641 bytes. Of those, 282 are
+entirely ASCII. The module loader validates UTF-8 before parsing the
+same decoded bytes with LibJS.
+
+UTF-8 validation now advances eight bytes at a time through ASCII
+spans. Each load stays inside the input length and accepts unaligned
+views, including views after a BOM. If a word contains any non-ASCII
+byte, the decoder locates the first one and uses its existing syntax
+checks. It skips the word loop when a continuation begins at a
+non-ASCII byte. The `VOX_SOURCE_UTF8_WORD_SCAN=0` control uses the
+previous byte-at-a-time scan.
+
+### Focused measurements
+
+Seven alternating process pairs per workload used calling-thread
+hardware instruction counts in one production-preallocation executable.
+The archive decode fixture made 16 passes over the 293 pinned responses.
+The dense Unicode control used repeating Greek, Han and emoji
+characters. Both checked every decoded byte. The third fixture decoded
+and parsed the five largest retained `.js` responses and prepared 6,519
+LibJS bodies, queuing 6,512 native keys in each run. It executed no author
+code and built no native images in the timing interval.
+
+| Pair | Archived decode, scalar / word | Dense Unicode, scalar / word | Decode and prepare, scalar / word |
+| ---: | ---: | ---: | ---: |
+| 1 | 563,294,979 / 92,748,765 | 418,815,789 / 392,966,497 | 1,511,975,585 / 1,493,205,444 |
+| 2 | 563,135,517 / 93,252,386 | 418,838,430 / 393,491,164 | 1,507,597,800 / 1,500,818,668 |
+| 3 | 565,063,740 / 93,830,745 | 418,147,390 / 392,127,418 | 1,510,599,109 / 1,500,535,635 |
+| 4 | 563,982,125 / 90,615,297 | 418,480,121 / 392,738,298 | 1,507,523,590 / 1,505,291,263 |
+| 5 | 562,623,707 / 93,114,194 | 418,248,210 / 393,600,339 | 1,507,986,274 / 1,496,074,676 |
+| 6 | 564,576,768 / 92,593,312 | 417,739,216 / 393,694,000 | 1,502,885,190 / 1,497,343,968 |
+| 7 | 562,940,306 / 92,463,132 | 418,116,729 / 392,775,966 | 1,503,487,638 / 1,487,588,336 |
+| Median | 563,294,979 / 92,748,765 | 418,248,210 / 392,966,497 | 1,507,597,800 / 1,497,343,968 |
+
+The median instruction reductions were 83.53%, 6.04% and 0.68%,
+respectively. A prototype that attempted a word load before checking
+the current byte added 4.40% in the dense Unicode control. The final
+decode-and-prepare ranges overlapped on a busy host. Its instruction
+counts include parsing and preparing the same 1,564,749 bytes.
+
+The fixture executable and source SHA-256 values were
+`6ea521fc0fa6d0e8b566755adc4e02aa4b5109af46e0e4936335b9cee2935b8b`
+and `a343b95f2a329117f601ae19f932735d97ec3d26594d64d0c93169c15fdf5d96`.
+The build and timing guards exited zero at 2,352,267,264 and
+186,744,832 bytes peak RSS. The trials ran on 18 logical CPUs and
+verified the executable and sealed-input digests between trials.
+
+### Runtime and build verification
+
+The UTF-8 validity, whole-input and whole-owner suites passed all
+18 runs with both scan settings, default GC, no GC and poisoned
+production preallocation. The new regression checks every possible
+first invalid byte in unaligned spans around word boundaries.
+The standalone BOM-override test failed its existing double-BOM
+assertion with both scan settings. Compiling the standalone HTML
+module-fetch suite exceeded the 12 GiB guard in parallel and serial
+mode, so it did not execute. The browser checks below exercised
+loading the archived and live modules. The exact LibJS AST corpus
+passed 99 of 100 cases and retained its `classes.js` mismatch.
+
+The managed build of `a7e8b50b1a9025526a44605d8c4b1ded98024d53`
+used V 0.5.2 with literal `-prod -parallel-cc` in 33 C units.
+The executable and staged compiler SHA-256 values were
+`674dedec721061b26165478ec50f7ae37009857138f3387cb27159a8698fe2af`
+and `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The build and headless smoke guards exited zero at 10,022,486,016
+and 89,571,328 bytes peak sampled RSS, respectively.
+
+### Same-executable cold pairs
+
+Both arms used the original-origin sealed archive, original author
+scripts, an unfocused 1024×768 viewport at 2×, a five-second settle
+and fresh private profiles and HTTP caches. OS filesystem and shader
+caches were retained. Measurement starts at exclusive coalition
+creation, includes exited owned helpers and ends at encoded PNG for
+Vox. Brave brackets PNG encoding and CDP delivery. GPU and
+outside-coalition work are excluded. All windows were checked on
+the built-in laptop display. The sealed manifest and reference PNG
+SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+| Pair | Scalar instructions | Word instructions | Scalar / word bodies compiled |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,050,613,239 | 26,811,535,927 | 6,562 / 7,207 |
+| 2 | 26,395,767,797 | 26,299,402,361 | 6,948 / 7,074 |
+| 3 | 25,550,217,437 | 26,073,495,027 | 6,184 / 6,697 |
+| 4 | 25,387,350,022 | 24,946,288,455 | 8,085 / 6,443 |
+
+Medians were 25,468,783,729.5 and 26,186,448,694.0, a **2.82%**
+increase. The ranges overlapped. Host load varied from 51.11 to
+78.18 on 18 logical CPUs, and the number of bodies compiled before
+capture varied across arms. The page-level effect remains unresolved.
+All eight browser exits were zero and passed content, exact pixels
+and process ownership. The observer and guard exited zero. The guard
+adopted 16 PIDs at 753,451,008 bytes peak sampled RSS.
+
+### Cold archived comparison with Brave
+
+Brave 158.1.100.62 reported Chromium 158.0.8127.108. The executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,195,695,400 | 17,206,170,665 | 17,220,466,143 | 6,695 |
+| 2 | 26,598,522,412 | 17,583,639,062 | 17,590,827,489 | 6,687 |
+| 3 | 26,127,470,888 | 17,634,140,293 | 17,643,455,052 | 6,558 |
+| 4 | 25,405,556,086 | 17,168,682,574 | 17,170,765,772 | 6,815 |
+| 5 | 25,222,261,320 | 17,210,262,299 | 17,211,555,468 | 7,079 |
+| 6 | 25,600,676,128 | 17,104,824,790 | 17,115,019,494 | 7,332 |
+| 7 | 25,442,202,852 | 17,107,056,179 | 17,127,510,631 | 6,822 |
+
+Vox's median was **25,442,202,852**. Brave's median lower bound was
+**17,206,170,665**. The highest Vox count divided by the lowest Brave
+bound was **1.55503**. All 14 launches passed full content, exact
+pixels and process ownership. The observer and guard exited 1 on
+the 5%-below-Brave performance gate. The guard adopted 59 PIDs at
+870,793,216 bytes peak sampled RSS. One-minute loads ranged from
+48.69 to 60.00. The trials began from 15:48:03 to 15:50:35 UTC.
+
+### Browser cache and live verification
+
+The training visit compiled 14,751 LibJS bodies and made 22,172
+native entries. A fresh visit with the compiler set to
+`/usr/bin/false` reopened 4,395 bodies with zero misses and zero
+new compilations. It made 391,779 native entries and performed
+14,186,781 directly lowered steps. Both visits passed full content
+and exact pixels on the built-in display. Both browser, checker and
+guard exits were zero at 715,702,272 and 596,033,536 bytes peak RSS.
+
+The live signed-out check used the configured SOCKS proxy and
+displayed “hello” after submitting the test prompt via the native
+composer. It compiled 8,944 bodies, made 1,078,250 native entries
+and reported no uncaught script errors. JavaScriptCore remained
+uninitialized. The laptop placement was verified. The browser,
+observer and guard exited zero at 963,084,288 bytes peak RSS.
+
+### Separate cold profile
+
+A cold archived diagnostic enabled main-thread stage tracing and
+sampled the browser for six seconds. It passed content, exact pixels
+and laptop window placement. Browser, sampler, checker and guard
+exits were zero at 1,482,457,088 bytes peak RSS. The main thread
+retired 33,669,231,115 instructions through PNG encoding with
+tracing enabled. This direct launch shared the observer's coalition.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| LibJS Promise jobs | 522 | 4,647,577,713 |
+| LibJS queued microtasks | 42 | 2,996,585,984 |
+| Style construction | 8,572 | 2,275,798,748 |
+| LibJS executable preparation | 6,824 | 1,608,829,663 |
+| Absolute positioned layout | 6 | 1,495,092,385 |
+| LibJS heap collection | 6 | 1,211,827,023 |
+
 ## Reading LibJS native-entry cache records directly
 
 An instrumented cold ChatGPT replay on executable SHA-256
