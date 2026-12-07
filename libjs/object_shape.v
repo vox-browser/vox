@@ -28,6 +28,8 @@ struct PropertyShape {
 	metadata []PropertyMetadata
 	hash u64 = 14695981039346656037
 	dense_array bool
+	has_non_string_keys bool
+	has_enumerable_names bool
 	string_key_filter u64
 mut:
 	// A child appended its key in this shape's metadata buffer.
@@ -117,13 +119,20 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 	// collected, and different descriptor changes can reach the same layout.
 	mut count := shape.metadata.len
 	mut hash := shape.hash
+	mut has_enumerable_names := false
 	if adding {
 		count++
 		hash = property_metadata_hash(hash, metadata)
+		has_enumerable_names = borrow_for_in_shape_keys
+			&& (shape.has_enumerable_names || metadata.has_enumerable_name())
 	} else {
 		hash = 14695981039346656037
 		for index, entry in shape.metadata {
-			hash = property_metadata_hash(hash, if index == offset { metadata } else { entry })
+			updated := if index == offset { metadata } else { entry }
+			hash = property_metadata_hash(hash, updated)
+			if borrow_for_in_shape_keys && updated.has_enumerable_name() {
+				has_enumerable_names = true
+			}
 		}
 	}
 	if weak := cache.transitions[hash] {
@@ -175,6 +184,8 @@ fn (shape &PropertyShape) transition(offset int, metadata PropertyMetadata) ?&Pr
 		string_key_filter |= shaped_string_key_bit(key.string_value)
 	}
 	next := &PropertyShape{cache: cache, metadata: descriptors, hash: hash,
+		has_non_string_keys: borrow_for_in_shape_keys && (shape.has_non_string_keys || !key.is_string()),
+		has_enumerable_names: has_enumerable_names,
 		string_key_filter: string_key_filter}
 	weak := WeakCellReference.create(voidptr(next)) or { return none }
 	cache.transitions[hash] = weak
@@ -201,6 +212,11 @@ fn (shape &PropertyShape) remember_append(weak WeakCellReference) {
 
 fn shape_metadata_capacity(count int) int {
 	return if count <= 4 { 4 } else if count <= 8 { 8 } else if count <= shape_property_limit { shape_property_limit } else { count }
+}
+
+@[inline]
+fn (metadata PropertyMetadata) has_enumerable_name() bool {
+	return metadata.attributes & attribute_enumerable != 0 && !metadata.key.is_symbol()
 }
 
 fn (mut cache PropertyShapeCache) sweep_dead_transitions() {

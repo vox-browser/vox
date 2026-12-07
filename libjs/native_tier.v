@@ -220,6 +220,7 @@ pub mut:
 	interpreted_move_pairs u64
 	short_string_appends u64
 	reused_short_string_appends u64
+	borrowed_for_in_shape_snapshots u64
 }
 
 pub struct NativeCodeStats {

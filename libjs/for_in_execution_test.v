@@ -2,7 +2,12 @@
 module libjs
 
 import os
+import platform
 import rand
+
+$if gcboehm ? {
+	fn C.GC_gcollect()
+}
 
 fn for_in_eval(mut vm VM, source string) !Value {
 	mut script := Script.parse(source, vm.realm(), 'for-in.js', unsafe { nil })!
@@ -125,7 +130,7 @@ fn test_for_in_skips_empty_ordinary_prototypes_and_backfills_shadowed_names() {
 }
 
 fn test_compiled_for_in_checks_live_slots_and_preserves_exotic_traps() {
-	directory := os.join_path(os.temp_dir(), 'vox-native-for-in-${rand.uuid_v4()}')
+	directory := os.join_path(os.vtmp_dir(), 'vox-native-for-in-${rand.uuid_v4()}')
 	defer { os.rmdir_all(directory) or {} }
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
@@ -174,6 +179,7 @@ fn test_compiled_for_in_checks_live_slots_and_preserves_exotic_traps() {
 	assert vm.run(mut script)!.as_bool()
 	interpreted := vm.diagnose_native_code(false)!
 	assert interpreted.direct_for_in_own_keys == if direct_for_in_own_keys { u64(8) } else { u64(0) }
+	assert (interpreted.borrowed_for_in_shape_snapshots > 0) == borrow_for_in_shape_keys
 	mut tier := vm.native_tier or { panic('Missing native tier') }
 	selected := tier.observed.filter(it.name.str() == 'enumerate')
 	assert selected.len == 1
@@ -188,4 +194,54 @@ fn test_compiled_for_in_checks_live_slots_and_preserves_exotic_traps() {
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries == 5
 	assert activity.direct_for_in_own_keys == interpreted.direct_for_in_own_keys
+	assert activity.borrowed_for_in_shape_snapshots == interpreted.borrowed_for_in_shape_snapshots
+}
+
+fn test_for_in_shape_snapshot_retains_order_and_uses_live_descriptor_changes() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	assert for_in_eval(mut vm, '
+		var proto = {};
+		Object.defineProperty(proto, "a", {value: 4, configurable: true});
+		var object = {a: 1, b: 2, c: 3};
+		Object.setPrototypeOf(object, proto);
+		var names = [];
+		for (var key in object) {
+			names.push(key);
+			if (key !== "a") continue;
+			Object.defineProperty(object, "b", {enumerable: false});
+			Object.defineProperty(proto, "a", {enumerable: true});
+			proto.last = 4;
+			object.extra = 5;
+		}
+		names.join(",")
+	')!.as_string().str() == 'a,c,last'
+}
+
+@[noinline]
+fn begin_for_in_before_dictionary_conversion(mut vm VM) !&PropertyNameIterator {
+	entered := platform.js_heap_enter()
+	defer { platform.js_heap_leave(entered) }
+	mut object := Object.create(vm.realm(), none)
+	attributes := attribute_enumerable | attribute_configurable
+	for key in ['first', 'deleted', 'last'] {
+		object.define_direct_property(PropertyName.from_str(key), js_undefined(), attributes)
+	}
+	mut iterator := create_property_name_iterator(mut vm, Value.from_object(object))!
+	assert iterator.next(mut vm)!.value.as_string().str() == 'first'
+	assert (iterator.properties.shape != unsafe { nil }) == borrow_for_in_shape_keys
+	assert object.delete_checked(mut vm, PropertyName.from_str('deleted'))!
+	assert object.property_shape == unsafe { nil }
+	object.define_direct_property(PropertyName.from_str('added'), js_undefined(), attributes)
+	return iterator
+}
+
+fn test_for_in_shape_snapshot_outlives_dictionary_conversion() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	mut iterator := begin_for_in_before_dictionary_conversion(mut vm)!
+	$if gcboehm ? { C.GC_gcollect() }
+	$if vox_js_heap ? { platform.js_heap_collect() }
+	assert iterator.next(mut vm)!.value.as_string().str() == 'last'
+	assert iterator.next(mut vm)!.done
 }

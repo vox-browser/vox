@@ -4,6 +4,25 @@ module libjs
 import os
 
 const direct_for_in_own_keys = os.getenv('VOX_LIBJS_DIRECT_FOR_IN_OWN_KEYS') != '0'
+const borrow_for_in_shape_keys = os.getenv('VOX_LIBJS_BORROW_FOR_IN_SHAPE_KEYS') != '0'
+
+// Ordinary string-only shapes already have the required creation order.
+// The iterator owns the old shape even after the object changes layout.
+struct ForInKeySnapshot {
+	shape &PropertyShape = unsafe { nil }
+	keys []PropertyName
+}
+
+@[inline]
+fn (snapshot &ForInKeySnapshot) len() int {
+	return if snapshot.shape != unsafe { nil } { snapshot.shape.metadata.len } else { snapshot.keys.len }
+}
+
+@[inline]
+fn (snapshot &ForInKeySnapshot) key_at(index int) PropertyName {
+	if snapshot.shape == unsafe { nil } { return snapshot.keys[index] }
+	return unsafe { (&PropertyMetadata(snapshot.shape.metadata.data))[index].key }
+}
 
 // EnumerateObjectProperties / CreateForInIterator. Snapshot each level's keys
 // when reaching it. Breaking a loop must not run later Proxy traps or getters.
@@ -16,7 +35,7 @@ pub:
 	target &Object
 mut:
 	current ?&Object
-	properties []PropertyName
+	properties ForInKeySnapshot
 	next_property int
 	keys_loaded bool
 	// Names already reached on this or a nearer prototype, linear while small.
@@ -29,7 +48,7 @@ mut:
 	defer_names    bool
 	processed_mask u64
 	deferred       bool
-	deferred_keys  []PropertyName
+	deferred_keys  ForInKeySnapshot
 	deferred_mask  u64
 }
 
@@ -39,9 +58,14 @@ fn for_in_chain_is_exhausted(start ?&Object) bool {
 	for {
 		holder := current or { return true }
 		if !holder.is_plain_ordinary_storage() { return false }
-		for index in 0 .. holder.properties.len {
-			property := holder.own_property_at(index)
-			if property.enumerable && !property.key.is_symbol() { return false }
+		shape := holder.property_shape
+		if borrow_for_in_shape_keys && shape != unsafe { nil } && !shape.dense_array {
+			if shape.has_enumerable_names { return false }
+		} else {
+			for index in 0 .. holder.properties.len {
+				property := holder.own_property_at(index)
+				if property.enumerable && !property.key.is_symbol() { return false }
+			}
 		}
 		current = holder.prototype
 	}
@@ -101,6 +125,18 @@ fn create_property_name_iterator(mut vm VM, value Value) !&PropertyNameIterator 
 	return &PropertyNameIterator{target: target, current: target}
 }
 
+fn (holder &Object) snapshot_for_in_keys(mut vm VM) !ForInKeySnapshot {
+	shape := holder.property_shape
+	if borrow_for_in_shape_keys && shape != unsafe { nil } && !shape.dense_array
+		&& !shape.has_non_string_keys && holder.is_plain_ordinary_storage() {
+		if mut tier := vm.native_tier {
+			if tier.diagnostics { tier.activity.borrowed_for_in_shape_snapshots++ }
+		}
+		return ForInKeySnapshot{shape: shape}
+	}
+	return ForInKeySnapshot{keys: holder.own_property_keys_checked(mut vm)!}
+}
+
 // The snapshot and live storage often have the same order. Numeric sorting,
 // deleted keys and reinsertions can move the key, so check the live entry.
 @[inline]
@@ -127,38 +163,44 @@ fn (mut iterator PropertyNameIterator) next(mut vm VM) !IteratorStepValue {
 		if !iterator.keys_loaded {
 			if for_in_chain_is_exhausted(holder) { iterator.current = none; break }
 			if iterator.deferred {
-				for index, key in iterator.deferred_keys {
-					if index < 64 && iterator.deferred_mask & (u64(1) << index) != 0 { iterator.record_visited(key) }
+				for index in 0 .. iterator.deferred_keys.len() {
+					if index < 64 && iterator.deferred_mask & (u64(1) << index) != 0 {
+						iterator.record_visited(iterator.deferred_keys.key_at(index))
+					}
 				}
 				iterator.deferred = false
-				iterator.deferred_keys = []PropertyName{}
+				iterator.deferred_keys = ForInKeySnapshot{}
 			}
 			if !holder.is_plain_ordinary_storage() {
 				if voidptr(holder) in iterator.visited_objects { iterator.current = none; break }
 				iterator.visited_objects << voidptr(holder)
 			}
-			iterator.properties = holder.own_property_keys_checked(mut vm)!
+			iterator.properties = holder.snapshot_for_in_keys(mut vm)!
 			iterator.next_property = 0
 			iterator.keys_loaded = true
-			iterator.defer_names = holder.is_plain_ordinary_storage() && iterator.properties.len <= 64
+			iterator.defer_names = holder.is_plain_ordinary_storage() && iterator.properties.len() <= 64
 				&& for_in_chain_is_exhausted(holder.prototype)
 			iterator.processed_mask = 0
 			if !iterator.defer_names && iterator.large == none && iterator.visited.cap == 0 {
-				iterator.visited = []PropertyName{cap: if iterator.properties.len + 16 < property_name_iterator_linear_limit { iterator.properties.len + 16 } else { property_name_iterator_linear_limit }}
+				iterator.visited = []PropertyName{cap: if iterator.properties.len() + 16 < property_name_iterator_linear_limit { iterator.properties.len() + 16 } else { property_name_iterator_linear_limit }}
 			}
 		}
 		// Ordinary storage needs only presence and the live enumerable bit.
 		// Exotic holders must still run their checked GetOwnProperty.
 		direct := direct_for_in_own_keys && holder.array_object == none
 			&& voidptr(holder.exotic_slots) == voidptr(empty_exotic_object_slots)
-		for iterator.next_property < iterator.properties.len {
+		key_count := iterator.properties.len()
+		for iterator.next_property < key_count {
 			vm.consume_execution_budget()!
 			position := iterator.next_property
-			key := iterator.properties[position]
+			key := iterator.properties.key_at(position)
 			iterator.next_property = position + 1
 			if key.is_symbol() || iterator.was_visited(key) { continue }
 			enumerable := if direct {
-				index := holder.for_in_own_property_index(key, position)
+				snapshot_shape := iterator.properties.shape
+				index := if snapshot_shape != unsafe { nil } && voidptr(snapshot_shape) == voidptr(holder.property_shape) {
+					position
+				} else { holder.for_in_own_property_index(key, position) }
 				if index < 0 { continue }
 				if mut tier := vm.native_tier {
 					if tier.diagnostics { tier.activity.direct_for_in_own_keys++ }
@@ -182,7 +224,7 @@ fn (mut iterator PropertyNameIterator) next(mut vm VM) !IteratorStepValue {
 		}
 		iterator.current = holder.get_prototype_of_checked(mut vm)!.prototype
 		iterator.keys_loaded = false
-		if !iterator.deferred { iterator.properties = []PropertyName{} }
+		iterator.properties = ForInKeySnapshot{}
 	}
 	return IteratorStepValue{done: true, value: js_undefined()}
 }
