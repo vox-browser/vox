@@ -18,7 +18,12 @@ fn test_computed_property_schedule_preserves_dependency_order_and_ignores_revert
 		actual << order[offset]
 	}
 	mut expected := []PropertyID{}
-	for id in order {
+	for offset, id in order {
+		flags := computed_property_order_flags[offset]
+		assert (flags & computation_inherited_property != 0) == computed_interpolation_is_inherited_property(id)
+		assert (flags & computation_with_initial_value != 0) == property_requires_computation_with_initial_value(id)
+		assert (flags & computation_with_inherited_value != 0) == property_requires_computation_with_inherited_value(id)
+		assert (flags & computation_with_cascaded_value != 0) == property_requires_computation_with_cascaded_value(id)
 		index := int(id) - int(first_longhand_property_id())
 		if use_full_computed_property_order || computed_interpolation_default_work_cache[index] != 0
 			|| cascade.contained_properties_cache_[int(id)] != 0 {

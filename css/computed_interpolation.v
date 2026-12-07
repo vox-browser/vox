@@ -12327,12 +12327,17 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				&& computed_interpolation_default_work_cache[property_index] == 0 {
 				continue
 			}
-			property_is_inherited := computed_interpolation_is_inherited_property(property_id)
+			computation_flags := if use_computed_property_order_flags {
+				unsafe { computed_property_order_flags[offset] }
+			} else { u8(0) }
+			property_is_inherited := if use_computed_property_order_flags {
+				computation_flags & computation_inherited_property != 0
+			} else { computed_interpolation_is_inherited_property(property_id) }
 			// A non-inherited property's default is computed from the same generated
 			// initial value on every element. Cache that typed result after the first
 			// element; inherited defaults remain element-dependent through their parent.
 			can_reuse_default_computed_value := !has_cascaded_property && !property_is_inherited
-				&& property_requires_computation_with_initial_value(property_id)
+				&& property_requires_initial_computation(property_id, computation_flags)
 			if can_reuse_default_computed_value {
 				cached_default := computed_interpolation_default_computed_value_cache[property_index]
 				if cached_default != unsafe { nil } {
@@ -12354,7 +12359,9 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 					properties.set_property_important(property_id, .yes)
 				}
 				value = active_cascaded_property.value
-				requires_computation = property_requires_computation_with_cascaded_value(property_id)
+				requires_computation = if use_computed_property_order_flags {
+					computation_flags & computation_with_cascaded_value != 0
+				} else { property_requires_computation_with_cascaded_value(property_id) }
 				if property_id == .font_size {
 					properties.set_raw_cascaded_font_size(active_cascaded_property.value)
 				}
@@ -12385,7 +12392,9 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 						properties.set_font_metrics_depend_on_viewport_metrics()
 					}
 				}
-				requires_computation = property_requires_computation_with_inherited_value(property_id)
+				requires_computation = if use_computed_property_order_flags {
+					computation_flags & computation_with_inherited_value != 0
+				} else { property_requires_computation_with_inherited_value(property_id) }
 				if check_animated_inheritance {
 					animated_inherit := if retain_repeated_inherited_parent {
 						StyleComputer.get_animated_inherit_value(property_id, abstract_element)
@@ -12405,12 +12414,12 @@ pub fn (s &StyleComputer) compute_properties(abstract_element dom.AbstractElemen
 				keyword := computed_interpolation_style_value_keyword(style_value) or { Keyword.invalid }
 				if keyword == .initial || keyword == .unset || (should_inherit && !inherited_source_available) {
 					value = computed_interpolation_property_initial_value(property_id)
-					requires_computation = property_requires_computation_with_initial_value(property_id)
+					requires_computation = property_requires_initial_computation(property_id, computation_flags)
 					uses_specified_value = false
 				}
 			} else {
 				value = computed_interpolation_property_initial_value(property_id)
-				requires_computation = property_requires_computation_with_initial_value(property_id)
+				requires_computation = property_requires_initial_computation(property_id, computation_flags)
 				uses_specified_value = false
 			}
 

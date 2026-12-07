@@ -6,6 +6,11 @@ import os
 
 const computed_property_schedule_words = (number_of_longhand_properties + 63) / 64
 const use_full_computed_property_order = os.getenv('VOX_USE_FULL_COMPUTED_PROPERTY_ORDER') == '1'
+const use_computed_property_order_flags = os.getenv('VOX_USE_COMPUTED_PROPERTY_ORDER_FLAGS') != '0'
+const computation_inherited_property = u8(1 << 0)
+const computation_with_initial_value = u8(1 << 1)
+const computation_with_cascaded_value = u8(1 << 2)
+const computation_with_inherited_value = u8(1 << 3)
 
 struct ComputedPropertySchedule {
 mut:
@@ -15,6 +20,7 @@ mut:
 __global (
 	default_computed_property_schedule ComputedPropertySchedule
 	computed_property_order_offsets [number_of_longhand_properties]u16
+	computed_property_order_flags [number_of_longhand_properties]u8
 )
 
 @[inline]
@@ -29,7 +35,23 @@ fn initialize_computed_property_schedule(order ComputedInterpolationPropertyIDs)
 		if computed_interpolation_default_work_cache[index] != 0 {
 			default_computed_property_schedule.include(offset)
 		}
+		// Indexed in dependency order so each computed property can read its
+		// fixed metadata together, regardless of the winning declaration.
+		mut flags := u8(0)
+		if computed_interpolation_is_inherited_property(id) { flags |= computation_inherited_property }
+		if property_requires_computation_with_initial_value(id) { flags |= computation_with_initial_value }
+		if property_requires_computation_with_cascaded_value(id) { flags |= computation_with_cascaded_value }
+		if property_requires_computation_with_inherited_value(id) { flags |= computation_with_inherited_value }
+		computed_property_order_flags[offset] = flags
 	}
+}
+
+@[inline]
+fn property_requires_initial_computation(property_id PropertyID, computation_flags u8) bool {
+	if use_computed_property_order_flags {
+		return computation_flags & computation_with_initial_value != 0
+	}
+	return property_requires_computation_with_initial_value(property_id)
 }
 
 fn computed_property_schedule(cascade &CascadedProperties) ComputedPropertySchedule {
