@@ -4,7 +4,6 @@ module css
 import dom
 import os
 import platform
-import processmetrics
 import sync.stdatomic
 
 const disable_animation_sample_word_prefilter = os.getenv('VOX_DISABLE_ANIMATION_SAMPLE_WORD_PREFILTER') != ''
@@ -328,8 +327,6 @@ fn (mut storage AnimationSampleStorage) retire_unreachable(document &dom.Documen
 }
 
 fn (retiring &RetiringAnimationSamples) styles_reference_arena() bool {
-	stage := processmetrics.begin_thread_instruction_substage('animation_sample_reference_scan')
-	defer { stage.finish() }
 	scratch := platform.begin_thread_scratch('animation reference inspection')
 	defer { scratch.finish() }
 	mut scan := AnimationSampleReferenceScan{retiring: retiring}
@@ -442,19 +439,6 @@ fn (mut scan AnimationSampleReferenceScan) computed_references_arena_at_depth(co
 	// Density projections normally form a single derived snapshot. Retain an
 	// arena conservatively if a malformed or unusually deep chain appears.
 	if depth >= 8 { return true }
-	pointer := voidptr(computed)
-	slot := animation_sample_scan_slot(pointer)
-	// A scan at a deeper depth had less room for projections. A clean result
-	// from that scan also proves safety here, while the reverse can hide an
-	// unexpectedly deep projection chain.
-	if scan.use_clean_styles && scan.clean_styles[slot] == pointer
-		&& int(scan.clean_style_depths[slot]) >= depth {
-		if animation_sample_style_diagnostics
-			&& animation_sample_style_scan_reported.compare_and_swap(false, true) {
-			eprintln('Vox animation retirement: reused clean computed style within inspection')
-		}
-		return false
-	}
 	// Fields materialized outside the snapshot, such as content and list
 	// markers, are rewritten by each resolve like the snapshot itself.
 	if retiring.struct_references_arena(voidptr(computed), int(sizeof(ComputedProperties))) {
@@ -527,10 +511,6 @@ fn (mut scan AnimationSampleReferenceScan) computed_references_arena_at_depth(co
 			}
 			return true
 		}
-	}
-	if scan.use_clean_styles {
-		scan.clean_styles[slot] = pointer
-		scan.clean_style_depths[slot] = u8(depth)
 	}
 	return false
 }

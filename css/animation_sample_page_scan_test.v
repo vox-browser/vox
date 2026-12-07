@@ -72,7 +72,7 @@ fn test_animation_page_scan_hash_collisions_and_partial_pages_remain_conservativ
 		for _ in 0 .. 257 {
 			page := &ComputedPropertyPage{}
 			pages << page
-			slot := animation_sample_scan_slot(voidptr(page))
+			slot := animation_sample_page_scan_slot(page)
 			if previous := by_slot[slot] {
 				first = previous
 				second = page
@@ -114,36 +114,6 @@ fn test_animation_page_scan_keeps_projection_tail_after_a_shared_clean_source() 
 		mut scalar := AnimationSampleReferenceScan{ retiring: &retiring, use_property_pages: false }
 		assert scan.computed_references_arena_at_depth(source, 0)
 		assert scalar.computed_references_arena_at_depth(source, 0)
-	}
-}
-
-fn test_animation_style_scan_reuses_only_completed_checks_at_a_safe_projection_depth() {
-	$if prealloc {
-		mut arena := platform.new_arena('animation style scan memo')
-		defer { arena.release() }
-		mut source := ComputedProperties.new()
-		projected := ComputedProperties.new()
-		source.device_layout_projection_ = &DeviceLayoutStyleProjection{
-			scale:      2
-			provenance: unsafe { nil }
-			style:      projected
-		}
-		retiring := RetiringAnimationSamples{ arena: arena }
-		mut scan := AnimationSampleReferenceScan{ retiring: &retiring, use_clean_styles: true }
-		assert !scan.computed_references_arena_at_depth(source, 0)
-		assert !scan.computed_references_arena_at_depth(source, 0)
-		assert scan.computed_references_arena_at_depth(source, 7)
-		assert !scan.computed_references_arena_at_depth(source, 6)
-		assert scan.computed_references_arena_at_depth(source, 7)
-		// A subsequent inspection must see a reference installed after an earlier
-		// inspection proved the style clean.
-		entry := arena.enter()
-		sample := &dom.StyleValue{ css_text: 'retiring' }
-		arena.leave(entry)
-		source.set_property_without_modifying_flags(.fill, sample)
-		mut next := AnimationSampleReferenceScan{ retiring: &retiring, use_clean_styles: true }
-		assert next.computed_references_arena_at_depth(source, 0)
-		assert next.computed_references_arena_at_depth(source, 0)
 	}
 }
 
