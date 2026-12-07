@@ -944,31 +944,37 @@ fn (mut sc ScopeCollector) analyze_as_dynamic_function() {
 fn (mut sc ScopeCollector) analyze_inner(initiated_by_eval bool, suppress_globals bool) {
 	if sc.records.len > 0 {
 		mut pending := []PendingIdentifierGroup{}
-		sc.analyze_recursive(0, initiated_by_eval, suppress_globals, mut pending)
+		sc.analyze_recursive(0, -1, initiated_by_eval, suppress_globals, mut pending)
 	}
 }
 
-fn (mut sc ScopeCollector) analyze_recursive(index int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
+fn (mut sc ScopeCollector) analyze_recursive(index int, enclosing_function_scope int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
+	// Analysis updates records and their maps without changing the records array.
+	mut scope := unsafe { &sc.records[index] }
+	function_scope := if scope.scope_type in [.function_scope, .class_static_init] {
+		index
+	} else {
+		enclosing_function_scope
+	}
 	// Process children first (bottom-up traversal).
-	children := sc.records[index].children
-	for child_index in children {
-		sc.analyze_recursive(child_index, initiated_by_eval, suppress_globals, mut pending)
+	for child_index in scope.children {
+		sc.analyze_recursive(child_index, function_scope, initiated_by_eval, suppress_globals, mut pending)
 	}
 
 	// 1. Propagate eval() flags from children to parent.
 	sc.propagate_eval_poisoning(index)
 	// 2. Match identifier references to declarations; optimize as locals.
-	sc.resolve_identifiers(index, initiated_by_eval, suppress_globals, mut pending)
+	sc.resolve_identifiers(mut scope, function_scope, initiated_by_eval, suppress_globals, mut pending)
 	// 3. Annex B: hoist block-scoped functions to enclosing function scope.
 	sc.hoist_functions(index)
 
 	// 4. For function-like scopes, build the var declaration list.
-	if sc.records[index].scope_data != none {
-		st := sc.records[index].scope_type
-		needs_fsd := (st == .function_scope && sc.records[index].has_function_parameters)
+	if scope.scope_data != none {
+		st := scope.scope_type
+		needs_fsd := (st == .function_scope && scope.has_function_parameters)
 			|| st == .class_static_init || st == .class_field
 		if needs_fsd {
-			sc.build_function_scope_data(index)
+			sc.build_function_scope_data(scope)
 		}
 	}
 }
@@ -1001,11 +1007,11 @@ fn (mut sc ScopeCollector) mark_parent_capture(parent int, key string) {
 	group.captured_by_nested_function = true
 }
 
-fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
+fn (mut sc ScopeCollector) resolve_identifiers(mut scope ScopeRecord, function_scope int, initiated_by_eval bool, suppress_globals bool, mut pending []PendingIdentifierGroup) {
 	// V maps retain insertion order, matching upstream's IndexMap. Local
 	// variable indices follow the first registration, including propagated uses.
 	// Defer regular propagation until after explicit parent capture markers.
-	for key, original_group in sc.records[index].identifier_groups {
+	for key, original_group in scope.identifier_groups {
 		mut group := original_group
 
 		// Annotate each Identifier AST node with its declaration kind.
@@ -1017,8 +1023,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			}
 		}
 
-		var_key := key
-		var_flags := if v := sc.records[index].variables[var_key] {
+		var_flags := if v := scope.variables[key] {
 			v.flags
 		} else {
 			var_flag_empty
@@ -1026,7 +1031,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 
 		// Determine what kind of local variable this is (if any).
 		mut local_var_kind := -1 // -1 = none
-		if sc.records[index].is_top_level() && var_flags & var_flag_var != 0 {
+		if scope.is_top_level() && var_flags & var_flag_var != 0 {
 			local_var_kind = int(LocalVarKind.var_kind)
 		} else if var_flags & var_flag_lexical != 0 {
 			local_var_kind = int(LocalVarKind.let_or_const)
@@ -1034,44 +1039,40 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			local_var_kind = int(LocalVarKind.function_kind)
 		}
 
-		// Non-arrow functions implicitly declare `arguments` as a local.
-		name_u16 := if group.identifiers.len > 0 {
-			group.identifiers[0].name.as_slice()
-		} else {
-			[]u16{}
-		}
 		// Identifier text is interned outside the parse arena; compiled code
 		// keeps local names after release_syntax() frees that arena.
 		local_name := if group.identifiers.len > 0 { *group.identifiers[0].name } else { Utf16String{} }
-		if sc.records[index].scope_type == .function_scope && !sc.records[index].is_arrow_function
+		name_u16 := local_name.as_slice()
+		// Non-arrow functions implicitly declare `arguments` as a local.
+		if scope.scope_type == .function_scope && !scope.is_arrow_function
 			&& utf16_equals_ascii(name_u16, 'arguments') {
 			local_var_kind = int(LocalVarKind.arguments_object)
 		}
 
-		if sc.records[index].scope_type == .catch_scope && var_flags & var_flag_catch_parameter != 0 {
+		if scope.scope_type == .catch_scope && var_flags & var_flag_catch_parameter != 0 {
 			local_var_kind = int(LocalVarKind.catch_clause_parameter)
 		}
 
 		// Parameter expression handling.
 		if var_flags & var_flag_referenced_in_formal_parameters != 0
 			&& var_flags & var_flag_var != 0 && var_flags & var_flag_forbidden_lexical == 0 {
-			parent_index := sc.records[index].parent
+			parent_index := scope.parent
 			if parent_index >= 0 {
 				sc.mark_parent_capture(parent_index, key)
 			}
 			continue
 		}
 
-		hoistable := sc.records[index].has_hoistable_function_named(name_u16)
+		hoistable := scope.has_hoistable_function_named(name_u16)
 
 		// ClassDeclaration with IsBound: skip entirely.
-		if sc.records[index].scope_type == .class_declaration && var_flags & var_flag_bound != 0 {
+		if scope.scope_type == .class_declaration && var_flags & var_flag_bound != 0 {
 			continue
 		}
 
 		// Function expression name binding.
-		if sc.records[index].scope_type == .function_scope
-			&& !sc.records[index].is_function_declaration && var_flags & var_flag_bound != 0 {
+		if scope.scope_type == .function_scope
+			&& !scope.is_function_declaration && var_flags & var_flag_bound != 0 {
 			for id in group.identifiers {
 				unsafe {
 					id.is_inside_scope_with_eval = true
@@ -1079,42 +1080,42 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			}
 		}
 
-		if sc.records[index].scope_type == .class_declaration {
+		if scope.scope_type == .class_declaration {
 			local_var_kind = -1
 		}
 
 		mut is_function_parameter := false
-		if sc.records[index].scope_type == .function_scope {
+		if scope.scope_type == .function_scope {
 			if var_flags & var_flag_parameter_candidate != 0
-				&& (!sc.records[index].contains_access_to_arguments_object_in_non_strict_mode
-				|| sc.records[index].has_rest_parameter_with_name(name_u16)) {
+				&& (!scope.contains_access_to_arguments_object_in_non_strict_mode
+				|| scope.has_rest_parameter_with_name(name_u16)) {
 				is_function_parameter = true
 			} else if var_flags & var_flag_forbidden_lexical != 0 {
 				continue
 			}
 		}
 
-		if sc.records[index].scope_type == .function_scope && hoistable {
+		if scope.scope_type == .function_scope && hoistable {
 			continue
 		}
 
 		// These declarations install nondeletable bindings before executing
 		// their scope. Child resolution propagates any intervening with or
 		// eval context along with the identifier.
-		scope_type := sc.records[index].scope_type
+		scope_type := scope.scope_type
 		module_binding := scope_type == .program_scope
-			&& sc.records[index].scope_level == .module_top_level
+			&& scope.scope_level == .module_top_level
 			&& var_flags & (var_flag_var | var_flag_lexical | var_flag_function) != 0
 		local_lexical := scope_type in [.function_scope, .block_scope, .for_loop_scope]
 			&& var_flags & var_flag_lexical != 0
 		// FunctionDeclarationInstantiation creates ordinary var bindings with
 		// CanBeDeleted=false. Parameter expressions may use a separate scope.
 		function_var := omit_fixed_function_var_references && scope_type == .function_scope
-			&& !sc.records[index].has_parameter_expressions
+			&& !scope.has_parameter_expressions
 			&& var_flags & var_flag_var != 0
 			&& var_flags & (var_flag_function_declaration | var_flag_forbidden_lexical) == 0
 		if (module_binding || local_lexical || function_var) && !initiated_by_eval
-			&& !group.used_inside_with_statement && !sc.records[index].poisoned_by_eval_in_scope_chain {
+			&& !group.used_inside_with_statement && !scope.poisoned_by_eval_in_scope_chain {
 			for id in group.identifiers {
 				unsafe {
 					id.has_fixed_declarative_binding = !id.is_inside_scope_with_eval
@@ -1122,9 +1123,9 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			}
 		}
 
-		if sc.records[index].scope_type == .program_scope {
+		if scope.scope_type == .program_scope {
 			// Module declarations live in the module environment, not the global one.
-			is_module_declaration := sc.records[index].scope_level == .module_top_level
+			is_module_declaration := scope.scope_level == .module_top_level
 				&& var_flags & (var_flag_var | var_flag_lexical | var_flag_function | var_flag_import) != 0
 			can_use_global := !(suppress_globals || group.used_inside_with_statement
 				|| initiated_by_eval || is_module_declaration)
@@ -1143,33 +1144,32 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 			}
 
 			// Propagate captured-by-nested for parameter expressions.
-			if sc.records[index].has_parameter_expressions && group.captured_by_nested_function
+			if scope.has_parameter_expressions && group.captured_by_nested_function
 				&& var_flags & var_flag_var != 0 && var_flags & var_flag_forbidden_lexical == 0 {
-				parent_index := sc.records[index].parent
+				parent_index := scope.parent
 				if parent_index >= 0 {
 					sc.mark_parent_capture(parent_index, key)
 				}
 			}
 
 			if !group.captured_by_nested_function && !group.used_inside_with_statement {
-				if sc.records[index].poisoned_by_eval_in_scope_chain {
+				if scope.poisoned_by_eval_in_scope_chain {
 					continue
 				}
 
-				mut local_scope := last_function_scope(index, sc.records)
+				mut local_scope := function_scope
 				if local_scope < 0 {
 					if group.declaration_kind == int(DeclarationKind.var_kind) {
 						continue
 					}
-					local_scope = sc.records[index].top_level
+					local_scope = scope.top_level
 				}
 
 				if local_scope >= 0 {
 					if sd := sc.records[local_scope].scope_data {
 						unsafe {
 							if is_function_parameter {
-								argument_index :=
-									sc.records[local_scope].get_parameter_index(name_u16)
+								argument_index := scope.get_parameter_index(name_u16)
 								if argument_index >= 0 {
 									for id in group.identifiers {
 										id.local_index = u32(argument_index)
@@ -1206,20 +1206,20 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 				}
 			}
 		} else {
-			if sc.records[index].has_function_parameters
-				|| sc.records[index].scope_type == .class_field
-				|| sc.records[index].scope_type == .class_static_init {
+			if scope.has_function_parameters
+				|| scope.scope_type == .class_field
+				|| scope.scope_type == .class_static_init {
 				group.captured_by_nested_function = true
 			}
 
-			if sc.records[index].scope_type == .with_scope {
+			if scope.scope_type == .with_scope {
 				group.used_inside_with_statement = true
 				for id in group.identifiers {
 					unsafe { id.is_inside_with = true }
 				}
 			}
 
-			if sc.records[index].eval_in_current_function {
+			if scope.eval_in_current_function {
 				for id in group.identifiers {
 					unsafe {
 						id.is_inside_scope_with_eval = true
@@ -1233,7 +1233,7 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 		}
 	}
 
-	parent_index := sc.records[index].parent
+	parent_index := scope.parent
 	if parent_index >= 0 {
 		workspace := sc.enter_workspace()
 		for entry in pending {
@@ -1244,20 +1244,20 @@ fn (mut sc ScopeCollector) resolve_identifiers(index int, initiated_by_eval bool
 	// Resolution runs after the children have returned, so every scope can
 	// reuse this buffer once its entries have been merged into its parent.
 	pending.clear()
-	sc.records[index].identifier_groups = map[string]IdentifierGroup{}
+	scope.identifier_groups = map[string]IdentifierGroup{}
 }
 
-fn (mut sc ScopeCollector) build_function_scope_data(index int) {
-	scope_data := sc.records[index].scope_data or { return }
+fn (mut sc ScopeCollector) build_function_scope_data(scope &ScopeRecord) {
+	scope_data := scope.scope_data or { return }
 
-	has_argument_parameter := if v := sc.records[index].variables['arguments'] {
-		v.flags & var_flag_forbidden_lexical != 0
+	arguments_key := 'arguments'
+	arguments_flags := if v := scope.variables[arguments_key] {
+		v.flags
 	} else {
-		false
+		var_flag_empty
 	}
 
 	mut vars_to_initialize := []VarToInit{}
-	mut has_lexically_declared_arguments := false
 	mut non_local_var_count := 0
 	mut non_local_var_count_for_parameter_expressions := 0
 
@@ -1296,7 +1296,7 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		child_index: last_declarations[index]
 	}}
 
-	for vname, var_ in sc.records[index].variables {
+	for vname, var_ in scope.variables {
 		if var_.flags & var_flag_var == 0 {
 			continue
 		}
@@ -1341,22 +1341,15 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 
 	// Preserve declaration insertion order, matching the upstream scope metadata.
 
-	arguments_key := 'arguments'
-	if v := sc.records[index].variables[arguments_key] {
-		if v.flags & var_flag_lexical != 0 {
-			has_lexically_declared_arguments = true
-		}
-	}
-
 	fsd := &FunctionScopeData{
 		functions_to_initialize:                       functions_to_initialize
 		vars_to_initialize:                            vars_to_initialize
 		has_body_lexical_declarations:                  has_body_lexical_declarations
 		complete_function_hoist_plan:                   body_function_count == functions_to_initialize.len
 		has_function_named_arguments:                  arguments_key in seen_function_names
-		has_argument_parameter:                        has_argument_parameter
-		has_lexically_declared_arguments:              has_lexically_declared_arguments
-		has_duplicate_parameters:                      sc.records[index].has_duplicate_parameters
+		has_argument_parameter:                        arguments_flags & var_flag_forbidden_lexical != 0
+		has_lexically_declared_arguments:              arguments_flags & var_flag_lexical != 0
+		has_duplicate_parameters:                      scope.has_duplicate_parameters
 		non_local_var_count:                           non_local_var_count
 		non_local_var_count_for_parameter_expressions: non_local_var_count_for_parameter_expressions
 	}
@@ -1366,11 +1359,11 @@ fn (mut sc ScopeCollector) build_function_scope_data(index int) {
 		// A function declaration named arguments supplies its own binding.
 		scope_data.references_implicit_arguments = scope_data.references_implicit_arguments
 			&& !fsd.has_function_named_arguments
-		scope_data.uses_this = sc.records[index].uses_this
-		scope_data.uses_this_from_environment = sc.records[index].uses_this_from_environment
-		scope_data.contains_direct_call_to_eval = sc.records[index].contains_direct_call_to_eval
-			|| sc.records[index].poisoned_by_eval_in_scope_chain
-		scope_data.contains_access_to_arguments_object = sc.records[index].contains_access_to_arguments_object_in_non_strict_mode
+		scope_data.uses_this = scope.uses_this
+		scope_data.uses_this_from_environment = scope.uses_this_from_environment
+		scope_data.contains_direct_call_to_eval = scope.contains_direct_call_to_eval
+			|| scope.poisoned_by_eval_in_scope_chain
+		scope_data.contains_access_to_arguments_object = scope.contains_access_to_arguments_object_in_non_strict_mode
 	}
 }
 
