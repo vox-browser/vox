@@ -1,5 +1,155 @@
 # ChatGPT instruction comparison
 
+## Reusing LibJS binding hints for typeof
+
+Commit `013496a30` lets `typeof` on an identifier carry the same
+static scope information as an ordinary read. A compile-time global
+name can use an own data property on the current global object. A
+known declarative name can use an initialized slot in the live scope
+chain. A missing name, uninitialized slot, accessor or dynamic scope
+uses the ordinary lookup, which preserves the `typeof` exception for
+an undeclared name and propagates real binding errors. Unmarked
+operands select the ordinary lookup.
+`VOX_LIBJS_TYPEOF_BINDING_HINTS=0` emits unmarked operands for the
+control. Both cache identities account for the changed bytecode.
+
+### Interpreted fixtures and focused checks
+
+Seven alternating pairs per fixture executed 250,000 `typeof`
+operations on a captured binding or a global. Every operation
+compared the result with the expected type name. The third fixture
+ran 250,000 ordinary comparisons between captured and global
+bindings. The hardware counter started after parsing and a warm call.
+
+| Pair | Captured, control / hinted | Global, control / hinted | Ordinary reads, control / hinted |
+| ---: | ---: | ---: | ---: |
+| 1 | 303,279,165 / 262,009,346 | 366,018,345 / 311,757,105 | 315,003,647 / 315,029,077 |
+| 2 | 303,257,063 / 262,003,644 | 366,028,052 / 311,753,652 | 315,003,638 / 315,003,639 |
+| 3 | 303,253,644 / 262,028,080 | 366,014,072 / 311,753,652 | 315,027,032 / 315,003,647 |
+| 4 | 303,257,106 / 262,003,652 | 366,016,029 / 311,788,613 | 315,003,647 / 315,007,066 |
+| 5 | 303,254,572 / 262,003,652 | 366,018,398 / 311,753,643 | 315,003,638 / 315,003,647 |
+| 6 | 303,253,652 / 262,003,652 | 366,037,202 / 311,778,116 | 315,027,987 / 315,003,638 |
+| 7 | 303,253,652 / 262,003,652 | 366,018,373 / 311,768,408 | 315,010,394 / 315,003,647 |
+
+Hinted reads used **13.60% fewer median instructions** for the
+captured-binding fixture and **14.82% fewer** for the global.
+The ordinary-read fixture had the same median under both settings.
+The first component link exited 1 with a full disk. A temporary
+RAM-backed volume provided build and benchmark scratch for the
+successful retry. The component guard exited zero at 1,610,104,832
+bytes peak RSS.
+
+The component source and executable SHA-256 values were
+`b66276ed3b17da4b5cfd028c2d0d54de9cb5855a9b395b3ccc1d2fe566321d7d`
+and `3d128ffcda0eeebb7c30cd3d873a4443166cc7eefd0f58f1ba05d1ebef556fe5`.
+
+The binding-hint and interpreted `typeof` suites passed 18 runs
+across both settings in default GC, no GC and poisoned production
+preallocation. Coverage includes captured values changing across
+closures, temporal dead zones, a missing then added global, a live
+getter, a `with` getter and global lexical shadowing. The compiled
+fixture used the hints in native entries and reopened those bodies
+in a fresh VM with Clang disabled. V `0.5.3 8880c52` used
+`-enable-globals -memory-limit 10G -cc clang -skip-running`.
+Production used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with arena and retired-heap poisoning. The staged compiler SHA-256
+was `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused guard exited zero at 1,653,735,424 bytes peak RSS.
+The exact upstream AST driver passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Production dispatch check
+
+Managed receipt `20261207-144906-63579418` published 33 production
+parallel C units with a passing headless smoke. The executable and
+verified build-input SHA-256 values were
+`223b792493090f7a1c66a4b3df58855040486698be4d0f87300abab37f05b161`
+and `33d666f984d80e338aa070bde2008ab471ae1b05609c886b84f2667111fcf1d7`.
+The build guard exited zero at 10,874,994,688 bytes peak RSS.
+
+A separate instrumented cold replay measured **30,855** successful
+`typeof` binding shortcuts, **36,349** native entries, and 4,133
+compiled bodies at capture. It passed content, exact pixels and
+laptop-display checks. The browser and guard exited zero. The
+guard adopted the browser PID and sampled 747,012,096 bytes peak RSS.
+
+### Cold archived ChatGPT comparison
+
+Both browsers used the original-origin sealed archive, fresh private
+profiles and caches, an unfocused 1024×768 viewport at 2×, and five
+seconds of settlement. Profiles, caches and measured outputs were on
+the same temporary RAM-backed volume for both browsers. OS filesystem
+and shader caches were retained. The archive manifest and unchanged
+PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The counters start at exclusive coalition creation and include
+startup, window setup and exited owned tasks. Vox samples after PNG
+encoding. Brave brackets encoding and CDP delivery. GPU and outside
+services are excluded.
+
+All 14 captures passed content, exact pixels, process ownership,
+normal kernel exit and laptop-display checks. Vox used LibJS and
+compiled in-process, with zero external compiler invocations. The
+guard adopted 61 PIDs and sampled 876,478,464 bytes peak RSS.
+One-minute host load ranged from 4.64 to 7.41 on 18 logical CPUs.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,207,699,081 | 16,532,476,508 | 16,571,472,515 | 3,744 |
+| 2 | 25,216,201,601 | 16,520,787,829 | 16,536,126,750 | 3,867 |
+| 3 | 25,311,782,248 | 16,508,335,129 | 16,513,270,333 | 3,875 |
+| 4 | 25,079,408,112 | 16,576,175,780 | 16,606,289,029 | 3,744 |
+| 5 | 25,128,104,523 | 16,510,527,455 | 16,533,180,080 | 3,748 |
+| 6 | 25,131,385,636 | 16,509,639,927 | 16,537,051,125 | 4,002 |
+| 7 | 25,378,555,147 | 16,454,560,020 | 16,486,563,147 | 3,880 |
+
+Vox's median was **25,207,699,081** instructions. Brave's lower-bound
+median was **16,510,527,455**. The highest Vox count divided by the
+lowest Brave bound was **1.54234**. The driver and guard exited 1
+because the 5%-below-Brave target remains unmet.
+
+### Same-executable controls
+
+Four alternating pairs toggled the emitted hint metadata on the same
+Vox executable. All eight captures passed content, exact pixels,
+ownership, normal kernel exit and laptop-display checks. The guard
+adopted 26 PIDs and exited zero at 777,125,888 bytes peak RSS.
+One-minute load ranged from 5.74 to 6.72.
+
+| Pair | Unmarked bindings | Hinted bindings | Compiled bodies, unmarked / hinted |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,182,144,797 | 25,109,129,376 | 4,002 / 3,744 |
+| 2 | 25,117,289,167 | 25,155,413,283 | 3,754 / 3,748 |
+| 3 | 25,271,606,567 | 25,173,003,085 | 3,998 / 3,744 |
+| 4 | 26,218,937,676 | 25,329,441,601 | 4,002 / 3,874 |
+
+The medians were **25,226,875,682** and **25,164,208,184**.
+The hinted run used 0.25% fewer median instructions, with
+overlapping ranges and different numbers of compiled bodies in
+each pair. The full-page effect remains unresolved. The broad-check
+carry stays zero.
+
+### Native cache revisit and live guest ChatGPT
+
+Cache training compiled 14,145 bodies in-process. A second process
+compiled nine missing bodies. The next fresh process reopened
+**4,395 bodies** with the compiler disabled and ran **391,779
+native entries**. At capture and shutdown it recorded zero misses,
+invalid or pending bodies, new compilations and compiler calls. All
+three visits passed content, exact pixels and laptop-display checks.
+The browsers and guard exited zero. The guard adopted all three
+processes and sampled 744,521,728 bytes peak RSS.
+
+Live signed-out ChatGPT submitted the prompt and displayed “hello”
+on the laptop display. LibJS ran 134,723 native entries, compiled
+2,429 bodies and recorded zero uncaught script errors. The browser
+and guard exited zero. The guard sampled 983,220,224 bytes peak RSS.
+
 ## Reading rooted type names in the LibJS interpreter
 
 LibJS now executes `typeof` with resolved operands in the interpreter
