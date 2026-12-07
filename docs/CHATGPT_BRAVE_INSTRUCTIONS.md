@@ -1,5 +1,150 @@
 # ChatGPT instruction comparison
 
+## Handling runtime nullish equality in compiled LibJS
+
+The preceding instrumented archive revisit counted 29,075 loose
+inequalities dispatched from compiled code into the general VM handler.
+LibJS now completes loose equality and inequality in compiled code when
+either live operand is null or undefined, so callers can pass those
+values through registers. Two nullish operands compare equal. A single
+nullish operand compares unequal without invoking coercion. Empty values
+and other cases requiring coercion follow the general handler. Budget
+exhaustion retains the existing VM path.
+
+`VOX_LIBJS_NATIVE_DYNAMIC_NULLISH_EQUALITY=0` restores the previous
+mixed-nullish fallback on the same executable. The two policies share
+the packaged runner and have distinct native cache identities.
+
+### Compiled fixtures
+
+Seven alternating fresh-process pairs per fixture performed 480,000
+comparisons in a compiled loop. Each policy trained two bodies through
+the in-process arm64 mapper. The timed processes reopened these bodies
+with `/usr/bin/false` and recorded zero misses and compiler calls.
+Each process executed a separate 64-comparison diagnostic before
+timing. The nullish fixture avoided all 64 equality fallbacks when
+enabled. The number control had zero fallbacks under both settings,
+and the coercion control had 64. Each pair produced the same result
+and restored the interpreter stack. The measured interval uses
+calling-thread hardware instructions with diagnostics disabled.
+
+| Pair | Nullish with object, previous / direct | Number pair, previous / direct | String with number, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 302,702,736 / 127,462,759 | 144,498,612 / 144,574,220 | 1,096,036,735 / 1,096,108,009 |
+| 2 | 302,651,109 / 127,455,392 | 144,555,699 / 144,645,738 | 1,097,806,279 / 1,096,162,273 |
+| 3 | 302,668,941 / 127,464,522 | 144,550,064 / 144,484,569 | 1,095,973,206 / 1,095,971,872 |
+| 4 | 302,728,581 / 127,455,283 | 144,506,562 / 144,484,578 | 1,096,420,704 / 1,096,295,656 |
+| 5 | 302,721,128 / 127,444,578 | 144,484,578 / 144,541,144 | 1,096,355,470 / 1,096,053,548 |
+| 6 | 302,715,829 / 127,444,578 | 144,521,029 / 144,502,882 | 1,096,624,869 / 1,096,578,793 |
+| 7 | 302,738,253 / 127,504,843 | 144,525,842 / 144,491,113 | 1,096,487,365 / 1,096,409,229 |
+| Median | 302,715,829 / 127,455,392 | 144,521,029 / 144,502,882 | 1,096,420,704 / 1,096,162,273 |
+| Change | -57.90% | -0.01% | -0.02% |
+
+The 18-CPU host had one-minute loads of 4.56–4.56.
+Fixture source SHA-256 was `4c1293248954577f85ce6d900e42ab96ab643f8b6f639c96aa2d7da169cc7bac`.
+Fixture executable SHA-256 was `46248a7adee52e15ed5195e1725026b0256c95564fb5b6233e5901071026367b`.
+The shared arm64 runner SHA-256 was `e72468380e5ce26c6077347de22d0e01224d68f46d57ec4022c370d4100acd9b`.
+The fixture build and measurement guards exited zero at
+1,654,996,992 and
+90,636,288 bytes peak sampled RSS.
+
+The native primitive, bulk-function, arm64 mapper, and bytecode-cache
+suites passed 27 runs in default GC, no GC and poisoned preallocation.
+That includes both dynamic switch settings and a primitive-suite run
+per mode with literal lowering also enabled. The added cases cover
+both operand orders, objects with throwing coercion hooks, symbols,
+BigInt, and budget exhaustion. The default and no-GC compiler was
+V `0.5.3 8880c52` with SHA-256
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+Commands used `-enable-globals -memory-limit 10G -cc clang`.
+Preallocation used `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`
+with the staged compiler SHA-256
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`
+and arena and retired-heap poisoning. The largest focused guard
+sampled 1,672,314,880 bytes.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production browser
+
+Commit `930b0f376` ran in a
+33-unit managed C `-prod -parallel-cc` build.
+The executable SHA-256 was `0fd1816eda1a3f5338f23d4d2dffdd2d3c3811b4070aa125f3d407833c210324`.
+The staged compiler SHA-256 was `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The build input seal `c9c81e4386b32f7ac50f6b1a334746ef66b13d315f1f98861a523c957a95d42f`
+includes pre-existing checkout changes outside the commit. The
+build and smoke guards exited zero at 10,811,604,992
+and 31,145,984 bytes peak sampled RSS.
+
+Both cohorts used the sealed original-origin archive and unchanged
+author scripts. Fresh private profiles and browser caches were used,
+with OS filesystem and shader caches retained. Both captures used
+an unfocused 1024×768 viewport at 2× and a five-second settle.
+Core Graphics verified window placement on the built-in laptop display.
+Counting began at exclusive browser resource-coalition creation and
+included owned helpers that exited. Vox ended at document PNG encoding.
+Brave’s interval bracketed CDP PNG delivery and included target and
+window setup. GPU device work and outside services were excluded.
+
+Among 1,411 pinned inputs, the archive manifest and reference
+PNG SHA-256 values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`.
+Its executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Trials ran from 02:29:00 to 02:32:18 UTC on December 7, 2026,
+with one-minute loads of 3.96–6.79 on an 18-CPU host.
+
+| Pair | Vox previous handling | Vox dynamic nullish | Compiled bodies previous / dynamic |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,981,108,113 | 25,736,761,092 | 4,003 / 4,128 |
+| 2 | 25,882,214,228 | 25,587,615,158 | 4,008 / 4,130 |
+| 3 | 25,492,706,467 | 26,011,037,314 | 4,002 / 4,008 |
+| 4 | 25,792,430,984 | 25,581,711,969 | 4,136 / 4,004 |
+| Median | 25,837,322,606 | 25,662,188,125 | |
+
+The same-build median fell 0.68%, with fewer instructions in three of
+four pairs. Compiled body counts varied across visits, leaving the
+whole-page effect uncertain.
+
+| Cold pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,706,104,970 | 16,916,379,880–16,931,129,661 | 3,876 |
+| 2 | 25,550,097,713 | 16,941,332,914–16,951,487,464 | 3,871 |
+| 3 | 25,537,377,863 | 16,880,405,016–16,909,299,258 | 4,133 |
+| 4 | 25,678,798,687 | 16,923,436,023–16,935,565,624 | 3,879 |
+| 5 | 25,472,455,266 | 16,978,673,290–16,978,690,753 | 3,873 |
+| 6 | 26,874,767,016 | 16,900,421,982–16,928,526,825 | 9,260 |
+| 7 | 26,040,098,839 | 16,951,150,593–16,957,826,368 | 3,875 |
+| Median with Brave lower bound | 25,678,798,687 | 16,923,436,023 | |
+
+All pairs passed content, exact pixels, laptop placement and process
+ownership checks with zero browser and kernel exits. The highest Vox
+count divided by the lowest Brave lower bound was 1.592069.
+Both comparison guards exited 1 under the performance gates. Peak
+sampled RSS was 773,603,328 bytes for the same-build control and
+886,145,024 bytes for the Brave comparison.
+
+### Native cache and live ChatGPT
+
+Separate instrumented visits trained a native cache under each policy.
+Both compiled 14,145 bodies in 247 in-process batches, with zero
+external compiler calls.
+
+Each fresh visit reopened its own trained cache with the compiler
+disabled. The following counters describe dispatches into the general
+VM handler. All captures matched the archived content and exact PNG
+on the built-in display.
+
+| Revisit | Cached bodies | Misses | Native entries | Loose inequality fallback | Loose equality fallback | Strict cache check |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Previous | 4,395 | 0 | 391,773 | 29,075 | 9,882 | Passed |
+| Dynamic nullish | 4,395 | 0 | 391,775 | 0 | 0 | Passed |
+
+Live signed-out ChatGPT displayed “hello” after prompt submission
+on the laptop display with 999,809 native LibJS entries. The live
+and diagnostic guards exited zero.
+
 ## Using the ordinary LibJS prologue from function-object callbacks
 
 The preceding cold trace counted 4,672,431,151 exclusive main-thread
