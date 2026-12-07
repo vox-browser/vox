@@ -1,5 +1,159 @@
 # ChatGPT instruction comparison
 
+## Decoding LibJS native batch receipts in one buffer
+
+A cold ChatGPT stack sample from the previous round showed
+`refresh_batch_receipts` copying receipt lines with
+`split_into_lines` inside native template preparation. The previous
+sample came from the archived page and matched the exact pixels
+on the built-in display.
+
+Commit `a1d374da0` clones each authenticated receipt into a single
+writable buffer and terminates its lines in place. Returned lines
+point into that buffer. Cache entries still copy their retained
+fields out of scratch. Digest validation reads the 64 existing
+bytes directly. The receipt's SHA-256, LF, CRLF and CR support,
+symbol order and rejection of malformed fields stay the same.
+`VOX_LIBJS_DIRECT_NATIVE_RECEIPT_DECODE=0` selects the previous
+reader and digest check in the same executable.
+
+### Receipt fixtures and focused checks
+
+Seven alternating fresh-process pairs per workload counted retired
+instructions on the calling thread. The decoder workloads repeatedly
+authenticated and parsed 96 one-entry or 128-entry receipts, checking
+7,680 and 983,040 decoded keys per sample. The directory workload
+opened and indexed the 96 full receipts 12 times, checking 147,456
+keys total. File creation and fixture generation happened before
+timing. Both policies agreed on counts, library digests and native
+symbol positions.
+
+| Workload | Previous median | Direct median | Change |
+| --- | ---: | ---: | ---: |
+| One-key receipts | 78,543,994 | 62,795,616 | −20.05% |
+| Full receipts | 1,839,460,879 | 1,440,368,618 | −21.70% |
+| Directory refresh | 665,006,688 | 606,444,035 | −8.81% |
+
+| Pair | One-key, previous / direct | Full, previous / direct | Directory refresh, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 78,731,237 / 62,753,972 | 1,839,887,546 / 1,440,011,869 | 664,893,723 / 606,573,796 |
+| 2 | 78,601,499 / 62,983,906 | 1,836,817,392 / 1,440,595,854 | 665,062,332 / 606,445,544 |
+| 3 | 78,474,063 / 62,738,186 | 1,839,729,152 / 1,440,368,618 | 665,349,124 / 606,303,483 |
+| 4 | 78,512,531 / 62,795,616 | 1,839,460,879 / 1,440,707,750 | 664,974,566 / 606,444,035 |
+| 5 | 78,419,055 / 62,840,219 | 1,840,492,831 / 1,441,053,671 | 665,006,688 / 606,440,196 |
+| 6 | 78,543,994 / 62,925,293 | 1,839,144,742 / 1,440,023,273 | 665,014,565 / 606,508,132 |
+| 7 | 78,659,052 / 62,738,275 | 1,835,133,633 / 1,437,561,110 | 664,901,367 / 606,183,863 |
+
+Fixture source and executable SHA-256 values were
+`5fc123ce4c29ad7d5b2a6b08e8ed4a73c57e677491ecb16bc727ffa5b67e1a58`
+and `c4e57e5b538fb2769bd500f8587f58f5b3501af76c7914c08580748e97e1039d`.
+The component guard exited zero at 227,344,384 bytes peak RSS.
+
+All 20 final focused runs passed. The batch receipt, lookup index,
+and site warmup suites ran with both policies under ordinary GC,
+no GC, and poisoned production preallocation. The production
+batch code-cache suite also passed under both policies. The new
+coverage checks all byte values at several digest offsets,
+line-ending mixtures, input storage independence, full batches,
+and rejection of extra or damaged records. The initial digest
+fixture wrote to compiler-folded read-only string storage and
+faulted in four executions. Its corrected writable-array fixture
+passed the same runs. The first focused guard returned 1 at
+1,811,283,968 bytes peak RSS. The recheck guard exited zero at
+949,977,088 bytes.
+
+V `0.5.3 8880c52` used `-enable-globals -memory-limit 10G -cc clang
+-skip-running`. Production checks added
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` with staged
+compiler SHA-256
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The exact upstream AST driver passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Cold archived ChatGPT comparison
+
+Managed receipt `20261207-132707-627b7fca` published commit
+`a1d374da0` with 33 production parallel C units and a passing
+headless smoke check. The executable SHA-256 was
+`c89ee611352d48375f4694c9cd3e45e8821e70c1f69e8fe5ccdebb82eef3af8c`.
+Its verified input SHA-256 recorded the pre-existing local edits
+as `4e2035af73ec3c642c98e1bedccfc45db98a47c71c329dc8635aedf0bb1a5963`.
+The build guard exited zero at 10,820,403,200 bytes peak RSS.
+
+Both browsers ran the sealed archive at its original origin,
+on fresh private profiles and caches, at an unfocused 1024×768
+viewport at 2×. Settlement lasted five seconds. OS filesystem
+and shader caches were retained. The archive manifest and
+unchanged PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The counters start at exclusive coalition creation and cover
+startup, window setup and exited owned tasks. Vox samples after
+PNG encoding. Brave brackets capture encoding and CDP delivery.
+GPU and outside-coalition services are excluded.
+
+All 14 captures passed content, exact pixels, ownership, normal
+kernel exit and built-in display checks. Vox used LibJS and
+compiled in-process with zero external compiler invocations.
+One-minute host load was 4.47–5.47 on 18 CPUs. The guard adopted
+58 processes and sampled 873,758,720 bytes peak RSS. The driver
+and guard returned 1 for the missed performance target.
+
+| Pair | Vox with LibJS | Brave lower bound | Brave upper bound | Vox compiled bodies |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,694,820,855 | 16,950,722,121 | 16,957,697,037 | 4,001 |
+| 2 | 25,268,712,567 | 16,935,820,391 | 16,960,862,018 | 3,879 |
+| 3 | 25,260,116,422 | 16,966,619,166 | 16,966,844,398 | 3,744 |
+| 4 | 25,285,014,994 | 16,914,342,152 | 16,927,001,594 | 3,875 |
+| 5 | 25,284,296,836 | 16,888,331,603 | 16,922,482,676 | 3,872 |
+| 6 | 25,301,372,597 | 16,910,302,307 | 16,932,441,192 | 3,875 |
+| 7 | 25,286,097,221 | 16,945,027,572 | 16,952,546,940 | 3,878 |
+
+Medians were **25,285,014,994 Vox** and **16,935,820,391 Brave
+lower bound**. The highest Vox count divided by the lowest Brave
+lower bound was **1.521454×**. Vox still trails Brave.
+
+### Same-executable browser controls
+
+| Pair | Previous reader | Direct reader | Compiled bodies, previous / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,333,765,052 | 25,336,772,847 | 3,874 / 3,750 |
+| 2 | 25,620,180,834 | 25,709,512,103 | 3,874 / 3,999 |
+| 3 | 25,463,675,801 | 25,365,037,797 | 4,003 / 4,008 |
+| 4 | 25,404,620,890 | 25,353,949,099 | 4,002 / 3,745 |
+
+The direct reader median was 25,359,493,448 instructions, 0.29%
+below the previous reader's 25,434,148,345.5. The ranges overlap,
+individual pairs went both ways, and compiled-body counts differed.
+The whole-page effect remains unresolved. All eight captures
+passed the same checks on the built-in display. One-minute host
+load was 3.94–4.39 on 18 CPUs. The guard adopted 23 processes
+and exited zero at 777,125,888 bytes peak RSS.
+
+### Live ChatGPT and native-cache reopen
+
+A fresh signed-out session on the built-in display submitted the
+test prompt and displayed “hello.” It compiled 10,493 bodies,
+executed 1,182,619 native entries and reported zero uncaught script
+errors. The browser and guard exited zero. The guard sampled
+1,022,836,736 bytes peak RSS.
+
+A cold archived visit compiled 14,145 bodies and a second fresh
+process compiled nine more. Both completed cache inventories
+passed SHA-256 filename verification. A third process reopened
+the cache with the compiler disabled, recording 4,403 hits and
+391,797 native entries. The 248 batch receipts stayed byte-identical
+across the second and third processes. The compiler-disabled
+capture and shutdown audits reported zero misses, compilations,
+or external compiler calls. All three visits matched the reference
+content and pixels on the built-in display and exited zero. The
+guard adopted all three processes and exited zero at 731,545,600
+bytes peak RSS.
+
 ## Comparing LibJS required RegExp literals as UTF-16
 
 A cold stack sample of the sealed ChatGPT homepage found LibJS
