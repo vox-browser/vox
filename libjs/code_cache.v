@@ -36,6 +36,7 @@ const code_cache_legacy_file_writer = os.getenv('VOX_LIBJS_CODE_CACHE_LEGACY_FIL
 const code_cache_reuse_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_FUNCTION_RECORDS') != '0'
 const code_cache_reuse_loaded_function_records = os.getenv('VOX_LIBJS_CODE_CACHE_REUSE_LOADED_FUNCTION_RECORDS') != '0'
 const code_cache_compact_rewrite = os.getenv('VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE') != '0'
+const code_cache_reserve_initial_payload = os.getenv('VOX_LIBJS_CODE_CACHE_RESERVE_INITIAL_PAYLOAD') != '0'
 const code_cache_copy_function_spans = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS') != '0'
 const code_cache_group_pending_spans = os.getenv('VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS') != '0'
 const code_cache_default_limit_mb = 256
@@ -877,6 +878,19 @@ fn encode_code_cache(source &CodeCacheSource) !EncodedCodeCache {
 		w.u32(0)
 	}
 	head := w.bytes.len
+	if code_cache_reserve_initial_payload && !code_cache_legacy_file_writer
+		&& source.bytes.len == 0 && parsed.source_text.len + source.pending_len >= 64 * 1024 {
+		// The first estimate omitted the header and UTF-16 copy. Grow
+		// before appending the large payload so only the header moves.
+		// Reordering pending records can add up to seven padding bytes
+		// per executable, even when the pending buffer already has padding.
+		executables := 1 + source.function_pending.len + source.synthesized_pending.len
+		needed := i64(head) + parsed.source_text.len + 2 + i64(units.len) * 2
+			+ source.pending_len + i64(executables) * 7
+		if needed <= 0x7fffffff {
+			w.bytes.ensure_cap(int(needed))
+		}
+	}
 	w.put_u32(text_position, u32(w.bytes.len))
 	w.append_span(parsed.source_text.str, parsed.source_text.len)
 	w.u8(0)

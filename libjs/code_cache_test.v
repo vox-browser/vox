@@ -16,6 +16,7 @@ fn test_implementation_controls_keep_the_bytecode_cache_identity() {
 		'VOX_LIBJS_CODE_CACHE_PUBLISH_MAPPED',
 		'VOX_LIBJS_CODE_CACHE_LAZY_PUBLISH_DIRECTORY',
 		'VOX_LIBJS_CODE_CACHE_COMPACT_REWRITE',
+		'VOX_LIBJS_CODE_CACHE_RESERVE_INITIAL_PAYLOAD',
 		'VOX_LIBJS_CODE_CACHE_SHARE_OPERAND_SLOTS',
 		'VOX_LIBJS_CODE_CACHE_PACK_UTF16',
 		'VOX_LIBJS_CODE_CACHE_PACK_EXECUTABLE_FIELDS',
@@ -408,6 +409,30 @@ fn code_cache_script_visit(directory string, filename string, line u32) (&VM, &P
 fn code_cache_release(mut vm VM) int {
 	vm.syntax_idle_ns = 0
 	return vm.release_idle_syntax(i64(1) << 62)
+}
+
+fn test_large_unicode_first_publication_preserves_source_and_code() {
+	if keep_parse_syntax { return }
+	directory := os.join_path(os.temp_dir(), 'vox-code-cache-initial-payload-${os.getpid()}')
+	defer { os.rmdir_all(directory) or {} }
+	source := 'function twice(n) { return n * 2; } twice(21); /*'
+		+ '名前'.repeat(16 << 10) + '*/'
+	for visit in 0 .. 2 {
+		mut vm := VM.create()
+		create_simple_execution_context(mut vm)
+		vm.enable_code_cache(directory)!
+		parsed := vm.load_code_cache(source, .script, ParseOptions{}) or {
+			parse_source_releasable(source, .script, ParseOptions{})
+		}
+		assert parsed.is_from_code_cache() == (visit == 1)
+		mut script := &Script{realm: vm.realm(), filename: '/large.js', starting_line: 1, parsed: parsed}
+		assert vm.run(mut script)!.as_double() == 42
+		if visit == 0 { assert code_cache_release(mut vm) == 1 }
+		assert parsed.syntax_is_released()
+		entry := code_cache_entry(parsed) or { panic('missing cache entry') }
+		assert parsed.source_text == source
+		assert entry.mapped_source_units().as_slice() == utf16_string(source).as_slice()
+	}
 }
 
 fn test_a_classic_script_runs_from_the_code_cache_without_parsing() {
