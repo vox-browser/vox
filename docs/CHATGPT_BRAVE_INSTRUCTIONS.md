@@ -1,5 +1,162 @@
 # ChatGPT instruction comparison
 
+## Using the ordinary LibJS prologue from function-object callbacks
+
+The preceding cold trace counted 4,672,431,151 exclusive main-thread
+instructions in Promise jobs and 3,029,418,382 in queued microtasks.
+Those instrumented totals describe the entire jobs. Promise job
+callbacks and bound function targets call through `FunctionObject`.
+When that call reaches an ordinary ECMAScript function it now reuses
+the existing ordinary prologue. The prologue leaves constructor and
+suspension fields at their fresh-frame defaults. Receivers, arguments,
+exceptions and cleanup use the shared function body.
+`VOX_LIBJS_SPECIALIZE_ORDINARY_INTERFACE_CALLS=0` restores the general
+entry for the same build and preserves cache identities.
+
+### Compiled call fixtures and focused checks
+
+Seven alternating process pairs ran 100,000 calls per fixture.
+The job fixture entered through the default host job callback
+and the bound fixture entered a bound ECMAScript function.
+A direct ordinary call exercised the existing dispatcher as a
+control. Each fresh process reopened three native bodies with
+`/usr/bin/false` as the compiler and recorded no misses or compiler
+calls. The diagnostic interval verified 128 native entries and 640
+direct steps under each setting. The new route handled 128 entries
+in each eligible fixture and zero in the ordinary control.
+Timed runs recorded the same result sum and restored the interpreter
+and execution-context stacks.
+
+| Pair | Job callback general / ordinary | Bound target general / ordinary | Direct ordinary control |
+| ---: | ---: | ---: | ---: |
+| 1 | 410,840,118 / 406,735,901 | 436,881,249 / 432,638,537 | 403,169,647 / 403,132,847 |
+| 2 | 410,857,105 / 406,724,606 | 436,708,138 / 432,646,663 | 403,146,365 / 403,147,059 |
+| 3 | 410,852,471 / 406,749,278 | 436,733,863 / 432,633,011 | 403,146,583 / 403,264,926 |
+| 4 | 410,892,727 / 406,757,677 | 436,717,223 / 432,656,947 | 403,340,544 / 403,116,975 |
+| 5 | 411,010,038 / 406,716,150 | 436,798,607 / 432,642,789 | 403,108,297 / 403,125,784 |
+| 6 | 410,993,877 / 406,723,957 | 436,744,645 / 432,630,482 | 403,108,315 / 403,121,027 |
+| 7 | 411,260,337 / 406,773,993 | 436,787,067 / 432,634,067 | 403,206,118 / 403,134,621 |
+| Median | 410,892,727 / 406,735,901 | 436,744,645 / 432,638,537 | 403,146,583 / 403,132,847 |
+| Change | -1.01% | -0.94% | -0.00% |
+
+The 18-CPU host had one-minute loads of 3.95–3.95.
+The fixture source SHA-256 was `4157e8878aa9542b463614de80f17b5aff8d7a7e83d62b4d7109ba1f26fdca56`.
+The fixture executable SHA-256 was `d5b02c9175184b0980f2e8467b617f75784b2ca8d2636909f52e4840f655759c`.
+The staged V compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The build, training and timing guards exited zero at
+1,657,683,968,
+57,229,312, and
+37,945,344 bytes peak
+sampled RSS, respectively. After training, the same VM entered the
+compiled callback before the fresh-process tests.
+
+The Promise intrinsics, function environment reuse, function prototype,
+Promise job limits and bytecode-cache suites passed 33 runs. Checks
+covered both switch settings in default GC, no GC and poisoned
+preallocation plus one run per memory mode with the general ordinary
+dispatcher disabled. The added Promise regression checks the thenable
+receiver, bound arguments, `new.target`, thrown-value identity,
+correct async execution and stack restoration.
+The default and no-GC compiler was V `0.5.3 8880c52`, SHA-256
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`.
+Commands used `-enable-globals -memory-limit 10G -cc clang`. The
+preallocation checks and fixtures used the staged production compiler
+with `-prod -parallel-cc -prealloc -gc none -d vox_js_heap`, with arena
+and retired-heap poisoning. An initial run with the unstaged allocator
+failed the native-only Promise job heap ownership check with the new
+route disabled. The staged runtime passed it under both settings.
+The largest focused guard
+sampled 1,675,771,904 bytes.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Managed production browser
+
+Commit `32ee78749` ran in a
+33-unit managed C `-prod -parallel-cc` build.
+Staged compiler SHA-256 `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+Executable SHA-256 `0256398d2661aca2713fe273eb1f46603422cd4a67b036172784a3e3dbec76cf`.
+The build input seal `aca22270974b8fc6127b635687b2ac857fbbe81dc1d821959e3e3b8f64a57aff`
+includes pre-existing checkout changes outside the commit.
+The build and headless smoke guards exited zero at
+10,825,334,784 and 31,997,952
+bytes peak sampled RSS.
+
+Both cohorts ran original author scripts on the sealed original-origin
+archive. They used new private profiles and caches, an unfocused
+1024×768 viewport at 2×, and a five-second settle. OS filesystem and
+shader caches were retained. Core Graphics verified the built-in
+laptop display on every launch. Counting began at exclusive resource
+coalition creation and included owned helpers that exited. The Vox
+endpoint was encoded document PNG. Brave’s interval bracketed CDP PNG
+delivery and included target and window setup. GPU device work and
+outside services were excluded.
+
+The 1,411 pinned inputs included the archive manifest SHA-256
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7` and retained reference PNG SHA-256
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108` with
+executable and framework SHA-256 values
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+Trials ran from 02:11:40 to 02:14:57 UTC on December 7, 2026,
+with one-minute loads of 4.17–9.29 on an 18-CPU host.
+
+| Pair | Vox general prologue | Vox ordinary prologue | Compiled bodies general / ordinary |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,994,753,268 | 25,823,709,923 | 4,012 / 3,882 |
+| 2 | 25,545,956,637 | 25,715,515,622 | 3,877 / 3,876 |
+| 3 | 25,807,716,683 | 25,691,158,644 | 3,873 / 3,874 |
+| 4 | 25,544,638,689 | 25,816,872,589 | 3,879 / 3,877 |
+| Median | 25,676,836,660 | 25,766,194,105.5 | |
+
+The same-build median rose 0.35%, with fewer instructions in two of
+four candidate visits. The ranges overlap and compilation counts
+varied across visits, leaving the whole-page effect uncertain.
+
+| Cold pair | Vox with LibJS | Brave interval through CDP delivery |
+| ---: | ---: | ---: |
+| 1 | 25,576,755,386 | 16,961,308,926–16,971,317,773 |
+| 2 | 26,040,534,978 | 17,182,555,047–17,199,163,102 |
+| 3 | 25,558,547,602 | 16,946,049,700–16,954,684,122 |
+| 4 | 25,803,555,527 | 17,216,669,406–17,252,775,197 |
+| 5 | 25,501,325,618 | 16,905,562,681–16,919,035,776 |
+| 6 | 25,471,620,649 | 16,939,056,204–16,945,514,841 |
+| 7 | 25,580,037,415 | 16,856,464,212–16,886,615,682 |
+| Median with Brave lower bound | 25,576,755,386 | 16,946,049,700 |
+
+All pairs passed content, exact reference pixels, laptop placement and
+ownership with zero browser and kernel exits. The highest Vox count
+divided by the lowest Brave lower bound was 1.544840.
+Both comparison guards exited 1 under their performance gates. Peak
+sampled RSS was 766,197,760 bytes for the same-build control and
+867,762,176 bytes for the Brave comparison.
+
+### Native execution and live chat
+
+A separate replay with diagnostics used the ordinary interface entry
+155 times and compiled 14,145 native bodies. The disabled control
+recorded zero interface entries. Both matched the reference pixels
+and passed content and display checks.
+
+| Fresh archive visit with compiler disabled | Cached bodies | Misses | Native entries | Ordinary interface entries |
+| --- | ---: | ---: | ---: | ---: |
+| Initial, strict check failed | 4,394 | 9 | 391,781 | 155 |
+| Repeat, strict check passed | 4,395 | 0 | 391,775 | 154 |
+
+Live signed-out ChatGPT on the built-in display submitted the test
+prompt and displayed “hello” with 1,188,760 native LibJS entries.
+Diagnostic and live guards exited zero.
+
+The last instrumented revisit counted the most frequent dispatches
+from compiled code into the general VM handler.
+
+- `create_mutable_binding` appeared 32,851 times.
+- `loose_inequals` appeared 29,075 times.
+- `get_sync_iterator` appeared 24,242 times.
+- `property_name_iterator_next` appeared 18,205 times.
+
 ## Creating LibJS cache directories when publication needs them
 
 The previous cold profile found bytecode-cache writing on 52 of 375
