@@ -1,5 +1,173 @@
 # ChatGPT instruction comparison
 
+## Copying LibJS parser lists without marking scratch storage as shared
+
+Commit `b5ec0fa91` copies the used range of a parser list into an
+independent, scanned array. The temporary range never escapes, so the
+parser can skip marking the scratch buffer as shared. Empty lists return
+immediately. `VOX_LIBJS_DIRECT_PARSER_LISTS=0` retains the slice-and-clone
+path for matched trials.
+
+### Parser component and regressions
+
+Seven alternating fresh-process pairs measured calling-thread instructions
+while parsing the five largest JavaScript modules from the sealed ChatGPT
+archive (1,564,749 bytes). The fixture checked each body against its
+archived SHA-256 before entering the counter interval. The counted code
+parsed and analyzed the sources. It executed no author code.
+
+| Pair | Slice and clone | Direct copy |
+| ---: | ---: | ---: |
+| 1 | 692,620,229 | 683,483,030 |
+| 2 | 686,478,420 | 683,141,931 |
+| 3 | 683,756,167 | 683,712,116 |
+| 4 | 691,170,007 | 683,017,411 |
+| 5 | 691,180,680 | 681,892,880 |
+| 6 | 686,612,448 | 687,654,628 |
+| 7 | 691,458,756 | 682,810,771 |
+
+The control median was **691,170,007** and direct copy used
+**683,141,931** instructions, a **1.16%** reduction. Six pairs favored
+direct copy. Per-module medians fell by 0.44–1.25%. The fixture
+and executable SHA-256 values were
+`b88b3b2ad87195dafdbf4051c9718e98b405fabbe9177447d456211e554eedee`
+and `1d2cbdfe7e122f79d28d058ed331f7520ff528d0d20d1c97156adb350ce94777`.
+The component guard exited zero at 1,461,338,112 bytes peak RSS.
+
+The parser-list regression, frontend, frontend-limits and syntax-release
+suites passed **24 runs** across both policies and three memory modes.
+The new regression covers nested and empty lists, buffer growth and
+reuse, and syntax that includes nested calls, object and array literals,
+holes and spreads. An earlier prototype also changed list appends. That
+prototype failed syntax-release tests under both settings. The original
+parser and the final copy-only version passed the suite. The prototype's
+initial runtime fixture also hit a bytecode translation error. The final
+regression checks the parser's output directly.
+
+V `0.5.3 8880c52` ran with `-enable-globals -memory-limit 10G -cc clang
+-skip-running`. The production-mode suites added `-prod -parallel-cc
+-prealloc -gc none -d vox_js_heap`, arena poison and retired-heap poison.
+The staged compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused guard exited zero at 1,649,983,488 bytes peak RSS. Both
+exact upstream AST runs produced byte-identical outputs and passed 99
+of 100 fixtures. Each driver exited 1 on the existing `classes.js`
+mismatch.
+
+### Cold archived ChatGPT comparison
+
+Managed receipt `20261207-135922-dc5eb6dd` published 33 production
+parallel C units for `b5ec0fa91`. The executable SHA-256 was
+`ed36423b963c4b2ba77b47ca895caec2a9810205a780eeb48901f79016849d66`.
+The verified build-input seal was
+`103d28a60ec9076bf6ea81cf1a872ff2e6ccbf00f6118daa5274999b1fdfdd2b`
+and included unrelated checkout edits. The headless smoke passed. The
+build guard exited zero at 10,880,057,344 bytes peak RSS.
+
+Both browsers used the original-origin sealed archive, fresh private
+profiles and caches, an unfocused 1024×768 viewport at 2×, and five
+seconds of settlement. OS filesystem and shader caches were retained.
+The archive manifest and unchanged reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+The Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+Counters start at exclusive coalition creation and include startup,
+window setup, and exited owned tasks. Vox samples after PNG encoding.
+Brave brackets encoding and CDP delivery. GPU and outside-coalition
+services are excluded.
+
+All 14 captures passed exact pixels, full content, ownership, normal
+kernel exit, and built-in display checks. LibJS performed 258 background
+parses per visit and invoked no external compiler. The guard adopted
+59 PIDs and sampled 876,904,448 bytes peak RSS. One-minute load ranged
+from 3.93 to 7.83 on 18 logical CPUs.
+
+| Pair | Vox instructions | Vox compiled bodies | Brave lower | Brave upper |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,470,182,157 | 3,746 | 17,026,523,065 | 17,029,235,970 |
+| 2 | 25,383,030,505 | 3,753 | 16,983,978,141 | 16,990,849,227 |
+| 3 | 25,544,000,222 | 3,746 | 17,077,728,153 | 17,081,405,192 |
+| 4 | 25,439,267,827 | 3,752 | 16,909,720,679 | 16,910,421,044 |
+| 5 | 25,688,997,210 | 3,754 | 16,898,252,784 | 16,921,481,978 |
+| 6 | 25,362,353,543 | 3,869 | 16,880,208,152 | 16,918,370,995 |
+| 7 | 25,359,152,494 | 3,876 | 17,025,573,201 | 17,065,624,127 |
+
+Vox's median was **25,439,267,827** instructions. Brave's lower-bound
+median was **16,983,978,141**. The highest Vox count divided by the
+lowest Brave bound was **1.52184**. The driver and guard exited 1
+because the 5%-below-Brave target remains unmet.
+
+### Same-executable cold controls
+
+Four alternating pairs toggled only `VOX_LIBJS_DIRECT_PARSER_LISTS` in
+the same Vox executable. All eight runs passed exact content, pixels,
+process ownership, built-in display and normal kernel exit checks.
+The guard adopted 22 PIDs and exited zero at 752,451,584 bytes peak
+RSS. One-minute load ranged from 4.07 to 4.74.
+
+| Pair | Slice and clone | Direct copy | Compiled bodies, control / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,623,623,402 | 25,465,936,322 | 3,876 / 3,873 |
+| 2 | 25,389,105,364 | 25,278,141,368 | 3,755 / 3,878 |
+| 3 | 25,517,150,179 | 25,386,311,975 | 3,877 / 3,879 |
+| 4 | 25,616,131,196 | 25,356,440,900 | 3,873 / 3,873 |
+
+The medians were **25,566,640,687.5** and **25,371,376,437.5**.
+Direct copy used 0.76% fewer median instructions in this cohort.
+The ranges overlapped and the number of native bodies compiled varied.
+The full-page change remains unresolved. The broad-check carry stays zero.
+
+### Separate cold profile and functionality checks
+
+The first cold profile logged 15 syntax reparses totaling 173,462
+source bytes before PNG encoding. It logged 121 more reparses totaling
+2,241,165 bytes after the capture boundary. The capture
+matched the content and exact pixels on the built-in display, with
+3,742 compiled bodies and 28,847 native entries. The browser and guard
+exited zero. The stage summarizer exited 1 because the ordinary load
+stage flag was absent. The guard adopted one PID and sampled
+739,147,776 bytes peak RSS.
+
+The corrected diagnostic enabled both load stage flags and matched
+the same content and exact pixels. It retired 34,953,305,637 instructions
+on the main thread through PNG encoding. The table gives exclusive
+stage counts with nested stages subtracted. The trace includes
+instrumentation overhead and supplies no comparison credit.
+
+| Main-thread stage | Calls | Exclusive instructions |
+| --- | ---: | ---: |
+| LibJS Promise jobs | 519 | 4,704,216,051 |
+| LibJS queued microtasks | 42 | 3,014,218,161 |
+| LibJS function executable preparation | 6,909 | 1,617,388,008 |
+| LibJS heap collection | 5 | 993,961,714 |
+| LibJS syntax reparse | 15 | 40,386,114 |
+
+LibJS compiled 4,389 bodies in-process and ran 35,602 native entries
+by capture. The browser, summarizer and guard exited zero. The guard
+adopted one PID and measured 730,497,024 bytes peak RSS.
+
+The live signed-out run submitted the test prompt and displayed
+“hello” on the built-in display. LibJS ran 952,192 native entries and
+compiled 9,540 bodies with no uncaught script errors. The browser and
+guard exited zero. The guard sampled 978,075,648 bytes peak RSS.
+
+The first trained-cache process compiled 14,145 bodies in-process.
+A fresh refill hit 4,397 cached bodies. The first compiler-disabled
+reopen rendered the reference but hit 4,394 bodies and missed nine.
+Both capture and shutdown recorded those misses. The guard exited 1
+with 732,430,336 bytes peak RSS. All three browser processes exited zero.
+
+Another refill compiled the nine missing bodies into the same private
+cache. The next fresh process used the disabled compiler and recorded
+**4,403 native cache hits** at capture and shutdown, with zero misses,
+invalid entries, pending bodies, new compilations or compiler calls.
+It executed 391,797 native entries and passed content, exact pixels,
+and laptop-display checks. Both processes and the recovery guard exited
+zero. The guard adopted two PIDs and sampled 576,356,352 bytes peak RSS.
+
 ## Writing LibJS native step rows into caller storage
 
 A cold wall-clock sample of the sealed ChatGPT replay found ten
