@@ -135,6 +135,7 @@ pub mut:
 	accelerated_key_bytes u64
 	in_place_encoded_key_bytes u64
 	packed_key_bytes      u64
+	batched_key_bytes     u64
 	filename_digests      int
 	observed_template_reuses u64
 	reused_template_disk_keys u64
@@ -399,8 +400,11 @@ fn (mut cache NativeCodeCache) encoded_key_in_workspace(source_hash string, file
 	}
 	mut bytes := []u8{cap: capacity}
 	native_key_words(mut bytes, &header[0], header.len)
-	if append_native_instruction_keys(mut bytes, executable) {
-		cache.stats.packed_key_bytes += u64(bytes.len - header.len * int(sizeof(u32)))
+	encoding := append_native_instruction_keys(mut bytes, executable)
+	if encoding != .scalar {
+		row_bytes := u64(bytes.len - header.len * int(sizeof(u32)))
+		cache.stats.packed_key_bytes += row_bytes
+		if encoding == .batched { cache.stats.batched_key_bytes += row_bytes }
 	}
 	if use_native_cache_digests() && u64(bytes.len) <= 0xffffffff {
 		cache.stats.accelerated_key_bytes += u64(bytes.len)

@@ -3,7 +3,14 @@ module libjs
 import os
 
 const native_packed_key_rows = os.getenv('VOX_LIBJS_NATIVE_PACKED_KEY_ROWS') != '0'
+const native_batched_key_rows = os.getenv('VOX_LIBJS_NATIVE_BATCHED_KEY_ROWS') != '0'
 const native_instruction_key_row_bytes = 10 * int(sizeof(u32))
+
+enum NativeInstructionKeyEncoding {
+	scalar
+	packed
+	batched
+}
 
 $if test {
 	__global native_key_encoding_disabled bool
@@ -55,11 +62,15 @@ fn native_instruction_key_words(instruction &Instruction) [10]u32 {
 
 // Both native caches encode the same records. The range offset and any
 // unused operand storage are deliberately excluded from the key.
-fn append_native_instruction_keys(mut bytes []u8, executable &Executable) bool {
+fn append_native_instruction_keys(mut bytes []u8, executable &Executable) NativeInstructionKeyEncoding {
 	$if little_endian {
 		if native_packed_key_rows && use_native_key_encoding() && sizeof(Operand) == sizeof(u32) {
+			if native_batched_key_rows && code_cache_has_bulk_instruction_layout()
+				&& __offsetof(Operand, raw) == 0 && try_append_native_key_batch(mut bytes, executable) {
+				return .batched
+			}
 			append_packed_native_instruction_keys(mut bytes, executable)
-			return true
+			return .packed
 		}
 	}
 	for instruction in executable.instructions {
@@ -67,7 +78,24 @@ fn append_native_instruction_keys(mut bytes []u8, executable &Executable) bool {
 		native_key_words(mut bytes, &fields[0], fields.len)
 		for argument in executable.arguments_of(instruction.arguments) { native_key_u32(mut bytes, argument.raw) }
 	}
-	return false
+	return .scalar
+}
+
+// If repeated argument ranges exceed the reservation, the batch leaves len
+// alone. The growing writer can then encode the entire suffix in order.
+fn try_append_native_key_batch(mut bytes []u8, executable &Executable) bool {
+	available := bytes.cap - bytes.len
+	if executable.instructions.len == 0 || available < native_instruction_key_row_bytes {
+		return false
+	}
+	written := unsafe {
+		C.vox_write_native_key_instruction_rows(&u8(bytes.data) + bytes.len, uint(available),
+			&u8(executable.instructions.data), uint(executable.instructions.len),
+			&u8(executable.argument_operands.data), uint(executable.argument_operands.len))
+	}
+	if written == 0 { return false }
+	unsafe { bytes.len += int(written) }
+	return true
 }
 
 // The caller owns the destination and the executable has validated argument

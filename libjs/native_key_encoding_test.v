@@ -57,13 +57,46 @@ fn test_native_instruction_key_rows_keep_relative_operands_and_unaligned_prefix(
 	for enabled in [false, true] {
 		set_native_key_encoding_for_testing(enabled)
 		mut bytes := [u8(0xa5), 0x5a, 0xff]
-		packed := append_native_instruction_keys(mut bytes, executable)
+		encoding := append_native_instruction_keys(mut bytes, executable)
 		$if little_endian {
-			assert packed == (enabled && native_packed_key_rows && sizeof(Operand) == sizeof(u32))
+			assert (encoding != .scalar) == (enabled && native_packed_key_rows && sizeof(Operand) == sizeof(u32))
 		} $else {
-			assert !packed
+			assert encoding == .scalar
 		}
 		assert bytes == expected
+	}
+}
+
+fn test_native_key_batch_preserves_unaligned_prefix_and_falls_back_for_shared_ranges() {
+	$if little_endian {
+		if !code_cache_has_bulk_instruction_layout() || sizeof(Operand) != sizeof(u32)
+			|| __offsetof(Operand, raw) != 0 { return }
+		executable := &Executable{
+			instructions: [
+				Instruction{op: .call, lhs: Operand.register(9), strict: true,
+					arguments: InstructionArguments{offset: 1, len: 2}},
+				Instruction{op: .call, lhs: Operand.register(10), annex_b: true,
+					arguments: InstructionArguments{offset: 1, len: 2}},
+				Instruction{op: .end},
+			]
+			argument_operands: [Operand.register(1), Operand.register(2), Operand.register(3)]
+		}
+		prefix := [u8(0xa5), 0x5a, 0xff]
+		defer { set_native_key_encoding_for_testing(true) }
+		set_native_key_encoding_for_testing(false)
+		mut expected := prefix.clone()
+		append_native_instruction_keys(mut expected, executable)
+		set_native_key_encoding_for_testing(true)
+		mut bytes := []u8{cap: expected.len - 1}
+		bytes << prefix
+		assert !try_append_native_key_batch(mut bytes, executable)
+		assert bytes == prefix
+		assert append_native_instruction_keys(mut bytes, executable) != .batched
+		assert bytes == expected
+		mut reserved := []u8{cap: expected.len}
+		reserved << prefix
+		assert try_append_native_key_batch(mut reserved, executable)
+		assert reserved == expected
 	}
 }
 

@@ -9,6 +9,7 @@ fn C.vox_compact_operand_row(&u8, &u32, &u8)
 fn C.vox_compact_operand_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32, u32)
 fn C.vox_copy_cache_instruction_rows(&u8, &u8, uint)
 fn C.vox_copy_cache_instruction_batch(&u8, &u32, &u8, &u8, uint, &u8, uint, u32, u32, u32)
+fn C.vox_write_native_key_instruction_rows(&u8, uint, &u8, uint, &u8, uint) uint
 
 // run_executable() addresses an operand as bases[type] + index, and the bases
 // depend only on the executable's frame layout. Each instruction's operand

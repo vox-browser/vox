@@ -166,4 +166,41 @@ static inline void vox_compact_operand_batch(const uint8_t *instructions,
     }
 }
 
+/* Native cache keys widen the flags and include each row's operand values,
+ * without the bytecode range offset. The V caller verifies the record layout
+ * and byte order. Zero reports that the reserved suffix could not be used. */
+static inline size_t vox_write_native_key_instruction_rows(uint8_t *output,
+                                                           size_t capacity,
+                                                           const uint8_t *instructions,
+                                                           size_t count,
+                                                           const uint8_t *operands,
+                                                           size_t operand_count)
+{
+    if (count > capacity / 40)
+        return 0;
+    size_t fixed_bytes = count * 40;
+    size_t operand_room = (capacity - fixed_bytes) / sizeof(uint32_t);
+    size_t remaining_operands = operand_room;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t length;
+        memcpy(&length, instructions + 36, sizeof(length));
+        memcpy(output, instructions, 28);
+        uint32_t suffix[] = { instructions[28], instructions[29], length };
+        memcpy(output + 28, suffix, sizeof(suffix));
+        output += 40;
+        if (length != 0) {
+            uint32_t offset;
+            memcpy(&offset, instructions + 32, sizeof(offset));
+            if (length > remaining_operands || offset > operand_count || length > operand_count - offset)
+                return 0;
+            size_t operand_bytes = (size_t)length * sizeof(uint32_t);
+            memcpy(output, operands + (size_t)offset * sizeof(uint32_t), operand_bytes);
+            output += operand_bytes;
+            remaining_operands -= length;
+        }
+        instructions += 40;
+    }
+    return fixed_bytes + (operand_room - remaining_operands) * sizeof(uint32_t);
+}
+
 #endif
