@@ -1,5 +1,193 @@
 # ChatGPT instruction comparison
 
+## Dispatching lexical binding creation directly in LibJS
+
+Commit `6847a7d64` sends `CreateMutableBinding` and
+`CreateImmutableBinding` from the interpreter and native slow-step
+table to the same environment operation. Those opcodes have no value
+operands. Creation still produces an uninitialized binding in the live
+lexical environment, preserving the temporal dead zone and immutable
+assignment errors. The general dispatcher remains available under
+`VOX_LIBJS_DIRECT_BINDING_CREATION_DISPATCH=0` and checked operands.
+
+### Component measurements
+
+The component counted calling-thread retired instructions in seven
+alternating fresh-process pairs from one staged production-preallocation
+executable. The binding fixture entered a closure-captured block
+100,000 times. A diagnostic run counted 200,000 binding creations in
+each execution tier and a matching run in the retained dispatcher
+recorded 100,000 generic calls to each creation opcode from compiled
+code. The timed runs disabled the diagnostic counters and returned the
+same value in every arm. Native measurement began after installing the
+compiled body in the same VM. The matched register-local control ran
+the same loop arithmetic without executing either creation opcode.
+
+| Fixture | Generic dispatch median | Direct dispatch median | Change |
+| --- | ---: | ---: | ---: |
+| Captured bindings, interpreter | 537,752,429 | 496,695,099 | −7.64% |
+| Captured bindings, compiled | 877,674,371 | 837,871,344 | −4.54% |
+| Register locals, interpreter | 85,633,880 | 85,654,400 | +0.02% |
+| Register locals, compiled | 191,110,246 | 191,105,826 | <0.01% lower |
+
+| Pair | Interpreter captured generic / direct | Compiled captured generic / direct | Interpreter control generic / direct | Compiled control generic / direct |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 540,068,733 / 496,660,990 | 878,455,971 / 837,452,411 | 85,627,286 / 85,647,394 | 191,148,068 / 191,165,605 |
+| 2 | 537,719,188 / 496,695,099 | 879,325,086 / 838,755,461 | 85,631,202 / 85,658,777 | 191,156,666 / 191,228,893 |
+| 3 | 538,735,654 / 498,817,465 | 877,674,371 / 837,871,344 | 85,629,525 / 85,654,400 | 191,227,800 / 191,086,366 |
+| 4 | 537,713,344 / 497,712,069 | 877,485,194 / 837,886,693 | 85,666,270 / 85,627,280 | 191,097,532 / 191,102,852 |
+| 5 | 537,752,429 / 496,509,541 | 877,427,878 / 837,761,096 | 85,633,880 / 85,685,783 | 191,100,410 / 191,086,698 |
+| 6 | 537,510,826 / 496,396,683 | 877,491,728 / 839,312,196 | 85,643,662 / 85,666,048 | 191,093,884 / 191,105,826 |
+| 7 | 539,584,718 / 498,275,320 | 880,059,721 / 837,837,749 | 85,643,514 / 85,627,208 | 191,110,246 / 191,333,076 |
+
+The executable SHA-256 was
+`19369edf9718165188ebd9dd353cf1e7ef8f11a1cd1c947cc03688529853e555`.
+All 56 timed runs and eight separate eligibility runs exited zero.
+
+### Focused checks
+
+The binding-write, function-parameter and lexical-register suites
+passed 27 executions with direct dispatch, the general dispatcher
+and checked operands. The regression verified temporal dead zone
+reads and writes, immutable assignment errors, and distinct
+per-iteration bindings retained by closures under interpreted and
+compiled execution.
+
+Tests used V `0.5.3 8880c52` at
+`30987d3e73634c27bc92b8128b0f236d42b729e179563e26c08278c6b071ec53`
+with `-enable-globals -memory-limit 10G -cc clang` in default GC and
+`-gc none`. Staged production used
+`-prod -parallel-cc -prealloc -gc none -d vox_js_heap` and enabled
+arena and retired-heap poisoning for the focused runs. That compiler's
+SHA-256 was `3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The largest focused compile guard sampled 1,664,286,720 bytes.
+`v -enable-globals -memory-limit 10G run tools/libjs_ast_corpus.v --all`
+passed 99 of 100 and exited 1 on the existing `classes.js` mismatch.
+
+### Production browser
+
+The managed C `-prod -parallel-cc` build used 33 units. Its executable
+SHA-256 was `ea67147180c1f97599032b8a741b593be06ba1fe1484486d6c35158d9bf1883e`.
+The input seal `d6c4230ee96391b0e0711cf154f0a8d302e5a42f480a016ab4d967dd883b83cb`
+includes pre-existing checkout changes. The build and headless smoke
+guards exited zero with peaks of 10,839,851,008 and 29,884,416 bytes.
+
+The comparison used original author scripts from the disk-only
+original-origin archive, empty private profiles and browser caches, an
+unfocused 1024×768 document viewport at 2×, and a five-second settle.
+Core Graphics confirmed placement on the 1728×1117 built-in laptop
+display. OS filesystem and shader caches were retained. Both instruction
+counts started at creation of the browser's exclusive resource
+coalition and included owned services that exited. Vox ended at
+document PNG encoding. Brave's interval bracketed CDP PNG delivery,
+including target and window setup. GPU device work and outside services
+were excluded.
+
+The 1,411 pinned inputs included the archive manifest
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and unchanged reference PNG
+`6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave CDP reported `Chrome/158.0.8127.108`. Its executable and
+framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold Vox and Brave
+
+| Pair | Vox with LibJS | Brave interval through CDP delivery | Vox compiled bodies |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,358,881,590 | 16,899,502,126–16,924,936,266 | 4,513 |
+| 2 | 25,480,644,972 | 16,919,304,885–16,934,047,041 | 4,127 |
+| 3 | 25,506,132,094 | 17,259,906,791–17,281,661,981 | 3,746 |
+| 4 | 25,633,455,429 | 16,876,747,652–16,890,447,695 | 3,878 |
+| 5 | 25,614,373,240 | 16,944,794,493–16,976,124,426 | 3,743 |
+| 6 | 25,610,433,886 | 17,067,335,895–17,067,839,179 | 3,873 |
+| 7 | 25,560,482,302 | 16,904,003,902–16,933,103,536 | 3,745 |
+| Median with Brave lower bound | 25,610,433,886 | 16,919,304,885 | |
+
+Trials ran from 02:56:34 to 02:58:34 UTC on December 7, 2026, with
+one-minute loads of 4.62–7.84 on an 18-CPU host.
+Every browser and kernel exit was zero. All content, exact pixel,
+built-in display and applicable process-ownership checks passed.
+The guard adopted 63 process identities, sampled up to
+885,571,584 bytes of aggregate RSS, and exited 1
+because Vox missed the speed threshold. The highest observed
+Vox count divided by the lowest Brave lower bound was
+1.561846.
+
+### Same-build dispatch control
+
+| Pair | Generic dispatch | Direct dispatch | Compiled bodies generic / direct |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,541,327,423 | 25,844,647,991 | 3,875 / 3,877 |
+| 2 | 26,947,622,754 | 25,923,321,669 | 4,127 / 4,005 |
+| 3 | 26,227,914,152 | 26,176,443,622 | 4,510 / 3,873 |
+| 4 | 26,095,527,420 | 25,522,537,122 | 4,137 / 3,876 |
+| Median | 26,161,720,786.0 | 25,883,984,830.0 | |
+
+Trials ran from 02:58:39 to 02:59:52 UTC on December 7, 2026, with
+one-minute loads of 4.39–6.33 on an 18-CPU host.
+Every browser and kernel exit was zero. All content, exact pixel,
+built-in display and applicable process-ownership checks passed.
+The guard adopted 26 process identities, sampled up to
+758,972,416 bytes of aggregate RSS, and exited 1
+under the benchmark threshold. In this diagnostic both arms
+used Vox and the default compiled LibJS cache policy.
+
+The direct arm's median was 1.06% lower, with fewer instructions in
+three of four pairs. It compiled fewer bodies in those three pairs,
+and both the instruction and compilation ranges overlapped.
+The page-level effect remains uncertain.
+
+### Native cache and live ChatGPT
+
+All five diagnostic renders passed the content and exact-pixel checks
+on the laptop screen. With 27 seconds of settling, the cold direct
+dispatch run executed 32,668 interpreter and 318 compiled binding
+creations. It compiled 14,145 bodies and recorded 14,715 native
+entries. The separate cold control also compiled 14,145 bodies
+and recorded 6,412 native entries. Its general dispatcher handled
+243 compiled mutable-binding creations.
+
+The two fresh processes used the same trained cache and
+`/usr/bin/false` as the native compiler. Both passed the strict
+reuse check at capture and shutdown. There were zero misses, new
+compiled bodies or compiler calls in either visit.
+
+| Dispatch policy | Reopened bodies | Native entries | Direct compiled binding creations | Generic compiled binding creations |
+| --- | ---: | ---: | ---: | ---: |
+| Direct | 4,395 | 391,777 | 32,856 | 0 |
+| Generic | 4,395 | 391,775 | 0 | 32,856 |
+
+The generic revisit recorded 32,851 mutable and five immutable
+creations. Both visits retained native ABI
+`14fd6736a593a22065928f4a0bde6a5a28ad690b8b4f543e2401198541e572b2`.
+The separate live signed-out visit submitted the prompt and displayed
+“hello” with 1,152,813 compiled LibJS entries, 10,501 bodies compiled,
+and no uncaught script errors. The live check verified the built-in
+display and the same executable. Diagnostic and live guards exited
+zero at 758,497,280 and 997,916,672 bytes of sampled peak RSS.
+
+### Separate cold profile
+
+The traced run rendered the exact document PNG on the laptop
+display. The browser's main thread retired 35,434,525,046 instructions
+through capture, including diagnostic overhead. The directly launched
+browser inherited the observer's coalition. The figures below are
+exclusive main-thread instructions with measured child scopes subtracted.
+The trace SHA-256 was
+`84be47640b1d2547c1e4908cfced8a58606f21b1a11d9eadcdc699a4d4bc6309`.
+
+| Scope | Calls | Exclusive main-thread instructions |
+| --- | ---: | ---: |
+| Promise jobs | 519 | 4,710,261,086 |
+| Queued microtasks | 44 | 3,020,387,224 |
+| Style construction | 8,572 | 2,266,924,269 |
+| LibJS executable preparation | 7,114 | 1,987,534,515 |
+| Absolute-positioned layout | 5 | 1,323,096,889 |
+| LibJS heap collection | 6 | 1,289,070,922 |
+| Style rule matching | 5,834 | 906,857,764 |
+
 ## Dispatching loose equality in the LibJS interpreter
 
 The previous arm64 change completed runtime nullish comparisons
