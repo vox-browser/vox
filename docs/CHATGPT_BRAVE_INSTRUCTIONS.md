@@ -1,5 +1,203 @@
 # ChatGPT instruction comparison
 
+## Carrying the live scope through hinted LibJS binding reads
+
+A cold startup profile sampled nested LibJS frames under a queued
+microtask. Its full main-thread trace counted 4,816,919,884 exclusive
+instructions in 525 Promise jobs and 3,028,088,384 in 42 queued
+microtasks. Those scopes include the author functions they run.
+The same replay recorded 1,451,505 interpreted lexical hint hits
+and 129,996 native lexical hint hits. It made 50,495 native entries
+and compiled 6,310 bodies in process. Full content, exact pixels
+and the built-in display passed on executable SHA-256
+`3a0acc5fe23287a18eacdf6f5b2f5ac947709d26da4ac38c11e882bfe929e78c`.
+The browser, early four-second sampler and guard exited zero
+at 1,101,250,560 bytes peak sampled RSS. The sample includes
+instrumentation overhead and direct-launch shared coalition work.
+The first, later-starting sample could not use the preexisting
+pixel comparator because its libgc path was stale. A rebuilt
+comparator confirmed the earlier PNG was also exact. The first
+driver and guard retained their failed exits and were excluded
+from performance comparisons.
+
+The binding hint walk now carries one live environment between
+hops, unwrapping each outer link as it goes. A missing link or a
+scope that can run lookup hooks goes to ordinary lookup.
+Binding slots still check deletion and UTF-16 name identity.
+Module imports, read-only bindings and temporal dead zones keep
+their existing handling. The setting
+`VOX_LIBJS_COMPACT_BINDING_HINT_SCOPE_WALK=0` restores the prior
+walk on the same executable. Bytecode and native cache keys are
+shared.
+
+### Focused component timings
+
+Each workload executed 120,000 loop iterations in a fresh process.
+The one-hop reader loaded one captured binding per iteration, and
+the longer fixture loaded bindings one, two and three hops away.
+They returned the same sum, 1,800,000. Native trials reopened their
+seed with `/usr/bin/false` as the compiler and asserted cache hits,
+zero misses and zero compiler calls. A 13-iteration untimed
+native probe recorded 13 / 39 lexical hits and 124 / 176 lowered
+steps for the two fixtures under both settings. The timed interval
+covered the calling thread inside the reader, with diagnostics off.
+Seven alternating pairs used an 18-CPU host with one-minute
+loads of 12.88–12.88.
+
+| Pair | One hop, interpreted, old / new | One hop, compiled, old / new | Up to three hops, interpreted, old / new | Up to three hops, compiled, old / new |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 77,763,770 / 77,652,764 | 54,246,302 / 54,199,734 | 185,290,856 / 184,795,199 | 163,762,891 / 163,353,552 |
+| 2 | 77,795,117 / 77,643,770 | 54,243,957 / 54,123,957 | 185,332,377 / 184,743,583 | 164,136,256 / 163,459,375 |
+| 3 | 77,767,230 / 77,712,375 | 54,246,316 / 54,142,224 | 185,091,144 / 184,692,960 | 163,998,212 / 163,332,704 |
+| 4 | 77,811,157 / 77,698,459 | 54,264,107 / 54,147,444 | 185,294,279 / 184,704,722 | 163,948,838 / 163,466,172 |
+| 5 | 77,777,630 / 77,713,148 | 54,243,966 / 54,144,845 | 185,116,804 / 184,945,291 | 163,699,817 / 163,400,327 |
+| 6 | 77,768,925 / 77,647,331 | 54,278,140 / 54,123,957 | 185,114,336 / 185,263,313 | 163,785,100 / 163,356,314 |
+| 7 | 77,795,057 / 77,661,051 | 54,270,766 / 54,126,346 | 185,212,663 / 185,405,703 | 163,683,966 / 163,602,516 |
+| Median | 77,777,630 / 77,661,051 | 54,246,316 / 54,142,224 | 185,212,663 / 184,795,199 | 163,785,100 / 163,400,327 |
+| Change | -0.15% | -0.19% | -0.23% | -0.23% |
+
+The fixture source and executable SHA-256 values were
+`4a69291859ddce809ffdc2fef0d56e34c0465352bfb2f2e15c6421617bf3de6e`
+and `83af0bd33318a91dcc389eaea80ed3cb5d6d8e4c981f0e5a8701c4656d53466e`.
+The production-preallocation fixture build and timed guard exited
+zero at 2,268,545,024 and 96,927,744 bytes peak sampled RSS.
+
+The initial fixture used the same compiler executable with the base
+V runtime. Those trials had median changes of −0.17%, −0.26%,
+−0.11% and −0.16%, respectively. The binding-hint ownership check
+failed in that runtime for both policies. The reported table uses
+the staged production runtime with Vox's collected allocator.
+
+### Focused correctness
+
+The lexical binding-hint, native binding-read, native dispatch,
+module-graph and Promise-intrinsics suites passed both policies
+in default GC, no GC and poisoned production preallocation
+(30 executions). The new regression walks a declarative block
+and function environment, then checks that a replaced intermediate
+object scope or absent outer link rejects the stale hint. Existing
+checks cover TDZ, live module imports, budget limits, and reopening
+native code.
+
+The commands used V 0.5.2 with
+`-enable-globals -memory-limit 10G -cc clang -parallel-cc`.
+The compiler executable SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The production tests added `-prod -prealloc -gc none -d vox_js_heap`
+with `VOX_ARENA_POISON=1` and `VOX_JS_HEAP_POISON_RETIRED=1`,
+using the runtime bundled with the managed build. The default-GC
+launcher first ran three suites successfully and exited 2 on a
+mistyped fourth suite name. The other two default-GC suites
+passed in a corrected run. Peak sampled RSS for the three
+memory modes was 983,810,048, 992,083,968 and 1,694,171,136
+bytes. The exact AST corpus exited 1 with 99 of 100 matches
+and the existing `classes.js` mismatch.
+
+### Managed browser and launch protocol
+
+The first managed attempt exhausted the Data volume while
+preprocessing the split C units. Its single-unit fallback was
+stopped, and the guard exited 1. A new managed attempt used a
+private RAM-backed compiler scratch volume and the same
+canonical output directory.
+
+The managed build of `23bb14754bf2c1885b07dca17db31d231281495c` used
+literal V `-prod -parallel-cc` in 33 C units. Its executable
+SHA-256 was `2561e570a9540e978c4921c8d5eb2d5f30e9ac4286f7147433c1e1896c2e3dce`.
+The production build and explicit LibJS headless smoke passed
+their guards at 11,092,918,272 and
+147,456 bytes peak sampled RSS.
+
+The two timed cohorts used the sealed v2 original-origin archive
+and original author scripts, an unfocused 1024×768 viewport at
+2× and five seconds of settlement. Fresh profiles and HTTP caches
+were used for each process with OS filesystem and shader caches
+retained. Exclusive coalition counts begin at creation and include
+exited owned helpers. Vox reads when the document PNG is encoded.
+Brave brackets PNG encoding and CDP delivery. GPU and outside
+services are excluded. Core Graphics verified the built-in display
+for every window. The sealed manifest and reference PNG SHA-256
+values were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+### Same-build launch comparison
+
+| Pair | Prior walk | Live scope walk | Compiled bodies, prior / live |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,078,379,570 | 25,586,976,919 | 6,823 / 6,946 |
+| 2 | 24,853,477,644 | 25,071,308,397 | 6,431 / 6,435 |
+| 3 | 26,428,992,030 | 24,945,156,317 | 7,467 / 6,305 |
+| 4 | 26,002,750,042 | 25,190,519,130 | 7,335 / 6,950 |
+| 5 | 24,991,534,333 | 26,171,175,790 | 6,566 / 6,944 |
+| 6 | 25,026,859,229 | 25,112,492,564 | 5,543 / 4,896 |
+| 7 | 26,261,597,603 | 25,288,329,629 | 6,954 / 5,153 |
+
+Median instructions changed from 25,078,379,570 to 25,190,519,130
+(+0.45%) and the live-scope walk used fewer instructions
+in 3 of seven pairs. The measured ranges overlap. The completed
+native work also varied across pairs. The trials give the
+full-page comparison for this build without attributing the
+difference to the binding walk.
+All pairs passed content, exact pixels and process ownership with
+zero browser/kernel exits.
+The driver and guard exited 0. The guard adopted 28 processes
+and sampled 763,084,800 bytes peak RSS. Trial starts ranged from
+17:23:16 to 17:25:49 UTC with one-minute loads of 10.94–13.52.
+
+### Cold Brave comparison
+
+Brave was 158.1.100.62 (Chromium 158.0.8127.108). The executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 24,989,878,236 | 17,384,154,262 | 17,405,957,253 | 6,177 |
+| 2 | 25,674,717,554 | 17,101,218,634 | 17,112,665,141 | 6,692 |
+| 3 | 26,881,767,022 | 17,040,959,299 | 17,056,093,000 | 6,564 |
+| 4 | 25,318,882,353 | 17,187,132,266 | 17,197,359,610 | 4,773 |
+| 5 | 26,007,666,245 | 17,417,727,119 | 17,425,035,869 | 6,048 |
+| 6 | 25,202,742,843 | 17,440,904,376 | 17,463,700,076 | 5,151 |
+| 7 | 26,181,015,382 | 17,263,031,417 | 17,278,441,662 | 6,567 |
+
+Vox's median was **25,674,717,554** and Brave's
+median lower bound was **17,263,031,417**.
+The highest Vox observation divided by the lowest Brave bound
+was **1.57748**. All seven pairs passed
+content, exact pixels, laptop placement and ownership with zero
+browser/kernel exits. The cohort failed the performance gate.
+The driver and guard exited 1. The guard adopted 58 processes
+and sampled 869,990,400 bytes peak RSS. Trial starts ranged from
+17:26:06 to 17:28:25 UTC with one-minute loads of 8.72–12.03.
+
+### Trained cache and live site
+
+The first strict guard bootstrap ran out of Data-volume space.
+The first live attempt displayed the reply but then exhausted
+space while publishing native images and updating the audit.
+Its browser exited with signal 15 and the observer and guard
+exited 1. The retries used private profile and output storage
+on the RAM-backed volume.
+
+The archive training visit compiled 14,751 bodies
+and made 37,002 native entries.
+A fresh archive process with `/usr/bin/false` as its compiler
+reopened **4,405 bodies** with zero cache misses
+and ran 391,872 native entries and 14,189,318
+directly lowered steps. Both visits matched full content and
+exact reference pixels on the laptop display. Browser, observer
+and memory guard exited zero with 750,960,640
+and 562,413,568 bytes peak RSS, respectively.
+
+The signed-out live visit submitted the test prompt and displayed
+“hello” through the configured SOCKS proxy. It recorded
+9,045 compiled bodies, 998,666 native LibJS
+entries and zero uncaught script errors with JavaScriptCore
+uninitialized. Browser, observer and memory guard exited zero at
+994,131,968 bytes peak RSS. The window used the
+built-in display.
+
 ## Resolving executed LibJS bodies before preparing uncalled templates
 
 At the quiet checkpoint, the document scheduler used to prepare a
