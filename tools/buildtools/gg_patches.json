@@ -44,6 +44,31 @@
   ],
   "prepare_gg_d3d11_canvas": [
     {
+      "file": "gpu_gradient.v",
+      "old": "\tlinear_8_alpha\n\tradial_4_alpha\n\tradial_8_alpha\n",
+      "new": "\tlinear_8_alpha\n\tradial_4_alpha\n\tradial_8_alpha\n\t// D3D11 pipeline-only variant of image paint with mip filtering.\n\tfiltered_image\n"
+    },
+    {
+      "file": "gpu_gradient.v",
+      "old": "\treturn s !in [.solid, .image]",
+      "new": "\treturn s !in [.solid, .image, .filtered_image]"
+    },
+    {
+      "file": "gpu_context.v",
+      "old": "fn (mut ctx GpuContext) pipeline(step RenderStep, sample_count int, blend bool, clipped bool, shading Shading) gfx.Pipeline {",
+      "new": "fn (mut ctx GpuContext) pipeline_for_draw(draw &GpuDraw, samples int) gfx.Pipeline {\n\tshading := $if windows && sokol_d3d11 ? {\n\t\tif ctx.is_d3d11 && (draw.texture.document_linear_filter || draw.texture.document_repeat_filter) {\n\t\t\tShading.filtered_image\n\t\t} else {\n\t\t\tdraw.uniforms.shading\n\t\t}\n\t} $else {\n\t\tdraw.uniforms.shading\n\t}\n\treturn ctx.pipeline(draw.step, samples, draw.blend, draw.uniforms.clipped, shading)\n}\n\nfn (mut ctx GpuContext) pipeline(step RenderStep, sample_count int, blend bool, clipped bool, shading Shading) gfx.Pipeline {"
+    },
+    {
+      "file": "gpu_surface.v",
+      "old": "\t\tpipeline := ctx.pipeline(draw.step, samples, draw.blend, draw.uniforms.clipped,\n\t\t\tdraw.uniforms.shading)",
+      "new": "\t\tpipeline := ctx.pipeline_for_draw(&draw, samples)"
+    },
+    {
+      "file": "gpu_surface.v",
+      "old": "\t\tgfx.apply_pipeline(ctx.pipeline(draw.step, samples, draw.blend, draw.uniforms.clipped,\n\t\t\tdraw.uniforms.shading))",
+      "new": "\t\tgfx.apply_pipeline(ctx.pipeline_for_draw(&draw, samples))"
+    },
+    {
       "file": "gpu_path.v",
       "old": "\tif path.is_a == .rrect {\n\t\t// Device::drawPath()",
       "new": "\tif path.is_a == .rrect {\n\t\t$if windows && sokol_d3d11 ? {\n\t\t\tif s.ctx.is_d3d11 {\n\t\t\t\tif paint.style == .stroke {\n\t\t\t\t\ts.draw_stroke(path, path_shape(path), paint)!\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t\tif paint.anti_alias && paint.layer_image == none {\n\t\t\t\t\ts.draw_path_fill(path, paint)!\n\t\t\t\t\treturn\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\t// Device::drawPath()"

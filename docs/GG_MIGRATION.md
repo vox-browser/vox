@@ -1,5 +1,23 @@
 # Migrating from Skia to vlib/gg
 
+## Filtered Canvas images on Windows D3D11
+
+D3D11 now samples premultiplied RGBA document images through Canvas. It
+uses the existing clamp and repeat samplers and applies Graphite's mip bias.
+Filtered images use a separate pipeline cache entry, so saved layers keep
+their nearest, level-zero shader. Rounded clips can preserve the image's
+sampling coordinates when antialiasing outsets their geometry. The shader
+variants compile when first used. Gamut conversion, YUV and tinted masks
+remain open on D3D11.
+
+The guarded Canvas smoke checks bilinear filtering of translucent texels,
+fractional edge coverage, both sides of a repeat seam, the biased blend
+between two mip levels, and rounded clip sampling. It also checks a
+filtered image and a saved layer in the same pass and recovery after an
+unsupported color conversion. All 49 staging and replay-tool tests passed.
+glslang compiled all 12 filtered image shader variants and produced
+byte-identical SPIR-V for 188 existing variants, including nearest layers.
+
 ## Canvas saved layers on Windows and Linux
 
 D3D11 now restores saved layers through the shared Canvas renderer. It

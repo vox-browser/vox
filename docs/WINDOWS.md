@@ -290,7 +290,8 @@ opacity, a contained focal circle and a repeating tangent point focus.
 The saved-layer checks cover translated nested layers, premultiplied
 blending, fractional and rounded intersect clips, and a fractional
 difference clip. The test also checks recovery after a rejected document
-image with unsupported sampling.
+image color conversion. Filtered image checks compare pixels after
+bilinear scaling, mip blending, repeat sampling and rounded clipping.
 
 For the OpenGL variant, prepare the current Canvas adapter before building
 the same smoke tool. This opens a GL 4.3 window, checks the shared solid

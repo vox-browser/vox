@@ -178,6 +178,13 @@ CanvasVertex vertexMain(RRectVertex input) {
         jacobian = float4(axisX * jacobian.x + axisY * jacobian.y,
             axisX * jacobian.z + axisY * jacobian.w);
     }
+#ifdef FILTERED_IMAGE
+    // The packed image record uses its last float for document_local_coords.
+    // Keep the image grid fixed when rounded-rectangle AA moves a vertex.
+    if (paintData.Load(input.paint * PAINT_STRIDE + IMAGE_LOCAL_COORDS_OFFSET) != 0u) {
+        local = float2(dot(rowX, device), dot(rowY, device)) / dot(rowW, device);
+    }
+#endif
     CanvasVertex result = paintVertex(clipPosition(device.xy, device.z * input.depth, device.z),
         input.paint * PAINT_STRIDE, local);
     result.jacobian = jacobian;
