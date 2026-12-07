@@ -1,5 +1,205 @@
 # ChatGPT instruction comparison
 
+## Preparing uncalled LibJS classic-script functions
+
+The preceding trained-cache comparison sometimes requested nine
+native bodies absent from its seed. A diagnostic repeated the
+nine misses and kept their entries available after the disabled
+compiler returned. All nine were arrow functions whose source
+filename was the ChatGPT document URL. The browser requested the
+same JavaScript URLs as the seed. Parsing the original inline
+sources with LibJS matched two function ranges in the fifth
+script element and seven in the twelfth script element.
+
+The document already prepared uncalled functions in modules.
+For a newly created native cache, classic scripts now also queue
+function templates. They use the idle compiler, prepare at most
+128 ordinary function records per source batch, and yield to
+ready module templates. The compile step uses the classic
+script's original source, realm and bytecode. Page execution
+supplies the ordinary script and closure state when a function
+runs. Revisits can attach these native bodies as soon as their
+bytecode is available. The same-executable control uses
+`VOX_LIBJS_NATIVE_CLASSIC_TEMPLATES=0`.
+
+### Identifying the missing bodies
+
+The diagnostic seed had compiled 14,145 bodies with no
+entries pending. The fresh compiler-disabled process attached
+4,394 bodies and recorded nine misses. Its content and
+exact pixels passed, and all inspected window bounds were on
+the laptop display. The initial seed capture produced a PNG and
+native receipt, but did not pass the on-screen-only window
+observer. Subsequent diagnostics and cohorts enumerated the
+window bounds across macOS spaces and required them to fit the
+built-in display. The comparative seeds below repeat training
+with that verification.
+
+The inline scripts' SHA-256 values were
+`741233a2b8685588397aaddf93385ca617cbcc8ee9180f527cc2ff64cbca17d8` and
+`5d906dd5f72629e3e183f77ce32ee9f4c3fe8371edeb498aea23be10d51ff7ed`.
+The missing source scopes were:
+
+- `function:1403:1499:false:true`, 23 bytecode instructions.
+- `function:1060:1164:false:true`, 13 bytecode instructions.
+- `function:4090:4448:false:true`, 86 bytecode instructions.
+- `function:4889:5012:false:true`, 37 bytecode instructions.
+- `function:681:830:false:true`, 48 bytecode instructions.
+- `function:1834:1935:false:true`, 30 bytecode instructions.
+- `function:334:1400:false:true`, 235 bytecode instructions.
+- `function:667:1046:false:true`, 17 bytecode instructions.
+- `function:1773:1938:false:true`, 23 bytecode instructions.
+
+### Focused verification
+
+- Default GC passed all three suites. Build and runtime peak RSS reached 897,187,840 and 126,861,312 bytes.
+- No GC passed all three suites. Build and runtime peak RSS reached 895,696,896 and 357,187,584 bytes.
+- Poisoned production preallocation passed all three suites. Build and runtime peak RSS reached 1,714,962,432 and 84,869,120 bytes.
+
+The focused commands used V `-parallel-cc -enable-globals
+-memory-limit 10G -cc clang`, with `-gc none` for no GC and
+`-prod -prealloc -gc none -d vox_js_heap` for preallocation.
+The classic fixture paginated nested closures without author
+effects, including when cold key deferral was disabled. A fresh
+VM ran the parent and callback with the compiler disabled and
+zero cache misses. The exact AST corpus matched 99 of 100
+fixtures and exited 1 on the existing `classes.js` mismatch.
+
+### Managed build and capture protocol
+
+The managed build of `fbd79b799a778c2d44276fba0e942abba3d2a4b7`
+used literal V `-prod -parallel-cc` with 33 C units.
+The executable and V compiler SHA-256 values were
+`b4cb49a53ddccb23453744afdb382c7424eef56de93021455c0146a601eae0d7` and
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The build and headless smoke guards exited 0 and
+0 at 10,892,689,408 and
+34,619,392 bytes peak RSS, respectively.
+
+The cohorts used the sealed original-origin ChatGPT v2 archive
+and original author scripts, an unfocused 1024×768 viewport at
+2×, a five-second settle, and fresh private HTTP caches. The
+cold profiles were empty. OS filesystem and shader caches were
+retained. Measurements begin when each exclusive resource
+coalition is created and include exited owned helpers. Vox
+reads at encoded PNG. Brave brackets PNG encoding and CDP
+delivery. GPU and outside-coalition work are excluded. Window
+bounds, browser and dependency identities, content and exact
+reference pixels were checked on the built-in laptop display.
+
+- Archive manifest SHA-256 `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+- Reference PNG SHA-256 `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+- Brave executable SHA-256 `a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`.
+- Brave framework SHA-256 `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+### Cold archived comparison against Brave
+
+| Pair | Vox instructions | Brave lower bound | Brave upper bound | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,202,181,062 | 17,024,184,008 | 17,040,632,818 | 5,025 |
+| 2 | 25,046,780,046 | 16,932,298,377 | 16,934,975,463 | 4,513 |
+| 3 | 25,162,841,995 | 17,046,299,677 | 17,062,686,744 | 5,029 |
+| 4 | 24,962,155,649 | 16,959,960,097 | 16,963,716,233 | 4,517 |
+| 5 | 26,108,994,696 | 16,997,307,902 | 17,025,533,582 | 4,640 |
+| 6 | 25,081,881,633 | 16,967,113,455 | 16,979,366,261 | 4,641 |
+| 7 | 25,117,586,124 | 16,893,022,730 | 16,904,591,968 | 4,895 |
+
+All seven cold pairs passed the capture checks. Vox's median was
+**25,117,586,124** retired instructions and Brave's lower-bound
+median was **16,967,113,455**. The highest Vox count divided
+by the lowest Brave bound was **1.54555**. The driver and
+guard exited 1 on the 5%-below-Brave performance gate. The guard
+adopted 54 PIDs and sampled 871,514,112 bytes peak RSS. The cold snapshots
+recorded zero classic functions prepared before PNG encoding.
+
+### Same-executable cold controls
+
+| Pair | Classic templates disabled | Classic templates enabled | Bodies compiled, disabled / enabled |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,632,785,156 | 25,322,496,694 | 4,513 / 4,647 |
+| 2 | 25,643,120,363 | 26,113,421,014 | 4,897 / 5,282 |
+| 3 | 25,395,305,642 | 25,047,247,118 | 5,409 / 5,031 |
+| 4 | 26,269,035,220 | 24,985,717,602 | 5,540 / 5,668 |
+
+All eight captures passed. The medians were **25,637,952,759.5**
+and **25,184,871,906.0** retired instructions, a change of
+**-1.77%**.
+The lowest control count minus the highest enabled count was
+-718,115,372 instructions. The driver and guard exited 0, adopting
+17 PIDs and sampling 749,518,848 bytes peak RSS. Neither arm prepared
+classic functions before capture, and compiled body counts varied.
+The cold comparison cannot attribute its median change to classic
+template preparation.
+
+### Training and fresh compiler-disabled replays
+
+The two top-level training visits used private empty profiles
+and allowed 39 seconds to drain the idle compiler. The strict
+visits reopened the resulting profile in separate processes
+with the native compiler set to `/usr/bin/false`.
+
+| Visit | Native hits | Misses | Bodies compiled | Native entries | Classic scripts completed | Classic functions prepared |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| train-off | 0 | 4,405 | 14,145 | 30,254 | 0 | 0 |
+| train-on | 0 | 4,415 | 14,751 | 32,443 | 16 | 788 |
+| strict-off | 4,394 | 9 | 0 | 391,785 | 0 | 0 |
+| strict-on | 4,405 | 0 | 0 | 391,774 | 0 | 0 |
+
+The native cache partitions contained 21,956,325 and 22,889,739
+logical bytes for the control and active training visits, respectively.
+The active visit queued 598 classic functions during idle preparation.
+
+- The train-off guard exited 0 at 732,774,400 bytes peak RSS.
+- The train-on guard exited 0 at 740,900,864 bytes peak RSS.
+- The strict-off guard exited 0 at 732,774,400 bytes peak RSS.
+- The strict-on guard exited 0 at 771,571,712 bytes peak RSS.
+
+The fresh control diagnostics exposed 9 distinct pending keys.
+The active seed had 9 of those keys in published batch
+receipts with matching native-library digests. The disabled
+seed contained 0 of the pending keys.
+
+All listed captures passed content and exact pixels on the
+built-in display. The browser and guard exits were zero.
+
+### Seven matched trained-cache pairs
+
+Each timed process copied its policy's closed native cache.
+Both arms used the same compiled bytecode and stylesheet
+files, fresh HTTP caches, and a disabled native compiler.
+The seed files were fingerprinted before and after every launch.
+
+The shared seed inventory SHA-256 was `0ed8861e6f42d59d1a257cb054da9b68b9a5a30974771708486df3e084237fac`.
+
+| Pair | Control instructions | Classic-template instructions | Native hits, control / classic | Native misses, control / classic |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 21,782,674,316 | 22,089,529,506 | 4,395 / 4,403 | 0 / 0 |
+| 2 | 22,479,872,541 | 21,527,459,638 | 4,396 / 4,395 | 9 / 0 |
+| 3 | 22,545,681,497 | 21,461,229,527 | 4,394 / 4,395 | 9 / 0 |
+| 4 | 22,568,230,426 | 21,812,478,793 | 4,400 / 4,397 | 9 / 0 |
+| 5 | 22,624,782,802 | 22,627,103,412 | 4,400 / 4,403 | 9 / 0 |
+| 6 | 22,624,127,993 | 22,605,837,877 | 4,394 / 4,409 | 9 / 0 |
+| 7 | 22,632,578,388 | 22,137,259,762 | 4,394 / 4,403 | 9 / 0 |
+
+Control visits recorded 54 misses across 6 launches.
+All seven classic-template visits recorded zero misses. Every
+window passed content, exact pixels, process ownership and
+laptop placement. The instruction medians were **22,568,230,426**
+and **22,089,529,506**, a reduction of **2.12%**.
+The lowest control count minus the highest classic-template
+count was -844,429,096 instructions. The observed ranges
+overlapped, leaving the broad-check carry at zero. The driver
+and guard exited 0, adopted 28 PIDs and sampled 617,119,744
+bytes peak RSS.
+
+### Live guest ChatGPT
+
+Live signed-out ChatGPT submitted the test prompt and displayed
+“hello” under LibJS on the built-in laptop display. It compiled
+9,851 bodies and ran 1,157,037 native entries.
+The browser reported zero uncaught script errors. The browser
+and guard exited 0 and 0, at 993,001,472 bytes peak RSS.
+
 ## Direct targets for short LibJS calls
 
 The short-call dispatcher used to classify concrete callees for
