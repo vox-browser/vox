@@ -21,7 +21,7 @@ pub struct Utf16String {
 	// AK's unchecked ASCII constructor owns bytes independently of their
 	// code-unit projection. Utf16View::to_utf8 returns these bytes verbatim.
 	// Unchecked byte and IPC constructors preserve their projected form here.
-	// A sequence of one-unit concatenations can also share backing capacity.
+	// Consecutive short concatenations can also share backing capacity.
 	storage_ &Utf16Storage = unsafe { nil }
 	units &u16 = unsafe { nil }
 	count int

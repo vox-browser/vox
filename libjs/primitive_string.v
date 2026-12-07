@@ -2,6 +2,7 @@ module libjs
 
 import math
 import os
+import sync.stdatomic
 
 // Translated from LibJS/Runtime/PrimitiveString.{h,cpp}: the string cell and the
 // VM-owned creation caches. Rope and substring representations are not translated;
@@ -10,6 +11,11 @@ import os
 @[heap]
 pub struct PrimitiveString {
 	value_tag ValueTag = .string
+	may_grow_tail bool
+mut:
+	// A flat result can start one growing branch. Other uses of that same
+	// prefix still get an exact-size allocation.
+	tail_claimed stdatomic.AtomicVal[u32]
 pub:
 	utf16 Utf16String
 }
@@ -46,6 +52,7 @@ pub const numeric_string_cache_size = 1000
 pub const large_numeric_string_cache_size = 1024
 pub const string_to_atom_cache_size = 2
 const fuse_short_ascii_fly_scan = os.getenv('VOX_LIBJS_FUSE_SHORT_ASCII_FLY_SCAN') != '0'
+const append_short_string_tails = os.getenv('VOX_LIBJS_APPEND_SHORT_STRING_TAILS') != '0'
 
 pub fn utf16_string(text string) Utf16String {
 	// utf16() returns new storage; it needs no further copy.
@@ -142,14 +149,29 @@ pub fn (mut vm VM) create_string(text Utf16String) &PrimitiveString {
 fn (mut vm VM) concatenate_strings(left &PrimitiveString, right &PrimitiveString) &PrimitiveString {
 	if right.is_empty() && left.utf16.has_plain_code_units() { return left }
 	if left.is_empty() && right.utf16.has_plain_code_units() { return right }
-	return vm.concatenate_string_units(left.utf16, right.utf16)
+	return vm.concatenate_string_units(left, right)
 }
 
-fn (mut vm VM) concatenate_string_units(left Utf16String, right Utf16String) &PrimitiveString {
-	count := left.len() + right.len()
+fn (mut vm VM) concatenate_string_units(prefix &PrimitiveString, suffix &PrimitiveString) &PrimitiveString {
+	left, right := prefix.utf16, suffix.utf16
+	right_length := right.len()
+	count := left.len() + right_length
 	if count == 0 { return vm.empty_string() }
-	if right.len() == 1 && left.len() >= string_append_min_length {
-		if result := append_single_code_unit(left, right.as_slice()[0]) { return result }
+	if left.len() >= string_append_min_length && (right_length == 1 || (append_short_string_tails
+		&& right_length > 1 && right_length <= string_append_max_tail_length && prefix.claim_short_tail())) {
+		if result := append_string_tail(left, right) {
+			if right_length > 1 {
+				if mut tier := vm.native_tier {
+					if tier.diagnostics {
+						tier.activity.short_string_appends++
+						if voidptr(left.units) == voidptr(result.utf16.units) {
+							tier.activity.reused_short_string_appends++
+						}
+					}
+				}
+			}
+			return result
+		}
 	}
 	mut cell := unsafe { &PrimitiveString(nil) }
 	units := if count > max_short_primitive_string_units {
@@ -167,7 +189,7 @@ fn (mut vm VM) concatenate_string_units(left Utf16String, right Utf16String) &Pr
 	}
 	text := Utf16String{units: units, count: count}
 	if cell == unsafe { nil } { return vm.adopt_string(text) }
-	unsafe { *cell = PrimitiveString{utf16: text} }
+	unsafe { *cell = PrimitiveString{utf16: text, may_grow_tail: append_short_string_tails} }
 	return cell
 }
 

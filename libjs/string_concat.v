@@ -7,7 +7,7 @@ fn concatenate_primitive_strings(mut vm VM, lhs &PrimitiveString, rhs &Primitive
 	if lhs.is_empty() && rhs.is_empty() { return vm.empty_string() }
 	if lhs.is_empty() { return rhs }
 	if rhs.is_empty() { return lhs }
-	return vm.concatenate_string_units(lhs.utf16, rhs.utf16)
+	return vm.concatenate_string_units(lhs, rhs)
 }
 
 // Runtime/StringPrototype.cpp::concat. Each conversion and concatenation

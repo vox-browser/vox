@@ -131,6 +131,41 @@ fn test_append_storage_preserves_older_prefixes_when_forking_and_growing() {
 	assert second.utf16.as_slice().last() == u16(0xd800)
 }
 
+fn test_short_string_tails_preserve_older_prefixes_and_utf16_units() {
+	assert sizeof(PrimitiveString) == sizeof(Utf16String) + sizeof(voidptr)
+	mut vm := VM.create()
+	prefix := utf16_string('x'.repeat(string_append_min_length))
+	units := [u16(0xd800), 0, u16(`Z`)]
+	suffix := vm.create_string(Utf16String.from_slice(units))
+	first := vm.concatenate_strings(vm.create_string(prefix), suffix)
+	second := vm.concatenate_strings(first, suffix)
+	mut latest := vm.concatenate_strings(second, suffix)
+	assert first.utf16.storage_ == unsafe { nil }
+	assert (voidptr(latest.utf16.units) == voidptr(second.utf16.units)) == append_short_string_tails
+	assert first.utf16.as_slice()[prefix.len()..] == units
+	assert second.utf16.as_slice()[prefix.len()..] == [u16(0xd800), 0, u16(`Z`), 0xd800, 0, u16(`Z`)]
+	other := vm.concatenate_strings(first, vm.create_string(utf16_string('other')))
+	assert voidptr(other.utf16.units) != voidptr(first.utf16.units)
+	assert other.utf16.storage_ == unsafe { nil }
+	assert other.utf16.as_slice()[first.utf16.len()..] == utf16('other')
+	if append_short_string_tails {
+		letter := vm.create_single_code_unit_string(u16(`a`))
+		mut near_capacity := latest
+		for near_capacity.utf16.len() + 1 < near_capacity.utf16.storage_.append_capacity {
+			near_capacity = vm.concatenate_strings(near_capacity, letter)
+		}
+		latest = vm.concatenate_strings(near_capacity, letter)
+		assert voidptr(latest.utf16.units) == voidptr(near_capacity.utf16.units)
+		overflowing_fork := vm.concatenate_strings(near_capacity, suffix)
+		assert overflowing_fork.utf16.storage_ == unsafe { nil }
+		assert overflowing_fork.utf16.as_slice()[near_capacity.utf16.len()..] == units
+	}
+	for _ in 0 .. 130 { latest = vm.concatenate_strings(latest, suffix) }
+	assert voidptr(latest.utf16.units) != voidptr(second.utf16.units)
+	assert latest.utf16.as_slice()[..second.utf16.len()] == second.utf16.as_slice()
+	assert latest.utf16.as_slice()[latest.utf16.len() - units.len..] == units
+}
+
 @[noinline]
 fn keep_only_appended_utf16_span(mut vm VM) &ConcatenatedStringSpan {
 	entered := platform.js_heap_enter()
@@ -152,7 +187,7 @@ fn test_append_storage_outlives_its_primitive_string() {
 }
 
 fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
-	directory := os.join_path(os.temp_dir(), 'vox-string-append-' + rand.uuid_v4())
+	directory := os.join_path(os.vtmp_dir(), 'vox-string-append-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	source := 'function decode() {
 		let text = "", fork = "";
@@ -160,8 +195,15 @@ fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
 			if (i === 173) fork = text;
 			text += String.fromCharCode(i % 2 ? 0xd800 : i);
 		}
+		let chunks = "", saved = "";
+		for (let i = 0; i < 215; ++i) {
+			if (i === 81) saved = chunks;
+			chunks += String.fromCharCode(0xd800, i);
+		}
 		return [text.length, fork.length, fork.charCodeAt(172), text.charCodeAt(409),
-			(fork + "Z").charCodeAt(173), text.charCodeAt(173), (text + "") === text].join("/");
+			(fork + "Z").charCodeAt(173), text.charCodeAt(173), (text + "") === text,
+			chunks.length, saved.length, saved.charCodeAt(160), saved.charCodeAt(161),
+			(saved + "ok").charCodeAt(162), chunks.charCodeAt(162)].join("/");
 	} decode();'
 	for visit in 0 .. 2 {
 		mut vm := VM.create()
@@ -171,7 +213,7 @@ fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
 		vm.diagnose_native_code(true)!
 		mut script := Script.parse(source, vm.realm(), 'string-append.js', unsafe { nil })!
 		value := vm.run_with_limits(mut script, ExecutionLimits{ max_instructions: 100000 })!
-		assert value.as_string().str() == '410/173/172/55296/90/55296/true'
+		assert value.as_string().str() == '410/173/172/55296/90/55296/true/430/162/55296/80/111/55296'
 		activity := vm.diagnose_native_code(false)!
 		stats := vm.flush_native_code_cache()!
 		if visit == 0 {
@@ -180,6 +222,7 @@ fn test_compiled_string_append_retains_saved_prefixes_and_utf16() {
 			assert stats.cache_hits >= 2 && stats.compiler_invocations == 0
 			assert activity.entries >= 2 && activity.fast_steps > 0
 			assert (activity.primitive_string_additions >= 410) == direct_string_add
+			assert (activity.reused_short_string_appends > 0) == append_short_string_tails
 		}
 		vm.close_native_code()!
 	}

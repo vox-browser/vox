@@ -142,7 +142,7 @@ fn test_single_code_unit_cells_reuse_ascii_and_latin1_without_aliasing() {
 }
 
 fn test_compiled_character_construction_preserves_wrapping_and_coercion_order() {
-	directory := os.join_path(os.temp_dir(), 'vox-string-code-units-' + rand.uuid_v4())
+	directory := os.join_path(os.vtmp_dir(), 'vox-string-code-units-' + rand.uuid_v4())
 	defer { os.rmdir_all(directory) or {} }
 	source := 'function verify() {
 		let seen = [];
