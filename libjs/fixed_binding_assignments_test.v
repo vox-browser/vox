@@ -42,7 +42,8 @@ fn test_compiled_strict_assignment_to_captured_bindings() {
 	assert call(mut vm, value, js_undefined(), [])!.as_bool()
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries > 0
-	assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == !omit_fixed_assignment_references
+	assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == (!omit_fixed_assignment_references
+		&& (!direct_binding_reference_dispatch || checked_interpreter_operands))
 }
 
 fn test_fixed_module_binding_remains_selected_across_yield() {
@@ -96,7 +97,8 @@ fn test_compiled_strict_assignment_to_captured_function_var() {
 	assert call(mut vm, value, js_undefined(), [Value.from_i32(40)])!.as_bool()
 	activity := vm.diagnose_native_code(false)!
 	assert activity.entries > 0
-	assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == !skip_reference
+	assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == (!skip_reference
+		&& (!direct_binding_reference_dispatch || checked_interpreter_operands))
 }
 
 fn test_function_var_assignments_preserve_eval_with_and_parameter_scopes() {

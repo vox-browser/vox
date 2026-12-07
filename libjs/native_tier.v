@@ -94,6 +94,8 @@ pub mut:
 	direct_declarative_binding_reads u64
 	indexed_binding_writes u64
 	native_binding_write_steps u64
+	native_binding_reference_steps u64
+	interpreted_binding_reference_steps u64
 	native_binding_creation_steps u64
 	interpreted_binding_creation_steps u64
 	direct_variable_write_steps u64
@@ -403,6 +405,7 @@ enum NativeSlowHandler as u8 {
 	sync_iterator_advance
 	function_body_entry
 	binding_creation
+	binding_reference
 }
 
 const use_native_slow_handler_table = os.getenv('VOX_LIBJS_NATIVE_SLOW_HANDLER_TABLE') != '0'
@@ -433,6 +436,9 @@ fn classify_native_slow_handler(op OpCode, has_slots bool) NativeSlowHandler {
 		}
 		.set_variable {
 			if !checked_interpreter_operands && direct_variable_write_dispatch { NativeSlowHandler.binding_write } else { .generic }
+		}
+		.get_binding_reference, .read_binding_reference, .put_binding_reference {
+			if !checked_interpreter_operands && direct_binding_reference_dispatch { NativeSlowHandler.binding_reference } else { .generic }
 		}
 		.create_mutable_binding, .create_immutable_binding {
 			if !checked_interpreter_operands && direct_binding_creation_dispatch { NativeSlowHandler.binding_creation } else { .generic }
@@ -584,6 +590,11 @@ fn native_slow_step(opaque voidptr, pc u32) u32 {
 		else if handler == .binding_creation {
 			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_creation_steps++ }
 			vm.execute_binding_creation(frame, instruction, invocation.executable)
+		}
+		else if handler == .binding_reference {
+			if diagnostic_tier != unsafe { nil } { diagnostic_tier.activity.native_binding_reference_steps++ }
+			slots := if has_slots { unsafe { &invocation.operand_slots[pc] } } else { unsafe { &OperandSlots(nil) } }
+			vm.execute_bytecode_binding_reference(mut frame, instruction, invocation.executable, slots)
 		}
 		else {
 			slots := if has_slots {

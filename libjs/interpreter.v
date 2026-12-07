@@ -503,51 +503,10 @@ fn (mut vm VM) execute_instruction(instruction &Instruction, executable &Executa
 			result = bitwise_not(mut vm, left)!
 		}
 		.get_binding_reference {
-			name := executable.get_identifier(instruction.identifier)
-			if instruction.target == global_binding_scope {
-				// A strict reference in a statically global scope can only refer
-				// to the running realm's global environment or be unresolvable.
-				environment := vm.running_global_environment() or { return error('Missing global environment') }
-				resolved, _ := environment.has_binding(mut vm, name)!
-				result = Value.from_bool(resolved)
-			} else if compact_bytecode_binding_references {
-				result = vm.retain_bytecode_binding_reference(name, instruction.strict)!
-			} else {
-				reference := vm.resolve_binding(name, instruction.strict, none)!
-				result = value_from_cell(voidptr(&Reference{...reference}))
-			}
+			result = vm.resolve_bytecode_binding_reference(instruction, executable)!
 		}
 		.read_binding_reference, .put_binding_reference {
-			if instruction.op == .put_binding_reference && instruction.target == global_binding_scope {
-				if !left.is_boolean() {
-					return vm.throw_error(.internal_error, 'Invalid global binding reference')
-				}
-				name := executable.get_identifier(instruction.identifier)
-				if !left.as_bool() {
-					return vm.throw_error_type(.reference_error, .unknown_identifier, name.str())
-				}
-				mut environment := vm.running_global_environment() or { return error('Missing global environment') }
-				environment.set_mutable_binding(mut vm, name, right, instruction.strict)!
-			} else {
-				if left.tag() != .binding_reference {
-					return vm.throw_error(.internal_error, 'Invalid binding reference')
-				}
-				if compact_bytecode_binding_references {
-					reference := unsafe { &BytecodeBindingReference(left.bits) }
-					if instruction.op == .read_binding_reference {
-						result = reference.get_value(mut vm)!
-					} else {
-						reference.put_value(mut vm, right)!
-					}
-				} else {
-					reference := unsafe { &Reference(left.cell()) }
-					if instruction.op == .read_binding_reference {
-						result = reference.read_retained_binding(mut vm)!
-					} else {
-						reference.write_retained_binding(mut vm, right)!
-					}
-				}
-			}
+			result = vm.access_bytecode_binding_reference(instruction, executable, left, right)!
 		}
 		.create_mutable_binding, .create_immutable_binding {
 			vm.execute_binding_creation(frame, instruction, executable)!
@@ -615,6 +574,7 @@ enum InlineHandler as u8 {
 	binding_creation
 	typeof_value
 	literal_definition
+	binding_reference
 }
 
 const slow_handlers_by_opcode = []u8{len: opcode_count}
@@ -669,6 +629,9 @@ fn compute_inline_handlers() []u8 {
 			.set_variable { if direct_variable_write_dispatch { InlineHandler.binding_write } else { InlineHandler.slow } }
 			.create_mutable_binding, .create_immutable_binding {
 				if direct_binding_creation_dispatch && !slow_calling_dispatch { InlineHandler.binding_creation } else { InlineHandler.slow }
+			}
+			.get_binding_reference, .read_binding_reference, .put_binding_reference {
+				if direct_binding_reference_dispatch && !slow_calling_dispatch { InlineHandler.binding_reference } else { InlineHandler.slow }
 			}
 			.resolve_this_binding { if direct_this_dispatch { InlineHandler.this_read } else { InlineHandler.slow } }
 			.in_op { if direct_in_dispatch { InlineHandler.property_membership } else { InlineHandler.slow } }
@@ -1165,6 +1128,24 @@ pub fn (mut vm VM) run_executable(mut frame ExecutionContext, executable &Execut
 				}
 				.nop {
 					pc++
+					continue
+				}
+				.binding_reference {
+					frame.program_counter = pc
+					if mut tier := vm.native_tier {
+						if tier.diagnostics { tier.activity.interpreted_binding_reference_steps++ }
+					}
+					next := vm.execute_bytecode_binding_reference(mut frame, instruction, executable, slot) or {
+						if !is_throw_completion(err) { return err }
+						if vm.handle_exception(pc, thrown_value(err)) == .continue_in_this_executable {
+							pc = frame.program_counter
+							values = unsafe { &Value(frame.values.data) }
+							continue
+						}
+						return err
+					}
+					values = unsafe { &Value(frame.values.data) }
+					pc = next
 					continue
 				}
 				.literal_definition {

@@ -119,7 +119,11 @@ fn test_retained_binding_reference_keeps_scope_and_missing_name_errors_in_native
 		assert dynamic_test_run(mut vm, 'delete globalThis.newReference; verifyReference()')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.entries > 0) == native
-		assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == native
+		specialized := native && direct_binding_reference_dispatch && !checked_interpreter_operands
+		assert (activity.native_binding_reference_steps > 0) == specialized
+		assert activity.generic_fallbacks.any(it.opcode == 'get_binding_reference') == (native && !specialized)
+		assert (activity.interpreted_binding_reference_steps > 0) == (!native
+			&& direct_binding_reference_dispatch && inline_interpreter_dispatch && os.getenv('VOX_LIBJS_SLOW_CALLING_DISPATCH') == '')
 		if compact_bytecode_binding_references {
 			assert activity.compact_binding_references >= 3
 		} else {
@@ -133,6 +137,7 @@ fn test_retained_declarative_slots_in_interpreted_and_compiled_assignments() {
 	defer { os.rmdir_all(cache) or {} }
 	mut vm := VM.create()
 	create_simple_execution_context(mut vm)
+	vm.use_immutable_compiler_executables(true)!
 	vm.profile_native_code()!
 	defer { vm.close_native_code() or {} }
 	assert dynamic_test_run(mut vm, '
@@ -156,6 +161,8 @@ fn test_retained_declarative_slots_in_interpreted_and_compiled_assignments() {
 		assert dynamic_test_run(mut vm, 'verifyCapturedBindings()')!.as_bool()
 		activity := vm.diagnose_native_code(false)!
 		assert (activity.entries > 0) == native
+		specialized := native && direct_binding_reference_dispatch && !checked_interpreter_operands
+		assert (activity.native_binding_reference_steps > 0) == specialized
 		assert (activity.retained_binding_slot_reads > 0) == (retained_binding_slots && !compact_bytecode_binding_references)
 		assert (activity.retained_binding_slot_writes > 0) == (retained_binding_slots && !compact_bytecode_binding_references)
 	}

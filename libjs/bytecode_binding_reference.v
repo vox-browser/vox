@@ -5,6 +5,82 @@ import os
 
 const compact_bytecode_binding_references = os.getenv('VOX_LIBJS_COMPACT_BYTECODE_BINDING_REFERENCES') == '1'
 const retained_binding_slots = os.getenv('VOX_LIBJS_RETAINED_BINDING_SLOTS') != '0'
+const direct_binding_reference_dispatch = os.getenv('VOX_LIBJS_DIRECT_BINDING_REFERENCES') != '0'
+
+fn (mut vm VM) resolve_bytecode_binding_reference(instruction &Instruction, executable &Executable) !Value {
+	name := executable.get_identifier(instruction.identifier)
+	if instruction.target == global_binding_scope {
+		// A statically global strict reference is either in this realm's
+		// global environment or unresolvable.
+		environment := vm.running_global_environment() or { return error('Missing global environment') }
+		resolved, _ := environment.has_binding(mut vm, name)!
+		return Value.from_bool(resolved)
+	}
+	if compact_bytecode_binding_references {
+		return vm.retain_bytecode_binding_reference(name, instruction.strict)
+	}
+	reference := vm.resolve_binding(name, instruction.strict, none)!
+	return value_from_cell(voidptr(&Reference{...reference}))
+}
+
+fn (mut vm VM) access_bytecode_binding_reference(instruction &Instruction, executable &Executable, base Value, value Value) !Value {
+	writing := instruction.op == .put_binding_reference
+	if writing && instruction.target == global_binding_scope {
+		if !base.is_boolean() {
+			return vm.throw_error(.internal_error, 'Invalid global binding reference')
+		}
+		name := executable.get_identifier(instruction.identifier)
+		if !base.as_bool() {
+			return vm.throw_error_type(.reference_error, .unknown_identifier, name.str())
+		}
+		mut environment := vm.running_global_environment() or { return error('Missing global environment') }
+		environment.set_mutable_binding(mut vm, name, value, instruction.strict)!
+		return Value{}
+	}
+	if base.tag() != .binding_reference {
+		return vm.throw_error(.internal_error, 'Invalid binding reference')
+	}
+	if compact_bytecode_binding_references {
+		reference := unsafe { &BytecodeBindingReference(base.bits) }
+		if !writing { return reference.get_value(mut vm) }
+		reference.put_value(mut vm, value)!
+	} else {
+		reference := unsafe { &Reference(base.cell()) }
+		if !writing { return reference.read_retained_binding(mut vm) }
+		reference.write_retained_binding(mut vm, value)!
+	}
+	return Value{}
+}
+
+// The caller charged the opcode and published the PC. The operation can
+// reenter through an environment hook, so the result uses the live frame.
+fn (mut vm VM) execute_bytecode_binding_reference(mut frame ExecutionContext, instruction &Instruction,
+	executable &Executable, slots &OperandSlots) !u32 {
+	next := frame.program_counter + 1
+	compact := slots != unsafe { nil }
+	mut result := Value{}
+	if instruction.op == .get_binding_reference {
+		result = vm.resolve_bytecode_binding_reference(instruction, executable)!
+	} else {
+		left := if compact { u32(slots.lhs) } else { instruction.lhs.validated_slot(executable) }
+		base := frame.checked_dispatch_value(left)!
+		writing := instruction.op == .put_binding_reference
+		value := if writing {
+			right := if compact { u32(slots.rhs) } else { instruction.rhs.validated_slot(executable) }
+			frame.checked_dispatch_value(right)!
+		} else {
+			Value{}
+		}
+		if base.is_special_empty_value() || value.is_special_empty_value() {
+			return vm.throw_error(.internal_error, 'Bytecode read an uninitialized operand')
+		}
+		result = vm.access_bytecode_binding_reference(instruction, executable, base, value)!
+		if writing { return next }
+	}
+	destination := if compact { u32(slots.dst) } else { instruction.dst.validated_slot(executable) }
+	frame.store_dispatch_value(destination, result)!
+	return next
+}
 
 // The reference owns the environment selected before the right-hand side.
 // Resolve its saved index against live bindings, including after reentry or
