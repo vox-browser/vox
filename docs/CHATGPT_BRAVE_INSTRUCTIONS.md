@@ -1,5 +1,187 @@
 # ChatGPT instruction comparison
 
+## Skipping flexible grid sizing phases without eligible tracks
+
+One nested-grid sizing path scans every spanning item in each flexible
+minimum phase. A phase can have no participating track, as with fixed
+tracks or a mix of tracks whose minimum functions affect other phases.
+The new pass checks the track flags once and skips those item scans.
+It preserves the zero-contribution base floor and the growth-limit
+floor before any active phase sees the track sizes. Flexible tracks
+with a factor of zero still participate under the existing rules.
+`VOX_SKIP_EMPTY_GRID_FLEXIBLE_PHASES=0` selects the control policy.
+
+### Focused fixtures
+
+Seven alternating fresh-process pairs per fixture used production
+preallocation. The two-item fixed-track fixture ran 3,000 sizing calls. The 48-item fixtures ran 160 calls each with 24 tracks. The
+inputs covered fixed sizes, `minmax(auto,1fr)`, and intrinsic available
+space with every flexible phase eligible. The calling-thread counter
+covered repeated track resets, sizing and scalar results. Track
+geometry and totals matched independently under both policies.
+
+| Pair | Two fixed items | 48 fixed items | Automatic minimum | All phases eligible |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 16,700,734 / 8,530,752 | 25,722,880 / 1,062,071 | 44,781,106 / 28,642,002 | 142,906,977 / 142,251,204 |
+| 2 | 16,663,388 / 8,557,922 | 25,722,871 / 1,062,080 | 44,540,560 / 28,698,757 | 142,722,296 / 142,552,242 |
+| 3 | 16,648,751 / 8,530,760 | 25,740,712 / 1,062,071 | 44,514,231 / 28,624,312 | 143,092,993 / 142,778,570 |
+| 4 | 16,744,207 / 8,534,475 | 26,019,925 / 1,071,977 | 44,551,123 / 28,632,276 | 142,456,125 / 142,813,751 |
+| 5 | 16,662,230 / 8,530,760 | 25,722,872 / 1,062,080 | 44,990,598 / 28,730,530 | 142,722,341 / 142,559,854 |
+| 6 | 16,648,751 / 8,530,752 | 25,724,004 / 1,064,671 | 44,607,285 / 28,649,377 | 142,969,366 / 143,058,343 |
+| 7 | 16,648,760 / 8,576,853 | 25,760,330 / 1,062,072 | 44,511,672 / 28,935,209 | 142,401,449 / 142,609,784 |
+
+Each cell gives scanning and skipping counts in that order. The
+median savings were **48.80%**, **95.87%**, **35.69%** and **0.08%**,
+respectively. All phases eligible was effectively flat. The source
+and executable SHA-256 values were
+`c07687aece08ba9df6b5191261a3c2c5fc84026d89952a01bbac6cc17bc568ca`
+and `bf9a5cab293ccf268201b4d3179ffc4b2569856c1cefba9a80496c55d0e2b9f0`.
+The production fixture build and runtime guards exited zero at
+5,413,224,448 and 40,697,856 bytes peak RSS.
+
+### Geometry and accounting regressions
+
+Four focused checks passed in default GC, no GC and poisoned
+production preallocation under both settings. The tests cover
+nested breakable content, a live change from min-content to
+max-content, row sizing with cyclic limits and scroll minimums,
+zero-factor and min-content row eligibility, and the base-size
+and growth-limit floors in an empty phase. The harness ran the same
+four check bodies with explicit failure checks for 24 executions.
+
+The default, no-GC and preallocation build guards exited zero at
+5,404,884,992, 5,382,176,768 and 5,413,224,448 bytes peak RSS,
+respectively. The staged V compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The harness used `-prod -parallel-cc -enable-globals -memory-limit 10G -cc clang`.
+The production invocation added `-prealloc -gc none -d vox_js_heap`
+and the geometry checks used arena and retired-heap poisoning.
+The exact LibJS AST corpus matched 99 of 100 upstream fixtures and
+exited 1 on the existing `classes.js` mismatch.
+
+### Production build and replay protocol
+
+The managed build at `1a365003e2fe88fe936e25b5903fce4899102e35`
+published executable SHA-256
+`5b5992db64d67b2f4de2b4ef37ec3a88990fe54ec2923e3e7ddaa8efc078bf95`.
+It used the verified cached compiler from the preceding production
+build and literal V `-prod -parallel-cc` with 33 C units. The build
+and headless smoke guards exited zero at 10,275,078,144 and
+89,735,168 bytes peak RSS. The prior documentation-only rebuild
+had failed during a new compiler bootstrap.
+
+The browser driver used the sealed original-origin ChatGPT v2 archive,
+with original author scripts, a fresh private profile and HTTP cache,
+an unfocused 1024×768 viewport at 2× and a five-second settle after
+readiness. OS filesystem and shader caches were retained. Exclusive
+coalition counting starts at creation and includes exited owned
+helpers. Vox reads after PNG encoding. Brave brackets PNG encoding
+and CDP delivery. GPU and outside-coalition work are excluded.
+Every browser had to pass content, unchanged exact pixels and observed
+bounds on the built-in laptop display. The driver pinned the archive,
+PNG, audit, app binaries, native libraries and tools and verified them
+before and after every trial.
+
+### Instrumented archive replays
+
+Both same-build diagnostics matched the content and exact reference
+pixels and observed their browser window on the built-in display.
+LibJS executed without JavaScriptCore. The candidate logged
+**17,187 skipped phases**, representing **31,456 item scans** before
+PNG capture. It counted 5,382 intrinsic, 5,856 min-content,
+93 limited max-content and 5,856 max-content phases eligible to skip.
+
+The candidate and recomputing control compiled 6,818 and 7,084
+bodies and ran 22,171 and 28,064 native entries, respectively.
+The candidate printed a marker for each skipped phase. The
+browser, trace summarizer and guards exited zero for both
+observations. The guards each adopted one PID and recorded
+746,799,104 and 713,703,424 bytes peak RSS. The log SHA-256 values were
+`b3495bd3999f615e6ce252cdf1583c2c1b72e62cc823d83a2f5e23e993eecbfe`
+and `1233dade65e0f326b605f05c1c8932282a09a2d0ec412e866dcd5f4ed4514e5d`.
+
+The active and control diagnostics counted 1,920,626,583 and
+1,752,505,080 exclusive main-thread instructions in positioned
+layout. They logged different work and completed five and six
+positioned-layout passes. These traces establish eligibility.
+The same-build unprofiled cohort supplies the page comparison.
+
+### Cold archived ChatGPT comparison
+
+All 14 launches passed exact pixels, content, process ownership,
+laptop placement and normal kernel exit. Every Vox visit used
+LibJS in-process compilation and recorded zero external compiler
+calls. The guard adopted 56 PIDs and sampled 879,345,664 bytes
+peak RSS. One-minute host load ranged from 43.73 to 69.84 on 18
+logical CPUs. Vox compiled 6,561 to 7,210 bodies before capture,
+with more compilation work than the preceding cohort.
+
+The archive manifest SHA-256 was `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`.
+The reference PNG SHA-256 was `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3` and
+`356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+The driver used `tools/chatgpt_browser_instructions.py --vox-js-engine libjs
+--unfocused --repeat 7` with the sealed inputs and the private guard PID registry.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 26,003,641,515 | 16,718,269,944 | 16,718,775,786 | 7,084 |
+| 2 | 25,524,263,144 | 16,641,525,832 | 16,648,256,599 | 6,691 |
+| 3 | 26,601,604,920 | 16,651,925,907 | 16,667,311,535 | 7,210 |
+| 4 | 25,585,460,888 | 16,741,065,735 | 16,742,255,814 | 7,202 |
+| 5 | 25,684,690,601 | 16,620,007,832 | 16,627,819,103 | 6,561 |
+| 6 | 25,705,402,354 | 16,948,818,715 | 16,955,150,196 | 7,079 |
+| 7 | 25,496,582,984 | 16,641,447,251 | 16,656,314,434 | 6,945 |
+
+Vox’s median was **25,684,690,601** instructions. Brave’s lower-bound
+median was **16,651,925,907**. The highest Vox count divided by
+the lowest Brave bound was **1.60058**. The driver and guard exited
+1 because the seven pairs missed the 5%-below-Brave gate.
+
+### Same-executable controls
+
+Four alternating pairs used the same production executable, archive,
+display and capture policy. All eight captures passed content, exact
+pixels, process ownership, laptop placement and normal kernel exit.
+The driver and guard exited zero. The guard adopted 16 PIDs and
+sampled 741,818,368 bytes peak RSS. One-minute host load ranged
+from 25.89 to 40.72.
+
+| Pair | All phases scanned | Empty phases skipped | Compiled bodies, scanned / skipped |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,424,904,035 | 26,571,226,963 | 6,569 / 7,074 |
+| 2 | 25,548,699,167 | 25,493,585,034 | 6,693 / 6,697 |
+| 3 | 25,315,331,216 | 25,449,771,215 | 6,432 / 6,561 |
+| 4 | 25,626,899,633 | 25,414,284,519 | 6,815 / 6,691 |
+
+The medians were **25,486,801,601.0** and **25,471,678,124.5**,
+a reduction of **0.06%**. Two pairs improved and two regressed.
+The ranges overlapped. The first pair compiled 505 more bodies
+with the optimization enabled, and the second pair differed by
+four compiled bodies. The full-page effect remains unresolved.
+The broad-check carry stays zero.
+
+### Compiled-cache revisit and live guest ChatGPT
+
+The archived training process compiled 14,145 bodies in-process
+and the refill compiled nine more. A fresh process using
+`VOX_LIBJS_NATIVE_COMPILER=/usr/bin/false` reopened **4,403 compiled
+bodies** and ran **391,795 native entries**. Both capture and shutdown
+recorded zero misses, invalid or pending entries, new compilations
+or compiler calls. All three processes passed the content and exact
+pixel checks on the laptop. Their browsers and guards exited zero,
+with one adopted PID each. The training, refill and strict revisit
+guards recorded peak RSS of 697,810,944, 576,962,560 and 587,612,160
+bytes, respectively.
+
+The live signed-out test submitted the prompt and displayed
+“hello” through LibJS on the built-in display. It ran **1,159,071
+native entries** and compiled **10,364 bodies** with zero uncaught
+script errors and JavaScriptCore uninitialized. The browser, checker
+and guard exited zero at 1,001,488,384 bytes peak RSS. The checker
+used `tools/test_chatgpt_libjs_guest.py --built-in-display`.
+
 ## Resolving grid placement requests once per layout
 
 The implicit bounds scan and the grid placement phases both fetched
