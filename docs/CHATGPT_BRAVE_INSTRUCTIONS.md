@@ -1,5 +1,158 @@
 # ChatGPT instruction comparison
 
+## Reading rooted type names in the LibJS interpreter
+
+LibJS now executes `typeof` with resolved operands in the interpreter
+loop and reads its result from the VM's eight rooted type-name strings.
+The general bytecode path uses the same strings when a compact operand
+table is unavailable, and `typeof` on a binding still resolves the
+binding before choosing its type name. The native compiler keeps its
+existing lowering. `VOX_LIBJS_DIRECT_TYPEOF_DISPATCH=0` selects the
+general dispatcher and string-cache lookup on the same executable.
+
+### Interpreted fixtures
+
+Seven alternating fresh-process pairs each executed 250,000 `typeof`
+operations. The local case tested a register operand, the mixed case
+used eight JavaScript values, and the binding case resolved a global.
+Each case checked its string against the expected literal and counted
+the matches. The counter interval started after parsing and a warm call.
+
+| Pair | Local, control / rooted | Mixed, control / rooted | Binding, control / rooted |
+| ---: | ---: | ---: | ---: |
+| 1 | 258,225,723 / 192,013,494 | 547,955,832 / 479,402,320 | 403,141,160 / 351,986,042 |
+| 2 | 258,311,353 / 192,101,927 | 547,949,458 / 479,105,862 | 402,537,549 / 352,295,788 |
+| 3 | 258,546,512 / 192,152,996 | 548,446,212 / 479,619,007 | 402,894,925 / 351,859,066 |
+| 4 | 258,009,706 / 192,085,869 | 547,956,162 / 479,120,201 | 402,787,982 / 351,786,819 |
+| 5 | 258,059,449 / 192,045,116 | 547,664,048 / 479,458,612 | 402,620,998 / 352,307,284 |
+| 6 | 258,067,923 / 192,253,991 | 547,820,585 / 479,987,515 | 402,731,467 / 351,833,719 |
+| 7 | 258,096,190 / 192,111,684 | 547,855,443 / 479,104,798 | 402,609,032 / 351,958,814 |
+
+| Workload | Control median | Rooted median | Change |
+| --- | ---: | ---: | ---: |
+| Local operand | 258,096,190 | 192,101,927 | −25.57% |
+| Mixed values | 547,949,458 | 479,402,320 | −12.51% |
+| Environment binding | 402,731,467 | 351,958,814 | −12.61% |
+
+The fixture and executable SHA-256 values were
+`1beeb43e2d7eea474af4bea82b9b1ea6ed74d05dd81c000e78285c00b71eaf06`
+and `8b138c00fcfc1127fd36fd704b20591edc581ed729d2eb8fe9f69bb4f4387c05`.
+The component guard exited zero at 1,617,526,784 bytes peak RSS.
+
+The interpreted `typeof`, native `typeof` cache and binding-hint
+suites passed 24 runs in default GC, no GC and poisoned production
+preallocation. The interpreted suite also ran with checked operands
+and with the general dispatcher forced. Coverage includes the eight
+type names, missing bindings, temporal dead zones, throwing getters,
+revoked proxies, and string roots from separate VMs. The native suite
+reopened compiled code in a fresh VM with the compiler disabled.
+An initial interpreted fixture tried to enable diagnostics before
+creating the native tier. The corrected fixture initializes the tier
+and checks that no native entries ran.
+
+V `0.5.3 8880c52` used `-enable-globals -memory-limit 10G -cc clang
+-skip-running`. Production used `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` with arena and retired-heap poisoning. The staged
+compiler SHA-256 was
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`.
+The focused guard exited zero at 1,659,092,992 bytes peak RSS. The
+exact upstream AST driver passed 99 of 100 and exited 1 on the
+existing `classes.js` mismatch.
+
+### Production build and dispatch eligibility
+
+Managed receipt `20261207-143259-e313c872` published `3f018289b`
+with 33 production parallel C units and a passing headless smoke.
+The executable SHA-256 was
+`d0d60670a49bb1e809ec3350d998cafbb9ba8f7f5724a8bb3228d27140b127e0`.
+The verified build-input SHA-256 was
+`5d42afc37d4cb38eeb2f879774482eab54a070f82c275fc644236bb955eba44d`.
+The build guard exited zero at 10,836,885,504 bytes peak RSS.
+
+A separate instrumented cold replay matched the content and exact
+pixels on the built-in display. LibJS recorded **62,669** interpreted
+`typeof` dispatches, **35,900** native entries and 6,307 compiled
+bodies by capture. The browser and guard exited zero. The guard
+adopted the browser PID and sampled 717,684,736 bytes peak RSS.
+
+### Cold archived ChatGPT comparison
+
+Both browsers used the original-origin sealed archive, fresh private
+profiles and caches, an unfocused 1024×768 viewport at 2×, and five
+seconds of settlement. OS filesystem and shader caches were retained.
+The archive manifest and reference PNG SHA-256 values were
+`7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+Brave 158.1.100.62 executable and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+The counters start at exclusive coalition creation and include
+startup, window setup and exited owned tasks. Vox samples after PNG
+encoding. Brave brackets encoding and CDP delivery. GPU and
+outside-coalition services are excluded.
+
+All 14 captures passed content, exact pixels, ownership, normal kernel
+exit and laptop-display checks. Vox used LibJS and compiled in-process,
+with zero external compiler invocations. The guard adopted 53 PIDs
+and sampled 882,393,088 bytes peak RSS. One-minute host load ranged
+from 15.86 to 27.10 on 18 logical CPUs. The amount of compilation
+before capture varied by visit.
+
+| Pair | Vox instructions | Brave lower | Brave upper | Vox bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,971,937,266 | 17,335,670,770 | 17,336,607,905 | 6,952 |
+| 2 | 25,850,666,404 | 17,037,628,020 | 17,043,486,431 | 6,817 |
+| 3 | 26,082,635,911 | 17,117,181,891 | 17,140,614,901 | 6,945 |
+| 4 | 25,767,178,610 | 17,049,398,647 | 17,071,415,110 | 6,563 |
+| 5 | 25,728,027,650 | 17,087,276,267 | 17,103,799,967 | 6,180 |
+| 6 | 25,771,845,746 | 16,915,326,748 | 16,916,367,222 | 6,432 |
+| 7 | 25,811,486,200 | 16,988,902,594 | 17,000,234,444 | 6,565 |
+
+Vox's median was **25,811,486,200** instructions. Brave's lower-bound
+median was **17,049,398,647**. The highest Vox count divided by the
+lowest Brave bound was **1.54195**. The driver and guard exited 1
+because the 5%-below-Brave target remains unmet.
+
+### Same-executable controls
+
+Four alternating pairs toggled only the `typeof` policy on the
+same Vox executable. All eight captures passed content, exact
+pixels, ownership, normal kernel exit and laptop-display checks.
+The guard adopted 17 PIDs and exited zero at 746,618,880 bytes peak
+RSS. One-minute load ranged from 13.27 to 15.92.
+
+| Pair | General path | Rooted path | Compiled bodies, general / rooted |
+| ---: | ---: | ---: | ---: |
+| 1 | 26,067,328,363 | 25,862,911,638 | 6,554 / 6,431 |
+| 2 | 26,909,828,159 | 25,986,830,613 | 6,562 / 6,433 |
+| 3 | 25,725,117,390 | 25,754,748,245 | 6,303 / 6,433 |
+| 4 | 26,943,705,926 | 25,695,034,338 | 6,821 / 5,796 |
+
+The medians were **26,488,578,261** and **25,808,829,941.5**.
+The rooted path's median was 2.57% lower. The ranges overlapped,
+and every pair compiled a different number of bodies before
+capture. The full-page effect remains unresolved. The broad-check
+carry stays zero.
+
+### Native cache revisit and live guest ChatGPT
+
+The training process compiled 14,153 bodies in-process. A second
+fresh process reopened 4,403 bodies. The next fresh process
+reopened the same **4,403 bodies** with the compiler disabled
+and ran **391,797 native entries**. Capture and shutdown both
+recorded zero cache misses, invalid or pending bodies, new
+compilations and compiler calls. All three visits passed content,
+exact pixels and laptop-display checks. The browser processes and
+guard exited zero. The guard adopted three PIDs and sampled
+751,468,544 bytes peak RSS.
+
+The live signed-out visit submitted the test prompt and displayed
+“hello” on the laptop display. LibJS ran 1,163,660 native entries,
+compiled 9,959 bodies and reported zero uncaught script errors.
+The browser and guard exited zero. The guard sampled 993,345,536
+bytes peak RSS.
+
 ## Writing LibJS cache instruction rows in one pass
 
 The preceding cold trace measured 730,570,182 exclusive main-thread
