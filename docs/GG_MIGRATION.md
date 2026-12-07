@@ -1,5 +1,15 @@
 # Migrating from Skia to vlib/gg
 
+## Packed alpha mask texture uploads
+
+The GG alpha mask upload expands each coverage byte with a single
+32-bit store. Exact Metal readback covers all 256 coverage values
+at odd row widths with nearest and linear sampling. The glyph,
+pooled-surface, and text-shadow suites passed in default GC, no GC,
+and poisoned production preallocation. Offscreen mask draw recording
+used 73.05–90.26% fewer retired instructions across three fixtures.
+[ChatGPT browser measurements](CHATGPT_BRAVE_INSTRUCTIONS.md#packing-gg-alpha-mask-upload-pixels)
+
 ## Filtered Canvas images on Windows D3D11
 
 D3D11 now samples premultiplied RGBA document images through Canvas. It

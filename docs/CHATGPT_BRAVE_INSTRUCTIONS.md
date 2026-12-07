@@ -1,5 +1,194 @@
 # ChatGPT instruction comparison
 
+## Packing GG alpha mask upload pixels
+
+The earlier cold ChatGPT profile sampled
+`GpuSurface.draw_alpha_mask_image` and generic V array access under
+glyph and shape drawing. The same draw used four separate channel
+writes to expand each A8 mask sample for the texture upload. The
+packed path writes four copies of the coverage byte as one
+32-bit word. The bytes are identical in either byte order.
+The shader still applies the paint's floating-point color.
+`VOX_GG_PACKED_ALPHA_MASK_UPLOAD=0` selects the scalar control.
+
+### Offscreen Metal measurements and checks
+
+The production-preallocation fixture measured calling-thread
+instructions inside the mask draw calls. It started after
+pipeline preparation and a verified readback. Flushing the
+draws was outside the measured interval. Each fixture ran seven
+alternating fresh-process pairs in one executable and checked
+exact pixel readback before measurement.
+
+| Mask size | Draws | Scalar instructions | Packed instructions | Median change |
+| --- | ---: | ---: | ---: | ---: |
+| 159×49 | 384 | 272,552,862 | 73,463,840 | -73.05% |
+| 1024×256 | 48 | 929,965,918 | 93,602,676 | -89.93% |
+| 2048×768 | 16 | 1,851,611,565 | 180,302,114 | -90.26% |
+
+The fixture source and executable SHA-256 values were
+`5f4b4ebad8f5bc2f214279e4ff5c1b18bf1f86ac198ae241a84a75305635292a`
+and `6c4a7a9bbd3870de1bc48ed46f9bb5e612474ac059fc62e8e6c39ab4de9537a0`.
+The build and measurement guards exited zero at 1,481,867,264
+and 279,642,112 bytes peak RSS. One-minute host load ranged from
+49.58 to 50.57 on 18 logical CPUs. Packed counts were lower in
+all 21 pairs. An initial fixture link omitted
+the repository platform module needed by the production JS heap
+flags. The corrected fixture used that module and linked
+successfully.
+
+The three staging tests passed. The glyph, pooled-surface and text-shadow
+suites passed all 18 guarded runs with both settings across default GC,
+no GC and poisoned production preallocation. The glyph check verifies
+all 256 coverage values on odd-width rows through both linear and nearest
+sampling, with exact readback of all four channels. The compiler checks
+used staged V 0.5.2 binaries at
+`3bbf1e434adece0502f67b3491c2dda23cd750d623db5041c7ef60ec33fcb392`
+and `e866a8084e661115982f5c6e6e239bc67bd0047dd418cdf757fb4cdc91fcab2d`.
+Compiler arguments included `-enable-globals -memory-limit 10G`, with
+`-gc none` for no GC and `-prod -parallel-cc -prealloc -gc none
+-d vox_js_heap` for production. Peak sampled build and run RSS
+was 944,504,832 and 68,829,184 bytes.
+
+### Managed build and cold benchmark
+
+Commit `5ae1e0e793601cf9137dea11490d0cf00a46026a` used managed V
+`-prod -parallel-cc` in 33 C units. Executable SHA-256 was
+`8d23a4700409f83ccf2c4e1ab6e2ae758aec2e14f9d9fda0eb482437c2b02896`.
+The ARM64 LibJS runner SHA-256 was
+`75f627684c65a46b4597ca380a5e8a7f52b1125b0e83afd6f54f4432dc92a78b`.
+The verified build-input seal
+`7761bae53f3944c0d9a056a8a722ea71bc2ff89bdc0ee4df6a953b58d9a9b354`
+matched before and after the build. The checkout contained untracked
+files, and tracked files matched the commit. The build and headless smoke guards
+exited zero at 10,857,562,112 and 52,658,176 bytes peak sampled RSS.
+
+Both timed cohorts replayed the sealed original scripts at their original
+origins. Launches used fresh profiles and empty HTTP and compiled caches,
+an unfocused 1024×768 document at 2×, and a five-second settle.
+OS filesystem and shader caches were retained. Core Graphics verified the
+built-in display. Exclusive coalition counters start at process creation
+and include exited owned helpers. Vox reads after document PNG encoding,
+and Brave brackets encoding and CDP delivery. GPU and outside-coalition
+work are excluded. The pinned archive manifest and reference PNG hashes
+were `7b13757f970e2f615267938bd52f902b852da239962fa265660db813622923f7`
+and `6e81a153394cf640168483ae1979025df0271c4886a6f44e83792d548106028e`.
+
+#### Cold Vox and Brave
+
+Brave was 158.1.100.62 with Chromium 158.0.8127.108. Its executable
+and framework SHA-256 values were
+`a60f555df42e93cda2adf1c22779554cf872e87b61d6e78d9e388670997067a3`
+and `356dae103e2ba20a6fb573b7ad85382bafcb691c0d46c6af7727632c0c4ca326`.
+
+| Pair | Vox | Brave lower | Brave upper | Vox native bodies compiled |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,886,931,142 | 17,232,966,366 | 17,241,666,355 | 8,787 |
+| 2 | 24,736,571,340 | 17,182,512,432 | 17,193,823,506 | 6,691 |
+| 3 | 24,764,555,242 | 17,164,647,530 | 17,176,639,985 | 7,461 |
+| 4 | 25,497,090,447 | 16,956,078,057 | 16,966,292,296 | 7,201 |
+| 5 | 25,470,886,624 | 17,122,545,652 | 17,127,698,344 | 7,583 |
+| 6 | 25,815,622,901 | 17,095,918,950 | 17,095,918,950 | 7,458 |
+| 7 | 24,904,198,958 | 17,128,642,701 | 17,136,181,146 | 7,073 |
+
+Vox's median was 25,470,886,624 retired instructions. Brave's
+median lower bound was 17,128,642,701. The maximum Vox count
+divided by Brave's minimum lower bound was 1.52671. The performance
+target remains unmet. All seven pairs passed content, exact pixels,
+ownership, display placement and kernel exit checks. Launches and
+captures ran from 22:16:43 to 22:19:26 UTC. One-minute load averages
+ranged from 28.27 to 60.18 on 18 logical CPUs. The guard adopted
+55 processes and sampled 875,495,424 bytes peak RSS. The driver and
+guard exited 1 on the performance gate.
+
+#### Same-executable cold controls
+
+| Pair | Scalar | Packed | Native bodies compiled, scalar / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 25,159,557,686 | 25,828,493,735 | 6,951 / 7,843 |
+| 2 | 25,185,708,745 | 25,551,203,429 | 7,073 / 7,587 |
+| 3 | 25,266,315,606 | 24,777,345,559 | 6,949 / 6,563 |
+| 4 | 26,244,477,540 | 24,748,048,896 | 7,459 / 7,205 |
+
+The scalar median was 25,226,012,175.5 and the packed median was
+25,164,274,494 (-0.24%). Two pairs favored each setting. The two
+packed trials with higher total instructions compiled more native
+bodies, and the two with lower totals compiled fewer. A cold
+whole-page gain remains unresolved. All eight launches passed
+content, exact pixels, laptop placement, ownership, and kernel
+exit checks. Launches and captures ran from 22:19:33 to 22:21:06 UTC.
+One-minute loads ranged from 20.01 to 38.94. The guard adopted 16
+processes and sampled 743,866,368 bytes peak RSS. The driver and
+guard exited zero.
+
+#### Same-executable controls with a trained LibJS cache
+
+Each fresh process started with a byte-verified private copy of the
+same trained cache and used `/usr/bin/false` as the compiler. The
+source cache remained pinned by a digest manifest with SHA-256
+`54e2e1b237a016a2321c25409c4650c3c8e0dd42bd01f952f4eaf494072ea25c`.
+Both capture and shutdown reported zero cache misses, invalid or pending
+entries, newly compiled bodies, and compiler calls in all eight completed
+launches. Content, exact pixels, ownership, laptop placement and kernel
+exit checks also passed.
+
+| Pair | Scalar | Packed | Native cache hits, scalar / packed |
+| ---: | ---: | ---: | ---: |
+| 1 | 21,657,552,379 | 21,459,843,864 | 4,395 / 4,403 |
+| 2 | 22,204,887,823 | 21,117,288,906 | 4,398 / 4,395 |
+| 3 | 22,348,316,263 | 21,042,659,817 | 4,403 / 4,395 |
+| 4 | 22,386,582,320 | 21,013,443,786 | 4,403 / 4,395 |
+
+The scalar median was 22,276,602,043 and the packed median was
+21,079,974,361.5, a 5.37% saving. The packed path used fewer
+instructions in all four pairs, and the observed ranges were disjoint.
+Browser-process medians at the same PNG marker were 21,582,160,711.5
+and 20,390,911,299.5. Launches and captures ran from 22:24:43 to
+22:26:13 UTC. One-minute loads ranged from 13.22 to 16.44. The
+guard adopted 16 processes and sampled 592,379,904 bytes peak RSS.
+The observer and guard exited zero.
+
+An initial warm attempt recorded 21,168,926,040 instructions for the
+packed run. Its scalar run launched Vox with Brave arguments and exited
+before capture. The driver and guard exited 1 after the debugger deadline.
+The four pairs above came from a new cohort after the launcher selected
+Vox explicitly for both settings.
+
+### Compiled LibJS and live guest
+
+The archive visits used the laptop display, fresh processes and private
+profiles and HTTP caches. They shared a persistent compiled cache which
+started empty. Each visit matched the unchanged reference pixels and
+content.
+
+| Observation | New native bodies | Cache hits | Native entries |
+| --- | ---: | ---: | ---: |
+| Cold training | 14,751 | 0 | 14,894 |
+| Follow-up with compiler enabled | 0 | 4,395 | 391,779 |
+| Fresh process with compiler disabled | 0 | 4,403 | 391,795 |
+
+The compiler-disabled revisit reported zero misses, invalid or pending
+entries, newly compiled bodies, and compiler invocations at capture and
+shutdown. The archive browser and guard exited zero at 850,493,440 bytes
+peak sampled RSS.
+
+Live signed-out ChatGPT displayed “hello” under LibJS after prompt
+submission on the laptop. It ran 970,620 native entries and compiled
+8,803 bodies with zero uncaught script errors. The browser and guard
+exited zero.
+The live guard sampled 981,663,744 bytes peak RSS.
+
+### Mask-path observation
+
+A separate instrumented cold capture started a seven-second wall-stack
+sample as Vox launched. The main-thread call tree contained 3,724 samples
+and six in the alpha mask image draw. The default packed policy was active.
+The capture matched the reference content and pixels on the built-in
+display, compiled 8,339 native bodies and ran 102,843 native entries.
+Browser, sampler and guard exited zero, with 878,297,088 bytes peak
+sampled RSS. The uncompressed sample SHA-256 was
+`5399d7a6f346eb857b86b81ef6dd3411b4dc4302ceaba6396ee7a6f818eded18`.
+
 ## LibJS bytecode assignment scan experiment
 
 A guarded cold trace on the laptop used executable SHA-256
