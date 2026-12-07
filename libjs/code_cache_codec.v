@@ -29,15 +29,39 @@ struct CodeWriter {
 	share_operand_slots bool
 mut:
 	bytes []u8
+	lazy_entry_scratch bool
+	entry_scratch platform.ThreadScratchScope
+}
+
+// The pending-record writer usually borrows cache-owned capacity. Start
+// scratch only when output growth or a temporary value needs an allocation.
+fn (mut w CodeWriter) start_entry_scratch() {
+	if !w.lazy_entry_scratch { return }
+	w.entry_scratch = platform.begin_thread_scratch('LibJS code cache entry')
+	w.lazy_entry_scratch = false
+}
+
+@[inline]
+fn (mut w CodeWriter) reserve_bytes(size int) &u8 {
+	start := w.bytes.len
+	if size > w.bytes.cap - start {
+		w.start_entry_scratch()
+		unsafe { w.bytes.grow_len(size) }
+	} else {
+		unsafe { w.bytes.len = start + size }
+	}
+	return unsafe { &u8(w.bytes.data) + start }
 }
 
 @[inline]
 fn (mut w CodeWriter) u8(value u8) {
 	if code_cache_generic_scalar_writer {
+		if w.bytes.len == w.bytes.cap { w.start_entry_scratch() }
 		w.bytes << value
 		return
 	}
-	push_within_capacity(mut w.bytes, value)
+	mut destination := w.reserve_bytes(1)
+	unsafe { *destination = value }
 }
 
 fn (mut w CodeWriter) bool(value bool) {
@@ -48,14 +72,13 @@ fn (mut w CodeWriter) bool(value bool) {
 // Retain the ordinary array growth path when there is no room to append it.
 @[inline]
 fn (mut w CodeWriter) append_fixed(data &u8, size int) {
-	if code_cache_generic_scalar_writer || size > w.bytes.cap - w.bytes.len {
+	if code_cache_generic_scalar_writer {
+		if size > w.bytes.cap - w.bytes.len { w.start_entry_scratch() }
 		unsafe { w.bytes.push_many(data, size) }
 		return
 	}
-	unsafe {
-		C.memcpy(&u8(w.bytes.data) + w.bytes.len, data, uint(size))
-		w.bytes.len += size
-	}
+	destination := w.reserve_bytes(size)
+	unsafe { C.memcpy(destination, data, uint(size)) }
 }
 
 // The caller supplies bytes owned outside this writer, so an append cannot
@@ -64,18 +87,12 @@ fn (mut w CodeWriter) append_fixed(data &u8, size int) {
 fn (mut w CodeWriter) append_span(data &u8, size int) {
 	if size == 0 { return }
 	if !code_cache_direct_spans {
+		if size > w.bytes.cap - w.bytes.len { w.start_entry_scratch() }
 		unsafe { w.bytes.push_many(data, size) }
 		return
 	}
-	start := w.bytes.len
-	unsafe {
-		if size > w.bytes.cap - start {
-			w.bytes.grow_len(size)
-		} else {
-			w.bytes.len = start + size
-		}
-		C.memcpy(&u8(w.bytes.data) + start, data, uint(size))
-	}
+	destination := w.reserve_bytes(size)
+	unsafe { C.memcpy(destination, data, uint(size)) }
 }
 
 fn (mut w CodeWriter) u32(value u32) {
@@ -135,14 +152,8 @@ fn (mut w CodeWriter) packed_units(text Utf16String) {
 	start := w.bytes.len
 	unit_bytes := text.len() * 2
 	padding := start & 1
-	size := 4 + padding + unit_bytes
+	destination := w.reserve_bytes(4 + padding + unit_bytes)
 	unsafe {
-		if size > w.bytes.cap - start {
-			w.bytes.grow_len(size)
-		} else {
-			w.bytes.len = start + size
-		}
-		destination := &u8(w.bytes.data) + start
 		C.memcpy(destination, &count, 4)
 		if padding != 0 { destination[4] = 0 }
 		C.memcpy(destination + 4 + padding, text.units, uint(unit_bytes))
@@ -416,6 +427,7 @@ fn (mut w CodeWriter) value(value Value) ! {
 		w.u8(code_value_string)
 		w.units(value.as_string().utf16)
 	} else if value.is_bigint() {
+		w.start_entry_scratch()
 		integer := value.as_bigint().big_integer
 		bytes, _ := integer.bytes()
 		w.u8(code_value_bigint)
@@ -423,6 +435,7 @@ fn (mut w CodeWriter) value(value Value) ! {
 		w.u32(u32(bytes.len))
 		for byte in bytes { w.u8(byte) }
 	} else {
+		w.start_entry_scratch()
 		return error('LibJS code cache cannot store this constant')
 	}
 }
@@ -432,15 +445,8 @@ fn (mut w CodeWriter) value(value Value) ! {
 @[inline]
 fn (mut w CodeWriter) constant_payload(tag u8, bits u64, size int) {
 	$if little_endian {
-		start := w.bytes.len
-		length := 1 + size
+		destination := w.reserve_bytes(1 + size)
 		unsafe {
-			if length > w.bytes.cap - start {
-				w.bytes.grow_len(length)
-			} else {
-				w.bytes.len = start + length
-			}
-			destination := &u8(w.bytes.data) + start
 			destination[0] = tag
 			C.memcpy(destination + 1, &bits, uint(size))
 		}
@@ -469,7 +475,10 @@ fn (mut w CodeWriter) direct_constant(value Value) ! {
 				encoded := [code_value_bool, u8(bits - value_false_bits)]!
 				w.append_fixed(&encoded[0], encoded.len)
 			}
-			else { return error('LibJS code cache cannot store this constant') }
+			else {
+				w.start_entry_scratch()
+				return error('LibJS code cache cannot store this constant')
+			}
 		}
 		return
 	}
@@ -479,6 +488,7 @@ fn (mut w CodeWriter) direct_constant(value Value) ! {
 			w.units(unsafe { (&PrimitiveString(value.bits)).utf16 })
 		}
 		.bigint {
+			w.start_entry_scratch()
 			integer := unsafe { (&BigInt(value.bits)).big_integer }
 			bytes, _ := integer.bytes()
 			w.u8(code_value_bigint)
@@ -486,7 +496,10 @@ fn (mut w CodeWriter) direct_constant(value Value) ! {
 			w.u32(u32(bytes.len))
 			w.append_span(unsafe { &u8(bytes.data) }, bytes.len)
 		}
-		else { return error('LibJS code cache cannot store this constant') }
+		else {
+			w.start_entry_scratch()
+			return error('LibJS code cache cannot store this constant')
+		}
 	}
 }
 
@@ -541,16 +554,14 @@ fn (mut w CodeWriter) instructions(executable &Executable) {
 	w.u32(u32(count))
 	w.align_to(8)
 	if count == 0 { return }
-	start := w.bytes.len
 	instruction_bytes := count * int(sizeof(Instruction))
 	slot_offset := (instruction_bytes + 7) & ~7
 	slot_bytes := count * int(sizeof(OperandSlots))
 	bases := executable.operand_bases()
 	prepared := if w.share_operand_slots { executable.operand_slots_for(bases) }
 		else { unsafe { &OperandSlots(nil) } }
+	destination := w.reserve_bytes(slot_offset + slot_bytes)
 	unsafe {
-		w.bytes.grow_len(slot_offset + slot_bytes)
-		destination := &u8(w.bytes.data) + start
 		source := &Instruction(executable.instructions.data)
 		slots := &OperandSlots(voidptr(destination + slot_offset))
 		if code_cache_bulk_instruction_copy && code_cache_has_bulk_instruction_layout() {
@@ -662,7 +673,10 @@ fn (mut w CodeWriter) executable(executable &Executable, synthesized map[voidptr
 	}
 	w.u32(u32(executable.class_field_initializers.len))
 	for record in executable.class_field_initializers {
-		index := synthesized[voidptr(record)] or { return error('LibJS code cache: unregistered class field initializer') }
+		index := synthesized[voidptr(record)] or {
+			w.start_entry_scratch()
+			return error('LibJS code cache: unregistered class field initializer')
+		}
 		w.u32(u32(index))
 	}
 	w.u32(executable.starting_line)

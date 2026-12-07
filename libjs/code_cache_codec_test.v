@@ -43,6 +43,34 @@ fn test_cache_utf16_fields_preserve_empty_lengths_alignment_and_raw_units() {
 	}
 }
 
+fn test_pending_writer_uses_scratch_only_for_growth_or_temporary_values() {
+	mut vm := VM.create()
+	create_simple_execution_context(mut vm)
+	integer := string_to_bigint(utf16_string('18446744073709551617'))?
+	text := utf16_string_from_code_units([u16(0), 0xd800, 0xfffe])
+	for capacity in [8, 128] {
+		backing := []u8{len: capacity}
+		mut writer := CodeWriter{
+			bytes: array{data: backing.data, cap: capacity, element_size: 1, flags: .nofree}
+			lazy_entry_scratch: true
+		}
+		defer { writer.entry_scratch.finish() }
+		writer.u32(42)
+		assert writer.lazy_entry_scratch && writer.bytes.data == backing.data
+		writer.units(text)
+		assert writer.lazy_entry_scratch == (capacity == 128)
+		assert (writer.bytes.data == backing.data) == (capacity == 128)
+		writer.value(Value.from_bigint(integer))!
+		assert !writer.lazy_entry_scratch
+		if capacity == 128 { assert writer.bytes.data == backing.data }
+		mut reader := CodeReader{bytes: writer.bytes}
+		assert reader.u32()! == 42
+		assert reader.units()! == text
+		assert reader.value(mut vm)!.as_bigint().big_integer == integer.big_integer
+		assert reader.offset == writer.bytes.len
+	}
+}
+
 fn test_cache_reader_copies_unaligned_utf16_without_borrowing_storage() {
 	text := utf16_string_from_code_units([u16(0x61), 0, 0xd800, 0xfffe])
 	mut writer := CodeWriter{}

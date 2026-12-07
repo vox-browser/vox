@@ -140,6 +140,7 @@ fn code_cache_settings_identity() string {
 			'VOX_LIBJS_DIRECT_BINDING_REFERENCES',
 			'VOX_LIBJS_DIRECT_VARIABLE_WRITE_DISPATCH',
 			'VOX_LIBJS_CODE_CACHE_COPY_FUNCTION_SPANS',
+			'VOX_LIBJS_CODE_CACHE_LAZY_ENTRY_SCRATCH',
 			'VOX_LIBJS_CODE_CACHE_GROUP_PENDING_SPANS',
 			'VOX_LIBJS_NATIVE_TEMPLATE_STACK_BOUNDS',
 			'VOX_LIBJS_BORROW_COMPILER_STATEMENTS',
@@ -337,6 +338,7 @@ fn (mut source CodeCacheSource) drop_pending() {
 }
 
 const code_cache_copy_pending = os.getenv('VOX_LIBJS_CODE_CACHE_COPY_PENDING') == '1'
+const code_cache_lazy_entry_scratch = os.getenv('VOX_LIBJS_CODE_CACHE_LAZY_ENTRY_SCRATCH') != '0'
 
 // Encode directly into the unused end of the pending buffer when it fits.
 // The cache owns that allocation. If the writer outgrows its borrowed view,
@@ -345,18 +347,20 @@ fn (mut source CodeCacheSource) encode_pending(executable &Executable, share_ope
 	stage := processmetrics.begin_thread_instruction_substage('libjs_bytecode_cache_encode')
 	defer { stage.finish() }
 	synthesized := source.synthesized_records()
-	mut scratch := platform.begin_thread_scratch('LibJS code cache entry')
-	defer { scratch.finish() }
 	offset := if code_cache_copy_pending {
 		source.pending_len
 	} else {
 		(source.pending_len + 7) & ~7
 	}
-	mut w := CodeWriter{share_operand_slots: share_operand_slots}
 	borrow := if !code_cache_copy_pending && offset < source.pending_cap {
 		unsafe { source.pending + offset }
 	} else {
 		unsafe { &u8(nil) }
+	}
+	mut w := CodeWriter{share_operand_slots: share_operand_slots, lazy_entry_scratch: true}
+	defer { w.entry_scratch.finish() }
+	if !code_cache_lazy_entry_scratch || borrow == unsafe { nil } {
+		w.start_entry_scratch()
 	}
 	if borrow != unsafe { nil } {
 		w.bytes = array{
@@ -389,6 +393,9 @@ fn (mut source CodeCacheSource) encode_pending(executable &Executable, share_ope
 		unsafe { C.memcpy(source.pending + offset, w.bytes.data, span.len) }
 	}
 	source.pending_len = needed
+	if report_syntax_release && w.lazy_entry_scratch {
+		eprintln('LibJS code cache: encoded directly without entry scratch')
+	}
 	return span
 }
 
