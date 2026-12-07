@@ -20,6 +20,8 @@ pub enum RuleCacheIterationDecision {
 }
 
 pub struct RuleCaches {
+mut:
+	indexed_layer_count_ int
 pub mut:
 	main     &RuleCache = unsafe { nil }
 	by_layer map[string]&RuleCache
@@ -432,6 +434,12 @@ fn (caches &RuleCaches) has_candidate_rule_for_pseudo_element(abstract_element d
 }
 
 fn (caches &RuleCaches) has_candidate_rule_for_pseudo_element_in(abstract_element dom.AbstractElement, pseudo_element PseudoElement, indexed bool) bool {
+	if indexed {
+		if combined := caches.combined_pseudo_candidate_index() {
+			record_combined_pseudo_candidate_lookup()
+			return combined.has_indexed_candidate_rule_for_pseudo_element(abstract_element, pseudo_element)
+		}
+	}
 	if caches.main.has_candidate_rule_for_pseudo_element_with(abstract_element, pseudo_element, indexed) {
 		return true
 	}
@@ -882,10 +890,12 @@ fn style_scope_cache_style_rule(raw_context voidptr, rule &CSSRule) {
 		mut rule_cache := if qualified_layer_name.len == 0 {
 			rule_caches.main
 		} else {
-			if qualified_layer_name !in rule_caches.by_layer {
-				rule_caches.by_layer[qualified_layer_name] = RuleCache.new()
+			rule_caches.by_layer[qualified_layer_name] or {
+				layer := RuleCache.new()
+				rule_caches.by_layer[qualified_layer_name] = layer
+				rule_caches.indexed_layer_count_++
+				layer
 			}
-			rule_caches.by_layer[qualified_layer_name] or { rule_caches.main }
 		}
 
 		rule_cache.fold_id_and_class_name_case = fold_id_and_class_name_case

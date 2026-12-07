@@ -138,3 +138,43 @@ fn test_content_candidate_preflight_retains_shadow_and_host_matching() {
 	assert !css_style_scope_for_document(document).generated_pseudo_has_no_content_candidates(dom.AbstractElement.new(host, dom.PseudoElement.before), computer)
 	assert !css_style_scope_for_shadow_root(shadow).generated_pseudo_has_no_content_candidates(dom.AbstractElement.new(child, dom.PseudoElement.after), computer)
 }
+
+fn test_combined_pseudo_candidates_follow_layer_edits_and_keep_manually_added_layers() {
+	mut document := dom.Document.create(dom.url_about_blank())
+	document.set_document_type(.html)
+	defer { document.finalize() }
+	mut element := document.create_element('div')!
+	element.set_attribute_value('class', 'target')
+	add_document_author_style_sheet(document, '@layer first, second;' +
+		'@layer first {.target::before{color:red}}' +
+		'@layer second {.other::before{content:"other"}}')
+	computer := css_style_computer_for(document)
+	scope := css_style_scope_for_document(document)
+	scope.build_rule_cache_if_needed()
+	before := dom.AbstractElement.new(element, dom.PseudoElement.before)
+	assert scope.has_indexed_candidate_rule_for_pseudo_element(before, .before)
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+	sheet := scope.stylesheets_for_cascade_origin(.author)[0]
+	layer := sheet.css_rules().rules[1]
+	mut declaration := layer.css_rules()?.rules[0].style()?
+	declaration.set_property('content', '"added"', '')!
+	scope.build_rule_cache_if_needed()
+	assert !scope.generated_pseudo_has_no_content_candidates(before, computer)
+	declaration.remove_property('content')!
+	scope.build_rule_cache_if_needed()
+	assert scope.generated_pseudo_has_no_content_candidates(before, computer)
+
+	manual_sheet := parse_css_stylesheet(ParsingParams{}, '.target::after{content:"manual"}', none, none)
+	rule := manual_sheet.css_rules().rules[0]
+	mut layer_cache := RuleCache.new()
+	layer_cache.add_rule(&MatchingRule{
+		rule: rule
+		selector: rule.selectors.selectors[0]
+		pseudo_element: PseudoElement.after
+	}, PseudoElement.after, false)
+	mut author := scope.author_rule_caches()?
+	author.by_layer['manual'] = layer_cache
+	after := dom.AbstractElement.new(element, dom.PseudoElement.after)
+	assert scope.has_indexed_candidate_rule_for_pseudo_element(after, .after)
+	assert !scope.generated_pseudo_has_no_content_candidates(after, computer)
+}

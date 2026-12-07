@@ -6,6 +6,7 @@ import os
 const disable_pseudo_subject_rule_index = os.getenv('VOX_DISABLE_PSEUDO_SUBJECT_RULE_INDEX') != ''
 // Answer has_candidate_rule_for_pseudo_element() by scanning every bucket.
 const disable_pseudo_candidate_index_lookup = os.getenv('VOX_DISABLE_PSEUDO_CANDIDATE_INDEX_LOOKUP') != ''
+const disable_combined_pseudo_candidate_lookup = os.getenv('VOX_DISABLE_COMBINED_PSEUDO_CANDIDATE_LOOKUP') != ''
 
 // Scope-built caches keep the same bucket order and MatchingRule identities,
 // with an additional view for each terminal pseudo-element. A ::before query
@@ -53,4 +54,17 @@ fn pseudo_subject_rule_cache_for_type(cache &RuleCache, pseudo PseudoElement) ?&
 fn pseudo_subject_rule_cache(cache &RuleCache, element dom.AbstractElement) ?&RuleCache {
 	pseudo := style_scope_pseudo_element_from_abstract_element(element) or { return cache }
 	return pseudo_subject_rule_cache_for_type(cache, pseudo)
+}
+
+// The scope builder adds each rule to its layer and to the combined index.
+// Separately assembled layer caches still use the per-layer walk.
+fn (caches &RuleCaches) combined_pseudo_candidate_index() ?&RuleCache {
+	if disable_combined_pseudo_candidate_lookup || disable_pseudo_candidate_index_lookup
+		|| !use_combined_author_matching() || caches.by_layer.len == 0
+		|| caches.indexed_layer_count_ != caches.by_layer.len
+		|| caches.main == unsafe { nil } || caches.all == unsafe { nil }
+		|| !caches.all.pseudo_subject_index_ready_ {
+		return none
+	}
+	return caches.all
 }

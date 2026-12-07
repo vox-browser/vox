@@ -11,6 +11,12 @@ __global generated_pseudo_content_candidates_reported bool
 __global generated_pseudo_content_attempts u64
 __global generated_pseudo_content_published u64
 __global generated_pseudo_content_skips u64
+__global combined_pseudo_candidate_lookups u64
+
+@[inline]
+fn record_combined_pseudo_candidate_lookup() {
+	if generated_pseudo_content_diagnostics { combined_pseudo_candidate_lookups++ }
+}
 
 fn declaration_name_may_set_content(name string) bool {
 	return equals_ignoring_ascii_case(name, 'content') || equals_ignoring_ascii_case(name, 'all')
@@ -72,6 +78,10 @@ fn (cache &RuleCache) has_generated_content_candidate(element dom.AbstractElemen
 
 fn (caches &RuleCaches) has_generated_content_candidate(element dom.AbstractElement,
 	pseudo PseudoElement, computer &StyleComputer) bool {
+	if combined := caches.combined_pseudo_candidate_index() {
+		record_combined_pseudo_candidate_lookup()
+		return combined.has_generated_content_candidate(element, pseudo, computer)
+	}
 	if caches.main == unsafe { nil }
 		|| caches.main.has_generated_content_candidate(element, pseudo, computer) {
 		return true
@@ -115,6 +125,6 @@ fn (scope &StyleScope) generated_pseudo_has_no_content_candidates(element dom.Ab
 
 pub fn report_generated_pseudo_content_diagnostics() {
 	if generated_pseudo_content_diagnostics {
-		eprintln('Vox generated pseudo: attempts=${generated_pseudo_content_attempts} published=${generated_pseudo_content_published} skipped=${generated_pseudo_content_skips}')
+		eprintln('Vox generated pseudo: attempts=${generated_pseudo_content_attempts} published=${generated_pseudo_content_published} skipped=${generated_pseudo_content_skips} combined_lookups=${combined_pseudo_candidate_lookups}')
 	}
 }
