@@ -13,6 +13,9 @@ fn absolute_self_alignment(box &Node, containing &Node, horizontal bool) Absolut
 	value := unsafe { &css.ComputedProperties(box.computed_values()) }.property(property, .yes) or {
 		return AbsoluteSelfAlignment{}
 	}
+	if use_layout_alignment_keyword(value.css_text, 'absolute') {
+		return AbsoluteSelfAlignment{position: value.css_text}
+	}
 	words := value.css_text.split(' ')
 	if words.len == 2 {
 		return AbsoluteSelfAlignment{

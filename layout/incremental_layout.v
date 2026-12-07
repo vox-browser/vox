@@ -860,15 +860,8 @@ fn subtree_layout_inputs_difference(a &UsedValues, b &UsedValues) string {
 
 // align_block_contents() would move the box's children after layout.
 fn block_contents_need_alignment(node &Node) bool {
-	if !node.is_block_container()
-		|| (!node.display().is_flow_inside() && !node.display().is_flow_root_inside() && !node.display().is_table_caption())
-		|| node.is_replaced_box() || node.is_viewport() || node.is_table_wrapper()
-		|| node.computed_values().writing_mode() != .horizontal_tb
-		|| node.computed_values().establishes_multi_column_container() {
-		return false
-	}
-	text := block_content_alignment_text(node)
-	align := if text == 'last baseline' { 'end' } else { text.split(' ').last() }
+	if !block_content_alignment_applies(node) { return false }
+	align := block_content_alignment_position(block_content_alignment_text(node))
 	return align in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly']
 }
 

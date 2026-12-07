@@ -1,25 +1,45 @@
 module layout
 
 import css
+import os
+
+const split_layout_alignment_text = os.getenv('VOX_LAYOUT_SPLIT_ALIGNMENT_TEXT') == '1'
+const report_layout_alignment_keywords = os.getenv('VOX_DIAGNOSTIC_LAYOUT_ALIGNMENT_KEYWORDS') == '1'
+
+// Computed alignment normally contains one keyword. Use its retained text
+// directly and leave compound values to the existing qualifier handling.
+@[inline]
+fn use_layout_alignment_keyword(text string, kind string) bool {
+	if split_layout_alignment_text || text.contains_u8(` `) { return false }
+	if report_layout_alignment_keywords { eprintln('Vox layout alignment keyword: ${kind}') }
+	return true
+}
 
 fn block_content_alignment_text(root &Node) string {
 	value := unsafe { &css.ComputedProperties(root.computed_values()) }.property(.align_content,.yes) or { return 'normal' }
 	return value.css_text
 }
 
+fn block_content_alignment_position(text string) string {
+	if use_layout_alignment_keyword(text, 'block') { return text }
+	return if text == 'last baseline' { 'end' } else { text.split(' ').last() }
+}
+
+fn block_content_alignment_applies(root &Node) bool {
+	return root.is_block_container()
+		&& (root.display().is_flow_inside() || root.display().is_flow_root_inside() || root.display().is_table_caption())
+		&& !root.is_replaced_box() && !root.is_viewport() && !root.is_table_wrapper()
+		&& root.computed_values().writing_mode() == .horizontal_tb
+		&& !root.computed_values().establishes_multi_column_container()
+}
+
 // CSS Align 3, content distribution for ordinary horizontal block containers.
 // Apply after final sizing, before positioned descendants and relative insets.
 // Flex/grid/table/multicol contexts retain their own alignment algorithms.
 fn align_block_contents(mut state LayoutState, root &Node) {
-	if !root.is_block_container()
-		|| (!root.display().is_flow_inside() && !root.display().is_flow_root_inside() && !root.display().is_table_caption())
-		|| root.is_replaced_box() || root.is_viewport() || root.is_table_wrapper()
-		|| root.computed_values().writing_mode() != .horizontal_tb
-		|| root.computed_values().establishes_multi_column_container() {
-		return
-	}
+	if !block_content_alignment_applies(root) { return }
 	text := block_content_alignment_text(root)
-	align := if text == 'last baseline' { 'end' } else { text.split(' ').last() }
+	align := block_content_alignment_position(text)
 	if align !in ['center', 'end', 'flex-end', 'flow-end', 'space-around', 'space-evenly'] { return }
 	styled := root.as_node_with_style() or { return }
 	mut values := state.get_mutable(styled)
