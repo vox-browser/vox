@@ -9,7 +9,7 @@ fn (mut generator BytecodeGenerator) call_reference(mut vm VM, expression &Expre
 
 fn (mut generator BytecodeGenerator) call_reference_with_arguments(mut vm VM, expression &Expression,
 	arguments []CallArgument) !(Operand, Operand) {
-	if scan_unused_bytecode_assignments {
+	if !skip_unused_bytecode_assignment_scans {
 		return generator.call_reference_retained(mut vm, expression,
 			arguments_might_contain_assignment(arguments, 0), [])
 	}
