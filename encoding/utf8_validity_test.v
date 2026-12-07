@@ -63,3 +63,20 @@ fn test_source_utf8_validity_ascii_prefix_tail_and_native_simd_threshold_match()
 	assert source_utf8_valid_up_to([u8(0x41), 0xe1, 0x80]) == 1
 	assert source_utf8_valid_up_to('A😀Z'.bytes()) == 'A😀Z'.len
 }
+
+fn test_source_utf8_validity_finds_each_non_ascii_byte_in_an_unaligned_view() {
+	mut bytes := []u8{len: 42, init: `a`}
+	for start in 1 .. 9 {
+		for length in 0 .. 25 {
+			end := start + length
+			bytes[end] = 0xff
+			assert source_utf8_valid_up_to(bytes[start..end]) == length
+			bytes[end] = `a`
+			for offset in 0 .. length {
+				bytes[start + offset] = 0xff
+				assert source_utf8_valid_up_to(bytes[start..end]) == offset
+				bytes[start + offset] = `a`
+			}
+		}
+	}
+}
