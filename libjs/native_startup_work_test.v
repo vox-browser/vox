@@ -58,3 +58,34 @@ fn test_eager_startup_eligibility_requires_repeated_own_work() {
 	slot.metered_startup_work++
 	assert slot.has_eager_startup_work()
 }
+
+fn test_startup_work_meter_stops_after_its_last_candidate_selection() {
+	mut vm := VM.create()
+	mut cache := &NativeCodeCache{
+		collect_cold_executables: true
+		measure_startup_work: true
+		eager_startup_batches: native_eager_startup_batch_limit - 1
+	}
+	mut tier := &NativeTier{persistent: cache}
+	body := &Executable{}
+	tier.remember_native_entry(body, unsafe { nil })
+	vm.instruction_budget_active = true
+	vm.instruction_budget = 200
+	cache.stop_startup_meter_if_unused()
+	assert vm.begin_native_startup_work(tier).tier != unsafe { nil }
+
+	// Selecting the last eager job can precede its installation. If no
+	// batch has installed code yet, the first quiet job could still rank.
+	cache.eager_startup_batches++
+	cache.stop_startup_meter_if_unused()
+	assert vm.begin_native_startup_work(tier).tier != unsafe { nil }
+
+	cache.stats.compiled_executables = 1
+	cache.stop_startup_meter_if_unused()
+	waiting_for_quiet := native_cache_quiet_hot_batch && native_cache_map_quiet_startup
+	assert (vm.begin_native_startup_work(tier).tier != unsafe { nil }) == (!stop_unused_native_startup_meter || waiting_for_quiet)
+	cache.quiet_hot_batch_attempted = true
+	cache.stop_startup_meter_if_unused()
+	assert (vm.begin_native_startup_work(tier).tier == unsafe { nil }) == stop_unused_native_startup_meter
+	assert cache.collect_cold_executables
+}

@@ -168,8 +168,10 @@ fn (mut tier NativeTier) resolve_quiet_hot_native_batch() bool {
 		return false
 	}
 	cache.quiet_hot_batch_attempted = true
-	return tier.resolve_hot_native_cache_keys(native_eager_startup_calls)
+	ready := tier.resolve_hot_native_cache_keys(native_eager_startup_calls)
 		|| cache.startup_candidates(tier, false, native_eager_startup_calls).len != 0
+	cache.stop_startup_meter_if_unused()
+	return ready
 }
 
 fn (mut tier NativeTier) resolve_hot_native_cache_keys(minimum_calls u64) bool {

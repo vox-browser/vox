@@ -89,6 +89,7 @@ fn (mut cache NativeCodeCache) map_eager_startup_batch(vm &VM, mut tier NativeTi
 	cache.stats.eager_selected_instructions += u64(compiled.stats.compiled_instructions)
 	cache.stats.startup_work_selected_bodies += work_selected
 	cache.stats.eager_boundary_batches++
+	cache.stop_startup_meter_if_unused()
 	return true
 }
 
@@ -132,6 +133,7 @@ fn (mut vm VM) start_native_cache_batch(startup_only bool, options NativeCacheBa
 		cache.stats.quiet_hot_selected_bodies += u64(batch.keys.len)
 		cache.stats.quiet_hot_selected_instructions += u64(batch.build.stats.compiled_instructions)
 	}
+	cache.stop_startup_meter_if_unused()
 	spawn run_native_cache_background_batch(batch, invoker)
 }
 
@@ -247,6 +249,7 @@ pub fn (mut vm VM) poll_background_native_cache_batch() !bool {
 	compiled := batch.compiled or { return error('Missing compiled native cache library') }
 	batch.compiled = none
 	cache.install_batch(mut tier, batch.keys, compiled)!
+	cache.stop_startup_meter_if_unused()
 	return true
 }
 

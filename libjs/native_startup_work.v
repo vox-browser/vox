@@ -1,9 +1,28 @@
 module libjs
 
+import os
+
+const stop_unused_native_startup_meter = os.getenv('VOX_LIBJS_STOP_UNUSED_NATIVE_STARTUP_METER') != '0'
+
 struct NativeStartupWork {
 	tier &NativeTier = unsafe { nil }
 	budget u64
 	accounted u64
+}
+
+// Only eager batches, the first ordinary batch and the optional quiet hot
+// batch rank candidates using measured calls. Keep collecting cold keys
+// independently so later batches still compile eligible bodies.
+fn (mut cache NativeCodeCache) stop_startup_meter_if_unused() {
+	if !stop_unused_native_startup_meter || !cache.measure_startup_work
+		|| cache.eager_startup_batches < native_eager_startup_batch_limit
+		|| cache.stats.compiled_executables == 0 {
+		return
+	}
+	if native_cache_quiet_hot_batch && native_cache_map_quiet_startup && !cache.quiet_hot_batch_attempted {
+		return
+	}
+	cache.measure_startup_work = false
 }
 
 // A repeated loop can spend at least one batch's worth of bytecode work

@@ -26,11 +26,11 @@ struct NativeCodeCache {
 	abi       string
 	arm64_runner string
 	packaged_compiler PackagedNativeCompiler
-	measure_startup_work bool
 	generated_code_identity bool
 	scope_revisit_templates bool
 	new_document_cache bool
 mut:
+	measure_startup_work bool
 	checked       []&Executable
 	keys          map[voidptr]string
 	// These entries are owned by cold_executables until registration or abandonment.
