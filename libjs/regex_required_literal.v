@@ -3,7 +3,11 @@
 // LibRegex/Rust/src/regex.rs: bounded AST required-literal analysis.
 module libjs
 
+import os
 import platform
+
+const use_regex_literal_prefix_table = os.getenv('VOX_LIBJS_REGEX_LITERAL_PREFIX_TABLE') != '0'
+const regex_literal_prefix_table_work = 64 * 1024
 
 struct RegexRequiredAnalysis {
 	exact ?[]u16
@@ -57,6 +61,40 @@ fn regex_prune_required(runs [][]u16) [][]u16 {
 
 fn regex_common_required(a []u16, b []u16) [][]u16 {
 	shorter, longer := if a.len <= b.len { a, b } else { b, a }
+	if shorter.len == 0 { return [][]u16{} }
+	if use_regex_literal_prefix_table && shorter.len <= regex_literal_prefix_table_work / longer.len {
+		return regex_common_required_prefixes(shorter, longer)
+	}
+	return regex_common_required_windows(shorter, longer)
+}
+
+@[direct_array_access]
+fn regex_common_required_prefixes(shorter []u16, longer []u16) [][]u16 {
+	// At each pair of offsets, record the length of their common prefix,
+	// capped at the existing 64-unit hint limit. Walking one row forward
+	// leaves the diagonal entry from the preceding row available in place.
+	mut lengths := []u8{len: longer.len + 1}
+	mut candidates := [][]u16{cap: shorter.len}
+	for left := shorter.len - 1; left >= 0; left-- {
+		unit := shorter[left]
+		mut longest := u8(0)
+		for right in 0 .. longer.len {
+			mut length := u8(0)
+			if unit == longer[right] {
+				previous := lengths[right + 1]
+				length = if previous == 64 { previous } else { previous + 1 }
+			}
+			lengths[right] = length
+			if length > longest { longest = length }
+		}
+		// Every shorter candidate at this offset is contained in its
+		// longest one. Pruning still chooses by length and UTF-16 order.
+		if longest > 0 { candidates << shorter[left..left + int(longest)] }
+	}
+	return regex_prune_required(candidates).map(it.clone())
+}
+
+fn regex_common_required_windows(shorter []u16, longer []u16) [][]u16 {
 	mut maximum := shorter.len
 	if maximum > 64 { maximum = 64 }
 	mut substrings := [][]u16{}
